@@ -408,3 +408,10 @@ test('new domain producer traversal follows paired declarations and implementati
   const policy = createOwnershipPolicy({ builds: { entries: { 'read.ts': { browserRuntime: true } }, producers: ['internal/replay/'] } })
   assert.match(checkDependencies(root, policy).join('\n'), /Browser runtime reaches producer .*read\.ts -> .*helper\.mjs -> .*future\.mjs/)
 })
+
+
+test('the DPS import receipt accounts for retired documentation through its executable replacements', () => {
+  const result = spawnSync('python3', ['-B', 'tools/dev/import-dps.py'], { encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr || result.error?.message)
+  assert.match(result.stdout, /tracked source files accounted for/)
+})
