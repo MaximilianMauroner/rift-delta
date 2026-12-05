@@ -4,7 +4,7 @@ import {
   changedRankSnapshots, normalizeRankPollPage, rankAsOf, rankChanged, rankPruneCutoff,
   rankSnapshotsFromPages, timestampMs, type RankSnapshot,
 } from "../../scripts/dps/ingestion/rank-snapshots.ts";
-import { discoverMatches, rotateSeeds } from "../../scripts/dps/ingestion/seed-sampling.ts";
+import { discoverMatches, rotateSeeds, samplingRegimeForMatch } from "../../scripts/dps/ingestion/seed-sampling.ts";
 import { classifyDpsMatch } from "../../scripts/dps/ingestion/match-classification.ts";
 
 const snapshot = (overrides: Partial<RankSnapshot> = {}): RankSnapshot => ({
@@ -120,14 +120,18 @@ describe("seed sampling", () => {
     expect(discoverMatches([{ seedRank: 1, matchIds: ["a"] }], 0)).toEqual([]);
     expect(() => discoverMatches([], NaN)).toThrow();
     expect(() => discoverMatches([], -1)).toThrow();
+    expect(samplingRegimeForMatch(true, false)).toBe("legacy_enriched");
+    expect(samplingRegimeForMatch(false, true)).toBe("apex_full_ladder");
+    expect(samplingRegimeForMatch(true, true)).toBe("legacy_mixed");
+    expect(samplingRegimeForMatch(false, false)).toBe("apex_full_ladder");
   });
 });
 
 describe("ranked solo cohort classification", () => {
-  const valid = { queueId: 420, mapId: 11, gameDuration: 900, participants: Array.from({ length: 10 }, () => ({})) };
+  const valid = { queueId: 420, mapId: 11, gameDuration: 900, gameCreation: 1_788_912_000_000, participants: Array.from({ length: 10 }, () => ({})) };
   test("requires explicit numeric solo queue and Rift map identifiers", () => {
     expect(classifyDpsMatch(valid)).toBe("eligible");
-    for (const change of [{ queueId: undefined }, { queueId: "420" }, { queueId: 440 }, { mapId: undefined }, { mapId: 12 }, { mapId: "11" }]) {
+    for (const change of [{ queueId: undefined }, { queueId: "420" }, { queueId: 440 }, { mapId: undefined }, { mapId: 12 }, { mapId: "11" }, { gameCreation: undefined }, { gameCreation: NaN }, { gameCreation: Infinity }]) {
       expect(classifyDpsMatch({ ...valid, ...change })).toBe("invalid");
     }
   });
@@ -160,7 +164,9 @@ describe("migration 005 replay safety", () => {
   test("marks only existing unknown rows legacy_mixed and leaves no future regime default", () => {
     expect(sql).toContain("SET sampling_regime = 'legacy_mixed' WHERE sampling_regime IS NULL");
     expect(sql).toContain("ALTER COLUMN sampling_regime DROP DEFAULT");
-    expect(sql).not.toContain("legacy_enriched");
+    expect(sql).toContain("ALTER COLUMN sampling_regime SET NOT NULL");
+    expect(sql).toContain("CHECK (sampling_regime IN ('legacy_mixed', 'legacy_enriched', 'apex_full_ladder'))");
+    expect(sql).toContain("conname = 'matches_sampling_regime_check'");
     expect(sql).not.toMatch(/sampling_regime[^;]*DEFAULT\s+'/);
     expect(sql).not.toMatch(/pre_match_staleness|stalenessSec/);
   });

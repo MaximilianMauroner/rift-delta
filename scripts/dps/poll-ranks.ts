@@ -109,7 +109,8 @@ try {
           );
           const playerId = player.rows[0]!.player_id;
           const previous = await client.query<RankSnapshot>(
-            `SELECT tier,division,lp,wins,losses,captured_at::text AS "capturedAt",
+            `SELECT tier,division,lp,wins,losses,
+                    to_char(captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "capturedAt",
                     $2::text AS puuid,queue_type AS "queueType"
                FROM lol_dps.player_rank_snapshots WHERE player_id=$1 AND queue_type=$3
               ORDER BY captured_at DESC LIMIT 1`, [playerId, snapshot.puuid, queueType],

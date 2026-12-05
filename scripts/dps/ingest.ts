@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { APEX_TIERS } from "./ingestion/rank-snapshots.ts";
 import { classifyDpsMatch } from "./ingestion/match-classification.ts";
-import { discoverMatches, rotateSeeds, type SeedCandidates } from "./ingestion/seed-sampling.ts";
-import { acquireRiotBudget } from "./ingestion/riot-budget.ts";
+import { discoverMatches, rotateSeeds, samplingRegimeForMatch, type SeedCandidates } from "./ingestion/seed-sampling.ts";
+import { acquireRiotBudget, checkPostgresSize } from "./ingestion/riot-budget.ts";
 import { database, hasDatabase } from "./db/client.ts";
 import {
   buildCompactProjection,
@@ -94,11 +94,27 @@ const maxProjectedPgBytes = ceiling(
   64 * 1024 * 1024,
   "projected Postgres bytes",
 );
+const maxPgBytes = ceiling(
+  arg("--max-pg-bytes") ?? process.env.INGEST_MAX_PG_BYTES,
+  512 * 1024 * 1024,
+  "Postgres bytes",
+);
 const scenarioMinute = Number(process.env.SCENARIO_MINUTE ?? 25);
 const scenarioMinuteTolerance = Number(process.env.SCENARIO_MINUTE_TOLERANCE ?? 2);
 const gameVersionPrefix = process.env.DDRAGON_VERSION?.replace(/\.1$/, "") ?? "16.18";
-const patchStartUnix = Number(process.env.PATCH_START_UNIX ?? 1788912000);
-const patchEndUnix = Number(process.env.PATCH_END_UNIX ?? Math.floor(Date.now() / 1000) + 3600);
+const patchStartUnix = ceiling(process.env.PATCH_START_UNIX, 1788912000, "PATCH_START_UNIX");
+const patchEndUnix = ceiling(
+  process.env.PATCH_END_UNIX,
+  Math.floor(Date.now() / 1000) + 3600,
+  "PATCH_END_UNIX",
+);
+if (
+  !Number.isSafeInteger(patchStartUnix) ||
+  !Number.isSafeInteger(patchEndUnix) ||
+  patchStartUnix > patchEndUnix
+) {
+  throw new Error("PATCH_START_UNIX and PATCH_END_UNIX must be finite safe integers with start <= end");
+}
 const untrackedRequestReserve = ceiling(process.env.GLOBAL_REQUEST_RESERVE, 500, "global request reserve");
 const riotRequestTimeoutMs = ceiling(
   process.env.RIOT_REQUEST_TIMEOUT_MS,
@@ -243,11 +259,24 @@ try {
     if (puuid) regularSeeds.push({ puuid, tier: entry.tier });
   }
   const seeds = [...new Map([...enrichedSeeds, ...regularSeeds].map((seed) => [seed.puuid, seed])).values()];
+  const seedKinds = new Map<string, { enriched: boolean; apex: boolean }>();
+  for (const seed of enrichedSeeds) {
+    const kinds = seedKinds.get(seed.puuid) ?? { enriched: false, apex: false };
+    kinds.enriched = true;
+    seedKinds.set(seed.puuid, kinds);
+  }
+  for (const seed of regularSeeds) {
+    const kinds = seedKinds.get(seed.puuid) ?? { enriched: false, apex: false };
+    kinds.apex = true;
+    seedKinds.set(seed.puuid, kinds);
+  }
   const knownMatchRows = await database().query<{ match_id: string }>(
     `SELECT match_id FROM lol_dps.matches`,
   );
   const knownMatchIds = new Set(knownMatchRows.rows.map((row) => row.match_id));
   const seedCandidates: SeedCandidates[] = [];
+  const enrichedMatchIds = new Set<string>();
+  const apexMatchIds = new Set<string>();
   let emptySeeds = 0;
   for (const [index, seed] of seeds.entries()) {
     const ids = await riotJson<string[]>(
@@ -255,6 +284,10 @@ try {
     );
     if (ids.length === 0) emptySeeds += 1;
     seedCandidates.push({ seedRank: index + 1, matchIds: ids });
+    const cappedIds = [...new Set(ids)].slice(0, perSeedCap);
+    const kinds = seedKinds.get(seed.puuid);
+    if (kinds?.enriched) for (const id of cappedIds) enrichedMatchIds.add(id);
+    if (kinds?.apex) for (const id of cappedIds) apexMatchIds.add(id);
   }
   const discovered = discoverMatches(seedCandidates, perSeedCap).filter((row) => !knownMatchIds.has(row.matchId));
   const provenanceByMatch = new Map(discovered.map((row) => [row.matchId, row]));
@@ -337,6 +370,7 @@ try {
       stopReason = boundary;
       break;
     }
+    await checkPostgresSize(maxPgBytes, estimatedPgBytes);
     const archiveIntent = {
       objectKind: "match-source",
       sourceMatchId: matchId,
@@ -365,7 +399,7 @@ try {
           routingRegion: routing,
           gameVersion,
           tierByPuuid,
-          samplingRegime,
+          samplingRegime: samplingRegimeForMatch(enrichedMatchIds.has(matchId), apexMatchIds.has(matchId)),
           discoverySeedRank: provenanceByMatch.get(matchId)?.discoverySeedRank,
           discoveryInclusionCount: provenanceByMatch.get(matchId)?.discoveryInclusionCount,
           archiveObjectId: pending.archive_object_id,

@@ -321,8 +321,8 @@ export function checkGoldLedgerIntervals(
     const validFrames = [start.timestamp, end.timestamp, start.totalGold, end.totalGold, start.currentGold, end.currentGold].every(Number.isFinite)
       && start.timestamp >= 0 && end.timestamp - start.timestamp === 60_000;
     if (!validFrames) notes.push("invalid or nonconsecutive minute frames");
-    const ambiguous = replay.ambiguities.filter((row) => !Number.isFinite(row.timestampMs)
-      || (row.timestampMs > start.timestamp && row.timestampMs <= end.timestamp));
+    const ambiguous = replay.ambiguities.filter((row) => Number.isFinite(row.timestampMs)
+      && row.timestampMs > start.timestamp && row.timestampMs <= end.timestamp);
     notes.push(...ambiguous.map((row) => row.reason));
     intervals.push({ intervalIndex: index - 1, startMs: start.timestamp, endMs: end.timestamp,
       observedSpent, expectedSpent, residual,

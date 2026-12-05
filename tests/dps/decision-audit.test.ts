@@ -189,6 +189,18 @@ describe("future-truncation invariance", () => {
     expect(after).toEqual(before);
     expect(verifyFutureTruncationInvariance(match, timeline, items, config).passed).toBe(true);
   });
+  test("later-frame NaN timestamps cannot change earlier eligibility or truncation invariance", () => {
+    const timeline = fixture("A");
+    const before = extractDecisionOpportunities(match, timeline, items, config).find((row) => row.timestampMs === 70_000)!;
+    expect(before.eligible).toBe(true);
+    timeline.info.frames.at(-1)!.events.push({ ...event("ITEM_PURCHASED", Number.NaN, 4) });
+    const after = extractDecisionOpportunities(match, timeline, items, config).find((row) => row.timestampMs === 70_000)!;
+    expect(after).toEqual(before);
+    expect(after.eligible).toBe(true);
+    expect(after.exclusionReasons).not.toContain("inventory_ambiguity");
+    expect(after.exclusionReasons).not.toContain("gold_ledger_divergence");
+    expect(verifyFutureTruncationInvariance(match, timeline, items, config)).toMatchObject({ passed: true, checkedEligibleOpportunities: 1 });
+  });
   test("the equality assertion catches a future-derived eligibility field", () => {
     const state = extractDecisionOpportunities(match, fixture("A"), items, config).at(-1)!;
     expect(() => assertPreDecisionEquality(state, { ...state, eligible: !state.eligible })).toThrow("Future-truncation invariance failed");

@@ -182,6 +182,11 @@ describe("minute gold conservation", () => {
     expect(result.intervals[0]).toMatchObject({ expectedSpent: 0, passed: true });
     expect(result.intervals[0]?.notes).toEqual(["allowlisted free grant/transform", "quest transform"]);
   });
+  test("does not backdate a later non-finite timestamp into earlier intervals", () => {
+    const result = checkGoldLedgerIntervals(frames, [...events, event("ITEM_PURCHASED", Number.NaN, 7)], items, { tolerance: 0 });
+    expect(result.intervals.every((row) => row.passed)).toBe(true);
+    expect(result.firstDivergentTimestampMs).toBeNull();
+  });
   test("uses configurable refunds and tolerance but fails ambiguous replays and missing minute frames", () => {
     expect(replayParticipantInventory([event("ITEM_SOLD", 1, 1)], items, { initialInventory: [1], sellRefundRatio: 0.5 }).transactions[0]?.goldDelta).toBe(-175);
     const clean = [{ timestamp: 0, totalGold: 0, currentGold: 0 }, { timestamp: 60_000, totalGold: 8, currentGold: 0 }];

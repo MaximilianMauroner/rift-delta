@@ -140,13 +140,15 @@ for (const manifest of manifests) {
     targets: string;
     scenarios: string;
     projection_checksum: string | null;
+    sampling_regime: string | null;
   }>(
     `SELECT
        (SELECT count(*) FROM lol_dps.level_observations WHERE match_id=$1)::text AS levels,
        (SELECT count(*) FROM lol_dps.level_targets lt JOIN lol_dps.level_observations lo
           ON lo.level_observation_id=lt.level_observation_id WHERE lo.match_id=$1)::text AS targets,
        (SELECT count(*) FROM lol_dps.hot_scenario_samples WHERE anchor_match_id=$1)::text AS scenarios,
-       (SELECT hot_projection_checksum FROM lol_dps.matches WHERE match_id=$1) AS projection_checksum`,
+       (SELECT hot_projection_checksum FROM lol_dps.matches WHERE match_id=$1) AS projection_checksum,
+       (SELECT sampling_regime FROM lol_dps.matches WHERE match_id=$1) AS sampling_regime`,
     [matchId],
   );
   const row = current[0];
@@ -189,6 +191,11 @@ for (const manifest of manifests) {
         uncompressedBytes: Number(manifest.uncompressed_bytes),
       },
       projection,
+      samplingRegime: row?.sampling_regime === "legacy_enriched"
+        || row?.sampling_regime === "apex_full_ladder"
+        || row?.sampling_regime === "legacy_mixed"
+        ? row.sampling_regime
+        : "legacy_mixed",
     });
     applied += 1;
   }

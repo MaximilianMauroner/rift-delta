@@ -123,7 +123,11 @@ export function extractDecisionOpportunities(
     const events = participantEvents(timeline, participant.participantId);
     const visits = detectShopVisits(events, forkConfig.shopWindowMs);
     for (const visit of visits) {
-      const prefixEvents = events.filter((event) => event.timestamp < visit.startMs || !Number.isFinite(event.timestamp));
+      const prefixEvents = timeline.info.frames.flatMap((frame) => {
+        if (!(Number.isFinite(frame.timestamp) && frame.timestamp <= visit.startMs)) return [];
+        return frame.events.filter((event) => event.participantId === participant.participantId
+          && (!Number.isFinite(event.timestamp) || event.timestamp < visit.startMs));
+      });
       const replay = replayParticipantInventory(prefixEvents, staticItems, forkConfig.ledger);
       const frames = timeline.info.frames.filter((frame) => frame.timestamp < visit.startMs
         && frame.participantFrames[String(participant.participantId)])
