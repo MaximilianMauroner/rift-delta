@@ -13,7 +13,6 @@ import {
   type WindowSummary,
 } from "../../domains/dps/compare-view.ts";
 import { cohortRequestKey, MAX_LEVEL_COHORT_TARGETS } from "../../domains/dps/cohort-cache.ts";
-import { createAwaitingEvidenceState } from "../../domains/dps/evidence-contract.ts";
 import { duplicateItemIds, ITEMS, itemWarnings } from "../../domains/dps/items.ts";
 import { OPTIMIZER_ELIGIBLE_ITEM_IDS, optimizerContinuationForObjective } from "../../domains/dps/optimizer.ts";
 import { progressionRarity } from "../../domains/dps/progression.ts";
@@ -52,7 +51,6 @@ import {
 import { EnemySlices } from "../../components/dps/slices.tsx";
 import { HeadToHead } from "../../components/dps/head-to-head.tsx";
 import { OptimizerPanel, OptimizerResults } from "../../components/dps/optimizer.tsx";
-import { EpistemicEvidencePanel } from "../../components/dps/epistemic-evidence.tsx";
 import { EvidenceFold, LimitsFold, TraceFold } from "../../components/dps/panels.tsx";
 import type { CohortPayload, DraftRow, LabDataset, LabResult } from "../../components/dps/types.ts";
 import { IdenticalBuildsBand, VerdictBand } from "../../components/dps/verdict.tsx";
@@ -794,16 +792,6 @@ export default function Home() {
               <div />
             </Panel>
           )}
-
-          <EpistemicEvidencePanel
-            artifact={null}
-            awaiting={createAwaitingEvidenceState({
-              patch: PATCH,
-              candidateName: labels.b,
-              baselineName: labels.a,
-              reason: "awaiting-data",
-            })}
-          />
 
           <OptimizerResults
             result={optimizerRunning ? null : optimizerResult}

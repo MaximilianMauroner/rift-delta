@@ -1,4 +1,4 @@
-import { AlertTriangle, FlaskConical, RefreshCw, Search, X } from 'lucide-react'
+import { AlertTriangle, FlaskConical, RefreshCw, Scale, Search, X } from 'lucide-react'
 import { type MouseEvent, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { hashForModeAndScope } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
@@ -33,7 +33,7 @@ export function ManifestRouteShell({
       <AppNavigation mode={mode} scope={scope} onGoHome={onGoHome} />
       <main id="main-content" className="flex min-w-0 flex-col" tabIndex={-1}>
         <ModeHeader mode={mode} />
-        {mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' ? <div className="flex min-h-[53px] items-center border-b border-line px-[var(--page-x)] pb-2 text-sm text-muted max-sm:min-h-[86px]">
+        {mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' && mode !== 'builds' ? <div className="flex min-h-[53px] items-center border-b border-line px-[var(--page-x)] pb-2 text-sm text-muted max-sm:min-h-[86px]">
           Requested scope: <b className="ml-2 text-text">{scopeLabel(scope)}</b>
         </div> : null}
         {error ? (
@@ -107,7 +107,7 @@ export function AppNavigation({
   const filtersLeague = mode === 'rankings' || mode === 'players' || mode === 'matches'
   const activeLeague = filtersLeague ? query.get(filterKey) ?? 'All' : undefined
   const home = hashForModeAndScope('rankings', scope)
-  const publicHref = (hash: string) => mode === 'lab' ? `/${hash}` : hash
+  const publicHref = (hash: string) => (mode === 'lab' || (typeof window !== 'undefined' && window.location.pathname !== '/')) ? `/${hash}` : hash
 
   useEffect(() => {
     if (searchOpen) inputRef.current?.focus()
@@ -197,6 +197,7 @@ export function AppNavigation({
       <header className="app-phone-header">
         {wordmark}
         <div className="app-phone-actions">
+          <a href={publicHref('#builds')} aria-current={mode === 'builds' ? 'page' : undefined}>Builds</a>
           <a href="/lab" aria-current={mode === 'lab' ? 'page' : undefined}>DPS lab</a>
           <Button variant="ghost" size="icon" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
         </div>
@@ -205,7 +206,10 @@ export function AppNavigation({
         {wordmark}
         <div className="app-sidebar-search">{!searchOpen ? searchControl : null}</div>
         <Button variant="ghost" size="icon" className="app-rail-search" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
-        <nav aria-label="Primary">{viewLinks}</nav>
+        <nav aria-label="Primary">
+          <span className="app-nav-heading">Esports</span>
+          {viewLinks}
+        </nav>
         <nav className="app-leagues" aria-label={filtersLeague ? 'League filter' : 'Leagues'}>
           <span className="app-leagues-heading">Leagues</span>
           {['All', ...LEAGUES].map(leagueLink)}
@@ -215,6 +219,20 @@ export function AppNavigation({
               {otherLeagues.map(leagueLink)}
             </details>
           ) : null}
+        </nav>
+        <nav className="app-subproducts" aria-label="SoloQ builds">
+          <span className="app-nav-heading">SoloQ</span>
+          <a
+            href={publicHref('#builds')}
+            className="app-view-link"
+            aria-current={mode === 'builds' ? 'page' : undefined}
+            onPointerEnter={() => (onIntent ?? preloadView)('builds')}
+            onFocus={() => (onIntent ?? preloadView)('builds')}
+            onTouchStart={() => (onIntent ?? preloadView)('builds')}
+          >
+            <Scale size={18} aria-hidden="true" />
+            <span className="app-view-label">Build evidence</span>
+          </a>
         </nav>
         <a href="/lab" className="app-view-link app-lab-link" aria-current={mode === 'lab' ? 'page' : undefined}>
           <FlaskConical size={18} aria-hidden="true" /><span className="app-view-label">DPS lab</span>
