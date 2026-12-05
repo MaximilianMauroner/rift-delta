@@ -1,7 +1,24 @@
 import type { RiotItemEvent } from "../../../src/domains/dps/observation-types.ts";
 import type { StaticItemShape } from "../../../src/domains/dps/observed-items.ts";
+import { DEFAULT_INVENTORY_PATCH_RULES, type InventoryPatchRules } from "./inventory-patch-rules.ts";
 
 type StaticItems = ReadonlyMap<number, StaticItemShape>;
+
+function sameComponents(left: StaticItemShape, right: StaticItemShape): boolean {
+  const leftIds = [...left.fromIds].sort((a, b) => a - b);
+  const rightIds = [...right.fromIds].sort((a, b) => a - b);
+  return leftIds.length === rightIds.length && leftIds.every((id, index) => id === rightIds[index]);
+}
+
+function destroyedTransform(item: StaticItemShape, staticItems: StaticItems): number | undefined {
+  if (item.fromIds.length === 0) return undefined;
+  const siblings = [...staticItems.values()].filter((candidate) => candidate.id !== item.id
+    && candidate.goldTotal === item.goldTotal && sameComponents(item, candidate)
+    && item.intoIds.some((parentId) => candidate.intoIds.includes(parentId)
+      && staticItems.get(parentId)?.fromIds.includes(item.id)
+      && !staticItems.get(parentId)?.fromIds.includes(candidate.id)));
+  return siblings.length === 1 ? siblings[0]!.id : undefined;
+}
 
 function removeOne(inventory: number[], itemId: number): boolean {
   const index = inventory.indexOf(itemId);
@@ -81,8 +98,9 @@ export function computeRemainingRecipeCost(
       return parentId !== undefined && candidate?.intoIds.includes(parentId)
         && !staticItems.get(parentId)?.fromIds.includes(candidateId)
         && candidate.goldTotal === item.goldTotal
-        && candidate.fromIds.length === item.fromIds.length
-        && candidate.fromIds.every((child, index) => child === item.fromIds[index]);
+        && sameComponents(candidate, item)
+        && (item.fromIds.length > 0 || !candidate.purchasable
+          && candidate.tags.includes("Boots") && item.tags.includes("Boots"));
     });
     if (ownedId !== undefined) {
       removeOne(bag, ownedId);
@@ -147,6 +165,7 @@ export interface InventoryReplayOptions {
   maxTimestampMs?: number;
   sellRefundRatio?: number;
   freeItemIds?: readonly number[];
+  patchRules?: InventoryPatchRules;
   adjustTransaction?: (transaction: Readonly<InventoryTransaction>) => {
     goldDelta: number;
     note: string;
@@ -173,22 +192,25 @@ export function replayParticipantInventory(
   const maxTimestampMs = options.maxTimestampMs ?? Number.MAX_SAFE_INTEGER;
   if (!Number.isFinite(maxTimestampMs) || maxTimestampMs < 0) throw new RangeError("Invalid maximum timestamp");
   const bag = [...(options.initialInventory ?? [])];
-  let supportQuest: "unseen" | "active" | "complete" = bag.includes(1208) ? "complete"
-    : bag.includes(1203) ? "active" : "unseen";
-  function freeGrant(itemId: number): boolean {
+  const patchRules = options.patchRules ?? DEFAULT_INVENTORY_PATCH_RULES;
+  const quest = patchRules.supportQuest;
+  const freeItemIds = new Set([...(patchRules.freeItemIds ?? []), ...(options.freeItemIds ?? [])]);
+  let supportQuest: "unseen" | "active" | "complete" = quest && bag.includes(quest.completedItemId) ? "complete"
+    : quest && bag.includes(quest.activeItemId) ? "active" : "unseen";
+  function freePurchase(itemId: number): boolean {
     const item = staticItems.get(itemId);
-    return options.freeItemIds?.includes(itemId) === true
-      || !!item && (!item.purchasable || item.goldTotal === 0);
+    return freeItemIds.has(itemId) || !!item && (!item.purchasable || item.goldTotal === 0);
   }
   function implicitRemoval(itemId: number): boolean {
     const item = staticItems.get(itemId);
-    return freeGrant(itemId) || !!item && (item.tags.includes("Consumable")
-      || item.tags.includes("Trinket") || item.tags.includes("GoldPer") && item.tags.includes("Vision"));
+    return freeItemIds.has(itemId) || !!item && (item.goldTotal === 0
+      || item.tags.includes("Consumable") || item.tags.includes("Trinket")
+      || !item.purchasable && item.tags.includes("Boots"));
   }
   function purchaseCost(itemId: number): number {
-    if (freeGrant(itemId)) return 0;
-    if (itemId === 2055 && supportQuest === "complete") return 40;
-    return staticItems.get(itemId)?.goldTotal ?? 0;
+    if (freePurchase(itemId)) return 0;
+    return (supportQuest === "complete" ? quest?.completedPurchaseCosts[itemId] : undefined)
+      ?? staticItems.get(itemId)?.goldTotal ?? 0;
   }
   const timeline: InventoryReplay["timeline"] = [];
   const transactions: InventoryTransaction[] = [];
@@ -218,7 +240,7 @@ export function replayParticipantInventory(
       }
     }
     transactions.push(row);
-    if (row.kind === "sale" || row.kind === "purchase" && (!freeGrant(row.itemId) || row.goldDelta !== 0)) stack.push(row);
+    if (row.kind === "sale" || row.kind === "purchase" && (!implicitRemoval(row.itemId) || row.goldDelta !== 0)) stack.push(row);
   }
   for (let cursor = 0; cursor < ordered.length; cursor += 1) {
     const { event, index } = ordered[cursor]!;
@@ -231,6 +253,12 @@ export function replayParticipantInventory(
       if (!event.beforeId && !event.afterId) {
         ambiguity(event, index, "zero_id_undo", "ITEM_UNDO(0, 0) has no recoverable identity");
       } else if (last && (purchaseMatch || saleMatch)) {
+        if (!freePurchase(last.itemId) && event.goldGain !== undefined
+          && Math.abs(event.goldGain - last.goldDelta) > 0) {
+          ambiguity(event, index, "undo_mismatch", `Undo gold ${event.goldGain} disagrees with transaction ${last.goldDelta}`);
+          snapshot(event, index);
+          continue;
+        }
         stack.pop();
         if (purchaseMatch) {
           removeOne(bag, last.itemId);
@@ -239,8 +267,9 @@ export function replayParticipantInventory(
         record({ kind: "undo", timestampMs: event.timestamp, eventIndexes: [index], itemId: last.itemId,
           consumedComponents: [], inventoryBefore: before,
           goldDelta: event.goldGain === undefined ? -last.goldDelta : -event.goldGain, undoOf: last.id, notes: [] });
-      } else if ((event.goldGain ?? 0) === 0 && (!event.beforeId || freeGrant(event.beforeId))
-        && (!event.afterId || freeGrant(event.afterId))) {
+      } else if ((event.goldGain ?? 0) === 0
+        && (!event.beforeId || freePurchase(event.beforeId) && implicitRemoval(event.beforeId))
+        && (!event.afterId || freePurchase(event.afterId) && implicitRemoval(event.afterId))) {
         const itemId = event.beforeId || event.afterId!;
         if (event.beforeId) removeOne(bag, event.beforeId);
         if (event.afterId) {
@@ -259,9 +288,10 @@ export function replayParticipantInventory(
     const itemId = event.itemId ?? 0;
     const item = staticItems.get(itemId);
     if (!item) ambiguity(event, index, "unknown_item", `No static item ${itemId}`);
-    if (itemId === 1203 && supportQuest === "unseen") supportQuest = "active";
-    if (event.type === "ITEM_DESTROYED" && (itemId === 1208 || supportQuest === "active"
-      && item?.purchasable === false && item.tags.includes("GoldPer") && item.intoIds.length > 0)) {
+    if (itemId === quest?.activeItemId && supportQuest === "unseen") supportQuest = "active";
+    if (event.type === "ITEM_DESTROYED" && quest && (itemId === quest.completedItemId || supportQuest === "active"
+      && item?.purchasable === false && quest.completionTags.every((tag) => item.tags.includes(tag))
+      && item.intoIds.length > 0)) {
       supportQuest = "complete";
     }
     if (event.type === "ITEM_DESTROYED") {
@@ -286,7 +316,7 @@ export function replayParticipantInventory(
           const part = ordered[offset]!;
           const componentId = part.event.itemId ?? 0;
           if (componentId !== parentId) {
-            if (removeOne(bag, componentId) || freeGrant(componentId)) consumed.push(componentId);
+            if (removeOne(bag, componentId) || implicitRemoval(componentId)) consumed.push(componentId);
             else ambiguity(part.event, part.index, "missing_item", "Destroyed component is absent from the bag");
           }
           indexes.push(part.index);
@@ -295,23 +325,23 @@ export function replayParticipantInventory(
         bag.push(parentId);
         record({ kind: "purchase", timestampMs: event.timestamp, eventIndexes: [...indexes, purchase!.index], itemId: parentId,
           consumedComponents: consumed, inventoryBefore: before,
-          goldDelta: freeGrant(parentId) ? 0
+          goldDelta: freePurchase(parentId) ? 0
             : purchaseCost(parentId) - consumed.reduce((sum, id) => sum + staticItems.get(id)!.goldTotal, 0),
-          undoOf: null, notes: options.freeItemIds?.includes(parentId) ? ["allowlisted free grant/transform"] : [] });
+          undoOf: null, notes: freeItemIds.has(parentId) ? ["allowlisted free grant/transform"] : [] });
         snapshot(purchase!.event, purchase!.index);
         cursor = end;
         continue;
       }
       // Bot quest completion moves boots into the quest slot without removing ownership.
       if (item?.tags.includes("Boots") && bag.includes(itemId) && ordered.some(({ event: other }) =>
-        other.timestamp === event.timestamp && other.type === "ITEM_DESTROYED" && other.itemId === 1207)) {
+        other.timestamp === event.timestamp && other.type === "ITEM_DESTROYED" && other.itemId === patchRules.bootSlotRewardItemId)) {
         snapshot(event, index);
         continue;
       }
     }
     if (event.type === "ITEM_PURCHASED") {
       bag.push(itemId);
-      const free = options.freeItemIds?.includes(itemId);
+      const free = freeItemIds.has(itemId);
       record({ kind: "purchase", timestampMs: event.timestamp, eventIndexes: [index], itemId,
         consumedComponents: [], inventoryBefore: before, goldDelta: purchaseCost(itemId),
         undoOf: null, notes: free ? ["allowlisted free grant/transform"] : [] });
@@ -321,8 +351,8 @@ export function replayParticipantInventory(
         snapshot(event, index);
         continue;
       }
-      // Seeker's active transforms it without an ITEM_PURCHASED event for Shattered Armguard.
-      if (event.type === "ITEM_DESTROYED" && itemId === 2420) bag.push(2421);
+      const transform = event.type === "ITEM_DESTROYED" && item ? destroyedTransform(item, staticItems) : undefined;
+      if (transform !== undefined) bag.push(transform);
       record({ kind: event.type === "ITEM_SOLD" ? "sale" : "destroy", timestampMs: event.timestamp,
         eventIndexes: [index], itemId, consumedComponents: [], inventoryBefore: before,
         goldDelta: event.type === "ITEM_SOLD" ? -(options.sellRefundRatio === undefined && item?.goldSell !== undefined

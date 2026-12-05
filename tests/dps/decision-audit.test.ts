@@ -109,6 +109,31 @@ describe("second-item decision opportunity audit", () => {
     expect(report.opportunities[0]?.ambiguityReasons).toContain("zero_id_undo");
     expect(report.strata[0]).toMatchObject({ arm: "A", role: "BOTTOM", championId: 804, outcome: "chose_A", matchOutcome: "win", excluded: 1, inventoryAmbiguities: 1, ledgerDivergences: 1 });
   });
+  test.each([false, true])("keeps Magical Footwear costs and zero-ID undo classification stable, undo=%s", (withUndo) => {
+    const bootItems = new Map(items);
+    for (const boot of [
+      { ...item(1001, 300), tags: ["Boots"], intoIds: [3006, 3020] },
+      { ...item(2422, 300), tags: ["Boots"], purchasable: false, intoIds: [3006, 3020] },
+      { ...item(3006, 1100, [1001]), tags: ["Boots"] },
+      { ...item(3020, 1200, [1001]), tags: ["Boots"] },
+    ]) bootItems.set(boot.id, boot);
+    const bootFork = { ...config, itemA: 3006, itemB: 3020 };
+    const timeline = fixture("wait");
+    const withoutFootwear = extractDecisionOpportunities(match, timeline, bootItems, bootFork)
+      .find((state) => state.timestampMs === 70_000)!;
+    timeline.info.frames[1]!.events.push(event("ITEM_PURCHASED", 45_000, 2422));
+    if (withUndo) timeline.info.frames[2]!.events.push({ ...event("ITEM_UNDO", 71_000), beforeId: 0, afterId: 0 });
+    const opportunity = auditDecisionOpportunities(match, timeline, bootItems, bootFork).opportunities[0]!;
+    expect(opportunity.preDecision).toMatchObject({ eligible: true, inventory: [10, 1, 2, 2422],
+      recipeA: { remainingCost: 800, consumedComponents: [2422] },
+      recipeB: { remainingCost: 900, consumedComponents: [2422] } });
+    expect(withoutFootwear.recipeA.remainingCost - opportunity.preDecision.recipeA.remainingCost).toBe(300);
+    expect(withoutFootwear.recipeB.remainingCost - opportunity.preDecision.recipeB.remainingCost).toBe(300);
+    expect(opportunity.classification).toBe(withUndo ? "ambiguous_shop_or_undo" : "both_affordable");
+    expect(opportunity.ambiguityReasons).toEqual(withUndo ? ["zero_id_undo", "shop_gold_ledger_divergence"] : []);
+    expect(verifyFutureTruncationInvariance(match, timeline, bootItems, bootFork))
+      .toMatchObject({ passed: true, checkedEligibleOpportunities: 1 });
+  });
   test("flags a visit-local ledger mismatch without changing its pre-visit eligibility", () => {
     const timeline = fixture("B");
     timeline.info.frames[2]!.participantFrames["1"]!.currentGold -= 50;

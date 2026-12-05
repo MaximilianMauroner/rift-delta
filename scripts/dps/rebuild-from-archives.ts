@@ -1,3 +1,4 @@
+import { STATIC_ITEM_COLUMNS, staticItemFromRow, type StaticItemRow } from "./data/static-items.ts";
 import { classifyDpsMatch } from "./ingestion/match-classification.ts";
 import { database, query } from "./db/client.ts";
 import {
@@ -27,24 +28,15 @@ const limit =
 const routing = process.env.ROUTING_REGION ?? "EUROPE";
 
 async function patchData(patch: string) {
-  const itemRows = await query<AnyRecord>(
-    `SELECT item_id,name,tags,gold_total,purchasable,from_ids,into_ids,maps
+  const itemRows = await query<StaticItemRow>(
+    `SELECT ${STATIC_ITEM_COLUMNS}
        FROM lol_dps.items WHERE patch=$1`,
     [patch],
   );
   const staticItems = new Map<number, StaticItemShape>(
     itemRows.map((row) => [
       Number(row.item_id),
-      {
-        id: Number(row.item_id),
-        name: row.name,
-        tags: row.tags ?? [],
-        goldTotal: Number(row.gold_total),
-        purchasable: row.purchasable,
-        fromIds: (row.from_ids ?? []).map(Number),
-        intoIds: (row.into_ids ?? []).map(Number),
-        maps: row.maps ?? {},
-      },
+      staticItemFromRow(row),
     ]),
   );
   const championRows = await query<AnyRecord>(

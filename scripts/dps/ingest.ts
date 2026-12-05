@@ -1,3 +1,4 @@
+import { STATIC_ITEM_COLUMNS, staticItemFromRow, type StaticItemRow } from "./data/static-items.ts";
 import { randomUUID } from "node:crypto";
 import { APEX_TIERS, parsePatchUnixBounds } from "./ingestion/rank-snapshots.ts";
 import { classifyDpsMatch } from "./ingestion/match-classification.ts";
@@ -180,24 +181,15 @@ async function riotJson<T>(url: string): Promise<T> {
   throw new Error("Riot API retry budget exhausted.");
 }
 
-const itemRows = await database().query<AnyRecord>(
-  `SELECT item_id, name, tags, gold_total, purchasable, from_ids, into_ids, maps
+const itemRows = await database().query<StaticItemRow>(
+  `SELECT ${STATIC_ITEM_COLUMNS}
      FROM lol_dps.items WHERE patch = $1`,
   [patch],
 );
 const staticItems = new Map<number, StaticItemShape>(
   itemRows.rows.map((row) => [
     Number(row.item_id),
-    {
-      id: Number(row.item_id),
-      name: row.name,
-      tags: row.tags ?? [],
-      goldTotal: Number(row.gold_total),
-      purchasable: row.purchasable,
-      fromIds: (row.from_ids ?? []).map(Number),
-      intoIds: (row.into_ids ?? []).map(Number),
-      maps: row.maps ?? {},
-    },
+    staticItemFromRow(row),
   ]),
 );
 const championRows = await database().query<AnyRecord>(

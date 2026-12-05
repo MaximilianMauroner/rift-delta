@@ -206,6 +206,7 @@ describe("Timeline-V5 engine items", () => {
     { ...item(1207, 0), purchasable: false, tags: ["Lane"] },
     { ...item(1208, 0), purchasable: false, tags: ["Lane"] },
     { ...item(2001, 60), purchasable: false },
+    { ...item(2002, 60), purchasable: false },
     { ...item(2010, 50), purchasable: false, goldSell: 5 },
     { ...item(2151, 50), purchasable: false, tags: ["Consumable"] },
     { ...item(3340, 0), tags: ["Trinket", "Vision"] },
@@ -225,13 +226,13 @@ describe("Timeline-V5 engine items", () => {
     { ...item(2031, 150), goldSell: 60, tags: ["Consumable"] },
     item(1052, 400), item(1029, 300), item(1058, 1200),
     { ...item(2420, 1600, [1052, 1029, 1052]), intoIds: [3157] },
-    { ...item(2421, 1600, [1052, 1029, 1052]), intoIds: [3157] },
+    { ...item(2421, 1600, [1052, 1029, 1052]), purchasable: true, intoIds: [3157] },
     item(3157, 3250, [1058, 2420]),
   ].map((row) => [row.id, row]));
 
   test("accepts unreported quest, rune, trinket and consumable grants without charging their nominal value", () => {
     const result = replayParticipantInventory([
-      ...[1203, 2001, 2010, 2151, 3340, 3513, 3865, 3866, 3867, 2139]
+      ...[1203, 2001, 2002, 2010, 2151, 3340, 3513, 3866, 3867, 2139]
         .map((id, index) => event("ITEM_DESTROYED", index + 1, id)),
       event("ITEM_PURCHASED", 20, 2151), event("ITEM_DESTROYED", 21, 2151),
       event("ITEM_PURCHASED", 22, 3870),
@@ -328,6 +329,85 @@ describe("Timeline-V5 engine items", () => {
       .ambiguities[0]?.reason).toBe("missing_item");
   });
 
+  test("flags absent support starters and nonpurchasable combat items without crediting a combine", () => {
+    const combatItems = new Map(liveItems).set(9001, { ...item(9001, 1000, [1052]), purchasable: false, intoIds: [9002] })
+      .set(9002, item(9002, 2000, [9001]));
+    for (const itemId of [3865, 9001]) {
+      expect(replayParticipantInventory([event("ITEM_DESTROYED", 10, itemId)], combatItems).ambiguities)
+        .toMatchObject([{ reason: "missing_item", itemId }]);
+    }
+    const result = replayParticipantInventory([event("ITEM_DESTROYED", 10, 9001),
+      event("ITEM_PURCHASED", 10, 9002), undo(20, 9002)], combatItems);
+    expect(result.ambiguities).toMatchObject([{ reason: "missing_item", itemId: 9001 }]);
+    expect(result.transactions.map((row) => row.goldDelta)).toEqual([2000, -2000]);
+    expect(result.transactions[0]?.consumedComponents).toEqual([]);
+    expect(result.finalBag).toEqual([]);
+    expect(replayParticipantInventory([event("ITEM_PURCHASED", 10, 9001)], combatItems)
+      .transactions[0]?.goldDelta).toBe(0);
+    expect(replayParticipantInventory([event("ITEM_DESTROYED", 10, 9001)], combatItems,
+      { freeItemIds: [9001] }).ambiguities).toEqual([]);
+    expect(replayParticipantInventory([event("ITEM_DESTROYED", 10, 3865)], combatItems,
+      { initialInventory: [3865] }).ambiguities).toEqual([]);
+  });
+
+  test("requires ownership when undoing a nonpurchasable combat item", () => {
+    const combatItems = new Map(items).set(9001, { ...item(9001, 1000), purchasable: false });
+    const missing = replayParticipantInventory([undo(10, 0, 9001)], combatItems);
+    expect(missing.ambiguities).toMatchObject([{ reason: "undo_mismatch" }]);
+    expect(missing.finalBag).toEqual([]);
+    const owned = replayParticipantInventory([event("ITEM_PURCHASED", 10, 9001),
+      { ...undo(20, 9001), goldGain: 0 }], combatItems);
+    expect(owned.ambiguities).toEqual([]);
+    expect(owned.finalBag).toEqual([]);
+  });
+
+  test("retains the undo stack after a gold mismatch and rejects a wrong sale refund", () => {
+    const purchase = replayParticipantInventory([event("ITEM_PURCHASED", 10, 1101),
+      { ...undo(20, 1101), goldGain: 400 }, { ...undo(30, 1101), goldGain: 450 }], liveItems);
+    expect(purchase.transactions.map((row) => row.goldDelta)).toEqual([450, -450]);
+    expect(purchase.finalBag).toEqual([]);
+    expect(purchase.ambiguities).toMatchObject([{ reason: "undo_mismatch", timestampMs: 20 }]);
+    const sale = replayParticipantInventory([event("ITEM_SOLD", 10, 1055),
+      { ...undo(20, 0, 1055), goldGain: -175 }], liveItems, { initialInventory: [1055] });
+    expect(sale.ambiguities).toMatchObject([{ reason: "undo_mismatch" }]);
+    expect(sale.finalBag).toEqual([]);
+    expect(sale.transactions.map((row) => row.goldDelta)).toEqual([-180]);
+  });
+
+  test("does not substitute unrelated empty-recipe combat items", () => {
+    const unrelated = new Map(items).set(1, { ...items.get(1)!, intoIds: [5] })
+      .set(8, { ...item(8, 350), intoIds: [5] });
+    expect(computeRemainingRecipeCost(5, [8], unrelated)).toMatchObject({
+      remainingCost: 1800, ownedComponentValue: 0, consumedComponents: [],
+    });
+  });
+
+  test("resolves transforms from recipe metadata rather than item identity", () => {
+    const catalog = new Map([
+      item(1, 350), { ...item(91, 1000, [1, 1]), intoIds: [93] },
+      { ...item(92, 1000, [1, 1]), intoIds: [93] }, item(93, 2000, [91]),
+    ].map((row) => [row.id, row]));
+    const transformed = replayParticipantInventory([event("ITEM_DESTROYED", 10, 91)], catalog, { initialInventory: [91] });
+    expect(transformed.finalBag).toEqual([92]);
+    expect(transformed.ambiguities).toEqual([]);
+    expect(replayParticipantInventory([event("ITEM_DESTROYED", 10, 92)], catalog,
+      { initialInventory: [92] }).finalBag).toEqual([]);
+    const ambiguous = new Map(catalog).set(94, { ...item(94, 1000, [1, 1]), intoIds: [93] });
+    expect(replayParticipantInventory([event("ITEM_DESTROYED", 10, 91)], ambiguous,
+      { initialInventory: [91] }).finalBag).toEqual([]);
+  });
+
+  test("can disable or replace the patch-specific quest and grant rules", () => {
+    const events = [event("ITEM_DESTROYED", 10, 1208), event("ITEM_PURCHASED", 20, 2055)];
+    expect(replayParticipantInventory(events, liveItems, { patchRules: {} }).transactions.at(-1)?.goldDelta).toBe(75);
+    expect(replayParticipantInventory(events, liveItems, { patchRules: { supportQuest: {
+      activeItemId: 1203, completedItemId: 1208, completionTags: ["GoldPer", "Vision"],
+      completedPurchaseCosts: { 2055: 25 },
+    } } }).transactions.at(-1)?.goldDelta).toBe(25);
+    expect(replayParticipantInventory([event("ITEM_DESTROYED", 10, 2010)], liveItems,
+      { patchRules: {} }).ambiguities).toMatchObject([{ reason: "missing_item" }]);
+  });
+
   test("uses Data Dragon sale values and signed Riot undo refunds, with legacy overrides", () => {
     const events = [event("ITEM_SOLD", 10, 1055), { ...undo(20, 0, 1055), goldGain: -180 },
       event("ITEM_SOLD", 30, 1055), event("ITEM_SOLD", 40, 2031), event("ITEM_SOLD", 50, 2055),
@@ -347,7 +427,10 @@ describe("Timeline-V5 engine items", () => {
       .transactions.map((row) => row.goldDelta)).toEqual([-5, 5]);
     expect(replayParticipantInventory([event("ITEM_SOLD", 10, 2010), undo(20, 0, 2010)], liveItems,
       { initialInventory: [2010] }).transactions.map((row) => row.goldDelta)).toEqual([-5, 5]);
-    expect(replayParticipantInventory([event("ITEM_PURCHASED", 10, 1101),
-      { ...undo(20, 1101), goldGain: 400 }], liveItems).transactions.at(-1)?.goldDelta).toBe(-400);
+    const mismatch = replayParticipantInventory([event("ITEM_PURCHASED", 10, 1101),
+      { ...undo(20, 1101), goldGain: 400 }], liveItems);
+    expect(mismatch.ambiguities).toMatchObject([{ reason: "undo_mismatch", timestampMs: 20 }]);
+    expect(mismatch.finalBag).toEqual([1101]);
+    expect(mismatch.transactions.map((row) => row.goldDelta)).toEqual([450]);
   });
 });
