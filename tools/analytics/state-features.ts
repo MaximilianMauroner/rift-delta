@@ -243,10 +243,7 @@ export function extractMinuteStateFrames(
     const minute = Math.round(frame.timestamp / MINUTE_MS);
     const offset = Math.abs(frame.timestamp - minute * MINUTE_MS);
     if (!Number.isFinite(offset) || minute < 2 || offset > MINUTE_TOLERANCE_MS) continue;
-    const previous = byMinute.get(minute);
-    if (!previous || offset < Math.abs(previous.timestamp - minute * MINUTE_MS)) {
-      byMinute.set(minute, frame);
-    }
+    if (!byMinute.has(minute)) byMinute.set(minute, frame);
   }
   const retained = [...byMinute.values()];
   if (retained.length === 0) return [];
