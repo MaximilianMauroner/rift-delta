@@ -1,3 +1,4 @@
+import { classifyDpsMatch } from "./ingestion/match-classification.ts";
 import { database, query } from "./db/client.ts";
 import {
   buildCompactProjection,
@@ -68,7 +69,9 @@ const manifests = await query<ArchiveManifestRow>(
 const staticDataCache = new Map<string, Awaited<ReturnType<typeof patchData>>>();
 let checked = 0;
 let sourceVerificationFailures = 0;
-let identityFailures = 0;
+let verifiedSourceCount = 0;
+let invalidSourceCount = 0;
+let excludedFromDpsCohortCount = 0;
 let countMismatches = 0;
 let checksumMissing = 0;
 let checksumMismatches = 0;
@@ -92,22 +95,29 @@ for (const manifest of manifests) {
     sourceVerificationFailures += 1;
     continue;
   }
-  const source = await readArchivedSource(manifest.object_key);
+  let source;
+  try {
+    source = await readArchivedSource(manifest.object_key);
+  } catch {
+    invalidSourceCount += 1;
+    continue;
+  }
   const matchId = sourceMatchIdentity(source);
   if (!matchId || matchId !== manifest.source_match_id) {
-    identityFailures += 1;
+    invalidSourceCount += 1;
     continue;
   }
   const match = source.match as AnyRecord;
   const timeline = source.timeline as AnyRecord;
   const participants = (match.info?.participants ?? []) as AnyRecord[];
-  if (
-    participants.length !== 10 ||
-    Number(match.info?.queueId ?? 420) !== 420 ||
-    Number(match.info?.gameDuration ?? 0) < 900 ||
-    !Array.isArray(timeline.info?.frames)
-  ) {
-    identityFailures += 1;
+  const classification = classifyDpsMatch(match.info);
+  if (classification === "invalid" || !Array.isArray(timeline.info?.frames)) {
+    invalidSourceCount += 1;
+    continue;
+  }
+  verifiedSourceCount += 1;
+  if (classification === "excluded-short") {
+    excludedFromDpsCohortCount += 1;
     continue;
   }
   const data = staticDataCache.get(manifest.patch) ?? (await patchData(manifest.patch));
@@ -185,6 +195,6 @@ for (const manifest of manifests) {
 }
 
 console.log(
-  `Archive rebuild ${dryRun ? "dry-run" : "apply"}: checked=${checked}, source_verification_failures=${sourceVerificationFailures}, identity_failures=${identityFailures}, count_mismatches=${countMismatches}, checksum_missing=${checksumMissing}, checksum_mismatches=${checksumMismatches}, applied=${applied}, expected_rows={levels:${expectedLevelRows},targets:${expectedTargetRows},scenarios:${expectedScenarioRows}}, current_rows={levels:${currentLevelRows},targets:${currentTargetRows},scenarios:${currentScenarioRows}}.`,
+  `Archive rebuild ${dryRun ? "dry-run" : "apply"}: checked=${checked}, source_verification_failures=${sourceVerificationFailures}, verified_sources=${verifiedSourceCount}, excluded_from_dps_cohort=${excludedFromDpsCohortCount}, invalid_sources=${invalidSourceCount}, count_mismatches=${countMismatches}, checksum_missing=${checksumMissing}, checksum_mismatches=${checksumMismatches}, applied=${applied}, expected_rows={levels:${expectedLevelRows},targets:${expectedTargetRows},scenarios:${expectedScenarioRows}}, current_rows={levels:${currentLevelRows},targets:${currentTargetRows},scenarios:${currentScenarioRows}}.`,
 );
 await database().end();

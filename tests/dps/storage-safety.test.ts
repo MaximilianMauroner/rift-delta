@@ -1,6 +1,13 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import {
   buildMatchArchive,
+  buildRankPollArchive,
+  compressRankPollArchive,
+  putVerifiedArchive,
+  putVerifiedRankPollArchive,
+  readArchivedRankPollSource,
+  RANK_POLL_SOURCE_SCHEMA_VERSION,
   compressArchive,
   inspectCompressedBytes,
   paginateArchivePages,
@@ -242,5 +249,80 @@ describe("compact hot projection", () => {
         "a".repeat(64),
       ),
     ).toEqual({ countMismatch: false, checksumMissing: false, checksumMismatch: false });
+  });
+});
+
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+describe("immutable archive uploads", () => {
+  function bucket(archive: ReturnType<typeof compressArchive> | ReturnType<typeof compressRankPollArchive>, putError?: unknown, corrupt = false) {
+    for (const key of ["BUCKET", "ENDPOINT", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY"]) {
+      vi.stubEnv(`DPS_ARCHIVE_${key}`, key === "ENDPOINT" ? "https://bucket.invalid" : "test");
+    }
+    return vi.spyOn(S3Client.prototype, "send").mockImplementation(async (command) => {
+      if (command instanceof PutObjectCommand) {
+        expect(command.input.IfNoneMatch).toBe("*");
+        expect(command.input.Metadata?.source_schema_version).toBe(archive.source.schemaVersion);
+        if (putError) throw putError;
+        return {};
+      }
+      if (command instanceof HeadObjectCommand) return {
+        ContentLength: archive.compressedBytes, ContentEncoding: "gzip",
+        Metadata: { sha256: archive.sha256, uncompressed_bytes: String(archive.uncompressedBytes), source_schema_version: archive.source.schemaVersion },
+      };
+      if (command instanceof GetObjectCommand) return {
+        Body: { transformToByteArray: async () => corrupt ? new Uint8Array(archive.compressedBytes) : archive.compressed },
+      };
+      throw new Error("Unexpected bucket command");
+    });
+  }
+
+  test("keeps match bytes identical after a crash and a changed clock", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-09-10"));
+    const first = compressArchive(buildMatchArchive({ info: { gameCreation: 123 } }, { info: { frames: [] } }));
+    vi.setSystemTime(new Date("2030-01-01"));
+    const retry = compressArchive(buildMatchArchive({ info: { gameCreation: 123 } }, { info: { frames: [] } }));
+    expect(first.sha256).toBe(retry.sha256);
+    expect(first.compressed).toEqual(retry.compressed);
+    expect(Object.keys(first.source)).toEqual(["schemaVersion", "match", "timeline"]);
+  });
+
+  test("roundtrips raw rank poll pages with their individual receipt times", async () => {
+    const source = buildRankPollArchive({ pollRunId: "run", platformRegion: "EUW1", queueType: "RANKED_SOLO_5x5", regime: "apex_full_ladder", pages: [
+      { tier: "MASTER", receivedAt: "2026-09-10T00:00:00.000Z", response: { entries: [] } },
+      { tier: "GRANDMASTER", receivedAt: "2026-09-10T00:01:00.000Z", response: { entries: [] } },
+    ] });
+    const archive = compressRankPollArchive(source);
+    bucket(archive);
+    const object = await putVerifiedRankPollArchive(archive);
+    expect(object.key).toBe(`rank-polls/region=EUW1/sha256=${archive.sha256}/rank-poll-source.json.gz`);
+    expect(await readArchivedRankPollSource(object.key)).toEqual(source);
+    expect(source.schemaVersion).toBe(RANK_POLL_SOURCE_SCHEMA_VERSION);
+  });
+
+  test.each([{ name: "PreconditionFailed" }, { $metadata: { httpStatusCode: 412 } }])("verifies the winning bytes after a conditional-put collision %s", async (failure) => {
+    const archive = compressArchive(buildMatchArchive({}, {}));
+    const send = bucket(archive, failure);
+    await expect(putVerifiedArchive(archive, { patch: "26.18", region: "EUW1" })).resolves.toMatchObject({ sha256: archive.sha256 });
+    expect(send.mock.calls.map(([command]) => command.constructor.name)).toEqual(["PutObjectCommand", "HeadObjectCommand", "GetObjectCommand"]);
+  });
+
+  test("rejects a collision whose winning object has different bytes despite matching metadata", async () => {
+    const archive = compressArchive(buildMatchArchive({}, {}));
+    bucket(archive, { name: "PreconditionFailed" }, true);
+    await expect(putVerifiedArchive(archive, { patch: "26.18", region: "EUW1" })).rejects.toThrow("verification failed");
+  });
+
+  test("propagates upload errors other than precondition failures", async () => {
+    const archive = compressArchive(buildMatchArchive({}, {}));
+    const send = bucket(archive, new Error("AccessDenied"));
+    await expect(putVerifiedArchive(archive, { patch: "26.18", region: "EUW1" })).rejects.toThrow("AccessDenied");
+    expect(send).toHaveBeenCalledTimes(1);
   });
 });
