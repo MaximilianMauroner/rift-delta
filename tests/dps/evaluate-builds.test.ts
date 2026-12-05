@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import {
   BUILD_EVIDENCE_SCHEMA_VERSION,
   NON_CAUSAL_DISCLAIMER,
-  SIMULATOR_RESIDUAL_LABEL,
+  SIMULATOR_COMPARISON_LABEL,
   SIMULATOR_UNSUPPORTED_REASON,
   computeSurvivalScalingCurve,
   computeYunaraSimulatorSummary,
@@ -370,11 +370,13 @@ describe("computeYunaraSimulatorSummary", () => {
     });
     expect(summary.status).toBe("compared");
     if (summary.status !== "compared") return;
-    expect(summary.label).toBe(SIMULATOR_RESIDUAL_LABEL);
+    expect(summary.label).toBe(SIMULATOR_COMPARISON_LABEL);
     expect(summary.label).not.toBe("tempo/utility signal");
     expect(summary.count).toBe(4);
     expect(summary.obsDelta).toBe(0.08);
+    expect(summary.obsDeltaUnit).toBe("win-probability-delta");
     expect(summary.simPredictedDelta).toBeCloseTo(summary.medianRelativeDelta / 100, 12);
+    expect(summary.simPredictedDeltaUnit).toBe("relative-damage-delta");
     expect(summary).not.toHaveProperty("shrunkResidual");
     expect(summary).not.toHaveProperty("shrinkage");
   });
@@ -500,7 +502,7 @@ describe("extracted evaluation inputs", () => {
       matchId: "lag-1",
       split: "test",
       treatmentArm: "A",
-      timestampMs: 15 * 60_000,
+      timestampMs: 15 * 60_000 + 20_000,
       laggedStateTimestampMs: 15 * 60_000,
       preDecisionCovariates: {
         currentGold: 880,
@@ -602,6 +604,130 @@ describe("extracted evaluation inputs", () => {
     expect(input.valueLagged10).toBeUndefined();
     expect(input.laggedCovariates).toBeUndefined();
     expect(input.covariates).toMatchObject({ ...row.preDecisionCovariates, stateValueAtDecision: expected });
+  });
+
+  test("scoreLaggedValues and extractedCheckpointToInput ignore jittered post-decision minute-5 frames", () => {
+    const goldIndex = MINUTE_STATE_FEATURE_NAMES.indexOf("teamGoldDiff");
+    const weights = Array<number>(MINUTE_STATE_FEATURE_NAMES.length).fill(0);
+    weights[goldIndex] = 0.0005;
+    const model: StateModelArtifact = { ...stubStateModel(), weights };
+    const minute4 = extractedFrame({
+      matchId: "jitter-1",
+      minute: 4,
+      split: "test",
+      teamGoldDiff: 200,
+      frameTimestampMs: 244_000,
+    });
+    const minute5 = extractedFrame({
+      matchId: "jitter-1",
+      minute: 5,
+      split: "test",
+      teamGoldDiff: 12_000,
+      frameTimestampMs: 304_000,
+    });
+    const row = extractedCheckpoint({
+      matchId: "jitter-1",
+      split: "test",
+      treatmentArm: "A",
+      timestampMs: 302_000,
+      goldAnchorTimestampMs: 244_000,
+      laggedStateTimestampMs: 244_000,
+      teamId: 100,
+    });
+    const expectedMinute4 = scoreStateModel(model, minute4);
+    const expectedMinute5 = scoreStateModel(model, minute5);
+    expect(expectedMinute4).not.toBeCloseTo(expectedMinute5, 6);
+
+    const scored = scoreLaggedValues(row, [minute4, minute5], model);
+    const input = extractedCheckpointToInput(row, new Map([["jitter-1", [minute4, minute5]]]), model);
+    const covariates = input.covariates as Record<string, number> | undefined;
+    expect(scored.valueAtDecision).toBe(expectedMinute4);
+    expect(scored.valueAtDecision).not.toBe(expectedMinute5);
+    expect(input.valueAtDecision).toBe(expectedMinute4);
+    expect(covariates?.stateValueAtDecision).toBe(expectedMinute4);
+    expect(covariates?.stateValueAtDecision).not.toBe(expectedMinute5);
+
+    const truncatedInput = extractedCheckpointToInput(row, new Map([["jitter-1", [minute4]]]), model);
+    const truncatedCovariates = truncatedInput.covariates as Record<string, number> | undefined;
+    expect(truncatedInput.valueAtDecision).toBe(input.valueAtDecision);
+    expect(truncatedCovariates?.stateValueAtDecision).toBe(covariates?.stateValueAtDecision);
+  });
+
+  test("evaluateFromExtractedDataset rejects v1 manifests and v2 frames with invalid duration or timestamp", async () => {
+    const validFrames = [extractedFrame({ matchId: "m1", minute: 10, split: "test" })];
+    const checkpoints = [extractedCheckpoint({ matchId: "m1", split: "test", treatmentArm: "A" })];
+    const evalOptions = { permutations: 2, kFolds: 2, evaluatedAt: "2026-12-05T00:00:00.000Z" };
+
+    const v1Manifest = {
+      ...extractedManifest(validFrames, checkpoints),
+      schemaVersion: "rift-delta-dataset-v1",
+    } as unknown as DatasetManifest;
+    await expect(
+      evaluateFromExtractedDataset(
+        { frames: validFrames, checkpoints, manifest: v1Manifest },
+        stubStateModel(),
+        [YUNARA_FORK],
+        evalOptions,
+      ),
+    ).rejects.toThrow(/rift-delta-dataset-v1.*incompatible with rift-delta-dataset-v2/);
+
+    const zeroDurationFrames = [
+      extractedFrame({ matchId: "m1", minute: 10, split: "test", gameDurationMinutes: 0 }),
+    ];
+    await expect(
+      evaluateFromExtractedDataset(
+        { frames: zeroDurationFrames, checkpoints, manifest: extractedManifest(zeroDurationFrames, checkpoints) },
+        stubStateModel(),
+        [YUNARA_FORK],
+        evalOptions,
+      ),
+    ).rejects.toThrow(/invalid gameDurationMinutes/);
+
+    const missingDurationFrames = [
+      extractedFrame({
+        matchId: "m1",
+        minute: 10,
+        split: "test",
+        gameDurationMinutes: undefined as unknown as number,
+      }),
+    ];
+    await expect(
+      evaluateFromExtractedDataset(
+        { frames: missingDurationFrames, checkpoints, manifest: extractedManifest(missingDurationFrames, checkpoints) },
+        stubStateModel(),
+        [YUNARA_FORK],
+        evalOptions,
+      ),
+    ).rejects.toThrow(/invalid gameDurationMinutes/);
+
+    const negativeTimestampFrames = [
+      extractedFrame({ matchId: "m1", minute: 10, split: "test", frameTimestampMs: -1 }),
+    ];
+    await expect(
+      evaluateFromExtractedDataset(
+        { frames: negativeTimestampFrames, checkpoints, manifest: extractedManifest(negativeTimestampFrames, checkpoints) },
+        stubStateModel(),
+        [YUNARA_FORK],
+        evalOptions,
+      ),
+    ).rejects.toThrow(/invalid frameTimestampMs/);
+
+    const missingTimestampFrames = [
+      extractedFrame({
+        matchId: "m1",
+        minute: 10,
+        split: "test",
+        frameTimestampMs: undefined as unknown as number,
+      }),
+    ];
+    await expect(
+      evaluateFromExtractedDataset(
+        { frames: missingTimestampFrames, checkpoints, manifest: extractedManifest(missingTimestampFrames, checkpoints) },
+        stubStateModel(),
+        [YUNARA_FORK],
+        evalOptions,
+      ),
+    ).rejects.toThrow(/invalid frameTimestampMs/);
   });
 });
 
@@ -723,6 +849,7 @@ function extractedFrame(
     observedLobbyRank: emptyObservedLobbyRank(),
     samplingRegime: "apex_full_ladder",
     gameDurationMinutes: 30,
+    frameTimestampMs: overrides.minute * 60_000,
     ...overrides,
   };
 }
@@ -746,7 +873,7 @@ function extractedCheckpoint(
     participantId: 4,
     patch: "16.23",
     gameCreation: 1,
-    timestampMs: 15 * 60_000,
+    timestampMs: 15 * 60_000 + 20_000,
     goldAnchorTimestampMs: 14 * 60_000,
     eligible: true,
     exclusionReasons: [],

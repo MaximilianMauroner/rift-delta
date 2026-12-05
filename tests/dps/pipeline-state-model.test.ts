@@ -14,7 +14,9 @@ import {
   tierDivisionLpToIndex,
   type DatasetSplit,
   type ExtractedMinuteFrameRecord,
+  type StateModelArtifact,
 } from "../../tools/analytics/dataset-schema.ts";
+import { extractedCheckpointToInput, scoreLaggedValues } from "../../tools/analytics/evaluate-builds.ts";
 import {
   assignTimeForwardMatchSplits,
   computeObservedLobbyRank,
@@ -32,7 +34,7 @@ import {
   vectorizeMinuteStateFrame,
 } from "../../tools/analytics/train-state-model.ts";
 import { applySmoothMinuteCalibrator, evaluateCalibrationSlices, swapTeamPerspective } from "../../tools/analytics/state-features.ts";
-import { verifyFutureTruncationInvariance } from "../../tools/dps/audit-decision-opportunities.ts";
+import { truncateTimeline, verifyFutureTruncationInvariance } from "../../tools/dps/audit-decision-opportunities.ts";
 import type { RankSnapshot } from "../../scripts/dps/ingestion/rank-snapshots.ts";
 import type { StaticItemShape } from "../../src/domains/dps/observed-items.ts";
 import type { RiotItemEvent, TimelineFrame } from "../../src/domains/dps/observation-types.ts";
@@ -223,7 +225,71 @@ describe("extraction provenance regressions", () => {
       { archives: [noDuration], items: ITEMS, forks: [FORK] },
       { patch: "16.23", createdAt: "2026-09-12T00:00:00.000Z" },
     );
-    expect(fallback.frames.every((frame) => frame.gameDurationMinutes === 250_000 / 60_000)).toBe(true);
+    expect(fallback.frames).toHaveLength(0);
+    expect(fallback.checkpoints).toHaveLength(0);
+  });
+
+  test("excludes post-decision jittered minute-5 frames from laggedStateTimestampMs and stateValueAtDecision", async () => {
+    const matchId = "EUW1_JITTER_001";
+    const timeline = jitteredTimelineFor(matchId, true, "A");
+    const archive: OfflineArchiveRecord = {
+      match: rankedMatch(matchId, 0, true, false),
+      timeline,
+      patch: "16.23",
+      samplingRegime: "apex_full_ladder",
+    };
+    const dataset = await extractOfflineDataset(
+      { archives: [archive], items: ITEMS, forks: [FORK] },
+      { patch: "16.23", createdAt: "2026-09-12T00:00:00.000Z" },
+    );
+    expect(dataset.manifest.truncationInvariancePassed).toBe(true);
+    const minute4 = dataset.frames.find((frame) => frame.minute === 4);
+    const minute5 = dataset.frames.find((frame) => frame.minute === 5);
+    expect(minute4?.frameTimestampMs).toBe(244_000);
+    expect(minute5?.frameTimestampMs).toBe(304_000);
+
+    const checkpoint = dataset.checkpoints.find((row) => row.matchId === matchId && row.participantId === 4);
+    expect(checkpoint).toBeDefined();
+    expect(checkpoint?.eligible).toBe(true);
+    expect(checkpoint?.timestampMs).toBe(302_000);
+    expect(checkpoint?.laggedStateTimestampMs).toBe(244_000);
+    expect(checkpoint?.laggedStateTimestampMs).not.toBe(304_000);
+
+    const model = teamGoldStateModel();
+    const scoreMinute4 = scoreStateModel(model, minute4!);
+    const scoreMinute5 = scoreStateModel(model, minute5!);
+    expect(scoreMinute4).not.toBeCloseTo(scoreMinute5, 6);
+
+    const scored = scoreLaggedValues(checkpoint!, dataset.frames, model);
+    const input = extractedCheckpointToInput(checkpoint!, new Map([[matchId, dataset.frames]]), model);
+    const covariates = input.covariates as Record<string, number> | undefined;
+    expect(scored.valueAtDecision).toBe(scoreMinute4);
+    expect(scored.valueAtDecision).not.toBe(scoreMinute5);
+    expect(input.valueAtDecision).toBe(scoreMinute4);
+    expect(covariates?.stateValueAtDecision).toBe(scoreMinute4);
+    expect(covariates?.stateValueAtDecision).not.toBe(scoreMinute5);
+
+    const truncatedArchive: OfflineArchiveRecord = {
+      ...archive,
+      timeline: truncateTimeline(timeline, 302_000),
+    };
+    const truncated = await extractOfflineDataset(
+      { archives: [truncatedArchive], items: ITEMS, forks: [FORK] },
+      { patch: "16.23", createdAt: "2026-09-12T00:00:00.000Z" },
+    );
+    expect(truncated.manifest.truncationInvariancePassed).toBe(true);
+    expect(truncated.frames.every((frame) => frame.frameTimestampMs < 302_000)).toBe(true);
+    const truncatedCheckpoint = truncated.checkpoints.find((row) => row.matchId === matchId && row.participantId === 4);
+    expect(truncatedCheckpoint).toBeDefined();
+    expect(truncatedCheckpoint?.laggedStateTimestampMs).toBe(checkpoint?.laggedStateTimestampMs);
+    const truncatedInput = extractedCheckpointToInput(
+      truncatedCheckpoint!,
+      new Map([[matchId, truncated.frames]]),
+      model,
+    );
+    const truncatedCovariates = truncatedInput.covariates as Record<string, number> | undefined;
+    expect(truncatedInput.valueAtDecision).toBe(input.valueAtDecision);
+    expect(truncatedCovariates?.stateValueAtDecision).toBe(covariates?.stateValueAtDecision);
   });
 
   test("marks ambiguous shop purchases ineligible and lists the ambiguity as an exclusion", async () => {
@@ -563,6 +629,103 @@ function timelineFor(matchId: string, blueWins: boolean, choice: "A" | "B") {
           }),
         ),
       })),
+    },
+  };
+}
+
+function jitteredTimelineFor(matchId: string, blueWins: boolean, choice: "A" | "B") {
+  const firstPrice = choice === "A" ? 1800 : 2300;
+  const events: RiotItemEvent[] = [
+    event("ITEM_PURCHASED", 10_000, 10, 4),
+    event("ITEM_PURCHASED", 20_000, 1, 4),
+    event("ITEM_PURCHASED", 20_000, 2, 4),
+    event("ITEM_DESTROYED", 302_000, 1, 4),
+    event("ITEM_DESTROYED", 302_000, 2, 4),
+    event("ITEM_PURCHASED", 302_000, choice === "A" ? 20 : 21, 4),
+  ];
+  const timestamps = [0, 60_000, 120_000, 180_000, 244_000, 304_000, 364_000];
+  return {
+    metadata: { matchId },
+    info: {
+      frameInterval: 60_000,
+      frames: timestamps.map((timestamp, frameIndex): TimelineFrame => {
+        const previousTimestamp = frameIndex === 0 ? -1 : timestamps[frameIndex - 1]!;
+        return {
+          timestamp,
+          events: events.filter((row) => row.timestamp > previousTimestamp && row.timestamp <= timestamp),
+          participantFrames: Object.fromEntries(
+            Array.from({ length: 10 }, (_, offset) => {
+              const id = offset + 1;
+              const blue = id <= 5;
+              const lead = blue === blueWins;
+              if (id === 4) {
+                const earned = timestamp === 0 ? 500 : 5800;
+                const spent = timestamp === 0 ? 0 : 3200 + (timestamp >= 304_000 ? firstPrice : 0);
+                return [String(id), {
+                  participantId: id,
+                  level: 10,
+                  xp: 6000,
+                  totalGold: earned,
+                  currentGold: earned - spent,
+                  minionsKilled: 80,
+                  jungleMinionsKilled: 0,
+                  position: { x: 1200, y: 1200 },
+                  championStats: { healthMax: 1600, armor: 60, magicResist: 40, attackDamage: 90, abilityPower: 10, abilityHaste: 10 },
+                }];
+              }
+              // Post-decision gold swing at 304_000 ms so minute-4 and minute-5 score differently.
+              const postDecisionSwing = id === 1 && timestamp >= 304_000 ? 12_000 : 0;
+              return [String(id), {
+                participantId: id,
+                level: lead ? 9 : 7,
+                xp: lead ? 5000 : 3000,
+                totalGold: (lead ? 4200 : 1600) + postDecisionSwing,
+                currentGold: 300,
+                minionsKilled: lead ? 70 : 40,
+                jungleMinionsKilled: 0,
+                position: { x: blue ? 800 : 14000, y: blue ? 800 : 14000 },
+                championStats: {
+                  healthMax: lead ? 1600 : 1400,
+                  armor: 50,
+                  magicResist: 32,
+                  attackDamage: lead ? 90 : 70,
+                  abilityPower: 20,
+                  abilityHaste: 10,
+                },
+              }];
+            }),
+          ),
+        };
+      }),
+    },
+  };
+}
+
+function teamGoldStateModel(): StateModelArtifact {
+  const n = MINUTE_STATE_FEATURE_NAMES.length;
+  const weights = Array<number>(n).fill(0);
+  const goldIndex = MINUTE_STATE_FEATURE_NAMES.indexOf("teamGoldDiff");
+  if (goldIndex < 0) throw new Error("teamGoldDiff missing from MINUTE_STATE_FEATURE_NAMES");
+  weights[goldIndex] = 0.0005;
+  return {
+    schemaVersion: STATE_MODEL_ARTIFACT_VERSION,
+    modelFamily: "regularized-logistic-v1",
+    modelConfigHash: "jitter-test-model",
+    datasetSchemaVersion: DATASET_SCHEMA_VERSION,
+    trainedPatch: "16.23",
+    featureNames: [...MINUTE_STATE_FEATURE_NAMES],
+    standardization: { means: Array<number>(n).fill(0), stds: Array<number>(n).fill(1) },
+    weights,
+    bias: 0,
+    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1 },
+    evaluation: {
+      overall: { logLoss: 0, brier: 0, ece: 0, n: 0 },
+      slices: [],
+      maxAntisymmetryError: 0,
+      maxMinuteBoundaryJump: 0,
+      trainMatchCount: 0,
+      calibrateMatchCount: 0,
+      testMatchCount: 0,
     },
   };
 }

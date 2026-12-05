@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 import {
   DATASET_SCHEMA_VERSION,
   STATE_MODEL_ARTIFACT_VERSION,
+  validateExtractedDataset,
+  type DatasetManifest,
   type ExtractedMinuteFrameRecord,
   type FeatureStandardization,
   type StateModelArtifact,
@@ -203,9 +205,11 @@ export function scoreStateModel(
 export async function runTrainStateModelCli(args: readonly string[]): Promise<void> {
   const parsed = parseTrainCliArgs(args);
   const frames = await readNdjson<ExtractedMinuteFrameRecord>(resolve(parsed.dataset, "minute_frames.ndjson"));
-  const manifest = await readJsonIfPresent<{ patch?: string }>(resolve(parsed.dataset, "dataset-manifest.json"));
+  const manifest = await readJsonIfPresent<DatasetManifest>(resolve(parsed.dataset, "dataset-manifest.json"));
+  if (!manifest) throw new Error(`Dataset manifest dataset-manifest.json is missing in ${parsed.dataset}`);
+  validateExtractedDataset(manifest, frames);
   const artifact = trainStateModel(frames, {
-    trainedPatch: parsed.patch ?? manifest?.patch,
+    trainedPatch: parsed.patch ?? manifest.patch,
     lambda: parsed.lambda,
   });
   await mkdir(dirname(parsed.out), { recursive: true });
@@ -246,6 +250,7 @@ function augmentTrainFrames(train: readonly ExtractedMinuteFrameRecord[]): Extra
       observedLobbyRank: frame.observedLobbyRank,
       samplingRegime: frame.samplingRegime,
       gameDurationMinutes: frame.gameDurationMinutes,
+      frameTimestampMs: frame.frameTimestampMs,
     });
   }
   return rows;

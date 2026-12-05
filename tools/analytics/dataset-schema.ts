@@ -1,7 +1,7 @@
 import type { CalibrationSlice, MetricSummary, MinuteStateFrame, SmoothMinuteCalibrator } from "./state-features.ts";
 import type { SamplingRegime } from "../../scripts/dps/ingestion/seed-sampling.ts";
 
-export const DATASET_SCHEMA_VERSION = "rift-delta-dataset-v1";
+export const DATASET_SCHEMA_VERSION = "rift-delta-dataset-v2";
 export const DATASET_EXTRACTOR_VERSION = "archive-dataset-extractor-v1";
 export const STATE_MODEL_ARTIFACT_VERSION = "state-model-v1";
 
@@ -44,6 +44,7 @@ export interface ExtractedMinuteFrameRecord extends MinuteStateFrame {
   observedLobbyRank: ObservedLobbyRankSummary;
   samplingRegime: DatasetSamplingRegime;
   gameDurationMinutes: number;
+  frameTimestampMs: number;
 }
 
 export interface ExtractedDecisionCheckpointRecord {
@@ -169,6 +170,30 @@ export function emptySplitCounts(): Record<DatasetSplit, number> {
 
 export function emptyObservedLobbyRank(): ObservedLobbyRankSummary {
   return { ...EMPTY_OBSERVED_LOBBY_RANK };
+}
+
+/** Fail closed on manifests or minute frames that do not satisfy the current dataset schema. */
+export function validateExtractedDataset(
+  manifest: Pick<DatasetManifest, "schemaVersion">,
+  frames: readonly ExtractedMinuteFrameRecord[],
+): void {
+  if (manifest.schemaVersion !== DATASET_SCHEMA_VERSION) {
+    throw new Error(
+      `Dataset schema version ${JSON.stringify(manifest.schemaVersion)} is incompatible with ${DATASET_SCHEMA_VERSION}`,
+    );
+  }
+  for (const frame of frames) {
+    if (!(Number.isFinite(frame.gameDurationMinutes) && frame.gameDurationMinutes > 0)) {
+      throw new Error(
+        `Minute frame ${frame.matchId}:${frame.minute} has invalid gameDurationMinutes ${JSON.stringify(frame.gameDurationMinutes)}`,
+      );
+    }
+    if (!(Number.isFinite(frame.frameTimestampMs) && frame.frameTimestampMs >= 0)) {
+      throw new Error(
+        `Minute frame ${frame.matchId}:${frame.minute} has invalid frameTimestampMs ${JSON.stringify(frame.frameTimestampMs)}`,
+      );
+    }
+  }
 }
 
 /** Stable fork identity shared by the extractor (checkpoint rows) and the evaluator (fork specs). */

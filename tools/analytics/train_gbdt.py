@@ -17,7 +17,7 @@ try:
 except ImportError:
     raise SystemExit("Install NumPy with: pip install -r tools/analytics/requirements-ml.txt") from None
 
-DATASET_SCHEMA_VERSION = "rift-delta-dataset-v1"
+DATASET_SCHEMA_VERSION = "rift-delta-dataset-v2"
 STATE_MODEL_ARTIFACT_VERSION = "state-model-v1"
 INSTALL_HINT = "Install LightGBM with: pip install -r tools/analytics/requirements-ml.txt"
 CATBOOST_HINT = "Install CatBoost with: pip install -r tools/analytics/requirements-ml.txt"
@@ -170,7 +170,13 @@ def main(argv: list[str] | None = None) -> int:
 
     dataset_dir = Path(args.dataset)
     frames = read_ndjson(dataset_dir / "minute_frames.ndjson")
-    manifest = read_json(dataset_dir / "dataset-manifest.json") if (dataset_dir / "dataset-manifest.json").exists() else {}
+    manifest_path = dataset_dir / "dataset-manifest.json"
+    manifest = read_json(manifest_path) if manifest_path.exists() else {}
+    if manifest.get("schemaVersion") != DATASET_SCHEMA_VERSION:
+        raise SystemExit(
+            f"Dataset schema version {manifest.get('schemaVersion')!r} is incompatible with {DATASET_SCHEMA_VERSION!r}"
+        )
+    validate_frames(frames)
     trained_patch = args.patch or manifest.get("patch") or majority_patch(frames)
     train = [frame for frame in frames if frame.get("split") == "train"]
     calibrate = [frame for frame in frames if frame.get("split") == "calibrate"]
@@ -604,6 +610,22 @@ def clone_with_minute(frame: dict, minute: float) -> dict:
     cloned = dict(frame)
     cloned["minute"] = minute
     return cloned
+
+
+def validate_frames(frames: list[dict]) -> None:
+    """Fail closed on minute frames that do not satisfy the current dataset schema."""
+    for frame in frames:
+        label = f"{frame.get('matchId')}:{frame.get('minute')}"
+        duration = frame.get("gameDurationMinutes")
+        if not (is_finite_number(duration) and duration > 0):
+            raise SystemExit(f"Minute frame {label} has invalid gameDurationMinutes {duration!r}")
+        timestamp = frame.get("frameTimestampMs")
+        if not (is_finite_number(timestamp) and timestamp >= 0):
+            raise SystemExit(f"Minute frame {label} has invalid frameTimestampMs {timestamp!r}")
+
+
+def is_finite_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def unique_matches(frames: list[dict]) -> int:

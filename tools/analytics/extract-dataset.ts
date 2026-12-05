@@ -35,6 +35,7 @@ import {
 import { extractMinuteStateFrames, type MatchV5, type TimelineV5 } from "./state-features.ts";
 
 const MINUTE_MS = 60_000;
+const MINUTE_TOLERANCE_MS = 5_000;
 const DEFAULT_TRAIN = 0.65;
 const DEFAULT_CALIBRATE = 0.15;
 const DEFAULT_TEST = 0.20;
@@ -228,8 +229,15 @@ export async function extractOfflineDataset(
       archive.gameCreation,
     );
     const minuteFrames = extractMinuteStateFrames(archive.match as MatchV5, archive.timeline);
-    const gameDurationMinutes = matchDurationMinutes(archive.match, archive.timeline);
+    const frameTimestampMsByMinute = timelineFrameTimestampMsByMinute(archive.timeline);
+    const gameDurationMinutes = matchDurationMinutes(archive.match);
+    const timestampedMinutes: Array<{ minute: number; frameTimestampMs: number }> = [];
     for (const frame of minuteFrames) {
+      const frameTimestampMs = frameTimestampMsByMinute.get(frame.minute);
+      if (frameTimestampMs === undefined) {
+        throw new Error(`No timeline frame matches extracted minute ${frame.minute} for ${archive.matchId}`);
+      }
+      timestampedMinutes.push({ minute: frame.minute, frameTimestampMs });
       frames.push({
         ...frame,
         patch: archive.patch,
@@ -238,6 +246,7 @@ export async function extractOfflineDataset(
         observedLobbyRank,
         samplingRegime: archive.samplingRegime,
         gameDurationMinutes,
+        frameTimestampMs,
       });
     }
     for (const fork of inputs.forks) {
@@ -259,7 +268,6 @@ export async function extractOfflineDataset(
           (row) => row.participantId === opportunity.preDecision.participantId,
         );
         const puuid = participant?.puuid ?? "";
-        const lagged = latestLaggedMinute(minuteFrames, opportunity.preDecision.timestampMs);
         checkpoints.push({
           forkId,
           championId: opportunity.preDecision.championId,
@@ -282,7 +290,7 @@ export async function extractOfflineDataset(
           win: opportunity.matchOutcome === "win" ? 1 : 0,
           nextMatchWin: nextMatchWinFor(playerMatches.get(puuid), archive.gameCreation),
           preDecisionCovariates: preDecisionCovariates(opportunity),
-          laggedStateTimestampMs: lagged ?? opportunity.preDecision.goldAnchorTimestampMs,
+          laggedStateTimestampMs: latestLaggedMinute(timestampedMinutes, opportunity.preDecision.timestampMs),
           observedLobbyRank,
         });
       }
@@ -501,17 +509,43 @@ function preDecisionCovariates(opportunity: AuditedOpportunity): Record<string, 
   };
 }
 
-function matchDurationMinutes(match: DatasetMatch, timeline: TimelineV5): number {
+function matchDurationMinutes(match: DatasetMatch): number {
   const seconds = Number(match.info.gameDuration);
-  if (Number.isFinite(seconds) && seconds > 0) return seconds / 60;
-  return (timeline.info.frames.at(-1)?.timestamp ?? 0) / MINUTE_MS;
+  if (!(Number.isFinite(seconds) && seconds > 0)) {
+    throw new Error(`Match ${match.metadata?.matchId ?? ""} has invalid gameDuration ${JSON.stringify(match.info.gameDuration)}`);
+  }
+  return seconds / 60;
 }
 
-function latestLaggedMinute(frames: Array<{ minute: number }>, timestampMs: number): number | null {
+/**
+ * Actual source-timeline timestamp for each extracted minute frame, mirroring the
+ * selection in extractMinuteStateFrames (non-terminal frames within the ±5s tolerance,
+ * closest to the minute boundary). Minute labels can jitter across decision timestamps,
+ * so lagged-state selection must use these actual timestamps.
+ */
+function timelineFrameTimestampMsByMinute(timeline: TimelineV5): Map<number, number> {
+  const frames = [...(timeline.info?.frames ?? [])].sort((left, right) => left.timestamp - right.timestamp);
+  const byMinute = new Map<number, number>();
+  for (const frame of frames.slice(0, -1)) {
+    const minute = Math.round(frame.timestamp / MINUTE_MS);
+    const offset = Math.abs(frame.timestamp - minute * MINUTE_MS);
+    if (!Number.isFinite(offset) || minute < 2 || offset > MINUTE_TOLERANCE_MS) continue;
+    const previous = byMinute.get(minute);
+    if (previous === undefined || offset < Math.abs(previous - minute * MINUTE_MS)) {
+      byMinute.set(minute, frame.timestamp);
+    }
+  }
+  return byMinute;
+}
+
+function latestLaggedMinute(
+  frames: ReadonlyArray<{ minute: number; frameTimestampMs: number }>,
+  timestampMs: number,
+): number | null {
   let latest: number | null = null;
   for (const frame of frames) {
-    const frameMs = frame.minute * MINUTE_MS;
-    if (frameMs < timestampMs && (latest === null || frameMs > latest)) latest = frameMs;
+    if (!(frame.frameTimestampMs < timestampMs)) continue;
+    if (latest === null || frame.frameTimestampMs > latest) latest = frame.frameTimestampMs;
   }
   return latest;
 }

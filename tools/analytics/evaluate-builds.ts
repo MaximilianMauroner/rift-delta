@@ -17,6 +17,7 @@ import {
 } from "./causal-ato.ts";
 import {
   datasetForkId,
+  validateExtractedDataset,
   type DatasetManifest,
   type DatasetSplit,
   type ExtractedDecisionCheckpointRecord,
@@ -46,7 +47,7 @@ export const DEFAULT_PLANTED_TAU = 0.04;
 export const DEFAULT_COST_DELAY_GOLD = 400;
 export const DEFAULT_PERMUTATIONS = 24;
 export const SIMULATOR_UNSUPPORTED_REASON = "Mechanistic simulator currently models Yunara only";
-export const SIMULATOR_RESIDUAL_LABEL = "unexplained-by-simulator" as const;
+export const SIMULATOR_COMPARISON_LABEL = "mechanistic-vs-observed-comparison" as const;
 
 const Z95 = 1.95996398454;
 const MINUTE_MS = 60_000;
@@ -256,9 +257,11 @@ export type SimulatorComparisonSummary =
   | { status: "unavailable"; reason: string }
   | {
       status: "compared";
-      label: typeof SIMULATOR_RESIDUAL_LABEL;
+      label: typeof SIMULATOR_COMPARISON_LABEL;
       obsDelta: number;
+      obsDeltaUnit: "win-probability-delta";
       simPredictedDelta: number;
+      simPredictedDeltaUnit: "relative-damage-delta" | "relative-ttk-delta";
       metric: "damage" | "ttk";
       count: number;
       medianRelativeDelta: number;
@@ -590,6 +593,7 @@ export async function evaluateFromExtractedDataset(
   const inputs = typeof datasetDirOrInputs === "string"
     ? await readExtractedDataset(datasetDirOrInputs)
     : datasetDirOrInputs;
+  validateExtractedDataset(inputs.manifest, inputs.frames);
   const model = typeof stateModelArtifact === "string"
     ? await readJsonFile<StateModelArtifact>(stateModelArtifact)
     : stateModelArtifact;
@@ -794,9 +798,11 @@ export function computeYunaraSimulatorSummary(
   const simPredictedDelta = comparison.medianRelativeDelta / 100;
   return {
     status: "compared",
-    label: SIMULATOR_RESIDUAL_LABEL,
+    label: SIMULATOR_COMPARISON_LABEL,
     obsDelta,
+    obsDeltaUnit: "win-probability-delta",
     simPredictedDelta,
+    simPredictedDeltaUnit: metric === "ttk" ? "relative-ttk-delta" : "relative-damage-delta",
     metric,
     count: comparison.count,
     medianRelativeDelta: comparison.medianRelativeDelta,
@@ -1334,12 +1340,16 @@ export function scoreLaggedValues(
 } {
   const laggedMs = row.laggedStateTimestampMs;
   if (laggedMs === null || !Number.isFinite(laggedMs)) return {};
-  const tMinus = Math.round(laggedMs / MINUTE_MS);
-  const atDecision = matchFrames.find((frame) => frame.minute === tMinus);
-  const lagged10 = matchFrames.find((frame) => frame.minute === tMinus - 10);
-  const decision = atDecision
-    ? { valueAtDecision: scoreStateModel(model, perspectiveFrame(atDecision, row)) }
-    : {};
+  // Strict pre-decision ordering on actual frame timestamps: a minute frame whose
+  // jittered timestamp lands after the decision can never become the decision state.
+  const preDecision = matchFrames.filter((frame) => frame.frameTimestampMs < row.timestampMs);
+  const atDecision = preDecision.find((frame) => frame.frameTimestampMs === laggedMs)
+    ?? latestFrameAtOrBefore(preDecision, laggedMs);
+  if (!atDecision) return {};
+  const decision = { valueAtDecision: scoreStateModel(model, perspectiveFrame(atDecision, row)) };
+  const lagged10 = preDecision.find(
+    (frame) => frame.minute === atDecision.minute - 10 && frame.frameTimestampMs < atDecision.frameTimestampMs,
+  );
   if (!lagged10) return decision;
   const laggedFrame = perspectiveFrame(lagged10, row);
   const valueLagged10 = scoreStateModel(model, laggedFrame);
@@ -1348,6 +1358,18 @@ export function scoreLaggedValues(
     valueLagged10,
     laggedCovariates: laggedCovariatesFromMinuteFrame(laggedFrame, valueLagged10),
   };
+}
+
+function latestFrameAtOrBefore(
+  frames: readonly ExtractedMinuteFrameRecord[],
+  laggedMs: number,
+): ExtractedMinuteFrameRecord | undefined {
+  let best: ExtractedMinuteFrameRecord | undefined;
+  for (const frame of frames) {
+    if (frame.frameTimestampMs > laggedMs) continue;
+    if (!best || frame.frameTimestampMs > best.frameTimestampMs) best = frame;
+  }
+  return best;
 }
 
 export function laggedCovariatesFromMinuteFrame(
@@ -1400,6 +1422,7 @@ function perspectiveFrame(
     observedLobbyRank: frame.observedLobbyRank,
     samplingRegime: frame.samplingRegime,
     gameDurationMinutes: frame.gameDurationMinutes,
+    frameTimestampMs: frame.frameTimestampMs,
   };
 }
 
