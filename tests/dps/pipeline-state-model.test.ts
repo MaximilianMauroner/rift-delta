@@ -292,6 +292,75 @@ describe("extraction provenance regressions", () => {
     expect(truncatedCovariates?.stateValueAtDecision).toBe(covariates?.stateValueAtDecision);
   });
 
+  test("retains the earliest qualifying minute-5 frame across competing timestamps for prefix stability", async () => {
+    const matchId = "EUW1_COMPETING_M5_001";
+    const timeline = competingMinute5TimelineFor(matchId, true, "A");
+    const archive: OfflineArchiveRecord = {
+      match: rankedMatch(matchId, 0, true, false),
+      timeline,
+      patch: "16.23",
+      samplingRegime: "apex_full_ladder",
+    };
+    const dataset = await extractOfflineDataset(
+      { archives: [archive], items: ITEMS, forks: [FORK] },
+      { patch: "16.23", createdAt: "2026-09-12T00:00:00.000Z" },
+    );
+    expect(dataset.manifest.truncationInvariancePassed).toBe(true);
+    const minute4 = dataset.frames.find((frame) => frame.minute === 4);
+    const minute5 = dataset.frames.find((frame) => frame.minute === 5);
+    expect(minute4?.frameTimestampMs).toBe(240_000);
+    expect(minute5?.frameTimestampMs).toBe(296_000);
+    expect(minute5?.frameTimestampMs).not.toBe(300_000);
+
+    const checkpoint = dataset.checkpoints.find((row) => row.matchId === matchId && row.participantId === 4);
+    expect(checkpoint).toBeDefined();
+    expect(checkpoint?.timestampMs).toBe(298_000);
+    expect(checkpoint?.laggedStateTimestampMs).toBe(296_000);
+
+    const model = teamGoldStateModel();
+    const scoreMinute4 = scoreStateModel(model, minute4!);
+    const scoreMinute5 = scoreStateModel(model, minute5!);
+    const scoreCompeting300 = scoreStateModel(model, {
+      ...minute5!,
+      teamGoldDiff: minute5!.teamGoldDiff + 12_000,
+    });
+    expect(scoreMinute5).not.toBeCloseTo(scoreMinute4, 6);
+    expect(scoreMinute5).not.toBeCloseTo(scoreCompeting300, 6);
+
+    const scored = scoreLaggedValues(checkpoint!, dataset.frames, model);
+    const input = extractedCheckpointToInput(checkpoint!, new Map([[matchId, dataset.frames]]), model);
+    const covariates = input.covariates as Record<string, number> | undefined;
+    expect(scored.valueAtDecision).toBe(scoreMinute5);
+    expect(input.valueAtDecision).toBe(scoreMinute5);
+    expect(covariates?.stateValueAtDecision).toBe(scoreMinute5);
+
+    const truncatedTimeline = truncateTimeline(timeline, 298_000);
+    expect(truncatedTimeline.info.frames.at(-1)?.timestamp).toBe(298_000);
+    expect(truncatedTimeline.info.frames.every((frame) => frame.timestamp <= 298_000)).toBe(true);
+    const truncated = await extractOfflineDataset(
+      { archives: [{ ...archive, timeline: truncatedTimeline }], items: ITEMS, forks: [FORK] },
+      { patch: "16.23", createdAt: "2026-09-12T00:00:00.000Z" },
+    );
+    expect(truncated.manifest.truncationInvariancePassed).toBe(true);
+    const truncatedMinute5 = truncated.frames.find((frame) => frame.minute === 5);
+    expect(truncatedMinute5?.frameTimestampMs).toBe(296_000);
+    expect(truncatedMinute5?.teamGoldDiff).toBe(minute5?.teamGoldDiff);
+    expect(vectorizeMinuteStateFrame(truncatedMinute5!)).toEqual(vectorizeMinuteStateFrame(minute5!));
+
+    const truncatedCheckpoint = truncated.checkpoints.find((row) => row.matchId === matchId && row.participantId === 4);
+    expect(truncatedCheckpoint).toBeDefined();
+    expect(truncatedCheckpoint?.laggedStateTimestampMs).toBe(296_000);
+    expect(truncatedCheckpoint?.laggedStateTimestampMs).toBe(checkpoint?.laggedStateTimestampMs);
+    const truncatedInput = extractedCheckpointToInput(
+      truncatedCheckpoint!,
+      new Map([[matchId, truncated.frames]]),
+      model,
+    );
+    const truncatedCovariates = truncatedInput.covariates as Record<string, number> | undefined;
+    expect(truncatedInput.valueAtDecision).toBe(input.valueAtDecision);
+    expect(truncatedCovariates?.stateValueAtDecision).toBe(covariates?.stateValueAtDecision);
+  });
+
   test("marks ambiguous shop purchases ineligible and lists the ambiguity as an exclusion", async () => {
     const [archive] = makeArchives(1, 0);
     const frames = archive!.timeline.info.frames as TimelineFrame[];
@@ -680,6 +749,76 @@ function jitteredTimelineFor(matchId: string, blueWins: boolean, choice: "A" | "
                 level: lead ? 9 : 7,
                 xp: lead ? 5000 : 3000,
                 totalGold: (lead ? 4200 : 1600) + postDecisionSwing,
+                currentGold: 300,
+                minionsKilled: lead ? 70 : 40,
+                jungleMinionsKilled: 0,
+                position: { x: blue ? 800 : 14000, y: blue ? 800 : 14000 },
+                championStats: {
+                  healthMax: lead ? 1600 : 1400,
+                  armor: 50,
+                  magicResist: 32,
+                  attackDamage: lead ? 90 : 70,
+                  abilityPower: 20,
+                  abilityHaste: 10,
+                },
+              }];
+            }),
+          ),
+        };
+      }),
+    },
+  };
+}
+
+function competingMinute5TimelineFor(matchId: string, blueWins: boolean, choice: "A" | "B") {
+  const firstPrice = choice === "A" ? 1800 : 2300;
+  const events: RiotItemEvent[] = [
+    event("ITEM_PURCHASED", 10_000, 10, 4),
+    event("ITEM_PURCHASED", 20_000, 1, 4),
+    event("ITEM_PURCHASED", 20_000, 2, 4),
+    event("ITEM_DESTROYED", 298_000, 1, 4),
+    event("ITEM_DESTROYED", 298_000, 2, 4),
+    event("ITEM_PURCHASED", 298_000, choice === "A" ? 20 : 21, 4),
+  ];
+  const timestamps = [0, 60_000, 120_000, 180_000, 240_000, 296_000, 300_000, 360_000, 420_000];
+  return {
+    metadata: { matchId },
+    info: {
+      frameInterval: 60_000,
+      frames: timestamps.map((timestamp, frameIndex): TimelineFrame => {
+        const previousTimestamp = frameIndex === 0 ? -1 : timestamps[frameIndex - 1]!;
+        return {
+          timestamp,
+          events: events.filter((row) => row.timestamp > previousTimestamp && row.timestamp <= timestamp),
+          participantFrames: Object.fromEntries(
+            Array.from({ length: 10 }, (_, offset) => {
+              const id = offset + 1;
+              const blue = id <= 5;
+              const lead = blue === blueWins;
+              if (id === 4) {
+                const earned = timestamp === 0 ? 500 : 5800;
+                const spent = timestamp === 0 ? 0 : 3200 + (timestamp >= 300_000 ? firstPrice : 0);
+                return [String(id), {
+                  participantId: id,
+                  level: 10,
+                  xp: 6000,
+                  totalGold: earned,
+                  currentGold: earned - spent,
+                  minionsKilled: 80,
+                  jungleMinionsKilled: 0,
+                  position: { x: 1200, y: 1200 },
+                  championStats: { healthMax: 1600, armor: 60, magicResist: 40, attackDamage: 90, abilityPower: 10, abilityHaste: 10 },
+                }];
+              }
+              // Distinct gold states across minute 4 (240s), early minute 5 (296s), and competing minute 5 (300s).
+              const goldShift = id === 1
+                ? (timestamp >= 300_000 ? 16_000 : timestamp >= 296_000 ? 4_000 : 0)
+                : 0;
+              return [String(id), {
+                participantId: id,
+                level: lead ? 9 : 7,
+                xp: lead ? 5000 : 3000,
+                totalGold: (lead ? 4200 : 1600) + goldShift,
                 currentGold: 300,
                 minionsKilled: lead ? 70 : 40,
                 jungleMinionsKilled: 0,

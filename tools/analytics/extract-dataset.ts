@@ -519,9 +519,9 @@ function matchDurationMinutes(match: DatasetMatch): number {
 
 /**
  * Actual source-timeline timestamp for each extracted minute frame, mirroring the
- * selection in extractMinuteStateFrames (non-terminal frames within the ±5s tolerance,
- * closest to the minute boundary). Minute labels can jitter across decision timestamps,
- * so lagged-state selection must use these actual timestamps.
+ * selection in extractMinuteStateFrames (earliest qualifying non-terminal frame per
+ * minute within the ±5s tolerance, prefix-stable). Minute labels can jitter across
+ * decision timestamps, so lagged-state selection must use these actual timestamps.
  */
 function timelineFrameTimestampMsByMinute(timeline: TimelineV5): Map<number, number> {
   const frames = [...(timeline.info?.frames ?? [])].sort((left, right) => left.timestamp - right.timestamp);
@@ -530,10 +530,7 @@ function timelineFrameTimestampMsByMinute(timeline: TimelineV5): Map<number, num
     const minute = Math.round(frame.timestamp / MINUTE_MS);
     const offset = Math.abs(frame.timestamp - minute * MINUTE_MS);
     if (!Number.isFinite(offset) || minute < 2 || offset > MINUTE_TOLERANCE_MS) continue;
-    const previous = byMinute.get(minute);
-    if (previous === undefined || offset < Math.abs(previous - minute * MINUTE_MS)) {
-      byMinute.set(minute, frame.timestamp);
-    }
+    if (!byMinute.has(minute)) byMinute.set(minute, frame.timestamp);
   }
   return byMinute;
 }
