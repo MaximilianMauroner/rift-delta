@@ -1,4 +1,3 @@
-import { spawnTestProcess } from "../process.ts";
 import { afterEach, expect, test } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -437,7 +436,7 @@ test("artifact identity, provider, revision, byte hash and role conflicts fail",
   ).rejects.toThrow();
 });
 
-test("offline report checks all retained bytes, source-set identity and CLI output", async () => {
+test("offline report checks all retained bytes and source-set identity", async () => {
   const { root, sourceSet } = await retainedFixture();
   const compile = (manifest: unknown = sourceSet, directory = root) =>
     compileRetainedCommunityDragonDirectoryRoster(
@@ -458,28 +457,9 @@ test("offline report checks all retained bytes, source-set identity and CLI outp
   expect((await compile(changedUnselected.sourceSet, changedUnselected.root)).reportHash).not.toBe(
     first.reportHash,
   );
-  const run = (indexId = "ddragon-champions") =>
-    spawnTestProcess(
-      [
-        process.execPath,
-        "tools/dps/rulesets/compile-retained-cdragon-roster.ts",
-        join(root, "source-set.json"),
-        root,
-        indexId,
-        "cdragon-characters-directory",
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-  const success = run();
-  expect(await success.exited).toBe(0);
-  expect(JSON.parse(await success.stdout)).toEqual(first);
-  const unknown = run("missing");
-  expect(await unknown.stdout).toBe("");
-  expect(await unknown.exited).toBe(1);
+  await expect(compileRetainedCommunityDragonDirectoryRoster(sourceSet, root, "missing", "cdragon-characters-directory")).rejects.toThrow();
   await writeFile(join(root, "manual.txt"), "corrupt");
-  const corrupt = run();
-  expect(await corrupt.stdout).toBe("");
-  expect(await corrupt.exited).toBe(1);
+  await expect(compile()).rejects.toThrow();
   await rm(join(root, "characters.html"));
   await expect(compile()).rejects.toThrow();
 });

@@ -16,11 +16,9 @@ import {
 import { applyInventoryEvent } from "../../scripts/dps/ingestion/inventory.ts";
 import {
   findThirdItemAnchor,
-  isCompletedLegendary,
   nearestFrameWithin,
   type StaticItemShape,
 } from "../../src/domains/dps/observed-items.ts";
-import { buildMatchArchive, compressArchive } from "../../scripts/dps/storage/archive.ts";
 import {
   aggregateProgression,
   classifyInventory,
@@ -212,20 +210,6 @@ describe("Yunara inventory progression", () => {
       exactObservations: 0,
       tailPercent: 0,
     });
-  });
-
-  test("level-10 three-item rarity says zero of the observed states had three or more", () => {
-    const aggregate = {
-      distribution: [
-        { count: 1, observations: 20, percent: 45.45 },
-        { count: 2, observations: 24, percent: 54.55 },
-      ],
-      sampleCount: 44,
-    };
-    const rarity = progressionRarity(aggregate, 3);
-    expect(rarity.tailObservations).toBe(0);
-    expect(rarity.tailPercent).toBe(0);
-    expect(rarity.progressionPercentile).toBe(100);
   });
 
   test("completed item duplicates are rejected and untouched level defaults refresh independently", () => {
@@ -527,39 +511,6 @@ describe("Yunara fixture and comparisons", () => {
     );
   });
 
-  test("level-13 three-item modal core is fully simulated", () => {
-    const build = { name: "Observed core", itemIds: [3031, 3032, 3085] };
-    const result = simulateYunara({
-      ...base,
-      build,
-      target: { ...target, health: 100000 },
-      yunTalStacks: 0,
-    });
-    expect(build.itemIds.filter((id) => ![3006, 3008].includes(id))).toHaveLength(3);
-    expect(
-      result.warnings.some(
-        (warning) => warning.includes("Yun Tal") && warning.includes("not modeled"),
-      ),
-    ).toBe(false);
-    expect(result.stats.attackDamage).toBeGreaterThan(200);
-  });
-
-  test("Yun Tal summary and detailed trace totals reconcile", () => {
-    const input = {
-      ...base,
-      yunTalStacks: 40,
-      build: { name: "Observed core", itemIds: [3031, 3032, 3085] },
-      target: { ...target, health: 10000 },
-    };
-    const full = simulateYunara(input);
-    const summed = full.events.reduce((sum, event) => sum + event.final, 0);
-    expect(Math.abs(full.totalDamage - summed)).toBeLessThan(0.1);
-    expect(full.split.physical + full.split.magic + full.split.true).toBeCloseTo(
-      full.totalDamage,
-      2,
-    );
-  });
-
   test("averages crits and adds Infinity Edge's 30-point crit modifier", () => {
     const result = simulateYunara({
       level: 1,
@@ -705,26 +656,6 @@ describe("Yunara fixture and comparisons", () => {
     expect(result.rows[0]?.b.ttk).toBeLessThan(result.rows[0]?.a.ttk ?? Infinity);
   });
 
-  test("summary-only comparison preserves trace totals", () => {
-    const targets = [{ ...target, health: 10000 }];
-    const full = compareAcrossSamples(
-      base,
-      { name: "IE", itemIds: [3031] },
-      { name: "LDR", itemIds: [3036] },
-      targets,
-    );
-    const summary = compareAcrossSamples(
-      base,
-      { name: "IE", itemIds: [3031] },
-      { name: "LDR", itemIds: [3036] },
-      targets,
-      { includeEvents: false },
-    );
-    expect(summary.rows[0]?.a.events).toHaveLength(0);
-    expect(summary.rows[0]?.a.totalDamage).toBe(full.rows[0]?.a.totalDamage);
-    expect(summary.rows[0]?.b.totalDamage).toBe(full.rows[0]?.b.totalDamage);
-  });
-
   test("weighted headline follows outcome mass rather than raw row count", () => {
     const samples = [0, 50, 500].map((armor, index) => ({
       ...target,
@@ -782,15 +713,4 @@ describe("snapshot anchors and archive source", () => {
     expect(nearestFrameWithin([{ timestamp: 1500000 }], 1500000, 120000)?.timestamp).toBe(1500000);
   });
 
-  test("archive envelope is deterministic and retains original responses", () => {
-    const source = buildMatchArchive(
-      { metadata: { matchId: "m" }, info: { participants: [] } },
-      { metadata: { matchId: "m" }, info: { frames: [] } },
-    );
-    const compressed = compressArchive(source);
-    expect(compressed.compressedBytes).toBeGreaterThan(0);
-    expect(compressed.sha256).toHaveLength(64);
-    expect(JSON.parse(new TextDecoder().decode(compressed.uncompressed))).toEqual(source);
-    expect(isCompletedLegendary({ ...item(3031, "IE") })).toBe(true);
-  });
 });

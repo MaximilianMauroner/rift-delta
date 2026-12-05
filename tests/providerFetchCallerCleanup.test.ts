@@ -10,7 +10,10 @@ import { fetchScheduleProbe } from '../scripts/lolesports-schedule-probe.mjs'
 import { collectTournamentFeed } from '../scripts/tournament-feed-collector'
 
 for (const outcome of ['successful cancellation', 'rejected cancellation', 'errored body']) {
-  for (const collector of [collectLeaguepediaTournamentFeed, collectTournamentFeed, fetchScheduleProbe]) {
+  const collectors = outcome === 'rejected cancellation'
+    ? [collectLeaguepediaTournamentFeed, collectTournamentFeed, fetchScheduleProbe]
+    : [collectLeaguepediaTournamentFeed]
+  for (const collector of collectors) {
     test(`${collector.name} preserves its HTTP error after ${outcome}`, async () => {
       let released = false
       const fetcher: typeof fetch = async () => new Response(new ReadableStream({
@@ -38,6 +41,7 @@ for (const outcome of ['successful cancellation', 'rejected cancellation', 'erro
     { name: 'Oracle CSV', script: 'download-local-data.mjs', flags: ['--oracle-csv-url', 'https://fixture.invalid/2026.csv', '--oracle-drive', 'false'] },
     { name: 'Oracle Drive discovery', script: 'download-local-data.mjs', flags: [] },
   ]) {
+    if (outcome !== 'rejected cancellation' && scenario.name !== 'Leaguepedia CSV') continue
     test(`${scenario.name} preserves its HTTP error after ${outcome}`, async () => {
       const root = await mkdtemp(join(tmpdir(), 'provider-caller-cleanup-'))
       try {

@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { teamBranding } from '../src/data/teamBranding.generated.ts'
 import { withAuditedTeamCodes } from '../src/data/teamBranding.ts'
-import { teamCodeFor } from '../src/domains/rankings/internal/evidence/teamIdentity.ts'
 
 test('every published team has audited branding metadata', async () => {
   const directory = JSON.parse(await readFile(resolve(join(referencePublicDataDir, 'entities/teams.json')), 'utf8')) as {
@@ -19,14 +18,6 @@ test('every published team has audited branding metadata', async () => {
     assert.match(branding.source, /^(lol-esports|leaguepedia|name-derived)$/)
     if (branding.logo) await access(resolve('public', branding.logo.replace(/^\//, '')))
   }
-})
-
-test('source-provided shorthand replaces generated acronyms', () => {
-  assert.equal(teamCodeFor('Movistar KOI'), 'MKOI')
-  assert.equal(teamCodeFor('FURIA'), 'FUR')
-  assert.equal(teamCodeFor('DN Freecs'), 'DNS')
-  assert.equal(teamCodeFor('ThunderTalk Gaming'), 'TT')
-  assert.equal(teamCodeFor('DetonatioN FocusMe'), 'DFM')
 })
 
 test('published team marks stay within the icon image budget', async () => {

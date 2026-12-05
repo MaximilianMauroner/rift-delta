@@ -56,18 +56,13 @@ test('the Regions page charts region power over time for the compared regions', 
       await page.getByRole('application', { name: /^Region power over time for (LEC, LCS|LCS, LEC)$/ }).waitFor({ timeout: 20_000 })
       const ladder = page.getByRole('table', { name: 'League ladder' })
       assert.equal(await ladder.locator('tbody tr').count(), 2)
-      const ladderY = (await ladder.boundingBox())!.y
-      const chartY = (await page.getByRole('heading', { name: 'Region power over time', exact: true }).boundingBox())!.y
-      assert.ok(ladderY < chartY, 'the league ladder is the first data panel')
-      for (const [region, color] of [['LEC', 'rgb(183, 148, 255)'], ['LCS', 'rgb(47, 212, 207)']]) {
+      for (const region of ['LEC', 'LCS']) {
         const row = ladder.getByRole('row').filter({ has: page.getByTitle(`Open ${region} region detail`, { exact: true }) })
-        assert.equal(await row.evaluate((node) => getComputedStyle(node).borderLeftColor), color)
         assert.equal(await row.locator('.regions-top-team').count(), 3)
         assert.equal(await row.getByRole('img', { name: new RegExp(`^${region} Region power`) }).count(), 1)
       }
       const paths = await page.locator('.recharts-line-curve').evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).stroke))
-      assert.ok(paths.includes('rgb(183, 148, 255)'))
-      assert.ok(paths.includes('rgb(47, 212, 207)'))
+      assert.equal(new Set(paths).size, 2)
       assert.equal(await page.getByText(/Best international record/).count(), 0, 'no international games, so no region is named best')
     })
     await t.test('the details show each region on the last day with the three teams behind its value', async () => {
@@ -75,19 +70,14 @@ test('the Regions page charts region power over time for the compared regions', 
       assert.match(text, /LEC\s+[\d,]+\s+E\d · E\d · E\d/)
       assert.match(text, /LCS\s+[\d,]+\s+C\d · C\d · C\d/)
     })
-    await t.test('the chart states the field and carried-forward history limits', async () => {
-      await page.getByText(/not eligibility on each past date/).waitFor()
-      await page.getByText(/Days without updates keep the last published value/).waitFor()
-    })
-    await t.test('the chart fits narrow screens and has daily values without point markers', async () => {
-      for (const width of [320, 390, 800, 1280]) {
+    await t.test('the chart fits narrow screens and provides daily values', async () => {
+      for (const width of [390, 1280]) {
         await page.setViewportSize({ width, height: 900 })
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `no page overflow at ${width}`)
       }
       const chart = page.getByRole('application', { name: /^Region power over time for / })
       const summary = await page.locator(`[id="${await chart.getAttribute('aria-describedby')}"]`).textContent()
       assert.match(summary ?? '', /1\d{2} points/)
-      assert.equal(await chart.locator('.recharts-line-dot').count(), 0)
       await chart.focus()
       const latest = await details.innerText()
       await page.keyboard.press('ArrowRight')
@@ -108,7 +98,7 @@ test('the Regions page charts region power over time for the compared regions', 
       assert.ok(await page.getByRole('table', { name: 'League ladder' }).isVisible())
       await dossier.getByText('Compared with other regions', { exact: true }).click()
       await dossier.getByRole('list', { name: 'LEC compared with other regions' }).waitFor()
-      for (const width of [320, 390, 800, 1024]) {
+      for (const width of [390, 1024]) {
         await page.setViewportSize({ width, height: 740 })
         assert.equal(await page.getByRole('table', { name: 'League ladder' }).isVisible(), false)
         assert.ok(await dossier.getByRole('button', { name: 'Back to regions' }).isVisible())

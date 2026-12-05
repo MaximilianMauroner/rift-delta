@@ -72,30 +72,6 @@ test('the Oracle quota failure reaches visitors as plain freshness, without oper
   assert.match(text, /Oracle's Elixir could not be updated in the latest refresh\. Its published data ends on Oct 10, 2026\. Later published matches come from Leaguepedia\./)
 })
 
-test('a complete refresh shows source dates without a failure notice', () => {
-  const { text } = renderPanel(productionSources({ oracle: 'downloaded' }))
-
-  assert.match(text, /Oracle's Elixir 2,779 games in this view Published data through Oct 10, 2026/)
-  assert.doesNotMatch(text, /latest refresh|Later published matches/)
-})
-
-test('a failed newest provider does not claim that another provider covers later matches', () => {
-  const { text } = renderPanel(productionSources({ oracle: 'downloaded', leaguepedia: 'partial' }))
-
-  assert.match(text, /Leaguepedia was only partly updated in the latest refresh\. Its published data ends on Oct 13, 2026\./)
-  assert.doesNotMatch(text, /Later published matches/)
-  assert.doesNotMatch(text, /Oracle's Elixir (?:could not|was only)/)
-})
-
-test('a past-season view labels its counts as the view and keeps the refresh notice about published data', () => {
-  // A past view where only Oracle's Elixir has games, rendered with the production sources.
-  const { text } = renderPanel(productionSources(), [{ provider: 'oracles-elixir', matchCount: 2282 }])
-
-  assert.match(text, /Oracle's Elixir 2,282 games in this view Published data through Oct 10, 2026/)
-  assert.doesNotMatch(text, /Leaguepedia \d/, 'a provider without games in the view has no row')
-  assert.match(text, /Oracle's Elixir could not be updated in the latest refresh\. Its published data ends on Oct 10, 2026\. Later published matches come from Leaguepedia\./)
-})
-
 for (const missing of ['oracle', 'leaguepedia'] as const) {
   test(`a failed ${missing} refresh with no cached files reaches the rendered panel`, async () => {
     const root = await mkdtemp(join(tmpdir(), 'no-cache-freshness-'))

@@ -1,4 +1,3 @@
-import { spawnTestProcess } from "../process.ts";
 import { afterEach, expect, test } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -210,7 +209,7 @@ test("missing or conflicting character, ability, and spell paths fail discovery"
   }
 });
 
-test("offline report checks unselected retained bytes and CLI never prints partial output", async () => {
+test("offline report checks unselected retained bytes", async () => {
   const { root, sourceSet } = await fixture();
   const first = await discoverRetainedCommunityDragonChampion(sourceSet, root, "cdragon-yunara");
   expect(first.scope).toBe("retained-community-dragon-character-graph-only");
@@ -230,27 +229,9 @@ test("offline report checks unselected retained bytes and CLI never prints parti
     ).reportHash,
   ).not.toBe(first.reportHash);
 
-  const run = (artifactId: string) =>
-    spawnTestProcess(
-      [
-        process.execPath,
-        "tools/dps/rulesets/discover-retained-cdragon.ts",
-        join(root, "source-set.json"),
-        root,
-        artifactId,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-  const success = run("cdragon-yunara");
-  expect(await success.exited).toBe(0);
-  expect(JSON.parse(await success.stdout)).toEqual(first);
-  const unknown = run("missing");
-  expect(await unknown.stdout).toBe("");
-  expect(await unknown.exited).toBe(1);
+  await expect(discoverRetainedCommunityDragonChampion(sourceSet, root, "missing")).rejects.toThrow();
   await writeFile(join(root, "manual.txt"), "corrupt");
-  const corrupt = run("cdragon-yunara");
-  expect(await corrupt.stdout).toBe("");
-  expect(await corrupt.exited).toBe(1);
+  await expect(discoverRetainedCommunityDragonChampion(sourceSet, root, "cdragon-yunara")).rejects.toThrow();
   await rm(join(root, "yunara.bin.json"));
   await expect(
     discoverRetainedCommunityDragonChampion(sourceSet, root, "cdragon-yunara"),

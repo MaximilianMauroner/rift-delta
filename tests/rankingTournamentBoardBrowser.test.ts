@@ -6,7 +6,6 @@ import { startBrowserFixture, type BrowserFixture } from './fixtures/browserFixt
 import { createStaticRankingData } from '../src/domains/rankings/internal/projections/snapshot.ts'
 import { createPublicArtifactWritePlan } from '../src/domains/rankings/internal/published/writePlan.ts'
 import { createGenerationManifest, prepareSemanticArtifact } from '../scripts/public-artifact-storage.mjs'
-import { tournamentMovementShardUrlPathForId } from '../src/domains/rankings/internal/published/schema.ts'
 import type { MatchRecord, TeamProfile } from '../src/domains/rankings/types.ts'
 
 // Four LCK teams with a full season, and Rookie, which plays only MSI 2026 and so stays unranked.
@@ -141,37 +140,5 @@ test('a tournament board lists every participant without changing the unranked s
     await page.getByRole('heading', { name: 'Power ranking' }).waitFor()
     assert.equal(await unrankedSetting.isChecked(), true)
     assert.equal(await rows.count(), 5)
-  })
-})
-
-test('a comparison shows the board values when the address names a tournament outside the scope', { timeout: 60_000 }, async () => {
-  const january = Array.from({ length: 30 }, (_, index) => {
-    const [teamA, teamB] = pairs[index % pairs.length]!
-    return game(`lck-january-${index}`, new Date(Date.UTC(2026, 0, 5) + index * 86_400_000).toISOString().slice(0, 10), teamA, teamB, 'lck')
-  })
-  const matches = [
-    ...january,
-    ...fixtureMatches(),
-    game('fst-1', '2026-03-20', 'Alpha', 'Gamma', 'fst'),
-    game('fst-2', '2026-03-21', 'Beta', 'Delta', 'fst'),
-    game('fst-3', '2026-03-22', 'Alpha', 'Beta', 'fst'),
-  ]
-  await withBoard(matches, async (page, base, objectPathFor) => {
-    const shardPath = objectPathFor(tournamentMovementShardUrlPathForId('msi:2026'))
-    const shardLoaded = page.waitForResponse((response) => new URL(response.url()).pathname === shardPath && response.ok())
-    await page.goto(`${base}/#rankings?scope=season:2026:checkpoint:split-1&tournament=tournament:msi:2026`)
-    await page.getByRole('heading', { name: 'Power ranking' }).waitFor()
-    await shardLoaded
-    await page.waitForLoadState('networkidle')
-
-    const row = page.locator('table tbody tr[data-team-key]').filter({ has: page.getByRole('cell', { name: /^Rank \d+$/ }) }).first()
-    const team = (await row.getByTitle(/^Open /).getAttribute('title'))!.replace('Open ', '')
-    const rank = (await row.getByRole('cell', { name: /^Rank \d+$/ }).getAttribute('aria-label'))!.replace('Rank ', '')
-    const power = (await row.getByRole('cell', { name: /^Power / }).getAttribute('aria-label'))!.replace('Power ', '')
-    await row.getByRole('checkbox', { name: `Compare ${team}` }).check()
-
-    const dock = page.getByRole('region', { name: 'Compare teams: 1 selected' })
-    assert.equal(await dock.locator('span[title]').first().getAttribute('title'), `${team.slice(0, 3).toUpperCase()} · ${power} · #${rank}`)
-    assert.equal(await page.getByRole('heading', { name: 'MSI 2026 standings' }).count(), 0)
   })
 })

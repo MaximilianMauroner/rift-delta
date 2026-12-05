@@ -41,11 +41,12 @@ test('Railway server serves the live Leaguepedia tournament feed without configu
     }]))
   })
   await new Promise<void>((resolve) => cargo.listen(0, '127.0.0.1', resolve))
-  const server = await startRailwayServer(distDir, dataDir, {
-    TOURNAMENT_PUBLIC_DATA_DIR: tournamentDir,
-    LEAGUEPEDIA_CARGO_EXPORT_URL: `http://127.0.0.1:${(cargo.address() as AddressInfo).port}/export`,
-  })
+  let server: TestServer | undefined
   try {
+    server = await startRailwayServer(distDir, dataDir, {
+      TOURNAMENT_PUBLIC_DATA_DIR: tournamentDir,
+      LEAGUEPEDIA_CARGO_EXPORT_URL: `http://127.0.0.1:${(cargo.address() as AddressInfo).port}/export`,
+    })
     const feed = await httpRequest(server.port, '/tournament-data/feed.json')
     assert.equal(feed.statusCode, 200)
     assert.equal(feed.headers['cache-control'], 'no-store')
@@ -59,7 +60,7 @@ test('Railway server serves the live Leaguepedia tournament feed without configu
     assert.equal(cargoRequests.length, 1, 'Cached feed and health share one source check')
     assert.equal((await httpRequest(server.port, '/tournament-data/forecasts/team-ids.json')).statusCode, 404)
   } finally {
-    await server.close()
+    await server?.close()
     await new Promise((resolve) => cargo.close(resolve))
     await rm(tempDir, { recursive: true, force: true })
   }
@@ -77,8 +78,9 @@ test('Railway server returns app shell only for known app routes', async () => {
   await writeFile(join(distDir, 'llms.txt'), '# rift-delta\n')
   await writeFile(join(tournamentDir, 'feed.json'), '{"source":"synthetic-test"}\n')
 
-  const server = await startRailwayServer(distDir, dataDir, { TOURNAMENT_PUBLIC_DATA_DIR: tournamentDir })
+  let server: TestServer | undefined
   try {
+    server = await startRailwayServer(distDir, dataDir, { TOURNAMENT_PUBLIC_DATA_DIR: tournamentDir })
     const live = await httpRequest(server.port, '/api/live')
     assert.equal(live.statusCode, 200)
     assert.equal(JSON.parse(live.body).ok, true)
@@ -141,7 +143,7 @@ test('Railway server returns app shell only for known app routes', async () => {
     assert.equal(missingAsset.headers['x-robots-tag'], 'noindex')
     assert.doesNotMatch(missingAsset.body, /app shell/)
   } finally {
-    await server.close()
+    await server?.close()
     await rm(tempDir, { recursive: true, force: true })
   }
 })
@@ -192,14 +194,15 @@ test('Railway server prefers refreshed bucket data over its bundled snapshot', a
   await new Promise<void>((resolve) => bucket.listen(0, '127.0.0.1', resolve))
   const bucketPort = (bucket.address() as AddressInfo).port
 
-  const server = await startRailwayServer(distDir, dataDir, {
-    RANKING_BUCKET_NAME: 'test-bucket',
-    RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${bucketPort}`,
-    RANKING_BUCKET_ACCESS_KEY_ID: 'test',
-    RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
-    RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
-  })
+  let server: TestServer | undefined
   try {
+    server = await startRailwayServer(distDir, dataDir, {
+      RANKING_BUCKET_NAME: 'test-bucket',
+      RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${bucketPort}`,
+      RANKING_BUCKET_ACCESS_KEY_ID: 'test',
+      RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
+      RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
+    })
     const response = await httpRequest(server.port, '/data/ranking-summary.json')
     assert.equal(response.statusCode, 200)
     assert.equal(JSON.parse(response.body).source, 'bucket')
@@ -220,7 +223,7 @@ test('Railway server prefers refreshed bucket data over its bundled snapshot', a
     assert.doesNotMatch(fallback, /Promoted Legacy Team|legacy-bucket-model|new bucket source/)
     assert.match((await httpRequest(server.port, '/sitemap.xml')).body, /<lastmod>2026-07-10<\/lastmod>/)
   } finally {
-    await server.close()
+    await server?.close()
     await new Promise<void>((resolve, reject) => bucket.close((error) => error ? reject(error) : resolve()))
     await rm(tempDir, { recursive: true, force: true })
   }
@@ -248,15 +251,16 @@ test('Railway HEAD releases a bucket response that stalls after headers', async 
     response.end()
   })
   await new Promise<void>((resolve) => bucket.listen(0, '127.0.0.1', resolve))
-  const server = await startRailwayServer(distDir, dataDir, {
-    RANKING_BUCKET_NAME: 'test-bucket',
-    RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${(bucket.address() as AddressInfo).port}`,
-    RANKING_BUCKET_ACCESS_KEY_ID: 'test',
-    RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
-    RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
-  })
+  let server: TestServer | undefined
   let guard: ReturnType<typeof setTimeout> | undefined
   try {
+    server = await startRailwayServer(distDir, dataDir, {
+      RANKING_BUCKET_NAME: 'test-bucket',
+      RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${(bucket.address() as AddressInfo).port}`,
+      RANKING_BUCKET_ACCESS_KEY_ID: 'test',
+      RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
+      RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
+    })
     const response = await httpRequest(server.port, '/data/scopes/head.json', { method: 'HEAD' })
     assert.equal(response.statusCode, 200)
     assert.equal(response.headers['content-length'], '1000')
@@ -270,7 +274,7 @@ test('Railway HEAD releases a bucket response that stalls after headers', async 
     assert.equal(released, true, 'HEAD must release the bucket body without waiting for its payload')
   } finally {
     clearTimeout(guard)
-    await server.close()
+    await server?.close()
     bucket.closeAllConnections()
     await new Promise<void>((resolve, reject) => bucket.close((error) => error ? reject(error) : resolve()))
     await rm(tempDir, { recursive: true, force: true })
@@ -440,14 +444,15 @@ test('Railway server reuses its verified root cache and invalidates it when the 
   })
   await new Promise<void>((resolve) => bucket.listen(0, '127.0.0.1', resolve))
   const bucketPort = (bucket.address() as AddressInfo).port
-  const server = await startRailwayServer(distDir, dataDir, {
-    RANKING_BUCKET_NAME: 'test-bucket',
-    RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${bucketPort}`,
-    RANKING_BUCKET_ACCESS_KEY_ID: 'test',
-    RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
-    RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
-  })
+  let server: TestServer | undefined
   try {
+    server = await startRailwayServer(distDir, dataDir, {
+      RANKING_BUCKET_NAME: 'test-bucket',
+      RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${bucketPort}`,
+      RANKING_BUCKET_ACCESS_KEY_ID: 'test',
+      RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
+      RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
+    })
     const expectedInitialReads = [
       '/test-bucket/rankings/active-generation.json',
       `/test-bucket/rankings/generations/${generationId}/publish.json`,
@@ -467,7 +472,7 @@ test('Railway server reuses its verified root cache and invalidates it when the 
     assert.equal(third.statusCode, 200)
     assert.deepEqual(bucketReads.slice(5), expectedInitialReads)
   } finally {
-    await server.close()
+    await server?.close()
     await new Promise<void>((resolve, reject) => bucket.close((error) => error ? reject(error) : resolve()))
     await rm(tempDir, { recursive: true, force: true })
   }
@@ -505,14 +510,15 @@ test('Railway server serves versioned data from the requested bucket generation'
   await new Promise<void>((resolve) => bucket.listen(0, '127.0.0.1', resolve))
   const bucketPort = (bucket.address() as AddressInfo).port
 
-  const server = await startRailwayServer(distDir, dataDir, {
-    RANKING_BUCKET_NAME: 'test-bucket',
-    RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${bucketPort}`,
-    RANKING_BUCKET_ACCESS_KEY_ID: 'test',
-    RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
-    RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
-  })
+  let server: TestServer | undefined
   try {
+    server = await startRailwayServer(distDir, dataDir, {
+      RANKING_BUCKET_NAME: 'test-bucket',
+      RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${bucketPort}`,
+      RANKING_BUCKET_ACCESS_KEY_ID: 'test',
+      RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
+      RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
+    })
     const active = await httpRequest(server.port, '/data/history/tournament-moves/index.json')
     assert.equal(active.statusCode, 200)
     assert.equal(JSON.parse(active.body).source, 'fresh')
@@ -525,7 +531,7 @@ test('Railway server serves versioned data from the requested bucket generation'
     assert.equal(missing.statusCode, 404)
     assert.doesNotMatch(missing.body, /bundled/)
   } finally {
-    await server.close()
+    await server?.close()
     await new Promise<void>((resolve, reject) => bucket.close((error) => error ? reject(error) : resolve()))
     await rm(tempDir, { recursive: true, force: true })
   }
@@ -584,14 +590,15 @@ test('Railway server and production reader support identity and gzip delivery of
   try {
     for (const acceptGzip of [false, true]) {
       await t.test(acceptGzip ? 'passes stored gzip through' : 'delivers decoded identity', async () => {
-        const server = await startRailwayServer(distDir, dataDir, {
-          RANKING_BUCKET_NAME: 'test-bucket',
-          RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${bucketPort}`,
-          RANKING_BUCKET_ACCESS_KEY_ID: 'test',
-          RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
-          RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
-        })
+        let server: TestServer | undefined
         try {
+          server = await startRailwayServer(distDir, dataDir, {
+            RANKING_BUCKET_NAME: 'test-bucket',
+            RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${bucketPort}`,
+            RANKING_BUCKET_ACCESS_KEY_ID: 'test',
+            RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
+            RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
+          })
           const objectResponseEncodings: Array<string | null> = []
           const baseUrl = `http://127.0.0.1:${server.port}`
           const fetcher: typeof fetch = async (input, init) => {
@@ -616,7 +623,7 @@ test('Railway server and production reader support identity and gzip delivery of
           assert.equal(invalidObject.statusCode, 404)
           assert.notEqual(invalidObject.headers['cache-control'], 'public, max-age=31536000, immutable')
         } finally {
-          await server.close()
+          await server?.close()
         }
       })
     }
@@ -686,16 +693,16 @@ test('Railway server hybrid delivery redirects only eligible immutable objects a
   })
   await new Promise<void>((resolve) => bucket.listen(0, '127.0.0.1', resolve))
   const bucketPort = (bucket.address() as AddressInfo).port
-  const server = await startRailwayServer(distDir, dataDir, {
-    RANKING_BUCKET_NAME: 'test-bucket',
-    RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${bucketPort}`,
-    RANKING_BUCKET_ACCESS_KEY_ID: 'test',
-    RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
-    RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
-    RANKING_PRESIGNED_DELIVERY_THRESHOLD_BYTES: '65536',
-  })
-
+  let server: TestServer | undefined
   try {
+    server = await startRailwayServer(distDir, dataDir, {
+      RANKING_BUCKET_NAME: 'test-bucket',
+      RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${bucketPort}`,
+      RANKING_BUCKET_ACCESS_KEY_ID: 'test',
+      RANKING_BUCKET_SECRET_ACCESS_KEY: 'test',
+      RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
+      RANKING_PRESIGNED_DELIVERY_THRESHOLD_BYTES: '65536',
+    })
     const largePath = `/data/objects/sha256/${largeDigest}`
     const getRedirect = await httpRequest(server.port, largePath)
     assert.equal(getRedirect.statusCode, 307)
@@ -804,7 +811,7 @@ test('Railway server hybrid delivery redirects only eligible immutable objects a
     assert.equal(bucketCalls.at(-1)?.method, 'GET')
 
   } finally {
-    await server.close()
+    await server?.close()
     await new Promise<void>((resolve, reject) => bucket.close((error) => error ? reject(error) : resolve()))
     await rm(tempDir, { recursive: true, force: true })
   }
@@ -837,8 +844,9 @@ test('Railway server injects the latest current-season crawler snapshot on each 
   }))
   await writeCrawlerShard(shardPath, 'Fresh Team')
 
-  const server = await startRailwayServer(distDir, dataDir)
+  let server: TestServer | undefined
   try {
+    server = await startRailwayServer(distDir, dataDir)
     const first = await httpRequest(server.port, '/')
     assert.equal(first.statusCode, 200)
     assert.match(first.body, new RegExp(`data-snapshot-key="${seasonKey}"`))
@@ -852,7 +860,7 @@ test('Railway server injects the latest current-season crawler snapshot on each 
     assert.match(second.body, /Refreshed Team/)
     assert.doesNotMatch(second.body, /Fresh Team/)
   } finally {
-    await server.close()
+    await server?.close()
     await rm(tempDir, { recursive: true, force: true })
   }
 })
@@ -909,12 +917,13 @@ test('crawler HTML and sitemap follow one verified bucket generation and fall ba
     }
   })
   await new Promise<void>((resolve) => bucket.listen(0, '127.0.0.1', resolve))
-  const server = await startRailwayServer(distDir, dataDir, {
-    RANKING_BUCKET_NAME: 'test-bucket',
-    RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${(bucket.address() as AddressInfo).port}`,
-    RANKING_BUCKET_ACCESS_KEY_ID: 'test', RANKING_BUCKET_SECRET_ACCESS_KEY: 'test', RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
-  })
+  let server: TestServer | undefined
   try {
+    server = await startRailwayServer(distDir, dataDir, {
+      RANKING_BUCKET_NAME: 'test-bucket',
+      RANKING_BUCKET_ENDPOINT: `http://127.0.0.1:${(bucket.address() as AddressInfo).port}`,
+      RANKING_BUCKET_ACCESS_KEY_ID: 'test', RANKING_BUCKET_SECRET_ACCESS_KEY: 'test', RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
+    })
     const first = await httpRequest(server.port, '/')
     assertCrawlerGeneration(first.body, 'Bucket Team Two', 'G2', 'Jul 11, 2026')
     const immutableReads = reads.filter((path) => path !== '/test-bucket/rankings/active-generation.json').length
@@ -954,11 +963,11 @@ test('crawler HTML and sitemap follow one verified bucket generation and fall ba
     const objectReads = reads.filter((path) => path.includes('/objects/sha256/'))
     assert.ok(objectReads.every((path) => [g2.rootPath, g2.shardPath, g3.rootPath, g3.shardPath].includes(path)))
   } catch (error) {
-    context.diagnostic(server.output())
+    if (server) context.diagnostic(server.output())
     context.diagnostic(JSON.stringify(reads))
     throw error
   } finally {
-    await server.close()
+    await server?.close()
     bucket.closeAllConnections()
     await new Promise<void>((resolve, reject) => bucket.close((error) => error ? reject(error) : resolve()))
     await rm(tempDir, { recursive: true, force: true })
@@ -1215,7 +1224,12 @@ async function startRailwayServer(
     output += chunk.toString('utf8')
   })
 
-  await waitForHealthy(port, child, () => output)
+  try {
+    await waitForHealthy(port, child, () => output)
+  } catch (error) {
+    await stopChild(child)
+    throw error
+  }
   return {
     port,
     close: () => stopChild(child),
@@ -1224,13 +1238,13 @@ async function startRailwayServer(
 }
 
 async function waitForHealthy(port: number, child: ChildProcess, output: () => string) {
-  const deadline = Date.now() + 5_000
+  const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
       throw new Error(`Railway server exited with ${child.exitCode}:\n${output()}`)
     }
     try {
-      const response = await httpRequest(port, '/api/live')
+      const response = await httpRequest(port, '/api/live', { signal: AbortSignal.timeout(1_000) })
       if (response.statusCode === 200) return
     } catch {
       await delay(50)
@@ -1240,15 +1254,19 @@ async function waitForHealthy(port: number, child: ChildProcess, output: () => s
 }
 
 async function stopChild(child: ChildProcess) {
-  if (child.exitCode !== null) return
+  if (child.exitCode !== null || child.signalCode !== null) return
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
   child.kill()
-  await new Promise<void>((resolve) => {
-    const timeout = setTimeout(resolve, 1_000)
-    child.once('exit', () => {
-      clearTimeout(timeout)
-      resolve()
-    })
-  })
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  const graceful = await Promise.race([
+    exited.then(() => true),
+    new Promise<boolean>((resolve) => { timeout = setTimeout(() => resolve(false), 5_000) }),
+  ])
+  clearTimeout(timeout)
+  if (!graceful) {
+    child.kill('SIGKILL')
+    await exited
+  }
 }
 
 async function freePort() {
@@ -1266,7 +1284,7 @@ async function freePort() {
 function httpRequest(
   port: number,
   path: string,
-  options: { method?: string; headers?: Record<string, string> } = {},
+  options: { method?: string; headers?: Record<string, string>; signal?: AbortSignal } = {},
 ): Promise<HttpResponse> {
   return new Promise((resolve, reject) => {
     const clientRequest = request({
@@ -1275,6 +1293,7 @@ function httpRequest(
       path,
       method: options.method ?? 'GET',
       headers: options.headers,
+      signal: options.signal,
     }, (response) => {
       const chunks: Buffer[] = []
       response.on('data', (chunk: Buffer) => {

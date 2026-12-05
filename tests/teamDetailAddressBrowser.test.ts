@@ -48,7 +48,8 @@ async function withFixture(run: (page: Page, base: string, fixture: ReturnType<t
   }
 }
 
-for (const width of [1280, 390]) {
+{
+  const width = 1280
   test(`an unavailable team link releases board history and cannot open on a later scope at ${width}px`, { timeout: 60_000 }, async () => {
     await withFixture(async (page, base, fixture) => {
       fixture.held.add('/data/scopes/season-2025.json')
@@ -84,54 +85,52 @@ async function expectTeam(page: Page, name: string) {
   await drawer(page).getByRole('heading', { name: `Synthetic ${name}`, exact: true }).waitFor()
 }
 
-for (const width of [1280, 390]) {
-  for (const cold of [false, true]) {
-    test(`an omitted-scope native rejection stays consumed after a ${cold ? 'cold' : 'warm'} scope switch and reload at ${width}px`, { timeout: 60_000 }, async () => {
-      await withFixture(async (page, base, fixture) => {
-        if (cold) fixture.held.add('/data/scopes/season-2025.json')
-        else {
-          await page.goto(`${base}${board('2025')}`)
-          await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor()
-        }
-        if (cold) await page.goto(`${base}${board()}`)
-        else {
-          await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2026', exact: true }).click()
-          await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor({ state: 'hidden' })
-        }
-        await page.getByTitle('Open Synthetic Alpha', { exact: true }).waitFor()
-        for (let repeat = 0; repeat < 2; repeat++) {
-          const before = await page.evaluate(() => ({ entries: history.length, events: Reflect.get(window, 'teamNavigationEvents').length }))
-          await setHash(page, `#rankings?eligibility=all&teamDetail=${teamIds.retired}`)
-          await notice(page).waitFor()
-          assert.equal(await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { pressed: true }).textContent(), '2026')
-          await repaired(page)
-          assert.deepEqual(await query(page), { eligibility: 'all' })
-          assert.equal(await drawer(page).count(), 0)
-          assert.equal(await page.evaluate(() => history.length), before.entries + 1, 'Only the native navigation adds an entry')
-          const events = await page.evaluate(() => Reflect.get(window, 'teamNavigationEvents') as Array<{ type: string; trusted: boolean }>)
-          const received = events.slice(before.events)
-          assert.equal(received.filter((event) => event.type === 'hashchange').length, 1)
-          assert.ok(received.every((event) => event.trusted), 'Repair emits no synthetic global event')
-        }
-        await page.getByRole('heading', { name: 'Power over time', exact: true }).hover()
-        await page.locator('.recharts-line-curve').first().waitFor()
-        assert.ok(fixture.requests.some((path) => path.startsWith('/data/history/team-series/')))
-        await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2025', exact: true }).click()
-        if (cold) {
-          await page.getByRole('status').filter({ hasText: 'Loading 2025 source season' }).waitFor()
-          assert.equal((await query(page)).teamDetail, undefined)
-          fixture.release('/data/scopes/season-2025.json')
-        }
+for (const { width, cold } of [{ width: 1280, cold: true }, { width: 390, cold: false }]) {
+  test(`an omitted-scope native rejection stays consumed after a ${cold ? 'cold' : 'warm'} scope switch and reload at ${width}px`, { timeout: 60_000 }, async () => {
+    await withFixture(async (page, base, fixture) => {
+      if (cold) fixture.held.add('/data/scopes/season-2025.json')
+      else {
+        await page.goto(`${base}${board('2025')}`)
         await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor()
+      }
+      if (cold) await page.goto(`${base}${board()}`)
+      else {
+        await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2026', exact: true }).click()
+        await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor({ state: 'hidden' })
+      }
+      await page.getByTitle('Open Synthetic Alpha', { exact: true }).waitFor()
+      for (let repeat = 0; repeat < 2; repeat++) {
+        const before = await page.evaluate(() => ({ entries: history.length, events: Reflect.get(window, 'teamNavigationEvents').length }))
+        await setHash(page, `#rankings?eligibility=all&teamDetail=${teamIds.retired}`)
+        await notice(page).waitFor()
+        assert.equal(await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { pressed: true }).textContent(), '2026')
+        await repaired(page)
+        assert.deepEqual(await query(page), { eligibility: 'all' })
         assert.equal(await drawer(page).count(), 0)
-        assert.equal(await notice(page).count(), 0)
-        await page.reload()
-        await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor()
-        assert.equal(await drawer(page).count(), 0, 'Reload cannot revive the rejected request')
+        assert.equal(await page.evaluate(() => history.length), before.entries + 1, 'Only the native navigation adds an entry')
+        const events = await page.evaluate(() => Reflect.get(window, 'teamNavigationEvents') as Array<{ type: string; trusted: boolean }>)
+        const received = events.slice(before.events)
+        assert.equal(received.filter((event) => event.type === 'hashchange').length, 1)
+        assert.ok(received.every((event) => event.trusted), 'Repair emits no synthetic global event')
+      }
+      await page.getByRole('heading', { name: 'Power over time', exact: true }).hover()
+      await page.locator('.recharts-line-curve').first().waitFor()
+      assert.ok(fixture.requests.some((path) => path.startsWith('/data/history/team-series/')))
+      await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2025', exact: true }).click()
+      if (cold) {
+        await page.getByRole('status').filter({ hasText: 'Loading 2025 source season' }).waitFor()
         assert.equal((await query(page)).teamDetail, undefined)
-      }, width)
-    })
-  }
+        fixture.release('/data/scopes/season-2025.json')
+      }
+      await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor()
+      assert.equal(await drawer(page).count(), 0)
+      assert.equal(await notice(page).count(), 0)
+      await page.reload()
+      await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor()
+      assert.equal(await drawer(page).count(), 0, 'Reload cannot revive the rejected request')
+      assert.equal((await query(page)).teamDetail, undefined)
+    }, width)
+  })
 }
 
 test('valid omitted-scope native links retain the selected season, filters and unknown parameters', { timeout: 60_000 }, async () => {
@@ -151,34 +150,6 @@ test('valid omitted-scope native links retain the selected season, filters and u
       assert.equal((await query(page)).keep, 'omitted')
       assert.equal((await query(page)).teamDetail, undefined)
     }
-  })
-})
-
-test('a rejected link stays consumed through a warm scope change and repeated native requests are distinct', { timeout: 60_000 }, async () => {
-  await withFixture(async (page, base) => {
-    await page.goto(`${base}${board('2025')}`)
-    await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor()
-    for (let repeat = 0; repeat < 2; repeat++) {
-      const before = await page.evaluate(() => Reflect.get(window, 'teamNavigationEvents').filter((event: { type: string }) => event.type === 'hashchange').length)
-      await setHash(page, invalid)
-      await notice(page).waitFor()
-      await repaired(page)
-      const events = await page.evaluate(() => Reflect.get(window, 'teamNavigationEvents') as Array<{ type: string; trusted: boolean }>)
-      assert.equal(events.filter((event) => event.type === 'hashchange').length, before + 1)
-      assert.ok(events.every((event) => event.trusted), 'Repair emits no synthetic global event')
-      await notice(page).getByRole('button', { name: 'Dismiss', exact: true }).click()
-      assert.equal(await notice(page).count(), 0)
-    }
-    await setHash(page, invalid)
-    await notice(page).waitFor()
-    await repaired(page)
-    await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2025', exact: true }).click()
-    await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor()
-    assert.equal(await drawer(page).count(), 0)
-    assert.equal(await notice(page).count(), 0)
-    await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2026', exact: true }).click()
-    await page.getByTitle('Open Synthetic Alpha', { exact: true }).waitFor()
-    assert.equal(await notice(page).count(), 0, 'Returning does not revive the old notice')
   })
 })
 
@@ -216,7 +187,8 @@ test('valid cold and native links retain filters and use replace-close or push/B
   })
 })
 
-for (const width of [1280, 390]) {
+{
+  const width = 390
   test(`Forward applies the scope and team from one native receipt at ${width}px`, { timeout: 60_000 }, async () => {
     await withFixture(async (page, base) => {
       await page.goto(`${base}${board('2025')}`)

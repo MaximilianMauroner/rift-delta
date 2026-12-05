@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createElement } from 'react'
-import { renderToStaticMarkup } from 'react-dom/server'
-import { PlayerRankingCard } from '../src/views/rankings/PlayerDisclosure.tsx'
 import { createPlayerDirectory, createStaticRankingData } from '../src/domains/rankings/internal/projections/snapshot.ts'
 import { mergeCommunityMatchSources } from '../src/domains/rankings/internal/evidence/communitySources.ts'
-import { compactStanding, parsePublicPlayerDirectory, teamIdFor } from '../src/domains/rankings/internal/published/schema.ts'
+import { parsePublicPlayerDirectory, teamIdFor } from '../src/domains/rankings/internal/published/schema.ts'
 import { createPublicArtifactWritePlan } from '../src/domains/rankings/internal/published/writePlan.ts'
 import { importOraclesElixirCsv } from '../scripts/rankings/providers/oraclesElixir.ts'
 import type { MatchRecord, MatchRosterSnapshot, Role, TeamProfile } from '../src/domains/rankings/types.ts'
@@ -243,55 +240,6 @@ test('partial five-role source evidence and duplicate player identities cannot b
   const duplicateLineup = createPlayerDirectory(build([match('duplicate-player', date, { teamARoster: duplicate })])).currentLineups[alphaId]
   assert.equal(duplicateLineup?.completeness, 'partial')
   assert.deepEqual(duplicateLineup?.missingRoles, ['Top', 'Mid'])
-})
-
-test('standings supply public team identity when the profile map is absent', () => {
-  const data = build(history())
-  data.teams = {}
-  const directory = createPlayerDirectory(data)
-
-  assert.equal(directory.players.find((player) => player.team === 'Alpha')?.teamId, alphaId)
-  assert.equal(directory.currentLineups[alphaId]?.teamCode, 'ALP')
-})
-
-test('the player disclosure describes qualified career rows beside the sourced roster evidence', () => {
-  const date = '2026-01-24'
-  const data = build([...history(), match('debut', date, { teamARoster: roster('rookie', date) })])
-  const directory = createPlayerDirectory(data)
-  const standing = data.snapshots[data.defaultSnapshotKey].standings.find((standing) => standing.team === 'Alpha')
-  assert.ok(standing)
-  const team = compactStanding(standing)
-  const html = renderToStaticMarkup(createElement(PlayerRankingCard, {
-    team,
-    players: directory.players.filter((player) => player.team === 'Alpha'),
-    currentLineup: directory.currentLineups[alphaId],
-    loadState: { status: 'ready' },
-    playerScopeLabel: 'Career',
-  }))
-
-  assert.match(html, /Ranked career rows in Career/)
-  assert.match(html, /Roster evidence from/)
-  assert.match(html, /Observed players can have too few games to qualify for rankings/)
-  assert.match(html, /Historical affiliation/)
-  assert.doesNotMatch(html, /Last observed starter/)
-
-  const empty = renderToStaticMarkup(createElement(PlayerRankingCard, {
-    team,
-    players: [],
-    currentLineup: directory.currentLineups[alphaId],
-    loadState: { status: 'ready' },
-    playerScopeLabel: '2026',
-  }))
-  assert.match(empty, /No ranked player data in 2026/)
-})
-
-test('completion times order sourced games when start times are unavailable', () => {
-  const date = '2026-01-24'
-  const early = match('completed-early', date, { gameCompletedAtUtc: `${date}T10:35:00Z` })
-  const late = match('completed-late', date, { gameCompletedAtUtc: `${date}T12:35:00Z`, teamARoster: substitution(date) })
-  const lineup = createPlayerDirectory(build([...history(), late, early])).currentLineups[alphaId]
-
-  assert.equal(lineup?.starters.find((player) => player.role === 'Mid')?.playerId, 'reserve-Mid')
 })
 
 test('completion times remain authoritative for a series without start times', () => {

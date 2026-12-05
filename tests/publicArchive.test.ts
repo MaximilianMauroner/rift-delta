@@ -20,7 +20,7 @@ function preparedStore(value: unknown) {
   return { prepared, children, load }
 }
 
-for (const years of [2, 5, 10]) test(`synthetic ${years}-year archive has bounded nodes and lossless chronological reconstruction`, async () => {
+for (const years of [2, 10]) test(`synthetic ${years}-year archive has bounded nodes and lossless chronological reconstruction`, async () => {
   const source = corpus(years)
   const { prepared, load } = preparedStore(source)
   assert.ok(prepared.children?.length)

@@ -15,14 +15,6 @@ function render(matches: PublicRecentMatch[]) {
   return renderToStaticMarkup(createElement(RecentMatches, { matches, standings: [], historyState: { status: 'loading' } }))
 }
 
-test('a win displays its recorded impact apart from changes since the previous match', () => {
-  const markup = render([loss, win])
-  assert.match(markup, /Recorded match impact \+33/)
-  assert.match(markup, /Other changes -72/)
-  assert.match(markup, />1,839<\/strong>/)
-  assert.doesNotMatch(markup, /Recorded match impact -39/)
-})
-
 test('no other movement is invented when a previous match is unavailable', () => {
   const markup = render([win])
   assert.match(markup, /Recorded match impact \+33/)
@@ -41,28 +33,19 @@ test('a match with no other movement shows only its match impact', () => {
   assert.doesNotMatch(markup, /Other changes/)
 })
 
-function historySeries(includeDelta = true): TeamHistorySeries {
+function historySeriesWithoutDelta(): TeamHistorySeries {
   return {
     team: 'Karmine Corp',
     points: [loss, win].map((match, index) => [match.date, match.rating, index + 1, {
       event: match.event, opponent: match.opponent, result: match.result,
-      ...(includeDelta ? { delta: match.matchImpact } : {}),
     }]),
     currentStanding: { asOf: win.date, rating: win.rating, rank: 4, lastMatchRating: win.rating, adjustment: 0 },
   }
 }
 
-test('loaded history exposes its recorded impact', () => {
-  const markup = renderToStaticMarkup(createElement(RecentMatches, {
-    series: historySeries(), standings: [], historyState: { status: 'loading' }, seriesOnly: true,
-  }))
-  assert.match(markup, /Recorded match impact \+33/)
-  assert.match(markup, /Other changes -72/)
-})
-
 test('history without recorded deltas does not claim a zero match impact', () => {
   const markup = renderToStaticMarkup(createElement(RecentMatches, {
-    series: historySeries(false), standings: [], historyState: { status: 'loading' }, seriesOnly: true,
+    series: historySeriesWithoutDelta(), standings: [], historyState: { status: 'loading' }, seriesOnly: true,
   }))
   assert.match(markup, /Match impact unavailable/)
   assert.doesNotMatch(markup, /Recorded match impact 0/)

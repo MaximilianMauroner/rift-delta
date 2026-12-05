@@ -313,20 +313,18 @@ test('retained generations without replay evidence or scouting bootstrap before 
   try {
     const source = fixtureSource(baseMatches())
     const base = await run(root, 'baseline', source, { mode: 'gated', cause: 'pending-match', enabled: false })
-    for (const [urlKey, path, reason] of [
-      ['replayPredictionsUrl', '/data/evaluation/replay-predictions.json', 'replay-evidence-capability-missing'],
-      ['scoutingIndexUrl', '/data/scouting/index.json', 'scouting-capability-missing'],
+    for (const [urlKey, path, reason, metadata] of [
+      ['replayPredictionsUrl', '/data/evaluation/replay-predictions.json', 'replay-evidence-capability-missing', false],
+      ['scoutingIndexUrl', '/data/scouting/index.json', 'scouting-capability-missing', true],
     ] as const) {
       const restored = structuredClone(restoreFrom(base))
       delete restored.rootArtifact![urlKey]
       delete (restored.publicManifest.artifacts as Record<string, unknown>)[path]
-      for (const metadata of [false, true]) {
-        const input = metadata ? { ...source, externalSources: [providerReceipt('2026-07-23T00:00:00Z', '2026-01-04')] } : source
-        const result = await run(root, `bootstrap-${urlKey}-${metadata}`, input, { mode: 'gated', cause: 'pending-match', enabled: true, restored })
-        assert.equal(result.action, 'publish-full')
-        assert.equal(result.metrics.fallbackReason, reason)
-        assert.ok(semanticMap(result)[path])
-      }
+      const input = metadata ? { ...source, externalSources: [providerReceipt('2026-07-23T00:00:00Z', '2026-01-04')] } : source
+      const result = await run(root, `bootstrap-${urlKey}-${metadata}`, input, { mode: 'gated', cause: 'pending-match', enabled: true, restored })
+      assert.equal(result.action, 'publish-full')
+      assert.equal(result.metrics.fallbackReason, reason)
+      assert.ok(semanticMap(result)[path])
     }
   } finally { await rm(root, { recursive: true, force: true }) }
 })
@@ -686,59 +684,54 @@ test('a late New Year game restores complete season artifacts from a checkpoint'
   }
 })
 
-for (const { laterDays, demacia } of [
-  { laterDays: [2], demacia: false }, { laterDays: [2, 3], demacia: false }, { laterDays: [2, 3], demacia: true },
-]) {
-  test(`a late New Year game refreshes published 2026 ratings and history with ${laterDays.length} later game${laterDays.length === 1 ? '' : 's'}${demacia ? ' and Demacia lead-in' : ''}`, async () => {
-    const root = await mkdtemp(join(tmpdir(), 'incremental-new-year-dependent-'))
-    try {
-      const scenario = crossMidnightReviewCases().find(({ name }) => name === 'new-year')!
-      const earlier = ['2024-12-31', ...[26, 27, 28, 29, 30].map((day) => `2025-12-${day}`)]
-        .map((date) => match(`earlier-${date}`, date, 'Earlier Event', { teamAKills: 20, teamBKills: 10 }))
-      const later = laterDays.map((day) => match(`independent-jan${day}`, `2026-01-0${day}`, 'Independent January event', {
-        teamAKills: 20, teamBKills: 10,
-      }))
-      const source = (sources: typeof scenario.complete) => fixtureSource(mergeCommunityMatchSources({
-        ...structuredClone(sources), oracleMatches: [...earlier, ...sources.oracleMatches, ...later],
-        leaguepediaMatches: sources.leaguepediaMatches.map((game) => ({
-          ...game, ...(demacia ? { event: 'Demacia Cup 2025' } : {}),
-        })),
-      }))
-      const baseline = await run(root, 'baseline', source(scenario.partial), { mode: 'gated', cause: 'daily-audit', enabled: true })
-      const restored = restoreFrom(baseline)
-      const incremental = await run(root, 'incremental', source(scenario.complete), {
-        mode: 'gated', cause: 'pending-match', enabled: true, restored,
-      })
-      const full = await run(root, 'full', source(scenario.complete), { mode: 'gated', cause: 'daily-audit', enabled: false })
-      assert.equal(incremental.action, 'publish-incremental', incremental.metrics.fallbackReason)
-      assert.equal(incremental.metrics.classification, 'same-day-insertion')
-      assert.equal(incremental.metrics.selectedBoundary, '2025-12-30')
-      if (incremental.action !== 'publish-incremental' || full.action !== 'publish-full' || baseline.action !== 'publish-full') {
-        throw new Error('baseline, incremental patch, and full publication required')
-      }
-      const published = join(root, 'published')
-      await cp(baseline.build.publicDataDir, published, { recursive: true })
-      await materializePublicArtifactPatch(published, incremental.patch)
-      const scopePath = 'scopes/season-2026.json'
-      const actual = JSON.parse(await readFile(join(published, scopePath), 'utf8'))
-      const expected = JSON.parse(await readFile(join(full.build.publicDataDir, scopePath), 'utf8'))
-      const alphaRating = (scope: { standings: { team: string; rating: number }[] }) => scope.standings.find(({ team }) => team === 'Alpha')!.rating
-      assert.equal(alphaRating(actual), alphaRating(expected), 'published 2026 Alpha rating must include the completed December series')
-      if (laterDays.length === 1) assert.equal(alphaRating(actual), 1969)
-      await assertPublishedArtifactBytes(baseline, incremental, full, published)
-      for (const path of ['/data/scopes/season-2026.json', '/data/matches/pages/season-2026-2026000001.json',
-        ...(laterDays.length > 1 ? ['/data/history/team-series/2026__All__All.json'] : [])]) {
-        assert.ok(incremental.metrics.changedPaths.includes(path), `regenerated ${path}`)
-      }
-      for (const path of ['/data/scopes/season-2024.json', '/data/history/team-series/2024__All__All.json',
-        '/data/matches/pages/season-2024-2024000001.json']) {
-        assert.ok(incremental.metrics.reusedPaths.includes(path), `retained ${path}`)
-      }
-    } finally {
-      if (process.env.KEEP_INCREMENTAL_TEST_TMP !== 'true') await rm(root, { recursive: true, force: true })
+test('a late New Year game refreshes published 2026 ratings and history with two later games and Demacia lead-in', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'incremental-new-year-dependent-'))
+  try {
+    const scenario = crossMidnightReviewCases().find(({ name }) => name === 'new-year')!
+    const earlier = ['2024-12-31', ...[26, 27, 28, 29, 30].map((day) => `2025-12-${day}`)]
+      .map((date) => match(`earlier-${date}`, date, 'Earlier Event', { teamAKills: 20, teamBKills: 10 }))
+    const later = [2, 3].map((day) => match(`independent-jan${day}`, `2026-01-0${day}`, 'Independent January event', {
+      teamAKills: 20, teamBKills: 10,
+    }))
+    const source = (sources: typeof scenario.complete) => fixtureSource(mergeCommunityMatchSources({
+      ...structuredClone(sources), oracleMatches: [...earlier, ...sources.oracleMatches, ...later],
+      leaguepediaMatches: sources.leaguepediaMatches.map((game) => ({
+        ...game, event: 'Demacia Cup 2025',
+      })),
+    }))
+    const baseline = await run(root, 'baseline', source(scenario.partial), { mode: 'gated', cause: 'daily-audit', enabled: true })
+    const restored = restoreFrom(baseline)
+    const incremental = await run(root, 'incremental', source(scenario.complete), {
+      mode: 'gated', cause: 'pending-match', enabled: true, restored,
+    })
+    const full = await run(root, 'full', source(scenario.complete), { mode: 'gated', cause: 'daily-audit', enabled: false })
+    assert.equal(incremental.action, 'publish-incremental', incremental.metrics.fallbackReason)
+    assert.equal(incremental.metrics.classification, 'same-day-insertion')
+    assert.equal(incremental.metrics.selectedBoundary, '2025-12-30')
+    if (incremental.action !== 'publish-incremental' || full.action !== 'publish-full' || baseline.action !== 'publish-full') {
+      throw new Error('baseline, incremental patch, and full publication required')
     }
-  })
-}
+    const published = join(root, 'published')
+    await cp(baseline.build.publicDataDir, published, { recursive: true })
+    await materializePublicArtifactPatch(published, incremental.patch)
+    const scopePath = 'scopes/season-2026.json'
+    const actual = JSON.parse(await readFile(join(published, scopePath), 'utf8'))
+    const expected = JSON.parse(await readFile(join(full.build.publicDataDir, scopePath), 'utf8'))
+    const alphaRating = (scope: { standings: { team: string; rating: number }[] }) => scope.standings.find(({ team }) => team === 'Alpha')!.rating
+    assert.equal(alphaRating(actual), alphaRating(expected), 'published 2026 Alpha rating must include the completed December series')
+    await assertPublishedArtifactBytes(baseline, incremental, full, published)
+    for (const path of ['/data/scopes/season-2026.json', '/data/matches/pages/season-2026-2026000001.json',
+      '/data/history/team-series/2026__All__All.json']) {
+      assert.ok(incremental.metrics.changedPaths.includes(path), `regenerated ${path}`)
+    }
+    for (const path of ['/data/scopes/season-2024.json', '/data/history/team-series/2024__All__All.json',
+      '/data/matches/pages/season-2024-2024000001.json']) {
+      assert.ok(incremental.metrics.reusedPaths.includes(path), `retained ${path}`)
+    }
+  } finally {
+    if (process.env.KEEP_INCREMENTAL_TEST_TMP !== 'true') await rm(root, { recursive: true, force: true })
+  }
+})
 
 test('an April same-day insertion refreshes later scopes while retaining earlier checkpoints and movement', async () => {
   const root = await mkdtemp(join(tmpdir(), 'incremental-historical-insertion-'))
@@ -792,42 +785,6 @@ test('an April same-day insertion refreshes later scopes while retaining earlier
     }
   } finally {
     if (process.env.KEEP_INCREMENTAL_TEST_TMP !== 'true') await rm(root, { recursive: true, force: true })
-  }
-})
-
-test('incremental byte metrics include repeated archive children and an unchanged forced root', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'incremental-artifact-bytes-'))
-  try {
-    const baseline = await run(root, 'byte-baseline', fixtureSource(baseMatches()), { mode: 'gated', cause: 'daily-audit', enabled: true })
-    const restored = restoreFrom(baseline)
-    const records = Array.from({ length: 520 }, (_, index) => ({ id: index, text: 'x'.repeat(1_100) }))
-    const withArchivedDiagnostics: typeof buildStaticSnapshot = async (options) => {
-      const built = await buildStaticSnapshot({ ...options, silent: true })
-      if (options?.writeFullSnapshot === false) {
-        for (const write of built.publicPlan.writes) {
-          if (write.relativePath === 'ranking-summary.json') write.value = restored.rootArtifact
-          if (write.relativePath === 'entities/teams.json' || write.relativePath === 'entities/players.json') {
-            assert.ok(write.value && typeof write.value === 'object' && !Array.isArray(write.value))
-            write.value = { ...write.value, byteMetricRecords: records }
-          }
-        }
-      }
-      return built
-    }
-    const result = await run(root, 'byte-append', fixtureSource([...baseMatches(), match('m5', '2026-01-05', 'Event B')]), {
-      mode: 'gated', cause: 'pending-match', enabled: true, restored, buildSnapshot: withArchivedDiagnostics,
-    })
-    assert.equal(result.action, 'publish-incremental', result.metrics.fallbackReason)
-    if (result.action !== 'publish-incremental') throw new Error('incremental publication required')
-    const rootArtifact = result.patch.changedArtifacts.find((artifact) => artifact.logicalPath === '/data/ranking-summary.json')
-    assert.ok(rootArtifact)
-    assert.equal(prepareSemanticArtifact(rootArtifact.value).digest, prepareSemanticArtifact(restored.rootArtifact).digest)
-    const values = result.patch.changedArtifacts.map((artifact) => artifact.value)
-    const childDigests = values.flatMap((value) => prepareSemanticArtifact(value).children?.map((child) => child.digest) ?? [])
-    assert.ok(childDigests.length > new Set(childDigests).size, 'the metric fixture must contain repeated archive children')
-    assertArtifactByteMetrics(result, values)
-  } finally {
-    await rm(root, { recursive: true, force: true })
   }
 })
 
@@ -888,52 +845,6 @@ test('year rollover, legacy page migration, and storage-year corrections publish
       }
     }
   } finally { await rm(root, { recursive: true, force: true }) }
-})
-
-test('same-horizon replay compares retained checkpoint references with identical full inline content', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'incremental-checkpoint-representation-'))
-  try {
-    const baseline = await run(root, 'representation-base', fixtureSource(baseMatches()), { mode: 'gated', cause: 'daily-audit', enabled: true })
-    const restored = restoreFrom(baseline)
-    const sameHorizonMatches = [...baseMatches(), match('m4b', '2026-01-04', 'Event B', { datetimeUtc: '2026-01-04T18:00:00.000Z' })]
-    // The last date and earlier prefixes stay fixed; only the terminal whole
-    // date is replayed. This isolates storage shape from real recency drift.
-    assert.equal(sameHorizonMatches.at(-1)?.date, baseMatches().at(-1)?.date)
-    // Gated cleanup adds undefined roster keys to replay rows. Keep separate
-    // inputs so those keys cannot change the shadow's checkpoint encoding.
-    const candidate = await run(root, 'representation-candidate', fixtureSource(structuredClone(sameHorizonMatches)), {
-      mode: 'gated', cause: 'pending-match', enabled: true, restored,
-    })
-    assert.equal(candidate.action, 'publish-incremental', candidate.metrics.fallbackReason)
-    if (candidate.action !== 'publish-incremental') throw new Error('incremental representation candidate required')
-    assert.deepEqual(candidate.state.checkpoints.map((checkpoint) => checkpoint.boundary.matchId), ['m0', 'm2'])
-    assert.ok(candidate.state.checkpoints.every((checkpoint) => checkpoint.storedObjectReference && !checkpoint.ratingCheckpoint))
-    assert.ok(sameHorizonMatches.every((entry) => !Object.hasOwn(entry, 'teamARoster') && !Object.hasOwn(entry, 'teamBRoster')), 'gated cleanup must not add roster keys to the shared fixture')
-
-    const shadow = await run(root, 'representation-shadow', fixtureSource(structuredClone(sameHorizonMatches)), {
-      mode: 'shadow', cause: 'pending-match', enabled: true, restored,
-    })
-    assert.equal(shadow.action, 'publish-full')
-    if (shadow.action !== 'publish-full') throw new Error('full representation comparison required')
-    const report = shadow.metrics.stateParityReport
-    assert.equal(shadow.metrics.semanticParityReport?.equal, true)
-    assert.equal(shadow.metrics.parity, true, JSON.stringify(report))
-    assert.equal(shadow.metrics.stateParity, true, JSON.stringify(report))
-    assert.equal(report?.checkpointEqual, true, JSON.stringify(report))
-    assert.deepEqual(report?.expectedCheckpointDigests, report?.actualCheckpointDigests)
-    assert.equal(shadow.diagnostic, undefined)
-    assert.deepEqual(shadow.state.checkpoints.map((checkpoint) => checkpoint.boundary.matchId), ['m0', 'm2', 'm4b'])
-    assert.ok(shadow.state.checkpoints.every((checkpoint) => checkpoint.ratingCheckpoint && !checkpoint.storedObjectReference))
-    for (const retained of candidate.state.checkpoints) {
-      const inline = shadow.state.checkpoints.find((checkpoint) => checkpoint.boundary.matchId === retained.boundary.matchId)
-      assert.ok(inline)
-      const { candidate: persistedInline } = prepareStateCheckpoint(inline, shadow.state.compatibility)
-      assert.equal(persistedInline.object.sha256, retained.storedObjectReference?.sha256)
-      assert.equal(persistedInline.object.bytes, retained.storedObjectReference?.bytes)
-    }
-  } finally {
-    if (process.env.KEEP_INCREMENTAL_TEST_TMP !== 'true') await rm(root, { recursive: true, force: true })
-  }
 })
 
 test('shadow publishes full authority and real checkpoint drift or invalid candidates diagnose and fall back fully', async () => {

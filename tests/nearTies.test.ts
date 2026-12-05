@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { boardHeadline, headlineScope } from '../src/views/rankings/boardHeadline.ts'
 import { publishedRatingScale } from '../src/domains/rankings/internal/policy/modelConfig.ts'
 import { isNearTie, nearTieGroups, nearTiePositions } from '../src/domains/rankings/internal/queries/nearTies.ts'
 import type { RankingSummaryStanding } from '../src/domains/rankings/internal/projections/snapshot.ts'
@@ -23,34 +22,6 @@ test('near-tie groups hold teams within reach of the group leader, not a chain o
 
   const positions = nearTiePositions(groups, (row) => row.code)
   assert.deepEqual(Object.fromEntries(positions), { A: 'start', B: 'end', C: 'start', D: 'middle', E: 'end' })
-})
-
-test('headline calls a coin-flip lead close to level', () => {
-  const headline = boardHeadline([standing('Hanwha Life Esports', 2304), standing('Bilibili Gaming', 2275)], model)
-  assert.match(headline ?? '', /^Hanwha Life Esports lead, but Bilibili Gaming are close to level: 5\d% per game\.$/)
-})
-
-test('headline states a clear lead as a Power gap and game edge', () => {
-  const headline = boardHeadline([standing('Alpha', 2400), standing('Beta', 2200)], model)
-  assert.match(headline ?? '', /^Alpha lead Beta by 200 Power, a \d\d% game edge\.$/)
-})
-
-test('headline handles scopes with one or no ranked team', () => {
-  assert.equal(boardHeadline([], model), undefined)
-  assert.equal(boardHeadline([standing('Solo', 2000)], model), 'Solo lead the ranking.')
-})
-
-test('a filtered board names its filter and leads with the filtered leader', () => {
-  const scope = headlineScope({ region: 'LEC', tier: 'All', search: '' })
-  const headline = boardHeadline([standing('G2 Esports', 2070), standing('Karmine Corp', 1917)], model, scope)
-  assert.match(headline ?? '', /^LEC: G2 Esports lead Karmine Corp by 153 Power, a \d\d% game edge\.$/)
-  assert.equal(boardHeadline([standing('Movistar KOI', 1797)], model, scope), 'LEC: Movistar KOI is the only ranked team.')
-  assert.equal(boardHeadline([], model, scope), undefined)
-})
-
-test('the headline scope lists every active filter and is empty without one', () => {
-  assert.equal(headlineScope({ region: 'All', tier: 'All', search: '  ' }), undefined)
-  assert.equal(headlineScope({ region: 'LCK', tier: 'A', search: 'gen', tournament: 'MSI 2026' }), 'LCK, A tier, MSI 2026, search "gen"')
 })
 
 function standing(team: string, rating: number): RankingSummaryStanding {

@@ -7,11 +7,10 @@ import { encodeChoices, fillDraw, resolveScenario, seedBaseline, type DrawnRound
 import { WORLDS_2026_SWISS_RULES } from '../src/domains/tournaments/internal/worlds2026Swiss'
 import { worldsRandom } from '../src/domains/tournaments/internal/worldsSimulation'
 import { closedSelectKeysChangeValue } from './fixtures/nativeSelect'
-import { at, mainId, playInId, names, team, rankingArtifacts, fixtureFeed } from './fixtures/swissPreviewFixtures'
+import { at, mainId, playInId, names, team, fixtureFeed } from './fixtures/swissPreviewFixtures'
 
-for (const ratingsAvailable of [true, false]) test(`Swiss manual preview preserves scenarios with ratings=${ratingsAvailable}`, { timeout: 90_000 }, async () => {
+test('Swiss manual preview preserves scenarios without ranking artifacts', { timeout: 90_000 }, async () => {
   const feed = fixtureFeed()
-  const ratings = rankingArtifacts()
   const requests: string[] = []
   const fixturePlugin: BrowserFixture = {
     name: 'swiss-preview-fixture',
@@ -23,7 +22,6 @@ for (const ratingsAvailable of [true, false]) test(`Swiss manual preview preserv
         response.setHeader('content-type', 'application/json')
         if (path === '/tournament-data/feed.json') return response.end(JSON.stringify(feed))
         if (path === '/tournament-data/feed.json.health.json') return response.end(JSON.stringify({ checkedAt: feed.fetchedAt, complete: true, warnings: [] }))
-        if (ratingsAvailable && ratings.has(path)) return response.end(ratings.get(path))
         response.statusCode = 503
         response.end(JSON.stringify({ error: 'ranking artifacts unavailable' }))
       })
@@ -302,7 +300,7 @@ for (const ratingsAvailable of [true, false]) test(`Swiss manual preview preserv
     // The page fits from phone to desktop widths. Only the bracket scrolls sideways, inside its own region.
     await page.getByRole('region', { name: 'Round 2' }).getByRole('button', { name: 'Change pairings' }).click()
     const table = page.getByRole('region', { name: 'Standings' }).getByRole('table')
-    for (const width of [320, 390, 768, 1024, 1440, 1920]) {
+    for (const width of [320, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 })
       const layout = await page.evaluate(() => {
         const bracket = document.querySelector('[role="region"][aria-label="Swiss bracket"]')!

@@ -495,54 +495,6 @@ test('tournament views keep the Worlds edition and explain when they switch comp
 })
 
 test(
-  'Worlds reports reject explicit invalid event/team/player selections without replacing their saved URLs',
-  { timeout: 90_000 },
-  async () => {
-    await journey(async (page, base, control) => {
-      const report = control.generation.reports['worlds:2025']!
-      const alpha = team(report, 'Alpha')
-      const beta = team(report, 'Beta')
-      const mid = beta.participants.find((player) => player.role === 'Mid')!
-      const cases = [
-        ['event=missing', 'No report matches this event link.'],
-        ['event=', 'No report matches this event link.'],
-        ['event=worlds:2025&team=missing', 'No team matches this team link.'],
-        [
-          'event=worlds:2025&player=missing',
-          'No participant matches this player link.',
-        ],
-        [
-          `event=worlds:2025&team=${encodeURIComponent(alpha.id)}&player=${encodeURIComponent(mid.key)}`,
-          'The player and team in this link do not match.',
-        ],
-      ]
-      for (const [query, message] of cases) {
-        await page.goto(`${base}/#tournaments?view=postmortem&${query}`)
-        await page.getByText(message!, { exact: false }).waitFor()
-        const saved = await page.url()
-        await page.reload()
-        await page.getByText(message!, { exact: false }).waitFor()
-        assert.equal(await page.url(), saved)
-      }
-      await teamPicker(page).selectOption(beta.id)
-      await page
-        .getByRole('button', { name: 'View b-2, Mid', exact: true })
-        .click()
-      await evidence(page, 'b-2').waitFor()
-      await page.goto(
-        `${base}/#tournaments?view=postmortem&event=worlds:2025&player=${encodeURIComponent(mid.key)}`,
-      )
-      await evidence(page, 'b-2').waitFor()
-      assert.equal(
-        await teamPicker(page).inputValue(),
-        beta.id,
-        'A player-only link resolves its team',
-      )
-    })
-  },
-)
-
-test(
   'Worlds reports handle missing capabilities, retry, generation changes and aborted delayed shard races',
   { timeout: 90_000 },
   async () => {

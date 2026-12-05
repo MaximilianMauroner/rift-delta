@@ -8,7 +8,7 @@ import type { TournamentEvent, TournamentFeed } from '../../src/domains/tourname
 import { worldsFixture, worldsEvent, worldsFeed, worldsArtifact, historicalWorldsFixture } from './worldsFixtures'
 import { worldsFeedEventKey, type WorldsArtifact } from '../../src/browser/tournaments/worldsArtifacts'
 
-export type WorldsFixtureControls = { seriesSource: TournamentFeed['source']; stage: 'play-in' | 'swiss-5' | 'knockout' | 'completed' | 'historical' | 'historical-tie'; corrupt: boolean; missingModel: boolean; live: boolean; revision: number; companionDelayMs: number; holdWorker: boolean; fictionalSourceAssertions: boolean; historicalConflict: boolean }
+export type WorldsFixtureControls = { seriesSource: TournamentFeed['source']; stage: 'play-in' | 'swiss-5' | 'knockout' | 'completed' | 'historical'; corrupt: boolean; missingModel: boolean; revision: number; companionDelayMs: number; holdWorker: boolean; fictionalSourceAssertions: boolean }
 
 /** Entirely local artifacts. No public/data replacement, external request or producer activation. */
 export async function createWorldsFixtureServer(port = 0) {
@@ -29,7 +29,7 @@ export async function createWorldsFixtureServer(port = 0) {
       if (!row) throw new Error(`Missing fixture rating ${id}`)
       return { sourceTeamId: id, teamId: row.teamId }
     }) }
-  const controls: WorldsFixtureControls = { seriesSource: 'lolesports-persisted-site-api', stage: 'swiss-5', corrupt: false, missingModel: false, live: false, revision: 0, companionDelayMs: 0, holdWorker: false, fictionalSourceAssertions: false, historicalConflict: false }
+  const controls: WorldsFixtureControls = { seriesSource: 'lolesports-persisted-site-api', stage: 'swiss-5', corrupt: false, missingModel: false, revision: 0, companionDelayMs: 0, holdWorker: false, fictionalSourceAssertions: false }
   type Progress = { completed: number; total: number }
   const heldWorkers = new Map<ServerResponse, Progress>()
   const gateWaiters = new Set<(progress: Progress) => void>()
@@ -52,27 +52,19 @@ export async function createWorldsFixtureServer(port = 0) {
   }
   const artifactBodies = new Map(plan.writes.map((write) => [`/data/${write.relativePath}`, write.contents]))
   function current() {
-    if (controls.stage === 'historical' || controls.stage === 'historical-tie') {
+    if (controls.stage === 'historical') {
       const state = historicalWorldsFixture()
-      if (controls.stage === 'historical-tie') state.group.games.find((game) => game.id === 'past-1-2-1')!.winnerId = 'past-gamma'
       const event: TournamentEvent = { ...worldsEvent(), id: state.eventId, season: '2022', label: 'Worlds 2022 · synthetic observed group',
         series: state.group.games.map((game) => ({ id: game.id, eventId: state.eventId, startTime: null, stage: `Group ${state.group.groupId}`,
           status: 'completed', sourceState: 'completed', bestOf: 1, vodUrls: [],
           teams: [game.teamAId, game.teamBId].map((id) => ({ id, name: `Fixture ${id}`, code: id,
             gameWins: id === game.winnerId ? 1 : 0, outcome: id === game.winnerId ? 'win' : 'loss' })) })) }
-      if (controls.historicalConflict) for (const team of event.series[0].teams) {
-        team.gameWins = team.gameWins === 1 ? 0 : 1
-        team.outcome = team.outcome === 'win' ? 'loss' : 'win'
-      }
       const artifact: WorldsArtifact = { version: 1, eventId: event.id, feedEventKey: worldsFeedEventKey(event), dataMode: 'synthetic-fixture', state }
       return { event, artifact }
     }
     const state = worldsFixture(controls.stage)
     for (const stage of [state.playIn, state.swiss, state.knockout]) if (stage) stage.stateVersion += `/${controls.revision}`
     const event = worldsEvent(state)
-    if (controls.live) event.series.push({ id: 'fixture-live-swiss', eventId: event.id, startTime: null, stage: 'Swiss round 5',
-      status: 'live', sourceState: 'inProgress', bestOf: 3, vodUrls: [],
-      teams: ['LCK2', 'CBLOL1'].map((id, slot) => ({ id, name: `Fixture ${id}`, code: id, gameWins: slot === 0 ? 1 : 0, outcome: null })) })
     const artifact = worldsArtifact(state, event)
     if (controls.fictionalSourceAssertions) {
       const evidence = { kind: 'source-observation', reference: 'Fictional source assertions for provenance UI verification only; no real observations.' } as const

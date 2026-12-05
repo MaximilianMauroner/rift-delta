@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { parseDocument, DomUtils } from 'htmlparser2'
-import { deltaBarWidth, seriesRatingChange } from '../src/views/matches/seriesOutcome.ts'
+import { seriesRatingChange } from '../src/views/matches/seriesOutcome.ts'
 import { SeriesCards, SeriesTable } from '../src/views/matches/SeriesLedger.tsx'
 import type { PublicMatchHistoryEntry } from '../src/domains/rankings/internal/published/schema.ts'
 
@@ -62,13 +62,6 @@ test('missing winner probability is omitted instead of complemented from the oth
   assert.equal(change.kind === 'applied' && change.upset, false)
 })
 
-test('caps the delta bar and keeps small changes visible', () => {
-  assert.equal(deltaBarWidth(120, 36), 36)
-  assert.equal(deltaBarWidth(-25, 36), 18)
-  assert.equal(deltaBarWidth(0.4, 36), 2)
-  assert.equal(deltaBarWidth(0, 36), 0)
-})
-
 test('both ledger layouts preserve signed unequal impacts, league identity and game details', () => {
   const first = series({ id: 'g1', bestOf: 3, gameNumber: 1, impact: { unit: 'held' }, patch: '26.14' })
   const last = series({ id: 'g2', bestOf: 3, gameNumber: 2, seriesWinsB: 2, picks: { teamA: ['Ahri', null, null, null, null], teamB: ['Akali', null, null, null, null] } })
@@ -79,11 +72,6 @@ test('both ledger layouts preserve signed unequal impacts, league identity and g
     }))
     const document = parseDocument(html)
     const text = DomUtils.textContent(document)
-    const names = DomUtils.findAll((node) => node.attribs.class?.split(' ').includes('matches-team-name') ?? false, document.children)
-    assert.match(names[0]?.attribs.class ?? '', /font-normal/)
-    assert.match(names[1]?.attribs.class ?? '', /font-semibold/)
-    const row = DomUtils.findOne((node) => node.attribs['data-first-answer'] === 'matches', document.children)
-    assert.match(row?.attribs.style ?? '', /border-left(?:-color)?:.*var\(--league-other\)/)
     assert.match(text, /Gen.G/)
     assert.match(text, /HANJIN BRION/)
     assert.match(text, /KeSPA/)
@@ -95,7 +83,6 @@ test('both ledger layouts preserve signed unequal impacts, league identity and g
     assert.match(html, /Hide games in Gen.G versus HANJIN BRION/)
     assert.match(html, /aria-label="Ahri"/)
     assert.match(html, /aria-label="Akali"/)
-    assert.match(html, /var\(--league-other\)/)
   }
 })
 

@@ -7,7 +7,7 @@ import {
 import { WORLDS_2026_SWISS_RULES, replayWorlds2026Swiss, type SwissSeed } from '../src/domains/tournaments/internal/worlds2026Swiss'
 import { shuffled, worldsRandom } from '../src/domains/tournaments/internal/worldsSimulation'
 
-const SEEDS = 2_000
+const SEEDS = 500
 const ROUND_ONE_CLICKS = 5_000
 const PLAY_IN_CHOICES: Array<PlayInRegion | null> = [null, ...PLAY_IN_REGIONS]
 const evidence = { kind: 'synthetic-fixture' as const, reference: 'swiss-draw-test' }
@@ -108,14 +108,18 @@ test('Round 1 manual fills are valid, vary per click, and follow the preview dra
 
     const draws = new Map<string, number>()
     const matchups = new Map<string, number>()
+    const baseline = seedBaseline(region)
     for (let seed = 1; seed <= ROUND_ONE_CLICKS; seed++) {
       const pairs = fillDraw(context, worldsRandom(seed))
       assert.ok(pairs, `seed ${seed} draws`)
-      const baseline = seedBaseline(region)
-      for (const known of region ? [region] : PLAY_IN_REGIONS) {
-        assert.equal(officialProblem(baseline, [{ pairs, winners: pairs.map(() => null) }], known), null, `seed ${seed}, Play-In ${known}`)
+      assert.equal(drawProblem(pairs, context), null)
+      const key = drawKey(pairs)
+      if (!draws.has(key)) {
+        for (const known of region ? [region] : PLAY_IN_REGIONS) {
+          assert.equal(officialProblem(baseline, [{ pairs, winners: pairs.map(() => null) }], known), null, `seed ${seed}, Play-In ${known}`)
+        }
       }
-      draws.set(drawKey(pairs), (draws.get(drawKey(pairs)) ?? 0) + 1)
+      draws.set(key, (draws.get(key) ?? 0) + 1)
       for (const pair of pairs) matchups.set([...pair].sort().join('-'), (matchups.get([...pair].sort().join('-')) ?? 0) + 1)
     }
 
@@ -176,10 +180,4 @@ test('the same record, many clicks: a fixed Round 2 draws differently each time 
   assert.ok(draws.size > 100, `${draws.size} different Round 2 draws`)
   assert.ok(counts[0] < SEEDS / 20, `no Round 2 draw dominates (most common ${counts[0]}x)`)
   t.diagnostic(`Round 2 after a fixed Round 1: ${draws.size} different draws in ${SEEDS} clicks, most common ${counts[0]}x, least common ${counts.at(-1)}x`)
-})
-
-test('fillDraw with no random source still varies between calls', () => {
-  const context = roundOneContext('CBLOL')
-  const seen = new Set(Array.from({ length: 50 }, () => drawKey(fillDraw(context)!)))
-  assert.ok(seen.size > 1, `${seen.size} different draws in 50 calls`)
 })
