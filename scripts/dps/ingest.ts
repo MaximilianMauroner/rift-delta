@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { APEX_TIERS } from "./ingestion/rank-snapshots.ts";
+import { APEX_TIERS, parsePatchUnixBounds } from "./ingestion/rank-snapshots.ts";
 import { classifyDpsMatch } from "./ingestion/match-classification.ts";
 import { discoverMatches, rotateSeeds, samplingRegimeForMatch, type SeedCandidates } from "./ingestion/seed-sampling.ts";
 import { acquireRiotBudget, checkPostgresSize } from "./ingestion/riot-budget.ts";
@@ -102,19 +102,12 @@ const maxPgBytes = ceiling(
 const scenarioMinute = Number(process.env.SCENARIO_MINUTE ?? 25);
 const scenarioMinuteTolerance = Number(process.env.SCENARIO_MINUTE_TOLERANCE ?? 2);
 const gameVersionPrefix = process.env.DDRAGON_VERSION?.replace(/\.1$/, "") ?? "16.18";
-const patchStartUnix = ceiling(process.env.PATCH_START_UNIX, 1788912000, "PATCH_START_UNIX");
-const patchEndUnix = ceiling(
+const { start: patchStartUnix, end: patchEndUnix } = parsePatchUnixBounds(
+  process.env.PATCH_START_UNIX,
   process.env.PATCH_END_UNIX,
+  1788912000,
   Math.floor(Date.now() / 1000) + 3600,
-  "PATCH_END_UNIX",
 );
-if (
-  !Number.isSafeInteger(patchStartUnix) ||
-  !Number.isSafeInteger(patchEndUnix) ||
-  patchStartUnix > patchEndUnix
-) {
-  throw new Error("PATCH_START_UNIX and PATCH_END_UNIX must be finite safe integers with start <= end");
-}
 const untrackedRequestReserve = ceiling(process.env.GLOBAL_REQUEST_RESERVE, 500, "global request reserve");
 const riotRequestTimeoutMs = ceiling(
   process.env.RIOT_REQUEST_TIMEOUT_MS,

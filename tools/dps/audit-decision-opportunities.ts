@@ -124,9 +124,9 @@ export function extractDecisionOpportunities(
     const visits = detectShopVisits(events, forkConfig.shopWindowMs);
     for (const visit of visits) {
       const prefixEvents = timeline.info.frames.flatMap((frame) => {
-        if (!(Number.isFinite(frame.timestamp) && frame.timestamp <= visit.startMs)) return [];
+        const containerPreVisit = Number.isFinite(frame.timestamp) && frame.timestamp <= visit.startMs;
         return frame.events.filter((event) => event.participantId === participant.participantId
-          && (!Number.isFinite(event.timestamp) || event.timestamp < visit.startMs));
+          && (Number.isFinite(event.timestamp) ? event.timestamp < visit.startMs : containerPreVisit));
       });
       const replay = replayParticipantInventory(prefixEvents, staticItems, forkConfig.ledger);
       const frames = timeline.info.frames.filter((frame) => frame.timestamp < visit.startMs
@@ -299,7 +299,11 @@ export function auditDecisionOpportunities(
 }
 
 export function truncateTimeline(timeline: RiotTimeline, timestampMs: number): RiotTimeline {
-  const events = timeline.info.frames.flatMap((frame) => frame.events).filter((event) => event.timestamp <= timestampMs);
+  const events = timeline.info.frames.flatMap((frame) => {
+    const containerInPrefix = Number.isFinite(frame.timestamp) && frame.timestamp <= timestampMs;
+    return frame.events.filter((event) =>
+      Number.isFinite(event.timestamp) ? event.timestamp <= timestampMs : containerInPrefix);
+  });
   const frames = timeline.info.frames.filter((frame) => frame.timestamp <= timestampMs)
     .map((frame) => ({ ...frame, events: [] as RiotItemEvent[] }));
   // Riot stores events in the next minute frame. Retain prefix events from removed containers.

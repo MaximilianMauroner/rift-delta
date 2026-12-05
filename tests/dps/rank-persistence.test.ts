@@ -85,6 +85,31 @@ describe("prospective match metadata persistence", () => {
     for (const participant of secondParticipants.slice(1)) expect(participant[1].slice(9)).toEqual([null, null, null, null, null, null]);
   });
 
+  test("rebuild merges retained participant pre-match ranks so match coverage and staleness stay consistent", async () => {
+    state.query.mockImplementation(async (sql: string) => {
+      if (sql.includes("FROM lol_dps.participants")) {
+        return {
+          rows: [
+            rank("player-0", "2026-09-10T11:58:00Z"),
+            rank("player-1", "2026-09-10T11:55:00Z"),
+          ],
+          rowCount: 2,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    });
+    const rebuild = input();
+    // Rebuild finds only a fresher snapshot for player-0 while player-1 was pruned from snapshots.
+    rebuild.preMatchRanks = new Map([["player-0", rank("player-0", "2026-09-10T11:59:00Z")]]);
+    await persistArchivedMatch(rebuild);
+    const matchCall = state.query.mock.calls.find(([sql]) => sql.includes("INSERT INTO lol_dps.matches"));
+    // Coverage must be 2 (player-0 refreshed + player-1 retained), and max staleness must be 300s (player-1 at 11:55:00Z).
+    expect(matchCall?.[1].slice(13)).toEqual(["16.18", "apex_full_ladder", true, true, 2, 300, 4, 2]);
+    const participants = state.query.mock.calls.filter(([sql]) => sql.includes("INSERT INTO lol_dps.participants"));
+    expect(participants[0]?.[1].slice(9)).toEqual(["MASTER", "I", 100, 10, 5, "2026-09-10T11:59:00Z"]);
+    expect(participants[1]?.[1].slice(9)).toEqual(["MASTER", "I", 100, 10, 5, "2026-09-10T11:55:00Z"]);
+  });
+
   test.each([{ queueId: undefined }, { mapId: undefined }, { gameDuration: 180 }, { gameCreation: NaN }, { gameCreation: undefined }])("rejects unsafe metadata before any DB write %s", async (change) => {
     const value = input();
     Object.assign(value.match.info, change);

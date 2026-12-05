@@ -201,6 +201,21 @@ describe("future-truncation invariance", () => {
     expect(after.exclusionReasons).not.toContain("gold_ledger_divergence");
     expect(verifyFutureTruncationInvariance(match, timeline, items, config)).toMatchObject({ passed: true, checkedEligibleOpportunities: 1 });
   });
+  test("retains valid earlier finite events stored inside a later minute-frame container", () => {
+    const timeline = fixture("wait");
+    // Fixture puts the 70_000ms purchase in frame 2 (timestamp 120_000ms). Add a second visit at 100_000ms inside the same 120_000ms container.
+    timeline.info.frames[2]!.events.push(
+      event("ITEM_PURCHASED", 70_000, 1),
+      event("ITEM_DESTROYED", 100_000, 1),
+      event("ITEM_DESTROYED", 100_000, 2),
+      event("ITEM_PURCHASED", 100_000, 20),
+    );
+    const visits = extractDecisionOpportunities(match, timeline, items, config);
+    const secondVisit = visits.find((row) => row.timestampMs === 100_000);
+    expect(secondVisit).toBeDefined();
+    expect(secondVisit?.inventory).toEqual([10, 1, 2, 4, 1]);
+    expect(verifyFutureTruncationInvariance(match, timeline, items, config)).toMatchObject({ passed: true });
+  });
   test("the equality assertion catches a future-derived eligibility field", () => {
     const state = extractDecisionOpportunities(match, fixture("A"), items, config).at(-1)!;
     expect(() => assertPreDecisionEquality(state, { ...state, eligible: !state.eligible })).toThrow("Future-truncation invariance failed");

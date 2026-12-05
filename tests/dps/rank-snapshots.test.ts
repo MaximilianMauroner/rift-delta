@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
-  changedRankSnapshots, normalizeRankPollPage, rankAsOf, rankChanged, rankPruneCutoff,
+  changedRankSnapshots, normalizeRankPollPage, parsePatchUnixBounds, rankAsOf, rankChanged, rankPruneCutoff,
   rankSnapshotsFromPages, timestampMs, type RankSnapshot,
 } from "../../scripts/dps/ingestion/rank-snapshots.ts";
 import { discoverMatches, rotateSeeds, samplingRegimeForMatch } from "../../scripts/dps/ingestion/seed-sampling.ts";
@@ -169,5 +169,18 @@ describe("migration 005 replay safety", () => {
     expect(sql).toContain("conname = 'matches_sampling_regime_check'");
     expect(sql).not.toMatch(/sampling_regime[^;]*DEFAULT\s+'/);
     expect(sql).not.toMatch(/pre_match_staleness|stalenessSec/);
+  });
+});
+
+describe("patch unix bound parsing", () => {
+  test("accepts valid non-negative integer bounds and rejects fractional, blank, non-numeric, or reversed bounds", () => {
+    expect(parsePatchUnixBounds("1788912000", "1788915600", 0, 10)).toEqual({ start: 1788912000, end: 1788915600 });
+    expect(parsePatchUnixBounds(undefined, undefined, 1788912000, 1788915600)).toEqual({ start: 1788912000, end: 1788915600 });
+    expect(() => parsePatchUnixBounds("1788912000.9", "1788912000.1", 0, 10)).toThrow("safe integer");
+    expect(() => parsePatchUnixBounds("1788912000", "1788912000.5", 0, 10)).toThrow("safe integer");
+    expect(() => parsePatchUnixBounds("", "1788915600", 0, 10)).toThrow("safe integer");
+    expect(() => parsePatchUnixBounds("nope", "1788915600", 0, 10)).toThrow("safe integer");
+    expect(() => parsePatchUnixBounds("-1", "1788915600", 0, 10)).toThrow("safe integer");
+    expect(() => parsePatchUnixBounds("1788915601", "1788915600", 0, 10)).toThrow("start <= end");
   });
 });
