@@ -18,11 +18,13 @@ import type { StaticItemShape } from "../../src/domains/dps/observed-items.ts";
 import {
   DATASET_EXTRACTOR_VERSION,
   DATASET_SCHEMA_VERSION,
+  datasetForkId,
   emptyObservedLobbyRank,
   emptySplitCounts,
   majorMinorPatch,
   tierDivisionLpToIndex,
   type DatasetManifest,
+  type DatasetSamplingRegime,
   type DatasetSplit,
   type ExtractedDecisionCheckpointRecord,
   type ExtractedMinuteFrameRecord,
@@ -114,7 +116,7 @@ interface EligibleArchive {
   timeline: TimelineV5;
   gameCreation: number;
   patch: string;
-  samplingRegime: SamplingRegime;
+  samplingRegime: DatasetSamplingRegime;
 }
 
 export function assignTimeForwardMatchSplits(
@@ -192,7 +194,8 @@ export async function extractOfflineDataset(
   options: ExtractDatasetOptions = {},
 ): Promise<ExtractedDataset> {
   const eligible = collectEligibleArchives(inputs.archives, options.patch ?? options.targetPatch);
-  const splits = assignTimeForwardMatchSplits(eligible, options);
+  const targetPatch = options.patch ?? options.targetPatch ?? majorityPatch(eligible);
+  const splits = assignTimeForwardMatchSplits(eligible, { ...options, targetPatch });
   const matchCountsBySplit = emptySplitCounts();
   for (const split of splits.values()) matchCountsBySplit[split] += 1;
 
@@ -225,6 +228,7 @@ export async function extractOfflineDataset(
       archive.gameCreation,
     );
     const minuteFrames = extractMinuteStateFrames(archive.match as MatchV5, archive.timeline);
+    const gameDurationMinutes = matchDurationMinutes(archive.match, archive.timeline);
     for (const frame of minuteFrames) {
       frames.push({
         ...frame,
@@ -233,10 +237,11 @@ export async function extractOfflineDataset(
         split,
         observedLobbyRank,
         samplingRegime: archive.samplingRegime,
+        gameDurationMinutes,
       });
     }
     for (const fork of inputs.forks) {
-      const forkId = forkIdentity(fork);
+      const forkId = datasetForkId(fork);
       const auditMatch = asAuditMatch(archive.match, archive.matchId);
       try {
         verifyFutureTruncationInvariance(auditMatch, archive.timeline as RiotTimeline, inputs.items, fork);
@@ -271,8 +276,8 @@ export async function extractOfflineDataset(
           timestampMs: opportunity.preDecision.timestampMs,
           goldAnchorTimestampMs: opportunity.preDecision.goldAnchorTimestampMs,
           treatmentArm: treatmentArm(opportunity),
-          eligible: opportunity.preDecision.eligible,
-          exclusionReasons: [...opportunity.preDecision.exclusionReasons],
+          eligible: opportunity.preDecision.eligible && opportunity.ambiguityReasons.length === 0,
+          exclusionReasons: [...new Set([...opportunity.preDecision.exclusionReasons, ...opportunity.ambiguityReasons])],
           ambiguityReasons: [...opportunity.ambiguityReasons],
           win: opportunity.matchOutcome === "win" ? 1 : 0,
           nextMatchWin: nextMatchWinFor(playerMatches.get(puuid), archive.gameCreation),
@@ -291,7 +296,7 @@ export async function extractOfflineDataset(
   const manifest: DatasetManifest = {
     schemaVersion: DATASET_SCHEMA_VERSION,
     extractorVersion: options.extractorVersion ?? DATASET_EXTRACTOR_VERSION,
-    patch: options.patch ?? options.targetPatch ?? majorityPatch(eligible),
+    patch: targetPatch,
     createdAt: options.createdAt ?? new Date().toISOString(),
     matchCountsBySplit,
     frameCount: frames.length,
@@ -383,7 +388,7 @@ function collectEligibleArchives(
       gameCreation: timestampMs(info.gameCreation),
       patch: archive.patch
         ?? (majorMinorPatch(typeof info.gameVersion === "string" ? info.gameVersion : fallbackPatch) || fallbackPatch || ""),
-      samplingRegime: archive.samplingRegime ?? "apex_full_ladder",
+      samplingRegime: archive.samplingRegime ?? "unknown",
     });
   }
   return eligible;
@@ -496,6 +501,12 @@ function preDecisionCovariates(opportunity: AuditedOpportunity): Record<string, 
   };
 }
 
+function matchDurationMinutes(match: DatasetMatch, timeline: TimelineV5): number {
+  const seconds = Number(match.info.gameDuration);
+  if (Number.isFinite(seconds) && seconds > 0) return seconds / 60;
+  return (timeline.info.frames.at(-1)?.timestamp ?? 0) / MINUTE_MS;
+}
+
 function latestLaggedMinute(frames: Array<{ minute: number }>, timestampMs: number): number | null {
   let latest: number | null = null;
   for (const frame of frames) {
@@ -512,10 +523,6 @@ function nextMatchWinFor(
   if (!history) return null;
   const later = history.find((row) => row.gameCreation > gameCreation);
   return later?.win ?? null;
-}
-
-function forkIdentity(fork: DatasetForkConfig): string {
-  return fork.forkId ?? `champion-${fork.championId}-a-${fork.itemA}-b-${fork.itemB}`;
 }
 
 function majorityPatch(archives: readonly EligibleArchive[]): string {

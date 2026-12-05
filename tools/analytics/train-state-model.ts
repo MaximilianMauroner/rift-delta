@@ -245,6 +245,7 @@ function augmentTrainFrames(train: readonly ExtractedMinuteFrameRecord[]): Extra
       split: frame.split,
       observedLobbyRank: frame.observedLobbyRank,
       samplingRegime: frame.samplingRegime,
+      gameDurationMinutes: frame.gameDurationMinutes,
     });
   }
   return rows;

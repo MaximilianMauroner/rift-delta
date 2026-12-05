@@ -8,6 +8,7 @@ export const STATE_MODEL_ARTIFACT_VERSION = "state-model-v1";
 export type DatasetSplit = "train" | "calibrate" | "test" | "out_of_patch";
 export type TreatmentArm = "A" | "B" | "other" | "waited" | "unassigned";
 export type StateModelFamily = "regularized-logistic-v1" | "gbdt-json-v1";
+export type DatasetSamplingRegime = SamplingRegime | "unknown";
 
 export const VISIBLE_RANK_TIERS = [
   "IRON",
@@ -41,7 +42,8 @@ export interface ExtractedMinuteFrameRecord extends MinuteStateFrame {
   gameCreation: number;
   split: DatasetSplit;
   observedLobbyRank: ObservedLobbyRankSummary;
-  samplingRegime: SamplingRegime;
+  samplingRegime: DatasetSamplingRegime;
+  gameDurationMinutes: number;
 }
 
 export interface ExtractedDecisionCheckpointRecord {
@@ -167,4 +169,14 @@ export function emptySplitCounts(): Record<DatasetSplit, number> {
 
 export function emptyObservedLobbyRank(): ObservedLobbyRankSummary {
   return { ...EMPTY_OBSERVED_LOBBY_RANK };
+}
+
+/** Stable fork identity shared by the extractor (checkpoint rows) and the evaluator (fork specs). */
+export function datasetForkId(fork: {
+  forkId?: string;
+  championId: number;
+  itemA: number;
+  itemB: number;
+}): string {
+  return fork.forkId?.trim() || `champion-${fork.championId}-a-${fork.itemA}-b-${fork.itemB}`;
 }

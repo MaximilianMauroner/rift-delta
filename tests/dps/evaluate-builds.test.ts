@@ -11,12 +11,16 @@ import {
   computeYunaraSimulatorSummary,
   evaluateBuildFork,
   evaluateFromExtractedDataset,
+  extractedCheckpointToInput,
   fingerprintArtifact,
   lobbyRankCoverageFraction,
+  normalizeForkSpec,
+  publishBuildEvidenceBundle,
   runLaggedAdjustmentNco,
   runNextMatchNco,
   scoreLaggedValues,
   toPublishedBuildEvidenceArtifact,
+  verifyBuildEvidenceBundle,
   type DecisionCheckpointInput,
   type ForkSpec,
   type MinuteParityPointInput,
@@ -25,6 +29,7 @@ import { parseBuildEvidenceArtifact } from "../../src/domains/dps/evidence-contr
 import {
   DATASET_SCHEMA_VERSION,
   STATE_MODEL_ARTIFACT_VERSION,
+  datasetForkId,
   emptyObservedLobbyRank,
   type DatasetManifest,
   type DatasetSplit,
@@ -34,7 +39,7 @@ import {
   type TreatmentArm,
 } from "../../tools/analytics/dataset-schema.ts";
 import { ROLE_ORDER, type RoleDiff } from "../../tools/analytics/state-features.ts";
-import { MINUTE_STATE_FEATURE_NAMES } from "../../tools/analytics/train-state-model.ts";
+import { MINUTE_STATE_FEATURE_NAMES, scoreStateModel } from "../../tools/analytics/train-state-model.ts";
 import {
   SMOKE_EVALUATE_OPTIONS,
   SMOKE_FORK,
@@ -217,6 +222,51 @@ describe("evaluateBuildFork", () => {
     });
     expect(failedReceipt.methodBadge).not.toBe("patch-shock-validated");
   }, 60_000);
+
+  test("fails future truncation closed when rows carry no explicit passing receipt", () => {
+    const rows = [
+      pairwiseRow({ matchId: "c1", puuid: "c", treatment: 0, chosenItemId: YUNARA_FORK.defaultCoreItemId }),
+      pairwiseRow({ matchId: "t1", puuid: "t", treatment: 1, chosenItemId: YUNARA_FORK.candidateItemId }),
+    ];
+    const options = { permutations: 2, kFolds: 2 };
+    const missing = evaluateBuildFork(rows, [], YUNARA_FORK, options);
+    expect(missing.falsification.futureTruncation.status).toBe("failed");
+    expect(missing.status).toBe("failed-falsification");
+
+    const empty = evaluateBuildFork([], [], YUNARA_FORK, options);
+    expect(empty.falsification.futureTruncation.status).toBe("failed");
+
+    const receipted = evaluateBuildFork(
+      rows.map((row) => ({ ...row, futureTruncationPassed: true })),
+      [],
+      YUNARA_FORK,
+      options,
+    );
+    expect(receipted.falsification.futureTruncation.status).toBe("passed");
+  });
+
+  test("checkpoints tagged with another forkId never enter a fork sharing champion and item", () => {
+    const sibling: ForkSpec = { ...YUNARA_FORK, forkId: "yunara-bot-third-ie-vs-rfc", candidateItemId: 3094 };
+    const own = [
+      pairwiseRow({ forkId: YUNARA_FORK.forkId, matchId: "own-a", puuid: "a", treatment: 0 }),
+      pairwiseRow({
+        forkId: YUNARA_FORK.forkId,
+        matchId: "own-b",
+        puuid: "b",
+        treatment: 1,
+        chosenItemId: YUNARA_FORK.candidateItemId,
+      }),
+    ];
+    const leaked = [
+      pairwiseRow({ forkId: sibling.forkId, matchId: "sib-a", puuid: "c", treatment: 0 }),
+      pairwiseRow({ forkId: sibling.forkId, matchId: "sib-a2", puuid: "d", treatment: 0 }),
+    ];
+    const options = { permutations: 2, kFolds: 2, futureTruncationPassed: true };
+    const artifact = evaluateBuildFork([...own, ...leaked], [], YUNARA_FORK, options);
+    expect(artifact.targetPopulation.nRaw).toBe(own.length);
+    const siblingArtifact = evaluateBuildFork([...own, ...leaked], [], sibling, options);
+    expect(siblingArtifact.targetPopulation.nRaw).toBe(leaked.length);
+  });
 });
 
 describe("computeSurvivalScalingCurve", () => {
@@ -274,6 +324,32 @@ describe("computeSurvivalScalingCurve", () => {
   });
 });
 
+describe("survival game-end hazard from extracted frames", () => {
+  test("uses gameDurationMinutes instead of the last extracted frame minute", async () => {
+    const frames = [
+      extractedFrame({ matchId: "long", minute: 10, split: "test", gameDurationMinutes: 31.5 }),
+      extractedFrame({ matchId: "long", minute: 15, split: "test", gameDurationMinutes: 31.5 }),
+      extractedFrame({ matchId: "ends-15", minute: 10, split: "test", gameDurationMinutes: 15.5 }),
+      extractedFrame({ matchId: "ends-15", minute: 15, split: "test", gameDurationMinutes: 15.5 }),
+    ];
+    const checkpoints = [
+      extractedCheckpoint({ matchId: "long", split: "test", treatmentArm: "A", puuid: "long" }),
+    ];
+    const bundle = await evaluateFromExtractedDataset(
+      { frames, checkpoints, manifest: extractedManifest(frames, checkpoints) },
+      stubStateModel(),
+      [YUNARA_FORK],
+      { permutations: 2, kFolds: 2, survivalMinutes: [15, 31], evaluatedAt: "2026-12-05T00:00:00.000Z" },
+    );
+    const byMinute = Object.fromEntries(bundle.artifacts[0]!.survivalScaling.map((point) => [point.minute, point]));
+    // max(frame.minute) would end both matches at minute 15 (hazard 1) and none would reach 31.
+    expect(byMinute[15]?.gamesReachingMinute).toBe(2);
+    expect(byMinute[15]?.empiricalEndHazard).toBeCloseTo(0.5, 12);
+    expect(byMinute[31]?.gamesReachingMinute).toBe(1);
+    expect(byMinute[31]?.empiricalEndHazard).toBe(1);
+  });
+});
+
 describe("computeYunaraSimulatorSummary", () => {
   test("returns unsupported for non-Yunara champions", () => {
     const summary = computeYunaraSimulatorSummary(NON_YUNARA_FORK, {
@@ -285,10 +361,9 @@ describe("computeYunaraSimulatorSummary", () => {
     expect(summary).toEqual({ status: "unsupported", reason: SIMULATOR_UNSUPPORTED_REASON });
   });
 
-  test("returns a shrunk unexplained-by-simulator residual for Yunara", () => {
+  test("reports observed win-probability and simulator damage deltas side by side for Yunara", () => {
     const summary = computeYunaraSimulatorSummary(YUNARA_FORK, {
       obsDelta: 0.08,
-      shrinkage: 0.5,
       targets: fixtureTargets.slice(0, 4),
       defaultBuild: { name: "IE", itemIds: [6672, 3085, 3006, 3031] },
       candidateBuild: { name: "LDR", itemIds: [6672, 3085, 3006, 3036] },
@@ -297,9 +372,11 @@ describe("computeYunaraSimulatorSummary", () => {
     if (summary.status !== "compared") return;
     expect(summary.label).toBe(SIMULATOR_RESIDUAL_LABEL);
     expect(summary.label).not.toBe("tempo/utility signal");
-    expect(summary.shrinkage).toBe(0.5);
     expect(summary.count).toBe(4);
-    expect(summary.shrunkResidual).toBeCloseTo(0.5 * (0.08 - summary.simPredictedDelta), 12);
+    expect(summary.obsDelta).toBe(0.08);
+    expect(summary.simPredictedDelta).toBeCloseTo(summary.medianRelativeDelta / 100, 12);
+    expect(summary).not.toHaveProperty("shrunkResidual");
+    expect(summary).not.toHaveProperty("shrinkage");
   });
 });
 
@@ -331,6 +408,31 @@ describe("runPipelineSmoke", () => {
       await rm(outDir, { recursive: true, force: true });
     }
   }, 120_000);
+});
+
+describe("bundle fingerprint", () => {
+  test("tampering with a published artifact field fails verification", () => {
+    const rows = [
+      pairwiseRow({ matchId: "c1", puuid: "c", treatment: 0, futureTruncationPassed: true }),
+      pairwiseRow({
+        matchId: "t1",
+        puuid: "t",
+        treatment: 1,
+        chosenItemId: YUNARA_FORK.candidateItemId,
+        futureTruncationPassed: true,
+      }),
+    ];
+    const bundle = publishBuildEvidenceBundle([YUNARA_FORK], {
+      checkpoints: rows,
+      minuteFrames: [],
+      permutations: 2,
+      kFolds: 2,
+    });
+    expect(verifyBuildEvidenceBundle(bundle)).toBe(true);
+    const tampered = structuredClone(bundle);
+    tampered.published[0]!.targetPopulation.description = "tampered population";
+    expect(verifyBuildEvidenceBundle(tampered)).toBe(false);
+  });
 });
 
 describe("lagged NCO fail-closed", () => {
@@ -430,6 +532,76 @@ describe("extracted evaluation inputs", () => {
       [lagged, decision],
       stubStateModel(),
     ).laggedCovariates).toBeUndefined();
+  });
+
+  test("extracted forks sharing champion and default item keep observations separate", async () => {
+    const sibling: ForkSpec = { ...YUNARA_FORK, forkId: "yunara-bot-third-ie-vs-rfc", candidateItemId: 3094 };
+    const frames = ["own-1", "own-2", "sib-1", "sib-2"].map((matchId) =>
+      extractedFrame({ matchId, minute: 15, split: "test" }),
+    );
+    const checkpoints = [
+      extractedCheckpoint({ matchId: "own-1", split: "test", treatmentArm: "A", puuid: "o1" }),
+      extractedCheckpoint({ matchId: "own-2", split: "test", treatmentArm: "B", puuid: "o2" }),
+      extractedCheckpoint({
+        forkId: sibling.forkId,
+        itemB: sibling.candidateItemId,
+        matchId: "sib-1",
+        split: "test",
+        treatmentArm: "A",
+        puuid: "s1",
+      }),
+      extractedCheckpoint({
+        forkId: sibling.forkId,
+        itemB: sibling.candidateItemId,
+        matchId: "sib-2",
+        split: "test",
+        treatmentArm: "A",
+        puuid: "s2",
+      }),
+    ];
+    const bundle = await evaluateFromExtractedDataset(
+      { frames, checkpoints, manifest: extractedManifest(frames, checkpoints) },
+      stubStateModel(),
+      [YUNARA_FORK, sibling],
+      { permutations: 2, kFolds: 2, futureTruncationPassed: true, evaluatedAt: "2026-12-05T00:00:00.000Z" },
+    );
+    const [own, siblingArtifact] = bundle.artifacts;
+    expect(own?.targetPopulation.nRaw).toBe(2);
+    expect(siblingArtifact?.targetPopulation.nRaw).toBe(2);
+    expect(extractedCheckpointToInput(checkpoints[2]!, new Map(), stubStateModel()).forkId).toBe(sibling.forkId);
+  });
+
+  test("normalizeForkSpec derives the same fork id as the extractor when forkId is omitted", () => {
+    const withoutId: Partial<ForkSpec> = { ...YUNARA_FORK };
+    delete withoutId.forkId;
+    const normalized = normalizeForkSpec(withoutId as ForkSpec);
+    expect(normalized.forkId).toBe(datasetForkId({
+      championId: YUNARA_FORK.championId,
+      itemA: YUNARA_FORK.defaultCoreItemId,
+      itemB: YUNARA_FORK.candidateItemId,
+    }));
+    expect(normalized.forkId).toBe("champion-804-a-3031-b-3036");
+    expect(normalizeForkSpec(YUNARA_FORK).forkId).toBe(YUNARA_FORK.forkId);
+  });
+
+  test("primary covariates carry the trained pre-decision state value even without a tMinus-10 frame", () => {
+    const model = { ...stubStateModel(), bias: 0.8 };
+    const decision = extractedFrame({ matchId: "early", minute: 5, split: "test", teamGoldDiff: 250 });
+    const row = extractedCheckpoint({
+      matchId: "early",
+      split: "test",
+      treatmentArm: "B",
+      timestampMs: 5 * 60_000 + 20_000,
+      laggedStateTimestampMs: 5 * 60_000,
+      teamId: 100,
+    });
+    const input = extractedCheckpointToInput(row, new Map([["early", [decision]]]), model);
+    const expected = scoreStateModel(model, decision);
+    expect(Number.isFinite(expected)).toBe(true);
+    expect(input.valueAtDecision).toBe(expected);
+    expect(input.valueLagged10).toBeUndefined();
+    expect(input.laggedCovariates).toBeUndefined();
+    expect(input.covariates).toMatchObject({ ...row.preDecisionCovariates, stateValueAtDecision: expected });
   });
 });
 
@@ -550,6 +722,7 @@ function extractedFrame(
     gameCreation: 1,
     observedLobbyRank: emptyObservedLobbyRank(),
     samplingRegime: "apex_full_ladder",
+    gameDurationMinutes: 30,
     ...overrides,
   };
 }

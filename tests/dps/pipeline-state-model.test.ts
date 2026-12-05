@@ -206,6 +206,69 @@ describe("offline archive extraction", () => {
   });
 });
 
+describe("extraction provenance regressions", () => {
+  test("attaches the true match duration, not the last retained frame minute", async () => {
+    const dataset = await extractOfflineDataset(
+      { archives: makeArchives(1, 0), items: ITEMS, forks: [FORK] },
+      { patch: "16.23", createdAt: "2026-09-12T00:00:00.000Z" },
+    );
+    expect(dataset.frames.length).toBeGreaterThan(0);
+    const maxMinute = Math.max(...dataset.frames.map((frame) => frame.minute));
+    expect(dataset.frames.every((frame) => frame.gameDurationMinutes === 30)).toBe(true);
+    expect(30).toBeGreaterThan(maxMinute);
+
+    const [archive] = makeArchives(1, 0);
+    const noDuration = { ...archive!, match: { ...archive!.match, info: { ...archive!.match.info, gameDuration: 0 } } };
+    const fallback = await extractOfflineDataset(
+      { archives: [noDuration], items: ITEMS, forks: [FORK] },
+      { patch: "16.23", createdAt: "2026-09-12T00:00:00.000Z" },
+    );
+    expect(fallback.frames.every((frame) => frame.gameDurationMinutes === 250_000 / 60_000)).toBe(true);
+  });
+
+  test("marks ambiguous shop purchases ineligible and lists the ambiguity as an exclusion", async () => {
+    const [archive] = makeArchives(1, 0);
+    const frames = archive!.timeline.info.frames as TimelineFrame[];
+    const decisionFrame = frames.find((frame) => frame.timestamp === 120_000)!;
+    decisionFrame.events = [...decisionFrame.events, { type: "ITEM_UNDO", timestamp: 70_000, participantId: 4, beforeId: 0, afterId: 0 }];
+    const dataset = await extractOfflineDataset(
+      { archives: [archive!], items: ITEMS, forks: [FORK] },
+      { patch: "16.23", createdAt: "2026-09-12T00:00:00.000Z" },
+    );
+    expect(dataset.checkpoints.length).toBeGreaterThan(0);
+    for (const checkpoint of dataset.checkpoints) {
+      expect(checkpoint.ambiguityReasons.length).toBeGreaterThan(0);
+      expect(checkpoint.eligible).toBe(false);
+      for (const reason of checkpoint.ambiguityReasons) expect(checkpoint.exclusionReasons).toContain(reason);
+      expect(new Set(checkpoint.exclusionReasons).size).toBe(checkpoint.exclusionReasons.length);
+    }
+  });
+
+  test("resolves the majority patch before splitting when no patch is given", async () => {
+    const dataset = await extractOfflineDataset(
+      { archives: makeArchives(6, 2), items: ITEMS, forks: [FORK] },
+      { createdAt: "2026-09-12T00:00:00.000Z" },
+    );
+    expect(dataset.manifest.patch).toBe("16.23");
+    expect(dataset.manifest.matchCountsBySplit.out_of_patch).toBe(2);
+    expect(dataset.frames.some((frame) => frame.patch === "16.24")).toBe(true);
+    for (const frame of dataset.frames) {
+      expect(frame.split === "out_of_patch").toBe(frame.patch === "16.24");
+    }
+  });
+
+  test("stamps a missing sampling regime as unknown", async () => {
+    const [unlabeled] = makeArchives(1, 0);
+    delete unlabeled!.samplingRegime;
+    const dataset = await extractOfflineDataset(
+      { archives: [unlabeled!], items: ITEMS, forks: [FORK] },
+      { patch: "16.23", createdAt: "2026-09-12T00:00:00.000Z" },
+    );
+    expect(dataset.frames.length).toBeGreaterThan(0);
+    expect(dataset.frames.every((frame) => frame.samplingRegime === "unknown")).toBe(true);
+  });
+});
+
 describe("calibrated antisymmetric state model", () => {
   test("improves held-out log-loss, stays antisymmetric, and round-trips JSON", async () => {
     const dataset = await extractOfflineDataset(

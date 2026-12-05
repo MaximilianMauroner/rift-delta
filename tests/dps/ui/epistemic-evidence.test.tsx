@@ -113,7 +113,7 @@ test("awaiting-data state separates simulated DPS from match win rate", () => {
   expect(html).toContain("State-Adjusted Outcome Evidence");
   expect(html).toContain("A simulated damage advantage does not establish a match win-rate increase.");
   expect(html).toContain(DEFAULT_NON_CAUSAL_DISCLAIMER);
-  expect(html).toContain("Lord Dominik&#x27;s Regards versus Infinity Edge on patch 26.18");
+  expect(html.match(/Lord Dominik&#x27;s Regards versus Infinity Edge on patch 26\.18\./g)).toHaveLength(1);
   expect(html).not.toContain("+2.4%");
   expect(html).not.toContain("95% CI");
   expect(html).not.toContain("Too close to call");

@@ -170,6 +170,22 @@ describe("parseBuildEvidenceArtifact", () => {
     );
   });
 
+  test("rejects published artifacts when the target population fails balance", () => {
+    expect(() => parseMutated((value) => { value.targetPopulation.balancePassed = false; })).toThrow(
+      /balance/,
+    );
+  });
+
+  test.each([
+    { uncertaintyAvailable: false },
+    { ci95: null },
+    { deltaWinProb: null },
+  ])("rejects a published artifact with %j", (override) => {
+    expect(() => parseMutated((value) => { Object.assign(value.estimate, override); })).toThrow(
+      /Invalid build evidence artifact/,
+    );
+  });
+
   test("rejects empty gold-parity cells that emit a finite 0% win probability", () => {
     expect(() =>
       parseMutated((value) => {

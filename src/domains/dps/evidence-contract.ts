@@ -213,6 +213,12 @@ export function parseBuildEvidenceArtifact(raw: unknown): BuildEvidenceArtifact 
     fail("patch-shock-validated requires a validated patchShockReceipt");
   }
   if (status === "published") {
+    if (targetPopulation.balancePassed !== true) {
+      fail("published artifacts require the target population to pass balance checks");
+    }
+    if (estimate.uncertaintyAvailable !== true || estimate.ci95 === null || estimate.deltaWinProb === null) {
+      fail("published artifacts require a deltaWinProb estimate with a 95% confidence interval");
+    }
     if (trustFlags.some((flag) => flag.severity === "blocker")) {
       fail("published artifacts cannot carry blocker trust flags");
     }

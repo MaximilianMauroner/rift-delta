@@ -15,13 +15,14 @@ import {
   type LabelPermutationResult,
   type PlantedEffectResult,
 } from "./causal-ato.ts";
-import type {
-  DatasetManifest,
-  DatasetSplit,
-  ExtractedDecisionCheckpointRecord,
-  ExtractedMinuteFrameRecord,
-  StateModelArtifact,
-  TreatmentArm,
+import {
+  datasetForkId,
+  type DatasetManifest,
+  type DatasetSplit,
+  type ExtractedDecisionCheckpointRecord,
+  type ExtractedMinuteFrameRecord,
+  type StateModelArtifact,
+  type TreatmentArm,
 } from "./dataset-schema.ts";
 import { ROLE_ORDER, swapTeamPerspective } from "./state-features.ts";
 import { scoreStateModel } from "./train-state-model.ts";
@@ -44,7 +45,6 @@ export const DEFAULT_PARITY_GOLD_BAND = 500;
 export const DEFAULT_PLANTED_TAU = 0.04;
 export const DEFAULT_COST_DELAY_GOLD = 400;
 export const DEFAULT_PERMUTATIONS = 24;
-export const DEFAULT_SHRINKAGE = 0.5;
 export const SIMULATOR_UNSUPPORTED_REASON = "Mechanistic simulator currently models Yunara only";
 export const SIMULATOR_RESIDUAL_LABEL = "unexplained-by-simulator" as const;
 
@@ -85,6 +85,7 @@ export type FalsificationGateStatus = "passed" | "failed" | "unavailable";
 export type TrustSeverity = "warning" | "blocker";
 
 export interface DecisionCheckpointInput {
+  forkId?: string;
   matchId: string;
   puuid: string;
   championId?: number;
@@ -123,7 +124,6 @@ export interface MinuteParityPointInput {
   teamGoldDiff?: number;
   inParityBand?: boolean;
   gameDurationMinutes: number;
-  predictedWinProb?: number;
 }
 
 export interface ForkSpec {
@@ -158,7 +158,6 @@ export interface EvaluateBuildOptions extends AtoOptions {
   stratumExclusionThreshold?: number;
   parityGoldBand?: number;
   survivalMinutes?: number[];
-  shrinkage?: number;
   futureTruncationPassed?: boolean;
   patchShockReceipt?: PatchShockReceipt;
   samplingRegime?: string;
@@ -178,7 +177,6 @@ export interface SimulatorComparisonOptions {
   candidateBuild?: Build;
   targets?: Target[];
   metric?: "damage" | "ttk";
-  shrinkage?: number;
   obsDelta?: number;
 }
 
@@ -261,8 +259,6 @@ export type SimulatorComparisonSummary =
       label: typeof SIMULATOR_RESIDUAL_LABEL;
       obsDelta: number;
       simPredictedDelta: number;
-      shrunkResidual: number;
-      shrinkage: number;
       metric: "damage" | "ttk";
       count: number;
       medianRelativeDelta: number;
@@ -350,7 +346,6 @@ export function evaluateBuildFork(
   const simulatorComparison = computeYunaraSimulatorSummary(fork, {
     ...options.simulator,
     obsDelta: options.simulator?.obsDelta ?? finiteOr(ato.estimate, 0),
-    shrinkage: options.simulator?.shrinkage ?? options.shrinkage,
     defaultBuild: options.simulator?.defaultBuild ?? buildFromItem("default-core", fork.defaultCoreItemId),
     candidateBuild: options.simulator?.candidateBuild ?? buildFromItem("candidate", fork.candidateItemId),
     targets: options.simulator?.targets ?? fixtureTargets,
@@ -568,7 +563,12 @@ export function normalizeForkSpec(
   const frozenFromPatch = raw.frozenFromPatch?.trim() || fallbackPatch;
   if (!frozenFromPatch) throw new Error("Fork requires frozenFromPatch");
   return {
-    forkId: raw.forkId,
+    forkId: datasetForkId({
+      forkId: raw.forkId,
+      championId: raw.championId,
+      itemA: raw.itemA ?? defaultCoreItemId,
+      itemB: raw.itemB ?? candidateItemId,
+    }),
     championId: raw.championId,
     ...(raw.championName ? { championName: raw.championName } : {}),
     role: raw.role?.trim() || "BOTTOM",
@@ -599,18 +599,12 @@ export async function evaluateFromExtractedDataset(
   const checkpoints = sample.checkpoints.map((row) =>
     extractedCheckpointToInput(row, framesByMatch, model),
   );
-  const durations = new Map<string, number>();
-  for (const frame of sample.frames) {
-    const previous = durations.get(frame.matchId) ?? 0;
-    if (frame.minute > previous) durations.set(frame.matchId, frame.minute);
-  }
   const minuteFrames: MinuteParityPointInput[] = sample.frames.map((frame) => ({
     matchId: frame.matchId,
     minute: frame.minute,
     y: frame.y,
     teamGoldDiff: frame.teamGoldDiff,
-    gameDurationMinutes: durations.get(frame.matchId) ?? frame.minute,
-    predictedWinProb: scoreStateModel(model, frame),
+    gameDurationMinutes: frame.gameDurationMinutes,
   }));
   return publishBuildEvidenceBundle(resolvedForks, {
     ...options,
@@ -795,15 +789,14 @@ export function computeYunaraSimulatorSummary(
     { metric, includeEvents: false },
   );
   const obsDelta = options.obsDelta ?? 0;
+  // obsDelta is a win-probability delta; simPredictedDelta is a relative damage/TTK delta.
+  // The units differ, so they are reported side by side and never subtracted.
   const simPredictedDelta = comparison.medianRelativeDelta / 100;
-  const shrinkage = clamp01(options.shrinkage ?? DEFAULT_SHRINKAGE);
   return {
     status: "compared",
     label: SIMULATOR_RESIDUAL_LABEL,
     obsDelta,
     simPredictedDelta,
-    shrunkResidual: shrinkage * (obsDelta - simPredictedDelta),
-    shrinkage,
     metric,
     count: comparison.count,
     medianRelativeDelta: comparison.medianRelativeDelta,
@@ -820,6 +813,7 @@ export function fingerprintBundle(bundle: BuildEvidenceBundle): string {
     schemaVersion: bundle.schemaVersion,
     evaluatedAt: bundle.evaluatedAt,
     artifacts: bundle.artifacts.map((artifact) => artifact.artifactSha256),
+    published: bundle.published,
   });
 }
 
@@ -849,7 +843,7 @@ function runFalsificationSuite(
   ncoTolerance: number,
 ): FalsificationSuiteReceipt {
   const futureTruncationPassed = options.futureTruncationPassed ??
-    eligible.every((row) => row.futureTruncationPassed !== false);
+    (eligible.length > 0 && eligible.every((row) => row.futureTruncationPassed === true));
   const futureTruncation = futureTruncationPassed
     ? gate("passed", "extraction manifest reported future truncation", {})
     : gate("failed", "extraction manifest failed future truncation", {});
@@ -890,6 +884,7 @@ function runFalsificationSuite(
 
 function checkpointsForFork(rows: DecisionCheckpointInput[], fork: ForkSpec): DecisionCheckpointInput[] {
   return rows.filter((row) => {
+    if (row.forkId !== undefined && row.forkId !== fork.forkId) return false;
     if (row.championId !== undefined && row.championId !== fork.championId) {
       const sameName = (row.championName ?? "").trim().toLowerCase() === (fork.championName ?? "").trim().toLowerCase()
         && (row.championName ?? "").length > 0;
@@ -1293,7 +1288,9 @@ export function extractedCheckpointToInput(
       : undefined;
   const armExclusion = pairwise ? undefined : armExclusionReason({ treatmentArm: row.treatmentArm });
   const teamId = optionalTeamId(row);
+  const valueAtDecision = lagged.valueAtDecision;
   return {
+    forkId: row.forkId,
     matchId: row.matchId,
     puuid: row.puuid,
     championId: row.championId,
@@ -1307,7 +1304,10 @@ export function extractedCheckpointToInput(
     ...(teamId !== undefined ? { teamId } : {}),
     outcome: row.win,
     win: row.win,
-    covariates: row.preDecisionCovariates,
+    covariates: {
+      ...row.preDecisionCovariates,
+      ...(Number.isFinite(valueAtDecision) ? { stateValueAtDecision: valueAtDecision as number } : {}),
+    },
     ...(lagged.laggedCovariates ? { laggedCovariates: lagged.laggedCovariates } : {}),
     ...(lagged.valueAtDecision !== undefined ? { valueAtDecision: lagged.valueAtDecision } : {}),
     ...(lagged.valueLagged10 !== undefined ? { valueLagged10: lagged.valueLagged10 } : {}),
@@ -1337,13 +1337,14 @@ export function scoreLaggedValues(
   const tMinus = Math.round(laggedMs / MINUTE_MS);
   const atDecision = matchFrames.find((frame) => frame.minute === tMinus);
   const lagged10 = matchFrames.find((frame) => frame.minute === tMinus - 10);
-  if (!lagged10) return {};
+  const decision = atDecision
+    ? { valueAtDecision: scoreStateModel(model, perspectiveFrame(atDecision, row)) }
+    : {};
+  if (!lagged10) return decision;
   const laggedFrame = perspectiveFrame(lagged10, row);
   const valueLagged10 = scoreStateModel(model, laggedFrame);
   return {
-    ...(atDecision
-      ? { valueAtDecision: scoreStateModel(model, perspectiveFrame(atDecision, row)) }
-      : {}),
+    ...decision,
     valueLagged10,
     laggedCovariates: laggedCovariatesFromMinuteFrame(laggedFrame, valueLagged10),
   };
@@ -1398,6 +1399,7 @@ function perspectiveFrame(
     split: frame.split,
     observedLobbyRank: frame.observedLobbyRank,
     samplingRegime: frame.samplingRegime,
+    gameDurationMinutes: frame.gameDurationMinutes,
   };
 }
 
@@ -1461,11 +1463,6 @@ async function readExtractedDataset(dir: string): Promise<ExtractedEvaluationInp
 
 async function readJsonFile<T>(path: string): Promise<T> {
   return JSON.parse(await readFile(resolve(path), "utf8")) as T;
-}
-
-function clamp01(value: number): number {
-  if (!Number.isFinite(value)) return DEFAULT_SHRINKAGE;
-  return Math.min(1, Math.max(0, value));
 }
 
 export function sha256Canonical(value: unknown): string {

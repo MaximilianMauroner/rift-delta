@@ -12,6 +12,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+try:
+    import numpy as np
+except ImportError:
+    raise SystemExit("Install NumPy with: pip install -r tools/analytics/requirements-ml.txt") from None
+
 DATASET_SCHEMA_VERSION = "rift-delta-dataset-v1"
 STATE_MODEL_ARTIFACT_VERSION = "state-model-v1"
 INSTALL_HINT = "Install LightGBM with: pip install -r tools/analytics/requirements-ml.txt"
@@ -228,9 +233,12 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def train_backend(backend: str, x: list[list[float]], y: list[float], w: list[float]):
+    features = np.asarray(x, dtype=np.float64)
+    labels = np.asarray(y, dtype=np.float64)
+    weights = np.asarray(w, dtype=np.float64)
     if backend == "lightgbm":
         lgb = import_lightgbm()
-        dataset = lgb.Dataset(x, label=y, weight=w, feature_name=FEATURE_NAMES, free_raw_data=False)
+        dataset = lgb.Dataset(features, label=labels, weight=weights, feature_name=FEATURE_NAMES, free_raw_data=False)
         params = {
             "objective": "binary",
             "metric": "binary_logloss",
@@ -254,7 +262,7 @@ def train_backend(backend: str, x: list[list[float]], y: list[float], w: list[fl
         random_seed=42,
         verbose=False,
     )
-    model.fit(x, y, sample_weight=w)
+    model.fit(features, labels, sample_weight=weights)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "model.json"
         model.save_model(str(path), format="json")
@@ -279,10 +287,11 @@ def import_catboost():
 
 
 def predict_raw(model, backend: str, features: list[float]) -> float:
+    row = np.asarray([features], dtype=np.float64)
     if backend == "lightgbm":
-        value = model.predict([features])[0]
+        value = model.predict(row)[0]
         return clip_prob(float(value))
-    value = model.predict_proba([features])[0][1]
+    value = model.predict_proba(row)[0][1]
     return clip_prob(float(value))
 
 

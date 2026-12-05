@@ -46,12 +46,6 @@ function AwaitingEvidence({ state }: { state: AwaitingEvidenceState | null }) {
         The live Mechanistic Simulation above is not State-Adjusted Outcome Evidence. A simulated
         damage advantage does not establish a match win-rate increase.
       </p>
-      <p className="note">
-        {state
-          ? `${state.candidateName} versus ${state.baselineName} on patch ${state.patch}. `
-          : ""}
-        No published statistical outcome artifact exists yet for this build pair.
-      </p>
       <p className="note">{DEFAULT_NON_CAUSAL_DISCLAIMER}</p>
     </Panel>
   );
