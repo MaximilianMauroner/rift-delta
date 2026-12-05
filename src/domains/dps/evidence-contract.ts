@@ -35,6 +35,15 @@ export const AWAITING_EVIDENCE_HEADLINE = "Awaiting retained match data & offlin
 
 export const DEFAULT_NON_CAUSAL_DISCLAIMER = "Absence of alerts does not prove causality";
 
+export const REQUIRED_FALSIFICATION_GATES = [
+  "futureTruncation",
+  "laggedAdjustmentNco",
+  "nextMatchNco",
+  "labelPermutation",
+  "plantedEffect",
+  "costDelayNull",
+] as const;
+
 export interface EpistemicTrustFlag {
   code: string;
   severity: TrustFlagSeverity;
@@ -210,6 +219,13 @@ export function parseBuildEvidenceArtifact(raw: unknown): BuildEvidenceArtifact 
     if (falsification.some((gate) => gate.status === "failed")) {
       fail("published artifacts cannot carry failed falsification gates");
     }
+    const byName = new Map(falsification.map((gate) => [gate.name, gate]));
+    for (const name of REQUIRED_FALSIFICATION_GATES) {
+      const gate = byName.get(name);
+      if (!gate || gate.status !== "passed") {
+        fail("published artifacts require all six falsification gates to be present and passed");
+      }
+    }
   }
   return artifact;
 }
@@ -340,12 +356,18 @@ function parseSurvivalScaling(raw: unknown): SurvivalScaling | null {
 function parseSurvivalPoint(raw: unknown, index: number): SurvivalScalingPoint {
   const path = `survivalScaling.points[${index}]`;
   const value = asRecord(raw, path);
+  const gamesInParityBand = requiredNonNegativeInt(value.gamesInParityBand, `${path}.gamesInParityBand`);
+  const parityWinProb = nullableFinite(value.parityWinProb, `${path}.parityWinProb`);
+  const ci95 = nullable(value.ci95, (item) => parseCi95(item, `${path}.ci95`));
+  if (gamesInParityBand === 0 && (parityWinProb !== null || ci95 !== null)) {
+    fail("empty parity cells must emit null win probability and ci95");
+  }
   return {
     minute: requiredNonNegativeFinite(value.minute, `${path}.minute`),
-    parityWinProb: nullableFinite(value.parityWinProb, `${path}.parityWinProb`),
-    ci95: nullable(value.ci95, (item) => parseCi95(item, `${path}.ci95`)),
+    parityWinProb,
+    ci95,
     gamesReachingMinute: requiredNonNegativeInt(value.gamesReachingMinute, `${path}.gamesReachingMinute`),
-    gamesInParityBand: requiredNonNegativeInt(value.gamesInParityBand, `${path}.gamesInParityBand`),
+    gamesInParityBand,
     empiricalEndHazard: requiredNonNegativeFinite(value.empiricalEndHazard, `${path}.empiricalEndHazard`),
   };
 }

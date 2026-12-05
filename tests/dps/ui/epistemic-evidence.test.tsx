@@ -13,6 +13,7 @@ import {
   createAwaitingEvidenceState,
   DEFAULT_NON_CAUSAL_DISCLAIMER,
   parseBuildEvidenceArtifact,
+  REQUIRED_FALSIFICATION_GATES,
   type BuildEvidenceArtifact,
 } from "../../../src/domains/dps/evidence-contract.ts";
 
@@ -51,10 +52,11 @@ function publishedArtifact(overrides: Partial<BuildEvidenceArtifact> = {}): Buil
       balancePassed: true,
       exclusionCounts: { "pre-fork death": 120, "unequal gold": 80 },
     },
-    falsification: [
-      { name: "label-permutation", status: "passed", detail: "p=0.41" },
-      { name: "cost-delay-null", status: "passed", detail: "null holds" },
-    ],
+    falsification: REQUIRED_FALSIFICATION_GATES.map((name) => ({
+      name,
+      status: "passed" as const,
+      detail: `${name} passed`,
+    })),
     trustFlags: [
       {
         code: "overlap-thin-tail",
@@ -110,6 +112,7 @@ test("awaiting-data state separates simulated DPS from match win rate", () => {
   expect(html).toContain("live Mechanistic Simulation above");
   expect(html).toContain("State-Adjusted Outcome Evidence");
   expect(html).toContain("A simulated damage advantage does not establish a match win-rate increase.");
+  expect(html).toContain(DEFAULT_NON_CAUSAL_DISCLAIMER);
   expect(html).toContain("Lord Dominik&#x27;s Regards versus Infinity Edge on patch 26.18");
   expect(html).not.toContain("+2.4%");
   expect(html).not.toContain("95% CI");
@@ -142,13 +145,15 @@ test("published ATO artifact renders the 95% band, method, population, trust, su
   expect(html).toContain("53.0%");
   expect(html).toContain("49.0% to 57.0%");
   expect(html).toContain("400");
+  expect(html).toContain("Games in parity band");
+  expect(html).toContain("180");
   expect(html).toContain("0.040");
   expect(html).toContain("Patch 26.18");
   expect(html).toContain("Sampling regime retained-match-v5");
   expect(html).toContain("Model config cfg-ato-1");
   expect(html).toContain("Extractor ledger-2");
   expect(html).toContain("Dataset schema observations-v1");
-  expect(html).toContain("label-permutation: passed");
+  expect(html).toContain("labelPermutation: passed");
   expect(html).not.toContain(">Hindsight<");
 });
 
@@ -165,7 +170,7 @@ test("failed falsification with unavailable uncertainty states the gap", () => {
       },
       falsification: [
         {
-          name: "label-permutation",
+          name: "labelPermutation",
           status: "failed",
           detail: "effect vanished under permutation",
         },
@@ -174,7 +179,7 @@ test("failed falsification with unavailable uncertainty states the gap", () => {
   );
   expect(html).toContain("Failed falsification");
   expect(html).toContain("Uncertainty unavailable");
-  expect(html).toContain("label-permutation: failed");
+  expect(html).toContain("labelPermutation: failed");
   expect(html).toContain("Absence of alerts does not prove causality");
   expect(html).not.toContain("95% CI [");
 });
