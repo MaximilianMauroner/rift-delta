@@ -394,10 +394,15 @@ body {
   border-top: 1px solid var(--line);
   padding-top: 10px;
 }
+.app-nav-heading,
 .app-leagues-heading {
   padding: 0 8px 4px;
   color: var(--muted);
   font-size: 12px;
+}
+.app-subproducts {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
 }
 .app-leagues a {
   display: flex;
@@ -523,7 +528,7 @@ body {
   .app-sidebar > nav:not(.app-leagues) {
     width: 100%;
   }
-  .app-sidebar-search, .app-sidebar .app-leagues {
+  .app-sidebar-search, .app-sidebar .app-leagues, .app-sidebar .app-nav-heading {
     display: none;
   }
   .app-rail-search {
@@ -588,6 +593,10 @@ body {
   }
   .app-phone-actions a {
     text-decoration: none;
+  }
+  .app-phone-actions a[aria-current="page"] {
+    color: var(--text);
+    font-weight: 600;
   }
   html {
     scroll-padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
