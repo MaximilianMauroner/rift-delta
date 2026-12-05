@@ -5,6 +5,7 @@ export interface RiotItemEvent {
   itemId?: number;
   beforeId?: number;
   afterId?: number;
+  goldGain?: number;
 }
 
 export interface ChampionStatsFrame {

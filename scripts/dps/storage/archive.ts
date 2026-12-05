@@ -5,10 +5,12 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import type { RankPollPage } from "../ingestion/rank-snapshots.ts";
 import { createHash } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 
 export const SOURCE_SCHEMA_VERSION = "riot-match-timeline-v1";
+export const RANK_POLL_SOURCE_SCHEMA_VERSION = "riot-rank-poll-v1";
 export const STATIC_SOURCE_SCHEMA_VERSION = "ddragon-static-v1";
 export const EXTRACTOR_VERSION = "timeline-extractor-v2";
 export const DATASET_VERSION = "26.18-euw-ranked-solo-v1";
@@ -19,8 +21,17 @@ export interface MatchArchiveSource {
   timeline: unknown;
 }
 
-export interface CompressedArchive {
-  source: MatchArchiveSource;
+export interface RankPollArchiveSource {
+  schemaVersion: typeof RANK_POLL_SOURCE_SCHEMA_VERSION;
+  pollRunId: string;
+  platformRegion: string;
+  queueType: string;
+  regime: "apex_full_ladder";
+  pages: RankPollPage[];
+}
+
+export interface CompressedArchive<T = MatchArchiveSource> {
+  source: T;
   uncompressed: Uint8Array;
   compressed: Uint8Array;
   sha256: string;
@@ -80,7 +91,7 @@ export function buildMatchArchive(match: unknown, timeline: unknown): MatchArchi
   return { schemaVersion: SOURCE_SCHEMA_VERSION, match, timeline };
 }
 
-export function compressArchive(source: MatchArchiveSource): CompressedArchive {
+function compressSource<T>(source: T): CompressedArchive<T> {
   const uncompressed = Buffer.from(JSON.stringify(source));
   const compressed = gzipSync(uncompressed, { level: 9 });
   const sha256 = createHash("sha256").update(compressed).digest("hex");
@@ -92,6 +103,24 @@ export function compressArchive(source: MatchArchiveSource): CompressedArchive {
     compressedBytes: compressed.byteLength,
     uncompressedBytes: uncompressed.byteLength,
   };
+}
+
+export function compressArchive(source: MatchArchiveSource): CompressedArchive {
+  return compressSource(source);
+}
+
+export function buildRankPollArchive(
+  input: Omit<RankPollArchiveSource, "schemaVersion">,
+): RankPollArchiveSource {
+  return { schemaVersion: RANK_POLL_SOURCE_SCHEMA_VERSION, ...input };
+}
+
+export function compressRankPollArchive(source: RankPollArchiveSource): CompressedArchive<RankPollArchiveSource> {
+  return compressSource(source);
+}
+
+export function rankPollArchiveObjectKey(region: string, sha256: string): string {
+  return `rank-polls/region=${region}/sha256=${sha256}/rank-poll-source.json.gz`;
 }
 
 export function compressStaticArchive(
@@ -374,8 +403,7 @@ async function putImmutableAndVerify(
   expected: ArchiveVerificationExpected,
 ): Promise<void> {
   const { config, s3 } = client();
-  const existing = await headObject(key);
-  if (!existing) {
+  try {
     await s3.send(
       new PutObjectCommand({
         Bucket: config.bucket,
@@ -384,8 +412,12 @@ async function putImmutableAndVerify(
         ContentType: "application/octet-stream",
         ContentEncoding: "gzip",
         Metadata: metadata,
+        IfNoneMatch: "*",
       }),
     );
+  } catch (error) {
+    const failure = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+    if (failure.name !== "PreconditionFailed" && failure.$metadata?.httpStatusCode !== 412) throw error;
   }
   const verified = await verifyArchiveKey(key, expected);
   if (!verificationPassed(verified)) throw new Error("Archive verification failed");
@@ -402,13 +434,13 @@ export async function putVerifiedArchive(
     {
       sha256: archive.sha256,
       uncompressed_bytes: String(archive.uncompressedBytes),
-      source_schema_version: SOURCE_SCHEMA_VERSION,
+      source_schema_version: archive.source.schemaVersion,
     },
     {
       sha256: archive.sha256,
       compressedBytes: archive.compressedBytes,
       uncompressedBytes: archive.uncompressedBytes,
-      sourceSchemaVersion: SOURCE_SCHEMA_VERSION,
+      sourceSchemaVersion: archive.source.schemaVersion,
     },
   );
   return {
@@ -417,6 +449,29 @@ export async function putVerifiedArchive(
     compressedBytes: archive.compressedBytes,
     uncompressedBytes: archive.uncompressedBytes,
   };
+}
+
+export async function putVerifiedRankPollArchive(archive: CompressedArchive<RankPollArchiveSource>) {
+  const key = rankPollArchiveObjectKey(archive.source.platformRegion, archive.sha256);
+  await putImmutableAndVerify(key, archive.compressed, {
+    sha256: archive.sha256,
+    uncompressed_bytes: String(archive.uncompressedBytes),
+    source_schema_version: archive.source.schemaVersion,
+  }, {
+    sha256: archive.sha256,
+    compressedBytes: archive.compressedBytes,
+    uncompressedBytes: archive.uncompressedBytes,
+    sourceSchemaVersion: archive.source.schemaVersion,
+  });
+  return { key, sha256: archive.sha256, compressedBytes: archive.compressedBytes, uncompressedBytes: archive.uncompressedBytes };
+}
+
+export async function readArchivedRankPollSource(key: string): Promise<RankPollArchiveSource> {
+  const source = JSON.parse(gunzipSync(await downloadBytes(key)).toString("utf8")) as RankPollArchiveSource;
+  if (source.schemaVersion !== RANK_POLL_SOURCE_SCHEMA_VERSION) {
+    throw new Error("Rank poll archive source schema is not supported");
+  }
+  return source;
 }
 
 export async function putVerifiedStaticArchive(

@@ -1,3 +1,5 @@
+import { STATIC_ITEM_COLUMNS, staticItemFromRow, type StaticItemRow } from "./data/static-items.ts";
+import { classifyDpsMatch } from "./ingestion/match-classification.ts";
 import { database, query } from "./db/client.ts";
 import {
   buildCompactProjection,
@@ -26,24 +28,15 @@ const limit =
 const routing = process.env.ROUTING_REGION ?? "EUROPE";
 
 async function patchData(patch: string) {
-  const itemRows = await query<AnyRecord>(
-    `SELECT item_id,name,tags,gold_total,purchasable,from_ids,into_ids,maps
+  const itemRows = await query<StaticItemRow>(
+    `SELECT ${STATIC_ITEM_COLUMNS}
        FROM lol_dps.items WHERE patch=$1`,
     [patch],
   );
   const staticItems = new Map<number, StaticItemShape>(
     itemRows.map((row) => [
       Number(row.item_id),
-      {
-        id: Number(row.item_id),
-        name: row.name,
-        tags: row.tags ?? [],
-        goldTotal: Number(row.gold_total),
-        purchasable: row.purchasable,
-        fromIds: (row.from_ids ?? []).map(Number),
-        intoIds: (row.into_ids ?? []).map(Number),
-        maps: row.maps ?? {},
-      },
+      staticItemFromRow(row),
     ]),
   );
   const championRows = await query<AnyRecord>(
@@ -68,7 +61,9 @@ const manifests = await query<ArchiveManifestRow>(
 const staticDataCache = new Map<string, Awaited<ReturnType<typeof patchData>>>();
 let checked = 0;
 let sourceVerificationFailures = 0;
-let identityFailures = 0;
+let verifiedSourceCount = 0;
+let invalidSourceCount = 0;
+let excludedFromDpsCohortCount = 0;
 let countMismatches = 0;
 let checksumMissing = 0;
 let checksumMismatches = 0;
@@ -92,22 +87,29 @@ for (const manifest of manifests) {
     sourceVerificationFailures += 1;
     continue;
   }
-  const source = await readArchivedSource(manifest.object_key);
+  let source;
+  try {
+    source = await readArchivedSource(manifest.object_key);
+  } catch {
+    invalidSourceCount += 1;
+    continue;
+  }
   const matchId = sourceMatchIdentity(source);
   if (!matchId || matchId !== manifest.source_match_id) {
-    identityFailures += 1;
+    invalidSourceCount += 1;
     continue;
   }
   const match = source.match as AnyRecord;
   const timeline = source.timeline as AnyRecord;
   const participants = (match.info?.participants ?? []) as AnyRecord[];
-  if (
-    participants.length !== 10 ||
-    Number(match.info?.queueId ?? 420) !== 420 ||
-    Number(match.info?.gameDuration ?? 0) < 900 ||
-    !Array.isArray(timeline.info?.frames)
-  ) {
-    identityFailures += 1;
+  const classification = classifyDpsMatch(match.info);
+  if (classification === "invalid" || !Array.isArray(timeline.info?.frames)) {
+    invalidSourceCount += 1;
+    continue;
+  }
+  verifiedSourceCount += 1;
+  if (classification === "excluded-short") {
+    excludedFromDpsCohortCount += 1;
     continue;
   }
   const data = staticDataCache.get(manifest.patch) ?? (await patchData(manifest.patch));
@@ -130,13 +132,15 @@ for (const manifest of manifests) {
     targets: string;
     scenarios: string;
     projection_checksum: string | null;
+    sampling_regime: string | null;
   }>(
     `SELECT
        (SELECT count(*) FROM lol_dps.level_observations WHERE match_id=$1)::text AS levels,
        (SELECT count(*) FROM lol_dps.level_targets lt JOIN lol_dps.level_observations lo
           ON lo.level_observation_id=lt.level_observation_id WHERE lo.match_id=$1)::text AS targets,
        (SELECT count(*) FROM lol_dps.hot_scenario_samples WHERE anchor_match_id=$1)::text AS scenarios,
-       (SELECT hot_projection_checksum FROM lol_dps.matches WHERE match_id=$1) AS projection_checksum`,
+       (SELECT hot_projection_checksum FROM lol_dps.matches WHERE match_id=$1) AS projection_checksum,
+       (SELECT sampling_regime FROM lol_dps.matches WHERE match_id=$1) AS sampling_regime`,
     [matchId],
   );
   const row = current[0];
@@ -179,12 +183,17 @@ for (const manifest of manifests) {
         uncompressedBytes: Number(manifest.uncompressed_bytes),
       },
       projection,
+      samplingRegime: row?.sampling_regime === "legacy_enriched"
+        || row?.sampling_regime === "apex_full_ladder"
+        || row?.sampling_regime === "legacy_mixed"
+        ? row.sampling_regime
+        : "legacy_mixed",
     });
     applied += 1;
   }
 }
 
 console.log(
-  `Archive rebuild ${dryRun ? "dry-run" : "apply"}: checked=${checked}, source_verification_failures=${sourceVerificationFailures}, identity_failures=${identityFailures}, count_mismatches=${countMismatches}, checksum_missing=${checksumMissing}, checksum_mismatches=${checksumMismatches}, applied=${applied}, expected_rows={levels:${expectedLevelRows},targets:${expectedTargetRows},scenarios:${expectedScenarioRows}}, current_rows={levels:${currentLevelRows},targets:${currentTargetRows},scenarios:${currentScenarioRows}}.`,
+  `Archive rebuild ${dryRun ? "dry-run" : "apply"}: checked=${checked}, source_verification_failures=${sourceVerificationFailures}, verified_sources=${verifiedSourceCount}, excluded_from_dps_cohort=${excludedFromDpsCohortCount}, invalid_sources=${invalidSourceCount}, count_mismatches=${countMismatches}, checksum_missing=${checksumMissing}, checksum_mismatches=${checksumMismatches}, applied=${applied}, expected_rows={levels:${expectedLevelRows},targets:${expectedTargetRows},scenarios:${expectedScenarioRows}}, current_rows={levels:${currentLevelRows},targets:${currentTargetRows},scenarios:${currentScenarioRows}}.`,
 );
 await database().end();

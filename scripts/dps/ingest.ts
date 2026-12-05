@@ -1,4 +1,9 @@
+import { STATIC_ITEM_COLUMNS, staticItemFromRow, type StaticItemRow } from "./data/static-items.ts";
 import { randomUUID } from "node:crypto";
+import { APEX_TIERS, parsePatchUnixBounds } from "./ingestion/rank-snapshots.ts";
+import { classifyDpsMatch } from "./ingestion/match-classification.ts";
+import { discoverMatches, rotateSeeds, samplingRegimeForMatch, type SeedCandidates } from "./ingestion/seed-sampling.ts";
+import { acquireRiotBudget, checkPostgresSize } from "./ingestion/riot-budget.ts";
 import { database, hasDatabase } from "./db/client.ts";
 import {
   buildCompactProjection,
@@ -45,6 +50,14 @@ const apiKey = process.env.RIOT_API_KEY;
 const platform = arg("--region") ?? "EUW1";
 const routing = arg("--routing") ?? "EUROPE";
 const tiers = (arg("--tiers") ?? "CHALLENGER,GRANDMASTER,MASTER").split(",");
+const allowLegacyEnriched = process.argv.includes("--allow-legacy-enriched");
+if (tiers.some((tier) => !APEX_TIERS.some((apex) => apex === tier) &&
+    !(allowLegacyEnriched && tier === "ENRICHED_YUNARA"))) {
+  throw new Error("Only Apex tiers are supported; ENRICHED_YUNARA requires --allow-legacy-enriched");
+}
+const samplingRegime = allowLegacyEnriched ? "legacy_enriched" : "apex_full_ladder";
+const seedRotation = arg("--seed") ?? `${patch}:${platform}:${new Date().toISOString().slice(0, 10)}`;
+const perSeedCap = Math.min(100, ceiling(arg("--per-seed-cap"), 20, "per-seed cap"));
 const maxPlayers = ceiling(arg("--players") ?? process.env.INGEST_MAX_PLAYERS, 100, "players");
 const requestedMatches = ceiling(
   arg("--matches") ?? process.env.INGEST_MAX_MATCHES,
@@ -82,13 +95,21 @@ const maxProjectedPgBytes = ceiling(
   64 * 1024 * 1024,
   "projected Postgres bytes",
 );
+const maxPgBytes = ceiling(
+  arg("--max-pg-bytes") ?? process.env.INGEST_MAX_PG_BYTES,
+  512 * 1024 * 1024,
+  "Postgres bytes",
+);
 const scenarioMinute = Number(process.env.SCENARIO_MINUTE ?? 25);
 const scenarioMinuteTolerance = Number(process.env.SCENARIO_MINUTE_TOLERANCE ?? 2);
 const gameVersionPrefix = process.env.DDRAGON_VERSION?.replace(/\.1$/, "") ?? "16.18";
-const patchStartUnix = Number(process.env.PATCH_START_UNIX ?? 1788912000);
-const patchEndUnix = Number(process.env.PATCH_END_UNIX ?? Math.floor(Date.now() / 1000) + 3600);
-const globalRequestCeiling = 5000;
-const untrackedRequestReserve = Math.max(0, Number(process.env.GLOBAL_REQUEST_RESERVE ?? 500));
+const { start: patchStartUnix, end: patchEndUnix } = parsePatchUnixBounds(
+  process.env.PATCH_START_UNIX,
+  process.env.PATCH_END_UNIX,
+  1788912000,
+  Math.floor(Date.now() / 1000) + 3600,
+);
+const untrackedRequestReserve = ceiling(process.env.GLOBAL_REQUEST_RESERVE, 500, "global request reserve");
 const riotRequestTimeoutMs = ceiling(
   process.env.RIOT_REQUEST_TIMEOUT_MS,
   20_000,
@@ -127,7 +148,7 @@ async function riotJson<T>(url: string): Promise<T> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     if (requestCount >= maxRequests)
       throw new Error(`Riot request ceiling reached (${maxRequests}).`);
-    requestCount += 1;
+    requestCount = await budget.recordRequest("ingestion", runId);
     const wait = Math.max(0, 110 - (Date.now() - lastRequestAt));
     if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
     lastRequestAt = Date.now();
@@ -160,24 +181,15 @@ async function riotJson<T>(url: string): Promise<T> {
   throw new Error("Riot API retry budget exhausted.");
 }
 
-const itemRows = await database().query<AnyRecord>(
-  `SELECT item_id, name, tags, gold_total, purchasable, from_ids, into_ids, maps
+const itemRows = await database().query<StaticItemRow>(
+  `SELECT ${STATIC_ITEM_COLUMNS}
      FROM lol_dps.items WHERE patch = $1`,
   [patch],
 );
 const staticItems = new Map<number, StaticItemShape>(
   itemRows.rows.map((row) => [
     Number(row.item_id),
-    {
-      id: Number(row.item_id),
-      name: row.name,
-      tags: row.tags ?? [],
-      goldTotal: Number(row.gold_total),
-      purchasable: row.purchasable,
-      fromIds: (row.from_ids ?? []).map(Number),
-      intoIds: (row.into_ids ?? []).map(Number),
-      maps: row.maps ?? {},
-    },
+    staticItemFromRow(row),
   ]),
 );
 const championRows = await database().query<AnyRecord>(
@@ -187,88 +199,84 @@ const championRows = await database().query<AnyRecord>(
 const championStats = new Map<number, AnyRecord>(
   championRows.rows.map((row) => [Number(row.champion_id), row.stats]),
 );
-const requestHistory = await database().query<{ used: string }>(
-  `SELECT COALESCE(SUM(CASE WHEN cursor->>'requestCount' ~ '^[0-9]+$'
-                    THEN (cursor->>'requestCount')::bigint ELSE 0 END),0)::text AS used
-     FROM lol_dps.ingestion_runs`,
-);
-const knownRequestCount = Number(requestHistory.rows[0]?.used ?? 0);
-maxRequests = Math.min(
-  configuredMaxRequests,
-  Math.max(0, globalRequestCeiling - knownRequestCount - untrackedRequestReserve),
-);
+const budget = await acquireRiotBudget(configuredMaxRequests, untrackedRequestReserve);
+maxRequests = budget.maxRequests;
 batchCeilings.requests = maxRequests;
-if (maxRequests <= 0) {
-  throw new Error("The global Riot request ceiling is exhausted; no new ingestion was started.");
-}
 const runId = randomUUID();
-await database().query(
-  `INSERT INTO lol_dps.ingestion_runs (run_id,patch,platform_region,routing_region,tiers,status)
-   VALUES ($1,$2,$3,$4,$5,'running')`,
-  [runId, patch, platform, routing, tiers],
-);
-
 try {
-  const enrichedRows = await database().query<{ puuid: string }>(
-    `SELECT DISTINCT p.puuid
-       FROM lol_dps.participants p
-       JOIN lol_dps.matches m ON m.match_id = p.match_id
-      WHERE p.puuid IS NOT NULL AND p.champion_id = 804 AND m.patch = $1
-      ORDER BY p.puuid
-      LIMIT $2`,
-    [patch, Math.min(50, maxPlayers)],
+  await database().query(
+    `INSERT INTO lol_dps.ingestion_runs (run_id,patch,platform_region,routing_region,tiers,status,cursor)
+     VALUES ($1,$2,$3,$4,$5,'running',$6)`,
+    [runId, patch, platform, routing, tiers, { requestCount, patchStartUnix, patchEndUnix, samplingRegime, seedRotation, perSeedCap }],
   );
-  const enrichedSeeds = enrichedRows.rows
-    .map((row) => ({ puuid: row.puuid, tier: "ENRICHED_YUNARA" }))
-    .filter((seed) => seed.puuid.length > 0);
-  const regularSeeds: Array<{ puuid: string; tier: string }> = [];
-  for (const tier of tiers) {
-    const path =
-      tier === "CHALLENGER"
-        ? "challengerleagues"
-        : tier === "GRANDMASTER"
-          ? "grandmasterleagues"
-          : "masterleagues";
+  const enrichedSeeds: Array<{ puuid: string; tier: string }> = [];
+  if (allowLegacyEnriched) {
+    const enrichedRows = await database().query<{ puuid: string }>(
+      `SELECT DISTINCT p.puuid FROM lol_dps.participants p
+         JOIN lol_dps.matches m ON m.match_id=p.match_id
+        WHERE p.puuid IS NOT NULL AND p.champion_id=804 AND m.patch=$1 ORDER BY p.puuid LIMIT $2`,
+      [patch, Math.min(50, maxPlayers)],
+    );
+    enrichedSeeds.push(...enrichedRows.rows.map((row) => ({ puuid: row.puuid, tier: "ENRICHED_YUNARA" })));
+  }
+  const ladderEntries: Array<{ puuid?: string; summonerId?: string; tier: string }> = [];
+  for (const tier of tiers.filter((tier) => tier !== "ENRICHED_YUNARA")) {
+    const path = tier === "CHALLENGER" ? "challengerleagues" : tier === "GRANDMASTER" ? "grandmasterleagues" : "masterleagues";
     const league = await riotJson<AnyRecord>(
       `https://${platformHost}/lol/league/v4/${path}/by-queue/RANKED_SOLO_5x5`,
     );
-    for (const entry of (league.entries ?? []).slice(0, Math.ceil(maxPlayers / tiers.length))) {
-      let puuid = entry.puuid as string | undefined;
-      if (!puuid && entry.summonerId) {
-        const summoner = await riotJson<AnyRecord>(
-          `https://${platformHost}/lol/summoner/v4/summoners/${entry.summonerId}`,
-        );
-        puuid = summoner.puuid;
-      }
-      if (puuid) regularSeeds.push({ puuid, tier });
-      if (regularSeeds.length >= maxPlayers) break;
-    }
-    if (regularSeeds.length >= maxPlayers) break;
+    for (const entry of league.entries ?? []) ladderEntries.push({ ...entry, tier });
   }
-  const seeds: Array<{ puuid: string; tier: string }> = [];
-  const seenSeeds = new Set<string>();
-  for (const seed of [...enrichedSeeds, ...regularSeeds]) {
-    if (seenSeeds.has(seed.puuid)) continue;
-    seenSeeds.add(seed.puuid);
-    seeds.push(seed);
+  const regularSeeds: Array<{ puuid: string; tier: string }> = [];
+  const orderedEntries = ladderEntries.sort((a, b) => {
+    const left = a.puuid ?? a.summonerId ?? "";
+    const right = b.puuid ?? b.summonerId ?? "";
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+  for (const entry of rotateSeeds(orderedEntries, seedRotation).slice(0, maxPlayers)) {
+    let puuid = entry.puuid;
+    if (!puuid && entry.summonerId) {
+      const summoner = await riotJson<AnyRecord>(
+        `https://${platformHost}/lol/summoner/v4/summoners/${encodeURIComponent(entry.summonerId)}`,
+      );
+      puuid = summoner.puuid;
+    }
+    if (puuid) regularSeeds.push({ puuid, tier: entry.tier });
+  }
+  const seeds = [...new Map([...enrichedSeeds, ...regularSeeds].map((seed) => [seed.puuid, seed])).values()];
+  const seedKinds = new Map<string, { enriched: boolean; apex: boolean }>();
+  for (const seed of enrichedSeeds) {
+    const kinds = seedKinds.get(seed.puuid) ?? { enriched: false, apex: false };
+    kinds.enriched = true;
+    seedKinds.set(seed.puuid, kinds);
+  }
+  for (const seed of regularSeeds) {
+    const kinds = seedKinds.get(seed.puuid) ?? { enriched: false, apex: false };
+    kinds.apex = true;
+    seedKinds.set(seed.puuid, kinds);
   }
   const knownMatchRows = await database().query<{ match_id: string }>(
     `SELECT match_id FROM lol_dps.matches`,
   );
   const knownMatchIds = new Set(knownMatchRows.rows.map((row) => row.match_id));
-  const matchIds = new Set<string>();
+  const seedCandidates: SeedCandidates[] = [];
+  const enrichedMatchIds = new Set<string>();
+  const apexMatchIds = new Set<string>();
   let emptySeeds = 0;
-  for (const seed of seeds) {
+  for (const [index, seed] of seeds.entries()) {
     const ids = await riotJson<string[]>(
-      `https://${routingHost}/lol/match/v5/matches/by-puuid/${encodeURIComponent(seed.puuid)}/ids?queue=420&startTime=${patchStartUnix}&endTime=${patchEndUnix}&start=0&count=100`,
+      `https://${routingHost}/lol/match/v5/matches/by-puuid/${encodeURIComponent(seed.puuid)}/ids?queue=420&startTime=${patchStartUnix}&endTime=${patchEndUnix}&start=0&count=${Math.max(1, perSeedCap)}`,
     );
     if (ids.length === 0) emptySeeds += 1;
-    for (const id of ids) {
-      if (!knownMatchIds.has(id)) matchIds.add(id);
-    }
-    if (matchIds.size >= candidateOffset + candidateLimit) break;
+    seedCandidates.push({ seedRank: index + 1, matchIds: ids });
+    const cappedIds = [...new Set(ids)].slice(0, perSeedCap);
+    const kinds = seedKinds.get(seed.puuid);
+    if (kinds?.enriched) for (const id of cappedIds) enrichedMatchIds.add(id);
+    if (kinds?.apex) for (const id of cappedIds) apexMatchIds.add(id);
   }
-  const selected = [...matchIds].slice(candidateOffset, candidateOffset + candidateLimit);
+  const discovered = discoverMatches(seedCandidates, perSeedCap).filter((row) => !knownMatchIds.has(row.matchId));
+  const provenanceByMatch = new Map(discovered.map((row) => [row.matchId, row]));
+  const selected = discovered.slice(candidateOffset, candidateOffset + candidateLimit).map((row) => row.matchId);
   const tierByPuuid = new Map(seeds.map((seed) => [seed.puuid, seed.tier]));
   await database().query(
     `UPDATE lol_dps.ingestion_runs SET players_seen=$2,matches_seen=$3 WHERE run_id=$1`,
@@ -295,8 +303,13 @@ try {
       `https://${routingHost}/lol/match/v5/matches/${matchId}`,
     );
     const info = match.info as AnyRecord;
+    const classification = classifyDpsMatch(info);
+    if (classification !== "eligible") {
+      if (classification === "excluded-short") skipped.short += 1;
+      else skipped.malformed += 1;
+      continue;
+    }
     const gameVersion = String(info.gameVersion ?? "");
-    const durationSeconds = Number(info.gameDuration ?? 0);
     const gameStartUnix = Math.floor(Number(info.gameStartTimestamp ?? 0) / 1000);
     if (
       !Number.isFinite(gameStartUnix) ||
@@ -304,14 +317,6 @@ try {
       gameStartUnix > patchEndUnix
     ) {
       skipped.outsideWindow += 1;
-      continue;
-    }
-    if (durationSeconds < 900) {
-      skipped.short += 1;
-      continue;
-    }
-    if (!Array.isArray(info.participants) || info.participants.length !== 10) {
-      skipped.malformed += 1;
       continue;
     }
     if (!gameVersion.startsWith(gameVersionPrefix)) {
@@ -350,6 +355,7 @@ try {
       stopReason = boundary;
       break;
     }
+    await checkPostgresSize(maxPgBytes, estimatedPgBytes);
     const archiveIntent = {
       objectKind: "match-source",
       sourceMatchId: matchId,
@@ -378,6 +384,9 @@ try {
           routingRegion: routing,
           gameVersion,
           tierByPuuid,
+          samplingRegime: samplingRegimeForMatch(enrichedMatchIds.has(matchId), apexMatchIds.has(matchId)),
+          discoverySeedRank: provenanceByMatch.get(matchId)?.discoverySeedRank,
+          discoveryInclusionCount: provenanceByMatch.get(matchId)?.discoveryInclusionCount,
           archiveObjectId: pending.archive_object_id,
           archiveObject,
           projection,
@@ -393,6 +402,9 @@ try {
         ingested,
         {
           requestCount,
+          seedRotation,
+          perSeedCap,
+          samplingRegime,
           candidateOffset,
           patchStartUnix,
           patchEndUnix,
@@ -411,6 +423,9 @@ try {
       status,
       {
         requestCount,
+        seedRotation,
+        perSeedCap,
+        samplingRegime,
         candidateOffset,
         patchStartUnix,
         patchEndUnix,
@@ -432,10 +447,10 @@ try {
     [
       runId,
       String(error).slice(0, 1000),
-      { requestCount, candidateOffset, patchStartUnix, patchEndUnix },
+      { requestCount, candidateOffset, patchStartUnix, patchEndUnix, seedRotation, perSeedCap, samplingRegime },
     ],
   );
   throw error;
 } finally {
-  await database().end();
+  try { await budget.release(); } finally { await database().end(); }
 }

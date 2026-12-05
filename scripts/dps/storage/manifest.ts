@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import { query, transaction } from "../db/client.ts";
 
 export interface ArchiveIntentInput {
-  objectKind: "match-source" | "static-source" | "cohort-pack";
+  objectKind: "match-source" | "static-source" | "cohort-pack" | "rank-poll-source";
   sourceMatchId?: string | null;
   sourceIdentity: string;
   patch: string;

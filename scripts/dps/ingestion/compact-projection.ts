@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { deriveBonusHealthEstimate } from "../../../src/domains/dps/health.ts";
-import { applyInventoryEvent } from "./inventory.ts";
+import { replayParticipantInventory } from "./inventory.ts";
 import { findThirdItemAnchor, type StaticItemShape, nearestFrameWithin } from "../../../src/domains/dps/observed-items.ts";
 import type { RiotItemEvent, RiotTimeline } from "../../../src/domains/dps/observation-types.ts";
 
@@ -146,28 +146,26 @@ export function buildCompactProjection(input: CompactProjectionInput): CompactPr
     events.sort((left, right) => left.timestamp - right.timestamp);
   }
 
-  const inventories = new Map(ids.map((id) => [id, [] as number[]]));
-  const eventIndexes = new Map(ids.map((id) => [id, 0]));
+  const inventoryReplays = new Map(
+    ids.map((id) => [id, replayParticipantInventory(eventsByParticipant.get(id) ?? [], input.staticItems)]),
+  );
   const frameRows = new Map<number, Array<{ timestamp: number; inventory: number[] }>>();
   const statesByParticipantAndTimestamp = new Map<string, FrameState>();
 
-  for (const frame of orderedFrames) {
-    for (const participantId of ids) {
-      const events = eventsByParticipant.get(participantId) ?? [];
-      let index = eventIndexes.get(participantId) ?? 0;
-      while (index < events.length && events[index]!.timestamp <= frame.timestamp) {
-        inventories.set(
-          participantId,
-          applyInventoryEvent(inventories.get(participantId) ?? [], events[index]!),
-        );
-        index += 1;
-      }
-      eventIndexes.set(participantId, index);
+  function inventoryAt(participantId: number, timestampMs: number): number[] {
+    let inventory: number[] = [];
+    for (const row of inventoryReplays.get(participantId)?.timeline ?? []) {
+      if (row.timestampMs > timestampMs) break;
+      inventory = row.inventory;
     }
+    return [...inventory];
+  }
+
+  for (const frame of orderedFrames) {
     for (const participant of participants) {
       const participantId = numberOr(participant.participantId, 0);
       const frameParticipant = frame.participantFrames[String(participantId)] as RecordValue;
-      const inventory = inventories.get(participantId) ?? [];
+      const inventory = inventoryAt(participantId, frame.timestamp);
       const state = stateFor(
         participant,
         frameParticipant,
