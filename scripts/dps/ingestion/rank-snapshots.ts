@@ -88,6 +88,35 @@ export function rankPruneCutoff(
   return new Date(timestampMs(cutoff)).toISOString();
 }
 
+export function parsePatchUnixBounds(
+  startRaw: string | undefined,
+  endRaw: string | undefined,
+  fallbackStart: number,
+  fallbackEnd: number,
+): { start: number; end: number } {
+  const parse = (raw: string | undefined, fallback: number, label: string): number => {
+    if (raw === undefined) {
+      if (!Number.isSafeInteger(fallback) || fallback < 0) {
+        throw new Error(`${label} must be a non-negative safe integer`);
+      }
+      return fallback;
+    }
+    const trimmed = raw.trim();
+    if (!trimmed) throw new Error(`${label} must be a non-negative safe integer`);
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      throw new Error(`${label} must be a non-negative safe integer`);
+    }
+    return parsed;
+  };
+  const start = parse(startRaw, fallbackStart, "PATCH_START_UNIX");
+  const end = parse(endRaw, fallbackEnd, "PATCH_END_UNIX");
+  if (start > end) {
+    throw new Error("PATCH_START_UNIX and PATCH_END_UNIX must be finite safe integers with start <= end");
+  }
+  return { start, end };
+}
+
 export function normalizeRankPollPage(tier: ApexTier, response: unknown, receivedAt: unknown): RankPollPage {
   return { tier, receivedAt: new Date(timestampMs(receivedAt)).toISOString(), response };
 }

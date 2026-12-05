@@ -44,7 +44,7 @@ export async function persistArchivedMatch(input: PersistMatchInput): Promise<vo
   const info = input.match.info as RecordValue;
   if (classifyDpsMatch(info) !== "eligible") throw new Error("Match is not an eligible ranked solo Summoner's Rift game");
   const participants = info.participants as RecordValue[];
-  const gameCreation = info.gameCreation === undefined ? null : timestampMs(info.gameCreation);
+  const gameCreation = timestampMs(info.gameCreation);
   const projectionChecksum = compactProjectionChecksum(input.projection);
   await transaction(async (client) => {
     const existing = await client.query<{ archive_status: string }>(
@@ -56,22 +56,30 @@ export async function persistArchivedMatch(input: PersistMatchInput): Promise<vo
     }
 
     const preMatchRanks = new Map<string, RankSnapshot>();
-    if (gameCreation !== null) {
-      const puuids = participants.map((participant) => participant.puuid).filter((value): value is string => typeof value === "string");
-      const rows = input.preMatchRanks ? [...input.preMatchRanks.values()] : (await client.query<RankSnapshot>(
-        `SELECT DISTINCT ON (p.puuid) p.puuid,s.queue_type AS "queueType",s.tier,s.division,s.lp,s.wins,s.losses,
-                s.captured_at::text AS "capturedAt"
-           FROM lol_dps.players p JOIN lol_dps.player_rank_snapshots s ON s.player_id=p.player_id
-          WHERE p.platform_region=$1 AND p.puuid=ANY($2::text[]) AND s.queue_type='RANKED_SOLO_5x5'
-            AND s.captured_at < to_timestamp($3/1000.0)
-          ORDER BY p.puuid,s.captured_at DESC`, [input.platformRegion, puuids, gameCreation],
-      )).rows;
-      for (const puuid of puuids) {
-        const rank = rankAsOf(rows.filter((row) => row.puuid === puuid && row.queueType === "RANKED_SOLO_5x5"), gameCreation);
-        if (rank) preMatchRanks.set(puuid, rank);
-      }
+    const puuids = participants.map((participant) => participant.puuid).filter((value): value is string => typeof value === "string");
+    const retainedRows = (await client.query<RankSnapshot>(
+      `SELECT puuid, 'RANKED_SOLO_5x5' AS "queueType",
+              pre_match_tier AS tier, pre_match_division AS division, pre_match_lp AS lp,
+              pre_match_wins AS wins, pre_match_losses AS losses,
+              to_char(pre_match_captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "capturedAt"
+         FROM lol_dps.participants
+        WHERE match_id=$1 AND puuid IS NOT NULL AND pre_match_captured_at IS NOT NULL`,
+      [input.matchId],
+    )).rows;
+    const incomingRows = input.preMatchRanks ? [...input.preMatchRanks.values()] : (await client.query<RankSnapshot>(
+      `SELECT DISTINCT ON (p.puuid) p.puuid,s.queue_type AS "queueType",s.tier,s.division,s.lp,s.wins,s.losses,
+              to_char(s.captured_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "capturedAt"
+         FROM lol_dps.players p JOIN lol_dps.player_rank_snapshots s ON s.player_id=p.player_id
+        WHERE p.platform_region=$1 AND p.puuid=ANY($2::text[]) AND s.queue_type='RANKED_SOLO_5x5'
+          AND s.captured_at < to_timestamp($3/1000.0)
+        ORDER BY p.puuid,s.captured_at DESC`, [input.platformRegion, puuids, gameCreation],
+    )).rows;
+    const rows = [...incomingRows, ...retainedRows];
+    for (const puuid of puuids) {
+      const rank = rankAsOf(rows.filter((row) => row.puuid === puuid && row.queueType === "RANKED_SOLO_5x5"), gameCreation);
+      if (rank) preMatchRanks.set(puuid, rank);
     }
-    const staleness = [...preMatchRanks.values()].map((rank) => Math.ceil((gameCreation! - timestampMs(rank.capturedAt)) / 1000));
+    const staleness = [...preMatchRanks.values()].map((rank) => Math.ceil((gameCreation - timestampMs(rank.capturedAt)) / 1000));
     const earlySurrender = participants.some((participant) => participant.gameEndedInEarlySurrender === true);
     const surrender = participants.some((participant) => participant.gameEndedInSurrender === true);
 
@@ -104,9 +112,8 @@ export async function persistArchivedMatch(input: PersistMatchInput): Promise<vo
          game_version_major_minor=EXCLUDED.game_version_major_minor,
          sampling_regime=COALESCE(lol_dps.matches.sampling_regime,EXCLUDED.sampling_regime),
          early_surrender=EXCLUDED.early_surrender,surrender=EXCLUDED.surrender,
-         lobby_rank_coverage=COALESCE(lol_dps.matches.lobby_rank_coverage,EXCLUDED.lobby_rank_coverage),
-         lobby_rank_max_staleness_sec=CASE WHEN lol_dps.matches.lobby_rank_coverage IS NULL
-           THEN EXCLUDED.lobby_rank_max_staleness_sec ELSE lol_dps.matches.lobby_rank_max_staleness_sec END,
+         lobby_rank_coverage=COALESCE(EXCLUDED.lobby_rank_coverage,lol_dps.matches.lobby_rank_coverage),
+         lobby_rank_max_staleness_sec=COALESCE(EXCLUDED.lobby_rank_max_staleness_sec,lol_dps.matches.lobby_rank_max_staleness_sec),
          discovery_seed_rank=COALESCE(lol_dps.matches.discovery_seed_rank,EXCLUDED.discovery_seed_rank),
          discovery_inclusion_count=COALESCE(lol_dps.matches.discovery_inclusion_count,EXCLUDED.discovery_inclusion_count)`,
       [
@@ -124,10 +131,10 @@ export async function persistArchivedMatch(input: PersistMatchInput): Promise<vo
         EXTRACTOR_VERSION,
         DATASET_VERSION,
         input.gameVersion.split(".").slice(0, 2).join("."),
-        input.samplingRegime ?? null,
+        input.samplingRegime ?? "legacy_mixed",
         earlySurrender,
         surrender,
-        preMatchRanks.size,
+        preMatchRanks.size === 0 ? null : preMatchRanks.size,
         staleness.length ? Math.max(...staleness) : null,
         input.discoverySeedRank ?? null,
         input.discoveryInclusionCount ?? null,
@@ -145,7 +152,13 @@ export async function persistArchivedMatch(input: PersistMatchInput): Promise<vo
          ON CONFLICT (match_id,participant_id) DO UPDATE SET
            puuid=EXCLUDED.puuid,champion_id=EXCLUDED.champion_id,champion_name=EXCLUDED.champion_name,
            team_id=EXCLUDED.team_id,role=EXCLUDED.role,lane=EXCLUDED.lane,
-           tier=COALESCE(EXCLUDED.tier,lol_dps.participants.tier)`,
+           tier=COALESCE(EXCLUDED.tier,lol_dps.participants.tier),
+           pre_match_tier=COALESCE(EXCLUDED.pre_match_tier,lol_dps.participants.pre_match_tier),
+           pre_match_division=COALESCE(EXCLUDED.pre_match_division,lol_dps.participants.pre_match_division),
+           pre_match_lp=COALESCE(EXCLUDED.pre_match_lp,lol_dps.participants.pre_match_lp),
+           pre_match_wins=COALESCE(EXCLUDED.pre_match_wins,lol_dps.participants.pre_match_wins),
+           pre_match_losses=COALESCE(EXCLUDED.pre_match_losses,lol_dps.participants.pre_match_losses),
+           pre_match_captured_at=COALESCE(EXCLUDED.pre_match_captured_at,lol_dps.participants.pre_match_captured_at)`,
         [
           input.matchId,
           participantId,

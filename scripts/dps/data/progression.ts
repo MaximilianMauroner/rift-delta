@@ -1,3 +1,4 @@
+import { STATIC_ITEM_COLUMNS, staticItemFromRow, type StaticItemRow } from "./static-items.ts";
 import type { ProgressionApiResponse } from "../../../src/domains/dps/datasets.ts";
 import { ITEMS } from "../../../src/domains/dps/items.ts";
 import {
@@ -14,17 +15,6 @@ const SUPPORTED_ITEM_IDS = Object.keys(ITEMS)
   .map(Number)
   .sort((left, right) => left - right);
 const CACHE_TTL_MS = 60_000;
-
-interface StaticItemRow {
-  item_id: number | string;
-  name: string;
-  tags: string[] | null;
-  gold_total: number | string;
-  purchasable: boolean;
-  from_ids: number[] | null;
-  into_ids: number[] | null;
-  maps: Record<string, boolean> | null;
-}
 
 interface ObservationRow {
   match_key: string;
@@ -92,7 +82,7 @@ async function loadSource(): Promise<{
   }
   const [itemRows, observationRows] = await Promise.all([
     query<StaticItemRow>(
-      `SELECT item_id, name, tags, gold_total, purchasable, from_ids, into_ids, maps
+      `SELECT ${STATIC_ITEM_COLUMNS}
          FROM lol_dps.items
         WHERE patch = $1`,
       [PATCH],
@@ -160,16 +150,7 @@ async function loadSource(): Promise<{
   const catalog = new Map<number, StaticItemShape>(
     itemRows.map((row) => [
       Number(row.item_id),
-      {
-        id: Number(row.item_id),
-        name: row.name,
-        tags: row.tags ?? [],
-        goldTotal: Number(row.gold_total),
-        purchasable: Boolean(row.purchasable),
-        fromIds: (row.from_ids ?? []).map(Number),
-        intoIds: (row.into_ids ?? []).map(Number),
-        maps: row.maps ?? {},
-      },
+      staticItemFromRow(row),
     ]),
   );
   const observations = observationRows.map((row) => ({

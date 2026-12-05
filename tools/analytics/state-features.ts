@@ -21,6 +21,7 @@ export type RoleName = (typeof ROLE_ORDER)[number];
 const BLUE_TEAM = 100;
 const RED_TEAM = 200;
 const MINUTE_MS = 60_000;
+const MINUTE_TOLERANCE_MS = 5000;
 const INHIB_RESPAWN_MS = 300_000;
 const DEFAULT_PIT_RADIUS = 2000;
 const DEFAULT_BASE_RADIUS = 2500;
@@ -236,11 +237,18 @@ export function extractMinuteStateFrames(
     (left, right) => left.timestamp - right.timestamp,
   );
   if (frames.length < 2) return [];
-  const withoutTerminal = frames.slice(0, -1);
-  const retained = withoutTerminal.filter((frame) => {
-    if (frame.timestamp % MINUTE_MS !== 0) return false;
-    return frame.timestamp / MINUTE_MS >= 2;
-  });
+  // Timeline-V5 ends with a game-end snapshot, even at a minute boundary.
+  const byMinute = new Map<number, (typeof frames)[number]>();
+  for (const frame of frames.slice(0, -1)) {
+    const minute = Math.round(frame.timestamp / MINUTE_MS);
+    const offset = Math.abs(frame.timestamp - minute * MINUTE_MS);
+    if (!Number.isFinite(offset) || minute < 2 || offset > MINUTE_TOLERANCE_MS) continue;
+    const previous = byMinute.get(minute);
+    if (!previous || offset < Math.abs(previous.timestamp - minute * MINUTE_MS)) {
+      byMinute.set(minute, frame);
+    }
+  }
+  const retained = [...byMinute.values()];
   if (retained.length === 0) return [];
 
   const matchId = timeline.metadata?.matchId ?? match.metadata?.matchId ?? "";
@@ -395,7 +403,14 @@ export function fitSmoothMinuteCalibrator(
   const slope = new Array(degree + 1).fill(0);
   slope[0] = 1;
   const identity = { degree, intercept, slope, minuteShift, minuteScale };
-  if (rows.length < 8) return identity;
+  const sampleWeights = rows.map((row) => {
+    const weight = row.weight ?? 1;
+    if (!Number.isFinite(weight) || weight < 0) {
+      throw new RangeError("Calibration weights must be finite and non-negative");
+    }
+    return weight;
+  });
+  if (sampleWeights.filter((weight) => weight > 0).length < 8) return identity;
 
   const features: number[][] = [];
   const y: number[] = [];
@@ -405,7 +420,7 @@ export function fitSmoothMinuteCalibrator(
     features.push([...basis, ...basis.map((value) => value * logitP)]);
     y.push(row.y);
   }
-  const weights = fitLogistic(features, y, lambda);
+  const weights = fitLogistic(features, y, sampleWeights, lambda);
   if (!weights) return identity;
   return {
     degree,
@@ -443,7 +458,7 @@ function extractFrame(input: {
   baseRadius: number;
   wardWindowMs: number;
 }): MinuteStateFrame {
-  const minute = input.frame.timestamp / MINUTE_MS;
+  const minute = Math.round(input.frame.timestamp / MINUTE_MS);
   const bluePlayers: PlayerSnapshot[] = [];
   const redPlayers: PlayerSnapshot[] = [];
   for (const [key, raw] of Object.entries(input.frame.participantFrames ?? {})) {
@@ -992,19 +1007,25 @@ function summarizeMetrics(rows: CalibrationRow[]): MetricSummary {
   };
 }
 
-function fitLogistic(X: number[][], y: number[], lambda: number): number[] | undefined {
+function fitLogistic(
+  X: number[][],
+  y: number[],
+  sampleWeights: number[],
+  lambda: number,
+): number[] | undefined {
   const n = X.length;
   const p = X[0]?.length ?? 0;
   if (n === 0 || p === 0) return undefined;
-  const weights = new Array(p).fill(0);
+  let weights = new Array(p).fill(0);
+  let loss = logisticLoss(X, y, sampleWeights, weights, lambda);
   for (let iter = 0; iter < 40; iter++) {
     const grad = new Array(p).fill(0);
     const hessian = zeros(p);
     for (let i = 0; i < n; i++) {
       const row = X[i]!;
       const pi = sigmoid(dot(row, weights));
-      const residual = pi - y[i]!;
-      const curvature = Math.max(pi * (1 - pi), 1e-8);
+      const residual = sampleWeights[i]! * (pi - y[i]!);
+      const curvature = sampleWeights[i]! * Math.max(pi * (1 - pi), 1e-8);
       for (let j = 0; j < p; j++) {
         grad[j] += row[j]! * residual;
         for (let k = 0; k <= j; k++) hessian[j]![k]! += row[j]! * row[k]! * curvature;
@@ -1020,14 +1041,36 @@ function fitLogistic(X: number[][], y: number[], lambda: number): number[] | und
     hessian[0]![0]! += 1e-6;
     const step = solveLinearSystem(hessian, grad);
     if (!step) break;
-    let maxStep = 0;
-    for (let j = 0; j < p; j++) {
-      weights[j] -= step[j]!;
-      maxStep = Math.max(maxStep, Math.abs(step[j]!));
+    let scale = 1;
+    let next = weights.map((value, j) => value - step[j]!);
+    let nextLoss = logisticLoss(X, y, sampleWeights, next, lambda);
+    while (nextLoss > loss && scale > 1 / 1024) {
+      scale /= 2;
+      next = weights.map((value, j) => value - scale * step[j]!);
+      nextLoss = logisticLoss(X, y, sampleWeights, next, lambda);
     }
-    if (maxStep < 1e-8) break;
+    if (nextLoss > loss) break;
+    weights = next;
+    loss = nextLoss;
+    if (Math.max(...step.map((value) => Math.abs(scale * value))) < 1e-8) break;
   }
   return weights;
+}
+
+function logisticLoss(
+  X: number[][],
+  y: number[],
+  sampleWeights: number[],
+  weights: number[],
+  lambda: number,
+): number {
+  let loss = 0;
+  for (let i = 0; i < X.length; i++) {
+    const z = dot(X[i]!, weights);
+    loss += sampleWeights[i]! * (Math.max(z, 0) + Math.log1p(Math.exp(-Math.abs(z))) - y[i]! * z);
+  }
+  for (let j = 1; j < weights.length; j++) loss += 0.5 * lambda * weights[j]! ** 2;
+  return loss;
 }
 
 function zeros(p: number): number[][] {

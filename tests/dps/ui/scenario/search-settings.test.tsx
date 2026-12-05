@@ -1,19 +1,23 @@
-import { expect, test } from "vitest";
+import { expect, expectTypeOf, test } from "vitest";
 import {
   budgetAmountText,
   createSearchSettingsState,
   inspectSearchSettings,
+  searchSettingsView,
   searchSettingsReducer as reduce,
   serializeSearchSettings,
   type SearchSettingsState,
 } from "../../../../src/components/dps/scenario/search-settings-state.ts";
-import { scenarioDraft } from "../../../../src/components/dps/state/scenario-editor.ts";
 import { ScenarioSpecSchema } from "../../../../src/domains/dps/contracts/index.ts";
 import { provenance, sampleScenario } from "../../contracts/fixtures.ts";
 
 const manual = provenance("manual", "other-panel", null);
 const initial = () => createSearchSettingsState(sampleScenario);
-const draft = (state: SearchSettingsState) => scenarioDraft(state.scenario);
+const draft = (state: SearchSettingsState) => {
+  const inspected = inspectSearchSettings(state);
+  if (inspected.status !== "contract-valid") throw new Error("Expected a valid scenario");
+  return inspected.scenario;
+};
 
 function refreshedDefaults() {
   const value = structuredClone(sampleScenario);
@@ -33,10 +37,17 @@ function refresh(state: SearchSettingsState) {
   state = reduce(state, { type: "request-defaults" });
   return reduce(state, {
     type: "receive-defaults",
-    request: state.scenario.pendingDefaults!,
+    request: searchSettingsView(state).pendingDefaults!,
     value: refreshedDefaults(),
   });
 }
+
+test("the consumption gate owns the raw input and hides the nested editor", () => {
+  expectTypeOf<SearchSettingsState>().not.toHaveProperty("scenario");
+  const invalid = reduce(initial(), { type: "edit-budget-amount", text: "" });
+  expect(Object.hasOwn(invalid, "scenario")).toBe(false);
+  expect(inspectSearchSettings(invalid).status).toBe("invalid");
+});
 
 test("untouched controls show exact defaults and serialize the P01 scenario", () => {
   const state = initial();
@@ -86,8 +97,8 @@ test("blank, whitespace, fractional, negative, exponent, nonnumeric and unsafe i
   ]) {
     const state = reduce(initial(), { type: "edit-budget-amount", text });
     expect(budgetAmountText(state)).toBe(text);
-    expect(draft(state).searchConstraints.budget.amount).toBe(7600);
-    expect(state.scenario.revision).toBe(1);
+    expect(searchSettingsView(state).constraints.budget.amount).toBe(7600);
+    expect(searchSettingsView(state).revision).toBe(1);
     expect(inspectSearchSettings(state).status).toBe("invalid");
     const serialized = serializeSearchSettings(state);
     expect(serialized.status).toBe("invalid");
@@ -121,16 +132,17 @@ test("invalid amount survives other controls, unrelated edits and accepted defau
   });
   state = refresh(state);
   expect(budgetAmountText(state)).toBe("1.2");
-  expect(draft(state).modeId).toBe("manual-mode");
-  expect(draft(state).searchConstraints.budget.kind).toBe("total-final-inventory");
-  expect(draft(state).searchConstraints.requiredItemIds).toEqual([1001]);
+  expect(searchSettingsView(state).constraints.budget.kind).toBe("total-final-inventory");
+  expect(searchSettingsView(state).constraints.requiredItemIds).toEqual([1001]);
   expect(inspectSearchSettings(state).status).toBe("invalid");
-  expect(state.scenario.defaults.searchConstraints.budget.amount).toBe(15000);
+  expect(searchSettingsView(state).defaults.budget.amount).toBe(15000);
+  const corrected = reduce(state, { type: "edit-budget-amount", text: "12" });
+  expect(draft(corrected).modeId).toBe("manual-mode");
 });
 
 test("editing an invalid amount invalidates an already pending defaults response", () => {
   let state = reduce(initial(), { type: "request-defaults" });
-  const request = state.scenario.pendingDefaults!;
+  const request = searchSettingsView(state).pendingDefaults!;
   state = reduce(state, { type: "edit-budget-amount", text: "" });
   expect(reduce(state, { type: "receive-defaults", request, value: refreshedDefaults() })).toBe(
     state,
@@ -180,7 +192,7 @@ test("slot conflicts retain required IDs and fail the shared schema until resolv
   const value = structuredClone(sampleScenario);
   value.searchConstraints.requiredItemIds = [1001, 2001];
   let state = reduce(createSearchSettingsState(value), { type: "edit-slot-count", value: 1 });
-  expect(draft(state).searchConstraints.requiredItemIds).toEqual([1001, 2001]);
+  expect(searchSettingsView(state).constraints.requiredItemIds).toEqual([1001, 2001]);
   expect(inspectSearchSettings(state).status).toBe("invalid");
   state = reduce(state, { type: "edit-slot-count", value: 2 });
   expect(inspectSearchSettings(state).status).toBe("contract-valid");

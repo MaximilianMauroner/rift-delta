@@ -3,6 +3,7 @@ export interface StaticItemShape {
   name: string;
   tags: string[];
   goldTotal: number;
+  goldSell?: number;
   purchasable: boolean;
   fromIds: number[];
   intoIds: number[];

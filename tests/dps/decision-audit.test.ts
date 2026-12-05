@@ -109,6 +109,31 @@ describe("second-item decision opportunity audit", () => {
     expect(report.opportunities[0]?.ambiguityReasons).toContain("zero_id_undo");
     expect(report.strata[0]).toMatchObject({ arm: "A", role: "BOTTOM", championId: 804, outcome: "chose_A", matchOutcome: "win", excluded: 1, inventoryAmbiguities: 1, ledgerDivergences: 1 });
   });
+  test.each([false, true])("keeps Magical Footwear costs and zero-ID undo classification stable, undo=%s", (withUndo) => {
+    const bootItems = new Map(items);
+    for (const boot of [
+      { ...item(1001, 300), tags: ["Boots"], intoIds: [3006, 3020] },
+      { ...item(2422, 300), tags: ["Boots"], purchasable: false, intoIds: [3006, 3020] },
+      { ...item(3006, 1100, [1001]), tags: ["Boots"] },
+      { ...item(3020, 1200, [1001]), tags: ["Boots"] },
+    ]) bootItems.set(boot.id, boot);
+    const bootFork = { ...config, itemA: 3006, itemB: 3020 };
+    const timeline = fixture("wait");
+    const withoutFootwear = extractDecisionOpportunities(match, timeline, bootItems, bootFork)
+      .find((state) => state.timestampMs === 70_000)!;
+    timeline.info.frames[1]!.events.push(event("ITEM_PURCHASED", 45_000, 2422));
+    if (withUndo) timeline.info.frames[2]!.events.push({ ...event("ITEM_UNDO", 71_000), beforeId: 0, afterId: 0 });
+    const opportunity = auditDecisionOpportunities(match, timeline, bootItems, bootFork).opportunities[0]!;
+    expect(opportunity.preDecision).toMatchObject({ eligible: true, inventory: [10, 1, 2, 2422],
+      recipeA: { remainingCost: 800, consumedComponents: [2422] },
+      recipeB: { remainingCost: 900, consumedComponents: [2422] } });
+    expect(withoutFootwear.recipeA.remainingCost - opportunity.preDecision.recipeA.remainingCost).toBe(300);
+    expect(withoutFootwear.recipeB.remainingCost - opportunity.preDecision.recipeB.remainingCost).toBe(300);
+    expect(opportunity.classification).toBe(withUndo ? "ambiguous_shop_or_undo" : "both_affordable");
+    expect(opportunity.ambiguityReasons).toEqual(withUndo ? ["zero_id_undo", "shop_gold_ledger_divergence"] : []);
+    expect(verifyFutureTruncationInvariance(match, timeline, bootItems, bootFork))
+      .toMatchObject({ passed: true, checkedEligibleOpportunities: 1 });
+  });
   test("flags a visit-local ledger mismatch without changing its pre-visit eligibility", () => {
     const timeline = fixture("B");
     timeline.info.frames[2]!.participantFrames["1"]!.currentGold -= 50;
@@ -188,6 +213,33 @@ describe("future-truncation invariance", () => {
     const after = extractDecisionOpportunities(match, timeline, items, config).find((row) => row.timestampMs === 70_000)!;
     expect(after).toEqual(before);
     expect(verifyFutureTruncationInvariance(match, timeline, items, config).passed).toBe(true);
+  });
+  test("later-frame NaN timestamps cannot change earlier eligibility or truncation invariance", () => {
+    const timeline = fixture("A");
+    const before = extractDecisionOpportunities(match, timeline, items, config).find((row) => row.timestampMs === 70_000)!;
+    expect(before.eligible).toBe(true);
+    timeline.info.frames.at(-1)!.events.push({ ...event("ITEM_PURCHASED", Number.NaN, 4) });
+    const after = extractDecisionOpportunities(match, timeline, items, config).find((row) => row.timestampMs === 70_000)!;
+    expect(after).toEqual(before);
+    expect(after.eligible).toBe(true);
+    expect(after.exclusionReasons).not.toContain("inventory_ambiguity");
+    expect(after.exclusionReasons).not.toContain("gold_ledger_divergence");
+    expect(verifyFutureTruncationInvariance(match, timeline, items, config)).toMatchObject({ passed: true, checkedEligibleOpportunities: 1 });
+  });
+  test("retains valid earlier finite events stored inside a later minute-frame container", () => {
+    const timeline = fixture("wait");
+    // Fixture puts the 70_000ms purchase in frame 2 (timestamp 120_000ms). Add a second visit at 100_000ms inside the same 120_000ms container.
+    timeline.info.frames[2]!.events.push(
+      event("ITEM_PURCHASED", 70_000, 1),
+      event("ITEM_DESTROYED", 100_000, 1),
+      event("ITEM_DESTROYED", 100_000, 2),
+      event("ITEM_PURCHASED", 100_000, 20),
+    );
+    const visits = extractDecisionOpportunities(match, timeline, items, config);
+    const secondVisit = visits.find((row) => row.timestampMs === 100_000);
+    expect(secondVisit).toBeDefined();
+    expect(secondVisit?.inventory).toEqual([10, 1, 2, 4, 1]);
+    expect(verifyFutureTruncationInvariance(match, timeline, items, config)).toMatchObject({ passed: true });
   });
   test("the equality assertion catches a future-derived eligibility field", () => {
     const state = extractDecisionOpportunities(match, fixture("A"), items, config).at(-1)!;

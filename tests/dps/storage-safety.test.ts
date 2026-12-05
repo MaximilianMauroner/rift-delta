@@ -226,6 +226,51 @@ describe("compact hot projection", () => {
     expect(compactProjectionChecksum(projection)).toHaveLength(64);
   });
 
+  test("restores consumed components after combine undo in compact projection", () => {
+    const staticItems = new Map([
+      [1, { id: 1, name: "Component", tags: [], goldTotal: 350, purchasable: true, fromIds: [], intoIds: [3], maps: { "11": true } }],
+      [3, { id: 3, name: "Combined", tags: ["Damage"], goldTotal: 1000, purchasable: true, fromIds: [1, 1], intoIds: [], maps: { "11": true } }],
+    ]);
+    const participants = [
+      { participantId: 1, championId: 804, championName: "Yunara", teamId: 100 },
+      { participantId: 2, championId: 1, championName: "Target", teamId: 200 },
+    ];
+    const stats = { healthMax: 1800, armor: 60, magicResist: 40 };
+    const frame = (timestamp: number, events: RiotTimeline["info"]["frames"][number]["events"]) => ({
+      timestamp,
+      participantFrames: {
+        "1": { participantId: 1, level: 6, totalGold: 2000, currentGold: 1000, championStats: stats },
+        "2": { participantId: 2, level: 6, totalGold: 2000, currentGold: 1000, championStats: stats },
+      },
+      events,
+    });
+    const projection = buildCompactProjection({
+      participants,
+      timeline: {
+        metadata: { matchId: "combine-undo" },
+        info: {
+          frameInterval: 60_000,
+          frames: [
+            frame(0, []),
+            frame(60_000, [
+              { type: "ITEM_PURCHASED", timestamp: 10, itemId: 1, participantId: 1 },
+              { type: "ITEM_PURCHASED", timestamp: 20, itemId: 1, participantId: 1 },
+              { type: "ITEM_DESTROYED", timestamp: 30, itemId: 1, participantId: 1 },
+              { type: "ITEM_DESTROYED", timestamp: 30, itemId: 1, participantId: 1 },
+              { type: "ITEM_PURCHASED", timestamp: 30, itemId: 3, participantId: 1 },
+              { type: "ITEM_UNDO", timestamp: 40, beforeId: 3, afterId: 0, participantId: 1 },
+            ]),
+          ],
+        },
+      },
+      championStats: new Map([[804, { hp: 600, hpperlevel: 100 }]]),
+      staticItems,
+      scenarioMinute: 25,
+      scenarioMinuteTolerance: 2,
+    });
+    expect(projection.levelObservations[0]?.itemIds).toEqual([1, 1]);
+  });
+
   test("stops cleanly at storage ceilings and compares rebuild counts/checksums", () => {
     expect(
       nextBatchBoundary(

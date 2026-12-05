@@ -96,6 +96,7 @@ test('the Rankings board follows its address after load: typed and linked hashes
     await page.goto(`${base}${board('region=LEC')}`)
     await expectBoard(page, 10, 'Euro', 'first load')
 
+
     // Returning to Rankings must not insert the manifest shell, even for one commit.
     await page.getByRole('navigation', { name: 'Primary', exact: true }).getByRole('link', { name: 'Tournaments', exact: true }).click()
     await page.getByRole('heading', { name: 'Tournaments', exact: true }).waitFor()
@@ -337,3 +338,60 @@ test('the Rankings board follows its address after load: typed and linked hashes
     await server.close()
   }
 })
+
+
+for (const seeded of [false, true]) {
+  test(seeded ? 'sample ranking provenance survives a reload' : 'an empty local ranking payload shows no sample teams or official ranking claim', { timeout: 120_000 }, async () => {
+    const data = createStaticRankingData({
+      matches: seeded ? roundRobin('LEC') : [],
+      teams: seeded ? Object.fromEntries(Object.entries(teams).filter(([, team]) => team.region === 'LEC')) : {},
+      rosters: {},
+      generatedAt: '2026-07-01T00:00:00.000Z',
+    })
+    const bodies = new Map(createPublicArtifactWritePlan(data).writes.map((write) => [`/data/${write.relativePath}`, write.contents]))
+    const server = await startBrowserFixture({ name: 'ranking-provenance-payload', configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const path = new URL(request.url ?? '/', 'http://fixture.invalid').pathname
+        if (!path.startsWith('/data/') && !path.startsWith('/tournament-data/')) return next()
+        const body = bodies.get(path)
+        response.statusCode = body ? 200 : 404
+        response.setHeader('content-type', 'application/json')
+        response.end(body ?? '{}')
+      })
+    } })
+    let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
+    try {
+      const address = server.httpServer?.address()
+      assert.ok(address && typeof address !== 'string')
+      browser = await chromium.launch(existsSync(chromium.executablePath()) ? { headless: true } : { headless: true, channel: 'chrome' })
+      const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+      await page.goto(`http://127.0.0.1:${address.port}/${board('')}`)
+      if (!seeded) {
+        await page.getByText('No teams match these filters', { exact: true }).waitFor()
+        assert.deepEqual(await boardRows(page), [])
+        assert.equal(await page.getByText(/Seeded sample data is loaded/).count(), 0)
+        return
+      }
+      const sampleNotice = page.getByRole('status').filter({ hasText: 'Seeded sample data is loaded.' })
+      const modelTitle = page.locator('p[title^="Model "]')
+      const sourceDisclosure = page.locator('details').filter({ has: page.getByText('Data and sources', { exact: true }) })
+      await expectBoard(page, 10, 'Euro', 'sample board')
+      await sampleNotice.waitFor()
+      assert.ok((await modelTitle.getAttribute('title'))?.includes(data.model.configHash))
+      await sourceDisclosure.locator('summary').press('Enter')
+      assert.equal(await sourceDisclosure.getAttribute('open'), '')
+      assert.match(await sourceDisclosure.innerText(), /Seeded sample data is active/)
+      const provenance = await sourceDisclosure.innerText()
+      await page.reload()
+      await expectBoard(page, 10, 'Euro', 'provenance reload')
+      await sampleNotice.waitFor()
+      await sourceDisclosure.locator('summary').press('Enter')
+      assert.equal(await sourceDisclosure.getAttribute('open'), '')
+      assert.equal(await sourceDisclosure.innerText(), provenance)
+      assert.ok((await modelTitle.getAttribute('title'))?.includes(data.model.configHash))
+    } finally {
+      await browser?.close()
+      await server.close()
+    }
+  })
+}

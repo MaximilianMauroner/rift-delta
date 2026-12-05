@@ -1,3 +1,4 @@
+import { STATIC_ITEM_COLUMNS, staticItemFromRow, type StaticItemRow } from "./data/static-items.ts";
 import { classifyDpsMatch } from "./ingestion/match-classification.ts";
 import { database, query } from "./db/client.ts";
 import {
@@ -27,24 +28,15 @@ const limit =
 const routing = process.env.ROUTING_REGION ?? "EUROPE";
 
 async function patchData(patch: string) {
-  const itemRows = await query<AnyRecord>(
-    `SELECT item_id,name,tags,gold_total,purchasable,from_ids,into_ids,maps
+  const itemRows = await query<StaticItemRow>(
+    `SELECT ${STATIC_ITEM_COLUMNS}
        FROM lol_dps.items WHERE patch=$1`,
     [patch],
   );
   const staticItems = new Map<number, StaticItemShape>(
     itemRows.map((row) => [
       Number(row.item_id),
-      {
-        id: Number(row.item_id),
-        name: row.name,
-        tags: row.tags ?? [],
-        goldTotal: Number(row.gold_total),
-        purchasable: row.purchasable,
-        fromIds: (row.from_ids ?? []).map(Number),
-        intoIds: (row.into_ids ?? []).map(Number),
-        maps: row.maps ?? {},
-      },
+      staticItemFromRow(row),
     ]),
   );
   const championRows = await query<AnyRecord>(
@@ -140,13 +132,15 @@ for (const manifest of manifests) {
     targets: string;
     scenarios: string;
     projection_checksum: string | null;
+    sampling_regime: string | null;
   }>(
     `SELECT
        (SELECT count(*) FROM lol_dps.level_observations WHERE match_id=$1)::text AS levels,
        (SELECT count(*) FROM lol_dps.level_targets lt JOIN lol_dps.level_observations lo
           ON lo.level_observation_id=lt.level_observation_id WHERE lo.match_id=$1)::text AS targets,
        (SELECT count(*) FROM lol_dps.hot_scenario_samples WHERE anchor_match_id=$1)::text AS scenarios,
-       (SELECT hot_projection_checksum FROM lol_dps.matches WHERE match_id=$1) AS projection_checksum`,
+       (SELECT hot_projection_checksum FROM lol_dps.matches WHERE match_id=$1) AS projection_checksum,
+       (SELECT sampling_regime FROM lol_dps.matches WHERE match_id=$1) AS sampling_regime`,
     [matchId],
   );
   const row = current[0];
@@ -189,6 +183,11 @@ for (const manifest of manifests) {
         uncompressedBytes: Number(manifest.uncompressed_bytes),
       },
       projection,
+      samplingRegime: row?.sampling_regime === "legacy_enriched"
+        || row?.sampling_regime === "apex_full_ladder"
+        || row?.sampling_regime === "legacy_mixed"
+        ? row.sampling_regime
+        : "legacy_mixed",
     });
     applied += 1;
   }

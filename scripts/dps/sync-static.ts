@@ -135,11 +135,11 @@ await transaction(async (client) => {
     await client.query(
       `INSERT INTO lol_dps.items
         (patch,item_id,name,tags,gold_total,purchasable,from_ids,into_ids,maps,completed_legendary,raw)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULL)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
        ON CONFLICT (patch,item_id) DO UPDATE SET
          name=EXCLUDED.name,tags=EXCLUDED.tags,gold_total=EXCLUDED.gold_total,
          purchasable=EXCLUDED.purchasable,from_ids=EXCLUDED.from_ids,into_ids=EXCLUDED.into_ids,
-         maps=EXCLUDED.maps,completed_legendary=EXCLUDED.completed_legendary`,
+         maps=EXCLUDED.maps,completed_legendary=EXCLUDED.completed_legendary,raw=EXCLUDED.raw`,
       [
         patch,
         shape.id,
@@ -151,6 +151,7 @@ await transaction(async (client) => {
         shape.intoIds,
         shape.maps,
         isCompletedLegendary(shape),
+        item,
       ],
     );
   }

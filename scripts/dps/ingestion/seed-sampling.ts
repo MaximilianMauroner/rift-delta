@@ -26,6 +26,14 @@ export interface MatchDiscovery {
   discoveryInclusionCount: number;
 }
 
+export type SamplingRegime = "legacy_enriched" | "apex_full_ladder" | "legacy_mixed";
+
+export function samplingRegimeForMatch(discoveredByEnriched: boolean, discoveredByApex: boolean): SamplingRegime {
+  if (discoveredByEnriched && discoveredByApex) return "legacy_mixed";
+  if (discoveredByEnriched) return "legacy_enriched";
+  return "apex_full_ladder";
+}
+
 export function discoverMatches(seeds: readonly SeedCandidates[], perSeedCap: number): MatchDiscovery[] {
   if (!Number.isSafeInteger(perSeedCap) || perSeedCap < 0) throw new Error("Invalid per-seed candidate cap");
   const matches = new Map<string, MatchDiscovery>();

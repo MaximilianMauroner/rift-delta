@@ -63,6 +63,19 @@ ALTER TABLE lol_dps.matches
 
 UPDATE lol_dps.matches SET sampling_regime = 'legacy_mixed' WHERE sampling_regime IS NULL;
 ALTER TABLE lol_dps.matches ALTER COLUMN sampling_regime DROP DEFAULT;
+ALTER TABLE lol_dps.matches ALTER COLUMN sampling_regime SET NOT NULL;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'lol_dps.matches'::regclass
+      AND conname = 'matches_sampling_regime_check'
+  ) THEN
+    ALTER TABLE lol_dps.matches ADD CONSTRAINT matches_sampling_regime_check
+      CHECK (sampling_regime IN ('legacy_mixed', 'legacy_enriched', 'apex_full_ladder'));
+  END IF;
+END $$;
 
 ALTER TABLE lol_dps.participants
   ADD COLUMN IF NOT EXISTS pre_match_tier TEXT,

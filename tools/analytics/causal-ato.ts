@@ -18,6 +18,7 @@ export interface SmdRow {
 export interface AtoEstimate {
   estimate: number;
   standardError: number;
+  uncertaintyAvailable: boolean;
   ci95: [number, number];
   nEffTreated: number;
   nEffControl: number;
@@ -54,6 +55,7 @@ export interface PlantedEffectResult {
   confounded?: AtoEstimate;
   recovered: boolean;
   biasDetected: boolean;
+  passed: boolean;
 }
 
 export interface CostDelayNullResult {
@@ -61,6 +63,7 @@ export interface CostDelayNullResult {
   immortalTime: AtoEstimate;
   nullPassed: boolean;
   distortionDetected: boolean;
+  passed: boolean;
 }
 
 const Z95 = 1.95996398454;
@@ -107,6 +110,9 @@ export function estimatePairwiseAto(records: AtoRecord[], options: AtoOptions = 
   const binaryOutcome = outcomes.every((value) => value === 0 || value === 1);
   const outcomeModel = options.outcomeModel ?? (binaryOutcome ? "logistic" : "ridge");
 
+  if (foldCount < 2) return empty;
+
+  const fittedFolds: FittedFold[] = [];
   const propensity = new Array(n).fill(0.5);
   const mu1 = new Array(n).fill(0);
   const mu0 = new Array(n).fill(0);
@@ -114,13 +120,15 @@ export function estimatePairwiseAto(records: AtoRecord[], options: AtoOptions = 
   for (let fold = 0; fold < foldCount; fold++) {
     const test = indicesWhere(folds, (value) => value === fold);
     if (test.length === 0) continue;
-    let train = indicesWhere(folds, (value) => value !== fold);
-    if (train.length < 8) train = records.map((_, index) => index);
+    const train = indicesWhere(folds, (value) => value !== fold);
+    if (train.length < 8 || !train.some((i) => treatments[i] === 1) ||
+      !train.some((i) => treatments[i] === 0)) return empty;
     const trainX = train.map((index) => raw[index]!);
     const stats = columnStats(trainX);
     const trainZ = trainX.map((row) => zscore(row, stats));
     const trainT = train.map((index) => treatments[index]!);
-    const eWeights = fitLogistic(addIntercept(trainZ), trainT, propensityLambda) ?? interceptOnly(trainT);
+    const eWeights = fitLogistic(addIntercept(trainZ), trainT, propensityLambda);
+    if (!eWeights) return empty;
     let temperature = 1;
     if (calibrate) {
       temperature = fitTemperature(
@@ -142,6 +150,8 @@ export function estimatePairwiseAto(records: AtoRecord[], options: AtoOptions = 
       outcomeLambda,
       outcomeModel,
     );
+    if (!mu1Weights || !mu0Weights) return empty;
+    fittedFolds.push({ train, test, stats, eWeights, temperature, mu1Weights, mu0Weights });
     for (const index of test) {
       const z = zscore(raw[index]!, stats);
       const row = addIntercept([z])[0]!;
@@ -153,46 +163,42 @@ export function estimatePairwiseAto(records: AtoRecord[], options: AtoOptions = 
 
   const w1: number[] = [];
   const w0: number[] = [];
-  const psi1: number[] = [];
-  const psi0: number[] = [];
+  const overlap: number[] = [];
+  const numerator: number[] = [];
   for (let i = 0; i < n; i++) {
     const e = propensity[i]!;
     const t = treatments[i]!;
     const y = outcomes[i]!;
+    const h = e * (1 - e);
     w1[i] = t * (1 - e);
     w0[i] = (1 - t) * e;
-    psi1[i] = mu1[i]! + (y - mu1[i]!) / e;
-    psi0[i] = mu0[i]! + (y - mu0[i]!) / (1 - e);
+    overlap[i] = h;
+    numerator[i] = h * (mu1[i]! - mu0[i]!) +
+      w1[i]! * (y - mu1[i]!) - w0[i]! * (y - mu0[i]!);
   }
-  const n1 = sum(w1);
-  const n0 = sum(w0);
-  if (n1 <= 1e-8 || n0 <= 1e-8) return { ...empty, smdByCovariate: smdTable(raw, names, treatments, w1, w0) };
+  const overlapSum = sum(overlap);
+  if (sum(w1) <= 1e-8 || sum(w0) <= 1e-8 || overlapSum <= 1e-8) return empty;
+  const estimate = sum(numerator) / overlapSum;
+  if (!Number.isFinite(estimate)) return empty;
 
-  let s1 = 0;
-  let s0 = 0;
-  for (let i = 0; i < n; i++) {
-    s1 += w1[i]! * psi1[i]!;
-    s0 += w0[i]! * psi0[i]!;
-  }
-  const m1 = s1 / n1;
-  const m0 = s0 / n0;
-  const estimate = m1 - m0;
-
-  const phi = new Array(n).fill(0);
-  for (let i = 0; i < n; i++) {
-    phi[i] = (w1[i]! * (psi1[i]! - m1)) / n1 - (w0[i]! * (psi0[i]! - m0)) / n0;
-  }
-
+  // Linearize the ratio score together with each fold's fitted nuisance scores.
+  const score = numerator.map((value, i) => value - estimate * overlap[i]!);
+  const influenceAvailable = fittedFolds.every((fold) => addNuisanceInfluence({
+    fold, raw, treatments, outcomes, propensity, mu1, mu0, estimate, score,
+    propensityLambda, outcomeLambda, outcomeModel, calibrate,
+  }));
+  const scoreMean = sum(score) / n;
+  const phi = score.map((value) => (value - scoreMean) / overlapSum);
   const vMatch = clusterVariance(phi, records.map((record) => record.matchId));
   const vPuuid = clusterVariance(phi, records.map((record) => record.puuid));
   const vIntersection = clusterVariance(
     phi,
-    records.map((record) => `${record.matchId}::${record.puuid}`),
+    records.map((record) => JSON.stringify([record.matchId, record.puuid])),
   );
   let variance = vMatch + vPuuid - vIntersection;
-  if (variance < 0 || !Number.isFinite(variance)) variance = Math.max(vMatch, vPuuid);
-  variance = Math.max(variance, 0);
-  const standardError = Math.sqrt(variance);
+  if (variance < 0) variance = Math.max(vMatch, vPuuid);
+  const uncertaintyAvailable = influenceAvailable && Number.isFinite(variance);
+  const standardError = uncertaintyAvailable ? Math.sqrt(variance) : Number.NaN;
   const ci95: [number, number] = [estimate - Z95 * standardError, estimate + Z95 * standardError];
   const smdByCovariate = smdTable(raw, names, treatments, w1, w0);
   const maxAbsWeightedSmd = maxAbs(smdByCovariate.map((row) => row.weighted));
@@ -202,6 +208,7 @@ export function estimatePairwiseAto(records: AtoRecord[], options: AtoOptions = 
   return {
     estimate,
     standardError,
+    uncertaintyAvailable,
     ci95,
     nEffTreated: effectiveN(w1),
     nEffControl: effectiveN(w0),
@@ -215,6 +222,130 @@ export function estimatePairwiseAto(records: AtoRecord[], options: AtoOptions = 
   };
 }
 
+interface FittedFold {
+  train: number[];
+  test: number[];
+  stats: Array<{ mean: number; sd: number }>;
+  eWeights: number[];
+  temperature: number;
+  mu1Weights: number[];
+  mu0Weights: number[];
+}
+
+function addNuisanceInfluence(input: {
+  fold: FittedFold;
+  raw: number[][];
+  treatments: number[];
+  outcomes: number[];
+  propensity: number[];
+  mu1: number[];
+  mu0: number[];
+  estimate: number;
+  score: number[];
+  propensityLambda: number;
+  outcomeLambda: number;
+  outcomeModel: "logistic" | "ridge";
+  calibrate: boolean;
+}): boolean {
+  const { fold, treatments, outcomes, propensity, mu1, mu0, score, outcomeModel } = input;
+  const rowAt = (i: number) => [1, ...zscore(input.raw[i]!, fold.stats)];
+  const p = fold.eWeights.length;
+  const gradientE = new Array(p).fill(0);
+  const gradient1 = new Array(p).fill(0);
+  const gradient0 = new Array(p).fill(0);
+  let gradientTemperature = 0;
+  for (const i of fold.test) {
+    const row = rowAt(i);
+    const e = propensity[i]!;
+    const t = treatments[i]!;
+    const y = outcomes[i]!;
+    // d(N - tau*h)/de includes h'(e) = 1 - 2e for estimated overlap weights.
+    const derivativeE = (1 - 2 * e) * (mu1[i]! - mu0[i]! - input.estimate) -
+      t * (y - mu1[i]!) - (1 - t) * (y - mu0[i]!);
+    const de = e > PROB_EPS && e < 1 - PROB_EPS ? e * (1 - e) : 0;
+    const derivative1 = (1 - e) * (e - t) * outcomeDerivative(mu1[i]!, outcomeModel);
+    const derivative0 = e * (e - t) * outcomeDerivative(mu0[i]!, outcomeModel);
+    for (let j = 0; j < p; j++) {
+      gradientE[j] += derivativeE * de * row[j]! / fold.temperature;
+      gradient1[j] += derivative1 * row[j]!;
+      gradient0[j] += derivative0 * row[j]!;
+    }
+    gradientTemperature -= derivativeE * de * dot(row, fold.eWeights) / fold.temperature ** 2;
+  }
+
+  const trainX = fold.train.map(rowAt);
+  if (input.calibrate && gradientTemperature !== 0 && fold.temperature > 0.05 && fold.temperature < 10) {
+    const cross = new Array(p).fill(0);
+    const temperatureScores: number[] = [];
+    let curvature = 0;
+    const temperature = fold.temperature;
+    for (let j = 0; j < fold.train.length; j++) {
+      const row = trainX[j]!;
+      const z = dot(row, fold.eWeights);
+      const e = sigmoid(z / temperature);
+      const residual = treatments[fold.train[j]!]! - e;
+      temperatureScores[j] = -residual * z / temperature ** 2;
+      curvature += e * (1 - e) * z ** 2 / temperature ** 4 -
+        2 * residual * z / temperature ** 3;
+      for (let k = 0; k < p; k++) {
+        cross[k] += row[k]! * (residual / temperature ** 2 - e * (1 - e) * z / temperature ** 3);
+      }
+    }
+    if (!Number.isFinite(curvature) || curvature <= 1e-12) return false;
+    const direction = gradientTemperature / curvature;
+    for (let j = 0; j < p; j++) gradientE[j] -= direction * cross[j]!;
+    fold.train.forEach((i, j) => { score[i] += direction * temperatureScores[j]!; });
+  }
+
+  const treatedTrain = fold.train.filter((i) => treatments[i] === 1);
+  const controlTrain = fold.train.filter((i) => treatments[i] === 0);
+  return addRegressionInfluence(fold.train, trainX, treatments, fold.eWeights,
+    "logistic", input.propensityLambda, gradientE, score) &&
+    addRegressionInfluence(treatedTrain, treatedTrain.map(rowAt), outcomes, fold.mu1Weights,
+      outcomeModel, input.outcomeLambda, gradient1, score) &&
+    addRegressionInfluence(controlTrain, controlTrain.map(rowAt), outcomes, fold.mu0Weights,
+      outcomeModel, input.outcomeLambda, gradient0, score);
+}
+
+function outcomeDerivative(prediction: number, model: "logistic" | "ridge"): number {
+  if (model === "logistic") return prediction * (1 - prediction);
+  return prediction > 0 && prediction < 1 ? 1 : 0;
+}
+
+function addRegressionInfluence(
+  indices: number[],
+  X: number[][],
+  y: number[],
+  weights: number[],
+  model: "logistic" | "ridge",
+  lambda: number,
+  gradient: number[],
+  score: number[],
+): boolean {
+  const p = weights.length;
+  const hessian = zeros(p);
+  const residuals: number[] = [];
+  for (let i = 0; i < indices.length; i++) {
+    const row = X[i]!;
+    const fitted = dot(row, weights);
+    const prediction = model === "logistic" ? sigmoid(fitted) : fitted;
+    const curvature = model === "logistic" ? prediction * (1 - prediction) : 1;
+    residuals[i] = y[indices[i]!]! - prediction;
+    for (let j = 0; j < p; j++) {
+      for (let k = 0; k < p; k++) hessian[j]![k]! += curvature * row[j]! * row[k]!;
+    }
+  }
+  for (let j = 1; j < p; j++) hessian[j]![j]! += lambda;
+  if (model === "ridge") hessian[0]![0]! += 1e-6;
+  const direction = solveLinearSystem(hessian, gradient);
+  if (!direction) return false;
+  // H uses sums, so this also accounts for each fold's training sample size.
+  for (let i = 0; i < indices.length; i++) {
+    score[indices[i]!] += dot(X[i]!, direction) * residuals[i]!;
+  }
+  return true;
+}
+
 export function runLabelPermutationTest(
   records: AtoRecord[],
   options: AtoOptions & { permutations?: number } = {},
@@ -222,22 +353,25 @@ export function runLabelPermutationTest(
   const permutations = options.permutations ?? 40;
   const rng = createRng((options.seed ?? 1) + 97);
   const estimates: number[] = [];
+  let available = permutations > 0;
   for (let i = 0; i < permutations; i++) {
     const shuffled = permuteTreatments(records, rng);
-    estimates.push(estimatePairwiseAto(shuffled, { ...options, seed: (options.seed ?? 1) + i + 1 }).estimate);
+    const result = estimatePairwiseAto(shuffled, { ...options, seed: (options.seed ?? 1) + i + 1 });
+    available &&= hasUncertainty(result);
+    estimates.push(result.estimate);
   }
   const meanEstimate = estimates.reduce((sum, value) => sum + value, 0) / Math.max(1, estimates.length);
   const sorted = [...estimates].sort((left, right) => left - right);
   const quantile025 = quantile(sorted, 0.025);
   const quantile975 = quantile(sorted, 0.975);
-  const coversZero = quantile025 <= 0 && quantile975 >= 0;
+  const coversZero = available && quantile025 <= 0 && quantile975 >= 0;
   return {
     meanEstimate,
     quantile025,
     quantile975,
     coversZero,
     estimates,
-    passed: coversZero && Math.abs(meanEstimate) < 0.03,
+    passed: available && coversZero && Math.abs(meanEstimate) < 0.03,
   };
 }
 
@@ -252,14 +386,18 @@ export function runPlantedEffectReplay(
   const confounded = includeConfounder
     ? estimatePairwiseAto(plantOutcomes(records, trueTau, seed + 17, true), options)
     : undefined;
-  const recovered = unconfounded.ci95[0] <= trueTau && trueTau <= unconfounded.ci95[1];
+  const available = hasTreatmentArms(records) && hasUncertainty(unconfounded) &&
+    (!confounded || hasUncertainty(confounded));
+  const recovered = available && unconfounded.ci95[0] <= trueTau && trueTau <= unconfounded.ci95[1];
   const unconfoundedError = Math.abs(unconfounded.estimate - trueTau);
   const confoundedError = confounded ? Math.abs(confounded.estimate - trueTau) : 0;
+  const biasDetected = available && includeConfounder && confoundedError > unconfoundedError + 0.01;
   return {
     unconfounded,
     confounded,
     recovered,
-    biasDetected: includeConfounder && confoundedError > unconfoundedError + 0.01,
+    biasDetected,
+    passed: recovered && (!includeConfounder || biasDetected),
   };
 }
 
@@ -284,16 +422,29 @@ export function runCostDelayNullTest(
     };
   });
   const immortalTime = estimatePairwiseAto(distorted, options);
-  const nullPassed =
+  const available = hasTreatmentArms(records) && hasUncertainty(preDecision) && hasUncertainty(immortalTime);
+  const nullPassed = available &&
     Math.abs(preDecision.estimate) < 0.04 &&
     preDecision.ci95[0] <= 0 &&
     preDecision.ci95[1] >= 0;
+  const distortionDetected = available && Math.abs(immortalTime.estimate) > Math.abs(preDecision.estimate) + 0.02;
   return {
     preDecision,
     immortalTime,
     nullPassed,
-    distortionDetected: Math.abs(immortalTime.estimate) > Math.abs(preDecision.estimate) + 0.02,
+    distortionDetected,
+    passed: nullPassed && distortionDetected,
   };
+}
+
+function hasTreatmentArms(records: AtoRecord[]): boolean {
+  return records.some((record) => record.treatment === 1) && records.some((record) => record.treatment === 0);
+}
+
+function hasUncertainty(result: AtoEstimate): boolean {
+  return result.uncertaintyAvailable && Number.isFinite(result.estimate) &&
+    Number.isFinite(result.standardError) && result.ci95.every(Number.isFinite) &&
+    result.nEffTreated > 0 && result.nEffControl > 0;
 }
 
 function plantOutcomes(
@@ -397,10 +548,10 @@ function clusterVariance(phi: number[], ids: string[]): number {
     groups.set(ids[i]!, (groups.get(ids[i]!) ?? 0) + phi[i]!);
   }
   const g = groups.size;
-  if (g === 0) return 0;
+  if (g < 2) return Number.NaN;
   let meat = 0;
   for (const sum of groups.values()) meat += sum * sum;
-  const correction = g > 1 ? g / (g - 1) : 1;
+  const correction = g / (g - 1);
   return correction * meat;
 }
 
@@ -470,21 +621,14 @@ function fitOutcome(
   y: number[],
   lambda: number,
   model: "logistic" | "ridge",
-): number[] {
-  if (rows.length === 0) return [0];
+): number[] | undefined {
   const X = addIntercept(rows);
-  if (model === "logistic") return fitLogistic(X, y, lambda) ?? interceptOnly(y);
-  return fitRidge(X, y, lambda) ?? interceptOnly(y);
+  return model === "logistic" ? fitLogistic(X, y, lambda) : fitRidge(X, y, lambda);
 }
 
 function predictOutcome(row: number[], weights: number[], model: "logistic" | "ridge"): number {
   const fitted = dot(row, weights);
   return model === "logistic" ? sigmoid(fitted) : clip01(fitted);
-}
-
-function interceptOnly(y: number[]): number[] {
-  const mean = y.reduce((sum, value) => sum + value, 0) / Math.max(1, y.length);
-  return [mean];
 }
 
 function fitTemperature(logits: number[], y: number[]): number {
@@ -534,7 +678,7 @@ function fitLogistic(X: number[][], y: number[], lambda: number): number[] | und
     }
     hessian[0]![0]! += 1e-6;
     const step = solveLinearSystem(hessian, grad);
-    if (!step) break;
+    if (!step) return undefined;
     let maxStep = 0;
     for (let j = 0; j < p; j++) {
       weights[j] -= step[j]!;
@@ -633,7 +777,7 @@ function maxAbs(values: number[]): number {
 }
 
 function quantile(sorted: number[], q: number): number {
-  if (sorted.length === 0) return 0;
+  if (sorted.length === 0) return Number.NaN;
   const index = (sorted.length - 1) * q;
   const low = Math.floor(index);
   const high = Math.ceil(index);
@@ -661,9 +805,10 @@ function createRng(seed: number): () => number {
 
 function emptyEstimate(n: number, nTreated: number, nControl: number): AtoEstimate {
   return {
-    estimate: 0,
-    standardError: Number.POSITIVE_INFINITY,
-    ci95: [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY],
+    estimate: Number.NaN,
+    standardError: Number.NaN,
+    uncertaintyAvailable: false,
+    ci95: [Number.NaN, Number.NaN],
     nEffTreated: 0,
     nEffControl: 0,
     maxAbsWeightedSmd: Number.POSITIVE_INFINITY,
