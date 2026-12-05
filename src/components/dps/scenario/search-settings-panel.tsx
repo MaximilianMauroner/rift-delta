@@ -1,10 +1,10 @@
 import { useId } from "react";
 import type { Provenance, SearchConstraints } from "../../../domains/dps/contracts/index.ts";
-import { scenarioDraft } from "../state/scenario-editor.ts";
 import {
   budgetAmountError,
   budgetAmountText,
   inspectSearchSettings,
+  searchSettingsView,
   type SearchSettingsAction,
   type SearchSettingsState,
 } from "./search-settings-state.ts";
@@ -56,10 +56,7 @@ export function SearchSettingsPanel({
       </section>
     );
   }
-  const draft = scenarioDraft(state.scenario);
-  const constraints = draft.searchConstraints;
-  const defaults = state.scenario.defaults.searchConstraints;
-  const provenance = draft.inputProvenance.searchConstraints;
+  const { constraints, defaults, provenance, defaultProvenance } = searchSettingsView(state);
   const amountError = budgetAmountError(state);
   const inspected = inspectSearchSettings(state);
   const issues =
@@ -190,7 +187,7 @@ export function SearchSettingsPanel({
           <dd>{defaults.pruning}</dd>
         </dl>
         <p>Default group provenance</p>
-        <ProvenanceDetails value={state.scenario.defaults.inputProvenance.searchConstraints} />
+        <ProvenanceDetails value={defaultProvenance} />
       </details>
       <p className={styles.note}>
         Reset restores the entire search settings group, including required and excluded item IDs,

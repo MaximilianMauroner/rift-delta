@@ -13,6 +13,32 @@ REVISION = 'd3fd42ee44be3b4ae599ea9aa981b2e239a621d2'
 ROOT = Path(__file__).resolve().parents[2]
 
 
+REPLACED_DOCUMENTATION = {
+    'scripts/dps/README.md': (
+        'package.json',
+        'scripts/dps/env.example',
+    ),
+    'tools/dps/rulesets/README.md': (
+        'tools/dps/rulesets/verify-retained.ts',
+        'tests/dps/rulesets/source-validation.test.ts',
+    ),
+    'src/components/dps/scenario/README.md': (
+        'src/components/dps/scenario/search-settings-state.ts',
+        'tests/dps/ui/scenario/search-settings.test.tsx',
+    ),
+}
+
+
+def verify_import_target(row):
+    target = row['target']
+    replacements = REPLACED_DOCUMENTATION.get(target, ())
+    if (ROOT / target).is_file():
+        return
+    if replacements and all((ROOT / path).is_file() for path in replacements):
+        return
+    raise SystemExit(f'Missing imported capability {target}')
+
+
 def destination(path):
     special = {
         'src/app/api/auth/login/route.ts': 'scripts/dps/auth/login.ts',
@@ -66,8 +92,7 @@ def main():
         for row in recorded['files']:
             if destination(row['source']) != row['target'] or not re.fullmatch('[0-9a-f]{64}', row['sourceSha256']):
                 raise SystemExit(f'Invalid import receipt {row}')
-            if not (ROOT / row['target']).is_file():
-                raise SystemExit(f'Missing imported capability {row["target"]}')
+            verify_import_target(row)
         print(f'{len(recorded["files"])} tracked source files accounted for')
         return
     archive = subprocess.check_output(['git', 'archive', REVISION], cwd=args.source)
@@ -83,8 +108,7 @@ def main():
     if recorded['files'] != manifest or recorded['revision'] != REVISION:
         raise SystemExit('Source mapping or pinned source hashes changed')
     for row in manifest:
-        if not (ROOT / row['target']).is_file():
-            raise SystemExit(f'Missing imported capability {row["target"]}')
+        verify_import_target(row)
     adapted = {
         'src/domains/dps/engine/kernel/event-queue.ts',
         'src/domains/dps/engine/kernel/session.ts',

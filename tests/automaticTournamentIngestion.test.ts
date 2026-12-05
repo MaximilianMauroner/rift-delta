@@ -165,3 +165,29 @@ test('source coverage excludes discarded duplicate metadata and team identity', 
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+
+test('cup games without domestic identity evidence cannot acquire full publication coverage', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'cup-coverage-'))
+  try {
+    for (const [matches, expectedSeries, expectedGames] of [
+      [fixture.matches, 1, 1],
+      [[...fixture.domesticEvidence, ...fixture.matches], 15, 27],
+    ] as const) {
+      const path = join(directory, 'input.json')
+      await writeFile(path, JSON.stringify({ ...fixture, matches }))
+      const source = await importRankingSourceData({ leaguepediaJsonPaths: [path] })
+      assert.equal(matches.filter((game) => game.event === event).length, 27)
+      assert.equal(source.matches.filter((game) => game.event === event).length, expectedGames)
+      const data = createStaticRankingData({ ...source, rosters: {}, generatedAt: '2026-10-06T18:00:00.000Z' })
+      const history = createMatchHistoryArtifacts(data)
+      for (const scope of ['All__All__All', '2026__All__All']) {
+        const series = history.catalogs[scope].series.filter((entry) => entry.event === event)
+        assert.equal(series.length, expectedSeries)
+        assert.equal(series.reduce((total, entry) => total + entry.gameCount, 0), expectedGames)
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})

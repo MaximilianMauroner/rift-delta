@@ -8,9 +8,9 @@ import {
   type ScenarioEditorState,
 } from "../state/scenario-editor.ts";
 
-/** Keep this entire state in the controller: raw text is part of the draft. */
+const editor = Symbol("search-settings-editor");
 export type SearchSettingsState = Readonly<{
-  scenario: ScenarioEditorState;
+  [editor]: ScenarioEditorState;
   budgetAmountText: string | null;
 }>;
 
@@ -32,12 +32,25 @@ const manualProvenance: Provenance = {
 };
 
 export function createSearchSettingsState(value: unknown): SearchSettingsState {
-  return { scenario: createScenarioEditor(value), budgetAmountText: null };
+  return { [editor]: createScenarioEditor(value), budgetAmountText: null };
+}
+
+export function searchSettingsView(state: SearchSettingsState) {
+  const { defaults, pendingDefaults, revision } = state[editor];
+  const draft = scenarioDraft(state[editor]);
+  return {
+    constraints: draft.searchConstraints,
+    provenance: draft.inputProvenance.searchConstraints,
+    defaults: structuredClone(defaults.searchConstraints),
+    defaultProvenance: structuredClone(defaults.inputProvenance.searchConstraints),
+    pendingDefaults,
+    revision,
+  };
 }
 
 export function budgetAmountText(state: SearchSettingsState): string {
   return (
-    state.budgetAmountText ?? String(scenarioDraft(state.scenario).searchConstraints.budget.amount)
+    state.budgetAmountText ?? String(scenarioDraft(state[editor]).searchConstraints.budget.amount)
   );
 }
 
@@ -53,14 +66,13 @@ export function budgetAmountError(state: SearchSettingsState): string | null {
     : null;
 }
 
-/** All scenario actions go through here so explicit resets also clear raw drafts. */
 export function searchSettingsReducer(
   state: SearchSettingsState,
   action: SearchSettingsAction,
 ): SearchSettingsState {
   if (action.type === "reset-searchConstraints") {
     return {
-      scenario: scenarioEditorReducer(state.scenario, {
+      [editor]: scenarioEditorReducer(state[editor], {
         type: "reset-field",
         field: "searchConstraints",
       }),
@@ -68,7 +80,7 @@ export function searchSettingsReducer(
     };
   }
 
-  const constraints = scenarioDraft(state.scenario).searchConstraints;
+  const constraints = scenarioDraft(state[editor]).searchConstraints;
   let next: SearchConstraints;
   let text = state.budgetAmountText;
   switch (action.type) {
@@ -89,17 +101,17 @@ export function searchSettingsReducer(
       next = { ...constraints, bootRule: action.value };
       break;
     default: {
-      const scenario = scenarioEditorReducer(state.scenario, action);
-      if (scenario === state.scenario) return state;
+      const scenario = scenarioEditorReducer(state[editor], action);
+      if (scenario === state[editor]) return state;
       const replacesGroup =
         action.type === "reset-all" ||
         ((action.type === "reset-field" || action.type === "edit") &&
           action.field === "searchConstraints");
-      return { scenario, budgetAmountText: replacesGroup ? null : text };
+      return { [editor]: scenario, budgetAmountText: replacesGroup ? null : text };
     }
   }
   return {
-    scenario: scenarioEditorReducer(state.scenario, {
+    [editor]: scenarioEditorReducer(state[editor], {
       type: "edit",
       field: "searchConstraints",
       value: next,
@@ -109,9 +121,8 @@ export function searchSettingsReducer(
   };
 }
 
-/** Use this gate, not the nested reducer's inspection, before consuming a scenario. */
 export function inspectSearchSettings(state: SearchSettingsState) {
-  const inspected = inspectScenarioDraft(state.scenario);
+  const inspected = inspectScenarioDraft(state[editor]);
   const amountError = budgetAmountError(state);
   if (!amountError) return inspected;
   return {
@@ -123,7 +134,6 @@ export function inspectSearchSettings(state: SearchSettingsState) {
   };
 }
 
-/** Invalid raw input never serializes as the previous valid amount. */
 export function serializeSearchSettings(state: SearchSettingsState) {
   const inspected = inspectSearchSettings(state);
   if (inspected.status === "invalid") return inspected;
