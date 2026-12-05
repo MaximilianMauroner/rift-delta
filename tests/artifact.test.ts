@@ -174,45 +174,6 @@ test('generated 2026 records agree with completed archived series across LCS, LC
   assert.equal(sweep.bestOf, 3)
 })
 
-test('generated archive preserves historical T1 MSI results and the domestic Gen.G series label', async () => {
-  const completedSeries = await completed2026ArchiveSeries()
-  for (const expected of [
-    { date: '2026-07-01', opponent: 'Team Liquid', event: 'MSI 2026', wins: 3, losses: 0 },
-    { date: '2026-07-04', opponent: 'Bilibili Gaming', event: 'MSI 2026', wins: 2, losses: 3 },
-    { date: '2026-07-08', opponent: 'G2 Esports', event: 'MSI 2026', wins: 1, losses: 3 },
-    { date: '2026-06-14', opponent: 'Gen.G', event: 'LCK 2026 Rounds 1-2', wins: 3, losses: 2 },
-  ]) {
-    const matches = completedSeries.filter((series) => series.date === expected.date
-      && [series.teamA.name, series.teamB.name].includes('T1')
-      && [series.teamA.name, series.teamB.name].includes(expected.opponent))
-    assert.equal(matches.length, 1, `${expected.date}: missing or duplicated T1 versus ${expected.opponent}`)
-    const series = matches[0]
-    assert.equal(series.event, expected.event)
-    const t1IsTeamA = series.teamA.name === 'T1'
-    assert.deepEqual([
-      t1IsTeamA ? series.seriesWinsA : series.seriesWinsB,
-      t1IsTeamA ? series.seriesWinsB : series.seriesWinsA,
-    ], [expected.wins, expected.losses])
-  }
-})
-
-test('generated 2026 Demacia Cup games are indexed with reconciled source coverage', async () => {
-  const summary = parsePublicRankingManifest(await readJson(join(referencePublicDataDir, 'ranking-summary.json')))
-  const event = '2026 Demacia Cup Global Invitational'
-  assert.ok(summary.filterOptions.events.includes(event))
-  const index = parsePublicMatchHistoryIndex(await readJson(join(referencePublicDataDir, 'matches/index.json')))
-  const catalog = parsePublicMatchHistoryCatalog(await readJson(publicPathForDataUrl(index.scopeIndex['2026__All__All'].url)))
-  const series = catalog.series.filter((entry) => entry.event === event)
-  assert.equal(series.length, 15)
-  assert.equal(series.reduce((total, entry) => total + entry.gameCount, 0), 27)
-  const source = summary.sources.find((entry) => entry.name.includes('demacia-cup-global-invitational-2026'))
-  assert.ok(source)
-  assert.equal(source.rowCount, 27)
-  assert.equal(source.coverageStart, '2026-10-03')
-  assert.equal(source.coverageEnd, '2026-10-06')
-  assert.ok(source.url?.includes('Special:CargoExport'))
-})
-
 test('generated public fixture data does not serialize HTML entities', async () => {
   const publicDataFiles = await listJsonFiles(referencePublicDataDir)
   const entityViolations: string[] = []

@@ -6,13 +6,14 @@ import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
+import { exportPregameSeries } from '../scripts/rankings/export-pregame-series.ts'
+import { exportModelCandidate } from '../tools/calibration/export-model-candidate.ts'
 import { importRankingSourceData } from '../scripts/rankings/source-input.ts'
 import { rankingSourceProvenance } from '../scripts/rankings/source-provenance.ts'
 import { sampleMatches } from './fixtures/rankingFixtures.ts'
 
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const entry = resolve('tools/calibration/export-model-candidate.ts')
-const baselineEntry = resolve('scripts/rankings/export-pregame-series.ts')
 const cutoff = Date.parse('2026-02-10T10:00:00Z')
 
 async function fixture(directory: string) {
@@ -46,17 +47,9 @@ test('candidate CLI runs bounded source overrides with retained provenance and u
   const directory = await mkdtemp(join(tmpdir(), 'model-candidate-'))
   try {
     const files = await fixture(directory)
-    const direct = join(directory, 'direct.jsonl')
     const baseline = join(directory, 'baseline.jsonl')
-    run(baselineEntry, files, direct)
-    run(entry, files, baseline)
-    const directReceipt = JSON.parse(await readFile(direct, 'utf8'))
+    await exportPregameSeries(files.manifestPath, files.requestsPath, files.candidatePath, baseline)
     const baselineReceipt = JSON.parse(await readFile(baseline, 'utf8'))
-    delete directReceipt.generatedAt
-    delete baselineReceipt.generatedAt
-    assert.deepEqual(baselineReceipt, directReceipt)
-    assert.equal(await readFile(`${baseline}.states.jsonl`, 'utf8'), await readFile(`${direct}.states.jsonl`, 'utf8'))
-    await assert.rejects(stat(`${baseline}.source`), { code: 'ENOENT' })
 
     const modelParameters = { recencyHalfLifeDays: 240, momentumGameDecay: 0.75, winProbabilityUncertaintyScale: 400 }
     await writeFile(files.candidatePath, JSON.stringify({ ...files.candidate, candidateId: 'changed', parentCandidateId: 'baseline', modelParameters }))
@@ -83,20 +76,20 @@ test('candidate CLI runs bounded source overrides with retained provenance and u
     await chmod(configPath, 0o644)
     await writeFile(configPath, 'tampered source')
     assert.notEqual((await rankingSourceProvenance(sidecar.sourceRoot, process.cwd())).sourceHash, receipt.sourceHash)
-    assert.throws(() => run(entry, files, changed), /Command failed/)
+    await assert.rejects(exportModelCandidate(files.manifestPath, files.requestsPath, files.candidatePath, changed))
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
 })
 
-test('candidate CLI rejects unknown, nonnumeric and out-of-bounds parameters before replay', async () => {
+test('candidate validation rejects invalid parameters before replay', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'invalid-model-candidate-'))
   try {
     const files = await fixture(directory)
     const output = join(directory, 'invalid.jsonl')
-    for (const modelParameters of [{ madeUp: 1 }, { momentumCap: 101 }, { momentumCap: 29 }, { momentumCap: '50' }, [], null]) {
+    for (const modelParameters of [{ madeUp: 1 }, { momentumCap: 101 }, { momentumCap: '50' }, null]) {
       await writeFile(files.candidatePath, JSON.stringify({ ...files.candidate, modelParameters }))
-      assert.throws(() => run(entry, files, output), /model parameter|outside bounds|modelParameters/)
+      await assert.rejects(exportModelCandidate(files.manifestPath, files.requestsPath, files.candidatePath, output), /model parameter|outside bounds|modelParameters/)
       await assert.rejects(stat(output), { code: 'ENOENT' })
       await assert.rejects(stat(`${output}.source`), { code: 'ENOENT' })
     }

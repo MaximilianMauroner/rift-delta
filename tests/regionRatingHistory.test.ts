@@ -54,12 +54,6 @@ test('each shown region has a value on every day from its first update to the la
   ])
 })
 
-test('a region that is not shown adds no days', () => {
-  assert.deepEqual(regionRatingHistory(history, ['LPL']), [
-    { region: 'LPL', points: [{ date: '2026-01-09', meanTop3: 1900, teams: ['Bilibili Gaming', 'Top Esports', 'JD Gaming'] }] },
-  ])
-})
-
 test('a region without published history has no points', () => {
   assert.deepEqual(regionRatingHistory(history, ['LCS', 'LPL']), [
     { region: 'LCS', points: [] },

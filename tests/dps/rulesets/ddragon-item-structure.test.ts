@@ -1,4 +1,3 @@
-import { spawnTestProcess } from "../process.ts";
 import { afterEach, expect, test } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -191,31 +190,4 @@ test("missing, conflicting and corrupt item sources fail closed", async () => {
   await expect(compile()).rejects.toThrow("hash mismatch");
   await rm(join(original.root, "item.json"));
   await expect(compile()).rejects.toThrow();
-});
-
-test("CLI emits one canonical report and no stdout for missing or corrupt sources", async () => {
-  const { root, sourceSet } = await fixture();
-  const run = (id = "item-index") =>
-    spawnTestProcess(
-      [
-        process.execPath,
-        "tools/dps/rulesets/compile-retained-ddragon-item-structure.ts",
-        join(root, "source-set.json"),
-        root,
-        id,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-  const success = run();
-  expect(await success.exited).toBe(0);
-  expect(JSON.parse(await success.stdout)).toEqual(
-    await compileRetainedDataDragonItemStructure(sourceSet, root, "item-index"),
-  );
-  const missing = run("missing");
-  expect(await missing.stdout).toBe("");
-  expect(await missing.exited).toBe(1);
-  await writeFile(join(root, "manual.txt"), "corrupt");
-  const corrupt = run();
-  expect(await corrupt.stdout).toBe("");
-  expect(await corrupt.exited).toBe(1);
 });

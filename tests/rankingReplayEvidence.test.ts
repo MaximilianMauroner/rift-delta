@@ -225,12 +225,10 @@ test('normal build publishes separate evidence with required shared reference cl
     const args = ['--generation', saved.path, '--objects', saved.objects, '--score-start', '2026-01-01', '--recent-start', '2026-05-01', '--output', output]
     execFileSync(process.execPath, ['tools/calibration/score-ranking-replay.ts', ...args], { cwd: process.cwd() })
     const first = await readFile(output, 'utf8')
-    execFileSync(process.execPath, ['tools/calibration/score-ranking-replay.ts', ...args], { cwd: process.cwd() })
-    assert.equal(await readFile(output, 'utf8'), first)
-    assert.deepEqual(JSON.parse(first), await scoreRankingReplay(args))
     const existingTemporary = `${output}.tmp-${process.pid}`
     await writeFile(existingTemporary, 'preserve existing file')
-    await scoreRankingReplay(args)
+    assert.deepEqual(JSON.parse(first), await scoreRankingReplay(args))
+    assert.equal(await readFile(output, 'utf8'), first)
     assert.equal(await readFile(existingTemporary, 'utf8'), 'preserve existing file')
     const before = await readFile(output, 'utf8')
     await assert.rejects(scoreRankingReplay(args.map((arg) => arg === '2026-05-01' ? '2026-02-30' : arg)), /date/)

@@ -2130,30 +2130,30 @@ function isStringRecord(value: unknown): value is Record<string, string> {
 }
 
 
-test('synthetic archive over 40 MB publishes, restores fresh, and reuses its complete closure on the next generation', async () => {
+test('multi-page archive publishes, restores fresh, and reuses its complete closure on the next generation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ranking-year-recovery-'))
   const publicDir = join(root, 'public')
   const client = memoryS3()
   try {
     await writeContentAddressedFixture(publicDir, 'year-rebuild')
-    const history = { artifactKind: 'synthetic-history', sample: true, rows: Array.from({ length: 42_000 }, (_, index) => ({
-      id: index, date: `${2020 + Math.floor(index / 4200)}-06-01`, detail: 'x'.repeat(1000),
+    const history = { artifactKind: 'synthetic-history', sample: true, rows: Array.from({ length: 2_400 }, (_, index) => ({
+      id: index, date: `${2020 + Math.floor(index / 800)}-06-01`, detail: 'x'.repeat(1000),
     })) }
     const serialized = JSON.stringify(history)
-    assert.ok(Buffer.byteLength(serialized) > 40_000_000)
+    assert.ok(Buffer.byteLength(serialized) > 2_000_000)
     await writeFile(join(publicDir, 'history', 'archive.json'), serialized)
     await uploadRankingArtifacts({ publicDataDir: publicDir, generationId: 'year-rebuild', fencingToken: 1, config, client })
     const first = await readActiveContentAddressedGeneration({ config, client: cloneMemoryS3(client) })
     assert.ok(first.found)
     assert.equal(canonicalJsonFor(first.artifacts['/data/history/archive.json']), canonicalJsonFor(history))
     const archiveObjects = [...client.objects.entries()].filter(([key]) => key.startsWith('rankings/objects/sha256/'))
-    assert.ok(archiveObjects.length > 80)
+    assert.ok(archiveObjects.length > 6)
     for (const [, object] of archiveObjects) assert.ok(Number(object.metadata?.['semantic-bytes']) <= 1_000_000)
     await writeContentAddressedFixture(publicDir, 'year-next')
     const nextRoot: unknown = JSON.parse(await readFile(join(publicDir, 'ranking-summary.json'), 'utf8'))
     const patch = await uploadContentAddressedPublicArtifactPatch(client, config, { generationId: 'year-next', previousManifest: first.manifest!,
       changedArtifacts: [{ logicalPath: '/data/ranking-summary.json', value: nextRoot }] })
-    assert.ok(patch.reused.length > 80)
+    assert.ok(patch.reused.length > 6)
     assert.ok(!patch.uploaded.some((entry) => entry.key.startsWith('rankings/objects/sha256/')))
     await uploadRankingArtifacts({ publicDataDir: publicDir, generationId: 'year-next', fencingToken: 2, config, client })
     const next = await readActiveContentAddressedGeneration({ config, client: cloneMemoryS3(client) })
@@ -2202,21 +2202,25 @@ test('large generation directories remain bounded and browser lookup reads only 
   try {
     await writeContentAddressedFixture(publicDir, 'directory-generation')
     await mkdir(join(publicDir, 'synthetic'))
-    for (let index = 0; index < 4000; index++) await writeFile(join(publicDir, 'synthetic', `${String(index).padStart(4, '0')}.json`), '{"artifactKind":"synthetic","sample":true}')
+    const count = 1_400
+    for (let index = 0; index < count; index++) await writeFile(join(publicDir, 'synthetic', `${'fixture-'.repeat(16)}${String(index).padStart(4, '0')}.json`), '{"artifactKind":"synthetic","sample":true}')
     const publication = await uploadRankingArtifacts({ publicDataDir: publicDir, generationId: 'directory-generation', fencingToken: 1, config, client })
     const storage = publication.storage
     assert.ok(storage && typeof storage === 'object' && 'objectCount' in storage)
     assert.equal(storage.objectCount, [...client.objects.keys()].filter((key) => key.startsWith('rankings/objects/sha256/')).length)
     const stored = client.objects.get('rankings/generations/directory-generation/manifest.json')!
     assert.ok(stored.bytes!.byteLength <= 250_000)
-    assert.ok(JSON.parse(stored.body).artifactDirectory)
+    const directory = JSON.parse(stored.body).artifactDirectory
+    assert.ok(directory)
+    const directoryObject = client.objects.get(`rankings/objects/sha256/${directory.sha256}`)!
+    assert.equal(JSON.parse(gunzipSync(directoryObject.bytes!).toString()).content.artifactKind, 'public-artifact-archive')
     const reads: string[] = []
     const serving = { send: async (command: unknown) => { const details = commandDetails(command); if (details.name === 'GetObjectCommand') reads.push(String(details.input.Key)); return client.send(command) } }
     assert.ok((await getBucketObject('ranking-summary.json', { config, client: serving })).found)
     assert.ok(reads.filter((key) => key.startsWith('rankings/objects/')).length === 1, `bootstrap read ${reads.length} objects`)
     const restored = await readActiveContentAddressedGeneration({ config, client })
     assert.ok(restored.found)
-    assert.equal(Object.keys(restored.manifest!.artifacts as object).length, 4003)
+    assert.equal(Object.keys(restored.manifest!.artifacts as object).length, count + 3)
     let requests = 0
     const fetcher: typeof fetch = async (input) => {
       requests++

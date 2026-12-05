@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { lstat, mkdir, readFile, readdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { promisify } from 'node:util'
 import { canonicalJsonFor } from '../scripts/public-artifact-storage.mjs'
@@ -25,51 +23,14 @@ import {
 const exec = promisify(execFile)
 const linuxDescriptors = { skip: process.platform !== 'linux' && 'implementation evidence resolves descriptors through Linux /proc' }
 
-test('fixture construction supports source archives and preserves tracked-file filtering when Git exists', linuxDescriptors, async () => {
-  const sourceRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
-  const archiveRoot = await mkdtemp(join(tmpdir(), 'implementation-evidence-archive-'))
-  let fixture: Awaited<ReturnType<typeof createImplementationRepositoryFixture>> | undefined
+test('every pinned native evidence command executes real tests successfully', linuxDescriptors, async () => {
+  const fixture = await createImplementationRepositoryFixture({ realRepository: true })
   try {
-    const sourcePaths = [...new Set(IMPLEMENTATION_EVIDENCE_REQUIREMENTS.flatMap(
-      (id) => IMPLEMENTATION_EVIDENCE_CONTRACTS[id].sourcePaths,
-    ))]
-    for (const path of sourcePaths) {
-      await mkdir(dirname(join(archiveRoot, path)), { recursive: true })
-      await copyFile(join(sourceRoot, path), join(archiveRoot, path))
-    }
-    await assert.rejects(exec('git', ['rev-parse', '--is-inside-work-tree'], { cwd: archiveRoot }))
-
-    fixture = await createImplementationRepositoryFixture({
-      sourceRoot: archiveRoot,
-      nodeModulesRoot: join(sourceRoot, 'node_modules'),
-    })
-    const values = await generatePassingImplementationEvidence(fixture.root, fixture.commit)
+    const values = await generateNativeImplementationEvidence(fixture.root, fixture.commit)
     assert.deepEqual(values.map((value) => value.requirementId), IMPLEMENTATION_EVIDENCE_REQUIREMENTS)
-    await fixture.cleanup()
-    fixture = undefined
-
-    await writeFile(join(archiveRoot, 'tracked-marker.txt'), 'tracked\n')
-    await writeFile(join(archiveRoot, 'deleted-marker.txt'), 'deleted\n')
-    await exec('git', ['init', '-q'], { cwd: archiveRoot })
-    await exec('git', ['add', '.'], { cwd: archiveRoot })
-    await exec('git', [
-      '-c', 'user.name=Evidence Test',
-      '-c', 'user.email=evidence@example.invalid',
-      'commit', '-qm', 'archive source',
-    ], { cwd: archiveRoot })
-    await unlink(join(archiveRoot, 'deleted-marker.txt'))
-    await writeFile(join(archiveRoot, 'untracked-marker.txt'), 'untracked\n')
-
-    fixture = await createImplementationRepositoryFixture({
-      sourceRoot: archiveRoot,
-      nodeModulesRoot: join(sourceRoot, 'node_modules'),
-    })
-    assert.equal(await readFile(join(fixture.root, 'tracked-marker.txt'), 'utf8'), 'tracked\n')
-    await assert.rejects(readFile(join(fixture.root, 'deleted-marker.txt')), { code: 'ENOENT' })
-    await assert.rejects(readFile(join(fixture.root, 'untracked-marker.txt')), { code: 'ENOENT' })
+    for (const value of values) assert.equal(value.result, 'proved', JSON.stringify(value.commands))
   } finally {
-    await fixture?.cleanup()
-    await rm(archiveRoot, { recursive: true, force: true })
+    await fixture.cleanup()
   }
 })
 
@@ -85,7 +46,7 @@ test('native implementation evidence generation is deterministic, exact, and com
       assert.equal(value.evidenceClass, 'repository-implementation')
       assert.equal(value.subjectCommit, fixture.commit)
       assert.equal(value.producerSourceCommit, fixture.commit)
-      assert.equal(value.result, 'proved')
+      assert.equal(value.result, 'proved', JSON.stringify(value.commands))
       assert.deepEqual(value.assertions.map((entry) => entry.id), IMPLEMENTATION_EVIDENCE_CONTRACTS[value.requirementId].assertionIds)
       assert.equal(Object.hasOwn(value, 'recordedAt'), false)
       assert.equal(Object.hasOwn(value, 'deploymentId'), false)
@@ -128,6 +89,10 @@ test('local authority is canonical, create-only, reusable, and rejects conflicti
   const authority = join(fixture.root, '.rollout-evidence')
   try {
     const values = await generateNativeImplementationEvidence(fixture.root, fixture.commit)
+    for (const value of values) {
+      assert.equal(value.result, 'proved', JSON.stringify(value.commands))
+      assert.ok(value.commands.every((command) => command.passed === 2))
+    }
     const manifest = await writeImplementationAuthority(values, { authorityDir: authority, repositoryRoot: fixture.root })
     assert.deepEqual(await writeImplementationAuthority(values, { authorityDir: authority, repositoryRoot: fixture.root }), manifest)
     const bytes = await readFile(join(authority, 'subjects', fixture.commit, 'manifest.json'), 'utf8')

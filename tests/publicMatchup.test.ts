@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { publishedRatingScale } from '../src/domains/rankings/internal/policy/modelConfig.ts'
-import { estimatePublicMatchup } from '../src/domains/rankings/internal/queries/publicMatchup.ts'
+import { estimatePublicMatchup, gameWinChanceForGap } from '../src/domains/rankings/internal/queries/publicMatchup.ts'
 import { toPublishedRating, toPublishedRatingDelta } from '../src/domains/rankings/internal/replay/ratingCalculations.ts'
 import type { RankingSummaryStanding } from '../src/domains/rankings/internal/projections/snapshot.ts'
 
@@ -73,3 +73,22 @@ function standing(team: string, rating: number, uncertainty: number): RankingSum
     uncertainty: Math.round(toPublishedRatingDelta(uncertainty)),
   } as RankingSummaryStanding
 }
+
+test('published model calibration controls examples and game/series estimates', () => {
+  const model = {
+    version: 'calibrated-fixture', configHash: 'calibration-100',
+    ratingScale: { ...publishedRatingScale, spreadMultiplier: 1 },
+    parameters: { winProbabilityEloScale: 100, winProbabilityUncertaintyScale: 200, winProbabilityUncertaintyFloor: 0.2 },
+  }
+  const home = { team: 'Higher', rating: 1900, uncertainty: 0 } as RankingSummaryStanding
+  const away = { team: 'Lower', rating: 1800, uncertainty: 0 } as RankingSummaryStanding
+  const estimate = estimatePublicMatchup(home, away, model, { bestOf: 3, uncertaintyBands: true })
+  assert.equal(estimate.homeGameWinProbability, 0.9091)
+  assert.equal(estimate.homeSeriesWinProbability, 0.9767)
+  assert.equal(gameWinChanceForGap(model), 91)
+  const uncertain = estimatePublicMatchup({ ...home, uncertainty: 200 }, away, model, { uncertaintyBands: true })
+  assert.equal(uncertain.uncertaintyPenalty, 0.2)
+  assert.equal(uncertain.homeGameWinProbability, 0.5818)
+  assert.equal(uncertain.uncertaintyBand?.homeGameWinProbability.estimate, 0.5818)
+  assert.ok(uncertain.uncertaintyBand!.homeGameWinProbability.lower < uncertain.homeGameWinProbability)
+})

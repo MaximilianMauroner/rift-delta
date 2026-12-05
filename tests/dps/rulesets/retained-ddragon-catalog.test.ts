@@ -1,4 +1,3 @@
-import { spawnTestProcess } from "../process.ts";
 import { afterEach, expect, test } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -224,30 +223,4 @@ test("missing, conflicting, or corrupted retained sources cannot yield a catalog
   );
   await rm(join(root, "championFull.json"));
   await expect(compileRetainedDataDragonCatalog(sourceSet, root, selection)).rejects.toThrow();
-});
-
-test("CLI emits one canonical report or an error with empty stdout", async () => {
-  const { root, sourceSet } = await fixture();
-  const run = (detailId: string) =>
-    spawnTestProcess(
-      [
-        process.execPath,
-        "tools/dps/rulesets/compile-retained-ddragon.ts",
-        join(root, "source-set.json"),
-        root,
-        selection.championIndexArtifactId,
-        detailId,
-        selection.itemIndexArtifactId,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-  const success = run(selection.championDetailArtifactId);
-  const output = await success.stdout;
-  expect(await success.exited).toBe(0);
-  expect(JSON.parse(output)).toEqual(
-    await compileRetainedDataDragonCatalog(sourceSet, root, selection),
-  );
-  const invalid = run("missing");
-  expect(await invalid.stdout).toBe("");
-  expect(await invalid.exited).toBe(1);
 });

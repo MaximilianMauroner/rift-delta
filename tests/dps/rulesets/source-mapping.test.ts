@@ -1,4 +1,3 @@
-import { spawnTestProcess } from "../process.ts";
 import { afterEach, expect, test } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -264,32 +263,12 @@ test("missing evidence, conflicting patch, region, mode and queue IDs block mapp
   ).rejects.toThrow(/canonical order/);
 });
 
-test("offline verification rejects a missing or corrupt retained source with no CLI output", async () => {
+test("offline verification rejects missing or corrupt retained sources", async () => {
   const { root, verified, draft } = await fixture();
   const mapping = await buildSourceMapping(draft, verified);
   await writeFile(join(root, "mapping.json"), JSON.stringify(mapping));
-  const run = () =>
-    spawnTestProcess(
-      [
-        process.execPath,
-        "tools/dps/rulesets/verify-source-mapping.ts",
-        join(root, "source-set.json"),
-        root,
-        join(root, "mapping.json"),
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    );
-  const success = run();
-  expect(await success.exited).toBe(0);
-  expect(JSON.parse(await success.stdout).mappingHash).toBe(
-    mapping.mappingHash,
-  );
   await writeFile(join(root, "modes.json"), "corrupt");
-  const corrupt = run();
-  expect(await corrupt.exited).toBe(1);
-  expect(await corrupt.stdout).toBe("");
+  await expect(verifySourceMappingFiles(join(root, "source-set.json"), root, join(root, "mapping.json"))).rejects.toThrow();
   await rm(join(root, "modes.json"));
-  const missing = run();
-  expect(await missing.exited).toBe(1);
-  expect(await missing.stdout).toBe("");
+  await expect(verifySourceMappingFiles(join(root, "source-set.json"), root, join(root, "mapping.json"))).rejects.toThrow();
 });

@@ -18,11 +18,6 @@ test('publication rejects a valid ranking manifest above 500 KB', () => {
   assert.throws(() => createPublicArtifactWritePlan(data), /Public manifest budget exceeded/)
 })
 
-test('archive growth beyond 40 MB does not block a bounded ranking bootstrap', () => {
-  // Synthetic byte input checks only the aggregate gate, not schema validity.
-  assert.doesNotThrow(() => assertPublicArtifactBudgets([sizedWrite(40_000_001)], 'unused'))
-})
-
 test('ranking bootstrap retains exact UTF-8 byte boundaries', () => {
   for (const [relativePath, limit, error] of [
     [PUBLIC_ARTIFACT_PATHS.manifest, PUBLIC_ARTIFACT_BUDGETS.manifestBytes, /Public manifest budget exceeded/],

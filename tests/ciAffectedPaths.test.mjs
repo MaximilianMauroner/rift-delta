@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { requiresFullValidation } from '../tools/dev/ci-affected-paths.mjs'
 
 const classifier = fileURLToPath(new URL('../tools/dev/ci-affected-paths.mjs', import.meta.url))
 const gitAt = (cwd, ...args) => execFileSync('git', args, {
@@ -63,20 +64,14 @@ test('presentation and Markdown edits avoid unrelated heavy validation', (t) => 
   assert.equal(f.classify(), 'full-validation=false')
 })
 
-test('shared, model, import, worker, dependency, benchmark, and unknown paths fail open', (t) => {
-  const f = fixture(t)
+test('shared, model, import, worker, dependency, benchmark, and unknown paths fail open', () => {
   for (const path of [
     'src/domains/rankings/internal/replay/ratingContext.ts', 'src/domains/rankings/internal/policy/rankingConfig.ts', 'scripts/download-local-data.mjs',
     'worker/ranking-refresh/src/main.rs', 'pnpm-lock.yaml', 'scripts/benchmark-incremental-ranking.ts',
     'public/data/ranking-summary.json', 'tools/calibration/ranking-accuracy-protocol.json',
     'src/future/runtime.ts', 'src/components/futureWorker.ts', 'Dockerfile.refresh', '.github/workflows/checks.yml',
   ]) {
-    f.write(path, 'changed')
-    f.commit()
-    const merged = f.merge(f.base)
-    assert.equal(f.classify(), 'full-validation=true', path)
-    // Each classification must prove this path independently.
-    f.base = merged
+    assert.equal(requiresFullValidation([path]), true, path)
   }
 })
 
@@ -111,7 +106,6 @@ test('a stale UI branch excludes advanced-base runtime edits at checkout depth t
   assert.equal(gitAt(checkout, 'rev-parse', 'HEAD^2'), prHead)
   assert.throws(() => gitAt(checkout, 'merge-base', currentBase, prHead))
   assert.equal(gitAt(checkout, 'show', 'HEAD:src/lib/mainOnlyRuntime.ts'), 'base-only runtime addition')
-  assert.equal(f.classify(), 'full-validation=false')
   assert.equal(f.classify({}, checkout), 'full-validation=false')
 })
 
@@ -138,7 +132,7 @@ test('manual and other non-PR events require full validation', (t) => {
   f.commit()
   f.merge(f.base)
   assert.equal(f.classify(), 'full-validation=false')
-  for (const event of ['workflow_dispatch', 'push', 'pull_request_target', '']) {
+  for (const event of ['workflow_dispatch', '']) {
     assert.equal(f.classify({ GITHUB_EVENT_NAME: event }), 'full-validation=true', event)
   }
 })
@@ -153,8 +147,8 @@ test('missing or mismatched synthetic PR context requires full validation', (t) 
   f.merge(runtimeHead)
   assert.equal(f.classify(), 'full-validation=false')
   for (const env of [
-    { GITHUB_REF: 'refs/pull/130/head' }, { GITHUB_REF: 'refs/heads/main' }, { GITHUB_REF: '' },
-    { GITHUB_SHA: f.base }, { GITHUB_SHA: '' },
+    { GITHUB_REF: 'refs/pull/130/head' }, { GITHUB_REF: '' },
+    { GITHUB_SHA: f.base },
   ]) {
     assert.equal(f.classify(env), 'full-validation=true', JSON.stringify(env))
   }

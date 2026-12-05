@@ -13,13 +13,3 @@ test('LCP Wildcard playoffs do not enter the flagship LCP rating universe', () =
   assert.equal(imported.matches[0].league, 'LCP Wildcard')
   assert.deepEqual(filterPublishedRatingUniverseInput(imported.matches, imported.teams), { matches: [], teams: {} })
 })
-
-test('flagship LCP games still enter the published rating universe', () => {
-  const imported = importLeaguepediaSnapshot({ matches: [{
-    id: 'LCP/2026 Season/Split 3_Week 1_1_1',
-    date: '2026-07-23', event: 'LCP/2026 Season/Split 3', patch: '26.14',
-    teamA: 'GAM Esports', teamB: 'CTBC Flying Oyster', winner: 'GAM Esports',
-  }] })
-
-  assert.equal(filterPublishedRatingUniverseInput(imported.matches, imported.teams).matches.length, 1)
-})

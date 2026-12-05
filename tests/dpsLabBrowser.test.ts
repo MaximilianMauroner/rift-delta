@@ -2,17 +2,22 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import test from 'node:test'
 import { chromium } from 'playwright-core'
-import { createServer } from 'vite'
+import { startBrowserFixture } from './fixtures/browserFixture'
+import { handleDpsRequest } from '../scripts/dps/http'
 
 test('DPS lab keeps the newest simulation when an older cohort request finishes last', { timeout: 120_000 }, async () => {
   const password = 'lab-journey-password'
   const previousEnv = { password: process.env.PROTOTYPE_ACCESS_PASSWORD, secret: process.env.PROTOTYPE_SESSION_SECRET }
   process.env.PROTOTYPE_ACCESS_PASSWORD = password
   process.env.PROTOTYPE_SESSION_SECRET = 'lab-journey-session-secret'
-  const server = await createServer({ logLevel: 'silent', server: { host: '127.0.0.1', port: 0, preTransformRequests: false } })
+  let server: Awaited<ReturnType<typeof startBrowserFixture>> | undefined
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
   try {
-    await server.listen()
+    server = await startBrowserFixture({ name: 'dps-lab-fixture', configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        void handleDpsRequest(request, response).then((handled) => { if (!handled) next() }, next)
+      })
+    } })
     const address = server.httpServer?.address()
     assert.ok(address && typeof address !== 'string')
     const base = `http://127.0.0.1:${address.port}`
@@ -62,7 +67,7 @@ test('DPS lab keeps the newest simulation when an older cohort request finishes 
     assert.deepEqual(pageErrors, [])
   } finally {
     await browser?.close()
-    await server.close()
+    await server?.close()
     for (const [key, value] of [['PROTOTYPE_ACCESS_PASSWORD', previousEnv.password], ['PROTOTYPE_SESSION_SECRET', previousEnv.secret]] as const) {
       if (value === undefined) delete process.env[key]
       else process.env[key] = value

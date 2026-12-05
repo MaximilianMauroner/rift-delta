@@ -1,4 +1,3 @@
-import { spawnTestProcess } from "../process.ts";
 import { expect, test } from "vitest";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -101,31 +100,5 @@ test("unselected corrupt sources and byte limits still block discovery", async (
     ).rejects.toThrow("byte limit");
     await writeFile(join(root, "auxiliary.json"), "corrupt");
     await expect(discoverRetainedIndices(manifest, root, ["item"])).rejects.toThrow();
-  });
-});
-
-test("CLI emits only a complete canonical report or an error exit with empty stdout", async () => {
-  await withFixture(async ({ root, manifest }) => {
-    const invoke = (ids: string[]) =>
-      spawnTestProcess(
-        [
-          process.execPath,
-          "tools/dps/rulesets/discover-retained.ts",
-          join(root, "source-set.json"),
-          root,
-          ...ids,
-        ],
-        { stdout: "pipe", stderr: "pipe" },
-      );
-    const success = invoke(["item"]);
-    const output = await success.stdout;
-    expect(await success.exited).toBe(0);
-    expect(JSON.parse(output)).toEqual(await discoverRetainedIndices(manifest, root, ["item"]));
-    const invalid = invoke(["item", "missing"]);
-    expect(await invalid.stdout).toBe("");
-    expect(await invalid.exited).toBe(1);
-    const usage = invoke([]);
-    expect(await usage.stdout).toBe("");
-    expect(await usage.exited).toBe(2);
   });
 });

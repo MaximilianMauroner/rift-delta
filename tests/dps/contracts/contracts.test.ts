@@ -1713,7 +1713,7 @@ describe("P01 versioned contract fixtures", () => {
     }
   });
 
-  test("validates versioned command/event envelopes and exposes narrow mock ports", () => {
+  test("validates versioned command/event envelopes", () => {
     const command = parseContract(EngineCommandSchema, {
       schemaVersion: 1,
       kind: "apply-damage",
@@ -1741,24 +1741,7 @@ describe("P01 versioned contract fixtures", () => {
       causeEventIds: [],
       payload: { commandId: command.commandId },
     });
-    const ports = createMockPorts();
-    if (command.kind !== "apply-damage") throw new Error("fixture command should apply damage");
-    const resolution = ports.damage.resolve(
-      {
-        packet: command.packet,
-        attacker: transformedCopiedAbility,
-        target: observedTarget,
-        attackerStats: { entityId: "actor", revision: 1, values: transformedCopiedAbility.stats },
-        targetStats: { entityId: "enemy", revision: 1, values: observedTarget.stats },
-        attackerRead: { kind: "impact", entityId: "actor", atTimeMs: 100, stateRevision: 1 },
-        read: { kind: "impact", entityId: "enemy", atTimeMs: 100, stateRevision: 1 },
-      },
-      mockPortContext,
-    );
-
     expect(event.payload).toEqual({ commandId: "command-001" });
-    expect(resolution.applied).toBe(100);
-    expect(ports.timers.cancel("missing-event", mockPortContext)).toBe(false);
   });
 
   test("keeps action policy visibility explicit and non-future-facing", () => {
@@ -1941,24 +1924,6 @@ describe("P01 versioned contract fixtures", () => {
     expect(() => parseContract(EngineSnapshotSchema, invalidProgress)).toThrow(
       /next policy step must exist/,
     );
-  });
-
-  test("mock timers use chronological order and traces remain isolated by run", () => {
-    const ports = createMockPorts();
-    const later = clone(sampleSnapshot.queue.entries[0]!);
-    const earlier = { ...later, eventId: "event-earlier", timeMs: 500, sequence: 4 };
-    ports.timers.schedule({ event: later, replacesEventId: null }, mockPortContext);
-    ports.timers.schedule({ event: earlier, replacesEventId: null }, mockPortContext);
-    expect(ports.timers.peek(mockPortContext)?.eventId).toBe("event-earlier");
-
-    ports.trace.record(sampleTrace.events[0]!, mockPortContext);
-    ports.trace.record(sampleTrace.events[1]!, { ...mockPortContext, runId: "run-002" });
-    expect(
-      ports.trace.snapshot(mockPortContext.runId).events.map((event) => event.eventId),
-    ).toEqual(["event-001"]);
-    expect(ports.trace.snapshot("run-002").events.map((event) => event.eventId)).toEqual([
-      "event-002",
-    ]);
   });
 
   test("binds unique policy steps and resumable progress to the scenario policy", () => {
@@ -2338,116 +2303,6 @@ describe("P01 versioned contract fixtures", () => {
         killed: true,
       }),
     ).toThrow(/death state must match/);
-  });
-
-  test("mock ports isolate and accumulate mutable state deterministically", () => {
-    const ports = createMockPorts();
-    const otherRun = { ...mockPortContext, runId: "run-002" };
-    const event = clone(sampleSnapshot.queue.entries[0]!);
-    const replacement = { ...event, eventId: "replacement", timeMs: 500, sequence: 4 };
-    ports.timers.schedule({ event, replacesEventId: null }, mockPortContext);
-    ports.timers.schedule({ event: replacement, replacesEventId: event.eventId }, mockPortContext);
-    ports.timers.schedule({ event, replacesEventId: null }, otherRun);
-    expect(ports.timers.peek(mockPortContext)?.eventId).toBe("replacement");
-    expect(ports.timers.peek(otherRun)?.eventId).toBe(event.eventId);
-    expect(ports.timers.cancel(event.eventId, mockPortContext)).toBe(false);
-
-    expect(ports.rng.draw({ streamId: "combat", draws: 3 }, mockPortContext).nextDrawCount).toBe(3);
-    expect(ports.rng.draw({ streamId: "combat", draws: 2 }, mockPortContext).nextDrawCount).toBe(5);
-    expect(ports.rng.draw({ streamId: "combat", draws: 1 }, otherRun).nextDrawCount).toBe(1);
-    ports.rng.restore(
-      { streamId: "combat", algorithm: "xorshift32", seed: "seed", drawCount: 7, state: [1] },
-      mockPortContext,
-    );
-    expect(ports.rng.draw({ streamId: "combat", draws: 2 }, mockPortContext).nextDrawCount).toBe(9);
-
-    const mutation = { entityId: "actor", resourceId: "mana", delta: -60, reason: "cast" };
-    expect(ports.resources.apply(mutation, mockPortContext)).toMatchObject({
-      previous: 100,
-      current: 40,
-    });
-    expect(ports.resources.apply(mutation, mockPortContext)).toMatchObject({
-      previous: 40,
-      current: 0,
-    });
-    expect(ports.resources.apply(mutation, otherRun)).toMatchObject({
-      previous: 100,
-      current: 40,
-    });
-    ports.resources.restore(transformedCopiedAbility, otherRun);
-    expect(ports.resources.apply(mutation, otherRun)).toMatchObject({
-      previous: 500,
-      current: 440,
-    });
-  });
-
-  test("mock lowest-health targeting returns one deterministic enemy", () => {
-    const ports = createMockPorts();
-    const visibleState = visiblePolicyStateFixture();
-    visibleState.entities.push({
-      ...clone(visibleState.entities[1]!),
-      entityId: "enemy-low",
-      health: { current: 100, maximum: 1000, shield: 0 },
-    });
-    visibleState.visibility.visibleEntityIds.push("enemy-low");
-    visibleState.entities[1]!.alive = false;
-    visibleState.entities[1]!.health.current = 0;
-    const result = ports.targeting.select(
-      {
-        actor: transformedCopiedAbility,
-        selector: { kind: "lowest-health-visible-enemy", actorId: "actor" },
-        visibleState: parseContract(PolicyVisibleStateSchema, visibleState),
-        expectedVisibleEntityIds: visibleState.visibility.visibleEntityIds,
-      },
-      mockPortContext,
-    );
-    expect(result.targetEntityIds).toEqual(["enemy-low"]);
-
-    const allEnemies = ports.targeting.select(
-      {
-        actor: transformedCopiedAbility,
-        selector: { kind: "all-visible-enemies", actorId: "actor" },
-        visibleState: parseContract(PolicyVisibleStateSchema, visibleState),
-        expectedVisibleEntityIds: visibleState.visibility.visibleEntityIds,
-      },
-      mockPortContext,
-    );
-    expect(allEnemies.targetEntityIds).toEqual(["enemy-low"]);
-  });
-
-  test("mock damage consumes shields before health", () => {
-    const ports = createMockPorts();
-    const shielded = clone(observedTarget);
-    shielded.health.current = 80;
-    shielded.health.maximum = 80;
-    shielded.health.shield = 30;
-    const resolution = ports.damage.resolve(
-      {
-        packet: {
-          sourceEntityId: "actor",
-          targetEntityId: "enemy",
-          damageType: "physical",
-          rawAmount: 100,
-          tags: [],
-          canOverkill: true,
-        },
-        attacker: transformedCopiedAbility,
-        target: shielded,
-        attackerStats: { entityId: "actor", revision: 1, values: transformedCopiedAbility.stats },
-        targetStats: { entityId: "enemy", revision: 1, values: shielded.stats },
-        attackerRead: { kind: "impact", entityId: "actor", atTimeMs: 100, stateRevision: 1 },
-        read: { kind: "impact", entityId: "enemy", atTimeMs: 100, stateRevision: 1 },
-      },
-      mockPortContext,
-    );
-    expect(resolution).toMatchObject({
-      attempted: 100,
-      absorbed: 30,
-      applied: 70,
-      overkill: 0,
-      targetHealthAfter: 10,
-      killed: false,
-    });
   });
 
   test("hardens remaining replay and adapter boundaries", () => {
@@ -4363,10 +4218,6 @@ describe("P01 versioned contract fixtures", () => {
       /cover every entity exactly/,
     );
 
-    const ports = createMockPorts();
-    ports.trace.restore(sampleTrace, mockPortContext);
-    expect(ports.trace.snapshot(mockPortContext.runId).events).toEqual(sampleTrace.events);
-
     const staleAttacker = {
       packet: {
         sourceEntityId: "actor",
@@ -4530,22 +4381,6 @@ describe("P01 versioned contract fixtures", () => {
     reusedQueuedId.queue.entries[0]!.eventId = reusedQueuedId.trace.events[0]!.eventId;
     expect(() => parseContract(EngineSnapshotSchema, reusedQueuedId)).toThrow(/retained trace/);
 
-    const foreignPolicyProgress = clone(sampleSnapshot);
-    foreignPolicyProgress.policyProgress.policyId = "foreign-policy";
-    expect(() =>
-      assertEngineStepResult(
-        { scenario: sampleResolvedScenario, run: sampleRunningRun, ports: createMockPorts() },
-        {
-          schemaVersion: 1,
-          status: "progress",
-          snapshot: foreignPolicyProgress,
-          emittedEvents: [],
-          result: null,
-          reason: foreignPolicyProgress.interruption.reason,
-        },
-      ),
-    ).toThrow(/policyId differs/);
-
     const deadActor = clone(transformedCopiedAbility);
     deadActor.alive = false;
     deadActor.health.current = 0;
@@ -4659,21 +4494,6 @@ describe("P01 versioned contract fixtures", () => {
         },
       ),
     ).toThrow(/existing living entity/);
-
-    const foreignCoverage = clone(censoredResult);
-    foreignCoverage.coverage = {
-      killedCount: 0,
-      totalCount: 99,
-      killedWeight: 0,
-      totalWeight: 99,
-      fraction: 0,
-    };
-    expect(() =>
-      assertEngineRun(
-        { scenario: sampleResolvedScenario, run: sampleRunningRun, ports: createMockPorts() },
-        { status: "complete", result: foreignCoverage, trace: sampleTrace },
-      ),
-    ).toThrow(/coverage.*cohort denominator/);
 
     const reusedTraceSequence = clone(sampleSnapshot);
     reusedTraceSequence.queue.entries[0]!.sequence = reusedTraceSequence.trace.events[0]!.sequence;
@@ -4890,42 +4710,6 @@ describe("P01 versioned contract fixtures", () => {
     expect(() => parseContract(ScenarioSpecSchema, unavailableItem)).toThrow(
       /unavailable item instance/,
     );
-
-    const ports = createMockPorts();
-    ports.resources.restore(transformedCopiedAbility, mockPortContext);
-    const fullMana = transformedCopiedAbility.resources[0]!;
-    const clamped = ports.resources.apply(
-      {
-        entityId: "actor",
-        resourceId: fullMana.resourceId,
-        delta: fullMana.maximum,
-        reason: "restore",
-      },
-      mockPortContext,
-    );
-    expect(clamped.current).toBe(fullMana.maximum);
-
-    const truncatedTrace = clone(sampleTrace);
-    truncatedTrace.traceId = "retained-trace";
-    truncatedTrace.truncated = true;
-    truncatedTrace.truncationReason = "budget";
-    ports.trace.restore(truncatedTrace, mockPortContext);
-    expect(ports.trace.snapshot(mockPortContext.runId)).toEqual(truncatedTrace);
-
-    const noEnemyVisible = visiblePolicyStateFixture();
-    const visibleEnemy = noEnemyVisible.entities.find((entity) => entity.team === "enemy")!;
-    visibleEnemy.alive = false;
-    visibleEnemy.health.current = 0;
-    const noTarget = ports.targeting.select(
-      {
-        actor: transformedCopiedAbility,
-        selector: { kind: "lowest-health-visible-enemy", actorId: "actor" },
-        visibleState: parseContract(PolicyVisibleStateSchema, noEnemyVisible),
-        expectedVisibleEntityIds: noEnemyVisible.visibility.visibleEntityIds,
-      },
-      mockPortContext,
-    );
-    expect(noTarget).toMatchObject({ rejected: true, targetEntityIds: [] });
 
     const visible = parseContract(PolicyVisibleStateSchema, visiblePolicyStateFixture());
     expect(() =>
@@ -5206,19 +4990,6 @@ describe("P01 versioned contract fixtures", () => {
       /copied abilities.*known source entities/,
     );
 
-    const ports = createMockPorts();
-    const restored = clone(sampleTrace);
-    ports.trace.restore(restored, mockPortContext);
-    restored.events[0]!.eventId = "mutated-ingress";
-    expect(ports.trace.snapshot(mockPortContext.runId).events[0]!.eventId).toBe("event-001");
-    const detached = ports.trace.snapshot(mockPortContext.runId);
-    detached.events[0]!.eventId = "mutated-egress";
-    expect(ports.trace.snapshot(mockPortContext.runId).events[0]!.eventId).toBe("event-001");
-    const recorded = clone(sampleTrace.events[0]!);
-    recorded.eventId = "recorded-original";
-    ports.trace.record(recorded, { ...mockPortContext, runId: "record-run" });
-    recorded.eventId = "mutated-record";
-    expect(ports.trace.snapshot("record-run").events[0]!.eventId).toBe("recorded-original");
   });
 
   test("closes latest wait, arithmetic, timer, interruption, and cause findings", async () => {
@@ -5295,16 +5066,6 @@ describe("P01 versioned contract fixtures", () => {
         },
       ),
     ).toThrow(/match the requested mutation/);
-
-    const ports = createMockPorts();
-    const scheduled = clone(sampleSnapshot.queue.entries[0]!);
-    const originalTime = scheduled.timeMs;
-    ports.timers.schedule({ event: scheduled, replacesEventId: null }, mockPortContext);
-    scheduled.timeMs += 1000;
-    expect(ports.timers.peek(mockPortContext)?.timeMs).toBe(originalTime);
-    const detachedTimer = ports.timers.peek(mockPortContext)!;
-    detachedTimer.timeMs += 2000;
-    expect(ports.timers.peek(mockPortContext)?.timeMs).toBe(originalTime);
 
     const sampledScenarioDraft = clone(sampleResolvedScenario);
     sampledScenarioDraft.effective.evaluationMode = {

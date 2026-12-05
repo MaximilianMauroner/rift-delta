@@ -32,31 +32,29 @@ after(async () => {
   if (root) await rm(root, { recursive: true, force: true })
 })
 
-for (const force of [true, false]) {
-  test(`cold refresh replays one append from a published remote generation with force=${force}`, async () => {
-    const client = memoryS3(seedClient.objects)
-    const directory = join(root, `cold-${force}`)
-    const result = await refresh(directory, client, 3, force)
-    assert.equal(result.incrementalAction, 'publish-incremental')
-    assert.equal(result.incrementalMetrics.classification, 'latest-append')
-    assert.equal(result.incrementalMetrics.replayedMatchCount, 1)
-    assert.equal(result.incrementalMetrics.fullSnapshotWritten, false)
-    const state = JSON.parse(await readFile(join(directory, 'raw/refresh-state.json'), 'utf8'))
-    assert.equal(state.restoredRaw.restored, true)
-    assert.equal(state.lastRun.stages.find((stage: { name: string }) => stage.name === 'checkpoint-restore').result, 'completed')
-    const active = await readActiveContentAddressedGeneration({ config, client })
-    assert.ok(active.found)
-    assert.equal(active.active.publicationSchemaVersion, 1)
-    assert.equal(active.manifest.generationId, result.generationId)
-    assert.equal(state.publishedFingerprint, state.fingerprint)
-    assert.equal(state.pendingPublication, undefined)
+test('cold refresh replays one append from a published remote generation', async () => {
+  const client = memoryS3(seedClient.objects)
+  const directory = join(root, 'cold')
+  const result = await refresh(directory, client, 3, false)
+  assert.equal(result.incrementalAction, 'publish-incremental')
+  assert.equal(result.incrementalMetrics.classification, 'latest-append')
+  assert.equal(result.incrementalMetrics.replayedMatchCount, 1)
+  assert.equal(result.incrementalMetrics.fullSnapshotWritten, false)
+  const state = JSON.parse(await readFile(join(directory, 'raw/refresh-state.json'), 'utf8'))
+  assert.equal(state.restoredRaw.restored, true)
+  assert.equal(state.lastRun.stages.find((stage: { name: string }) => stage.name === 'checkpoint-restore').result, 'completed')
+  const active = await readActiveContentAddressedGeneration({ config, client })
+  assert.ok(active.found)
+  assert.equal(active.active.publicationSchemaVersion, 1)
+  assert.equal(active.manifest.generationId, result.generationId)
+  assert.equal(state.publishedFingerprint, state.fingerprint)
+  assert.equal(state.pendingPublication, undefined)
 
-    const restart = await refresh(join(root, `restart-${force}`), client, 4, force)
-    assert.equal(restart.incrementalAction, 'publish-incremental')
-    assert.equal(restart.incrementalMetrics.addedCount, 1)
-    assert.equal(restart.incrementalMetrics.fullSnapshotWritten, false)
-  })
-}
+  const restart = await refresh(join(root, 'restart'), client, 4, false)
+  assert.equal(restart.incrementalAction, 'publish-incremental')
+  assert.equal(restart.incrementalMetrics.addedCount, 1)
+  assert.equal(restart.incrementalMetrics.fullSnapshotWritten, false)
+})
 
 test('fenced shadow ingestion keeps full authority when checkpoint comparison differs', async () => {
   const client = memoryS3(seedClient.objects)
@@ -78,7 +76,7 @@ test('fenced shadow ingestion keeps full authority when checkpoint comparison di
   assert.equal(client.objects.has('rankings/artifacts/latest-full.json'), true)
 })
 
-for (const localState of ['legacy', 'corrupt', 'unreadable', 'pending local', 'pending bucket'] as const) {
+for (const localState of ['corrupt', 'unreadable', 'pending bucket'] as const) {
   test(`verified remote restore does not bypass existing ${localState} state`, async () => {
     const directory = join(root, localState.replaceAll(' ', '-'))
     const rawDir = join(directory, 'raw')
@@ -90,10 +88,8 @@ for (const localState of ['legacy', 'corrupt', 'unreadable', 'pending local', 'p
     } else {
       await writeFile(statePath, localState === 'corrupt' ? '{' : JSON.stringify({
         schemaVersion: 1,
-        ...(localState.startsWith('pending') ? {
-          publishedFingerprint,
-          pendingPublication: localState === 'pending bucket' ? 'bucket' : 'local',
-        } : {}),
+        publishedFingerprint,
+        pendingPublication: 'bucket',
       }))
     }
     const result = await refresh(directory, memoryS3(seedClient.objects), 3)

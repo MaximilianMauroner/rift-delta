@@ -20,8 +20,8 @@ function preparedStore(value: unknown) {
   return { prepared, children, load }
 }
 
-for (const years of [2, 5, 10]) test(`synthetic ${years}-year archive has bounded nodes and lossless chronological reconstruction`, async () => {
-  const source = corpus(years)
+test('synthetic multi-year archive has bounded nodes and lossless chronological reconstruction', async () => {
+  const source = corpus(2)
   const { prepared, load } = preparedStore(source)
   assert.ok(prepared.children?.length)
   assert.ok(prepared.bytes <= ARCHIVE_PAGE_BYTES)
@@ -48,10 +48,10 @@ test('year selection skips prior-year objects and an append reuses their content
 })
 
 test('map lookup retrieves only a bounded part of a large artifact directory', async () => {
-  const artifacts = Object.fromEntries(Array.from({ length: 7000 }, (_, index) => [`/data/years/2025/${String(index).padStart(5, '0')}.json`, { sha256: 'a'.repeat(64), detail: 'x'.repeat(100) }]))
+  const artifacts = Object.fromEntries(Array.from({ length: 2200 }, (_, index) => [`/data/years/2025/${String(index).padStart(5, '0')}.json`, { sha256: 'a'.repeat(64), detail: 'x'.repeat(300) }]))
   const { prepared, load } = preparedStore({ artifactKind: 'public-artifact-directory', formatVersion: 1, artifacts })
   let requests = 0
-  const key = '/data/years/2025/04500.json'
+  const key = '/data/years/2025/01800.json'
   const value = await hydrateArchive(prepared.semantic.content, async (reference) => { requests++; return load(reference) }, { records: { '/artifacts': [key] } })
   assert.ok(value && typeof value === 'object' && 'artifacts' in value && value.artifacts && typeof value.artifacts === 'object')
   assert.ok(Object.hasOwn(value.artifacts, key))

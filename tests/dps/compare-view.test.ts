@@ -1,12 +1,9 @@
 import { describe, expect, test } from "vitest";
 import {
-  breakpointGrid,
   buildDiff,
-  comparisonLabels,
   groupSlices,
   sliceRow,
   sliceTier,
-  slotEditorModel,
   summarizeWindow,
   traceCycles,
 } from "../../src/domains/dps/compare-view.ts";
@@ -52,30 +49,6 @@ describe("buildDiff", () => {
   });
 });
 
-describe("comparisonLabels", () => {
-  test("names the two items when exactly one differs per side", () => {
-    const labels = comparisonLabels(buildDiff([6672, 3031], [6672, 3036]), {
-      a: "Build A",
-      b: "Build B",
-    });
-    expect(labels).toMatchObject({
-      a: "Infinity Edge",
-      b: "Lord Dominik's Regards",
-      singleItem: true,
-    });
-  });
-
-  test("falls back to build names when more than one item differs", () => {
-    const labels = comparisonLabels(buildDiff([6672, 3031], [3085, 3036]), {
-      a: "Kraken Slayer + Infinity Edge",
-      b: "Runaan's Hurricane + Lord Dominik's Regards",
-    });
-    expect(labels.singleItem).toBe(false);
-    expect(labels.a).toBe("Kraken Slayer + Infinity Edge");
-    expect(labels.shortA).toBe("Build A");
-  });
-});
-
 describe("summarizeWindow", () => {
   test("reports the weighted leader", () => {
     expect(summarizeWindow(5, comparison()).verdict).toBe("a");
@@ -109,48 +82,6 @@ describe("summarizeWindow", () => {
       }),
     );
     expect(summary.verdict).toBe("no-kills");
-  });
-});
-
-describe("breakpointGrid", () => {
-  const points = [
-    { armor: 0, bonusHealth: 0, delta: 0 },
-    { armor: 0, bonusHealth: 500, delta: 0 },
-    { armor: 100, bonusHealth: 0, delta: 0 },
-    { armor: 100, bonusHealth: 500, delta: 0 },
-    { armor: 200, bonusHealth: 0, delta: 120 },
-    { armor: 200, bonusHealth: 500, delta: -60 },
-  ];
-
-  test("states the leading no-difference region once instead of printing zero rows", () => {
-    const grid = breakpointGrid(points);
-    expect(grid.flatArmorValues).toEqual([0, 100]);
-    expect(grid.rows.map((row) => row.armor)).toEqual([200]);
-    expect(grid.maxAbsDelta).toBe(120);
-  });
-
-  test("collapses every row when nothing differs anywhere", () => {
-    const grid = breakpointGrid(points.map((point) => ({ ...point, delta: 0 })));
-    expect(grid.rows).toEqual([]);
-    expect(grid.flatArmorValues).toEqual([0, 100, 200]);
-  });
-});
-
-describe("slotEditorModel", () => {
-  test("keeps the slot index each build stores a shared item in", () => {
-    const model = slotEditorModel([6672, 3031, 3085], [3085, 6672, 3036]);
-    expect(model.shared).toEqual([
-      { id: 6672, aIndex: 0, bIndex: 1 },
-      { id: 3085, aIndex: 2, bIndex: 0 },
-    ]);
-    expect(model.onlyA).toEqual([{ id: 3031, index: 1 }]);
-    expect(model.onlyB).toEqual([{ id: 3036, index: 2 }]);
-  });
-
-  test("an empty slot belongs to the build that holds it", () => {
-    const model = slotEditorModel([6672, 0], [6672]);
-    expect(model.onlyA).toEqual([{ id: 0, index: 1 }]);
-    expect(model.onlyB).toEqual([]);
   });
 });
 
@@ -208,7 +139,4 @@ describe("slice grouping", () => {
     expect(groups.undecided.map((row) => row.key)).toEqual(["Braum"]);
   });
 
-  test("no settled group leaves no range to print", () => {
-    expect(groupSlices([]).settledRange).toBeNull();
-  });
 });

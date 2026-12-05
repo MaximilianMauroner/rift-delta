@@ -65,19 +65,18 @@ test('offline numeric result component follows legal outcomes, keeps frozen odds
     await page.getByRole('status').filter({ hasText: 'Power delta unavailable' }).waitFor()
     publishComponent = true
     await page.clock.fastForward(10 * 60_000 + 5_000)
-    await page.getByText('Conditional Power preview', { exact: true }).click()
     const preview = page.locator('details').filter({ has: page.getByText('Conditional Power preview', { exact: true }) }).first()
-    await preview.getByText('Stable-team result component · hypothetical').waitFor()
-    for (const width of [320, 390, 1280]) {
-      await page.setViewportSize({ width, height: 800 })
-      for (const output of fixture.receipt.outputs) {
-        await preview.getByLabel('Winner', { exact: true }).selectOption(output.outcome.winner)
-        await preview.getByLabel('Series score (winner first)').selectOption(String(output.outcome.loserWins))
-        const expected = output.teams.map((team) => `${team.team}: ${team.delta > 0 ? '+' : ''}${team.delta} Power points (${team.before} → ${team.after})`).join(' · ')
-        assert.equal(await preview.getByRole('status').innerText(), expected)
-      }
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Component overflow at ${width}px`)
+    const published = preview.getByText('Stable-team result component · hypothetical')
+    await published.waitFor({ state: 'attached' })
+    if (await preview.getAttribute('open') === null) await preview.locator(':scope > summary').click()
+    await published.waitFor()
+    for (const output of fixture.receipt.outputs) {
+      await preview.getByLabel('Winner', { exact: true }).selectOption(output.outcome.winner)
+      await preview.getByLabel('Series score (winner first)').selectOption(String(output.outcome.loserWins))
+      const expected = output.teams.map((team) => `${team.team}: ${team.delta > 0 ? '+' : ''}${team.delta} Power points (${team.before} → ${team.after})`).join(' · ')
+      assert.equal(await preview.getByRole('status').innerText(), expected)
     }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     await preview.getByLabel('Winner', { exact: true }).focus()
     if (closedSelectKeysChangeValue) {
       await page.keyboard.press('Home')
@@ -97,8 +96,10 @@ test('offline numeric result component follows legal outcomes, keeps frozen odds
     feed = { ...feed, fetchedAt: fixture.series.startTime!, events: [{ ...feed.events[0]!, series: [live] }] }
     await page.clock.fastForward(50 * 60_000)
     await page.getByText('Published pre-match forecast', { exact: true }).waitFor()
-    await page.getByText('Conditional Power preview', { exact: true }).click()
-    await page.getByRole('status').filter({ hasText: 'Pre-series Power previews close' }).waitFor()
+    const closed = preview.getByText(/Pre-series Power previews close/)
+    await closed.waitFor({ state: 'attached' })
+    if (await preview.getAttribute('open') === null) await preview.locator(':scope > summary').click()
+    await closed.waitFor()
     assert.equal(await page.getByLabel('Winner', { exact: true }).count(), 0)
     assert.match(await page.locator('body').innerText(), /Uses the frozen pre-series model/)
     assert.deepEqual(fixture.basis, originalBasis)

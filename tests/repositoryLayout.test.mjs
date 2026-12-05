@@ -15,7 +15,7 @@ function fixture(t, files) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     writeFileSync(join(root, path), contents)
   }
-  write('tsconfig.app.json', JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] }, module: 'esnext' } }))
+  write('tsconfig.app.json', JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] }, module: 'esnext', noLib: true, types: [] } }))
   for (const [path, contents] of Object.entries(files)) write(path, contents)
   return { root, write }
 }

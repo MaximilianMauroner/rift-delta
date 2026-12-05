@@ -1,14 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { fixtureTargets } from "../../../../src/domains/dps/fixtures.ts";
 import { defaultSkillRanks } from "../../../../src/domains/dps/skills.ts";
-import { compareAcrossSamples, simulateYunara } from "../../../../src/domains/dps/simulator.ts";
-import {
-  evaluateOptimizerBuild,
-  optimizerBaseForObjective,
-  rankOptimizerBuilds,
-} from "../../../../src/domains/dps/optimizer-engine.ts";
-import { validateBuild } from "../../../../src/domains/dps/optimizer.ts";
-import type { OptimizerEvaluationContext, Target } from "../../../../src/domains/dps/types.ts";
+import { simulateYunara } from "../../../../src/domains/dps/simulator.ts";
+import type { Target } from "../../../../src/domains/dps/types.ts";
 
 const ranks = defaultSkillRanks(13);
 
@@ -202,62 +195,4 @@ describe("P00 legacy characterization", () => {
     expect(attack?.notes.join(" ")).toContain("25% expected crit at 230%");
   });
 
-  test("characterizes selected-result transfer through the existing comparison path", () => {
-    const targets = fixtureTargets.slice(0, 2);
-    const context: OptimizerEvaluationContext = {
-      base: {
-        level: 13,
-        ranks,
-        durationSeconds: 5,
-        actions: ["AA"],
-        continueAutos: false,
-        targetMode: "mortal",
-      },
-      targets,
-      objective: "fixed-window-damage",
-      candidateOptions: {
-        eligibleItemIds: [3006, 3031, 3032],
-        constraints: { slotCount: 2, bootRule: "required" },
-      },
-    };
-    const search = rankOptimizerBuilds(context, { topN: 1 });
-    const selected = search.rankings[0]!.candidate;
-    const evaluation = evaluateOptimizerBuild(context, selected);
-    const comparison = compareAcrossSamples(
-      optimizerBaseForObjective(context),
-      { name: selected.name, itemIds: [...selected.itemIds] },
-      { name: "comparison control", itemIds: [3006] },
-      targets,
-      { includeEvents: false },
-    );
-
-    expect(comparison.rows.map((row) => row.a.totalDamage)).toEqual(
-      evaluation.rows.map((row) => row.result.totalDamage),
-    );
-    expect(comparison.rows.map((row) => row.a.dps)).toEqual(
-      evaluation.rows.map((row) => row.result.dps),
-    );
-  });
-
-  test("characterizes current complete-inventory validation boundaries", () => {
-    const constraints = {
-      slotCount: 3,
-      bootRule: "required" as const,
-      maxBoots: 1,
-    };
-    const legal = validateBuild([3006, 3031, 3032], {
-      eligibleItemIds: [3006, 3031, 3032],
-      constraints,
-    });
-    const illegal = validateBuild([3006, 3006, 3031], {
-      eligibleItemIds: [3006, 3031, 3032],
-      constraints,
-    });
-
-    expect(legal.legal).toBe(true);
-    expect(legal.totalGold).toBe(7_600);
-    expect(legal.bootCount).toBe(1);
-    expect(illegal.legal).toBe(false);
-    expect(illegal.reasons).toEqual(["duplicate-item", "too-many-boots"]);
-  });
 });

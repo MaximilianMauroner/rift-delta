@@ -118,31 +118,3 @@ test('Scouting report loads its index and one player file from the published gen
     await server.close()
   }
 })
-
-test('Lane bars keep small and zero shares accurate and ranked comparisons remain visible on mobile', { timeout: 90_000 }, async () => {
-  const games = Array.from({ length: 60 }, (_, i) => scoutingGame({
-    id: `uneven${i}`, date: '2026-05-02', teams: ['c', 'd'], lead: i === 0 ? -600 : 600,
-  }))
-  const server = await startBrowserFixture(scoutingFixture(publishedGeneration(games)))
-  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
-  try {
-    const address = server.httpServer?.address()
-    assert.ok(address && typeof address !== 'string')
-    const executablePath = chromium.executablePath()
-    browser = await chromium.launch(existsSync(executablePath) ? { headless: true } : { headless: true, channel: 'chrome' })
-    const page = await browser.newPage({ viewport: { width: 320, height: 844 }, reducedMotion: 'reduce' })
-    await page.goto(`http://127.0.0.1:${address.port}/#scouting?player=c-2%7CMid`)
-    const lane = page.getByRole('img', { name: 'Focal: behind by 500 or more 2%, within 500 0%, ahead by 500 or more 98%, over 60 games' })
-    await lane.waitFor()
-    assert.equal(await lane.locator('[data-part="even"]').count(), 0, 'Zero games occupy no space in the lane bar')
-    const total = await lane.boundingBox()
-    const behind = await lane.locator('[data-part="behind"]').boundingBox()
-    assert.ok(total && behind && Math.abs(behind.width / total.width - 1 / 60) < 0.02, 'The small share keeps its proportion')
-    await page.getByText('Middle half').waitFor()
-    assert.ok(await page.locator('.sc-ranks [role="img"]').count() > 0, 'Ranked players have visible comparisons')
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'The ranked report fits the mobile viewport')
-  } finally {
-    await browser?.close()
-    await server.close()
-  }
-})

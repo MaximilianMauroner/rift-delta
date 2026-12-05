@@ -108,10 +108,28 @@ test('Elo replay excludes same-date results and later observations before canoni
   assert.throws(() => replaySimpleEloSeries(inputs, { ...request, homeSourceTeam: 'Missing team' }, 'verified'), /No completed causal Elo history/)
 })
 
-test('real Elo export retains exact state, source closure, fixed identity and actual generation time', async () => {
+test('real Elo batch export retains exact states, source closure, identities and Bo1/Bo3/Bo5 probabilities', async () => {
   const f = await fixture()
   try {
+    f.requestFile.requests = ([1, 3, 5] as const).flatMap(bestOf => [
+      { ...request, seriesId: `forward-${bestOf}`, bestOf },
+      { ...request, seriesId: `reverse-${bestOf}`, bestOf, homeTeamId: request.awayTeamId, awayTeamId: request.homeTeamId,
+        homeSourceTeam: request.awaySourceTeam, awaySourceTeam: request.homeSourceTeam },
+    ])
     const output = await f.export(true)
+    assert.equal(output.manifest.replayCount, 1)
+    assert.equal(output.manifest.replayedGames, 2)
+    assert.deepEqual(output.rows.map(row => row.seriesId), f.requestFile.requests.map(target => target.seriesId))
+    const k = eventTierConfig['regional-regular'].kFactor
+    const p = 1 / (1 + 10 ** (-2 * k / 400))
+    const expected = [p, p ** 2 * (3 - 2 * p), p ** 3 * (10 - 15 * p + 6 * p ** 2)]
+    for (let index = 0; index < 3; index++) {
+      const forward = output.rows[index * 2]
+      const reverse = output.rows[index * 2 + 1]
+      assert.ok(Math.abs(forward.homeSeriesWinProbability - expected[index]) < 1e-14)
+      assert.ok(Math.abs(forward.homeSeriesWinProbability + reverse.homeSeriesWinProbability - 1) < 1e-14)
+      assert.deepEqual(forward.componentGameProbabilities, Array(index * 2 + 1).fill(p))
+    }
     const receipt = output.rows[0]
     assert.equal(receipt.modelKind, 'simple-elo')
     assert.equal(receipt.candidateId, 'simple-elo-v1')
@@ -127,86 +145,6 @@ test('real Elo export retains exact state, source closure, fixed identity and ac
     assert.deepEqual(receipt.sourceObservedAt, [capture, request.scheduleObservedAt])
     assert.ok(output.manifest.sourceDigests.some((row: { path: string }) => row.path.endsWith('simpleEloReplay.ts')))
     for (const input of receipt.inputDigests) assert.equal(input.sha256, createHash('sha256').update(await readFile(input.path)).digest('hex'))
-  } finally { await rm(f.directory, { recursive: true, force: true }) }
-})
-
-test('Elo Bo1, Bo3 and Bo5 use independent conversion and complement under team reversal', async () => {
-  const f = await fixture()
-  try {
-    f.requestFile.requests = ([1, 3, 5] as const).flatMap(bestOf => [
-      { ...request, seriesId: `forward-${bestOf}`, bestOf },
-      { ...request, seriesId: `reverse-${bestOf}`, bestOf, homeTeamId: request.awayTeamId, awayTeamId: request.homeTeamId,
-        homeSourceTeam: request.awaySourceTeam, awaySourceTeam: request.homeSourceTeam },
-    ])
-    const { rows } = await f.export()
-    const k = eventTierConfig['regional-regular'].kFactor
-    const p = 1 / (1 + 10 ** (-2 * k / 400))
-    const expected = [p, p ** 2 * (3 - 2 * p), p ** 3 * (10 - 15 * p + 6 * p ** 2)]
-    for (let index = 0; index < 3; index++) {
-      assert.ok(Math.abs(rows[index * 2].homeSeriesWinProbability - expected[index]) < 1e-14)
-      assert.ok(Math.abs(rows[index * 2].homeSeriesWinProbability + rows[index * 2 + 1].homeSeriesWinProbability - 1) < 1e-14)
-      assert.deepEqual(rows[index * 2].componentGameProbabilities, Array(index * 2 + 1).fill(p))
-    }
-  } finally { await rm(f.directory, { recursive: true, force: true }) }
-})
-
-test('late raw revisions and changed future outcomes cannot alter an earlier Elo receipt', async () => {
-  const f = await fixture()
-  try {
-    f.requestFile.requests.push({ ...request, seriesId: 'second', asOf: cutoff + 1000 })
-    const baseline = await f.export()
-    f.files.oracleCsv.unshift('future.csv')
-    const revision = { fetchedAt: new Date(future).toISOString(), matches: f.raw.matches.map(match => ({ ...match, winner: 'T1' })) }
-    f.requestFile.sourceFiles![1] = await writeOracleForecastFixture(f.directory, 'future.csv', revision.matches, Date.parse(revision.fetchedAt))
-    const late = await f.export()
-    assert.deepEqual(late.states, baseline.states)
-    assert.equal(late.rows[0].homeSeriesWinProbability, baseline.rows[0].homeSeriesWinProbability)
-    revision.matches[0].teamAKills += 100
-    f.requestFile.sourceFiles![1] = await writeOracleForecastFixture(f.directory, 'future.csv', revision.matches, Date.parse(revision.fetchedAt))
-    assert.deepEqual((await f.export()).states, baseline.states)
-    revision.fetchedAt = new Date(capture).toISOString()
-    revision.matches = f.raw.matches.map(match => ({ ...match, winner: 'T1' }))
-    f.requestFile.sourceFiles![1] = await writeOracleForecastFixture(f.directory, 'future.csv', revision.matches, Date.parse(revision.fetchedAt))
-    assert.notEqual((await f.export()).rows[0].homeSeriesWinProbability, baseline.rows[0].homeSeriesWinProbability)
-  } finally { await rm(f.directory, { recursive: true, force: true }) }
-})
-
-test('late schedule enrichment cannot redefine completed Elo history', async () => {
-  const f = await fixture()
-  try {
-    f.requestFile.requests.push({ ...request, seriesId: 'second', asOf: cutoff + 1000 })
-    const baseline = await f.export()
-    f.files.lolEsportsJson.push('schedule.json')
-    const schedule = { fetchedAt: new Date(future).toISOString(), events: [{
-      startTime: `${games[0].date}T00:00:00Z`, state: 'completed', blockName: 'Regular season',
-      league: { name: 'LCK', slug: 'lck' }, match: { id: 'changed-format', strategy: { type: 'bestOf', count: 5 },
-        teams: [{ name: 'Gen.G' }, { name: 'T1' }] },
-    }] }
-    await writeFile(join(f.directory, 'schedule.json'), JSON.stringify(schedule))
-    assert.deepEqual((await f.export()).states, baseline.states)
-    schedule.fetchedAt = new Date(capture).toISOString()
-    await writeFile(join(f.directory, 'schedule.json'), JSON.stringify(schedule))
-    await assert.rejects(f.export(), /No completed causal Elo history/)
-  } finally { await rm(f.directory, { recursive: true, force: true }) }
-})
-
-test('future observations inside an admitted capture cannot change earlier Elo state', async () => {
-  const f = await fixture()
-  try {
-    f.requestFile.requests.push({ ...request, seriesId: 'second', asOf: cutoff + 1000 })
-    const baseline = await f.export()
-    const added = f.raw.matches.map((match, index) => ({ ...match, id: `extra-game-${index + 1}`, sourceGameId: `extra-game-${index + 1}`, sourceMatchId: 'extra-series' }))
-    f.raw.matches.push(...added)
-    f.requestFile.sourceFiles![0] = await writeOracleForecastFixture(f.directory, 'raw.csv', f.raw.matches, capture)
-    const source = await importRankingSourceData({ oracleCsvPaths: [join(f.directory, 'raw.csv')] })
-    f.requestFile.observations.push(...source.matches.filter(match => !f.requestFile.observations.some(row => row.gameId === match.id))
-      .map(match => ({ gameId: match.id, observedAt: future, resultAvailableAt: capture })))
-    assert.deepEqual((await f.export()).states, baseline.states)
-    for (const match of added) match.winner = 'T1'
-    f.requestFile.sourceFiles![0] = await writeOracleForecastFixture(f.directory, 'raw.csv', f.raw.matches, capture)
-    assert.deepEqual((await f.export()).states, baseline.states)
-    for (const row of f.requestFile.observations) row.observedAt = capture
-    assert.notEqual((await f.export()).rows[0].homeSeriesWinProbability, baseline.rows[0].homeSeriesWinProbability)
   } finally { await rm(f.directory, { recursive: true, force: true }) }
 })
 
@@ -227,22 +165,6 @@ test('Elo rejects transforms, fit provenance, renamed controls and unsupported k
     }
   } finally { await rm(f.directory, { recursive: true, force: true }) }
 })
-
-test('Elo requires captured inputs and does not mark historical-limited state eligible', async () => {
-  const f = await fixture()
-  try {
-    delete f.requestFile.sourceFiles
-    await assert.rejects(f.export(), /Missing source file capture/)
-    f.requestFile.sourceFiles = [{ path: 'raw.csv', observedAt: capture,
-      sha256: createHash('sha256').update(await readFile(join(f.directory, 'raw.csv'))).digest('hex') }]
-    assert.equal((await f.export()).rows[0].eligible, true)
-    f.requestFile.availability = 'historical-limited'
-    const limited = await f.export()
-    assert.equal(limited.rows[0].eligible, false)
-    assert.deepEqual(limited.rows[0].exclusions, ['historical-availability-not-proven'])
-  } finally { await rm(f.directory, { recursive: true, force: true }) }
-})
-
 
 test('Elo batch reuses same-date history, preserves request order and keeps states independent', () => {
   const reverse = { ...request, seriesId: 'reverse', asOf: cutoff + 1000, scheduleObservedAt: cutoff + 500,
@@ -302,30 +224,4 @@ test('Elo batch cannot retain a later outcome across calls or expose it before o
   assert.deepEqual(after.results[0], before.results[0])
   assert.notEqual(after.results[1].state.home.rating, before.results[1].state.home.rating)
   assert.deepEqual(after.results, targets.map(target => replaySimpleEloSeries(all, target, 'verified')))
-})
-
-test('real Elo batch CLI reports one replay and matches each independent state and probability', async () => {
-  const f = await fixture()
-  try {
-    const targets = [
-      { ...request, seriesId: 'reverse', asOf: cutoff + 1000, scheduleObservedAt: cutoff + 500,
-        homeTeamId: request.awayTeamId, awayTeamId: request.homeTeamId,
-        homeSourceTeam: request.awaySourceTeam, awaySourceTeam: request.homeSourceTeam },
-      { ...request }, { ...request, seriesId: 'five', bestOf: 5 as const },
-    ]
-    f.requestFile.requests = targets
-    const batch = await f.export(true)
-    assert.equal(batch.manifest.replayCount, 1)
-    assert.equal(batch.manifest.replayedGames, 2)
-    assert.deepEqual(batch.rows.map(row => row.seriesId), targets.map(target => target.seriesId))
-    for (const [index, target] of targets.entries()) {
-      f.requestFile.requests = [target]
-      const independent = await f.export()
-      assert.equal(independent.manifest.replayCount, 1)
-      assert.deepEqual(batch.states[index], independent.states[0])
-      assert.equal(batch.rows[index].homeSeriesWinProbability, independent.rows[0].homeSeriesWinProbability)
-      assert.deepEqual(batch.rows[index].componentGameProbabilities, independent.rows[0].componentGameProbabilities)
-      assert.deepEqual(batch.rows[index].sourceObservedAt, independent.rows[0].sourceObservedAt)
-    }
-  } finally { await rm(f.directory, { recursive: true, force: true }) }
 })

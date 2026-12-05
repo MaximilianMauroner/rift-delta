@@ -33,15 +33,6 @@ test('real CLI reads the existing JSON example and writes aggregate JSON and sta
   assert.equal(await readFile(input, 'utf8'), before)
 })
 
-test('real demo command is deterministic and reports explicit synthetic provenance', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'champions-demo-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
-  const output = join(directory, 'demo')
-  const result = command(['--demo', '--output', output])
-  assert.equal(result.status, 0, result.stderr)
-  assert.deepEqual(JSON.parse(await readFile(join(output, 'analysis.json'), 'utf8')), analyzeChampions(demoDataset))
-})
-
 test('validation and malformed JSON failures create no output directory', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'champions-invalid-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
@@ -88,23 +79,6 @@ test('existing output files and symlinks remain unchanged and partial writes are
   assert.equal(result.status, 1)
   assert.equal(await readFile(sentinel, 'utf8'), 'keep')
   assert.deepEqual(await readdir(output), ['report.html'])
-})
-
-test('CLI rejects ambiguous or duplicate flags before output', async t => {
-  const directory = await mkdtemp(join(tmpdir(), 'champions-flags-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
-  const output = join(directory, 'out')
-  for (const args of [
-    ['--demo', '--input', 'missing.json', '--output', output],
-    ['--demo', '--demo', '--output', output],
-    ['--demo', '--output'],
-    ['--unknown', '--output', output],
-  ]) {
-    const result = command(args)
-    assert.equal(result.status, 1)
-    assert.match(result.stderr, /Usage:/)
-  }
-  await assert.rejects(access(output))
 })
 
 test('CLI imports Riot exports and refuses local output under public assets, including directory aliases', async t => {

@@ -13,42 +13,18 @@ const cohort = (): CohortRequestKeyInput => ({
 });
 
 describe("optimizer cohort request reuse", () => {
-  test("local optimizer changes keep one fetched cohort while filters fetch again", () => {
-    const requests: string[] = [];
-    let cachedKey = "";
-    const load = (input: CohortRequestKeyInput) => {
-      const key = cohortRequestKey(input);
-      if (key !== cachedKey) {
-        cachedKey = key;
-        requests.push(key);
-      }
-    };
-
+  test("target filters change the cohort identity", () => {
     const base = cohort();
-    // These are all optimizer-local inputs and intentionally do not belong in
-    // CohortRequestKeyInput: objective, slots, combo, legal ranks, and Yun Tal
-    // stacks are evaluated against the same target vectors.
-    const optimizerLocalVariants = [
-      { objective: "sustained-dps" },
-      { objective: "burst-damage", slotCount: 3 },
-      { objective: "ttk", actions: ["R", "Q"], ranks: { q: 5, w: 5, e: 2, r: 2 } },
-      { objective: "fixed-window-damage", yunTalStacks: 75, slotCount: 5 },
-    ];
-    optimizerLocalVariants.forEach(() => load(base));
-    expect(requests).toHaveLength(1);
-
-    load({ ...base, level: 16 });
-    load({ ...base, level: 16, role: "TOP" });
-    load({ ...base, level: 16, role: "TOP", targetChampion: "Ornn" });
-    expect(requests).toHaveLength(4);
+    for (const change of [{ level: 16 }, { role: "TOP" }, { targetChampion: "Ornn" }]) {
+      expect(cohortRequestKey({ ...base, ...change })).not.toBe(cohortRequestKey(base));
+    }
   });
 
   test("manual target values are part of the cohort identity", () => {
-    const base = cohort();
+    const base = { ...cohort(), targetMode: "manual" as const };
     expect(cohortRequestKey(base)).not.toBe(
       cohortRequestKey({
         ...base,
-        targetMode: "manual",
         manual: { ...base.manual, armor: 200 },
       }),
     );

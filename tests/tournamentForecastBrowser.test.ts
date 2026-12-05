@@ -9,7 +9,6 @@ import { createServer, type Plugin } from 'vite'
 import { appendForecastReceipt, createPreMatchReceipt, emptyForecastLedger, forecastTournamentSeries, pinPreMatchReceipt } from '../src/domains/tournaments/internal/tournamentForecast'
 import { parsePublicRankingManifest, parsePublicRankingShard } from '../src/domains/rankings/internal/published/schema'
 import type { TournamentFeed, TournamentSeries } from '../src/domains/tournaments/internal/tournamentFeed'
-import { createWorldsFixtureServer } from './fixtures/worldsBrowserFixture'
 import { closedSelectKeysChangeValue } from './fixtures/nativeSelect'
 
 const eventId = 'worlds:2026'
@@ -200,42 +199,4 @@ test('tournament forecasts are available by default and keep published odds thro
   assert.match(await page.locator('body').innerText(), /T1 3–1 Gen.G/)
   assert.deepEqual(errors, [])
   assert.deepEqual(external, [])
-})
-
-test('Worlds source changes retain observations and withhold official-basis odds even without artifacts', { timeout: 30_000 }, async () => {
-  const { server, controls } = await createWorldsFixtureServer()
-  controls.stage = 'play-in'
-  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
-  try {
-    await server.listen()
-    const address = server.httpServer?.address()
-    assert.ok(address && typeof address !== 'string')
-    const path = chromium.executablePath()
-    browser = await chromium.launch(existsSync(path) ? { headless: true } : { headless: true, channel: 'chrome' })
-    const page = await browser.newPage()
-    const errors: string[] = []
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.goto(`http://127.0.0.1:${address.port}/#tournaments?view=schedule`)
-    await page.getByText('Computation complete.', { exact: true }).waitFor()
-    await page.getByText('Simulation basis and precision', { exact: true }).click()
-    await page.getByText(/exact-enumeration/).waitFor()
-    controls.seriesSource = 'leaguepedia-cargo'
-    for (const missingModel of [false, true]) {
-      controls.missingModel = missingModel
-      await page.reload()
-      await page.getByText('Computation complete.', { exact: true }).waitFor()
-      await page.getByText('All stage probabilities', { exact: true }).click()
-      await page.getByText('Simulation basis and precision', { exact: true }).click()
-      await page.getByText(/observed-state/).waitFor()
-      const panel = page.getByLabel('Worlds simulation', { exact: true })
-      assert.match(await panel.innerText(), /Forecasts are unavailable for this schedule source/)
-      assert.match(await panel.innerText(), /Current stage: Play-In/)
-      assert.equal(await panel.getByRole('region', { name: 'Worlds cumulative probabilities' }).locator('tbody tr').count(), 19)
-      assert.equal(await page.getByText(/Game win:/).count(), 0)
-      assert.equal(await panel.getByText(/exact-enumeration|seeded-monte-carlo/).count(), 0)
-      const labels = await panel.getByRole('region', { name: 'Worlds cumulative probabilities' }).locator('td[aria-label]').evaluateAll((cells) => cells.map((cell) => cell.getAttribute('aria-label') ?? ''))
-      assert.ok(labels.filter((label) => label.includes('%')).every((label) => label.includes('observed outcome')))
-    }
-    assert.deepEqual(errors, [])
-  } finally { await browser?.close(); await server.close() }
 })

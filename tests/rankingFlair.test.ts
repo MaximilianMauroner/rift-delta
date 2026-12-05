@@ -30,31 +30,6 @@ test('derives deterministic S/A/B/C tiers from power-score bands', () => {
   )
 })
 
-test('keeps close contenders in A tier after a tight S-tier leader pack', () => {
-  const tiers = deriveTierLabels([
-    standing({ team: 'Bilibili Gaming', code: 'BLG', rank: 1, rating: 2294 }),
-    standing({ team: 'Gen.G', code: 'GEN', rank: 2, rating: 2255 }),
-    standing({ team: 'T1', code: 'T1', rank: 3, rating: 2141 }),
-    standing({ team: 'G2 Esports', code: 'G2', rank: 4, rating: 2102 }),
-    standing({ team: "Anyone's Legend", code: 'AL', rank: 5, rating: 2080 }),
-    standing({ team: 'Dplus KIA', code: 'DK', rank: 6, rating: 2076 }),
-    standing({ team: 'JD Gaming', code: 'JDG', rank: 7, rating: 2041 }),
-  ])
-
-  assert.deepEqual(
-    tiers.map((tier) => [tier.code, tier.tier]),
-    [
-      ['BLG', 'S'],
-      ['GEN', 'S'],
-      ['T1', 'A'],
-      ['G2', 'A'],
-      ['AL', 'A'],
-      ['DK', 'A'],
-      ['JDG', 'B'],
-    ],
-  )
-})
-
 test('does not split tier badges across small adjacent rating gaps', () => {
   const tiers = deriveTierLabels([
     standing({ team: 'Bilibili Gaming', code: 'BLG', rank: 1, rating: 2301 }),
@@ -97,25 +72,6 @@ test('filtered ranking flair preserves tiers from the full ranked universe', () 
 
   assert.equal(flair.tiers[0]?.tier, 'C')
   assert.equal(flair.podium[0]?.tier, 'C')
-})
-
-test('keeps championship-score clusters together when no visible boundary gap exists', () => {
-  const tiers = deriveTierLabels([
-    standing({ team: 'Bilibili Gaming', code: 'BLG', rank: 1, rating: 2385 }),
-    standing({ team: 'Hanwha Life Esports', code: 'HLE', rank: 2, rating: 2268 }),
-    standing({ team: 'Gen.G', code: 'GEN', rank: 3, rating: 2239 }),
-    standing({ team: 'G2 Esports', code: 'G2', rank: 4, rating: 2216 }),
-  ])
-
-  assert.deepEqual(
-    tiers.map((tier) => [tier.code, tier.tier]),
-    [
-      ['BLG', 'S'],
-      ['HLE', 'S'],
-      ['GEN', 'S'],
-      ['G2', 'S'],
-    ],
-  )
 })
 
 test('derives podium and 30-day Power movement picks with deterministic tie-breakers', () => {

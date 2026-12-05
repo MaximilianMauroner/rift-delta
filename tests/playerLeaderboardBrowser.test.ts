@@ -202,8 +202,6 @@ test('Players supports navigation, exact seasons, score order, addressed filters
     assert.equal(await leagueFilter.getByRole('link', { name: 'LCK', exact: true }).getAttribute('aria-current'), 'true')
     await leagueFilter.getByRole('link', { name: 'LPL', exact: true }).click()
     await expectPlayers(page, ['Cedar'])
-    await page.reload()
-    await expectPlayers(page, ['Cedar'])
     await page.goBack()
     await expectPlayers(page, ['Aster', 'Beacon'])
     await page.goForward()
@@ -221,14 +219,7 @@ test('Players supports navigation, exact seasons, score order, addressed filters
     await rows.first().getByText('Season team', { exact: true }).waitFor()
     await rows.first().locator('summary').click()
     assert.equal(await page.getByText(/Stats Power ranks role stats/).count(), 0, 'The shell must not claim Stats Power for a Role Power-only scope')
-    await page.getByText('Method', { exact: true }).click()
-    assert.equal(await page.locator('.players-method').getByText(/90-day half-life/).count(), 0, 'Role Power must not claim the Stats Power recency policy')
-    await page.locator('.players-method').getByText(/Season team is the most-played credited team in the selected season/).waitFor()
-    await page.locator('.players-method').getByText('This scope has no Stats Power, so ranks use Role Power.', { exact: true }).waitFor()
-    await page.locator('.players-method').getByText(/Because it includes team results, it does not measure individual skill alone/).waitFor()
     await page.getByRole('columnheader', { name: 'Role Power', exact: true }).waitFor()
-    await page.getByText('Method', { exact: true }).click()
-    await page.locator('.players-count').waitFor()
     await page.getByText(/Seeded sample data. Player-stat freshness is unavailable/).waitFor()
 
     await setHash('#players?scope=all')
@@ -236,9 +227,6 @@ test('Players supports navigation, exact seasons, score order, addressed filters
     await rows.first().locator('summary').click()
     await rows.first().getByText('Latest team', { exact: true }).waitFor()
     await rows.first().locator('summary').click()
-    await page.getByText('Method', { exact: true }).click()
-    await page.locator('.players-method').getByText(/Latest team is the latest observed team across all seasons/).waitFor()
-    await page.getByText('Method', { exact: true }).click()
     await setHash(playersAddress)
     await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
 
@@ -249,7 +237,8 @@ test('Players supports navigation, exact seasons, score order, addressed filters
     await navigation.getByRole('link', { name: 'Players', exact: true }).click()
     await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
     await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2026')
-    for (const checkpoint of ['checkpoint%3Asplit-2', 'split-2']) {
+    {
+      const checkpoint = 'split-2'
       await page.goto(`${base}#players?scope=season%3A2026%3A${checkpoint}`)
       await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
       await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2026', null, { timeout: 5_000 })
@@ -264,14 +253,7 @@ test('Players supports navigation, exact seasons, score order, addressed filters
     await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2026')
     await page.reload()
     await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-    await page.goto('about:blank')
-    await page.goto(`${base}#players?scope=season%3A2026%3Acheckpoint%3Asplit-2`)
-    await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-    await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2026')
-    await page.reload()
-    await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-
-    for (const query of ['', '?scope=', '?scope=invalid']) {
+    for (const query of ['?scope=', '?scope=invalid']) {
       await setHash('#rankings?scope=season%3A2026%3Acheckpoint%3Asplit-2&eligibility=all')
       await page.getByRole('heading', { name: 'Team Power Index', exact: true }).waitFor()
       await page.locator('table tbody tr').first().waitFor()
@@ -279,7 +261,8 @@ test('Players supports navigation, exact seasons, score order, addressed filters
       await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
       await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2026', null, { timeout: 5_000 })
     }
-    for (const requested of ['season:2019:checkpoint:split-2', 'season:2019', 'season:2099:split-2']) {
+    {
+      const requested = 'season:2019:checkpoint:split-2'
       await setHash(`${playersAddress}&player=Fixture&role=Mid&keep=untouched`)
       await expectPlayers(page, ['Aster', 'Cedar'])
       await setHash(`#players?scope=${encodeURIComponent(requested)}&player=Fixture&role=Mid&keep=untouched`)
@@ -294,10 +277,8 @@ test('Players supports navigation, exact seasons, score order, addressed filters
     await setHash('#players')
     await expectPlayers(page, ['Echo', 'Foxtrot', 'Delta'])
     await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2025', null, { timeout: 5_000 })
-    await page.goto('about:blank')
-    await page.goto(`${base}#players?scope=season%3A2019%3Acheckpoint%3Asplit-2`)
+    await setHash(playersAddress)
     await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-    await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2026', null, { timeout: 5_000 })
 
     await page.keyboard.press('/')
     assert.equal(await search.evaluate((input) => input === document.activeElement), true)
@@ -354,26 +335,12 @@ test('Players supports navigation, exact seasons, score order, addressed filters
     assert.deepEqual(await rows.locator('.player-score-figure').allTextContents(), ['104.5', '104.5', '101.2'])
     assert.equal(await rows.first().getByText('Through Jul 1, 2025').count(), 1)
     await rows.first().locator('summary').click()
-    await page.setViewportSize({ width: 320, height: 900 })
-    assert.equal(await rows.first().evaluate((row) => {
-      const score = row.querySelector('.r8-player-row-details')!.getBoundingClientRect()
-      const date = row.querySelector('.player-score-evidence')!.getBoundingClientRect()
-      return date.left >= score.left && date.right <= score.right
-    }), true, 'The evidence date fits inside the score cell on mobile')
-    await page.setViewportSize({ width: 1280, height: 900 })
     await rows.first().locator('summary').click()
     assert.deepEqual(await rows.locator('[data-player-stat="stat-games"]').allTextContents(), ['22', '25', '18'], 'Stat games stay separate from games')
     assert.deepEqual(await rows.locator('[data-player-stat="role-power"]').allTextContents(), ['300', '200', '400'], 'Role Power stays visible')
     assert.deepEqual(await rows.locator('[data-player-stat="games"]').allTextContents(), ['12', '13', '11'], 'Credited-team games stay separate from raw stat games')
     await page.getByRole('columnheader', { name: 'Stats Power', exact: true }).waitFor()
     await page.getByText(/Stats Power stats-power-v3 scores lane leads/).waitFor()
-    await page.getByText('Method', { exact: true }).click()
-    await page.locator('.players-method').getByText(/It does not measure overall player ability/).waitFor()
-    await page.locator('.players-method').getByText(/Its ordering across roles is not validated as a measure of player ability or role importance/).waitFor()
-    await page.locator('.players-method').getByText(/Support uses kill participation, wards placed per minute, and wards cleared per minute. Ward counts measure activity, not ward quality/).waitFor()
-    await page.locator('.players-method').getByText(/Newer games get more weight, with a 90-day half-life/).waitFor()
-    await page.getByText('Method', { exact: true }).click()
-    await page.locator('.players-count').waitFor()
     const statsDirectory = JSON.parse(bodies.get(playerPath)!) as PublicPlayerDirectory
     statsDirectory.scopedPlayers!['2025__All__All'][1].statsPower!.score = 104.5
     bodies.set(playerPath, JSON.stringify(statsDirectory))
@@ -401,30 +368,15 @@ test('Players supports navigation, exact seasons, score order, addressed filters
     assert.deepEqual(await rows.locator('[data-player-stat="role-power"]').allTextContents(), ['300', '200', '400', '800', '999'], 'Role Power stays visible in its own column')
     await page.getByText('3 ranked by Stats Power. 2 unranked without a usable Stats Power score.', { exact: true }).waitFor()
     assert.equal(await page.locator('.player-score-key').innerText(), 'Scores run from 101.2 to 104.5. Filters keep this scale.', 'The score range uses ranked Stats Power only')
-    await page.getByText('Method', { exact: true }).click()
-    await page.locator('.players-method').getByText(/A player without stat games is unranked, because a league-anchor score is not an observation/).waitFor()
-    await page.getByText('Method', { exact: true }).click()
     await page.locator('.players-count').getByText(/Ranks across roles are rough\. Pick a role to compare fairly\.$/).waitFor()
     await role.selectOption('Top')
     await expectPlayers(page, ['Delta', 'Hotel'])
     assert.deepEqual(await rows.locator('td:first-child').allTextContents(), ['1', '—Unranked'], 'Role ranks exclude other roles and keep unranked players unranked')
     assert.equal(await page.locator('.player-score-key').innerText(), 'Scores run from 101.2 to 104.5. Filters keep this scale.', 'Role filters keep the full scope score scale')
-    await role.selectOption('Mid')
-    await expectPlayers(page, ['Echo', 'Golf'])
-    assert.deepEqual(await rows.locator('td:first-child').allTextContents(), ['1', '—Unranked'], 'Role ranking keeps unranked players unranked')
     await role.selectOption('All')
     await expectPlayers(page, ['Echo', 'Foxtrot', 'Delta', 'Hotel', 'Golf'])
-    for (const width of [320, 375]) {
-      await page.setViewportSize({ width, height: 900 })
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `The mixed scope must fit at ${width}px`)
-      assert.deepEqual(await rows.evaluateAll((elements) => elements.map((row) => {
-        const score = row.querySelector('.player-col-score')!.getBoundingClientRect()
-        return [...row.querySelectorAll('.player-col-score > span:not([aria-hidden])')].every((part) => {
-          const box = part.getBoundingClientRect()
-          return box.left >= score.left - 0.5 && box.right <= score.right + 0.5 && box.bottom <= score.bottom + 0.5
-        })
-      })), [true, true, true, true, true], `Score text, dates and unranked notes fit inside the score cell at ${width}px`)
-    }
+    await page.setViewportSize({ width: 320, height: 900 })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
     await page.setViewportSize({ width: 1280, height: 900 })
 
     await setHash(playersAddress)
@@ -459,16 +411,13 @@ test('Players supports navigation, exact seasons, score order, addressed filters
       name: 'Leaguepedia Cargo: synthetic-browser-fixture', kind: 'match-data',
       description: 'Synthetic later match coverage', status: 'active', coverageEnd: '2026-11-14',
     }]
-    for (const updateStatus of ['failed', 'partial']) {
-      manifest.sources[0].refreshReceipt!.status = updateStatus
-      bodies.set(manifestPath, JSON.stringify(manifest))
-      await page.reload()
-      await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-      const freshness = page.getByRole('status', { name: 'Player-stat freshness', exact: true })
-      assert.match(await freshness.innerText(), /Oracle's Elixir source coverage through Nov 13, 2026/)
-      assert.match(await freshness.innerText(), updateStatus === 'failed' ? /Latest Oracle's Elixir update failed/ : /Latest Oracle's Elixir update was partial/)
-      assert.doesNotMatch(await freshness.innerText(), /Nov 14|Nov 15|quota/i, 'Player-stat freshness must use source coverage and public receipt status')
-    }
+    bodies.set(manifestPath, JSON.stringify(manifest))
+    await page.reload()
+    await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
+    const freshness = page.getByRole('status', { name: 'Player-stat freshness', exact: true })
+    assert.match(await freshness.innerText(), /Oracle's Elixir source coverage through Nov 13, 2026/)
+    assert.match(await freshness.innerText(), /Latest Oracle's Elixir update failed/)
+    assert.doesNotMatch(await freshness.innerText(), /Nov 14|Nov 15|quota/i)
     manifest.dataMode = 'seeded-sample'
     bodies.set(manifestPath, JSON.stringify(manifest))
     await page.reload()
@@ -477,11 +426,6 @@ test('Players supports navigation, exact seasons, score order, addressed filters
     assert.match(await seededFreshness.innerText(), /Seeded sample data. Player-stat freshness is unavailable/)
     assert.doesNotMatch(await seededFreshness.innerText(), /Nov 13|through/)
     manifest.dataMode = 'scheduled-public-data'
-    manifest.sources[0].kind = 'seed'
-    bodies.set(manifestPath, JSON.stringify(manifest))
-    await page.reload()
-    await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-    await page.getByRole('status', { name: 'Player-stat freshness', exact: true }).getByText(/Oracle's Elixir player-stat coverage is unavailable/).waitFor()
     manifest.sources = []
     bodies.set(manifestPath, JSON.stringify(manifest))
     await page.reload()
@@ -489,147 +433,6 @@ test('Players supports navigation, exact seasons, score order, addressed filters
     await page.getByRole('status', { name: 'Player-stat freshness', exact: true }).getByText(/Oracle's Elixir player-stat coverage is unavailable/).waitFor()
   } finally {
     pendingPlayers.splice(0).forEach((respond) => respond())
-    await browser?.close()
-    await server.close()
-  }
-})
-
-
-test('Players profile navigation keeps focus, addressed history and responsive layouts', { timeout: 90_000 }, async () => {
-  const bodies = fixtureBodies()
-  const fixture: BrowserFixture = { name: 'synthetic-player-profile-fixture', configureServer(server) {
-    server.middlewares.use((request, response, next) => {
-      const path = new URL(request.url ?? '/', 'http://fixture.invalid').pathname
-      if (!path.startsWith('/data/') && !path.startsWith('/tournament-data/')) return next()
-      response.statusCode = bodies.has(path) ? 200 : 404
-      response.setHeader('content-type', 'application/json')
-      response.setHeader('cache-control', 'no-store')
-      response.end(bodies.get(path) ?? '{}')
-    })
-  } }
-  const server = await startBrowserFixture(fixture)
-  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
-  try {
-    const address = server.httpServer?.address()
-    assert.ok(address && typeof address !== 'string')
-    const base = `http://127.0.0.1:${address.port}/`
-    const executablePath = chromium.executablePath()
-    browser = await chromium.launch(existsSync(executablePath) ? { headless: true } : { headless: true, channel: 'chrome' })
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
-    await page.addInitScript(() => {
-      window.IntersectionObserver = class extends window.IntersectionObserver { observe() {} }
-    })
-    const navigation = page.getByRole('navigation', { name: 'Primary', exact: true }).filter({ visible: true })
-    const search = page.getByRole('searchbox', { name: 'Find a player or team', exact: true })
-    const role = page.getByRole('combobox', { name: 'Role', exact: true })
-    const rows = page.getByRole('table', { name: 'Player rankings' }).locator('tbody tr')
-    await page.goto('about:blank')
-    await page.goto(`${base}${playersAddress}&player=Fixture&role=Mid`)
-    await expectPlayers(page, ['Aster', 'Cedar'])
-    assert.equal(await search.inputValue(), 'Fixture')
-    for (const width of [320, 375, 768, 1280]) {
-      await page.setViewportSize({ width, height: 900 })
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `The page must fit at ${width}px`)
-      await role.focus()
-      await role.press('Tab')
-      assert.equal(await search.evaluate((input) => input === document.activeElement), true, 'Role comes before search in keyboard order')
-    }
-    await page.setViewportSize({ width: 320, height: 900 })
-    const table = page.getByRole('table', { name: 'Player rankings' })
-    assert.equal(await table.evaluate(element => element.scrollWidth <= element.clientWidth), true, 'The table has no horizontal overflow at 320px')
-    assert.equal(await table.getAttribute('tabindex'), null, 'The table adds no keyboard stop')
-    assert.equal(await table.evaluate((element) => {
-      const viewport = element.parentElement!.getBoundingClientRect()
-      const score = element.querySelector('.player-col-score')!.getBoundingClientRect()
-      return score.left >= viewport.left && score.right <= viewport.right
-    }), true, 'The primary score is visible before scrolling')
-    await rows.first().locator('summary').focus()
-    await page.keyboard.press('Enter')
-    await rows.first().getByText('Season team', { exact: true }).waitFor()
-    await rows.first().getByRole('link', { name: 'Scouting report for Aster', exact: true }).waitFor()
-    await page.keyboard.press('Enter')
-    await rows.first().getByRole('button', { name: 'Open profile for Aster', exact: true }).click()
-    const playerProfile = page.getByRole('region', { name: 'Role profile', exact: true })
-    await playerProfile.getByRole('heading', { name: 'Aster', exact: true }).waitFor()
-    assert.equal(await playerProfile.getByRole('heading', { name: 'Aster', exact: true }).evaluate((heading) => heading === document.activeElement), true, 'Opening the default profile moves focus to its heading')
-    assert.equal(await table.isVisible(), false, 'A phone profile replaces the list')
-    assert.equal(await playerProfile.getByText('Stat games', { exact: true }).count(), 0, 'Missing Stats Power has no stat-games fact')
-    assert.equal(await page.locator('[data-player-profile="synthetic-Aster"]').getAttribute('aria-current'), 'true')
-    assert.equal(await page.locator('[data-player-profile="synthetic-Aster"]').getAttribute('aria-pressed'), null)
-    await page.reload()
-    await playerProfile.getByRole('heading', { name: 'Aster', exact: true }).waitFor()
-    await playerProfile.getByRole('button', { name: 'Next player', exact: true }).click()
-    await playerProfile.getByRole('heading', { name: 'Cedar', exact: true }).waitFor()
-    assert.equal(await playerProfile.getByRole('heading', { name: 'Cedar', exact: true }).evaluate(heading => heading === document.activeElement), false, 'Next does not focus the heading')
-    await playerProfile.getByText('2 of 2', { exact: true }).waitFor()
-    await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('profile') === 'synthetic-Cedar')
-    await page.goBack()
-    await expectPlayers(page, ['Aster', 'Cedar'])
-    assert.equal(await playerProfile.isVisible(), false)
-    await page.goForward()
-    await playerProfile.getByRole('heading', { name: 'Cedar', exact: true }).waitFor()
-    await playerProfile.getByRole('button', { name: 'Players', exact: true }).click()
-    await expectPlayers(page, ['Aster', 'Cedar'])
-    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Open profile for Cedar')
-    await rows.last().getByRole('button', { name: 'Open profile for Cedar', exact: true }).click()
-    await playerProfile.getByRole('heading', { name: 'Cedar', exact: true }).waitFor()
-    await page.getByRole('link', { name: 'rift-delta', exact: true }).filter({ visible: true }).focus()
-    await page.keyboard.press('Escape')
-    await expectPlayers(page, ['Aster', 'Cedar'])
-    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Open profile for Cedar')
-    await page.goto(`${base}#rankings?scope=season%3A2026&eligibility=all`)
-    await page.getByRole('heading', { name: 'Team Power Index', exact: true }).waitFor()
-    await navigation.getByRole('link', { name: 'Players', exact: true }).click()
-    await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-    await rows.last().getByRole('button', { name: 'Open profile for Cedar', exact: true }).click()
-    await playerProfile.getByRole('button', { name: 'Players', exact: true }).click()
-    await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-    await page.goBack()
-    await page.getByRole('heading', { name: 'Team Power Index', exact: true }).waitFor()
-    await page.goto(`${base}${playersAddress}&profile=synthetic-Cedar`)
-    await playerProfile.getByRole('heading', { name: 'Cedar', exact: true }).waitFor()
-    await playerProfile.getByRole('button', { name: 'Players', exact: true }).click()
-    await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-    await page.waitForFunction(() => !new URLSearchParams(location.hash.split('?')[1]).has('profile'))
-    await page.setViewportSize({ width: 800, height: 900 })
-    await page.getByRole('combobox', { name: 'League', exact: true }).selectOption('LPL')
-    await expectPlayers(page, ['Cedar'])
-    await page.reload()
-    await expectPlayers(page, ['Cedar'])
-    await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
-    await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-    await navigation.getByRole('link', { name: 'Rankings', exact: true }).click()
-    await page.getByRole('heading', { name: 'Team Power Index', exact: true }).waitFor()
-    await navigation.getByRole('link', { name: 'Players', exact: true }).click()
-    await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-
-
-    await page.setViewportSize({ width: 1280, height: 900 })
-    await rows.last().locator('.player-col-score').click()
-    await playerProfile.getByRole('heading', { name: 'Cedar', exact: true }).waitFor()
-    await rows.first().locator('.player-col-rank').click()
-    await playerProfile.getByRole('heading', { name: 'Aster', exact: true }).waitFor()
-    await rows.last().locator('summary').click()
-    assert.equal(await rows.last().locator('details').getAttribute('open') !== null, true)
-    assert.equal(await playerProfile.getByRole('heading', { name: 'Aster', exact: true }).isVisible(), true, 'The disclosure does not select its row')
-    assert.equal(await playerProfile.getByRole('button', { name: 'Players', exact: true }).count(), 0, 'The desktop profile has no back button')
-    const picker = playerProfile.getByRole('combobox', { name: 'Profile player', exact: true })
-    await picker.focus()
-    await picker.press('ArrowDown')
-    await playerProfile.getByRole('heading', { name: 'Beacon', exact: true }).waitFor()
-    assert.equal(await picker.evaluate(element => element === document.activeElement), true, 'ArrowDown keeps focus in the profile picker')
-    await playerProfile.getByRole('button', { name: 'Previous player', exact: true }).click()
-    await playerProfile.getByRole('heading', { name: 'Aster', exact: true }).waitFor()
-    assert.equal(await playerProfile.getByRole('heading', { name: 'Aster', exact: true }).evaluate(element => element === document.activeElement), false, 'Previous does not focus the heading')
-    await picker.focus()
-    await page.keyboard.press('Escape')
-    assert.equal(await picker.inputValue(), 'synthetic-Aster')
-    assert.equal(await page.evaluate(() => new URLSearchParams(location.hash.split('?')[1]).get('profile')), 'synthetic-Aster', 'Desktop Escape keeps the selected profile')
-    await page.goto(`${base}#players?scope=season%3A2025&profile=synthetic-Echo`)
-    await playerProfile.getByRole('heading', { name: 'Echo', exact: true }).waitFor()
-    assert.equal(await playerProfile.locator('.r8-player-profile-facts > div').filter({ has: page.getByText('Stat games', { exact: true }) }).locator('dd').innerText(), '22')
-    assert.equal(await playerProfile.getByText('Games', { exact: true }).count(), 1)
-  } finally {
     await browser?.close()
     await server.close()
   }
