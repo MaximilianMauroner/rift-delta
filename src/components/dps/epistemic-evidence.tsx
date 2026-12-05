@@ -1,6 +1,7 @@
 import { Panel } from "../ui/panel.tsx";
 import {
   AWAITING_EVIDENCE_HEADLINE,
+  DEFAULT_NON_CAUSAL_DISCLAIMER,
   type AwaitingEvidenceState,
   type BuildEvidenceArtifact,
   type EpistemicTrustFlag,
@@ -51,6 +52,7 @@ function AwaitingEvidence({ state }: { state: AwaitingEvidenceState | null }) {
           : ""}
         No published statistical outcome artifact exists yet for this build pair.
       </p>
+      <p className="note">{DEFAULT_NON_CAUSAL_DISCLAIMER}</p>
     </Panel>
   );
 }
@@ -154,6 +156,9 @@ function PublishedEvidence({ artifact }: { artifact: BuildEvidenceArtifact }) {
                   Games reaching minute
                 </th>
                 <th scope="col" className="num">
+                  Games in parity band
+                </th>
+                <th scope="col" className="num">
                   Empirical game-end hazard
                 </th>
               </tr>
@@ -215,6 +220,7 @@ function SurvivalRow({ point }: { point: SurvivalScalingPoint }) {
           : "unavailable"}
       </td>
       <td className="num">{formatCount(point.gamesReachingMinute)}</td>
+      <td className="num">{formatCount(point.gamesInParityBand)}</td>
       <td className="num">{point.empiricalEndHazard.toFixed(3)}</td>
     </tr>
   );

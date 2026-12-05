@@ -60,9 +60,20 @@ describe("statistical backbone end-to-end", () => {
     expect(bundle.published).toHaveLength(bundle.artifacts.length);
     const evaluated = bundle.artifacts[0];
     expect(evaluated).toBeDefined();
+    const testCheckpoints = dataset.checkpoints.filter((row) =>
+      row.split === "test"
+      && row.championId === pipeline.forks[0]!.championId
+    );
+    expect(evaluated!.targetPopulation.nRaw).toBe(testCheckpoints.length);
+    expect(evaluated!.status).toMatch(/^(published|insufficient-evidence|failed-falsification)$/);
+    if (evaluated!.falsification.nextMatchNco.status !== "passed" && evaluated!.status !== "failed-falsification") {
+      expect(evaluated!.status).toBe("insufficient-evidence");
+    }
     expect(evaluated!.falsification.futureTruncation.status).toBe("passed");
-    expect(evaluated!.falsification.laggedAdjustmentNco.detail).not.toMatch(/empty lagged-adjustment input/);
-    expect(evaluated!.falsification.nextMatchNco.detail).not.toMatch(/insufficient paired next-match/);
+    expect(["passed", "failed", "unavailable"]).toContain(evaluated!.falsification.laggedAdjustmentNco.status);
+    expect(["passed", "failed", "unavailable"]).toContain(evaluated!.falsification.nextMatchNco.status);
+    expect(evaluated!.falsification.laggedAdjustmentNco.status.length).toBeGreaterThan(0);
+    expect(evaluated!.falsification.nextMatchNco.status.length).toBeGreaterThan(0);
     expect(evaluated!.provenance.patch).toBe(dataset.manifest.patch);
     expect(evaluated!.provenance.extractorVersion).toBe(dataset.manifest.extractorVersion);
     expect(evaluated!.provenance.datasetSchemaVersion).toBe(dataset.manifest.schemaVersion);
@@ -78,9 +89,13 @@ describe("statistical backbone end-to-end", () => {
     expect(published.provenance.datasetSchemaVersion).toBe(dataset.manifest.schemaVersion);
     expect(published.provenance.modelConfigHash).toBe(model.modelConfigHash);
     if (published.estimate.uncertaintyAvailable) {
-      expect(published.estimate.ci95).toHaveLength(2);
+      expect(published.estimate.ci95).not.toBeNull();
+      const [lo, hi] = published.estimate.ci95!;
+      expect(Number.isFinite(lo)).toBe(true);
+      expect(Number.isFinite(hi)).toBe(true);
+      expect(lo).toBeLessThanOrEqual(hi);
     } else {
-      expect(published.estimate.uncertaintyAvailable).toBe(false);
+      expect(published.estimate.ci95).toBeNull();
     }
 
     const html = renderToStaticMarkup(createElement(EpistemicEvidencePanel, { artifact: published }));

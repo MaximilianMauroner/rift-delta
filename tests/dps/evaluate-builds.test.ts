@@ -10,15 +10,31 @@ import {
   computeSurvivalScalingCurve,
   computeYunaraSimulatorSummary,
   evaluateBuildFork,
+  evaluateFromExtractedDataset,
   fingerprintArtifact,
+  lobbyRankCoverageFraction,
   runLaggedAdjustmentNco,
   runNextMatchNco,
+  scoreLaggedValues,
   toPublishedBuildEvidenceArtifact,
   type DecisionCheckpointInput,
   type ForkSpec,
   type MinuteParityPointInput,
 } from "../../tools/analytics/evaluate-builds.ts";
 import { parseBuildEvidenceArtifact } from "../../src/domains/dps/evidence-contract.ts";
+import {
+  DATASET_SCHEMA_VERSION,
+  STATE_MODEL_ARTIFACT_VERSION,
+  emptyObservedLobbyRank,
+  type DatasetManifest,
+  type DatasetSplit,
+  type ExtractedDecisionCheckpointRecord,
+  type ExtractedMinuteFrameRecord,
+  type StateModelArtifact,
+  type TreatmentArm,
+} from "../../tools/analytics/dataset-schema.ts";
+import { ROLE_ORDER, type RoleDiff } from "../../tools/analytics/state-features.ts";
+import { MINUTE_STATE_FEATURE_NAMES } from "../../tools/analytics/train-state-model.ts";
 import {
   SMOKE_EVALUATE_OPTIONS,
   SMOKE_FORK,
@@ -99,8 +115,7 @@ describe("evaluateBuildFork", () => {
       flag.code === "falsification-next-match-nco" && flag.severity === "blocker",
     )).toBe(true);
     expect(artifact.status).toBe("failed-falsification");
-    expect(artifact.methodBadge).not.toBe("overlap-weighted-ato");
-    expect(artifact.methodBadge).not.toBe("patch-shock-validated");
+    expect(artifact.methodBadge).toBe("observed-association");
   }, 60_000);
 
   test("fails lagged-adjustment NCO under a pre-buy trajectory confounder and raises a trust flag", () => {
@@ -125,7 +140,64 @@ describe("evaluateBuildFork", () => {
       flag.code === "falsification-lagged-adjustment-nco" && flag.severity === "blocker",
     )).toBe(true);
     expect(artifact.status).toBe("failed-falsification");
-    expect(artifact.methodBadge).not.toBe("overlap-weighted-ato");
+    expect(artifact.methodBadge).toBe("observed-association");
+  }, 60_000);
+
+  test("unavailable next-match NCO cannot publish and is not badged as mechanistic-simulation", () => {
+    const dataset = generateSyntheticBuildDataset({ n: 1600, seed: 21, fork: YUNARA_FORK });
+    const withoutNext = dataset.checkpoints.map((row) => ({ ...row, nextMatchWin: null }));
+    const artifact = evaluateBuildFork(withoutNext, dataset.minuteFrames, YUNARA_FORK, CLEAN_OPTIONS);
+    expect(artifact.falsification.nextMatchNco.status).toBe("unavailable");
+    expect(artifact.falsification.futureTruncation.status).toBe("passed");
+    expect(artifact.falsification.laggedAdjustmentNco.status).toBe("passed");
+    expect(artifact.status).toBe("insufficient-evidence");
+    expect(artifact.methodBadge).toBe("observed-association");
+  }, 60_000);
+
+  test("excludes an eligible waited participant from pairwise ATO and records the arm exclusion", () => {
+    const control = pairwiseRow({ matchId: "c1", puuid: "c", treatment: 0, chosenItemId: YUNARA_FORK.defaultCoreItemId });
+    const treated = pairwiseRow({ matchId: "t1", puuid: "t", treatment: 1, chosenItemId: YUNARA_FORK.candidateItemId });
+    const waited = pairwiseRow({
+      matchId: "w1",
+      puuid: "waited-player",
+      eligible: true,
+      treatment: 0,
+      treatmentArm: "waited",
+      chosenItemId: YUNARA_FORK.defaultCoreItemId,
+      outcome: 0,
+      win: 0,
+    });
+    const artifact = evaluateBuildFork(
+      [control, treated, waited],
+      [],
+      YUNARA_FORK,
+      { permutations: 2, kFolds: 2, futureTruncationPassed: true },
+    );
+    expect(artifact.targetPopulation.nRaw).toBe(3);
+    expect(artifact.targetPopulation.nEligible).toBe(2);
+    expect(artifact.targetPopulation.exclusionCounts.waited_not_in_pairwise_arm).toBe(1);
+    expect(artifact.status).not.toBe("published");
+  });
+
+  test("1/10 lobby rank coverage flags low-lobby-rank-coverage and 8/10 does not", () => {
+    const dataset = generateSyntheticBuildDataset({ n: 80, seed: 9, fork: NON_YUNARA_FORK });
+    const options = { ...CLEAN_OPTIONS, permutations: 4 };
+    const low = evaluateBuildFork(
+      dataset.checkpoints.map((row) => ({ ...row, lobbyRankCoverage: lobbyRankCoverageFraction(1) })),
+      dataset.minuteFrames,
+      NON_YUNARA_FORK,
+      options,
+    );
+    const high = evaluateBuildFork(
+      dataset.checkpoints.map((row) => ({ ...row, lobbyRankCoverage: lobbyRankCoverageFraction(8) })),
+      dataset.minuteFrames,
+      NON_YUNARA_FORK,
+      options,
+    );
+    const lowFlag = low.trustFlags.find((flag) => flag.code === "low-lobby-rank-coverage");
+    expect(lowFlag).toBeDefined();
+    expect(lowFlag?.metricValue).toBeCloseTo(0.1, 12);
+    expect(high.trustFlags.some((flag) => flag.code === "low-lobby-rank-coverage")).toBe(false);
   }, 60_000);
 
   test("refuses patch-shock-validated when no passing patch-shock receipt is supplied", () => {
@@ -166,27 +238,39 @@ describe("computeSurvivalScalingCurve", () => {
     expect(byMinute[10]?.gamesReachingMinute).toBe(3);
     expect(byMinute[10]?.gamesInParityBand).toBe(2);
     expect(byMinute[10]?.parityWinProb).toBeCloseTo(0.5, 12);
-    expect(byMinute[10]?.empiricalEndHazard).toBe(0);
+    expect(byMinute[10]?.empiricalEndHazard).toBeCloseTo(1 / 3, 12);
     expect(byMinute[10]?.survivalContextualized).toBe(true);
 
     expect(byMinute[11]?.gamesReachingMinute).toBe(2);
-    expect(byMinute[11]?.empiricalEndHazard).toBeCloseTo(1 / 3, 12);
+    expect(byMinute[11]?.empiricalEndHazard).toBe(0);
 
     expect(byMinute[15]?.gamesReachingMinute).toBe(2);
     expect(byMinute[15]?.gamesInParityBand).toBe(2);
+    expect(byMinute[15]?.empiricalEndHazard).toBeCloseTo(0.5, 12);
 
     expect(byMinute[16]?.gamesReachingMinute).toBe(1);
-    expect(byMinute[16]?.empiricalEndHazard).toBeCloseTo(0.5, 12);
+    expect(byMinute[16]?.empiricalEndHazard).toBe(0);
 
     expect(byMinute[20]?.gamesReachingMinute).toBe(1);
     expect(byMinute[20]?.gamesInParityBand).toBe(0);
-    expect(byMinute[20]?.parityWinProb).toBe(0);
+    expect(byMinute[20]?.parityWinProb).toBeNull();
+    expect(byMinute[20]?.ci95).toBeNull();
+    expect(byMinute[20]?.empiricalEndHazard).toBe(1);
 
     expect(byMinute[21]?.gamesReachingMinute).toBe(0);
-    expect(byMinute[21]?.empiricalEndHazard).toBe(1);
+    expect(byMinute[21]?.empiricalEndHazard).toBe(0);
+    expect(byMinute[21]?.parityWinProb).toBeNull();
+    expect(byMinute[21]?.ci95).toBeNull();
     expect(points).toHaveLength(6);
     expect(points.every((point) => point.survivalContextualized === true)).toBe(true);
-    for (const point of points) expect(point.ci95).toHaveLength(2);
+    for (const point of points) {
+      if (point.gamesInParityBand === 0) {
+        expect(point.parityWinProb).toBeNull();
+        expect(point.ci95).toBeNull();
+      } else {
+        expect(point.ci95).toHaveLength(2);
+      }
+    }
   });
 });
 
@@ -240,8 +324,9 @@ describe("runPipelineSmoke", () => {
       expect(parsed.published).toHaveLength(parsed.artifacts.length);
       expect(parsed.published[0]?.methodBadge).toBe(receipt.methodBadge);
       expect(parsed.published[0]?.provenance.patch).toBe("16.23");
-      expect(receipt.laggedAdjustmentNco).not.toBe("");
-      expect(receipt.nextMatchNco).not.toBe("");
+      expect(["passed", "failed", "unavailable"]).toContain(receipt.laggedAdjustmentNco);
+      expect(["passed", "failed", "unavailable"]).toContain(receipt.nextMatchNco);
+      expect(receipt.status).toMatch(/^(published|insufficient-evidence|failed-falsification)$/);
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }
@@ -262,3 +347,296 @@ describe("lagged NCO fail-closed", () => {
     expect(receipt.passed).toBe(false);
   });
 });
+
+describe("extracted evaluation inputs", () => {
+  test("held-out test filtering keeps train and out_of_patch rows out of ATO and survival", async () => {
+    const frames = [
+      extractedFrame({ matchId: "train-leak", minute: 40, split: "train", teamGoldDiff: 0, y: 1 }),
+      extractedFrame({ matchId: "test-only", minute: 10, split: "test", teamGoldDiff: 0, y: 1 }),
+      extractedFrame({ matchId: "oop-leak", minute: 40, split: "out_of_patch", teamGoldDiff: 0, y: 1 }),
+    ];
+    const checkpoints = [
+      extractedCheckpoint({ matchId: "train-leak", split: "train", treatmentArm: "B", puuid: "train", win: 1 }),
+      extractedCheckpoint({ matchId: "test-only", split: "test", treatmentArm: "A", puuid: "test", win: 0 }),
+      extractedCheckpoint({ matchId: "oop-leak", split: "out_of_patch", treatmentArm: "B", puuid: "oop", win: 1 }),
+    ];
+    const bundle = await evaluateFromExtractedDataset(
+      { frames, checkpoints, manifest: extractedManifest(frames, checkpoints) },
+      stubStateModel(),
+      [YUNARA_FORK],
+      { permutations: 2, kFolds: 2, futureTruncationPassed: true, evaluatedAt: "2026-12-05T00:00:00.000Z" },
+    );
+    const artifact = bundle.artifacts[0]!;
+    expect(artifact.targetPopulation.nRaw).toBe(1);
+    expect(artifact.targetPopulation.nEligible).toBe(1);
+    expect(artifact.survivalScaling.map((point) => point.minute)).toEqual([10]);
+    expect(artifact.survivalScaling.some((point) => point.minute === 40)).toBe(false);
+  });
+
+  test("laggedCovariates come from the tMinus-10 frame and omit decision-time covariates", () => {
+    const lagged = extractedFrame({
+      matchId: "lag-1",
+      minute: 5,
+      split: "test",
+      teamGoldDiff: 321,
+      attackDamageDiff: 44,
+      observedLobbyRank: {
+        ...emptyObservedLobbyRank(),
+        observedLobbyRankIndex: 1234,
+        lobbyRankCoverage: 8,
+      },
+      roles: rolesWith({ BOTTOM: { totalGold: 111, xp: 222, level: 7 } }),
+    });
+    const decision = extractedFrame({
+      matchId: "lag-1",
+      minute: 15,
+      split: "test",
+      teamGoldDiff: 9999,
+      attackDamageDiff: 9,
+    });
+    const row = extractedCheckpoint({
+      matchId: "lag-1",
+      split: "test",
+      treatmentArm: "A",
+      timestampMs: 15 * 60_000,
+      laggedStateTimestampMs: 15 * 60_000,
+      preDecisionCovariates: {
+        currentGold: 880,
+        remainingCostA: 400,
+        remainingCostB: 900,
+        remainingCostDiff: 500,
+        bothAffordable: 1,
+        onlyAAffordable: 0,
+      },
+      teamId: 100,
+    });
+    const scored = scoreLaggedValues(row, [lagged, decision], stubStateModel());
+    expect(scored.laggedCovariates).toMatchObject({
+      teamGoldDiff: 321,
+      minute: 5,
+      attackDamageDiff: 44,
+      BOTTOM_totalGold: 111,
+      BOTTOM_xp: 222,
+      BOTTOM_level: 7,
+      lobbyRankIndex: 1234,
+    });
+    expect(scored.laggedCovariates).not.toHaveProperty("currentGold");
+    expect(scored.laggedCovariates).not.toHaveProperty("remainingCostA");
+    expect(scored.laggedCovariates).not.toHaveProperty("remainingCostB");
+    expect(scored.laggedCovariates).not.toHaveProperty("bothAffordable");
+    expect(scored.laggedCovariates?.valueLagged10).toBe(scored.valueLagged10);
+    expect(scoreLaggedValues(
+      { ...row, laggedStateTimestampMs: 3 * 60_000 },
+      [lagged, decision],
+      stubStateModel(),
+    ).laggedCovariates).toBeUndefined();
+  });
+});
+
+function pairwiseRow(overrides: Partial<DecisionCheckpointInput> = {}): DecisionCheckpointInput {
+  return {
+    matchId: "m0",
+    puuid: "u0",
+    championId: YUNARA_FORK.championId,
+    championName: YUNARA_FORK.championName,
+    role: YUNARA_FORK.role,
+    slot: YUNARA_FORK.slot,
+    treatment: 0,
+    chosenItemId: YUNARA_FORK.defaultCoreItemId,
+    outcome: 1,
+    win: 1,
+    eligible: true,
+    covariates: { x1: 0 },
+    laggedCovariates: { x1: 0 },
+    valueAtDecision: 0.5,
+    valueLagged10: 0.5,
+    nextMatchWin: 1,
+    lobbyRankCoverage: 1,
+    ...overrides,
+  };
+}
+
+const ZERO_ROLE: RoleDiff = {
+  totalGold: 0,
+  itemizedGold: 0,
+  currentGold: 0,
+  xp: 0,
+  level: 0,
+  cs: 0,
+  ultSpike6: 0,
+  ultSpike11: 0,
+  ultSpike16: 0,
+  kills: 0,
+  deaths: 0,
+  assists: 0,
+};
+
+function rolesWith(overrides: Partial<Record<(typeof ROLE_ORDER)[number], Partial<RoleDiff>>> = {}) {
+  return Object.fromEntries(ROLE_ORDER.map((role) => [
+    role,
+    { ...ZERO_ROLE, ...overrides[role] },
+  ])) as Record<(typeof ROLE_ORDER)[number], RoleDiff>;
+}
+
+function extractedFrame(
+  overrides: Partial<ExtractedMinuteFrameRecord> & Pick<ExtractedMinuteFrameRecord, "matchId" | "minute" | "split">,
+): ExtractedMinuteFrameRecord {
+  return {
+    side: 0,
+    inverseMatchLengthWeight: 1,
+    y: 1,
+    teamGoldDiff: 0,
+    roles: rolesWith(),
+    attackDamageDiff: 0,
+    abilityPowerDiff: 0,
+    armorDiff: 0,
+    magicResistDiff: 0,
+    maxHealthDiff: 0,
+    abilityHasteDiff: 0,
+    top1CarryGoldShareDiff: 0,
+    top2CarryGoldShareDiff: 0,
+    carryVsSupportGoldLeadDiff: 0,
+    dragonPitBlueCount: 0,
+    dragonPitRedCount: 0,
+    baronPitBlueCount: 0,
+    baronPitRedCount: 0,
+    inBaseBlueCount: 0,
+    inBaseRedCount: 0,
+    meanDistanceToEnemyNexusDiff: 0,
+    blueMeanX: 0,
+    blueMeanY: 0,
+    redMeanX: 0,
+    redMeanY: 0,
+    platesTakenBlue: 0,
+    platesTakenRed: 0,
+    platesTakenDiff: 0,
+    outerTurretsBlue: 0,
+    outerTurretsRed: 0,
+    outerTurretsDiff: 0,
+    innerTurretsBlue: 0,
+    innerTurretsRed: 0,
+    innerTurretsDiff: 0,
+    inhibTurretsBlue: 0,
+    inhibTurretsRed: 0,
+    inhibTurretsDiff: 0,
+    nexusTurretsBlue: 0,
+    nexusTurretsRed: 0,
+    nexusTurretsDiff: 0,
+    inhibsDownBlue: 0,
+    inhibsDownRed: 0,
+    inhibsDownDiff: 0,
+    dragonKillsBlue: 0,
+    dragonKillsRed: 0,
+    dragonKillsDiff: 0,
+    soulPointsBlue: 0,
+    soulPointsRed: 0,
+    soulPointsDiff: 0,
+    soulOwner: 0,
+    voidgrubsBlue: 0,
+    voidgrubsRed: 0,
+    voidgrubsDiff: 0,
+    heraldBlue: 0,
+    heraldRed: 0,
+    heraldDiff: 0,
+    baronBlue: 0,
+    baronRed: 0,
+    baronDiff: 0,
+    elderBlue: 0,
+    elderRed: 0,
+    elderDiff: 0,
+    wardPlacedDiff: 0,
+    wardKilledDiff: 0,
+    patch: "16.23",
+    gameCreation: 1,
+    observedLobbyRank: emptyObservedLobbyRank(),
+    samplingRegime: "apex_full_ladder",
+    ...overrides,
+  };
+}
+
+function extractedCheckpoint(
+  overrides: Partial<ExtractedDecisionCheckpointRecord> & {
+    matchId: string;
+    split: DatasetSplit;
+    treatmentArm: TreatmentArm;
+    teamId?: number;
+  },
+): ExtractedDecisionCheckpointRecord {
+  return {
+    forkId: YUNARA_FORK.forkId,
+    championId: YUNARA_FORK.championId,
+    itemA: YUNARA_FORK.defaultCoreItemId,
+    itemB: YUNARA_FORK.candidateItemId,
+    defaultCoreItemId: YUNARA_FORK.defaultCoreItemId,
+    role: YUNARA_FORK.role,
+    puuid: "puuid-4",
+    participantId: 4,
+    patch: "16.23",
+    gameCreation: 1,
+    timestampMs: 15 * 60_000,
+    goldAnchorTimestampMs: 14 * 60_000,
+    eligible: true,
+    exclusionReasons: [],
+    ambiguityReasons: [],
+    win: 1,
+    nextMatchWin: 1,
+    preDecisionCovariates: {
+      currentGold: 999,
+      remainingCostA: 400,
+      remainingCostB: 500,
+      remainingCostDiff: 100,
+      bothAffordable: 1,
+    },
+    laggedStateTimestampMs: 15 * 60_000,
+    observedLobbyRank: { ...emptyObservedLobbyRank(), lobbyRankCoverage: 10 },
+    ...overrides,
+  };
+}
+
+function extractedManifest(
+  frames: ExtractedMinuteFrameRecord[],
+  checkpoints: ExtractedDecisionCheckpointRecord[],
+): DatasetManifest {
+  return {
+    schemaVersion: DATASET_SCHEMA_VERSION,
+    extractorVersion: "test-extractor",
+    patch: "16.23",
+    createdAt: "2026-12-05T00:00:00.000Z",
+    matchCountsBySplit: {
+      train: checkpoints.filter((row) => row.split === "train").length,
+      calibrate: checkpoints.filter((row) => row.split === "calibrate").length,
+      test: checkpoints.filter((row) => row.split === "test").length,
+      out_of_patch: checkpoints.filter((row) => row.split === "out_of_patch").length,
+    },
+    frameCount: frames.length,
+    checkpointCount: checkpoints.length,
+    truncationInvariancePassed: true,
+    truncationFailures: [],
+    files: { minuteFramesSha256: "aa", decisionCheckpointsSha256: "bb" },
+  };
+}
+
+function stubStateModel(): StateModelArtifact {
+  const n = MINUTE_STATE_FEATURE_NAMES.length;
+  return {
+    schemaVersion: STATE_MODEL_ARTIFACT_VERSION,
+    modelFamily: "regularized-logistic-v1",
+    modelConfigHash: "stub-model",
+    datasetSchemaVersion: DATASET_SCHEMA_VERSION,
+    trainedPatch: "16.23",
+    featureNames: [...MINUTE_STATE_FEATURE_NAMES],
+    standardization: { means: Array(n).fill(0), stds: Array(n).fill(1) },
+    weights: Array(n).fill(0),
+    bias: 0,
+    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1 },
+    evaluation: {
+      overall: { logLoss: 0, brier: 0, ece: 0, n: 0 },
+      slices: [],
+      maxAntisymmetryError: 0,
+      maxMinuteBoundaryJump: 0,
+      trainMatchCount: 0,
+      calibrateMatchCount: 0,
+      testMatchCount: 0,
+    },
+  };
+}

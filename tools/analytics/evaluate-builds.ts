@@ -17,14 +17,17 @@ import {
 } from "./causal-ato.ts";
 import type {
   DatasetManifest,
+  DatasetSplit,
   ExtractedDecisionCheckpointRecord,
   ExtractedMinuteFrameRecord,
   StateModelArtifact,
+  TreatmentArm,
 } from "./dataset-schema.ts";
-import { swapTeamPerspective } from "./state-features.ts";
+import { ROLE_ORDER, swapTeamPerspective } from "./state-features.ts";
 import { scoreStateModel } from "./train-state-model.ts";
 import {
   parseBuildEvidenceArtifact,
+  REQUIRED_FALSIFICATION_GATES,
   type BuildEvidenceArtifact as PublishedBuildEvidenceArtifact,
 } from "../../src/domains/dps/evidence-contract.ts";
 import { fixtureTargets } from "../../src/domains/dps/fixtures.ts";
@@ -56,14 +59,14 @@ const SLOT_INDEX: Record<string, number> = {
   fifth: 5,
   sixth: 6,
 };
-const PUBLISHED_FALSIFICATION_GATES = [
-  ["futureTruncation", "future-truncation"],
-  ["laggedAdjustmentNco", "lagged-adjustment-nco"],
-  ["nextMatchNco", "next-match-nco"],
-  ["labelPermutation", "label-permutation"],
-  ["plantedEffect", "planted-effect"],
-  ["costDelayNull", "cost-delay-null"],
-] as const;
+const PAIRWISE_ARM_EXCLUSIONS: Record<Exclude<TreatmentArm, "A" | "B">, string> = {
+  waited: "waited_not_in_pairwise_arm",
+  other: "chose_other_not_in_pairwise_arm",
+  unassigned: "unassigned_not_in_pairwise_arm",
+};
+const BLUE_TEAM = 100;
+const RED_TEAM = 200;
+const LOBBY_RANK_HEADCOUNT = 10;
 const DEFAULT_YUNARA_BASE: Omit<SimulationInput, "build" | "target"> = {
   level: 13,
   ranks: { q: 5, w: 3, e: 1, r: 2 },
@@ -109,6 +112,8 @@ export interface DecisionCheckpointInput {
   exclusionReasons?: string[];
   futureTruncationPassed?: boolean;
   lobbyRankCoverage?: number;
+  treatmentArm?: TreatmentArm;
+  teamId?: number;
 }
 
 export interface MinuteParityPointInput {
@@ -163,6 +168,8 @@ export interface EvaluateBuildOptions extends AtoOptions {
   evaluatedAt?: string;
   patch?: string;
   simulator?: SimulatorComparisonOptions;
+  evaluationSample?: "test" | "pooled-in-patch";
+  pooledInPatchEvaluation?: boolean;
 }
 
 export interface SimulatorComparisonOptions {
@@ -182,8 +189,8 @@ export interface PublishBuildEvidenceOptions extends EvaluateBuildOptions {
 
 export interface SurvivalScalingPoint {
   minute: number;
-  parityWinProb: number;
-  ci95: [number, number];
+  parityWinProb: number | null;
+  ci95: [number, number] | null;
   gamesReachingMinute: number;
   gamesInParityBand: number;
   empiricalEndHazard: number;
@@ -327,7 +334,9 @@ export function evaluateBuildFork(
   const ncoTolerance = options.ncoTolerance ?? DEFAULT_NCO_TOLERANCE;
 
   const matched = checkpointsForFork(checkpoints, fork);
-  const eligible = matched.filter((row) => row.eligible !== false);
+  const eligible = matched.filter((row) =>
+    row.eligible !== false && pairwiseTreatment(row, fork) !== null,
+  );
   const records = eligible.map((row) => toPrimaryRecord(row, fork));
   const ato = estimatePairwiseAto(records, atoOpts);
   const rawDiff = unweightedDiff(records);
@@ -348,7 +357,7 @@ export function evaluateBuildFork(
     base: options.simulator?.base ?? DEFAULT_YUNARA_BASE,
   });
 
-  const exclusions = tallyExclusions(matched);
+  const exclusions = tallyExclusions(matched, fork);
   const nRaw = matched.length;
   const nEligible = eligible.length;
   const exclusionRate = nRaw === 0 ? 0 : (nRaw - nEligible) / nRaw;
@@ -369,18 +378,28 @@ export function evaluateBuildFork(
     exclusionThreshold,
     falsification,
   });
+  if (options.pooledInPatchEvaluation) {
+    trustFlags.push({
+      code: "pooled-in-patch-evaluation",
+      severity: "warning",
+      message: "Estimates pooled in-patch splits instead of held-out test.",
+      metricValue: 1,
+      threshold: 0,
+    });
+  }
 
   const blocker = trustFlags.some((flag) => flag.severity === "blocker");
   const failedGate = hasFailedGate(falsification);
-  const publishedQuality = usable && balancePassed && falsification.allPassed && !blocker;
+  const nextMatchPassed = falsification.nextMatchNco.status === "passed";
+  const publishedQuality = usable && balancePassed && falsification.allPassed && nextMatchPassed && !blocker;
   let status: BuildEvidenceStatus = "published";
   if (failedGate) status = "failed-falsification";
   else if (!publishedQuality) status = "insufficient-evidence";
 
   const methodBadge = chooseMethodBadge({
+    status,
     publishedQuality: status === "published" && publishedQuality,
     patchShock: options.patchShockReceipt,
-    simulatorStatus: simulatorComparison.status,
   });
 
   const artifact: BuildEvidenceArtifact = {
@@ -467,7 +486,6 @@ export function toPublishedBuildEvidenceArtifact(
   options: PublishAdapterOptions = {},
 ): PublishedBuildEvidenceArtifact {
   const fork = artifact.fork;
-  const ci95 = finitePairOrNull(artifact.estimate.ci95);
   const patchShockReceipt = publishedPatchShock(options.patchShockReceipt);
   const published = {
     schemaVersion: artifact.schemaVersion,
@@ -485,7 +503,7 @@ export function toPublishedBuildEvidenceArtifact(
     },
     estimate: {
       deltaWinProb: finiteOrNull(artifact.estimate.deltaWinProb),
-      ci95: artifact.estimate.uncertaintyAvailable ? artifact.estimate.ci95 : ci95,
+      ci95: artifact.estimate.uncertaintyAvailable ? finitePairOrNull(artifact.estimate.ci95) : null,
       se: finiteOrNull(artifact.estimate.se),
       uncertaintyAvailable: artifact.estimate.uncertaintyAvailable,
       rawDiff: finiteOrNull(artifact.estimate.rawDiff),
@@ -505,8 +523,8 @@ export function toPublishedBuildEvidenceArtifact(
       balancePassed: artifact.targetPopulation.balancePassed,
       exclusionCounts: artifact.targetPopulation.exclusionCounts,
     },
-    falsification: PUBLISHED_FALSIFICATION_GATES.map(([key, name]) => {
-      const gate = artifact.falsification[key];
+    falsification: REQUIRED_FALSIFICATION_GATES.map((name) => {
+      const gate = artifact.falsification[name];
       return { name, status: gate.status, detail: gate.detail };
     }),
     trustFlags: artifact.trustFlags.map((flag) => ({
@@ -576,16 +594,17 @@ export async function evaluateFromExtractedDataset(
     ? await readJsonFile<StateModelArtifact>(stateModelArtifact)
     : stateModelArtifact;
   const resolvedForks = forks.map((fork) => normalizeForkSpec(fork, inputs.manifest.patch));
-  const framesByMatch = groupFramesByMatch(inputs.frames);
-  const checkpoints = inputs.checkpoints.map((row) =>
+  const sample = selectEvaluationSample(inputs, options.evaluationSample);
+  const framesByMatch = groupFramesByMatch(sample.frames);
+  const checkpoints = sample.checkpoints.map((row) =>
     extractedCheckpointToInput(row, framesByMatch, model),
   );
   const durations = new Map<string, number>();
-  for (const frame of inputs.frames) {
+  for (const frame of sample.frames) {
     const previous = durations.get(frame.matchId) ?? 0;
     if (frame.minute > previous) durations.set(frame.matchId, frame.minute);
   }
-  const minuteFrames: MinuteParityPointInput[] = inputs.frames.map((frame) => ({
+  const minuteFrames: MinuteParityPointInput[] = sample.frames.map((frame) => ({
     matchId: frame.matchId,
     minute: frame.minute,
     y: frame.y,
@@ -595,6 +614,7 @@ export async function evaluateFromExtractedDataset(
   }));
   return publishBuildEvidenceBundle(resolvedForks, {
     ...options,
+    pooledInPatchEvaluation: sample.pooled,
     checkpoints,
     minuteFrames,
     futureTruncationPassed: options.futureTruncationPassed ?? inputs.manifest.truncationInvariancePassed,
@@ -616,6 +636,7 @@ export function runLaggedAdjustmentNco(
   const tolerance = options.ncoTolerance ?? DEFAULT_NCO_TOLERANCE;
   const rows = checkpoints.filter((row) =>
     row.eligible !== false
+    && pairwiseTreatment(row, fork) !== null
     && row.laggedCovariates !== undefined
     && Number.isFinite(row.valueAtDecision)
     && Number.isFinite(row.valueLagged10),
@@ -662,7 +683,9 @@ export function runNextMatchNco(
 ): FalsificationGateReceipt {
   const tolerance = options.ncoTolerance ?? DEFAULT_NCO_TOLERANCE;
   const rows = checkpoints.filter((row) =>
-    row.eligible !== false && row.nextMatchWin !== null && row.nextMatchWin !== undefined
+    row.eligible !== false
+    && pairwiseTreatment(row, fork) !== null
+    && row.nextMatchWin !== null && row.nextMatchWin !== undefined
     && Number.isFinite(row.nextMatchWin),
   );
   const treated = rows.some((row) => treatmentOf(row, fork) === 1);
@@ -715,22 +738,34 @@ export function computeSurvivalScalingCurve(
   return minutes.map((minute) => {
     const reaching = [...durations.entries()].filter(([, duration]) => duration >= minute).map(([id]) => id);
     const reachingSet = new Set(reaching);
-    const alivePrevious = [...durations.entries()]
-      .filter(([, duration]) => duration >= minute - 1)
-      .map(([id]) => id);
-    const ended = alivePrevious.filter((id) => (durations.get(id) ?? 0) < minute);
-    const empiricalEndHazard = alivePrevious.length === 0 ? 0 : ended.length / alivePrevious.length;
+    const ended = reaching.filter((id) => {
+      const duration = durations.get(id) ?? 0;
+      return duration >= minute && duration < minute + 1;
+    });
+    const gamesReachingMinute = reaching.length;
+    const empiricalEndHazard = gamesReachingMinute > 0 ? ended.length / gamesReachingMinute : 0;
 
     const atMinute = latestFramePerMatch(
       minuteFrames.filter((frame) => frame.minute === minute && reachingSet.has(frame.matchId)),
     );
     const parity = atMinute.filter((frame) => inParityBand(frame, band));
+    if (parity.length === 0) {
+      return {
+        minute,
+        parityWinProb: null,
+        ci95: null,
+        gamesReachingMinute,
+        gamesInParityBand: 0,
+        empiricalEndHazard,
+        survivalContextualized: true,
+      };
+    }
     const clustered = clusteredMean(parity.map((frame) => ({ matchId: frame.matchId, y: frame.y })));
     return {
       minute,
       parityWinProb: clustered.mean,
       ci95: clustered.ci95,
-      gamesReachingMinute: reaching.length,
+      gamesReachingMinute,
       gamesInParityBand: parity.length,
       empiricalEndHazard,
       survivalContextualized: true,
@@ -837,7 +872,7 @@ function runFalsificationSuite(
 
   const allPassed = futureTruncation.passed
     && laggedAdjustmentNco.passed
-    && (nextMatchNco.passed || nextMatchNco.status === "unavailable")
+    && nextMatchNco.passed
     && labelPermutation.passed
     && plantedEffect.passed
     && costDelayNull.passed;
@@ -885,10 +920,24 @@ function toPrimaryRecord(row: DecisionCheckpointInput, fork: ForkSpec): AtoRecor
   };
 }
 
-function treatmentOf(row: DecisionCheckpointInput, fork: ForkSpec): 0 | 1 {
+function pairwiseTreatment(row: DecisionCheckpointInput, fork: ForkSpec): 0 | 1 | null {
+  if (row.treatmentArm === "waited" || row.treatmentArm === "other" || row.treatmentArm === "unassigned") {
+    return null;
+  }
+  if (row.chosenItemId === fork.candidateItemId || row.treatmentArm === "B") return 1;
+  if (row.chosenItemId === fork.defaultCoreItemId || row.treatmentArm === "A") return 0;
   if (row.treatment === 0 || row.treatment === 1) return row.treatment;
-  if (row.chosenItemId === fork.candidateItemId) return 1;
-  return 0;
+  return null;
+}
+
+function treatmentOf(row: DecisionCheckpointInput, fork: ForkSpec): 0 | 1 {
+  return pairwiseTreatment(row, fork) ?? 0;
+}
+
+function armExclusionReason(row: Pick<DecisionCheckpointInput, "treatmentArm">): string {
+  if (row.treatmentArm === "waited") return PAIRWISE_ARM_EXCLUSIONS.waited;
+  if (row.treatmentArm === "other") return PAIRWISE_ARM_EXCLUSIONS.other;
+  return PAIRWISE_ARM_EXCLUSIONS.unassigned;
 }
 
 function outcomeOf(row: DecisionCheckpointInput): number {
@@ -905,15 +954,21 @@ function unweightedDiff(records: AtoRecord[]): number {
   return mean(treated) - mean(control);
 }
 
-function tallyExclusions(rows: DecisionCheckpointInput[]): {
+function tallyExclusions(rows: DecisionCheckpointInput[], fork: ForkSpec): {
   counts: Record<string, number>;
   stratified: Record<string, number>;
 } {
   const counts: Record<string, number> = {};
   const stratified: Record<string, number> = {};
   for (const row of rows) {
-    if (row.eligible !== false) continue;
-    const reasons = row.exclusionReasons?.length ? row.exclusionReasons : ["ineligible"];
+    const reasons: string[] = [];
+    if (pairwiseTreatment(row, fork) === null) {
+      reasons.push(armExclusionReason(row));
+    } else if (row.eligible === false) {
+      reasons.push(...(row.exclusionReasons?.length ? row.exclusionReasons : ["ineligible"]));
+    } else {
+      continue;
+    }
     for (const reason of reasons) {
       counts[reason] = (counts[reason] ?? 0) + 1;
       const key = `${row.stratum ?? "unstratified"}:${reason}`;
@@ -923,13 +978,19 @@ function tallyExclusions(rows: DecisionCheckpointInput[]): {
   return { counts, stratified };
 }
 
+export function lobbyRankCoverageFraction(headcount: number): number {
+  if (!Number.isFinite(headcount) || headcount < 0) return 0;
+  return Math.min(1, headcount / LOBBY_RANK_HEADCOUNT);
+}
+
 function coverageOf(rows: DecisionCheckpointInput[]): number {
   if (rows.length === 0) return 0;
   const explicit = rows
     .map((row) => row.lobbyRankCoverage)
     .filter((value): value is number => Number.isFinite(value));
   if (explicit.length === rows.length) {
-    return explicit.reduce((sum, value) => sum + value, 0) / rows.length;
+    const mean = explicit.reduce((sum, value) => sum + value, 0) / rows.length;
+    return mean > 1 ? lobbyRankCoverageFraction(mean) : mean;
   }
   const ranked = rows.filter((row) => Number.isFinite(row.preMatchRank)).length;
   return ranked / rows.length;
@@ -1025,14 +1086,13 @@ function collectTrustFlags(input: {
 }
 
 function chooseMethodBadge(input: {
+  status: BuildEvidenceStatus;
   publishedQuality: boolean;
   patchShock?: PatchShockReceipt;
-  simulatorStatus: SimulatorComparisonSummary["status"];
 }): MethodBadge {
   const passingShock = input.patchShock?.passed === true;
-  if (input.publishedQuality && passingShock) return "patch-shock-validated";
-  if (input.publishedQuality) return "overlap-weighted-ato";
-  if (input.simulatorStatus === "compared") return "mechanistic-simulation";
+  if (input.status === "published" && input.publishedQuality && passingShock) return "patch-shock-validated";
+  if (input.status === "published" && input.publishedQuality) return "overlap-weighted-ato";
   return "observed-association";
 }
 
@@ -1154,7 +1214,7 @@ function latestFramePerMatch(frames: MinuteParityPointInput[]): MinuteParityPoin
   const byMatch = new Map<string, MinuteParityPointInput>();
   for (const frame of frames) {
     const previous = byMatch.get(frame.matchId);
-    if (!previous) byMatch.set(frame.matchId, frame);
+    if (!previous || frame.minute >= previous.minute) byMatch.set(frame.matchId, frame);
   }
   return [...byMatch.values()].sort((left, right) => left.matchId < right.matchId ? -1 : left.matchId > right.matchId ? 1 : 0);
 }
@@ -1217,7 +1277,7 @@ function publishedPatchShock(
   };
 }
 
-function extractedCheckpointToInput(
+export function extractedCheckpointToInput(
   row: ExtractedDecisionCheckpointRecord,
   framesByMatch: Map<string, ExtractedMinuteFrameRecord[]>,
   model: StateModelArtifact,
@@ -1225,11 +1285,14 @@ function extractedCheckpointToInput(
   const lagged = scoreLaggedValues(row, framesByMatch.get(row.matchId) ?? [], model);
   const rank = row.observedLobbyRank.observedLobbyRankIndex;
   const gold = row.preDecisionCovariates.currentGold;
+  const pairwise = row.treatmentArm === "A" || row.treatmentArm === "B";
   const chosenItemId = row.treatmentArm === "B"
     ? row.itemB
     : row.treatmentArm === "A"
       ? row.itemA
       : undefined;
+  const armExclusion = pairwise ? undefined : armExclusionReason({ treatmentArm: row.treatmentArm });
+  const teamId = optionalTeamId(row);
   return {
     matchId: row.matchId,
     puuid: row.puuid,
@@ -1238,8 +1301,10 @@ function extractedCheckpointToInput(
     patch: row.patch,
     timestampMs: row.timestampMs,
     minute: Math.round(row.timestampMs / MINUTE_MS),
-    treatment: row.treatmentArm === "B" ? 1 : 0,
+    ...(pairwise ? { treatment: (row.treatmentArm === "B" ? 1 : 0) as 0 | 1 } : {}),
+    treatmentArm: row.treatmentArm,
     ...(chosenItemId !== undefined ? { chosenItemId } : {}),
+    ...(teamId !== undefined ? { teamId } : {}),
     outcome: row.win,
     win: row.win,
     covariates: row.preDecisionCovariates,
@@ -1250,13 +1315,15 @@ function extractedCheckpointToInput(
     ...(Number.isFinite(rank) ? { nextMatchCovariates: { rank: rank as number }, preMatchRank: rank as number } : {}),
     ...(Number.isFinite(gold) ? { gold } : {}),
     stratum: `${row.split}:${row.patch}`,
-    eligible: row.eligible,
-    exclusionReasons: [...row.exclusionReasons],
-    lobbyRankCoverage: row.observedLobbyRank.lobbyRankCoverage,
+    eligible: row.eligible && pairwise,
+    exclusionReasons: armExclusion
+      ? [...row.exclusionReasons, armExclusion]
+      : [...row.exclusionReasons],
+    lobbyRankCoverage: lobbyRankCoverageFraction(row.observedLobbyRank.lobbyRankCoverage),
   };
 }
 
-function scoreLaggedValues(
+export function scoreLaggedValues(
   row: ExtractedDecisionCheckpointRecord,
   matchFrames: readonly ExtractedMinuteFrameRecord[],
   model: StateModelArtifact,
@@ -1270,21 +1337,60 @@ function scoreLaggedValues(
   const tMinus = Math.round(laggedMs / MINUTE_MS);
   const atDecision = matchFrames.find((frame) => frame.minute === tMinus);
   const lagged10 = matchFrames.find((frame) => frame.minute === tMinus - 10);
-  if (!atDecision || !lagged10) return {};
+  if (!lagged10) return {};
+  const laggedFrame = perspectiveFrame(lagged10, row);
+  const valueLagged10 = scoreStateModel(model, laggedFrame);
   return {
-    valueAtDecision: scoreStateModel(model, perspectiveFrame(atDecision, row)),
-    valueLagged10: scoreStateModel(model, perspectiveFrame(lagged10, row)),
-    laggedCovariates: { ...row.preDecisionCovariates },
+    ...(atDecision
+      ? { valueAtDecision: scoreStateModel(model, perspectiveFrame(atDecision, row)) }
+      : {}),
+    valueLagged10,
+    laggedCovariates: laggedCovariatesFromMinuteFrame(laggedFrame, valueLagged10),
   };
+}
+
+export function laggedCovariatesFromMinuteFrame(
+  frame: ExtractedMinuteFrameRecord,
+  valueLagged10: number,
+): Record<string, number> {
+  const covariates: Record<string, number> = {
+    teamGoldDiff: frame.teamGoldDiff,
+    minute: frame.minute,
+    attackDamageDiff: frame.attackDamageDiff,
+    abilityPowerDiff: frame.abilityPowerDiff,
+    armorDiff: frame.armorDiff,
+    magicResistDiff: frame.magicResistDiff,
+    maxHealthDiff: frame.maxHealthDiff,
+    abilityHasteDiff: frame.abilityHasteDiff,
+    valueLagged10,
+  };
+  const rank = frame.observedLobbyRank.observedLobbyRankIndex;
+  if (Number.isFinite(rank)) covariates.lobbyRankIndex = rank as number;
+  for (const role of ROLE_ORDER) {
+    const diff = frame.roles[role];
+    covariates[`${role}_totalGold`] = diff.totalGold;
+    covariates[`${role}_xp`] = diff.xp;
+    covariates[`${role}_level`] = diff.level;
+  }
+  return covariates;
+}
+
+function optionalTeamId(row: ExtractedDecisionCheckpointRecord): number | undefined {
+  const teamId = (row as ExtractedDecisionCheckpointRecord & { teamId?: number }).teamId;
+  return teamId === BLUE_TEAM || teamId === RED_TEAM ? teamId : undefined;
 }
 
 function perspectiveFrame(
   frame: ExtractedMinuteFrameRecord,
   row: ExtractedDecisionCheckpointRecord,
 ): ExtractedMinuteFrameRecord {
-  const playerWon = row.win === 1;
-  const blueWon = frame.y >= 0.5;
-  if (playerWon === blueWon) return frame;
+  const teamId = optionalTeamId(row);
+  const playerIsBlue = teamId === BLUE_TEAM
+    ? true
+    : teamId === RED_TEAM
+      ? false
+      : (row.win === 1) === (frame.y >= 0.5);
+  if (playerIsBlue) return frame;
   return {
     ...swapTeamPerspective(frame),
     patch: frame.patch,
@@ -1292,6 +1398,25 @@ function perspectiveFrame(
     split: frame.split,
     observedLobbyRank: frame.observedLobbyRank,
     samplingRegime: frame.samplingRegime,
+  };
+}
+
+function selectEvaluationSample(
+  inputs: ExtractedEvaluationInputs,
+  evaluationSample: EvaluateBuildOptions["evaluationSample"],
+): {
+  frames: ExtractedMinuteFrameRecord[];
+  checkpoints: ExtractedDecisionCheckpointRecord[];
+  pooled: boolean;
+} {
+  const pooled = evaluationSample === "pooled-in-patch";
+  const allowed: ReadonlySet<DatasetSplit> = pooled
+    ? new Set(["train", "calibrate", "test"])
+    : new Set(["test"]);
+  return {
+    frames: inputs.frames.filter((row) => allowed.has(row.split)),
+    checkpoints: inputs.checkpoints.filter((row) => allowed.has(row.split)),
+    pooled,
   };
 }
 

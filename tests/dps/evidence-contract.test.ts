@@ -4,6 +4,7 @@ import {
   createAwaitingEvidenceState,
   DEFAULT_NON_CAUSAL_DISCLAIMER,
   parseBuildEvidenceArtifact,
+  REQUIRED_FALSIFICATION_GATES,
   type BuildEvidenceArtifact,
 } from "../../src/domains/dps/evidence-contract.ts";
 
@@ -42,10 +43,11 @@ function validArtifact(): BuildEvidenceArtifact {
       balancePassed: true,
       exclusionCounts: { "pre-fork death": 120, "unequal gold": 80 },
     },
-    falsification: [
-      { name: "label-permutation", status: "passed", detail: "p=0.41" },
-      { name: "cost-delay-null", status: "passed", detail: "null holds" },
-    ],
+    falsification: REQUIRED_FALSIFICATION_GATES.map((name) => ({
+      name,
+      status: "passed" as const,
+      detail: `${name} passed`,
+    })),
     trustFlags: [
       {
         code: "overlap-thin-tail",
@@ -160,6 +162,44 @@ describe("parseBuildEvidenceArtifact", () => {
     });
     expect(parsed.methodBadge).toBe("patch-shock-validated");
     expect(parsed.patchShockReceipt).toEqual({ validated: true, sourcePatches: ["26.17", "26.18"] });
+  });
+
+  test("rejects published artifacts with empty falsification", () => {
+    expect(() => parseMutated((value) => { value.falsification = []; })).toThrow(
+      /published artifacts require all six falsification gates to be present and passed/,
+    );
+  });
+
+  test("rejects empty gold-parity cells that emit a finite 0% win probability", () => {
+    expect(() =>
+      parseMutated((value) => {
+        value.survivalScaling!.points.push({
+          minute: 20,
+          parityWinProb: 0,
+          ci95: [0, 0],
+          gamesReachingMinute: 1,
+          gamesInParityBand: 0,
+          empiricalEndHazard: 0,
+        });
+      }),
+    ).toThrow(/empty parity cells must emit null win probability and ci95/);
+  });
+
+  test("parses empty gold-parity cells when win probability and ci95 are null", () => {
+    const parsed = parseMutated((value) => {
+      value.survivalScaling!.points.push({
+        minute: 20,
+        parityWinProb: null,
+        ci95: null,
+        gamesReachingMinute: 1,
+        gamesInParityBand: 0,
+        empiricalEndHazard: 0,
+      });
+    });
+    const empty = parsed.survivalScaling!.points.find((point) => point.minute === 20);
+    expect(empty?.gamesInParityBand).toBe(0);
+    expect(empty?.parityWinProb).toBeNull();
+    expect(empty?.ci95).toBeNull();
   });
 
   test("rejects published artifacts that carry blocker flags or failed gates", () => {
