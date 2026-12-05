@@ -1,0 +1,1067 @@
+import type {
+  ChampionStatsFrame,
+  ParticipantFrame,
+  RiotTimeline,
+  TimelineFrame,
+} from "../../src/domains/dps/observation-types.ts";
+
+/** Riot Summoner's Rift coordinate bound used by the anti-diagonal team-swap map. */
+export const SUMMONERS_RIFT_MAP_MAX = 14870;
+
+export const SR_LANDMARKS = {
+  blueNexus: { x: 400, y: 400 },
+  redNexus: { x: 14400, y: 14400 },
+  dragonPit: { x: 9866, y: 4414 },
+  baronPit: { x: 5007, y: 10471 },
+} as const;
+
+export const ROLE_ORDER = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"] as const;
+export type RoleName = (typeof ROLE_ORDER)[number];
+
+const BLUE_TEAM = 100;
+const RED_TEAM = 200;
+const MINUTE_MS = 60_000;
+const INHIB_RESPAWN_MS = 300_000;
+const DEFAULT_PIT_RADIUS = 2000;
+const DEFAULT_BASE_RADIUS = 2500;
+const DEFAULT_WARD_WINDOW_MS = 180_000;
+const PROB_EPS = 1e-15;
+
+export interface TimelineV5ParticipantFrame extends ParticipantFrame {
+  xp?: number;
+  minionsKilled?: number;
+  jungleMinionsKilled?: number;
+  position?: { x: number; y: number };
+  championStats: ChampionStatsFrame & {
+    abilityHaste?: number;
+    cooldownReduction?: number;
+  };
+}
+
+export interface TimelineV5Event {
+  type: string;
+  timestamp: number;
+  participantId?: number;
+  killerId?: number;
+  victimId?: number;
+  assistingParticipantIds?: number[];
+  teamId?: number;
+  buildingType?: string;
+  towerType?: string;
+  laneType?: string;
+  monsterType?: string;
+  monsterSubType?: string;
+  creatorId?: number;
+  wardType?: string;
+}
+
+export interface TimelineV5Frame {
+  timestamp: number;
+  participantFrames: Record<string, TimelineV5ParticipantFrame | ParticipantFrame>;
+  events: TimelineV5Event[];
+}
+
+export interface TimelineV5 {
+  metadata?: { matchId?: string };
+  info: { frames: TimelineV5Frame[] | TimelineFrame[]; frameInterval?: number };
+}
+
+export interface MatchV5Participant {
+  participantId: number;
+  puuid?: string;
+  teamId: number;
+  teamPosition?: string;
+  individualPosition?: string;
+  lane?: string;
+  win?: boolean;
+  gameEndedInEarlySurrender?: boolean;
+}
+
+export interface MatchV5 {
+  metadata?: { matchId?: string };
+  info: {
+    queueId?: number;
+    mapId?: number;
+    gameDuration?: number;
+    gameEndedInEarlySurrender?: boolean;
+    participants: MatchV5Participant[];
+    teams?: Array<{ teamId: number; win?: boolean | string; earlySurrender?: boolean }>;
+  };
+}
+
+export interface RoleDiff {
+  totalGold: number;
+  itemizedGold: number;
+  currentGold: number;
+  xp: number;
+  level: number;
+  cs: number;
+  ultSpike6: number;
+  ultSpike11: number;
+  ultSpike16: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+}
+
+export interface MinuteStateFrame {
+  matchId: string;
+  minute: number;
+  side: 0 | 1;
+  inverseMatchLengthWeight: number;
+  y: number;
+  teamGoldDiff: number;
+  roles: Record<RoleName, RoleDiff>;
+  attackDamageDiff: number;
+  abilityPowerDiff: number;
+  armorDiff: number;
+  magicResistDiff: number;
+  maxHealthDiff: number;
+  abilityHasteDiff: number;
+  top1CarryGoldShareDiff: number;
+  top2CarryGoldShareDiff: number;
+  carryVsSupportGoldLeadDiff: number;
+  dragonPitBlueCount: number;
+  dragonPitRedCount: number;
+  baronPitBlueCount: number;
+  baronPitRedCount: number;
+  inBaseBlueCount: number;
+  inBaseRedCount: number;
+  meanDistanceToEnemyNexusDiff: number;
+  blueMeanX: number;
+  blueMeanY: number;
+  redMeanX: number;
+  redMeanY: number;
+  platesTakenBlue: number;
+  platesTakenRed: number;
+  platesTakenDiff: number;
+  outerTurretsBlue: number;
+  outerTurretsRed: number;
+  outerTurretsDiff: number;
+  innerTurretsBlue: number;
+  innerTurretsRed: number;
+  innerTurretsDiff: number;
+  inhibTurretsBlue: number;
+  inhibTurretsRed: number;
+  inhibTurretsDiff: number;
+  nexusTurretsBlue: number;
+  nexusTurretsRed: number;
+  nexusTurretsDiff: number;
+  inhibsDownBlue: number;
+  inhibsDownRed: number;
+  inhibsDownDiff: number;
+  dragonKillsBlue: number;
+  dragonKillsRed: number;
+  dragonKillsDiff: number;
+  soulPointsBlue: number;
+  soulPointsRed: number;
+  soulPointsDiff: number;
+  soulOwner: -1 | 0 | 1;
+  voidgrubsBlue: number;
+  voidgrubsRed: number;
+  voidgrubsDiff: number;
+  heraldBlue: number;
+  heraldRed: number;
+  heraldDiff: number;
+  baronBlue: number;
+  baronRed: number;
+  baronDiff: number;
+  elderBlue: number;
+  elderRed: number;
+  elderDiff: number;
+  wardPlacedDiff: number;
+  wardKilledDiff: number;
+}
+
+export interface ExtractMinuteStateOptions {
+  pitRadius?: number;
+  baseRadius?: number;
+  wardWindowMs?: number;
+}
+
+export interface CalibrationRow {
+  y: number;
+  p: number;
+  minute: number;
+  goldDiff?: number;
+  weight?: number;
+}
+
+export interface MetricSummary {
+  logLoss: number;
+  brier: number;
+  ece: number;
+  n: number;
+}
+
+export interface CalibrationSlice extends MetricSummary {
+  minuteBucket: string;
+  goldDiffBucket: string;
+}
+
+export interface CalibrationReport {
+  overall: MetricSummary;
+  slices: CalibrationSlice[];
+}
+
+export interface SmoothMinuteCalibrator {
+  degree: number;
+  intercept: number[];
+  slope: number[];
+  minuteShift: number;
+  minuteScale: number;
+}
+
+export interface FitCalibratorOptions {
+  degree?: number;
+  lambda?: number;
+}
+
+/**
+ * Anti-diagonal reflection across x + y = c. Point reflection (c - x, c - y)
+ * swaps Dragon pit with Baron pit; this map keeps each pit on its own side.
+ */
+export function mirrorSrCoordinate(x: number, y: number): { x: number; y: number } {
+  const c = SUMMONERS_RIFT_MAP_MAX;
+  return { x: c - y, y: c - x };
+}
+
+export function extractMinuteStateFrames(
+  match: MatchV5,
+  timeline: TimelineV5 | RiotTimeline,
+  options: ExtractMinuteStateOptions = {},
+): MinuteStateFrame[] {
+  if (!isEligibleMatch(match)) return [];
+  const frames = [...(timeline.info?.frames ?? [])].sort(
+    (left, right) => left.timestamp - right.timestamp,
+  );
+  if (frames.length < 2) return [];
+  const withoutTerminal = frames.slice(0, -1);
+  const retained = withoutTerminal.filter((frame) => {
+    if (frame.timestamp % MINUTE_MS !== 0) return false;
+    return frame.timestamp / MINUTE_MS >= 2;
+  });
+  if (retained.length === 0) return [];
+
+  const matchId = timeline.metadata?.matchId ?? match.metadata?.matchId ?? "";
+  const y = blueWon(match);
+  const participants = match.info.participants;
+  const teamByParticipant = new Map<number, number>();
+  const roleByParticipant = new Map<number, RoleName>();
+  for (const participant of participants) {
+    teamByParticipant.set(participant.participantId, participant.teamId);
+    const role = normalizeRole(participant.teamPosition || participant.individualPosition || participant.lane);
+    if (role) roleByParticipant.set(participant.participantId, role);
+  }
+
+  const events = frames
+    .flatMap((frame) => frame.events ?? [])
+    .map((event) => event as TimelineV5Event)
+    .sort((left, right) => left.timestamp - right.timestamp);
+
+  const pitRadius = options.pitRadius ?? DEFAULT_PIT_RADIUS;
+  const baseRadius = options.baseRadius ?? DEFAULT_BASE_RADIUS;
+  const wardWindowMs = options.wardWindowMs ?? DEFAULT_WARD_WINDOW_MS;
+  const weight = 1 / retained.length;
+
+  return retained.map((frame) =>
+    extractFrame({
+      frame: frame as TimelineV5Frame,
+      matchId,
+      y,
+      inverseMatchLengthWeight: weight,
+      teamByParticipant,
+      roleByParticipant,
+      events,
+      pitRadius,
+      baseRadius,
+      wardWindowMs,
+    }),
+  );
+}
+
+export function swapTeamPerspective(frame: MinuteStateFrame): MinuteStateFrame {
+  const swappedRoles = Object.fromEntries(
+    ROLE_ORDER.map((role) => [role, negateRole(frame.roles[role])]),
+  ) as Record<RoleName, RoleDiff>;
+  const mirroredBlue = mirrorPoint(frame.blueMeanX, frame.blueMeanY);
+  const mirroredRed = mirrorPoint(frame.redMeanX, frame.redMeanY);
+  return {
+    ...frame,
+    side: frame.side === 1 ? 0 : 1,
+    y: 1 - frame.y,
+    teamGoldDiff: -frame.teamGoldDiff,
+    roles: swappedRoles,
+    attackDamageDiff: -frame.attackDamageDiff,
+    abilityPowerDiff: -frame.abilityPowerDiff,
+    armorDiff: -frame.armorDiff,
+    magicResistDiff: -frame.magicResistDiff,
+    maxHealthDiff: -frame.maxHealthDiff,
+    abilityHasteDiff: -frame.abilityHasteDiff,
+    top1CarryGoldShareDiff: -frame.top1CarryGoldShareDiff,
+    top2CarryGoldShareDiff: -frame.top2CarryGoldShareDiff,
+    carryVsSupportGoldLeadDiff: -frame.carryVsSupportGoldLeadDiff,
+    dragonPitBlueCount: frame.dragonPitRedCount,
+    dragonPitRedCount: frame.dragonPitBlueCount,
+    baronPitBlueCount: frame.baronPitRedCount,
+    baronPitRedCount: frame.baronPitBlueCount,
+    inBaseBlueCount: frame.inBaseRedCount,
+    inBaseRedCount: frame.inBaseBlueCount,
+    meanDistanceToEnemyNexusDiff: -frame.meanDistanceToEnemyNexusDiff,
+    blueMeanX: mirroredRed.x,
+    blueMeanY: mirroredRed.y,
+    redMeanX: mirroredBlue.x,
+    redMeanY: mirroredBlue.y,
+    platesTakenBlue: frame.platesTakenRed,
+    platesTakenRed: frame.platesTakenBlue,
+    platesTakenDiff: -frame.platesTakenDiff,
+    outerTurretsBlue: frame.outerTurretsRed,
+    outerTurretsRed: frame.outerTurretsBlue,
+    outerTurretsDiff: -frame.outerTurretsDiff,
+    innerTurretsBlue: frame.innerTurretsRed,
+    innerTurretsRed: frame.innerTurretsBlue,
+    innerTurretsDiff: -frame.innerTurretsDiff,
+    inhibTurretsBlue: frame.inhibTurretsRed,
+    inhibTurretsRed: frame.inhibTurretsBlue,
+    inhibTurretsDiff: -frame.inhibTurretsDiff,
+    nexusTurretsBlue: frame.nexusTurretsRed,
+    nexusTurretsRed: frame.nexusTurretsBlue,
+    nexusTurretsDiff: -frame.nexusTurretsDiff,
+    inhibsDownBlue: frame.inhibsDownRed,
+    inhibsDownRed: frame.inhibsDownBlue,
+    inhibsDownDiff: -frame.inhibsDownDiff,
+    dragonKillsBlue: frame.dragonKillsRed,
+    dragonKillsRed: frame.dragonKillsBlue,
+    dragonKillsDiff: -frame.dragonKillsDiff,
+    soulPointsBlue: frame.soulPointsRed,
+    soulPointsRed: frame.soulPointsBlue,
+    soulPointsDiff: -frame.soulPointsDiff,
+    soulOwner: (frame.soulOwner === 0 ? 0 : -frame.soulOwner) as -1 | 0 | 1,
+    voidgrubsBlue: frame.voidgrubsRed,
+    voidgrubsRed: frame.voidgrubsBlue,
+    voidgrubsDiff: -frame.voidgrubsDiff,
+    heraldBlue: frame.heraldRed,
+    heraldRed: frame.heraldBlue,
+    heraldDiff: -frame.heraldDiff,
+    baronBlue: frame.baronRed,
+    baronRed: frame.baronBlue,
+    baronDiff: -frame.baronDiff,
+    elderBlue: frame.elderRed,
+    elderRed: frame.elderBlue,
+    elderDiff: -frame.elderDiff,
+    wardPlacedDiff: -frame.wardPlacedDiff,
+    wardKilledDiff: -frame.wardKilledDiff,
+  };
+}
+
+export function predictAntisymmetric(
+  predictFn: (frame: MinuteStateFrame) => number,
+  frame: MinuteStateFrame,
+): number {
+  return 0.5 * (predictFn(frame) + 1 - predictFn(swapTeamPerspective(frame)));
+}
+
+export function evaluateCalibrationSlices(rows: CalibrationRow[]): CalibrationReport {
+  const overall = summarizeMetrics(rows);
+  const groups = new Map<string, CalibrationRow[]>();
+  for (const row of rows) {
+    const key = `${minuteBucket(row.minute)}|${goldDiffBucket(row.goldDiff ?? 0)}`;
+    const list = groups.get(key) ?? [];
+    list.push(row);
+    groups.set(key, list);
+  }
+  const slices = [...groups.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([key, group]) => {
+      const [minute, gold] = key.split("|");
+      return {
+        minuteBucket: minute ?? "unknown",
+        goldDiffBucket: gold ?? "unknown",
+        ...summarizeMetrics(group),
+      };
+    });
+  return { overall, slices };
+}
+
+export function fitSmoothMinuteCalibrator(
+  rows: CalibrationRow[],
+  options: FitCalibratorOptions = {},
+): SmoothMinuteCalibrator {
+  const degree = options.degree ?? 3;
+  const lambda = options.lambda ?? 1;
+  const minuteShift = 15;
+  const minuteScale = 10;
+  const intercept = new Array(degree + 1).fill(0);
+  const slope = new Array(degree + 1).fill(0);
+  slope[0] = 1;
+  const identity = { degree, intercept, slope, minuteShift, minuteScale };
+  if (rows.length < 8) return identity;
+
+  const features: number[][] = [];
+  const y: number[] = [];
+  for (const row of rows) {
+    const basis = minuteBasis(row.minute, degree, minuteShift, minuteScale);
+    const logitP = logit(clipProb(row.p));
+    features.push([...basis, ...basis.map((value) => value * logitP)]);
+    y.push(row.y);
+  }
+  const weights = fitLogistic(features, y, lambda);
+  if (!weights) return identity;
+  return {
+    degree,
+    intercept: weights.slice(0, degree + 1),
+    slope: weights.slice(degree + 1),
+    minuteShift,
+    minuteScale,
+  };
+}
+
+export function applySmoothMinuteCalibrator(
+  calibrator: SmoothMinuteCalibrator,
+  p: number,
+  minute: number,
+): number {
+  const basis = minuteBasis(minute, calibrator.degree, calibrator.minuteShift, calibrator.minuteScale);
+  let intercept = 0;
+  let slope = 0;
+  for (let i = 0; i < basis.length; i++) {
+    intercept += (calibrator.intercept[i] ?? 0) * basis[i]!;
+    slope += (calibrator.slope[i] ?? 0) * basis[i]!;
+  }
+  return sigmoid(intercept + slope * logit(clipProb(p)));
+}
+
+function extractFrame(input: {
+  frame: TimelineV5Frame;
+  matchId: string;
+  y: number;
+  inverseMatchLengthWeight: number;
+  teamByParticipant: Map<number, number>;
+  roleByParticipant: Map<number, RoleName>;
+  events: TimelineV5Event[];
+  pitRadius: number;
+  baseRadius: number;
+  wardWindowMs: number;
+}): MinuteStateFrame {
+  const minute = input.frame.timestamp / MINUTE_MS;
+  const bluePlayers: PlayerSnapshot[] = [];
+  const redPlayers: PlayerSnapshot[] = [];
+  for (const [key, raw] of Object.entries(input.frame.participantFrames ?? {})) {
+    const snapshot = snapshotPlayer(
+      Number(key),
+      raw as TimelineV5ParticipantFrame,
+      input.teamByParticipant,
+      input.roleByParticipant,
+    );
+    if (!snapshot) continue;
+    if (snapshot.teamId === BLUE_TEAM) bluePlayers.push(snapshot);
+    else if (snapshot.teamId === RED_TEAM) redPlayers.push(snapshot);
+  }
+
+  const eventsToNow = input.events.filter((event) => event.timestamp <= input.frame.timestamp);
+  const kda = accumulateKda(eventsToNow);
+  const roles = Object.fromEntries(
+    ROLE_ORDER.map((role) => [
+      role,
+      roleDiffFor(
+        bluePlayers.find((player) => player.role === role),
+        redPlayers.find((player) => player.role === role),
+        kda,
+      ),
+    ]),
+  ) as Record<RoleName, RoleDiff>;
+
+  const combat = combatDiff(bluePlayers, redPlayers);
+  const gold = goldConcentration(bluePlayers, redPlayers);
+  const spatial = spatialFeatures(bluePlayers, redPlayers, input.pitRadius, input.baseRadius);
+  const objectives = objectiveState(eventsToNow, input.frame.timestamp, input.teamByParticipant);
+  const wards = wardDifferentials(
+    eventsToNow,
+    input.frame.timestamp,
+    input.wardWindowMs,
+    input.teamByParticipant,
+  );
+  const teamGoldDiff = ROLE_ORDER.reduce((sum, role) => sum + roles[role].totalGold, 0);
+
+  return {
+    matchId: input.matchId,
+    minute,
+    side: 1,
+    inverseMatchLengthWeight: input.inverseMatchLengthWeight,
+    y: input.y,
+    teamGoldDiff,
+    roles,
+    ...combat,
+    ...gold,
+    ...spatial,
+    ...objectives,
+    ...wards,
+  };
+}
+
+interface PlayerSnapshot {
+  participantId: number;
+  teamId: number;
+  role: RoleName | undefined;
+  totalGold: number;
+  currentGold: number;
+  itemizedGold: number;
+  xp: number;
+  level: number;
+  cs: number;
+  x: number;
+  y: number;
+  attackDamage: number;
+  abilityPower: number;
+  armor: number;
+  magicResist: number;
+  maxHealth: number;
+  abilityHaste: number;
+}
+
+function snapshotPlayer(
+  participantId: number,
+  frame: TimelineV5ParticipantFrame,
+  teamByParticipant: Map<number, number>,
+  roleByParticipant: Map<number, RoleName>,
+): PlayerSnapshot | undefined {
+  const id = num(frame.participantId, participantId);
+  const teamId = teamByParticipant.get(id);
+  if (teamId !== BLUE_TEAM && teamId !== RED_TEAM) return undefined;
+  const stats = frame.championStats ?? { healthMax: 0, armor: 0, magicResist: 0 };
+  const totalGold = num(frame.totalGold);
+  const currentGold = num(frame.currentGold);
+  return {
+    participantId: id,
+    teamId,
+    role: roleByParticipant.get(id),
+    totalGold,
+    currentGold,
+    itemizedGold: totalGold - currentGold,
+    xp: num(frame.xp),
+    level: num(frame.level),
+    cs: num(frame.minionsKilled) + num(frame.jungleMinionsKilled),
+    x: num(frame.position?.x),
+    y: num(frame.position?.y),
+    attackDamage: num(stats.attackDamage),
+    abilityPower: num(stats.abilityPower),
+    armor: num(stats.armor),
+    magicResist: num(stats.magicResist),
+    maxHealth: num(stats.healthMax),
+    abilityHaste: num(stats.abilityHaste, num(stats.cooldownReduction)),
+  };
+}
+
+function roleDiffFor(
+  blue: PlayerSnapshot | undefined,
+  red: PlayerSnapshot | undefined,
+  kda: Map<number, { kills: number; deaths: number; assists: number }>,
+): RoleDiff {
+  const blueKda = kda.get(blue?.participantId ?? -1) ?? { kills: 0, deaths: 0, assists: 0 };
+  const redKda = kda.get(red?.participantId ?? -1) ?? { kills: 0, deaths: 0, assists: 0 };
+  return {
+    totalGold: num(blue?.totalGold) - num(red?.totalGold),
+    itemizedGold: num(blue?.itemizedGold) - num(red?.itemizedGold),
+    currentGold: num(blue?.currentGold) - num(red?.currentGold),
+    xp: num(blue?.xp) - num(red?.xp),
+    level: num(blue?.level) - num(red?.level),
+    cs: num(blue?.cs) - num(red?.cs),
+    ultSpike6: spike(blue?.level, 6) - spike(red?.level, 6),
+    ultSpike11: spike(blue?.level, 11) - spike(red?.level, 11),
+    ultSpike16: spike(blue?.level, 16) - spike(red?.level, 16),
+    kills: blueKda.kills - redKda.kills,
+    deaths: blueKda.deaths - redKda.deaths,
+    assists: blueKda.assists - redKda.assists,
+  };
+}
+
+function combatDiff(blue: PlayerSnapshot[], red: PlayerSnapshot[]) {
+  const sum = (players: PlayerSnapshot[], key: keyof PlayerSnapshot) =>
+    players.reduce((total, player) => total + num(player[key] as number), 0);
+  return {
+    attackDamageDiff: sum(blue, "attackDamage") - sum(red, "attackDamage"),
+    abilityPowerDiff: sum(blue, "abilityPower") - sum(red, "abilityPower"),
+    armorDiff: sum(blue, "armor") - sum(red, "armor"),
+    magicResistDiff: sum(blue, "magicResist") - sum(red, "magicResist"),
+    maxHealthDiff: sum(blue, "maxHealth") - sum(red, "maxHealth"),
+    abilityHasteDiff: sum(blue, "abilityHaste") - sum(red, "abilityHaste"),
+  };
+}
+
+function goldConcentration(blue: PlayerSnapshot[], red: PlayerSnapshot[]) {
+  return {
+    top1CarryGoldShareDiff: topShare(blue, 1) - topShare(red, 1),
+    top2CarryGoldShareDiff: topShare(blue, 2) - topShare(red, 2),
+    carryVsSupportGoldLeadDiff:
+      carrySupportLead(blue) - carrySupportLead(red),
+  };
+}
+
+function spatialFeatures(
+  blue: PlayerSnapshot[],
+  red: PlayerSnapshot[],
+  pitRadius: number,
+  baseRadius: number,
+) {
+  const near = (
+    players: PlayerSnapshot[],
+    landmark: { x: number; y: number },
+    radius: number,
+  ) => players.filter((player) => hypot(player.x, player.y, landmark.x, landmark.y) <= radius).length;
+  const meanDist = (players: PlayerSnapshot[], landmark: { x: number; y: number }) => {
+    if (players.length === 0) return 0;
+    return (
+      players.reduce((sum, player) => sum + hypot(player.x, player.y, landmark.x, landmark.y), 0) /
+      players.length
+    );
+  };
+  const centroid = (players: PlayerSnapshot[]) => {
+    if (players.length === 0) return { x: 0, y: 0 };
+    return {
+      x: players.reduce((sum, player) => sum + player.x, 0) / players.length,
+      y: players.reduce((sum, player) => sum + player.y, 0) / players.length,
+    };
+  };
+  const blueMean = centroid(blue);
+  const redMean = centroid(red);
+  return {
+    dragonPitBlueCount: near(blue, SR_LANDMARKS.dragonPit, pitRadius),
+    dragonPitRedCount: near(red, SR_LANDMARKS.dragonPit, pitRadius),
+    baronPitBlueCount: near(blue, SR_LANDMARKS.baronPit, pitRadius),
+    baronPitRedCount: near(red, SR_LANDMARKS.baronPit, pitRadius),
+    inBaseBlueCount: near(blue, SR_LANDMARKS.blueNexus, baseRadius),
+    inBaseRedCount: near(red, SR_LANDMARKS.redNexus, baseRadius),
+    meanDistanceToEnemyNexusDiff:
+      meanDist(blue, SR_LANDMARKS.redNexus) - meanDist(red, SR_LANDMARKS.blueNexus),
+    blueMeanX: blueMean.x,
+    blueMeanY: blueMean.y,
+    redMeanX: redMean.x,
+    redMeanY: redMean.y,
+  };
+}
+
+function objectiveState(
+  events: TimelineV5Event[],
+  timestamp: number,
+  teamByParticipant: Map<number, number>,
+) {
+  let platesBlue = 0;
+  let platesRed = 0;
+  let outerBlue = 0;
+  let outerRed = 0;
+  let innerBlue = 0;
+  let innerRed = 0;
+  let inhibTurretBlue = 0;
+  let inhibTurretRed = 0;
+  let nexusTurretBlue = 0;
+  let nexusTurretRed = 0;
+  let dragonBlue = 0;
+  let dragonRed = 0;
+  let voidBlue = 0;
+  let voidRed = 0;
+  let heraldBlue = 0;
+  let heraldRed = 0;
+  let baronBlue = 0;
+  let baronRed = 0;
+  let elderBlue = 0;
+  let elderRed = 0;
+  const inhibKills: Array<{ teamId: number; lane: string; timestamp: number }> = [];
+
+  for (const event of events) {
+    const killerTeam = teamOf(event.killerId, teamByParticipant);
+    if (event.type === "TURRET_PLATE_DESTROYED") {
+      if (event.teamId === BLUE_TEAM) platesRed += 1;
+      else if (event.teamId === RED_TEAM) platesBlue += 1;
+      continue;
+    }
+    if (event.type === "BUILDING_KILL") {
+      const victim = event.teamId;
+      const takerIsBlue = victim === RED_TEAM;
+      if (event.buildingType === "INHIBITOR_BUILDING") {
+        inhibKills.push({
+          teamId: victim ?? 0,
+          lane: event.laneType ?? "UNKNOWN",
+          timestamp: event.timestamp,
+        });
+        continue;
+      }
+      if (event.buildingType !== "TOWER_BUILDING") continue;
+      const bump = (blue: number, red: number) =>
+        takerIsBlue ? { blue: blue + 1, red } : victim === BLUE_TEAM ? { blue, red: red + 1 } : { blue, red };
+      if (event.towerType === "OUTER_TURRET") {
+        const next = bump(outerBlue, outerRed);
+        outerBlue = next.blue;
+        outerRed = next.red;
+      } else if (event.towerType === "INNER_TURRET") {
+        const next = bump(innerBlue, innerRed);
+        innerBlue = next.blue;
+        innerRed = next.red;
+      } else if (event.towerType === "BASE_TURRET") {
+        const next = bump(inhibTurretBlue, inhibTurretRed);
+        inhibTurretBlue = next.blue;
+        inhibTurretRed = next.red;
+      } else if (event.towerType === "NEXUS_TURRET") {
+        const next = bump(nexusTurretBlue, nexusTurretRed);
+        nexusTurretBlue = next.blue;
+        nexusTurretRed = next.red;
+      }
+      continue;
+    }
+    if (event.type !== "ELITE_MONSTER_KILL") continue;
+    const takerBlue = killerTeam === BLUE_TEAM;
+    const takerRed = killerTeam === RED_TEAM;
+    const monster = event.monsterType ?? "";
+    const sub = event.monsterSubType ?? "";
+    const elder = monster === "ELDER_DRAGON" || sub === "ELDER_DRAGON";
+    if (elder) {
+      if (takerBlue) elderBlue += 1;
+      else if (takerRed) elderRed += 1;
+    } else if (monster === "DRAGON") {
+      if (takerBlue) dragonBlue += 1;
+      else if (takerRed) dragonRed += 1;
+    } else if (monster === "HORDE" || monster === "VOIDGRUB") {
+      if (takerBlue) voidBlue += 1;
+      else if (takerRed) voidRed += 1;
+    } else if (monster === "RIFTHERALD") {
+      if (takerBlue) heraldBlue += 1;
+      else if (takerRed) heraldRed += 1;
+    } else if (monster === "BARON_NASHOR") {
+      if (takerBlue) baronBlue += 1;
+      else if (takerRed) baronRed += 1;
+    }
+  }
+
+  const inhibsDownBlue = activeInhibsDown(inhibKills, BLUE_TEAM, timestamp);
+  const inhibsDownRed = activeInhibsDown(inhibKills, RED_TEAM, timestamp);
+  const soulPointsBlue = Math.min(4, dragonBlue);
+  const soulPointsRed = Math.min(4, dragonRed);
+  const soulOwner: -1 | 0 | 1 = dragonBlue >= 4 ? 1 : dragonRed >= 4 ? -1 : 0;
+
+  return {
+    platesTakenBlue: platesBlue,
+    platesTakenRed: platesRed,
+    platesTakenDiff: platesBlue - platesRed,
+    outerTurretsBlue: outerBlue,
+    outerTurretsRed: outerRed,
+    outerTurretsDiff: outerBlue - outerRed,
+    innerTurretsBlue: innerBlue,
+    innerTurretsRed: innerRed,
+    innerTurretsDiff: innerBlue - innerRed,
+    inhibTurretsBlue: inhibTurretBlue,
+    inhibTurretsRed: inhibTurretRed,
+    inhibTurretsDiff: inhibTurretBlue - inhibTurretRed,
+    nexusTurretsBlue: nexusTurretBlue,
+    nexusTurretsRed: nexusTurretRed,
+    nexusTurretsDiff: nexusTurretBlue - nexusTurretRed,
+    inhibsDownBlue,
+    inhibsDownRed,
+    inhibsDownDiff: inhibsDownBlue - inhibsDownRed,
+    dragonKillsBlue: dragonBlue,
+    dragonKillsRed: dragonRed,
+    dragonKillsDiff: dragonBlue - dragonRed,
+    soulPointsBlue,
+    soulPointsRed,
+    soulPointsDiff: soulPointsBlue - soulPointsRed,
+    soulOwner,
+    voidgrubsBlue: voidBlue,
+    voidgrubsRed: voidRed,
+    voidgrubsDiff: voidBlue - voidRed,
+    heraldBlue,
+    heraldRed,
+    heraldDiff: heraldBlue - heraldRed,
+    baronBlue,
+    baronRed,
+    baronDiff: baronBlue - baronRed,
+    elderBlue,
+    elderRed,
+    elderDiff: elderBlue - elderRed,
+  };
+}
+
+function wardDifferentials(
+  events: TimelineV5Event[],
+  timestamp: number,
+  windowMs: number,
+  teamByParticipant: Map<number, number>,
+) {
+  const start = timestamp - windowMs;
+  let placedBlue = 0;
+  let placedRed = 0;
+  let killedBlue = 0;
+  let killedRed = 0;
+  for (const event of events) {
+    if (event.timestamp < start || event.timestamp > timestamp) continue;
+    if (event.type === "WARD_PLACED") {
+      const team = teamOf(event.creatorId ?? event.participantId, teamByParticipant);
+      if (team === BLUE_TEAM) placedBlue += 1;
+      else if (team === RED_TEAM) placedRed += 1;
+    } else if (event.type === "WARD_KILL") {
+      const team = teamOf(event.killerId ?? event.participantId, teamByParticipant);
+      if (team === BLUE_TEAM) killedBlue += 1;
+      else if (team === RED_TEAM) killedRed += 1;
+    }
+  }
+  return {
+    wardPlacedDiff: placedBlue - placedRed,
+    wardKilledDiff: killedBlue - killedRed,
+  };
+}
+
+function accumulateKda(events: TimelineV5Event[]) {
+  const kda = new Map<number, { kills: number; deaths: number; assists: number }>();
+  const bump = (id: number | undefined, field: "kills" | "deaths" | "assists") => {
+    if (!id) return;
+    const row = kda.get(id) ?? { kills: 0, deaths: 0, assists: 0 };
+    row[field] += 1;
+    kda.set(id, row);
+  };
+  for (const event of events) {
+    if (event.type !== "CHAMPION_KILL") continue;
+    bump(event.killerId, "kills");
+    bump(event.victimId, "deaths");
+    for (const assistant of event.assistingParticipantIds ?? []) bump(assistant, "assists");
+  }
+  return kda;
+}
+
+function activeInhibsDown(
+  kills: Array<{ teamId: number; lane: string; timestamp: number }>,
+  teamId: number,
+  timestamp: number,
+) {
+  const latest = new Map<string, number>();
+  for (const kill of kills) {
+    if (kill.teamId !== teamId) continue;
+    const previous = latest.get(kill.lane) ?? -Infinity;
+    if (kill.timestamp > previous) latest.set(kill.lane, kill.timestamp);
+  }
+  let down = 0;
+  for (const killedAt of latest.values()) {
+    if (timestamp - killedAt < INHIB_RESPAWN_MS) down += 1;
+  }
+  return down;
+}
+
+function isEligibleMatch(match: MatchV5): boolean {
+  const info = match.info;
+  if (!info) return false;
+  if (info.queueId !== 420) return false;
+  if (info.mapId !== 11) return false;
+  if (info.gameEndedInEarlySurrender === true) return false;
+  if (info.participants.some((participant) => participant.gameEndedInEarlySurrender === true)) {
+    return false;
+  }
+  if ((info.teams ?? []).some((team) => team.earlySurrender === true)) return false;
+  return true;
+}
+
+function blueWon(match: MatchV5): number {
+  const team = match.info.teams?.find((entry) => entry.teamId === BLUE_TEAM);
+  if (team && team.win !== undefined) return team.win === true || team.win === "Win" ? 1 : 0;
+  return match.info.participants.find((participant) => participant.teamId === BLUE_TEAM)?.win ? 1 : 0;
+}
+
+function normalizeRole(value: string | undefined): RoleName | undefined {
+  const role = (value ?? "").toUpperCase();
+  if (role === "TOP") return "TOP";
+  if (role === "JUNGLE") return "JUNGLE";
+  if (role === "MIDDLE" || role === "MID") return "MIDDLE";
+  if (role === "BOTTOM" || role === "BOT" || role === "CARRY") return "BOTTOM";
+  if (role === "UTILITY" || role === "SUPPORT") return "UTILITY";
+  return undefined;
+}
+
+function negateRole(role: RoleDiff): RoleDiff {
+  return {
+    totalGold: -role.totalGold,
+    itemizedGold: -role.itemizedGold,
+    currentGold: -role.currentGold,
+    xp: -role.xp,
+    level: -role.level,
+    cs: -role.cs,
+    ultSpike6: -role.ultSpike6,
+    ultSpike11: -role.ultSpike11,
+    ultSpike16: -role.ultSpike16,
+    kills: -role.kills,
+    deaths: -role.deaths,
+    assists: -role.assists,
+  };
+}
+
+function topShare(players: PlayerSnapshot[], count: number): number {
+  const total = players.reduce((sum, player) => sum + player.totalGold, 0);
+  if (total <= 0) return 0;
+  const ranked = [...players].sort((left, right) => right.totalGold - left.totalGold);
+  return ranked.slice(0, count).reduce((sum, player) => sum + player.totalGold, 0) / total;
+}
+
+function carrySupportLead(players: PlayerSnapshot[]): number {
+  const carry = players.find((player) => player.role === "BOTTOM");
+  const support = players.find((player) => player.role === "UTILITY");
+  return num(carry?.totalGold) - num(support?.totalGold);
+}
+
+function teamOf(participantId: number | undefined, teamByParticipant: Map<number, number>) {
+  if (!participantId) return undefined;
+  return teamByParticipant.get(participantId);
+}
+
+function mirrorPoint(x: number, y: number) {
+  if (x === 0 && y === 0) return { x: 0, y: 0 };
+  return mirrorSrCoordinate(x, y);
+}
+
+function spike(level: number | undefined, threshold: number): number {
+  return num(level) >= threshold ? 1 : 0;
+}
+
+function hypot(x1: number, y1: number, x2: number, y2: number): number {
+  return Math.hypot(x1 - x2, y1 - y2);
+}
+
+function num(value: unknown, fallback = 0): number {
+  const result = Number(value);
+  return Number.isFinite(result) ? result : fallback;
+}
+
+function clipProb(p: number): number {
+  return Math.min(1 - PROB_EPS, Math.max(PROB_EPS, p));
+}
+
+function sigmoid(z: number): number {
+  if (z >= 30) return 1 - PROB_EPS;
+  if (z <= -30) return PROB_EPS;
+  return 1 / (1 + Math.exp(-z));
+}
+
+function logit(p: number): number {
+  const q = clipProb(p);
+  return Math.log(q / (1 - q));
+}
+
+function minuteBasis(minute: number, degree: number, shift: number, scale: number): number[] {
+  const t = (minute - shift) / scale;
+  const terms = [1];
+  for (let power = 1; power <= degree; power++) terms.push(t ** power);
+  return terms;
+}
+
+function minuteBucket(minute: number): string {
+  if (minute < 10) return "0-10";
+  if (minute < 15) return "10-15";
+  if (minute < 20) return "15-20";
+  if (minute < 25) return "20-25";
+  return "25+";
+}
+
+function goldDiffBucket(goldDiff: number): string {
+  if (goldDiff < -3000) return "behind-hard";
+  if (goldDiff < 0) return "behind";
+  if (goldDiff < 3000) return "ahead";
+  return "ahead-hard";
+}
+
+function summarizeMetrics(rows: CalibrationRow[]): MetricSummary {
+  if (rows.length === 0) return { logLoss: 0, brier: 0, ece: 0, n: 0 };
+  let weightSum = 0;
+  let logLoss = 0;
+  let brier = 0;
+  const bins = Array.from({ length: 10 }, () => ({ weight: 0, p: 0, y: 0 }));
+  for (const row of rows) {
+    const weight = row.weight ?? 1;
+    const p = clipProb(row.p);
+    const y = row.y;
+    weightSum += weight;
+    logLoss += -weight * (y * Math.log(p) + (1 - y) * Math.log(1 - p));
+    brier += weight * (p - y) ** 2;
+    const bin = Math.min(9, Math.floor(p * 10));
+    bins[bin]!.weight += weight;
+    bins[bin]!.p += weight * p;
+    bins[bin]!.y += weight * y;
+  }
+  let ece = 0;
+  for (const bin of bins) {
+    if (bin.weight <= 0) continue;
+    ece += (bin.weight / weightSum) * Math.abs(bin.y / bin.weight - bin.p / bin.weight);
+  }
+  return {
+    logLoss: logLoss / weightSum,
+    brier: brier / weightSum,
+    ece,
+    n: rows.length,
+  };
+}
+
+function fitLogistic(X: number[][], y: number[], lambda: number): number[] | undefined {
+  const n = X.length;
+  const p = X[0]?.length ?? 0;
+  if (n === 0 || p === 0) return undefined;
+  const weights = new Array(p).fill(0);
+  for (let iter = 0; iter < 40; iter++) {
+    const grad = new Array(p).fill(0);
+    const hessian = zeros(p);
+    for (let i = 0; i < n; i++) {
+      const row = X[i]!;
+      const pi = sigmoid(dot(row, weights));
+      const residual = pi - y[i]!;
+      const curvature = Math.max(pi * (1 - pi), 1e-8);
+      for (let j = 0; j < p; j++) {
+        grad[j] += row[j]! * residual;
+        for (let k = 0; k <= j; k++) hessian[j]![k]! += row[j]! * row[k]! * curvature;
+      }
+    }
+    for (let j = 1; j < p; j++) {
+      grad[j] += lambda * weights[j]!;
+      hessian[j]![j]! += lambda;
+    }
+    for (let j = 0; j < p; j++) {
+      for (let k = j + 1; k < p; k++) hessian[j]![k] = hessian[k]![j]!;
+    }
+    hessian[0]![0]! += 1e-6;
+    const step = solveLinearSystem(hessian, grad);
+    if (!step) break;
+    let maxStep = 0;
+    for (let j = 0; j < p; j++) {
+      weights[j] -= step[j]!;
+      maxStep = Math.max(maxStep, Math.abs(step[j]!));
+    }
+    if (maxStep < 1e-8) break;
+  }
+  return weights;
+}
+
+function zeros(p: number): number[][] {
+  return Array.from({ length: p }, () => new Array(p).fill(0));
+}
+
+function dot(a: number[], b: number[]): number {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += a[i]! * b[i]!;
+  return sum;
+}
+
+function solveLinearSystem(matrix: number[][], vector: number[]): number[] | undefined {
+  const n = vector.length;
+  const a = matrix.map((row, i) => [...row, vector[i]!]);
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let row = col + 1; row < n; row++) {
+      if (Math.abs(a[row]![col]!) > Math.abs(a[pivot]![col]!)) pivot = row;
+    }
+    if (Math.abs(a[pivot]![col]!) < 1e-12) return undefined;
+    if (pivot !== col) {
+      const swap = a[col]!;
+      a[col] = a[pivot]!;
+      a[pivot] = swap;
+    }
+    const divisor = a[col]![col]!;
+    for (let j = col; j <= n; j++) a[col]![j]! /= divisor;
+    for (let row = 0; row < n; row++) {
+      if (row === col) continue;
+      const factor = a[row]![col]!;
+      if (factor === 0) continue;
+      for (let j = col; j <= n; j++) a[row]![j]! -= factor * a[col]![j]!;
+    }
+  }
+  return a.map((row) => row[n]!);
+}
