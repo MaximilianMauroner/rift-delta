@@ -66,6 +66,7 @@ const domainDefinitions = {
       'level-cohort.ts': { browserRuntime: true },
       'progression.ts': { browserRuntime: true },
       'cohort-cache.ts': { browserRuntime: true },
+      'evidence-contract.ts': { browserRuntime: true },
       'contracts/index.ts': { browserRuntime: true },
     },
   },
