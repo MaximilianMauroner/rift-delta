@@ -6,6 +6,7 @@ import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
+import { exportPregameSeries } from '../scripts/rankings/export-pregame-series.ts'
 import { exportModelCandidate } from '../tools/calibration/export-model-candidate.ts'
 import { importRankingSourceData } from '../scripts/rankings/source-input.ts'
 import { rankingSourceProvenance } from '../scripts/rankings/source-provenance.ts'
@@ -13,7 +14,6 @@ import { sampleMatches } from './fixtures/rankingFixtures.ts'
 
 const sha256 = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 const entry = resolve('tools/calibration/export-model-candidate.ts')
-const baselineEntry = resolve('scripts/rankings/export-pregame-series.ts')
 const cutoff = Date.parse('2026-02-10T10:00:00Z')
 
 async function fixture(directory: string) {
@@ -48,7 +48,7 @@ test('candidate CLI runs bounded source overrides with retained provenance and u
   try {
     const files = await fixture(directory)
     const baseline = join(directory, 'baseline.jsonl')
-    run(baselineEntry, files, baseline)
+    await exportPregameSeries(files.manifestPath, files.requestsPath, files.candidatePath, baseline)
     const baselineReceipt = JSON.parse(await readFile(baseline, 'utf8'))
 
     const modelParameters = { recencyHalfLifeDays: 240, momentumGameDecay: 0.75, winProbabilityUncertaintyScale: 400 }
@@ -76,7 +76,7 @@ test('candidate CLI runs bounded source overrides with retained provenance and u
     await chmod(configPath, 0o644)
     await writeFile(configPath, 'tampered source')
     assert.notEqual((await rankingSourceProvenance(sidecar.sourceRoot, process.cwd())).sourceHash, receipt.sourceHash)
-    assert.throws(() => run(entry, files, changed), /Command failed/)
+    await assert.rejects(exportModelCandidate(files.manifestPath, files.requestsPath, files.candidatePath, changed))
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

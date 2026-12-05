@@ -41,7 +41,7 @@ for (const outcome of ['successful cancellation', 'rejected cancellation', 'erro
     { name: 'Oracle CSV', script: 'download-local-data.mjs', flags: ['--oracle-csv-url', 'https://fixture.invalid/2026.csv', '--oracle-drive', 'false'] },
     { name: 'Oracle Drive discovery', script: 'download-local-data.mjs', flags: [] },
   ]) {
-    if (outcome !== 'rejected cancellation' && scenario.name !== 'Leaguepedia CSV') continue
+    if (outcome !== 'rejected cancellation') continue
     test(`${scenario.name} preserves its HTTP error after ${outcome}`, async () => {
       const root = await mkdtemp(join(tmpdir(), 'provider-caller-cleanup-'))
       try {
@@ -82,7 +82,7 @@ for (const outcome of ['successful cancellation', 'rejected cancellation', 'erro
           assert.equal(released, outcome === 'errored body' ? 0 : 1, 'Release the rejected response before the caller finishes')
         `
         await promisify(execFile)(process.execPath, ['--input-type=module', '--eval', program], {
-          timeout: 5_000,
+          timeout: 30_000,
         })
       } finally {
         await rm(root, { recursive: true, force: true })

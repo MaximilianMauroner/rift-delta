@@ -24,9 +24,9 @@ test('Worlds fixture journey computes off-thread, cancels, navigates and invalid
       }
     }
     async function waitForSampling() {
+      await page.getByText(/^Sampling ·/).waitFor()
       const progress = await workerGate.waitForHeld()
       assert.ok(progress.completed > 0 && progress.completed < progress.total, `Gate must hold real unfinished sampling: ${JSON.stringify(progress)}`)
-      await page.getByText(/^Sampling ·/).waitFor()
       await page.getByRole('button', { name: 'Cancel simulation', exact: true }).waitFor()
     }
     async function waitForWorkerRelease() {

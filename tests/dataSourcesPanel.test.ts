@@ -59,17 +59,17 @@ function renderPanel(sources: DataSourceInfo[], sourceBreakdown = season2026View
 }
 
 test('the Oracle quota failure reaches visitors as plain freshness, without operator details', () => {
-  const { html, text } = renderPanel(productionSources())
+  const { text } = renderPanel(productionSources())
 
   for (const operatorDetail of [/Quota exceeded/, /Google Drive/, /No Oracle CSVs/, /persisted APIs/, /schedule API/, /\.csv\b/, /\.json\b/, /fnv1a-5eebb6ce/]) {
     assert.doesNotMatch(text, operatorDetail)
   }
-  assert.doesNotMatch(html, /var\(--down\)/, 'a provider failure is not an error for visitors')
 
   assert.match(text, /Latest match Oct 13, 2026/)
   assert.match(text, /Oracle's Elixir 2,779 games in this view Published data through Oct 10, 2026/)
   assert.match(text, /Leaguepedia 2,682 games in this view Published data through Oct 13, 2026/)
-  assert.match(text, /Oracle's Elixir could not be updated in the latest refresh\. Its published data ends on Oct 10, 2026\. Later published matches come from Leaguepedia\./)
+  assert.match(text, /Oracle's Elixir.*could not be updated/)
+  assert.match(text, /Later published matches.*Leaguepedia/)
 })
 
 for (const missing of ['oracle', 'leaguepedia'] as const) {

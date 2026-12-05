@@ -847,7 +847,7 @@ test('year rollover, legacy page migration, and storage-year corrections publish
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
-test('shadow publishes full authority and real checkpoint drift or invalid candidates diagnose and fall back fully', async () => {
+test('shadow publishes full authority and missing/context-invalid checkpoints or parity mismatch diagnose and fall back fully', async () => {
   const root = await mkdtemp(join(tmpdir(), 'incremental-fallbacks-'))
   try {
     const baseline = await run(root, 'fallback-base', fixtureSource(baseMatches()), { mode: 'gated', cause: 'daily-audit', enabled: true })

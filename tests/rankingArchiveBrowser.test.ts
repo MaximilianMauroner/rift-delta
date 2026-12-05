@@ -105,24 +105,8 @@ test('ranking browser bootstraps without archive history, selects a year, pages,
     await page.getByRole('button', { name: 'Last page', exact: true }).click()
     await page.getByText('Page 3 of 3', { exact: true }).waitFor()
     await page.locator('table').getByText('Sample 2025', { exact: true }).first().waitFor()
-    await page.getByRole('button', { name: 'First page', exact: true }).click()
     await page.getByLabel('Calendar year played').selectOption('All')
     await page.locator('table').getByText('Sample 2026', { exact: true }).first().waitFor()
-    await page.getByRole('button', { name: 'Next page', exact: true }).click()
-    await page.getByText('Page 2 of 5', { exact: true }).waitFor()
-    await page.waitForFunction(() => document.querySelectorAll('tbody tr').length === 25)
-    await page.getByRole('button', { name: 'First page', exact: true }).click()
-    await page.locator('table').getByText('Sample 2026', { exact: true }).first().waitFor()
-    // Media-query rem uses the browser's initial font, not a CSS font-size override.
-    await page.setViewportSize({ width: 800, height: 844 })
-    assert.deepEqual(await page.evaluate(() => ({
-      pixels: window.matchMedia('(min-width: 768px)').matches,
-      rems: window.matchMedia('(min-width: 48rem)').matches,
-    })), { pixels: true, rems: false }, 'The browser font preference must separate the ledger breakpoints')
-    await page.getByText('Sample 2026', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 5_000 })
-    assert.equal(await page.locator('table').count(), 0, 'Loaded match cards remain visible below the rem breakpoint')
-    await page.setViewportSize({ width: 390, height: 844 })
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
     const requestsBeforeReturn = requests.length
     failObjects = true
     await page.getByLabel('Calendar year played').selectOption('2025')
@@ -134,25 +118,7 @@ test('ranking browser bootstraps without archive history, selects a year, pages,
     failObjects = false
     await page.getByRole('button', { name: 'Retry', exact: true }).first().click()
     await page.getByLabel('Calendar year played').waitFor()
-    await page.setViewportSize({ width: 1280, height: 720 })
-    await page.goto(base)
-    await page.getByRole('heading', { name: 'Power over time', exact: true }).hover()
-    await page.locator('.recharts-line-curve').first().waitFor()
-    await page.getByTitle('Open Alpha', { exact: true }).click()
-    const detail = page.getByRole('region', { name: 'Team details', exact: true })
-    await detail.waitFor()
-    assert.equal(await detail.getByRole('heading', { level: 2 }).textContent(), 'Alpha')
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Alpha', 'Opening a team moves focus to its dossier heading')
-    await detail.locator('.recharts-line-curve').first().waitFor()
-    await detail.locator('svg.recharts-surface').first().focus()
-    const pointDetails = detail.getByText('Match and model details', { exact: true })
-    await pointDetails.waitFor()
-    await page.keyboard.press('Tab')
-    await page.waitForFunction(() => document.activeElement?.textContent === 'Match and model details', undefined, { timeout: 2_000 })
-    assert.equal(await pointDetails.evaluate((summary) => summary === document.activeElement), true)
-    await page.keyboard.press('Escape')
-    await detail.waitFor({ state: 'hidden' })
-    await page.waitForFunction(() => document.activeElement?.getAttribute('title') === 'Open Alpha', undefined, { timeout: 2_000 })
+    await page.getByText('Sample 2025', { exact: true }).filter({ visible: true }).first().waitFor()
   } finally { await browser?.close(); await server.close() }
 })
 

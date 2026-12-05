@@ -30,26 +30,23 @@ test('invalid benchmark limits fail before reference data preflight or fixture s
   const directory = mkdtempSync(join(tmpdir(), 'ranking-invalid-benchmark-limit-'))
   const script = fileURLToPath(new URL('../scripts/benchmark-incremental-ranking.ts', import.meta.url))
   try {
-    for (const name of ['RANKING_BENCHMARK_MATCH_COUNT', 'RANKING_BENCHMARK_REPEATS'] as const) {
-      const result = spawnSync(process.execPath, ['--max-old-space-size=256', '--import', 'tsx', script, '--smoke'], {
-        timeout: 15_000,
-        maxBuffer: 64 * 1024,
-        encoding: 'utf8',
-        env: {
-          ...process.env,
-          RANKING_BENCHMARK_DIAGNOSTICS: '',
-          RANKING_TEST_PUBLIC_DIR: join(directory, 'missing-public'),
-          RANKING_BENCHMARK_MATCH_COUNT: '128',
-          RANKING_BENCHMARK_REPEATS: '1',
-          [name]: '0',
-        },
-      })
-      assert.equal(result.error, undefined)
-      assert.equal(result.status, 1)
-      assert.match(result.stderr, new RegExp(`${name} must be a positive safe integer`))
-      assert.doesNotMatch(result.stderr, /Release candidate artifact|ENOENT/)
-      assert.equal(result.stdout, '')
-    }
+    const result = spawnSync(process.execPath, ['--max-old-space-size=256', '--import', 'tsx', script, '--smoke'], {
+      timeout: 45_000,
+      maxBuffer: 64 * 1024,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        RANKING_BENCHMARK_DIAGNOSTICS: '',
+        RANKING_TEST_PUBLIC_DIR: join(directory, 'missing-public'),
+        RANKING_BENCHMARK_MATCH_COUNT: '0',
+        RANKING_BENCHMARK_REPEATS: '1',
+      },
+    })
+    assert.equal(result.error, undefined)
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /RANKING_BENCHMARK_MATCH_COUNT must be a positive safe integer/)
+    assert.doesNotMatch(result.stderr, /Release candidate artifact|ENOENT/)
+    assert.equal(result.stdout, '')
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }

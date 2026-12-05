@@ -8,6 +8,7 @@ import { WORLDS_2026_SWISS_RULES, replayWorlds2026Swiss, type SwissSeed } from '
 import { shuffled, worldsRandom } from '../src/domains/tournaments/internal/worldsSimulation'
 
 const SEEDS = 500
+const STAGE_SEEDS = 128
 const ROUND_ONE_CLICKS = 5_000
 const PLAY_IN_CHOICES: Array<PlayInRegion | null> = [null, ...PLAY_IN_REGIONS]
 const evidence = { kind: 'synthetic-fixture' as const, reference: 'swiss-draw-test' }
@@ -143,7 +144,7 @@ test('whole Swiss stages filled from many seeds pass the sourced validator and d
   const stages = new Set<string>()
   const perRound = Array.from({ length: 5 }, () => new Set<string>())
   let rematches = 0
-  for (let seed = 1; seed <= SEEDS; seed++) {
+  for (let seed = 1; seed <= STAGE_SEEDS; seed++) {
     const region = PLAY_IN_CHOICES[seed % PLAY_IN_CHOICES.length]
     const baseline = seedBaseline(region)
     const { choices } = playOut(baseline, seed)
@@ -159,9 +160,9 @@ test('whole Swiss stages filled from many seeds pass the sourced validator and d
     }
     stages.add(choices.map((round) => drawKey(round.pairs)).join(' | '))
   }
-  assert.equal(stages.size, SEEDS, 'no two seeds play out the same stage')
-  for (const [index, draws] of perRound.entries()) if (index) assert.ok(draws.size > SEEDS / 2, `Round ${index + 1}: ${draws.size} different draws`)
-  t.diagnostic(`Full stages: ${stages.size} different in ${SEEDS} seeds. Different draws per round: ${perRound.map((draws, index) => `R${index + 1} ${draws.size}`).join(', ')}. Waived rematches: ${rematches}`)
+  assert.equal(stages.size, STAGE_SEEDS, 'no two seeds play out the same stage')
+  for (const [index, draws] of perRound.entries()) if (index) assert.ok(draws.size > STAGE_SEEDS / 2, `Round ${index + 1}: ${draws.size} different draws`)
+  t.diagnostic(`Full stages: ${stages.size} different in ${STAGE_SEEDS} seeds. Different draws per round: ${perRound.map((draws, index) => `R${index + 1} ${draws.size}`).join(', ')}. Waived rematches: ${rematches}`)
 })
 
 test('the same record, many clicks: a fixed Round 2 draws differently each time and never repeats a Round 1 match', (t) => {

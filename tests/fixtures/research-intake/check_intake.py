@@ -1,11 +1,15 @@
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 TOOL = Path(sys.argv.pop(1))
 
@@ -39,12 +43,22 @@ class IntakeTest(unittest.TestCase):
         self.run_cli('freeze', '--spec', str(self.spec), sha=digest(self.spec))
         self.anchor = digest(self.root / 'inventory.json')
 
-    def run_cli(self, command, *args, sha=None, success=True):
-        argv = [sys.executable, '-B', str(TOOL), command, '--root', str(self.root), '--sha256', sha or self.anchor, *args]
-        result = subprocess.run(argv, text=True, capture_output=True)
-        print(json.dumps({'argv': argv, 'exitCode': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr}))
-        self.assertEqual(result.returncode, 0 if success else 1, result.stdout + result.stderr)
-        return json.loads(result.stdout if success else result.stderr)
+    def run_cli(self, command, *args, sha=None, success=True, external=False):
+        argv = [str(TOOL), command, '--root', str(self.root), '--sha256', sha or self.anchor, *args]
+        if external:
+            result = subprocess.run([sys.executable, '-B', *argv], text=True, capture_output=True)
+            status, stdout, stderr = result.returncode, result.stdout, result.stderr
+        else:
+            out, err = io.StringIO(), io.StringIO()
+            status = 0
+            with patch.object(sys, 'argv', argv), redirect_stdout(out), redirect_stderr(err):
+                try:
+                    runpy.run_path(str(TOOL), run_name='__main__')
+                except SystemExit as error:
+                    status = error.code
+            stdout, stderr = out.getvalue(), err.getvalue()
+        self.assertEqual(status, 0 if success else 1, stdout + stderr)
+        return json.loads(stdout if success else stderr)
 
     def import_bundle(self):
         return self.run_cli('import', '--inventory', str(self.root / 'inventory.json'))
@@ -64,12 +78,13 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual(result['error'], f'Symlink path {alias}')
 
     def test_actual_import_source_denied_verify_and_zero_copy_resume(self):
-        self.assertEqual(self.import_bundle()['copiedFiles'], 1)
+        self.run_cli('freeze', '--spec', str(self.spec), sha=digest(self.spec), external=True)
+        self.assertEqual(self.run_cli('import', '--inventory', str(self.root / 'inventory.json'), external=True)['copiedFiles'], 1)
         target = self.root / 'archive/study/result.json'
         before = (target.read_bytes(), target.stat())
         hidden = self.home / 'hidden'
         self.source.rename(hidden)
-        self.assertEqual(self.run_cli('verify')['originalPathsOpened'], 0)
+        self.assertEqual(self.run_cli('verify', external=True)['originalPathsOpened'], 0)
         hidden.rename(self.source)
         self.assertEqual(self.import_bundle()['copiedFiles'], 0)
         self.assertEqual(target.read_bytes(), before[0])

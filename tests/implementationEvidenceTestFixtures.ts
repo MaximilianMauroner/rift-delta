@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readdir, rm, symlink } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { referencePublicDir } from '../scripts/reference-public-data.mjs'
 import {
   IMPLEMENTATION_EVIDENCE_CONTRACTS,
   IMPLEMENTATION_EVIDENCE_REQUIREMENTS,
@@ -25,16 +26,15 @@ const ARCHIVE_DISCOVERY_EXCLUSIONS = new Set([
 ])
 
 interface ImplementationRepositoryFixtureOptions {
-  sourceRoot?: string
-  nodeModulesRoot?: string
+  realRepository?: boolean
 }
 
 export async function createImplementationRepositoryFixture({
-  sourceRoot = resolve(fileURLToPath(new URL('..', import.meta.url))),
-  nodeModulesRoot = resolve(sourceRoot, 'node_modules'),
+  realRepository = false,
 }: ImplementationRepositoryFixtureOptions = {}) {
+  const sourceRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
   const root = await mkdtemp(join(tmpdir(), 'implementation-evidence-'))
-  const discoveredPaths = await discoverRepositorySourcePaths(sourceRoot)
+  const discoveredPaths = realRepository ? await discoverRepositorySourcePaths(sourceRoot) : ['package.json', 'tsconfig.app.json']
   const paths = [...new Set([
     ...discoveredPaths,
     ...IMPLEMENTATION_EVIDENCE_REQUIREMENTS.flatMap(
@@ -46,7 +46,17 @@ export async function createImplementationRepositoryFixture({
     await mkdir(dirname(target), { recursive: true })
     await copyFile(join(sourceRoot, path), target)
   }
-  await symlink(nodeModulesRoot, join(root, 'node_modules'), 'dir')
+  if (!realRepository) {
+    for (const contract of Object.values(IMPLEMENTATION_EVIDENCE_CONTRACTS)) {
+      for (const command of contract.commands) {
+        const pattern = command.argv.find((arg) => arg.startsWith('--test-name-pattern='))
+        const label = pattern?.slice('--test-name-pattern='.length).split('|')[0] ?? command.id
+        const path = join(root, command.argv.at(-1)!)
+        await writeFile(path, `import test from 'node:test'\n${[1, 2].map((index) => `test(${JSON.stringify(`${label} synthetic fixture ${index}`)}, () => {})`).join('\n')}\n`)
+      }
+    }
+  }
+  await symlink(join(sourceRoot, 'node_modules'), join(root, 'node_modules'), 'dir')
   await exec('git', ['init', '-q'], { cwd: root })
   await exec('git', ['add', '.'], { cwd: root })
   await exec('git', ['-c', 'user.name=Evidence Test', '-c', 'user.email=evidence@example.invalid', 'commit', '-qm', 'fixture'], { cwd: root })
@@ -124,6 +134,13 @@ export function generatePassingImplementationEvidence(repositoryRoot: string, su
   })
 }
 
-export function generateNativeImplementationEvidence(repositoryRoot: string, subjectCommit: string) {
-  return generateImplementationEvidence({ repositoryRoot, subjectCommit })
+export async function generateNativeImplementationEvidence(repositoryRoot: string, subjectCommit: string) {
+  const previous = process.env.RANKING_TEST_PUBLIC_DIR
+  process.env.RANKING_TEST_PUBLIC_DIR = referencePublicDir
+  try {
+    return await generateImplementationEvidence({ repositoryRoot, subjectCommit })
+  } finally {
+    if (previous === undefined) delete process.env.RANKING_TEST_PUBLIC_DIR
+    else process.env.RANKING_TEST_PUBLIC_DIR = previous
+  }
 }

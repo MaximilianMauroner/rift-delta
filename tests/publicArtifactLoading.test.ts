@@ -541,7 +541,13 @@ function redirectedErrorResponse(status: number) {
   return response
 }
 
-async function generationFixture(): Promise<GenerationFixture> {
+let generationFixturePromise: Promise<GenerationFixture> | undefined
+
+function generationFixture(): Promise<GenerationFixture> {
+  return generationFixturePromise ??= buildGenerationFixture()
+}
+
+async function buildGenerationFixture(): Promise<GenerationFixture> {
   const legacyManifest = parsePublicRankingManifest(JSON.parse(await readFile(join(referencePublicDataDir, 'ranking-summary.json'), 'utf8')))
   const legacyShard = parsePublicRankingShard(JSON.parse(await readFile(join(referencePublicDataDir, 'scopes/season-2026.json'), 'utf8')))
   const rootSemantic = createPublicSemanticArtifact(legacyManifest)

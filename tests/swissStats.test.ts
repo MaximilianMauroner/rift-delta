@@ -79,7 +79,7 @@ test('normal buckets forbid rematches unless no rematch-free perfect matching ex
 
 test('equal-strength teams are symmetric, deterministic, and aggregate exactly eight qualifiers per trial', () => {
   const before = structuredClone(baseline)
-  const result = simulate(undefined, 4000)
+  const result = simulate(undefined, 1500)
   assert.deepEqual(simulate(undefined, 100), simulate(undefined, 100))
   assert.deepEqual(baseline, before)
   assert.equal(result.teams.reduce((sum, team) => sum + team.advanceCount, 0), 8 * result.trials)

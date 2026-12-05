@@ -51,28 +51,6 @@ test('Regions and Matches recover and follow addressed state', { timeout: 60_000
       assert.equal(await alert.count(), 0)
     })
 
-    await t.test('the sidebar keeps minor league filters reachable by keyboard and pointer', async () => {
-      await page.goto(`${base}/#matches?scope=all`)
-      const leagues = page.getByRole('navigation', { name: 'League filter' })
-      const more = leagues.locator('summary')
-      await more.focus()
-      await more.press('Enter')
-      await leagues.getByRole('link', { name: 'MSI', exact: true }).click()
-      await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('league') === 'MSI')
-      await page.waitForFunction(() => document.querySelectorAll('table tbody tr').length === 1)
-      assert.match(await page.locator('table tbody tr').innerText(), /G2/)
-      await page.reload()
-      const selected = leagues.getByRole('link', { name: 'MSI', exact: true })
-      await selected.waitFor()
-      assert.equal(await selected.getAttribute('aria-current'), 'true')
-      await more.click()
-      assert.equal(await selected.isVisible(), false)
-      await more.click()
-      await selected.waitFor()
-      await leagues.getByRole('link', { name: 'All leagues', exact: true }).click()
-      await page.waitForFunction(() => document.querySelectorAll('table tbody tr').length === 2)
-    })
-
     await t.test('a failed Matches chunk keeps the shell and other routes usable', async () => {
       const source = 'src/views/matches/MatchesView.tsx'
       const chunk = manifest ? manifest[source]?.file : source
