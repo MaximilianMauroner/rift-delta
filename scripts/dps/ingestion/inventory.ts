@@ -71,16 +71,26 @@ export function computeRemainingRecipeCost(
   }
   if (!target || !validRecipe(targetItemId)) return invalid;
 
-  function plans(id: number, plan: RecipePlan): RecipePlan[] {
+  function plans(id: number, plan: RecipePlan, parentId?: number): RecipePlan[] {
     const item = staticItems.get(id)!;
     const candidates: RecipePlan[] = [];
     const bag = [...plan.bag];
-    if (removeOne(bag, id)) {
-      candidates.push({ bag, consumed: [...plan.consumed, id], value: plan.value + item.goldTotal });
+    const ownedId = bag.find((candidateId) => {
+      if (candidateId === id) return true;
+      const candidate = staticItems.get(candidateId);
+      return parentId !== undefined && candidate?.intoIds.includes(parentId)
+        && !staticItems.get(parentId)?.fromIds.includes(candidateId)
+        && candidate.goldTotal === item.goldTotal
+        && candidate.fromIds.length === item.fromIds.length
+        && candidate.fromIds.every((child, index) => child === item.fromIds[index]);
+    });
+    if (ownedId !== undefined) {
+      removeOne(bag, ownedId);
+      candidates.push({ bag, consumed: [...plan.consumed, ownedId], value: plan.value + item.goldTotal });
     }
     let expanded = [plan];
     for (const child of item.fromIds) {
-      expanded = expanded.flatMap((candidate) => plans(child, candidate));
+      expanded = expanded.flatMap((candidate) => plans(child, candidate, id));
       const unique = new Map<string, RecipePlan>();
       for (const candidate of expanded) {
         const key = [...candidate.bag].sort((a, b) => a - b).join(",");
@@ -163,6 +173,23 @@ export function replayParticipantInventory(
   const maxTimestampMs = options.maxTimestampMs ?? Number.MAX_SAFE_INTEGER;
   if (!Number.isFinite(maxTimestampMs) || maxTimestampMs < 0) throw new RangeError("Invalid maximum timestamp");
   const bag = [...(options.initialInventory ?? [])];
+  let supportQuest: "unseen" | "active" | "complete" = bag.includes(1208) ? "complete"
+    : bag.includes(1203) ? "active" : "unseen";
+  function freeGrant(itemId: number): boolean {
+    const item = staticItems.get(itemId);
+    return options.freeItemIds?.includes(itemId) === true
+      || !!item && (!item.purchasable || item.goldTotal === 0);
+  }
+  function implicitRemoval(itemId: number): boolean {
+    const item = staticItems.get(itemId);
+    return freeGrant(itemId) || !!item && (item.tags.includes("Consumable")
+      || item.tags.includes("Trinket") || item.tags.includes("GoldPer") && item.tags.includes("Vision"));
+  }
+  function purchaseCost(itemId: number): number {
+    if (freeGrant(itemId)) return 0;
+    if (itemId === 2055 && supportQuest === "complete") return 40;
+    return staticItems.get(itemId)?.goldTotal ?? 0;
+  }
   const timeline: InventoryReplay["timeline"] = [];
   const transactions: InventoryTransaction[] = [];
   const stack: InventoryTransaction[] = [];
@@ -191,30 +218,40 @@ export function replayParticipantInventory(
       }
     }
     transactions.push(row);
-    if (row.kind === "purchase" || row.kind === "sale") stack.push(row);
+    if (row.kind === "sale" || row.kind === "purchase" && (!freeGrant(row.itemId) || row.goldDelta !== 0)) stack.push(row);
   }
   for (let cursor = 0; cursor < ordered.length; cursor += 1) {
     const { event, index } = ordered[cursor]!;
     const before = [...bag];
     if (event.type === "ITEM_UNDO") {
+      const last = stack.at(-1);
+      const purchaseMatch = last?.kind === "purchase" && event.beforeId === last.itemId
+        && (!event.afterId || last.consumedComponents.includes(event.afterId)) && bag.includes(last.itemId);
+      const saleMatch = last?.kind === "sale" && !event.beforeId && event.afterId === last.itemId;
       if (!event.beforeId && !event.afterId) {
         ambiguity(event, index, "zero_id_undo", "ITEM_UNDO(0, 0) has no recoverable identity");
-      } else {
-        const last = stack.at(-1);
-        const purchaseMatch = last?.kind === "purchase" && event.beforeId === last.itemId
-          && (!event.afterId || last.consumedComponents.includes(event.afterId)) && bag.includes(last.itemId);
-        const saleMatch = last?.kind === "sale" && !event.beforeId && event.afterId === last.itemId;
-        if (!last || (!purchaseMatch && !saleMatch)) {
-          ambiguity(event, index, "undo_mismatch", "Undo does not match the latest transaction and bag");
-        } else {
-          stack.pop();
-          if (purchaseMatch) {
-            removeOne(bag, last.itemId);
-            bag.push(...last.consumedComponents);
-          } else bag.push(last.itemId);
-          record({ kind: "undo", timestampMs: event.timestamp, eventIndexes: [index], itemId: last.itemId,
-            consumedComponents: [], inventoryBefore: before, goldDelta: -last.goldDelta, undoOf: last.id, notes: [] });
+      } else if (last && (purchaseMatch || saleMatch)) {
+        stack.pop();
+        if (purchaseMatch) {
+          removeOne(bag, last.itemId);
+          bag.push(...last.consumedComponents);
+        } else bag.push(last.itemId);
+        record({ kind: "undo", timestampMs: event.timestamp, eventIndexes: [index], itemId: last.itemId,
+          consumedComponents: [], inventoryBefore: before,
+          goldDelta: event.goldGain === undefined ? -last.goldDelta : -event.goldGain, undoOf: last.id, notes: [] });
+      } else if ((event.goldGain ?? 0) === 0 && (!event.beforeId || freeGrant(event.beforeId))
+        && (!event.afterId || freeGrant(event.afterId))) {
+        const itemId = event.beforeId || event.afterId!;
+        if (event.beforeId) removeOne(bag, event.beforeId);
+        if (event.afterId) {
+          // Riot reverses the IDs for a free trinket purchase undo.
+          if (!event.beforeId && staticItems.get(event.afterId)?.tags.includes("Trinket")) removeOne(bag, event.afterId);
+          else bag.push(event.afterId);
         }
+        record({ kind: "undo", timestampMs: event.timestamp, eventIndexes: [index], itemId,
+          consumedComponents: [], inventoryBefore: before, goldDelta: 0, undoOf: null, notes: [] });
+      } else {
+        ambiguity(event, index, "undo_mismatch", "Undo does not match the latest transaction and bag");
       }
       snapshot(event, index);
       continue;
@@ -222,6 +259,11 @@ export function replayParticipantInventory(
     const itemId = event.itemId ?? 0;
     const item = staticItems.get(itemId);
     if (!item) ambiguity(event, index, "unknown_item", `No static item ${itemId}`);
+    if (itemId === 1203 && supportQuest === "unseen") supportQuest = "active";
+    if (event.type === "ITEM_DESTROYED" && (itemId === 1208 || supportQuest === "active"
+      && item?.purchasable === false && item.tags.includes("GoldPer") && item.intoIds.length > 0)) {
+      supportQuest = "complete";
+    }
     if (event.type === "ITEM_DESTROYED") {
       const destroyed: number[] = [];
       let end = cursor;
@@ -230,28 +272,40 @@ export function replayParticipantInventory(
         end += 1;
       }
       const purchase = ordered[end];
+      const parentId = purchase?.event.itemId ?? 0;
+      const components = destroyed.filter((id) => id !== parentId);
       const recipe = purchase?.event.type === "ITEM_PURCHASED" && purchase.event.timestamp === event.timestamp
-        ? computeRemainingRecipeCost(purchase.event.itemId ?? 0, destroyed, staticItems) : null;
-      if (recipe && recipe.consumedComponents.length === destroyed.length && recipe.remainingCost >= 0
-        && !destroyed.includes(purchase!.event.itemId ?? 0)) {
+        ? computeRemainingRecipeCost(parentId, components, staticItems) : null;
+      if (recipe && recipe.consumedComponents.length > 0
+        && recipe.consumedComponents.length === components.length && recipe.remainingCost >= 0
+        && (!destroyed.includes(parentId) || destroyed.filter((id) => id === parentId).length === 1
+          && staticItems.get(parentId)?.tags.includes("Boots") && !bag.includes(parentId))) {
         const indexes: number[] = [];
         const consumed: number[] = [];
         for (let offset = cursor; offset < end; offset += 1) {
           const part = ordered[offset]!;
-          if (removeOne(bag, part.event.itemId ?? 0)) consumed.push(part.event.itemId!);
-          else ambiguity(part.event, part.index, "missing_item", "Destroyed component is absent from the bag");
+          const componentId = part.event.itemId ?? 0;
+          if (componentId !== parentId) {
+            if (removeOne(bag, componentId) || freeGrant(componentId)) consumed.push(componentId);
+            else ambiguity(part.event, part.index, "missing_item", "Destroyed component is absent from the bag");
+          }
           indexes.push(part.index);
           snapshot(part.event, part.index);
         }
-        const parentId = purchase!.event.itemId!;
         bag.push(parentId);
         record({ kind: "purchase", timestampMs: event.timestamp, eventIndexes: [...indexes, purchase!.index], itemId: parentId,
           consumedComponents: consumed, inventoryBefore: before,
-          goldDelta: options.freeItemIds?.includes(parentId) ? 0
-            : staticItems.get(parentId)!.goldTotal - consumed.reduce((sum, id) => sum + staticItems.get(id)!.goldTotal, 0),
+          goldDelta: freeGrant(parentId) ? 0
+            : purchaseCost(parentId) - consumed.reduce((sum, id) => sum + staticItems.get(id)!.goldTotal, 0),
           undoOf: null, notes: options.freeItemIds?.includes(parentId) ? ["allowlisted free grant/transform"] : [] });
         snapshot(purchase!.event, purchase!.index);
         cursor = end;
+        continue;
+      }
+      // Bot quest completion moves boots into the quest slot without removing ownership.
+      if (item?.tags.includes("Boots") && bag.includes(itemId) && ordered.some(({ event: other }) =>
+        other.timestamp === event.timestamp && other.type === "ITEM_DESTROYED" && other.itemId === 1207)) {
+        snapshot(event, index);
         continue;
       }
     }
@@ -259,17 +313,20 @@ export function replayParticipantInventory(
       bag.push(itemId);
       const free = options.freeItemIds?.includes(itemId);
       record({ kind: "purchase", timestampMs: event.timestamp, eventIndexes: [index], itemId,
-        consumedComponents: [], inventoryBefore: before, goldDelta: free ? 0 : (item?.goldTotal ?? 0),
+        consumedComponents: [], inventoryBefore: before, goldDelta: purchaseCost(itemId),
         undoOf: null, notes: free ? ["allowlisted free grant/transform"] : [] });
     } else {
-      if (!removeOne(bag, itemId)) {
+      if (!removeOne(bag, itemId) && !(event.type === "ITEM_DESTROYED" && implicitRemoval(itemId))) {
         ambiguity(event, index, "missing_item", "Removed item is absent from the bag");
         snapshot(event, index);
         continue;
       }
+      // Seeker's active transforms it without an ITEM_PURCHASED event for Shattered Armguard.
+      if (event.type === "ITEM_DESTROYED" && itemId === 2420) bag.push(2421);
       record({ kind: event.type === "ITEM_SOLD" ? "sale" : "destroy", timestampMs: event.timestamp,
         eventIndexes: [index], itemId, consumedComponents: [], inventoryBefore: before,
-        goldDelta: event.type === "ITEM_SOLD" ? -Math.round((item?.goldTotal ?? 0) * ratio) : 0, undoOf: null, notes: [] });
+        goldDelta: event.type === "ITEM_SOLD" ? -(options.sellRefundRatio === undefined && item?.goldSell !== undefined
+          ? item.goldSell : Math.round((item?.goldTotal ?? 0) * ratio)) : 0, undoOf: null, notes: [] });
     }
     snapshot(event, index);
   }

@@ -181,6 +181,9 @@ describe("minute gold conservation", () => {
     { freeItemIds: [1], adjustTransaction: (transaction) => transaction.itemId === 2 ? { goldDelta: 0, note: "quest transform" } : undefined });
     expect(result.intervals[0]).toMatchObject({ expectedSpent: 0, passed: true });
     expect(result.intervals[0]?.notes).toEqual(["allowlisted free grant/transform", "quest transform"]);
+    expect(replayParticipantInventory([event("ITEM_PURCHASED", 10, 1), undo(20, 1)], items,
+      { freeItemIds: [1], adjustTransaction: () => ({ goldDelta: 100, note: "explicit price" }) })
+      .transactions.map((row) => row.goldDelta)).toEqual([100, -100]);
   });
   test("does not backdate a later non-finite timestamp into earlier intervals", () => {
     const result = checkGoldLedgerIntervals(frames, [...events, event("ITEM_PURCHASED", Number.NaN, 7)], items, { tolerance: 0 });
@@ -194,5 +197,157 @@ describe("minute gold conservation", () => {
     expect(checkGoldLedgerIntervals([clean[0]!, { ...clean[1]!, timestamp: 60_016 }], [], items).intervals[0]?.passed).toBe(true);
     expect(checkGoldLedgerIntervals(clean, [undo(30_000, 0)], items).intervals[0]?.passed).toBe(false);
     expect(checkGoldLedgerIntervals([clean[0]!, { ...clean[1]!, timestamp: 120_000 }], [], items).intervals[0]?.passed).toBe(false);
+  });
+});
+
+describe("Timeline-V5 engine items", () => {
+  const liveItems = new Map([
+    { ...item(1203, 0), purchasable: false, tags: ["Lane"] },
+    { ...item(1207, 0), purchasable: false, tags: ["Lane"] },
+    { ...item(1208, 0), purchasable: false, tags: ["Lane"] },
+    { ...item(2001, 60), purchasable: false },
+    { ...item(2010, 50), purchasable: false, goldSell: 5 },
+    { ...item(2151, 50), purchasable: false, tags: ["Consumable"] },
+    { ...item(3340, 0), tags: ["Trinket", "Vision"] },
+    { ...item(3513, 0), purchasable: false, tags: ["Trinket"] },
+    { ...item(3865, 400), tags: ["GoldPer", "Vision"], goldSell: 160 },
+    { ...item(3866, 400), purchasable: false, tags: ["GoldPer", "Vision"] },
+    { ...item(3867, 400), purchasable: false, tags: ["GoldPer", "Vision"], intoIds: [3870] },
+    { ...item(3870, 400, [3867]), purchasable: false, tags: ["GoldPer", "Vision"] },
+    { ...item(2055, 75), tags: ["Consumable", "Vision"], goldSell: 30 },
+    { ...item(2139, 500), tags: ["Consumable"] },
+    { ...item(1001, 300), tags: ["Boots"], intoIds: [3020] },
+    { ...item(2422, 300), purchasable: false, tags: ["Boots"], intoIds: [3020] },
+    { ...item(3020, 1100, [1001]), tags: ["Boots"], intoIds: [3175] },
+    { ...item(3175, 1100, [3020]), tags: ["Boots"] },
+    item(1101, 450),
+    { ...item(1055, 450), goldSell: 180 },
+    { ...item(2031, 150), goldSell: 60, tags: ["Consumable"] },
+    item(1052, 400), item(1029, 300), item(1058, 1200),
+    { ...item(2420, 1600, [1052, 1029, 1052]), intoIds: [3157] },
+    { ...item(2421, 1600, [1052, 1029, 1052]), intoIds: [3157] },
+    item(3157, 3250, [1058, 2420]),
+  ].map((row) => [row.id, row]));
+
+  test("accepts unreported quest, rune, trinket and consumable grants without charging their nominal value", () => {
+    const result = replayParticipantInventory([
+      ...[1203, 2001, 2010, 2151, 3340, 3513, 3865, 3866, 3867, 2139]
+        .map((id, index) => event("ITEM_DESTROYED", index + 1, id)),
+      event("ITEM_PURCHASED", 20, 2151), event("ITEM_DESTROYED", 21, 2151),
+      event("ITEM_PURCHASED", 22, 3870),
+    ], liveItems);
+    expect(result.ambiguities).toEqual([]);
+    expect(result.finalBag).toEqual([3870]);
+    expect(result.transactions.every((row) => row.goldDelta === 0)).toBe(true);
+    expect(result.firstAmbiguousTimestampMs).toBeNull();
+  });
+
+  test("undoes a free trinket without blocking the next paid purchase undo", () => {
+    const events = [event("ITEM_PURCHASED", 10, 1101), event("ITEM_PURCHASED", 20, 3340),
+      { ...undo(30, 0, 3340), goldGain: 0 }, { ...undo(40, 1101), goldGain: 450 }];
+    const result = replayParticipantInventory(events, liveItems);
+    expect(result.ambiguities).toEqual([]);
+    expect(result.finalBag).toEqual([]);
+    expect(result.transactions.map((row) => row.goldDelta)).toEqual([450, 0, 0, -450]);
+    expect(result.transactions.at(-1)?.undoOf).toBe(0);
+    expect(checkGoldLedgerIntervals([
+      { timestamp: 0, totalGold: 500, currentGold: 500 },
+      { timestamp: 60_000, totalGold: 500, currentGold: 500 },
+    ], events, liveItems, { tolerance: 0 }).firstDivergentTimestampMs).toBeNull();
+  });
+
+  test("keeps zero-ID, absent combat items and mismatched combat undos ambiguous", () => {
+    const result = replayParticipantInventory([
+      event("ITEM_DESTROYED", 10, 1055), event("ITEM_PURCHASED", 20, 1101),
+      event("ITEM_PURCHASED", 30, 3340), undo(40, 1055), undo(50, 0),
+      event("ITEM_SOLD", 60, 2010),
+    ], liveItems);
+    expect(result.ambiguities.map((row) => row.reason)).toEqual([
+      "missing_item", "undo_mismatch", "zero_id_undo", "missing_item",
+    ]);
+    expect(result.firstAmbiguousTimestampMs).toBe(10);
+    expect(result.finalBag).toEqual([1101, 3340]);
+  });
+
+  test("handles quest-slot ward destroys and same-timestamp ward stacks at the quest price", () => {
+    const events = [event("ITEM_DESTROYED", 10, 2055), event("ITEM_DESTROYED", 10, 1203),
+      event("ITEM_PURCHASED", 10, 2055), event("ITEM_DESTROYED", 20, 2055),
+      event("ITEM_DESTROYED", 30, 3867), event("ITEM_PURCHASED", 40, 2055),
+      event("ITEM_PURCHASED", 40, 2055), event("ITEM_DESTROYED", 50, 2055),
+      event("ITEM_DESTROYED", 50, 1208), event("ITEM_PURCHASED", 50, 2055)];
+    const result = replayParticipantInventory(events, liveItems);
+    expect(result.ambiguities).toEqual([]);
+    expect(result.finalBag).toEqual([2055, 2055]);
+    expect(result.transactions.filter((row) => row.kind === "purchase").map((row) => row.goldDelta))
+      .toEqual([75, 40, 40, 40]);
+    expect(replayParticipantInventory([event("ITEM_DESTROYED", 10, 3867),
+      event("ITEM_PURCHASED", 20, 2055)], liveItems).transactions.at(-1)?.goldDelta).toBe(75);
+    expect(checkGoldLedgerIntervals([
+      { timestamp: 0, totalGold: 500, currentGold: 500 },
+      { timestamp: 60_000, totalGold: 500, currentGold: 305 },
+    ], events, liveItems, { tolerance: 0 }).intervals[0]?.passed).toBe(true);
+  });
+
+  test("uses rune footwear as the owned boot component and restores it on undo", () => {
+    expect(computeRemainingRecipeCost(3020, [2422], liveItems)).toMatchObject({
+      remainingCost: 800, consumedComponents: [2422], legal: true,
+    });
+    const result = replayParticipantInventory([event("ITEM_DESTROYED", 10, 2422),
+      event("ITEM_PURCHASED", 10, 3020), { ...undo(20, 3020), goldGain: 800 }], liveItems);
+    expect(result.ambiguities).toEqual([]);
+    expect(result.finalBag).toEqual([2422]);
+    expect(result.transactions.map((row) => row.goldDelta)).toEqual([800, -800]);
+  });
+
+  test("handles the extra boot destroy in a combine and bot quest slot migration", () => {
+    const result = replayParticipantInventory([
+      event("ITEM_PURCHASED", 10, 1001), event("ITEM_DESTROYED", 20, 1001),
+      event("ITEM_DESTROYED", 20, 1207), event("ITEM_DESTROYED", 30, 1001),
+      event("ITEM_DESTROYED", 30, 3020), event("ITEM_PURCHASED", 30, 3020),
+    ], liveItems);
+    expect(result.ambiguities).toEqual([]);
+    expect(result.finalBag).toEqual([3020]);
+    expect(result.transactions.map((row) => row.goldDelta)).toEqual([300, 0, 800]);
+    expect(replayParticipantInventory([event("ITEM_DESTROYED", 10, 1001),
+      event("ITEM_DESTROYED", 10, 1207)], liveItems).ambiguities[0]?.reason).toBe("missing_item");
+    const combat = replayParticipantInventory([event("ITEM_DESTROYED", 10, 1058),
+      event("ITEM_DESTROYED", 10, 2420), event("ITEM_DESTROYED", 10, 3157),
+      event("ITEM_PURCHASED", 10, 3157)], liveItems, { initialInventory: [1058, 2420] });
+    expect(combat.ambiguities.some((row) => row.itemId === 3157 && row.reason === "missing_item")).toBe(true);
+  });
+
+  test("retains the value of a shattered Armguard for a later combine", () => {
+    const events = [event("ITEM_PURCHASED", 10, 2420), event("ITEM_DESTROYED", 20, 2420),
+      event("ITEM_PURCHASED", 30, 1058), event("ITEM_DESTROYED", 40, 2421),
+      event("ITEM_DESTROYED", 40, 1058), event("ITEM_PURCHASED", 40, 3157), undo(50, 3157)];
+    const result = replayParticipantInventory(events, liveItems);
+    expect(result.ambiguities).toEqual([]);
+    expect(result.finalBag).toEqual([2421, 1058]);
+    expect(result.transactions.map((row) => row.goldDelta)).toEqual([1600, 0, 1200, 450, -450]);
+    expect(replayParticipantInventory([event("ITEM_DESTROYED", 10, 2421)], liveItems)
+      .ambiguities[0]?.reason).toBe("missing_item");
+  });
+
+  test("uses Data Dragon sale values and signed Riot undo refunds, with legacy overrides", () => {
+    const events = [event("ITEM_SOLD", 10, 1055), { ...undo(20, 0, 1055), goldGain: -180 },
+      event("ITEM_SOLD", 30, 1055), event("ITEM_SOLD", 40, 2031), event("ITEM_SOLD", 50, 2055),
+      event("ITEM_SOLD", 60, 3865)];
+    const result = replayParticipantInventory(events, liveItems, { initialInventory: [1055, 2031, 2055, 3865] });
+    expect(result.ambiguities).toEqual([]);
+    expect(result.transactions.map((row) => row.goldDelta)).toEqual([-180, 180, -180, -60, -30, -160]);
+    expect(checkGoldLedgerIntervals([
+      { timestamp: 0, totalGold: 500, currentGold: 500 },
+      { timestamp: 60_000, totalGold: 500, currentGold: 930 },
+    ], events, liveItems, { initialInventory: [1055, 2031, 2055, 3865], tolerance: 0 })
+      .intervals[0]?.passed).toBe(true);
+    expect(replayParticipantInventory([event("ITEM_SOLD", 10, 1055)], liveItems,
+      { initialInventory: [1055], sellRefundRatio: 0.5 }).transactions[0]?.goldDelta).toBe(-225);
+    expect(replayParticipantInventory([event("ITEM_SOLD", 10, 2010),
+      { ...undo(20, 0, 2010), goldGain: -5 }], liveItems, { initialInventory: [2010] })
+      .transactions.map((row) => row.goldDelta)).toEqual([-5, 5]);
+    expect(replayParticipantInventory([event("ITEM_SOLD", 10, 2010), undo(20, 0, 2010)], liveItems,
+      { initialInventory: [2010] }).transactions.map((row) => row.goldDelta)).toEqual([-5, 5]);
+    expect(replayParticipantInventory([event("ITEM_PURCHASED", 10, 1101),
+      { ...undo(20, 1101), goldGain: 400 }], liveItems).transactions.at(-1)?.goldDelta).toBe(-400);
   });
 });
