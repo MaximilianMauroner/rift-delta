@@ -610,7 +610,7 @@ async function readLocalJson(path: string): Promise<unknown> {
 }
 
 if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? "")).href) {
-  runExtractDatasetCli(process.argv.slice(2)).catch((error: unknown) => {
+  runExtractDatasetCli(process.argv.slice(2).filter((token) => token !== "--")).catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
   });

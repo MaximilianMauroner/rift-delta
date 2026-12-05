@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import {
@@ -15,6 +15,18 @@ import {
   type LabelPermutationResult,
   type PlantedEffectResult,
 } from "./causal-ato.ts";
+import type {
+  DatasetManifest,
+  ExtractedDecisionCheckpointRecord,
+  ExtractedMinuteFrameRecord,
+  StateModelArtifact,
+} from "./dataset-schema.ts";
+import { swapTeamPerspective } from "./state-features.ts";
+import { scoreStateModel } from "./train-state-model.ts";
+import {
+  parseBuildEvidenceArtifact,
+  type BuildEvidenceArtifact as PublishedBuildEvidenceArtifact,
+} from "../../src/domains/dps/evidence-contract.ts";
 import { fixtureTargets } from "../../src/domains/dps/fixtures.ts";
 import { compareAcrossSamples } from "../../src/domains/dps/simulator.ts";
 import type { Build, SimulationInput, Target } from "../../src/domains/dps/types.ts";
@@ -34,7 +46,24 @@ export const SIMULATOR_UNSUPPORTED_REASON = "Mechanistic simulator currently mod
 export const SIMULATOR_RESIDUAL_LABEL = "unexplained-by-simulator" as const;
 
 const Z95 = 1.95996398454;
+const MINUTE_MS = 60_000;
 const YUNARA_CORE_ITEMS = [3032, 3006, 3085];
+const SLOT_INDEX: Record<string, number> = {
+  first: 1,
+  second: 2,
+  third: 3,
+  fourth: 4,
+  fifth: 5,
+  sixth: 6,
+};
+const PUBLISHED_FALSIFICATION_GATES = [
+  ["futureTruncation", "future-truncation"],
+  ["laggedAdjustmentNco", "lagged-adjustment-nco"],
+  ["nextMatchNco", "next-match-nco"],
+  ["labelPermutation", "label-permutation"],
+  ["plantedEffect", "planted-effect"],
+  ["costDelayNull", "cost-delay-null"],
+] as const;
 const DEFAULT_YUNARA_BASE: Omit<SimulationInput, "build" | "target"> = {
   level: 13,
   ranks: { q: 5, w: 3, e: 1, r: 2 },
@@ -101,6 +130,10 @@ export interface ForkSpec {
   defaultCoreItemId: number;
   candidateItemId: number;
   frozenFromPatch: string;
+  defaultCoreName?: string;
+  candidateName?: string;
+  itemA?: number;
+  itemB?: number;
 }
 
 export interface PatchShockReceipt {
@@ -260,6 +293,18 @@ export interface BuildEvidenceBundle {
   artifactSha256: string;
   evaluatedAt: string;
   artifacts: BuildEvidenceArtifact[];
+  published: PublishedBuildEvidenceArtifact[];
+}
+
+export interface ExtractedEvaluationInputs {
+  frames: readonly ExtractedMinuteFrameRecord[];
+  checkpoints: readonly ExtractedDecisionCheckpointRecord[];
+  manifest: DatasetManifest;
+}
+
+export interface PublishAdapterOptions {
+  parityGoldBand?: number;
+  patchShockReceipt?: PatchShockReceipt;
 }
 
 export function isYunaraChampion(fork: Pick<ForkSpec, "championId" | "championName">): boolean {
@@ -391,14 +436,176 @@ export function publishBuildEvidenceBundle(
   const artifacts = forks.map((fork) =>
     evaluateBuildFork(options.checkpoints, options.minuteFrames, fork, { ...options, evaluatedAt }),
   );
+  const published = artifacts.map((artifact) =>
+    toPublishedBuildEvidenceArtifact(artifact, {
+      parityGoldBand: options.parityGoldBand,
+      patchShockReceipt: options.patchShockReceipt,
+    }),
+  );
   const bundle: BuildEvidenceBundle = {
     schemaVersion: BUILD_EVIDENCE_SCHEMA_VERSION,
     artifactSha256: "",
     evaluatedAt,
     artifacts,
+    published,
   };
   bundle.artifactSha256 = fingerprintBundle(bundle);
   return bundle;
+}
+
+export function publishedSlotIndex(slot: string | number): number {
+  if (typeof slot === "number" && Number.isInteger(slot) && slot >= 0) return slot;
+  const normalized = String(slot).trim().toLowerCase();
+  if (normalized in SLOT_INDEX) return SLOT_INDEX[normalized]!;
+  const parsed = Number(normalized);
+  if (Number.isInteger(parsed) && parsed >= 0) return parsed;
+  return 0;
+}
+
+export function toPublishedBuildEvidenceArtifact(
+  artifact: BuildEvidenceArtifact,
+  options: PublishAdapterOptions = {},
+): PublishedBuildEvidenceArtifact {
+  const fork = artifact.fork;
+  const ci95 = finitePairOrNull(artifact.estimate.ci95);
+  const patchShockReceipt = publishedPatchShock(options.patchShockReceipt);
+  const published = {
+    schemaVersion: artifact.schemaVersion,
+    status: artifact.status,
+    fork: {
+      forkId: fork.forkId,
+      championId: fork.championId,
+      role: fork.role,
+      slot: publishedSlotIndex(fork.slot),
+      defaultCoreItemId: fork.defaultCoreItemId,
+      defaultCoreName: fork.defaultCoreName ?? `Item ${fork.defaultCoreItemId}`,
+      candidateItemId: fork.candidateItemId,
+      candidateName: fork.candidateName ?? `Item ${fork.candidateItemId}`,
+      frozenFromPatch: fork.frozenFromPatch,
+    },
+    estimate: {
+      deltaWinProb: finiteOrNull(artifact.estimate.deltaWinProb),
+      ci95: artifact.estimate.uncertaintyAvailable ? artifact.estimate.ci95 : ci95,
+      se: finiteOrNull(artifact.estimate.se),
+      uncertaintyAvailable: artifact.estimate.uncertaintyAvailable,
+      rawDiff: finiteOrNull(artifact.estimate.rawDiff),
+    },
+    methodBadge: artifact.methodBadge,
+    hindsight: artifact.hindsight,
+    targetPopulation: {
+      description: artifact.targetPopulation.description,
+      dominantContext: artifact.targetPopulation.dominantContext,
+      nRaw: artifact.targetPopulation.nRaw,
+      nEligible: artifact.targetPopulation.nEligible,
+      nEffTreated: artifact.targetPopulation.nEffTreated,
+      nEffControl: artifact.targetPopulation.nEffControl,
+      maxAbsWeightedSmd: Number.isFinite(artifact.targetPopulation.maxAbsWeightedSmd)
+        ? artifact.targetPopulation.maxAbsWeightedSmd
+        : null,
+      balancePassed: artifact.targetPopulation.balancePassed,
+      exclusionCounts: artifact.targetPopulation.exclusionCounts,
+    },
+    falsification: PUBLISHED_FALSIFICATION_GATES.map(([key, name]) => {
+      const gate = artifact.falsification[key];
+      return { name, status: gate.status, detail: gate.detail };
+    }),
+    trustFlags: artifact.trustFlags.map((flag) => ({
+      code: flag.code,
+      severity: flag.severity,
+      message: flag.message,
+      metricValue: finiteOrNull(flag.metricValue),
+      threshold: finiteOrNull(flag.threshold),
+    })),
+    nonCausalDisclaimer: artifact.nonCausalDisclaimer,
+    survivalScaling: {
+      survivalContextualized: true as const,
+      parityGoldBand: options.parityGoldBand ?? DEFAULT_PARITY_GOLD_BAND,
+      points: artifact.survivalScaling.map((point) => ({
+        minute: point.minute,
+        parityWinProb: finiteOrNull(point.parityWinProb),
+        ci95: finitePairOrNull(point.ci95),
+        gamesReachingMinute: point.gamesReachingMinute,
+        gamesInParityBand: point.gamesInParityBand,
+        empiricalEndHazard: point.empiricalEndHazard,
+      })),
+    },
+    provenance: {
+      ...artifact.provenance,
+      artifactSha256: artifact.artifactSha256,
+    },
+    ...(patchShockReceipt ? { patchShockReceipt } : {}),
+  };
+  return parseBuildEvidenceArtifact(published);
+}
+
+export function normalizeForkSpec(
+  raw: ForkSpec & { itemA?: number; itemB?: number; slot?: string | number },
+  fallbackPatch = "",
+): ForkSpec {
+  const defaultCoreItemId = raw.defaultCoreItemId ?? raw.itemA;
+  const candidateItemId = raw.candidateItemId ?? raw.itemB;
+  if (!Number.isFinite(defaultCoreItemId) || !Number.isFinite(candidateItemId)) {
+    throw new Error("Fork requires defaultCoreItemId/itemA and candidateItemId/itemB");
+  }
+  const frozenFromPatch = raw.frozenFromPatch?.trim() || fallbackPatch;
+  if (!frozenFromPatch) throw new Error("Fork requires frozenFromPatch");
+  return {
+    forkId: raw.forkId,
+    championId: raw.championId,
+    ...(raw.championName ? { championName: raw.championName } : {}),
+    role: raw.role?.trim() || "BOTTOM",
+    slot: String(raw.slot ?? "second"),
+    defaultCoreItemId,
+    candidateItemId,
+    frozenFromPatch,
+    ...(raw.defaultCoreName ? { defaultCoreName: raw.defaultCoreName } : {}),
+    ...(raw.candidateName ? { candidateName: raw.candidateName } : {}),
+  };
+}
+
+export async function evaluateFromExtractedDataset(
+  datasetDirOrInputs: string | ExtractedEvaluationInputs,
+  stateModelArtifact: string | StateModelArtifact,
+  forks: ForkSpec[],
+  options: EvaluateBuildOptions = {},
+): Promise<BuildEvidenceBundle> {
+  const inputs = typeof datasetDirOrInputs === "string"
+    ? await readExtractedDataset(datasetDirOrInputs)
+    : datasetDirOrInputs;
+  const model = typeof stateModelArtifact === "string"
+    ? await readJsonFile<StateModelArtifact>(stateModelArtifact)
+    : stateModelArtifact;
+  const resolvedForks = forks.map((fork) => normalizeForkSpec(fork, inputs.manifest.patch));
+  const framesByMatch = groupFramesByMatch(inputs.frames);
+  const checkpoints = inputs.checkpoints.map((row) =>
+    extractedCheckpointToInput(row, framesByMatch, model),
+  );
+  const durations = new Map<string, number>();
+  for (const frame of inputs.frames) {
+    const previous = durations.get(frame.matchId) ?? 0;
+    if (frame.minute > previous) durations.set(frame.matchId, frame.minute);
+  }
+  const minuteFrames: MinuteParityPointInput[] = inputs.frames.map((frame) => ({
+    matchId: frame.matchId,
+    minute: frame.minute,
+    y: frame.y,
+    teamGoldDiff: frame.teamGoldDiff,
+    gameDurationMinutes: durations.get(frame.matchId) ?? frame.minute,
+    predictedWinProb: scoreStateModel(model, frame),
+  }));
+  return publishBuildEvidenceBundle(resolvedForks, {
+    ...options,
+    checkpoints,
+    minuteFrames,
+    futureTruncationPassed: options.futureTruncationPassed ?? inputs.manifest.truncationInvariancePassed,
+    patch: options.patch ?? inputs.manifest.patch,
+    extractorVersion: options.extractorVersion ?? inputs.manifest.extractorVersion,
+    datasetSchemaVersion: options.datasetSchemaVersion ?? inputs.manifest.schemaVersion,
+    modelConfigHash: options.modelConfigHash ?? model.modelConfigHash,
+    samplingRegime: options.samplingRegime
+      ?? majorityString(inputs.frames.map((frame) => frame.samplingRegime))
+      ?? "extracted-offline-dataset",
+  });
 }
 
 export function runLaggedAdjustmentNco(
@@ -584,6 +791,12 @@ export function fingerprintBundle(bundle: BuildEvidenceBundle): string {
 export function verifyBuildEvidenceBundle(bundle: BuildEvidenceBundle): boolean {
   if (bundle.schemaVersion !== BUILD_EVIDENCE_SCHEMA_VERSION) return false;
   if (bundle.artifactSha256 !== fingerprintBundle(bundle)) return false;
+  if (!Array.isArray(bundle.published) || bundle.published.length !== bundle.artifacts.length) return false;
+  try {
+    for (const artifact of bundle.published) parseBuildEvidenceArtifact(artifact);
+  } catch {
+    return false;
+  }
   return bundle.artifacts.every((artifact) =>
     artifact.schemaVersion === BUILD_EVIDENCE_SCHEMA_VERSION
     && artifact.nonCausalDisclaimer === NON_CAUSAL_DISCLAIMER
@@ -985,8 +1198,144 @@ function finiteOr(value: number | undefined, fallback: number): number {
   return Number.isFinite(value) ? value as number : fallback;
 }
 
-function finiteOrNull(value: number | undefined): number | null {
+function finiteOrNull(value: number | undefined | null): number | null {
   return Number.isFinite(value) ? value as number : null;
+}
+
+function finitePairOrNull(ci: [number, number] | undefined | null): [number, number] | null {
+  if (!ci || !Number.isFinite(ci[0]) || !Number.isFinite(ci[1])) return null;
+  return ci[0] <= ci[1] ? [ci[0], ci[1]] : [ci[1], ci[0]];
+}
+
+function publishedPatchShock(
+  receipt: PatchShockReceipt | undefined,
+): { validated: boolean; sourcePatches: string[] } | undefined {
+  if (!receipt) return undefined;
+  return {
+    validated: receipt.passed === true,
+    sourcePatches: receipt.patch ? [receipt.patch] : [],
+  };
+}
+
+function extractedCheckpointToInput(
+  row: ExtractedDecisionCheckpointRecord,
+  framesByMatch: Map<string, ExtractedMinuteFrameRecord[]>,
+  model: StateModelArtifact,
+): DecisionCheckpointInput {
+  const lagged = scoreLaggedValues(row, framesByMatch.get(row.matchId) ?? [], model);
+  const rank = row.observedLobbyRank.observedLobbyRankIndex;
+  const gold = row.preDecisionCovariates.currentGold;
+  const chosenItemId = row.treatmentArm === "B"
+    ? row.itemB
+    : row.treatmentArm === "A"
+      ? row.itemA
+      : undefined;
+  return {
+    matchId: row.matchId,
+    puuid: row.puuid,
+    championId: row.championId,
+    ...(row.role ? { role: row.role } : {}),
+    patch: row.patch,
+    timestampMs: row.timestampMs,
+    minute: Math.round(row.timestampMs / MINUTE_MS),
+    treatment: row.treatmentArm === "B" ? 1 : 0,
+    ...(chosenItemId !== undefined ? { chosenItemId } : {}),
+    outcome: row.win,
+    win: row.win,
+    covariates: row.preDecisionCovariates,
+    ...(lagged.laggedCovariates ? { laggedCovariates: lagged.laggedCovariates } : {}),
+    ...(lagged.valueAtDecision !== undefined ? { valueAtDecision: lagged.valueAtDecision } : {}),
+    ...(lagged.valueLagged10 !== undefined ? { valueLagged10: lagged.valueLagged10 } : {}),
+    nextMatchWin: row.nextMatchWin,
+    ...(Number.isFinite(rank) ? { nextMatchCovariates: { rank: rank as number }, preMatchRank: rank as number } : {}),
+    ...(Number.isFinite(gold) ? { gold } : {}),
+    stratum: `${row.split}:${row.patch}`,
+    eligible: row.eligible,
+    exclusionReasons: [...row.exclusionReasons],
+    lobbyRankCoverage: row.observedLobbyRank.lobbyRankCoverage,
+  };
+}
+
+function scoreLaggedValues(
+  row: ExtractedDecisionCheckpointRecord,
+  matchFrames: readonly ExtractedMinuteFrameRecord[],
+  model: StateModelArtifact,
+): {
+  valueAtDecision?: number;
+  valueLagged10?: number;
+  laggedCovariates?: Record<string, number>;
+} {
+  const laggedMs = row.laggedStateTimestampMs;
+  if (laggedMs === null || !Number.isFinite(laggedMs)) return {};
+  const tMinus = Math.round(laggedMs / MINUTE_MS);
+  const atDecision = matchFrames.find((frame) => frame.minute === tMinus);
+  const lagged10 = matchFrames.find((frame) => frame.minute === tMinus - 10);
+  if (!atDecision || !lagged10) return {};
+  return {
+    valueAtDecision: scoreStateModel(model, perspectiveFrame(atDecision, row)),
+    valueLagged10: scoreStateModel(model, perspectiveFrame(lagged10, row)),
+    laggedCovariates: { ...row.preDecisionCovariates },
+  };
+}
+
+function perspectiveFrame(
+  frame: ExtractedMinuteFrameRecord,
+  row: ExtractedDecisionCheckpointRecord,
+): ExtractedMinuteFrameRecord {
+  const playerWon = row.win === 1;
+  const blueWon = frame.y >= 0.5;
+  if (playerWon === blueWon) return frame;
+  return {
+    ...swapTeamPerspective(frame),
+    patch: frame.patch,
+    gameCreation: frame.gameCreation,
+    split: frame.split,
+    observedLobbyRank: frame.observedLobbyRank,
+    samplingRegime: frame.samplingRegime,
+  };
+}
+
+function groupFramesByMatch(
+  frames: readonly ExtractedMinuteFrameRecord[],
+): Map<string, ExtractedMinuteFrameRecord[]> {
+  const byMatch = new Map<string, ExtractedMinuteFrameRecord[]>();
+  for (const frame of frames) {
+    const rows = byMatch.get(frame.matchId);
+    if (rows) rows.push(frame);
+    else byMatch.set(frame.matchId, [frame]);
+  }
+  return byMatch;
+}
+
+function majorityString(values: readonly string[]): string | undefined {
+  const counts = new Map<string, number>();
+  for (const value of values) {
+    if (!value) continue;
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  let best: string | undefined;
+  let bestCount = -1;
+  for (const [value, count] of counts) {
+    if (count > bestCount) {
+      best = value;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+async function readExtractedDataset(dir: string): Promise<ExtractedEvaluationInputs> {
+  const root = resolve(dir);
+  const [frames, checkpoints, manifestRaw] = await Promise.all([
+    readNdjson<ExtractedMinuteFrameRecord>(join(root, "minute_frames.ndjson")),
+    readNdjson<ExtractedDecisionCheckpointRecord>(join(root, "decision_checkpoints.ndjson")),
+    readFile(join(root, "dataset-manifest.json"), "utf8"),
+  ]);
+  return { frames, checkpoints, manifest: JSON.parse(manifestRaw) as DatasetManifest };
+}
+
+async function readJsonFile<T>(path: string): Promise<T> {
+  return JSON.parse(await readFile(resolve(path), "utf8")) as T;
 }
 
 function clamp01(value: number): number {
@@ -1028,23 +1377,36 @@ export async function runEvaluateBuildsCli(argv: string[]): Promise<BuildEvidenc
       frames: { type: "string" },
       forks: { type: "string" },
       out: { type: "string" },
+      dataset: { type: "string" },
+      model: { type: "string" },
     },
     strict: true,
   });
-  if (!values.checkpoints || !values.frames || !values.forks || !values.out) {
-    throw new Error(
-      "Usage: pnpm exec tsx tools/analytics/evaluate-builds.ts --checkpoints <ndjson> --frames <ndjson> --forks <json> --out <bundle.json>",
+  if (!values.forks || !values.out) throw new Error(evaluateCliUsage());
+  const forks = await readForks(values.forks);
+  let bundle: BuildEvidenceBundle;
+  if (values.dataset) {
+    if (!values.model) throw new Error(evaluateCliUsage());
+    bundle = await evaluateFromExtractedDataset(values.dataset, values.model, forks);
+  } else if (values.checkpoints && values.frames) {
+    const [checkpoints, minuteFrames] = await Promise.all([
+      readNdjson<DecisionCheckpointInput>(values.checkpoints),
+      readNdjson<MinuteParityPointInput>(values.frames),
+    ]);
+    bundle = publishBuildEvidenceBundle(
+      forks.map((fork) => normalizeForkSpec(fork)),
+      { checkpoints, minuteFrames },
     );
+  } else {
+    throw new Error(evaluateCliUsage());
   }
-  const [checkpoints, minuteFrames, forks] = await Promise.all([
-    readNdjson<DecisionCheckpointInput>(values.checkpoints),
-    readNdjson<MinuteParityPointInput>(values.frames),
-    readForks(values.forks),
-  ]);
-  const bundle = publishBuildEvidenceBundle(forks, { checkpoints, minuteFrames });
   await mkdir(dirname(resolve(values.out)), { recursive: true });
   await writeFile(resolve(values.out), `${JSON.stringify(bundle, jsonNumberReplacer, 2)}\n`, "utf8");
   return bundle;
+}
+
+function evaluateCliUsage(): string {
+  return "Usage: pnpm exec tsx tools/analytics/evaluate-builds.ts (--dataset <dir> --model <state-model.json> | --checkpoints <ndjson> --frames <ndjson>) --forks <json> --out <bundle.json>";
 }
 
 async function readNdjson<T>(path: string): Promise<T[]> {
@@ -1066,7 +1428,7 @@ async function readForks(path: string): Promise<ForkSpec[]> {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  runEvaluateBuildsCli(process.argv.slice(2)).then((bundle) => {
+  runEvaluateBuildsCli(process.argv.slice(2).filter((token) => token !== "--")).then((bundle) => {
     const first = bundle.artifacts[0];
     console.log(
       JSON.stringify({

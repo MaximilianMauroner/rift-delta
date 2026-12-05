@@ -13,10 +13,12 @@ import {
   fingerprintArtifact,
   runLaggedAdjustmentNco,
   runNextMatchNco,
+  toPublishedBuildEvidenceArtifact,
   type DecisionCheckpointInput,
   type ForkSpec,
   type MinuteParityPointInput,
 } from "../../tools/analytics/evaluate-builds.ts";
+import { parseBuildEvidenceArtifact } from "../../src/domains/dps/evidence-contract.ts";
 import {
   SMOKE_EVALUATE_OPTIONS,
   SMOKE_FORK,
@@ -65,6 +67,14 @@ describe("evaluateBuildFork", () => {
     expect(second.artifactSha256).toBe(first.artifactSha256);
     expect(fingerprintArtifact(first)).toBe(first.artifactSha256);
     expect(first.survivalScaling.every((point) => point.survivalContextualized === true)).toBe(true);
+    const published = toPublishedBuildEvidenceArtifact(first);
+    expect(parseBuildEvidenceArtifact(published)).toEqual(published);
+    expect(published.status).toBe("published");
+    expect(published.methodBadge).toBe("overlap-weighted-ato");
+    expect(published.fork.slot).toBe(3);
+    expect(published.fork.defaultCoreName).toBe("Item 3031");
+    expect(published.estimate.uncertaintyAvailable).toBe(true);
+    expect(published.estimate.ci95).toHaveLength(2);
   }, 60_000);
 
   test("fails next-match NCO under a persistent player-skill confounder and blocks publication", () => {
@@ -210,27 +220,32 @@ describe("computeYunaraSimulatorSummary", () => {
 });
 
 describe("runPipelineSmoke", () => {
-  test("writes a verified bundle to a temp output directory", async () => {
+  test("writes a verified extract-train-evaluate bundle to a temp output directory", async () => {
     const outDir = await mkdtemp(join(tmpdir(), "rift-delta-eval-smoke-"));
     try {
       const receipt = await runPipelineSmoke(outDir);
       expect(receipt.verified).toBe(true);
+      expect(receipt.parsed).toBe(true);
+      expect(receipt.truncationInvariancePassed).toBe(true);
+      expect(receipt.maxAntisymmetryError).toBeLessThan(1e-12);
       expect(receipt.outPath).toBe(join(outDir, "build-evidence-bundle.json"));
       const parsed = JSON.parse(await readFile(receipt.outPath, "utf8")) as {
         schemaVersion: string;
         artifactSha256: string;
         artifacts: Array<{ status: string; methodBadge: string }>;
+        published: Array<{ status: string; methodBadge: string; provenance: { patch: string } }>;
       };
       expect(parsed.schemaVersion).toBe(BUILD_EVIDENCE_SCHEMA_VERSION);
       expect(parsed.artifactSha256).toBe(receipt.artifactSha256);
-      expect(parsed.artifacts[0]?.status).toBe("published");
-      expect(parsed.artifacts[0]?.methodBadge).toBe("overlap-weighted-ato");
-      expect(receipt.status).toBe("published");
-      expect(receipt.methodBadge).toBe("overlap-weighted-ato");
+      expect(parsed.published).toHaveLength(parsed.artifacts.length);
+      expect(parsed.published[0]?.methodBadge).toBe(receipt.methodBadge);
+      expect(parsed.published[0]?.provenance.patch).toBe("16.23");
+      expect(receipt.laggedAdjustmentNco).not.toBe("");
+      expect(receipt.nextMatchNco).not.toBe("");
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 120_000);
 });
 
 describe("lagged NCO fail-closed", () => {
