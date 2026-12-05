@@ -297,6 +297,7 @@ export interface GoldLedgerInterval {
 
 export interface GoldLedgerOptions extends InventoryReplayOptions {
   tolerance?: number;
+  frameIntervalToleranceMs?: number;
 }
 
 export function checkGoldLedgerIntervals(
@@ -307,6 +308,10 @@ export function checkGoldLedgerIntervals(
 ) {
   const tolerance = options.tolerance ?? 10;
   if (!Number.isFinite(tolerance) || tolerance < 0) throw new RangeError("Invalid ledger tolerance");
+  const frameIntervalToleranceMs = options.frameIntervalToleranceMs ?? 5_000;
+  if (!Number.isFinite(frameIntervalToleranceMs) || frameIntervalToleranceMs < 0) {
+    throw new RangeError("Invalid frame interval tolerance");
+  }
   const replay = replayParticipantInventory(events, staticItems, options);
   const frames = [...participantFrames].sort((a, b) => a.timestamp - b.timestamp);
   const intervals: GoldLedgerInterval[] = [];
@@ -319,7 +324,7 @@ export function checkGoldLedgerIntervals(
     const residual = observedSpent - expectedSpent;
     const notes = rows.flatMap((row) => row.notes);
     const validFrames = [start.timestamp, end.timestamp, start.totalGold, end.totalGold, start.currentGold, end.currentGold].every(Number.isFinite)
-      && start.timestamp >= 0 && end.timestamp - start.timestamp === 60_000;
+      && start.timestamp >= 0 && Math.abs((end.timestamp - start.timestamp) - 60_000) <= frameIntervalToleranceMs;
     if (!validFrames) notes.push("invalid or nonconsecutive minute frames");
     const ambiguous = replay.ambiguities.filter((row) => Number.isFinite(row.timestampMs)
       && row.timestampMs > start.timestamp && row.timestampMs <= end.timestamp);

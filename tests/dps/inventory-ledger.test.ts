@@ -191,6 +191,7 @@ describe("minute gold conservation", () => {
     expect(replayParticipantInventory([event("ITEM_SOLD", 1, 1)], items, { initialInventory: [1], sellRefundRatio: 0.5 }).transactions[0]?.goldDelta).toBe(-175);
     const clean = [{ timestamp: 0, totalGold: 0, currentGold: 0 }, { timestamp: 60_000, totalGold: 8, currentGold: 0 }];
     expect(checkGoldLedgerIntervals(clean, [], items).intervals[0]?.passed).toBe(true);
+    expect(checkGoldLedgerIntervals([clean[0]!, { ...clean[1]!, timestamp: 60_016 }], [], items).intervals[0]?.passed).toBe(true);
     expect(checkGoldLedgerIntervals(clean, [undo(30_000, 0)], items).intervals[0]?.passed).toBe(false);
     expect(checkGoldLedgerIntervals([clean[0]!, { ...clean[1]!, timestamp: 120_000 }], [], items).intervals[0]?.passed).toBe(false);
   });
