@@ -27,8 +27,7 @@ const DEFAULT_LAMBDA = 1;
 const DEFAULT_CALIBRATOR_DEGREE = 3;
 const DEFAULT_CALIBRATOR_LAMBDA = 1;
 const ANTISYMMETRY_TOLERANCE = 1e-12;
-const BOUNDARY_MINUTES = [14, 15, 16, 20] as const;
-const BOUNDARY_PROBS = [0.2, 0.5, 0.8] as const;
+const MINUTE_BOUNDARY_PAIRS = [[14, 15], [15, 16], [19, 20]] as const;
 
 const ROLE_FIELDS = [
   "totalGold",
@@ -194,9 +193,10 @@ export function trainStateModel(
 }
 
 export function scoreStateModel(
-  artifact: Pick<StateModelArtifact, "weights" | "bias" | "standardization" | "calibrator">,
+  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator">,
   frame: MinuteStateFrame,
 ): number {
+  assertRegularizedLogisticScorer(artifact);
   return predictAntisymmetric((row) => calibratedRawProbability(artifact, row), frame);
 }
 
@@ -276,28 +276,54 @@ function evaluateStateModel(
     overall: report.overall,
     slices: report.slices,
     maxAntisymmetryError,
-    maxMinuteBoundaryJump: measureMinuteBoundaryJump(artifact.calibrator),
+    maxMinuteBoundaryJump: measureMinuteBoundaryJump(artifact, splits.test),
     trainMatchCount: uniqueMatchCount(splits.train),
     calibrateMatchCount: uniqueMatchCount(splits.calibrate),
     testMatchCount: uniqueMatchCount(splits.test),
   };
 }
 
-function measureMinuteBoundaryJump(calibrator: SmoothMinuteCalibrator): number {
+function measureMinuteBoundaryJump(
+  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator">,
+  frames: readonly MinuteStateFrame[],
+): number {
   let maxJump = 0;
-  for (const raw of BOUNDARY_PROBS) {
-    const values = BOUNDARY_MINUTES.map((minute) => applySmoothMinuteCalibrator(calibrator, raw, minute));
-    for (let index = 1; index < values.length; index += 1) {
-      maxJump = Math.max(maxJump, Math.abs(values[index]! - values[index - 1]!));
+  for (const frame of frames) {
+    for (const [left, right] of MINUTE_BOUNDARY_PAIRS) {
+      const pLeft = scoreStateModel(artifact, cloneWithMinute(frame, left));
+      const pRight = scoreStateModel(artifact, cloneWithMinute(frame, right));
+      maxJump = Math.max(maxJump, Math.abs(pRight - pLeft));
     }
   }
   return maxJump;
+}
+
+function cloneWithMinute(frame: MinuteStateFrame, minute: number): MinuteStateFrame {
+  return { ...frame, minute };
+}
+
+function assertRegularizedLogisticScorer(
+  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights">,
+): void {
+  if (artifact.modelFamily !== "regularized-logistic-v1") {
+    throw new Error(
+      `Unsupported modelFamily "${artifact.modelFamily}": TypeScript scorer currently supports regularized-logistic-v1 only`,
+    );
+  }
+  if (artifact.weights.length !== artifact.featureNames.length) {
+    throw new Error(
+      `State model weights length ${artifact.weights.length} does not match featureNames length ${artifact.featureNames.length}`,
+    );
+  }
 }
 
 function rawLogisticProbability(
   artifact: Pick<StateModelArtifact, "weights" | "bias" | "standardization">,
   frame: MinuteStateFrame,
 ): number {
+  if (!artifact.standardization) {
+    throw new Error("regularized-logistic-v1 requires standardization");
+  }
   const features = standardize(vectorizeMinuteStateFrame(frame), artifact.standardization);
   return sigmoid(artifact.bias + dot(artifact.weights, features));
 }

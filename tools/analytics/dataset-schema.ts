@@ -116,7 +116,7 @@ export interface StateModelArtifact {
   datasetSchemaVersion: typeof DATASET_SCHEMA_VERSION;
   trainedPatch: string;
   featureNames: string[];
-  standardization: FeatureStandardization;
+  standardization: FeatureStandardization | null;
   weights: number[];
   bias: number;
   calibrator: SmoothMinuteCalibrator;

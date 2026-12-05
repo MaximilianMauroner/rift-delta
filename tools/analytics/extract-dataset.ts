@@ -246,6 +246,7 @@ export async function extractOfflineDataset(
           forkId,
           message: error instanceof Error ? error.message : String(error),
         });
+        continue;
       }
       const audit = auditDecisionOpportunities(auditMatch, archive.timeline as RiotTimeline, inputs.items, fork);
       for (const opportunity of audit.opportunities) {

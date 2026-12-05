@@ -21,8 +21,7 @@ PROB_EPS = 1e-15
 ANTISYMMETRY_TOLERANCE = 1e-12
 MINUTE_SHIFT = 15
 MINUTE_SCALE = 10
-BOUNDARY_MINUTES = (14, 15, 16, 20)
-BOUNDARY_PROBS = (0.2, 0.5, 0.8)
+MINUTE_BOUNDARY_PAIRS = ((14, 15), (15, 16), (19, 20))
 
 ROLE_ORDER = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
 ROLE_FIELDS = (
@@ -159,6 +158,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backend", default="lightgbm", choices=("lightgbm", "catboost"))
     parser.add_argument("--patch", default=None)
     args = parser.parse_args(argv)
+    if args.backend == "lightgbm":
+        import_lightgbm()
+    else:
+        import_catboost()
 
     dataset_dir = Path(args.dataset)
     frames = read_ndjson(dataset_dir / "minute_frames.ndjson")
@@ -174,7 +177,6 @@ def main(argv: list[str] | None = None) -> int:
     train_x = [vectorize(frame) for frame in augmented]
     train_y = [number(frame.get("y")) for frame in augmented]
     train_w = [number(frame.get("inverseMatchLengthWeight"), 1) for frame in augmented]
-    means, stds = standardization(train_x)
     booster, dump = train_backend(args.backend, train_x, train_y, train_w)
     raw_calibrate = [
         {
@@ -204,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
         "datasetSchemaVersion": DATASET_SCHEMA_VERSION,
         "trainedPatch": trained_patch,
         "featureNames": FEATURE_NAMES,
-        "standardization": {"means": means, "stds": stds},
+        "standardization": None,
         "weights": [],
         "bias": 0,
         "calibrator": calibrator,
@@ -315,7 +317,7 @@ def evaluate(model, backend: str, calibrator: dict, train: list[dict], calibrate
         "overall": report["overall"],
         "slices": report["slices"],
         "maxAntisymmetryError": max_error,
-        "maxMinuteBoundaryJump": minute_boundary_jump(calibrator),
+        "maxMinuteBoundaryJump": minute_boundary_jump(model, backend, calibrator, test),
         "trainMatchCount": unique_matches(train),
         "calibrateMatchCount": unique_matches(calibrate),
         "testMatchCount": unique_matches(test),
@@ -579,30 +581,20 @@ def gold_diff_bucket(gold_diff: float) -> str:
     return "ahead-hard"
 
 
-def minute_boundary_jump(calibrator: dict) -> float:
+def minute_boundary_jump(model, backend: str, calibrator: dict, frames: list[dict]) -> float:
     max_jump = 0.0
-    for raw in BOUNDARY_PROBS:
-        values = [apply_calibrator(calibrator, raw, minute) for minute in BOUNDARY_MINUTES]
-        for left, right in zip(values, values[1:]):
-            max_jump = max(max_jump, abs(right - left))
+    for frame in frames:
+        for left, right in MINUTE_BOUNDARY_PAIRS:
+            p_left = score_frame(model, backend, calibrator, clone_with_minute(frame, left))
+            p_right = score_frame(model, backend, calibrator, clone_with_minute(frame, right))
+            max_jump = max(max_jump, abs(p_right - p_left))
     return max_jump
 
 
-def standardization(rows: list[list[float]]) -> tuple[list[float], list[float]]:
-    width = len(rows[0]) if rows else 0
-    means = [0.0] * width
-    stds = [0.0] * width
-    if not rows or width == 0:
-        return means, stds
-    for row in rows:
-        for i, value in enumerate(row):
-            means[i] += value
-    means = [value / len(rows) for value in means]
-    for row in rows:
-        for i, value in enumerate(row):
-            stds[i] += (value - means[i]) ** 2
-    stds = [math.sqrt(value / len(rows)) if math.sqrt(value / len(rows)) > 1e-12 else 1.0 for value in stds]
-    return means, stds
+def clone_with_minute(frame: dict, minute: float) -> dict:
+    cloned = dict(frame)
+    cloned["minute"] = minute
+    return cloned
 
 
 def unique_matches(frames: list[dict]) -> int:

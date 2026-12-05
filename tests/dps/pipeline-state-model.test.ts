@@ -31,10 +31,19 @@ import {
   trainStateModel,
   vectorizeMinuteStateFrame,
 } from "../../tools/analytics/train-state-model.ts";
-import { evaluateCalibrationSlices, swapTeamPerspective } from "../../tools/analytics/state-features.ts";
+import { applySmoothMinuteCalibrator, evaluateCalibrationSlices, swapTeamPerspective } from "../../tools/analytics/state-features.ts";
+import { verifyFutureTruncationInvariance } from "../../tools/dps/audit-decision-opportunities.ts";
 import type { RankSnapshot } from "../../scripts/dps/ingestion/rank-snapshots.ts";
 import type { StaticItemShape } from "../../src/domains/dps/observed-items.ts";
 import type { RiotItemEvent, TimelineFrame } from "../../src/domains/dps/observation-types.ts";
+
+vi.mock("../../tools/dps/audit-decision-opportunities.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../tools/dps/audit-decision-opportunities.ts")>();
+  return {
+    ...actual,
+    verifyFutureTruncationInvariance: vi.fn(actual.verifyFutureTruncationInvariance),
+  };
+});
 
 const ROLES = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"] as const;
 const FORK: DatasetForkConfig = {
@@ -120,6 +129,39 @@ describe("observed lobby rank as-of", () => {
 });
 
 describe("offline archive extraction", () => {
+  test("drops leaking checkpoints when future-truncation invariance fails", async () => {
+    const verify = vi.mocked(verifyFutureTruncationInvariance);
+    const original = verify.getMockImplementation() ?? verifyFutureTruncationInvariance;
+    verify.mockImplementation((match, timeline, items, fork) => {
+      if (match.metadata.matchId === "EUW1_000") {
+        throw new Error("Future-truncation invariance failed at 4:70000");
+      }
+      return original(match, timeline, items, fork);
+    });
+    const scratch = await tempDir("truncation-drop-");
+    try {
+      const archives = makeArchives(1, 0);
+      const dataset = await extractOfflineDataset(
+        { archives, items: ITEMS, forks: [FORK], rankSnapshotsByPuuid: lobbyRanks(archives) },
+        { targetPatch: "16.23", patch: "16.23", outDir: scratch, createdAt: "2026-09-12T00:00:00.000Z" },
+      );
+      expect(dataset.manifest.truncationInvariancePassed).toBe(false);
+      expect(dataset.manifest.truncationFailures).toEqual([
+        {
+          matchId: "EUW1_000",
+          forkId: FORK.forkId,
+          message: "Future-truncation invariance failed at 4:70000",
+        },
+      ]);
+      expect(dataset.checkpoints).toEqual([]);
+      expect(dataset.manifest.checkpointCount).toBe(0);
+      expect(await readFile(join(scratch, "decision_checkpoints.ndjson"), "utf8")).toBe("");
+    } finally {
+      verify.mockImplementation(original);
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+
   test("writes NDJSON, SHA-256 manifest, nextMatchWin, and a future-truncation gate", async () => {
     const archives = makeArchives(24, 4);
     const ranks = lobbyRanks(archives);
@@ -194,8 +236,44 @@ describe("calibrated antisymmetric state model", () => {
     expect(scoreStateModel(roundtrip, frame)).toBeCloseTo(p, 12);
     expect(artifact.evaluation.slices.length).toBeGreaterThan(0);
     expect(Number.isFinite(artifact.evaluation.maxMinuteBoundaryJump)).toBe(true);
+    expect(artifact.evaluation.maxMinuteBoundaryJump).toBeCloseTo(fullModelMinuteBoundaryJump(artifact, testFrames), 12);
+    for (const raw of [0.2, 0.5, 0.8]) {
+      const calibrated = [14, 15, 16, 19, 20].map((minute) => applySmoothMinuteCalibrator(artifact.calibrator, raw, minute));
+      expect(calibrated.every((value) => value > 0 && value < 1)).toBe(true);
+      for (let index = 1; index < calibrated.length; index += 1) {
+        expect(Math.abs(calibrated[index]! - calibrated[index - 1]!)).toBeLessThan(1);
+      }
+    }
     const weighted = trainStateModel(reweightCalibrate(dataset.frames), { trainedPatch: "16.23" });
     expect(Number.isFinite(weighted.evaluation.overall.logLoss)).toBe(true);
+  });
+
+  test("scoreStateModel throws on a gbdt-json-v1 artifact instead of scoring 0.5", async () => {
+    const dataset = await extractOfflineDataset(
+      { archives: makeArchives(1, 0), items: ITEMS, forks: [FORK], rankSnapshotsByPuuid: lobbyRanks(makeArchives(1, 0)) },
+      { targetPatch: "16.23", patch: "16.23", createdAt: "2026-09-12T00:00:00.000Z" },
+    );
+    const frame = dataset.frames[0]!;
+    const calibrator = {
+      degree: 3,
+      intercept: [0, 0, 0, 0],
+      slope: [1, 0, 0, 0],
+      minuteShift: 15,
+      minuteScale: 10,
+    };
+    const gbdt = {
+      modelFamily: "gbdt-json-v1" as const,
+      featureNames: [...MINUTE_STATE_FEATURE_NAMES],
+      weights: [] as number[],
+      bias: 0,
+      standardization: null,
+      calibrator,
+    };
+    expect(() => scoreStateModel(gbdt, frame)).toThrow(
+      'Unsupported modelFamily "gbdt-json-v1": TypeScript scorer currently supports regularized-logistic-v1 only',
+    );
+    expect(() => scoreStateModel({ ...gbdt, modelFamily: "regularized-logistic-v1", standardization: { means: [], stds: [] } }, frame))
+      .toThrow(/weights length 0 does not match featureNames length/);
   });
 });
 
@@ -255,7 +333,32 @@ describe("offline CLIs", () => {
     });
     expect(result.status, result.stderr || result.stdout).toBe(0);
   });
+
+  test("python trainer fails with the requirements-ml.txt hint when lightgbm is missing", () => {
+    const result = spawnSync("python3", ["tools/analytics/train_gbdt.py", "--dataset", ".", "--out", "state-model.json"], {
+      encoding: "utf8",
+      cwd: process.cwd(),
+    });
+    expect(result.status, result.stderr || result.stdout).not.toBe(0);
+    expect(`${result.stderr}\n${result.stdout}`).toContain("requirements-ml.txt");
+  });
 });
+
+function fullModelMinuteBoundaryJump(
+  artifact: Parameters<typeof scoreStateModel>[0],
+  frames: ExtractedMinuteFrameRecord[],
+): number {
+  let maxJump = 0;
+  for (const frame of frames) {
+    for (const [left, right] of [[14, 15], [15, 16], [19, 20]] as const) {
+      maxJump = Math.max(
+        maxJump,
+        Math.abs(scoreStateModel(artifact, { ...frame, minute: right }) - scoreStateModel(artifact, { ...frame, minute: left })),
+      );
+    }
+  }
+  return maxJump;
+}
 
 function reweightCalibrate(frames: ExtractedMinuteFrameRecord[]): ExtractedMinuteFrameRecord[] {
   return frames.map((frame) => frame.split === "calibrate"
