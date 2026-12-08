@@ -70,6 +70,11 @@ const domainDefinitions = {
       'contracts/index.ts': { browserRuntime: true },
     },
   },
+  'game-state': {
+    entries: {
+      'artifacts.ts': { browserRuntime: true },
+    },
+  },
   style: {
     dependencies: ['rankings'],
     entries: {

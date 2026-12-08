@@ -54,6 +54,28 @@ export interface TimelineV5Event {
   monsterSubType?: string;
   creatorId?: number;
   wardType?: string;
+  killerTeamId?: number;
+}
+
+export const OBJECTIVE_KINDS = [
+  "dragon",
+  "elder",
+  "voidgrub",
+  "herald",
+  "baron",
+  "outer_turret",
+  "inner_turret",
+  "base_turret",
+  "nexus_turret",
+  "inhibitor",
+] as const;
+export type ObjectiveKind = (typeof OBJECTIVE_KINDS)[number];
+
+export interface ObjectiveEvent {
+  timestampMs: number;
+  kind: ObjectiveKind;
+  /** Team that took the objective (100 blue, 200 red). */
+  team: 100 | 200;
 }
 
 export interface TimelineV5Frame {
@@ -630,8 +652,8 @@ function spatialFeatures(
   const centroid = (players: PlayerSnapshot[]) => {
     if (players.length === 0) return { x: 0, y: 0 };
     return {
-      x: players.reduce((sum, player) => sum + player.x, 0) / players.length,
-      y: players.reduce((sum, player) => sum + player.y, 0) / players.length,
+      x: Math.round(players.reduce((sum, player) => sum + player.x, 0) / players.length),
+      y: Math.round(players.reduce((sum, player) => sum + player.y, 0) / players.length),
     };
   };
   const blueMean = centroid(blue);
@@ -652,6 +674,57 @@ function spatialFeatures(
   };
 }
 
+const TURRET_KINDS: Record<string, ObjectiveKind> = {
+  OUTER_TURRET: "outer_turret",
+  INNER_TURRET: "inner_turret",
+  BASE_TURRET: "base_turret",
+  NEXUS_TURRET: "nexus_turret",
+};
+
+/**
+ * The objective an event takes, credited to the taking team. Elite monsters prefer
+ * Riot's killerTeamId because killerId is 0 when a minion or pet lands the last hit.
+ */
+export function classifyObjectiveEvent(
+  event: TimelineV5Event,
+  teamByParticipant: ReadonlyMap<number, number>,
+): ObjectiveEvent | null {
+  if (event.type === "BUILDING_KILL") {
+    const team = event.teamId === RED_TEAM ? BLUE_TEAM : event.teamId === BLUE_TEAM ? RED_TEAM : undefined;
+    const kind = event.buildingType === "INHIBITOR_BUILDING"
+      ? "inhibitor"
+      : event.buildingType === "TOWER_BUILDING" ? TURRET_KINDS[event.towerType ?? ""] : undefined;
+    return team && kind ? { timestampMs: event.timestamp, kind, team } : null;
+  }
+  if (event.type !== "ELITE_MONSTER_KILL") return null;
+  const team = event.killerTeamId === BLUE_TEAM || event.killerTeamId === RED_TEAM
+    ? event.killerTeamId
+    : teamOf(event.killerId, teamByParticipant);
+  if (team !== BLUE_TEAM && team !== RED_TEAM) return null;
+  const monster = event.monsterType ?? "";
+  const kind: ObjectiveKind | undefined =
+    monster === "ELDER_DRAGON" || event.monsterSubType === "ELDER_DRAGON" ? "elder"
+    : monster === "DRAGON" ? "dragon"
+    : monster === "HORDE" || monster === "VOIDGRUB" ? "voidgrub"
+    : monster === "RIFTHERALD" ? "herald"
+    : monster === "BARON_NASHOR" ? "baron"
+    : undefined;
+  return kind ? { timestampMs: event.timestamp, kind, team } : null;
+}
+
+/** Every objective taken before the final timeline frame, in timestamp order. */
+export function extractObjectiveEvents(match: MatchV5, timeline: TimelineV5 | RiotTimeline): ObjectiveEvent[] {
+  const teamByParticipant = new Map(match.info.participants.map((row) => [row.participantId, row.teamId]));
+  const events: ObjectiveEvent[] = [];
+  for (const frame of timeline.info?.frames ?? []) {
+    for (const event of frame.events ?? []) {
+      const objective = classifyObjectiveEvent(event as TimelineV5Event, teamByParticipant);
+      if (objective) events.push(objective);
+    }
+  }
+  return events.sort((left, right) => left.timestampMs - right.timestampMs);
+}
+
 function objectiveState(
   events: TimelineV5Event[],
   timestamp: number,
@@ -659,134 +732,88 @@ function objectiveState(
 ) {
   let platesBlue = 0;
   let platesRed = 0;
-  let outerBlue = 0;
-  let outerRed = 0;
-  let innerBlue = 0;
-  let innerRed = 0;
-  let inhibTurretBlue = 0;
-  let inhibTurretRed = 0;
-  let nexusTurretBlue = 0;
-  let nexusTurretRed = 0;
-  let dragonBlue = 0;
-  let dragonRed = 0;
-  let voidBlue = 0;
-  let voidRed = 0;
-  let heraldBlue = 0;
-  let heraldRed = 0;
-  let baronBlue = 0;
-  let baronRed = 0;
-  let elderBlue = 0;
-  let elderRed = 0;
+  const taken = new Map<string, number>();
   const inhibKills: Array<{ teamId: number; lane: string; timestamp: number }> = [];
 
   for (const event of events) {
-    const killerTeam = teamOf(event.killerId, teamByParticipant);
     if (event.type === "TURRET_PLATE_DESTROYED") {
       if (event.teamId === BLUE_TEAM) platesRed += 1;
       else if (event.teamId === RED_TEAM) platesBlue += 1;
       continue;
     }
-    if (event.type === "BUILDING_KILL") {
-      const victim = event.teamId;
-      const takerIsBlue = victim === RED_TEAM;
-      if (event.buildingType === "INHIBITOR_BUILDING") {
-        inhibKills.push({
-          teamId: victim ?? 0,
-          lane: event.laneType ?? "UNKNOWN",
-          timestamp: event.timestamp,
-        });
-        continue;
-      }
-      if (event.buildingType !== "TOWER_BUILDING") continue;
-      const bump = (blue: number, red: number) =>
-        takerIsBlue ? { blue: blue + 1, red } : victim === BLUE_TEAM ? { blue, red: red + 1 } : { blue, red };
-      if (event.towerType === "OUTER_TURRET") {
-        const next = bump(outerBlue, outerRed);
-        outerBlue = next.blue;
-        outerRed = next.red;
-      } else if (event.towerType === "INNER_TURRET") {
-        const next = bump(innerBlue, innerRed);
-        innerBlue = next.blue;
-        innerRed = next.red;
-      } else if (event.towerType === "BASE_TURRET") {
-        const next = bump(inhibTurretBlue, inhibTurretRed);
-        inhibTurretBlue = next.blue;
-        inhibTurretRed = next.red;
-      } else if (event.towerType === "NEXUS_TURRET") {
-        const next = bump(nexusTurretBlue, nexusTurretRed);
-        nexusTurretBlue = next.blue;
-        nexusTurretRed = next.red;
-      }
+    const objective = classifyObjectiveEvent(event, teamByParticipant);
+    if (!objective) continue;
+    if (objective.kind === "inhibitor") {
+      inhibKills.push({
+        teamId: objective.team === BLUE_TEAM ? RED_TEAM : BLUE_TEAM,
+        lane: event.laneType ?? "UNKNOWN",
+        timestamp: event.timestamp,
+      });
       continue;
     }
-    if (event.type !== "ELITE_MONSTER_KILL") continue;
-    const takerBlue = killerTeam === BLUE_TEAM;
-    const takerRed = killerTeam === RED_TEAM;
-    const monster = event.monsterType ?? "";
-    const sub = event.monsterSubType ?? "";
-    const elder = monster === "ELDER_DRAGON" || sub === "ELDER_DRAGON";
-    if (elder) {
-      if (takerBlue) elderBlue += 1;
-      else if (takerRed) elderRed += 1;
-    } else if (monster === "DRAGON") {
-      if (takerBlue) dragonBlue += 1;
-      else if (takerRed) dragonRed += 1;
-    } else if (monster === "HORDE" || monster === "VOIDGRUB") {
-      if (takerBlue) voidBlue += 1;
-      else if (takerRed) voidRed += 1;
-    } else if (monster === "RIFTHERALD") {
-      if (takerBlue) heraldBlue += 1;
-      else if (takerRed) heraldRed += 1;
-    } else if (monster === "BARON_NASHOR") {
-      if (takerBlue) baronBlue += 1;
-      else if (takerRed) baronRed += 1;
-    }
+    const key = `${objective.kind}:${objective.team}`;
+    taken.set(key, (taken.get(key) ?? 0) + 1);
   }
+  const count = (kind: ObjectiveKind, team: number) => taken.get(`${kind}:${team}`) ?? 0;
+  const pair = (kind: ObjectiveKind) => {
+    const blue = count(kind, BLUE_TEAM);
+    const red = count(kind, RED_TEAM);
+    return { blue, red, diff: blue - red };
+  };
+  const outer = pair("outer_turret");
+  const inner = pair("inner_turret");
+  const base = pair("base_turret");
+  const nexus = pair("nexus_turret");
+  const dragon = pair("dragon");
+  const voidgrub = pair("voidgrub");
+  const herald = pair("herald");
+  const baron = pair("baron");
+  const elder = pair("elder");
 
   const inhibsDownBlue = activeInhibsDown(inhibKills, BLUE_TEAM, timestamp);
   const inhibsDownRed = activeInhibsDown(inhibKills, RED_TEAM, timestamp);
-  const soulPointsBlue = Math.min(4, dragonBlue);
-  const soulPointsRed = Math.min(4, dragonRed);
-  const soulOwner: -1 | 0 | 1 = dragonBlue >= 4 ? 1 : dragonRed >= 4 ? -1 : 0;
+  const soulPointsBlue = Math.min(4, dragon.blue);
+  const soulPointsRed = Math.min(4, dragon.red);
+  const soulOwner: -1 | 0 | 1 = dragon.blue >= 4 ? 1 : dragon.red >= 4 ? -1 : 0;
 
   return {
     platesTakenBlue: platesBlue,
     platesTakenRed: platesRed,
     platesTakenDiff: platesBlue - platesRed,
-    outerTurretsBlue: outerBlue,
-    outerTurretsRed: outerRed,
-    outerTurretsDiff: outerBlue - outerRed,
-    innerTurretsBlue: innerBlue,
-    innerTurretsRed: innerRed,
-    innerTurretsDiff: innerBlue - innerRed,
-    inhibTurretsBlue: inhibTurretBlue,
-    inhibTurretsRed: inhibTurretRed,
-    inhibTurretsDiff: inhibTurretBlue - inhibTurretRed,
-    nexusTurretsBlue: nexusTurretBlue,
-    nexusTurretsRed: nexusTurretRed,
-    nexusTurretsDiff: nexusTurretBlue - nexusTurretRed,
+    outerTurretsBlue: outer.blue,
+    outerTurretsRed: outer.red,
+    outerTurretsDiff: outer.diff,
+    innerTurretsBlue: inner.blue,
+    innerTurretsRed: inner.red,
+    innerTurretsDiff: inner.diff,
+    inhibTurretsBlue: base.blue,
+    inhibTurretsRed: base.red,
+    inhibTurretsDiff: base.diff,
+    nexusTurretsBlue: nexus.blue,
+    nexusTurretsRed: nexus.red,
+    nexusTurretsDiff: nexus.diff,
     inhibsDownBlue,
     inhibsDownRed,
     inhibsDownDiff: inhibsDownBlue - inhibsDownRed,
-    dragonKillsBlue: dragonBlue,
-    dragonKillsRed: dragonRed,
-    dragonKillsDiff: dragonBlue - dragonRed,
+    dragonKillsBlue: dragon.blue,
+    dragonKillsRed: dragon.red,
+    dragonKillsDiff: dragon.diff,
     soulPointsBlue,
     soulPointsRed,
     soulPointsDiff: soulPointsBlue - soulPointsRed,
     soulOwner,
-    voidgrubsBlue: voidBlue,
-    voidgrubsRed: voidRed,
-    voidgrubsDiff: voidBlue - voidRed,
-    heraldBlue,
-    heraldRed,
-    heraldDiff: heraldBlue - heraldRed,
-    baronBlue,
-    baronRed,
-    baronDiff: baronBlue - baronRed,
-    elderBlue,
-    elderRed,
-    elderDiff: elderBlue - elderRed,
+    voidgrubsBlue: voidgrub.blue,
+    voidgrubsRed: voidgrub.red,
+    voidgrubsDiff: voidgrub.diff,
+    heraldBlue: herald.blue,
+    heraldRed: herald.red,
+    heraldDiff: herald.diff,
+    baronBlue: baron.blue,
+    baronRed: baron.red,
+    baronDiff: baron.diff,
+    elderBlue: elder.blue,
+    elderRed: elder.red,
+    elderDiff: elder.diff,
   };
 }
 
@@ -867,13 +894,13 @@ function isEligibleMatch(match: MatchV5): boolean {
   return true;
 }
 
-function blueWon(match: MatchV5): number {
+export function blueWon(match: MatchV5): number {
   const team = match.info.teams?.find((entry) => entry.teamId === BLUE_TEAM);
   if (team && team.win !== undefined) return team.win === true || team.win === "Win" ? 1 : 0;
   return match.info.participants.find((participant) => participant.teamId === BLUE_TEAM)?.win ? 1 : 0;
 }
 
-function normalizeRole(value: string | undefined): RoleName | undefined {
+export function normalizeRole(value: string | undefined): RoleName | undefined {
   const role = (value ?? "").toUpperCase();
   if (role === "TOP") return "TOP";
   if (role === "JUNGLE") return "JUNGLE";
@@ -913,7 +940,7 @@ function carrySupportLead(players: PlayerSnapshot[]): number {
   return num(carry?.totalGold) - num(support?.totalGold);
 }
 
-function teamOf(participantId: number | undefined, teamByParticipant: Map<number, number>) {
+function teamOf(participantId: number | undefined, teamByParticipant: ReadonlyMap<number, number>) {
   if (!participantId) return undefined;
   return teamByParticipant.get(participantId);
 }

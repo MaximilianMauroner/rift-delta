@@ -669,7 +669,7 @@ describe("extracted evaluation inputs", () => {
         [YUNARA_FORK],
         evalOptions,
       ),
-    ).rejects.toThrow(/rift-delta-dataset-v1.*incompatible with rift-delta-dataset-v2/);
+    ).rejects.toThrow(/rift-delta-dataset-v1.*incompatible with rift-delta-dataset-v3/);
 
     const zeroDurationFrames = [
       extractedFrame({ matchId: "m1", minute: 10, split: "test", gameDurationMinutes: 0 }),
@@ -910,9 +910,11 @@ function extractedManifest(
     },
     frameCount: frames.length,
     checkpointCount: checkpoints.length,
+    matchContextCount: new Set(frames.map((frame) => frame.matchId)).size,
+    skippedArchives: {},
     truncationInvariancePassed: true,
     truncationFailures: [],
-    files: { minuteFramesSha256: "aa", decisionCheckpointsSha256: "bb" },
+    files: { minuteFramesSha256: "aa", decisionCheckpointsSha256: "bb", matchContextSha256: "cc" },
   };
 }
 

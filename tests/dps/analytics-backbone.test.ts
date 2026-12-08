@@ -127,14 +127,14 @@ describe("minute state extraction", () => {
 describe("antisymmetric prediction", () => {
   test("p(S) + p(swap(S)) equals 1 even for a biased side-dependent predictor", () => {
     const match = rankedMatch();
-    const timeline = timelineFor([0, 60_000, 120_000, 150_000]);
+    const timeline = timelineFor([0, 60_000, 120_000, 150_000], { 1: { position: { x: 1001, y: 803 } } });
     const [frame] = extractMinuteStateFrames(match, timeline);
     expect(frame).toBeDefined();
     const biased = (row: MinuteStateFrame) => (row.side === 1 ? 0.91 : 0.17);
     const p = predictAntisymmetric(biased, frame!);
     const pSwap = predictAntisymmetric(biased, swapTeamPerspective(frame!));
     expect(Math.abs(p + pSwap - 1)).toBeLessThan(1e-12);
-    expect(swapTeamPerspective(swapTeamPerspective(frame!)).side).toBe(frame!.side);
+    expect(swapTeamPerspective(swapTeamPerspective(frame!))).toEqual(frame);
     expect(swapTeamPerspective(frame!).y).toBe(1 - frame!.y);
   });
 });

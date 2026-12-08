@@ -1,0 +1,381 @@
+"""Minute-frame matrices for state-value models.
+
+Mirrors tools/analytics/state-features.ts and train-state-model.ts with NumPy so that
+million-frame datasets fit in memory: one float32 row per frame in MINUTE_STATE_FEATURE_NAMES
+order, the anti-diagonal team swap as a column permutation, the smooth minute calibrator,
+and the calibration metrics the TypeScript tools report.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+DATASET_SCHEMA_VERSION = "rift-delta-dataset-v3"
+SUMMONERS_RIFT_MAP_MAX = 14870.0
+PROB_EPS = 1e-15
+MINUTE_SHIFT = 15.0
+MINUTE_SCALE = 10.0
+SPLITS = ("train", "calibrate", "test", "out_of_patch")
+SIDES = ("blue", "red")
+
+ROLE_ORDER = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+ROLE_FIELDS = (
+    "totalGold", "itemizedGold", "currentGold", "xp", "level", "cs",
+    "ultSpike6", "ultSpike11", "ultSpike16", "kills", "deaths", "assists",
+)
+SCALAR_FIELDS = (
+    "minute", "teamGoldDiff", "attackDamageDiff", "abilityPowerDiff", "armorDiff", "magicResistDiff",
+    "maxHealthDiff", "abilityHasteDiff", "top1CarryGoldShareDiff", "top2CarryGoldShareDiff",
+    "carryVsSupportGoldLeadDiff", "dragonPitBlueCount", "dragonPitRedCount", "baronPitBlueCount",
+    "baronPitRedCount", "inBaseBlueCount", "inBaseRedCount", "meanDistanceToEnemyNexusDiff",
+    "blueMeanX", "blueMeanY", "redMeanX", "redMeanY", "platesTakenBlue", "platesTakenRed",
+    "platesTakenDiff", "outerTurretsBlue", "outerTurretsRed", "outerTurretsDiff", "innerTurretsBlue",
+    "innerTurretsRed", "innerTurretsDiff", "inhibTurretsBlue", "inhibTurretsRed", "inhibTurretsDiff",
+    "nexusTurretsBlue", "nexusTurretsRed", "nexusTurretsDiff", "inhibsDownBlue", "inhibsDownRed",
+    "inhibsDownDiff", "dragonKillsBlue", "dragonKillsRed", "dragonKillsDiff", "soulPointsBlue",
+    "soulPointsRed", "soulPointsDiff", "soulOwner", "voidgrubsBlue", "voidgrubsRed", "voidgrubsDiff",
+    "heraldBlue", "heraldRed", "heraldDiff", "baronBlue", "baronRed", "baronDiff", "elderBlue",
+    "elderRed", "elderDiff", "wardPlacedDiff", "wardKilledDiff",
+)
+FEATURE_NAMES = [
+    *(f"roles.{role}.{field}" for role in ROLE_ORDER for field in ROLE_FIELDS),
+    *SCALAR_FIELDS,
+]
+FEATURE_INDEX = {name: index for index, name in enumerate(FEATURE_NAMES)}
+CENTROID_FIELDS = ("blueMeanX", "blueMeanY", "redMeanX", "redMeanY")
+
+_NEGATED_SCALARS = (
+    "teamGoldDiff", "attackDamageDiff", "abilityPowerDiff", "armorDiff", "magicResistDiff",
+    "maxHealthDiff", "abilityHasteDiff", "top1CarryGoldShareDiff", "top2CarryGoldShareDiff",
+    "carryVsSupportGoldLeadDiff", "meanDistanceToEnemyNexusDiff", "platesTakenDiff", "outerTurretsDiff",
+    "innerTurretsDiff", "inhibTurretsDiff", "nexusTurretsDiff", "inhibsDownDiff", "dragonKillsDiff",
+    "soulPointsDiff", "voidgrubsDiff", "heraldDiff", "baronDiff", "elderDiff", "wardPlacedDiff",
+    "wardKilledDiff", "soulOwner",
+)
+_SWAPPED_PAIRS = (
+    ("dragonPitBlueCount", "dragonPitRedCount"), ("baronPitBlueCount", "baronPitRedCount"),
+    ("inBaseBlueCount", "inBaseRedCount"), ("platesTakenBlue", "platesTakenRed"),
+    ("outerTurretsBlue", "outerTurretsRed"), ("innerTurretsBlue", "innerTurretsRed"),
+    ("inhibTurretsBlue", "inhibTurretsRed"), ("nexusTurretsBlue", "nexusTurretsRed"),
+    ("inhibsDownBlue", "inhibsDownRed"), ("dragonKillsBlue", "dragonKillsRed"),
+    ("soulPointsBlue", "soulPointsRed"), ("voidgrubsBlue", "voidgrubsRed"), ("heraldBlue", "heraldRed"),
+    ("baronBlue", "baronRed"), ("elderBlue", "elderRed"),
+)
+
+
+def _swap_plan() -> tuple[np.ndarray, np.ndarray]:
+    permutation = np.arange(len(FEATURE_NAMES))
+    sign = np.ones(len(FEATURE_NAMES), dtype=np.float32)
+    for role in ROLE_ORDER:
+        for field in ROLE_FIELDS:
+            sign[FEATURE_INDEX[f"roles.{role}.{field}"]] = -1
+    for name in _NEGATED_SCALARS:
+        sign[FEATURE_INDEX[name]] = -1
+    for blue, red in _SWAPPED_PAIRS:
+        permutation[FEATURE_INDEX[blue]] = FEATURE_INDEX[red]
+        permutation[FEATURE_INDEX[red]] = FEATURE_INDEX[blue]
+    return permutation, sign
+
+
+_SWAP_PERMUTATION, _SWAP_SIGN = _swap_plan()
+
+
+@dataclass
+class FrameTable:
+    """Blue-perspective minute frames; `match` indexes `match_ids`."""
+
+    x: np.ndarray
+    y: np.ndarray
+    weight: np.ndarray
+    minute: np.ndarray
+    split: np.ndarray
+    match: np.ndarray
+    frame_ms: np.ndarray
+    match_ids: list[str]
+    manifest: dict
+
+    def rows(self, *splits: str) -> np.ndarray:
+        codes = [SPLITS.index(name) for name in splits]
+        return np.flatnonzero(np.isin(self.split, codes))
+
+
+def read_manifest(dataset_dir: Path) -> dict:
+    manifest = json.loads((dataset_dir / "dataset-manifest.json").read_text(encoding="utf8"))
+    if manifest.get("schemaVersion") != DATASET_SCHEMA_VERSION:
+        raise SystemExit(
+            f"Dataset schema version {manifest.get('schemaVersion')!r} is incompatible with {DATASET_SCHEMA_VERSION!r}"
+        )
+    return manifest
+
+
+def load_frames(dataset_dir: Path, cache_dir: Path | None = None) -> FrameTable:
+    """Stream minute_frames.ndjson into arrays, caching the result next to it by file hash."""
+    manifest = read_manifest(dataset_dir)
+    digest = manifest["files"]["minuteFramesSha256"]
+    cache = (cache_dir or dataset_dir) / f"frames-{digest[:16]}.npz"
+    if cache.exists():
+        stored = np.load(cache, allow_pickle=False)
+        table = FrameTable(
+            x=stored["x"], y=stored["y"], weight=stored["weight"], minute=stored["minute"],
+            split=stored["split"], match=stored["match"], frame_ms=stored["frame_ms"],
+            match_ids=[str(value) for value in stored["match_ids"]], manifest=manifest,
+        )
+    else:
+        table = _read_frames(dataset_dir, manifest)
+        np.savez(cache, x=table.x, y=table.y, weight=table.weight, minute=table.minute, split=table.split,
+                 match=table.match, frame_ms=table.frame_ms, match_ids=np.asarray(table.match_ids))
+    centroids = table.x[:, [FEATURE_INDEX[name] for name in CENTROID_FIELDS]]
+    if not np.array_equal(centroids, np.round(centroids)):
+        raise SystemExit("Team centroids must be whole map units so the side swap is exact; "
+                         "re-extract the dataset with the current extract-dataset.ts")
+    return table
+
+
+def _read_frames(dataset_dir: Path, manifest: dict) -> FrameTable:
+    count = int(manifest["frameCount"])
+    width = len(FEATURE_NAMES)
+    x = np.empty((count, width), dtype=np.float32)
+    y = np.empty(count, dtype=np.int8)
+    weight = np.empty(count, dtype=np.float32)
+    minute = np.empty(count, dtype=np.int16)
+    split = np.empty(count, dtype=np.int8)
+    match = np.empty(count, dtype=np.int32)
+    frame_ms = np.empty(count, dtype=np.int32)
+    match_ids: list[str] = []
+    match_index: dict[str, int] = {}
+    split_codes = {name: code for code, name in enumerate(SPLITS)}
+    row = 0
+    with (dataset_dir / "minute_frames.ndjson").open(encoding="utf8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            frame = json.loads(line)
+            duration = frame.get("gameDurationMinutes")
+            if not (_finite(duration) and duration > 0) or not (_finite(frame.get("frameTimestampMs")) and frame["frameTimestampMs"] >= 0):
+                raise SystemExit(f"Minute frame {frame.get('matchId')}:{frame.get('minute')} fails the dataset schema")
+            x[row] = vectorize(frame)
+            y[row] = int(frame["y"])
+            weight[row] = frame["inverseMatchLengthWeight"]
+            minute[row] = frame["minute"]
+            split[row] = split_codes[frame["split"]]
+            match_id = frame["matchId"]
+            if match_id not in match_index:
+                match_index[match_id] = len(match_ids)
+                match_ids.append(match_id)
+            match[row] = match_index[match_id]
+            frame_ms[row] = frame["frameTimestampMs"]
+            row += 1
+    if row != count:
+        raise SystemExit(f"Manifest frameCount {count} does not match {row} frames on disk")
+    return FrameTable(x=x, y=y, weight=weight, minute=minute, split=split, match=match, frame_ms=frame_ms,
+                      match_ids=match_ids, manifest=manifest)
+
+
+def read_contexts(dataset_dir: Path) -> list[dict]:
+    with (dataset_dir / "match_context.ndjson").open(encoding="utf8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def vectorize(frame: dict) -> list[float]:
+    roles = frame.get("roles") or {}
+    values = [_number((roles.get(role) or {}).get(field)) for role in ROLE_ORDER for field in ROLE_FIELDS]
+    values.extend(_number(frame.get(field)) for field in SCALAR_FIELDS)
+    return values
+
+
+def swap_features(x: np.ndarray) -> np.ndarray:
+    """Red-perspective copy of blue-perspective rows (TypeScript swapTeamPerspective)."""
+    swapped = x[:, _SWAP_PERMUTATION] * _SWAP_SIGN
+    blue_x, blue_y = x[:, FEATURE_INDEX["blueMeanX"]], x[:, FEATURE_INDEX["blueMeanY"]]
+    red_x, red_y = x[:, FEATURE_INDEX["redMeanX"]], x[:, FEATURE_INDEX["redMeanY"]]
+    swapped[:, FEATURE_INDEX["blueMeanX"]], swapped[:, FEATURE_INDEX["blueMeanY"]] = _mirror(red_x, red_y)
+    swapped[:, FEATURE_INDEX["redMeanX"]], swapped[:, FEATURE_INDEX["redMeanY"]] = _mirror(blue_x, blue_y)
+    return swapped
+
+
+def _mirror(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    origin = (x == 0) & (y == 0)
+    return (
+        np.where(origin, 0, SUMMONERS_RIFT_MAP_MAX - y).astype(np.float32),
+        np.where(origin, 0, SUMMONERS_RIFT_MAP_MAX - x).astype(np.float32),
+    )
+
+
+def antisymmetric(raw: callable, x: np.ndarray) -> np.ndarray:
+    """V(S) = (f(S) + 1 - f(swap S)) / 2, so V(S) + V(swap S) = 1 exactly."""
+    return 0.5 * (raw(x) + 1.0 - raw(swap_features(x)))
+
+
+def minute_basis(minute: np.ndarray, degree: int, shift: float = MINUTE_SHIFT, scale: float = MINUTE_SCALE) -> np.ndarray:
+    t = (np.asarray(minute, dtype=np.float64) - shift) / scale
+    return np.stack([t ** power for power in range(degree + 1)], axis=1)
+
+
+def identity_calibrator(degree: int = 3) -> dict:
+    slope = [0.0] * (degree + 1)
+    slope[0] = 1.0
+    return {"degree": degree, "intercept": [0.0] * (degree + 1), "slope": slope,
+            "minuteShift": MINUTE_SHIFT, "minuteScale": MINUTE_SCALE}
+
+
+def fit_calibrator(p: np.ndarray, minute: np.ndarray, y: np.ndarray, weight: np.ndarray,
+                   degree: int = 3, lam: float = 1.0) -> dict:
+    if np.count_nonzero(weight > 0) < 8:
+        return identity_calibrator(degree)
+    basis = minute_basis(minute, degree)
+    design = np.concatenate([basis, basis * logit(p)[:, None]], axis=1)
+    penalty = np.full(design.shape[1], lam)
+    penalty[0] = 0.0
+    fitted = fit_logistic(design, y, weight, penalty)
+    return {"degree": degree, "intercept": fitted[: degree + 1].tolist(), "slope": fitted[degree + 1:].tolist(),
+            "minuteShift": MINUTE_SHIFT, "minuteScale": MINUTE_SCALE}
+
+
+def apply_calibrator(calibrator: dict, p: np.ndarray, minute: np.ndarray) -> np.ndarray:
+    basis = minute_basis(minute, int(calibrator["degree"]), calibrator["minuteShift"], calibrator["minuteScale"])
+    intercept = basis @ np.asarray(calibrator["intercept"], dtype=np.float64)
+    slope = basis @ np.asarray(calibrator["slope"], dtype=np.float64)
+    return sigmoid(intercept + slope * logit(p))
+
+
+def fit_logistic(x: np.ndarray, y: np.ndarray, weight: np.ndarray, penalty: np.ndarray,
+                 offset: np.ndarray | None = None, max_iter: int = 60, chunk: int = 262_144) -> np.ndarray:
+    """Minimise sum w*logloss + 0.5*sum(penalty*beta^2). Accumulates in float64 chunks."""
+    width = x.shape[1]
+    beta = np.zeros(width)
+    y64 = np.asarray(y, dtype=np.float64)
+    w64 = np.asarray(weight, dtype=np.float64)
+
+    def loss_of(candidate: np.ndarray) -> float:
+        total = 0.5 * float(np.sum(penalty * candidate ** 2))
+        for start in range(0, x.shape[0], chunk):
+            eta = x[start:start + chunk] @ candidate
+            if offset is not None:
+                eta = eta + offset[start:start + chunk]
+            total += float(np.sum(w64[start:start + chunk] * (np.logaddexp(0, eta) - y64[start:start + chunk] * eta)))
+        return total
+
+    loss = loss_of(beta)
+    for _ in range(max_iter):
+        gradient = penalty * beta
+        hessian = np.diag(penalty + 1e-9)
+        for start in range(0, x.shape[0], chunk):
+            block = np.asarray(x[start:start + chunk], dtype=np.float64)
+            eta = block @ beta
+            if offset is not None:
+                eta = eta + offset[start:start + chunk]
+            p = sigmoid(eta)
+            w = w64[start:start + chunk]
+            gradient += block.T @ (w * (p - y64[start:start + chunk]))
+            hessian += (block * (w * np.maximum(p * (1 - p), 1e-10))[:, None]).T @ block
+        step = np.linalg.solve(hessian, gradient)
+        scale = 1.0
+        candidate = beta - step
+        candidate_loss = loss_of(candidate)
+        while candidate_loss > loss and scale > 1 / 1024:
+            scale /= 2
+            candidate = beta - scale * step
+            candidate_loss = loss_of(candidate)
+        if candidate_loss > loss:
+            break
+        beta, loss = candidate, candidate_loss
+        if np.max(np.abs(scale * step)) < 1e-8:
+            break
+    return beta
+
+
+MINUTE_BUCKETS = ("0-10", "10-15", "15-20", "20-25", "25+")
+GOLD_BUCKETS = ("behind-hard", "behind", "ahead", "ahead-hard")
+
+
+def minute_bucket(minute: np.ndarray) -> np.ndarray:
+    return np.digitize(minute, [10, 15, 20, 25])
+
+
+def gold_bucket(gold_diff: np.ndarray) -> np.ndarray:
+    return np.digitize(gold_diff, [-3000, 0, 3000])
+
+
+def summarize(y: np.ndarray, p: np.ndarray, weight: np.ndarray) -> dict:
+    if len(y) == 0:
+        return {"logLoss": 0.0, "brier": 0.0, "ece": 0.0, "n": 0}
+    p = np.clip(p, PROB_EPS, 1 - PROB_EPS)
+    w = np.asarray(weight, dtype=np.float64)
+    total = float(w.sum())
+    log_loss = float(np.sum(-w * (y * np.log(p) + (1 - y) * np.log(1 - p))) / total)
+    brier = float(np.sum(w * (p - y) ** 2) / total)
+    bins = np.minimum(9, np.floor(p * 10).astype(int))
+    bin_weight = np.bincount(bins, weights=w, minlength=10)
+    bin_p = np.bincount(bins, weights=w * p, minlength=10)
+    bin_y = np.bincount(bins, weights=w * y, minlength=10)
+    used = bin_weight > 0
+    ece = float(np.sum(bin_weight[used] / total * np.abs(bin_y[used] / bin_weight[used] - bin_p[used] / bin_weight[used])))
+    return {"logLoss": log_loss, "brier": brier, "ece": ece, "n": int(len(y))}
+
+
+def calibration_slices(y: np.ndarray, p: np.ndarray, weight: np.ndarray, minute: np.ndarray, gold_diff: np.ndarray) -> dict:
+    minutes = minute_bucket(minute)
+    golds = gold_bucket(gold_diff)
+    by_minute = [{"bucket": label, **summarize(y[minutes == i], p[minutes == i], weight[minutes == i])}
+                 for i, label in enumerate(MINUTE_BUCKETS)]
+    by_gold = [{"bucket": label, **summarize(y[golds == i], p[golds == i], weight[golds == i])}
+               for i, label in enumerate(GOLD_BUCKETS)]
+    cells = []
+    for i, minute_label in enumerate(MINUTE_BUCKETS):
+        for j, gold_label in enumerate(GOLD_BUCKETS):
+            mask = (minutes == i) & (golds == j)
+            if mask.any():
+                cells.append({"minuteBucket": minute_label, "goldDiffBucket": gold_label,
+                              **summarize(y[mask], p[mask], weight[mask])})
+    return {"overall": summarize(y, p, weight), "byMinute": by_minute, "byGoldDiff": by_gold, "slices": cells}
+
+
+def reliability_table(y: np.ndarray, p: np.ndarray, weight: np.ndarray, match: np.ndarray,
+                      bins: int = 10, replicates: int = 200, seed: int = 7) -> list[dict]:
+    """Weighted observed win rate per predicted-probability bin with match-clustered bootstrap 95% intervals."""
+    index = np.minimum(bins - 1, np.floor(np.clip(p, 0, 1) * bins).astype(int))
+    w = np.asarray(weight, dtype=np.float64)
+    _, cluster = np.unique(match, return_inverse=True)
+    draws = np.random.default_rng(seed).poisson(1.0, size=(replicates, cluster.max() + 1))
+    rows = []
+    for b in range(bins):
+        mask = index == b
+        if not mask.any():
+            continue
+        wb, yb, pb, cb = w[mask], y[mask], p[mask], cluster[mask]
+        observed = float(np.sum(wb * yb) / np.sum(wb))
+        boot_w = draws[:, cb] * wb
+        boot = np.sum(boot_w * yb, axis=1) / np.maximum(np.sum(boot_w, axis=1), 1e-12)
+        rows.append({
+            "bin": b, "lower": b / bins, "upper": (b + 1) / bins,
+            "meanPredicted": float(np.sum(wb * pb) / np.sum(wb)), "observed": observed,
+            "observedLow": float(np.quantile(boot, 0.025)), "observedHigh": float(np.quantile(boot, 0.975)),
+            "frames": int(mask.sum()), "matches": int(len(np.unique(cb))),
+        })
+    return rows
+
+
+def sigmoid(z: np.ndarray) -> np.ndarray:
+    return 1.0 / (1.0 + np.exp(-np.clip(z, -30, 30)))
+
+
+def logit(p: np.ndarray) -> np.ndarray:
+    q = np.clip(np.asarray(p, dtype=np.float64), PROB_EPS, 1 - PROB_EPS)
+    return np.log(q / (1 - q))
+
+
+def _number(value) -> float:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return result if math.isfinite(result) else 0.0
+
+
+def _finite(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)

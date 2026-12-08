@@ -524,8 +524,8 @@ describe("offline CLIs", () => {
     }
   });
 
-  test("python trainer module compiles", () => {
-    const result = spawnSync("python3", ["-m", "py_compile", "tools/analytics/train_gbdt.py"], {
+  test("python trainer modules compile", () => {
+    const result = spawnSync("python3", ["-m", "py_compile", "tools/analytics/state_frames.py", "tools/analytics/train_state_models.py"], {
       encoding: "utf8",
       cwd: process.cwd(),
     });
@@ -533,12 +533,47 @@ describe("offline CLIs", () => {
   });
 
   test("python trainer fails with the requirements-ml.txt hint when lightgbm is missing", () => {
-    const result = spawnSync("python3", ["tools/analytics/train_gbdt.py", "--dataset", ".", "--out", "state-model.json"], {
+    const result = spawnSync("python3", ["tools/analytics/train_state_models.py", "--dataset", ".", "--out", "models"], {
       encoding: "utf8",
       cwd: process.cwd(),
     });
     expect(result.status, result.stderr || result.stdout).not.toBe(0);
     expect(`${result.stderr}\n${result.stdout}`).toContain("requirements-ml.txt");
+  });
+
+  test("the python logistic artifact scores identically in the TypeScript scorer", async () => {
+    const scratch = await tempDir("python-parity-");
+    try {
+      const archives = makeArchives(40, 0).map((archive, index) => jitterGold(archive, index));
+      const dataset = await extractOfflineDataset(
+        { archives, items: ITEMS, forks: [] },
+        { patch: "16.23", outDir: scratch, createdAt: "2026-09-12T00:00:00.000Z" },
+      );
+      const result = spawnSync("python3", [
+        "tools/analytics/train_state_models.py",
+        "--dataset", scratch,
+        "--out", join(scratch, "models"),
+        "--families", "gold-baseline,logistic",
+      ], { encoding: "utf8", cwd: process.cwd() });
+      expect(result.status, result.stderr || result.stdout).toBe(0);
+      const artifact = JSON.parse(await readFile(join(scratch, "models", "state-model.logistic.json"), "utf8")) as StateModelArtifact;
+      expect(artifact.modelFamily).toBe("regularized-logistic-v1");
+      expect(artifact.featureNames).toEqual(MINUTE_STATE_FEATURE_NAMES);
+      const test = dataset.frames.filter((frame) => frame.split === "test");
+      const report = evaluateCalibrationSlices(test.map((frame) => ({
+        y: frame.y,
+        p: scoreStateModel(artifact, frame),
+        minute: frame.minute,
+        goldDiff: frame.teamGoldDiff,
+        weight: frame.inverseMatchLengthWeight,
+      })));
+      expect(report.overall.n).toBe(artifact.evaluation.overall.n);
+      expect(report.overall.logLoss).toBeCloseTo(artifact.evaluation.overall.logLoss, 9);
+      expect(report.overall.brier).toBeCloseTo(artifact.evaluation.overall.brier, 9);
+      expect(artifact.evaluation.maxAntisymmetryError).toBeLessThan(1e-12);
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
   });
 });
 
@@ -587,6 +622,18 @@ function splitOverlap(rows: Array<[string, DatasetSplit]>): boolean {
     seen.set(matchId, split);
   }
   return false;
+}
+
+function jitterGold(archive: OfflineArchiveRecord, index: number): OfflineArchiveRecord {
+  const shift = ((index * 7919) % 23 - 11) * 180;
+  const frames = archive.timeline.info.frames.map((frame) => ({
+    ...frame,
+    participantFrames: Object.fromEntries(Object.entries(frame.participantFrames).map(([id, row]) => [
+      id,
+      Number(id) <= 5 ? { ...row, totalGold: row.totalGold + shift } : row,
+    ])),
+  }));
+  return { ...archive, timeline: { ...archive.timeline, info: { ...archive.timeline.info, frames } } } as OfflineArchiveRecord;
 }
 
 function makeArchives(inPatch: number, outOfPatch: number): OfflineArchiveRecord[] {
