@@ -283,7 +283,7 @@ function PairTableSection({
 
       <div className="ch-table-scroll">
         <Table>
-          <TableHeader className="bg-raised">
+          <TableHeader>
             <TableRow>
               <TableHead>{relation === 'enemy' ? 'Opponent' : 'Ally'}</TableHead>
               <TableHead>Role</TableHead>
@@ -587,7 +587,7 @@ export function ChampionDetailView({
               </dl>
 
               <Table>
-                <TableHeader className="bg-raised">
+                <TableHeader>
                   <TableRow>
                     <TableHead>Enemy role</TableHead>
                     <TableHead className="text-right">Cells</TableHead>

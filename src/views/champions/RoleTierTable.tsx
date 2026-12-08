@@ -169,7 +169,7 @@ export function RoleTierTable({
         />
 
         <Table>
-          <TableHeader className="bg-raised">
+          <TableHeader>
             <TableRow>
               <TableHead className="w-10">#</TableHead>
               <TableHead>

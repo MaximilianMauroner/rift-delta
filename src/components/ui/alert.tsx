@@ -8,10 +8,10 @@ const alertVariants = cva(
   {
     variants: {
       variant: {
-        default: "border-line bg-surface text-muted",
-        warning: "border-[var(--warn)] bg-surface text-[var(--warn)]",
+        default: "border-line bg-transparent text-muted",
+        warning: "border-muted bg-transparent text-text",
         destructive:
-          "border-line bg-surface text-text",
+          "border-muted bg-transparent text-text",
       },
     },
     defaultVariants: {

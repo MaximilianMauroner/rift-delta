@@ -36,7 +36,7 @@ function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
   return (
     <thead
       data-slot="table-header"
-      className={cn("[&_tr]:border-b", className)}
+      className={cn("bg-ground [&_tr]:border-b-0", className)}
       {...props}
     />
   )
@@ -58,7 +58,7 @@ function TableRow({ className, league, style, ...props }: React.ComponentProps<"
       data-slot="table-row"
       style={league ? { ...style, borderLeft: `3px solid ${leagueColor(league)}` } : style}
       className={cn(
-        "border-b transition-colors duration-150 hover:bg-raised/60 has-aria-expanded:bg-raised/60",
+        "border-b-[3px] border-ground transition-colors duration-150 hover:bg-raised has-aria-expanded:bg-raised",
         className
       )}
       {...props}
@@ -67,7 +67,7 @@ function TableRow({ className, league, style, ...props }: React.ComponentProps<"
 }
 
 const tableHeadClassName =
-  "h-10 px-2 text-left align-middle text-xs font-semibold whitespace-nowrap text-muted [&:has([role=checkbox])]:pr-0 [thead_&_button]:[font:inherit] [thead_&_button]:[letter-spacing:inherit] [thead_&_button]:[text-transform:inherit]"
+  "h-9 px-2 text-left align-middle text-xs font-normal whitespace-nowrap text-muted [&:has([role=checkbox])]:pr-0 [thead_&_button]:[font:inherit] [thead_&_button]:[letter-spacing:inherit] [thead_&_button]:[text-transform:inherit]"
 
 function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   return (

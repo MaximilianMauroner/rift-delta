@@ -13,7 +13,7 @@ import { RIOT_PROJECT_NOTICE } from '../../data/legal'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { SCOUTING_RULES, reportKey, scoutingField, scoutingMeasures, scoutingReport, type ScoutingIndex, type ScoutingPlayer } from '../../domains/scouting/report'
 import type { Role } from '../../domains/rankings/types'
-import { AppNavigation } from '../AppShell'
+import { AppNavigation, SkipLink } from '../AppShell'
 import { Facts } from './Facts'
 import { FormList } from './FormList'
 import { LanePanel } from './LanePanel'
@@ -98,9 +98,9 @@ export function ScoutingRoute() {
   }, [])
   const scope = readScopeFromHash() ?? currentSeasonScope()
   return <div className="flex min-h-full flex-col">
-    <a className="fixed top-[-56px] left-3 z-80 rounded-md border border-focus bg-raised px-3 py-2 text-sm font-semibold text-text no-underline focus-visible:top-3" href="#main-content" onClick={e => { e.preventDefault(); document.getElementById('main-content')?.focus(); document.getElementById('main-content')?.scrollIntoView({ block: 'start' }) }}>Skip to content</a>
+    <SkipLink />
     <AppNavigation mode="players" scope={scope} />
-    <main id="main-content" tabIndex={-1} className="min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
+    <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
       <nav className="sc-crumb" aria-label="Breadcrumb">
         <a href={hashForModeAndScope('players', scope)}><ArrowLeft size={15} aria-hidden="true" />Players</a>
         <span aria-hidden="true">/</span><span aria-current="page">Scouting report</span>

@@ -12,7 +12,7 @@ import { RIOT_PROJECT_NOTICE } from '../../data/legal'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
 import { currentSeasonScope } from '../../domains/rankings/read'
-import { AppNavigation, ModeHeader } from '../AppShell'
+import { AppNavigation, ModeHeader, SkipLink } from '../AppShell'
 import { ChampionDetailView } from './ChampionDetailView'
 import { CohortBanner } from './CohortBanner'
 import { RoleTierTable } from './RoleTierTable'
@@ -122,19 +122,9 @@ export function ChampionsRoute() {
 
   return (
     <div className="flex min-h-full flex-col">
-      <a
-        className="fixed top-[-56px] left-3 z-80 rounded-md border border-focus bg-raised px-3 py-2 text-sm font-semibold text-text no-underline focus-visible:top-3"
-        href="#main-content"
-        onClick={event => {
-          event.preventDefault()
-          document.getElementById('main-content')?.focus()
-          document.getElementById('main-content')?.scrollIntoView({ block: 'start' })
-        }}
-      >
-        Skip to content
-      </a>
+      <SkipLink />
       <AppNavigation mode="champions" scope={scope} />
-      <main id="main-content" tabIndex={-1} className="min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
+      <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
         <ModeHeader mode="champions" />
         <RouteErrorBoundary>
           {indexState.status === 'loading' ? (

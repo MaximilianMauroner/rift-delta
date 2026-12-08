@@ -56,7 +56,7 @@ try {
   const unauthenticated = await fetch(`${base}/lab`, { redirect: 'manual' })
   assert.equal(unauthenticated.status, 302)
   assert.match(unauthenticated.headers.get('location') ?? '', /\/lab\/login/)
-  assert.match(await (await fetch(`${base}/licenses/inter-OFL.txt`)).text(), /Copyright 2016 The Inter Project Authors[\s\S]*SIL OPEN FONT LICENSE Version 1.1/)
+  assert.match(await (await fetch(`${base}/licenses/archivo-OFL.txt`)).text(), /Copyright 2020 The Archivo Project Authors[\s\S]*SIL OPEN FONT LICENSE Version 1.1/)
   const login = await fetch(`${base}/api/dps/auth/login`, { method: 'POST', body: JSON.stringify({ password }) })
   assert.equal(login.status, 200)
   const setCookie = login.headers.get('set-cookie') ?? ''

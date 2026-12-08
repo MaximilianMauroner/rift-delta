@@ -13,14 +13,14 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        secondary: 'border-line bg-raised text-muted',
-        warning: 'border-[var(--warn)] bg-surface text-[var(--warn)]',
-        rank: 'border-line bg-raised font-bold text-text',
+        secondary: 'border-transparent bg-raised text-text',
+        warning: 'border-muted bg-transparent text-text',
+        rank: 'border-transparent bg-text font-bold text-ground',
         /* Competition and event labels. */
         event: 'border-line text-muted',
         /* Match outcome. Always carries its W or L letter. */
-        win: 'border-transparent bg-[var(--up-wash)] text-up',
-        loss: 'border-transparent bg-[var(--down-wash)] text-down',
+        win: 'border-transparent bg-own font-bold text-[var(--own-ink)]',
+        loss: 'border-transparent bg-other font-bold text-[var(--other-ink)]',
         /* A series in progress. Always carries the word Live. */
         live: 'border-[var(--live)] bg-[var(--live)] text-ground',
         /* Hypothetical scenario content, never a live result. */

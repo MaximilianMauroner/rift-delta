@@ -13,7 +13,7 @@ import {
   buildStyleCohorts, MIN_GAMES, STYLE_SCOPES, playerKey, styleMeasures, stylePeers, stylePopulation,
   type StyleEntity, type StyleProfileArtifact,
 } from '../../domains/style/profile'
-import { AppNavigation, ModeHeader } from '../AppShell'
+import { AppNavigation, ModeHeader, SkipLink } from '../AppShell'
 import { StyleAxisInspector } from './StyleAxisInspector'
 import { StyleMeasuresTable } from './StyleMeasuresTable'
 import { StyleRadar } from './StyleRadar'
@@ -135,9 +135,9 @@ export function StyleProfileRoute() {
   }, [])
   const scope = profileScope(query.get('scope'))
   return <div className="flex min-h-full flex-col">
-    <a className="fixed top-[-56px] left-3 z-80 rounded-md border border-focus bg-raised px-3 py-2 text-sm font-semibold text-text no-underline focus-visible:top-3" href="#main-content" onClick={e => { e.preventDefault(); document.getElementById('main-content')?.focus(); document.getElementById('main-content')?.scrollIntoView({ block: 'start' }) }}>Skip to content</a>
+    <SkipLink />
     <AppNavigation mode="profiles" scope={scope} />
-    <main id="main-content" tabIndex={-1} className="min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
+    <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
       <ModeHeader mode="profiles" />
       <RouteErrorBoundary>
         {state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading style profiles" />

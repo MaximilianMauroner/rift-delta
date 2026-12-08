@@ -34,8 +34,8 @@ export function FormDots({ form }: { form?: string[] }) {
             key={`${result}-${index}`}
             className={cn(
               'grid size-[17px] place-items-center text-xs font-bold not-italic',
-              tone === 'w' && 'rounded-[3px] bg-[var(--up-wash)] text-up',
-              tone === 'l' && 'rounded-[3px] bg-[var(--down-wash)] text-down',
+              tone === 'w' && 'bg-own text-[var(--own-ink)]',
+              tone === 'l' && 'bg-other text-[var(--other-ink)]',
               tone === 't' && 'bg-line text-muted',
               index === recent.length - 1 && 'underline decoration-2 underline-offset-2',
             )}
@@ -79,7 +79,7 @@ export function Segmented<T extends string>({
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        'inline-flex h-[var(--control-h)] max-w-full items-stretch overflow-hidden rounded-md border border-line bg-surface max-sm:w-full',
+        'inline-flex h-[var(--control-h)] max-w-full items-stretch overflow-hidden bg-surface max-sm:w-full',
         className,
       )}
     >
@@ -96,8 +96,8 @@ export function Segmented<T extends string>({
           onPointerEnter={onIntent ? () => onIntent(option.value) : undefined}
           onFocus={onIntent ? () => onIntent(option.value) : undefined}
           className={cn(
-            'h-auto min-h-0 flex-1 gap-1.5 rounded-none border-y-0 border-r-0 border-l border-l-line px-3 text-sm whitespace-nowrap max-sm:min-w-0 max-sm:px-2',
-            'aria-pressed:border-l-line aria-pressed:shadow-[inset_0_-2px_0_var(--focus)] disabled:opacity-60',
+            'h-auto min-h-0 flex-1 gap-1.5 rounded-none border-0 px-3.5 text-sm whitespace-nowrap max-sm:min-w-0 max-sm:px-2',
+            'disabled:opacity-60',
             index === 0 && 'border-l-0',
           )}
         >
@@ -121,11 +121,11 @@ export function DataState({
   children?: ReactNode
 }) {
   return (
-    <div className="grid place-items-center gap-2 px-6 py-8 text-center text-muted sm:py-10 [&>h3]:text-base [&>h3]:font-semibold [&>h3]:text-text [&>p]:max-w-[46ch] [&>p]:text-sm [&>p]:leading-relaxed">
-      <span className="mb-1 grid size-10 place-items-center border border-line bg-raised text-muted" aria-hidden="true">{icon}</span>
+    <div className="md-data-state">
+      <span className="md-data-state-icon" aria-hidden="true">{icon}</span>
       <h3>{title}</h3>
       {children ? <p>{children}</p> : null}
-      {action ? <div className="mt-1 flex flex-wrap justify-center gap-2">{action}</div> : null}
+      {action ? <div className="mt-2 flex flex-wrap gap-2">{action}</div> : null}
     </div>
   )
 }
@@ -166,7 +166,7 @@ export function SortHeader({
       className={cn(
         tableHeadClassName,
         'select-none p-0!',
-        active && 'text-focus',
+        active && 'text-text',
         align === 'right' && 'text-right',
         align === 'center' && 'text-center',
         className,
@@ -192,7 +192,7 @@ export function SortHeader({
 }
 
 export function TierChip({ tier }: { tier: 'S' | 'A' | 'B' | 'C' }) {
-  return <span className="tier-chip inline-grid h-[22px] min-w-6 place-items-center rounded-md px-1 text-xs font-bold" aria-label={`${tier} tier`} style={{ '--tier-color': `var(--tier-${tier.toLowerCase()})` } as CSSProperties}>{tier}</span>
+  return <span className="tier-chip inline-grid h-[22px] min-w-7 place-items-center px-1.5 text-xs" aria-label={`${tier} tier`} style={{ '--tier-color': `var(--tier-${tier.toLowerCase()})` } as CSSProperties}>{tier}</span>
 }
 
 export function WarningNote({ children }: { children: ReactNode }) {
