@@ -4,7 +4,7 @@ import { z } from 'zod'
  * Published game-state products (tools/analytics/game_state_products.py). One dataset is one
  * platform, population and patch; the index lists every published dataset.
  */
-export const GAME_STATE_PRODUCTS_VERSION = 'game-state-products-v2'
+export const GAME_STATE_PRODUCTS_VERSION = 'game-state-products-v3'
 export const GAME_STATE_DATA_ROOT = '/data/game-state'
 
 const ROLES = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
@@ -59,6 +59,17 @@ const sideGap = z.object({
   frames: count,
 })
 
+/** Test-split calibration in long games; a Platt slope under 1 means overconfident predictions. */
+const lateMinute = z.object({
+  bucket: text,
+  frames: count,
+  matches: count,
+  plattSlope: finite,
+  favouredPredicted: probability,
+  favouredObserved: probability,
+  ece: finite,
+})
+
 const candidate = z.object({
   fitSeconds: finite,
   earlyStop: metrics,
@@ -68,6 +79,7 @@ const candidate = z.object({
   reliabilityByMinute: z.array(z.object({ bucket: text, bins: z.array(reliabilityBin) })),
   sides: z.array(sideGap.extend({ side: z.enum(['blue', 'red']), byMinute: z.array(sideGap.extend({ bucket: text })) })),
   evenState: z.array(z.object({ minute: count, blue: probability })),
+  lateMinutes: z.array(lateMinute),
   maxAntisymmetryError: finite,
   maxMinuteBoundaryJump: finite,
 })
@@ -111,6 +123,7 @@ const modelCardSchema = datasetMeta.extend({
     selected: text,
     selectionRule: text,
     sideTerm: text,
+    calibratorClamp: z.object({ sideMinuteMax: finite, slopeMinuteMax: finite, sideSupportMatches: count, slopeSupportMatches: count }),
     candidates: z.record(z.string(), candidate),
     baselineComparison: z.object({
       baseline: text,
@@ -135,7 +148,10 @@ const championScalingSchema = datasetMeta.extend({
     model: text,
     interval: text,
     ranking: text,
+    shrinkage: text,
+    shrinkagePriorSd: finite.nonnegative(),
     multipleComparisons: text,
+    colliderNote: text,
     horizonNote: text,
     horizonNullSlope: finite,
     minimumMatches: count,
@@ -165,7 +181,13 @@ const championScalingSchema = datasetMeta.extend({
     shape: finite.nullable(),
     shapeLow: finite.nullable(),
     shapeHigh: finite.nullable(),
+    /** Shape a champion with a steady edge and no scaling gets from the horizon effect alone. */
+    shapeReference: finite,
     shapeShrunk: finite.nullable(),
+    /** 95% posterior interval of the shrunk shape. */
+    shapeShrunkLow: finite.nullable(),
+    shapeShrunkHigh: finite.nullable(),
+    /** Benjamini-Hochberg q against the no-scaling reference; ranked entries only. */
     qValue: probability.nullable(),
     fdrSignificant: z.boolean(),
     ranked: z.boolean(),
@@ -194,6 +216,10 @@ const goldValueSchema = datasetMeta.extend({
 const meanDelta = z.object({ n: count, matches: count, meanDelta: finite, low: finite, high: finite })
 
 const objectiveStats = meanDelta.extend({
+  /** Taking team's win rate minus V before the take. */
+  realizedExcess: finite,
+  realizedExcessLow: finite,
+  realizedExcessHigh: finite,
   meanBefore: probability,
   contestedShare: probability,
   tradedShare: probability,
@@ -208,7 +234,17 @@ export const OBJECTIVE_KINDS = [
 export type ObjectiveKind = (typeof OBJECTIVE_KINDS)[number]
 
 const objectiveValueSchema = datasetMeta.extend({
-  method: z.object({ estimand: text, caveat: text, interval: text, grouping: text, solo: text, traded: text, minimumMatches: count }),
+  method: z.object({
+    estimand: text,
+    caveat: text,
+    realizedExcess: text,
+    buffNote: text,
+    interval: text,
+    grouping: text,
+    solo: text,
+    traded: text,
+    minimumMatches: count,
+  }),
   minuteBuckets: z.array(text),
   rows: z.array(z.object({
     kind: z.enum(OBJECTIVE_KINDS),

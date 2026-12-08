@@ -116,7 +116,8 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
           ) : null}
           <BucketTable title="Calibration error by minute" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byMinute} label={(bucket) => `${bucket} min`} />
           <BucketTable title="Calibration error by team gold difference" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byGoldDiff} label={goldBucketLabel} />
-          <SideTable candidate={selected} />
+          <SideTable candidate={selected} clamp={card.calibratorClamp} />
+          <LateMinuteTable candidate={selected} />
         </div>
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
@@ -126,6 +127,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
         <p>
           Lobby rank is missing and not a model input: {card.lobbyRank.pollsFrom ? <>rank polls began on {formatDate(card.lobbyRank.pollsFrom)}, and </> : <>no rank polls were read, and </>}only {count(card.lobbyRank.matchesWithAnyObservedRank)} of {count(card.lobbyRank.inPatchMatches)} matches have any observed rank.
         </p>
+        <p>{card.sideTerm}</p>
         <p>
           Blue and red predictions always add up to 100% (largest deviation {selected.maxAntisymmetryError.toExponential(1)}), but the model keeps a side term, so an even game is not forced to 50%. The {modelCard.crossFit.folds}-fold cross-fitted version used by the sections below has log loss {decimal(modelCard.crossFit.overall.logLoss)} and ECE {decimal(modelCard.crossFit.overall.ece)}.
         </p>
@@ -205,7 +207,7 @@ function BucketTable({ title, selected, baseline, pick, label }: {
   )
 }
 
-function SideTable({ candidate }: { candidate: ModelCandidate }) {
+function SideTable({ candidate, clamp }: { candidate: ModelCandidate; clamp: GameStateModelCard['card']['calibratorClamp'] }) {
   const even = candidate.evenState
   return (
     <>
@@ -233,6 +235,40 @@ function SideTable({ candidate }: { candidate: ModelCandidate }) {
       </Table>
       <p className="scaling-note">
         Blue's win probability in an otherwise even game: {even.map((point) => `${percent(point.blue)} at ${point.minute} min`).join(', ')}.
+        {' '}The side term stays at its minute-{clamp.sideMinuteMax} value after that minute, the last with {count(clamp.sideSupportMatches)} calibration matches still running.
+      </p>
+    </>
+  )
+}
+
+function LateMinuteTable({ candidate }: { candidate: ModelCandidate }) {
+  if (candidate.lateMinutes.length === 0) return null
+  return (
+    <>
+      <Table aria-label="Calibration in long games" containerClassName="scaling-bucket-table">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Calibration in long games</TableHead>
+            <TableHead className="text-right">Slope</TableHead>
+            <TableHead className="text-right">Favoured side: predicted</TableHead>
+            <TableHead className="text-right">Observed</TableHead>
+            <TableHead className="text-right">Matches</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {candidate.lateMinutes.map((row) => (
+            <TableRow key={row.bucket}>
+              <TableHead scope="row" className="font-normal text-muted">{row.bucket} min</TableHead>
+              <TableCell className="text-right tabular-nums">{decimal(row.plattSlope, 2)}</TableCell>
+              <TableCell className="text-right tabular-nums">{percent(row.favouredPredicted)}</TableCell>
+              <TableCell className="text-right tabular-nums">{percent(row.favouredObserved)}</TableCell>
+              <TableCell className="text-right tabular-nums">{count(row.matches)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      <p className="scaling-note">
+        Slope is a logistic fit of the result on the predicted log-odds in held-out matches: 1 means calibrated, below 1 means the predictions are too sure of the favoured side.
       </p>
     </>
   )

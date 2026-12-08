@@ -37,6 +37,7 @@ export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue
             <TableRow>
               <TableHead scope="col">Objective</TableHead>
               <TableHead scope="col" className="text-right">All minutes</TableHead>
+              <TableHead scope="col" className="text-right">Realized</TableHead>
               <TableHead scope="col" className="text-right">Solo takes</TableHead>
               <TableHead scope="col" className="text-right">Ended the game</TableHead>
               {objectives.minuteBuckets.map((bucket) => <TableHead key={bucket} scope="col" className="text-right">{bucket} min</TableHead>)}
@@ -47,6 +48,7 @@ export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue
               <TableRow key={row.kind}>
                 <TableHead scope="row" className="font-medium text-text">{OBJECTIVE_LABELS[row.kind]}</TableHead>
                 <ObjectiveCell stats={row.all} largest={largest} emphasis />
+                <RealizedCell stats={row.all} />
                 <SoloCell stats={row.all} />
                 <TableCell className="text-right tabular-nums text-muted">{row.all ? percent(row.all.gameEndedShare, 0) : '—'}</TableCell>
                 {row.byMinute.map((cell) => <ObjectiveCell key={cell.bucket} stats={cell.stats} largest={largest} />)}
@@ -56,6 +58,8 @@ export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue
         </Table>
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
+        <p><strong>Active buffs are not in V.</strong> {objectives.method.buffNote}</p>
+        <p>{objectives.method.realizedExcess}</p>
         <p>
           Each cell: mean change in the cross-fitted win probability of the taking team, its 95% interval ({objectives.method.interval}), the taking team's average win probability just before (“before”), and the number of takes. Most objectives fall to the team that is already ahead, and a team near 100% has little left to gain. Cells with fewer than {objectives.method.minimumMatches} distinct matches stay empty. {sentence(objectives.method.estimand)} {sentence(objectives.method.grouping)}
         </p>
@@ -85,6 +89,16 @@ function ObjectiveCell({ stats, largest, emphasis = false }: { stats: ObjectiveS
       <span className={emphasis ? 'scaling-objective-value font-semibold' : 'scaling-objective-value'}>{points(stats.meanDelta)}</span>
       <span className="scaling-objective-meta">{interval(stats.low, stats.high)}</span>
       <span className="scaling-objective-meta">before {percent(stats.meanBefore, 0)} · n {count(stats.n)}</span>
+    </TableCell>
+  )
+}
+
+function RealizedCell({ stats }: { stats: ObjectiveStats | null }) {
+  if (!stats) return <TableCell className="text-right text-muted">—</TableCell>
+  return (
+    <TableCell className="scaling-objective-cell" title={`Taking team's win rate minus win probability before the take; 95% interval ${interval(stats.realizedExcessLow, stats.realizedExcessHigh)}`}>
+      <span className="scaling-objective-value">{points(stats.realizedExcess)}</span>
+      <span className="scaling-objective-meta">{interval(stats.realizedExcessLow, stats.realizedExcessHigh)}</span>
     </TableCell>
   )
 }

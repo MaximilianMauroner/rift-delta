@@ -42,6 +42,10 @@ describe("game-state panels", () => {
     expect(html).toContain("Calibration by side");
     expect(html).toContain("47.0% at 10 min");
     expect(html).toContain("every minute frame counts");
+    expect(html).toContain("Calibration in long games");
+    expect(html).toContain("0.86");
+    expect(html).toContain("stays at its minute-36 value");
+    expect(html).toContain("Past minute 36 the side term");
   });
 
   test("champion scaling shows the most-played champion with players, shape interval and survival context", () => {
@@ -50,7 +54,12 @@ describe("game-state panels", () => {
     expect(html).toContain("<h3>Kayle <span class=\"text-muted\">Top</span></h3>");
     expect(html).toContain("Share of games still running");
     expect(html).toContain("Low sample");
-    expect(html).toContain("+6.0 pp");
+    expect(html).toContain("+3.0 pp");
+    expect(html).toContain("raw +6.0 pp");
+    expect(html).toContain("+0.4 to +5.6 pp");
+    expect(html).toContain("differs from the no-scaling reference after FDR control");
+    expect(html).toContain("−0.6 pp");
+    expect(html).toContain("Known late-game champions can read flat here.");
     expect(html).toContain("(3 champion–role pairs)");
     expect(html).toContain("95% pointwise interval");
     expect(html).toContain("passed");
@@ -76,6 +85,9 @@ describe("game-state panels", () => {
     expect(html).toContain("+12.0 pp");
     expect(html).toContain("Solo takes");
     expect(html).toContain("before 62%");
+    expect(html).toContain("Realized");
+    expect(html).toContain("+15.0 pp");
+    expect(html).toContain("Active buffs are not in V.");
     expect(html).toContain("—");
   });
 });
@@ -135,6 +147,10 @@ function candidate(logLoss: number) {
       { side: "red", ...sideGap(0.51, 0.52), byMinute: [{ bucket: "0-10", ...sideGap(0.51, 0.52) }] },
     ],
     evenState: [{ minute: 10, blue: 0.47 }, { minute: 20, blue: 0.48 }],
+    lateMinutes: [
+      { bucket: "35-40", frames: 2000, matches: 700, plattSlope: 0.93, favouredPredicted: 0.71, favouredObserved: 0.7, ece: 0.02 },
+      { bucket: "40+", frames: 500, matches: 160, plattSlope: 0.86, favouredPredicted: 0.7, favouredObserved: 0.68, ece: 0.03 },
+    ],
     maxAntisymmetryError: 1e-16,
     maxMinuteBoundaryJump: 0.02,
   };
@@ -188,7 +204,8 @@ function fixtureFiles() {
         },
         selected: "lightgbm",
         selectionRule: "lowest early-stop-split log loss among non-baseline candidates; test split only scored",
-        sideTerm: "calibrator intercept",
+        sideTerm: "Past minute 36 the side term keeps that minute's value.",
+        calibratorClamp: { sideMinuteMax: 36, slopeMinuteMax: 42, sideSupportMatches: 400, slopeSupportMatches: 50 },
         candidates: { lightgbm: candidate(0.48), logistic: candidate(0.49), "gold-baseline": candidate(0.511) },
         baselineComparison: {
           baseline: "gold-baseline",
@@ -209,7 +226,10 @@ function fixtureFiles() {
         model: "logistic offset",
         interval: "player-clustered bootstrap",
         ranking: "shrunk",
-        multipleComparisons: "BH",
+        shrinkage: "prior centred on the no-scaling reference.",
+        shrinkagePriorSd: 0.024,
+        multipleComparisons: "BH over ranked entries against the no-scaling reference.",
+        colliderNote: "Known late-game champions can read flat here.",
         horizonNote: "Late games are shorter.",
         horizonNullSlope: -0.3,
         minimumMatches: 100,
@@ -225,8 +245,8 @@ function fixtureFiles() {
       overallRunning: curve.map((point) => ({ minute: point.minute, share: point.running / 260 })),
       suppressed: 3,
       entries: [
-        { ...entryStats(), championId: 10, championName: "Kayle", role: "TOP", matches: 240, winRate: 0.52, lowSample: true, shape: 0.06, shapeLow: 0.02, shapeHigh: 0.1, shapeShrunk: 0.03, qValue: 0.04, fdrSignificant: true, curve },
-        { ...entryStats(), championId: 238, championName: "Zed", role: "MIDDLE", matches: 180, winRate: 0.49, lowSample: true, fewPlayers: true, shape: null, shapeLow: null, shapeHigh: null, shapeShrunk: null, qValue: null, fdrSignificant: false, curve },
+        { ...entryStats(), championId: 10, championName: "Kayle", role: "TOP", matches: 240, winRate: 0.52, lowSample: true, shape: 0.06, shapeLow: 0.02, shapeHigh: 0.1, shapeReference: -0.006, shapeShrunk: 0.03, shapeShrunkLow: 0.004, shapeShrunkHigh: 0.056, qValue: 0.04, fdrSignificant: true, curve },
+        { ...entryStats(), championId: 238, championName: "Zed", role: "MIDDLE", matches: 180, winRate: 0.49, lowSample: true, fewPlayers: true, shape: null, shapeLow: null, shapeHigh: null, shapeReference: 0.003, shapeShrunk: null, shapeShrunkLow: null, shapeShrunkHigh: null, qValue: null, fdrSignificant: false, curve },
       ],
     },
     gold: {
@@ -252,6 +272,8 @@ function fixtureFiles() {
       method: {
         estimand: "delta V",
         caveat: "Association, not the causal effect of choosing the objective",
+        realizedExcess: "Realized: win rate minus V before.",
+        buffNote: "V does not know the buff is running.",
         interval: "bootstrap",
         grouping: "one take per window",
         solo: "solo takes share their window with nothing else",
@@ -262,7 +284,7 @@ function fixtureFiles() {
       rows: [{
         kind: "baron",
         all: {
-          n: 300, matches: 280, meanDelta: 0.12, low: 0.1, high: 0.14, meanBefore: 0.62, contestedShare: 0.3, tradedShare: 0.01, gameEndedShare: 0.05,
+          n: 300, matches: 280, meanDelta: 0.12, low: 0.1, high: 0.14, realizedExcess: 0.15, realizedExcessLow: 0.13, realizedExcessHigh: 0.17, meanBefore: 0.62, contestedShare: 0.3, tradedShare: 0.01, gameEndedShare: 0.05,
           solo: { n: 120, matches: 118, meanDelta: 0.08, low: 0.06, high: 0.1 },
         },
         byMinute: [{ bucket: "0-10", stats: null }, { bucket: "10-15", stats: null }],

@@ -71,7 +71,7 @@ export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) 
                     {entry.lowSample || entry.fewPlayers ? <><AlertTriangle size={12} aria-hidden="true" /><span className="sr-only">{entry.lowSample ? 'Low sample, ' : 'Few players, '}</span></> : null}
                     {count(entry.matches)}
                   </span>
-                  <span className="tabular-nums">{entry.shape === null ? '—' : points(sort === 'games' ? entry.shape : shrunk(entry))}</span>
+                  <span className="tabular-nums">{entry.shapeShrunk === null ? '—' : points(entry.shapeShrunk)}</span>
                 </button>
               </li>
             ))}
@@ -79,7 +79,7 @@ export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) 
           {visible.length === 0 ? <p className="scaling-note">No published champion matches this filter.</p> : null}
           {SORTS[sort].ranked ? (
             <p className="scaling-note">
-              Sorted by the shrunk {scaling.method.shapeFrom}→{scaling.method.shapeTo} change, which pulls noisy values toward 0. Champions under {count(scaling.method.lowSampleBelow)} games or {scaling.method.minimumEffectivePlayers} effective players are left out.
+              Sorted by the shrunk {scaling.method.shapeFrom}→{scaling.method.shapeTo} change, which pulls noisy values toward each champion's no-scaling reference. Champions under {count(scaling.method.lowSampleBelow)} games or {scaling.method.minimumEffectivePlayers} effective players are left out.
             </p>
           ) : null}
         </div>
@@ -92,6 +92,8 @@ export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) 
           Method: {scaling.method.model}. Intervals: {scaling.method.interval}. Ranking: {scaling.method.ranking}. Champions with fewer than {scaling.method.minimumMatches} games in a role are not shown ({count(scaling.suppressed)} champion–role pairs). Minutes with fewer than {scaling.method.minimumRunning} games still running are cut, and the {scaling.method.shapeFrom}→{scaling.method.shapeTo} change is left empty when either end is cut.
         </p>
         <p>{scaling.method.horizonNote} For a champion that does not scale, expect about {decimal(scaling.method.horizonNullSlope, 2)} × (win rate − 50%).</p>
+        <p>{scaling.method.colliderNote}</p>
+        <p>Shrinkage: {scaling.method.shrinkage} Multiple comparisons: {scaling.method.multipleComparisons}</p>
         <p>
           Check on simulated champions with flat curves ({scaling.method.flatCurveGate.passed ? 'passed' : 'failed, so no change is published'}): {scaling.method.flatCurveGate.cells.map((cell) => `${count(cell.matches)} games at ${percent(cell.winRate, 0)}: mean ${points(cell.meanShape, 2)}, coverage ${percent(cell.coverage, 0)}`).join('; ')}.
         </p>
@@ -126,16 +128,12 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
           <div><dt>Players</dt><dd className="tabular-nums">{count(entry.players)} <span className="text-muted">({decimal(entry.effectivePlayers, 0)} effective; top player {percent(entry.topPlayerShare, 0)})</span></dd></div>
           <div><dt>Raw win rate</dt><dd className="tabular-nums">{percent(entry.winRate)}</dd></div>
           <div>
-            <dt>Change {scaling.method.shapeFrom}→{scaling.method.shapeTo} min</dt>
+            <dt>Change {scaling.method.shapeFrom}→{scaling.method.shapeTo} min, shrunk</dt>
             <dd className="tabular-nums">
-              {entry.shape === null || entry.shapeLow === null || entry.shapeHigh === null ? '—' : (
-                <>
-                  {points(entry.shape)} <span className="text-muted">({interval(entry.shapeLow, entry.shapeHigh)}; shrunk {points(shrunk(entry))}{entry.fdrSignificant ? '; holds after FDR control' : ''})</span>
-                </>
-              )}
+              <ShapeValue entry={entry} />
             </dd>
           </div>
-          <div><dt>No-scaling reference</dt><dd className="tabular-nums">{points(scaling.method.horizonNullSlope * (entry.winRate - 0.5))}</dd></div>
+          <div><dt>No-scaling reference</dt><dd className="tabular-nums">{points(entry.shapeReference)}</dd></div>
         </dl>
       </header>
       <figure className="scaling-figure">
@@ -205,6 +203,20 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
         </Table>
       </TableView>
     </section>
+  )
+}
+
+function ShapeValue({ entry }: { entry: ChampionScalingEntry }) {
+  if (entry.fewPlayers) return <>— <span className="text-muted">(too few players to estimate)</span></>
+  if (entry.shapeShrunk === null || entry.shapeShrunkLow === null || entry.shapeShrunkHigh === null || entry.shape === null) return <>—</>
+  return (
+    <>
+      {points(entry.shapeShrunk)}{' '}
+      <span className="text-muted">
+        ({interval(entry.shapeShrunkLow, entry.shapeShrunkHigh)}; raw {points(entry.shape)}
+        {entry.fdrSignificant ? '; differs from the no-scaling reference after FDR control' : ''})
+      </span>
+    </>
   )
 }
 
