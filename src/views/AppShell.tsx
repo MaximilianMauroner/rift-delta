@@ -1,4 +1,4 @@
-import { AlertTriangle, FlaskConical, RefreshCw, Scale, Search, X } from 'lucide-react'
+import { AlertTriangle, ChartSpline, FlaskConical, RefreshCw, Scale, Search, X } from 'lucide-react'
 import { type MouseEvent, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { hashForModeAndScope } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
@@ -33,7 +33,7 @@ export function ManifestRouteShell({
       <AppNavigation mode={mode} scope={scope} onGoHome={onGoHome} />
       <main id="main-content" className="flex min-w-0 flex-col" tabIndex={-1}>
         <ModeHeader mode={mode} />
-        {mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' && mode !== 'builds' ? <div className="flex min-h-[53px] items-center border-b border-line px-[var(--page-x)] pb-2 text-sm text-muted max-sm:min-h-[86px]">
+        {mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' && mode !== 'builds' && mode !== 'scaling' ? <div className="flex min-h-[53px] items-center border-b border-line px-[var(--page-x)] pb-2 text-sm text-muted max-sm:min-h-[86px]">
           Requested scope: <b className="ml-2 text-text">{scopeLabel(scope)}</b>
         </div> : null}
         {error ? (
@@ -220,7 +220,7 @@ export function AppNavigation({
             </details>
           ) : null}
         </nav>
-        <nav className="app-subproducts" aria-label="SoloQ builds">
+        <nav className="app-subproducts" aria-label="SoloQ">
           <span className="app-nav-heading">SoloQ</span>
           <a
             href={publicHref('#builds')}
@@ -232,6 +232,17 @@ export function AppNavigation({
           >
             <Scale size={18} aria-hidden="true" />
             <span className="app-view-label">Build evidence</span>
+          </a>
+          <a
+            href={publicHref('#scaling')}
+            className="app-view-link"
+            aria-current={mode === 'scaling' ? 'page' : undefined}
+            onPointerEnter={() => (onIntent ?? preloadView)('scaling')}
+            onFocus={() => (onIntent ?? preloadView)('scaling')}
+            onTouchStart={() => (onIntent ?? preloadView)('scaling')}
+          >
+            <ChartSpline size={18} aria-hidden="true" />
+            <span className="app-view-label">Game-state scaling</span>
           </a>
         </nav>
         <a href="/lab" className="app-view-link app-lab-link" aria-current={mode === 'lab' ? 'page' : undefined}>

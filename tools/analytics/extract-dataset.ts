@@ -1,6 +1,8 @@
-import { createHash } from "node:crypto";
-import { readdir, readFile, mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { createHash, type Hash } from "node:crypto";
+import { once } from "node:events";
+import { createWriteStream, type WriteStream } from "node:fs";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
 import {
@@ -13,6 +15,7 @@ import {
 import { classifyDpsMatch } from "../../scripts/dps/ingestion/match-classification.ts";
 import { rankAsOf, rankSnapshotsFromPages, timestampMs, type RankPollPage, type RankSnapshot } from "../../scripts/dps/ingestion/rank-snapshots.ts";
 import type { SamplingRegime } from "../../scripts/dps/ingestion/seed-sampling.ts";
+import { SOURCE_SCHEMA_VERSION } from "../../scripts/dps/storage/archive.ts";
 import type { RiotTimeline } from "../../src/domains/dps/observation-types.ts";
 import type { StaticItemShape } from "../../src/domains/dps/observed-items.ts";
 import {
@@ -27,18 +30,39 @@ import {
   type DatasetSamplingRegime,
   type DatasetSplit,
   type ExtractedDecisionCheckpointRecord,
+  type ExtractedMatchContextRecord,
   type ExtractedMinuteFrameRecord,
   type ObservedLobbyRankSummary,
   type TreatmentArm,
   type TruncationFailure,
 } from "./dataset-schema.ts";
-import { extractMinuteStateFrames, type MatchV5, type TimelineV5 } from "./state-features.ts";
+import {
+  blueWon,
+  extractMinuteStateFrames,
+  extractObjectiveEvents,
+  normalizeRole,
+  ROLE_ORDER,
+  type MatchV5,
+  type RoleName,
+  type TimelineV5,
+} from "./state-features.ts";
 
 const MINUTE_MS = 60_000;
 const MINUTE_TOLERANCE_MS = 5_000;
 const DEFAULT_TRAIN = 0.65;
 const DEFAULT_CALIBRATE = 0.15;
 const DEFAULT_TEST = 0.20;
+const PROGRESS_EVERY = 1000;
+const OUTPUT_FILES = {
+  frames: "minute_frames.ndjson",
+  checkpoints: "decision_checkpoints.ndjson",
+  contexts: "match_context.ndjson",
+  manifest: "dataset-manifest.json",
+} as const;
+const CANONICAL_ENVELOPE_PREFIX = `{"schemaVersion":${JSON.stringify(SOURCE_SCHEMA_VERSION)},"match":`;
+const CANONICAL_TIMELINE_KEY = ',"timeline":';
+const TRAILING_OVERRIDE_KEY = /"(patch|samplingRegime)":/;
+const TRAILING_KEY_WINDOW = 512;
 
 export interface SplitMatch {
   matchId: string;
@@ -58,6 +82,7 @@ export interface DatasetParticipant {
   puuid?: string;
   teamId?: number;
   championId?: number;
+  championName?: string;
   teamPosition?: string;
   individualPosition?: string;
   lane?: string;
@@ -91,11 +116,15 @@ export interface DatasetForkConfig extends ForkConfig {
   defaultCoreItemId?: number;
 }
 
-export interface ExtractDatasetInputs {
-  archives: readonly OfflineArchiveRecord[];
-  items: ReadonlyMap<number, StaticItemShape>;
-  forks: readonly DatasetForkConfig[];
+/** Inputs shared by every archive. Forks are optional: without them no decision checkpoints are audited. */
+export interface ExtractDatasetResources {
+  items?: ReadonlyMap<number, StaticItemShape>;
+  forks?: readonly DatasetForkConfig[];
   rankSnapshotsByPuuid?: ReadonlyMap<string, readonly RankSnapshot[]>;
+}
+
+export interface ExtractDatasetInputs extends ExtractDatasetResources {
+  archives: readonly OfflineArchiveRecord[];
 }
 
 export interface ExtractDatasetOptions extends SplitAssignmentOptions {
@@ -105,19 +134,64 @@ export interface ExtractDatasetOptions extends SplitAssignmentOptions {
   patch?: string;
 }
 
+export interface ExtractedMatchOutput {
+  frames: ExtractedMinuteFrameRecord[];
+  checkpoints: ExtractedDecisionCheckpointRecord[];
+  context: ExtractedMatchContextRecord | null;
+}
+
+export interface ExtractProgress {
+  phase: "scan" | "extract";
+  done: number;
+  total: number | null;
+}
+
+export interface StreamExtractOptions extends ExtractDatasetOptions {
+  /** Receives each match's rows after they are written; omit to keep memory flat. */
+  onMatch?: (output: ExtractedMatchOutput) => void;
+  onProgress?: (progress: ExtractProgress) => void;
+}
+
 export interface ExtractedDataset {
   frames: ExtractedMinuteFrameRecord[];
   checkpoints: ExtractedDecisionCheckpointRecord[];
+  contexts: ExtractedMatchContextRecord[];
   manifest: DatasetManifest;
 }
 
-interface EligibleArchive {
-  matchId: string;
+/** Match fields read in the first pass; the timeline may be absent. */
+export interface ArchiveHeader {
+  key: string;
   match: DatasetMatch;
-  timeline: TimelineV5;
+  timelineMatchId?: string;
+  patch?: string;
+  samplingRegime?: SamplingRegime;
+}
+
+export type ArchiveScanEntry = ArchiveHeader | { key: string; unreadable: string };
+
+/**
+ * Two-pass archive access. scan() visits every archive once to plan time-forward splits;
+ * load() then reads one full archive at a time, so memory stays flat in the archive count.
+ */
+export interface ArchiveSource {
+  scan(): AsyncIterable<ArchiveScanEntry>;
+  load(key: string): Promise<OfflineArchiveRecord>;
+}
+
+interface PlannedMatch {
+  key: string;
+  matchId: string;
   gameCreation: number;
   patch: string;
   samplingRegime: DatasetSamplingRegime;
+  players: Array<{ puuid: string; win: 0 | 1 | null }> | null;
+}
+
+interface PlayerMatch {
+  gameCreation: number;
+  matchId: string;
+  win: 0 | 1 | null;
 }
 
 export function assignTimeForwardMatchSplits(
@@ -190,181 +264,198 @@ export function computeObservedLobbyRank(
   };
 }
 
+/** In-memory extraction for tests and small fixtures; collects every row it writes. */
 export async function extractOfflineDataset(
   inputs: ExtractDatasetInputs,
   options: ExtractDatasetOptions = {},
 ): Promise<ExtractedDataset> {
-  const eligible = collectEligibleArchives(inputs.archives, options.patch ?? options.targetPatch);
-  const targetPatch = options.patch ?? options.targetPatch ?? majorityPatch(eligible);
-  const splits = assignTimeForwardMatchSplits(eligible, { ...options, targetPatch });
-  const matchCountsBySplit = emptySplitCounts();
-  for (const split of splits.values()) matchCountsBySplit[split] += 1;
-
-  const playerMatches = new Map<string, Array<{ gameCreation: number; matchId: string; win: 0 | 1 | null }>>();
-  for (const archive of eligible) {
-    for (const participant of archive.match.info.participants) {
-      if (!participant.puuid) continue;
-      const rows = playerMatches.get(participant.puuid) ?? [];
-      rows.push({
-        gameCreation: archive.gameCreation,
-        matchId: archive.matchId,
-        win: participant.win === true ? 1 : participant.win === false ? 0 : null,
-      });
-      playerMatches.set(participant.puuid, rows);
-    }
-  }
-  for (const rows of playerMatches.values()) rows.sort(compareSplitMatches);
-
   const frames: ExtractedMinuteFrameRecord[] = [];
   const checkpoints: ExtractedDecisionCheckpointRecord[] = [];
+  const contexts: ExtractedMatchContextRecord[] = [];
+  const manifest = await extractDatasetFromSource(arrayArchiveSource(inputs.archives), inputs, {
+    ...options,
+    onMatch: (output) => {
+      frames.push(...output.frames);
+      checkpoints.push(...output.checkpoints);
+      if (output.context) contexts.push(output.context);
+    },
+  });
+  return { frames, checkpoints, contexts, manifest };
+}
+
+/**
+ * Streaming extraction. Pass 1 keeps only a small header per archive to assign
+ * time-forward, match-grouped splits; pass 2 loads, extracts and writes one match at a time
+ * in matchId order, so output bytes match a global (matchId, minute) sort.
+ */
+export async function extractDatasetFromSource(
+  source: ArchiveSource,
+  resources: ExtractDatasetResources,
+  options: StreamExtractOptions = {},
+): Promise<DatasetManifest> {
+  const forks = resources.forks ?? [];
+  const items = resources.items ?? new Map<number, StaticItemShape>();
+  if (forks.length > 0 && items.size === 0) throw new Error("Decision checkpoints need static items for every fork");
+  const rankSnapshots = resources.rankSnapshotsByPuuid ?? new Map<string, RankSnapshot[]>();
+  const fallbackPatch = options.patch ?? options.targetPatch;
+  const { planned, skippedArchives } = await planArchives(source, fallbackPatch, forks.length > 0, options.onProgress);
+  const targetPatch = options.patch ?? options.targetPatch ?? majorityPatch(planned);
+  const splits = assignTimeForwardMatchSplits(planned, { ...options, targetPatch });
+  const matchCountsBySplit = emptySplitCounts();
+  for (const split of splits.values()) matchCountsBySplit[split] += 1;
+  const playerMatches = forks.length > 0 ? playerHistories(planned) : new Map<string, PlayerMatch[]>();
+
+  const outputs = {
+    frames: new NdjsonOutput(options.outDir, OUTPUT_FILES.frames),
+    checkpoints: new NdjsonOutput(options.outDir, OUTPUT_FILES.checkpoints),
+    contexts: new NdjsonOutput(options.outDir, OUTPUT_FILES.contexts),
+  };
+  if (options.outDir) await mkdir(options.outDir, { recursive: true });
   const truncationFailures: TruncationFailure[] = [];
-  const rankSnapshots = inputs.rankSnapshotsByPuuid ?? new Map<string, RankSnapshot[]>();
-
-  for (const archive of eligible) {
-    const split = splits.get(archive.matchId);
-    if (!split) continue;
-    const observedLobbyRank = computeObservedLobbyRank(
-      archive.match.info.participants,
-      rankSnapshots,
-      archive.gameCreation,
-    );
-    const minuteFrames = extractMinuteStateFrames(archive.match as MatchV5, archive.timeline);
-    const frameTimestampMsByMinute = timelineFrameTimestampMsByMinute(archive.timeline);
-    const gameDurationMinutes = matchDurationMinutes(archive.match);
-    const timestampedMinutes: Array<{ minute: number; frameTimestampMs: number }> = [];
-    for (const frame of minuteFrames) {
-      const frameTimestampMs = frameTimestampMsByMinute.get(frame.minute);
-      if (frameTimestampMs === undefined) {
-        throw new Error(`No timeline frame matches extracted minute ${frame.minute} for ${archive.matchId}`);
+  let frameCount = 0;
+  let checkpointCount = 0;
+  let matchContextCount = 0;
+  const ordered = [...planned].sort((left, right) => compareText(left.matchId, right.matchId));
+  try {
+    for (const [index, header] of ordered.entries()) {
+      const split = splits.get(header.matchId);
+      if (!split) continue;
+      const archive = await source.load(header.key);
+      if (sourceMatchId(archive.match, archive.timeline) !== header.matchId) {
+        throw new Error(`Archive ${header.key} no longer holds ${header.matchId}`);
       }
-      timestampedMinutes.push({ minute: frame.minute, frameTimestampMs });
-      frames.push({
-        ...frame,
-        patch: archive.patch,
-        gameCreation: archive.gameCreation,
-        split,
-        observedLobbyRank,
-        samplingRegime: archive.samplingRegime,
-        gameDurationMinutes,
-        frameTimestampMs,
+      if (archive.patch !== undefined && archive.patch !== header.patch) {
+        throw new Error(`Archive ${header.key} patch ${archive.patch} differs from the planned ${header.patch}`);
+      }
+      const output = extractArchive(archive, header, split, {
+        items,
+        forks,
+        rankSnapshots,
+        playerMatches,
+        truncationFailures,
       });
-    }
-    for (const fork of inputs.forks) {
-      const forkId = datasetForkId(fork);
-      const auditMatch = asAuditMatch(archive.match, archive.matchId);
-      try {
-        verifyFutureTruncationInvariance(auditMatch, archive.timeline as RiotTimeline, inputs.items, fork);
-      } catch (error) {
-        truncationFailures.push({
-          matchId: archive.matchId,
-          forkId,
-          message: error instanceof Error ? error.message : String(error),
-        });
-        continue;
-      }
-      const audit = auditDecisionOpportunities(auditMatch, archive.timeline as RiotTimeline, inputs.items, fork);
-      for (const opportunity of audit.opportunities) {
-        const participant = archive.match.info.participants.find(
-          (row) => row.participantId === opportunity.preDecision.participantId,
-        );
-        const puuid = participant?.puuid ?? "";
-        checkpoints.push({
-          forkId,
-          championId: opportunity.preDecision.championId,
-          itemA: fork.itemA,
-          itemB: fork.itemB,
-          defaultCoreItemId: fork.defaultCoreItemId ?? fork.itemA,
-          ...(fork.role ? { role: fork.role } : {}),
-          matchId: archive.matchId,
-          puuid,
-          participantId: opportunity.preDecision.participantId,
-          patch: archive.patch,
-          gameCreation: archive.gameCreation,
-          split,
-          timestampMs: opportunity.preDecision.timestampMs,
-          goldAnchorTimestampMs: opportunity.preDecision.goldAnchorTimestampMs,
-          treatmentArm: treatmentArm(opportunity),
-          eligible: opportunity.preDecision.eligible && opportunity.ambiguityReasons.length === 0,
-          exclusionReasons: [...new Set([...opportunity.preDecision.exclusionReasons, ...opportunity.ambiguityReasons])],
-          ambiguityReasons: [...opportunity.ambiguityReasons],
-          win: opportunity.matchOutcome === "win" ? 1 : 0,
-          nextMatchWin: nextMatchWinFor(playerMatches.get(puuid), archive.gameCreation),
-          preDecisionCovariates: preDecisionCovariates(opportunity),
-          laggedStateTimestampMs: latestLaggedMinute(timestampedMinutes, opportunity.preDecision.timestampMs),
-          observedLobbyRank,
-        });
+      await outputs.frames.write(output.frames);
+      await outputs.checkpoints.write(output.checkpoints);
+      if (output.context) await outputs.contexts.write([output.context]);
+      frameCount += output.frames.length;
+      checkpointCount += output.checkpoints.length;
+      if (output.context) matchContextCount += 1;
+      options.onMatch?.(output);
+      if ((index + 1) % PROGRESS_EVERY === 0) {
+        options.onProgress?.({ phase: "extract", done: index + 1, total: ordered.length });
       }
     }
+  } catch (error) {
+    await Promise.allSettled(Object.values(outputs).map((output) => output.abort()));
+    throw error;
   }
-
-  frames.sort(compareFrames);
-  checkpoints.sort(compareCheckpoints);
-  const frameNdjson = toNdjson(frames);
-  const checkpointNdjson = toNdjson(checkpoints);
   const manifest: DatasetManifest = {
     schemaVersion: DATASET_SCHEMA_VERSION,
     extractorVersion: options.extractorVersion ?? DATASET_EXTRACTOR_VERSION,
     patch: targetPatch,
     createdAt: options.createdAt ?? new Date().toISOString(),
     matchCountsBySplit,
-    frameCount: frames.length,
-    checkpointCount: checkpoints.length,
+    frameCount,
+    checkpointCount,
+    matchContextCount,
+    skippedArchives,
     truncationInvariancePassed: truncationFailures.length === 0,
     truncationFailures,
     files: {
-      minuteFramesSha256: sha256Utf8(frameNdjson),
-      decisionCheckpointsSha256: sha256Utf8(checkpointNdjson),
+      minuteFramesSha256: await outputs.frames.close(),
+      decisionCheckpointsSha256: await outputs.checkpoints.close(),
+      matchContextSha256: await outputs.contexts.close(),
     },
   };
   if (options.outDir) {
-    await mkdir(options.outDir, { recursive: true });
-    await writeFile(join(options.outDir, "minute_frames.ndjson"), frameNdjson);
-    await writeFile(join(options.outDir, "decision_checkpoints.ndjson"), checkpointNdjson);
-    await writeFile(join(options.outDir, "dataset-manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+    await writeFile(join(options.outDir, OUTPUT_FILES.manifest), `${JSON.stringify(manifest, null, 2)}\n`);
   }
-  return { frames, checkpoints, manifest };
+  return manifest;
+}
+
+export function arrayArchiveSource(archives: readonly OfflineArchiveRecord[]): ArchiveSource {
+  return {
+    async *scan() {
+      for (const [index, archive] of archives.entries()) yield headerOf(String(index), archive);
+    },
+    async load(key) {
+      const archive = archives[Number(key)];
+      if (!archive) throw new Error(`No archive at index ${key}`);
+      return archive;
+    },
+  };
+}
+
+/** Reads `*.json` and `*.json.gz` archives under a directory; pass 1 parses only the match half. */
+export function directoryArchiveSource(root: string): ArchiveSource {
+  let files: Promise<string[]> | undefined;
+  return {
+    async *scan() {
+      files ??= listJsonFiles(root);
+      for (const path of await files) {
+        try {
+          yield await readArchiveHeader(path);
+        } catch (error) {
+          yield { key: path, unreadable: error instanceof Error ? error.message : String(error) };
+        }
+      }
+    },
+    async load(path) {
+      const archive = asArchive(JSON.parse(await readJsonText(path)));
+      if (!archive) throw new Error(`${path} is not a match archive`);
+      return archive;
+    },
+  };
 }
 
 export async function runExtractDatasetCli(args: readonly string[]): Promise<void> {
+  const startedAt = performance.now();
   const parsed = parseExtractCliArgs(args);
-  const archiveFiles = await listJsonFiles(parsed.archives);
-  if (archiveFiles.length === 0) throw new Error("No archive JSON files found");
-  const archives: OfflineArchiveRecord[] = [];
-  for (const path of archiveFiles) {
-    const archive = asArchive(await readLocalJson(path));
-    if (archive) archives.push(archive);
-  }
-  const itemsJson = await readLocalJson(parsed.items);
-  if (!Array.isArray(itemsJson)) throw new Error("Static items must be an array of StaticItemShape records");
-  const items = new Map((itemsJson as StaticItemShape[]).map((item) => [item.id, item]));
-  const forksJson = await readLocalJson(parsed.forks);
-  const forks = (Array.isArray(forksJson) ? forksJson : [forksJson]) as DatasetForkConfig[];
+  const items = parsed.items ? await readItems(parsed.items) : undefined;
+  const forks = parsed.forks ? await readForks(parsed.forks) : undefined;
   const rankSnapshotsByPuuid = new Map<string, RankSnapshot[]>();
   if (parsed.rankPolls) {
     for (const path of await listJsonFiles(parsed.rankPolls)) {
-      ingestRankSource(await readLocalJson(path), rankSnapshotsByPuuid);
+      ingestRankSource(JSON.parse(await readJsonText(path)), rankSnapshotsByPuuid);
     }
   }
-  const dataset = await extractOfflineDataset(
-    { archives, items, forks, rankSnapshotsByPuuid },
-    { outDir: parsed.out, targetPatch: parsed.patch, patch: parsed.patch },
+  const manifest = await extractDatasetFromSource(
+    directoryArchiveSource(parsed.archives),
+    { items, forks, rankSnapshotsByPuuid },
+    {
+      outDir: parsed.out,
+      targetPatch: parsed.patch,
+      patch: parsed.patch,
+      onProgress: (progress) => {
+        const rssMb = Math.round(process.memoryUsage.rss() / 1e6);
+        console.error(`[extract] ${progress.phase} ${progress.done}${progress.total ? `/${progress.total}` : ""} rss=${rssMb}MB`);
+      },
+    },
   );
+  if (manifest.frameCount === 0) throw new Error(`No minute frames extracted from ${parsed.archives}`);
   console.log(JSON.stringify({
     outDir: parsed.out,
-    frameCount: dataset.manifest.frameCount,
-    checkpointCount: dataset.manifest.checkpointCount,
-    truncationInvariancePassed: dataset.manifest.truncationInvariancePassed,
-    files: dataset.manifest.files,
+    patch: manifest.patch,
+    matchCountsBySplit: manifest.matchCountsBySplit,
+    skippedArchives: manifest.skippedArchives,
+    frameCount: manifest.frameCount,
+    matchContextCount: manifest.matchContextCount,
+    checkpointCount: manifest.checkpointCount,
+    rankPollPlayers: rankSnapshotsByPuuid.size,
+    truncationInvariancePassed: manifest.truncationInvariancePassed,
+    wallSeconds: Math.round((performance.now() - startedAt) / 100) / 10,
+    peakRssMb: Math.round(process.resourceUsage().maxRSS / 1024),
+    files: manifest.files,
   }, null, 2));
 }
 
 export function parseExtractCliArgs(args: readonly string[]) {
   const archives = flagValue(args, "--archives");
+  const out = flagValue(args, "--out");
   const items = flagValue(args, "--items");
   const forks = flagValue(args, "--forks");
-  const out = flagValue(args, "--out");
-  if (!archives || !items || !forks || !out || unknownExtractFlags(args)) {
-    throw new Error("Usage: pnpm exec tsx tools/analytics/extract-dataset.ts --archives <dir> --items <items.json> --forks <forks.json> --out <outDir> [--rank-polls <dir>] [--patch 16.23]");
+  if (!archives || !out || (forks && !items) || unknownExtractFlags(args)) {
+    throw new Error("Usage: pnpm exec tsx tools/analytics/extract-dataset.ts --archives <dir> --out <outDir> [--rank-polls <dir>] [--patch 16.23] [--forks <forks.json> --items <items.json>]");
   }
   return {
     archives,
@@ -376,45 +467,274 @@ export function parseExtractCliArgs(args: readonly string[]) {
   };
 }
 
-function collectEligibleArchives(
-  archives: readonly OfflineArchiveRecord[],
+async function planArchives(
+  source: ArchiveSource,
   fallbackPatch: string | undefined,
-): EligibleArchive[] {
-  const eligible: EligibleArchive[] = [];
-  const seen = new Set<string>();
-  for (const archive of [...archives].sort((left, right) => compareSplitMatches(identityOf(left), identityOf(right)))) {
-    const info = archive.match.info;
-    if (classifyDpsMatch(info) !== "eligible") continue;
-    const matchId = sourceMatchId(archive.match, archive.timeline);
-    if (!matchId) continue;
-    if (seen.has(matchId)) continue;
-    seen.add(matchId);
-    eligible.push({
+  keepPlayers: boolean,
+  onProgress: StreamExtractOptions["onProgress"],
+): Promise<{ planned: PlannedMatch[]; skippedArchives: Record<string, number> }> {
+  const skippedArchives: Record<string, number> = {};
+  const skip = (reason: string) => {
+    skippedArchives[reason] = (skippedArchives[reason] ?? 0) + 1;
+  };
+  const candidates: PlannedMatch[] = [];
+  let scanned = 0;
+  for await (const entry of source.scan()) {
+    scanned += 1;
+    if (scanned % PROGRESS_EVERY === 0) onProgress?.({ phase: "scan", done: scanned, total: null });
+    if ("unreadable" in entry) {
+      skip("unreadable");
+      continue;
+    }
+    const matchId = headerMatchId(entry);
+    const info = entry.match.info;
+    const classification = classifyDpsMatch(info);
+    if (classification !== "eligible") {
+      skip(classification === "excluded-short" ? "short_game" : "invalid_source");
+      continue;
+    }
+    if (!matchId) {
+      skip("missing_match_id");
+      continue;
+    }
+    candidates.push({
+      key: entry.key,
       matchId,
-      match: archive.match,
-      timeline: archive.timeline,
       gameCreation: timestampMs(info.gameCreation),
-      patch: archive.patch
+      patch: entry.patch
         ?? (majorMinorPatch(typeof info.gameVersion === "string" ? info.gameVersion : fallbackPatch) || fallbackPatch || ""),
-      samplingRegime: archive.samplingRegime ?? "unknown",
+      samplingRegime: entry.samplingRegime ?? "unknown",
+      players: keepPlayers
+        ? info.participants.filter((row) => row.puuid).map((row) => ({
+          puuid: row.puuid!,
+          win: row.win === true ? 1 : row.win === false ? 0 : null,
+        }))
+        : null,
     });
   }
-  return eligible;
+  candidates.sort(compareSplitMatches);
+  const planned: PlannedMatch[] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    if (seen.has(candidate.matchId)) {
+      skip("duplicate_match_id");
+      continue;
+    }
+    seen.add(candidate.matchId);
+    planned.push(candidate);
+  }
+  return { planned, skippedArchives };
 }
 
-function identityOf(archive: OfflineArchiveRecord): SplitMatch {
+function extractArchive(
+  archive: OfflineArchiveRecord,
+  header: PlannedMatch,
+  split: DatasetSplit,
+  context: {
+    items: ReadonlyMap<number, StaticItemShape>;
+    forks: readonly DatasetForkConfig[];
+    rankSnapshots: ReadonlyMap<string, readonly RankSnapshot[]>;
+    playerMatches: ReadonlyMap<string, PlayerMatch[]>;
+    truncationFailures: TruncationFailure[];
+  },
+): ExtractedMatchOutput {
+  const { matchId, gameCreation, patch } = header;
+  const samplingRegime: DatasetSamplingRegime = archive.samplingRegime ?? header.samplingRegime;
+  const observedLobbyRank = computeObservedLobbyRank(archive.match.info.participants, context.rankSnapshots, gameCreation);
+  const minuteFrames = extractMinuteStateFrames(archive.match as MatchV5, archive.timeline);
+  const frameTimestampMsByMinute = timelineFrameTimestampMsByMinute(archive.timeline);
+  const gameDurationMinutes = matchDurationMinutes(archive.match);
+  const timestampedMinutes: Array<{ minute: number; frameTimestampMs: number }> = [];
+  const frames: ExtractedMinuteFrameRecord[] = [];
+  for (const frame of minuteFrames) {
+    const frameTimestampMs = frameTimestampMsByMinute.get(frame.minute);
+    if (frameTimestampMs === undefined) {
+      throw new Error(`No timeline frame matches extracted minute ${frame.minute} for ${matchId}`);
+    }
+    timestampedMinutes.push({ minute: frame.minute, frameTimestampMs });
+    frames.push({
+      ...frame,
+      patch,
+      gameCreation,
+      split,
+      observedLobbyRank,
+      samplingRegime,
+      gameDurationMinutes,
+      frameTimestampMs,
+    });
+  }
+  const matchContext: ExtractedMatchContextRecord | null = frames.length === 0 ? null : {
+    matchId,
+    patch,
+    gameCreation,
+    split,
+    samplingRegime,
+    gameDurationMinutes,
+    blueWin: blueWon(archive.match as MatchV5) === 1 ? 1 : 0,
+    champions: championsBySide(archive.match),
+    championNames: championNames(archive.match),
+    objectives: extractObjectiveEvents(archive.match as MatchV5, archive.timeline),
+    observedLobbyRank,
+  };
+
+  const checkpoints: ExtractedDecisionCheckpointRecord[] = [];
+  for (const fork of context.forks) {
+    const forkId = datasetForkId(fork);
+    const auditMatch = asAuditMatch(archive.match, matchId);
+    try {
+      verifyFutureTruncationInvariance(auditMatch, archive.timeline as RiotTimeline, context.items, fork);
+    } catch (error) {
+      context.truncationFailures.push({
+        matchId,
+        forkId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+      continue;
+    }
+    const audit = auditDecisionOpportunities(auditMatch, archive.timeline as RiotTimeline, context.items, fork);
+    for (const opportunity of audit.opportunities) {
+      const participant = archive.match.info.participants.find(
+        (row) => row.participantId === opportunity.preDecision.participantId,
+      );
+      const puuid = participant?.puuid ?? "";
+      checkpoints.push({
+        forkId,
+        championId: opportunity.preDecision.championId,
+        itemA: fork.itemA,
+        itemB: fork.itemB,
+        defaultCoreItemId: fork.defaultCoreItemId ?? fork.itemA,
+        ...(fork.role ? { role: fork.role } : {}),
+        matchId,
+        puuid,
+        participantId: opportunity.preDecision.participantId,
+        patch,
+        gameCreation,
+        split,
+        timestampMs: opportunity.preDecision.timestampMs,
+        goldAnchorTimestampMs: opportunity.preDecision.goldAnchorTimestampMs,
+        treatmentArm: treatmentArm(opportunity),
+        eligible: opportunity.preDecision.eligible && opportunity.ambiguityReasons.length === 0,
+        exclusionReasons: [...new Set([...opportunity.preDecision.exclusionReasons, ...opportunity.ambiguityReasons])],
+        ambiguityReasons: [...opportunity.ambiguityReasons],
+        win: opportunity.matchOutcome === "win" ? 1 : 0,
+        nextMatchWin: nextMatchWinFor(context.playerMatches.get(puuid), gameCreation),
+        preDecisionCovariates: preDecisionCovariates(opportunity),
+        laggedStateTimestampMs: latestLaggedMinute(timestampedMinutes, opportunity.preDecision.timestampMs),
+        observedLobbyRank,
+      });
+    }
+  }
+  checkpoints.sort(compareCheckpoints);
+  return { frames, checkpoints, context: matchContext };
+}
+
+function championsBySide(match: DatasetMatch): ExtractedMatchContextRecord["champions"] {
+  const empty = () => Object.fromEntries(ROLE_ORDER.map((role) => [role, 0])) as Record<RoleName, number>;
+  const champions = { blue: empty(), red: empty() };
+  for (const participant of match.info.participants) {
+    const side = participant.teamId === 100 ? "blue" : participant.teamId === 200 ? "red" : undefined;
+    const role = normalizeRole(participant.teamPosition || participant.individualPosition || participant.lane);
+    if (side && role && Number.isInteger(participant.championId)) champions[side][role] = participant.championId!;
+  }
+  return champions;
+}
+
+function championNames(match: DatasetMatch): Record<string, string> {
+  const names: Record<string, string> = {};
+  for (const participant of match.info.participants) {
+    if (Number.isInteger(participant.championId) && participant.championName) {
+      names[String(participant.championId)] = participant.championName;
+    }
+  }
+  return names;
+}
+
+function playerHistories(planned: readonly PlannedMatch[]): Map<string, PlayerMatch[]> {
+  const histories = new Map<string, PlayerMatch[]>();
+  for (const match of planned) {
+    for (const player of match.players ?? []) {
+      const rows = histories.get(player.puuid) ?? [];
+      rows.push({ gameCreation: match.gameCreation, matchId: match.matchId, win: player.win });
+      histories.set(player.puuid, rows);
+    }
+  }
+  for (const rows of histories.values()) rows.sort(compareSplitMatches);
+  return histories;
+}
+
+class NdjsonOutput {
+  private readonly hash: Hash = createHash("sha256");
+  private readonly path: string | null;
+  private stream: WriteStream | null = null;
+
+  constructor(outDir: string | undefined, name: string) {
+    this.path = outDir ? join(outDir, name) : null;
+  }
+
+  async write(rows: readonly object[]): Promise<void> {
+    if (rows.length === 0) return;
+    let chunk = "";
+    for (const row of rows) chunk += `${JSON.stringify(row)}\n`;
+    this.hash.update(chunk, "utf8");
+    if (!this.path) return;
+    this.stream ??= createWriteStream(`${this.path}.partial`, { encoding: "utf8" });
+    if (!this.stream.write(chunk)) await once(this.stream, "drain");
+  }
+
+  async close(): Promise<string> {
+    if (this.path) {
+      this.stream ??= createWriteStream(`${this.path}.partial`, { encoding: "utf8" });
+      const stream = this.stream;
+      await new Promise<void>((done, fail) => stream.end((error?: Error | null) => (error ? fail(error) : done())));
+      await rename(`${this.path}.partial`, this.path);
+    }
+    return this.hash.digest("hex");
+  }
+
+  async abort(): Promise<void> {
+    const stream = this.stream;
+    if (stream) await new Promise<void>((done) => stream.end(() => done()));
+  }
+}
+
+async function readArchiveHeader(path: string): Promise<ArchiveScanEntry> {
+  const text = await readJsonText(path);
+  if (text.startsWith(CANONICAL_ENVELOPE_PREFIX) && !TRAILING_OVERRIDE_KEY.test(text.slice(-TRAILING_KEY_WINDOW))) {
+    const boundary = text.indexOf(CANONICAL_TIMELINE_KEY, CANONICAL_ENVELOPE_PREFIX.length);
+    if (boundary > 0) {
+      const head = parseJsonOrNull(`${text.slice(0, boundary)}}`) as { match?: DatasetMatch } | null;
+      if (head?.match?.info?.participants && typeof head.match.metadata?.matchId === "string" && head.match.metadata.matchId) {
+        return { key: path, match: head.match };
+      }
+    }
+  }
+  const archive = asArchive(JSON.parse(text));
+  return archive ? headerOf(path, archive) : { key: path, unreadable: "not a match archive" };
+}
+
+function headerOf(key: string, archive: OfflineArchiveRecord): ArchiveHeader {
   return {
-    matchId: sourceMatchId(archive.match, archive.timeline) ?? "",
-    gameCreation: finiteTimestamp(archive.match.info.gameCreation) ? timestampMs(archive.match.info.gameCreation) : Number.POSITIVE_INFINITY,
+    key,
+    match: archive.match,
+    timelineMatchId: typeof archive.timeline.metadata?.matchId === "string" ? archive.timeline.metadata.matchId : undefined,
     patch: archive.patch,
+    samplingRegime: archive.samplingRegime,
   };
 }
 
-function sourceMatchId(match: DatasetMatch, timeline: TimelineV5): string | null {
-  const matchId = typeof match.metadata?.matchId === "string" ? match.metadata.matchId : "";
-  const timelineId = typeof timeline.metadata?.matchId === "string" ? timeline.metadata.matchId : "";
+function headerMatchId(header: ArchiveHeader): string | null {
+  const matchId = typeof header.match.metadata?.matchId === "string" ? header.match.metadata.matchId : "";
+  const timelineId = header.timelineMatchId ?? "";
   if (matchId && timelineId && matchId !== timelineId) throw new Error("Match/timeline identity mismatch");
   return matchId || timelineId || null;
+}
+
+function sourceMatchId(match: DatasetMatch, timeline: TimelineV5): string | null {
+  return headerMatchId({
+    key: "",
+    match,
+    timelineMatchId: typeof timeline.metadata?.matchId === "string" ? timeline.metadata.matchId : undefined,
+  });
 }
 
 function asAuditMatch(match: DatasetMatch, matchId: string): AuditMatch {
@@ -547,20 +867,17 @@ function latestLaggedMinute(
   return latest;
 }
 
-function nextMatchWinFor(
-  history: Array<{ gameCreation: number; matchId: string; win: 0 | 1 | null }> | undefined,
-  gameCreation: number,
-): 0 | 1 | null {
+function nextMatchWinFor(history: readonly PlayerMatch[] | undefined, gameCreation: number): 0 | 1 | null {
   if (!history) return null;
   const later = history.find((row) => row.gameCreation > gameCreation);
   return later?.win ?? null;
 }
 
-function majorityPatch(archives: readonly EligibleArchive[]): string {
+function majorityPatch(matches: ReadonlyArray<{ patch: string }>): string {
   const counts = new Map<string, number>();
-  for (const archive of archives) {
-    if (!archive.patch) continue;
-    counts.set(archive.patch, (counts.get(archive.patch) ?? 0) + 1);
+  for (const match of matches) {
+    if (!match.patch) continue;
+    counts.set(match.patch, (counts.get(match.patch) ?? 0) + 1);
   }
   let best = "";
   let bestCount = -1;
@@ -576,13 +893,6 @@ function majorityPatch(archives: readonly EligibleArchive[]): string {
 function compareSplitMatches(left: SplitMatch, right: SplitMatch): number {
   if (left.gameCreation !== right.gameCreation) return left.gameCreation - right.gameCreation;
   return compareText(left.matchId, right.matchId);
-}
-
-function compareFrames(left: ExtractedMinuteFrameRecord, right: ExtractedMinuteFrameRecord): number {
-  const match = compareText(left.matchId, right.matchId);
-  if (match !== 0) return match;
-  if (left.minute !== right.minute) return left.minute - right.minute;
-  return left.side - right.side;
 }
 
 function compareCheckpoints(left: ExtractedDecisionCheckpointRecord, right: ExtractedDecisionCheckpointRecord): number {
@@ -603,13 +913,12 @@ function finiteTimestamp(value: unknown): boolean {
   return Number.isFinite(parsed) && Number.isFinite(new Date(parsed).getTime());
 }
 
-function toNdjson(rows: readonly object[]): string {
-  if (rows.length === 0) return "";
-  return `${rows.map((row) => JSON.stringify(row)).join("\n")}\n`;
-}
-
-function sha256Utf8(content: string): string {
-  return createHash("sha256").update(content, "utf8").digest("hex");
+function parseJsonOrNull(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 function flagValue(args: readonly string[], name: string): string | undefined {
@@ -631,11 +940,23 @@ function unknownExtractFlags(args: readonly string[]): boolean {
   return false;
 }
 
+async function readItems(path: string): Promise<Map<number, StaticItemShape>> {
+  const itemsJson = JSON.parse(await readJsonText(path)) as unknown;
+  if (!Array.isArray(itemsJson)) throw new Error("Static items must be an array of StaticItemShape records");
+  return new Map((itemsJson as StaticItemShape[]).map((item) => [item.id, item]));
+}
+
+async function readForks(path: string): Promise<DatasetForkConfig[]> {
+  const forksJson = JSON.parse(await readJsonText(path)) as unknown;
+  return (Array.isArray(forksJson) ? forksJson : [forksJson]) as DatasetForkConfig[];
+}
+
 async function listJsonFiles(root: string): Promise<string[]> {
   const files: string[] = [];
   const entries = await readdir(root, { withFileTypes: true });
   entries.sort((left, right) => compareText(left.name, right.name));
   for (const entry of entries) {
+    if (entry.name.startsWith(".")) continue;
     const path = join(root, entry.name);
     if (entry.isDirectory()) files.push(...await listJsonFiles(path));
     else if (entry.name.endsWith(".json") || entry.name.endsWith(".json.gz")) files.push(path);
@@ -643,9 +964,9 @@ async function listJsonFiles(root: string): Promise<string[]> {
   return files;
 }
 
-async function readLocalJson(path: string): Promise<unknown> {
+async function readJsonText(path: string): Promise<string> {
   const bytes = await readFile(path);
-  return JSON.parse((path.endsWith(".gz") ? gunzipSync(bytes) : bytes).toString("utf8"));
+  return (basename(path).endsWith(".gz") ? gunzipSync(bytes) : bytes).toString("utf8");
 }
 
 if (import.meta.url === pathToFileURL(resolve(process.argv[1] ?? "")).href) {

@@ -64,6 +64,7 @@
     "analytics:train": "tsx tools/analytics/train-state-model.ts",
     "analytics:evaluate": "tsx tools/analytics/evaluate-builds.ts",
     "analytics:smoke": "tsx tools/analytics/run-pipeline-smoke.ts",
+    "analytics:game-state": "tsx tools/analytics/run-game-state.ts",
     "test:ranking": "node tools/dev/run-tests.mjs",
     "dps:db:migrate": "tsx scripts/dps/migrate.ts",
     "dps:data:sync": "tsx scripts/dps/sync-static.ts",
