@@ -217,15 +217,15 @@
 .ch-col-bar .md-haze-axis {
   font-size: var(--type-xs);
 }
-.ch-row-low td {
-  background: none !important;
+.ch-tier-table tbody tr.ch-row-low td {
+  background: var(--ground);
   box-shadow: inset 0 1px 0 var(--line), inset 0 -1px 0 var(--line);
   color: var(--muted);
 }
-.ch-row-low td:first-child {
+.ch-tier-table tbody tr.ch-row-low td:first-child {
   box-shadow: inset 1px 1px 0 var(--line), inset 0 -1px 0 var(--line);
 }
-.ch-row-low td:last-child {
+.ch-tier-table tbody tr.ch-row-low td:last-child {
   box-shadow: inset -1px 1px 0 var(--line), inset 0 -1px 0 var(--line);
 }
 .ch-row-low :is(.ch-wr-big, .ch-champ-name) {
@@ -632,6 +632,9 @@
   }
   .ch-tier-table thead .ch-col-champ {
     background: var(--ground);
+  }
+  .ch-tier-table .ch-col-champ .ch-subline {
+    white-space: normal;
   }
   .ch-col-bar {
     width: 120px;

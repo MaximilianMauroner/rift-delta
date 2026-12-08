@@ -4,8 +4,12 @@
 
 .matches-heading {
   scroll-margin-top: calc(var(--app-nav-h) + 12px);
-  font-size: 16px;
-  font-weight: 600;
+  font-size: var(--type-xl);
+  font-stretch: 72%;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  text-transform: uppercase;
 }
 
 .matches-ledger-heading {

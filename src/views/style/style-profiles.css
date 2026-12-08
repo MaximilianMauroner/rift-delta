@@ -231,3 +231,7 @@
   .style-duration-row { grid-template-columns: 8rem minmax(40px, 1fr); gap: 4px 8px; }
   .style-duration-row > :last-child { grid-column: 1 / -1; }
 }
+/* The three controls share the row at 320px instead of holding their wider minimums. */
+@media (max-width: 360px) {
+  .style-controls:not([data-scope="all"]) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.7fr) minmax(0, 1fr); }
+}
