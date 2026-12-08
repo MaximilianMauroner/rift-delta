@@ -1,0 +1,31 @@
+# NA1 stratified ranked solo-queue collector. See tools/collect/README.md.
+# Install: cp ops/systemd/rift-delta-collect-na1.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+[Unit]
+Description=Rift Delta NA1 stratified ranked solo-queue collector (all tiers, forward windows, offloads to tower)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/codex/work/rift-delta
+Environment=COLLECT_PLATFORM=NA1
+Environment=COLLECT_ROUTING=AMERICAS
+Environment=COLLECT_ENV_FILE=/home/codex/work/rift-delta/.env
+Environment=COLLECT_OUT_ROOT=/home/codex/work/rift-delta/data/raw/riot-archive-na1
+Environment=COLLECT_MAX_DISK_BYTES=8589934592
+Environment=COLLECT_OFFLOAD_HOST=tower
+Environment=COLLECT_OFFLOAD_PATH=/mnt/disk3/rift-delta/riot-archive-na1
+Environment=COLLECT_OFFLOAD_EVERY_MATCHES=100
+Environment=COLLECT_FORWARD_WINDOW_HOURS=24
+Environment=COLLECT_FORWARD_CHECK_HOURS=4,25
+Environment=COLLECT_RETRO_WINDOW_HOURS=24
+Environment=COLLECT_RETRO_PER_SEED=2
+ExecStart=/usr/bin/python3 -B /home/codex/work/rift-delta/tools/collect/collector.py
+Restart=on-failure
+RestartSec=30s
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+
+[Install]
+WantedBy=default.target

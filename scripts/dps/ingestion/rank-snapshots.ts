@@ -15,8 +15,17 @@ export interface RankSnapshot extends RankValues {
   capturedAt: string;
 }
 
+export const DIVISION_TIERS = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND"] as const;
+export type RankTier = ApexTier | (typeof DIVISION_TIERS)[number];
+
+/**
+ * One league-v4 response. Apex pages hold a LeagueListDTO ({ queue, entries }).
+ * Division pages hold the raw LeagueEntryDTO[] of entries/{queue}/{tier}/{division}?page=N.
+ */
 export interface RankPollPage {
-  tier: ApexTier;
+  tier: RankTier;
+  division?: string;
+  page?: number;
   receivedAt: string;
   response: unknown;
 }
@@ -124,12 +133,8 @@ export function normalizeRankPollPage(tier: ApexTier, response: unknown, receive
 export function rankSnapshotsFromPages(pages: readonly RankPollPage[], queueType: string): RankSnapshot[] {
   const latest = new Map<string, RankSnapshot>();
   for (const page of pages) {
-    const response = page.response as { queue?: unknown; entries?: unknown } | null;
-    if (response?.queue !== queueType || !Array.isArray(response.entries)) {
-      throw new Error("Rank poll response has an invalid queue or entries");
-    }
     const capturedAt = new Date(timestampMs(page.receivedAt)).toISOString();
-    for (const entry of response.entries as Record<string, unknown>[]) {
+    for (const entry of pageEntries(page, queueType)) {
       if (typeof entry.puuid !== "string" || !entry.puuid || typeof entry.rank !== "string" ||
           ![entry.leaguePoints, entry.wins, entry.losses].every((value) => Number.isSafeInteger(value)) ||
           Number(entry.leaguePoints) < -32768 || Number(entry.leaguePoints) > 32767 ||
@@ -149,4 +154,19 @@ export function rankSnapshotsFromPages(pages: readonly RankPollPage[], queueType
     }
   }
   return [...latest.values()];
+}
+
+function pageEntries(page: RankPollPage, queueType: string): Record<string, unknown>[] {
+  const response = page.response as { queue?: unknown; entries?: unknown } | unknown[] | null;
+  if (Array.isArray(response)) {
+    const entries = response as Record<string, unknown>[];
+    if (entries.some((entry) => entry?.queueType !== queueType || entry?.tier !== page.tier)) {
+      throw new Error("Rank poll response has an invalid queue or entries");
+    }
+    return entries;
+  }
+  if (response?.queue !== queueType || !Array.isArray(response.entries)) {
+    throw new Error("Rank poll response has an invalid queue or entries");
+  }
+  return response.entries as Record<string, unknown>[];
 }

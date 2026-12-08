@@ -86,6 +86,19 @@ describe("rank poll page normalization", () => {
     expect(() => rankSnapshotsFromPages([master], "FLEX")).toThrow("queue");
   });
 
+  test("reads division pages that hold a raw entry list", () => {
+    const entry = { queueType: "RANKED_SOLO_5x5", tier: "GOLD", rank: "III", puuid: "player", leaguePoints: 40, wins: 3, losses: 2 };
+    const page = { tier: "GOLD" as const, division: "III", page: 4, receivedAt: "2026-09-10T00:00:00.000Z", response: [entry] };
+    expect(rankSnapshotsFromPages([page], "RANKED_SOLO_5x5")).toEqual([
+      snapshot({ tier: "GOLD", division: "III", lp: 40, wins: 3, losses: 2 }),
+    ]);
+    expect(rankSnapshotsFromPages([{ ...page, response: [] }], "RANKED_SOLO_5x5")).toEqual([]);
+    expect(() => rankSnapshotsFromPages([{ ...page, response: [{ ...entry, queueType: "RANKED_FLEX_SR" }] }], "RANKED_SOLO_5x5"))
+      .toThrow("queue");
+    expect(() => rankSnapshotsFromPages([{ ...page, response: [{ ...entry, tier: "SILVER" }] }], "RANKED_SOLO_5x5"))
+      .toThrow("queue");
+  });
+
   test.each([
     { puuid: undefined }, { leaguePoints: Infinity }, { leaguePoints: 32768 }, { wins: -1 }, { losses: 1.5 }, { rank: null },
   ])("rejects malformed entries %s", (change) => {
