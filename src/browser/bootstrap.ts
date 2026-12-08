@@ -1,4 +1,4 @@
-export type AppMode = 'rankings' | 'players' | 'regions' | 'matches' | 'tournaments' | 'profiles' | 'scouting' | 'builds' | 'scaling'
+export type AppMode = 'rankings' | 'players' | 'regions' | 'matches' | 'tournaments' | 'profiles' | 'scouting' | 'builds' | 'scaling' | 'champions'
 
 export function initialModeFromLocation(hash: string, pathname: string): AppMode {
   return modeFromSegment(hash.slice(1).split(/[/?]/, 1)[0])
@@ -12,6 +12,6 @@ export function showsManifestErrorInAppShell(mode: AppMode) {
 
 function modeFromSegment(segment: string): AppMode | undefined {
   if (segment === 'teams') return 'rankings'
-  if (segment === 'rankings' || segment === 'players' || segment === 'regions' || segment === 'matches' || segment === 'tournaments' || segment === 'profiles' || segment === 'scouting' || segment === 'builds' || segment === 'scaling') return segment
+  if (segment === 'rankings' || segment === 'players' || segment === 'regions' || segment === 'matches' || segment === 'tournaments' || segment === 'profiles' || segment === 'scouting' || segment === 'builds' || segment === 'scaling' || segment === 'champions') return segment
   return undefined
 }

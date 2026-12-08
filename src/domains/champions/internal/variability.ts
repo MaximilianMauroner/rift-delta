@@ -1,10 +1,22 @@
 import type { ChampionRole, PairCell, Role, WithinRoleVariability } from '../types.ts'
 
+const ROLES: Role[] = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
+
 export function withinRoleVariability(champions: ChampionRole[], cells: PairCell[], relation: 'enemy' | 'ally', minGames: number): WithinRoleVariability[] {
-  const roles: Role[] = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
-  return champions.flatMap(champion => roles.flatMap(otherRole => {
-    const selected = cells.filter(c => c.focalRole === champion.role && c.focalChampionId === champion.championId && c.otherRole === otherRole)
-    if (!selected.length) return []
+  const grouped = new Map<string, PairCell[]>()
+  for (const cell of cells) {
+    const key = `${cell.focalRole}:${cell.focalChampionId}|${cell.otherRole}`
+    let list = grouped.get(key)
+    if (!list) {
+      list = []
+      grouped.set(key, list)
+    }
+    list.push(cell)
+  }
+
+  return champions.flatMap(champion => ROLES.flatMap(otherRole => {
+    const selected = grouped.get(`${champion.role}:${champion.championId}|${otherRole}`)
+    if (!selected?.length) return []
     const supported = selected.filter(c => c.distinctGames >= minGames)
     const total = supported.reduce((sum, c) => sum + c.distinctGames, 0)
     const mean = supported.length >= 2 ? supported.reduce((sum, c) => sum + c.wins, 0) / total : null

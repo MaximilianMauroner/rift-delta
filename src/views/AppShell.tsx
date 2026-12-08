@@ -1,4 +1,4 @@
-import { AlertTriangle, ChartSpline, FlaskConical, RefreshCw, Scale, Search, X } from 'lucide-react'
+import { AlertTriangle, ChartSpline, FlaskConical, RefreshCw, Scale, Search, Swords, X } from 'lucide-react'
 import { type MouseEvent, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { hashForModeAndScope } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
@@ -33,7 +33,7 @@ export function ManifestRouteShell({
       <AppNavigation mode={mode} scope={scope} onGoHome={onGoHome} />
       <main id="main-content" className="flex min-w-0 flex-col" tabIndex={-1}>
         <ModeHeader mode={mode} />
-        {mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' && mode !== 'builds' && mode !== 'scaling' ? <div className="flex min-h-[53px] items-center border-b border-line px-[var(--page-x)] pb-2 text-sm text-muted max-sm:min-h-[86px]">
+        {mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' && mode !== 'builds' && mode !== 'scaling' && mode !== 'champions' ? <div className="flex min-h-[53px] items-center border-b border-line px-[var(--page-x)] pb-2 text-sm text-muted max-sm:min-h-[86px]">
           Requested scope: <b className="ml-2 text-text">{scopeLabel(scope)}</b>
         </div> : null}
         {error ? (
@@ -197,6 +197,7 @@ export function AppNavigation({
       <header className="app-phone-header">
         {wordmark}
         <div className="app-phone-actions">
+          <a href={publicHref('#champions')} aria-current={mode === 'champions' ? 'page' : undefined}>Champions</a>
           <a href={publicHref('#builds')} aria-current={mode === 'builds' ? 'page' : undefined}>Builds</a>
           <a href="/lab" aria-current={mode === 'lab' ? 'page' : undefined}>DPS lab</a>
           <Button variant="ghost" size="icon" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
@@ -222,6 +223,17 @@ export function AppNavigation({
         </nav>
         <nav className="app-subproducts" aria-label="SoloQ">
           <span className="app-nav-heading">SoloQ</span>
+          <a
+            href={publicHref('#champions')}
+            className="app-view-link"
+            aria-current={mode === 'champions' ? 'page' : undefined}
+            onPointerEnter={() => (onIntent ?? preloadView)('champions')}
+            onFocus={() => (onIntent ?? preloadView)('champions')}
+            onTouchStart={() => (onIntent ?? preloadView)('champions')}
+          >
+            <Swords size={18} aria-hidden="true" />
+            <span className="app-view-label">Champions</span>
+          </a>
           <a
             href={publicHref('#builds')}
             className="app-view-link"

@@ -65,6 +65,8 @@
     "analytics:evaluate": "tsx tools/analytics/evaluate-builds.ts",
     "analytics:smoke": "tsx tools/analytics/run-pipeline-smoke.ts",
     "analytics:game-state": "tsx tools/analytics/run-game-state.ts",
+    "champions:convert": "tsx tools/champions/convert-archive.ts",
+    "champions:build": "tsx tools/champions/publish.ts",
     "test:ranking": "node tools/dev/run-tests.mjs",
     "dps:db:migrate": "tsx scripts/dps/migrate.ts",
     "dps:data:sync": "tsx scripts/dps/sync-static.ts",
