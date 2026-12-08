@@ -10,11 +10,11 @@ import { LoadingState } from '../../components/ui/loading'
 import { Panel } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { RIOT_PROJECT_NOTICE } from '../../data/legal'
-import type { GameStateDatasetSummary } from '../../domains/game-state/artifacts'
+import type { GameStateDatasetSummary, GameStateScope } from '../../domains/game-state/artifacts'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, ModeHeader } from '../AppShell'
 import { ChampionScalingPanel } from './ChampionScalingPanel'
-import { count } from './format'
+import { count, dateSpan } from './format'
 import { GoldValuePanel } from './GoldValuePanel'
 import { ModelCardPanel } from './ModelCardPanel'
 import { ObjectiveValuePanel } from './ObjectiveValuePanel'
@@ -60,7 +60,7 @@ export function ScalingRoute() {
               </Panel></section>
             ) : (
               <div className="scaling-page">
-                <ScopeLine datasets={state.datasets} datasetId={state.datasetId} meta={state.products.modelCard} onChoose={chooseDataset} />
+                <ScopeLine datasets={state.datasets} datasetId={state.datasetId} meta={state.products.modelCard} scope={state.products.modelCard.card.scope} onChoose={chooseDataset} />
                 <ModelCardPanel modelCard={state.products.modelCard} />
                 <ChampionScalingPanel key={state.datasetId} scaling={state.products.champions} />
                 <GoldValuePanel gold={state.products.gold} />
@@ -74,12 +74,15 @@ export function ScalingRoute() {
   )
 }
 
-function ScopeLine({ datasets, datasetId, meta, onChoose }: {
+function ScopeLine({ datasets, datasetId, meta, scope, onChoose }: {
   datasets: GameStateDatasetSummary[]
   datasetId: string
   meta: { platform: string; population: string; patch: string; matches: number; frames: number }
+  scope: GameStateScope
   onChoose: (datasetId: string) => void
 }) {
+  const seeds = scope.seedTiers.map((tier) => tier.charAt(0) + tier.slice(1).toLowerCase())
+  const masterFloor = scope.masterMinLp === null ? '' : ` (Master from ${count(scope.masterMinLp)} LP up)`
   return (
     <div className="scaling-scope">
       {datasets.length > 1 ? (
@@ -88,9 +91,19 @@ function ScopeLine({ datasets, datasetId, meta, onChoose }: {
         </Select>
       ) : null}
       <p>
-        <strong>{meta.platform}</strong> · {meta.population} · patch {meta.patch} · <span className="tabular-nums">{count(meta.matches)}</span> matches, <span className="tabular-nums">{count(meta.frames)}</span> minute frames
+        <strong>{meta.platform}</strong> · {meta.population} · patch {meta.patch} · {dateSpan(scope.firstGameCreation, scope.lastGameCreation)} · <span className="tabular-nums">{count(meta.matches)}</span> matches, <span className="tabular-nums">{count(meta.frames)}</span> minute frames
       </p>
       <Badge variant="secondary">Observed association</Badge>
+      <details className="scaling-scope-details">
+        <summary>Who these numbers describe</summary>
+        <ul>
+          <li>{scope.queue}, {meta.platform} only, patch {meta.patch}, games from {dateSpan(scope.firstGameCreation, scope.lastGameCreation)}.</li>
+          {seeds.length > 0 ? <li>Matches were collected from the match histories of {count(scope.seedPlayers)} players polled on the {seeds.join(', ')} ladders{masterFloor}. Lobbies also contain players outside those ladders.</li> : null}
+          <li>{scope.samplingNote}</li>
+          <li>{scope.exclusionRule} {count(scope.excludedRemakes)} remakes were left out.</li>
+          <li>{scope.generalization}</li>
+        </ul>
+      </details>
     </div>
   )
 }

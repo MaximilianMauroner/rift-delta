@@ -615,7 +615,7 @@ export async function evaluateFromExtractedDataset(
     pooledInPatchEvaluation: sample.pooled,
     checkpoints,
     minuteFrames,
-    futureTruncationPassed: options.futureTruncationPassed ?? inputs.manifest.truncationInvariancePassed,
+    futureTruncationPassed: options.futureTruncationPassed ?? inputs.manifest.truncationInvariancePassed === true,
     patch: options.patch ?? inputs.manifest.patch,
     extractorVersion: options.extractorVersion ?? inputs.manifest.extractorVersion,
     datasetSchemaVersion: options.datasetSchemaVersion ?? inputs.manifest.schemaVersion,

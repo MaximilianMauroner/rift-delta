@@ -4,13 +4,12 @@ import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { GAME_ROLES, ROLE_LABELS, type GameRole, type GoldValue } from '../../domains/game-state/artifacts'
 import { ChartTooltip, LegendKey, TableView } from './chartParts'
-import { count, decimal, interval, niceTicks, points, VIZ } from './format'
+import { count, interval, niceTicks, percent, points, sentence, VIZ } from './format'
 
 const TABLE_MINUTES = [5, 10, 15, 20, 25, 30, 35]
 
 export function GoldValuePanel({ gold }: { gold: GoldValue }) {
-  const byRole = new Map<GameRole, { gold?: GoldValue['series'][number]; xp?: GoldValue['series'][number] }>()
-  for (const series of gold.series) byRole.set(series.role, { ...byRole.get(series.role), [series.resource]: series })
+  const byRole = new Map<GameRole, GoldValue['series'][number]>(gold.series.map((series) => [series.role, series]))
   const extremes = gold.series.flatMap((series) => series.points.flatMap((point) => [point.low, point.high]))
   const top = Math.max(0.01, ...extremes)
   const bottom = Math.min(0, ...extremes)
@@ -20,33 +19,28 @@ export function GoldValuePanel({ gold }: { gold: GoldValue }) {
     <Panel aria-labelledby="scaling-gold-title">
       <PanelHeader
         titleId="scaling-gold-title"
-        title="What 1,000 gold or XP is worth"
-        description="Change in win probability from an even game when one role gains 1,000 gold or 1,000 XP, with the other roles' leads and the objective count held fixed."
+        title="Gold leads and win probability"
+        description="How much higher the win probability is, from an even game, when one role leads the opposing player in that role by 1,000 gold. Nothing else is held fixed, so this includes the team gold, XP and objectives that tend to come with that lead. It is an association, not what the gold itself is worth."
         actions={<Badge variant="secondary">Observed association</Badge>}
       />
       <PanelBody>
         <p className="scaling-legend scaling-legend-block">
-          <LegendKey color={VIZ.primary} label="+1,000 gold" />
-          <LegendKey color={VIZ.secondary} label="+1,000 XP" />
-          <span className="text-muted">Percentage points; shaded: 95% interval. All five charts share one scale.</span>
+          <LegendKey color={VIZ.primary} label="+1,000 gold lead" />
+          <span className="text-muted">Percentage points; shaded: pointwise 95% interval. All five charts share one scale. {sentence(gold.method.support)}</span>
         </p>
         <div className="scaling-multiples">
           {GAME_ROLES.map((role) => {
             const series = byRole.get(role)
-            const data = (series?.gold?.points ?? []).map((point, index) => {
-              const xp = series?.xp?.points[index]
-              return {
-                minute: point.minute,
-                gold: point.deltaWinProbability,
-                goldBand: [point.low, point.high],
-                xp: xp?.deltaWinProbability ?? null,
-                xpBand: xp ? [xp.low, xp.high] : null,
-              }
-            })
+            const data = (series?.points ?? []).map((point) => ({
+              minute: point.minute,
+              gold: point.deltaWinProbability,
+              goldBand: [point.low, point.high],
+              leadShare: point.leadShare,
+            }))
             return (
               <figure key={role} className="scaling-multiple">
                 <figcaption className="scaling-figure-title">{ROLE_LABELS[role]}</figcaption>
-                <div className="scaling-chart scaling-chart-multiple" role="img" aria-label={`${ROLE_LABELS[role]}: win probability change per 1,000 gold and per 1,000 XP by minute`}>
+                <div className="scaling-chart scaling-chart-multiple" role="img" aria-label={`${ROLE_LABELS[role]}: win probability change with a 1,000 gold lead by minute`}>
                   <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                     <ComposedChart data={data} margin={{ top: 6, right: 8, bottom: 2, left: 0 }}>
                       <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} vertical={false} />
@@ -56,13 +50,11 @@ export function GoldValuePanel({ gold }: { gold: GoldValue }) {
                       <Tooltip cursor={{ stroke: 'var(--muted)', strokeOpacity: 0.5 }} content={({ payload }) => {
                         const point = payload?.[0]?.payload as (typeof data)[number] | undefined
                         return point ? <ChartTooltip title={`${ROLE_LABELS[role]} · minute ${point.minute}`} rows={[
-                          { label: 'per 1,000 gold', value: points(point.gold), color: VIZ.primary },
-                          ...(point.xp === null ? [] : [{ label: 'per 1,000 XP', value: points(point.xp), color: VIZ.secondary }]),
+                          { label: 'with a 1,000 gold lead', value: points(point.gold), color: VIZ.primary },
+                          { label: 'frames with a lead this large', value: percent(point.leadShare, 0) },
                         ]} /> : null
                       }} />
-                      <Area dataKey="xpBand" stroke="none" fill={VIZ.secondary} fillOpacity={0.12} isAnimationActive={false} activeDot={false} />
                       <Area dataKey="goldBand" stroke="none" fill={VIZ.primary} fillOpacity={0.14} isAnimationActive={false} activeDot={false} />
-                      <Line dataKey="xp" stroke={VIZ.secondary} strokeWidth={2} dot={false} isAnimationActive={false} activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }} />
                       <Line dataKey="gold" stroke={VIZ.primary} strokeWidth={2} dot={false} isAnimationActive={false} activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }} />
                     </ComposedChart>
                   </ResponsiveContainer>
@@ -72,19 +64,17 @@ export function GoldValuePanel({ gold }: { gold: GoldValue }) {
           })}
         </div>
         <TableView summary="Values by role and minute">
-          <Table aria-label="Win probability change per 1,000 gold and XP">
+          <Table aria-label="Win probability change with a 1,000 gold lead">
             <TableHeader>
               <TableRow>
                 <TableHead>Role</TableHead>
-                <TableHead>Resource</TableHead>
                 {TABLE_MINUTES.map((minute) => <TableHead key={minute} className="text-right">{minute} min</TableHead>)}
               </TableRow>
             </TableHeader>
             <TableBody>
               {gold.series.map((series) => (
-                <TableRow key={`${series.role}-${series.resource}`}>
+                <TableRow key={series.role}>
                   <TableHead scope="row" className="font-normal">{ROLE_LABELS[series.role]}</TableHead>
-                  <TableCell>{series.resource === 'gold' ? '+1,000 gold' : '+1,000 XP'}</TableCell>
                   {TABLE_MINUTES.map((minute) => {
                     const point = series.points.find((row) => row.minute === minute)
                     return (
@@ -101,7 +91,7 @@ export function GoldValuePanel({ gold }: { gold: GoldValue }) {
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
         <p>
-          Method: {gold.method.model}. Fit on {count(gold.method.fitMatches)} train and calibration matches; on the newest test matches its log loss is {decimal(gold.method.testMetrics.logLoss)}. Intervals: {gold.method.interval}. Gold and XP are counted per role against the opposing laner, so a value describes a lead held by that role, not where the gold came from.
+          Method: {gold.method.model}. Fit on {count(gold.matches)} train and calibration matches ({count(gold.frames)} minute frames) and checked on the {count(gold.method.testMatches)} newest matches. Intervals: {gold.method.interval}. Gold is counted per role against the opposing player in that role, so a value describes a lead held by that role, not where the gold came from.
         </p>
       </PanelFooter>
     </Panel>

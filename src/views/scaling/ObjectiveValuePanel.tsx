@@ -3,7 +3,7 @@ import { Badge } from '../../components/ui/badge'
 import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { ObjectiveKind, ObjectiveStats, ObjectiveValue } from '../../domains/game-state/artifacts'
-import { count, interval, percent, points, VIZ } from './format'
+import { count, interval, percent, points, sentence, VIZ } from './format'
 
 const OBJECTIVE_LABELS: Record<ObjectiveKind, string> = {
   voidgrub: 'Voidgrubs (camp)',
@@ -37,7 +37,8 @@ export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue
             <TableRow>
               <TableHead scope="col">Objective</TableHead>
               <TableHead scope="col" className="text-right">All minutes</TableHead>
-              <TableHead scope="col" className="text-right">Taker before</TableHead>
+              <TableHead scope="col" className="text-right">Solo takes</TableHead>
+              <TableHead scope="col" className="text-right">Ended the game</TableHead>
               {objectives.minuteBuckets.map((bucket) => <TableHead key={bucket} scope="col" className="text-right">{bucket} min</TableHead>)}
             </TableRow>
           </TableHeader>
@@ -46,7 +47,8 @@ export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue
               <TableRow key={row.kind}>
                 <TableHead scope="row" className="font-medium text-text">{OBJECTIVE_LABELS[row.kind]}</TableHead>
                 <ObjectiveCell stats={row.all} largest={largest} emphasis />
-                <TableCell className="text-right tabular-nums text-muted">{row.all ? percent(row.all.meanBefore, 0) : '—'}</TableCell>
+                <SoloCell stats={row.all} />
+                <TableCell className="text-right tabular-nums text-muted">{row.all ? percent(row.all.gameEndedShare, 0) : '—'}</TableCell>
                 {row.byMinute.map((cell) => <ObjectiveCell key={cell.bucket} stats={cell.stats} largest={largest} />)}
               </TableRow>
             ))}
@@ -55,7 +57,10 @@ export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
         <p>
-          Each cell: mean change in the cross-fitted win probability of the taking team, its 95% interval ({objectives.method.interval}), and the number of takes. “Taker before” is the taking team's average win probability just before; most objectives fall to the team that is already ahead. Cells with fewer than {objectives.method.minimumTakes} takes stay empty. {sentence(objectives.method.grouping)}
+          Each cell: mean change in the cross-fitted win probability of the taking team, its 95% interval ({objectives.method.interval}), the taking team's average win probability just before (“before”), and the number of takes. Most objectives fall to the team that is already ahead, and a team near 100% has little left to gain. Cells with fewer than {objectives.method.minimumMatches} distinct matches stay empty. {sentence(objectives.method.estimand)} {sentence(objectives.method.grouping)}
+        </p>
+        <p>
+          {sentence(objectives.method.solo)} {sentence(objectives.method.traded)} {sentence(objectives.method.caveat)}
         </p>
       </PanelFooter>
     </Panel>
@@ -67,16 +72,31 @@ function ObjectiveCell({ stats, largest, emphasis = false }: { stats: ObjectiveS
   const strength = Math.min(1, Math.abs(stats.meanDelta) / largest)
   const tint = stats.meanDelta >= 0 ? VIZ.primary : VIZ.secondary
   const style = { '--cell-tint': `color-mix(in srgb, ${tint} ${Math.round(strength * 28)}%, transparent)` } as CSSProperties
+  const title = [
+    `95% interval ${interval(stats.low, stats.high)}`,
+    `${count(stats.n)} takes in ${count(stats.matches)} matches`,
+    `${percent(stats.contestedShare, 0)} shared the minute with another objective`,
+    `${percent(stats.tradedShare, 0)} were traded (the other team took the same kind that minute)`,
+    `${percent(stats.gameEndedShare, 0)} ended the game`,
+    stats.solo ? `solo takes ${points(stats.solo.meanDelta)} (n ${count(stats.solo.n)})` : 'too few solo takes',
+  ].join('; ')
   return (
-    <TableCell className="scaling-objective-cell" style={style} title={`95% interval ${interval(stats.low, stats.high)}; ${count(stats.n)} takes; ${percent(stats.contestedShare, 0)} shared the minute with another objective`}>
+    <TableCell className="scaling-objective-cell" style={style} title={title}>
       <span className={emphasis ? 'scaling-objective-value font-semibold' : 'scaling-objective-value'}>{points(stats.meanDelta)}</span>
       <span className="scaling-objective-meta">{interval(stats.low, stats.high)}</span>
-      <span className="scaling-objective-meta">n {count(stats.n)}</span>
+      <span className="scaling-objective-meta">before {percent(stats.meanBefore, 0)} · n {count(stats.n)}</span>
     </TableCell>
   )
 }
 
-function sentence(text: string): string {
-  const trimmed = text.trim()
-  return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}${trimmed.endsWith('.') ? '' : '.'}`
+function SoloCell({ stats }: { stats: ObjectiveStats | null }) {
+  const solo = stats?.solo
+  if (!solo) return <TableCell className="text-right text-muted">—</TableCell>
+  return (
+    <TableCell className="scaling-objective-cell" title={`95% interval ${interval(solo.low, solo.high)}; ${count(solo.n)} solo takes in ${count(solo.matches)} matches`}>
+      <span className="scaling-objective-value">{points(solo.meanDelta)}</span>
+      <span className="scaling-objective-meta">{interval(solo.low, solo.high)}</span>
+      <span className="scaling-objective-meta">n {count(solo.n)}</span>
+    </TableCell>
+  )
 }

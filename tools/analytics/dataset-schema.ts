@@ -8,9 +8,9 @@ import type {
 } from "./state-features.ts";
 import type { SamplingRegime } from "../../scripts/dps/ingestion/seed-sampling.ts";
 
-export const DATASET_SCHEMA_VERSION = "rift-delta-dataset-v3";
-export const DATASET_EXTRACTOR_VERSION = "archive-dataset-extractor-v2";
-export const STATE_MODEL_ARTIFACT_VERSION = "state-model-v1";
+export const DATASET_SCHEMA_VERSION = "rift-delta-dataset-v4";
+export const DATASET_EXTRACTOR_VERSION = "archive-dataset-extractor-v3";
+export const STATE_MODEL_ARTIFACT_VERSION = "state-model-v2";
 
 export type DatasetSplit = "train" | "calibrate" | "test" | "out_of_patch";
 export type TreatmentArm = "A" | "B" | "other" | "waited" | "unassigned";
@@ -66,6 +66,8 @@ export interface ExtractedMatchContextRecord {
   blueWin: 0 | 1;
   /** Champion id by side and team position; 0 when Riot assigned no position. */
   champions: Record<"blue" | "red", Record<RoleName, number>>;
+  /** Hashed player id by side and team position (hashPlayer); "" when unknown. Local use only. */
+  players: Record<"blue" | "red", Record<RoleName, string>>;
   /** Riot championName for each champion id in this match. */
   championNames: Record<string, string>;
   objectives: ObjectiveEvent[];
@@ -116,8 +118,18 @@ export interface DatasetManifest {
   matchContextCount: number;
   /** Archives read but not extracted, by reason (invalid source, short game, duplicate id, unreadable). */
   skippedArchives: Record<string, number>;
-  truncationInvariancePassed: boolean;
+  /** null when no truncation check ran. */
+  truncationInvariancePassed: boolean | null;
   truncationFailures: TruncationFailure[];
+  minuteFrameTruncation: { checkedMatches: number; checkedFrames: number; failures: number };
+  /** Span of the rank polls read for observed lobby rank; null when none were given. */
+  rankPolls: {
+    players: number;
+    firstCapturedAt: string;
+    lastCapturedAt: string;
+    playersByTier: Record<string, number>;
+    masterMinLp: number | null;
+  } | null;
   files: DatasetManifestFiles;
 }
 

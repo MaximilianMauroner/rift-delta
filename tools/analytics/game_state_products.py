@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
 """Derive game-state insights from a trained V(S_t) and publish compact JSON for the web app.
 
-Every product is an observational association in the sampled population, with match-clustered
-uncertainty:
-  champion-scaling   win probability at an even game state (V = 50%) by minute, per champion and
-                     role: a ridge-shrunk logistic offset on cross-fitted V, with the share of that
-                     champion's games still running at each minute
-  gold-value         change in win probability per +1000 gold or +1000 XP on one role, by minute,
-                     from a minute-varying logistic decomposition with cluster-robust intervals
-  objective-value    change in V for the taking team across the minute that contains each objective
-V is cross-fitted (5 match-grouped folds) so no frame is scored by a model that saw its match.
+Every product is an observational association in the sampled population:
+  champion-scaling   the champion's team's win probability when a state model without champion
+                     stat totals gives 50%, by minute: a logistic offset on that cross-fitted V with
+                     a per-champion level plus smooth, zero-sum minute deviations shrunk toward the
+                     level, and a player-clustered bootstrap. The shape metric is checked on
+                     simulated flat curves before it is published.
+  gold-value         change in win probability from a side-neutral even state per +1000 gold lead
+                     in one role, by minute, with nothing else held fixed (total association)
+  objective-value    change in V for the taking team across the minute that contains each objective;
+                     a take that ends the game uses the result as the after-value
+V is cross-fitted (5 match-grouped folds, early stopping inside each fold) so no frame is scored
+by a model that saw its match. Every frame counts once.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from pathlib import Path
@@ -23,29 +27,40 @@ from pathlib import Path
 import numpy as np
 
 import state_frames as sf
-from train_state_models import fit_candidate, write_json
+from train_state_models import STAT_TOTAL_FEATURES, fit_candidate, write_json
 
-PRODUCTS_VERSION = "game-state-products-v1"
+PRODUCTS_VERSION = "game-state-products-v2"
 FOLDS = 5
+FOLD_EARLY_STOP_SHARE = 0.15
 Z95 = 1.959964
 KNOTS = np.array([2, 5, 10, 15, 20, 25, 30, 35, 40], dtype=np.float64)
 CURVE_MINUTES = np.arange(2, 41)
+SHAPE_FROM, SHAPE_TO = 15, 30
 CHAMPION_MIN_MATCHES = 100
 CHAMPION_LOW_SAMPLE_MATCHES = 300
+CHAMPION_MIN_EFFECTIVE_PLAYERS = 20
 CHAMPION_MIN_RUNNING = 30
-CHAMPION_RIDGE = 2.0
-CHAMPION_SMOOTH = 40.0
-CHAMPION_REPLICATES = 200
-DECOMP_SMOOTH = 200.0
-DECOMP_RIDGE = 1.0
-OBJECTIVE_REPLICATES = 400
+CHAMPION_LEVEL_RIDGE = 1.0
+CHAMPION_DEVIATION_SMOOTH = 40.0
+CHAMPION_DEVIATION_RIDGE = 2.0
+CHAMPION_ZERO_SUM = 1e4
+CHAMPION_REPLICATES = 1000
+FDR_Q = 0.05
+GATE_SIZES = (150, 300, 1000)
+GATE_WIN_RATES = (0.35, 0.50, 0.60)
+GATE_TRIALS = 400
+GATE_MAX_BIAS = 0.003
+GATE_COVERAGE = (0.90, 0.98)
+GOLD_SMOOTH = 200.0
+GOLD_RIDGE = 1.0
+GOLD_LEAD = 1000.0
+GOLD_MIN_SUPPORT = 0.05
+OBJECTIVE_REPLICATES = 1000
+OBJECTIVE_MIN_MATCHES = 20
 OBJECTIVE_MINUTE_EDGES = (10, 15, 20, 25, 30, 35)
 OBJECTIVE_MINUTE_LABELS = ("0-10", "10-15", "15-20", "20-25", "25-30", "30-35", "35+")
 OBJECTIVE_ORDER = ("voidgrub", "herald", "dragon", "dragon_soul", "baron", "elder",
                    "outer_turret", "inner_turret", "base_turret", "inhibitor", "nexus_turret")
-CONTROL_FIELDS = ("outerTurretsDiff", "innerTurretsDiff", "inhibTurretsDiff", "nexusTurretsDiff",
-                  "inhibsDownDiff", "dragonKillsDiff", "soulPointsDiff", "voidgrubsDiff", "heraldDiff",
-                  "baronDiff", "elderDiff")
 ASSOCIATION = "observed-association"
 
 
@@ -55,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--models", required=True, help="Directory written by train_state_models.py")
     parser.add_argument("--publish", required=True, help="Root of the dev-served game-state data, e.g. public/data/game-state")
     parser.add_argument("--threads", type=int, default=3)
+    parser.add_argument("--values", help="Directory to cache cross-fitted V arrays (value.npy, value-no-stats.npy)")
     args = parser.parse_args(argv)
     started = time.time()
     dataset_dir, models_dir, publish_root = Path(args.dataset), Path(args.models), Path(args.publish)
@@ -64,14 +80,17 @@ def main(argv: list[str] | None = None) -> int:
     rows = table.rows("train", "calibrate", "test")
     log(f"{len(rows)} in-patch frames")
 
-    value, crossfit = crossfit_value(table, rows, card, args.threads)
+    cache = Path(args.values) if args.values else None
+    value, crossfit = cached_crossfit(cache, "value", table, rows, card, args.threads, ())
     log(f"cross-fit V done at {time.time() - started:.0f}s: {crossfit['overall']}")
-    frames = FrameView(table, rows, value, contexts)
-    champions = champion_scaling(frames)
-    log(f"champion scaling done at {time.time() - started:.0f}s ({len(champions['entries'])} published)")
-    gold = gold_value(table, rows)
+    value_ns, crossfit_ns = cached_crossfit(cache, "value-no-stats", table, rows, card, args.threads, STAT_TOTAL_FEATURES)
+    log(f"cross-fit V without stat totals done at {time.time() - started:.0f}s: {crossfit_ns['overall']}")
+    champions = champion_scaling(FrameView(table, rows, value_ns, contexts), crossfit_ns)
+    log(f"champion scaling done at {time.time() - started:.0f}s ({len(champions['entries'])} published, "
+        f"gate passed={champions['method']['flatCurveGate']['passed']})")
+    gold, gold_rows = gold_value(table)
     log(f"gold value done at {time.time() - started:.0f}s")
-    objectives = objective_value(frames)
+    objectives = objective_value(FrameView(table, rows, value, contexts))
     log(f"objective value done at {time.time() - started:.0f}s")
 
     dataset_id = f"{card['platform'].lower()}-{card['patch']}"
@@ -86,43 +105,68 @@ def main(argv: list[str] | None = None) -> int:
         "frames": int(len(rows)),
         "evidence": ASSOCIATION,
     }
+    gold_meta = {**meta, "matches": int(len(np.unique(table.match[gold_rows]))), "frames": int(len(gold_rows))}
     out_dir = publish_root / dataset_id
     out_dir.mkdir(parents=True, exist_ok=True)
     write_json(out_dir / "model-card.json", {**meta, "card": web_card(card), "crossFit": crossfit}, compact=True)
     write_json(out_dir / "champion-scaling.json", {**meta, **champions}, compact=True)
-    write_json(out_dir / "gold-value.json", {**meta, **gold}, compact=True)
+    write_json(out_dir / "gold-value.json", {**gold_meta, **gold}, compact=True)
     write_json(out_dir / "objective-value.json", {**meta, **objectives}, compact=True)
     update_index(publish_root, meta)
     print(json.dumps({"published": str(out_dir), "seconds": round(time.time() - started)}, indent=2))
     return 0
 
 
-def crossfit_value(table: sf.FrameTable, rows: np.ndarray, card: dict, threads: int) -> tuple[np.ndarray, dict]:
-    """Out-of-fold V for every in-patch frame: fold k is scored by a model trained on three other
-    folds and calibrated on the fourth, using the selected family's settings."""
+def cached_crossfit(cache: Path | None, name: str, table: sf.FrameTable, rows: np.ndarray, card: dict,
+                    threads: int, drop: tuple[str, ...]) -> tuple[np.ndarray, dict]:
+    """Cross-fit once per dataset and drop set; reuse the arrays on reruns of the products only."""
+    key = f"{table.manifest['files']['minuteFramesSha256'][:16]}-{card['createdAt']}"
+    if cache is not None:
+        path = cache / f"{name}-{key.replace(':', '')}.npz"
+        if path.exists():
+            stored = np.load(path, allow_pickle=False)
+            return stored["value"], json.loads(str(stored["metrics"]))
+    value, metrics = crossfit_value(table, rows, card, threads, drop)
+    if cache is not None:
+        cache.mkdir(parents=True, exist_ok=True)
+        np.savez(path, value=value, metrics=np.asarray(json.dumps(metrics)))
+    return value, metrics
+
+
+def crossfit_value(table: sf.FrameTable, rows: np.ndarray, card: dict, threads: int,
+                   drop: tuple[str, ...] = ()) -> tuple[np.ndarray, dict]:
+    """Out-of-fold P(blue wins) for every in-patch frame: fold k is scored by a model trained on
+    three other folds (minus a random 15% of their matches, which early-stop it) and calibrated
+    on the fourth, using the selected family's settings."""
     family = card["selected"]
     config = card["candidates"][family]["config"]
     matches = np.unique(table.match[rows])
+    rng = np.random.default_rng(23)
     fold_of_match = np.empty(table.match.max() + 1, dtype=np.int8)
-    fold_of_match[np.random.default_rng(23).permutation(matches)] = np.arange(len(matches)) % FOLDS
+    fold_of_match[rng.permutation(matches)] = np.arange(len(matches)) % FOLDS
+    stop_match = np.zeros(table.match.max() + 1, dtype=bool)
+    stop_match[rng.choice(matches, size=int(len(matches) * FOLD_EARLY_STOP_SHARE), replace=False)] = True
     fold = fold_of_match[table.match[rows]]
+    stopping = stop_match[table.match[rows]]
     value = np.full(len(table.y), np.nan)
+    iterations = []
     for k in range(FOLDS):
         calibrate_fold = (k + 1) % FOLDS
-        train_rows = rows[(fold != k) & (fold != calibrate_fold)]
-        calibrate_rows = rows[fold == calibrate_fold]
-        score_rows = rows[fold == k]
-        candidate = fit_candidate(family, table, train_rows, calibrate_rows, lam=config.get("lambda", 1.0),
-                                  threads=threads, rounds=config.get("bestIteration"))
-        value[score_rows] = candidate.score(table.x[score_rows])
-        log(f"cross-fit fold {k + 1}/{FOLDS}")
+        training = (fold != k) & (fold != calibrate_fold)
+        candidate = fit_candidate(family, table, rows[training & ~stopping], rows[training & stopping],
+                                  rows[fold == calibrate_fold], lam=config.get("lambda", 1.0), threads=threads,
+                                  drop=drop)
+        value[rows[fold == k]] = candidate.score(table.x[rows[fold == k]])
+        iterations.append(candidate.config.get("bestIteration"))
+        log(f"cross-fit fold {k + 1}/{FOLDS}{' without ' + ', '.join(drop) if drop else ''}")
     gold = table.x[rows, sf.FEATURE_INDEX["teamGoldDiff"]]
-    metrics = sf.calibration_slices(table.y[rows], value[rows], table.weight[rows], table.minute[rows], gold)
-    return value, {"family": family, "folds": FOLDS, "overall": metrics["overall"], "byMinute": metrics["byMinute"]}
+    metrics = sf.calibration_slices(table.y[rows], value[rows], table.minute[rows], gold)
+    return value, {"family": family, "folds": FOLDS, "dropped": list(drop), "bestIterations": iterations,
+                   "overall": metrics["overall"], "byMinute": metrics["byMinute"]}
 
 
 class FrameView:
-    """In-patch frames with cross-fitted V, joined to match context."""
+    """In-patch frames with cross-fitted V (P(blue wins)), joined to match context."""
 
     def __init__(self, table: sf.FrameTable, rows: np.ndarray, value: np.ndarray, contexts: dict[str, dict]):
         order = np.lexsort((table.minute[rows], table.match[rows]))
@@ -131,7 +175,6 @@ class FrameView:
         self.minute = table.minute[self.rows].astype(np.float64)
         self.frame_ms = table.frame_ms[self.rows].astype(np.int64)
         self.y = table.y[self.rows].astype(np.float64)
-        self.weight = table.weight[self.rows].astype(np.float64)
         self.value = value[self.rows]
         self.match_ids = table.match_ids
         self.contexts = contexts
@@ -141,6 +184,19 @@ class FrameView:
 
     def context(self, match: int) -> dict:
         return self.contexts[self.match_ids[match]]
+
+    def side_frames(self, appearances: list[tuple[str, int]]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Frame index, V and outcome from each appearance's side, and the appearance position per frame."""
+        index, blue, position = [], [], []
+        for slot, (side, match) in enumerate(appearances):
+            start, end = self.span[match]
+            index.append(np.arange(start, end))
+            blue.append(np.full(end - start, side == "blue"))
+            position.append(np.full(end - start, slot))
+        index, blue, position = np.concatenate(index), np.concatenate(blue), np.concatenate(position)
+        v = np.where(blue, self.value[index], 1 - self.value[index])
+        y = np.where(blue, self.y[index], 1 - self.y[index])
+        return index, v, y, position
 
 
 def hat_basis(minute: np.ndarray) -> np.ndarray:
@@ -161,12 +217,68 @@ def smoothness_penalty(size: int, smooth: float, ridge: float) -> np.ndarray:
     return smooth * second.T @ second + ridge * np.eye(size)
 
 
-def champion_scaling(frames: FrameView) -> dict:
-    side_value = {"blue": frames.value, "red": 1 - frames.value}
-    side_y = {"blue": frames.y, "red": 1 - frames.y}
+# ---------------------------------------------------------------------------------------------
+# Champion scaling
+
+
+def champion_penalty() -> np.ndarray:
+    """Coefficients are [level, deviation at each knot]. The level gets a light ridge; deviations
+    are smoothed, shrunk toward the level (zero), and forced to sum to zero. No knot is pulled
+    toward 50% on its own, so thin late minutes cannot tilt the curve."""
+    size = len(KNOTS)
+    penalty = np.zeros((size + 1, size + 1))
+    penalty[0, 0] = CHAMPION_LEVEL_RIDGE
+    ones = np.ones((size, 1))
+    penalty[1:, 1:] = smoothness_penalty(size, CHAMPION_DEVIATION_SMOOTH, CHAMPION_DEVIATION_RIDGE) + CHAMPION_ZERO_SUM * ones @ ones.T
+    return penalty
+
+
+def champion_design(minute: np.ndarray) -> np.ndarray:
+    basis = hat_basis(minute)
+    return np.concatenate([np.ones((len(basis), 1)), basis], axis=1)
+
+
+SHAPE_ROWS = champion_design(np.array([SHAPE_FROM, SHAPE_TO], dtype=np.float64))
+CURVE_DESIGN = champion_design(CURVE_MINUTES)
+
+
+def fit_champion_curve(minute: np.ndarray, v: np.ndarray, y: np.ndarray, cluster: np.ndarray,
+                       rng: np.random.Generator, replicates: int = CHAMPION_REPLICATES) -> tuple[np.ndarray, np.ndarray]:
+    """Penalized offset fit plus cluster score-bootstrap replicates of the coefficients.
+    Each replicate takes one Newton step from the fit with Poisson cluster weights."""
+    design = champion_design(minute)
+    offset = sf.logit(v)
+    penalty = champion_penalty()
+    beta = penalized_offset_fit(design, y, np.ones(len(y)), offset, penalty)
+    p = sf.sigmoid(offset + design @ beta)
+    hessian = (design * (p * (1 - p))[:, None]).T @ design + penalty
+    _, groups = np.unique(cluster, return_inverse=True)
+    scores = np.zeros((groups.max() + 1, design.shape[1]))
+    np.add.at(scores, groups, design * (p - y)[:, None])
+    draws = rng.poisson(1.0, size=(replicates, len(scores))).astype(np.float64) - 1.0
+    steps = np.linalg.solve(hessian, (draws @ scores).T).T
+    return beta, beta[None, :] - steps
+
+
+def shape_of(beta: np.ndarray) -> np.ndarray:
+    """Even-state win probability at SHAPE_TO minus at SHAPE_FROM, for one or many coefficient rows."""
+    ends = sf.sigmoid(np.atleast_2d(beta) @ SHAPE_ROWS.T)
+    return ends[:, 1] - ends[:, 0]
+
+
+def effective_players(players: list[str]) -> tuple[int, float, float]:
+    """Distinct players, inverse-Simpson effective count, and the largest player's share of games.
+    Unknown players count as distinct."""
+    keyed = [player or f"unknown-{index}" for index, player in enumerate(players)]
+    _, counts = np.unique(keyed, return_counts=True)
+    share = counts / counts.sum()
+    return len(counts), float(1.0 / np.sum(share ** 2)), float(share.max())
+
+
+def champion_scaling(frames: FrameView, crossfit: dict) -> dict:
     durations = {match: frames.context(match)["gameDurationMinutes"] for match in frames.match_list.tolist()}
     overall_running = [float(np.mean([duration >= m for duration in durations.values()])) for m in CURVE_MINUTES]
-    groups: dict[tuple[int, str], list[tuple[str, int]]] = {}
+    groups: dict[tuple[int, str], list[tuple[str, int, str]]] = {}
     names: dict[int, str] = {}
     for match in frames.match_list.tolist():
         context = frames.context(match)
@@ -174,36 +286,29 @@ def champion_scaling(frames: FrameView) -> dict:
         for side in sf.SIDES:
             for role, champion in context["champions"][side].items():
                 if champion:
-                    groups.setdefault((champion, role), []).append((side, match))
-    penalty = smoothness_penalty(len(KNOTS), CHAMPION_SMOOTH, CHAMPION_RIDGE)
-    curve_basis = hat_basis(CURVE_MINUTES)
+                    groups.setdefault((champion, role), []).append((side, match, context["players"][side][role]))
+    gate = flat_curve_gate(frames, np.random.default_rng(97))
+    log(f"flat-curve gate: {json.dumps(gate)}")
     rng = np.random.default_rng(31)
     entries, suppressed = [], 0
     for (champion, role), appearances in sorted(groups.items()):
         if len(appearances) < CHAMPION_MIN_MATCHES:
             suppressed += 1
             continue
-        index, sides, cluster = [], [], []
-        for position, (side, match) in enumerate(appearances):
-            start, end = frames.span[match]
-            index.append(np.arange(start, end))
-            sides.append(np.full(end - start, side == "blue"))
-            cluster.append(np.full(end - start, position))
-        index, blue, cluster = np.concatenate(index), np.concatenate(sides), np.concatenate(cluster)
-        v = np.where(blue, side_value["blue"][index], side_value["red"][index])
-        y = np.where(blue, side_y["blue"][index], side_y["red"][index])
-        w = frames.weight[index]
-        basis = hat_basis(frames.minute[index])
-        offset = sf.logit(v)
-        beta = penalized_offset_fit(basis, y, w, offset, penalty)
-        replicates = bootstrap_offset_fit(basis, y, w, offset, penalty, beta, cluster, len(appearances), rng)
-        curve = sf.sigmoid(curve_basis @ beta)
-        band = sf.sigmoid(replicates @ curve_basis.T)
-        duration = np.array([durations[match] for _, match in appearances])
+        index, v, y, position = frames.side_frames([(side, match) for side, match, _ in appearances])
+        players = [player for _, _, player in appearances]
+        player_ids = np.array([player or f"unknown-{slot}" for slot, player in enumerate(players)])
+        beta, replicates = fit_champion_curve(frames.minute[index], v, y, player_ids[position], rng)
+        curve = sf.sigmoid(CURVE_DESIGN @ beta)
+        band = sf.sigmoid(replicates @ CURVE_DESIGN.T)
+        duration = np.array([durations[match] for _, match, _ in appearances])
         running = np.array([(duration >= m).sum() for m in CURVE_MINUTES])
-        wins = sum(int(frames.context(match)["blueWin"] == (side == "blue")) for side, match in appearances)
-        at = {m: int(np.flatnonzero(CURVE_MINUTES == m)[0]) for m in (15, 30)}
-        delta = band[:, at[30]] - band[:, at[15]]
+        wins = sum(int(frames.context(match)["blueWin"] == (side == "blue")) for side, match, _ in appearances)
+        distinct, effective, top_share = effective_players(players)
+        ends_kept = all(running[CURVE_MINUTES == m][0] >= CHAMPION_MIN_RUNNING for m in (SHAPE_FROM, SHAPE_TO))
+        shape_boot = shape_of(replicates)
+        estimate = float(shape_of(beta)[0])
+        se = float(np.std(shape_boot, ddof=1))
         entries.append({
             "championId": champion,
             "championName": names.get(champion, str(champion)),
@@ -211,9 +316,15 @@ def champion_scaling(frames: FrameView) -> dict:
             "matches": len(appearances),
             "winRate": wins / len(appearances),
             "lowSample": len(appearances) < CHAMPION_LOW_SAMPLE_MATCHES,
-            "scalingDelta": round_float(curve[at[30]] - curve[at[15]]),
-            "scalingDeltaLow": round_float(np.quantile(delta, 0.025)),
-            "scalingDeltaHigh": round_float(np.quantile(delta, 0.975)),
+            "players": distinct,
+            "effectivePlayers": round_float(effective, 1),
+            "topPlayerShare": round_float(top_share),
+            "fewPlayers": effective < CHAMPION_MIN_EFFECTIVE_PLAYERS,
+            "level": round_float(float(sf.sigmoid(beta[0]))),
+            "_shape": estimate if ends_kept and gate["passed"] else None,
+            "_se": se,
+            "_low": float(np.quantile(shape_boot, 0.025)),
+            "_high": float(np.quantile(shape_boot, 0.975)),
             "curve": [
                 {
                     "minute": int(m),
@@ -225,21 +336,129 @@ def champion_scaling(frames: FrameView) -> dict:
                 for i, m in enumerate(CURVE_MINUTES) if running[i] >= CHAMPION_MIN_RUNNING
             ],
         })
+    publish_shapes(entries)
     return {
         "method": {
-            "estimand": "Win probability for the champion's team when the cross-fitted state model gives 50%, by minute",
-            "model": "logistic offset on logit(V) with a piecewise-linear minute curve (knots "
-                     + ", ".join(str(int(k)) for k in KNOTS) + "), ridge-shrunk toward 50%",
-            "interval": f"match-clustered Poisson bootstrap, {CHAMPION_REPLICATES} replicates, 95%",
+            "estimand": f"Win probability for the champion's team when a state model without champion stat totals "
+                        f"gives 50%, by minute. Shape: that probability at minute {SHAPE_TO} minus at minute {SHAPE_FROM}.",
+            "evenState": "Even means equal gold (total and spread across roles), XP and levels, kills, objectives and "
+                         "structures, vision and map position. Champion stat totals (attack damage, ability power, "
+                         "armor, magic resist, health, ability haste) are left out of this model so they do not "
+                         "absorb the champion's own strength.",
+            "model": "logistic offset on logit(V) with a champion level plus zero-sum, smoothness-penalized minute "
+                     "deviations (knots " + ", ".join(str(int(k)) for k in KNOTS) + ") shrunk toward the level",
+            "interval": f"player-clustered score bootstrap, {CHAMPION_REPLICATES} replicates; pointwise 95% bands; "
+                        "the cross-fitted V is treated as known",
+            "ranking": "sorted by an empirical-Bayes shrunk shape; entries under "
+                       f"{CHAMPION_LOW_SAMPLE_MATCHES} games or under {CHAMPION_MIN_EFFECTIVE_PLAYERS} effective "
+                       "players are left out of the sorted extremes",
+            "multipleComparisons": f"Benjamini-Hochberg at a {FDR_Q:.0%} false discovery rate over all published shapes",
+            "horizonNote": "Late games have less time left to play, and a team that is only even at minute 30 tends to "
+                           "be weaker than the state shows. So a champion with a steady edge and no scaling still "
+                           "reads below zero here when it wins often, and above zero when it loses often.",
+            "horizonNullSlope": round_float(horizon_null_slope(np.array(list(durations.values())))),
             "minimumMatches": CHAMPION_MIN_MATCHES,
             "lowSampleBelow": CHAMPION_LOW_SAMPLE_MATCHES,
+            "minimumEffectivePlayers": CHAMPION_MIN_EFFECTIVE_PLAYERS,
             "minimumRunning": CHAMPION_MIN_RUNNING,
+            "shapeFrom": SHAPE_FROM,
+            "shapeTo": SHAPE_TO,
             "survivorshipNote": "Later minutes only include games that lasted that long.",
+            "offsetModel": {"dropped": list(crossfit["dropped"]), "logLoss": crossfit["overall"]["logLoss"],
+                            "ece": crossfit["overall"]["ece"]},
+            "flatCurveGate": gate,
         },
         "overallRunning": [{"minute": int(m), "share": round_float(share)} for m, share in zip(CURVE_MINUTES, overall_running)],
         "suppressed": suppressed,
         "entries": entries,
     }
+
+
+def publish_shapes(entries: list[dict]) -> None:
+    """Fill shape, interval, BH flag and empirical-Bayes shrunk shape; mark entries fit to rank."""
+    live = [entry for entry in entries if entry["_shape"] is not None]
+    estimate = np.array([entry["_shape"] for entry in live])
+    se = np.array([entry["_se"] for entry in live])
+    z = estimate / np.maximum(se, 1e-12)
+    p_values = np.array([math.erfc(abs(value) / math.sqrt(2)) for value in z])
+    q_values = benjamini_hochberg(p_values)
+    signal = max(0.0, float(np.var(estimate, ddof=1) - np.mean(se ** 2))) if len(live) > 1 else 0.0
+    shrunk = estimate * signal / (signal + se ** 2)
+    for entry, q, shrunk_value in zip(live, q_values, shrunk):
+        entry["_q"], entry["_shrunk"] = float(q), float(shrunk_value)
+    for entry in entries:
+        alive = entry["_shape"] is not None
+        entry["shape"] = round_float(entry["_shape"]) if alive else None
+        entry["shapeLow"] = round_float(entry["_low"]) if alive else None
+        entry["shapeHigh"] = round_float(entry["_high"]) if alive else None
+        entry["shapeShrunk"] = round_float(entry["_shrunk"]) if alive else None
+        entry["qValue"] = round_float(entry["_q"]) if alive else None
+        entry["fdrSignificant"] = bool(alive and entry["_q"] <= FDR_Q)
+        entry["ranked"] = bool(alive and not entry["lowSample"] and not entry["fewPlayers"])
+        for key in [key for key in entry if key.startswith("_")]:
+            del entry[key]
+
+
+def benjamini_hochberg(p_values: np.ndarray) -> np.ndarray:
+    if len(p_values) == 0:
+        return p_values
+    order = np.argsort(p_values)
+    ranked = p_values[order] * len(p_values) / np.arange(1, len(p_values) + 1)
+    adjusted = np.minimum.accumulate(ranked[::-1])[::-1]
+    q = np.empty_like(adjusted)
+    q[order] = np.minimum(adjusted, 1.0)
+    return q
+
+
+def flat_curve_gate(frames: FrameView, rng: np.random.Generator) -> dict:
+    """Simulated champions with a flat true curve on real trajectories: pick n real matches and the
+    side that won in a Binomial(n, rate) share of them. Selecting on the outcome alone shifts the
+    log-odds by the same constant at every state and minute, so the true shape is exactly 0."""
+    matches = frames.match_list
+    blue_won = np.array([frames.context(match)["blueWin"] == 1 for match in matches.tolist()])
+    cells = []
+    for n in GATE_SIZES:
+        for rate in GATE_WIN_RATES:
+            shapes, covered = [], 0
+            for _ in range(GATE_TRIALS):
+                chosen = rng.choice(len(matches), size=n, replace=False)
+                wins = rng.binomial(n, rate)
+                sides = [("blue" if blue_won[c] == (slot < wins) else "red", int(matches[c])) for slot, c in enumerate(chosen)]
+                index, v, y, position = frames.side_frames(sides)
+                beta, replicates = fit_champion_curve(frames.minute[index], v, y, position, rng)
+                boot = shape_of(replicates)
+                shapes.append(float(shape_of(beta)[0]))
+                covered += int(np.quantile(boot, 0.025) <= 0 <= np.quantile(boot, 0.975))
+            cells.append({
+                "matches": n, "winRate": rate, "trials": GATE_TRIALS,
+                "meanShape": round_float(float(np.mean(shapes)), 5),
+                "meanShapeSe": round_float(float(np.std(shapes, ddof=1) / math.sqrt(GATE_TRIALS)), 5),
+                "coverage": round_float(covered / GATE_TRIALS),
+            })
+    passed = all(abs(cell["meanShape"]) <= GATE_MAX_BIAS and GATE_COVERAGE[0] <= cell["coverage"] <= GATE_COVERAGE[1]
+                 for cell in cells)
+    return {"rule": f"|mean shape| <= {GATE_MAX_BIAS * 100:.1f} pp and 95% interval coverage in "
+                    f"[{GATE_COVERAGE[0]:.0%}, {GATE_COVERAGE[1]:.0%}] for every cell",
+            "passed": passed, "cells": cells}
+
+
+def horizon_null_slope(durations: np.ndarray, tau2: float = 1 / 60) -> float:
+    """Shape a champion with a constant per-minute edge (no scaling) gets, per unit of
+    (win rate - 50%), when the game state is Brownian and game lengths are the observed ones.
+    tau2 is the variance of team strength the state cannot see."""
+    def phi(value: np.ndarray) -> np.ndarray:
+        return 0.5 * (1 + np.vectorize(math.erf)(value / math.sqrt(2)))
+
+    def even_state(mu: float, t: float) -> float:
+        remaining = durations[durations >= t] - t
+        drift = mu - mu * tau2 * t / (1 + tau2 * t)
+        spread = np.sqrt(remaining + tau2 / (1 + tau2 * t) * remaining ** 2 + 1e-12)
+        return float(np.mean(phi(drift * remaining / spread)))
+
+    edges = np.array([-0.03, -0.01, 0.01, 0.03])
+    rates = np.array([float(np.mean(phi(mu * durations / np.sqrt(durations + tau2 * durations ** 2)))) for mu in edges])
+    shapes = np.array([even_state(mu, SHAPE_TO) - even_state(mu, SHAPE_FROM) for mu in edges])
+    return float(np.polyfit(rates - 0.5, shapes, 1)[0])
 
 
 def penalized_offset_fit(basis: np.ndarray, y: np.ndarray, w: np.ndarray, offset: np.ndarray,
@@ -256,103 +475,76 @@ def penalized_offset_fit(basis: np.ndarray, y: np.ndarray, w: np.ndarray, offset
     return beta
 
 
-def bootstrap_offset_fit(basis, y, w, offset, penalty, beta, cluster, clusters, rng, iterations: int = 4) -> np.ndarray:
-    """Poisson match weights; Newton from the full-sample fit, vectorized over replicates."""
-    draws = rng.poisson(1.0, size=(CHAMPION_REPLICATES, clusters)).astype(np.float64)
-    weights = draws[:, cluster] * w
-    betas = np.tile(beta, (CHAMPION_REPLICATES, 1))
-    for _ in range(iterations):
-        p = sf.sigmoid(offset[None, :] + betas @ basis.T)
-        gradient = (weights * (p - y[None, :])) @ basis + betas @ penalty
-        curvature = weights * p * (1 - p)
-        hessian = np.stack([(curvature * basis[:, i]) @ basis for i in range(basis.shape[1])], axis=1) + penalty
-        betas -= np.linalg.solve(hessian, gradient[:, :, None])[:, :, 0]
-    return betas
+# ---------------------------------------------------------------------------------------------
+# Gold value
 
 
-def gold_value(table: sf.FrameTable, rows: np.ndarray) -> dict:
-    """Minute-varying logistic decomposition: per-role gold and XP leads on the hat basis, with
-    objective and structure counts as linear-in-minute controls. No intercept, so V(even) = 50%."""
+def gold_value(table: sf.FrameTable) -> tuple[dict, np.ndarray]:
+    """Per role: logit P(win) = side term(t) + f(t) * role gold lead / 1000, nothing else held
+    fixed. The published value is sigmoid(f(t)) - 50%: the change from a side-neutral even state."""
     fit_rows = table.rows("train", "calibrate")
     test_rows = table.rows("test")
-    design_names = []
-    for role in sf.ROLE_ORDER:
-        for field in ("totalGold", "xp"):
-            design_names.extend(f"{role}.{field}@{int(k)}" for k in KNOTS)
-    design_names.extend(f"{name}{suffix}" for name in CONTROL_FIELDS for suffix in ("", "*t"))
-
-    def design(selection: np.ndarray) -> np.ndarray:
-        x = table.x[selection]
-        basis = hat_basis(x[:, sf.FEATURE_INDEX["minute"]])
-        t = (x[:, sf.FEATURE_INDEX["minute"]].astype(np.float64) - 15) / 10
-        blocks = []
-        for role in sf.ROLE_ORDER:
-            for field in ("totalGold", "xp"):
-                lead = x[:, sf.FEATURE_INDEX[f"roles.{role}.{field}"]].astype(np.float64) / 1000
-                blocks.append(basis * lead[:, None])
-        for name in CONTROL_FIELDS:
-            control = x[:, sf.FEATURE_INDEX[name]].astype(np.float64)
-            blocks.append(np.stack([control, control * t], axis=1))
-        return np.concatenate(blocks, axis=1)
-
-    width = len(design_names)
-    penalty = np.zeros((width, width))
-    block = smoothness_penalty(len(KNOTS), DECOMP_SMOOTH, DECOMP_RIDGE)
-    for start in range(0, 10 * len(KNOTS), len(KNOTS)):
-        penalty[start:start + len(KNOTS), start:start + len(KNOTS)] = block
-    penalty[10 * len(KNOTS):, 10 * len(KNOTS):] = DECOMP_RIDGE * np.eye(width - 10 * len(KNOTS))
-    x_fit = design(fit_rows)
-    y_fit = table.y[fit_rows].astype(np.float64)
-    w_fit = table.weight[fit_rows].astype(np.float64)
-    beta = penalized_offset_fit(x_fit, y_fit, w_fit, np.zeros(len(fit_rows)), penalty, iterations=40)
-    covariance = cluster_robust_covariance(x_fit, y_fit, w_fit, beta, penalty, table.match[fit_rows])
-    p_test = sf.sigmoid(design(test_rows) @ beta)
-    test_metrics = sf.summarize(table.y[test_rows], p_test, table.weight[test_rows])
-
     curve_basis = hat_basis(CURVE_MINUTES)
+    size = len(KNOTS)
+    penalty = np.zeros((2 * size, 2 * size))
+    penalty[:size, :size] = smoothness_penalty(size, GOLD_SMOOTH, 0.0)
+    penalty[size:, size:] = smoothness_penalty(size, GOLD_SMOOTH, GOLD_RIDGE)
+    minute_fit = table.minute[fit_rows]
+    basis_fit = hat_basis(minute_fit)
+    basis_test = hat_basis(table.minute[test_rows])
+    y_fit = table.y[fit_rows].astype(np.float64)
     series = []
-    for role_index, role in enumerate(sf.ROLE_ORDER):
-        for field_index, field in enumerate(("totalGold", "xp")):
-            start = (role_index * 2 + field_index) * len(KNOTS)
-            coefficients = beta[start:start + len(KNOTS)]
-            cov = covariance[start:start + len(KNOTS), start:start + len(KNOTS)]
-            effect = curve_basis @ coefficients
-            se = np.sqrt(np.einsum("ij,jk,ik->i", curve_basis, cov, curve_basis))
-            series.append({
-                "role": role,
-                "resource": "gold" if field == "totalGold" else "xp",
-                "points": [
-                    {
-                        "minute": int(m),
-                        "deltaWinProbability": round_float(sf.sigmoid(effect[i]) - 0.5),
-                        "low": round_float(sf.sigmoid(effect[i] - Z95 * se[i]) - 0.5),
-                        "high": round_float(sf.sigmoid(effect[i] + Z95 * se[i]) - 0.5),
-                    }
-                    for i, m in enumerate(CURVE_MINUTES)
-                ],
-            })
-    lead_frames = np.abs(table.x[rows][:, [sf.FEATURE_INDEX[f"roles.{role}.totalGold"] for role in sf.ROLE_ORDER]])
+    for role in sf.ROLE_ORDER:
+        column = sf.FEATURE_INDEX[f"roles.{role}.totalGold"]
+        lead_fit = table.x[fit_rows, column].astype(np.float64)
+        design = np.concatenate([basis_fit, basis_fit * (lead_fit / GOLD_LEAD)[:, None]], axis=1)
+        beta = penalized_offset_fit(design, y_fit, np.ones(len(y_fit)), np.zeros(len(y_fit)), penalty, iterations=40)
+        covariance = cluster_robust_covariance(design, y_fit, beta, penalty, table.match[fit_rows])
+        lead_test = table.x[test_rows, column].astype(np.float64)
+        p_test = sf.sigmoid(np.concatenate([basis_test, basis_test * (lead_test / GOLD_LEAD)[:, None]], axis=1) @ beta)
+        support = np.array([np.mean(np.abs(lead_fit[minute_fit == m]) >= GOLD_LEAD) if np.any(minute_fit == m) else 0.0
+                            for m in CURVE_MINUTES])
+        start = int(CURVE_MINUTES[np.argmax(support >= GOLD_MIN_SUPPORT)]) if np.any(support >= GOLD_MIN_SUPPORT) else None
+        effect = curve_basis @ beta[size:]
+        cov = covariance[size:, size:]
+        se = np.sqrt(np.einsum("ij,jk,ik->i", curve_basis, cov, curve_basis))
+        series.append({
+            "role": role,
+            "resource": "gold",
+            "startMinute": start,
+            "testLogLoss": round_float(sf.summarize(table.y[test_rows], p_test)["logLoss"]),
+            "points": [
+                {
+                    "minute": int(m),
+                    "deltaWinProbability": round_float(sf.sigmoid(effect[i]) - 0.5),
+                    "low": round_float(sf.sigmoid(effect[i] - Z95 * se[i]) - 0.5),
+                    "high": round_float(sf.sigmoid(effect[i] + Z95 * se[i]) - 0.5),
+                    "leadShare": round_float(support[i]),
+                }
+                for i, m in enumerate(CURVE_MINUTES) if start is not None and m >= start
+            ],
+        })
     return {
         "method": {
-            "estimand": "Change in win probability at an even game state for +1000 gold (or +1000 XP) on one role, "
-                        "other roles' leads and objective counts held fixed",
-            "model": "logistic regression without intercept; per-role gold and XP leads times a piecewise-linear "
-                     "minute curve (smoothness-penalized), objective and structure differences as controls",
-            "interval": "cluster-robust (by match) sandwich standard errors, 95%",
+            "estimand": "Change in win probability from a side-neutral even state that goes with a 1,000 gold lead "
+                        "in one role over the opposing player in that role, by minute. Nothing else is held fixed, so "
+                        "the value includes everything that tends to come with that lead (team gold, XP, objectives).",
+            "model": "one logistic regression per role: a minute-varying side term plus the role's gold lead times a "
+                     "smoothness-penalized piecewise-linear minute curve",
+            "interval": "cluster-robust (by match) sandwich standard errors, 95%, pointwise",
+            "support": f"each curve starts at the first minute where at least {GOLD_MIN_SUPPORT:.0%} of frames have a "
+                       f"lead of {GOLD_LEAD:,.0f} gold or more in that role",
             "fitSplits": ["train", "calibrate"],
-            "testMetrics": test_metrics,
-            "fitMatches": int(len(np.unique(table.match[fit_rows]))),
-            "fitFrames": int(len(fit_rows)),
-            "medianAbsRoleGoldLead": round_float(float(np.median(lead_frames))),
+            "testMatches": int(len(np.unique(table.match[test_rows]))),
         },
         "series": series,
-    }
+    }, fit_rows
 
 
-def cluster_robust_covariance(x, y, w, beta, penalty, cluster) -> np.ndarray:
+def cluster_robust_covariance(x, y, beta, penalty, cluster) -> np.ndarray:
     p = sf.sigmoid(x @ beta)
-    hessian = (x * (w * p * (1 - p))[:, None]).T @ x + penalty
-    scores = x * (w * (p - y))[:, None]
+    hessian = (x * (p * (1 - p))[:, None]).T @ x + penalty
+    scores = x * (p - y)[:, None]
     _, groups = np.unique(cluster, return_inverse=True)
     per_cluster = np.zeros((groups.max() + 1, x.shape[1]))
     np.add.at(per_cluster, groups, scores)
@@ -361,7 +553,14 @@ def cluster_robust_covariance(x, y, w, beta, penalty, cluster) -> np.ndarray:
     return bread @ meat @ bread
 
 
-def objective_value(frames: FrameView) -> dict:
+# ---------------------------------------------------------------------------------------------
+# Objective value
+
+
+def objective_takes(frames: FrameView) -> list[dict]:
+    """One take per (kind, team, minute window). V before is the last frame strictly before the
+    objective; an objective exactly on a frame timestamp is already in that frame. When the game
+    ends before the next frame, the after-value is the result (1 for a win, 0 for a loss)."""
     takes = []
     for match in frames.match_list.tolist():
         start, end = frames.span[match]
@@ -370,47 +569,75 @@ def objective_value(frames: FrameView) -> dict:
         context = frames.context(match)
         dragons = {100: 0, 200: 0}
         windows: dict[tuple[str, int, int], dict] = {}
-        kinds_in_window: dict[int, set[str]] = {}
+        in_window: dict[int, list[tuple[str, int]]] = {}
         for event in context["objectives"]:
             kind, team, t = event["kind"], event["team"], event["timestampMs"]
             if kind == "dragon":
                 dragons[team] += 1
                 if dragons[team] == 4:
                     kind = "dragon_soul"
-            before = int(np.searchsorted(frame_ms, t, side="right")) - 1
-            if before < 0 or before + 1 >= len(frame_ms):
+            before = int(np.searchsorted(frame_ms, t, side="left")) - 1
+            if before < 0:
                 continue
-            kinds_in_window.setdefault(before, set()).add(kind)
+            in_window.setdefault(before, []).append((kind, team))
             key = (kind, team, before)
-            if key not in windows:
-                v_before = value[before] if team == 100 else 1 - value[before]
-                v_after = value[before + 1] if team == 100 else 1 - value[before + 1]
-                windows[key] = {"kind": kind, "minute": t / 60_000, "before": v_before, "delta": v_after - v_before,
-                                "match": match, "window": before}
+            if key in windows:
+                continue
+            blue = team == 100
+            v_before = value[before] if blue else 1 - value[before]
+            ended = before + 1 >= len(frame_ms)
+            if ended:
+                v_after = float(context["blueWin"] == (1 if blue else 0))
+            else:
+                v_after = value[before + 1] if blue else 1 - value[before + 1]
+            windows[key] = {"kind": kind, "team": team, "minute": t / 60_000, "before": v_before,
+                            "delta": v_after - v_before, "ended": ended, "match": match, "window": before}
         for take in windows.values():
-            take["contested"] = len(kinds_in_window[take["window"]]) > 1
+            others = [(kind, team) for kind, team in in_window[take["window"]] if (kind, team) != (take["kind"], take["team"])]
+            take["contested"] = any(kind != take["kind"] for kind, _ in others)
+            take["traded"] = any(kind == take["kind"] and team != take["team"] for kind, team in others)
+            take["solo"] = not others
             takes.append(take)
+    return takes
+
+
+def objective_value(frames: FrameView) -> dict:
+    takes = objective_takes(frames)
     kinds = np.array([take["kind"] for take in takes])
     minutes = np.array([take["minute"] for take in takes])
     before = np.array([take["before"] for take in takes])
     delta = np.array([take["delta"] for take in takes])
-    contested = np.array([take["contested"] for take in takes])
+    flags = {name: np.array([take[name] for take in takes]) for name in ("contested", "traded", "solo", "ended")}
     _, cluster = np.unique(np.array([take["match"] for take in takes]), return_inverse=True)
     draws = np.random.default_rng(41).poisson(1.0, size=(OBJECTIVE_REPLICATES, cluster.max() + 1)).astype(np.float64)
     bucket = np.digitize(minutes, OBJECTIVE_MINUTE_EDGES)
 
-    def summarize(mask: np.ndarray) -> dict | None:
-        if mask.sum() < 20:
+    def mean_delta(mask: np.ndarray) -> dict | None:
+        matches = len(np.unique(cluster[mask]))
+        if matches < OBJECTIVE_MIN_MATCHES:
             return None
-        weights = draws[:, cluster[mask]]
-        boot = (weights @ delta[mask]) / np.maximum(weights.sum(axis=1), 1e-12)
+        sums = np.bincount(cluster[mask], weights=delta[mask], minlength=draws.shape[1])
+        counts = np.bincount(cluster[mask], minlength=draws.shape[1])
+        boot = (draws @ sums) / np.maximum(draws @ counts, 1e-12)
         return {
             "n": int(mask.sum()),
+            "matches": matches,
             "meanDelta": round_float(float(delta[mask].mean())),
             "low": round_float(np.quantile(boot, 0.025)),
             "high": round_float(np.quantile(boot, 0.975)),
+        }
+
+    def summarize(mask: np.ndarray) -> dict | None:
+        stats = mean_delta(mask)
+        if stats is None:
+            return None
+        return {
+            **stats,
             "meanBefore": round_float(float(before[mask].mean())),
-            "contestedShare": round_float(float(contested[mask].mean())),
+            "contestedShare": round_float(float(flags["contested"][mask].mean())),
+            "tradedShare": round_float(float(flags["traded"][mask].mean())),
+            "gameEndedShare": round_float(float(flags["ended"][mask].mean())),
+            "solo": mean_delta(mask & flags["solo"]),
         }
 
     rows = []
@@ -427,13 +654,15 @@ def objective_value(frames: FrameView) -> dict:
     return {
         "method": {
             "estimand": "Change in cross-fitted V for the taking team from the last minute frame before the objective "
-                        "to the first frame after it",
+                        "to the first frame after it; when the game ends first, the after-value is the result",
             "caveat": "Association, not the causal effect of choosing the objective: the window also contains the "
-                      "fight or pressure that made the objective available.",
+                      "fight or pressure that made the objective available, and V itself counts the objective.",
             "interval": f"match-clustered Poisson bootstrap, {OBJECTIVE_REPLICATES} replicates, 95%",
             "grouping": "takes of the same kind by the same team within one minute window count once (a grub camp, "
                         "two towers in a push)",
-            "minimumTakes": 20,
+            "solo": "solo takes share their minute window with no other objective by either team",
+            "traded": "traded takes share their minute window with the other team taking the same kind",
+            "minimumMatches": OBJECTIVE_MIN_MATCHES,
         },
         "minuteBuckets": list(OBJECTIVE_MINUTE_LABELS),
         "rows": rows,

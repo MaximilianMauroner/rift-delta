@@ -69,8 +69,18 @@ export function count(value: number): string {
   return value.toLocaleString('en-US')
 }
 
+const DATE_FORMAT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+
 export function dateSpan(first: number | null, last: number | null): string {
   if (first === null || last === null) return 'unknown dates'
-  const format = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
-  return format.formatRange(new Date(first), new Date(last))
+  return DATE_FORMAT.formatRange(new Date(first), new Date(last))
+}
+
+export function formatDate(iso: string): string {
+  return DATE_FORMAT.format(new Date(iso))
+}
+
+export function sentence(text: string): string {
+  const trimmed = text.trim()
+  return `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}${trimmed.endsWith('.') ? '' : '.'}`
 }

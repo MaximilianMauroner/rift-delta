@@ -21,6 +21,25 @@
   font-weight: 600;
 }
 
+.scaling-scope-details {
+  flex-basis: 100%;
+}
+
+.scaling-scope-details summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.scaling-scope-details ul {
+  display: grid;
+  gap: 4px;
+  max-width: 72ch;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+
 .scaling-model-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

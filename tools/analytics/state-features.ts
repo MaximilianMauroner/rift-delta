@@ -131,7 +131,6 @@ export interface MinuteStateFrame {
   matchId: string;
   minute: number;
   side: 0 | 1;
-  inverseMatchLengthWeight: number;
   y: number;
   teamGoldDiff: number;
   roles: Record<RoleName, RoleDiff>;
@@ -289,14 +288,12 @@ export function extractMinuteStateFrames(
   const pitRadius = options.pitRadius ?? DEFAULT_PIT_RADIUS;
   const baseRadius = options.baseRadius ?? DEFAULT_BASE_RADIUS;
   const wardWindowMs = options.wardWindowMs ?? DEFAULT_WARD_WINDOW_MS;
-  const weight = 1 / retained.length;
 
   return retained.map((frame) =>
     extractFrame({
       frame: frame as TimelineV5Frame,
       matchId,
       y,
-      inverseMatchLengthWeight: weight,
       teamByParticipant,
       roleByParticipant,
       events,
@@ -450,10 +447,16 @@ export function fitSmoothMinuteCalibrator(
   };
 }
 
+/**
+ * The intercept is the blue-side term: it is added for a blue-perspective frame (side 1) and
+ * subtracted for a red-perspective frame (side 0). Applied to an antisymmetric p, this keeps
+ * P(blue) + P(red) = 1 while side keeps its own effect.
+ */
 export function applySmoothMinuteCalibrator(
   calibrator: SmoothMinuteCalibrator,
   p: number,
   minute: number,
+  side: 0 | 1 = 1,
 ): number {
   const basis = minuteBasis(minute, calibrator.degree, calibrator.minuteShift, calibrator.minuteScale);
   let intercept = 0;
@@ -462,14 +465,13 @@ export function applySmoothMinuteCalibrator(
     intercept += (calibrator.intercept[i] ?? 0) * basis[i]!;
     slope += (calibrator.slope[i] ?? 0) * basis[i]!;
   }
-  return sigmoid(intercept + slope * logit(clipProb(p)));
+  return sigmoid((side === 1 ? intercept : -intercept) + slope * logit(clipProb(p)));
 }
 
 function extractFrame(input: {
   frame: TimelineV5Frame;
   matchId: string;
   y: number;
-  inverseMatchLengthWeight: number;
   teamByParticipant: Map<number, number>;
   roleByParticipant: Map<number, RoleName>;
   events: TimelineV5Event[];
@@ -515,13 +517,13 @@ function extractFrame(input: {
     input.wardWindowMs,
     input.teamByParticipant,
   );
-  const teamGoldDiff = ROLE_ORDER.reduce((sum, role) => sum + roles[role].totalGold, 0);
+  const teamGold = (players: PlayerSnapshot[]) => players.reduce((sum, player) => sum + num(player.totalGold), 0);
+  const teamGoldDiff = teamGold(bluePlayers) - teamGold(redPlayers);
 
   return {
     matchId: input.matchId,
     minute,
     side: 1,
-    inverseMatchLengthWeight: input.inverseMatchLengthWeight,
     y: input.y,
     teamGoldDiff,
     roles,

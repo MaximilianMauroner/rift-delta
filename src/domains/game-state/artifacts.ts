@@ -4,7 +4,7 @@ import { z } from 'zod'
  * Published game-state products (tools/analytics/game_state_products.py). One dataset is one
  * platform, population and patch; the index lists every published dataset.
  */
-export const GAME_STATE_PRODUCTS_VERSION = 'game-state-products-v1'
+export const GAME_STATE_PRODUCTS_VERSION = 'game-state-products-v2'
 export const GAME_STATE_DATA_ROOT = '/data/game-state'
 
 const ROLES = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
@@ -50,11 +50,24 @@ const reliabilityBin = z.object({
   matches: count,
 })
 
+const sideGap = z.object({
+  meanPredicted: probability,
+  observed: probability,
+  gapLow: finite,
+  gapHigh: finite,
+  ece: finite,
+  frames: count,
+})
+
 const candidate = z.object({
   fitSeconds: finite,
+  earlyStop: metrics,
   calibrate: metrics,
   test: z.object({ overall: metrics, byMinute: z.array(bucketMetrics), byGoldDiff: z.array(bucketMetrics) }),
   reliability: z.array(reliabilityBin),
+  reliabilityByMinute: z.array(z.object({ bucket: text, bins: z.array(reliabilityBin) })),
+  sides: z.array(sideGap.extend({ side: z.enum(['blue', 'red']), byMinute: z.array(sideGap.extend({ bucket: text })) })),
+  evenState: z.array(z.object({ minute: count, blue: probability })),
   maxAntisymmetryError: finite,
   maxMinuteBoundaryJump: finite,
 })
@@ -66,15 +79,38 @@ const splitSummary = z.object({
   lastGameCreation: finite.nullable(),
 })
 
+const scopeSchema = z.object({
+  queue: text,
+  firstGameCreation: finite.nullable(),
+  lastGameCreation: finite.nullable(),
+  inPatchMatches: count,
+  seedTiers: z.array(text),
+  seedPlayers: count,
+  masterMinLp: finite.nullable(),
+  excludedRemakes: count,
+  exclusionRule: text,
+  samplingNote: text,
+  generalization: text,
+})
+
 const modelCardSchema = datasetMeta.extend({
   card: z.object({
+    scope: scopeSchema,
     splitMethod: text,
     weighting: text,
-    splits: z.object({ train: splitSummary, calibrate: splitSummary, test: splitSummary }),
+    splits: z.object({ train: splitSummary, earlyStop: splitSummary, calibrate: splitSummary, test: splitSummary }),
     outOfPatchMatches: count,
-    lobbyRank: z.object({ status: text, matchesWithAnyObservedRank: count, inPatchMatches: count, note: text }),
+    lobbyRank: z.object({
+      status: text,
+      matchesWithAnyObservedRank: count,
+      inPatchMatches: count,
+      pollsFrom: text.nullable(),
+      pollsTo: text.nullable(),
+      note: text,
+    }),
     selected: text,
     selectionRule: text,
+    sideTerm: text,
     candidates: z.record(z.string(), candidate),
     baselineComparison: z.object({
       baseline: text,
@@ -90,15 +126,27 @@ const modelCardSchema = datasetMeta.extend({
 
 const curvePoint = z.object({ minute: count, p: probability, low: probability, high: probability, running: count })
 
+const gateCell = z.object({ matches: count, winRate: probability, trials: count, meanShape: finite, meanShapeSe: finite, coverage: probability })
+
 const championScalingSchema = datasetMeta.extend({
   method: z.object({
     estimand: text,
+    evenState: text,
     model: text,
     interval: text,
+    ranking: text,
+    multipleComparisons: text,
+    horizonNote: text,
+    horizonNullSlope: finite,
     minimumMatches: count,
     lowSampleBelow: count,
+    minimumEffectivePlayers: count,
     minimumRunning: count,
+    shapeFrom: count,
+    shapeTo: count,
     survivorshipNote: text,
+    offsetModel: z.object({ dropped: z.array(text), logLoss: finite, ece: finite }),
+    flatCurveGate: z.object({ rule: text, passed: z.boolean(), cells: z.array(gateCell) }),
   }),
   overallRunning: z.array(z.object({ minute: count, share: probability })),
   suppressed: count,
@@ -109,9 +157,18 @@ const championScalingSchema = datasetMeta.extend({
     matches: count,
     winRate: probability,
     lowSample: z.boolean(),
-    scalingDelta: finite,
-    scalingDeltaLow: finite,
-    scalingDeltaHigh: finite,
+    players: count,
+    effectivePlayers: finite,
+    topPlayerShare: probability,
+    fewPlayers: z.boolean(),
+    level: probability,
+    shape: finite.nullable(),
+    shapeLow: finite.nullable(),
+    shapeHigh: finite.nullable(),
+    shapeShrunk: finite.nullable(),
+    qValue: probability.nullable(),
+    fdrSignificant: z.boolean(),
+    ranked: z.boolean(),
     curve: z.array(curvePoint),
   })),
 })
@@ -121,25 +178,27 @@ const goldValueSchema = datasetMeta.extend({
     estimand: text,
     model: text,
     interval: text,
-    testMetrics: metrics,
-    fitMatches: count,
-    fitFrames: count,
-    medianAbsRoleGoldLead: finite,
+    support: text,
+    fitSplits: z.array(text),
+    testMatches: count,
   }),
   series: z.array(z.object({
     role,
-    resource: z.enum(['gold', 'xp']),
-    points: z.array(z.object({ minute: count, deltaWinProbability: finite, low: finite, high: finite })),
+    resource: z.literal('gold'),
+    startMinute: count.nullable(),
+    testLogLoss: finite,
+    points: z.array(z.object({ minute: count, deltaWinProbability: finite, low: finite, high: finite, leadShare: probability })),
   })),
 })
 
-const objectiveStats = z.object({
-  n: count,
-  meanDelta: finite,
-  low: finite,
-  high: finite,
+const meanDelta = z.object({ n: count, matches: count, meanDelta: finite, low: finite, high: finite })
+
+const objectiveStats = meanDelta.extend({
   meanBefore: probability,
   contestedShare: probability,
+  tradedShare: probability,
+  gameEndedShare: probability,
+  solo: meanDelta.nullable(),
 })
 
 export const OBJECTIVE_KINDS = [
@@ -149,7 +208,7 @@ export const OBJECTIVE_KINDS = [
 export type ObjectiveKind = (typeof OBJECTIVE_KINDS)[number]
 
 const objectiveValueSchema = datasetMeta.extend({
-  method: z.object({ estimand: text, caveat: text, interval: text, grouping: text, minimumTakes: count }),
+  method: z.object({ estimand: text, caveat: text, interval: text, grouping: text, solo: text, traded: text, minimumMatches: count }),
   minuteBuckets: z.array(text),
   rows: z.array(z.object({
     kind: z.enum(OBJECTIVE_KINDS),
@@ -163,6 +222,7 @@ export type GameStateDatasetSummary = GameStateIndex['datasets'][number]
 export type GameStateModelCard = z.infer<typeof modelCardSchema>
 export type ModelCandidate = z.infer<typeof candidate>
 export type ReliabilityBin = z.infer<typeof reliabilityBin>
+export type GameStateScope = z.infer<typeof scopeSchema>
 export type ChampionScaling = z.infer<typeof championScalingSchema>
 export type ChampionScalingEntry = ChampionScaling['entries'][number]
 export type GoldValue = z.infer<typeof goldValueSchema>

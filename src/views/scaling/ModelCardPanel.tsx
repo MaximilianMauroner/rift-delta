@@ -4,7 +4,7 @@ import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { GameStateModelCard, ModelCandidate, ReliabilityBin } from '../../domains/game-state/artifacts'
 import { ChartTooltip, LegendKey, TableView } from './chartParts'
-import { count, dateSpan, decimal, modelLabel, percent, VIZ } from './format'
+import { count, dateSpan, decimal, formatDate, interval, modelLabel, percent, VIZ } from './format'
 
 const BASELINE = 'gold-baseline'
 
@@ -36,8 +36,9 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
           </figcaption>
           <ReliabilityChart selected={selected} baseline={baseline} selectedLabel={modelLabel(card.selected)} />
           <p className="scaling-note">
-            Each dot groups test frames by predicted probability (10-point bins). Whiskers are 95% match-clustered
-            bootstrap intervals. Dots on the diagonal mean the predictions are calibrated.
+            Each dot groups test frames by predicted blue win probability (10-point bins); every minute frame counts
+            once. Whiskers are 95% match-clustered bootstrap intervals. Dots on the diagonal mean the predictions are
+            calibrated.
           </p>
           <TableView summary="Reliability values">
             <Table aria-label="Reliability bins">
@@ -54,6 +55,23 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
                       <TableCell className="text-right tabular-nums">{count(bin.frames)}</TableCell>
                     </TableRow>
                   )))}
+              </TableBody>
+            </Table>
+          </TableView>
+          <TableView summary="Reliability by minute">
+            <Table aria-label="Reliability bins by minute bucket">
+              <TableHeader><TableRow><TableHead>Minutes</TableHead><TableHead>Bin</TableHead><TableHead className="text-right">Predicted</TableHead><TableHead className="text-right">Observed</TableHead><TableHead className="text-right">95% interval</TableHead><TableHead className="text-right">Frames</TableHead></TableRow></TableHeader>
+              <TableBody>
+                {selected.reliabilityByMinute.flatMap((bucket) => bucket.bins.map((bin) => (
+                  <TableRow key={`${bucket.bucket}-${bin.bin}`}>
+                    <TableCell>{bucket.bucket}</TableCell>
+                    <TableCell>{percent(bin.lower, 0)}–{percent(bin.upper, 0)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{percent(bin.meanPredicted)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{percent(bin.observed)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{percent(bin.observedLow)}–{percent(bin.observedHigh)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{count(bin.frames)}</TableCell>
+                  </TableRow>
+                )))}
               </TableBody>
             </Table>
           </TableView>
@@ -98,17 +116,18 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
           ) : null}
           <BucketTable title="Calibration error by minute" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byMinute} label={(bucket) => `${bucket} min`} />
           <BucketTable title="Calibration error by team gold difference" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byGoldDiff} label={goldBucketLabel} />
+          <SideTable candidate={selected} />
         </div>
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
         <p>
-          Splits run forward in time and keep each match whole: {count(card.splits.train.matches)} matches train the model, {count(card.splits.calibrate.matches)} calibrate it and pick the model ({card.selectionRule.replace(/;.*/, '')}), {count(test.matches)} test it. Every match weighs the same in total.
+          Splits run forward in time and keep each match whole: {count(card.splits.train.matches)} matches train the model, the next {count(card.splits.earlyStop.matches)} stop training and pick the model, {count(card.splits.calibrate.matches)} only calibrate it, and {count(test.matches)} test it. Every minute frame counts once, so longer games contribute more frames.
         </p>
         <p>
-          Lobby rank is missing and not a model input: rank polls began on 5 Dec 2026, and only {count(card.lobbyRank.matchesWithAnyObservedRank)} of {count(card.lobbyRank.inPatchMatches)} matches have any observed rank.
+          Lobby rank is missing and not a model input: {card.lobbyRank.pollsFrom ? <>rank polls began on {formatDate(card.lobbyRank.pollsFrom)}, and </> : <>no rank polls were read, and </>}only {count(card.lobbyRank.matchesWithAnyObservedRank)} of {count(card.lobbyRank.inPatchMatches)} matches have any observed rank.
         </p>
         <p>
-          Blue and red predictions always add up to 100% (largest deviation {card.candidates[card.selected]!.maxAntisymmetryError.toExponential(1)}). The {modelCard.crossFit.folds}-fold cross-fitted version used by the sections below has log loss {decimal(modelCard.crossFit.overall.logLoss)} and ECE {decimal(modelCard.crossFit.overall.ece)}.
+          Blue and red predictions always add up to 100% (largest deviation {selected.maxAntisymmetryError.toExponential(1)}), but the model keeps a side term, so an even game is not forced to 50%. The {modelCard.crossFit.folds}-fold cross-fitted version used by the sections below has log loss {decimal(modelCard.crossFit.overall.logLoss)} and ECE {decimal(modelCard.crossFit.overall.ece)}.
         </p>
       </PanelFooter>
     </Panel>
@@ -183,6 +202,39 @@ function BucketTable({ title, selected, baseline, pick, label }: {
         ))}
       </TableBody>
     </Table>
+  )
+}
+
+function SideTable({ candidate }: { candidate: ModelCandidate }) {
+  const even = candidate.evenState
+  return (
+    <>
+      <Table aria-label="Calibration by side" containerClassName="scaling-bucket-table">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Calibration by side</TableHead>
+            <TableHead className="text-right">Predicted</TableHead>
+            <TableHead className="text-right">Observed</TableHead>
+            <TableHead className="text-right">Observed − predicted, 95%</TableHead>
+            <TableHead className="text-right">ECE</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {candidate.sides.map((side) => (
+            <TableRow key={side.side}>
+              <TableHead scope="row" className="font-normal text-muted">{side.side === 'blue' ? 'Blue side' : 'Red side'}</TableHead>
+              <TableCell className="text-right tabular-nums">{percent(side.meanPredicted)}</TableCell>
+              <TableCell className="text-right tabular-nums">{percent(side.observed)}</TableCell>
+              <TableCell className="text-right tabular-nums">{interval(side.gapLow, side.gapHigh)}</TableCell>
+              <TableCell className="text-right tabular-nums">{decimal(side.ece)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      <p className="scaling-note">
+        Blue's win probability in an otherwise even game: {even.map((point) => `${percent(point.blue)} at ${point.minute} min`).join(', ')}.
+      </p>
+    </>
   )
 }
 

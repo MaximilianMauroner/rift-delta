@@ -55,7 +55,6 @@ describe("minute state extraction", () => {
     const timeline = timelineFor(timestamps);
     const frames = extractMinuteStateFrames(rankedMatch(), timeline);
     expect(frames.map((frame) => frame.minute)).toEqual([2, 3, 4]);
-    expect(frames.every((frame) => frame.inverseMatchLengthWeight === 1 / 3)).toBe(true);
     expect(frames[0]!.roles.TOP.kills).toBe(1);
 
     const terminalOnMinute = timelineFor([0, 60_016, 120_032, 180_048]);
@@ -73,7 +72,7 @@ describe("minute state extraction", () => {
     });
     const frames = extractMinuteStateFrames(match, timeline);
     expect(frames.map((frame) => frame.minute)).toEqual([2, 3]);
-    expect(frames.every((frame) => frame.inverseMatchLengthWeight === 0.5)).toBe(true);
+    expect(frames.every((frame) => !("inverseMatchLengthWeight" in frame))).toBe(true);
 
     expect(extractMinuteStateFrames({ ...match, info: { ...match.info, queueId: 440 } }, timeline)).toEqual([]);
     expect(extractMinuteStateFrames({ ...match, info: { ...match.info, mapId: 12 } }, timeline)).toEqual([]);
@@ -136,6 +135,15 @@ describe("antisymmetric prediction", () => {
     expect(Math.abs(p + pSwap - 1)).toBeLessThan(1e-12);
     expect(swapTeamPerspective(swapTeamPerspective(frame!))).toEqual(frame);
     expect(swapTeamPerspective(frame!).y).toBe(1 - frame!.y);
+  });
+
+  test("a calibrator side intercept moves an even state off 50% and keeps blue + red = 1", () => {
+    const calibrator = { degree: 0, intercept: [-0.08], slope: [1.1], minuteShift: 15, minuteScale: 10 };
+    const blueEven = applySmoothMinuteCalibrator(calibrator, 0.5, 12, 1);
+    const redEven = applySmoothMinuteCalibrator(calibrator, 0.5, 12, 0);
+    expect(blueEven).toBeLessThan(0.49);
+    expect(blueEven + redEven).toBeCloseTo(1, 12);
+    expect(applySmoothMinuteCalibrator(calibrator, 0.7, 12, 1) + applySmoothMinuteCalibrator(calibrator, 0.3, 12, 0)).toBeCloseTo(1, 12);
   });
 });
 

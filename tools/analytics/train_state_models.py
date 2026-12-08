@@ -5,10 +5,12 @@ Candidates share the time-forward, match-grouped splits written by extract-datas
   gold-baseline       team gold difference only, slope varying smoothly with minute
   logistic            regularized-logistic-v1 (train-state-model.ts semantics, TS-scorable artifact)
   lightgbm            gradient-boosted trees on the same features
-Each is fit on train (plus its team-swapped mirror), early-stopped and calibrated on the
-calibrate split, scored antisymmetrically, and selected by calibrate-split log loss.
-The test split is only scored. Outputs go to --out: state-model.json (selected),
-state-model.logistic.json, state-model.lgb.txt (when selected), and model-card.json.
+The train split is cut again by time: the oldest part fits each model (plus its team-swapped
+mirror) and the newest part early-stops LightGBM and picks the family. The calibrate split only
+fits the minute calibrator, whose intercept is the blue-side term (P(blue) + P(red) = 1, but an
+even state need not be 50%). The test split is only scored. Every frame counts once.
+Outputs go to --out: state-model.json (selected), state-model.logistic.json,
+state-model.lgb.txt (when selected), and model-card.json.
 """
 
 from __future__ import annotations
@@ -26,14 +28,18 @@ import numpy as np
 
 import state_frames as sf
 
-STATE_MODEL_ARTIFACT_VERSION = "state-model-v1"
-MODEL_CARD_VERSION = "game-state-model-card-v1"
+STATE_MODEL_ARTIFACT_VERSION = "state-model-v2"
+MODEL_CARD_VERSION = "game-state-model-card-v2"
 INSTALL_HINT = "Install LightGBM with: pip install -r tools/analytics/requirements-ml.txt"
 FAMILIES = ("gold-baseline", "logistic", "lightgbm")
 CALIBRATOR_DEGREE = 3
 CALIBRATOR_LAMBDA = 1.0
+EARLY_STOP_SHARE = 0.15
 BOUNDARY_PAIRS = ((14, 15), (15, 16), (19, 20))
 BOUNDARY_SAMPLE = 20_000
+EVEN_STATE_MINUTES = (2, 5, 10, 15, 20, 25, 30, 35, 40)
+STAT_TOTAL_FEATURES = ("attackDamageDiff", "abilityPowerDiff", "armorDiff", "magicResistDiff",
+                       "maxHealthDiff", "abilityHasteDiff")
 LIGHTGBM_PARAMS = {
     "objective": "binary",
     "learning_rate": 0.05,
@@ -62,11 +68,21 @@ class Candidate:
     artifact_fields: dict = field(default_factory=dict)
     booster: object | None = None
 
-    def calibrated(self, x: np.ndarray) -> np.ndarray:
-        return sf.apply_calibrator(self.calibrator, self.raw(x), x[:, sf.FEATURE_INDEX["minute"]])
+    def neutral(self, x: np.ndarray) -> np.ndarray:
+        """Side-neutral probability: f(S) and 1 - f(swap S) averaged."""
+        return sf.antisymmetric(self.raw, x)
 
-    def score(self, x: np.ndarray) -> np.ndarray:
-        return sf.antisymmetric(self.calibrated, x)
+    def score(self, x: np.ndarray, blue: bool = True) -> np.ndarray:
+        """P(win) for the side whose perspective `x` is written from (blue unless blue=False)."""
+        return sf.apply_calibrator(self.calibrator, self.neutral(x), x[:, sf.FEATURE_INDEX["minute"]], blue)
+
+
+@dataclass
+class Splits:
+    fit: np.ndarray
+    stop: np.ndarray
+    calibrate: np.ndarray
+    test: np.ndarray
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -92,28 +108,30 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     table = sf.load_frames(dataset_dir)
     log(f"loaded {len(table.y)} frames in {time.time() - started:.0f}s")
-    train, calibrate, test = table.rows("train"), table.rows("calibrate"), table.rows("test")
-    if len(train) == 0 or len(calibrate) == 0 or len(test) == 0:
+    fit, stop = time_forward_holdout(table, table.rows("train"), EARLY_STOP_SHARE)
+    splits = Splits(fit, stop, table.rows("calibrate"), table.rows("test"))
+    if min(len(splits.fit), len(splits.stop), len(splits.calibrate), len(splits.test)) == 0:
         raise SystemExit("Every split (train, calibrate, test) needs minute frames")
 
     candidates: dict[str, Candidate] = {}
     timings: dict[str, float] = {}
     for family in families:
         family_started = time.time()
-        candidates[family] = fit_candidate(family, table, train, calibrate, lam=args.lam, threads=args.threads)
+        candidates[family] = fit_candidate(family, table, splits.fit, splits.stop, splits.calibrate,
+                                           lam=args.lam, threads=args.threads)
         timings[family] = round(time.time() - family_started, 1)
         log(f"fit {family} in {timings[family]}s")
 
-    evaluations = {family: evaluate(candidate, table, calibrate, test) for family, candidate in candidates.items()}
+    evaluations = {family: evaluate(candidate, table, splits) for family, candidate in candidates.items()}
     selectable = [family for family in candidates if family != "gold-baseline"] or list(candidates)
-    selected = min(selectable, key=lambda family: evaluations[family]["calibrate"]["logLoss"])
+    selected = min(selectable, key=lambda family: evaluations[family]["earlyStop"]["logLoss"])
     log(f"selected {selected}")
 
     contexts = sf.read_contexts(dataset_dir)
-    card = model_card(table, contexts, candidates, evaluations, timings, selected, args)
+    card = model_card(table, contexts, splits, candidates, evaluations, timings, selected, args)
     for family, candidate in candidates.items():
         if family == "logistic":
-            write_json(out_dir / "state-model.logistic.json", artifact(candidate, table, evaluations[family]))
+            write_json(out_dir / "state-model.logistic.json", artifact(candidate, table, splits, evaluations[family]))
     selected_candidate = candidates[selected]
     if selected == "lightgbm":
         model_path = out_dir / "state-model.lgb.txt"
@@ -124,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
             "sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),
             "bestIteration": selected_candidate.config["bestIteration"],
         }
-    write_json(out_dir / "state-model.json", artifact(selected_candidate, table, evaluations[selected]))
+    write_json(out_dir / "state-model.json", artifact(selected_candidate, table, splits, evaluations[selected]))
     write_json(out_dir / "model-card.json", card)
     print(json.dumps({
         "out": str(out_dir),
@@ -135,12 +153,34 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def fit_candidate(family: str, table: sf.FrameTable, train: np.ndarray, calibrate: np.ndarray,
-                  lam: float = 1.0, threads: int = 3, rounds: int | None = None) -> Candidate:
-    """Fit one family on `train` (plus mirror) and its minute calibrator on `calibrate`."""
-    x_train, y_train, w_train = augmented(table, train)
+def time_forward_holdout(table: sf.FrameTable, rows: np.ndarray, share: float) -> tuple[np.ndarray, np.ndarray]:
+    """Split `rows` by match into the oldest (1 - share) and the newest `share` by game creation."""
+    matches, first = np.unique(table.match[rows], return_index=True)
+    order = np.lexsort((matches, table.created[rows][first]))
+    newest = matches[order[len(matches) - int(round(len(matches) * share)):]]
+    held = np.isin(table.match[rows], newest)
+    return rows[~held], rows[held]
+
+
+def fit_candidate(family: str, table: sf.FrameTable, fit_rows: np.ndarray, stop_rows: np.ndarray,
+                  calibrate_rows: np.ndarray, lam: float = 1.0, threads: int = 3,
+                  drop: tuple[str, ...] = ()) -> Candidate:
+    """Fit one family on `fit_rows` (plus mirror), early-stop LightGBM on `stop_rows`, and fit the
+    minute calibrator on `calibrate_rows`. Features named in `drop` are held at zero."""
+    zeroed = [sf.FEATURE_INDEX[name] for name in drop]
+
+    def view(x: np.ndarray) -> np.ndarray:
+        if not zeroed:
+            return x
+        x = x.copy()
+        x[:, zeroed] = 0
+        return x
+
+    x_train, y_train = augmented(table, fit_rows)
+    x_train = view(x_train)
+    ones = np.ones(len(y_train))
     if family == "gold-baseline":
-        beta = sf.fit_logistic(gold_design(x_train), y_train, w_train, np.zeros(CALIBRATOR_DEGREE + 1))
+        beta = sf.fit_logistic(gold_design(x_train), y_train, ones, np.zeros(CALIBRATOR_DEGREE + 1))
         candidate = Candidate(family, lambda x: sf.sigmoid(gold_design(x) @ beta), sf.identity_calibrator(),
                               {"features": "teamGoldDiff/1000 x cubic(minute)", "coefficients": beta.tolist()})
     elif family == "logistic":
@@ -153,40 +193,34 @@ def fit_candidate(family: str, table: sf.FrameTable, train: np.ndarray, calibrat
         design[:, 1:] /= stds.astype(np.float32)
         penalty = np.full(design.shape[1], lam)
         penalty[0] = 0.0
-        beta = sf.fit_logistic(design, y_train, w_train, penalty)
+        beta = sf.fit_logistic(design, y_train, ones, penalty)
         bias, weights = float(beta[0]), beta[1:]
-        candidate = Candidate(family, lambda x: sf.sigmoid(bias + ((x - means) / stds) @ weights),
-                              sf.identity_calibrator(), {"lambda": lam},
+        candidate = Candidate(family, lambda x: sf.sigmoid(bias + ((view(x) - means) / stds) @ weights),
+                              sf.identity_calibrator(), {"lambda": lam, "dropped": list(drop)},
                               {"standardization": {"means": means.tolist(), "stds": stds.tolist()},
                                "weights": weights.tolist(), "bias": bias})
     elif family == "lightgbm":
         lgb = import_lightgbm()
         params = {**LIGHTGBM_PARAMS, "num_threads": threads}
-        train_set = lgb.Dataset(x_train, label=y_train, weight=w_train, feature_name=sf.FEATURE_NAMES,
-                                free_raw_data=True)
-        if rounds is None:
-            x_cal, y_cal, w_cal = augmented(table, calibrate)
-            valid = lgb.Dataset(x_cal, label=y_cal, weight=w_cal, reference=train_set)
-            booster = lgb.train(params, train_set, num_boost_round=LIGHTGBM_MAX_ROUNDS, valid_sets=[valid],
-                                callbacks=[lgb.early_stopping(LIGHTGBM_EARLY_STOP, verbose=False)])
-        else:
-            booster = lgb.train(params, train_set, num_boost_round=rounds)
+        train_set = lgb.Dataset(x_train, label=y_train, feature_name=sf.FEATURE_NAMES, free_raw_data=True)
+        x_stop, y_stop = augmented(table, stop_rows)
+        valid = lgb.Dataset(view(x_stop), label=y_stop, reference=train_set)
+        booster = lgb.train(params, train_set, num_boost_round=LIGHTGBM_MAX_ROUNDS, valid_sets=[valid],
+                            callbacks=[lgb.early_stopping(LIGHTGBM_EARLY_STOP, verbose=False)])
         best = booster.best_iteration or booster.current_iteration()
-        candidate = Candidate(family, lambda x: booster.predict(x, num_iteration=best), sf.identity_calibrator(),
-                              {"params": params, "bestIteration": int(best)}, booster=booster)
+        candidate = Candidate(family, lambda x: booster.predict(view(x), num_iteration=best), sf.identity_calibrator(),
+                              {"params": params, "bestIteration": int(best), "dropped": list(drop)}, booster=booster)
     else:
         raise SystemExit(f"Unknown family {family}")
-    raw_cal = candidate.raw(table.x[calibrate])
-    candidate.calibrator = sf.fit_calibrator(raw_cal, table.minute[calibrate], table.y[calibrate],
-                                             table.weight[calibrate], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA)
+    del x_train
+    candidate.calibrator = sf.fit_calibrator(candidate.neutral(table.x[calibrate_rows]), table.minute[calibrate_rows],
+                                             table.y[calibrate_rows], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA)
     return candidate
 
 
-def augmented(table: sf.FrameTable, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def augmented(table: sf.FrameTable, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     x = table.x[rows]
-    return (np.concatenate([x, sf.swap_features(x)]),
-            np.concatenate([table.y[rows], 1 - table.y[rows]]),
-            np.concatenate([table.weight[rows], table.weight[rows]]))
+    return np.concatenate([x, sf.swap_features(x)]), np.concatenate([table.y[rows], 1 - table.y[rows]])
 
 
 def gold_design(x: np.ndarray) -> np.ndarray:
@@ -194,12 +228,13 @@ def gold_design(x: np.ndarray) -> np.ndarray:
     return sf.minute_basis(x[:, sf.FEATURE_INDEX["minute"]], CALIBRATOR_DEGREE) * gold[:, None]
 
 
-def evaluate(candidate: Candidate, table: sf.FrameTable, calibrate: np.ndarray, test: np.ndarray) -> dict:
+def evaluate(candidate: Candidate, table: sf.FrameTable, splits: Splits) -> dict:
     gold = table.x[:, sf.FEATURE_INDEX["teamGoldDiff"]]
-    p_cal = candidate.score(table.x[calibrate])
-    p_test = candidate.score(table.x[test])
+    test = splits.test
     x_test = table.x[test]
-    antisymmetry = float(np.max(np.abs(p_test + candidate.score(sf.swap_features(x_test)) - 1)))
+    p_test = candidate.score(x_test)
+    red_view = candidate.score(sf.swap_features(x_test), blue=False)
+    antisymmetry = float(np.max(np.abs(p_test + red_view - 1)))
     sample = x_test[np.random.default_rng(11).choice(len(x_test), size=min(BOUNDARY_SAMPLE, len(x_test)), replace=False)]
     boundary = 0.0
     for left, right in BOUNDARY_PAIRS:
@@ -207,17 +242,63 @@ def evaluate(candidate: Candidate, table: sf.FrameTable, calibrate: np.ndarray, 
         shifted_left[:, sf.FEATURE_INDEX["minute"]] = left
         shifted_right[:, sf.FEATURE_INDEX["minute"]] = right
         boundary = max(boundary, float(np.max(np.abs(candidate.score(shifted_right) - candidate.score(shifted_left)))))
+    y_test, minute_test, match_test = table.y[test], table.minute[test], table.match[test]
+    buckets = sf.minute_bucket(minute_test)
     return {
-        "calibrate": sf.summarize(table.y[calibrate], p_cal, table.weight[calibrate]),
-        "test": sf.calibration_slices(table.y[test], p_test, table.weight[test], table.minute[test], gold[test]),
-        "reliability": sf.reliability_table(table.y[test], p_test, table.weight[test], table.match[test]),
+        "earlyStop": sf.summarize(table.y[splits.stop], candidate.score(table.x[splits.stop])),
+        "calibrate": sf.summarize(table.y[splits.calibrate], candidate.score(table.x[splits.calibrate])),
+        "test": sf.calibration_slices(y_test, p_test, minute_test, gold[test]),
+        "reliability": sf.reliability_table(y_test, p_test, match_test),
+        "reliabilityByMinute": [
+            {"bucket": label, "bins": sf.reliability_table(y_test[buckets == i], p_test[buckets == i], match_test[buckets == i])}
+            for i, label in enumerate(sf.MINUTE_BUCKETS) if np.any(buckets == i)
+        ],
+        "sides": side_calibration(y_test, p_test, minute_test, match_test),
+        "evenState": [
+            {"minute": m, "blue": float(sf.apply_calibrator(candidate.calibrator, np.array([0.5]), np.array([m]))[0])}
+            for m in EVEN_STATE_MINUTES
+        ],
         "maxAntisymmetryError": antisymmetry,
         "maxMinuteBoundaryJump": boundary,
         "_testPredictions": p_test,
     }
 
 
-def artifact(candidate: Candidate, table: sf.FrameTable, evaluation: dict) -> dict:
+def side_calibration(y: np.ndarray, p: np.ndarray, minute: np.ndarray, match: np.ndarray,
+                     replicates: int = 1000) -> list[dict]:
+    """Calibration-in-the-large from each side's perspective, overall and by minute bucket, with
+    match-clustered 95% intervals on observed minus predicted."""
+    _, cluster = np.unique(match, return_inverse=True)
+    clusters = int(cluster.max()) + 1
+    draws = np.random.default_rng(13).poisson(1.0, size=(replicates, clusters)).astype(np.float64)
+    buckets = sf.minute_bucket(minute)
+
+    def gap(mask: np.ndarray, outcome: np.ndarray, predicted: np.ndarray) -> dict:
+        frames = np.bincount(cluster[mask], minlength=clusters)
+        residual = np.bincount(cluster[mask], weights=outcome[mask] - predicted[mask], minlength=clusters)
+        boot = (draws @ residual) / np.maximum(draws @ frames, 1e-12)
+        return {
+            "meanPredicted": float(predicted[mask].mean()),
+            "observed": float(outcome[mask].mean()),
+            "gapLow": float(np.quantile(boot, 0.025)),
+            "gapHigh": float(np.quantile(boot, 0.975)),
+            "ece": sf.summarize(outcome[mask], predicted[mask])["ece"],
+            "frames": int(mask.sum()),
+        }
+
+    rows = []
+    for side, outcome, predicted in (("blue", y.astype(np.float64), p), ("red", 1.0 - y, 1.0 - p)):
+        everything = np.ones(len(y), dtype=bool)
+        rows.append({
+            "side": side,
+            **gap(everything, outcome, predicted),
+            "byMinute": [{"bucket": label, **gap(buckets == i, outcome, predicted)}
+                         for i, label in enumerate(sf.MINUTE_BUCKETS) if np.any(buckets == i)],
+        })
+    return rows
+
+
+def artifact(candidate: Candidate, table: sf.FrameTable, splits: Splits, evaluation: dict) -> dict:
     family = "regularized-logistic-v1" if candidate.family == "logistic" else (
         "gbdt-json-v1" if candidate.family == "lightgbm" else "gold-baseline-v1")
     config = {key: value for key, value in candidate.config.items() if key != "coefficients"}
@@ -241,32 +322,31 @@ def artifact(candidate: Candidate, table: sf.FrameTable, evaluation: dict) -> di
             "slices": test["slices"],
             "maxAntisymmetryError": evaluation["maxAntisymmetryError"],
             "maxMinuteBoundaryJump": evaluation["maxMinuteBoundaryJump"],
-            "trainMatchCount": int(len(np.unique(table.match[table.rows("train")]))),
-            "calibrateMatchCount": int(len(np.unique(table.match[table.rows("calibrate")]))),
-            "testMatchCount": int(len(np.unique(table.match[table.rows("test")]))),
+            "trainMatchCount": int(len(np.unique(table.match[np.concatenate([splits.fit, splits.stop])]))),
+            "calibrateMatchCount": int(len(np.unique(table.match[splits.calibrate]))),
+            "testMatchCount": int(len(np.unique(table.match[splits.test]))),
         },
     }
 
 
-def model_card(table: sf.FrameTable, contexts: list[dict], candidates: dict[str, Candidate], evaluations: dict,
-               timings: dict, selected: str, args: argparse.Namespace) -> dict:
-    created = {context["matchId"]: context["gameCreation"] for context in contexts}
-    splits = {}
-    for name in ("train", "calibrate", "test"):
-        rows = table.rows(name)
+def model_card(table: sf.FrameTable, contexts: list[dict], splits: Splits, candidates: dict[str, Candidate],
+               evaluations: dict, timings: dict, selected: str, args: argparse.Namespace) -> dict:
+    summaries = {}
+    for name, rows in (("train", splits.fit), ("earlyStop", splits.stop), ("calibrate", splits.calibrate),
+                       ("test", splits.test)):
         ids = np.unique(table.match[rows])
-        times = [created[table.match_ids[i]] for i in ids if table.match_ids[i] in created]
-        splits[name] = {
+        created = table.created[rows]
+        summaries[name] = {
             "matches": int(len(ids)),
             "frames": int(len(rows)),
-            "firstGameCreation": int(min(times)) if times else None,
-            "lastGameCreation": int(max(times)) if times else None,
+            "firstGameCreation": int(created.min()) if len(rows) else None,
+            "lastGameCreation": int(created.max()) if len(rows) else None,
         }
     in_patch = [context for context in contexts if context["split"] != "out_of_patch"]
     covered = sum(1 for context in in_patch if context["observedLobbyRank"]["lobbyRankCoverage"] > 0)
-    test_rows = table.rows("test")
     baseline_ll = evaluations.get("gold-baseline", {}).get("test", {}).get("overall", {}).get("logLoss")
-    paired = paired_logloss_gain(table, test_rows, evaluations, selected) if "gold-baseline" in evaluations else None
+    paired = paired_logloss_gain(table, splits.test, evaluations, selected) if "gold-baseline" in evaluations else None
+    polls = table.manifest.get("rankPolls")
     return {
         "schemaVersion": MODEL_CARD_VERSION,
         "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -275,27 +355,29 @@ def model_card(table: sf.FrameTable, contexts: list[dict], candidates: dict[str,
         "patch": table.manifest["patch"],
         "datasetSchemaVersion": table.manifest["schemaVersion"],
         "datasetFramesSha256": table.manifest["files"]["minuteFramesSha256"],
-        "splitMethod": "time-forward by gameCreation, grouped by match: 65% train / 15% calibrate / 20% test",
-        "weighting": "each match weighs 1 in total (inverse match length per frame)",
-        "splits": splits,
+        "scope": scope(table, in_patch, polls),
+        "splitMethod": "time-forward by gameCreation, grouped by match: 65% train (its newest "
+                       f"{EARLY_STOP_SHARE:.0%} early-stops and picks the model) / 15% calibrate / 20% test",
+        "weighting": "every minute frame counts once; no weight depends on game length or outcome",
+        "splits": summaries,
         "outOfPatchMatches": table.manifest["matchCountsBySplit"]["out_of_patch"],
         "lobbyRank": {
             "status": "missing-not-used",
             "matchesWithAnyObservedRank": covered,
             "inPatchMatches": len(in_patch),
-            "note": "Apex rank polls began 2026-12-05; most archived games predate them, so lobby rank is not a model feature.",
+            "pollsFrom": polls["firstCapturedAt"] if polls else None,
+            "pollsTo": polls["lastCapturedAt"] if polls else None,
+            "note": "Most archived games predate the first rank poll, so lobby rank is not a model feature.",
         },
         "selected": selected,
-        "selectionRule": "lowest calibrate-split log loss among non-baseline candidates; test split only scored",
+        "selectionRule": "lowest early-stop-split log loss among non-baseline candidates; calibrate split only "
+                         "fits the calibrator; test split only scored",
+        "sideTerm": "calibrator intercept by minute, added for blue and subtracted for red",
         "candidates": {
             family: {
                 "config": candidates[family].config,
                 "fitSeconds": timings[family],
-                "calibrate": evaluations[family]["calibrate"],
-                "test": evaluations[family]["test"],
-                "reliability": evaluations[family]["reliability"],
-                "maxAntisymmetryError": evaluations[family]["maxAntisymmetryError"],
-                "maxMinuteBoundaryJump": evaluations[family]["maxMinuteBoundaryJump"],
+                **{key: value for key, value in evaluations[family].items() if not key.startswith("_")},
             }
             for family in candidates
         },
@@ -307,11 +389,31 @@ def model_card(table: sf.FrameTable, contexts: list[dict], candidates: dict[str,
     }
 
 
+def scope(table: sf.FrameTable, in_patch: list[dict], polls: dict | None) -> dict:
+    """Facts that bound who the results describe, computed from the dataset."""
+    created = [context["gameCreation"] for context in in_patch]
+    skipped = table.manifest.get("skippedArchives", {})
+    return {
+        "queue": "Ranked Solo/Duo (queue 420) on Summoner's Rift",
+        "firstGameCreation": min(created) if created else None,
+        "lastGameCreation": max(created) if created else None,
+        "inPatchMatches": len(in_patch),
+        "seedTiers": sorted(polls["playersByTier"]) if polls else [],
+        "seedPlayers": polls["players"] if polls else 0,
+        "masterMinLp": polls["masterMinLp"] if polls else None,
+        "excludedRemakes": int(skipped.get("remake", 0)),
+        "exclusionRule": "Remakes and early surrenders (games under 5:00) are excluded; every longer game is kept.",
+        "samplingNote": "Matches come from the histories of players on the apex ladders, so frequent players and "
+                        "all-apex lobbies are over-represented.",
+        "generalization": "Results describe this population and patch. They do not carry over to other ranks, "
+                          "regions, patches or pro play.",
+    }
+
+
 def paired_logloss_gain(table: sf.FrameTable, rows: np.ndarray, evaluations: dict, selected: str,
-                        replicates: int = 400) -> dict:
+                        replicates: int = 1000) -> dict:
     """Test log-loss reduction of the selected model over the gold baseline, match-clustered bootstrap CI."""
     y = table.y[rows].astype(np.float64)
-    w = table.weight[rows].astype(np.float64)
 
     def frame_loss(p: np.ndarray) -> np.ndarray:
         p = np.clip(p, sf.PROB_EPS, 1 - sf.PROB_EPS)
@@ -319,11 +421,11 @@ def paired_logloss_gain(table: sf.FrameTable, rows: np.ndarray, evaluations: dic
 
     gain = frame_loss(evaluations["gold-baseline"]["_testPredictions"]) - frame_loss(evaluations[selected]["_testPredictions"])
     _, cluster = np.unique(table.match[rows], return_inverse=True)
-    per_match_gain = np.bincount(cluster, weights=w * gain)
-    per_match_weight = np.bincount(cluster, weights=w)
+    per_match_gain = np.bincount(cluster, weights=gain)
+    per_match_frames = np.bincount(cluster).astype(np.float64)
     draws = np.random.default_rng(5).poisson(1.0, size=(replicates, len(per_match_gain)))
-    boot = (draws @ per_match_gain) / np.maximum(draws @ per_match_weight, 1e-12)
-    estimate = float(per_match_gain.sum() / per_match_weight.sum())
+    boot = (draws @ per_match_gain) / np.maximum(draws @ per_match_frames, 1e-12)
+    estimate = float(per_match_gain.sum() / per_match_frames.sum())
     baseline = evaluations["gold-baseline"]["test"]["overall"]["logLoss"]
     return {
         "logLossReduction": estimate,
