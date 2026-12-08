@@ -1,0 +1,365 @@
+"""Offline tests for the stratified collector. Run: python3 -B -m unittest discover -s tools/collect"""
+from __future__ import annotations
+
+import collections
+import gzip
+import json
+import pathlib
+import random
+import sys
+import tempfile
+import time
+import unittest
+import urllib.parse
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import collector  # noqa: E402
+import sampling  # noqa: E402
+from sampling import FORWARD, RETROSPECTIVE, STRATA, Window  # noqa: E402
+
+HOUR = collector.HOUR_MS
+
+
+class Allocation(unittest.TestCase):
+    def test_every_tier_gets_an_equal_share(self):
+        by_tier = collections.defaultdict(float)
+        for stratum in STRATA:
+            by_tier[stratum.tier] += stratum.weight
+        self.assertEqual(set(by_tier), set(sampling.TIERS))
+        for share in by_tier.values():
+            self.assertAlmostEqual(share, 1 / len(sampling.TIERS))
+
+    def test_enrollment_reaches_every_tier_early_and_balances_tiers(self):
+        stats: dict = {}
+        tiers = []
+        for _ in range(400):
+            stratum = sampling.next_stratum(stats)
+            stats.setdefault(stratum.key, {"seedsEnrolled": 0})["seedsEnrolled"] += 1
+            tiers.append(stratum.tier)
+        self.assertEqual(set(tiers[:40]), set(sampling.TIERS))
+        counts = collections.Counter(tiers)
+        self.assertLessEqual(max(counts.values()) - min(counts.values()), 4)
+
+    def test_low_yield_stratum_gets_more_seeds(self):
+        # Challenger seeds share most games with each other, so each seed adds few new matches.
+        stats = {s.key: {"seedsEnrolled": 100, "seedsPolled": 100, "forwardDiscoveries": 200} for s in STRATA}
+        stats["CHALLENGER"] = {"seedsEnrolled": 100, "seedsPolled": 100, "forwardDiscoveries": 40}
+        self.assertEqual(sampling.next_stratum(stats).key, "CHALLENGER")
+        self.assertNotEqual(sampling.next_stratum(stats, exclude={"CHALLENGER"}).key, "CHALLENGER")
+
+    def test_outstanding_seeds_count_at_the_observed_yield(self):
+        stats = {"seedsEnrolled": 30, "seedsPolled": 10, "forwardDiscoveries": 10}
+        expected_yield = (10 + sampling.PRIOR_YIELD * sampling.PRIOR_WEIGHT) / (10 + sampling.PRIOR_WEIGHT)
+        self.assertAlmostEqual(sampling.expected_forward_matches(stats), 10 + 20 * expected_yield)
+        # A stratum whose seeds found nothing still counts outstanding seeds at the floor yield.
+        dry = {"seedsEnrolled": 1005, "seedsPolled": 1000, "forwardDiscoveries": 0}
+        self.assertAlmostEqual(sampling.expected_forward_matches(dry), 5 * sampling.YIELD_FLOOR)
+
+
+class Pages(unittest.TestCase):
+    def test_probing_finds_the_last_page_then_samples_uniformly(self):
+        last_page = 37
+        bound: dict = {"lo": 0, "hi": None}
+        rng = random.Random(1)
+        probes = 0
+        while True:
+            page, how = sampling.choose_page(bound, rng)
+            if how == "uniform":
+                break
+            probes += 1
+            bound = sampling.update_page_bound(bound, page, 205 if page <= last_page else 0)
+        self.assertEqual(bound, {"lo": last_page, "hi": last_page + 1})
+        self.assertLess(probes, 15)
+        pages = {sampling.choose_page(bound, rng)[0] for _ in range(2000)}
+        self.assertEqual(min(pages), 1)
+        self.assertLessEqual(max(pages), last_page + 1)
+
+    def test_shrinking_and_growing_populations_move_the_bound(self):
+        self.assertEqual(sampling.update_page_bound({"lo": 10, "hi": 11}, 8, 0), {"lo": 7, "hi": 8})
+        self.assertEqual(sampling.update_page_bound({"lo": 10, "hi": 11}, 11, 5), {"lo": 11, "hi": None})
+
+    def test_empty_division_keeps_probing_page_one(self):
+        self.assertEqual(sampling.choose_page({"lo": 0, "hi": 1}, random.Random(0)), (1, "probe"))
+
+    def test_seed_sampling_skips_inactive_and_missing_puuids(self):
+        entries = [{"puuid": "a"}, {"puuid": "b", "inactive": True}, {"puuid": ""}, {}, "bad", {"puuid": "c"}]
+        self.assertEqual({e["puuid"] for e in sampling.sample_seeds(entries, 10, random.Random(0))}, {"a", "c"})
+
+
+class Windows(unittest.TestCase):
+    snapshot = 1_765_000_000_123
+
+    def test_forward_window_holds_only_games_created_after_the_snapshot(self):
+        window = sampling.forward_window(self.snapshot, 24 * HOUR)
+        self.assertEqual(window.regime, FORWARD)
+        self.assertFalse(window.contains(self.snapshot))
+        self.assertFalse(window.contains(self.snapshot - 60_000))
+        self.assertTrue(window.contains(self.snapshot + 1))
+        self.assertFalse(window.contains(self.snapshot + 24 * HOUR))
+        query = window.ids_query(100)
+        self.assertGreaterEqual(query["startTime"] * 1000, self.snapshot)
+        self.assertEqual(query["queue"], 420)
+
+    def test_retrospective_window_has_its_own_regime(self):
+        window = sampling.retrospective_window(self.snapshot, 24 * HOUR)
+        self.assertEqual(window.regime, RETROSPECTIVE)
+        self.assertNotEqual(window.regime, FORWARD)
+        self.assertTrue(window.contains(self.snapshot - 1))
+        self.assertFalse(window.contains(self.snapshot))
+        self.assertEqual(Window.from_json(window.to_json()), window)
+
+    def test_match_validation(self):
+        match = {"info": {"queueId": 420, "mapId": 11, "participants": [{}] * 10, "gameCreation": 5}}
+        timeline = {"info": {"frames": [{}]}}
+        self.assertIsNone(sampling.match_rejection(match, timeline))
+        self.assertEqual(sampling.match_rejection({"info": {**match["info"], "queueId": 440}}, timeline), "wrong_queue")
+        self.assertEqual(sampling.match_rejection(match, {"info": {"frames": []}}), "missing_timeline_frames")
+        self.assertEqual(sampling.match_rejection({"info": {**match["info"], "gameCreation": True}}, timeline),
+                         "missing_game_creation")
+
+    def test_routing(self):
+        self.assertEqual(sampling.routing_for("na1"), "AMERICAS")
+        self.assertEqual(sampling.routing_for("EUW1"), "EUROPE")
+        with self.assertRaises(ValueError):
+            sampling.routing_for("XX9")
+
+
+def seed(puuid: str, stratum: str = "GOLD_IV") -> dict:
+    tier = stratum.split("_")[0]
+    return {"puuid": puuid, "stratum": stratum, "tier": tier, "division": "IV", "rankPoll": "p.json.gz",
+            "snapshotReceivedAt": "2026-12-08T00:00:00.000Z", "pageSelection": "uniform_page_3"}
+
+
+class Dedupe(unittest.TestCase):
+    def test_merges_seeds_and_skips_archived_and_repeated_ids(self):
+        pending: list = []
+        forward = Window(FORWARD, 100, 200)
+        retro = Window(RETROSPECTIVE, 0, 100)
+        new, archived = collector.merge_discoveries(
+            ["NA1_1", "NA1_2", "NA1_2", "NA1_old", None], collector.attribution_for(seed("a"), retro),
+            {"NA1_old"}, pending, "t")
+        self.assertEqual((new, archived), (["NA1_1", "NA1_2"], ["NA1_old"]))
+        new, _ = collector.merge_discoveries(["NA1_2", "NA1_3"], collector.attribution_for(seed("b", "IRON_I"), forward),
+                                             set(), pending, "t")
+        self.assertEqual(new, ["NA1_3"])
+        self.assertEqual([item["matchId"] for item in pending], ["NA1_1", "NA1_2", "NA1_3"])
+        self.assertEqual(len(pending[1]["attributions"]), 2)
+        self.assertEqual(collector.item_regime(pending[1]), FORWARD)
+        # The same seed and window reporting the same ID again adds nothing.
+        collector.merge_discoveries(["NA1_2"], collector.attribution_for(seed("b", "IRON_I"), forward), set(), pending, "t")
+        self.assertEqual(len(pending[1]["attributions"]), 2)
+
+    def test_resolution_prefers_forward_and_drops_windows_that_miss_the_game(self):
+        item = {"attributions": [
+            collector.attribution_for(seed("a"), Window(RETROSPECTIVE, 0, 100)),
+            collector.attribution_for(seed("b"), Window(FORWARD, 50, 200)),
+        ]}
+        self.assertEqual([a["regime"] for a in collector.resolve_attributions(item, 60)], [FORWARD, RETROSPECTIVE])
+        self.assertEqual([a["regime"] for a in collector.resolve_attributions(item, 10)], [RETROSPECTIVE])
+        self.assertEqual(collector.resolve_attributions(item, 500), [])
+
+    def test_pending_order_favors_the_least_collected_stratum(self):
+        strata = {s.key: collector.empty_stratum_stats() for s in STRATA}
+        strata["GOLD_IV"]["archived"][RETROSPECTIVE] = 3
+        pending: list = []
+        collector.merge_discoveries(["g"], collector.attribution_for(seed("a"), Window(RETROSPECTIVE, 0, 1)), set(), pending, "t")
+        collector.merge_discoveries(["i"], collector.attribution_for(seed("b", "IRON_I"), Window(RETROSPECTIVE, 0, 1)),
+                                    set(), pending, "t")
+        self.assertEqual(collector.next_pending_index(pending, strata, RETROSPECTIVE), 1)
+        self.assertIsNone(collector.next_pending_index(pending, strata, FORWARD))
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def __call__(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def scripted(responses: list):
+    calls: list[str] = []
+
+    def transport(url, headers):
+        calls.append(url)
+        assert headers.get("X-Riot-Token") == "k"
+        status, extra, body = responses.pop(0)
+        return status, extra, json.dumps(body).encode()
+
+    return transport, calls
+
+
+class Http(unittest.TestCase):
+    def test_retry_delay(self):
+        self.assertEqual(collector.retry_delay(429, "7", 0), 7.25)
+        self.assertEqual(collector.retry_delay(429, None, 1), 4.0)
+        self.assertEqual(collector.retry_delay(429, "soon", 0), 2.0)
+        self.assertEqual(collector.retry_delay(503, None, 0), 1.5)
+        self.assertEqual(collector.retry_delay(0, None, 10), 60.0)
+        self.assertIsNone(collector.retry_delay(400, None, 0))
+
+    def test_limiter_wait(self):
+        limits = ((2, 1.0), (3, 10.0))
+        self.assertEqual(collector.limiter_wait([], 5.0, limits), 0.0)
+        self.assertAlmostEqual(collector.limiter_wait([4.5, 4.9], 5.0, limits), 0.5)
+        self.assertAlmostEqual(collector.limiter_wait([1.0, 3.0, 4.5], 5.0, limits), 6.0)
+
+    def test_429_waits_for_retry_after_then_succeeds(self):
+        clock = FakeClock()
+        transport, calls = scripted([(429, {"retry-after": "3"}, {}), (200, {}, ["NA1_1"])])
+        client = collector.RiotClient("k", transport, clock, clock.sleep, limits=((100, 1.0),))
+        body, _ = client.get("https://americas.api.riotgames.com/x")
+        self.assertEqual(body, ["NA1_1"])
+        self.assertEqual(len(calls), 2)
+        self.assertGreaterEqual(sum(clock.slept), 3.25)
+        self.assertEqual(client.rate_limited["americas.api.riotgames.com"], 1)
+        self.assertEqual(client.requests["americas.api.riotgames.com"], 2)
+
+    def test_rate_limit_spaces_requests_per_host(self):
+        clock = FakeClock()
+        transport, _ = scripted([(200, {}, {})] * 4)
+        client = collector.RiotClient("k", transport, clock, clock.sleep, limits=((2, 10.0),))
+        client.get("https://na1.api.riotgames.com/a")
+        client.get("https://na1.api.riotgames.com/a")
+        client.get("https://americas.api.riotgames.com/a")
+        self.assertEqual(clock.slept, [])
+        client.get("https://na1.api.riotgames.com/a")
+        self.assertAlmostEqual(sum(clock.slept), 10.0)
+
+    def test_401_and_403_raise_key_expired_without_retry(self):
+        for status in (401, 403):
+            transport, calls = scripted([(status, {}, {})])
+            client = collector.RiotClient("k", transport, FakeClock(), lambda s: None)
+            with self.assertRaises(collector.KeyExpiredError):
+                client.get("https://na1.api.riotgames.com/x")
+            self.assertEqual(len(calls), 1)
+
+    def test_404_returns_none_and_400_raises(self):
+        transport, _ = scripted([(404, {}, {}), (400, {}, {})])
+        client = collector.RiotClient("k", transport, FakeClock(), lambda s: None)
+        self.assertIsNone(client.get("https://na1.api.riotgames.com/x"))
+        with self.assertRaises(collector.RiotHTTPError):
+            client.get("https://na1.api.riotgames.com/x?api_key=secret")
+
+    def test_key_expiry_alerts_once_per_key(self):
+        sent = []
+        config = make_config(pathlib.Path("/nonexistent"))
+        state = {"lastKeyExpiredAlertKeyHash": None}
+        alert = lambda *args: sent.append(args) or True  # noqa: E731
+        for _ in range(2):
+            collector.pause_for_key_expiry(config, state, collector.KeyExpiredError("HTTP 401"), "abc", alert)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(state["status"], "paused_key_expired")
+        collector.pause_for_key_expiry(config, state, collector.KeyExpiredError("HTTP 401"), "def", alert)
+        self.assertEqual(len(sent), 2)
+
+    def test_discord_alert_keeps_the_existing_payload_shape(self):
+        payload = collector.build_discord_alert("key_expired", make_config(pathlib.Path("/x")), {}, "detail", "123")
+        self.assertTrue(payload["content"].startswith("<@123>"))
+        self.assertEqual(payload["allowed_mentions"], {"parse": [], "users": ["123"]})
+        self.assertEqual({f["name"] for f in payload["embeds"][0]["fields"]} >= {"Platform", "Next Step"}, True)
+
+
+class Archives(unittest.TestCase):
+    def test_match_envelope_is_byte_identical_on_retry(self):
+        first = collector.match_archive_bytes({"a": 1}, {"b": 2})
+        self.assertEqual(first, collector.match_archive_bytes({"a": 1}, {"b": 2}))
+        self.assertEqual(json.loads(gzip.decompress(first)),
+                         {"schemaVersion": "riot-match-timeline-v1", "match": {"a": 1}, "timeline": {"b": 2}})
+
+
+def make_config(root: pathlib.Path, **changes) -> collector.Config:
+    base = dict(
+        platform="NA1", routing="AMERICAS", out_root=root, env_file=None, max_matches=0, max_requests=0,
+        max_disk_bytes=1 << 30, offload_host="", offload_path="", offload_every_matches=100,
+        forward_window_ms=24 * HOUR, forward_checks_ms=(0,), retro_window_ms=24 * HOUR, retro_per_seed=5,
+        retro_queue_target=1000, seeds_per_page=1, max_active_seeds=1, apex_refresh_ms=3 * HOUR,
+        sync_static=False, discord_config=pathlib.Path("/nonexistent"),
+    )
+    base.update(changes)
+    return collector.Config(**base)
+
+
+class FakeRiot:
+    """Answers league, ids and match requests. Game times are relative to the league snapshot."""
+
+    def __init__(self, games: dict[str, int]) -> None:
+        self.games = games
+        self.snapshot_ms: int | None = None
+        self.calls: list[str] = []
+
+    def __call__(self, url, headers):
+        self.calls.append(url)
+        parsed = urllib.parse.urlsplit(url)
+        query = dict(urllib.parse.parse_qsl(parsed.query))
+        path = parsed.path
+        if "/league/v4/" in path:
+            self.snapshot_ms = int(time.time() * 1000)
+            entries = [{"puuid": "p1", "rank": "I", "leaguePoints": 10, "wins": 1, "losses": 1,
+                        "queueType": "RANKED_SOLO_5x5", "tier": "IRON"}]
+            body = {"queue": "RANKED_SOLO_5x5", "tier": "MASTER", "entries": entries} if "leagues" in path else entries
+            return 200, {}, json.dumps(body).encode()
+        if path.endswith("/ids"):
+            start, end = int(query["startTime"]) * 1000, int(query["endTime"]) * 1000
+            ids = [m for m, offset in self.games.items() if start <= self.snapshot_ms + offset < end]
+            return 200, {}, json.dumps(ids[: int(query["count"])]).encode()
+        match_id = path.split("/")[5]
+        created = self.snapshot_ms + self.games[match_id]
+        if path.endswith("/timeline"):
+            return 200, {}, json.dumps({"info": {"frames": [{}]}}).encode()
+        info = {"queueId": 420, "mapId": 11, "participants": [{}] * 10, "gameCreation": created}
+        return 200, {}, json.dumps({"metadata": {"matchId": match_id}, "info": info}).encode()
+
+
+class CollectorFlow(unittest.TestCase):
+    def test_seed_snapshot_precedes_forward_matches_and_samples_are_labelled(self):
+        games = {"NA1_before": -2 * HOUR, "NA1_after": 2_000}
+        riot = FakeRiot(games)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            # One seed and a queue target of one, so step() drains the queue instead of enrolling again.
+            config = make_config(root, retro_queue_target=0)
+            archive = collector.Archive(config)
+            state = collector.new_state(config)
+            client = collector.RiotClient("k", riot, limits=((1000, 1.0),))
+            run = collector.Collector(config, client, archive, state, random.Random(0))
+            run.enroll()
+            polls = list((root / "rank-polls").glob("*.json.gz"))
+            self.assertEqual(len(polls), 1)
+            poll = json.loads(gzip.decompress(polls[0].read_bytes()))
+            self.assertEqual(poll["schemaVersion"], "riot-rank-poll-v1")
+            snapshot_ms = collector.iso_ms(poll["pages"][0]["receivedAt"])
+            riot.snapshot_ms = snapshot_ms
+            stratum = state["seeds"][0]["stratum"]
+            for _ in range(10):
+                if not (state["seeds"] or state["pending"]):
+                    break
+                self.assertTrue(run.step())
+            self.assertEqual((state["seeds"], state["pending"]), ([], []))
+            rows = [json.loads(line) for p in (root / "samples").glob("*.jsonl") for line in p.read_text().splitlines()]
+            by_match = {row["matchId"]: row for row in rows if row["kind"] == "archive"}
+            self.assertEqual(by_match["NA1_before"]["regime"], RETROSPECTIVE)
+            self.assertEqual(by_match["NA1_after"]["regime"], FORWARD)
+            self.assertGreater(by_match["NA1_after"]["gameCreation"], snapshot_ms)
+            self.assertEqual(by_match["NA1_after"]["rankPoll"], polls[0].name)
+            self.assertEqual({row["stratum"] for row in by_match.values()}, {stratum})
+            self.assertEqual(state["strata"][stratum]["seedsPolled"], 1)
+            self.assertEqual(sorted(p.name for p in (root / "matches").iterdir()),
+                             ["NA1_after.json.gz", "NA1_before.json.gz"])
+            self.assertEqual((root / "seen_matches.txt").read_text().split(), ["NA1_after", "NA1_before"])  # forward first
+            # A second seed finding the same games fetches nothing new.
+            fetched = sum("/matches/NA1_" in url for url in riot.calls)
+            collector.merge_discoveries(list(games), collector.attribution_for(seed("z"), Window(FORWARD, 0, 1)),
+                                        run.known, state["pending"], "t")
+            self.assertEqual(state["pending"], [])
+            self.assertEqual(fetched, 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
