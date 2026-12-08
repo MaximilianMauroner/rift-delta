@@ -40,7 +40,7 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
 
   return (
     <>
-      <Panel>
+      <Panel className="pool-account">
         <PanelHeader
           title={`${report.account.gameName}#${report.account.tagLine}`}
           description={`${report.account.platform} · ranked solo queue · loaded ${formatDateTime(report.fetchedAt)}`}

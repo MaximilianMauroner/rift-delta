@@ -1,10 +1,15 @@
+/* Personal pool report in the Matchday system. The account leads the page.
+   Personal results and population estimates keep their own labels, and no
+   status here takes blue or red: "Covered" states a sample size, not an edge.
+   Gold marks the opponents the reader chose. */
+
 .pool-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: 16px;
+  gap: 36px;
   min-width: 0;
-  padding: 12px var(--page-x) 8px;
+  padding: 8px var(--page-x);
 }
 
 .pool-form {
@@ -18,13 +23,16 @@
   display: grid;
   gap: 4px;
   color: var(--muted);
-  font-size: var(--type-xs);
-  font-weight: 600;
+  font-size: var(--type-sm);
 }
 
 .pool-field-id {
   flex: 1 1 260px;
   max-width: 360px;
+}
+
+.pool-form :is(input, select) {
+  background: var(--ground);
 }
 
 .pool-form-error {
@@ -35,83 +43,112 @@
 
 .pool-progress {
   display: grid;
-  gap: 6px;
+  gap: 8px;
+  padding: 14px;
+  background: var(--surface);
   color: var(--text);
   font-size: var(--type-sm);
 }
 
 .pool-progress progress {
   width: min(100%, 420px);
-  height: 6px;
-  accent-color: var(--focus);
+  height: 8px;
+  border: 0;
+  background: var(--raised);
+  accent-color: var(--text);
+}
+
+.pool-progress progress::-webkit-progress-bar {
+  background: var(--raised);
+}
+
+.pool-progress progress::-webkit-progress-value {
+  background: var(--text);
+}
+
+.pool-progress progress::-moz-progress-bar {
+  background: var(--text);
 }
 
 .pool-progress-note,
 .pool-footnote {
+  max-width: 96ch;
   margin: 0;
   color: var(--muted);
-  font-size: var(--type-xs);
+  font-size: var(--type-sm);
   line-height: 1.45;
 }
 
 .pool-callout {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
   margin: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+  padding: 10px 14px;
+  box-shadow: inset 0 0 0 1px var(--muted);
   color: var(--text);
   font-size: var(--type-sm);
   line-height: 1.45;
 }
 
-.pool-callout[data-tone='warning'] svg {
+.pool-callout svg {
   flex: none;
   margin-top: 2px;
-  color: var(--warn);
+}
+
+/* The loaded account: its Riot ID in display type, then the numbers. */
+.pool-account .md-panel-title {
+  font-size: clamp(1.75rem, 3.6vw, 2.75rem);
+  font-stretch: 118%;
+  letter-spacing: 0;
+  line-height: 1;
+  overflow-wrap: anywhere;
+  text-transform: none;
 }
 
 .pool-summary {
   display: grid;
-  gap: 10px;
+  gap: 12px;
 }
 
 .pool-stats {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px 24px;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 14px 32px;
   margin: 0;
 }
 
 .pool-stat {
   display: grid;
+  align-content: start;
   gap: 2px;
 }
 
 .pool-stat dt {
   color: var(--muted);
-  font-size: var(--type-xs);
-  font-weight: 600;
+  font-size: var(--type-sm);
 }
 
 .pool-stat dd {
   margin: 0;
   color: var(--text);
-  font-size: var(--type-lg, 1.125rem);
-  font-weight: 600;
+  font-size: 1.75rem;
+  font-stretch: var(--num-stretch);
+  font-weight: 800;
+  line-height: 1.1;
 }
 
 .pool-stat dd.ch-subline {
-  font-size: var(--type-xs);
+  font-size: var(--type-sm);
+  font-stretch: 98%;
   font-weight: 400;
+  line-height: 1.35;
+  white-space: normal;
 }
 
 .pool-population {
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
 
 .pool-population-head {
@@ -125,45 +162,67 @@
 
 .pool-population-head strong {
   color: var(--text);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .pool-role {
   display: grid;
-  gap: 20px;
+  gap: 28px;
 }
 
 .pool-block {
   display: grid;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
 .pool-block-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 8px 10px;
   margin: 0;
   color: var(--text);
-  font-size: var(--type-sm);
-  font-weight: 600;
+  font-size: var(--type-lg);
+  font-stretch: var(--cap-stretch);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  text-transform: uppercase;
 }
 
-.pool-table td {
+.pool-block-title > [data-slot="badge"] {
+  font-stretch: 98%;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Tables sit in a surface slab, so their rows step up to the raised tone. */
+.pool-table tbody td {
+  height: 44px;
+  background: var(--ground);
   vertical-align: middle;
+}
+
+.pool-table tbody tr {
+  border-color: var(--surface);
+}
+
+.pool-table thead {
+  background: none;
 }
 
 .pool-champ {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
 .pool-opponents {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  gap: 3px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -172,15 +231,19 @@
 .pool-opponent,
 .pool-gap {
   display: grid;
-  gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
+  align-content: start;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--ground);
 }
 
-.pool-opponent[data-status='unknown'] {
-  border-style: dashed;
+.pool-opponent[data-status="unknown"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.pool-opponent:has(button[aria-pressed="true"]) {
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 
 .pool-opponent-actions {
@@ -194,38 +257,44 @@
   display: grid;
   gap: 2px;
   color: var(--muted);
-  font-size: var(--type-xs);
+  font-size: var(--type-sm);
 }
 
 .pool-status {
   justify-self: start;
-  padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  padding: 3px 10px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+  font-stretch: var(--cap-stretch);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.3;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.pool-status[data-status="thin"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--muted);
   color: var(--muted);
-  font-size: var(--type-xs);
-  font-weight: 600;
 }
 
-.pool-status[data-status='covered'] {
-  border-color: transparent;
-  background: var(--up-wash);
-  color: var(--up);
+.pool-status[data-status="unknown"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
 }
 
-.pool-status[data-status='thin'] {
-  border-color: var(--warn);
-  color: var(--warn);
-}
-
-.pool-status[data-status='unknown'] {
-  border-style: dashed;
+.pool-status[data-status="stated"] {
+  background: var(--focus);
+  color: var(--ground);
 }
 
 .pool-gaps {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
+  gap: 3px;
 }
 
 .pool-gap-head {
@@ -237,7 +306,7 @@
 
 .pool-candidates {
   display: grid;
-  gap: 6px;
+  gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -247,12 +316,60 @@
   display: grid;
   grid-template-columns: minmax(120px, 1fr) auto auto;
   align-items: center;
-  gap: 4px 12px;
-  font-size: var(--type-xs);
+  gap: 4px 16px;
+  min-height: 44px;
+  padding: 6px 10px;
+  background: var(--surface);
+  font-size: var(--type-sm);
 }
 
 .pool-candidate > .ch-num {
   display: grid;
   text-align: right;
   white-space: nowrap;
+}
+
+.pool-page code {
+  padding: 1px 5px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 0.92em;
+}
+
+@media (max-width: 639px) {
+  .pool-page {
+    gap: 28px;
+  }
+
+  .pool-form > * {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+
+  .pool-form :is(input, select, button) {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .pool-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 20px;
+  }
+
+  .pool-stat dd {
+    font-size: 1.5rem;
+  }
+
+  .pool-opponent-actions button {
+    min-height: 44px;
+  }
+
+  .pool-candidate {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .pool-candidate > .ch-num:last-child {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
 }

@@ -239,7 +239,8 @@ function IntervalBar({
   return (
     <div className="track" role="img" aria-label={label}>
       <i
-        className={(estimate ?? (ci95[0] + ci95[1]) / 2) < 0 ? "neg" : undefined}
+        // A side colour only when the whole interval is on one side of zero.
+        className={ci95[0] > 0 ? "pos" : ci95[1] < 0 ? "neg" : undefined}
         style={{ left: `${left}%`, width: `${Math.max(right - left, 0.8)}%` }}
       />
       <span

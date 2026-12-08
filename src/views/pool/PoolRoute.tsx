@@ -77,7 +77,7 @@ function LookupForm({ running, onSubmit }: { running: boolean; onSubmit: (input:
   }
 
   return (
-    <Panel>
+    <Panel className="pool-lookup">
       <PanelHeader
         title="Your account"
         description="Enter a Riot ID to load its recent ranked solo-queue games. The lookup does not verify ownership, and the result stays in this browser tab."

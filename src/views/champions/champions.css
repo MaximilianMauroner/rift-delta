@@ -243,6 +243,7 @@
 .ch-wr-cell {
   display: grid;
   grid-template-columns: minmax(92px, auto) minmax(90px, 150px);
+  justify-content: start;
   align-items: center;
   gap: 12px;
 }
