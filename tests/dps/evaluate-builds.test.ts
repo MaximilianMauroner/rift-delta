@@ -912,6 +912,7 @@ function extractedManifest(
     checkpointCount: checkpoints.length,
     matchContextCount: new Set(frames.map((frame) => frame.matchId)).size,
     skippedArchives: {},
+    sampling: { labelsDir: null, excludedRegimes: [], regimes: {}, tiers: {} },
     truncationInvariancePassed: true,
     truncationFailures: [],
     files: { minuteFramesSha256: "aa", decisionCheckpointsSha256: "bb", matchContextSha256: "cc" },

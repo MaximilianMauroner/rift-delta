@@ -279,6 +279,7 @@ def model_card(table: sf.FrameTable, contexts: list[dict], candidates: dict[str,
         "weighting": "each match weighs 1 in total (inverse match length per frame)",
         "splits": splits,
         "outOfPatchMatches": table.manifest["matchCountsBySplit"]["out_of_patch"],
+        "sampling": table.manifest.get("sampling"),
         "lobbyRank": {
             "status": "missing-not-used",
             "matchesWithAnyObservedRank": covered,

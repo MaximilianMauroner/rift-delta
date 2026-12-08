@@ -6,7 +6,7 @@
  *      to public/data/game-state/<platform>-<patch>/.
  *
  * pnpm analytics:game-state --archives <matches dir> --platform EUW1 --population "Master+ ladder-seeded SoloQ"
- *   [--rank-polls <dir>] [--patch 16.23] [--work <dir>] [--python <python with requirements-ml.txt>]
+ *   [--rank-polls <dir>] [--samples <dir>] [--exclude-regime retrospective_stratified] [--patch 16.23] [--work <dir>] [--python <python with requirements-ml.txt>]
  *   [--reuse-dataset] [--reuse-models] [--threads 3]
  */
 import { spawn } from "node:child_process";
@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { formatSamplingMix, parseExcludedRegimes } from "../collect/sample-labels.ts";
+import type { DatasetManifest } from "./dataset-schema.ts";
 import { runExtractDatasetCli } from "./extract-dataset.ts";
 
 const PUBLISH_ROOT = "public/data/game-state";
@@ -28,6 +30,8 @@ export async function runGameState(argv: readonly string[]): Promise<void> {
       platform: { type: "string" },
       population: { type: "string" },
       "rank-polls": { type: "string" },
+      samples: { type: "string" },
+      "exclude-regime": { type: "string", multiple: true },
       patch: { type: "string" },
       work: { type: "string" },
       python: { type: "string" },
@@ -38,7 +42,7 @@ export async function runGameState(argv: readonly string[]): Promise<void> {
     strict: true,
   });
   if (!values.archives || !values.platform || !values.population) {
-    throw new Error("Usage: pnpm analytics:game-state --archives <dir> --platform EUW1 --population <label> [--rank-polls <dir>] [--patch 16.23] [--work <dir>] [--python <path>] [--reuse-dataset] [--reuse-models]");
+    throw new Error("Usage: pnpm analytics:game-state --archives <dir> --platform EUW1 --population <label> [--rank-polls <dir>] [--samples <dir>] [--exclude-regime retrospective_stratified] [--patch 16.23] [--work <dir>] [--python <path>] [--reuse-dataset] [--reuse-models]");
   }
   const work = resolve(values.work ?? join(tmpdir(), "rift-delta-game-state", values.platform.toLowerCase()));
   const dataset = join(work, "dataset");
@@ -46,16 +50,25 @@ export async function runGameState(argv: readonly string[]): Promise<void> {
   const python = values.python ?? process.env.RIFT_DELTA_PYTHON ?? "python3";
   const script = (name: string) => resolve("tools/analytics", name);
 
+  const excludeRegimes = [...parseExcludedRegimes(values["exclude-regime"])].sort();
   if (values["reuse-dataset"] && existsSync(join(dataset, "dataset-manifest.json"))) {
+    const reused = await readManifest(dataset);
+    if (reused.sampling?.excludedRegimes.join(",") !== excludeRegimes.join(",")) {
+      throw new Error(`Dataset ${dataset} excluded [${reused.sampling?.excludedRegimes ?? "?"}], not [${excludeRegimes}]; rerun without --reuse-dataset`);
+    }
     console.error(`[game-state] reusing dataset ${dataset}`);
   } else {
     await runExtractDatasetCli([
       "--archives", values.archives,
       "--out", dataset,
       ...(values["rank-polls"] ? ["--rank-polls", values["rank-polls"]] : []),
+      ...(values.samples ? ["--samples", values.samples] : []),
+      ...(excludeRegimes.length > 0 ? ["--exclude-regime", excludeRegimes.join(",")] : []),
       ...(values.patch ? ["--patch", values.patch] : []),
     ]);
   }
+  const manifest = await readManifest(dataset);
+  console.error(`[game-state] sampling ${formatSamplingMix(manifest.sampling)}${excludeRegimes.length ? ` (excluded ${excludeRegimes.join(", ")})` : ""}`);
   if (values["reuse-models"] && existsSync(join(models, "model-card.json"))) {
     console.error(`[game-state] reusing models ${models}`);
   } else {
@@ -66,7 +79,11 @@ export async function runGameState(argv: readonly string[]): Promise<void> {
     "--publish", resolve(PUBLISH_ROOT), "--threads", values.threads]);
   const card = JSON.parse(await readFile(join(models, "model-card.json"), "utf8")) as { patch: string };
   const published = join(PUBLISH_ROOT, `${values.platform.toLowerCase()}-${card.patch}`);
-  console.log(JSON.stringify({ work, published, files: await readdir(published) }, null, 2));
+  console.log(JSON.stringify({ work, published, sampling: manifest.sampling, files: await readdir(published) }, null, 2));
+}
+
+async function readManifest(dataset: string): Promise<DatasetManifest> {
+  return JSON.parse(await readFile(join(dataset, "dataset-manifest.json"), "utf8")) as DatasetManifest;
 }
 
 function run(command: string, args: string[]): Promise<void> {

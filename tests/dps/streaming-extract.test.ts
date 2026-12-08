@@ -173,6 +173,27 @@ describe("match context", () => {
     expect(classifyObjectiveEvent({ type: "ELITE_MONSTER_KILL", timestamp: 1, killerId: 6, monsterType: "DRAGON", monsterSubType: "ELDER_DRAGON" }, teams))
       .toEqual({ timestampMs: 1, kind: "elder", team: 200 });
   });
+
+  test("collector sample labels set the regime and tier mix and can exclude a regime before splits", async () => {
+    const archives = generateSyntheticOfflinePipeline({ inPatch: 6, outOfPatch: 0 }).archives.map(withoutEnvelopeOverrides);
+    const ids = archives.map((archive) => archive.match.metadata!.matchId as string);
+    const sampleLabels = new Map([
+      [ids[0]!, { regime: "retrospective_stratified", tier: "GOLD", division: "II", stratum: "GOLD_II" }],
+      [ids[1]!, { regime: "forward_stratified", tier: "MASTER", division: "I", stratum: "MASTER" }],
+    ]);
+    const all = await extractDatasetFromSource(arrayArchiveSource(archives), { sampleLabels }, { createdAt: CREATED_AT });
+    expect(all.sampling).toMatchObject({
+      excludedRegimes: [],
+      regimes: { forward_stratified: 1, retrospective_stratified: 1, unknown: 4 },
+      tiers: { GOLD: 1, MASTER: 1, unknown: 4 },
+    });
+    const forward = await extractDatasetFromSource(arrayArchiveSource(archives), { sampleLabels }, {
+      createdAt: CREATED_AT,
+      excludeRegimes: new Set(["retrospective_stratified"]),
+    });
+    expect(forward.skippedArchives).toEqual({ excluded_regime: 1 });
+    expect(forward.sampling.regimes).toEqual({ forward_stratified: 1, unknown: 4 });
+  });
 });
 
 function withoutEnvelopeOverrides(archive: OfflineArchiveRecord): OfflineArchiveRecord {

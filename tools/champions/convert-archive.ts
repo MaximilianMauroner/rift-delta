@@ -12,6 +12,16 @@ import {
   serializeCatalog,
   type ChampionCatalogEntry,
 } from './catalog.ts'
+import {
+  countSample,
+  emptySamplingMix,
+  findSamplesDir,
+  formatSamplingMix,
+  parseExcludedRegimes,
+  readSampleLabels,
+  sortedSamplingMix,
+  type SamplingMix,
+} from '../collect/sample-labels.ts'
 
 export type ExclusionReason =
   | 'wrongPlatform'
@@ -22,12 +32,15 @@ export type ExclusionReason =
   | 'invalidTimestamps'
   | 'duplicate'
   | 'malformed'
+  | 'excludedRegime'
 
 export interface ArchiveConversionStats {
   filesScanned: number
   matchesKept: number
   roleConflictsCleared: number
   excluded: Record<ExclusionReason, number>
+  /** Regime and tier mix of kept matches from the collector's sample labels; "unknown" when unlabelled. */
+  sampling: SamplingMix & { excludedRegimes: string[] }
 }
 
 export interface NormalizedStreamMeta {
@@ -93,6 +106,10 @@ export interface ConvertArchiveOptions {
   format?: 'ndjson' | 'json'
   concurrency?: number
   durationWindows?: DurationWindow[]
+  /** Collector `samples/` directory; defaults to one beside or inside the archive. */
+  samplesDir?: string
+  /** Drop matches in these sampling regimes, e.g. retrospective_stratified. */
+  excludeRegimes?: readonly string[]
 }
 
 /**
@@ -603,7 +620,8 @@ export function buildSelectionDescription(params: {
     `${platform} queue ${queueId} patch ${patch}${rankSnapshotLabel ? ` (${rankSnapshotLabel})` : ''}.`,
     caveat,
     `Scanned ${stats.filesScanned} archive files; kept ${stats.matchesKept} matches.`,
-    `Excluded: ${ex.earlySurrender} early surrenders, ${ex.remakeOrShort} remakes/short (<${minDurationSeconds}s or non-GameComplete), ${ex.wrongPatch} other patches, ${ex.wrongPlatform} other platforms, ${ex.wrongQueue} other queues, ${ex.duplicate} duplicates, ${ex.invalidTimestamps} invalid timestamps, ${ex.malformed} malformed.`,
+    `Excluded: ${ex.earlySurrender} early surrenders, ${ex.remakeOrShort} remakes/short (<${minDurationSeconds}s or non-GameComplete), ${ex.wrongPatch} other patches, ${ex.wrongPlatform} other platforms, ${ex.wrongQueue} other queues, ${ex.duplicate} duplicates, ${ex.invalidTimestamps} invalid timestamps, ${ex.malformed} malformed${stats.sampling.excludedRegimes.length > 0 ? `, ${ex.excludedRegime} in excluded sampling regimes (${stats.sampling.excludedRegimes.join(', ')})` : ''}.`,
+    `Kept sampling ${formatSamplingMix(stats.sampling)}.`,
     ...(stats.roleConflictsCleared > 0 ? [`Cleared ${stats.roleConflictsCleared} duplicate team-role assignments to unknown role.`] : []),
   ]
   return parts.join(' ')
@@ -649,6 +667,9 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
     .sort(compareCodeUnits)
 
   const catalog = await loadStaticChampionCatalog(archiveDir, patch)
+  const sampleLabels = (await readSampleLabels(options.samplesDir ? resolve(options.samplesDir) : findSamplesDir(archiveDir))).labels
+  const excludeRegimes = new Set(options.excludeRegimes ?? [])
+  const keptMix = emptySamplingMix()
   const seenMatchIds = new Set<string>()
   const stats: ArchiveConversionStats = {
     filesScanned: files.length,
@@ -663,7 +684,9 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
       invalidTimestamps: 0,
       duplicate: 0,
       malformed: 0,
+      excludedRegime: 0,
     },
+    sampling: { regimes: {}, tiers: {}, excludedRegimes: [...excludeRegimes].sort() },
   }
 
   await mkdir(dirname(outputPath), { recursive: true })
@@ -707,6 +730,12 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
           stats.excluded[normalized.reason]++
           continue
         }
+        const label = sampleLabels.get(normalized.match.matchId)
+        if (excludeRegimes.has(label?.regime ?? 'unknown')) {
+          stats.excluded.excludedRegime++
+          continue
+        }
+        countSample(keptMix, label)
         stats.matchesKept++
         stats.roleConflictsCleared += normalized.roleConflictsCleared
 
@@ -729,6 +758,7 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
       }
     }
 
+    stats.sampling = { ...sortedSamplingMix(keptMix), excludedRegimes: stats.sampling.excludedRegimes }
     const archiveCollected = options.collectedAt ?? (await readArchiveCollectedAt(archiveDir))
     const fallbackNow = Date.now()
     const windowStartMs = Number.isFinite(minStartMs) ? minStartMs : fallbackNow - 3600_000
@@ -833,6 +863,7 @@ const USAGE = [
   '  --archive <dir> --output <file> --platform <EUW1|NA1|...> --patch <16.23> \\',
   '  [--queue-id 420] [--min-duration 300] [--min-cell-games 20] \\',
   '  [--rank-label "Master+"] [--caveat "..."] [--source-id "..."] \\',
+  '  [--samples <dir>] [--exclude-regime retrospective_stratified[,...]] \\',
   '  [--format ndjson|json] [--concurrency 4]',
 ].join('\n')
 
@@ -879,6 +910,8 @@ function parseCliArgs(args: string[]): ConvertArchiveOptions {
     collectedAt: values.get('--collected-at'),
     format,
     concurrency: intFlag('--concurrency'),
+    samplesDir: values.get('--samples'),
+    excludeRegimes: [...parseExcludedRegimes(values.get('--exclude-regime'))],
   }
 }
 
@@ -887,7 +920,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     .then(meta => {
       process.stdout.write(
         `Converted ${meta.archiveStats.matchesKept}/${meta.archiveStats.filesScanned} matches `
-        + `(${meta.scope.platform} ${meta.scope.patch}, ${Object.keys(meta.champions).length} champions)\n`,
+        + `(${meta.scope.platform} ${meta.scope.patch}, ${Object.keys(meta.champions).length} champions)\n`
+        + `Sampling ${formatSamplingMix(meta.archiveStats.sampling)}\n`,
       )
     })
     .catch((error: unknown) => {

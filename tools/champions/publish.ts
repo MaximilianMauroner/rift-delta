@@ -31,9 +31,11 @@ import type {
   WithinRoleVariability,
 } from '../../src/domains/champions/types.ts'
 import { compareCodeUnits } from '../../src/shared/codeUnitOrder.mjs'
+import { formatSamplingMix, parseExcludedRegimes } from '../collect/sample-labels.ts'
 import {
   DEFAULT_DURATION_WINDOWS,
   convertArchiveToChampions,
+  type ArchiveConversionStats,
   type NormalizedStreamHeaderLine,
   type NormalizedStreamMatchLine,
   type NormalizedStreamMeta,
@@ -56,6 +58,8 @@ export interface PublishChampionsOptions {
   caveat?: string
   sourceId?: string
   concurrency?: number
+  samplesDir?: string
+  excludeRegimes?: readonly string[]
 }
 
 export interface PublishChampionsResult {
@@ -65,6 +69,7 @@ export interface PublishChampionsResult {
   distinctGames: number
   championCount: number
   tierRowCount: number
+  sampling: ArchiveConversionStats['sampling'] | null
   indexBytes: number
   totalBytes: number
   maxDetailBytes: number
@@ -654,6 +659,8 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
       sourceId: options.sourceId,
       format: 'ndjson',
       concurrency: options.concurrency,
+      samplesDir: options.samplesDir,
+      excludeRegimes: options.excludeRegimes,
     })
   }
 
@@ -708,6 +715,7 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
     distinctGames: analysis.coverage.distinctGames,
     championCount: details.size,
     tierRowCount: index.tierRows.length,
+    sampling: meta.archiveStats?.sampling ?? null,
     indexBytes,
     totalBytes,
     maxDetailBytes,
@@ -726,7 +734,8 @@ const USAGE = [
   '  [--output public/data/champions] [--normalized-out data/derived/champions/<id>.ndjson] \\',
   '  [--platform EUW1] [--patch 16.23] [--queue-id 420] [--min-duration 300] \\',
   '  [--min-cell-games 20] [--min-role-games 50] [--min-similarity-dims 5] \\',
-  '  [--rank-label "Master+"] [--caveat "..."] [--source-id "..."] [--concurrency 4]',
+  '  [--rank-label "Master+"] [--caveat "..."] [--source-id "..."] [--concurrency 4] \\',
+  '  [--samples <archive>/samples] [--exclude-regime retrospective_stratified[,...]]',
 ].join('\n')
 
 function parseCliArgs(args: string[]): PublishChampionsOptions {
@@ -779,6 +788,8 @@ function parseCliArgs(args: string[]): PublishChampionsOptions {
     caveat,
     sourceId: values.get('--source-id'),
     concurrency: intFlag('--concurrency'),
+    samplesDir: values.get('--samples'),
+    excludeRegimes: [...parseExcludedRegimes(values.get('--exclude-regime'))],
   }
 }
 
@@ -791,6 +802,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         `Published champion web aggregate to ${result.outputDir}\n`
         + `  Games used: ${result.distinctGames.toLocaleString('en-US')}\n`
         + `  Champions: ${result.championCount} (${result.tierRowCount} champion-role rows)\n`
+        + `  Sampling: ${result.sampling ? formatSamplingMix(result.sampling) : 'not recorded (normalized input without archive stats)'}`
+        + `${result.sampling?.excludedRegimes.length ? ` (excluded ${result.sampling.excludedRegimes.join(', ')})` : ''}\n`
         + `  Normalized dataset: ${result.normalizedPath} (${normMb})\n`
         + `  Web aggregate: ${result.fileCount} files, ${(result.totalBytes / (1024 * 1024)).toFixed(2)} MiB total `
         + `(index ${(result.indexBytes / 1024).toFixed(1)} KiB, max shard ${(result.maxDetailBytes / 1024).toFixed(1)} KiB)\n`

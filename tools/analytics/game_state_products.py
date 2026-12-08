@@ -85,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
         "matches": int(len(np.unique(table.match[rows]))),
         "frames": int(len(rows)),
         "evidence": ASSOCIATION,
+        "sampling": public_sampling(table.manifest.get("sampling")),
     }
     out_dir = publish_root / dataset_id
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -445,7 +446,12 @@ def web_card(card: dict) -> dict:
     for family, candidate in card["candidates"].items():
         candidates[family] = {key: value for key, value in candidate.items() if key not in ("config",)}
         candidates[family]["test"] = {key: value for key, value in candidate["test"].items() if key != "slices"}
-    return {key: value for key, value in card.items() if key != "candidates"} | {"candidates": candidates}
+    return {key: value for key, value in card.items() if key not in ("candidates", "sampling")} | {"candidates": candidates}
+
+
+def public_sampling(sampling: dict | None) -> dict | None:
+    """Regime and tier mix without the local labels path."""
+    return None if sampling is None else {key: value for key, value in sampling.items() if key != "labelsDir"}
 
 
 def update_index(root: Path, meta: dict) -> None:

@@ -26,6 +26,10 @@ Under `COLLECT_OUT_ROOT`:
 
 Match and rank-poll archives move to `COLLECT_OFFLOAD_HOST:COLLECT_OFFLOAD_PATH`. Samples, static files, `state.json` and `seen_matches.txt` are copied there.
 
+## Use the labels offline
+
+`pnpm champions:build` and `pnpm analytics:game-state` read `samples/` beside or inside the archive path (or `--samples <dir>`). Both report the regime and tier mix of the matches they keep. Matches without a label count as `unknown`. Add `--exclude-regime retrospective_stratified` for any analysis that conditions on rank.
+
 ## Limits and failures
 
 - Each routing host (for example `na1` and `americas`) has its own request budget: 18 per second and 92 per 124 seconds. HTTP 429 blocks that host for `Retry-After`. 5xx and network errors back off and retry.

@@ -40,6 +40,13 @@ export interface PublishedArchiveStats {
     invalidTimestamps: number
     duplicate: number
     malformed: number
+    excludedRegime?: number
+  }
+  /** Regime and tier mix of kept matches; absent in aggregates published before sample labels. */
+  sampling?: {
+    regimes: Record<string, number>
+    tiers: Record<string, number>
+    excludedRegimes: string[]
   }
 }
 

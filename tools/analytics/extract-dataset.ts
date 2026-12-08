@@ -16,6 +16,17 @@ import { classifyDpsMatch } from "../../scripts/dps/ingestion/match-classificati
 import { rankAsOf, rankSnapshotsFromPages, timestampMs, type RankPollPage, type RankSnapshot } from "../../scripts/dps/ingestion/rank-snapshots.ts";
 import type { SamplingRegime } from "../../scripts/dps/ingestion/seed-sampling.ts";
 import { SOURCE_SCHEMA_VERSION } from "../../scripts/dps/storage/archive.ts";
+import {
+  countSample,
+  emptySamplingMix,
+  findSamplesDir,
+  formatSamplingMix,
+  parseExcludedRegimes,
+  readSampleLabels,
+  sortedSamplingMix,
+  UNKNOWN_LABEL,
+  type SampleLabel,
+} from "../collect/sample-labels.ts";
 import type { RiotTimeline } from "../../src/domains/dps/observation-types.ts";
 import type { StaticItemShape } from "../../src/domains/dps/observed-items.ts";
 import {
@@ -121,6 +132,9 @@ export interface ExtractDatasetResources {
   items?: ReadonlyMap<number, StaticItemShape>;
   forks?: readonly DatasetForkConfig[];
   rankSnapshotsByPuuid?: ReadonlyMap<string, readonly RankSnapshot[]>;
+  /** Collector labels by matchId; an envelope's own samplingRegime wins over them. */
+  sampleLabels?: ReadonlyMap<string, SampleLabel>;
+  sampleLabelsDir?: string | null;
 }
 
 export interface ExtractDatasetInputs extends ExtractDatasetResources {
@@ -132,6 +146,8 @@ export interface ExtractDatasetOptions extends SplitAssignmentOptions {
   createdAt?: string;
   extractorVersion?: string;
   patch?: string;
+  /** Regimes to drop before splits are planned, e.g. retrospective_stratified. */
+  excludeRegimes?: ReadonlySet<string>;
 }
 
 export interface ExtractedMatchOutput {
@@ -185,6 +201,7 @@ interface PlannedMatch {
   gameCreation: number;
   patch: string;
   samplingRegime: DatasetSamplingRegime;
+  sampleTier: string;
   players: Array<{ puuid: string; win: 0 | 1 | null }> | null;
 }
 
@@ -298,7 +315,13 @@ export async function extractDatasetFromSource(
   if (forks.length > 0 && items.size === 0) throw new Error("Decision checkpoints need static items for every fork");
   const rankSnapshots = resources.rankSnapshotsByPuuid ?? new Map<string, RankSnapshot[]>();
   const fallbackPatch = options.patch ?? options.targetPatch;
-  const { planned, skippedArchives } = await planArchives(source, fallbackPatch, forks.length > 0, options.onProgress);
+  const excludeRegimes = options.excludeRegimes ?? new Set<string>();
+  const { planned, skippedArchives } = await planArchives(source, fallbackPatch, forks.length > 0, options.onProgress, {
+    labels: resources.sampleLabels ?? new Map(),
+    excludeRegimes,
+  });
+  const samplingMix = emptySamplingMix();
+  for (const match of planned) countSample(samplingMix, { regime: match.samplingRegime, tier: match.sampleTier });
   const targetPatch = options.patch ?? options.targetPatch ?? majorityPatch(planned);
   const splits = assignTimeForwardMatchSplits(planned, { ...options, targetPatch });
   const matchCountsBySplit = emptySplitCounts();
@@ -366,6 +389,11 @@ export async function extractDatasetFromSource(
       decisionCheckpointsSha256: await outputs.checkpoints.close(),
       matchContextSha256: await outputs.contexts.close(),
     },
+    sampling: {
+      labelsDir: resources.sampleLabelsDir ?? null,
+      excludedRegimes: [...excludeRegimes].sort(),
+      ...sortedSamplingMix(samplingMix),
+    },
   };
   if (options.outDir) {
     await writeFile(join(options.outDir, OUTPUT_FILES.manifest), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -419,11 +447,14 @@ export async function runExtractDatasetCli(args: readonly string[]): Promise<voi
       ingestRankSource(JSON.parse(await readJsonText(path)), rankSnapshotsByPuuid);
     }
   }
+  const samples = await readSampleLabels(parsed.samples ?? findSamplesDir(parsed.archives));
+  console.error(`[extract] sampling labels: ${samples.dir ? `${samples.labels.size} from ${samples.dir}` : "none found"}`);
   const manifest = await extractDatasetFromSource(
     directoryArchiveSource(parsed.archives),
-    { items, forks, rankSnapshotsByPuuid },
+    { items, forks, rankSnapshotsByPuuid, sampleLabels: samples.labels, sampleLabelsDir: samples.dir },
     {
       outDir: parsed.out,
+      excludeRegimes: parsed.excludeRegimes,
       targetPatch: parsed.patch,
       patch: parsed.patch,
       onProgress: (progress) => {
@@ -432,12 +463,14 @@ export async function runExtractDatasetCli(args: readonly string[]): Promise<voi
       },
     },
   );
+  console.error(`[extract] ${formatSamplingMix(manifest.sampling)}`);
   if (manifest.frameCount === 0) throw new Error(`No minute frames extracted from ${parsed.archives}`);
   console.log(JSON.stringify({
     outDir: parsed.out,
     patch: manifest.patch,
     matchCountsBySplit: manifest.matchCountsBySplit,
     skippedArchives: manifest.skippedArchives,
+    sampling: manifest.sampling,
     frameCount: manifest.frameCount,
     matchContextCount: manifest.matchContextCount,
     checkpointCount: manifest.checkpointCount,
@@ -455,7 +488,7 @@ export function parseExtractCliArgs(args: readonly string[]) {
   const items = flagValue(args, "--items");
   const forks = flagValue(args, "--forks");
   if (!archives || !out || (forks && !items) || unknownExtractFlags(args)) {
-    throw new Error("Usage: pnpm exec tsx tools/analytics/extract-dataset.ts --archives <dir> --out <outDir> [--rank-polls <dir>] [--patch 16.23] [--forks <forks.json> --items <items.json>]");
+    throw new Error("Usage: pnpm exec tsx tools/analytics/extract-dataset.ts --archives <dir> --out <outDir> [--rank-polls <dir>] [--samples <dir>] [--exclude-regime retrospective_stratified] [--patch 16.23] [--forks <forks.json> --items <items.json>]");
   }
   return {
     archives,
@@ -464,6 +497,8 @@ export function parseExtractCliArgs(args: readonly string[]) {
     out,
     rankPolls: flagValue(args, "--rank-polls"),
     patch: flagValue(args, "--patch"),
+    samples: flagValue(args, "--samples"),
+    excludeRegimes: parseExcludedRegimes(flagValue(args, "--exclude-regime")),
   };
 }
 
@@ -472,6 +507,7 @@ async function planArchives(
   fallbackPatch: string | undefined,
   keepPlayers: boolean,
   onProgress: StreamExtractOptions["onProgress"],
+  sampling: { labels: ReadonlyMap<string, SampleLabel>; excludeRegimes: ReadonlySet<string> },
 ): Promise<{ planned: PlannedMatch[]; skippedArchives: Record<string, number> }> {
   const skippedArchives: Record<string, number> = {};
   const skip = (reason: string) => {
@@ -497,13 +533,22 @@ async function planArchives(
       skip("missing_match_id");
       continue;
     }
+    const label = sampling.labels.get(matchId);
+    const samplingRegime: DatasetSamplingRegime = entry.samplingRegime
+      ?? (label?.regime as DatasetSamplingRegime | undefined)
+      ?? "unknown";
+    if (sampling.excludeRegimes.has(samplingRegime)) {
+      skip("excluded_regime");
+      continue;
+    }
     candidates.push({
       key: entry.key,
       matchId,
       gameCreation: timestampMs(info.gameCreation),
       patch: entry.patch
         ?? (majorMinorPatch(typeof info.gameVersion === "string" ? info.gameVersion : fallbackPatch) || fallbackPatch || ""),
-      samplingRegime: entry.samplingRegime ?? "unknown",
+      samplingRegime,
+      sampleTier: label?.tier ?? UNKNOWN_LABEL,
       players: keepPlayers
         ? info.participants.filter((row) => row.puuid).map((row) => ({
           puuid: row.puuid!,
@@ -930,7 +975,7 @@ function flagValue(args: readonly string[], name: string): string | undefined {
 }
 
 function unknownExtractFlags(args: readonly string[]): boolean {
-  const known = new Set(["--archives", "--items", "--forks", "--out", "--rank-polls", "--patch"]);
+  const known = new Set(["--archives", "--items", "--forks", "--out", "--rank-polls", "--patch", "--samples", "--exclude-regime"]);
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
     if (!token.startsWith("--")) continue;

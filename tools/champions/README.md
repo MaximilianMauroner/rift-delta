@@ -21,6 +21,10 @@ See `tests/fixtures/champions/riot.ts` for an example. The adapter does not conv
 
 For an explicit local private player review, map authorized source accounts to opaque keys outside this tool and use `analysis.player`. Keep PUUID and RiotID fields out of the normalized input. Keep reports containing player chronology private. This command cannot verify account ownership. Keep direct identifiers and raw records out of source metadata.
 
+## Build the published aggregate
+
+`pnpm champions:build --archive <dir> --platform NA1 --patch 16.23 --rank-label "All ranks"` converts an archive and writes `public/data/champions/`. For a stratified collector archive, it reads the per-match sampling labels in `<archive>/samples/` and prints and publishes the regime and tier mix. Add `--exclude-regime retrospective_stratified` to drop games whose result can affect the seed's snapshot rank. See [the collector README](../collect/README.md).
+
 ## Interpret results
 
 Use one exact cohort scope per invocation. The source declaration and historical rank snapshot label are caller claims. The tool cannot detect false provenance, identity mappings, role misassignment or incomplete collection. For records extracted from authorized DPS archives, disclose Yunara enrichment and ladder-seed selection. A valid import does not establish representativeness.

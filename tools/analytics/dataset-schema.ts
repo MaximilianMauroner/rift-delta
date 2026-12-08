@@ -7,6 +7,7 @@ import type {
   SmoothMinuteCalibrator,
 } from "./state-features.ts";
 import type { SamplingRegime } from "../../scripts/dps/ingestion/seed-sampling.ts";
+import type { CollectorSamplingRegime, SamplingMix } from "../collect/sample-labels.ts";
 
 export const DATASET_SCHEMA_VERSION = "rift-delta-dataset-v3";
 export const DATASET_EXTRACTOR_VERSION = "archive-dataset-extractor-v2";
@@ -15,7 +16,7 @@ export const STATE_MODEL_ARTIFACT_VERSION = "state-model-v1";
 export type DatasetSplit = "train" | "calibrate" | "test" | "out_of_patch";
 export type TreatmentArm = "A" | "B" | "other" | "waited" | "unassigned";
 export type StateModelFamily = "regularized-logistic-v1" | "gbdt-json-v1";
-export type DatasetSamplingRegime = SamplingRegime | "unknown";
+export type DatasetSamplingRegime = SamplingRegime | CollectorSamplingRegime | "unknown";
 
 export const VISIBLE_RANK_TIERS = [
   "IRON",
@@ -119,6 +120,14 @@ export interface DatasetManifest {
   truncationInvariancePassed: boolean;
   truncationFailures: TruncationFailure[];
   files: DatasetManifestFiles;
+  sampling: DatasetSamplingSummary;
+}
+
+/** Regime and tier mix of the planned matches, after any regime exclusion. */
+export interface DatasetSamplingSummary extends SamplingMix {
+  /** Collector `samples/` directory the labels came from; null when only envelopes labelled matches. */
+  labelsDir: string | null;
+  excludedRegimes: string[];
 }
 
 export interface TruncationFailure {
