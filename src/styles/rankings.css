@@ -747,5 +747,5 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
 .board-disclosure[open] > summary::after { content: '−'; }
 
 /* The team that leads the board, as a slab inside the page padding. */
-.board-lead { padding: 16px 18px; }
+.board-lead { padding: 16px; }
 .board-lead .md-head-media { background: var(--ground); }

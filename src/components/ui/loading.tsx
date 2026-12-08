@@ -59,7 +59,7 @@ export function LoadingState(props: LoadingStateProps) {
         <p className="text-sm font-bold text-text">{label}</p>
       </div>
       {presentation === 'rows' ? (
-        <div className="mt-4 grid gap-[3px] overflow-hidden bg-ground" aria-hidden="true">
+        <div className="mt-4 grid gap-1 overflow-hidden bg-ground" aria-hidden="true">
           {Array.from({ length: rowCount }, (_, index) => (
             <div className="grid min-h-14 grid-cols-[32px_minmax(0,1fr)_64px] items-center gap-3 bg-raised px-3 py-2.5" key={index}>
               <Skeleton className="size-7" />
@@ -95,7 +95,7 @@ function Line({ size, className }: { size: 'xs' | 'sm' | 'base' | 'lg'; classNam
 /** Same box as `StatRibbon` and `StatCell`. */
 function RibbonSkeleton({ details }: { details: boolean[] }) {
   return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-[3px] overflow-hidden bg-ground">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-1 overflow-hidden bg-ground">
       {details.map((detail, index) => (
         <div className="grid min-w-0 gap-0.5 bg-surface px-4 py-3" key={index}>
           <Line size="xs" className="w-24" />
@@ -110,7 +110,7 @@ function RibbonSkeleton({ details }: { details: boolean[] }) {
 /** Same box as `MatchdayHeader`: picture, name and sentence, then the rail. */
 function HeadSkeleton({ media = true }: { media?: boolean }) {
   return (
-    <div className="md-head px-[18px] py-4">
+    <div className="md-head p-4">
       {media ? <div className="md-head-media"><Skeleton className="size-full" /></div> : null}
       <div className="grid min-w-0 gap-3"><Skeleton className="h-9 w-[min(420px,70%)]" /><Line size="sm" className="w-[min(460px,90%)]" /></div>
       <div className="md-rail"><Skeleton className="h-12 w-24" /><Skeleton className="h-12 w-24 max-sm:hidden" /></div>
