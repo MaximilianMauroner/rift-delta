@@ -112,7 +112,10 @@ function PairRow({
             <span title={`Shrunken association; raw ${formatSignedPp(supported.association)} (observed minus the odds baseline)`}>
               {formatSignedPp(supported.shrunkAssociation)} vs {formatPct(supported.expectedProbability)} expected
             </span>
-            <span className="ch-subline">95% {formatSignedPpInterval(supported.shrunk95)}, observed {formatPct(supported.winRate)} ({formatInterval(supported.wilson95)})</span>
+            <span className="ch-subline">95% {formatSignedPpInterval(supported.shrunk95)}</span>
+            <span className="ch-subline" title={`Observed win rate ${formatPct(supported.winRate)}, 95% CI ${formatInterval(supported.wilson95)}`}>
+              observed {formatPct(supported.winRate)}
+            </span>
           </>
         ) : (
           <>
@@ -375,7 +378,7 @@ function PairTableSection({
         <b>Blue</b> is {focalName}&rsquo;s share, <b>red</b> is the other side&rsquo;s. The white marker is the split both champions&rsquo;
         overall win rates predict. Each bar is that split plus the association shrunk toward it, and the edge blurs across the shrunken
         95% interval: a sharp edge is a sure number, a long blur is not. A row is <b>clear</b> only when its whole shrunken interval sits on
-        one side of the marker. The observed win rate is in the small print. Blue never means map side. Results in sampled games, not
+        one side of the marker. The observed win rate is in the small print; hover it for its interval. Blue never means map side. Results in sampled games, not
         the effect of a pick. {methodNote}
       </KeyNote>
     </section>

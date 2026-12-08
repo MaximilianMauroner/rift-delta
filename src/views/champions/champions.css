@@ -326,6 +326,9 @@
   font-size: var(--type-sm);
   line-height: 1.45;
 }
+.md-caveat + .ch-section-say {
+  margin-top: 12px;
+}
 .ch-pairs + .ch-pairs,
 .ch-pairs + .ch-detail-grid {
   margin-top: 36px;

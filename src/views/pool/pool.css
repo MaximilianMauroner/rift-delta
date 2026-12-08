@@ -380,12 +380,17 @@
     min-height: 44px;
   }
 
+  /* Name on its own row; the shrunken estimate and the overall line stack under it and wrap. */
   .pool-candidate {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
   }
 
-  .pool-candidate > .ch-num:last-child {
-    grid-column: 1 / -1;
+  .pool-candidate > .ch-num {
     text-align: left;
+    white-space: normal;
+  }
+
+  .pool-candidate .ch-subline {
+    white-space: normal;
   }
 }
