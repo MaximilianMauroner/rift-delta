@@ -2,8 +2,6 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { TeamMark } from '../../components/TeamMark'
-import { teamIdentityFor } from '../../domains/rankings/evidence'
-import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
 import { hasUnresolvedResult, type TournamentSeries } from '../../domains/tournaments/read'
 import {
@@ -250,12 +248,11 @@ function TeamLine({ team, won, trace }: { team: TournamentSeries['teams'][number
     </span>
     <span className={cn('w-4 shrink-0 text-right text-xs tabular-nums', won === true ? 'font-bold text-up' : 'text-muted')}>{score ?? ''}</span>
   </>
-  const stripe = { borderLeftColor: leagueColor(teamIdentityFor(team?.name ?? '')?.league ?? '') }
-  const row = 'league-row flex h-9 min-w-0 items-center gap-2 px-2.5 text-sm'
-  if (!key) return <div className={row} style={stripe}>{body}</div>
+  const row = 'flex h-9 min-w-0 items-center gap-2 px-2.5 text-sm'
+  if (!key) return <div className={row}>{body}</div>
   return <button type="button" data-slot="bracket-team" className={cn(row, 'w-full rounded-md outline-none hover:bg-raised focus-visible:bg-raised focus-visible:ring-1 focus-visible:ring-focus',
     trace.pinned === key && 'bg-[var(--focus-wash)]')}
-    aria-pressed={trace.pinned === key} style={stripe}
+    aria-pressed={trace.pinned === key}
     onMouseEnter={() => trace.hover(key)} onMouseLeave={() => trace.hover(null)}
     onFocus={() => trace.hover(key)} onBlur={() => trace.hover(null)}
     onClick={() => trace.toggle(key)}>{body}</button>
@@ -317,8 +314,7 @@ function StandingRow({ standing, trace, name }: { standing: Standing; trace: Tra
   const label = name ?? standing.team
   const dimmed = trace.active !== null && trace.active !== standing.team
   return <button type="button" data-slot="bracket-team" aria-pressed={trace.pinned === standing.team}
-    style={{ borderLeftColor: leagueColor(teamIdentityFor(label)?.league ?? '') }}
-    className={cn('league-row flex h-9 w-full min-w-0 items-center gap-2 px-2.5 text-sm outline-none hover:bg-raised focus-visible:bg-raised focus-visible:ring-1 focus-visible:ring-focus motion-safe:transition-opacity',
+    className={cn('flex h-9 w-full min-w-0 items-center gap-2 px-2.5 text-sm outline-none hover:bg-raised focus-visible:bg-raised focus-visible:ring-1 focus-visible:ring-focus motion-safe:transition-opacity',
       trace.pinned === standing.team && 'bg-[var(--focus-wash)]', dimmed && 'opacity-40')}
     onMouseEnter={() => trace.hover(standing.team)} onMouseLeave={() => trace.hover(null)}
     onFocus={() => trace.hover(standing.team)} onBlur={() => trace.hover(null)}

@@ -76,7 +76,6 @@
 .matches-score {
   min-width: 42px;
   padding: 2px 6px;
-  border-radius: 6px;
   background: var(--raised);
   color: var(--text);
   text-align: center;
@@ -87,12 +86,11 @@
 
 .matches-series-card {
   min-width: 0;
-  border-left: 3px solid var(--league-other);
   background: var(--surface);
 }
 
 .matches-series-card + .matches-series-card {
-  border-top: 1px solid var(--line);
+  border-top: 3px solid var(--ground);
 }
 
 .matches-series-card .matches-date {

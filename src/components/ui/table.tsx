@@ -2,7 +2,6 @@
 
 import * as React from "react"
 
-import { leagueColor } from '../../shared/teamColor'
 import { cn } from "@/shared/utils"
 
 function Table({
@@ -56,7 +55,8 @@ function TableRow({ className, league, style, ...props }: React.ComponentProps<"
   return (
     <tr
       data-slot="table-row"
-      style={league ? { ...style, borderLeft: `3px solid ${leagueColor(league)}` } : style}
+      data-league={league}
+      style={style}
       className={cn(
         "border-b-[3px] border-ground transition-colors duration-150 hover:bg-raised has-aria-expanded:bg-raised",
         className

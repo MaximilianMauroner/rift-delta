@@ -81,7 +81,7 @@
     justify-self: start;
     padding: 6px 10px;
     border: 1px solid var(--line);
-    border-radius: 7px;
+    border-radius: var(--radius);
     background: var(--raised);
     color: var(--text);
   }
@@ -266,7 +266,7 @@
   .slice-track {
     height: 8px;
     overflow: hidden;
-    border-radius: 99px;
+    border-radius: var(--radius);
     background: var(--raised);
   }
 
@@ -281,7 +281,7 @@
   .winbar i {
     display: block;
     height: 100%;
-    border-radius: 99px;
+    border-radius: var(--radius);
     background: var(--up);
   }
 
@@ -366,7 +366,7 @@
     width: 20px;
     height: 9px;
     margin: 0 5px 0 8px;
-    border-radius: 3px;
+    border-radius: var(--radius);
     vertical-align: middle;
   }
 
@@ -412,7 +412,7 @@
 
   .heat-cell,
   .flat-row td {
-    border-radius: 5px;
+    border-radius: var(--radius);
     background: var(--raised);
     font-weight: 600;
   }
@@ -445,7 +445,7 @@
 
   .slot img,
   .shared-icons img {
-    border-radius: 5px;
+    border-radius: var(--radius);
   }
 
   .slot-empty {
@@ -607,7 +607,7 @@
   .slice-track i {
     position: absolute;
     inset: 0 auto 0 0;
-    border-radius: 99px;
+    border-radius: var(--radius);
     background: var(--up);
   }
 

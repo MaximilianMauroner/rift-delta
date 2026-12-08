@@ -28,7 +28,7 @@ function PoolRow({ row, open, onToggle }: { row: ChampionRow; open: boolean; onT
       <span className="sc-cn"><b>{row.champion}</b>{tag ? <span className="sc-trend">{tag.arrow ? `${tag.arrow} ` : ''}{tag.label}</span> : null}</span>
       <span className="sc-rec sc-num">{row.recent.games ? <><b>{row.recent.games}</b><span className="sc-dim">{winLoss(row.recent.wins, row.recent.games)}</span></> : <span className="sc-dim">none</span>}</span>
       <span className="sc-all sc-num"><b>{percent(row.all.wins / row.all.games)}</b><small>{row.all.games}</small></span>
-      <span className="sc-lead sc-num" data-tone={leadTone(row.lead?.mean ?? null)}>{row.lead ? signed(row.lead.mean) : '–'}</span>
+      <span className="sc-lead sc-num">{row.lead ? signed(row.lead.mean) : '–'}</span>
       <ChevronDown className="sc-chev" size={15} aria-hidden="true" />
     </button>
     {open ? <div className="sc-more" id={id} role="region" aria-label={`Last ${row.last.length === 1 ? 'game' : `${row.last.length} games`} on ${row.champion}`}><LastGames games={row.last} /></div> : null}

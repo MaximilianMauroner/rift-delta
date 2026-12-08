@@ -1,20 +1,19 @@
 /* Power Index list.
 
-   One table grouped under tier headers. Each row carries a 3px league stripe
-   at its leading edge. The board sizes itself from its own width: beside the
+   One table grouped under tier headers. Rows are surface plates divided by
+   the ground colour; the league is the dot beside the team. The board sizes itself from its own width: beside the
    dossier at 1280px it is as narrow as a 900px screen, so the lane and the
    Compare label give way by container width, not viewport width. */
 
 .ranking-table thead th {
   padding: 10px 8px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  background: var(--ground);
   color: var(--muted);
 }
 .ranking-table thead th > button { padding-inline: 8px; }
 .ranking-table tbody td {
   padding: 8px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 3px solid var(--ground);
   vertical-align: middle;
 }
 .ranking-table tbody tr.board-row:hover { background: var(--raised); }
@@ -34,22 +33,21 @@ table.ranking-table.board-grid col.board-col-form { width: 112px; }
 table.ranking-table.board-grid col.board-col-record { width: 92px; }
 table.ranking-table.board-grid col.board-col-action { width: 104px; }
 
-.board-row > td:first-child { box-shadow: inset 3px 0 0 var(--league-color, var(--league-other)); }
 .board-row td.board-col-rank { padding-left: 14px; }
 .board-rank { font-size: var(--type-base); font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
 .board-power { font-size: var(--type-base); font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
 .board-row td.board-col-score { text-align: right; }
 .board-row td.board-col-record { text-align: right; white-space: nowrap; }
 
-/* Tier headers are neutral: the tier name in its colour over a 1px rule. */
-.board-tier-row th {
-  padding: 10px 14px 6px;
-  border-bottom: 1px solid var(--tier-color);
-  background: var(--surface);
+/* Tier headers sit on the ground between groups of row plates. */
+.ranking-table tbody .board-tier-row th {
+  padding: 14px 14px 6px;
+  border-bottom: 0;
+  background: var(--ground);
   text-align: left;
   font-weight: 400;
 }
-.board-tier-name { margin-right: 8px; color: var(--tier-color); font-size: var(--type-sm); font-weight: 700; }
+.board-tier-name { margin-right: 8px; color: var(--text); font-size: var(--type-base); font-stretch: var(--cap-stretch); font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
 .board-tier-name.text-text { color: var(--text); }
 .board-tier-row small { color: var(--muted); font-size: var(--type-xs); }
 
@@ -61,9 +59,7 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   z-index: 1;
   transform: translateY(-50%);
   padding: 0 5px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface);
+  background: var(--ground);
   color: var(--muted);
   font-size: 11px;
   line-height: 15px;
@@ -71,7 +67,7 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   white-space: nowrap;
 }
 .board-gap.is-tie {
-  border: 1.5px solid var(--text);
+  box-shadow: inset 0 0 0 1px var(--text);
   color: var(--text);
   font-weight: 700;
 }
@@ -116,8 +112,7 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
     row-gap: 6px;
     align-items: center;
     padding: 12px 10px 10px 14px;
-    border-bottom: 1px solid var(--line);
-    box-shadow: inset 3px 0 0 var(--league-color, var(--league-other));
+    border-bottom: 3px solid var(--ground);
   }
   table.ranking-table.board-grid tbody tr.board-row > td {
     padding: 0;
@@ -138,7 +133,6 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   .board-row [data-slot="compare-toggle"] > span { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
   .board-row .board-gap { top: 0; left: 4px; }
   .board-row .team-cell .ent b { white-space: normal; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-  .board-tier-row th { padding: 10px 14px 6px; }
 }
 
 /* One frame for every region. Size, radius and code size are driven by four
@@ -148,7 +142,6 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
 .detail-skeleton {
   display: block;
   overflow: hidden;
-  border-radius: 999px;
 }
 
 .detail-skeleton--result {
@@ -509,7 +502,6 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
 
 @media (max-width: 639px) {
   .rankings-view { gap: 12px; padding-top: 12px; }
-  .board-headline { font-size: var(--type-base); line-height: 1.4; }
   .ranking-board > [data-slot="panel-header"] { align-items: center; padding-block: 12px; }
   .ranking-board > [data-slot="panel-header"] > div:first-child { flex: 1 1 0; }
   .ranking-board > [data-slot="panel-header"] h2 { font-size: var(--type-base); }
@@ -526,8 +518,6 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   align-items: center;
   gap: 16px;
   padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-radius: var(--panel-radius);
   background: var(--surface);
 }
 .head-to-head__format { width: auto; }
@@ -549,9 +539,10 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   align-items: start;
   min-width: 0;
 }
+/* Gold marks the team the reader opened. */
 .ranking-table tbody tr.is-selected {
   background: var(--raised);
-  box-shadow: inset 0 0 0 1px var(--focus);
+  box-shadow: inset 0 0 0 2px var(--focus);
 }
 .team-dossier {
   display: grid;
@@ -568,25 +559,22 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
 .team-dossier__card {
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-top: 3px solid var(--league-color, var(--league-other));
-  border-radius: var(--panel-radius);
   background: var(--surface);
 }
 .team-dossier__facts {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 2px;
   overflow: hidden;
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--ground);
+  background: var(--ground);
 }
 .team-dossier__facts > div {
   display: grid;
   align-content: start;
   gap: 2px;
-  margin: 0 -1px -1px 0;
   padding: 10px 16px;
-  border-right: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
+  background: var(--surface);
 }
 .team-dossier__facts dt,
 .team-dossier__facts small {
@@ -607,8 +595,8 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   }
   .team-dossier {
     position: sticky;
-    top: 16px;
-    max-height: calc(100dvh - 32px - var(--tray-h, 0px));
+    top: calc(var(--bug-h) + 12px);
+    max-height: calc(100dvh - var(--bug-h) - 24px - var(--tray-h, 0px));
     overflow-y: auto;
     overscroll-behavior: contain;
   }
@@ -629,8 +617,6 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   display: grid;
   gap: 6px;
   padding: 12px 16px 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
   background: var(--surface);
   min-width: 0;
 }
@@ -690,7 +676,7 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
 .power-field__mark:hover { z-index: 1; filter: brightness(1.15); }
 .power-field__mark.is-selected {
   z-index: 2;
-  outline: 2px solid var(--text);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 .power-field__mark:focus-visible {
@@ -736,8 +722,6 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
 .board-disclosure {
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 10px;
   background: var(--surface);
 }
 .board-disclosure > summary {
@@ -759,5 +743,9 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   top: 12px;
   color: var(--muted);
 }
-.board-disclosure[open] > summary { border-bottom: 1px solid var(--line); }
+.board-disclosure[open] > summary { border-bottom: 2px solid var(--ground); }
 .board-disclosure[open] > summary::after { content: '−'; }
+
+/* The team that leads the board, as a slab inside the page padding. */
+.board-lead { padding: 16px 18px; }
+.board-lead .md-head-media { background: var(--ground); }

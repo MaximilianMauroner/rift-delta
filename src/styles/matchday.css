@@ -22,6 +22,10 @@
   padding: 18px var(--page-x);
   background: var(--surface);
 }
+/* Without a picture the text takes the first column. */
+.md-head:not(:has(> .md-head-media)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .md-head-media {
   position: relative;
   display: grid;
@@ -450,6 +454,9 @@
   .md-head {
     grid-template-columns: auto minmax(0, 1fr);
     gap: 0 16px;
+  }
+  .md-head:not(:has(> .md-head-media)) {
+    grid-template-columns: minmax(0, 1fr);
   }
   .md-rail {
     grid-column: 1 / -1;

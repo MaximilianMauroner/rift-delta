@@ -8,6 +8,8 @@ import type {
 } from '../../browser/rankings/usePublicArtifacts'
 import type { ChartSeries } from '../../components/LineChart'
 import { DataState, Segmented } from '../../components/ui'
+import { MatchdayHeader, RailStat, TagPlate } from '../../components/matchday'
+import { TeamMark } from '../../components/TeamMark'
 import { Alert } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
@@ -232,6 +234,7 @@ export function TeamsView({
   // the ranking, so they follow the ranked order and not a Power or record sort.
   const rankedOrder = sortKey === 'rank' && sortDirection === 'ascending'
   const tournamentLabel = activeTournamentFilter === 'All' ? undefined : universe.tournamentOptions.find((option) => option.value === activeTournamentFilter)?.label
+  const leader = board.rankedRows[0]
   const headline = useMemo(
     () => activeTournament ? undefined : boardHeadline(board.rankedRows, model, headlineScope({ region, tier: tierFilter, search, tournament: tournamentLabel })),
     [activeTournament, board.rankedRows, model, region, search, tierFilter, tournamentLabel],
@@ -435,7 +438,21 @@ export function TeamsView({
           <Button variant="ghost" onClick={detail.dismissMissing}>Dismiss</Button>
         </Alert>
       ) : null}
-      {headline ? <p className="board-headline max-w-[72ch] text-lg leading-[1.3] font-semibold text-text">{headline}</p> : null}
+      {headline && leader ? (
+        <MatchdayHeader
+          className="board-lead"
+          media={<TeamMark team={leader.team} className="size-full text-2xl" imageClassName="p-3" />}
+          title={leader.team}
+          tags={<TagPlate>{leader.league}</TagPlate>}
+          say={headline}
+          rail={
+            <>
+              <RailStat lead value={Math.round(leader.rating).toLocaleString('en-US')} label="Power" />
+              <RailStat value={`${leader.wins}–${leader.losses}`} label="games won and lost" />
+            </>
+          }
+        />
+      ) : null}
       {rows.length >= 2 ? (
         <PowerField
           teams={rows}

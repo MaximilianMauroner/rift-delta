@@ -433,9 +433,9 @@
     min-height: var(--tabbar-h);
     color: var(--muted);
     font-size: 12px;
-    font-stretch: 68%;
+    font-stretch: 64%;
     font-weight: 700;
-    letter-spacing: 0.03em;
+    letter-spacing: 0.02em;
     text-decoration: none;
     text-transform: uppercase;
     white-space: nowrap;

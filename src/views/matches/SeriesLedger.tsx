@@ -2,7 +2,6 @@ import { Fragment, type MouseEvent } from 'react'
 import { ChevronDown, Info } from 'lucide-react'
 import type { PublicMatchHistoryEntry, PublicMatchHistoryTeam } from '../../domains/rankings/types'
 import { formatDate, formatDecimal, formatRatio } from '../../shared/display'
-import { leagueColor } from '../../shared/teamColor'
 import { matchEventLabel } from '../../domains/rankings/read'
 import { impactReportUrl } from '../../browser/rankings/impactReport'
 import { cn } from '../../shared/utils'
@@ -163,7 +162,7 @@ function SeriesCard({ series, expanded, onToggle, publication }: { series: Match
     { side: 'B', team: match.teamB, wins: match.seriesWinsB, delta: change.kind === 'applied' ? change.teamB : undefined },
   ] as const
   return (
-    <div data-first-answer="matches" className="matches-series-card" style={{ borderLeftColor: leagueColor(match.league) }}>
+    <div data-first-answer="matches" className="matches-series-card">
       <div className="px-3.5 py-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
