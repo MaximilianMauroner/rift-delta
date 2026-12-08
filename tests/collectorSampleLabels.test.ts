@@ -58,7 +58,7 @@ test('collector sample labels drive the champions regime mix and retrospective e
   const { labels } = await readSampleLabels(findSamplesDir(root))
   assert.deepEqual(labels.get('NA1_2'), { regime: 'retrospective_stratified', tier: 'DIAMOND', division: 'I', stratum: 'DIAMOND' })
 
-  const all = await convertArchiveToChampions({ archiveDir: root, outputPath: join(root, 'all.ndjson'), platform: 'NA1', patch: '16.23' })
+  const all = await convertArchiveToChampions({ archiveDir: root, outputPath: join(root, 'all.ndjson'), platform: 'NA1', patch: '16.23', playerKeySecretPath: null })
   assert.equal(all.archiveStats.matchesKept, 3)
   assert.deepEqual(all.archiveStats.sampling, {
     regimes: { forward_stratified: 1, retrospective_stratified: 1, unknown: 1 },
@@ -73,6 +73,7 @@ test('collector sample labels drive the champions regime mix and retrospective e
     platform: 'NA1',
     patch: '16.23',
     excludeRegimes: ['retrospective_stratified'],
+    playerKeySecretPath: null,
   })
   assert.equal(forward.archiveStats.matchesKept, 2)
   assert.equal(forward.archiveStats.excluded.excludedRegime, 1)

@@ -291,6 +291,22 @@
   color: var(--ground);
 }
 
+.pool-status[data-status="behind"] {
+  background: var(--other);
+  color: var(--other-ink);
+}
+
+/* A shrunken estimate takes its side's colour only when its interval is clear. */
+.pool-estimate[data-tone="up"] {
+  color: var(--up);
+  font-weight: 700;
+}
+
+.pool-estimate[data-tone="down"] {
+  color: var(--down);
+  font-weight: 700;
+}
+
 .pool-gaps {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));

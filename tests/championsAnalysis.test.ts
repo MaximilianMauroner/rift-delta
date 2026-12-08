@@ -44,7 +44,6 @@ test('one game is one champion-role or directional pair observation, not ten sam
   near(a.enemyMatchups.find(c => c.focalChampionId === 1 && c.otherChampionId === 6)!.expectedProbability, 0.9)
   near(a.allySynergies.find(c => c.focalChampionId === 1 && c.otherChampionId === 2)!.expectedProbability, 0.9)
   assert.equal(a.roleInteractions.find(c => c.relation === 'enemy' && c.focalRole === 'TOP' && c.otherRole === 'JUNGLE')!.distinctGames, 1)
-  assert.equal(a.variability[0].weightedSd, null)
 })
 
 test('Wilson and odds use independent hand-calculated four-game values', () => {
@@ -66,7 +65,6 @@ test('Wilson and odds use independent hand-calculated four-game values', () => {
   near(ally.association, 3 / 4 - 49 / 58)
   const allyReverse = a.allySynergies.find(c => c.focalChampionId === 2 && c.otherChampionId === 1)!
   near(allyReverse.association, ally.association)
-  assert.equal(a.variability.find(c => c.championId === 1 && c.relation === 'enemy')!.noiseCorrectedVariance, null)
 })
 
 test('neutral odds baseline and scenario boundary values remain finite', () => {
@@ -79,22 +77,6 @@ test('neutral odds baseline and scenario boundary values remain finite', () => {
     data.analysis.counterAvailability = { q, k }
     near(analyzeChampions(data).counterAvailability!.probability, expected)
   }
-})
-
-test('raw weighted spread separates mean, SD, and downside and declines noise correction', () => {
-  const data = fixture()
-  data.matches.forEach((match, i) => {
-    match.winnerTeamId = i < 2 ? 100 : 200
-    match.participants.forEach(p => { p.won = p.teamId === match.winnerTeamId })
-    if (i >= 2) match.participants[7].championId = 18
-  })
-  const s = analyzeChampions(data).variability.find(c => c.championId === 1 && c.relation === 'enemy')!
-  assert.equal(s.supportedCells, 6)
-  near(s.meanWinRate, 0.5)
-  near(s.weightedSd, Math.sqrt(0.05))
-  near(s.downsideRms, Math.sqrt(0.025))
-  assert.equal(s.noiseCorrectedVariance, null)
-  assert.match(s.correctionUnavailableReason, /share games/)
 })
 
 test('pool evidence keeps an unobserved champion unavailable and uses the requested denominator', () => {
@@ -134,7 +116,7 @@ test('unknown roles are excluded from estimates and retained in coverage and dam
 test('empty data has unavailable estimates and no invented damage, similarity, or pool evidence', () => {
   const a = analyzeChampions(fixture(0))
   assert.equal(a.coverage.distinctGames, 0)
-  for (const rows of [a.championRoles, a.enemyMatchups, a.allySynergies, a.variability, a.roleInteractions, a.profileSimilarity, a.damageComposition, a.durationResults]) assert.equal(rows.length, 0)
+  for (const rows of [a.championRoles, a.enemyMatchups, a.allySynergies, a.matchupSpread, a.roleInteractions, a.profileSimilarity, a.damageComposition, a.durationResults]) assert.equal(rows.length, 0)
   assert.ok(a.concentration.every(c => c.poolSize === null && c.cumulativeShare === null))
   assert.ok(a.poolEvidence!.requestedChampions.every(c => c.evidence.winRate === null))
   assert.match(renderReport(a), /No supported rows/)
@@ -209,7 +191,7 @@ test('HTML escapes user strings and consumes chart arrays without executable scr
   assert.doesNotMatch(html, /<script|<img|<a href|<svg onload/)
   assert.match(html, /SYNTHETIC DATA/)
   assert.match(html, /<svg xmlns=/)
-  for (const title of ['Directional enemy matchups', 'Directional ally synergy', 'Variability separated', 'Role interactions', 'Champion profile similarity', 'Observed final damage', 'Observed role pool concentration', 'Caller pool evidence']) assert.ok(html.includes(title))
+  for (const title of ['Directional enemy matchups', 'Directional ally synergy', 'Matchup spread against one enemy role', 'Role interactions', 'Champion profile similarity', 'Observed final damage', 'Observed role pool concentration', 'Caller pool evidence']) assert.ok(html.includes(title))
 })
 
 const invalidCases: Array<[string, (d: ChampionDataset) => void]> = [

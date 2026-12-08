@@ -22,6 +22,13 @@ import {
   sortedSamplingMix,
   type SamplingMix,
 } from '../collect/sample-labels.ts'
+import {
+  defaultCaveat,
+  loadOrCreatePlayerKeySecret,
+  loadSamplingFrame,
+  playerKeyHasher,
+  type SamplingFrame,
+} from './sampling-frame.ts'
 
 export type ExclusionReason =
   | 'wrongPlatform'
@@ -41,7 +48,15 @@ export interface ArchiveConversionStats {
   excluded: Record<ExclusionReason, number>
   /** Regime and tier mix of kept matches from the collector's sample labels; "unknown" when unlabelled. */
   sampling: SamplingMix & { excludedRegimes: string[] }
+  /** Kept games that ended early or by surrender; early surrenders (remakes) are already excluded. */
+  shortGames: {
+    under15Minutes: number
+    surrendered: number
+    surrenderedUnder15Minutes: number
+  }
 }
+
+export const SHORT_GAME_SECONDS = 900
 
 export interface NormalizedStreamMeta {
   kind: 'meta'
@@ -60,6 +75,7 @@ export interface NormalizedStreamMeta {
     durationWindows: DurationWindow[]
   }
   caveat: string
+  samplingFrame: SamplingFrame
   champions: Record<string, ChampionCatalogEntry>
   archiveStats: ArchiveConversionStats
 }
@@ -90,6 +106,9 @@ export const DEFAULT_DURATION_WINDOWS: DurationWindow[] = [
 
 const KNOWN_ROLES = new Set<Role>(['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'])
 
+/** Gitignored (under /data/**). Holds the local secret behind opaque player keys. */
+export const DEFAULT_PLAYER_KEY_SECRET = 'data/secrets/champions-player-key'
+
 export interface ConvertArchiveOptions {
   archiveDir: string
   outputPath: string
@@ -110,6 +129,11 @@ export interface ConvertArchiveOptions {
   samplesDir?: string
   /** Drop matches in these sampling regimes, e.g. retrospective_stratified. */
   excludeRegimes?: readonly string[]
+  /**
+   * Gitignored file holding the local secret for opaque player keys (created when missing).
+   * null drops player identity, and intervals then treat every game as a different player.
+   */
+  playerKeySecretPath: string | null
 }
 
 /**
@@ -355,6 +379,9 @@ export interface NormalizeMatchResult {
   match: ChampionMatch
   champions: Array<{ id: number; rawName?: string }>
   roleConflictsCleared: number
+  /** Provider account ids for in-memory checks only. Never written. */
+  providerAccountIds: string[]
+  endedInSurrender: boolean
 }
 
 export interface ExcludeMatchResult {
@@ -369,7 +396,9 @@ interface RawParticipant {
   championName?: unknown
   teamPosition?: unknown
   win?: unknown
+  puuid?: unknown
   gameEndedInEarlySurrender?: unknown
+  gameEndedInSurrender?: unknown
   physicalDamageDealtToChampions?: unknown
   magicDamageDealtToChampions?: unknown
   trueDamageDealtToChampions?: unknown
@@ -407,6 +436,8 @@ export function normalizeArchiveMatch(
     scope: Scope
     minDurationSeconds: number
     seenMatchIds: Set<string>
+    /** Maps a provider account id to an opaque key. Omit to drop player identity. */
+    playerKey?: (providerAccountId: string) => string
   },
 ): NormalizeMatchResult | ExcludeMatchResult {
   if (!raw || typeof raw !== 'object') return { status: 'excluded', reason: 'malformed' }
@@ -470,7 +501,8 @@ export function normalizeArchiveMatch(
     return { status: 'excluded', reason: 'invalidTimestamps' }
   }
 
-  // Validate and build participants (stripping all direct identifiers / PUUIDs / RiotIDs)
+  // Validate and build participants. Direct identifiers never reach the record: the PUUID only
+  // feeds the keyed player hash, and RiotIDs are dropped.
   const participantIds = new Set<string>()
   const championIds = new Set<number>()
   const winningTeams = new Set<100 | 200>()
@@ -478,6 +510,8 @@ export function normalizeArchiveMatch(
   let team200Count = 0
   const participants: Participant[] = []
   const champions: Array<{ id: number; rawName?: string }> = []
+  const providerAccountIds: string[] = []
+  let endedInSurrender = false
 
   for (const p of info.participants) {
     if (!p || typeof p !== 'object') return { status: 'excluded', reason: 'malformed' }
@@ -502,6 +536,9 @@ export function normalizeArchiveMatch(
 
     const rawPos = typeof p.teamPosition === 'string' ? p.teamPosition.trim().toUpperCase() : ''
     const role: Role | null = KNOWN_ROLES.has(rawPos as Role) ? (rawPos as Role) : null
+    const accountId = typeof p.puuid === 'string' && p.puuid.trim() ? p.puuid.trim() : null
+    if (accountId !== null) providerAccountIds.push(accountId)
+    if (p.gameEndedInSurrender === true) endedInSurrender = true
     const hasDamage = isFiniteNonNegative(p.physicalDamageDealtToChampions)
       && isFiniteNonNegative(p.magicDamageDealtToChampions)
       && isFiniteNonNegative(p.trueDamageDealtToChampions)
@@ -512,6 +549,7 @@ export function normalizeArchiveMatch(
       championId: p.championId,
       role,
       won: p.win,
+      ...(accountId !== null && options.playerKey ? { playerKey: options.playerKey(accountId) } : {}),
       ...(hasDamage
         ? {
             finalDamage: {
@@ -566,6 +604,8 @@ export function normalizeArchiveMatch(
     },
     champions,
     roleConflictsCleared,
+    providerAccountIds,
+    endedInSurrender,
   }
 }
 
@@ -610,18 +650,20 @@ export function buildSelectionDescription(params: {
   patch: string
   queueId: number
   minDurationSeconds: number
-  rankSnapshotLabel?: string
+  samplingLabel: string
   caveat: string
   stats: ArchiveConversionStats
 }): string {
-  const { platform, patch, queueId, minDurationSeconds, rankSnapshotLabel, caveat, stats } = params
+  const { platform, patch, queueId, minDurationSeconds, samplingLabel, caveat, stats } = params
   const ex = stats.excluded
+  const short = stats.shortGames
   const parts = [
-    `${platform} queue ${queueId} patch ${patch}${rankSnapshotLabel ? ` (${rankSnapshotLabel})` : ''}.`,
+    `${platform} queue ${queueId} patch ${patch}. Sampling frame: ${samplingLabel}.`,
     caveat,
     `Scanned ${stats.filesScanned} archive files; kept ${stats.matchesKept} matches.`,
     `Excluded: ${ex.earlySurrender} early surrenders, ${ex.remakeOrShort} remakes/short (<${minDurationSeconds}s or non-GameComplete), ${ex.wrongPatch} other patches, ${ex.wrongPlatform} other platforms, ${ex.wrongQueue} other queues, ${ex.duplicate} duplicates, ${ex.invalidTimestamps} invalid timestamps, ${ex.malformed} malformed${stats.sampling.excludedRegimes.length > 0 ? `, ${ex.excludedRegime} in excluded sampling regimes (${stats.sampling.excludedRegimes.join(', ')})` : ''}.`,
     `Kept sampling ${formatSamplingMix(stats.sampling)}.`,
+    `Kept ${short.under15Minutes} games under 15 minutes (${short.surrenderedUnder15Minutes} of them surrenders) and ${short.surrendered} surrender games in total.`,
     ...(stats.roleConflictsCleared > 0 ? [`Cleared ${stats.roleConflictsCleared} duplicate team-role assignments to unknown role.`] : []),
   ]
   return parts.join(' ')
@@ -640,10 +682,12 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
   const concurrency = Math.max(1, Math.min(16, options.concurrency ?? 4))
   const durationWindows = options.durationWindows ?? DEFAULT_DURATION_WINDOWS
   const rankSnapshotLabel = options.rankSnapshotLabel?.trim() || undefined
-  const caveat = options.caveat?.trim()
-    || (platform === 'EUW1' && rankSnapshotLabel?.toLowerCase().includes('master')
-      ? 'Ladder-seeded Master+ EUW1 archive; not representative of all ranks or all EUW Master+ players.'
-      : `Local ${platform} ranked archive sample; representativeness depends on archive collection policy.`)
+  const { frame, ladder } = await loadSamplingFrame(archiveDir, platform)
+  const caveat = options.caveat?.trim() || defaultCaveat(frame)
+  const playerKey = options.playerKeySecretPath === null
+    ? undefined
+    : playerKeyHasher(await loadOrCreatePlayerKeySecret(options.playerKeySecretPath))
+  const rankCheck = { gamesChecked: 0, participantsChecked: 0, participantsOnApexLadder: 0 }
 
   const scope: Scope = {
     patch,
@@ -687,6 +731,7 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
       excludedRegime: 0,
     },
     sampling: { regimes: {}, tiers: {}, excludedRegimes: [...excludeRegimes].sort() },
+    shortGames: { under15Minutes: 0, surrendered: 0, surrenderedUnder15Minutes: 0 },
   }
 
   await mkdir(dirname(outputPath), { recursive: true })
@@ -725,7 +770,7 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
           stats.excluded.malformed++
           continue
         }
-        const normalized = normalizeArchiveMatch(entry.raw, { scope, minDurationSeconds, seenMatchIds })
+        const normalized = normalizeArchiveMatch(entry.raw, { scope, minDurationSeconds, seenMatchIds, playerKey })
         if (normalized.status === 'excluded') {
           stats.excluded[normalized.reason]++
           continue
@@ -738,8 +783,22 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
         countSample(keptMix, label)
         stats.matchesKept++
         stats.roleConflictsCleared += normalized.roleConflictsCleared
+        const short = normalized.match.durationSeconds < SHORT_GAME_SECONDS
+        if (short) stats.shortGames.under15Minutes++
+        if (normalized.endedInSurrender) {
+          stats.shortGames.surrendered++
+          if (short) stats.shortGames.surrenderedUnder15Minutes++
+        }
 
         const startMs = Date.parse(normalized.match.startedAt)
+        if (ladder) {
+          const checks = normalized.providerAccountIds.map(id => ladder.onLadderAt(id, startMs))
+          if (checks.length > 0 && checks.every(c => c !== null)) {
+            rankCheck.gamesChecked++
+            rankCheck.participantsChecked += checks.length
+            rankCheck.participantsOnApexLadder += checks.filter(Boolean).length
+          }
+        }
         const endMs = startMs + Math.ceil(normalized.match.durationSeconds * 1000)
         if (startMs < minStartMs) minStartMs = startMs
         if (startMs > maxStartMs) maxStartMs = startMs
@@ -770,12 +829,23 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
       Number.isFinite(maxEndMs) ? maxEndMs : windowEndMs,
     )
 
+    const samplingFrame: SamplingFrame = {
+      ...frame,
+      rankCheck: ladder
+        ? {
+            polls: ladder.polls.length,
+            firstPollAt: new Date(ladder.polls[0]!.atMs).toISOString(),
+            lastPollAt: new Date(ladder.polls[ladder.polls.length - 1]!.atMs).toISOString(),
+            ...rankCheck,
+          }
+        : null,
+    }
     const selectionDescription = buildSelectionDescription({
       platform,
       patch,
       queueId,
       minDurationSeconds,
-      rankSnapshotLabel,
+      samplingLabel: frame.label,
       caveat,
       stats,
     })
@@ -800,6 +870,7 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
         durationWindows,
       },
       caveat,
+      samplingFrame,
       champions: serializeCatalog(catalog),
       archiveStats: stats,
     }
@@ -862,8 +933,9 @@ const USAGE = [
   'Usage: pnpm exec tsx tools/champions/convert-archive.ts \\',
   '  --archive <dir> --output <file> --platform <EUW1|NA1|...> --patch <16.23> \\',
   '  [--queue-id 420] [--min-duration 300] [--min-cell-games 20] \\',
-  '  [--rank-label "Master+"] [--caveat "..."] [--source-id "..."] \\',
+  '  [--rank-label <verified label>] [--caveat "..."] [--source-id "..."] \\',
   '  [--samples <dir>] [--exclude-regime retrospective_stratified[,...]] \\',
+  '  [--player-key-secret data/secrets/champions-player-key | --no-player-keys true] \\',
   '  [--format ndjson|json] [--concurrency 4]',
 ].join('\n')
 
@@ -912,6 +984,9 @@ function parseCliArgs(args: string[]): ConvertArchiveOptions {
     concurrency: intFlag('--concurrency'),
     samplesDir: values.get('--samples'),
     excludeRegimes: [...parseExcludedRegimes(values.get('--exclude-regime'))],
+    playerKeySecretPath: values.get('--no-player-keys') === 'true'
+      ? null
+      : values.get('--player-key-secret') ?? DEFAULT_PLAYER_KEY_SECRET,
   }
 }
 

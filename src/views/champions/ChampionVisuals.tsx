@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { championIconUrl, championIconUrlById, championInitials } from '../../browser/branding/championIcons'
-import type { PublishedChampionCatalogEntry } from '../../domains/champions/published'
+import type { PublishedChampionCatalogEntry, PublishedTierRow } from '../../domains/champions/published'
 import { HazeBar } from '../../components/matchday'
-import { RATE_AXIS, formatInterval, formatPct } from './format'
+import { RATE_AXIS, formatInterval, formatPct, formatPp } from './format'
 
 export function ChampionAvatar({
   champion,
@@ -47,7 +47,7 @@ export function ChampionAvatar({
 
 /**
  * Win rate against 50% on the 35% to 65% axis. Solid blue or red only when
- * the whole Wilson 95% interval clears 50%; otherwise the plain interval.
+ * the whole 95% interval clears 50%; otherwise the plain interval.
  */
 export function WhiskerTrack({
   winRate,
@@ -68,13 +68,13 @@ export function WhiskerTrack({
       min={RATE_AXIS.min}
       max={RATE_AXIS.max}
       thin={insufficient}
-      label={`Win rate ${formatPct(winRate)}, Wilson 95% interval ${formatInterval(wilson95)}. The line marks 50%.`}
+      label={`Win rate ${formatPct(winRate)}, 95% interval ${formatInterval(wilson95)}. The line marks 50%.`}
     />
   )
 }
 
 /**
- * Win rate and its Wilson 95% interval beside the bar that draws them.
+ * Win rate and its 95% interval beside the bar that draws them.
  */
 export function WinRateWhisker({
   winRate,
@@ -93,7 +93,7 @@ export function WinRateWhisker({
     <div className="ch-wr-cell ch-num">
       <div className="ch-wr-numbers">
         <span className="ch-wr-point" data-thin={insufficient || undefined}>{formatPct(winRate)}</span>
-        <span className="ch-wr-ci" title="Wilson 95% confidence interval">95% CI {formatInterval(wilson95)}</span>
+        <span className="ch-wr-ci" title="95% confidence interval">95% CI {formatInterval(wilson95)}</span>
       </div>
       <WhiskerTrack winRate={winRate} wilson95={wilson95} insufficient={insufficient} />
     </div>
@@ -140,6 +140,25 @@ export function DamageSplitBar({
           <span><i className="ch-dmg-true" />True {formatPct(trueShare)}</span>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/** Blind-pick risk: the 95% upper bound of the lane matchup spread, or why it is unresolved. */
+export function BlindPickCell({ row }: { row: PublishedTierRow }) {
+  const bp = row.blindPick
+  if (bp.status !== 'estimated' || bp.spread === null || bp.spread95 === null) {
+    return (
+      <span className="ch-not-enough" title={bp.unresolvedReason ?? undefined}>
+        Unresolved
+        <span className="ch-subline">{bp.opponents} lane opp., {formatPct(bp.coverage, 0)} cov</span>
+      </span>
+    )
+  }
+  return (
+    <div title={`Lane matchup spread: estimate ${formatPp(bp.spread)}, 95% interval ${formatPp(bp.spread95[0])} to ${formatPp(bp.spread95[1])}`}>
+      <span className="font-semibold text-text">≤ {formatPp(bp.spread95[1])}</span>
+      <span className="ch-subline">est. {formatPp(bp.spread)}, {bp.opponents} opp., {formatPct(bp.coverage, 0)} cov</span>
     </div>
   )
 }

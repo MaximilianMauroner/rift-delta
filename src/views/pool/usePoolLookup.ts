@@ -94,7 +94,7 @@ export function usePoolReport(history: PersonalHistory | null, index: PublishedC
     Promise.all(ids.map(async (championId): Promise<PublishedChampionDetail> => {
       const response = await fetch(`${base}/${championId}.json`, { signal: controller.signal, headers: { accept: 'application/json' } })
       if (response.status === 404) {
-        return { version: 1, championId, scope: index.meta.scope, minCellGames: index.meta.thresholds.minCellGames, roles: [] }
+        return { version: 2, championId, scope: index.meta.scope, minCellGames: index.meta.thresholds.minCellGames, roles: [] }
       }
       if (!response.ok) throw new Error(`Champion evidence ${championId} failed with HTTP ${response.status}.`)
       return parsePublishedChampionDetail(await response.json(), championId)

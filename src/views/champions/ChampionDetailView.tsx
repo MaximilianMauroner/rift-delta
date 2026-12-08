@@ -11,14 +11,16 @@ import {
   type PublishedChampionDetail,
   type PublishedChampionRoleDetail,
   type PublishedChampionsIndex,
+  type PublishedCohortMeta,
   type PublishedInsufficientCell,
   type PublishedSupportedCell,
 } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
 import { championsHashFor } from '../../browser/champions/navigation'
 import { ChampionAvatar, DamageSplitBar, WinRateWhisker } from './ChampionVisuals'
-import { formatInt, formatInterval, formatPct, formatPp, formatSignedPp } from './format'
-import { edgeMargin, lossMargin, pairVerdict, rateVerdict } from './verdict'
+import { formatInt, formatInterval, formatPct, formatPp, formatSignedPp, formatSignedPpInterval } from './format'
+import { clearExtremes } from './ranking'
+import { pairVerdict, rateVerdict } from './verdict'
 import type { Verdict } from '../../shared/verdict'
 
 type MatchupScope = 'lane' | 'cross' | 'all'
@@ -73,8 +75,13 @@ function PairRow({
   const champ = championCatalogEntry(index.champions, otherChampionId)
   const cell = supported ?? thin
   const games = cell?.distinctGames ?? 0
-  const winRate = cell?.winRate ?? null
-  const interval = cell?.wilson95 ?? null
+  // A supported row draws the shrunken estimate: the expected split plus the
+  // shrunken association and its 95% interval, so the bar is clear of the
+  // marker exactly when the verdict is. A thin row draws its observed rate.
+  const winRate = supported ? supported.expectedProbability + supported.shrunkAssociation : thin?.winRate ?? null
+  const interval: [number, number] | null = supported
+    ? [supported.expectedProbability + supported.shrunk95[0], supported.expectedProbability + supported.shrunk95[1]]
+    : thin?.wilson95 ?? null
   const verdict: Verdict = supported ? pairVerdict(supported) : 'thin'
   const own = winRate === null ? null : Math.round(winRate * 100)
   return (
@@ -86,7 +93,9 @@ function PairRow({
           high={interval[1]}
           expected={supported?.expectedProbability}
           thin={!supported}
-          label={`${focalName} won ${formatPct(winRate)} of ${formatInt(games)} games, 95% interval ${formatInterval(interval)}${supported ? `, expected ${formatPct(supported.expectedProbability)}` : ''}`}
+          label={supported
+            ? `${focalName} shrunken estimate ${formatPct(winRate)} against ${formatPct(supported.expectedProbability)} expected, 95% interval ${formatInterval(interval)}; observed ${formatPct(supported.winRate)} in ${formatInt(games)} games`
+            : `${focalName} won ${formatPct(winRate)} of ${formatInt(games)} games, 95% interval ${formatInterval(interval)}`}
         />
       ) : <span className="md-split" data-thin aria-hidden="true" />}
       <span className="md-h2h-other ch-num" aria-hidden="true">{own === null ? '–' : 100 - own}</span>
@@ -100,8 +109,10 @@ function PairRow({
       <span className="ch-pair-stats ch-num">
         {supported ? (
           <>
-            <span title="Observed win rate minus the odds baseline">{formatSignedPp(supported.association)} vs {formatPct(supported.expectedProbability)} expected</span>
-            <span className="ch-subline">95% CI {formatInterval(supported.wilson95)}</span>
+            <span title={`Shrunken association; raw ${formatSignedPp(supported.association)} (observed minus the odds baseline)`}>
+              {formatSignedPp(supported.shrunkAssociation)} vs {formatPct(supported.expectedProbability)} expected
+            </span>
+            <span className="ch-subline">95% {formatSignedPpInterval(supported.shrunk95)}, observed {formatPct(supported.winRate)} ({formatInterval(supported.wilson95)})</span>
           </>
         ) : (
           <>
@@ -160,15 +171,16 @@ function PairTableSection({
     [insufficient, scope, roleFilter, relation, focalRole],
   )
 
-  // Clear rows are ordered by the near end of their interval, so a small
-  // sample with a large difference cannot lead a list.
+  // Only pairs whose shrunken 95% interval excludes zero are listed as clear,
+  // ranked by the shrunken estimate. Open rows keep the published order,
+  // which is the shrunken estimate from high to low.
   const groups = useMemo(() => {
     const visible = scopedSupported.filter(cell => !q || championCatalogEntry(index.champions, cell.otherChampionId).name.toLowerCase().includes(q))
-    const byGames = (a: PublishedSupportedCell, b: PublishedSupportedCell) => b.distinctGames - a.distinctGames || a.otherChampionId - b.otherChampionId
+    const { best, worst } = clearExtremes(visible, Number.POSITIVE_INFINITY)
     return {
-      edge: visible.filter(cell => pairVerdict(cell) === 'edge').sort((a, b) => edgeMargin(b) - edgeMargin(a) || byGames(a, b)),
-      loss: visible.filter(cell => pairVerdict(cell) === 'loss').sort((a, b) => lossMargin(a) - lossMargin(b) || byGames(a, b)),
-      open: visible.filter(cell => pairVerdict(cell) === 'close').sort(byGames),
+      edge: best,
+      loss: worst,
+      open: visible.filter(cell => pairVerdict(cell) === 'close'),
     }
   }, [scopedSupported, q, index.champions])
 
@@ -305,17 +317,17 @@ function PairTableSection({
           <div className="ch-pair-cols">
             <div>
               <SectionHead level={3} title={edgeTitle} note={`${groups.edge.length} clear of ${formatInt(total)} ${others}`} />
-              {groups.edge.length > 0 ? <ul className="md-h2h">{groups.edge.map(row)}</ul> : <p className="ch-none">No clear edge. No interval here sits above its expected split.</p>}
+              {groups.edge.length > 0 ? <ul className="md-h2h">{groups.edge.map(row)}</ul> : <p className="ch-none">No clear edge. No shrunken interval here sits above its expected split.</p>}
             </div>
             <div>
               <SectionHead level={3} title={lossTitle} note={`${groups.loss.length} clear`} />
-              {groups.loss.length > 0 ? <ul className="md-h2h">{groups.loss.map(row)}</ul> : <p className="ch-none">No clear loss. No interval here sits below its expected split.</p>}
+              {groups.loss.length > 0 ? <ul className="md-h2h">{groups.loss.map(row)}</ul> : <p className="ch-none">No clear loss. No shrunken interval here sits below its expected split.</p>}
             </div>
           </div>
 
           {groups.open.length > 0 ? (
             <>
-              <SectionHead level={3} title="Not settled yet" note={`${formatInt(groups.open.length)} ${others}, most games first`} />
+              <SectionHead level={3} title="Not settled yet" note={`${formatInt(groups.open.length)} ${others}, highest shrunken estimate first`} />
               <ul className="md-h2h ch-pair-grid">{openRows.map(row)}</ul>
               {groups.open.length > openRows.length ? (
                 <button type="button" className="ch-more" onClick={() => setShowAllOpen(true)}>
@@ -360,12 +372,24 @@ function PairTableSection({
       )}
 
       <KeyNote>
-        <b>Blue</b> is {focalName}&rsquo;s share of the games, <b>red</b> is the other side&rsquo;s. The edge between them blurs across the
-        95% interval: a sharp edge is a sure number, a long blur is not. The white marker is the split both champions&rsquo; overall win
-        rates predict. A row is <b>clear</b> only when its whole interval sits on one side of that marker. Blue never means map side.
-        Results in sampled games, not the effect of a pick. {methodNote}
+        <b>Blue</b> is {focalName}&rsquo;s share, <b>red</b> is the other side&rsquo;s. The white marker is the split both champions&rsquo;
+        overall win rates predict. Each bar is that split plus the association shrunk toward it, and the edge blurs across the shrunken
+        95% interval: a sharp edge is a sure number, a long blur is not. A row is <b>clear</b> only when its whole shrunken interval sits on
+        one side of the marker. The observed win rate is in the small print. Blue never means map side. Results in sampled games, not
+        the effect of a pick. {methodNote}
       </KeyNote>
     </section>
+  )
+}
+
+/** How much signal the similarity order carries in this sample, from the validation report. */
+function SimilaritySignalNote({ meta }: { meta: PublishedCohortMeta }) {
+  const signal = meta.validation?.similarity
+  if (!signal || signal.observed.shareBeyondNoise === null || signal.permuted.shareBeyondNoise === null) return null
+  return (
+    <p className="ch-section-say ch-num">
+      In this sample, {formatPct(signal.observed.shareBeyondNoise, 1)} of same-role profile pairs differ beyond sampling noise at the 5% level, against {formatPct(signal.permuted.shareBeyondNoise, 1)} with permuted outcomes. When these are close, treat the order as weak evidence.
+    </p>
   )
 }
 
@@ -400,8 +424,10 @@ export function ChampionDetailView({
   const activeRole = roleDetail.role
   const summary = roleDetail.summary
   const bp = summary.blindPick
-  const enemyVar = roleDetail.variability.enemy
+  const bpBound = bp.status === 'estimated' && bp.spread !== null ? bp.spread95 : null
   const minCellGames = index.meta.thresholds.minCellGames
+  const validation = index.meta.validation
+  const perGame = roleDetail.damage?.meanGameShares ?? null
   const minRoleGames = index.meta.thresholds.minRoleGames
   const verdict = rateVerdict(summary.wilson95, summary.supported)
 
@@ -420,20 +446,22 @@ export function ChampionDetailView({
         say={<><b>{HEADLINE[verdict]}</b>{DETAIL[verdict](minRoleGames)}</>}
         rail={
           <>
-            <RailStat lead value={formatPct(summary.winRate)} label={<>observed win rate, Wilson 95% CI {formatInterval(summary.wilson95)}</>} />
+            <RailStat
+              lead
+              value={formatPct(summary.winRate)}
+              label={
+                <>observed win rate, 95% CI {formatInterval(summary.wilson95)}{summary.designEffect >= 1.05
+                  ? `, ≈${formatInt(Math.round(summary.effectiveGames))} effective games (repeated players)`
+                  : ''}</>
+              }
+            />
             <RailStat value={formatInt(summary.distinctGames)} label={<>games, {formatPct(summary.pickShare)} of {ROLE_LABELS[activeRole]} picks, {formatPct(summary.presence)} match presence</>} />
             <RailStat
-              value={bp.laneExcessSd !== null
-                ? formatPp(bp.laneExcessSd)
-                : bp.allEnemyDownsideRms !== null
-                  ? formatPp(bp.allEnemyDownsideRms)
-                  : '—'}
+              value={bpBound ? `≤ ${formatPp(bpBound[1])}` : 'Unresolved'}
               label={
-                <>blind-pick spread: {bp.laneExcessSd !== null
-                  ? `lane excess SD (${bp.laneSupportedCells} lane cells, ${formatPct(bp.laneCoverage, 0)} cov)${bp.allEnemyDownsideRms !== null ? `, downside RMS ${formatPp(bp.allEnemyDownsideRms)}` : ''}`
-                  : bp.allEnemyDownsideRms !== null
-                    ? `all-enemy downside RMS (${bp.allEnemySupportedCells} supported cells)`
-                    : `not enough data, fewer than 2 opponent matchups with ≥${minCellGames} games`}</>
+                <>blind-pick risk, lane matchup spread at its 95% upper bound: {bpBound
+                  ? `estimate ${formatPp(bp.spread)}, 95% ${formatPp(bpBound[0])} to ${formatPp(bpBound[1])}, ${bp.opponents} lane opponents, ${formatPct(bp.coverage, 0)} of lane games`
+                  : bp.unresolvedReason ?? 'not enough lane evidence'}</>
               }
             />
           </>
@@ -460,8 +488,8 @@ export function ChampionDetailView({
         <PairTableSection
           key={`enemy:${activeRole}:${detail.championId}`}
           title="Enemy matchups"
-          description={`Lane (vs ${ROLE_LABELS[activeRole]}) and cross-role matchups with observed win rate, Wilson 95% interval, and Jeffreys odds baseline association.`}
-          methodNote={index.meta.methods.association}
+          description={`Lane (vs ${ROLE_LABELS[activeRole]}) and cross-role matchups, read as the association shrunk toward the odds baseline. Only pairs whose shrunken 95% interval excludes zero count as a clear edge or loss.`}
+          methodNote={`${index.meta.methods.association} ${index.meta.methods.shrinkage}`}
           relation="enemy"
           focalRole={activeRole}
           focalChampionId={detail.championId}
@@ -476,8 +504,8 @@ export function ChampionDetailView({
         <PairTableSection
           key={`ally:${activeRole}:${detail.championId}`}
           title="Ally synergies"
-          description="Teammate pairings across the other four roles with observed win rate, Wilson 95% interval, and baseline-adjusted association."
-          methodNote={index.meta.methods.association}
+          description="Teammate pairings across the other four roles, read as the association shrunk toward the odds baseline. Only pairs whose shrunken 95% interval excludes zero count as clear."
+          methodNote={`${index.meta.methods.association} ${index.meta.methods.shrinkage}`}
           relation="ally"
           focalRole={activeRole}
           focalChampionId={detail.championId}
@@ -490,62 +518,42 @@ export function ChampionDetailView({
         />
 
         <div className="ch-detail-grid">
-          <section aria-label="Blind-pick variability">
-            <SectionHead level={2} title="Blind-pick variability" />
-            <p className="ch-section-say">Separates matchup sensitivity from mean win rate using disjoint within-role excess spread and overall enemy downside RMS.</p>
-            <dl className="ch-var-summary ch-num">
-              <div className="ch-var-box">
-                <dt>Lane excess SD</dt>
-                <dd>{bp.laneExcessSd !== null ? formatPp(bp.laneExcessSd) : 'Not enough data'}</dd>
-                <small>
-                  {bp.laneExcessSd === 0
-                    ? 'Unresolved excess spread (not proven blind-safe)'
-                    : bp.laneObservedSd !== null && bp.laneSamplingSd !== null
-                      ? `Raw ${formatPp(bp.laneObservedSd)} − noise ${formatPp(bp.laneSamplingSd)}`
-                      : `Needs ≥2 lane cells (≥${minCellGames}g)`}
-                </small>
-              </div>
-              <div className="ch-var-box">
-                <dt>All-enemy downside RMS</dt>
-                <dd>{enemyVar?.downsideRms !== null && enemyVar?.downsideRms !== undefined ? formatPp(enemyVar.downsideRms) : 'Not enough data'}</dd>
-                <small>Below-mean spread across {enemyVar?.supportedCells ?? 0} supported enemy cells</small>
-              </div>
-              <div className="ch-var-box">
-                <dt>All-enemy raw SD</dt>
-                <dd>{enemyVar?.weightedSd !== null && enemyVar?.weightedSd !== undefined ? formatPp(enemyVar.weightedSd) : 'Not enough data'}</dd>
-                <small>Association SD: {enemyVar?.associationSd !== null && enemyVar?.associationSd !== undefined ? formatPp(enemyVar.associationSd) : '—'}</small>
-              </div>
-            </dl>
-
+          <section aria-label="Matchup spread by enemy role">
+            <SectionHead level={2} title="Matchup spread by enemy role" />
+            <p className="ch-section-say">How much this champion&rsquo;s results depend on the specific opponent, beyond each opponent&rsquo;s overall strength. The lane row is the blind-pick risk.</p>
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Enemy role</TableHead>
-                  <TableHead className="text-right">Cells</TableHead>
-                  <TableHead className="text-right">Coverage</TableHead>
-                  <TableHead className="text-right">Raw SD</TableHead>
-                  <TableHead className="text-right">Approx. excess SD</TableHead>
+                  <TableHead className="text-right">Opponents</TableHead>
+                  <TableHead className="text-right">Spread SD (95% upper)</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {CHAMPION_ROLES.map(otherRole => {
-                  const row = roleDetail.variability.withinRoleEnemy.find(w => w.otherRole === otherRole)
-                  const rawSd = row?.observedVariance !== null && row?.observedVariance !== undefined ? Math.sqrt(row.observedVariance) : null
+                  const row = roleDetail.matchupSpread.find(w => w.otherRole === otherRole)
+                  const estimated = row?.status === 'estimated' && row.spread !== null
                   return (
                     <TableRow key={otherRole}>
                       <TableCell className="font-semibold text-text">
-                        vs {ROLE_LABELS[otherRole]}{otherRole === activeRole ? ' (lane)' : ''}
+                        vs {ROLE_LABELS[otherRole]}
+                        {otherRole === activeRole ? <span className="ch-subline">lane, blind-pick risk</span> : null}
                       </TableCell>
-                      <TableCell className="ch-num-cell text-muted">{row?.supportedCells ?? 0}</TableCell>
-                      <TableCell className="ch-num-cell text-muted">{row ? formatPct(row.coverage, 0) : '0%'}</TableCell>
-                      <TableCell className="ch-num-cell text-muted">{rawSd !== null ? formatPp(rawSd) : '—'}</TableCell>
                       <TableCell className="ch-num-cell">
-                        {row?.estimatedExcessSd !== null && row?.estimatedExcessSd !== undefined ? (
-                          <span className="font-semibold text-text">
-                            {row.estimatedExcessSd === 0 ? '0.0 pp (unresolved)' : formatPp(row.estimatedExcessSd)}
-                          </span>
+                        {row?.includedCells ?? 0}
+                        <span className="ch-subline">{row ? formatPct(row.coverage, 0) : '0%'} of games</span>
+                      </TableCell>
+                      <TableCell className="ch-num-cell">
+                        {estimated && row.spread95 ? (
+                          <>
+                            <span className="font-semibold text-text">≤ {formatPp(row.spread95[1])}</span>
+                            <span className="ch-subline">est. {formatPp(row.spread)}, 95% {formatPp(row.spread95[0])} to {formatPp(row.spread95[1])}</span>
+                          </>
                         ) : (
-                          <span className="ch-not-enough">Not enough data</span>
+                          <span className="ch-not-enough">
+                            Unresolved
+                            <span className="ch-subline">{row?.unresolvedReason ?? `no opponent with ≥${minCellGames} games`}</span>
+                          </span>
                         )}
                       </TableCell>
                     </TableRow>
@@ -553,15 +561,13 @@ export function ChampionDetailView({
                 })}
               </TableBody>
             </Table>
-            <KeyNote>
-              {index.meta.methods.blindPick}{' '}
-              {enemyVar?.correctionUnavailableReason ?? ''}
-            </KeyNote>
+            <KeyNote>{index.meta.methods.blindPick}</KeyNote>
           </section>
 
           <section aria-label={`Similar ${ROLE_LABELS[activeRole]} champions`}>
             <SectionHead level={2} title={`Similar ${ROLE_LABELS[activeRole]} champions`} />
-            <p className="ch-section-say">Ranked by lowest matchup-association distance (RMSE) across shared supported enemies, with the observed reason for each.</p>
+            <p className="ch-section-say">Ranked by the 95% upper bound of the noise-corrected distance between enemy-matchup profiles. A shared matchup is named only when both champions&rsquo; shrunken results clearly agree.</p>
+            <SimilaritySignalNote meta={index.meta} />
             {roleDetail.similarChampions.length === 0 ? (
               <StatePlate title={`No ${ROLE_LABELS[activeRole]} champion shares enough matchups with ${champ.name} yet`}>
                 Not enough data: fewer than {index.meta.thresholds.minSimilarityDimensions} shared supported enemy matchups with other {ROLE_LABELS[activeRole]} champions.
@@ -582,8 +588,9 @@ export function ChampionDetailView({
                           <span className="ch-champ-name">{peer.name}</span>
                         </button>
                         <div className="ch-similar-metrics ch-num">
-                          <span>RMSE {formatPp(sim.associationRmse)}</span>
-                          <span>{sim.centeredCorrelation !== null ? `r = ${sim.centeredCorrelation.toFixed(2)}` : 'r = n/a'}</span>
+                          <span title={`Estimate ${sim.noiseCorrectedDistance > 0 ? formatPp(sim.noiseCorrectedDistance) : 'within noise'}; raw RMSE ${formatPp(sim.associationRmse)} includes sampling noise`}>
+                            Distance ≤ {formatPp(sim.distanceUpper95)}
+                          </span>
                           <span>{sim.commonOpponentDimensions} shared</span>
                         </div>
                       </div>
@@ -596,9 +603,9 @@ export function ChampionDetailView({
             <KeyNote>{index.meta.methods.similarity}</KeyNote>
           </section>
 
-          <section aria-label="Observed final damage profile">
-            <SectionHead level={2} title="Observed final damage profile" />
-            <p className="ch-section-say">Summed champion damage dealt at match end across games with telemetry.</p>
+          <section aria-label="Observed final damage mix">
+            <SectionHead level={2} title="Observed final damage mix" />
+            <p className="ch-section-say">The bar is damage-volume-weighted: summed damage by type over all games with telemetry.</p>
             <div className="ch-slab">
               <DamageSplitBar
                 physicalShare={roleDetail.damage?.physicalShare ?? null}
@@ -607,11 +614,16 @@ export function ChampionDetailView({
                 large
                 showLegend
               />
+              {perGame ? (
+                <p className="ch-slab-note ch-num">
+                  Per-game mean share (each game counts once): physical {formatPct(perGame.physical)}, magic {formatPct(perGame.magic)}, true {formatPct(perGame.true)}.
+                </p>
+              ) : null}
               <p className="ch-slab-note ch-num">
                 Observed in {formatInt(roleDetail.damage?.observedDamageGames ?? 0)} of {formatInt(roleDetail.damage?.distinctGames ?? summary.distinctGames)} games
                 {roleDetail.damage && roleDetail.damage.missingDamageGames > 0
                   ? ` (${formatInt(roleDetail.damage.missingDamageGames)} missing telemetry)`
-                  : ''}. Role summary: {formatInt(summary.damage.observedDamageGames)} games with telemetry ({formatInt(summary.damage.missingDamageGames)} missing).
+                  : ''}. Role summary, damage-volume-weighted: {formatInt(summary.damage.observedDamageGames)} games with telemetry ({formatInt(summary.damage.missingDamageGames)} missing).
               </p>
             </div>
             <KeyNote>{index.meta.methods.damage}</KeyNote>
@@ -625,6 +637,13 @@ export function ChampionDetailView({
                 <strong>Not evidence of scaling:</strong> Final duration is an outcome-dependent selection (early snowballs finish fast; comebacks run long). This chart does not measure champion power growth or late-game strength.
               </span>
             </div>
+            {validation ? (
+              <p className="ch-section-say ch-num">
+                Includes {formatInt(validation.shortGames.under15Minutes)} games under 15 minutes
+                {validation.shortGames.surrenderedUnder15Minutes !== null ? ` (${formatInt(validation.shortGames.surrenderedUnder15Minutes)} surrenders)` : ''}.
+                {' '}Dropping them moves {validation.shortGames.shortestBucket.label} bucket win rates by at most {formatPp(validation.shortGames.shortestBucket.maxShift)}.
+              </p>
+            ) : null}
             <div className="ch-duration-rows">
               {roleDetail.durationResults.map(bucket => {
                 const low = bucket.distinctGames < minCellGames
@@ -660,6 +679,6 @@ const HEADLINE: Record<Verdict, string> = {
 const DETAIL: Record<Verdict, (minRoleGames: number) => string> = {
   edge: () => ', and the whole 95% interval sits above 50%.',
   loss: () => ', and the whole 95% interval sits under 50%.',
-  close: () => ': the 95% interval includes 50%.',
+  close: () => ': the 95% interval, widened for repeated players, includes 50%.',
   thin: (minRoleGames) => `: under ${minRoleGames} games in this role.`,
 }

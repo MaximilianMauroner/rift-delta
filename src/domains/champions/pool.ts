@@ -6,6 +6,7 @@ import {
   CHAMPION_ROLES,
   type PublishedChampionDetail,
   type PublishedChampionsIndex,
+  type PublishedSupportedCell,
   type PublishedTierRow,
 } from './published.ts'
 import type { ChampionDataset, ChampionMatch, PlayerHistory, PoolEvidence, Rate, Role } from './types.ts'
@@ -57,17 +58,33 @@ export type PopulationChampionEvidence =
   | { status: 'supported' | 'insufficient'; row: PublishedTierRow }
 
 /**
- * Coverage of one common lane opponent by the pool.
- * - `covered`: at least one pool champion has a matchup cell at or above the cell threshold.
- * - `thin`: pool champions met this opponent, but every cell is below the threshold.
+ * Coverage of one common lane opponent by the pool, judged on shrunken associations.
+ * - `covered`: a pool champion has a supported cell whose shrunken 95% interval is not below zero.
+ * - `behind`: every supported pool cell is clearly below the odds baseline.
+ * - `thin`: pool champions met this opponent, but every cell is below the cell threshold.
  * - `unknown`: no published game puts a pool champion against this opponent.
  */
-export type OpponentCoverageStatus = 'covered' | 'thin' | 'unknown'
+export type OpponentCoverageStatus = 'covered' | 'behind' | 'thin' | 'unknown'
 
-export interface PoolMatchupCell extends Rate {
-  poolChampionId: number
-  supported: boolean
+/**
+ * Population estimate for one lane matchup, from one side. Only cells at or above the cell
+ * threshold carry it. Rank by the lower bound of shrunk95, never by the raw rate.
+ */
+export interface MatchupEstimate {
+  distinctGames: number
+  winRate: number
+  /** Wilson 95% interval at the effective sample size (repeated players). */
+  wilson95: [number, number]
+  /** Association shrunk toward the odds baseline. */
+  shrunkAssociation: number
+  shrunk95: [number, number]
+  evidence: PublishedSupportedCell['evidence']
 }
+
+/** A pool champion's cell against an opponent, from the pool champion's side. */
+export type PoolMatchupCell =
+  | ({ poolChampionId: number; supported: true } & MatchupEstimate)
+  | { poolChampionId: number; supported: false; distinctGames: number }
 
 export interface CommonOpponent {
   championId: number
@@ -78,16 +95,16 @@ export interface CommonOpponent {
   cells: PoolMatchupCell[]
 }
 
-export interface CandidateAddition extends Rate {
+export interface CandidateAddition extends MatchupEstimate {
   championId: number
-  /** Rate is the candidate's result against the gap opponent in the population, from the candidate's side. */
+  /** The estimate is the candidate's result against the gap opponent, from the candidate's side. */
   population: PopulationChampionEvidence
 }
 
 export interface PoolGap {
   opponentChampionId: number
   status: OpponentCoverageStatus
-  /** True when the player named this opponent; false when the pool lacks evidence against it. */
+  /** True when the player named this opponent; false when the pool lacks evidence or is clearly behind. */
   stated: boolean
   candidates: CandidateAddition[]
   /** False until the opponent's detail shard is loaded. */
@@ -168,8 +185,12 @@ export function buildPoolReport(
       const roleDetail = details.get(entry.championId)!.roles.find(r => r.role === role)
       if (!roleDetail) return []
       return [
-        ...roleDetail.enemySupported.map(cell => ({ ...cell, poolChampionId: entry.championId, supported: true })),
-        ...roleDetail.enemyInsufficient.map(cell => ({ ...cell, poolChampionId: entry.championId, supported: false })),
+        ...roleDetail.enemySupported.map(cell => ({ otherRole: cell.otherRole, otherChampionId: cell.otherChampionId, matchup: {
+          poolChampionId: entry.championId, supported: true as const, ...matchupEstimate(cell),
+        } })),
+        ...roleDetail.enemyInsufficient.map(cell => ({ otherRole: cell.otherRole, otherChampionId: cell.otherChampionId, matchup: {
+          poolChampionId: entry.championId, supported: false as const, distinctGames: cell.distinctGames,
+        } })),
       ]
     })
     const evidence = poolOpponentEvidence(
@@ -178,10 +199,10 @@ export function buildPoolReport(
       (r, id) => rows.get(`${r}:${id}`),
       cells.map(cell => ({
         focalRole: role,
-        focalChampionId: cell.poolChampionId,
+        focalChampionId: cell.matchup.poolChampionId,
         otherRole: cell.otherRole,
         otherChampionId: cell.otherChampionId,
-        distinctGames: cell.distinctGames,
+        distinctGames: cell.matchup.distinctGames,
       })),
     )
     const coverage = new Map(evidence.opponentCoverage
@@ -190,19 +211,16 @@ export function buildPoolReport(
 
     const commonOpponents = commonRows.map((row): CommonOpponent => {
       const entry = coverage.get(row.championId)
-      const status: OpponentCoverageStatus = !entry ? 'unknown' : entry.supportedPoolChampions > 0 ? 'covered' : 'thin'
+      const opponentCells = cells
+        .filter(cell => cell.otherRole === role && cell.otherChampionId === row.championId)
+        .map(cell => cell.matchup)
+        .sort(compareMatchupCells)
       return {
         championId: row.championId,
         pickShare: row.pickShare,
-        status,
+        status: coverageStatus(opponentCells),
         supportedPoolChampions: entry?.supportedPoolChampions ?? 0,
-        cells: cells
-          .filter(cell => cell.otherRole === role && cell.otherChampionId === row.championId)
-          .map(cell => ({
-            poolChampionId: cell.poolChampionId,
-            supported: cell.supported,
-            ...rate(cell.wins, cell.distinctGames),
-          })),
+        cells: opponentCells,
       }
     })
 
@@ -215,12 +233,12 @@ export function buildPoolReport(
         .filter(cell => cell.otherRole === role && !poolIds.has(cell.otherChampionId) && cell.otherChampionId !== opponent.championId)
         .map((cell): CandidateAddition => ({
           championId: cell.otherChampionId,
-          // The opponent's shard stores its own wins; the candidate won the other games.
-          ...rate(cell.distinctGames - cell.wins, cell.distinctGames),
+          // The opponent's shard stores the opponent's side; the candidate's side mirrors it.
+          ...mirroredEstimate(cell),
           population: populationOf(role, cell.otherChampionId),
         }))
-        .filter(candidate => candidate.population.status === 'supported')
-        .sort((a, b) => (b.wilson95?.[0] ?? 0) - (a.wilson95?.[0] ?? 0) || b.distinctGames - a.distinctGames || a.championId - b.championId)
+        .filter(candidate => candidate.population.status === 'supported' && candidate.evidence !== 'below')
+        .sort((a, b) => compareEstimates(a, b) || a.championId - b.championId)
         .slice(0, settings.candidatesPerGap)
       return [{ opponentChampionId: opponent.championId, status: opponent.status, stated, candidates, candidatesLoaded: detail !== undefined }]
     })
@@ -328,11 +346,55 @@ function toChampionMatch(match: PersonalMatch, scope: ChampionMatch['scope']): C
   }
 }
 
+function matchupEstimate(cell: PublishedSupportedCell): MatchupEstimate {
+  return {
+    distinctGames: cell.distinctGames,
+    winRate: cell.winRate,
+    wilson95: cell.wilson95,
+    shrunkAssociation: cell.shrunkAssociation,
+    shrunk95: cell.shrunk95,
+    evidence: cell.evidence,
+  }
+}
+
+/** The other side of an unordered pair: rates complement, associations and intervals negate. */
+function mirroredEstimate(cell: PublishedSupportedCell): MatchupEstimate {
+  return {
+    distinctGames: cell.distinctGames,
+    winRate: 1 - cell.winRate,
+    wilson95: [1 - cell.wilson95[1], 1 - cell.wilson95[0]],
+    shrunkAssociation: -cell.shrunkAssociation,
+    shrunk95: [-cell.shrunk95[1], -cell.shrunk95[0]],
+    evidence: cell.evidence === 'above' ? 'below' : cell.evidence === 'below' ? 'above' : 'unclear',
+  }
+}
+
+/** Most reliable first: lower bound of the shrunken interval, then the shrunken estimate, then games. */
+function compareEstimates(a: MatchupEstimate, b: MatchupEstimate): number {
+  return b.shrunk95[0] - a.shrunk95[0] || b.shrunkAssociation - a.shrunkAssociation || b.distinctGames - a.distinctGames
+}
+
+/** Supported cells by compareEstimates, then cells below the threshold by games. */
+function compareMatchupCells(a: PoolMatchupCell, b: PoolMatchupCell): number {
+  if (a.supported && b.supported) return compareEstimates(a, b) || a.poolChampionId - b.poolChampionId
+  if (a.supported !== b.supported) return a.supported ? -1 : 1
+  return b.distinctGames - a.distinctGames || a.poolChampionId - b.poolChampionId
+}
+
+function coverageStatus(cells: readonly PoolMatchupCell[]): OpponentCoverageStatus {
+  if (cells.length === 0) return 'unknown'
+  const supported = cells.filter(cell => cell.supported)
+  if (supported.length === 0) return 'thin'
+  return supported.some(cell => cell.evidence !== 'below') ? 'covered' : 'behind'
+}
+
 function populationContext(history: PersonalHistory, index: PublishedChampionsIndex): PopulationContext {
-  const { scope, coverage } = index.meta
+  const { scope, coverage, source } = index.meta
   const rankLabel = scope.rankSnapshotLabel ?? null
-  const label = `${scope.platform}${rankLabel ? ` ${rankLabel}` : ''} solo queue · patch ${scope.patch}`
+  const population = source.samplingFrame?.label ?? `${scope.platform}${rankLabel ? ` ${rankLabel}` : ''} sample`
+  const label = `${population} · solo queue · patch ${scope.patch}`
   const notes: string[] = []
+  if (source.caveat) notes.push(source.caveat)
   if (scope.platform !== history.account.platform) {
     notes.push(`This account plays on ${history.account.platform}, but the population is ${scope.platform}. Matchup evidence can differ between servers.`)
   }

@@ -554,6 +554,24 @@
 .ch-exclusion-line strong {
   color: var(--text);
 }
+.ch-exclusion-line + .ch-exclusion-line {
+  margin-top: 6px;
+}
+.ch-method-check {
+  display: grid;
+  gap: 3px;
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+}
+.ch-method-check li {
+  max-width: 100ch;
+  padding: 10px 14px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--type-sm);
+  line-height: 1.5;
+}
 
 /* Skeletons. */
 .ch-sk-title {
