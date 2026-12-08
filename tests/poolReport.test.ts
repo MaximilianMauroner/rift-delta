@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { PersonalHistory, PersonalMatch } from '../src/domains/champions/personal.ts'
+import { analyzeChampions } from '../src/domains/champions/analyze.ts'
 import { buildPoolReport } from '../src/domains/champions/pool.ts'
-import type {
-  PublishedChampionDetail,
-  PublishedChampionsIndex,
-  PublishedSupportedCell,
-  PublishedTierRow,
+import {
+  parsePublishedChampionDetail,
+  parsePublishedChampionsIndex,
+  type PublishedChampionDetail,
+  type PublishedChampionsIndex,
+  type PublishedSupportedCell,
+  type PublishedTierRow,
 } from '../src/domains/champions/published.ts'
+import { demoDataset } from '../tools/champions/demo.ts'
+import { buildPublishedArtifacts } from '../tools/champions/publish.ts'
 
 const AATROX = 266, DARIUS = 122, GAREN = 86, JAX = 24, MALPHITE = 54, SETT = 875, ORNN = 516
 const ENEMY_FILLER = [64, 103, 222, 412]
@@ -185,6 +190,47 @@ test('gaps and candidates follow the shrunken association, not the raw rate', ()
   assert.deepEqual(gap.candidates.map((candidate) => candidate.championId), [GAREN, DARIUS], 'ranked by the lower bound of shrunk95; clearly behind is left out')
   assert.deepEqual(gap.candidates[0]!.shrunk95, [0.01, 0.05])
   assert.equal(gap.candidates[0]!.evidence, 'above')
+})
+
+test('the pool report reads a published v2 aggregate end to end and the parsers reject v1', () => {
+  const { index: builtIndex, details: builtDetails } = buildPublishedArtifacts({
+    analysis: analyzeChampions(demoDataset),
+    champions: {},
+    caveat: 'Synthetic example.',
+    samplingFrame: null,
+    minRoleGames: 2,
+    minSimilarityDimensions: 2,
+    validation: null,
+    generatedAt: '2026-12-08T00:00:00.000Z',
+  })
+  const indexJson = JSON.parse(JSON.stringify(builtIndex)) as Record<string, unknown>
+  const detailJson = new Map([...builtDetails].map(([id, raw]) => [id, JSON.parse(JSON.stringify(raw)) as Record<string, unknown>]))
+  const published = parsePublishedChampionsIndex(indexJson)
+  const details = new Map<number, PublishedChampionDetail>()
+  // Demo champion 1 plays top against champion 6; champion 11 never meets it.
+  const POOL = 1, MET = 6, UNMET = 11
+  const account = { ...history, matches: [1, 2, 3].map((n) => personalMatch(n, POOL, n !== 2, 'synthetic-1')) }
+  let report = buildPoolReport(account, published, details)
+  for (let round = 0; report.missingDetails.length > 0 && round < 3; round += 1) {
+    for (const id of report.missingDetails) details.set(id, parsePublishedChampionDetail(detailJson.get(id), id))
+    report = buildPoolReport(account, published, details)
+  }
+  assert.deepEqual(report.missingDetails, [])
+  const top = report.roles.find((role) => role.role === 'TOP')!
+  assert.deepEqual(top.personal.poolChampionIds, [POOL])
+  const met = top.commonOpponents.find((opponent) => opponent.championId === MET)!
+  const metCell = met.cells[0]!
+  assert.ok(metCell.supported, 'a v2 supported cell reaches the opponent card')
+  assert.equal(met.status, 'covered')
+  assert.ok(metCell.shrunk95[0] <= metCell.shrunkAssociation && metCell.shrunkAssociation <= metCell.shrunk95[1])
+  assert.equal(top.commonOpponents.find((opponent) => opponent.championId === UNMET)!.status, 'unknown')
+  const gap = top.gaps.find((entry) => entry.opponentChampionId === UNMET)!
+  assert.deepEqual(gap.candidates.map((candidate) => candidate.championId), [MET])
+  assert.equal(gap.candidates[0]!.evidence, 'unclear')
+  assert.equal(top.pool[0]!.population.status, 'supported')
+
+  assert.throws(() => parsePublishedChampionsIndex({ ...indexJson, version: 1 }), /must have version 2/)
+  assert.throws(() => parsePublishedChampionDetail({ ...detailJson.get(POOL), version: 1 }, POOL), /must have version 2/)
 })
 
 test('an account with no games gives an empty report without population calls', () => {
