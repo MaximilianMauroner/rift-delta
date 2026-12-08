@@ -1,20 +1,20 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { Badge } from '../../components/ui/badge'
+import { HazeAxis, KeyNote, MatchdayHeader, RailStat, StatePlate, VerdictPlate } from '../../components/matchday'
+import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
-import { Panel, PanelFooter, PanelHeader } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import {
-  CHAMPION_ROLES,
   ROLE_LABELS,
   championCatalogEntry,
   type PublishedChampionsIndex,
   type PublishedTierRow,
 } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
-import { ChampionAvatar, DamageSplitBar, WinRateWhisker } from './ChampionVisuals'
-import { formatInt, formatPct, formatPp } from './format'
+import { ChampionAvatar, DamageSplitBar, WhiskerTrack } from './ChampionVisuals'
+import { RATE_AXIS, formatInt, formatInterval, formatPct, formatPp } from './format'
+import { RATE_WORDS, rateVerdict } from './verdict'
 
 type SortKey = 'winRate' | 'lowerCi' | 'games' | 'pickShare' | 'blindRisk' | 'name'
 
@@ -27,12 +27,10 @@ function blindSortValue(row: PublishedTierRow): number {
 export function RoleTierTable({
   index,
   role,
-  onSelectRole,
   onSelectChampion,
 }: {
   index: PublishedChampionsIndex
   role: Role
-  onSelectRole: (role: Role) => void
   onSelectChampion: (role: Role, championId: number) => void
 }) {
   const [search, setSearch] = useState('')
@@ -100,28 +98,38 @@ export function RoleTierTable({
     return sortDir === 'desc' ? <ArrowDown size={12} aria-hidden="true" /> : <ArrowUp size={12} aria-hidden="true" />
   }
 
-  return (
-    <div className="grid gap-4">
-      <div className="ch-toolbar">
-        <div className="ch-role-tabs" role="group" aria-label="Role filter">
-          {CHAMPION_ROLES.map(r => {
-            const summary = index.roles.find(entry => entry.role === r)
-            return (
-              <button
-                key={r}
-                type="button"
-                className="ch-role-tab"
-                aria-pressed={role === r}
-                onClick={() => onSelectRole(r)}
-              >
-                <span>{ROLE_LABELS[r]}</span>
-                <span className="ch-role-count ch-num">{summary?.supportedChampions ?? 0}</span>
-              </button>
-            )
-          })}
-        </div>
+  const sortLabel = sortKey === 'games'
+    ? 'Sorted by games played'
+    : sortKey === 'lowerCi'
+      ? 'Sorted by lower 95% CI'
+      : sortKey === 'winRate'
+        ? 'Sorted by observed win rate'
+        : sortKey === 'pickShare'
+          ? 'Sorted by role pick share'
+          : sortKey === 'blindRisk'
+            ? 'Sorted by blind-pick risk'
+            : 'Sorted by champion name'
 
-        <div className="ch-filters">
+  return (
+    <div className="ch-tier">
+      <MatchdayHeader
+        media={<span className="md-head-id">{ROLE_CODES[role]}</span>}
+        title={`${ROLE_LABELS[role]} champions`}
+        say={
+          roleSummary?.concentration.poolSize
+            ? `${formatInt(roleSummary.supportedChampions)} champions with ≥${minRoleGames} games (${formatInt(roleSummary.observedChampions)} observed). Top ${roleSummary.concentration.poolSize} champions make up ${formatPct(roleSummary.concentration.cumulativeShare, 0)} of ${formatInt(roleSummary.totalAppearances)} role picks.`
+            : `${formatInt(roleSummary?.observedChampions ?? 0)} observed champions in ${ROLE_LABELS[role]}.`
+        }
+        rail={
+          <>
+            <RailStat lead value={formatInt(roleSummary?.supportedChampions ?? 0)} label={`champions with ≥${minRoleGames} games`} />
+            <RailStat value={formatInt(roleSummary?.totalAppearances ?? 0)} label={`${ROLE_LABELS[role]} picks in the sample`} />
+          </>
+        }
+      />
+
+      <div className="ch-body">
+        <div className="ch-toolbar">
           <label className="ch-search-box">
             <span className="sr-only">Filter champions</span>
             <Search size={14} aria-hidden="true" />
@@ -140,53 +148,32 @@ export function RoleTierTable({
             />
             <span className="ch-num">Include low-sample (&lt;{minRoleGames} games, {lowSampleCount})</span>
           </label>
+          <span className="ch-sort-note ch-num" aria-live="polite">{sortLabel}</span>
         </div>
-      </div>
 
-      <Panel>
-        <PanelHeader
-          title={`${ROLE_LABELS[role]} role evidence`}
-          description={
-            roleSummary?.concentration.poolSize
-              ? `${formatInt(roleSummary.supportedChampions)} champions with ≥${minRoleGames} games (${formatInt(roleSummary.observedChampions)} observed). Top ${roleSummary.concentration.poolSize} champions make up ${formatPct(roleSummary.concentration.cumulativeShare, 0)} of ${formatInt(roleSummary.totalAppearances)} role picks.`
-              : `${formatInt(roleSummary?.observedChampions ?? 0)} observed champions in ${ROLE_LABELS[role]}.`
-          }
-          actions={
-            <Badge variant="secondary" className="ch-num">
-              {sortKey === 'games'
-                ? 'Sorted by games played'
-                : sortKey === 'lowerCi'
-                  ? 'Sorted by lower 95% CI'
-                  : sortKey === 'winRate'
-                    ? 'Sorted by observed win rate'
-                    : sortKey === 'pickShare'
-                      ? 'Sorted by role pick share'
-                      : sortKey === 'blindRisk'
-                        ? 'Sorted by blind-pick risk'
-                        : 'Sorted by champion name'}
-            </Badge>
-          }
-        />
-
-        <Table>
+        <Table className="ch-tier-table" containerClassName="ch-table-scroll">
           <TableHeader>
             <TableRow>
-              <TableHead className="w-10">#</TableHead>
-              <TableHead>
+              <TableHead className="w-10 text-right">#</TableHead>
+              <TableHead className="ch-col-champ">
                 <button type="button" className="ch-sort-btn" data-active={sortKey === 'name'} onClick={() => toggleSort('name')}>
                   Champion {renderSortIcon('name')}
                 </button>
               </TableHead>
-              <TableHead>
+              <TableHead className="text-right">
                 <Tooltip>
                   <TooltipTrigger render={
-                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'winRate' || sortKey === 'lowerCi'} onClick={() => toggleSort('winRate')}>
-                      Win rate &amp; 95% Wilson CI {renderSortIcon('winRate')}
+                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'winRate'} onClick={() => toggleSort('winRate')}>
+                      Win rate {renderSortIcon('winRate')}
                     </button>
                   } />
                   <TooltipContent>{index.meta.methods.winRate}</TooltipContent>
                 </Tooltip>
               </TableHead>
+              <TableHead className="ch-col-bar">
+                <HazeAxis ticks={[0.4, 0.5, 0.6]} min={RATE_AXIS.min} max={RATE_AXIS.max} format={tick => `${Math.round(tick * 100)}%`} />
+              </TableHead>
+              <TableHead>95% Wilson CI</TableHead>
               <TableHead className="text-right">
                 <Tooltip>
                   <TooltipTrigger render={
@@ -228,13 +215,24 @@ export function RoleTierTable({
                   <TooltipContent>{index.meta.methods.damage}</TooltipContent>
                 </Tooltip>
               </TableHead>
+              <TableHead>Against 50%</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {filteredRows.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={8} className="py-8 text-center text-muted">
-                  No champions match &ldquo;{search}&rdquo; in {ROLE_LABELS[role]}. Clear the search or enable low-sample picks.
+              <TableRow className="ch-row-empty">
+                <TableCell colSpan={11}>
+                  <StatePlate
+                    title={search.trim() ? `No ${ROLE_LABELS[role]} champion matches “${search}”` : `No ${ROLE_LABELS[role]} champion has ${minRoleGames} games yet`}
+                    actions={
+                      <>
+                        {search.trim() ? <Button type="button" onClick={() => setSearch('')}>Clear the search</Button> : null}
+                        {!showLowSample && lowSampleCount > 0 ? <Button type="button" variant="outline" onClick={() => setShowLowSample(true)}>Include {lowSampleCount} low-sample picks</Button> : null}
+                      </>
+                    }
+                  >
+                    {formatInt(roleRows.length)} champions were observed in {ROLE_LABELS[role]} on patch {patch}.
+                  </StatePlate>
                 </TableCell>
               </TableRow>
             ) : filteredRows.map((row, idx) => {
@@ -245,8 +243,8 @@ export function RoleTierTable({
 
               return (
                 <TableRow key={`${row.role}:${row.championId}`} className={row.supported ? undefined : 'ch-row-low'}>
-                  <TableCell className="ch-num text-muted">{row.supported ? idx + 1 : '—'}</TableCell>
-                  <TableCell>
+                  <TableCell className="ch-num-cell text-muted">{row.supported ? idx + 1 : '—'}</TableCell>
+                  <TableCell className="ch-col-champ">
                     <button
                       type="button"
                       className="ch-champ-btn"
@@ -261,13 +259,11 @@ export function RoleTierTable({
                       </span>
                     </button>
                   </TableCell>
-                  <TableCell>
-                    <WinRateWhisker
-                      winRate={row.winRate}
-                      wilson95={row.wilson95}
-                      insufficient={!row.supported}
-                    />
+                  <TableCell className="ch-wr-big ch-num-cell">{formatPct(row.winRate)}</TableCell>
+                  <TableCell className="ch-col-bar">
+                    <WhiskerTrack winRate={row.winRate} wilson95={row.wilson95} insufficient={!row.supported} />
                   </TableCell>
+                  <TableCell className="ch-num text-muted">{formatInterval(row.wilson95)}</TableCell>
                   <TableCell className="ch-num-cell text-muted">
                     {row.wilson95 ? formatPct(row.wilson95[0]) : '—'}
                   </TableCell>
@@ -294,7 +290,7 @@ export function RoleTierTable({
                         </span>
                         <span className="ch-subline">
                           {hasDownside ? `Downside ${formatPp(bp.allEnemyDownsideRms)}` : `${bp.laneSupportedCells} lane cells`}
-                          {hasLaneExcess && bp.laneCoverage !== null ? ` · ${formatPct(bp.laneCoverage, 0)} cov` : ''}
+                          {hasLaneExcess && bp.laneCoverage !== null ? `, ${formatPct(bp.laneCoverage, 0)} cov` : ''}
                         </span>
                       </div>
                     )}
@@ -306,23 +302,24 @@ export function RoleTierTable({
                       trueShare={row.damage.trueShare}
                     />
                   </TableCell>
+                  <TableCell>
+                    <VerdictPlate verdict={rateVerdict(row.wilson95, row.supported)} words={RATE_WORDS} />
+                  </TableCell>
                 </TableRow>
               )
             })}
           </TableBody>
         </Table>
 
-        <PanelFooter>
-          <div className="ch-role-foot">
-            <span>
-              Click any champion to inspect lane &amp; cross-role matchups, synergies, blind-pick spread, similar profiles, damage split and duration strata.
-            </span>
-            <span>
-              Whisker dot is colored green/red only when the full 95% Wilson interval clears 50%.
-            </span>
-          </div>
-        </PanelFooter>
-      </Panel>
+        <KeyNote>
+          The bar starts at 50%. It is <b>solid blue or red only when the whole 95% Wilson interval clears 50%</b>, and it fades
+          to the far end of the interval. A grey bar is an interval that includes 50%, and an outline is a champion under {minRoleGames} games.
+          Blue never means map side. Select a champion to see its lane and cross-role matchups, synergies, blind-pick spread,
+          similar profiles, damage split and results by game length.
+        </KeyNote>
+      </div>
     </div>
   )
 }
+
+const ROLE_CODES: Record<Role, string> = { TOP: 'TOP', JUNGLE: 'JNG', MIDDLE: 'MID', BOTTOM: 'BOT', UTILITY: 'SUP' }

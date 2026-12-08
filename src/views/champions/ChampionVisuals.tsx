@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { championIconUrl, championIconUrlById, championInitials } from '../../browser/branding/championIcons'
 import type { PublishedChampionCatalogEntry } from '../../domains/champions/published'
-import { associationTone, formatInterval, formatPct, formatSignedPp, winTone } from './format'
+import { HazeBar } from '../../components/matchday'
+import { RATE_AXIS, formatInterval, formatPct } from './format'
 
 export function ChampionAvatar({
   champion,
@@ -20,7 +21,7 @@ export function ChampionAvatar({
   const [failedUrl, setFailedUrl] = useState<string>()
   const [loadedUrl, setLoadedUrl] = useState<string>()
   const showImage = url !== undefined && failedUrl !== url
-  const px = size === 'lg' ? 56 : size === 'sm' ? 24 : 30
+  const px = size === 'lg' ? 96 : size === 'sm' ? 28 : 34
 
   return (
     <span className={`ch-avatar ch-avatar-${size}`} aria-hidden="true">
@@ -45,8 +46,8 @@ export function ChampionAvatar({
 }
 
 /**
- * Standalone 50%-anchored Wilson 95% confidence interval whisker bar (35%-65% domain).
- * Colored green/red only when the entire 95% interval clears 50%.
+ * Win rate against 50% on the 35% to 65% axis. Solid blue or red only when
+ * the whole Wilson 95% interval clears 50%; otherwise the plain interval.
  */
 export function WhiskerTrack({
   winRate,
@@ -58,40 +59,22 @@ export function WhiskerTrack({
   insufficient?: boolean
 }) {
   if (winRate === null || !wilson95) return null
-  const minDomain = 0.35
-  const maxDomain = 0.65
-  const toPct = (v: number) => Math.max(0, Math.min(100, ((v - minDomain) / (maxDomain - minDomain)) * 100))
-  const left = toPct(wilson95[0])
-  const right = toPct(wilson95[1])
-  const point = toPct(winRate)
-  const tone = insufficient ? 'neutral' : winTone(wilson95)
-
   return (
-    <div
-      className="ch-whisker"
-      role="img"
-      aria-label={`Win rate ${formatPct(winRate)}, Wilson 95% interval ${formatInterval(wilson95)}`}
-      title={`Observed ${formatPct(winRate)} · 95% Wilson CI ${formatInterval(wilson95)} · Vertical mark = 50%`}
-    >
-      <span className="ch-whisker-mid" aria-hidden="true" />
-      <span
-        className="ch-whisker-span"
-        data-tone={tone}
-        style={{ left: `${left}%`, width: `${Math.max(1.5, right - left)}%` }}
-        aria-hidden="true"
-      />
-      <span
-        className="ch-whisker-dot"
-        data-tone={tone}
-        style={{ left: `${point}%` }}
-        aria-hidden="true"
-      />
-    </div>
+    <HazeBar
+      className="ch-haze"
+      value={winRate}
+      low={wilson95[0]}
+      high={wilson95[1]}
+      min={RATE_AXIS.min}
+      max={RATE_AXIS.max}
+      thin={insufficient}
+      label={`Win rate ${formatPct(winRate)}, Wilson 95% interval ${formatInterval(wilson95)}. The line marks 50%.`}
+    />
   )
 }
 
 /**
- * Win rate + Wilson 95% confidence interval paired with its 50%-anchored whisker bar.
+ * Win rate and its Wilson 95% interval beside the bar that draws them.
  */
 export function WinRateWhisker({
   winRate,
@@ -105,44 +88,14 @@ export function WinRateWhisker({
   if (winRate === null || !wilson95) {
     return <span className="ch-not-enough">Not enough data</span>
   }
-  const tone = insufficient ? 'neutral' : winTone(wilson95)
 
   return (
     <div className="ch-wr-cell ch-num">
       <div className="ch-wr-numbers">
-        {insufficient ? (
-          <span className="ch-not-enough">Not enough data</span>
-        ) : (
-          <span className="ch-wr-point" data-tone={tone}>{formatPct(winRate)}</span>
-        )}
-        <span className="ch-wr-ci" title="Wilson 95% confidence interval">
-          {insufficient ? `${formatPct(winRate)} (${formatInterval(wilson95)})` : `95% CI ${formatInterval(wilson95)}`}
-        </span>
+        <span className="ch-wr-point" data-thin={insufficient || undefined}>{formatPct(winRate)}</span>
+        <span className="ch-wr-ci" title="Wilson 95% confidence interval">95% CI {formatInterval(wilson95)}</span>
       </div>
       <WhiskerTrack winRate={winRate} wilson95={wilson95} insufficient={insufficient} />
-    </div>
-  )
-}
-
-/**
- * Centered 0 pp baseline-adjusted association bar (+/-15 pp visual scale).
- */
-export function AssociationBar({ association }: { association: number }) {
-  const maxScale = 0.15
-  const widthPct = Math.min(100, (Math.abs(association) / maxScale) * 100)
-  const tone = associationTone(association)
-
-  return (
-    <div className="ch-assoc-wrap ch-num" title={`Baseline-adjusted association: ${formatSignedPp(association)}`}>
-      <span className="ch-assoc-val" data-tone={tone}>{formatSignedPp(association)}</span>
-      <span className="ch-assoc-axis" aria-hidden="true">
-        <span className="ch-assoc-neg">
-          {association < 0 ? <i style={{ width: `${widthPct}%` }} /> : null}
-        </span>
-        <span className="ch-assoc-pos">
-          {association > 0 ? <i style={{ width: `${widthPct}%` }} /> : null}
-        </span>
-      </span>
     </div>
   )
 }

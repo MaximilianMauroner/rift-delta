@@ -23,6 +23,7 @@
   background: var(--surface);
 }
 .md-head-media {
+  position: relative;
   display: grid;
   flex: none;
   width: 96px;
@@ -31,9 +32,13 @@
   overflow: hidden;
   background: var(--raised);
 }
-.md-head-media[data-selected] {
-  outline: 3px solid var(--focus);
-  outline-offset: -3px;
+/* The frame is drawn over the portrait, so the picture cannot cover it. */
+.md-head-media[data-selected]::after {
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 3px var(--focus);
+  content: "";
+  pointer-events: none;
 }
 .md-head-media > :is(img, span, svg) {
   width: 100%;
@@ -322,7 +327,7 @@
 .md-h2h-own {
   flex: none;
   width: 2.2ch;
-  color: var(--up);
+  color: var(--text);
   font-size: 1.5rem;
   font-stretch: var(--num-stretch);
   font-weight: 800;
@@ -331,9 +336,16 @@
 .md-h2h-other {
   flex: none;
   width: 2.4ch;
-  color: var(--down);
+  color: var(--muted);
   font-size: 1.05rem;
   font-weight: 700;
+}
+/* A number takes its side's colour only in a row whose interval is clear. */
+.md-h2h-row[data-verdict="edge"] .md-h2h-own {
+  color: var(--up);
+}
+.md-h2h-row[data-verdict="loss"] .md-h2h-other {
+  color: var(--down);
 }
 .md-h2h-row[data-thin] :is(.md-h2h-own, .md-h2h-other) {
   color: var(--muted);

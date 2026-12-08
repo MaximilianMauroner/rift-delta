@@ -1,38 +1,47 @@
-import { AlertTriangle, ChevronDown, Info } from 'lucide-react'
-import { Badge } from '../../components/ui/badge'
-import { formatCohortHeadline, type PublishedCohortMeta } from '../../domains/champions/published'
+import { AlertTriangle } from 'lucide-react'
+import type { ReactNode } from 'react'
+import type { PublishedCohortMeta } from '../../domains/champions/published'
 import { formatDateRange, formatInt } from './format'
 
+/**
+ * Scope plates: platform, population, patch and queue, then the game count
+ * and collection dates. `end` holds the role tabs.
+ */
+export function CohortScope({ meta, end }: { meta: PublishedCohortMeta; end?: ReactNode }) {
+  return (
+    <div className="scope-bar">
+      <div className="scope" role="group" aria-label="Dataset scope">
+        <span className="plate">{meta.scope.platform}</span>
+        {meta.scope.rankSnapshotLabel ? <span className="plate">{meta.scope.rankSnapshotLabel}</span> : null}
+        <span className="plate">Patch {meta.scope.patch}</span>
+        <span className="plate">Queue {meta.scope.queueId} Solo/Duo</span>
+        {meta.source.kind === 'synthetic' ? <span className="plate">Synthetic data</span> : null}
+        <span className="scope-note ch-num">
+          <span><b>{formatInt(meta.coverage.distinctGames)} games</b>, {formatDateRange(meta.window)}</span>
+        </span>
+      </div>
+      {end ? <div className="scope-end">{end}</div> : null}
+    </div>
+  )
+}
+
+/** The sample caveat, the thresholds and the methods. The caveat is never folded away. */
 export function CohortBanner({ meta }: { meta: PublishedCohortMeta }) {
   const stats = meta.source.archiveStats
   return (
     <section className="ch-cohort" aria-label="Dataset cohort and methods">
-      <div className="ch-cohort-top">
-        <div className="ch-cohort-title ch-num">
-          <span>{formatCohortHeadline(meta)}</span>
-          <Badge variant="event">Queue {meta.scope.queueId} Solo/Duo</Badge>
-          {meta.source.kind === 'synthetic' ? <Badge variant="warning">Synthetic data</Badge> : null}
-        </div>
-        <div className="ch-cohort-meta ch-num">
-          <span>Window: {formatDateRange(meta.window)}</span>
-          <span>Min cell threshold: {meta.thresholds.minCellGames} games</span>
-          <span>Min role threshold: {meta.thresholds.minRoleGames} games</span>
-        </div>
-      </div>
-
-      <div className="ch-cohort-caveat" role="note">
+      <div className="md-caveat" role="note">
         <AlertTriangle size={15} aria-hidden="true" />
         <span>
-          <strong>Sample caveat:</strong> {meta.source.caveat}
+          <strong>Sample caveat:</strong> {meta.source.caveat}{' '}
+          <span className="ch-num">
+            A matchup needs {meta.thresholds.minCellGames} games and a champion needs {meta.thresholds.minRoleGames} games in a role before it gets a verdict.
+          </span>
         </span>
       </div>
 
       <details className="ch-methods-disclosure">
-        <summary>
-          <Info size={14} aria-hidden="true" />
-          <span>Methods, uncertainty definitions and selection log</span>
-          <ChevronDown size={14} aria-hidden="true" />
-        </summary>
+        <summary>Methods, uncertainty definitions and selection log</summary>
         <dl className="ch-methods-grid">
           <div className="ch-methods-item">
             <dt>Win rate &amp; 95% interval</dt>

@@ -1,20 +1,19 @@
-import { AlertTriangle, RefreshCw, Swords } from 'lucide-react'
+import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { navigateChampions, readChampionsRouteState, type ChampionsRouteState } from '../../browser/champions/navigation'
 import { useChampionDetail, useChampionsIndex } from '../../browser/champions/useChampionsData'
 import { readModeFromHash, readScopeFromHash } from '../../browser/navigation'
+import { HeadToHeadSkeleton, SectionHead, StatePlate } from '../../components/matchday'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
-import { DataState } from '../../components/ui'
 import { Button } from '../../components/ui/button'
-import { LoadingState } from '../../components/ui/loading'
-import { Panel } from '../../components/ui/panel'
 import { RIOT_PROJECT_NOTICE } from '../../data/legal'
-import type { PublishedChampionsIndex } from '../../domains/champions/published'
+import { CHAMPION_ROLES, ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, ModeHeader, SkipLink } from '../AppShell'
 import { ChampionDetailView } from './ChampionDetailView'
-import { CohortBanner } from './CohortBanner'
+import { CohortBanner, CohortScope } from './CohortBanner'
+import { formatInt } from './format'
 import { RoleTierTable } from './RoleTierTable'
 import './champions.css'
 
@@ -32,53 +31,130 @@ function ChampionsContent({
   onBackToTable: (role: Role) => void
 }) {
   const { state: detailState, retry } = useChampionDetail(index, routeState.championId)
+  const championId = routeState.championId
+  const detail = championId !== null && detailState.status === 'ready' ? detailState.data : null
+  const activeDetailRole = detail ? (detail.roles.find(entry => entry.role === routeState.role) ?? detail.roles[0])?.role : undefined
+
+  // Role tabs sit at the end of the scope strip. On the tier table they list
+  // every role; on a champion they list the roles it was observed in.
+  const roleTabs = detail && championId !== null ? (
+    <div className="ch-role-tabs" role="group" aria-label="Observed roles for champion">
+      {detail.roles.map(entry => (
+        <button
+          key={entry.role}
+          type="button"
+          className="plate ch-num"
+          aria-pressed={entry.role === activeDetailRole}
+          onClick={() => onSelectChampion(entry.role, championId)}
+        >
+          <span>{ROLE_LABELS[entry.role]}</span>
+          <small>{formatInt(entry.summary.distinctGames)}</small>
+        </button>
+      ))}
+    </div>
+  ) : championId === null ? (
+    <div className="ch-role-tabs" role="group" aria-label="Role filter">
+      {CHAMPION_ROLES.map(role => (
+        <button key={role} type="button" className="plate ch-num" aria-pressed={routeState.role === role} onClick={() => onSelectRole(role)}>
+          <span>{ROLE_LABELS[role]}</span>
+          <small>{index.roles.find(entry => entry.role === role)?.supportedChampions ?? 0}</small>
+        </button>
+      ))}
+    </div>
+  ) : null
 
   return (
-    <div className="ch-page">
-      <CohortBanner meta={index.meta} />
-      {routeState.championId === null ? (
+    <>
+      <CohortScope meta={index.meta} end={roleTabs} />
+      <ModeHeader mode="champions" />
+      {championId === null ? (
         <RoleTierTable
           index={index}
           role={routeState.role}
-          onSelectRole={onSelectRole}
           onSelectChampion={onSelectChampion}
         />
       ) : detailState.status === 'loading' ? (
-        <LoadingState presentation="page" layout="board" label="Loading champion evidence" />
+        <ChampionDetailSkeleton />
       ) : detailState.status === 'ready' ? (
         <ChampionDetailView
           index={index}
           detail={detailState.data}
           role={routeState.role}
-          onSelectRole={nextRole => onSelectChampion(nextRole, routeState.championId!)}
           onSelectChampion={onSelectChampion}
           onBack={() => onBackToTable(routeState.role)}
         />
       ) : (
-        <Panel>
-          <DataState
-            icon={<AlertTriangle size={26} aria-hidden="true" />}
+        <div className="ch-body">
+          <StatePlate
+            role="alert"
             title={detailState.status === 'missing' ? 'Champion not observed in this cohort' : 'Champion detail could not be loaded'}
-            action={
-              <div className="flex flex-wrap gap-2">
+            actions={
+              <>
                 {detailState.status === 'error' ? (
                   <Button type="button" onClick={retry}>
                     <RefreshCw size={15} aria-hidden="true" />
                     Retry
                   </Button>
                 ) : null}
-                <Button type="button" variant="outline" onClick={() => onBackToTable(routeState.role)}>
+                <Button type="button" variant={detailState.status === 'error' ? 'outline' : 'default'} onClick={() => onBackToTable(routeState.role)}>
                   Back to tier table
                 </Button>
-              </div>
+              </>
             }
           >
             {detailState.status === 'error'
               ? detailState.message
-              : `No matches were recorded for champion #${routeState.championId} in ${index.meta.scope.platform} patch ${index.meta.scope.patch}.`}
-          </DataState>
-        </Panel>
+              : `No matches were recorded for champion #${championId} in ${index.meta.scope.platform} patch ${index.meta.scope.patch}.`}
+          </StatePlate>
+        </div>
       )}
+      <div className="ch-body">
+        <CohortBanner meta={index.meta} />
+      </div>
+    </>
+  )
+}
+
+/** The champion page while its file loads: the header and the first rows hold their place. */
+function ChampionDetailSkeleton() {
+  return (
+    <div className="ch-detail">
+      <div className="md-head loading-reveal" aria-hidden="true">
+        <div className="md-head-media" />
+        <div className="md-head-main"><i className="md-sk ch-sk-title" /><i className="md-sk ch-sk-say" /></div>
+      </div>
+      <div className="ch-body">
+        <SectionHead level={2} title="Enemy matchups" note="loading" />
+        <div className="ch-pair-cols">
+          <HeadToHeadSkeleton rows={3} label="Loading champion evidence" />
+          <HeadToHeadSkeleton rows={3} label="Loading matchups" />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** The champions page before the index arrives. */
+function ChampionsSkeleton() {
+  return (
+    <div role="status" aria-busy="true">
+      <span className="sr-only">Loading champion evidence</span>
+      <div className="md-head loading-reveal" aria-hidden="true">
+        <div className="md-head-media" />
+        <div className="md-head-main"><i className="md-sk ch-sk-title" /><i className="md-sk ch-sk-say" /></div>
+      </div>
+      <div className="ch-body loading-reveal" aria-hidden="true">
+        <div className="ch-sk-rows">
+          {Array.from({ length: 10 }, (_, row) => (
+            <div className="ch-sk-row" key={row}>
+              <i className="md-sk" style={{ width: 34, height: 34 }} />
+              <i className="md-sk" style={{ width: `${[18, 12, 15, 10, 14][row % 5]}%` }} />
+              <i className="md-sk md-sk-bar" />
+              <i className="md-sk" style={{ width: 70, marginLeft: 'auto' }} />
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   )
 }
@@ -125,28 +201,29 @@ export function ChampionsRoute() {
       <SkipLink />
       <AppNavigation mode="champions" scope={scope} />
       <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-        <ModeHeader mode="champions" />
         <RouteErrorBoundary>
           {indexState.status === 'loading' ? (
-            <LoadingState presentation="page" layout="board" label="Loading champion evidence" />
+            <>
+              <ModeHeader mode="champions" />
+              <ChampionsSkeleton />
+            </>
           ) : indexState.status === 'missing' ? (
-            <section className="px-[var(--page-x)] pt-4">
-              <Panel>
-                <DataState
-                  icon={<Swords size={26} aria-hidden="true" />}
-                  title="Champion evidence has not been generated yet"
-                >
+            <>
+              <ModeHeader mode="champions" />
+              <section className="ch-body">
+                <StatePlate title="Champion evidence has not been generated yet">
                   Run <code>pnpm champions:build</code> locally to generate the SoloQ champion aggregate into <code>public/data/champions/</code>.
-                </DataState>
-              </Panel>
-            </section>
+                </StatePlate>
+              </section>
+            </>
           ) : indexState.status === 'error' ? (
-            <section className="px-[var(--page-x)] pt-4">
-              <Panel>
-                <DataState
-                  icon={<AlertTriangle size={26} aria-hidden="true" />}
+            <>
+              <ModeHeader mode="champions" />
+              <section className="ch-body">
+                <StatePlate
+                  role="alert"
                   title="Champion evidence could not be loaded"
-                  action={
+                  actions={
                     <Button type="button" onClick={retry}>
                       <RefreshCw size={15} aria-hidden="true" />
                       Retry
@@ -154,9 +231,9 @@ export function ChampionsRoute() {
                   }
                 >
                   {indexState.message}
-                </DataState>
-              </Panel>
-            </section>
+                </StatePlate>
+              </section>
+            </>
           ) : (
             <ChampionsContent
               index={indexState.data}

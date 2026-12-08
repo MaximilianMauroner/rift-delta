@@ -279,6 +279,23 @@
   letter-spacing: 0;
   opacity: 0.8;
 }
+/* A scope strip with page tabs at its end, such as the champion roles. */
+.scope-bar {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 2px solid var(--surface);
+  background: var(--ground);
+}
+.scope-bar > .scope {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-bottom: 0;
+}
+.scope-bar > .scope-end {
+  flex: none;
+  margin-left: 0;
+  padding-right: var(--page-x);
+}
 .scope-leagues {
   display: flex;
   flex: none;
@@ -458,6 +475,13 @@
   }
   .scope-end {
     margin-left: 0;
+  }
+  .scope-bar {
+    flex-direction: column;
+  }
+  .scope-bar > .scope-end {
+    padding: 0;
+    background: var(--surface);
   }
   .app-main,
   .bug ~ .dps-surface {

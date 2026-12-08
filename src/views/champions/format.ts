@@ -35,16 +35,5 @@ export function formatDateRange(window: PublishedCohortMeta['window']): string {
   return startText === endText ? `${startText} UTC` : `${startText} – ${endText} UTC`
 }
 
-export function winTone(ci: [number, number] | null): 'up' | 'down' | 'neutral' {
-  if (!ci) return 'neutral'
-  if (ci[0] > 0.5) return 'up'
-  if (ci[1] < 0.5) return 'down'
-  return 'neutral'
-}
-
-export function associationTone(value: number | null): 'up' | 'down' | 'neutral' {
-  if (value === null || !Number.isFinite(value)) return 'neutral'
-  if (value >= 0.015) return 'up'
-  if (value <= -0.015) return 'down'
-  return 'neutral'
-}
+/** The zoomed win-rate axis every champion bar shares. */
+export const RATE_AXIS = { min: 0.35, max: 0.65 } as const
