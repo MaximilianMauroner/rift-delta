@@ -154,14 +154,15 @@ test('streaming converter filters platform/patch/remakes/early-surrenders, strip
   await writeFile(join(matchesDir, 'EUW1_broken.json.gz'), gzipSync('{not valid json'))
 
   const ndjsonOut = join(dir, 'out.ndjson')
+  const secretPath = join(dir, 'secrets', 'player-key')
   const meta = await convertArchiveToChampions({
     archiveDir,
     outputPath: ndjsonOut,
     platform: 'EUW1',
     patch: '16.23',
-    rankSnapshotLabel: 'Master+',
     caveat: 'Ladder-seeded Master+ EUW1 sample; not representative of all ranks.',
     minCellGames: 2,
+    playerKeySecretPath: secretPath,
   })
 
   assert.equal(meta.archiveStats.filesScanned, 11)
@@ -176,15 +177,22 @@ test('streaming converter filters platform/patch/remakes/early-surrenders, strip
   assert.equal(meta.archiveStats.excluded.malformed, 1)
   assert.match(meta.source.selectionDescription, /Ladder-seeded Master\+/)
   assert.match(meta.source.selectionDescription, /Excluded: 1 early surrenders, 2 remakes\/short/)
+  assert.equal(meta.scope.rankSnapshotLabel, undefined)
+  assert.equal(meta.samplingFrame.design, 'unspecified')
+  assert.deepEqual(meta.archiveStats.shortGames, { under15Minutes: 0, surrendered: 0, surrenderedUnder15Minutes: 0 })
 
   // Verify champion name and Data Dragon id normalization (including FiddleSticks & MonkeyKing)
   assert.deepEqual(meta.champions['9'], { id: 9, name: 'Fiddlesticks', ddragonId: 'Fiddlesticks' })
   assert.deepEqual(meta.champions['62'], { id: 62, name: 'Wukong', ddragonId: 'MonkeyKing' })
   assert.deepEqual(meta.champions['897'], { id: 897, name: "K'Sante", ddragonId: 'KSante' })
 
-  // Verify zero PII leaked to disk
+  // Verify zero PII leaked to disk; only keyed opaque player hashes remain
   const serialized = await readFile(ndjsonOut, 'utf8')
   assert.doesNotMatch(serialized, /secret-puuid|PrivatePlayer|PrivateEnemy/)
+  const keys = [...serialized.matchAll(/"playerKey":"([^"]+)"/g)].map(m => m[1]!)
+  assert.equal(keys.length, 30)
+  assert.equal(new Set(keys).size, 10, 'the same account maps to the same key across matches')
+  assert.ok(keys.every(k => /^[A-Za-z0-9_-]{22}$/.test(k)))
 
   // Verify --format json emits a valid ChampionDataset consumable directly by analyzeChampions
   const jsonOut = join(dir, 'out.json')
@@ -193,9 +201,9 @@ test('streaming converter filters platform/patch/remakes/early-surrenders, strip
     outputPath: jsonOut,
     platform: 'EUW1',
     patch: '16.23',
-    rankSnapshotLabel: 'Master+',
     minCellGames: 2,
     format: 'json',
+    playerKeySecretPath: secretPath,
   })
   const datasetJson: unknown = JSON.parse(await readFile(jsonOut, 'utf8'))
   const directAnalysis = analyzeChampions(datasetJson)
@@ -203,7 +211,7 @@ test('streaming converter filters platform/patch/remakes/early-surrenders, strip
   assert.deepEqual(streamedAnalysis.championRoles, directAnalysis.championRoles)
   assert.deepEqual(streamedAnalysis.enemyMatchups, directAnalysis.enemyMatchups)
   assert.deepEqual(streamedAnalysis.allySynergies, directAnalysis.allySynergies)
-  assert.deepEqual(streamedAnalysis.withinRoleVariability, directAnalysis.withinRoleVariability)
+  assert.deepEqual(streamedAnalysis.matchupSpread, directAnalysis.matchupSpread)
   assert.deepEqual(streamedAnalysis.coverage, directAnalysis.coverage)
 })
 
@@ -277,15 +285,29 @@ test('publishChampions builds parseable index and champion shards with insuffici
     outputDir: outDir,
     platform: 'EUW1',
     patch: '16.23',
-    rankSnapshotLabel: 'Master+',
     minCellGames: 3,
     minRoleGames: 4,
     minSimilarityDimensions: 3,
+    playerKeySecretPath: join(dir, 'secrets', 'player-key'),
+    validationPermutations: 2,
   })
 
   assert.equal(result.distinctGames, 8)
+  assert.equal(result.validation?.nullSimulation.permutations, 2)
+  const normalized = await readFile(normPath, 'utf8')
+  const playerKeys = new Set([...normalized.matchAll(/"playerKey":"([^"]+)"/g)].map(m => m[1]!))
+  assert.ok(playerKeys.size > 0)
+  const published = [await readFile(join(outDir, 'index.json'), 'utf8')]
+  for (const id of [266, 897, 126]) published.push(await readFile(join(outDir, 'champions', `${id}.json`), 'utf8'))
+  for (const text of published) {
+    assert.doesNotMatch(text, /secret-puuid|playerKey/)
+    for (const key of playerKeys) assert.ok(!text.includes(key), 'published aggregate must not contain player keys')
+  }
   const index = parsePublishedChampionsIndex(JSON.parse(await readFile(join(outDir, 'index.json'), 'utf8')))
   assert.equal(index.meta.scope.platform, 'EUW1')
+  assert.equal(index.meta.scope.rankSnapshotLabel, undefined)
+  assert.match(index.meta.source.samplingFrame!.label, /sampling frame not recorded/)
+  assert.ok(index.meta.validation)
   assert.equal(index.meta.scope.patch, '16.23')
   assert.match(index.meta.methods.duration, /NOT evidence of champion scaling/)
 
@@ -313,5 +335,10 @@ test('publishChampions builds parseable index and champion shards with insuffici
   const similarJayce = topDetail.similarChampions.find(s => s.championId === 126)
   assert.ok(similarJayce)
   assert.equal(similarJayce.commonOpponentDimensions, 5)
-  assert.match(similarJayce.reason, /5 shared matchups/)
+  assert.match(similarJayce.reason, /^5 shared opponents; profile distance (\d+\.\d pp|within sampling noise), at most \d+\.\d pp \(95%\)/)
+  assert.ok(similarJayce.distanceUpper95 >= similarJayce.noiseCorrectedDistance)
+  assert.doesNotMatch(similarJayce.reason, /struggle|outperform/)
+  const kSante = topDetail.enemySupported.find(c => c.otherChampionId === 897)!
+  assert.ok(Math.abs(kSante.shrunkAssociation) <= Math.abs(kSante.association))
+  assert.ok(topDetail.matchupSpread.some(s => s.otherRole === 'TOP'))
 })

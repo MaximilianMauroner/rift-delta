@@ -126,14 +126,25 @@ export function WinRateWhisker({
 
 /**
  * Centered 0 pp baseline-adjusted association bar (+/-15 pp visual scale).
+ * With `evidence`, color follows whether the shrunken 95% interval excludes zero.
  */
-export function AssociationBar({ association }: { association: number }) {
+export function AssociationBar({
+  association,
+  evidence,
+  title,
+}: {
+  association: number
+  evidence?: 'above' | 'below' | 'unclear'
+  title?: string
+}) {
   const maxScale = 0.15
   const widthPct = Math.min(100, (Math.abs(association) / maxScale) * 100)
-  const tone = associationTone(association)
+  const tone = evidence === undefined
+    ? associationTone(association)
+    : evidence === 'above' ? 'up' : evidence === 'below' ? 'down' : 'neutral'
 
   return (
-    <div className="ch-assoc-wrap ch-num" title={`Baseline-adjusted association: ${formatSignedPp(association)}`}>
+    <div className="ch-assoc-wrap ch-num" title={title ?? `Baseline-adjusted association: ${formatSignedPp(association)}`}>
       <span className="ch-assoc-val" data-tone={tone}>{formatSignedPp(association)}</span>
       <span className="ch-assoc-axis" aria-hidden="true">
         <span className="ch-assoc-neg">

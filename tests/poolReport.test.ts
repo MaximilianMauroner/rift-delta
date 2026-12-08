@@ -50,17 +50,18 @@ const history: PersonalHistory = {
 function row(championId: number, pickShare: number, supported = true): PublishedTierRow {
   return {
     role: 'TOP', championId, distinctGames: Math.round(pickShare * 1000), wins: Math.round(pickShare * 500), winRate: 0.5,
-    wilson95: [0.45, 0.55], pickShare, presence: pickShare, supported,
+    wilson95: [0.45, 0.55], naiveWilson95: [0.46, 0.54], designEffect: 1.2, effectiveGames: Math.round(pickShare * 1000 / 1.2),
+    pickShare, presence: pickShare, supported,
     blindPick: {
-      laneExcessSd: 0.02, laneObservedSd: 0.05, laneSamplingSd: 0.04, laneCoverage: 0.8, laneSupportedCells: 4,
-      allEnemyDownsideRms: 0.03, allEnemyWeightedSd: 0.04, allEnemySupportedCells: 10, status: 'supported',
+      estimand: 'lane-matchup-spread', status: 'estimated', spread: 0.02, spread95: [0, 0.05],
+      opponents: 4, includedGames: 80, coverage: 0.8, unresolvedReason: null,
     },
-    damage: { observedDamageGames: 0, missingDamageGames: 0, physicalShare: null, magicShare: null, trueShare: null },
+    damage: { observedDamageGames: 0, missingDamageGames: 0, physicalShare: null, magicShare: null, trueShare: null, perGameMean: null },
   }
 }
 
 const index = {
-  version: 1,
+  version: 2,
   meta: {
     scope: { patch: '16.23', queueId: 420, platform: 'NA1', population: 'solo-queue', rankSnapshotLabel: 'Master+' },
     coverage: { distinctGames: 1000 },
@@ -73,12 +74,16 @@ const index = {
 } as unknown as PublishedChampionsIndex
 
 function cell(otherChampionId: number, distinctGames: number, wins: number): PublishedSupportedCell {
-  return { otherRole: 'TOP', otherChampionId, distinctGames, wins, winRate: wins / distinctGames, wilson95: [0.3, 0.7], expectedProbability: 0.5, association: 0 }
+  const association = wins / distinctGames - 0.5
+  return {
+    otherRole: 'TOP', otherChampionId, distinctGames, wins, winRate: wins / distinctGames, wilson95: [0.3, 0.7], expectedProbability: 0.5,
+    association, designEffect: 1, shrunkAssociation: association / 2, shrunk95: [association / 2 - 0.05, association / 2 + 0.05], evidence: 'unclear',
+  }
 }
 
 function detail(championId: number, enemySupported: PublishedSupportedCell[], enemyInsufficient: Array<[number, number, number]> = []): PublishedChampionDetail {
   return {
-    version: 1,
+    version: 2,
     championId,
     scope: index.meta.scope,
     minCellGames: 20,
@@ -89,7 +94,7 @@ function detail(championId: number, enemySupported: PublishedSupportedCell[], en
       enemyInsufficient: enemyInsufficient.map(([otherChampionId, distinctGames, wins]) => ({ otherRole: 'TOP', otherChampionId, distinctGames, wins, winRate: wins / distinctGames, wilson95: [0, 1] })),
       allySupported: [],
       allyInsufficient: [],
-      variability: { enemy: null, ally: null, withinRoleEnemy: [], withinRoleAlly: [] },
+      matchupSpread: [],
       similarChampions: [],
       durationResults: [],
       damage: null,

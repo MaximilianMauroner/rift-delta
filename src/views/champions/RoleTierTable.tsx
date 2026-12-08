@@ -15,13 +15,24 @@ import {
 import type { Role } from '../../domains/champions/types'
 import { ChampionAvatar, DamageSplitBar, WinRateWhisker } from './ChampionVisuals'
 import { formatInt, formatPct, formatPp } from './format'
+import { sortTierRows, type TierSortKey } from './ranking'
 
-type SortKey = 'winRate' | 'lowerCi' | 'games' | 'pickShare' | 'blindRisk' | 'name'
-
-function blindSortValue(row: PublishedTierRow): number {
-  if (row.blindPick.laneExcessSd !== null) return row.blindPick.laneExcessSd
-  if (row.blindPick.allEnemyDownsideRms !== null) return row.blindPick.allEnemyDownsideRms
-  return Number.POSITIVE_INFINITY
+function BlindPickCell({ row }: { row: PublishedTierRow }) {
+  const bp = row.blindPick
+  if (bp.status !== 'estimated' || bp.spread === null || bp.spread95 === null) {
+    return (
+      <span className="ch-not-enough" title={bp.unresolvedReason ?? undefined}>
+        Unresolved
+        <span className="ch-subline">{bp.opponents} lane opp. · {formatPct(bp.coverage, 0)} cov</span>
+      </span>
+    )
+  }
+  return (
+    <div title={`Lane matchup spread: estimate ${formatPp(bp.spread)}, 95% interval ${formatPp(bp.spread95[0])} to ${formatPp(bp.spread95[1])}`}>
+      <span className="font-semibold text-text">≤ {formatPp(bp.spread95[1])}</span>
+      <span className="ch-subline">est. {formatPp(bp.spread)} · {bp.opponents} opp. · {formatPct(bp.coverage, 0)} cov</span>
+    </div>
+  )
 }
 
 export function RoleTierTable({
@@ -37,13 +48,12 @@ export function RoleTierTable({
 }) {
   const [search, setSearch] = useState('')
   const [showLowSample, setShowLowSample] = useState(false)
-  const [sortKey, setSortKey] = useState<SortKey>('games')
+  const [sortKey, setSortKey] = useState<TierSortKey>('games')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
 
   const roleSummary = index.roles.find(r => r.role === role)
   const patch = index.meta.scope.patch
   const minRoleGames = index.meta.thresholds.minRoleGames
-  const minCellGames = index.meta.thresholds.minCellGames
 
   const roleRows = useMemo(() => index.tierRows.filter(row => row.role === role), [index.tierRows, role])
   const lowSampleCount = useMemo(() => roleRows.filter(row => !row.supported).length, [roleRows])
@@ -56,37 +66,11 @@ export function RoleTierTable({
       return showLowSample || row.supported
     })
 
-    const dir = sortDir === 'asc' ? 1 : -1
-    return [...list].sort((a, b) => {
-      // Keep supported rows ahead of insufficient rows when browsing without a name filter
-      if (!q && a.supported !== b.supported) return a.supported ? -1 : 1
-      let cmp = 0
-      if (sortKey === 'name') {
-        const na = championCatalogEntry(index.champions, a.championId).name
-        const nb = championCatalogEntry(index.champions, b.championId).name
-        cmp = na.localeCompare(nb)
-      } else if (sortKey === 'winRate') {
-        cmp = (a.winRate ?? -1) - (b.winRate ?? -1)
-      } else if (sortKey === 'lowerCi') {
-        cmp = (a.wilson95?.[0] ?? -1) - (b.wilson95?.[0] ?? -1)
-      } else if (sortKey === 'games') {
-        cmp = a.distinctGames - b.distinctGames
-      } else if (sortKey === 'pickShare') {
-        cmp = a.pickShare - b.pickShare
-      } else if (sortKey === 'blindRisk') {
-        const va = blindSortValue(a)
-        const vb = blindSortValue(b)
-        const aMissing = !Number.isFinite(va)
-        const bMissing = !Number.isFinite(vb)
-        if (aMissing !== bMissing) return aMissing ? 1 : -1
-        cmp = va - vb
-      }
-      if (cmp !== 0) return cmp * dir
-      return b.distinctGames - a.distinctGames || a.championId - b.championId
-    })
+    // Keep supported rows ahead of insufficient rows when browsing without a name filter
+    return sortTierRows(list, sortKey, sortDir, id => championCatalogEntry(index.champions, id).name, !q)
   }, [roleRows, index.champions, search, showLowSample, sortKey, sortDir])
 
-  function toggleSort(key: SortKey) {
+  function toggleSort(key: TierSortKey) {
     if (sortKey === key) {
       setSortDir(prev => (prev === 'desc' ? 'asc' : 'desc'))
     } else {
@@ -95,7 +79,7 @@ export function RoleTierTable({
     }
   }
 
-  function renderSortIcon(key: SortKey) {
+  function renderSortIcon(key: TierSortKey) {
     if (sortKey !== key) return <ArrowUpDown size={12} aria-hidden="true" />
     return sortDir === 'desc' ? <ArrowDown size={12} aria-hidden="true" /> : <ArrowUp size={12} aria-hidden="true" />
   }
@@ -162,7 +146,7 @@ export function RoleTierTable({
                     : sortKey === 'pickShare'
                       ? 'Sorted by role pick share'
                       : sortKey === 'blindRisk'
-                        ? 'Sorted by blind-pick risk'
+                        ? 'Sorted by blind-pick risk (95% upper bound, unresolved last)'
                         : 'Sorted by champion name'}
             </Badge>
           }
@@ -194,13 +178,18 @@ export function RoleTierTable({
                       Lower 95% {renderSortIcon('lowerCi')}
                     </button>
                   } />
-                  <TooltipContent>Lower bound of the Wilson 95% confidence interval. Ranks well-sampled winners above noisy small-sample spikes.</TooltipContent>
+                  <TooltipContent>Lower bound of the 95% interval after the repeated-player adjustment. Ranks well-sampled winners above noisy small-sample spikes.</TooltipContent>
                 </Tooltip>
               </TableHead>
               <TableHead className="text-right">
-                <button type="button" className="ch-sort-btn" data-active={sortKey === 'games'} onClick={() => toggleSort('games')}>
-                  Games {renderSortIcon('games')}
-                </button>
+                <Tooltip>
+                  <TooltipTrigger render={
+                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'games'} onClick={() => toggleSort('games')}>
+                      Games {renderSortIcon('games')}
+                    </button>
+                  } />
+                  <TooltipContent>{index.meta.methods.clustering} The subline shows the effective number of independent games when repeated players matter.</TooltipContent>
+                </Tooltip>
               </TableHead>
               <TableHead className="text-right">
                 <Tooltip>
@@ -224,7 +213,7 @@ export function RoleTierTable({
               </TableHead>
               <TableHead>
                 <Tooltip>
-                  <TooltipTrigger render={<span>Damage</span>} />
+                  <TooltipTrigger render={<span>Damage mix</span>} />
                   <TooltipContent>{index.meta.methods.damage}</TooltipContent>
                 </Tooltip>
               </TableHead>
@@ -239,9 +228,6 @@ export function RoleTierTable({
               </TableRow>
             ) : filteredRows.map((row, idx) => {
               const champ = championCatalogEntry(index.champions, row.championId)
-              const bp = row.blindPick
-              const hasLaneExcess = bp.laneExcessSd !== null
-              const hasDownside = bp.allEnemyDownsideRms !== null
 
               return (
                 <TableRow key={`${row.role}:${row.championId}`} className={row.supported ? undefined : 'ch-row-low'}>
@@ -273,31 +259,18 @@ export function RoleTierTable({
                   </TableCell>
                   <TableCell className="ch-num-cell font-semibold text-text">
                     {formatInt(row.distinctGames)}
+                    {row.designEffect >= 1.05 ? (
+                      <span className="ch-subline font-normal" title={`Design effect ${row.designEffect.toFixed(2)} from repeated players`}>
+                        ≈{formatInt(Math.round(row.effectiveGames))} effective
+                      </span>
+                    ) : null}
                   </TableCell>
                   <TableCell className="ch-num-cell">
                     <span>{formatPct(row.pickShare)}</span>
                     <span className="ch-subline">{formatPct(row.presence)} presence</span>
                   </TableCell>
                   <TableCell className="ch-num-cell">
-                    {bp.status === 'insufficient' || (!hasLaneExcess && !hasDownside) ? (
-                      <span className="ch-not-enough" title={`Requires at least 2 opponent matchups with ≥${minCellGames} games.`}>
-                        Not enough data
-                      </span>
-                    ) : (
-                      <div>
-                        <span className="font-semibold text-text">
-                          {hasLaneExcess
-                            ? bp.laneExcessSd === 0
-                              ? '0.0 pp exc'
-                              : `${formatPp(bp.laneExcessSd)} exc`
-                            : `${formatPp(bp.allEnemyDownsideRms)} down`}
-                        </span>
-                        <span className="ch-subline">
-                          {hasDownside ? `Downside ${formatPp(bp.allEnemyDownsideRms)}` : `${bp.laneSupportedCells} lane cells`}
-                          {hasLaneExcess && bp.laneCoverage !== null ? ` · ${formatPct(bp.laneCoverage, 0)} cov` : ''}
-                        </span>
-                      </div>
-                    )}
+                    <BlindPickCell row={row} />
                   </TableCell>
                   <TableCell className="w-24">
                     <DamageSplitBar
@@ -318,7 +291,7 @@ export function RoleTierTable({
               Click any champion to inspect lane &amp; cross-role matchups, synergies, blind-pick spread, similar profiles, damage split and duration strata.
             </span>
             <span>
-              Whisker dot is colored green/red only when the full 95% Wilson interval clears 50%.
+              Whisker dot is colored green/red only when the full 95% interval, widened for repeated players, clears 50%. Blind-pick risk is the 95% upper bound of the lane matchup spread; &ldquo;est.&rdquo; is the noise-corrected point estimate.
             </span>
           </div>
         </PanelFooter>

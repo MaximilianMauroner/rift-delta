@@ -332,8 +332,8 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 
 function blindPickText(row: PublishedTierRow): string {
   const bp = row.blindPick
-  if (bp.status === 'insufficient' || bp.laneExcessSd === null) return 'not enough data'
-  return bp.laneExcessSd === 0 ? 'unresolved (0.0 pp)' : `${formatPp(bp.laneExcessSd)} excess SD`
+  if (bp.status !== 'estimated' || bp.spread95 === null) return 'blind-pick risk unresolved'
+  return `lane spread ≤ ${formatPp(bp.spread95[1])}`
 }
 
 function exclusionText(excluded: PersonalHistory['excluded']): string {

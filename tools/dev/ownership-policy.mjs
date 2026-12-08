@@ -38,6 +38,7 @@ const domainDefinitions = {
       'pool.ts': { browserRuntime: true },
       'published.ts': { browserRuntime: true },
       'types.ts': { browserRuntime: true },
+      'validation.ts': {},
     },
   },
   dps: {
