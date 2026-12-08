@@ -48,7 +48,8 @@ CHAMPION_REPLICATES = 1000
 FDR_Q = 0.05
 GATE_SIZES = (150, 300, 1000)
 GATE_WIN_RATES = (0.35, 0.50, 0.60)
-GATE_TRIALS = 400
+GATE_BIAS_TRIALS = {150: 4000, 300: 2000, 1000: 800}  # Monte Carlo SE of the mean shape near 0.1 pp
+GATE_COVERAGE_TRIALS = 400
 GATE_MAX_BIAS = 0.003
 GATE_COVERAGE = (0.90, 0.98)
 GOLD_SMOOTH = 200.0
@@ -419,21 +420,24 @@ def flat_curve_gate(frames: FrameView, rng: np.random.Generator) -> dict:
     cells = []
     for n in GATE_SIZES:
         for rate in GATE_WIN_RATES:
+            trials = GATE_BIAS_TRIALS[n]
             shapes, covered = [], 0
-            for _ in range(GATE_TRIALS):
+            for trial in range(trials):
                 chosen = rng.choice(len(matches), size=n, replace=False)
                 wins = rng.binomial(n, rate)
                 sides = [("blue" if blue_won[c] == (slot < wins) else "red", int(matches[c])) for slot, c in enumerate(chosen)]
                 index, v, y, position = frames.side_frames(sides)
-                beta, replicates = fit_champion_curve(frames.minute[index], v, y, position, rng)
-                boot = shape_of(replicates)
+                replicates = CHAMPION_REPLICATES if trial < GATE_COVERAGE_TRIALS else 0
+                beta, draws = fit_champion_curve(frames.minute[index], v, y, position, rng, replicates)
                 shapes.append(float(shape_of(beta)[0]))
-                covered += int(np.quantile(boot, 0.025) <= 0 <= np.quantile(boot, 0.975))
+                if replicates:
+                    boot = shape_of(draws)
+                    covered += int(np.quantile(boot, 0.025) <= 0 <= np.quantile(boot, 0.975))
             cells.append({
-                "matches": n, "winRate": rate, "trials": GATE_TRIALS,
+                "matches": n, "winRate": rate, "trials": trials, "coverageTrials": GATE_COVERAGE_TRIALS,
                 "meanShape": round_float(float(np.mean(shapes)), 5),
-                "meanShapeSe": round_float(float(np.std(shapes, ddof=1) / math.sqrt(GATE_TRIALS)), 5),
-                "coverage": round_float(covered / GATE_TRIALS),
+                "meanShapeSe": round_float(float(np.std(shapes, ddof=1) / math.sqrt(trials)), 5),
+                "coverage": round_float(covered / GATE_COVERAGE_TRIALS),
             })
     passed = all(abs(cell["meanShape"]) <= GATE_MAX_BIAS and GATE_COVERAGE[0] <= cell["coverage"] <= GATE_COVERAGE[1]
                  for cell in cells)
