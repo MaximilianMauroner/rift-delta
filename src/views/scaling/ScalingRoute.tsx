@@ -4,7 +4,6 @@ import { hashParam, readScopeFromHash, writeNavigationHash } from '../../browser
 import { useGameStateProducts } from '../../browser/game-state/useGameStateProducts'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { DataState } from '../../components/ui'
-import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
 import { Panel } from '../../components/ui/panel'
@@ -33,6 +32,7 @@ export function ScalingRoute() {
       <SkipLink />
       <AppNavigation mode="scaling" scope={scope} />
       <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
+        {state.status === 'ready' ? <ScopeLine datasets={state.datasets} datasetId={state.datasetId} meta={state.products.modelCard} onChoose={chooseDataset} /> : null}
         <ModeHeader mode="scaling" />
         <RouteErrorBoundary>
           {state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading game-state model" />
@@ -50,11 +50,10 @@ export function ScalingRoute() {
               </Panel></section>
             ) : (
               <div className="scaling-page">
-                <ScopeLine datasets={state.datasets} datasetId={state.datasetId} meta={state.products.modelCard} onChoose={chooseDataset} />
-                <ModelCardPanel modelCard={state.products.modelCard} />
                 <ChampionScalingPanel key={state.datasetId} scaling={state.products.champions} />
                 <GoldValuePanel gold={state.products.gold} />
                 <ObjectiveValuePanel objectives={state.products.objectives} />
+                <ModelCardPanel modelCard={state.products.modelCard} />
               </div>
             )}
         </RouteErrorBoundary>
@@ -71,16 +70,17 @@ function ScopeLine({ datasets, datasetId, meta, onChoose }: {
   onChoose: (datasetId: string) => void
 }) {
   return (
-    <div className="scaling-scope">
+    <div className="scope scaling-scope">
+      <span className="plate">{meta.platform}</span>
+      <span className="plate">{meta.population}</span>
+      <span className="plate">Patch {meta.patch}</span>
+      <p className="scope-note tabular-nums"><b>{count(meta.matches)} matches</b>, {count(meta.frames)} minute frames</p>
+      <span className="plate">Observed association</span>
       {datasets.length > 1 ? (
         <Select value={datasetId} onChange={(event) => onChoose(event.target.value)} aria-label="Dataset">
-          {datasets.map((dataset) => <option key={dataset.datasetId} value={dataset.datasetId}>{dataset.platform} · patch {dataset.patch}</option>)}
+          {datasets.map((dataset) => <option key={dataset.datasetId} value={dataset.datasetId}>{dataset.platform}, patch {dataset.patch}</option>)}
         </Select>
       ) : null}
-      <p>
-        <strong>{meta.platform}</strong> · {meta.population} · patch {meta.patch} · <span className="tabular-nums">{count(meta.matches)}</span> matches, <span className="tabular-nums">{count(meta.frames)}</span> minute frames
-      </p>
-      <Badge variant="secondary">Observed association</Badge>
     </div>
   )
 }

@@ -1,9 +1,8 @@
-import type { CSSProperties } from 'react'
 import { Badge } from '../../components/ui/badge'
 import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { ObjectiveKind, ObjectiveStats, ObjectiveValue } from '../../domains/game-state/artifacts'
-import { count, interval, percent, points, VIZ } from './format'
+import { count, interval, percent, points } from './format'
 
 const OBJECTIVE_LABELS: Record<ObjectiveKind, string> = {
   voidgrub: 'Voidgrubs (camp)',
@@ -20,9 +19,6 @@ const OBJECTIVE_LABELS: Record<ObjectiveKind, string> = {
 }
 
 export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue }) {
-  const largest = Math.max(0.01, ...objectives.rows.flatMap((row) => [row.all, ...row.byMinute.map((cell) => cell.stats)])
-    .filter((stats): stats is ObjectiveStats => stats !== null)
-    .map((stats) => Math.abs(stats.meanDelta)))
   return (
     <Panel aria-labelledby="scaling-objectives-title">
       <PanelHeader
@@ -45,9 +41,9 @@ export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue
             {objectives.rows.map((row) => (
               <TableRow key={row.kind}>
                 <TableHead scope="row" className="font-medium text-text">{OBJECTIVE_LABELS[row.kind]}</TableHead>
-                <ObjectiveCell stats={row.all} largest={largest} emphasis />
+                <ObjectiveCell stats={row.all} emphasis />
                 <TableCell className="text-right tabular-nums text-muted">{row.all ? percent(row.all.meanBefore, 0) : '—'}</TableCell>
-                {row.byMinute.map((cell) => <ObjectiveCell key={cell.bucket} stats={cell.stats} largest={largest} />)}
+                {row.byMinute.map((cell) => <ObjectiveCell key={cell.bucket} stats={cell.stats} />)}
               </TableRow>
             ))}
           </TableBody>
@@ -62,13 +58,12 @@ export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue
   )
 }
 
-function ObjectiveCell({ stats, largest, emphasis = false }: { stats: ObjectiveStats | null; largest: number; emphasis?: boolean }) {
+function ObjectiveCell({ stats, emphasis = false }: { stats: ObjectiveStats | null; emphasis?: boolean }) {
   if (!stats) return <TableCell className="text-right text-muted">—</TableCell>
-  const strength = Math.min(1, Math.abs(stats.meanDelta) / largest)
-  const tint = stats.meanDelta >= 0 ? VIZ.primary : VIZ.secondary
-  const style = { '--cell-tint': `color-mix(in srgb, ${tint} ${Math.round(strength * 28)}%, transparent)` } as CSSProperties
+  // A cell takes a side's colour only when its 95% interval excludes zero.
+  const clear = stats.low > 0 ? 'up' : stats.high < 0 ? 'down' : undefined
   return (
-    <TableCell className="scaling-objective-cell" style={style} title={`95% interval ${interval(stats.low, stats.high)}; ${count(stats.n)} takes; ${percent(stats.contestedShare, 0)} shared the minute with another objective`}>
+    <TableCell className="scaling-objective-cell" data-clear={clear} title={`95% interval ${interval(stats.low, stats.high)}; ${count(stats.n)} takes; ${percent(stats.contestedShare, 0)} shared the minute with another objective`}>
       <span className={emphasis ? 'scaling-objective-value font-semibold' : 'scaling-objective-value'}>{points(stats.meanDelta)}</span>
       <span className="scaling-objective-meta">{interval(stats.low, stats.high)}</span>
       <span className="scaling-objective-meta">n {count(stats.n)}</span>

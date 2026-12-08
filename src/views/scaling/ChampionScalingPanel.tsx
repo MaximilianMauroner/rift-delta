@@ -62,7 +62,7 @@ export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) 
                 <button type="button" aria-pressed={selected ? entryKey(entry) === entryKey(selected) : false} onClick={() => setSelectedKey(entryKey(entry))}>
                   <span className="scaling-champion-name">
                     {entry.championName}
-                    {role === 'ALL' ? <span className="text-muted"> · {ROLE_LABELS[entry.role]}</span> : null}
+                    {role === 'ALL' ? <span className="text-muted"> {ROLE_LABELS[entry.role]}</span> : null}
                   </span>
                   <span className={entry.lowSample ? 'scaling-count-low tabular-nums' : 'tabular-nums text-muted'}>
                     {entry.lowSample ? <><AlertTriangle size={12} aria-hidden="true" /><span className="sr-only">Low sample, </span></> : null}
@@ -93,6 +93,9 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
   const data = entry.curve.map((point) => ({
     ...point,
     band: [point.low, point.high],
+    // The band takes a side's colour only where the whole interval clears 50%.
+    above: point.low > 0.5 ? [point.low, point.high] : null,
+    below: point.high < 0.5 ? [point.low, point.high] : null,
     share: point.running / entry.matches,
     overall: overall.get(point.minute) ?? null,
   }))
@@ -132,6 +135,8 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
                 ]} /> : null
               }} />
               <Area dataKey="band" stroke="none" fill={VIZ.primary} fillOpacity={0.14} isAnimationActive={false} activeDot={false} />
+              <Area dataKey="above" stroke="none" fill="var(--own)" fillOpacity={0.4} isAnimationActive={false} activeDot={false} />
+              <Area dataKey="below" stroke="none" fill="var(--other)" fillOpacity={0.4} isAnimationActive={false} activeDot={false} />
               <Line dataKey="p" stroke={VIZ.primary} strokeWidth={2} dot={false} isAnimationActive={false} activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }} />
             </ComposedChart>
           </ResponsiveContainer>

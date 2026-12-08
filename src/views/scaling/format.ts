@@ -1,6 +1,7 @@
+/** Chart series: ink for the first, grey for the second. Blue and red are kept for a side of a result. */
 export const VIZ = {
-  primary: '#338ced',
-  secondary: '#e76624',
+  primary: '#f4f7fd',
+  secondary: '#8c97b3',
 } as const
 
 export const MODEL_LABELS: Record<string, string> = {
