@@ -21,6 +21,13 @@ export function championIconUrl(champion: string, patch: string) {
   return version && id ? `${DATA_DRAGON_CDN}/${version}/img/champion/${id}.png` : undefined
 }
 
+/** Icon URL from an explicit Data Dragon champion id (e.g. MonkeyKing, Fiddlesticks). */
+export function championIconUrlById(ddragonId: string, patch: string) {
+  const version = dataDragonVersion(patch)
+  const clean = ddragonId.trim()
+  return version && /^[A-Za-z0-9]+$/.test(clean) ? `${DATA_DRAGON_CDN}/${version}/img/champion/${clean}.png` : undefined
+}
+
 export function championInitials(champion: string) {
   return champion.replace(/[^A-Za-z]/g, '').slice(0, 2) || '?'
 }
