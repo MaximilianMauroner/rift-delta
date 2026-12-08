@@ -74,12 +74,24 @@ class ObjectiveTakesTest(unittest.TestCase):
 
 class CalibratorSideTest(unittest.TestCase):
     def test_side_term_survives_and_sides_sum_to_one(self):
-        calibrator = {"degree": 0, "intercept": [-0.1], "slope": [1.0], "minuteShift": 15.0, "minuteScale": 10.0}
+        calibrator = {"degree": 0, "intercept": [-0.1], "slope": [1.0], "minuteShift": 15.0, "minuteScale": 10.0,
+                      "minuteMin": 2.0, "minuteMax": 35.0}
         minute = np.array([10.0, 20.0])
         blue = sf.apply_calibrator(calibrator, np.array([0.5, 0.8]), minute, True)
         red = sf.apply_calibrator(calibrator, np.array([0.5, 0.2]), minute, False)
         self.assertLess(blue[0], 0.49)
         np.testing.assert_allclose(blue + red, 1.0, atol=1e-12)
+
+    def test_minutes_past_the_calibration_range_use_the_edge_value(self):
+        """A cubic side term fit to a thin tail must not extrapolate: blue at 50 min equals blue at the edge."""
+        rng = np.random.default_rng(3)
+        minute = np.concatenate([rng.integers(2, 31, 4000), rng.integers(31, 45, 60)]).astype(np.float64)
+        y = (rng.random(len(minute)) < np.where(minute > 38, 0.9, 0.48)).astype(np.float64)
+        calibrator = sf.fit_calibrator(np.full(len(minute), 0.5), minute, y, degree=3)
+        self.assertLess(calibrator["minuteMax"], 38)
+        edge, late = sf.apply_calibrator(calibrator, np.array([0.5, 0.5]), np.array([calibrator["minuteMax"], 50.0]))
+        self.assertAlmostEqual(edge, late, places=12)
+        self.assertLess(abs(late - 0.48), 0.05)
 
 
 if __name__ == "__main__":

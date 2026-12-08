@@ -454,6 +454,8 @@ describe("calibrated antisymmetric state model", () => {
       slope: [1, 0, 0, 0],
       minuteShift: 15,
       minuteScale: 10,
+      minuteMin: 0,
+      minuteMax: 60,
     };
     const gbdt = {
       modelFamily: "gbdt-json-v1" as const,
@@ -900,7 +902,7 @@ function teamGoldStateModel(): StateModelArtifact {
     standardization: { means: Array<number>(n).fill(0), stds: Array<number>(n).fill(1) },
     weights,
     bias: 0,
-    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1 },
+    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1, minuteMin: 0, minuteMax: 60 },
     evaluation: {
       overall: { logLoss: 0, brier: 0, ece: 0, n: 0 },
       slices: [],

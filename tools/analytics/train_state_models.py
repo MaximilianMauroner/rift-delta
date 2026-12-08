@@ -372,7 +372,9 @@ def model_card(table: sf.FrameTable, contexts: list[dict], splits: Splits, candi
         "selected": selected,
         "selectionRule": "lowest early-stop-split log loss among non-baseline candidates; calibrate split only "
                          "fits the calibrator; test split only scored",
-        "sideTerm": "calibrator intercept by minute, added for blue and subtracted for red",
+        "sideTerm": "calibrator intercept by minute, added for blue and subtracted for red; minutes after "
+                    f"{candidates[selected].calibrator['minuteMax']:g} (the 97.5th percentile of calibration "
+                    "minutes) use that minute's value",
         "candidates": {
             family: {
                 "config": candidates[family].config,

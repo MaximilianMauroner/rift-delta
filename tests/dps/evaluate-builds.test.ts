@@ -931,7 +931,7 @@ function stubStateModel(): StateModelArtifact {
     standardization: { means: Array(n).fill(0), stds: Array(n).fill(1) },
     weights: Array(n).fill(0),
     bias: 0,
-    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1 },
+    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1, minuteMin: 0, minuteMax: 60 },
     evaluation: {
       overall: { logLoss: 0, brier: 0, ece: 0, n: 0 },
       slices: [],

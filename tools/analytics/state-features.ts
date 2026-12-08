@@ -232,7 +232,13 @@ export interface SmoothMinuteCalibrator {
   slope: number[];
   minuteShift: number;
   minuteScale: number;
+  /** Minutes are clipped to [minuteMin, minuteMax] so the cubic never extrapolates past the calibration data. */
+  minuteMin: number;
+  minuteMax: number;
 }
+
+/** Upper clip: this quantile of calibration minutes (numpy's default linear quantile). */
+export const CALIBRATOR_MINUTE_QUANTILE = 0.975;
 
 export interface FitCalibratorOptions {
   degree?: number;
@@ -418,7 +424,7 @@ export function fitSmoothMinuteCalibrator(
   const intercept = new Array(degree + 1).fill(0);
   const slope = new Array(degree + 1).fill(0);
   slope[0] = 1;
-  const identity = { degree, intercept, slope, minuteShift, minuteScale };
+  const identity = { degree, intercept, slope, minuteShift, minuteScale, minuteMin: 0, minuteMax: 60 };
   const sampleWeights = rows.map((row) => {
     const weight = row.weight ?? 1;
     if (!Number.isFinite(weight) || weight < 0) {
@@ -428,10 +434,13 @@ export function fitSmoothMinuteCalibrator(
   });
   if (sampleWeights.filter((weight) => weight > 0).length < 8) return identity;
 
+  const minutes = rows.filter((_, index) => sampleWeights[index]! > 0).map((row) => row.minute).sort((a, b) => a - b);
+  const minuteMin = minutes[0]!;
+  const minuteMax = linearQuantile(minutes, CALIBRATOR_MINUTE_QUANTILE);
   const features: number[][] = [];
   const y: number[] = [];
   for (const row of rows) {
-    const basis = minuteBasis(row.minute, degree, minuteShift, minuteScale);
+    const basis = minuteBasis(Math.min(Math.max(row.minute, minuteMin), minuteMax), degree, minuteShift, minuteScale);
     const logitP = logit(clipProb(row.p));
     features.push([...basis, ...basis.map((value) => value * logitP)]);
     y.push(row.y);
@@ -444,7 +453,16 @@ export function fitSmoothMinuteCalibrator(
     slope: weights.slice(degree + 1),
     minuteShift,
     minuteScale,
+    minuteMin,
+    minuteMax,
   };
+}
+
+function linearQuantile(sorted: readonly number[], q: number): number {
+  const position = (sorted.length - 1) * q;
+  const below = Math.floor(position);
+  const above = Math.min(below + 1, sorted.length - 1);
+  return sorted[below]! + (sorted[above]! - sorted[below]!) * (position - below);
 }
 
 /**
@@ -458,7 +476,8 @@ export function applySmoothMinuteCalibrator(
   minute: number,
   side: 0 | 1 = 1,
 ): number {
-  const basis = minuteBasis(minute, calibrator.degree, calibrator.minuteShift, calibrator.minuteScale);
+  const clipped = Math.min(Math.max(minute, calibrator.minuteMin), calibrator.minuteMax);
+  const basis = minuteBasis(clipped, calibrator.degree, calibrator.minuteShift, calibrator.minuteScale);
   let intercept = 0;
   let slope = 0;
   for (let i = 0; i < basis.length; i++) {
