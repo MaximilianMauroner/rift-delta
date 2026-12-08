@@ -73,17 +73,20 @@ function ScopeLine({ datasets, datasetId, meta, scope, onChoose }: {
   const seeds = scope.seedTiers.map((tier) => tier.charAt(0) + tier.slice(1).toLowerCase())
   const masterFloor = scope.masterMinLp === null ? '' : ` (Master from ${count(scope.masterMinLp)} LP up)`
   return (
-    <div className="scope scaling-scope">
-      <span className="plate">{meta.platform}</span>
-      <span className="plate">{meta.population}</span>
-      <span className="plate">Patch {meta.patch}</span>
-      <p className="scope-note tabular-nums"><b>{count(meta.matches)} matches</b>, {count(meta.frames)} minute frames, {dateSpan(scope.firstGameCreation, scope.lastGameCreation)}</p>
-      <span className="plate">Observed association</span>
-      {datasets.length > 1 ? (
-        <Select value={datasetId} onChange={(event) => onChoose(event.target.value)} aria-label="Dataset">
-          {datasets.map((dataset) => <option key={dataset.datasetId} value={dataset.datasetId}>{dataset.platform}, patch {dataset.patch}</option>)}
-        </Select>
-      ) : null}
+    <>
+      <div className="scope scaling-scope">
+        <span className="plate">{meta.platform}</span>
+        <span className="plate">{meta.population}</span>
+        <span className="plate">Patch {meta.patch}</span>
+        <p className="scope-note tabular-nums"><b>{count(meta.matches)} matches</b>, {count(meta.frames)} minute frames, {dateSpan(scope.firstGameCreation, scope.lastGameCreation)}</p>
+        <span className="plate">Observed association</span>
+        {datasets.length > 1 ? (
+          <Select value={datasetId} onChange={(event) => onChoose(event.target.value)} aria-label="Dataset">
+            {datasets.map((dataset) => <option key={dataset.datasetId} value={dataset.datasetId}>{dataset.platform}, patch {dataset.patch}</option>)}
+          </Select>
+        ) : null}
+      </div>
+      {/* Outside the strip, which scrolls sideways on phones. */}
       <details className="scaling-scope-details">
         <summary>Who these numbers describe</summary>
         <ul>
@@ -94,6 +97,6 @@ function ScopeLine({ datasets, datasetId, meta, scope, onChoose }: {
           <li>{scope.generalization}</li>
         </ul>
       </details>
-    </div>
+    </>
   )
 }

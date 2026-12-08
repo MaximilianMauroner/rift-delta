@@ -14,7 +14,9 @@
 }
 
 .scaling-scope-details {
-  flex-basis: 100%;
+  padding: 8px var(--page-x) 0;
+  color: var(--muted);
+  font-size: var(--type-sm);
 }
 
 .scaling-scope-details summary {
