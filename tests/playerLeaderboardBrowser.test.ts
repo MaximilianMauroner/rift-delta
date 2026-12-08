@@ -573,7 +573,7 @@ test('Players profile navigation keeps focus, addressed history and responsive l
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Open profile for Cedar')
     await rows.last().getByRole('button', { name: 'Open profile for Cedar', exact: true }).click()
     await playerProfile.getByRole('heading', { name: 'Cedar', exact: true }).waitFor()
-    await page.getByRole('link', { name: 'rift-delta', exact: true }).filter({ visible: true }).focus()
+    await page.getByRole('link', { name: 'Rift Delta', exact: true }).filter({ visible: true }).focus()
     await page.keyboard.press('Escape')
     await expectPlayers(page, ['Aster', 'Cedar'])
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Open profile for Cedar')

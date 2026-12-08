@@ -37,10 +37,10 @@
   --forecast: var(--muted);
   /* Series identity in charts only. None of them is the own blue, the other
      red or the selection gold. */
-  --league-lck: #B794FF;
+  --league-lck: #9BE564;
   --league-lpl: #FF9F43;
-  --league-lec: #2FD4CF;
-  --league-lcs: #9BE564;
+  --league-lec: #B794FF;
+  --league-lcs: #2FD4CF;
   --league-lcp: #FF8FD0;
   --league-cblol: #D9D2C0;
   --league-other: #8C97B3;

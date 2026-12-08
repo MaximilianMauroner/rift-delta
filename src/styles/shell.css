@@ -488,3 +488,11 @@
     padding-bottom: calc(var(--tabbar-h) + 24px + env(safe-area-inset-bottom));
   }
 }
+
+/* Five tab labels still fit on the narrowest phones. */
+@media (max-width: 360px) {
+  .app-tabbar .app-view-link {
+    font-size: 10px;
+    letter-spacing: 0;
+  }
+}

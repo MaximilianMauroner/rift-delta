@@ -83,7 +83,7 @@ test('both ledger layouts preserve signed unequal impacts, league identity and g
     assert.match(names[0]?.attribs.class ?? '', /font-normal/)
     assert.match(names[1]?.attribs.class ?? '', /font-semibold/)
     const row = DomUtils.findOne((node) => node.attribs['data-first-answer'] === 'matches', document.children)
-    assert.match(row?.attribs.style ?? '', /border-left(?:-color)?:.*var\(--league-other\)/)
+    assert.equal(row?.attribs.style, undefined, 'a series card carries no league stripe')
     assert.match(text, /Gen.G/)
     assert.match(text, /HANJIN BRION/)
     assert.match(text, /KeSPA/)
