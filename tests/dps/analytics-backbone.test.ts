@@ -138,7 +138,7 @@ describe("antisymmetric prediction", () => {
   });
 
   test("a calibrator side intercept moves an even state off 50% and keeps blue + red = 1", () => {
-    const calibrator = { degree: 0, intercept: [-0.08], slope: [1.1], minuteShift: 15, minuteScale: 10, minuteMin: 2, minuteMax: 35 };
+    const calibrator = { degree: 0, intercept: [-0.08], slope: [1.1], minuteShift: 15, minuteScale: 10, minuteMin: 2, minuteMax: 35, sideMinuteMax: 35 };
     const blueEven = applySmoothMinuteCalibrator(calibrator, 0.5, 12, 1);
     const redEven = applySmoothMinuteCalibrator(calibrator, 0.5, 12, 0);
     expect(blueEven).toBeLessThan(0.49);
@@ -198,17 +198,30 @@ describe("smooth minute calibrator", () => {
     expect(after.overall.ece).toBeLessThan(before.overall.ece);
   });
 
-  test("holds the minute terms at the edge past the 97.5th percentile of calibration minutes", () => {
+  test("holds the linear side term at the last well-supported minute and keeps it off a thin tail", () => {
+    // 980 frames on minutes 2-30 (about 34 per minute), 20 frames on 31-44 where blue wins 90%.
     const rows = Array.from({ length: 1000 }, (_, i) => {
       const minute = i < 980 ? 2 + (i % 29) : 31 + (i % 14);
       return { y: minute > 38 ? (i % 10 < 9 ? 1 : 0) : (i % 25 < 12 ? 1 : 0), p: 0.5, minute };
     });
     const calibrator = fitSmoothMinuteCalibrator(rows, { degree: 3 });
     expect(calibrator.minuteMin).toBe(2);
-    expect(calibrator.minuteMax).toBeLessThan(38);
-    const edge = applySmoothMinuteCalibrator(calibrator, 0.5, calibrator.minuteMax);
+    expect(calibrator.sideMinuteMax).toBe(30);
+    expect(calibrator.intercept.slice(2)).toEqual([0, 0]);
+    const edge = applySmoothMinuteCalibrator(calibrator, 0.5, calibrator.sideMinuteMax);
     expect(applySmoothMinuteCalibrator(calibrator, 0.5, 50)).toBeCloseTo(edge, 12);
     expect(edge).toBeLessThan(0.6); // the 90% tail past minute 38 does not leak into the edge
+  });
+
+  test("lets the slope keep falling past the side-term clamp", () => {
+    const calibrator = {
+      degree: 1, intercept: [0, 0], slope: [1, -0.2], minuteShift: 15, minuteScale: 10,
+      minuteMin: 2, minuteMax: 40, sideMinuteMax: 30,
+    };
+    const at = (minute: number) => applySmoothMinuteCalibrator(calibrator, 0.8, minute);
+    expect(at(35)).toBeLessThan(at(30));
+    expect(at(40)).toBeLessThan(at(35));
+    expect(at(50)).toBeCloseTo(at(40), 12);
   });
 
   test.each([-1, Number.NaN, Number.POSITIVE_INFINITY])("rejects invalid calibration weight %s", (weight) => {

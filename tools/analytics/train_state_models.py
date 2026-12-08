@@ -38,6 +38,8 @@ EARLY_STOP_SHARE = 0.15
 BOUNDARY_PAIRS = ((14, 15), (15, 16), (19, 20))
 BOUNDARY_SAMPLE = 20_000
 EVEN_STATE_MINUTES = (2, 5, 10, 15, 20, 25, 30, 35, 40)
+LATE_MINUTE_EDGES = (25, 30, 35, 40)
+LATE_MINUTE_LABELS = ("25-30", "30-35", "35-40", "40+")
 STAT_TOTAL_FEATURES = ("attackDamageDiff", "abilityPowerDiff", "armorDiff", "magicResistDiff",
                        "maxHealthDiff", "abilityHasteDiff")
 LIGHTGBM_PARAMS = {
@@ -124,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
 
     evaluations = {family: evaluate(candidate, table, splits) for family, candidate in candidates.items()}
     selectable = [family for family in candidates if family != "gold-baseline"] or list(candidates)
-    selected = min(selectable, key=lambda family: evaluations[family]["earlyStop"]["logLoss"])
+    selected = min(selectable, key=lambda family: evaluations[family]["earlyStopUncalibrated"]["logLoss"])
     log(f"selected {selected}")
 
     contexts = sf.read_contexts(dataset_dir)
@@ -245,6 +247,8 @@ def evaluate(candidate: Candidate, table: sf.FrameTable, splits: Splits) -> dict
     y_test, minute_test, match_test = table.y[test], table.minute[test], table.match[test]
     buckets = sf.minute_bucket(minute_test)
     return {
+        # Selection reads the uncalibrated early-stop score: the calibrator is fit on the later calibrate split.
+        "earlyStopUncalibrated": sf.summarize(table.y[splits.stop], candidate.neutral(table.x[splits.stop])),
         "earlyStop": sf.summarize(table.y[splits.stop], candidate.score(table.x[splits.stop])),
         "calibrate": sf.summarize(table.y[splits.calibrate], candidate.score(table.x[splits.calibrate])),
         "test": sf.calibration_slices(y_test, p_test, minute_test, gold[test]),
@@ -254,6 +258,7 @@ def evaluate(candidate: Candidate, table: sf.FrameTable, splits: Splits) -> dict
             for i, label in enumerate(sf.MINUTE_BUCKETS) if np.any(buckets == i)
         ],
         "sides": side_calibration(y_test, p_test, minute_test, match_test),
+        "lateMinutes": late_minute_calibration(y_test, p_test, minute_test, match_test),
         "evenState": [
             {"minute": m, "blue": float(sf.apply_calibrator(candidate.calibrator, np.array([0.5]), np.array([m]))[0])}
             for m in EVEN_STATE_MINUTES
@@ -262,6 +267,33 @@ def evaluate(candidate: Candidate, table: sf.FrameTable, splits: Splits) -> dict
         "maxMinuteBoundaryJump": boundary,
         "_testPredictions": p_test,
     }
+
+
+def late_minute_calibration(y: np.ndarray, p: np.ndarray, minute: np.ndarray, match: np.ndarray) -> list[dict]:
+    """Test-split calibration in long games. Platt slope is the slope of a logistic fit of the
+    outcome on logit(p): 1 is calibrated, below 1 means the predictions are too confident.
+    Favoured is the side the model gives 50% or more."""
+    bucket = np.digitize(minute, LATE_MINUTE_EDGES)
+    rows = []
+    for index, label in enumerate(LATE_MINUTE_LABELS, start=1):
+        mask = bucket == index
+        if not mask.any():
+            continue
+        yb, pb = y[mask].astype(np.float64), p[mask]
+        design = np.stack([np.ones(len(pb)), sf.logit(pb)], axis=1)
+        platt = sf.fit_logistic(design, yb, np.ones(len(yb)), np.zeros(2))
+        favoured = np.maximum(pb, 1 - pb)
+        favoured_won = np.where(pb >= 0.5, yb, 1 - yb)
+        rows.append({
+            "bucket": label,
+            "frames": int(mask.sum()),
+            "matches": int(len(np.unique(match[mask]))),
+            "plattSlope": float(platt[1]),
+            "favouredPredicted": float(favoured.mean()),
+            "favouredObserved": float(favoured_won.mean()),
+            "ece": sf.summarize(yb, pb)["ece"],
+        })
+    return rows
 
 
 def side_calibration(y: np.ndarray, p: np.ndarray, minute: np.ndarray, match: np.ndarray,
@@ -370,11 +402,15 @@ def model_card(table: sf.FrameTable, contexts: list[dict], splits: Splits, candi
             "note": "Most archived games predate the first rank poll, so lobby rank is not a model feature.",
         },
         "selected": selected,
-        "selectionRule": "lowest early-stop-split log loss among non-baseline candidates; calibrate split only "
-                         "fits the calibrator; test split only scored",
-        "sideTerm": "calibrator intercept by minute, added for blue and subtracted for red; minutes after "
-                    f"{candidates[selected].calibrator['minuteMax']:g} (the 97.5th percentile of calibration "
-                    "minutes) use that minute's value",
+        "selectionRule": "lowest uncalibrated early-stop-split log loss among non-baseline candidates; calibrate "
+                         "split only fits the calibrator; test split only scored",
+        "sideTerm": side_term_note(candidates[selected].calibrator),
+        "calibratorClamp": {
+            "sideMinuteMax": candidates[selected].calibrator["sideMinuteMax"],
+            "slopeMinuteMax": candidates[selected].calibrator["minuteMax"],
+            "sideSupportMatches": sf.CALIBRATOR_SIDE_SUPPORT_MATCHES,
+            "slopeSupportMatches": sf.CALIBRATOR_SLOPE_SUPPORT_MATCHES,
+        },
         "candidates": {
             family: {
                 "config": candidates[family].config,
@@ -389,6 +425,15 @@ def model_card(table: sf.FrameTable, contexts: list[dict], splits: Splits, candi
             **paired,
         },
     }
+
+
+def side_term_note(calibrator: dict) -> str:
+    return ("The calibrator is fit on every calibration minute. Its intercept is the blue-side term, linear in "
+            "minute, added for blue and subtracted for red. Past minute "
+            f"{calibrator['sideMinuteMax']:g} (the last minute with {sf.CALIBRATOR_SIDE_SUPPORT_MATCHES} calibration "
+            "matches still running) the side term keeps that minute's value. The slope on the model's log-odds is "
+            f"cubic in minute and keeps its minute-{calibrator['minuteMax']:g} value after that minute (the last "
+            f"with {sf.CALIBRATOR_SLOPE_SUPPORT_MATCHES} matches).")
 
 
 def scope(table: sf.FrameTable, in_patch: list[dict], polls: dict | None) -> dict:
