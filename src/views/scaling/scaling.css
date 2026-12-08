@@ -13,6 +13,25 @@
   align-self: center;
 }
 
+.scaling-scope-details {
+  flex-basis: 100%;
+}
+
+.scaling-scope-details summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.scaling-scope-details ul {
+  display: grid;
+  gap: 4px;
+  max-width: 72ch;
+  margin: 8px 0 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+
 .scaling-model-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -343,6 +362,34 @@
   letter-spacing: 0.05em;
   line-height: 1.2;
   transform: skewX(-14deg);
+}
+
+/* The verdict names a direction only when the shrunk interval excludes the no-scaling reference. */
+.scaling-verdict {
+  flex-basis: 100%;
+  max-width: 68ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--type-base);
+  line-height: 1.4;
+}
+
+.scaling-verdict b {
+  color: var(--text);
+}
+
+.scaling-verdict[data-clear="up"] b,
+.scaling-list-shape[data-clear="up"] {
+  color: var(--own);
+}
+
+.scaling-verdict[data-clear="down"] b,
+.scaling-list-shape[data-clear="down"] {
+  color: var(--other);
+}
+
+.scaling-list-shape[data-clear] {
+  font-weight: 700;
 }
 
 .scaling-facts {

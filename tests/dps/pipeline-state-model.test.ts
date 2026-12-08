@@ -183,7 +183,6 @@ describe("offline archive extraction", () => {
         + dataset.manifest.matchCountsBySplit.calibrate
         + dataset.manifest.matchCountsBySplit.test).toBe(24);
       expect(splitOverlap(dataset.frames.map((frame) => [frame.matchId, frame.split]))).toBe(false);
-      expect(dataset.frames.every((frame) => frame.inverseMatchLengthWeight === 1 / 3)).toBe(true);
       expect(dataset.checkpoints.length).toBeGreaterThan(0);
       const first = dataset.checkpoints.find((row) => row.matchId === "EUW1_000" && row.puuid === "puuid-4");
       const second = dataset.checkpoints.find((row) => row.matchId === "EUW1_001" && row.puuid === "puuid-4");
@@ -422,7 +421,6 @@ describe("calibrated antisymmetric state model", () => {
       p: 0.5,
       minute: frame.minute,
       goldDiff: frame.teamGoldDiff,
-      weight: frame.inverseMatchLengthWeight,
     })));
     expect(artifact.evaluation.overall.logLoss).toBeLessThan(baseline.overall.logLoss);
     const frame = testFrames[0]!;
@@ -442,8 +440,6 @@ describe("calibrated antisymmetric state model", () => {
         expect(Math.abs(calibrated[index]! - calibrated[index - 1]!)).toBeLessThan(1);
       }
     }
-    const weighted = trainStateModel(reweightCalibrate(dataset.frames), { trainedPatch: "16.23" });
-    expect(Number.isFinite(weighted.evaluation.overall.logLoss)).toBe(true);
   });
 
   test("scoreStateModel throws on a gbdt-json-v1 artifact instead of scoring 0.5", async () => {
@@ -458,6 +454,9 @@ describe("calibrated antisymmetric state model", () => {
       slope: [1, 0, 0, 0],
       minuteShift: 15,
       minuteScale: 10,
+      minuteMin: 0,
+      minuteMax: 60,
+      sideMinuteMax: 60,
     };
     const gbdt = {
       modelFamily: "gbdt-json-v1" as const,
@@ -525,7 +524,15 @@ describe("offline CLIs", () => {
   });
 
   test("python trainer modules compile", () => {
-    const result = spawnSync("python3", ["-m", "py_compile", "tools/analytics/state_frames.py", "tools/analytics/train_state_models.py"], {
+    const result = spawnSync("python3", ["-m", "py_compile", "tools/analytics/state_frames.py", "tools/analytics/train_state_models.py", "tools/analytics/game_state_products.py"], {
+      encoding: "utf8",
+      cwd: process.cwd(),
+    });
+    expect(result.status, result.stderr || result.stdout).toBe(0);
+  });
+
+  test("python product estimators keep their statistical properties", () => {
+    const result = spawnSync("python3", ["-m", "unittest", "discover", "-s", "tools/analytics", "-p", "test_*.py"], {
       encoding: "utf8",
       cwd: process.cwd(),
     });
@@ -565,7 +572,6 @@ describe("offline CLIs", () => {
         p: scoreStateModel(artifact, frame),
         minute: frame.minute,
         goldDiff: frame.teamGoldDiff,
-        weight: frame.inverseMatchLengthWeight,
       })));
       expect(report.overall.n).toBe(artifact.evaluation.overall.n);
       expect(report.overall.logLoss).toBeCloseTo(artifact.evaluation.overall.logLoss, 9);
@@ -591,12 +597,6 @@ function fullModelMinuteBoundaryJump(
     }
   }
   return maxJump;
-}
-
-function reweightCalibrate(frames: ExtractedMinuteFrameRecord[]): ExtractedMinuteFrameRecord[] {
-  return frames.map((frame) => frame.split === "calibrate"
-    ? { ...frame, inverseMatchLengthWeight: frame.y === 1 ? 4 : 0.25 }
-    : frame);
 }
 
 function groupSplitIds(splits: Map<string, DatasetSplit>) {
@@ -903,7 +903,7 @@ function teamGoldStateModel(): StateModelArtifact {
     standardization: { means: Array<number>(n).fill(0), stds: Array<number>(n).fill(1) },
     weights,
     bias: 0,
-    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1 },
+    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1, minuteMin: 0, minuteMax: 60, sideMinuteMax: 60 },
     evaluation: {
       overall: { logLoss: 0, brier: 0, ece: 0, n: 0 },
       slices: [],

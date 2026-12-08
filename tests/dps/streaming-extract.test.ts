@@ -9,11 +9,14 @@ import {
   directoryArchiveSource,
   extractDatasetFromSource,
   extractOfflineDataset,
+  gameStateEligibility,
+  hashPlayer,
+  verifyMinuteFrameTruncation,
   type ArchiveSource,
   type OfflineArchiveRecord,
 } from "../../tools/analytics/extract-dataset.ts";
 import { generateSyntheticOfflinePipeline } from "../../tools/analytics/run-pipeline-smoke.ts";
-import { classifyObjectiveEvent } from "../../tools/analytics/state-features.ts";
+import { classifyObjectiveEvent, type MatchV5 } from "../../tools/analytics/state-features.ts";
 
 const CREATED_AT = "2026-12-08T00:00:00.000Z";
 
@@ -193,6 +196,43 @@ describe("match context", () => {
     });
     expect(forward.skippedArchives).toEqual({ excluded_regime: 1 });
     expect(forward.sampling.regimes).toEqual({ forward_stratified: 1, unknown: 4 });
+  });
+});
+
+describe("game-state eligibility and leakage checks", () => {
+  test("keeps 5-15 minute games and drops only remakes and early surrenders", () => {
+    const [archive] = generateSyntheticOfflinePipeline({ inPatch: 1, outOfPatch: 0 }).archives;
+    const info = archive!.match.info;
+    expect(gameStateEligibility({ ...info, gameDuration: 600 })).toBe("eligible");
+    expect(gameStateEligibility({ ...info, gameDuration: 299 })).toBe("remake");
+    expect(gameStateEligibility({ ...info, gameDuration: 1200, gameEndedInEarlySurrender: true })).toBe("remake");
+    expect(gameStateEligibility({ ...info, queueId: 440 })).toBe("invalid_source");
+  });
+
+  test("match context carries hashed players, never raw PUUIDs", async () => {
+    const [archive] = generateSyntheticOfflinePipeline({ inPatch: 1, outOfPatch: 0 }).archives.map(withoutEnvelopeOverrides);
+    const dataset = await extractOfflineDataset({ archives: [archive!] }, { patch: "16.23", createdAt: CREATED_AT });
+    const context = dataset.contexts[0]!;
+    const top = archive!.match.info.participants.find((row) => row.teamId === 100 && row.teamPosition === "TOP")!;
+    expect(context.players.blue.TOP).toBe(hashPlayer(top.puuid!));
+    expect(JSON.stringify(context)).not.toContain(top.puuid!);
+  });
+
+  test("the minute-frame truncation check runs on sampled matches and passes", async () => {
+    const pipeline = generateSyntheticOfflinePipeline({ inPatch: 6, outOfPatch: 0 });
+    const archives = pipeline.archives.map(withoutEnvelopeOverrides);
+    const dataset = await extractOfflineDataset({ archives }, { patch: pipeline.patch, createdAt: CREATED_AT });
+    expect(dataset.manifest.minuteFrameTruncation.checkedMatches).toBeGreaterThan(0);
+    expect(dataset.manifest.minuteFrameTruncation.failures).toBe(0);
+    expect(dataset.manifest.truncationInvariancePassed).toBe(true);
+    const check = verifyMinuteFrameTruncation(archives[0]!.match as MatchV5, archives[0]!.timeline);
+    expect(check).toEqual({ checkedFrames: expect.any(Number), failure: null });
+    expect(check.checkedFrames).toBeGreaterThan(0);
+  });
+
+  test("reports null instead of a pass when no truncation check ran", async () => {
+    const empty = await extractDatasetFromSource(arrayArchiveSource([]), {}, { patch: "16.23", createdAt: CREATED_AT });
+    expect(empty.truncationInvariancePassed).toBeNull();
   });
 });
 

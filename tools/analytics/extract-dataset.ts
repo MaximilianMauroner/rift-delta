@@ -54,8 +54,10 @@ import {
   normalizeRole,
   ROLE_ORDER,
   type MatchV5,
+  type MinuteStateFrame,
   type RoleName,
   type TimelineV5,
+  type TimelineV5Frame,
 } from "./state-features.ts";
 
 const MINUTE_MS = 60_000;
@@ -64,6 +66,8 @@ const DEFAULT_TRAIN = 0.65;
 const DEFAULT_CALIBRATE = 0.15;
 const DEFAULT_TEST = 0.20;
 const PROGRESS_EVERY = 1000;
+const DEFAULT_TRUNCATION_SAMPLE_EVERY = 25;
+const MINUTE_FRAME_CHECK = "minute-frames";
 const OUTPUT_FILES = {
   frames: "minute_frames.ndjson",
   checkpoints: "decision_checkpoints.ndjson",
@@ -163,6 +167,8 @@ export interface ExtractProgress {
 }
 
 export interface StreamExtractOptions extends ExtractDatasetOptions {
+  /** Check minute-frame future truncation on every Nth match in matchId order (match 0 always). */
+  truncationSampleEvery?: number;
   /** Receives each match's rows after they are written; omit to keep memory flat. */
   onMatch?: (output: ExtractedMatchOutput) => void;
   onProgress?: (progress: ExtractProgress) => void;
@@ -335,6 +341,9 @@ export async function extractDatasetFromSource(
   };
   if (options.outDir) await mkdir(options.outDir, { recursive: true });
   const truncationFailures: TruncationFailure[] = [];
+  const minuteFrameTruncation = { checkedMatches: 0, checkedFrames: 0, failures: 0 };
+  const sampleEvery = Math.max(1, Math.floor(options.truncationSampleEvery ?? DEFAULT_TRUNCATION_SAMPLE_EVERY));
+  let forkChecks = 0;
   let frameCount = 0;
   let checkpointCount = 0;
   let matchContextCount = 0;
@@ -357,6 +366,16 @@ export async function extractDatasetFromSource(
         playerMatches,
         truncationFailures,
       });
+      forkChecks += forks.length;
+      if (index % sampleEvery === 0 && output.frames.length > 0) {
+        const check = verifyMinuteFrameTruncation(archive.match as MatchV5, archive.timeline);
+        minuteFrameTruncation.checkedMatches += 1;
+        minuteFrameTruncation.checkedFrames += check.checkedFrames;
+        if (check.failure) {
+          minuteFrameTruncation.failures += 1;
+          truncationFailures.push({ matchId: header.matchId, forkId: MINUTE_FRAME_CHECK, message: check.failure });
+        }
+      }
       await outputs.frames.write(output.frames);
       await outputs.checkpoints.write(output.checkpoints);
       if (output.context) await outputs.contexts.write([output.context]);
@@ -382,8 +401,10 @@ export async function extractDatasetFromSource(
     checkpointCount,
     matchContextCount,
     skippedArchives,
-    truncationInvariancePassed: truncationFailures.length === 0,
+    truncationInvariancePassed: forkChecks + minuteFrameTruncation.checkedMatches === 0 ? null : truncationFailures.length === 0,
     truncationFailures,
+    minuteFrameTruncation,
+    rankPolls: rankPollSummary(rankSnapshots),
     files: {
       minuteFramesSha256: await outputs.frames.close(),
       decisionCheckpointsSha256: await outputs.checkpoints.close(),
@@ -524,9 +545,9 @@ async function planArchives(
     }
     const matchId = headerMatchId(entry);
     const info = entry.match.info;
-    const classification = classifyDpsMatch(info);
-    if (classification !== "eligible") {
-      skip(classification === "excluded-short" ? "short_game" : "invalid_source");
+    const eligibility = gameStateEligibility(info);
+    if (eligibility !== "eligible") {
+      skip(eligibility);
       continue;
     }
     if (!matchId) {
@@ -617,6 +638,7 @@ function extractArchive(
     gameDurationMinutes,
     blueWin: blueWon(archive.match as MatchV5) === 1 ? 1 : 0,
     champions: championsBySide(archive.match),
+    players: playersBySide(archive.match),
     championNames: championNames(archive.match),
     objectives: extractObjectiveEvents(archive.match as MatchV5, archive.timeline),
     observedLobbyRank,
@@ -671,6 +693,109 @@ function extractArchive(
   }
   checkpoints.sort(compareCheckpoints);
   return { frames, checkpoints, context: matchContext };
+}
+
+/** Remakes end before 5:00; every longer, non-surrendered-early ranked solo game is kept. */
+export const REMAKE_MAX_SECONDS = 300;
+
+export function gameStateEligibility(info: DatasetMatch["info"]): "eligible" | "invalid_source" | "remake" {
+  if (classifyDpsMatch(info) === "invalid") return "invalid_source";
+  if (Number(info.gameDuration) < REMAKE_MAX_SECONDS) return "remake";
+  if (info.gameEndedInEarlySurrender === true
+    || info.participants.some((participant) => participant.gameEndedInEarlySurrender === true)
+    || (info.teams ?? []).some((team) => team.earlySurrender === true)) return "remake";
+  return "eligible";
+}
+
+/** Stable pseudonym for a player in local match context; raw PUUIDs never leave the archive. */
+export function hashPlayer(puuid: string): string {
+  return createHash("sha256").update(`rift-delta-player:${puuid}`).digest("hex").slice(0, 16);
+}
+
+function playersBySide(match: DatasetMatch): ExtractedMatchContextRecord["players"] {
+  const empty = () => Object.fromEntries(ROLE_ORDER.map((role) => [role, ""])) as Record<RoleName, string>;
+  const players = { blue: empty(), red: empty() };
+  for (const participant of match.info.participants) {
+    const side = participant.teamId === 100 ? "blue" : participant.teamId === 200 ? "red" : undefined;
+    const role = normalizeRole(participant.teamPosition || participant.individualPosition || participant.lane);
+    if (side && role && participant.puuid) players[side][role] = hashPlayer(participant.puuid);
+  }
+  return players;
+}
+
+/**
+ * Future-truncation check on extractMinuteStateFrames: cut the timeline at a middle minute,
+ * drop later events, flip the outcome and shorten the duration. Every frame up to the cut
+ * must come out identical apart from the outcome label.
+ */
+export function verifyMinuteFrameTruncation(
+  match: MatchV5,
+  timeline: TimelineV5,
+): { checkedFrames: number; failure: string | null } {
+  const full = extractMinuteStateFrames(match, timeline);
+  if (full.length === 0) return { checkedFrames: 0, failure: null };
+  const target = full[Math.floor((full.length - 1) / 2)]!;
+  const frames = [...timeline.info.frames].sort((left, right) => left.timestamp - right.timestamp) as TimelineV5Frame[];
+  const cutIndex = frames.findIndex((frame) =>
+    Math.round(frame.timestamp / MINUTE_MS) === target.minute && Math.abs(frame.timestamp - target.minute * MINUTE_MS) <= MINUTE_TOLERANCE_MS);
+  if (cutIndex < 0) return { checkedFrames: 0, failure: `no timeline frame for minute ${target.minute}` };
+  const cut = frames[cutIndex]!;
+  const kept = frames.slice(0, cutIndex + 1).map((frame) => ({
+    ...frame,
+    events: (frame.events ?? []).filter((event) => event.timestamp <= cut.timestamp),
+  }));
+  const terminal = { ...cut, timestamp: cut.timestamp + MINUTE_MS, events: [] };
+  const truncatedTimeline: TimelineV5 = { ...timeline, info: { ...timeline.info, frames: [...kept, terminal] } };
+  const flipped: MatchV5 = {
+    ...match,
+    info: {
+      ...match.info,
+      gameDuration: Math.round(cut.timestamp / 1000) + 1,
+      teams: (match.info.teams ?? []).map((team) => ({ ...team, win: !(team.win === true || team.win === "Win") })),
+      participants: match.info.participants.map((participant) => ({ ...participant, win: !participant.win })),
+    },
+  };
+  const truncated = extractMinuteStateFrames(flipped, truncatedTimeline);
+  const expected = full.filter((frame) => frame.minute <= target.minute);
+  const comparable = (frame: MinuteStateFrame) => JSON.stringify({ ...frame, y: undefined });
+  if (truncated.length !== expected.length) {
+    return { checkedFrames: expected.length, failure: `kept ${truncated.length} of ${expected.length} frames up to minute ${target.minute}` };
+  }
+  for (const [index, frame] of expected.entries()) {
+    if (comparable(frame) !== comparable(truncated[index]!)) {
+      return { checkedFrames: expected.length, failure: `minute ${frame.minute} changed when the future was removed` };
+    }
+    if (truncated[index]!.y === frame.y) {
+      return { checkedFrames: expected.length, failure: `minute ${frame.minute} did not follow the flipped outcome` };
+    }
+  }
+  return { checkedFrames: expected.length, failure: null };
+}
+
+function rankPollSummary(snapshots: ReadonlyMap<string, readonly RankSnapshot[]>): DatasetManifest["rankPolls"] {
+  let first = Number.POSITIVE_INFINITY;
+  let last = Number.NEGATIVE_INFINITY;
+  let masterMinLp: number | null = null;
+  const tiers: Record<string, number> = {};
+  for (const rows of snapshots.values()) {
+    let latest: RankSnapshot | undefined;
+    for (const row of rows) {
+      const time = timestampMs(row.capturedAt);
+      first = Math.min(first, time);
+      last = Math.max(last, time);
+      if (row.tier === "MASTER" && Number.isFinite(row.lp)) masterMinLp = Math.min(masterMinLp ?? row.lp, row.lp);
+      if (!latest || time > timestampMs(latest.capturedAt)) latest = row;
+    }
+    if (latest) tiers[latest.tier] = (tiers[latest.tier] ?? 0) + 1;
+  }
+  if (snapshots.size === 0 || !Number.isFinite(first)) return null;
+  return {
+    players: snapshots.size,
+    firstCapturedAt: new Date(first).toISOString(),
+    lastCapturedAt: new Date(last).toISOString(),
+    playersByTier: tiers,
+    masterMinLp,
+  };
 }
 
 function championsBySide(match: DatasetMatch): ExtractedMatchContextRecord["champions"] {

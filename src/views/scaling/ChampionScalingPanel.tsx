@@ -9,16 +9,18 @@ import { Select } from '../../components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { GAME_ROLES, ROLE_LABELS, type ChampionScaling, type ChampionScalingEntry, type GameRole } from '../../domains/game-state/artifacts'
 import { ChartTooltip, LegendKey, TableView } from './chartParts'
-import { championLabel, count, interval, niceTicks, percent, points, VIZ } from './format'
+import { championLabel, count, decimal, interval, niceTicks, percent, points, VIZ } from './format'
 
 type RoleFilter = GameRole | 'ALL'
 type SortKey = 'games' | 'later' | 'earlier'
 
 const ROLE_OPTIONS = [{ value: 'ALL' as const, label: 'All' }, ...GAME_ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }))]
-const SORTS: Record<SortKey, { label: string; compare: (left: ChampionScalingEntry, right: ChampionScalingEntry) => number }> = {
-  games: { label: 'Most games', compare: (left, right) => right.matches - left.matches },
-  later: { label: 'Stronger later', compare: (left, right) => right.scalingDelta - left.scalingDelta },
-  earlier: { label: 'Stronger earlier', compare: (left, right) => left.scalingDelta - right.scalingDelta },
+const shrunk = (entry: ChampionScalingEntry) => entry.shapeShrunk ?? 0
+/** Ranked sorts list only entries with enough games and players; the others stay under "Most games". */
+const SORTS: Record<SortKey, { label: string; ranked: boolean; compare: (left: ChampionScalingEntry, right: ChampionScalingEntry) => number }> = {
+  games: { label: 'Most games', ranked: false, compare: (left, right) => right.matches - left.matches },
+  later: { label: 'Rises most (shrunk)', ranked: true, compare: (left, right) => shrunk(right) - shrunk(left) },
+  earlier: { label: 'Falls most (shrunk)', ranked: true, compare: (left, right) => shrunk(left) - shrunk(right) },
 }
 
 const entryKey = (entry: ChampionScalingEntry) => `${entry.championId}:${entry.role}`
@@ -34,6 +36,7 @@ export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) 
     const needle = query.trim().toLowerCase()
     return entries
       .filter((entry) => (role === 'ALL' || entry.role === role) && (!needle || entry.championName.toLowerCase().includes(needle)))
+      .filter((entry) => !SORTS[sort].ranked || entry.ranked)
       .sort(SORTS[sort].compare)
   }, [entries, role, query, sort])
   const selected = entries.find((entry) => entryKey(entry) === selectedKey) ?? visible[0]
@@ -43,7 +46,7 @@ export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) 
       <PanelHeader
         titleId="scaling-champions-title"
         title="Champion scaling"
-        description="Win probability for a champion's team when the game state is even (the model gives 50%), minute by minute. Above 50% means teams with this champion win more often than gold, XP and objectives predict at that minute."
+        description={`Win probability for a champion's team when the game state is even, minute by minute. Above 50% means teams with this champion win more often than the state model predicts at that minute. ${scaling.method.evenState}`}
         actions={<Badge variant="secondary">Observed association</Badge>}
       />
       <PanelBody className="scaling-champion-grid">
@@ -55,7 +58,7 @@ export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) 
               {Object.entries(SORTS).map(([key, option]) => <option key={key} value={key}>{option.label}</option>)}
             </Select>
           </div>
-          <p className="scaling-list-head" aria-hidden="true"><span>Champion</span><span>Games</span><span>15→30 min</span></p>
+          <p className="scaling-list-head" aria-hidden="true"><span>Champion</span><span>Games</span><span>{scaling.method.shapeFrom}→{scaling.method.shapeTo} min</span></p>
           <ul className="scaling-champion-list" aria-label="Champions">
             {visible.map((entry) => (
               <li key={entryKey(entry)}>
@@ -64,16 +67,21 @@ export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) 
                     {entry.championName}
                     {role === 'ALL' ? <span className="text-muted"> {ROLE_LABELS[entry.role]}</span> : null}
                   </span>
-                  <span className={entry.lowSample ? 'scaling-count-low tabular-nums' : 'tabular-nums text-muted'}>
-                    {entry.lowSample ? <><AlertTriangle size={12} aria-hidden="true" /><span className="sr-only">Low sample, </span></> : null}
+                  <span className={entry.lowSample || entry.fewPlayers ? 'scaling-count-low tabular-nums' : 'tabular-nums text-muted'}>
+                    {entry.lowSample || entry.fewPlayers ? <><AlertTriangle size={12} aria-hidden="true" /><span className="sr-only">{entry.lowSample ? 'Low sample, ' : 'Few players, '}</span></> : null}
                     {count(entry.matches)}
                   </span>
-                  <span className="tabular-nums">{points(entry.scalingDelta)}</span>
+                  <span className="scaling-list-shape tabular-nums" data-clear={shapeVerdict(entry).clear}>{entry.shapeShrunk === null ? '—' : points(entry.shapeShrunk)}</span>
                 </button>
               </li>
             ))}
           </ul>
           {visible.length === 0 ? <p className="scaling-note">No published champion matches this filter.</p> : null}
+          {SORTS[sort].ranked ? (
+            <p className="scaling-note">
+              Sorted by the shrunk {scaling.method.shapeFrom}→{scaling.method.shapeTo} change, which pulls noisy values toward each champion's no-scaling reference. Champions under {count(scaling.method.lowSampleBelow)} games or {scaling.method.minimumEffectivePlayers} effective players are left out.
+            </p>
+          ) : null}
         </div>
         {selected ? <ChampionDetail entry={selected} scaling={scaling} /> : (
           <DataState icon={<ChartSpline size={26} aria-hidden="true" />} title="No champion selected">Pick a champion from the list to see its curve.</DataState>
@@ -81,7 +89,13 @@ export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) 
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
         <p>
-          Method: {scaling.method.model}. Intervals: {scaling.method.interval}. Champions with fewer than {scaling.method.minimumMatches} games in a role are not shown ({count(scaling.suppressed)} champion–role pairs); under {scaling.method.lowSampleBelow} games they are marked and pulled more strongly toward 50%. Minutes with fewer than {scaling.method.minimumRunning} games still running are cut.
+          Method: {scaling.method.model}. Intervals: {scaling.method.interval}. Ranking: {scaling.method.ranking}. Champions with fewer than {scaling.method.minimumMatches} games in a role are not shown ({count(scaling.suppressed)} champion–role pairs). Minutes with fewer than {scaling.method.minimumRunning} games still running are cut, and the {scaling.method.shapeFrom}→{scaling.method.shapeTo} change is left empty when either end is cut.
+        </p>
+        <p>{scaling.method.horizonNote} For a champion that does not scale, expect about {decimal(scaling.method.horizonNullSlope, 2)} × (win rate − 50%).</p>
+        <p>{scaling.method.colliderNote}</p>
+        <p>Shrinkage: {scaling.method.shrinkage} Multiple comparisons: {scaling.method.multipleComparisons}</p>
+        <p>
+          Check on simulated champions with flat curves ({scaling.method.flatCurveGate.passed ? 'passed' : 'failed, so no change is published'}): {scaling.method.flatCurveGate.cells.map((cell) => `${count(cell.matches)} games at ${percent(cell.winRate, 0)}: mean ${points(cell.meanShape, 2)}, coverage ${percent(cell.coverage, 0)}`).join('; ')}.
         </p>
       </PanelFooter>
     </Panel>
@@ -106,16 +120,14 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
   const domain: [number, number] = [ticks[0] ?? 0, ticks.at(-1) ?? 1]
   const minutes: [number, number] = [data[0]?.minute ?? 2, data.at(-1)?.minute ?? 40]
   const label = `${entry.championName} ${ROLE_LABELS[entry.role]}`
+  const verdict = shapeVerdict(entry, scaling)
   return (
     <section className="scaling-champion-detail" aria-label={label}>
       <header className="scaling-detail-head">
         <h3>{entry.championName} <span className="text-muted">{ROLE_LABELS[entry.role]}</span></h3>
         {entry.lowSample ? <Badge variant="warning">Low sample</Badge> : null}
-        <dl className="scaling-facts">
-          <div><dt>Games</dt><dd className="tabular-nums">{count(entry.matches)}</dd></div>
-          <div><dt>Raw win rate</dt><dd className="tabular-nums">{percent(entry.winRate)}</dd></div>
-          <div><dt>Change 15→30 min</dt><dd className="tabular-nums">{points(entry.scalingDelta)} <span className="text-muted">({interval(entry.scalingDeltaLow, entry.scalingDeltaHigh)})</span></dd></div>
-        </dl>
+        {entry.fewPlayers ? <Badge variant="warning">Few players</Badge> : null}
+        <p className="scaling-verdict" data-clear={verdict.clear}><b>{verdict.lead}</b> {verdict.detail}</p>
       </header>
       <figure className="scaling-figure">
         <figcaption><span className="scaling-figure-title">Win probability at an even game state</span></figcaption>
@@ -130,7 +142,7 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
                 const point = payload?.[0]?.payload as (typeof data)[number] | undefined
                 return point ? <ChartTooltip title={`Minute ${point.minute}`} rows={[
                   { label: 'Win probability at even state', value: percent(point.p), color: VIZ.primary },
-                  { label: '95% interval', value: `${percent(point.low)}–${percent(point.high)}` },
+                  { label: '95% pointwise interval', value: `${percent(point.low)}–${percent(point.high)}` },
                   { label: 'Games still running', value: count(point.running) },
                 ]} /> : null
               }} />
@@ -142,6 +154,15 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
           </ResponsiveContainer>
         </div>
       </figure>
+      <dl className="scaling-facts">
+        <div><dt>Games</dt><dd className="tabular-nums">{count(entry.matches)}</dd></div>
+        <div><dt>Players</dt><dd className="tabular-nums">{count(entry.players)} <span className="text-muted">({decimal(entry.effectivePlayers, 0)} effective; top player {percent(entry.topPlayerShare, 0)})</span></dd></div>
+        <div><dt>Raw win rate</dt><dd className="tabular-nums">{percent(entry.winRate)}</dd></div>
+        <div><dt>Shrunk {scaling.method.shapeFrom}→{scaling.method.shapeTo} min change, 95%</dt><dd className="tabular-nums">{entry.shapeShrunk === null || entry.shapeShrunkLow === null || entry.shapeShrunkHigh === null ? '—' : <>{points(entry.shapeShrunk)} <span className="text-muted">({interval(entry.shapeShrunkLow, entry.shapeShrunkHigh)})</span></>}</dd></div>
+        <div><dt>No-scaling reference</dt><dd className="tabular-nums">{points(entry.shapeReference)}</dd></div>
+        {entry.qValue === null ? null : <div><dt>Against the reference, FDR q</dt><dd className="tabular-nums">{decimal(entry.qValue, 3)}</dd></div>}
+      </dl>
+      <p className="scaling-note">{scaling.method.colliderNote}</p>
       <figure className="scaling-figure">
         <figcaption>
           <span className="scaling-figure-title">Share of games still running</span>
@@ -172,7 +193,7 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
       </figure>
       <TableView summary={`${entry.championName} values by minute`}>
         <Table aria-label={`${label} values by minute`}>
-          <TableHeader><TableRow><TableHead>Minute</TableHead><TableHead className="text-right">Win probability</TableHead><TableHead className="text-right">95% interval</TableHead><TableHead className="text-right">Games running</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Minute</TableHead><TableHead className="text-right">Win probability</TableHead><TableHead className="text-right">95% pointwise interval</TableHead><TableHead className="text-right">Games running</TableHead></TableRow></TableHeader>
           <TableBody>
             {entry.curve.map((point) => (
               <TableRow key={point.minute}>
@@ -187,6 +208,29 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
       </TableView>
     </section>
   )
+}
+
+interface ShapeVerdict {
+  /** Set only when the shrunk shape's 95% interval excludes the no-scaling reference. */
+  clear: 'up' | 'down' | undefined
+  lead: string
+  detail: string
+}
+
+/** Words and colour for the 15→30 change; a direction is named only when the interval excludes the reference. */
+function shapeVerdict(entry: ChampionScalingEntry, scaling?: ChampionScaling): ShapeVerdict {
+  const span = scaling ? `${scaling.method.shapeFrom}→${scaling.method.shapeTo} min` : 'mid-to-late'
+  const reference = points(entry.shapeReference)
+  if (entry.fewPlayers) {
+    return { clear: undefined, lead: 'No scaling estimate:', detail: `${decimal(entry.effectivePlayers, 0)} effective players are too few to tell the champion from the people who play it.` }
+  }
+  if (entry.shapeShrunk === null || entry.shapeShrunkLow === null || entry.shapeShrunkHigh === null) {
+    return { clear: undefined, lead: 'No scaling estimate:', detail: 'too few games reached one end of the change.' }
+  }
+  const change = `the shrunk ${span} change is ${points(entry.shapeShrunk)} (95% ${interval(entry.shapeShrunkLow, entry.shapeShrunkHigh)}) against a no-scaling reference of ${reference}`
+  if (entry.shapeShrunkLow > entry.shapeReference) return { clear: 'up', lead: 'Rises more than a non-scaling champion:', detail: `${change}.` }
+  if (entry.shapeShrunkHigh < entry.shapeReference) return { clear: 'down', lead: 'Falls more than a non-scaling champion:', detail: `${change}.` }
+  return { clear: undefined, lead: 'Too close to call:', detail: `${change}, and the interval includes the reference.` }
 }
 
 function minuteTicks([first, last]: [number, number]): number[] {

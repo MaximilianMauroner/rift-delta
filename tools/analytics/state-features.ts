@@ -131,7 +131,6 @@ export interface MinuteStateFrame {
   matchId: string;
   minute: number;
   side: 0 | 1;
-  inverseMatchLengthWeight: number;
   y: number;
   teamGoldDiff: number;
   roles: Record<RoleName, RoleDiff>;
@@ -233,7 +232,22 @@ export interface SmoothMinuteCalibrator {
   slope: number[];
   minuteShift: number;
   minuteScale: number;
+  /** Lowest calibration minute; both terms hold their value below it. */
+  minuteMin: number;
+  /** The slope on logit(p) holds its value past this minute (last minute with enough calibration matches). */
+  minuteMax: number;
+  /** The side term (intercept) holds its value past this minute. */
+  sideMinuteMax: number;
 }
+
+/**
+ * The calibrator is fit on every minute (state_frames.py mirrors this). When applied, the linear
+ * side term is held past the last minute with 400 calibration matches still running, and the
+ * cubic slope past the last minute with 50.
+ */
+export const CALIBRATOR_SIDE_DEGREE = 1;
+export const CALIBRATOR_SIDE_SUPPORT_MATCHES = 400;
+export const CALIBRATOR_SLOPE_SUPPORT_MATCHES = 50;
 
 export interface FitCalibratorOptions {
   degree?: number;
@@ -289,14 +303,12 @@ export function extractMinuteStateFrames(
   const pitRadius = options.pitRadius ?? DEFAULT_PIT_RADIUS;
   const baseRadius = options.baseRadius ?? DEFAULT_BASE_RADIUS;
   const wardWindowMs = options.wardWindowMs ?? DEFAULT_WARD_WINDOW_MS;
-  const weight = 1 / retained.length;
 
   return retained.map((frame) =>
     extractFrame({
       frame: frame as TimelineV5Frame,
       matchId,
       y,
-      inverseMatchLengthWeight: weight,
       teamByParticipant,
       roleByParticipant,
       events,
@@ -421,7 +433,7 @@ export function fitSmoothMinuteCalibrator(
   const intercept = new Array(degree + 1).fill(0);
   const slope = new Array(degree + 1).fill(0);
   slope[0] = 1;
-  const identity = { degree, intercept, slope, minuteShift, minuteScale };
+  const identity = { degree, intercept, slope, minuteShift, minuteScale, minuteMin: 0, minuteMax: 60, sideMinuteMax: 60 };
   const sampleWeights = rows.map((row) => {
     const weight = row.weight ?? 1;
     if (!Number.isFinite(weight) || weight < 0) {
@@ -431,45 +443,71 @@ export function fitSmoothMinuteCalibrator(
   });
   if (sampleWeights.filter((weight) => weight > 0).length < 8) return identity;
 
+  const minutes = rows.filter((_, index) => sampleWeights[index]! > 0).map((row) => row.minute);
+  const minuteMin = Math.min(...minutes);
+  const sideTerms = Math.min(degree, CALIBRATOR_SIDE_DEGREE) + 1;
   const features: number[][] = [];
   const y: number[] = [];
   for (const row of rows) {
     const basis = minuteBasis(row.minute, degree, minuteShift, minuteScale);
     const logitP = logit(clipProb(row.p));
-    features.push([...basis, ...basis.map((value) => value * logitP)]);
+    features.push([...basis.slice(0, sideTerms), ...basis.map((value) => value * logitP)]);
     y.push(row.y);
   }
   const weights = fitLogistic(features, y, sampleWeights, lambda);
   if (!weights) return identity;
   return {
     degree,
-    intercept: weights.slice(0, degree + 1),
-    slope: weights.slice(degree + 1),
+    intercept: [...weights.slice(0, sideTerms), ...new Array(degree + 1 - sideTerms).fill(0)],
+    slope: weights.slice(sideTerms),
     minuteShift,
     minuteScale,
+    minuteMin,
+    minuteMax: supportedMinute(minutes, CALIBRATOR_SLOPE_SUPPORT_MATCHES),
+    sideMinuteMax: supportedMinute(minutes, CALIBRATOR_SIDE_SUPPORT_MATCHES),
   };
 }
 
+/**
+ * Last whole minute that at least `matches` calibration frames sit on (one frame per match and
+ * minute, so: matches still running). With fewer matches than 2 x `matches`, half of the busiest
+ * minute counts as support.
+ */
+function supportedMinute(minutes: readonly number[], matches: number): number {
+  const counts = new Map<number, number>();
+  for (const minute of minutes) counts.set(Math.floor(minute), (counts.get(Math.floor(minute)) ?? 0) + 1);
+  const need = Math.min(matches, Math.max(...counts.values()) / 2);
+  return Math.max(...[...counts].filter(([, count]) => count >= need).map(([minute]) => minute));
+}
+
+/**
+ * The intercept is the blue-side term: it is added for a blue-perspective frame (side 1) and
+ * subtracted for a red-perspective frame (side 0). Applied to an antisymmetric p, this keeps
+ * P(blue) + P(red) = 1 while side keeps its own effect.
+ */
 export function applySmoothMinuteCalibrator(
   calibrator: SmoothMinuteCalibrator,
   p: number,
   minute: number,
+  side: 0 | 1 = 1,
 ): number {
-  const basis = minuteBasis(minute, calibrator.degree, calibrator.minuteShift, calibrator.minuteScale);
+  const clip = (upper: number) => Math.min(Math.max(minute, calibrator.minuteMin), upper);
+  const { degree, minuteShift, minuteScale } = calibrator;
+  const sideBasis = minuteBasis(clip(calibrator.sideMinuteMax), degree, minuteShift, minuteScale);
+  const slopeBasis = minuteBasis(clip(calibrator.minuteMax), degree, minuteShift, minuteScale);
   let intercept = 0;
   let slope = 0;
-  for (let i = 0; i < basis.length; i++) {
-    intercept += (calibrator.intercept[i] ?? 0) * basis[i]!;
-    slope += (calibrator.slope[i] ?? 0) * basis[i]!;
+  for (let i = 0; i <= degree; i++) {
+    intercept += (calibrator.intercept[i] ?? 0) * sideBasis[i]!;
+    slope += (calibrator.slope[i] ?? 0) * slopeBasis[i]!;
   }
-  return sigmoid(intercept + slope * logit(clipProb(p)));
+  return sigmoid((side === 1 ? intercept : -intercept) + slope * logit(clipProb(p)));
 }
 
 function extractFrame(input: {
   frame: TimelineV5Frame;
   matchId: string;
   y: number;
-  inverseMatchLengthWeight: number;
   teamByParticipant: Map<number, number>;
   roleByParticipant: Map<number, RoleName>;
   events: TimelineV5Event[];
@@ -515,13 +553,13 @@ function extractFrame(input: {
     input.wardWindowMs,
     input.teamByParticipant,
   );
-  const teamGoldDiff = ROLE_ORDER.reduce((sum, role) => sum + roles[role].totalGold, 0);
+  const teamGold = (players: PlayerSnapshot[]) => players.reduce((sum, player) => sum + num(player.totalGold), 0);
+  const teamGoldDiff = teamGold(bluePlayers) - teamGold(redPlayers);
 
   return {
     matchId: input.matchId,
     minute,
     side: 1,
-    inverseMatchLengthWeight: input.inverseMatchLengthWeight,
     y: input.y,
     teamGoldDiff,
     roles,

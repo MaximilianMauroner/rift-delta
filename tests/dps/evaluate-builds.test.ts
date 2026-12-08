@@ -669,7 +669,7 @@ describe("extracted evaluation inputs", () => {
         [YUNARA_FORK],
         evalOptions,
       ),
-    ).rejects.toThrow(/rift-delta-dataset-v1.*incompatible with rift-delta-dataset-v3/);
+    ).rejects.toThrow(/rift-delta-dataset-v1.*incompatible with rift-delta-dataset-v4/);
 
     const zeroDurationFrames = [
       extractedFrame({ matchId: "m1", minute: 10, split: "test", gameDurationMinutes: 0 }),
@@ -781,7 +781,6 @@ function extractedFrame(
 ): ExtractedMinuteFrameRecord {
   return {
     side: 0,
-    inverseMatchLengthWeight: 1,
     y: 1,
     teamGoldDiff: 0,
     roles: rolesWith(),
@@ -915,6 +914,8 @@ function extractedManifest(
     sampling: { labelsDir: null, excludedRegimes: [], regimes: {}, tiers: {} },
     truncationInvariancePassed: true,
     truncationFailures: [],
+    minuteFrameTruncation: { checkedMatches: 1, checkedFrames: 3, failures: 0 },
+    rankPolls: null,
     files: { minuteFramesSha256: "aa", decisionCheckpointsSha256: "bb", matchContextSha256: "cc" },
   };
 }
@@ -931,7 +932,7 @@ function stubStateModel(): StateModelArtifact {
     standardization: { means: Array(n).fill(0), stds: Array(n).fill(1) },
     weights: Array(n).fill(0),
     bias: 0,
-    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1 },
+    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1, minuteMin: 0, minuteMax: 60, sideMinuteMax: 60 },
     evaluation: {
       overall: { logLoss: 0, brier: 0, ece: 0, n: 0 },
       slices: [],

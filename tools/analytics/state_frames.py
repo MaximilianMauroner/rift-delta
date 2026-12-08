@@ -3,7 +3,8 @@
 Mirrors tools/analytics/state-features.ts and train-state-model.ts with NumPy so that
 million-frame datasets fit in memory: one float32 row per frame in MINUTE_STATE_FEATURE_NAMES
 order, the anti-diagonal team swap as a column permutation, the smooth minute calibrator,
-and the calibration metrics the TypeScript tools report.
+and the calibration metrics the TypeScript tools report. Every frame counts once: no weight
+may depend on the match's future (its length or outcome).
 """
 
 from __future__ import annotations
@@ -15,11 +16,20 @@ from pathlib import Path
 
 import numpy as np
 
-DATASET_SCHEMA_VERSION = "rift-delta-dataset-v3"
+DATASET_SCHEMA_VERSION = "rift-delta-dataset-v4"
 SUMMONERS_RIFT_MAP_MAX = 14870.0
 PROB_EPS = 1e-15
 MINUTE_SHIFT = 15.0
 MINUTE_SCALE = 10.0
+# The calibrator is fit on every calibration minute. When it is applied, each term is held at the
+# last minute the calibration data supports: the side term (an additive shift, linear in minute)
+# needs at least 400 matches still running; the cubic slope, which must keep falling in long games
+# where the raw model is overconfident, needs at least 50. A cubic side term fit to the thin tail
+# moved blue's even state by 7 pp at 40+ minutes; a slope frozen at minute 33 left 40+ minute
+# predictions overconfident (test Platt slope 0.61).
+CALIBRATOR_SIDE_DEGREE = 1
+CALIBRATOR_SIDE_SUPPORT_MATCHES = 400
+CALIBRATOR_SLOPE_SUPPORT_MATCHES = 50
 SPLITS = ("train", "calibrate", "test", "out_of_patch")
 SIDES = ("blue", "red")
 
@@ -91,11 +101,11 @@ class FrameTable:
 
     x: np.ndarray
     y: np.ndarray
-    weight: np.ndarray
     minute: np.ndarray
     split: np.ndarray
     match: np.ndarray
     frame_ms: np.ndarray
+    created: np.ndarray
     match_ids: list[str]
     manifest: dict
 
@@ -121,14 +131,14 @@ def load_frames(dataset_dir: Path, cache_dir: Path | None = None) -> FrameTable:
     if cache.exists():
         stored = np.load(cache, allow_pickle=False)
         table = FrameTable(
-            x=stored["x"], y=stored["y"], weight=stored["weight"], minute=stored["minute"],
-            split=stored["split"], match=stored["match"], frame_ms=stored["frame_ms"],
+            x=stored["x"], y=stored["y"], minute=stored["minute"], split=stored["split"], match=stored["match"],
+            frame_ms=stored["frame_ms"], created=stored["created"],
             match_ids=[str(value) for value in stored["match_ids"]], manifest=manifest,
         )
     else:
         table = _read_frames(dataset_dir, manifest)
-        np.savez(cache, x=table.x, y=table.y, weight=table.weight, minute=table.minute, split=table.split,
-                 match=table.match, frame_ms=table.frame_ms, match_ids=np.asarray(table.match_ids))
+        np.savez(cache, x=table.x, y=table.y, minute=table.minute, split=table.split, match=table.match,
+                 frame_ms=table.frame_ms, created=table.created, match_ids=np.asarray(table.match_ids))
     centroids = table.x[:, [FEATURE_INDEX[name] for name in CENTROID_FIELDS]]
     if not np.array_equal(centroids, np.round(centroids)):
         raise SystemExit("Team centroids must be whole map units so the side swap is exact; "
@@ -141,11 +151,11 @@ def _read_frames(dataset_dir: Path, manifest: dict) -> FrameTable:
     width = len(FEATURE_NAMES)
     x = np.empty((count, width), dtype=np.float32)
     y = np.empty(count, dtype=np.int8)
-    weight = np.empty(count, dtype=np.float32)
     minute = np.empty(count, dtype=np.int16)
     split = np.empty(count, dtype=np.int8)
     match = np.empty(count, dtype=np.int32)
     frame_ms = np.empty(count, dtype=np.int32)
+    created = np.empty(count, dtype=np.int64)
     match_ids: list[str] = []
     match_index: dict[str, int] = {}
     split_codes = {name: code for code, name in enumerate(SPLITS)}
@@ -160,7 +170,6 @@ def _read_frames(dataset_dir: Path, manifest: dict) -> FrameTable:
                 raise SystemExit(f"Minute frame {frame.get('matchId')}:{frame.get('minute')} fails the dataset schema")
             x[row] = vectorize(frame)
             y[row] = int(frame["y"])
-            weight[row] = frame["inverseMatchLengthWeight"]
             minute[row] = frame["minute"]
             split[row] = split_codes[frame["split"]]
             match_id = frame["matchId"]
@@ -169,10 +178,11 @@ def _read_frames(dataset_dir: Path, manifest: dict) -> FrameTable:
                 match_ids.append(match_id)
             match[row] = match_index[match_id]
             frame_ms[row] = frame["frameTimestampMs"]
+            created[row] = frame["gameCreation"]
             row += 1
     if row != count:
         raise SystemExit(f"Manifest frameCount {count} does not match {row} frames on disk")
-    return FrameTable(x=x, y=y, weight=weight, minute=minute, split=split, match=match, frame_ms=frame_ms,
+    return FrameTable(x=x, y=y, minute=minute, split=split, match=match, frame_ms=frame_ms, created=created,
                       match_ids=match_ids, manifest=manifest)
 
 
@@ -220,27 +230,50 @@ def identity_calibrator(degree: int = 3) -> dict:
     slope = [0.0] * (degree + 1)
     slope[0] = 1.0
     return {"degree": degree, "intercept": [0.0] * (degree + 1), "slope": slope,
-            "minuteShift": MINUTE_SHIFT, "minuteScale": MINUTE_SCALE}
+            "minuteShift": MINUTE_SHIFT, "minuteScale": MINUTE_SCALE, "minuteMin": 0.0, "minuteMax": 60.0,
+            "sideMinuteMax": 60.0}
 
 
-def fit_calibrator(p: np.ndarray, minute: np.ndarray, y: np.ndarray, weight: np.ndarray,
-                   degree: int = 3, lam: float = 1.0) -> dict:
-    if np.count_nonzero(weight > 0) < 8:
+def supported_minute(minute: np.ndarray, matches: int) -> float:
+    """Last whole minute that at least `matches` calibration frames sit on (one frame per match and
+    minute, so: matches still running). With fewer matches than 2 x `matches`, half of the busiest
+    minute counts as support."""
+    values, counts = np.unique(np.floor(minute), return_counts=True)
+    need = min(matches, counts.max() / 2)
+    return float(values[counts >= need].max())
+
+
+def fit_calibrator(p: np.ndarray, minute: np.ndarray, y: np.ndarray, degree: int = 3, lam: float = 1.0) -> dict:
+    """Fit on blue-perspective frames scored side-neutrally, every minute as it is. The intercept
+    is the blue-side term, linear in minute: apply_calibrator adds it for blue and subtracts it for
+    red, so P(blue) + P(red) = 1 while an even state need not be 50%. The slope on logit(p) is
+    cubic in minute. The returned bounds say where apply_calibrator holds each term
+    (sideMinuteMax for the side term, minuteMax for the slope)."""
+    if len(y) < 8:
         return identity_calibrator(degree)
+    minute = np.asarray(minute, dtype=np.float64)
+    bounds = {"minuteMin": float(minute.min()),
+              "minuteMax": supported_minute(minute, CALIBRATOR_SLOPE_SUPPORT_MATCHES),
+              "sideMinuteMax": supported_minute(minute, CALIBRATOR_SIDE_SUPPORT_MATCHES)}
+    side_terms = min(degree, CALIBRATOR_SIDE_DEGREE) + 1
     basis = minute_basis(minute, degree)
-    design = np.concatenate([basis, basis * logit(p)[:, None]], axis=1)
+    design = np.concatenate([basis[:, :side_terms], basis * logit(p)[:, None]], axis=1)
     penalty = np.full(design.shape[1], lam)
     penalty[0] = 0.0
-    fitted = fit_logistic(design, y, weight, penalty)
-    return {"degree": degree, "intercept": fitted[: degree + 1].tolist(), "slope": fitted[degree + 1:].tolist(),
-            "minuteShift": MINUTE_SHIFT, "minuteScale": MINUTE_SCALE}
+    fitted = fit_logistic(design, y, np.ones(len(y)), penalty)
+    intercept = [*fitted[:side_terms].tolist(), *[0.0] * (degree + 1 - side_terms)]
+    return {"degree": degree, "intercept": intercept, "slope": fitted[side_terms:].tolist(),
+            "minuteShift": MINUTE_SHIFT, "minuteScale": MINUTE_SCALE, **bounds}
 
 
-def apply_calibrator(calibrator: dict, p: np.ndarray, minute: np.ndarray) -> np.ndarray:
-    basis = minute_basis(minute, int(calibrator["degree"]), calibrator["minuteShift"], calibrator["minuteScale"])
-    intercept = basis @ np.asarray(calibrator["intercept"], dtype=np.float64)
-    slope = basis @ np.asarray(calibrator["slope"], dtype=np.float64)
-    return sigmoid(intercept + slope * logit(p))
+def apply_calibrator(calibrator: dict, p: np.ndarray, minute: np.ndarray, blue: bool = True) -> np.ndarray:
+    minute = np.asarray(minute, dtype=np.float64)
+    degree, shift, scale = int(calibrator["degree"]), calibrator["minuteShift"], calibrator["minuteScale"]
+    side_minute = np.clip(minute, calibrator["minuteMin"], calibrator["sideMinuteMax"])
+    slope_minute = np.clip(minute, calibrator["minuteMin"], calibrator["minuteMax"])
+    intercept = minute_basis(side_minute, degree, shift, scale) @ np.asarray(calibrator["intercept"], dtype=np.float64)
+    slope = minute_basis(slope_minute, degree, shift, scale) @ np.asarray(calibrator["slope"], dtype=np.float64)
+    return sigmoid((intercept if blue else -intercept) + slope * logit(p))
 
 
 def fit_logistic(x: np.ndarray, y: np.ndarray, weight: np.ndarray, penalty: np.ndarray,
@@ -301,61 +334,56 @@ def gold_bucket(gold_diff: np.ndarray) -> np.ndarray:
     return np.digitize(gold_diff, [-3000, 0, 3000])
 
 
-def summarize(y: np.ndarray, p: np.ndarray, weight: np.ndarray) -> dict:
+def summarize(y: np.ndarray, p: np.ndarray) -> dict:
+    """Log loss, Brier and 10-bin ECE with every frame counted once."""
     if len(y) == 0:
         return {"logLoss": 0.0, "brier": 0.0, "ece": 0.0, "n": 0}
     p = np.clip(p, PROB_EPS, 1 - PROB_EPS)
-    w = np.asarray(weight, dtype=np.float64)
-    total = float(w.sum())
-    log_loss = float(np.sum(-w * (y * np.log(p) + (1 - y) * np.log(1 - p))) / total)
-    brier = float(np.sum(w * (p - y) ** 2) / total)
+    log_loss = float(np.mean(-(y * np.log(p) + (1 - y) * np.log(1 - p))))
+    brier = float(np.mean((p - y) ** 2))
     bins = np.minimum(9, np.floor(p * 10).astype(int))
-    bin_weight = np.bincount(bins, weights=w, minlength=10)
-    bin_p = np.bincount(bins, weights=w * p, minlength=10)
-    bin_y = np.bincount(bins, weights=w * y, minlength=10)
-    used = bin_weight > 0
-    ece = float(np.sum(bin_weight[used] / total * np.abs(bin_y[used] / bin_weight[used] - bin_p[used] / bin_weight[used])))
+    gap = np.abs(np.bincount(bins, weights=y, minlength=10) - np.bincount(bins, weights=p, minlength=10))
+    ece = float(gap.sum() / len(y))
     return {"logLoss": log_loss, "brier": brier, "ece": ece, "n": int(len(y))}
 
 
-def calibration_slices(y: np.ndarray, p: np.ndarray, weight: np.ndarray, minute: np.ndarray, gold_diff: np.ndarray) -> dict:
+def calibration_slices(y: np.ndarray, p: np.ndarray, minute: np.ndarray, gold_diff: np.ndarray) -> dict:
     minutes = minute_bucket(minute)
     golds = gold_bucket(gold_diff)
-    by_minute = [{"bucket": label, **summarize(y[minutes == i], p[minutes == i], weight[minutes == i])}
+    by_minute = [{"bucket": label, **summarize(y[minutes == i], p[minutes == i])}
                  for i, label in enumerate(MINUTE_BUCKETS)]
-    by_gold = [{"bucket": label, **summarize(y[golds == i], p[golds == i], weight[golds == i])}
+    by_gold = [{"bucket": label, **summarize(y[golds == i], p[golds == i])}
                for i, label in enumerate(GOLD_BUCKETS)]
     cells = []
     for i, minute_label in enumerate(MINUTE_BUCKETS):
         for j, gold_label in enumerate(GOLD_BUCKETS):
             mask = (minutes == i) & (golds == j)
             if mask.any():
-                cells.append({"minuteBucket": minute_label, "goldDiffBucket": gold_label,
-                              **summarize(y[mask], p[mask], weight[mask])})
-    return {"overall": summarize(y, p, weight), "byMinute": by_minute, "byGoldDiff": by_gold, "slices": cells}
+                cells.append({"minuteBucket": minute_label, "goldDiffBucket": gold_label, **summarize(y[mask], p[mask])})
+    return {"overall": summarize(y, p), "byMinute": by_minute, "byGoldDiff": by_gold, "slices": cells}
 
 
-def reliability_table(y: np.ndarray, p: np.ndarray, weight: np.ndarray, match: np.ndarray,
-                      bins: int = 10, replicates: int = 200, seed: int = 7) -> list[dict]:
-    """Weighted observed win rate per predicted-probability bin with match-clustered bootstrap 95% intervals."""
+def reliability_table(y: np.ndarray, p: np.ndarray, match: np.ndarray,
+                      bins: int = 10, replicates: int = 1000, seed: int = 7) -> list[dict]:
+    """Observed win rate per predicted-probability bin (every frame counts once) with
+    match-clustered bootstrap 95% intervals."""
     index = np.minimum(bins - 1, np.floor(np.clip(p, 0, 1) * bins).astype(int))
-    w = np.asarray(weight, dtype=np.float64)
     _, cluster = np.unique(match, return_inverse=True)
-    draws = np.random.default_rng(seed).poisson(1.0, size=(replicates, cluster.max() + 1))
+    clusters = int(cluster.max()) + 1
+    draws = np.random.default_rng(seed).poisson(1.0, size=(replicates, clusters)).astype(np.float64)
     rows = []
     for b in range(bins):
         mask = index == b
         if not mask.any():
             continue
-        wb, yb, pb, cb = w[mask], y[mask], p[mask], cluster[mask]
-        observed = float(np.sum(wb * yb) / np.sum(wb))
-        boot_w = draws[:, cb] * wb
-        boot = np.sum(boot_w * yb, axis=1) / np.maximum(np.sum(boot_w, axis=1), 1e-12)
+        frames = np.bincount(cluster[mask], minlength=clusters)
+        wins = np.bincount(cluster[mask], weights=y[mask], minlength=clusters)
+        boot = (draws @ wins) / np.maximum(draws @ frames, 1e-12)
         rows.append({
             "bin": b, "lower": b / bins, "upper": (b + 1) / bins,
-            "meanPredicted": float(np.sum(wb * pb) / np.sum(wb)), "observed": observed,
+            "meanPredicted": float(p[mask].mean()), "observed": float(y[mask].mean()),
             "observedLow": float(np.quantile(boot, 0.025)), "observedHigh": float(np.quantile(boot, 0.975)),
-            "frames": int(mask.sum()), "matches": int(len(np.unique(cb))),
+            "frames": int(mask.sum()), "matches": int(np.count_nonzero(frames)),
         })
     return rows
 

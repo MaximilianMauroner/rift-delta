@@ -55,7 +55,6 @@ describe("minute state extraction", () => {
     const timeline = timelineFor(timestamps);
     const frames = extractMinuteStateFrames(rankedMatch(), timeline);
     expect(frames.map((frame) => frame.minute)).toEqual([2, 3, 4]);
-    expect(frames.every((frame) => frame.inverseMatchLengthWeight === 1 / 3)).toBe(true);
     expect(frames[0]!.roles.TOP.kills).toBe(1);
 
     const terminalOnMinute = timelineFor([0, 60_016, 120_032, 180_048]);
@@ -73,7 +72,7 @@ describe("minute state extraction", () => {
     });
     const frames = extractMinuteStateFrames(match, timeline);
     expect(frames.map((frame) => frame.minute)).toEqual([2, 3]);
-    expect(frames.every((frame) => frame.inverseMatchLengthWeight === 0.5)).toBe(true);
+    expect(frames.every((frame) => !("inverseMatchLengthWeight" in frame))).toBe(true);
 
     expect(extractMinuteStateFrames({ ...match, info: { ...match.info, queueId: 440 } }, timeline)).toEqual([]);
     expect(extractMinuteStateFrames({ ...match, info: { ...match.info, mapId: 12 } }, timeline)).toEqual([]);
@@ -137,6 +136,15 @@ describe("antisymmetric prediction", () => {
     expect(swapTeamPerspective(swapTeamPerspective(frame!))).toEqual(frame);
     expect(swapTeamPerspective(frame!).y).toBe(1 - frame!.y);
   });
+
+  test("a calibrator side intercept moves an even state off 50% and keeps blue + red = 1", () => {
+    const calibrator = { degree: 0, intercept: [-0.08], slope: [1.1], minuteShift: 15, minuteScale: 10, minuteMin: 2, minuteMax: 35, sideMinuteMax: 35 };
+    const blueEven = applySmoothMinuteCalibrator(calibrator, 0.5, 12, 1);
+    const redEven = applySmoothMinuteCalibrator(calibrator, 0.5, 12, 0);
+    expect(blueEven).toBeLessThan(0.49);
+    expect(blueEven + redEven).toBeCloseTo(1, 12);
+    expect(applySmoothMinuteCalibrator(calibrator, 0.7, 12, 1) + applySmoothMinuteCalibrator(calibrator, 0.3, 12, 0)).toBeCloseTo(1, 12);
+  });
 });
 
 describe("smooth minute calibrator", () => {
@@ -188,6 +196,32 @@ describe("smooth minute calibrator", () => {
     })));
     expect(after.overall.logLoss).toBeLessThan(before.overall.logLoss);
     expect(after.overall.ece).toBeLessThan(before.overall.ece);
+  });
+
+  test("holds the linear side term at the last well-supported minute and keeps it off a thin tail", () => {
+    // 980 frames on minutes 2-30 (about 34 per minute), 20 frames on 31-44 where blue wins 90%.
+    const rows = Array.from({ length: 1000 }, (_, i) => {
+      const minute = i < 980 ? 2 + (i % 29) : 31 + (i % 14);
+      return { y: minute > 38 ? (i % 10 < 9 ? 1 : 0) : (i % 25 < 12 ? 1 : 0), p: 0.5, minute };
+    });
+    const calibrator = fitSmoothMinuteCalibrator(rows, { degree: 3 });
+    expect(calibrator.minuteMin).toBe(2);
+    expect(calibrator.sideMinuteMax).toBe(30);
+    expect(calibrator.intercept.slice(2)).toEqual([0, 0]);
+    const edge = applySmoothMinuteCalibrator(calibrator, 0.5, calibrator.sideMinuteMax);
+    expect(applySmoothMinuteCalibrator(calibrator, 0.5, 50)).toBeCloseTo(edge, 12);
+    expect(edge).toBeLessThan(0.6); // the 90% tail past minute 38 does not leak into the edge
+  });
+
+  test("lets the slope keep falling past the side-term clamp", () => {
+    const calibrator = {
+      degree: 1, intercept: [0, 0], slope: [1, -0.2], minuteShift: 15, minuteScale: 10,
+      minuteMin: 2, minuteMax: 40, sideMinuteMax: 30,
+    };
+    const at = (minute: number) => applySmoothMinuteCalibrator(calibrator, 0.8, minute);
+    expect(at(35)).toBeLessThan(at(30));
+    expect(at(40)).toBeLessThan(at(35));
+    expect(at(50)).toBeCloseTo(at(40), 12);
   });
 
   test.each([-1, Number.NaN, Number.POSITIVE_INFINITY])("rejects invalid calibration weight %s", (weight) => {
