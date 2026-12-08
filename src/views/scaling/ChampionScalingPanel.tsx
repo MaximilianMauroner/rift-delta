@@ -211,13 +211,16 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
 }
 
 interface ShapeVerdict {
-  /** Set only when the shrunk shape's 95% interval excludes the no-scaling reference. */
+  /** Set only for ranked entries that differ from the no-scaling reference after FDR control. */
   clear: 'up' | 'down' | undefined
   lead: string
   detail: string
 }
 
-/** Words and colour for the 15→30 change; a direction is named only when the interval excludes the reference. */
+/**
+ * Words and colour for the 15→30 change. A firm direction and colour need FDR significance across the
+ * ranked list; an interval that excludes the reference on its own only earns a neutral "leans".
+ */
 function shapeVerdict(entry: ChampionScalingEntry, scaling?: ChampionScaling): ShapeVerdict {
   const span = scaling ? `${scaling.method.shapeFrom}→${scaling.method.shapeTo} min` : 'mid-to-late'
   const reference = points(entry.shapeReference)
@@ -228,9 +231,14 @@ function shapeVerdict(entry: ChampionScalingEntry, scaling?: ChampionScaling): S
     return { clear: undefined, lead: 'No scaling estimate:', detail: 'too few games reached one end of the change.' }
   }
   const change = `the shrunk ${span} change is ${points(entry.shapeShrunk)} (95% ${interval(entry.shapeShrunkLow, entry.shapeShrunkHigh)}) against a no-scaling reference of ${reference}`
-  if (entry.shapeShrunkLow > entry.shapeReference) return { clear: 'up', lead: 'Rises more than a non-scaling champion:', detail: `${change}.` }
-  if (entry.shapeShrunkHigh < entry.shapeReference) return { clear: 'down', lead: 'Falls more than a non-scaling champion:', detail: `${change}.` }
-  return { clear: undefined, lead: 'Too close to call:', detail: `${change}, and the interval includes the reference.` }
+  const direction = entry.shapeShrunkLow > entry.shapeReference ? 'up' : entry.shapeShrunkHigh < entry.shapeReference ? 'down' : undefined
+  if (direction === undefined) return { clear: undefined, lead: 'Too close to call:', detail: `${change}, and the interval includes the reference.` }
+  if (entry.fdrSignificant) {
+    const lead = direction === 'up' ? 'Rises more than a non-scaling champion:' : 'Falls more than a non-scaling champion:'
+    return { clear: direction, lead, detail: `${change}. This holds after FDR control across the ranked list.` }
+  }
+  const lead = direction === 'up' ? 'Leans later:' : 'Leans earlier:'
+  return { clear: undefined, lead, detail: `${change}. The interval excludes the reference, but the difference does not hold after FDR control across the ranked list.` }
 }
 
 function minuteTicks([first, last]: [number, number]): number[] {
