@@ -125,12 +125,26 @@
   max-width: 68ch;
 }
 
-.ch-exclusion-line {
-  margin-top: 10px;
+/* Scoped under the disclosure so it outranks the .ch-page paragraph reset. */
+.ch-methods-disclosure .ch-exclusion-line {
+  margin-top: 8px;
   color: var(--muted);
   font-size: var(--type-xs);
   line-height: 1.5;
   max-width: 82ch;
+}
+
+.ch-methods-disclosure .ch-method-check {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px 0 0 18px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  color: var(--muted);
+  font-size: var(--type-xs);
+  line-height: 1.5;
+  list-style: disc;
+  max-width: 96ch;
 }
 
 /* Role tabs & toolbar */
@@ -858,6 +872,13 @@
   font-size: var(--type-xs);
   line-height: 1.5;
   max-width: 68ch;
+}
+
+.ch-page .ch-similar-signal {
+  margin-bottom: 10px;
+  color: var(--muted);
+  font-size: var(--type-xs);
+  line-height: 1.5;
 }
 
 /* Duration NOT-scaling callout */

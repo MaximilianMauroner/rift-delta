@@ -1,8 +1,8 @@
 import { compareCodeUnits } from '../../../shared/codeUnitOrder.mjs'
-import type { ChampionDataset, ChampionRole, Concentration, PlayerHistory, Role } from '../types.ts'
+import type { ChampionDataset, ChampionExposure, Concentration, PlayerHistory, Role } from '../types.ts'
 import { rate } from './statistics.ts'
 
-export function exposureConcentration(champions: ChampionRole[], role: Role, threshold: number): Concentration {
+export function exposureConcentration(champions: ReadonlyArray<Pick<ChampionExposure, 'role' | 'championId' | 'appearances'>>, role: Role, threshold: number): Concentration {
   const counts = champions.filter(c => c.role === role).sort((a, b) => b.appearances - a.appearances || a.championId - b.championId)
   const total = counts.reduce((sum, c) => sum + c.appearances, 0)
   let cumulative = 0

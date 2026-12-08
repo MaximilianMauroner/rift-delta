@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { analyzeChampions } from '../src/domains/champions/analyze.ts'
+import { spreadEstimate } from '../src/domains/champions/internal/inference.ts'
 import { demoDataset } from '../tools/champions/demo.ts'
 import { renderReport } from '../tools/champions/report.ts'
 import { normalizeRiotExport } from '../tools/champions/riot.ts'
@@ -14,6 +15,10 @@ function playerFixture() {
   return data
 }
 
+
+function near(actual: number, expected: number, tolerance = 1e-12) {
+  assert.ok(Math.abs(actual - expected) < tolerance, `${actual} differs from ${expected}`)
+}
 
 test('explicit selected-player request gives chronological role-specific history without identity output', () => {
   const data = playerFixture()
@@ -36,7 +41,20 @@ test('explicit selected-player request gives chronological role-specific history
   assert.equal(analyzeChampions(data).privatePlayerHistory, null)
 })
 
-test('within-role noise approximation uses disjoint cells and subtracts variances with weighted-mean adjustment', () => {
+test('matchup spread subtracts design-effect-weighted binomial noise from the weighted association variance', () => {
+  // Two equal cells at +25 pp and -25 pp: observed weighted variance 0.0625,
+  // noise 2 × 0.5 × 0.5 × (0.75 × 0.25 / 3) = 0.03125, so the spread variance is 0.03125.
+  near(spreadEstimate([
+    { games: 4, wins: 3, expected: 0.5, designEffect: 1 },
+    { games: 4, wins: 1, expected: 0.5, designEffect: 1 },
+  ])!, 0.03125)
+  // A design effect of 2 doubles the noise term and leaves nothing above noise.
+  near(spreadEstimate([
+    { games: 4, wins: 3, expected: 0.5, designEffect: 2 },
+    { games: 4, wins: 1, expected: 0.5, designEffect: 2 },
+  ])!, 0)
+  assert.equal(spreadEstimate([{ games: 4, wins: 3, expected: 0.5, designEffect: 1 }]), null)
+
   const data = structuredClone(demoDataset)
   data.matches = data.matches.slice(0, 4)
   data.matches.forEach((m, i) => {
@@ -45,19 +63,12 @@ test('within-role noise approximation uses disjoint cells and subtracts variance
     m.participants.forEach(p => { p.won = p.teamId === m.winnerTeamId })
     if (i >= 2) m.participants[5].championId = 16
   })
-  const row = analyzeChampions(data).withinRoleVariability.find(c => c.championId === 1 && c.relation === 'enemy' && c.otherRole === 'TOP')!
-  assert.equal(row.supportedGames, 4)
-  assert.equal(row.supportedCells, 2)
-  assert.equal(row.coverage, 1)
-  assert.equal(row.meanWinRate, 0.75)
-  assert.equal(row.observedVariance, 0.0625)
-  assert.equal(row.estimatedSamplingVariance, 0.0625)
-  assert.equal(row.estimatedExcessSd, 0)
-  assert.match(row.label, /unresolved/)
-  data.analysis.minCellGames = 3
-  const unsupported = analyzeChampions(data).withinRoleVariability.find(c => c.championId === 1 && c.relation === 'enemy' && c.otherRole === 'TOP')!
-  assert.equal(unsupported.coverage, 0)
-  assert.equal(unsupported.estimatedExcessSd, null)
+  const lane = analyzeChampions(data).matchupSpread.find(c => c.championId === 1 && c.otherRole === 'TOP')!
+  assert.equal(lane.status, 'unresolved')
+  assert.equal(lane.spread, null)
+  assert.equal(lane.includedCells, 2)
+  assert.equal(lane.coverage, 1)
+  assert.match(lane.unresolvedReason!, /2 of 3 required opponents/)
 })
 
 test('Riot adapter checks source patch and queue and drops provider identity fields', () => {

@@ -11,6 +11,16 @@ export function formatSignedPp(value: number | null, digits = 1): string {
   return `${pp >= 0 ? '+' : ''}${pp.toFixed(digits)} pp`
 }
 
+/** Signed percentage-point interval, e.g. "+1.2 to +6.3 pp". */
+export function formatSignedPpInterval(interval: [number, number] | null, digits = 1): string {
+  if (!interval) return '—'
+  const signed = (v: number) => {
+    const pp = v * 100
+    return `${pp >= 0 ? '+' : ''}${pp.toFixed(digits)}`
+  }
+  return `${signed(interval[0])} to ${signed(interval[1])} pp`
+}
+
 export function formatPp(value: number | null, digits = 1): string {
   if (value === null || !Number.isFinite(value)) return '—'
   return `${(value * 100).toFixed(digits)} pp`
