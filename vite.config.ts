@@ -1,8 +1,9 @@
 import { handleDpsRequest } from './scripts/dps/http'
+import { createPoolLookupHandler } from './scripts/pool/http'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import {
@@ -15,7 +16,7 @@ import { createTournamentFeedService } from './scripts/leaguepedia-tournament-fe
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [dpsApiPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
+  plugins: [dpsApiPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
   build: { manifest: true },
   server: {
     allowedHosts: ['coding.tailbc92d.ts.net'],
@@ -88,6 +89,24 @@ function liveTournamentFeedPlugin(): Plugin {
           response.setHeader('cache-control', 'no-store')
           response.end(JSON.stringify(body ?? { ok: false, error: health?.warnings.join(' ') || 'Tournament feed is unavailable' }))
         }, next)
+      })
+    },
+  }
+}
+
+/** Development-only personal lookup. The key stays in this process; production does not mount the route. */
+function poolLookupPlugin(): Plugin {
+  return {
+    name: 'pool-lookup',
+    apply: 'serve',
+    configureServer(server) {
+      const env = loadEnv(server.config.mode, server.config.root, '')
+      const handle = createPoolLookupHandler({
+        apiKey: env.RIOT_API_KEY || undefined,
+        cacheDir: join(server.config.root, '.cache', 'pool'),
+      })
+      server.middlewares.use((request, response, next) => {
+        void handle(request, response).then((handled) => { if (!handled) next() }, next)
       })
     },
   }

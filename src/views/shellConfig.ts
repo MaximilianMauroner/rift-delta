@@ -14,7 +14,7 @@ export const MODES: { id: Mode; label: string; icon: typeof BarChart3 }[] = [
 
 /** One title per view and one short line that says what the numbers are. */
 /** The skeleton each view shows while its data loads. */
-export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'board', players: 'board', profiles: 'board', scouting: 'board', builds: 'board', scaling: 'board', champions: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
+export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'board', players: 'board', profiles: 'board', scouting: 'board', builds: 'board', scaling: 'board', champions: 'board', pool: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
 
 export const MODE_TITLES: Record<Mode, { title: string; intro: string }> = {
   builds: {
@@ -24,6 +24,10 @@ export const MODE_TITLES: Record<Mode, { title: string; intro: string }> = {
   scaling: {
     title: 'Game-state scaling',
     intro: 'Minute-by-minute SoloQ win probability from a held-out-tested model. Associations in sampled games, not effects of choices.',
+  },
+  pool: {
+    title: 'Your champion pool',
+    intro: 'Your recent ranked games next to population matchup evidence. Personal results and population estimates stay separate.',
   },
   champions: {
     title: 'Champion evidence',

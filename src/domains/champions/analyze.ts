@@ -1,7 +1,7 @@
 import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
 import type {
   ChampionAnalysis, ChampionDataset, ChampionMatch, ChampionRole, DamageComposition,
-  PairCell, Participant, PlayerHistory, PoolEvidence, ProfileSimilarity, Role, RoleInteraction,
+  PairCell, Participant, PlayerHistory, PoolEvidence, ProfileSimilarity, Rate, Role, RoleInteraction,
 } from './types.ts'
 import {
   parseMatchRecord,
@@ -199,9 +199,24 @@ function buildPoolEvidence(
 ): PoolEvidence | null {
   const pool = analysis.pool
   if (!pool) return null
+  const evidence = poolOpponentEvidence(pool, analysis.minCellGames, (role, championId) => champions.get(keyOf(role, championId)), enemies)
+  return { ...evidence, distinctGamesWithPool }
+}
+
+/**
+ * Pool evidence from enemy matchup cells: the requested champions' rates and, for each
+ * opponent met by any champion in the pool role, how many pool champions reach minCellGames.
+ * Published aggregates call this with their stored cells.
+ */
+export function poolOpponentEvidence(
+  pool: { role: Role; championIds: number[] },
+  minCellGames: number,
+  championRate: (role: Role, championId: number) => Pick<Rate, 'wins' | 'distinctGames'> | undefined,
+  enemies: ReadonlyArray<Pick<PairCell, 'focalRole' | 'focalChampionId' | 'otherRole' | 'otherChampionId' | 'distinctGames'>>,
+): Omit<PoolEvidence, 'distinctGamesWithPool'> {
   const poolIds = new Set(pool.championIds)
   const requested = pool.championIds.map(championId => {
-    const evidence = champions.get(keyOf(pool.role, championId))
+    const evidence = championRate(pool.role, championId)
     return {
       championId,
       status: evidence ? 'observed' as const : 'unavailable' as const,
@@ -217,7 +232,7 @@ function buildPoolEvidence(
       dimension = { opponentRole: cell.otherRole, opponentChampionId: cell.otherChampionId, champions: new Set<number>() }
       dimensions.set(key, dimension)
     }
-    if (poolIds.has(cell.focalChampionId) && cell.distinctGames >= analysis.minCellGames) {
+    if (poolIds.has(cell.focalChampionId) && cell.distinctGames >= minCellGames) {
       dimension.champions.add(cell.focalChampionId)
     }
   }
@@ -226,7 +241,6 @@ function buildPoolEvidence(
     requestedChampions: requested,
     observedRequestedChampions: requested.filter(c => c.status === 'observed').length,
     requestedChampionCount: requested.length,
-    distinctGamesWithPool,
     opponentCoverage: [...dimensions].sort(([a], [b]) => compareCodeUnits(a, b)).map(([, d]) => ({
       opponentRole: d.opponentRole,
       opponentChampionId: d.opponentChampionId,

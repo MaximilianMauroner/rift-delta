@@ -1,0 +1,367 @@
+import { AlertTriangle, Info } from 'lucide-react'
+import { useState } from 'react'
+import { Button } from '../../components/ui/button'
+import { Badge } from '../../components/ui/badge'
+import { LoadingState } from '../../components/ui/loading'
+import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
+import type { PersonalHistory } from '../../domains/champions/personal'
+import type {
+  CandidateAddition,
+  CommonOpponent,
+  PersonalChampionResult,
+  PoolGap,
+  PoolReport,
+  PopulationChampionEvidence,
+  RolePoolReport,
+} from '../../domains/champions/pool'
+import {
+  championCatalogEntry,
+  ROLE_LABELS,
+  type PublishedChampionsIndex,
+  type PublishedTierRow,
+} from '../../domains/champions/published'
+import type { Role } from '../../domains/champions/types'
+import { ChampionAvatar, WhiskerTrack, WinRateWhisker } from '../champions/ChampionVisuals'
+import { formatInt, formatInterval, formatPct, formatPp } from '../champions/format'
+import { usePoolReport } from './usePoolLookup'
+
+export function PoolReportView({ history, index }: { history: PersonalHistory; index: PublishedChampionsIndex }) {
+  const [statedGaps, setStatedGaps] = useState<Array<{ role: Role; championId: number }>>([])
+  const { report, loadingEvidence, failure } = usePoolReport(history, index, statedGaps)
+  const toggleStated = (role: Role, championId: number) => setStatedGaps((current) =>
+    current.some((gap) => gap.role === role && gap.championId === championId)
+      ? current.filter((gap) => !(gap.role === role && gap.championId === championId))
+      : [...current, { role, championId }])
+  if (!report) return null
+  const champion = (id: number) => championCatalogEntry(index.champions, id)
+  const patch = index.meta.scope.patch
+  const excluded = Object.values(history.excluded).reduce((sum, n) => sum + n, 0)
+
+  return (
+    <>
+      <Panel>
+        <PanelHeader
+          title={`${report.account.gameName}#${report.account.tagLine}`}
+          description={`${report.account.platform} · ranked solo queue · loaded ${formatDateTime(report.fetchedAt)}`}
+          actions={<Badge variant="event">Personal results</Badge>}
+        />
+        <PanelBody className="pool-summary">
+          {report.personal.distinctGames === 0 ? (
+            <p className="text-sm text-muted">Riot lists no ranked solo-queue games on {report.account.platform} for this account in the requested range.</p>
+          ) : (
+            <dl className="pool-stats ch-num">
+              <Stat label="Games" value={formatInt(report.personal.distinctGames)} note={`${formatInt(history.listedGames)} listed, ${formatInt(excluded)} excluded`} />
+              <Stat label="Win rate" value={formatPct(report.personal.winRate)} note={`95% CI ${formatInterval(report.personal.wilson95)}`} />
+              <Stat label="Played" value={report.personal.firstPlayedAt ? formatDate(report.personal.firstPlayedAt) : '—'} note={report.personal.lastPlayedAt ? `to ${formatDate(report.personal.lastPlayedAt)}` : undefined} />
+              <Stat label="Patches" value={report.personal.patches.join(', ') || '—'} note={report.personal.unknownRoleGames ? `${report.personal.unknownRoleGames} games without a role` : undefined} />
+            </dl>
+          )}
+          {excluded > 0 ? (
+            <p className="pool-footnote">Excluded: {exclusionText(history.excluded)}.</p>
+          ) : null}
+        </PanelBody>
+      </Panel>
+
+      <section className="pool-population" aria-label="Population">
+        <div className="pool-population-head">
+          <Badge variant="event">Population estimates</Badge>
+          <strong>{report.population.label}</strong>
+          <span>{formatInt(report.population.games)} games · matchup cells need ≥{report.population.minCellGames} games</span>
+        </div>
+        {report.population.notes.map((note) => (
+          <p key={note} className="pool-callout" data-tone="warning"><AlertTriangle size={15} aria-hidden="true" />{note}</p>
+        ))}
+      </section>
+
+      {failure ? <p className="pool-callout" data-tone="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />{failure}</p> : null}
+      {loadingEvidence && report.roles.every((role) => role.evidence === null) ? <LoadingState presentation="page" layout="board" label="Loading population evidence" /> : null}
+
+      {report.roles.map((role) => (
+        <RoleSection key={role.role} role={role} report={report} champion={champion} patch={patch} loadingEvidence={loadingEvidence} onToggleStated={(championId) => toggleStated(role.role, championId)} />
+      ))}
+    </>
+  )
+}
+
+type ChampionLookup = (id: number) => ReturnType<typeof championCatalogEntry>
+
+function RoleSection({ role, report, champion, patch, loadingEvidence, onToggleStated }: {
+  role: RolePoolReport
+  report: PoolReport
+  champion: ChampionLookup
+  patch: string
+  loadingEvidence: boolean
+  onToggleStated: (championId: number) => void
+}) {
+  const stated = new Set(role.gaps.filter((gap) => gap.stated).map((gap) => gap.opponentChampionId))
+  const label = ROLE_LABELS[role.role]
+  const poolIds = new Set(role.pool.map((entry) => entry.championId))
+  return (
+    <Panel>
+      <PanelHeader
+        title={`${label}: ${formatInt(role.personal.distinctGames)} games`}
+        description={`Pool: ${role.pool.length === 1 ? 'the champion' : `the ${role.pool.length} champions`} with 2 or more of your ${label.toLowerCase()} games, among those that make up 80% of them.`}
+        actions={<span className="ch-num text-sm text-muted">Win rate {formatPct(role.personal.winRate)} · 95% CI {formatInterval(role.personal.wilson95)}</span>}
+      />
+      <PanelBody className="pool-role">
+        <div className="pool-block">
+          <h3 className="pool-block-title"><Badge variant="event">Personal</Badge>Your {label.toLowerCase()} champions</h3>
+          <Table className="pool-table">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Champion</TableHead>
+                <TableHead>Your win rate</TableHead>
+                <TableHead className="text-right">Games</TableHead>
+                <TableHead className="text-right">Last played</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {role.personal.champions.map((result) => (
+                <PersonalRow key={result.championId} result={result} inPool={poolIds.has(result.championId)} champion={champion} patch={patch} fetchedAt={report.fetchedAt} />
+              ))}
+            </TableBody>
+          </Table>
+          <p className="pool-footnote">Intervals over this few games are wide. A personal win rate says what happened in these games, not how strong a champion is for you.</p>
+        </div>
+
+        <div className="pool-block">
+          <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Your pool in {report.population.label}</h3>
+          <Table className="pool-table">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Champion</TableHead>
+                <TableHead>Population win rate</TableHead>
+                <TableHead className="text-right">Games · pick</TableHead>
+                <TableHead className="text-right">Blind-pick risk</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {role.pool.map((entry) => (
+                <PopulationRow key={entry.championId} championId={entry.championId} population={entry.population} champion={champion} patch={patch} />
+              ))}
+            </TableBody>
+          </Table>
+          <p className="pool-footnote">Blind-pick risk is the spread of win rates across lane opponents after sampling noise (excess SD). 0.0 pp means the spread is unresolved, not that the pick is safe.</p>
+        </div>
+
+        {role.evidence === null ? (
+          loadingEvidence ? <p className="pool-footnote">Loading matchup evidence…</p> : null
+        ) : (
+          <>
+            <div className="pool-block">
+              <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Common {label.toLowerCase()} opponents</h3>
+              <p className="pool-footnote">The {role.commonOpponents.length} most-picked {label.toLowerCase()} champions in the population. Covered means at least one pool champion has ≥{report.population.minCellGames} population games against it. Choose Find answers on an opponent you struggle against to list candidates for it.</p>
+              <ul className="pool-opponents">
+                {role.commonOpponents.map((opponent) => (
+                  <OpponentCard key={opponent.championId} opponent={opponent} champion={champion} patch={patch} minCellGames={report.population.minCellGames} stated={stated.has(opponent.championId)} onToggleStated={() => onToggleStated(opponent.championId)} />
+                ))}
+              </ul>
+            </div>
+            <div className="pool-block">
+              <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Candidates for the gaps</h3>
+              {role.gaps.length === 0 ? (
+                <p className="text-sm text-muted">Your pool has evidence against every common {label.toLowerCase()} opponent listed above. Choose Find answers on an opponent to list candidates for it.</p>
+              ) : (
+                <>
+                  <p className="pool-footnote">For each opponent you chose or your pool lacks evidence against, the {label.toLowerCase()} champions with the most reliable population results against it, sorted by the lower end of the 95% interval. These are associations in sampled games, not effects of picking the champion.</p>
+                  <div className="pool-gaps">
+                    {role.gaps.map((gap) => <GapCard key={gap.opponentChampionId} gap={gap} champion={champion} patch={patch} />)}
+                  </div>
+                </>
+              )}
+            </div>
+          </>
+        )}
+      </PanelBody>
+    </Panel>
+  )
+}
+
+function PersonalRow({ result, inPool, champion, patch, fetchedAt }: {
+  result: PersonalChampionResult
+  inPool: boolean
+  champion: ChampionLookup
+  patch: string
+  fetchedAt: string
+}) {
+  const entry = champion(result.championId)
+  return (
+    <TableRow>
+      <TableCell>
+        <span className="pool-champ">
+          <ChampionAvatar champion={entry} patch={patch} size="sm" />
+          <span className="ch-champ-name">{entry.name}</span>
+          {inPool ? <Badge>Pool</Badge> : null}
+        </span>
+      </TableCell>
+      <TableCell>
+        <div className="ch-wr-cell ch-num">
+          <div className="ch-wr-numbers">
+            <span className="ch-wr-point" data-tone="neutral">{formatPct(result.winRate)}</span>
+            <span className="ch-wr-ci" title="Wilson 95% confidence interval">95% CI {formatInterval(result.wilson95)}</span>
+          </div>
+          <WhiskerTrack winRate={result.winRate} wilson95={result.wilson95} insufficient />
+        </div>
+      </TableCell>
+      <TableCell className="ch-num-cell font-semibold text-text">{formatInt(result.distinctGames)}</TableCell>
+      <TableCell className="ch-num-cell text-muted" title={formatDateTime(result.lastPlayedAt)}>{formatAgo(result.lastPlayedAt, fetchedAt)}</TableCell>
+    </TableRow>
+  )
+}
+
+function PopulationRow({ championId, population, champion, patch }: {
+  championId: number
+  population: PopulationChampionEvidence
+  champion: ChampionLookup
+  patch: string
+}) {
+  const entry = champion(championId)
+  return (
+    <TableRow>
+      <TableCell>
+        <span className="pool-champ"><ChampionAvatar champion={entry} patch={patch} size="sm" /><span className="ch-champ-name">{entry.name}</span></span>
+      </TableCell>
+      {population.status === 'unobserved' ? (
+        <TableCell colSpan={3} className="text-muted">Unknown: no population games in this role</TableCell>
+      ) : (
+        <>
+          <TableCell><WinRateWhisker winRate={population.row.winRate} wilson95={population.row.wilson95} insufficient={population.status === 'insufficient'} /></TableCell>
+          <TableCell className="ch-num-cell">
+            <span className="font-semibold text-text">{formatInt(population.row.distinctGames)}</span>
+            <span className="ch-subline">{formatPct(population.row.pickShare)} pick</span>
+          </TableCell>
+          <TableCell className="ch-num-cell">{blindPickText(population.row)}</TableCell>
+        </>
+      )}
+    </TableRow>
+  )
+}
+
+function OpponentCard({ opponent, champion, patch, minCellGames, stated, onToggleStated }: {
+  opponent: CommonOpponent
+  champion: ChampionLookup
+  patch: string
+  minCellGames: number
+  stated: boolean
+  onToggleStated: () => void
+}) {
+  const entry = champion(opponent.championId)
+  const ranked = [...opponent.cells].sort((a, b) => Number(b.supported) - Number(a.supported) || b.distinctGames - a.distinctGames)
+  const best = ranked.slice(0, 2)
+  return (
+    <li className="pool-opponent" data-status={opponent.status}>
+      <span className="pool-champ">
+        <ChampionAvatar champion={entry} patch={patch} size="sm" />
+        <span>
+          <span className="ch-champ-name">{entry.name}</span>
+          <span className="ch-subline">{formatPct(opponent.pickShare)} pick</span>
+        </span>
+      </span>
+      <span className="pool-opponent-actions">
+        <span className="pool-status" data-status={opponent.status}>{STATUS_LABEL[opponent.status]}</span>
+        <Button type="button" variant={stated ? 'default' : 'outline'} size="sm" aria-pressed={stated} onClick={onToggleStated}>
+          {stated ? 'Listed below' : 'Find answers'}
+        </Button>
+      </span>
+      <span className="pool-opponent-evidence ch-num">
+        {opponent.status === 'unknown' ? 'No pool games against it: matchup unknown'
+          : best.map((cell) => {
+            const pool = champion(cell.poolChampionId)
+            return (
+              <span key={cell.poolChampionId}>
+                {pool.name}: {cell.supported
+                  ? `${formatPct(cell.winRate)} (${formatInterval(cell.wilson95)}), ${formatInt(cell.distinctGames)} games`
+                  : `${formatInt(cell.distinctGames)} games, below ${minCellGames}`}
+              </span>
+            )
+          }).concat(ranked.length > 2 ? [<span key="more">and {ranked.length - 2} more pool {ranked.length - 2 === 1 ? 'champion' : 'champions'}</span>] : [])}
+      </span>
+    </li>
+  )
+}
+
+function GapCard({ gap, champion, patch }: { gap: PoolGap; champion: ChampionLookup; patch: string }) {
+  const entry = champion(gap.opponentChampionId)
+  return (
+    <div className="pool-gap">
+      <div className="pool-gap-head">
+        <span className="pool-champ"><ChampionAvatar champion={entry} patch={patch} size="sm" /><span className="ch-champ-name">vs {entry.name}</span></span>
+        <span className="pool-status" data-status={gap.stated ? 'stated' : gap.status}>{gap.stated ? 'Your choice' : STATUS_LABEL[gap.status]}</span>
+      </div>
+      {!gap.candidatesLoaded ? <p className="pool-footnote">Loading…</p>
+        : gap.candidates.length === 0 ? <p className="pool-footnote"><Info size={13} aria-hidden="true" /> No champion outside your pool has enough population games against {entry.name}.</p>
+        : (
+          <ol className="pool-candidates">
+            {gap.candidates.map((candidate) => <CandidateRow key={candidate.championId} candidate={candidate} opponent={entry.name} champion={champion} patch={patch} />)}
+          </ol>
+        )}
+    </div>
+  )
+}
+
+function CandidateRow({ candidate, opponent, champion, patch }: { candidate: CandidateAddition; opponent: string; champion: ChampionLookup; patch: string }) {
+  const entry = champion(candidate.championId)
+  const row = candidate.population.status === 'unobserved' ? null : candidate.population.row
+  return (
+    <li className="pool-candidate">
+      <span className="pool-champ"><ChampionAvatar champion={entry} patch={patch} size="sm" /><span className="ch-champ-name">{entry.name}</span></span>
+      <span className="ch-num">
+        <span className="text-text">vs {opponent}: {formatPct(candidate.winRate)}</span>
+        <span className="ch-subline">95% CI {formatInterval(candidate.wilson95)} · {formatInt(candidate.distinctGames)} games</span>
+      </span>
+      <span className="ch-num">
+        <span className="text-text">Overall {row ? formatPct(row.winRate) : '—'}</span>
+        <span className="ch-subline">{row ? `${formatInt(row.distinctGames)} games · ${blindPickText(row)}` : 'no population row'}</span>
+      </span>
+    </li>
+  )
+}
+
+const STATUS_LABEL = { covered: 'Covered', thin: 'Thin evidence', unknown: 'Unknown' } as const
+
+function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="pool-stat">
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+      {note ? <dd className="ch-subline">{note}</dd> : null}
+    </div>
+  )
+}
+
+function blindPickText(row: PublishedTierRow): string {
+  const bp = row.blindPick
+  if (bp.status === 'insufficient' || bp.laneExcessSd === null) return 'not enough data'
+  return bp.laneExcessSd === 0 ? 'unresolved (0.0 pp)' : `${formatPp(bp.laneExcessSd)} excess SD`
+}
+
+function exclusionText(excluded: PersonalHistory['excluded']): string {
+  const parts: Array<[number, string]> = [
+    [excluded.remakeOrShort, 'remakes or games under 5 minutes'],
+    [excluded.earlySurrender, 'early surrenders'],
+    [excluded.otherPlatform, 'games on other platforms'],
+    [excluded.otherQueue, 'other queues'],
+    [excluded.malformed, 'unreadable games'],
+  ]
+  return parts.filter(([n]) => n > 0).map(([n, text]) => `${n} ${text}`).join(', ')
+}
+
+const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+const DATE_TIME = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+
+function formatDate(iso: string): string {
+  return DATE.format(Date.parse(iso))
+}
+
+function formatDateTime(iso: string): string {
+  return DATE_TIME.format(Date.parse(iso))
+}
+
+function formatAgo(iso: string, now: string): string {
+  const days = Math.floor((Date.parse(now) - Date.parse(iso)) / 86_400_000)
+  if (days <= 0) return 'today'
+  if (days === 1) return 'yesterday'
+  if (days < 60) return `${days} days ago`
+  return formatDate(iso)
+}

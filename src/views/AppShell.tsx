@@ -1,4 +1,4 @@
-import { AlertTriangle, ChartSpline, FlaskConical, RefreshCw, Scale, Search, Swords, X } from 'lucide-react'
+import { AlertTriangle, ChartSpline, FlaskConical, RefreshCw, Scale, Search, Swords, UserRound, X } from 'lucide-react'
 import { type MouseEvent, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { hashForModeAndScope } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
@@ -33,7 +33,7 @@ export function ManifestRouteShell({
       <AppNavigation mode={mode} scope={scope} onGoHome={onGoHome} />
       <main id="main-content" className="flex min-w-0 flex-col" tabIndex={-1}>
         <ModeHeader mode={mode} />
-        {mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' && mode !== 'builds' && mode !== 'scaling' && mode !== 'champions' ? <div className="flex min-h-[53px] items-center border-b border-line px-[var(--page-x)] pb-2 text-sm text-muted max-sm:min-h-[86px]">
+        {mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' && mode !== 'builds' && mode !== 'scaling' && mode !== 'champions' && mode !== 'pool' ? <div className="flex min-h-[53px] items-center border-b border-line px-[var(--page-x)] pb-2 text-sm text-muted max-sm:min-h-[86px]">
           Requested scope: <b className="ml-2 text-text">{scopeLabel(scope)}</b>
         </div> : null}
         {error ? (
@@ -233,6 +233,17 @@ export function AppNavigation({
           >
             <Swords size={18} aria-hidden="true" />
             <span className="app-view-label">Champions</span>
+          </a>
+          <a
+            href={publicHref('#pool')}
+            className="app-view-link"
+            aria-current={mode === 'pool' ? 'page' : undefined}
+            onPointerEnter={() => (onIntent ?? preloadView)('pool')}
+            onFocus={() => (onIntent ?? preloadView)('pool')}
+            onTouchStart={() => (onIntent ?? preloadView)('pool')}
+          >
+            <UserRound size={18} aria-hidden="true" />
+            <span className="app-view-label">Your pool</span>
           </a>
           <a
             href={publicHref('#builds')}

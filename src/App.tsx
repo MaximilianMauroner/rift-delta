@@ -4,7 +4,7 @@ import { TooltipProvider } from './components/ui/tooltip'
 import { currentSeasonScope } from './domains/rankings/read'
 import { ManifestRouteShell } from './views/AppShell'
 import { RankingRoute } from './views/rankings/RankingRoute'
-import { BuildsRoute, ChampionsRoute, ScalingRoute, ScoutingRoute, StyleProfileRoute } from './views/rankings/routeLoading'
+import { BuildsRoute, ChampionsRoute, PoolRoute, ScalingRoute, ScoutingRoute, StyleProfileRoute } from './views/rankings/routeLoading'
 import { type Mode } from './views/shellConfig'
 import { TournamentRoute } from './views/tournaments/TournamentRoute'
 
@@ -17,7 +17,7 @@ function App() {
   }, [])
   return <TooltipProvider>
     <Suspense fallback={<ManifestRouteShell mode={route} scope={readScopeFromHash() ?? currentSeasonScope()} />}>
-      {route === 'tournaments' ? <TournamentRoute /> : route === 'profiles' ? <StyleProfileRoute /> : route === 'scouting' ? <ScoutingRoute /> : route === 'builds' ? <BuildsRoute /> : route === 'scaling' ? <ScalingRoute /> : route === 'champions' ? <ChampionsRoute /> : <RankingRoute />}
+      {route === 'tournaments' ? <TournamentRoute /> : route === 'profiles' ? <StyleProfileRoute /> : route === 'scouting' ? <ScoutingRoute /> : route === 'builds' ? <BuildsRoute /> : route === 'scaling' ? <ScalingRoute /> : route === 'champions' ? <ChampionsRoute /> : route === 'pool' ? <PoolRoute /> : <RankingRoute />}
     </Suspense>
   </TooltipProvider>
 }

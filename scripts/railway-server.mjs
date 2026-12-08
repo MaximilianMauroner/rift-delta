@@ -675,6 +675,7 @@ function isKnownAppRoute(pathname) {
     || normalizedPathname === '/builds'
     || normalizedPathname === '/scaling'
     || normalizedPathname === '/champions'
+    || normalizedPathname === '/pool'
     || normalizedPathname === '/lab'
     || normalizedPathname === '/lab/login'
     || normalizedPathname === '/legal'

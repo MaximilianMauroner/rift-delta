@@ -34,6 +34,8 @@ const domainDefinitions = {
   champions: {
     entries: {
       'analyze.ts': { browserRuntime: true },
+      'personal.ts': { browserRuntime: true },
+      'pool.ts': { browserRuntime: true },
       'published.ts': { browserRuntime: true },
       'types.ts': { browserRuntime: true },
     },

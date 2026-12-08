@@ -1,0 +1,258 @@
+.pool-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+  min-width: 0;
+  padding: 12px var(--page-x) 8px;
+}
+
+.pool-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.pool-field {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: var(--type-xs);
+  font-weight: 600;
+}
+
+.pool-field-id {
+  flex: 1 1 260px;
+  max-width: 360px;
+}
+
+.pool-form-error {
+  margin: 8px 0 0;
+  color: var(--down);
+  font-size: var(--type-sm);
+}
+
+.pool-progress {
+  display: grid;
+  gap: 6px;
+  color: var(--text);
+  font-size: var(--type-sm);
+}
+
+.pool-progress progress {
+  width: min(100%, 420px);
+  height: 6px;
+  accent-color: var(--focus);
+}
+
+.pool-progress-note,
+.pool-footnote {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--type-xs);
+  line-height: 1.45;
+}
+
+.pool-callout {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--type-sm);
+  line-height: 1.45;
+}
+
+.pool-callout[data-tone='warning'] svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.pool-summary {
+  display: grid;
+  gap: 10px;
+}
+
+.pool-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+
+.pool-stat {
+  display: grid;
+  gap: 2px;
+}
+
+.pool-stat dt {
+  color: var(--muted);
+  font-size: var(--type-xs);
+  font-weight: 600;
+}
+
+.pool-stat dd {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--type-lg, 1.125rem);
+  font-weight: 600;
+}
+
+.pool-stat dd.ch-subline {
+  font-size: var(--type-xs);
+  font-weight: 400;
+}
+
+.pool-population {
+  display: grid;
+  gap: 8px;
+}
+
+.pool-population-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: var(--type-sm);
+}
+
+.pool-population-head strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.pool-role {
+  display: grid;
+  gap: 20px;
+}
+
+.pool-block {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pool-block-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text);
+  font-size: var(--type-sm);
+  font-weight: 600;
+}
+
+.pool-table td {
+  vertical-align: middle;
+}
+
+.pool-champ {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pool-opponents {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pool-opponent,
+.pool-gap {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.pool-opponent[data-status='unknown'] {
+  border-style: dashed;
+}
+
+.pool-opponent-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pool-opponent-evidence {
+  display: grid;
+  gap: 2px;
+  color: var(--muted);
+  font-size: var(--type-xs);
+}
+
+.pool-status {
+  justify-self: start;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--muted);
+  font-size: var(--type-xs);
+  font-weight: 600;
+}
+
+.pool-status[data-status='covered'] {
+  border-color: transparent;
+  background: var(--up-wash);
+  color: var(--up);
+}
+
+.pool-status[data-status='thin'] {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.pool-status[data-status='unknown'] {
+  border-style: dashed;
+}
+
+.pool-gaps {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr));
+  gap: 8px;
+}
+
+.pool-gap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pool-candidates {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pool-candidate {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: var(--type-xs);
+}
+
+.pool-candidate > .ch-num {
+  display: grid;
+  text-align: right;
+  white-space: nowrap;
+}

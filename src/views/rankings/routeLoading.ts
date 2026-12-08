@@ -22,6 +22,8 @@ const loadBuildsView = () => import('../builds/BuildsRoute').then((module) => ({
 const loadScalingView = () => import('../scaling/ScalingRoute').then((module) => ({ default: module.ScalingRoute }))
 const loadChampionsView = () => import('../champions/ChampionsRoute').then((module) => ({ default: module.ChampionsRoute }))
 
+const loadPoolView = () => import('../pool/PoolRoute').then((module) => ({ default: module.PoolRoute }))
+
 const loadCompareAnalysis = () => import('./CompareAnalysis')
 
 export const RegionsView = lazy(loadRegionsView)
@@ -39,6 +41,8 @@ export const BuildsRoute = lazy(loadBuildsView)
 export const ScalingRoute = lazy(loadScalingView)
 export const ChampionsRoute = lazy(loadChampionsView)
 
+export const PoolRoute = lazy(loadPoolView)
+
 export const RegionCompareAnalysis = lazy(() => loadCompareAnalysis().then((module) => ({ default: module.RegionCompareAnalysis })))
 
 export const TeamCompareAnalysis = lazy(() => loadCompareAnalysis().then((module) => ({ default: module.TeamCompareAnalysis })))
@@ -51,6 +55,7 @@ const VIEW_LOADERS = {
   builds: loadBuildsView,
   scaling: loadScalingView,
   champions: loadChampionsView,
+  pool: loadPoolView,
   regions: loadRegionsView,
   matches: loadMatchesView,
   tournaments: loadTournamentsView,
