@@ -213,6 +213,22 @@
   color: var(--up);
 }
 
+.pool-status[data-status='behind'] {
+  border-color: transparent;
+  background: var(--down-wash);
+  color: var(--down);
+}
+
+.pool-estimate[data-tone='up'] {
+  color: var(--up);
+  font-weight: 600;
+}
+
+.pool-estimate[data-tone='down'] {
+  color: var(--down);
+  font-weight: 600;
+}
+
 .pool-status[data-status='thin'] {
   border-color: var(--warn);
   color: var(--warn);

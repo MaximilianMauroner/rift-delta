@@ -63,6 +63,7 @@ function row(championId: number, pickShare: number, supported = true): Published
 const index = {
   version: 2,
   meta: {
+    source: { caveat: 'Synthetic ladder-seeded sample.', samplingFrame: { label: 'Ladder-seeded from NA1 Master+ players' } },
     scope: { patch: '16.23', queueId: 420, platform: 'NA1', population: 'solo-queue', rankSnapshotLabel: 'Master+' },
     coverage: { distinctGames: 1000 },
     thresholds: { minRoleGames: 50, minCellGames: 20, minSimilarityDimensions: 5, concentrationThreshold: 0.8 },
@@ -73,11 +74,14 @@ const index = {
   detailBaseUrl: '/data/champions/champions',
 } as unknown as PublishedChampionsIndex
 
-function cell(otherChampionId: number, distinctGames: number, wins: number): PublishedSupportedCell {
+/** A supported cell from the shard owner's side. `shrunk` is [estimate, lower, upper]; it defaults to half the raw association ± 5 pp. */
+function cell(otherChampionId: number, distinctGames: number, wins: number, shrunk?: [number, number, number]): PublishedSupportedCell {
   const association = wins / distinctGames - 0.5
+  const [shrunkAssociation, lower, upper] = shrunk ?? [association / 2, association / 2 - 0.05, association / 2 + 0.05]
   return {
     otherRole: 'TOP', otherChampionId, distinctGames, wins, winRate: wins / distinctGames, wilson95: [0.3, 0.7], expectedProbability: 0.5,
-    association, designEffect: 1, shrunkAssociation: association / 2, shrunk95: [association / 2 - 0.05, association / 2 + 0.05], evidence: 'unclear',
+    association, designEffect: 1, shrunkAssociation, shrunk95: [lower, upper],
+    evidence: lower > 0 ? 'above' : upper < 0 ? 'below' : 'unclear',
   }
 }
 
@@ -115,6 +119,8 @@ test('pool report separates personal results from population evidence and asks f
   assert.equal(top!.evidence, null)
 
   assert.equal(first.population.platform, 'NA1')
+  assert.equal(first.population.label, 'Ladder-seeded from NA1 Master+ players · solo queue · patch 16.23', 'the headline comes from the sampling frame')
+  assert.match(first.population.notes.join('\n'), /Synthetic ladder-seeded sample/)
   assert.match(first.population.notes.join('\n'), /plays on EUW1, but the population is NA1/)
   assert.match(first.population.notes.join('\n'), /patch 16.22, 16.23/)
 
@@ -139,7 +145,8 @@ test('pool report separates personal results from population evidence and asks f
   const gaps = new Map(done.roles[0]!.gaps.map((gap) => [gap.opponentChampionId, gap]))
   const darius = gaps.get(DARIUS)!
   assert.deepEqual(darius.candidates.map((candidate) => candidate.championId), [SETT], 'pool members and low-sample champions are not candidates')
-  assert.equal(darius.candidates[0]!.wins, 18, 'candidate results are from the candidate side')
+  assert.equal(darius.candidates[0]!.winRate, 0.6, 'candidate results are from the candidate side')
+  assert.ok(Math.abs(darius.candidates[0]!.shrunkAssociation - 0.05) < 1e-12, 'the shrunken association flips sign for the candidate side')
   assert.equal(darius.candidates[0]!.population.status, 'supported')
   assert.deepEqual(gaps.get(GAREN)!.candidates, [])
   assert.equal(gaps.get(GAREN)!.candidatesLoaded, true)
@@ -151,7 +158,33 @@ test('pool report separates personal results from population evidence and asks f
   const jax = buildPoolReport(history, index, details, { statedGaps: [{ role: 'TOP', championId: JAX }] }).roles[0]!.gaps.find((gap) => gap.opponentChampionId === JAX)!
   assert.equal(jax.stated, true)
   assert.equal(jax.status, 'covered')
-  assert.deepEqual(jax.candidates.map((candidate) => [candidate.championId, candidate.wins]), [[SETT, 25]])
+  assert.deepEqual(jax.candidates.map((candidate) => [candidate.championId, candidate.winRate]), [[SETT, 25 / 40]])
+})
+
+test('gaps and candidates follow the shrunken association, not the raw rate', () => {
+  const details = new Map<number, PublishedChampionDetail>([
+    // The pool's only supported cell against Jax is clearly below the baseline.
+    [AATROX, detail(AATROX, [cell(JAX, 200, 80, [-0.04, -0.07, -0.01]), cell(DARIUS, 60, 33), cell(GAREN, 60, 30), cell(MALPHITE, 60, 30), cell(SETT, 60, 30)])],
+    // From Jax's side, so candidate values are mirrored.
+    [JAX, detail(JAX, [
+      // Raw 75% for Darius against Jax, but a wide shrunken interval.
+      cell(DARIUS, 24, 6, [-0.02, -0.08, 0.04]),
+      // Raw 60% for Garen against Jax, with a tight shrunken interval above zero.
+      cell(GAREN, 400, 160, [-0.03, -0.05, -0.01]),
+      // Malphite is clearly behind Jax.
+      cell(MALPHITE, 300, 180, [0.04, 0.02, 0.06]),
+    ])],
+  ])
+  const report = buildPoolReport(history, index, details)
+  const role = report.roles[0]!
+  const jax = role.commonOpponents.find((opponent) => opponent.championId === JAX)!
+  assert.equal(jax.status, 'behind', 'a pool that is clearly behind is not covered')
+  assert.equal(role.commonOpponents.find((opponent) => opponent.championId === DARIUS)!.status, 'covered', 'an unclear interval still counts as covered')
+  const gap = role.gaps.find((entry) => entry.opponentChampionId === JAX)!
+  assert.equal(gap.stated, false)
+  assert.deepEqual(gap.candidates.map((candidate) => candidate.championId), [GAREN, DARIUS], 'ranked by the lower bound of shrunk95; clearly behind is left out')
+  assert.deepEqual(gap.candidates[0]!.shrunk95, [0.01, 0.05])
+  assert.equal(gap.candidates[0]!.evidence, 'above')
 })
 
 test('an account with no games gives an empty report without population calls', () => {

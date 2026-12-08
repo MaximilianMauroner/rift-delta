@@ -10,30 +10,11 @@ import {
   ROLE_LABELS,
   championCatalogEntry,
   type PublishedChampionsIndex,
-  type PublishedTierRow,
 } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
-import { ChampionAvatar, DamageSplitBar, WinRateWhisker } from './ChampionVisuals'
-import { formatInt, formatPct, formatPp } from './format'
+import { BlindPickCell, ChampionAvatar, DamageSplitBar, WinRateWhisker } from './ChampionVisuals'
+import { formatInt, formatPct } from './format'
 import { sortTierRows, type TierSortKey } from './ranking'
-
-function BlindPickCell({ row }: { row: PublishedTierRow }) {
-  const bp = row.blindPick
-  if (bp.status !== 'estimated' || bp.spread === null || bp.spread95 === null) {
-    return (
-      <span className="ch-not-enough" title={bp.unresolvedReason ?? undefined}>
-        Unresolved
-        <span className="ch-subline">{bp.opponents} lane opp. · {formatPct(bp.coverage, 0)} cov</span>
-      </span>
-    )
-  }
-  return (
-    <div title={`Lane matchup spread: estimate ${formatPp(bp.spread)}, 95% interval ${formatPp(bp.spread95[0])} to ${formatPp(bp.spread95[1])}`}>
-      <span className="font-semibold text-text">≤ {formatPp(bp.spread95[1])}</span>
-      <span className="ch-subline">est. {formatPp(bp.spread)} · {bp.opponents} opp. · {formatPct(bp.coverage, 0)} cov</span>
-    </div>
-  )
-}
 
 export function RoleTierTable({
   index,

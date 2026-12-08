@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { championIconUrl, championIconUrlById, championInitials } from '../../browser/branding/championIcons'
-import type { PublishedChampionCatalogEntry } from '../../domains/champions/published'
-import { associationTone, formatInterval, formatPct, formatSignedPp, winTone } from './format'
+import type { PublishedChampionCatalogEntry, PublishedTierRow } from '../../domains/champions/published'
+import { associationTone, formatInterval, formatPct, formatPp, formatSignedPp, winTone } from './format'
 
 export function ChampionAvatar({
   champion,
@@ -198,6 +198,25 @@ export function DamageSplitBar({
           <span><i className="ch-dmg-true" />True {formatPct(trueShare)}</span>
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/** Blind-pick risk: the 95% upper bound of the lane matchup spread, or why it is unresolved. */
+export function BlindPickCell({ row }: { row: PublishedTierRow }) {
+  const bp = row.blindPick
+  if (bp.status !== 'estimated' || bp.spread === null || bp.spread95 === null) {
+    return (
+      <span className="ch-not-enough" title={bp.unresolvedReason ?? undefined}>
+        Unresolved
+        <span className="ch-subline">{bp.opponents} lane opp. · {formatPct(bp.coverage, 0)} cov</span>
+      </span>
+    )
+  }
+  return (
+    <div title={`Lane matchup spread: estimate ${formatPp(bp.spread)}, 95% interval ${formatPp(bp.spread95[0])} to ${formatPp(bp.spread95[1])}`}>
+      <span className="font-semibold text-text">≤ {formatPp(bp.spread95[1])}</span>
+      <span className="ch-subline">est. {formatPp(bp.spread)} · {bp.opponents} opp. · {formatPct(bp.coverage, 0)} cov</span>
     </div>
   )
 }

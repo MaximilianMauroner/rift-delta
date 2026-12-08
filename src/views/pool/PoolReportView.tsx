@@ -9,6 +9,7 @@ import type { PersonalHistory } from '../../domains/champions/personal'
 import type {
   CandidateAddition,
   CommonOpponent,
+  MatchupEstimate,
   PersonalChampionResult,
   PoolGap,
   PoolReport,
@@ -22,8 +23,8 @@ import {
   type PublishedTierRow,
 } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
-import { ChampionAvatar, WhiskerTrack, WinRateWhisker } from '../champions/ChampionVisuals'
-import { formatInt, formatInterval, formatPct, formatPp } from '../champions/format'
+import { BlindPickCell, ChampionAvatar, WhiskerTrack, WinRateWhisker } from '../champions/ChampionVisuals'
+import { formatInt, formatInterval, formatPct, formatPp, formatSignedPp, formatSignedPpInterval } from '../champions/format'
 import { usePoolReport } from './usePoolLookup'
 
 export function PoolReportView({ history, index }: { history: PersonalHistory; index: PublishedChampionsIndex }) {
@@ -142,7 +143,7 @@ function RoleSection({ role, report, champion, patch, loadingEvidence, onToggleS
               ))}
             </TableBody>
           </Table>
-          <p className="pool-footnote">Blind-pick risk is the spread of win rates across lane opponents after sampling noise (excess SD). 0.0 pp means the spread is unresolved, not that the pick is safe.</p>
+          <p className="pool-footnote">Win-rate intervals allow for players who appear in many games. Blind-pick risk is the spread of true lane-matchup results over the opponents the champion faced, shown as the 95% upper bound: the most spread the data cannot rule out. Unresolved means too few opponents have enough games.</p>
         </div>
 
         {role.evidence === null ? (
@@ -151,7 +152,7 @@ function RoleSection({ role, report, champion, patch, loadingEvidence, onToggleS
           <>
             <div className="pool-block">
               <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Common {label.toLowerCase()} opponents</h3>
-              <p className="pool-footnote">The {role.commonOpponents.length} most-picked {label.toLowerCase()} champions in the population. Covered means at least one pool champion has ≥{report.population.minCellGames} population games against it. Choose Find answers on an opponent you struggle against to list candidates for it.</p>
+              <p className="pool-footnote">The {role.commonOpponents.length} most-picked {label.toLowerCase()} champions in the population. Each result is the win rate against the odds baseline, shrunk toward zero for small samples, with its 95% interval. Covered means a pool champion has ≥{report.population.minCellGames} population games against the opponent and is not clearly behind. Behind means every such pool champion is clearly below the baseline. Choose Find answers on an opponent you struggle against to list candidates for it.</p>
               <ul className="pool-opponents">
                 {role.commonOpponents.map((opponent) => (
                   <OpponentCard key={opponent.championId} opponent={opponent} champion={champion} patch={patch} minCellGames={report.population.minCellGames} stated={stated.has(opponent.championId)} onToggleStated={() => onToggleStated(opponent.championId)} />
@@ -164,7 +165,7 @@ function RoleSection({ role, report, champion, patch, loadingEvidence, onToggleS
                 <p className="text-sm text-muted">Your pool has evidence against every common {label.toLowerCase()} opponent listed above. Choose Find answers on an opponent to list candidates for it.</p>
               ) : (
                 <>
-                  <p className="pool-footnote">For each opponent you chose or your pool lacks evidence against, the {label.toLowerCase()} champions with the most reliable population results against it, sorted by the lower end of the 95% interval. These are associations in sampled games, not effects of picking the champion.</p>
+                  <p className="pool-footnote">For each opponent you chose, or that your pool lacks evidence against or is behind, the {label.toLowerCase()} champions with the most reliable population results against it. They are sorted by the lower end of the 95% interval of the shrunken result; champions clearly behind are left out. These are associations in sampled games, not effects of picking the champion.</p>
                   <div className="pool-gaps">
                     {role.gaps.map((gap) => <GapCard key={gap.opponentChampionId} gap={gap} champion={champion} patch={patch} />)}
                   </div>
@@ -231,7 +232,7 @@ function PopulationRow({ championId, population, champion, patch }: {
             <span className="font-semibold text-text">{formatInt(population.row.distinctGames)}</span>
             <span className="ch-subline">{formatPct(population.row.pickShare)} pick</span>
           </TableCell>
-          <TableCell className="ch-num-cell">{blindPickText(population.row)}</TableCell>
+          <TableCell className="ch-num-cell"><BlindPickCell row={population.row} /></TableCell>
         </>
       )}
     </TableRow>
@@ -247,7 +248,8 @@ function OpponentCard({ opponent, champion, patch, minCellGames, stated, onToggl
   onToggleStated: () => void
 }) {
   const entry = champion(opponent.championId)
-  const ranked = [...opponent.cells].sort((a, b) => Number(b.supported) - Number(a.supported) || b.distinctGames - a.distinctGames)
+  // Cells arrive sorted: supported by the shrunken lower bound, then thin cells by games.
+  const ranked = opponent.cells
   const best = ranked.slice(0, 2)
   return (
     <li className="pool-opponent" data-status={opponent.status}>
@@ -269,9 +271,9 @@ function OpponentCard({ opponent, champion, patch, minCellGames, stated, onToggl
           : best.map((cell) => {
             const pool = champion(cell.poolChampionId)
             return (
-              <span key={cell.poolChampionId}>
+              <span key={cell.poolChampionId} title={cell.supported ? estimateTitle(cell) : undefined}>
                 {pool.name}: {cell.supported
-                  ? `${formatPct(cell.winRate)} (${formatInterval(cell.wilson95)}), ${formatInt(cell.distinctGames)} games`
+                  ? <><EstimateValue estimate={cell} /> ({formatSignedPpInterval(cell.shrunk95)}), {formatInt(cell.distinctGames)} games</>
                   : `${formatInt(cell.distinctGames)} games, below ${minCellGames}`}
               </span>
             )
@@ -306,9 +308,9 @@ function CandidateRow({ candidate, opponent, champion, patch }: { candidate: Can
   return (
     <li className="pool-candidate">
       <span className="pool-champ"><ChampionAvatar champion={entry} patch={patch} size="sm" /><span className="ch-champ-name">{entry.name}</span></span>
-      <span className="ch-num">
-        <span className="text-text">vs {opponent}: {formatPct(candidate.winRate)}</span>
-        <span className="ch-subline">95% CI {formatInterval(candidate.wilson95)} · {formatInt(candidate.distinctGames)} games</span>
+      <span className="ch-num" title={estimateTitle(candidate)}>
+        <span className="text-text">vs {opponent}: <EstimateValue estimate={candidate} /></span>
+        <span className="ch-subline">95% {formatSignedPpInterval(candidate.shrunk95)} · {formatInt(candidate.distinctGames)} games · {EVIDENCE_LABEL[candidate.evidence]}</span>
       </span>
       <span className="ch-num">
         <span className="text-text">Overall {row ? formatPct(row.winRate) : '—'}</span>
@@ -318,7 +320,19 @@ function CandidateRow({ candidate, opponent, champion, patch }: { candidate: Can
   )
 }
 
-const STATUS_LABEL = { covered: 'Covered', thin: 'Thin evidence', unknown: 'Unknown' } as const
+const STATUS_LABEL = { covered: 'Covered', behind: 'Pool behind', thin: 'Thin evidence', unknown: 'Unknown' } as const
+
+const EVIDENCE_LABEL = { above: 'clearly ahead', below: 'clearly behind', unclear: 'interval spans zero' } as const
+
+/** Shrunken association against the odds baseline, toned only when its interval excludes zero. */
+function EstimateValue({ estimate }: { estimate: MatchupEstimate }) {
+  const tone = estimate.evidence === 'above' ? 'up' : estimate.evidence === 'below' ? 'down' : 'neutral'
+  return <span className="pool-estimate" data-tone={tone}>{formatSignedPp(estimate.shrunkAssociation)}</span>
+}
+
+function estimateTitle(estimate: MatchupEstimate): string {
+  return `Shrunken ${formatSignedPp(estimate.shrunkAssociation)} vs baseline (95% ${formatSignedPpInterval(estimate.shrunk95)}); win rate ${formatPct(estimate.winRate)} (95% CI ${formatInterval(estimate.wilson95)})`
+}
 
 function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
@@ -333,7 +347,7 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 function blindPickText(row: PublishedTierRow): string {
   const bp = row.blindPick
   if (bp.status !== 'estimated' || bp.spread95 === null) return 'blind-pick risk unresolved'
-  return `lane spread ≤ ${formatPp(bp.spread95[1])}`
+  return `blind-pick spread ≤ ${formatPp(bp.spread95[1])}`
 }
 
 function exclusionText(excluded: PersonalHistory['excluded']): string {
