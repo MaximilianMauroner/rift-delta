@@ -22,7 +22,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
       <PanelHeader
         titleId="scaling-model-title"
         title="Win-probability model"
-        description={`${modelLabel(card.selected)} on 121 game-state features at each minute. Scored on the newest ${count(test.matches)} matches (${dateSpan(test.firstGameCreation, test.lastGameCreation)}), which it never trained on.`}
+        description={`${modelLabel(card.selected)} on ${card.featureCount} game-state features at each minute, including who is dead and which buffs are active. Scored on the newest ${count(test.matches)} matches (${dateSpan(test.firstGameCreation, test.lastGameCreation)}), which it never trained on.`}
         actions={<Badge variant="secondary">Held-out test</Badge>}
       />
       <PanelBody className="scaling-model-grid">
@@ -114,6 +114,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
               Lower is better for all three measures.
             </p>
           ) : null}
+          {card.benchmark ? <BenchmarkLine benchmark={card.benchmark} /> : null}
           <BucketTable title="Calibration error by minute" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byMinute} label={(bucket) => `${bucket} min`} />
           <BucketTable title="Calibration error by team gold difference" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byGoldDiff} label={goldBucketLabel} />
           <SideTable candidate={selected} clamp={card.calibratorClamp} />
@@ -133,6 +134,31 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
         </p>
       </PanelFooter>
     </Panel>
+  )
+}
+
+/** One line: each rebuilt comparison method's test log loss against the selected model. */
+function BenchmarkLine({ benchmark }: { benchmark: NonNullable<GameStateModelCard['card']['benchmark']> }) {
+  return (
+    <p className="scaling-comparison">
+      Test log loss of other methods, rebuilt from their public descriptions and trained on the same matches, against this model's{' '}
+      <span className="tabular-nums">{decimal(benchmark.selectedLogLoss, 4)}</span>:{' '}
+      {benchmark.versus.map((row, index) => {
+        // row.difference is this model minus the other method; the sentence reads from the other method's side.
+        const higher = row.difference < 0
+        const [low, high] = higher ? [-row.high, -row.low] : [row.low, row.high]
+        const exceptions = higher ? row.bucketsWorse : row.bucketsBetter
+        return (
+          <span key={row.model}>
+            {index > 0 ? '; ' : ''}
+            {row.label} <span className="tabular-nums">{decimal(row.logLoss, 4)}</span>,{' '}
+            <span className="tabular-nums">{decimal(Math.abs(row.difference), 4)}</span> {higher ? 'higher' : 'lower'} (95% interval{' '}
+            <span className="tabular-nums">{decimal(low, 4)} to {decimal(high, 4)}</span>)
+            {exceptions > 0 ? `, but ${higher ? 'lower' : 'higher'} in ${exceptions} of ${row.buckets} 4-minute periods` : ''}
+          </span>
+        )
+      })}.
+    </p>
   )
 }
 
@@ -268,7 +294,7 @@ function LateMinuteTable({ candidate }: { candidate: ModelCandidate }) {
         </TableBody>
       </Table>
       <p className="scaling-note">
-        Slope is a logistic fit of the result on the predicted log-odds in held-out matches: 1 means calibrated, below 1 means the predictions are too sure of the favoured side.
+        Slope is a logistic fit of the result on the predicted log-odds in held-out matches: 1 means calibrated, below 1 means the predictions are too sure of the favoured side, and above 1 means they are not sure enough.
       </p>
     </>
   )

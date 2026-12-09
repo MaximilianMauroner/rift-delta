@@ -12,6 +12,7 @@ import {
   type StateModelArtifact,
   type StateModelEvaluationReceipt,
 } from "./dataset-schema.ts";
+import { LIVE_STATE_FIELDS } from "./live-state.ts";
 import {
   applySmoothMinuteCalibrator,
   evaluateCalibrationSlices,
@@ -108,6 +109,10 @@ const SCALAR_FIELDS = [
   "elderDiff",
   "wardPlacedDiff",
   "wardKilledDiff",
+  "teamXpDiff",
+  "goldDiffShare",
+  "xpDiffShare",
+  ...LIVE_STATE_FIELDS,
 ] as const;
 
 export const MINUTE_STATE_FEATURE_NAMES: string[] = [
@@ -194,12 +199,17 @@ export function trainStateModel(
 }
 
 export function scoreStateModel(
-  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator">,
+  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator" | "elderTerm">,
   frame: MinuteStateFrame,
 ): number {
   assertRegularizedLogisticScorer(artifact);
   const sideNeutral = predictAntisymmetric((row) => rawLogisticProbability(artifact, row), frame);
-  return applySmoothMinuteCalibrator(artifact.calibrator, sideNeutral, frame.minute, frame.side);
+  const calibrated = applySmoothMinuteCalibrator(artifact.calibrator, sideNeutral, frame.minute, frame.side);
+  const coefficient = artifact.elderTerm?.coefficient ?? 0;
+  if (coefficient === 0) return calibrated;
+  // Same as state_frames.apply_elder_term: the holder difference is read in the frame's own perspective.
+  const holders = (frame.elderBuffPlayersBlue - frame.elderBuffPlayersRed) / 5;
+  return 1 / (1 + Math.exp(-(Math.log(calibrated / (1 - calibrated)) + coefficient * holders)));
 }
 
 export async function runTrainStateModelCli(args: readonly string[]): Promise<void> {
@@ -318,6 +328,13 @@ function assertRegularizedLogisticScorer(
   if (artifact.weights.length !== artifact.featureNames.length) {
     throw new Error(
       `State model weights length ${artifact.weights.length} does not match featureNames length ${artifact.featureNames.length}`,
+    );
+  }
+  const mismatch = MINUTE_STATE_FEATURE_NAMES.findIndex((name, index) => artifact.featureNames[index] !== name);
+  if (mismatch >= 0 || artifact.featureNames.length !== MINUTE_STATE_FEATURE_NAMES.length) {
+    throw new Error(
+      `State model featureNames differ from MINUTE_STATE_FEATURE_NAMES at index ${mismatch >= 0 ? mismatch : MINUTE_STATE_FEATURE_NAMES.length}; `
+      + "retrain it, or keep state_frames.py FEATURE_NAMES and train-state-model.ts SCALAR_FIELDS in the same order",
     );
   }
 }

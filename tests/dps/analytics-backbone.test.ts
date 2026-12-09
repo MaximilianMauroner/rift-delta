@@ -224,6 +224,20 @@ describe("smooth minute calibrator", () => {
     expect(at(50)).toBeCloseTo(at(40), 12);
   });
 
+  test("adds the slope bend after its knot, like state_frames.apply_calibrator", () => {
+    const calibrator = {
+      degree: 1, intercept: [0, 0], slope: [1, 0.1, -0.4], slopeKnots: [35], minuteShift: 15, minuteScale: 10,
+      minuteMin: 2, minuteMax: 45, sideMinuteMax: 30,
+    };
+    const logOdds = Math.log(0.8 / 0.2);
+    const at = (minute: number) => Math.log(applySmoothMinuteCalibrator(calibrator, 0.8, minute) / (1 - applySmoothMinuteCalibrator(calibrator, 0.8, minute)));
+    expect(at(30)).toBeCloseTo((1 + 0.1 * 1.5) * logOdds, 12);
+    expect(at(40)).toBeCloseTo((1 + 0.1 * 2.5 - 0.4 * 0.5) * logOdds, 12);
+    expect(at(60)).toBeCloseTo((1 + 0.1 * 3 - 0.4 * 1) * logOdds, 12);
+    expect(fitSmoothMinuteCalibrator(calibrationRows(400, 3)).slopeKnots).toEqual([]);
+    expect(fitSmoothMinuteCalibrator(calibrationRows(400, 3), { slopeKnots: [35] }).slopeKnots).toEqual([35]);
+  });
+
   test.each([-1, Number.NaN, Number.POSITIVE_INFINITY])("rejects invalid calibration weight %s", (weight) => {
     expect(() => fitSmoothMinuteCalibrator([{ y: 1, p: 0.5, minute: 15, weight }]))
       .toThrow("Calibration weights must be finite and non-negative");

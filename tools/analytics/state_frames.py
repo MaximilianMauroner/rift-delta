@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-DATASET_SCHEMA_VERSION = "rift-delta-dataset-v4"
+DATASET_SCHEMA_VERSION = "rift-delta-dataset-v5"
 SUMMONERS_RIFT_MAP_MAX = 14870.0
 PROB_EPS = 1e-15
 MINUTE_SHIFT = 15.0
@@ -27,9 +27,13 @@ MINUTE_SCALE = 10.0
 # where the raw model is overconfident, needs at least 50. A cubic side term fit to the thin tail
 # moved blue's even state by 7 pp at 40+ minutes; a slope frozen at minute 33 left 40+ minute
 # predictions overconfident (test Platt slope 0.61).
+# The slope may also bend at a knot (a hinge max(0, minute - knot) / scale). Out-of-fold validation
+# decides whether V's calibrator bends at minute 35 (train_state_models.choose_slope_knots). In v5
+# the bend did not lower held-out 40+ log loss, so the default form has no bend.
 CALIBRATOR_SIDE_DEGREE = 1
 CALIBRATOR_SIDE_SUPPORT_MATCHES = 400
 CALIBRATOR_SLOPE_SUPPORT_MATCHES = 50
+CALIBRATOR_SLOPE_KNOTS: tuple[float, ...] = ()
 SPLITS = ("train", "calibrate", "test", "out_of_patch")
 SIDES = ("blue", "red")
 
@@ -52,10 +56,32 @@ SCALAR_FIELDS = (
     "heraldBlue", "heraldRed", "heraldDiff", "baronBlue", "baronRed", "baronDiff", "elderBlue",
     "elderRed", "elderDiff", "wardPlacedDiff", "wardKilledDiff",
 )
+# What is active at the frame timestamp (tools/analytics/live-state.ts): pairs swap under the team
+# swap, soul types change sign.
+LIVE_SWAPPED_PAIRS = (
+    ("deadBlue", "deadRed"), ("respawnSecondsBlue", "respawnSecondsRed"),
+    ("baronBuffPlayersBlue", "baronBuffPlayersRed"), ("baronBuffSecondsBlue", "baronBuffSecondsRed"),
+    ("elderBuffPlayersBlue", "elderBuffPlayersRed"), ("elderBuffSecondsBlue", "elderBuffSecondsRed"),
+    ("heraldEyeBlue", "heraldEyeRed"), ("heraldSummonedBlue", "heraldSummonedRed"),
+    ("inhibRespawnSecondsBlue", "inhibRespawnSecondsRed"), ("objectiveBountyBlue", "objectiveBountyRed"),
+)
+LIVE_NEGATED = ("soulInfernal", "soulOcean", "soulMountain", "soulCloud", "soulHextech", "soulChemtech")
+V4_SCALAR_FIELDS = (
+    "teamXpDiff", "goldDiffShare", "xpDiffShare",
+    *(name for pair in LIVE_SWAPPED_PAIRS for name in pair), *LIVE_NEGATED,
+)
 FEATURE_NAMES = [
     *(f"roles.{role}.{field}" for role in ROLE_ORDER for field in ROLE_FIELDS),
     *SCALAR_FIELDS,
+    *V4_SCALAR_FIELDS,
 ]
+# The round-2 model's inputs: every feature before the live state and normalized leads.
+ROUND2_FEATURES = tuple(FEATURE_NAMES[:len(FEATURE_NAMES) - len(V4_SCALAR_FIELDS)])
+# Per-player benchmark block (not a V feature): blue TOP..UTILITY then red, PER_PLAYER_FIELDS each,
+# then PER_TEAM_FIELDS as (blue, red) pairs.
+PER_PLAYER_FIELDS = ("level", "totalGold", "kills", "deaths", "assists", "damageDealt", "damageTaken", "x", "y")
+PER_TEAM_FIELDS = ("voidgrubs", "dragons", "barons", "turrets", "inhibitors")
+PLAYER_BLOCK_WIDTH = 2 * len(ROLE_ORDER) * len(PER_PLAYER_FIELDS) + 2 * len(PER_TEAM_FIELDS)
 FEATURE_INDEX = {name: index for index, name in enumerate(FEATURE_NAMES)}
 CENTROID_FIELDS = ("blueMeanX", "blueMeanY", "redMeanX", "redMeanY")
 
@@ -65,7 +91,7 @@ _NEGATED_SCALARS = (
     "carryVsSupportGoldLeadDiff", "meanDistanceToEnemyNexusDiff", "platesTakenDiff", "outerTurretsDiff",
     "innerTurretsDiff", "inhibTurretsDiff", "nexusTurretsDiff", "inhibsDownDiff", "dragonKillsDiff",
     "soulPointsDiff", "voidgrubsDiff", "heraldDiff", "baronDiff", "elderDiff", "wardPlacedDiff",
-    "wardKilledDiff", "soulOwner",
+    "wardKilledDiff", "soulOwner", "teamXpDiff", "goldDiffShare", "xpDiffShare", *LIVE_NEGATED,
 )
 _SWAPPED_PAIRS = (
     ("dragonPitBlueCount", "dragonPitRedCount"), ("baronPitBlueCount", "baronPitRedCount"),
@@ -74,7 +100,7 @@ _SWAPPED_PAIRS = (
     ("inhibTurretsBlue", "inhibTurretsRed"), ("nexusTurretsBlue", "nexusTurretsRed"),
     ("inhibsDownBlue", "inhibsDownRed"), ("dragonKillsBlue", "dragonKillsRed"),
     ("soulPointsBlue", "soulPointsRed"), ("voidgrubsBlue", "voidgrubsRed"), ("heraldBlue", "heraldRed"),
-    ("baronBlue", "baronRed"), ("elderBlue", "elderRed"),
+    ("baronBlue", "baronRed"), ("elderBlue", "elderRed"), *LIVE_SWAPPED_PAIRS,
 )
 
 
@@ -97,7 +123,8 @@ _SWAP_PERMUTATION, _SWAP_SIGN = _swap_plan()
 
 @dataclass
 class FrameTable:
-    """Blue-perspective minute frames; `match` indexes `match_ids`."""
+    """Blue-perspective minute frames; `match` indexes `match_ids`. `players` is the per-player
+    benchmark block (PLAYER_BLOCK_WIDTH columns), memory-mapped from disk."""
 
     x: np.ndarray
     y: np.ndarray
@@ -108,6 +135,7 @@ class FrameTable:
     created: np.ndarray
     match_ids: list[str]
     manifest: dict
+    players: np.ndarray | None = None
 
     def rows(self, *splits: str) -> np.ndarray:
         codes = [SPLITS.index(name) for name in splits]
@@ -128,7 +156,8 @@ def load_frames(dataset_dir: Path, cache_dir: Path | None = None) -> FrameTable:
     manifest = read_manifest(dataset_dir)
     digest = manifest["files"]["minuteFramesSha256"]
     cache = (cache_dir or dataset_dir) / f"frames-{digest[:16]}.npz"
-    if cache.exists():
+    players = (cache_dir or dataset_dir) / f"players-{digest[:16]}.npy"
+    if cache.exists() and players.exists():
         stored = np.load(cache, allow_pickle=False)
         table = FrameTable(
             x=stored["x"], y=stored["y"], minute=stored["minute"], split=stored["split"], match=stored["match"],
@@ -136,9 +165,10 @@ def load_frames(dataset_dir: Path, cache_dir: Path | None = None) -> FrameTable:
             match_ids=[str(value) for value in stored["match_ids"]], manifest=manifest,
         )
     else:
-        table = _read_frames(dataset_dir, manifest)
+        table = _read_frames(dataset_dir, manifest, players)
         np.savez(cache, x=table.x, y=table.y, minute=table.minute, split=table.split, match=table.match,
                  frame_ms=table.frame_ms, created=table.created, match_ids=np.asarray(table.match_ids))
+    table.players = np.load(players, mmap_mode="r")
     centroids = table.x[:, [FEATURE_INDEX[name] for name in CENTROID_FIELDS]]
     if not np.array_equal(centroids, np.round(centroids)):
         raise SystemExit("Team centroids must be whole map units so the side swap is exact; "
@@ -146,10 +176,12 @@ def load_frames(dataset_dir: Path, cache_dir: Path | None = None) -> FrameTable:
     return table
 
 
-def _read_frames(dataset_dir: Path, manifest: dict) -> FrameTable:
+def _read_frames(dataset_dir: Path, manifest: dict, players_path: Path) -> FrameTable:
     count = int(manifest["frameCount"])
     width = len(FEATURE_NAMES)
     x = np.empty((count, width), dtype=np.float32)
+    partial = players_path.with_suffix(".partial.npy")
+    players = np.lib.format.open_memmap(partial, mode="w+", dtype=np.float32, shape=(count, PLAYER_BLOCK_WIDTH))
     y = np.empty(count, dtype=np.int8)
     minute = np.empty(count, dtype=np.int16)
     split = np.empty(count, dtype=np.int8)
@@ -169,6 +201,7 @@ def _read_frames(dataset_dir: Path, manifest: dict) -> FrameTable:
             if not (_finite(duration) and duration > 0) or not (_finite(frame.get("frameTimestampMs")) and frame["frameTimestampMs"] >= 0):
                 raise SystemExit(f"Minute frame {frame.get('matchId')}:{frame.get('minute')} fails the dataset schema")
             x[row] = vectorize(frame)
+            players[row] = player_block(frame)
             y[row] = int(frame["y"])
             minute[row] = frame["minute"]
             split[row] = split_codes[frame["split"]]
@@ -182,6 +215,9 @@ def _read_frames(dataset_dir: Path, manifest: dict) -> FrameTable:
             row += 1
     if row != count:
         raise SystemExit(f"Manifest frameCount {count} does not match {row} frames on disk")
+    players.flush()
+    del players
+    partial.rename(players_path)
     return FrameTable(x=x, y=y, minute=minute, split=split, match=match, frame_ms=frame_ms, created=created,
                       match_ids=match_ids, manifest=manifest)
 
@@ -194,7 +230,15 @@ def read_contexts(dataset_dir: Path) -> list[dict]:
 def vectorize(frame: dict) -> list[float]:
     roles = frame.get("roles") or {}
     values = [_number((roles.get(role) or {}).get(field)) for role in ROLE_ORDER for field in ROLE_FIELDS]
-    values.extend(_number(frame.get(field)) for field in SCALAR_FIELDS)
+    values.extend(_number(frame.get(field)) for field in (*SCALAR_FIELDS, *V4_SCALAR_FIELDS))
+    return values
+
+
+def player_block(frame: dict) -> list[float]:
+    values = [_number(value) for value in (frame.get("perPlayer") or [])] + [_number(value) for value in (frame.get("perTeam") or [])]
+    if len(values) != PLAYER_BLOCK_WIDTH:
+        raise SystemExit(f"Minute frame {frame.get('matchId')}:{frame.get('minute')} has a per-player block of "
+                         f"{len(values)} values, not {PLAYER_BLOCK_WIDTH}")
     return values
 
 
@@ -226,10 +270,18 @@ def minute_basis(minute: np.ndarray, degree: int, shift: float = MINUTE_SHIFT, s
     return np.stack([t ** power for power in range(degree + 1)], axis=1)
 
 
-def identity_calibrator(degree: int = 3) -> dict:
-    slope = [0.0] * (degree + 1)
+def slope_basis(minute: np.ndarray, degree: int, knots, shift: float = MINUTE_SHIFT,
+                scale: float = MINUTE_SCALE) -> np.ndarray:
+    """Polynomial minute basis plus one hinge max(0, minute - knot) / scale per knot."""
+    minute = np.asarray(minute, dtype=np.float64)
+    hinges = [np.maximum(0.0, (minute - knot) / scale) for knot in knots]
+    return np.concatenate([minute_basis(minute, degree, shift, scale), *(h[:, None] for h in hinges)], axis=1)
+
+
+def identity_calibrator(degree: int = 3, knots=CALIBRATOR_SLOPE_KNOTS) -> dict:
+    slope = [0.0] * (degree + 1 + len(knots))
     slope[0] = 1.0
-    return {"degree": degree, "intercept": [0.0] * (degree + 1), "slope": slope,
+    return {"degree": degree, "intercept": [0.0] * (degree + 1), "slope": slope, "slopeKnots": list(knots),
             "minuteShift": MINUTE_SHIFT, "minuteScale": MINUTE_SCALE, "minuteMin": 0.0, "minuteMax": 60.0,
             "sideMinuteMax": 60.0}
 
@@ -243,27 +295,52 @@ def supported_minute(minute: np.ndarray, matches: int) -> float:
     return float(values[counts >= need].max())
 
 
-def fit_calibrator(p: np.ndarray, minute: np.ndarray, y: np.ndarray, degree: int = 3, lam: float = 1.0) -> dict:
+def fit_calibrator(p: np.ndarray, minute: np.ndarray, y: np.ndarray, degree: int = 3, lam: float = 1.0,
+                   knots=CALIBRATOR_SLOPE_KNOTS) -> dict:
     """Fit on blue-perspective frames scored side-neutrally, every minute as it is. The intercept
     is the blue-side term, linear in minute: apply_calibrator adds it for blue and subtracts it for
     red, so P(blue) + P(red) = 1 while an even state need not be 50%. The slope on logit(p) is
-    cubic in minute. The returned bounds say where apply_calibrator holds each term
-    (sideMinuteMax for the side term, minuteMax for the slope)."""
+    cubic in minute plus a hinge at each knot. The returned bounds say where apply_calibrator holds
+    each term (sideMinuteMax for the side term, minuteMax for the slope)."""
     if len(y) < 8:
-        return identity_calibrator(degree)
+        return identity_calibrator(degree, knots)
     minute = np.asarray(minute, dtype=np.float64)
     bounds = {"minuteMin": float(minute.min()),
               "minuteMax": supported_minute(minute, CALIBRATOR_SLOPE_SUPPORT_MATCHES),
               "sideMinuteMax": supported_minute(minute, CALIBRATOR_SIDE_SUPPORT_MATCHES)}
     side_terms = min(degree, CALIBRATOR_SIDE_DEGREE) + 1
-    basis = minute_basis(minute, degree)
-    design = np.concatenate([basis[:, :side_terms], basis * logit(p)[:, None]], axis=1)
+    design = np.concatenate([minute_basis(minute, degree)[:, :side_terms],
+                             slope_basis(minute, degree, knots) * logit(p)[:, None]], axis=1)
     penalty = np.full(design.shape[1], lam)
     penalty[0] = 0.0
     fitted = fit_logistic(design, y, np.ones(len(y)), penalty)
     intercept = [*fitted[:side_terms].tolist(), *[0.0] * (degree + 1 - side_terms)]
-    return {"degree": degree, "intercept": intercept, "slope": fitted[side_terms:].tolist(),
+    return {"degree": degree, "intercept": intercept, "slope": fitted[side_terms:].tolist(), "slopeKnots": list(knots),
             "minuteShift": MINUTE_SHIFT, "minuteScale": MINUTE_SCALE, **bounds}
+
+
+def elder_holders(x: np.ndarray) -> np.ndarray:
+    """(Elder holders on the row's side minus on the other side) / 5. The team swap negates it."""
+    return (x[:, FEATURE_INDEX["elderBuffPlayersBlue"]].astype(np.float64)
+            - x[:, FEATURE_INDEX["elderBuffPlayersRed"]].astype(np.float64)) / 5.0
+
+
+def fit_elder_term(p: np.ndarray, holders: np.ndarray, y: np.ndarray) -> float:
+    """One log-odds coefficient on `holders` (elder_holders), with logit(p) as a fixed offset. The
+    trees cannot split on a buff that fewer rows hold than a leaf needs, so this term carries it."""
+    held = holders != 0
+    if np.unique(y[held]).size < 2:
+        return 0.0
+    return float(fit_logistic(holders[held, None], y[held], np.ones(int(held.sum())), np.zeros(1),
+                              offset=logit(p[held]))[0])
+
+
+def apply_elder_term(coefficient: float, p: np.ndarray, holders: np.ndarray) -> np.ndarray:
+    """Shift the log-odds of p by coefficient x holders. Both come from one team's view and the
+    swap negates holders, so P(blue) + P(red) = 1 still holds."""
+    if coefficient == 0.0:
+        return p
+    return sigmoid(logit(p) + coefficient * holders)
 
 
 def apply_calibrator(calibrator: dict, p: np.ndarray, minute: np.ndarray, blue: bool = True) -> np.ndarray:
@@ -272,7 +349,8 @@ def apply_calibrator(calibrator: dict, p: np.ndarray, minute: np.ndarray, blue: 
     side_minute = np.clip(minute, calibrator["minuteMin"], calibrator["sideMinuteMax"])
     slope_minute = np.clip(minute, calibrator["minuteMin"], calibrator["minuteMax"])
     intercept = minute_basis(side_minute, degree, shift, scale) @ np.asarray(calibrator["intercept"], dtype=np.float64)
-    slope = minute_basis(slope_minute, degree, shift, scale) @ np.asarray(calibrator["slope"], dtype=np.float64)
+    slope = (slope_basis(slope_minute, degree, calibrator.get("slopeKnots", []), shift, scale)
+             @ np.asarray(calibrator["slope"], dtype=np.float64))
     return sigmoid((intercept if blue else -intercept) + slope * logit(p))
 
 

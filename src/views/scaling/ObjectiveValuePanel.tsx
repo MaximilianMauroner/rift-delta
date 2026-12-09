@@ -54,7 +54,7 @@ export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue
         </Table>
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
-        <p><strong>Active buffs are not in V.</strong> {objectives.method.buffNote}</p>
+        <p><strong>Active buffs are in V.</strong> {objectives.method.buffNote}</p>
         <p>{objectives.method.realizedExcess}</p>
         <p>
           Each cell: mean change in the cross-fitted win probability of the taking team, its 95% interval ({objectives.method.interval}), the taking team's average win probability just before (“before”), and the number of takes. Most objectives fall to the team that is already ahead, and a team near 100% has little left to gain. Cells with fewer than {objectives.method.minimumMatches} distinct matches stay empty. {sentence(objectives.method.estimand)} {sentence(objectives.method.grouping)}
