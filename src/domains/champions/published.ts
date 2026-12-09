@@ -27,7 +27,7 @@ export interface PublishedChampionCatalogEntry {
   ddragonId: string
 }
 
-export const PUBLISHED_CHAMPIONS_VERSION = 4
+export const PUBLISHED_CHAMPIONS_VERSION = 5
 
 export interface PublishedArchiveStats {
   filesScanned: number
@@ -84,6 +84,7 @@ export interface PublishedMethodNotes {
   shrinkage: string
   clustering: string
   blindPick: string
+  poolCoverage: string
   damage: string
   duration: string
   durationWindows: DurationWindow[]
@@ -109,11 +110,13 @@ export interface PublishedSpreadCheck {
 }
 
 /**
- * Whether a role's lane spreads separate champions: the fitted typical lane spread (faced mix) on
- * the real data against the same fit on shuffled outcomes.
+ * Whether the spreads of one role against one enemy role separate champions: the fitted typical
+ * spread (faced mix) on the real data against the same fit on shuffled outcomes. The lane entry
+ * (otherRole = role) is the blind-pick test.
  */
-export interface PublishedLaneSignal {
+export interface PublishedSpreadSignal {
   role: Role
+  otherRole: Role
   observedTypical: number | null
   /** Largest and mean typical spread over the shuffled runs that fitted this role. */
   nullTypicalMax: number | null
@@ -123,8 +126,9 @@ export interface PublishedLaneSignal {
   runsAtOrAbove: number
   /**
    * True when the real typical spread is above every shuffled run and there are at least
-   * LANE_SIGNAL_MIN_RUNS runs (permutation p ≤ 0.01 per role, 5% over the five roles). Only then do
-   * pages show per-champion blind-pick values and ranks in this role.
+   * SPREAD_SIGNAL_MIN_RUNS runs: permutation p ≤ 0.01 per role pair, so at most 1% times the number
+   * of pairs over the pairs shown (Bonferroni). Only then do pages show per-champion spreads for
+   * this pair: blind-pick values and ranks for a lane, the detail row for another enemy role.
    */
   separates: boolean
 }
@@ -138,7 +142,7 @@ export interface PublishedSlope {
 }
 
 export interface PublishedValidation {
-  version: 3
+  version: 4
   seed: number
   nullSimulation: {
     permutations: number
@@ -165,8 +169,8 @@ export interface PublishedValidation {
       laneSpread: PublishedSpreadCheck
     }
   }
-  /** One entry per role, in role order. */
-  laneSignal: PublishedLaneSignal[]
+  /** One entry per role and enemy role with estimated champions, in role order then enemy-role order. */
+  spreadSignal: PublishedSpreadSignal[]
   timeSplit: {
     splitAt: string
     earlyGames: number
@@ -277,7 +281,25 @@ export interface PublishedCohortMeta {
   playerCorrelation: number
   /** Map side in the pair baseline. */
   side: ChampionAnalysis['side']
+  poolCoverage: PublishedPoolCoverage
   validation: PublishedValidation | null
+}
+
+/**
+ * The rule of the pool "Covered" status, derived from this build's fitted lane priors. A pool
+ * champion covers a lane opponent when its shrunken 95% interval against it is above −margin and
+ * the cell's own games carry at least minDataWeight of the estimate. minDataWeight is the lowest
+ * weight (on a grid of weightStep) from which a cell whose true result is −counter is called
+ * covered less than maxFalseCoverRate of the time, in every role.
+ */
+export interface PublishedPoolCoverage {
+  margin: number
+  counter: number
+  maxFalseCoverRate: number
+  weightStep: number
+  minDataWeight: number
+  /** Each role's own floor and the largest false-cover rate at or above the build floor. */
+  byRole: Array<{ role: Role; minDataWeight: number; worstFalseCoverRate: number }>
 }
 
 /**
@@ -290,7 +312,7 @@ export interface PublishedBlindPickSummary {
   weighting: 'faced'
   /**
    * `role-only`: the champion has enough lane opponents, but its role fails the lane-signal rule
-   * (PublishedLaneSignal.separates), so the per-champion values are withheld and every spread field
+   * (PublishedSpreadSignal.separates), so the per-champion values are withheld and every spread field
    * is null. Show the role's typical spread instead.
    */
   status: SpreadStatus
@@ -356,7 +378,7 @@ export interface PublishedRoleSummary {
   roleInteractions: RoleInteraction[]
   /** The fitted distribution of lane spreads in this role; null when no champion is estimated. */
   laneSpread: (Omit<MatchupSpreadGroup, 'role' | 'otherRole'> & {
-    /** The role passes the lane-signal rule; only then do rows carry per-champion values. */
+    /** The lane passes the spread-signal rule; only then do rows carry per-champion values. */
     separatesChampions: boolean
   }) | null
 }
@@ -405,7 +427,10 @@ export interface PublishedInsufficientCell {
 
 export type SpreadStatus = MatchupSpread['status'] | 'role-only'
 
-/** The lane row has status `role-only` and null estimates when its role fails the lane-signal rule. */
+/**
+ * The lane row has status `role-only` and null estimates when its role fails the spread-signal rule.
+ * Rows against another enemy role are left out when that role pair fails it.
+ */
 export type PublishedMatchupSpread = Omit<MatchupSpread, 'role' | 'championId' | 'status'> & { status: SpreadStatus }
 
 export interface PublishedChampionRoleDetailRaw {
@@ -415,7 +440,7 @@ export interface PublishedChampionRoleDetailRaw {
   enemyInsufficient: PublishedInsufficientCellTuple[]
   allySupported: PublishedSupportedCell[]
   allyInsufficient: PublishedInsufficientCellTuple[]
-  /** One entry per enemy role faced; the lane entry is the blind-pick estimand. */
+  /** The lane entry (the blind-pick estimand), plus one entry per other enemy role whose role pair passes the spread-signal rule. */
   matchupSpread: PublishedMatchupSpread[]
   durationResults: DurationResult[]
   damage: DamageComposition | null
@@ -487,7 +512,7 @@ export function parsePublishedChampionsIndex(value: unknown): PublishedChampions
     throw new Error('Published champions index is missing detailBaseUrl')
   }
   const meta = value.meta as Record<string, unknown>
-  if (!isObject(meta.scope) || !isObject(meta.source) || !isObject(meta.coverage) || !isObject(meta.methods) || !isObject(meta.thresholds)) {
+  if (!isObject(meta.scope) || !isObject(meta.source) || !isObject(meta.coverage) || !isObject(meta.methods) || !isObject(meta.thresholds) || !isObject(meta.poolCoverage)) {
     throw new Error('Published champions index metadata is incomplete')
   }
   return value as unknown as PublishedChampionsIndex

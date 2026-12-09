@@ -258,6 +258,11 @@ export interface ChampionAnalysis {
   playerCorrelation: number
   /** Map side in the pair baseline: the share of games the red side won and its log-odds (0 when off). */
   side: { redWinShare: number; logOdds: number }
+  /**
+   * Grid posterior of the prior SD τ of lane-matchup associations, per role: the prior that shrinks
+   * every lane cell. Publishing derives the pool coverage floor from it.
+   */
+  lanePriorSd: Array<{ role: Role; tau: number[]; weight: number[] }>
   championRoles: ChampionRole[]
   enemyMatchups: PairCell[]
   allySynergies: PairCell[]

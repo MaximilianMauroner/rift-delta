@@ -478,11 +478,15 @@ const NEGLIGIBLE_WEIGHT = 1e-9
  * zero-mean normal-normal marginal likelihood y_i ~ N(0, v_i + τ²). Components with negligible
  * weight are dropped.
  */
-export interface PriorSdPosterior {
-  tau: Float64Array
-  weight: Float64Array
+export interface PriorSdPosterior extends PriorSdGrid {
   mean: number
   upper95: number
+}
+
+/** The τ grid and its posterior weights: all that shrinking a cell needs. */
+export interface PriorSdGrid {
+  tau: ArrayLike<number>
+  weight: ArrayLike<number>
 }
 
 export function fitPriorSd(observations: readonly Observation[]): PriorSdPosterior {
@@ -554,7 +558,7 @@ const TAIL = 0.025
  * "below" mean the posterior probability of the other sign (zero included) is below 2.5%, which
  * matches the central 95% interval excluding zero.
  */
-export function shrink(observation: Observation, prior: PriorSdPosterior, withInterval = true): Posterior {
+export function shrink(observation: Observation, prior: PriorSdGrid, withInterval = true): Posterior {
   const { estimate: y, variance: v } = observation
   let mean = 0
   let dataWeight = 0
@@ -594,7 +598,7 @@ export function shrink(observation: Observation, prior: PriorSdPosterior, withIn
  */
 function mixtureInterval(
   { estimate: y, variance: v }: Observation,
-  prior: PriorSdPosterior,
+  prior: PriorSdGrid,
   mean: number,
   sd: number,
   belowZero: number,
@@ -669,6 +673,8 @@ export interface GroupPrior {
   priorSdUpper95: number
   /** Game-weighted mean raw association of the estimation cells, a check on the zero-mean prior. */
   meanAssociation: number
+  /** The grid posterior of τ that shrinks this group's cells. */
+  posterior: PriorSdPosterior
 }
 
 export interface InferenceOptions {
@@ -775,6 +781,7 @@ export function inferTable(counted: CountedTable, options: InferenceOptions): Ta
           priorSd: prior.mean,
           priorSdUpper95: prior.upper95,
           meanAssociation: weight ? members.reduce((sum, i) => sum + base[i]!.association * counted.cells[i]!.games, 0) / weight : 0,
+          posterior: prior,
         })
       }
     }

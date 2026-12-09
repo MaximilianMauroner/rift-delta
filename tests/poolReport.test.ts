@@ -73,6 +73,7 @@ const index = {
     scope: { patch: '16.23', queueId: 420, platform: 'NA1', population: 'solo-queue', rankSnapshotLabel: 'Master+' },
     coverage: { distinctGames: 1000 },
     thresholds: { minRoleGames: 50, minCellGames: 20, concentrationThreshold: 0.8 },
+    poolCoverage: { margin: 0.02, counter: 0.05, maxFalseCoverRate: 0.05, weightStep: 0.01, minDataWeight: 0.3, byRole: [] },
   },
   champions: {},
   roles: [],
@@ -209,11 +210,13 @@ test('coverage needs positive evidence within the margin, and candidates need a 
   assert.deepEqual(gap.candidates[1]!.shrunk95, [0.01, 0.05])
   assert.equal(gap.candidates[1]!.evidence, 'above')
 
-  const wider = buildPoolReport(history, index, details, { coverageMargin: 0.03 })
-  assert.equal(wider.roles[0]!.commonOpponents.find((opponent) => opponent.championId === DARIUS)!.status, 'covered', 'the margin is an option')
-  assert.equal(wider.population.coverageMargin, 0.03)
-  const looser = buildPoolReport(history, index, details, { minCoverageDataWeight: 0.05 })
-  assert.equal(looser.roles[0]!.commonOpponents.find((opponent) => opponent.championId === MALPHITE)!.status, 'covered', 'the data-weight floor is an option')
+  const withRule = (rule: Partial<PublishedChampionsIndex['meta']['poolCoverage']>) =>
+    ({ ...index, meta: { ...index.meta, poolCoverage: { ...index.meta.poolCoverage, ...rule } } }) as PublishedChampionsIndex
+  const wider = buildPoolReport(history, withRule({ margin: 0.03 }), details)
+  assert.equal(wider.roles[0]!.commonOpponents.find((opponent) => opponent.championId === DARIUS)!.status, 'covered', 'the margin comes from the aggregate')
+  assert.equal(wider.population.coverage.margin, 0.03)
+  const looser = buildPoolReport(history, withRule({ minDataWeight: 0.05 }), details)
+  assert.equal(looser.roles[0]!.commonOpponents.find((opponent) => opponent.championId === MALPHITE)!.status, 'covered', 'the data-weight floor comes from the aggregate')
 })
 
 test('the pool report reads a published aggregate end to end and the parsers reject the previous version', () => {
@@ -246,15 +249,20 @@ test('the pool report reads a published aggregate end to end and the parsers rej
   assert.ok(metCell.supported, 'a published supported cell reaches the opponent card')
   assert.ok(metCell.shrunk95[0] <= metCell.shrunkAssociation && metCell.shrunkAssociation <= metCell.shrunk95[1])
   assert.ok(metCell.dataWeight > 0 && metCell.dataWeight < 1, 'the published cell carries its own-data weight')
-  assert.equal(met.status, metCell.shrunk95[0] > -0.02 && metCell.dataWeight >= 0.3 ? 'covered' : metCell.evidence === 'below' ? 'behind' : 'unclear')
+  const rule = published.meta.poolCoverage
+  assert.equal(rule.byRole.length, 5, 'the floor is derived from every role')
+  assert.equal(rule.minDataWeight, Math.max(...rule.byRole.map((role) => role.minDataWeight)), 'the strictest role sets the floor')
+  assert.match(published.meta.methods.poolCoverage, new RegExp(`at least ${Math.round(rule.minDataWeight * 100)}% of the estimate`))
+  assert.deepEqual(report.population.coverage, rule)
+  assert.equal(met.status, metCell.shrunk95[0] > -rule.margin && metCell.dataWeight >= rule.minDataWeight ? 'covered' : metCell.evidence === 'below' ? 'behind' : 'unclear')
   assert.equal(top.commonOpponents.find((opponent) => opponent.championId === UNMET)!.status, 'unknown')
   const gap = top.gaps.find((entry) => entry.opponentChampionId === UNMET)!
   assert.equal(gap.candidatesLoaded, true)
   assert.ok(gap.candidates.every((candidate) => candidate.shrunkAssociation > 0 && candidate.championId !== POOL))
   assert.equal(top.pool[0]!.population.status, 'supported')
 
-  assert.throws(() => parsePublishedChampionsIndex({ ...indexJson, version: 3 }), /must have version 4/)
-  assert.throws(() => parsePublishedChampionDetail({ ...detailJson.get(POOL), version: 3 }, POOL), /must have version 4/)
+  assert.throws(() => parsePublishedChampionsIndex({ ...indexJson, version: 4 }), /must have version 5/)
+  assert.throws(() => parsePublishedChampionDetail({ ...detailJson.get(POOL), version: 4 }, POOL), /must have version 5/)
 })
 
 test('an account with no games gives an empty report without population calls', () => {

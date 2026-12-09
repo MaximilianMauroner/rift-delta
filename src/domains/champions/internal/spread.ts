@@ -33,8 +33,6 @@ export interface SpreadOptions {
   minCellGames: number
   minCells: number
   minCoverage: number
-  /** Enemy roles to fit; omitted means all. Validation runs fit only the lane. */
-  laneOnly?: boolean
 }
 
 /** Moments of the weighted spread statistic for one champion, one enemy role and one weighting. */
@@ -267,7 +265,6 @@ export function matchupSpreads(counted: CountedTable, inference: TableInference,
   cells.forEach((cell, index) => {
     if (cell.relation !== 'enemy') return
     const otherRole = rows[cell.other]!.role
-    if (options.laneOnly && otherRole !== rows[cell.focal]!.role) return
     const key = `${cell.focal}|${otherRole}`
     candidate.set(key, (candidate.get(key) ?? 0) + cell.games)
     if (cell.games >= options.minCellGames && cell.games / rows[cell.other]!.games <= MAX_OPPONENT_SHARE) {
@@ -282,9 +279,8 @@ export function matchupSpreads(counted: CountedTable, inference: TableInference,
 
   const spreads: ChampionSpread[] = []
   const moments = new Map<string, { faced: SpreadMoments; meta: SpreadMoments }>()
-  rows.forEach((row, focal) => {
+  rows.forEach((_, focal) => {
     for (const otherRole of ROLE_ORDER) {
-      if (options.laneOnly && otherRole !== row.role) continue
       const key = `${focal}|${otherRole}`
       const candidateGames = candidate.get(key) ?? 0
       if (candidateGames === 0) continue

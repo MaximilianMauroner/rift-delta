@@ -18,7 +18,7 @@ import {
   type RowCount,
 } from '../src/domains/champions/internal/inference.ts'
 import { matchupSpreads } from '../src/domains/champions/internal/spread.ts'
-import { LANE_SIGNAL_MIN_RUNS, laneSignal } from '../src/domains/champions/validation.ts'
+import { SPREAD_SIGNAL_MIN_RUNS, spreadPairKey, spreadSignal } from '../src/domains/champions/validation.ts'
 import { buildPublishedArtifacts } from '../tools/champions/publish.ts'
 import { benjaminiHochberg, durationContrasts, durationVerdicts } from '../src/domains/champions/internal/duration.ts'
 import type { PublishedTierRow, PublishedValidation } from '../src/domains/champions/published.ts'
@@ -478,25 +478,30 @@ test('sampling frame comes from collector metadata, not from the platform name',
   assert.doesNotMatch(unknown.frame.label, /Master/)
 })
 
-test('a role separates champions only when its typical lane spread beats every one of enough shuffled runs', () => {
-  const runs = (count: number, typical: number) => Array.from({ length: count }, (_, i) => new Map<Role, number>([['MIDDLE', typical - i * 1e-5], ['TOP', 0.009]]))
-  const observed = new Map<Role, number>([['MIDDLE', 0.018], ['TOP', 0.009]])
-  const signal = new Map(laneSignal(observed, runs(LANE_SIGNAL_MIN_RUNS, 0.013)).map(s => [s.role, s]))
-  assert.equal(signal.get('MIDDLE')!.separates, true)
-  assert.equal(signal.get('MIDDLE')!.runs, LANE_SIGNAL_MIN_RUNS)
-  assert.equal(signal.get('MIDDLE')!.nullTypicalMax, 0.013)
-  assert.equal(signal.get('MIDDLE')!.runsAtOrAbove, 0)
-  assert.equal(signal.get('TOP')!.runsAtOrAbove, LANE_SIGNAL_MIN_RUNS)
-  assert.equal(signal.get('TOP')!.separates, false, 'a tie with the largest shuffled run does not pass')
-  assert.equal(signal.get('JUNGLE')!.separates, false, 'a role without a fit does not pass')
-  assert.equal(signal.get('JUNGLE')!.observedTypical, null)
-  const few = new Map(laneSignal(observed, runs(LANE_SIGNAL_MIN_RUNS - 1, 0.013)).map(s => [s.role, s]))
-  assert.equal(few.get('MIDDLE')!.separates, false, 'too few runs cannot reach p ≤ 0.01')
-  const beaten = new Map(laneSignal(observed, [...runs(LANE_SIGNAL_MIN_RUNS, 0.013), new Map<Role, number>([['MIDDLE', 0.02]])]).map(s => [s.role, s]))
-  assert.equal(beaten.get('MIDDLE')!.separates, false, 'one shuffled run above the real value fails the role')
+test('a role pair separates champions only when its typical spread beats every one of enough shuffled runs', () => {
+  const MID = spreadPairKey('MIDDLE', 'MIDDLE')
+  const TOP = spreadPairKey('TOP', 'TOP')
+  const BOT_TOP = spreadPairKey('BOTTOM', 'TOP')
+  const runs = (count: number, typical: number) => Array.from({ length: count }, (_, i) => new Map([[MID, typical - i * 1e-5], [TOP, 0.009], [BOT_TOP, 0.012]]))
+  const observed = new Map([[MID, 0.018], [TOP, 0.009], [BOT_TOP, 0.011]])
+  const find = (signals: ReturnType<typeof spreadSignal>, role: Role, otherRole: Role) => signals.find(s => s.role === role && s.otherRole === otherRole)
+  const signal = spreadSignal(observed, runs(SPREAD_SIGNAL_MIN_RUNS, 0.013))
+  assert.deepEqual(signal.map(s => spreadPairKey(s.role, s.otherRole)), [TOP, MID, BOT_TOP], 'one entry per fitted pair, in role then enemy-role order')
+  assert.equal(find(signal, 'MIDDLE', 'MIDDLE')!.separates, true)
+  assert.equal(find(signal, 'MIDDLE', 'MIDDLE')!.runs, SPREAD_SIGNAL_MIN_RUNS)
+  assert.equal(find(signal, 'MIDDLE', 'MIDDLE')!.nullTypicalMax, 0.013)
+  assert.equal(find(signal, 'MIDDLE', 'MIDDLE')!.runsAtOrAbove, 0)
+  assert.equal(find(signal, 'TOP', 'TOP')!.runsAtOrAbove, SPREAD_SIGNAL_MIN_RUNS)
+  assert.equal(find(signal, 'TOP', 'TOP')!.separates, false, 'a tie with the largest shuffled run does not pass')
+  assert.equal(find(signal, 'BOTTOM', 'TOP')!.separates, false, 'a cross-role pair takes the same test')
+  assert.equal(find(signal, 'JUNGLE', 'JUNGLE'), undefined, 'a pair without a real fit has no entry')
+  const few = spreadSignal(observed, runs(SPREAD_SIGNAL_MIN_RUNS - 1, 0.013))
+  assert.equal(find(few, 'MIDDLE', 'MIDDLE')!.separates, false, 'too few runs cannot reach p ≤ 0.01')
+  const beaten = spreadSignal(observed, [...runs(SPREAD_SIGNAL_MIN_RUNS, 0.013), new Map([[MID, 0.02]])])
+  assert.equal(find(beaten, 'MIDDLE', 'MIDDLE')!.separates, false, 'one shuffled run above the real value fails the pair')
 })
 
-test('published lane spreads keep per-champion values only in roles that separate champions', () => {
+test('published spreads keep per-champion values only for role pairs that separate champions', () => {
   const random = seededRandom(31)
   const matches = Array.from({ length: 3000 }, (_, game): ChampionMatch => {
     const winnerTeamId = random() < 0.5 ? 100 as const : 200 as const
@@ -520,7 +525,13 @@ test('published lane spreads keep per-champion values only in roles that separat
   const estimatedRoles = [...new Set(analysis.matchupSpread.filter(s => s.status === 'estimated' && s.otherRole === s.role).map(s => s.role))]
   assert.ok(estimatedRoles.length >= 2, 'the demo needs two roles with estimated lane spreads')
   const [passing, failing] = estimatedRoles as [Role, Role]
-  const validation = { laneSignal: ROLES.map(role => ({ role, observedTypical: 0.01, nullTypicalMax: 0.005, nullTypicalMean: 0.004, runs: LANE_SIGNAL_MIN_RUNS, runsAtOrAbove: role === passing ? 0 : 50, separates: role === passing })) } as unknown as PublishedValidation
+  // The passing role and one of its cross-role pairs pass; every other pair fails.
+  const crossPassing = ROLES.find(role => role !== passing && analysis.matchupSpread.some(s => s.role === passing && s.otherRole === role && s.status === 'estimated'))!
+  const passes = (role: Role, otherRole: Role) => role === passing && (otherRole === passing || otherRole === crossPassing)
+  const spreadSignal = ROLES.flatMap(role => ROLES.map(otherRole => ({
+    role, otherRole, observedTypical: 0.01, nullTypicalMax: 0.005, nullTypicalMean: 0.004, runs: SPREAD_SIGNAL_MIN_RUNS, runsAtOrAbove: passes(role, otherRole) ? 0 : 50, separates: passes(role, otherRole),
+  })))
+  const validation = { spreadSignal } as unknown as PublishedValidation
   const { index, details } = buildPublishedArtifacts({ analysis, champions: {}, caveat: '', samplingFrame: null, minRoleGames: 1, validation, generatedAt: '2026-12-09T00:00:00.000Z' })
 
   const lane = (role: Role) => [...details.values()].flatMap(d => d.roles.filter(r => r.role === role).flatMap(r => r.matchupSpread.filter(s => s.otherRole === role)))
@@ -532,6 +543,8 @@ test('published lane spreads keep per-champion values only in roles that separat
   assert.ok(rows(passing).some(r => r.blindPick.status === 'estimated' && r.blindPick.spread !== null))
   assert.equal(index.roles.find(r => r.role === failing)!.laneSpread!.separatesChampions, false)
   assert.equal(index.roles.find(r => r.role === passing)!.laneSpread!.separatesChampions, true)
-  const crossRole = [...details.values()].flatMap(d => d.roles.filter(r => r.role === failing).flatMap(r => r.matchupSpread.filter(s => s.otherRole !== failing)))
-  assert.ok(crossRole.every(s => s.status !== 'role-only'), 'cross-role spreads are not withheld')
+  const crossRole = (role: Role) => [...details.values()].flatMap(d => d.roles.filter(r => r.role === role).flatMap(r => r.matchupSpread.filter(s => s.otherRole !== role)))
+  assert.deepEqual(crossRole(failing), [], 'a failing pair publishes no row against another enemy role')
+  assert.ok(crossRole(passing).length > 0 && crossRole(passing).every(s => s.otherRole === crossPassing), 'only the passing cross-role pair keeps its rows')
+  assert.ok(crossRole(passing).some(s => s.status === 'estimated' && s.faced !== null))
 })

@@ -539,6 +539,9 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
       coverage: { ...coverage, distinctPlayerKeys: table.players },
       playerCorrelation: inference.playerCorrelation,
       side: inference.side,
+      lanePriorSd: inference.groups
+        .filter(group => group.relation === 'enemy' && group.roleA === group.roleB)
+        .map(group => ({ role: group.roleA, tau: Array.from(group.posterior.tau), weight: Array.from(group.posterior.weight) })),
       championRoles,
       enemyMatchups,
       allySynergies,

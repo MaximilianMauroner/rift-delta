@@ -50,6 +50,11 @@ function matchesPairScope(
  * Says so when a kind of pair carried no out-of-sample signal in the time-split check: the slope's
  * 95% interval reaches zero.
  */
+function listRoles(roles: readonly Role[]): string {
+  const labels = roles.map(role => ROLE_LABELS[role])
+  return labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}` : labels[0] ?? ''
+}
+
 function noSignalNote(slope: PublishedSlope | undefined, kind: string): string | null {
   if (!slope || slope.slope === null || slope.se === null || slope.slope - 1.96 * slope.se > 0) return null
   return `${kind} estimates show no out-of-sample signal yet. Fitted on the first half of the games, they did not predict the second half (calibration slope ${slope.slope.toFixed(2)} ± ${(1.96 * slope.se).toFixed(2)}, where 1 is calibrated and 0 is no signal). Read them as a description of this sample, not as a forecast.`
@@ -440,6 +445,11 @@ export function ChampionDetailView({
   const bp = summary.blindPick
   const bpInterval = bp.status === 'estimated' && bp.spread !== null ? bp.spread95 : null
   const laneSpread = index.roles.find(r => r.role === activeRole)?.laneSpread ?? null
+  // The lane row always shows; a row against another enemy role shows only when its role pair passes the shuffled-run test.
+  const spreadRoles = CHAMPION_ROLES.filter(otherRole => otherRole === activeRole || roleDetail.matchupSpread.some(w => w.otherRole === otherRole))
+  const hiddenCrossRoles = (index.meta.validation?.spreadSignal ?? [])
+    .filter(s => s.role === activeRole && s.otherRole !== activeRole && !s.separates)
+    .map(s => s.otherRole)
   const roleOnly = bp.status === 'role-only' && laneSpread !== null
   const minCellGames = index.meta.thresholds.minCellGames
   const validation = index.meta.validation
@@ -558,7 +568,7 @@ export function ChampionDetailView({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {CHAMPION_ROLES.map(otherRole => {
+                {spreadRoles.map(otherRole => {
                   const row = roleDetail.matchupSpread.find(w => w.otherRole === otherRole)
                   const faced = row?.status === 'estimated' ? row.faced : null
                   return (
@@ -601,7 +611,12 @@ export function ChampionDetailView({
                 {laneSpread.separatesChampions ? <>
                   {bp.dataWeight !== null ? ` This champion's own games carry ${formatPct(bp.dataWeight, 0)} of its estimate; the rest comes from that role average.` : ''}
                   {laneSpread.rankCorrelation !== null ? ` Weighting opponents by pick rate instead of by games faced gives a rank correlation of ${laneSpread.rankCorrelation.toFixed(2)} with the faced order; the page uses the faced order.` : ''}
-                </> : ` The data cannot yet separate champions in ${ROLE_LABELS[activeRole]}: with match winners shuffled at random, the same method gives a typical spread about as large. So the lane row shows no value for this champion. The other rows are not tested this way.`}
+                </> : ` The data cannot yet separate champions in ${ROLE_LABELS[activeRole]}: with match winners shuffled at random, the same method gives a typical spread about as large. So the lane row shows no value for this champion.`}
+              </p>
+            ) : null}
+            {hiddenCrossRoles.length > 0 ? (
+              <p className="ch-section-say">
+                No row against {listRoles(hiddenCrossRoles)}. For {ROLE_LABELS[activeRole]} against {hiddenCrossRoles.length === 1 ? 'that role' : 'those roles'}, the typical spread is not above every run with shuffled match winners, so the data cannot yet separate champions there.
               </p>
             ) : null}
             <KeyNote>{index.meta.methods.blindPick}</KeyNote>

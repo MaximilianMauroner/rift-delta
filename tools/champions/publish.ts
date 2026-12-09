@@ -7,6 +7,7 @@ import { createChampionAccumulator, DEFAULT_PRIOR_MIN_GAMES, type MatchTable } f
 import {
   CHAMPION_ROLES,
   PUBLISHED_CHAMPIONS_VERSION,
+  ROLE_LABELS,
   roleIndex,
   type PublishedBlindPickSummary,
   type PublishedChampionCatalogEntry,
@@ -41,7 +42,8 @@ import {
   type NormalizedStreamMatchLine,
   type NormalizedStreamMeta,
 } from './convert-archive.ts'
-import { LANE_SIGNAL_MIN_RUNS, validateInference } from '../../src/domains/champions/validation.ts'
+import { SPREAD_SIGNAL_MIN_RUNS, spreadPairKey, validateInference } from '../../src/domains/champions/validation.ts'
+import { coverageFloor } from '../../src/domains/champions/coverage.ts'
 
 export interface PublishChampionsOptions {
   archiveDir?: string
@@ -84,8 +86,8 @@ export interface PublishChampionsResult {
   validation: PublishedValidation | null
 }
 
-/** Enough shuffled runs for the lane-signal rule; the other null checks reuse them. */
-export const DEFAULT_VALIDATION_PERMUTATIONS = LANE_SIGNAL_MIN_RUNS
+/** Enough shuffled runs for the spread-signal rule; the other null checks reuse them. */
+export const DEFAULT_VALIDATION_PERMUTATIONS = SPREAD_SIGNAL_MIN_RUNS
 const VALIDATION_SEED = 20_261_208
 
 const r5 = (n: number): number => Math.round(n * 100_000) / 100_000
@@ -174,11 +176,16 @@ function byShrunkDescending(a: PublishedSupportedCell, b: PublishedSupportedCell
 }
 
 /**
- * A lane spread whose role fails the lane-signal rule loses its per-champion estimates: the page
- * cannot show or rank what the data cannot separate.
+ * Per-champion spreads show only for role pairs that pass the spread-signal rule: the page cannot
+ * show or rank what the data cannot separate. In a failing role, the lane row keeps its opponent
+ * counts with status `role-only` so the page can show the role's typical spread; a row against
+ * another enemy role is left out.
  */
-function withheldLane(spread: PublishedMatchupSpread): PublishedMatchupSpread {
-  return spread.status === 'estimated' ? { ...spread, status: 'role-only', faced: null, meta: null } : spread
+function publishedSpread(spread: MatchupSpread, separates: ReadonlySet<string>): PublishedMatchupSpread | null {
+  const rounded = roundSpread(spread)
+  if (separates.has(spreadPairKey(spread.role, spread.otherRole))) return rounded
+  if (spread.otherRole !== spread.role) return null
+  return rounded.status === 'estimated' ? { ...rounded, status: 'role-only', faced: null, meta: null } : rounded
 }
 
 function blindPickSummary(lane: PublishedMatchupSpread | undefined, minCellGames: number): PublishedBlindPickSummary {
@@ -282,12 +289,17 @@ export function buildPublishedArtifacts(params: {
     roleAppearances.set(row.role, (roleAppearances.get(row.role) ?? 0) + row.appearances)
   }
 
-  const separates = new Set((validation?.laneSignal ?? []).filter(s => s.separates).map(s => s.role))
+  const separates = new Set((validation?.spreadSignal ?? []).filter(s => s.separates).map(s => spreadPairKey(s.role, s.otherRole)))
   const spreadByKey = new Map<string, PublishedMatchupSpread[]>()
   for (const spread of analysis.matchupSpread) {
-    const rounded = roundSpread(spread)
-    listPush(spreadByKey, keyOf(spread.role, spread.championId), spread.otherRole === spread.role && !separates.has(spread.role) ? withheldLane(rounded) : rounded)
+    const published = publishedSpread(spread, separates)
+    if (published) listPush(spreadByKey, keyOf(spread.role, spread.championId), published)
   }
+
+  const floor = coverageFloor(analysis.lanePriorSd.map(({ role, tau, weight }) => ({ role, prior: { tau, weight } })))
+  const poolCoverage = { ...floor, byRole: floor.byRole.map(r => ({ ...r, worstFalseCoverRate: r5(r.worstFalseCoverRate) })) }
+  const pp = (value: number) => `${Math.round(value * 100)} pp`
+  const deciding = floor.byRole.filter(r => r.minDataWeight === floor.minDataWeight).map(r => ROLE_LABELS[r.role]).join(' and ')
 
   const damageByKey = new Map<string, DamageComposition>()
   for (const d of analysis.damageComposition) {
@@ -408,7 +420,7 @@ export function buildPublishedArtifacts(params: {
             faced: { typical: r5(lane.faced.typical), typical95: [r5(lane.faced.typical95[0]), r5(lane.faced.typical95[1])] },
             meta: { typical: r5(lane.meta.typical), typical95: [r5(lane.meta.typical95[0]), r5(lane.meta.typical95[1])] },
             rankCorrelation: r5Nullable(lane.rankCorrelation),
-            separatesChampions: separates.has(role),
+            separatesChampions: separates.has(spreadPairKey(role, role)),
           }
         : null,
     }
@@ -441,7 +453,8 @@ export function buildPublishedArtifacts(params: {
         association: `Observed win rate minus the expected rate (${analysis.methods.baseline}) The raw value includes sampling noise. Lists and sorting use the shrunken value. Pairs below ${minCellGames} games show as "Not enough data".`,
         shrinkage: analysis.methods.shrinkage,
         clustering: analysis.methods.clustering,
-        blindPick: `${analysis.methods.matchupSpread} Per-champion values and ranks show only in roles whose typical lane spread is above the same fit on every one of at least ${LANE_SIGNAL_MIN_RUNS} runs with shuffled match winners (p ≤ 0.01 per role). In other roles the page shows the role's typical spread only, because the data cannot yet separate champions there.`,
+        blindPick: `${analysis.methods.matchupSpread} Per-champion values and ranks show only in roles whose typical lane spread is above the same fit on every one of at least ${SPREAD_SIGNAL_MIN_RUNS} runs with shuffled match winners (p ≤ 0.01 per role). In other roles the page shows the role's typical spread only, because the data cannot yet separate champions there. A champion page shows its spread against another enemy role only when that role pair passes the same test (p ≤ 0.01 per pair).`,
+        poolCoverage: `A pool champion covers a lane opponent when its shrunken 95% interval against it is above −${pp(floor.margin)} and the pair's own games carry at least ${Math.round(floor.minDataWeight * 100)}% of the estimate. That share is set from this build's fitted lane priors: it is the lowest share, in steps of ${Math.round(floor.weightStep * 100)}%, from which a pair whose true result is −${pp(floor.counter)} would be called covered less than ${Math.round(floor.maxFalseCoverRate * 100)}% of the time, in every role. In this build ${deciding} sets it.`,
         damage: 'Final champion damage dealt (physical / magic / true) in games with damage telemetry. The bar is damage-volume-weighted: summed damage by type over summed total, so long, high-damage games weigh more. The per-game mean share weighs each game equally. Final totals do not measure DPS or scaling.',
         duration: `${analysis.methods.duration} Completed duration is outcome-dependent selection and is NOT evidence of champion scaling or power growth. Games under ${SHORT_GAME_SECONDS / 60} minutes (mostly surrenders) stay in the data; the validation report shows how much they move the results.`,
         durationWindows: analysis.methods.durationWindows,
@@ -449,6 +462,7 @@ export function buildPublishedArtifacts(params: {
       coverage: analysis.coverage,
       playerCorrelation: r5(analysis.playerCorrelation),
       side: { redWinShare: r5(analysis.side.redWinShare), logOdds: r5(analysis.side.logOdds) },
+      poolCoverage,
       validation,
     },
     champions,

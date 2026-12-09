@@ -34,7 +34,7 @@ export function RoleTierTable({
   const laneSpread = roleSummary?.laneSpread ?? null
   // Per-champion blind-pick values and ranks show only in roles whose lane spread separates champions.
   const separates = laneSpread?.separatesChampions ?? false
-  const laneSignal = index.meta.validation?.laneSignal.find(s => s.role === role) ?? null
+  const laneSignal = index.meta.validation?.spreadSignal.find(s => s.role === role && s.otherRole === role) ?? null
   const activeSort: TierSortKey = sortKey === 'blindRisk' && !separates ? 'games' : sortKey
   const activeDir = activeSort === sortKey ? sortDir : 'desc'
   const patch = index.meta.scope.patch

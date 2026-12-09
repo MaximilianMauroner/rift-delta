@@ -6,6 +6,7 @@ import {
   CHAMPION_ROLES,
   type PublishedChampionDetail,
   type PublishedChampionsIndex,
+  type PublishedPoolCoverage,
   type PublishedSupportedCell,
   type PublishedTierRow,
 } from './published.ts'
@@ -29,19 +30,6 @@ export const POOL_REPORT_DEFAULTS = {
   concentrationThreshold: 0.8,
   /** A pool champion needs at least this many personal games in the role. */
   minPoolGames: 2,
-  /**
-   * Non-inferiority margin for coverage: an opponent is covered when a pool champion's shrunken 95%
-   * interval against it sits wholly above −coverageMargin.
-   */
-  coverageMargin: 0.02,
-  /**
-   * A covering cell's own games must carry at least this share of its shrunken estimate. Without
-   * it, a narrow role prior alone puts the interval above −coverageMargin: in Support (prior SD
-   * about 0.6 pp) a cell with no games at all would count as covered. 0.3 is the smallest weight at
-   * which a true 5 pp counter is called covered at most 5% of the time under every role's fitted
-   * prior on the patch 16.23 EUW sample.
-   */
-  minCoverageDataWeight: 0.3,
 }
 
 export type PoolReportOptions = Partial<typeof POOL_REPORT_DEFAULTS> & {
@@ -71,10 +59,11 @@ export type PopulationChampionEvidence =
   | { status: 'supported' | 'insufficient'; row: PublishedTierRow }
 
 /**
- * Coverage of one common lane opponent by the pool, judged on shrunken associations.
+ * Coverage of one common lane opponent by the pool, judged on shrunken associations under the
+ * aggregate's rule (PublishedPoolCoverage).
  * - `covered`: positive evidence. A pool champion's shrunken 95% interval against the opponent sits
- *   wholly above −coverageMargin, and the cell's own games carry at least minCoverageDataWeight of
- *   the estimate, so the cell's data, not the role prior, rule out that it is more than the margin behind.
+ *   wholly above −margin, and the cell's own games carry at least minDataWeight of the estimate, so
+ *   the cell's data, not the role prior, rule out that it is more than the margin behind.
  * - `unclear`: supported cells exist, but none meets that rule and not every one is clearly behind.
  * - `behind`: every supported pool cell is clearly below the expected rate (interval below zero).
  * - `thin`: pool champions met this opponent, but every cell is below the cell threshold.
@@ -150,10 +139,8 @@ export interface PopulationContext {
   rankLabel: string | null
   games: number
   minCellGames: number
-  /** Non-inferiority margin of the covered status, as a probability. */
-  coverageMargin: number
-  /** Minimum share of a covering cell's estimate that its own games must carry. */
-  minCoverageDataWeight: number
+  /** The covered rule of this aggregate. */
+  coverage: PublishedPoolCoverage
   notes: string[]
 }
 
@@ -188,7 +175,7 @@ export function buildPoolReport(
   }
 
   const personalRoles = personalRoleResults(history, settings.concentrationThreshold, settings.minPoolGames)
-  const coverageRule: CoverageRule = { margin: settings.coverageMargin, minDataWeight: settings.minCoverageDataWeight }
+  const coverageRule = index.meta.poolCoverage
   const roles = personalRoles.map((personal): RolePoolReport => {
     const role = personal.role
     const byId = new Map(personal.champions.map(champion => [champion.championId, champion]))
@@ -284,7 +271,7 @@ export function buildPoolReport(
       patches: [...new Set(history.matches.map(match => match.patch))].sort(comparePatch),
       unknownRoleGames: own.filter(p => p.role === null).length,
     },
-    population: populationContext(history, index, coverageRule),
+    population: populationContext(history, index),
     roles,
     missingDetails: [...missing].sort((a, b) => a - b),
   }
@@ -403,13 +390,10 @@ function compareEstimates(a: MatchupEstimate, b: MatchupEstimate): number {
   return b.shrunk95[0] - a.shrunk95[0] || b.shrunkAssociation - a.shrunkAssociation || b.distinctGames - a.distinctGames
 }
 
-export interface CoverageRule {
-  margin: number
-  minDataWeight: number
-}
+type CoverageRule = Pick<PublishedPoolCoverage, 'margin' | 'minDataWeight'>
 
 /** The non-inferiority rule of the covered status: interval above −margin, carried by the cell's own games. */
-export function coversOpponent(estimate: MatchupEstimate, rule: CoverageRule): boolean {
+function coversOpponent(estimate: MatchupEstimate, rule: CoverageRule): boolean {
   return estimate.shrunk95[0] > -rule.margin && estimate.dataWeight >= rule.minDataWeight
 }
 
@@ -422,7 +406,7 @@ function compareMatchupCells(a: PoolMatchupCell, b: PoolMatchupCell, rule: Cover
   return b.distinctGames - a.distinctGames || a.poolChampionId - b.poolChampionId
 }
 
-export function coverageStatus(cells: readonly PoolMatchupCell[], rule: CoverageRule): OpponentCoverageStatus {
+function coverageStatus(cells: readonly PoolMatchupCell[], rule: CoverageRule): OpponentCoverageStatus {
   if (cells.length === 0) return 'unknown'
   const supported = cells.filter(cell => cell.supported)
   if (supported.length === 0) return 'thin'
@@ -430,7 +414,7 @@ export function coverageStatus(cells: readonly PoolMatchupCell[], rule: Coverage
   return supported.every(cell => cell.evidence === 'below') ? 'behind' : 'unclear'
 }
 
-function populationContext(history: PersonalHistory, index: PublishedChampionsIndex, rule: CoverageRule): PopulationContext {
+function populationContext(history: PersonalHistory, index: PublishedChampionsIndex): PopulationContext {
   const { scope, coverage, source } = index.meta
   const rankLabel = scope.rankSnapshotLabel ?? null
   const population = source.samplingFrame?.label ?? `${scope.platform}${rankLabel ? ` ${rankLabel}` : ''} sample`
@@ -447,7 +431,7 @@ function populationContext(history: PersonalHistory, index: PublishedChampionsIn
   if (patches.size > 0 && (patches.size > 1 || !patches.has(scope.patch))) {
     notes.push(`Personal games span patch ${[...patches].sort(comparePatch).join(', ')}; population estimates are from patch ${scope.patch} only.`)
   }
-  return { label, platform: scope.platform, patch: scope.patch, rankLabel, games: coverage.distinctGames, minCellGames: index.meta.thresholds.minCellGames, coverageMargin: rule.margin, minCoverageDataWeight: rule.minDataWeight, notes }
+  return { label, platform: scope.platform, patch: scope.patch, rankLabel, games: coverage.distinctGames, minCellGames: index.meta.thresholds.minCellGames, coverage: index.meta.poolCoverage, notes }
 }
 
 function comparePatch(a: string, b: string): number {
