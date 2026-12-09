@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-DATASET_SCHEMA_VERSION = "rift-delta-dataset-v4"
+DATASET_SCHEMA_VERSION = "rift-delta-dataset-v5"
 SUMMONERS_RIFT_MAP_MAX = 14870.0
 PROB_EPS = 1e-15
 MINUTE_SHIFT = 15.0
@@ -52,10 +52,32 @@ SCALAR_FIELDS = (
     "heraldBlue", "heraldRed", "heraldDiff", "baronBlue", "baronRed", "baronDiff", "elderBlue",
     "elderRed", "elderDiff", "wardPlacedDiff", "wardKilledDiff",
 )
+# What is active at the frame timestamp (tools/analytics/live-state.ts): pairs swap under the team
+# swap, soul types change sign.
+LIVE_SWAPPED_PAIRS = (
+    ("deadBlue", "deadRed"), ("respawnSecondsBlue", "respawnSecondsRed"),
+    ("baronBuffPlayersBlue", "baronBuffPlayersRed"), ("baronBuffSecondsBlue", "baronBuffSecondsRed"),
+    ("elderBuffPlayersBlue", "elderBuffPlayersRed"), ("elderBuffSecondsBlue", "elderBuffSecondsRed"),
+    ("heraldEyeBlue", "heraldEyeRed"), ("heraldSummonedBlue", "heraldSummonedRed"),
+    ("inhibRespawnSecondsBlue", "inhibRespawnSecondsRed"), ("objectiveBountyBlue", "objectiveBountyRed"),
+)
+LIVE_NEGATED = ("soulInfernal", "soulOcean", "soulMountain", "soulCloud", "soulHextech", "soulChemtech")
+V4_SCALAR_FIELDS = (
+    "teamXpDiff", "goldDiffShare", "xpDiffShare",
+    *(name for pair in LIVE_SWAPPED_PAIRS for name in pair), *LIVE_NEGATED,
+)
 FEATURE_NAMES = [
     *(f"roles.{role}.{field}" for role in ROLE_ORDER for field in ROLE_FIELDS),
     *SCALAR_FIELDS,
+    *V4_SCALAR_FIELDS,
 ]
+# The round-2 model's inputs: every feature before the live state and normalized leads.
+ROUND2_FEATURES = tuple(FEATURE_NAMES[:len(FEATURE_NAMES) - len(V4_SCALAR_FIELDS)])
+# Per-player benchmark block (not a V feature): blue TOP..UTILITY then red, PER_PLAYER_FIELDS each,
+# then PER_TEAM_FIELDS as (blue, red) pairs.
+PER_PLAYER_FIELDS = ("level", "totalGold", "kills", "deaths", "assists", "damageDealt", "damageTaken", "x", "y")
+PER_TEAM_FIELDS = ("voidgrubs", "dragons", "barons", "turrets", "inhibitors")
+PLAYER_BLOCK_WIDTH = 2 * len(ROLE_ORDER) * len(PER_PLAYER_FIELDS) + 2 * len(PER_TEAM_FIELDS)
 FEATURE_INDEX = {name: index for index, name in enumerate(FEATURE_NAMES)}
 CENTROID_FIELDS = ("blueMeanX", "blueMeanY", "redMeanX", "redMeanY")
 
@@ -65,7 +87,7 @@ _NEGATED_SCALARS = (
     "carryVsSupportGoldLeadDiff", "meanDistanceToEnemyNexusDiff", "platesTakenDiff", "outerTurretsDiff",
     "innerTurretsDiff", "inhibTurretsDiff", "nexusTurretsDiff", "inhibsDownDiff", "dragonKillsDiff",
     "soulPointsDiff", "voidgrubsDiff", "heraldDiff", "baronDiff", "elderDiff", "wardPlacedDiff",
-    "wardKilledDiff", "soulOwner",
+    "wardKilledDiff", "soulOwner", "teamXpDiff", "goldDiffShare", "xpDiffShare", *LIVE_NEGATED,
 )
 _SWAPPED_PAIRS = (
     ("dragonPitBlueCount", "dragonPitRedCount"), ("baronPitBlueCount", "baronPitRedCount"),
@@ -74,7 +96,7 @@ _SWAPPED_PAIRS = (
     ("inhibTurretsBlue", "inhibTurretsRed"), ("nexusTurretsBlue", "nexusTurretsRed"),
     ("inhibsDownBlue", "inhibsDownRed"), ("dragonKillsBlue", "dragonKillsRed"),
     ("soulPointsBlue", "soulPointsRed"), ("voidgrubsBlue", "voidgrubsRed"), ("heraldBlue", "heraldRed"),
-    ("baronBlue", "baronRed"), ("elderBlue", "elderRed"),
+    ("baronBlue", "baronRed"), ("elderBlue", "elderRed"), *LIVE_SWAPPED_PAIRS,
 )
 
 
@@ -97,7 +119,8 @@ _SWAP_PERMUTATION, _SWAP_SIGN = _swap_plan()
 
 @dataclass
 class FrameTable:
-    """Blue-perspective minute frames; `match` indexes `match_ids`."""
+    """Blue-perspective minute frames; `match` indexes `match_ids`. `players` is the per-player
+    benchmark block (PLAYER_BLOCK_WIDTH columns), memory-mapped from disk."""
 
     x: np.ndarray
     y: np.ndarray
@@ -108,6 +131,7 @@ class FrameTable:
     created: np.ndarray
     match_ids: list[str]
     manifest: dict
+    players: np.ndarray | None = None
 
     def rows(self, *splits: str) -> np.ndarray:
         codes = [SPLITS.index(name) for name in splits]
@@ -128,7 +152,8 @@ def load_frames(dataset_dir: Path, cache_dir: Path | None = None) -> FrameTable:
     manifest = read_manifest(dataset_dir)
     digest = manifest["files"]["minuteFramesSha256"]
     cache = (cache_dir or dataset_dir) / f"frames-{digest[:16]}.npz"
-    if cache.exists():
+    players = (cache_dir or dataset_dir) / f"players-{digest[:16]}.npy"
+    if cache.exists() and players.exists():
         stored = np.load(cache, allow_pickle=False)
         table = FrameTable(
             x=stored["x"], y=stored["y"], minute=stored["minute"], split=stored["split"], match=stored["match"],
@@ -136,9 +161,10 @@ def load_frames(dataset_dir: Path, cache_dir: Path | None = None) -> FrameTable:
             match_ids=[str(value) for value in stored["match_ids"]], manifest=manifest,
         )
     else:
-        table = _read_frames(dataset_dir, manifest)
+        table = _read_frames(dataset_dir, manifest, players)
         np.savez(cache, x=table.x, y=table.y, minute=table.minute, split=table.split, match=table.match,
                  frame_ms=table.frame_ms, created=table.created, match_ids=np.asarray(table.match_ids))
+    table.players = np.load(players, mmap_mode="r")
     centroids = table.x[:, [FEATURE_INDEX[name] for name in CENTROID_FIELDS]]
     if not np.array_equal(centroids, np.round(centroids)):
         raise SystemExit("Team centroids must be whole map units so the side swap is exact; "
@@ -146,10 +172,12 @@ def load_frames(dataset_dir: Path, cache_dir: Path | None = None) -> FrameTable:
     return table
 
 
-def _read_frames(dataset_dir: Path, manifest: dict) -> FrameTable:
+def _read_frames(dataset_dir: Path, manifest: dict, players_path: Path) -> FrameTable:
     count = int(manifest["frameCount"])
     width = len(FEATURE_NAMES)
     x = np.empty((count, width), dtype=np.float32)
+    partial = players_path.with_suffix(".partial.npy")
+    players = np.lib.format.open_memmap(partial, mode="w+", dtype=np.float32, shape=(count, PLAYER_BLOCK_WIDTH))
     y = np.empty(count, dtype=np.int8)
     minute = np.empty(count, dtype=np.int16)
     split = np.empty(count, dtype=np.int8)
@@ -169,6 +197,7 @@ def _read_frames(dataset_dir: Path, manifest: dict) -> FrameTable:
             if not (_finite(duration) and duration > 0) or not (_finite(frame.get("frameTimestampMs")) and frame["frameTimestampMs"] >= 0):
                 raise SystemExit(f"Minute frame {frame.get('matchId')}:{frame.get('minute')} fails the dataset schema")
             x[row] = vectorize(frame)
+            players[row] = player_block(frame)
             y[row] = int(frame["y"])
             minute[row] = frame["minute"]
             split[row] = split_codes[frame["split"]]
@@ -182,6 +211,9 @@ def _read_frames(dataset_dir: Path, manifest: dict) -> FrameTable:
             row += 1
     if row != count:
         raise SystemExit(f"Manifest frameCount {count} does not match {row} frames on disk")
+    players.flush()
+    del players
+    partial.rename(players_path)
     return FrameTable(x=x, y=y, minute=minute, split=split, match=match, frame_ms=frame_ms, created=created,
                       match_ids=match_ids, manifest=manifest)
 
@@ -194,7 +226,15 @@ def read_contexts(dataset_dir: Path) -> list[dict]:
 def vectorize(frame: dict) -> list[float]:
     roles = frame.get("roles") or {}
     values = [_number((roles.get(role) or {}).get(field)) for role in ROLE_ORDER for field in ROLE_FIELDS]
-    values.extend(_number(frame.get(field)) for field in SCALAR_FIELDS)
+    values.extend(_number(frame.get(field)) for field in (*SCALAR_FIELDS, *V4_SCALAR_FIELDS))
+    return values
+
+
+def player_block(frame: dict) -> list[float]:
+    values = [_number(value) for value in (frame.get("perPlayer") or [])] + [_number(value) for value in (frame.get("perTeam") or [])]
+    if len(values) != PLAYER_BLOCK_WIDTH:
+        raise SystemExit(f"Minute frame {frame.get('matchId')}:{frame.get('minute')} has a per-player block of "
+                         f"{len(values)} values, not {PLAYER_BLOCK_WIDTH}")
     return values
 
 

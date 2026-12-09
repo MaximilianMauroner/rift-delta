@@ -12,6 +12,7 @@ import {
   type StateModelArtifact,
   type StateModelEvaluationReceipt,
 } from "./dataset-schema.ts";
+import { LIVE_STATE_FIELDS } from "./live-state.ts";
 import {
   applySmoothMinuteCalibrator,
   evaluateCalibrationSlices,
@@ -108,6 +109,10 @@ const SCALAR_FIELDS = [
   "elderDiff",
   "wardPlacedDiff",
   "wardKilledDiff",
+  "teamXpDiff",
+  "goldDiffShare",
+  "xpDiffShare",
+  ...LIVE_STATE_FIELDS,
 ] as const;
 
 export const MINUTE_STATE_FEATURE_NAMES: string[] = [
@@ -318,6 +323,13 @@ function assertRegularizedLogisticScorer(
   if (artifact.weights.length !== artifact.featureNames.length) {
     throw new Error(
       `State model weights length ${artifact.weights.length} does not match featureNames length ${artifact.featureNames.length}`,
+    );
+  }
+  const mismatch = MINUTE_STATE_FEATURE_NAMES.findIndex((name, index) => artifact.featureNames[index] !== name);
+  if (mismatch >= 0 || artifact.featureNames.length !== MINUTE_STATE_FEATURE_NAMES.length) {
+    throw new Error(
+      `State model featureNames differ from MINUTE_STATE_FEATURE_NAMES at index ${mismatch >= 0 ? mismatch : MINUTE_STATE_FEATURE_NAMES.length}; `
+      + "retrain it, or keep state_frames.py FEATURE_NAMES and train-state-model.ts SCALAR_FIELDS in the same order",
     );
   }
 }

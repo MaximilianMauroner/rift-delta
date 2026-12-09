@@ -38,6 +38,7 @@ import {
   type StateModelArtifact,
   type TreatmentArm,
 } from "../../tools/analytics/dataset-schema.ts";
+import { LIVE_STATE_FIELDS, type LiveStateFeatures } from "../../tools/analytics/live-state.ts";
 import { ROLE_ORDER, type RoleDiff } from "../../tools/analytics/state-features.ts";
 import { MINUTE_STATE_FEATURE_NAMES, scoreStateModel } from "../../tools/analytics/train-state-model.ts";
 import {
@@ -669,7 +670,7 @@ describe("extracted evaluation inputs", () => {
         [YUNARA_FORK],
         evalOptions,
       ),
-    ).rejects.toThrow(/rift-delta-dataset-v1.*incompatible with rift-delta-dataset-v4/);
+    ).rejects.toThrow(new RegExp(`rift-delta-dataset-v1.*incompatible with ${DATASET_SCHEMA_VERSION}`));
 
     const zeroDurationFrames = [
       extractedFrame({ matchId: "m1", minute: 10, split: "test", gameDurationMinutes: 0 }),
@@ -843,6 +844,12 @@ function extractedFrame(
     elderDiff: 0,
     wardPlacedDiff: 0,
     wardKilledDiff: 0,
+    teamXpDiff: 0,
+    goldDiffShare: 0,
+    xpDiffShare: 0,
+    ...(Object.fromEntries(LIVE_STATE_FIELDS.map((field) => [field, 0])) as unknown as LiveStateFeatures),
+    perPlayer: [],
+    perTeam: [],
     patch: "16.23",
     gameCreation: 1,
     observedLobbyRank: emptyObservedLobbyRank(),

@@ -9,8 +9,8 @@ import type {
 import type { SamplingRegime } from "../../scripts/dps/ingestion/seed-sampling.ts";
 import type { CollectorSamplingRegime, SamplingMix } from "../collect/sample-labels.ts";
 
-export const DATASET_SCHEMA_VERSION = "rift-delta-dataset-v4";
-export const DATASET_EXTRACTOR_VERSION = "archive-dataset-extractor-v3";
+export const DATASET_SCHEMA_VERSION = "rift-delta-dataset-v5";
+export const DATASET_EXTRACTOR_VERSION = "archive-dataset-extractor-v4";
 export const STATE_MODEL_ARTIFACT_VERSION = "state-model-v2";
 
 export type DatasetSplit = "train" | "calibrate" | "test" | "out_of_patch";

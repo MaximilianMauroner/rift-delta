@@ -1,9 +1,10 @@
+import { spawn } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
 import { once } from "node:events";
-import { createWriteStream, type WriteStream } from "node:fs";
-import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream, type WriteStream } from "node:fs";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
 import {
   auditDecisionOpportunities,
@@ -326,94 +327,163 @@ export async function extractDatasetFromSource(
     labels: resources.sampleLabels ?? new Map(),
     excludeRegimes,
   });
+  const { samplingMix, targetPatch, splits, matchCountsBySplit, ordered } = planSplits(planned, options);
+  const playerMatches = forks.length > 0 ? playerHistories(planned) : new Map<string, PlayerMatch[]>();
+
+  const outputs = datasetOutputs(options.outDir);
+  if (options.outDir) await mkdir(options.outDir, { recursive: true });
+  const tally = emptyTally();
+  try {
+    await extractOrdered(source, ordered, 0, splits, { items, forks, rankSnapshots, playerMatches }, outputs, tally, options);
+  } catch (error) {
+    await Promise.allSettled(Object.values(outputs).map((output) => output.abort()));
+    throw error;
+  }
+  return writeManifest(options, {
+    targetPatch,
+    matchCountsBySplit,
+    skippedArchives,
+    tally,
+    rankSnapshots,
+    files: {
+      minuteFramesSha256: await outputs.frames.close(),
+      decisionCheckpointsSha256: await outputs.checkpoints.close(),
+      matchContextSha256: await outputs.contexts.close(),
+    },
+    sampling: { labelsDir: resources.sampleLabelsDir ?? null, excludedRegimes: [...excludeRegimes].sort(), mix: samplingMix },
+  });
+}
+
+function planSplits(planned: readonly PlannedMatch[], options: ExtractDatasetOptions) {
   const samplingMix = emptySamplingMix();
   for (const match of planned) countSample(samplingMix, { regime: match.samplingRegime, tier: match.sampleTier });
   const targetPatch = options.patch ?? options.targetPatch ?? majorityPatch(planned);
   const splits = assignTimeForwardMatchSplits(planned, { ...options, targetPatch });
   const matchCountsBySplit = emptySplitCounts();
   for (const split of splits.values()) matchCountsBySplit[split] += 1;
-  const playerMatches = forks.length > 0 ? playerHistories(planned) : new Map<string, PlayerMatch[]>();
-
-  const outputs = {
-    frames: new NdjsonOutput(options.outDir, OUTPUT_FILES.frames),
-    checkpoints: new NdjsonOutput(options.outDir, OUTPUT_FILES.checkpoints),
-    contexts: new NdjsonOutput(options.outDir, OUTPUT_FILES.contexts),
-  };
-  if (options.outDir) await mkdir(options.outDir, { recursive: true });
-  const truncationFailures: TruncationFailure[] = [];
-  const minuteFrameTruncation = { checkedMatches: 0, checkedFrames: 0, failures: 0 };
-  const sampleEvery = Math.max(1, Math.floor(options.truncationSampleEvery ?? DEFAULT_TRUNCATION_SAMPLE_EVERY));
-  let forkChecks = 0;
-  let frameCount = 0;
-  let checkpointCount = 0;
-  let matchContextCount = 0;
   const ordered = [...planned].sort((left, right) => compareText(left.matchId, right.matchId));
-  try {
-    for (const [index, header] of ordered.entries()) {
-      const split = splits.get(header.matchId);
-      if (!split) continue;
-      const archive = await source.load(header.key);
-      if (sourceMatchId(archive.match, archive.timeline) !== header.matchId) {
-        throw new Error(`Archive ${header.key} no longer holds ${header.matchId}`);
-      }
-      if (archive.patch !== undefined && archive.patch !== header.patch) {
-        throw new Error(`Archive ${header.key} patch ${archive.patch} differs from the planned ${header.patch}`);
-      }
-      const output = extractArchive(archive, header, split, {
-        items,
-        forks,
-        rankSnapshots,
-        playerMatches,
-        truncationFailures,
-      });
-      forkChecks += forks.length;
-      if (index % sampleEvery === 0 && output.frames.length > 0) {
-        const check = verifyMinuteFrameTruncation(archive.match as MatchV5, archive.timeline);
-        minuteFrameTruncation.checkedMatches += 1;
-        minuteFrameTruncation.checkedFrames += check.checkedFrames;
-        if (check.failure) {
-          minuteFrameTruncation.failures += 1;
-          truncationFailures.push({ matchId: header.matchId, forkId: MINUTE_FRAME_CHECK, message: check.failure });
-        }
-      }
-      await outputs.frames.write(output.frames);
-      await outputs.checkpoints.write(output.checkpoints);
-      if (output.context) await outputs.contexts.write([output.context]);
-      frameCount += output.frames.length;
-      checkpointCount += output.checkpoints.length;
-      if (output.context) matchContextCount += 1;
-      options.onMatch?.(output);
-      if ((index + 1) % PROGRESS_EVERY === 0) {
-        options.onProgress?.({ phase: "extract", done: index + 1, total: ordered.length });
+  return { samplingMix, targetPatch, splits, matchCountsBySplit, ordered };
+}
+
+interface ExtractionTally {
+  frameCount: number;
+  checkpointCount: number;
+  matchContextCount: number;
+  forkChecks: number;
+  truncationFailures: TruncationFailure[];
+  minuteFrameTruncation: { checkedMatches: number; checkedFrames: number; failures: number };
+}
+
+function emptyTally(): ExtractionTally {
+  return {
+    frameCount: 0,
+    checkpointCount: 0,
+    matchContextCount: 0,
+    forkChecks: 0,
+    truncationFailures: [],
+    minuteFrameTruncation: { checkedMatches: 0, checkedFrames: 0, failures: 0 },
+  };
+}
+
+function datasetOutputs(outDir: string | undefined, suffix = "") {
+  const name = (file: string) => suffix ? file.replace(/\.ndjson$/, `.${suffix}.ndjson`) : file;
+  return {
+    frames: new NdjsonOutput(outDir, name(OUTPUT_FILES.frames)),
+    checkpoints: new NdjsonOutput(outDir, name(OUTPUT_FILES.checkpoints)),
+    contexts: new NdjsonOutput(outDir, name(OUTPUT_FILES.contexts)),
+  };
+}
+
+/**
+ * Extract `ordered` matches (a matchId-ordered run starting at global position `firstIndex`) into
+ * `outputs`. The future-truncation check samples by global position, so shards check the same
+ * matches a single pass would.
+ */
+async function extractOrdered(
+  source: ArchiveSource,
+  ordered: readonly PlannedMatch[],
+  firstIndex: number,
+  splits: ReadonlyMap<string, DatasetSplit>,
+  shared: {
+    items: ReadonlyMap<number, StaticItemShape>;
+    forks: readonly DatasetForkConfig[];
+    rankSnapshots: ReadonlyMap<string, readonly RankSnapshot[]>;
+    playerMatches: ReadonlyMap<string, PlayerMatch[]>;
+  },
+  outputs: ReturnType<typeof datasetOutputs>,
+  tally: ExtractionTally,
+  options: Pick<StreamExtractOptions, "truncationSampleEvery" | "onMatch" | "onProgress">,
+): Promise<void> {
+  const sampleEvery = Math.max(1, Math.floor(options.truncationSampleEvery ?? DEFAULT_TRUNCATION_SAMPLE_EVERY));
+  for (const [offset, header] of ordered.entries()) {
+    const index = firstIndex + offset;
+    const split = splits.get(header.matchId);
+    if (!split) continue;
+    const archive = await source.load(header.key);
+    if (sourceMatchId(archive.match, archive.timeline) !== header.matchId) {
+      throw new Error(`Archive ${header.key} no longer holds ${header.matchId}`);
+    }
+    if (archive.patch !== undefined && archive.patch !== header.patch) {
+      throw new Error(`Archive ${header.key} patch ${archive.patch} differs from the planned ${header.patch}`);
+    }
+    const output = extractArchive(archive, header, split, { ...shared, truncationFailures: tally.truncationFailures });
+    tally.forkChecks += shared.forks.length;
+    if (index % sampleEvery === 0 && output.frames.length > 0) {
+      const check = verifyMinuteFrameTruncation(archive.match as MatchV5, archive.timeline);
+      tally.minuteFrameTruncation.checkedMatches += 1;
+      tally.minuteFrameTruncation.checkedFrames += check.checkedFrames;
+      if (check.failure) {
+        tally.minuteFrameTruncation.failures += 1;
+        tally.truncationFailures.push({ matchId: header.matchId, forkId: MINUTE_FRAME_CHECK, message: check.failure });
       }
     }
-  } catch (error) {
-    await Promise.allSettled(Object.values(outputs).map((output) => output.abort()));
-    throw error;
+    await outputs.frames.write(output.frames);
+    await outputs.checkpoints.write(output.checkpoints);
+    if (output.context) await outputs.contexts.write([output.context]);
+    tally.frameCount += output.frames.length;
+    tally.checkpointCount += output.checkpoints.length;
+    if (output.context) tally.matchContextCount += 1;
+    options.onMatch?.(output);
+    if ((offset + 1) % PROGRESS_EVERY === 0) {
+      options.onProgress?.({ phase: "extract", done: offset + 1, total: ordered.length });
+    }
   }
+}
+
+async function writeManifest(
+  options: Pick<StreamExtractOptions, "outDir" | "createdAt" | "extractorVersion">,
+  facts: {
+    targetPatch: string;
+    matchCountsBySplit: DatasetManifest["matchCountsBySplit"];
+    skippedArchives: Record<string, number>;
+    tally: ExtractionTally;
+    rankSnapshots: ReadonlyMap<string, readonly RankSnapshot[]>;
+    files: DatasetManifest["files"];
+    sampling: { labelsDir: string | null; excludedRegimes: string[]; mix: ReturnType<typeof emptySamplingMix> };
+  },
+): Promise<DatasetManifest> {
+  const { tally } = facts;
   const manifest: DatasetManifest = {
     schemaVersion: DATASET_SCHEMA_VERSION,
     extractorVersion: options.extractorVersion ?? DATASET_EXTRACTOR_VERSION,
-    patch: targetPatch,
+    patch: facts.targetPatch,
     createdAt: options.createdAt ?? new Date().toISOString(),
-    matchCountsBySplit,
-    frameCount,
-    checkpointCount,
-    matchContextCount,
-    skippedArchives,
-    truncationInvariancePassed: forkChecks + minuteFrameTruncation.checkedMatches === 0 ? null : truncationFailures.length === 0,
-    truncationFailures,
-    minuteFrameTruncation,
-    rankPolls: rankPollSummary(rankSnapshots),
-    files: {
-      minuteFramesSha256: await outputs.frames.close(),
-      decisionCheckpointsSha256: await outputs.checkpoints.close(),
-      matchContextSha256: await outputs.contexts.close(),
-    },
+    matchCountsBySplit: facts.matchCountsBySplit,
+    frameCount: tally.frameCount,
+    checkpointCount: tally.checkpointCount,
+    matchContextCount: tally.matchContextCount,
+    skippedArchives: facts.skippedArchives,
+    truncationInvariancePassed: tally.forkChecks + tally.minuteFrameTruncation.checkedMatches === 0
+      ? null
+      : tally.truncationFailures.length === 0,
+    truncationFailures: tally.truncationFailures,
+    minuteFrameTruncation: tally.minuteFrameTruncation,
+    rankPolls: rankPollSummary(facts.rankSnapshots),
+    files: facts.files,
     sampling: {
-      labelsDir: resources.sampleLabelsDir ?? null,
-      excludedRegimes: [...excludeRegimes].sort(),
-      ...sortedSamplingMix(samplingMix),
+      labelsDir: facts.sampling.labelsDir,
+      excludedRegimes: facts.sampling.excludedRegimes,
+      ...sortedSamplingMix(facts.sampling.mix),
     },
   };
   if (options.outDir) {
@@ -435,12 +505,15 @@ export function arrayArchiveSource(archives: readonly OfflineArchiveRecord[]): A
   };
 }
 
-/** Reads `*.json` and `*.json.gz` archives under a directory; pass 1 parses only the match half. */
-export function directoryArchiveSource(root: string): ArchiveSource {
+/**
+ * Reads `*.json` and `*.json.gz` archives under a directory; pass 1 parses only the match half.
+ * With `shard`, scan() visits only every count-th file starting at index.
+ */
+export function directoryArchiveSource(root: string, shard?: { index: number; count: number }): ArchiveSource {
   let files: Promise<string[]> | undefined;
   return {
     async *scan() {
-      files ??= listJsonFiles(root);
+      files ??= listJsonFiles(root).then((all) => shard ? all.filter((_, position) => position % shard.count === shard.index) : all);
       for (const path of await files) {
         try {
           yield await readArchiveHeader(path);
@@ -469,21 +542,36 @@ export async function runExtractDatasetCli(args: readonly string[]): Promise<voi
     }
   }
   const samples = await readSampleLabels(parsed.samples ?? findSamplesDir(parsed.archives));
-  console.error(`[extract] sampling labels: ${samples.dir ? `${samples.labels.size} from ${samples.dir}` : "none found"}`);
-  const manifest = await extractDatasetFromSource(
-    directoryArchiveSource(parsed.archives),
-    { items, forks, rankSnapshotsByPuuid, sampleLabels: samples.labels, sampleLabelsDir: samples.dir },
-    {
-      outDir: parsed.out,
+  const shardTag = parsed.scanShard ? ` scan ${parsed.scanShard.index + 1}/${parsed.scanShard.count}`
+    : parsed.extractShard ? ` extract ${parsed.extractShard.index + 1}/${parsed.extractShard.count}` : "";
+  const onProgress = (progress: ExtractProgress) => {
+    const rssMb = Math.round(process.memoryUsage.rss() / 1e6);
+    console.error(`[extract${shardTag}] ${progress.phase} ${progress.done}${progress.total ? `/${progress.total}` : ""} rss=${rssMb}MB`);
+  };
+  if (parsed.scanShard) {
+    const scanned = await scanCandidates(directoryArchiveSource(parsed.archives, parsed.scanShard), parsed.patch, false, onProgress, {
+      labels: samples.labels,
       excludeRegimes: parsed.excludeRegimes,
-      targetPatch: parsed.patch,
-      patch: parsed.patch,
-      onProgress: (progress) => {
-        const rssMb = Math.round(process.memoryUsage.rss() / 1e6);
-        console.error(`[extract] ${progress.phase} ${progress.done}${progress.total ? `/${progress.total}` : ""} rss=${rssMb}MB`);
-      },
-    },
-  );
+    });
+    await writeFile(parsed.shardOut!, JSON.stringify(scanned));
+    return;
+  }
+  if (parsed.extractShard) {
+    await runExtractShard(parsed.archives, parsed.plan!, parsed.extractShard, parsed.shardOut!, rankSnapshotsByPuuid, onProgress);
+    return;
+  }
+  console.error(`[extract] sampling labels: ${samples.dir ? `${samples.labels.size} from ${samples.dir}` : "none found"}`);
+  const resources = { items, forks, rankSnapshotsByPuuid, sampleLabels: samples.labels, sampleLabelsDir: samples.dir };
+  const options: StreamExtractOptions = {
+    outDir: parsed.out,
+    excludeRegimes: parsed.excludeRegimes,
+    targetPatch: parsed.patch,
+    patch: parsed.patch,
+    onProgress,
+  };
+  const manifest = parsed.workers > 1
+    ? await extractSharded(args, parsed.archives, parsed.workers, resources, options)
+    : await extractDatasetFromSource(directoryArchiveSource(parsed.archives), resources, options);
   console.error(`[extract] ${formatSamplingMix(manifest.sampling)}`);
   if (manifest.frameCount === 0) throw new Error(`No minute frames extracted from ${parsed.archives}`);
   console.log(JSON.stringify({
@@ -508,19 +596,152 @@ export function parseExtractCliArgs(args: readonly string[]) {
   const out = flagValue(args, "--out");
   const items = flagValue(args, "--items");
   const forks = flagValue(args, "--forks");
-  if (!archives || !out || (forks && !items) || unknownExtractFlags(args)) {
-    throw new Error("Usage: pnpm exec tsx tools/analytics/extract-dataset.ts --archives <dir> --out <outDir> [--rank-polls <dir>] [--samples <dir>] [--exclude-regime retrospective_stratified] [--patch 16.23] [--forks <forks.json> --items <items.json>]");
+  const workers = Number(flagValue(args, "--workers") ?? 1);
+  const scanShard = parseShard(flagValue(args, "--scan-shard"));
+  const extractShard = parseShard(flagValue(args, "--extract-shard"));
+  const shardOut = flagValue(args, "--shard-out");
+  const plan = flagValue(args, "--plan");
+  const child = scanShard || extractShard;
+  if (!archives || (!out && !child) || (forks && !items) || unknownExtractFlags(args)
+    || !Number.isInteger(workers) || workers < 1 || (workers > 1 && forks)
+    || (child && !shardOut) || (extractShard && !plan)) {
+    throw new Error("Usage: pnpm exec tsx tools/analytics/extract-dataset.ts --archives <dir> --out <outDir> [--rank-polls <dir>] [--samples <dir>] [--exclude-regime retrospective_stratified] [--patch 16.23] [--workers 3] [--forks <forks.json> --items <items.json>] (--workers needs no --forks)");
   }
   return {
     archives,
     items,
     forks,
-    out,
+    out: out ?? "",
+    workers,
+    scanShard,
+    extractShard,
+    shardOut,
+    plan,
     rankPolls: flagValue(args, "--rank-polls"),
     patch: flagValue(args, "--patch"),
     samples: flagValue(args, "--samples"),
     excludeRegimes: parseExcludedRegimes(flagValue(args, "--exclude-regime")),
   };
+}
+
+function parseShard(value: string | undefined): { index: number; count: number } | undefined {
+  if (value === undefined) return undefined;
+  const [index, count] = value.split("/").map(Number);
+  if (!Number.isInteger(index) || !Number.isInteger(count) || index! < 0 || index! >= count!) {
+    throw new Error(`Shard ${value} must be <index>/<count> with 0 <= index < count`);
+  }
+  return { index: index!, count: count! };
+}
+
+interface ShardPlan {
+  ordered: PlannedMatch[];
+  splits: Array<[string, DatasetSplit]>;
+}
+
+/**
+ * The single-pass extraction split over `workers` child processes, with the same output bytes:
+ * each child scans every workers-th archive; the parent plans splits over all of them; each child
+ * extracts one contiguous matchId range into part files; the parent appends the parts in order.
+ */
+async function extractSharded(
+  args: readonly string[],
+  archives: string,
+  workers: number,
+  resources: ExtractDatasetResources,
+  options: StreamExtractOptions,
+): Promise<DatasetManifest> {
+  const outDir = options.outDir!;
+  const shardDir = join(outDir, "shards");
+  await mkdir(shardDir, { recursive: true });
+  const passThrough = shardPassThrough(args);
+  const scanFiles = Array.from({ length: workers }, (_, index) => join(shardDir, `scan-${index}.json`));
+  await Promise.all(scanFiles.map((file, index) =>
+    runChild([...passThrough, "--archives", archives, "--scan-shard", `${index}/${workers}`, "--shard-out", file])));
+  const candidates: PlannedMatch[] = [];
+  const skipped: Record<string, number> = {};
+  for (const file of scanFiles) {
+    const scanned = JSON.parse(await readFile(file, "utf8")) as { candidates: PlannedMatch[]; skippedArchives: Record<string, number> };
+    candidates.push(...scanned.candidates);
+    for (const [reason, count] of Object.entries(scanned.skippedArchives)) skipped[reason] = (skipped[reason] ?? 0) + count;
+  }
+  const { planned, skippedArchives } = finalizePlan(candidates, skipped);
+  const { samplingMix, targetPatch, splits, matchCountsBySplit, ordered } = planSplits(planned, options);
+  const planFile = join(shardDir, "plan.json");
+  await writeFile(planFile, JSON.stringify({ ordered, splits: [...splits] } satisfies ShardPlan));
+  await Promise.all(Array.from({ length: workers }, (_, index) =>
+    runChild([...passThrough, "--archives", archives, "--plan", planFile, "--extract-shard", `${index}/${workers}`, "--shard-out", shardDir])));
+  const outputs = datasetOutputs(outDir);
+  const tally = emptyTally();
+  for (let index = 0; index < workers; index += 1) {
+    const part = JSON.parse(await readFile(join(shardDir, `tally-${index}.json`), "utf8")) as ExtractionTally;
+    tally.frameCount += part.frameCount;
+    tally.checkpointCount += part.checkpointCount;
+    tally.matchContextCount += part.matchContextCount;
+    tally.forkChecks += part.forkChecks;
+    tally.truncationFailures.push(...part.truncationFailures);
+    tally.minuteFrameTruncation.checkedMatches += part.minuteFrameTruncation.checkedMatches;
+    tally.minuteFrameTruncation.checkedFrames += part.minuteFrameTruncation.checkedFrames;
+    tally.minuteFrameTruncation.failures += part.minuteFrameTruncation.failures;
+    const parts = datasetOutputs(shardDir, `part-${index}`);
+    for (const kind of ["frames", "checkpoints", "contexts"] as const) await outputs[kind].append(parts[kind].finalPath());
+  }
+  const files = {
+    minuteFramesSha256: await outputs.frames.close(),
+    decisionCheckpointsSha256: await outputs.checkpoints.close(),
+    matchContextSha256: await outputs.contexts.close(),
+  };
+  await rm(shardDir, { recursive: true, force: true });
+  return writeManifest(options, {
+    targetPatch,
+    matchCountsBySplit,
+    skippedArchives,
+    tally,
+    rankSnapshots: resources.rankSnapshotsByPuuid ?? new Map(),
+    files,
+    sampling: {
+      labelsDir: resources.sampleLabelsDir ?? null,
+      excludedRegimes: [...(options.excludeRegimes ?? new Set<string>())].sort(),
+      mix: samplingMix,
+    },
+  });
+}
+
+async function runExtractShard(
+  archives: string,
+  planFile: string,
+  shard: { index: number; count: number },
+  shardDir: string,
+  rankSnapshots: ReadonlyMap<string, readonly RankSnapshot[]>,
+  onProgress: (progress: ExtractProgress) => void,
+): Promise<void> {
+  const plan = JSON.parse(await readFile(planFile, "utf8")) as ShardPlan;
+  const first = Math.floor((plan.ordered.length * shard.index) / shard.count);
+  const end = Math.floor((plan.ordered.length * (shard.index + 1)) / shard.count);
+  const outputs = datasetOutputs(shardDir, `part-${shard.index}`);
+  const tally = emptyTally();
+  const shared = { items: new Map<number, StaticItemShape>(), forks: [], rankSnapshots, playerMatches: new Map<string, PlayerMatch[]>() };
+  await extractOrdered(directoryArchiveSource(archives), plan.ordered.slice(first, end), first, new Map(plan.splits), shared, outputs, tally, { onProgress });
+  for (const output of Object.values(outputs)) await output.close();
+  await writeFile(join(shardDir, `tally-${shard.index}.json`), JSON.stringify(tally));
+}
+
+/** Flags a child needs to read the same labels, polls and patch as the parent. */
+function shardPassThrough(args: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const flag of ["--rank-polls", "--samples", "--exclude-regime", "--patch"]) {
+    const value = flagValue(args, flag);
+    if (value !== undefined) out.push(flag, value);
+  }
+  return out;
+}
+
+function runChild(args: string[]): Promise<void> {
+  const script = fileURLToPath(import.meta.url);
+  return new Promise((done, fail) => {
+    const child = spawn(process.execPath, [...process.execArgv, script, ...args], { stdio: ["ignore", "inherit", "inherit"] });
+    child.once("error", fail);
+    child.once("exit", (code) => (code === 0 ? done() : fail(new Error(`extract shard ${args.join(" ")} exited with ${code}`))));
+  });
 }
 
 async function planArchives(
@@ -530,6 +751,18 @@ async function planArchives(
   onProgress: StreamExtractOptions["onProgress"],
   sampling: { labels: ReadonlyMap<string, SampleLabel>; excludeRegimes: ReadonlySet<string> },
 ): Promise<{ planned: PlannedMatch[]; skippedArchives: Record<string, number> }> {
+  const scanned = await scanCandidates(source, fallbackPatch, keepPlayers, onProgress, sampling);
+  return finalizePlan(scanned.candidates, scanned.skippedArchives);
+}
+
+/** Pass 1 over one source: every eligible archive as a planned match, plus skip counts. */
+async function scanCandidates(
+  source: ArchiveSource,
+  fallbackPatch: string | undefined,
+  keepPlayers: boolean,
+  onProgress: StreamExtractOptions["onProgress"],
+  sampling: { labels: ReadonlyMap<string, SampleLabel>; excludeRegimes: ReadonlySet<string> },
+): Promise<{ candidates: PlannedMatch[]; skippedArchives: Record<string, number> }> {
   const skippedArchives: Record<string, number> = {};
   const skip = (reason: string) => {
     skippedArchives[reason] = (skippedArchives[reason] ?? 0) + 1;
@@ -578,7 +811,18 @@ async function planArchives(
         : null,
     });
   }
-  candidates.sort(compareSplitMatches);
+  return { candidates, skippedArchives };
+}
+
+/** Time order, first archive per matchId (ties broken by archive key, so shard order cannot matter). */
+function finalizePlan(
+  candidates: PlannedMatch[],
+  skippedArchives: Record<string, number>,
+): { planned: PlannedMatch[]; skippedArchives: Record<string, number> } {
+  const skip = (reason: string) => {
+    skippedArchives[reason] = (skippedArchives[reason] ?? 0) + 1;
+  };
+  candidates.sort((left, right) => compareSplitMatches(left, right) || compareText(left.key, right.key));
   const planned: PlannedMatch[] = [];
   const seen = new Set<string>();
   for (const candidate of candidates) {
@@ -851,6 +1095,22 @@ class NdjsonOutput {
     if (!this.stream.write(chunk)) await once(this.stream, "drain");
   }
 
+  /** Path the output has after close(). */
+  finalPath(): string {
+    if (!this.path) throw new Error("In-memory output has no path");
+    return this.path;
+  }
+
+  /** Append another closed output's bytes, hashing them as if they had been written here. */
+  async append(path: string): Promise<void> {
+    for await (const chunk of createReadStream(path)) {
+      this.hash.update(chunk as Buffer);
+      if (!this.path) continue;
+      this.stream ??= createWriteStream(`${this.path}.partial`);
+      if (!this.stream.write(chunk)) await once(this.stream, "drain");
+    }
+  }
+
   async close(): Promise<string> {
     if (this.path) {
       this.stream ??= createWriteStream(`${this.path}.partial`, { encoding: "utf8" });
@@ -1100,7 +1360,8 @@ function flagValue(args: readonly string[], name: string): string | undefined {
 }
 
 function unknownExtractFlags(args: readonly string[]): boolean {
-  const known = new Set(["--archives", "--items", "--forks", "--out", "--rank-polls", "--patch", "--samples", "--exclude-regime"]);
+  const known = new Set(["--archives", "--items", "--forks", "--out", "--rank-polls", "--patch", "--samples", "--exclude-regime",
+    "--workers", "--scan-shard", "--extract-shard", "--plan", "--shard-out"]);
   for (let index = 0; index < args.length; index += 1) {
     const token = args[index]!;
     if (!token.startsWith("--")) continue;
