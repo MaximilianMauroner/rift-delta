@@ -9,7 +9,8 @@ the predictions are too confident). These are given overall, per 4-minute bucket
 plus 40+, and per 10-minute bucket. Each candidate-vs-candidate difference gets a paired 95%
 interval from a match-clustered Poisson bootstrap: one set of match weights per replicate scores
 both candidates. Calibration intercept and slope use the one-step (score) bootstrap from the
-full-sample fit. Every frame counts once.
+full-sample fit. ECE has no interval: it sums absolute gaps, so resampling noise can only raise it
+and the bootstrap replicates sit above the estimate. Every frame counts once.
 
 python3 tools/analytics/benchmark_state_models.py --dataset <dataset dir> --models <models dir> --out <dir>
 """
@@ -32,6 +33,8 @@ SEED = 17
 FOUR_MINUTE_EDGES = tuple(range(4, 41, 4))
 TEN_MINUTE_EDGES = (10, 20, 30, 40)
 METRICS = ("logLoss", "brier", "accuracy", "ece10", "ece20", "calibrationIntercept", "calibrationSlope")
+# Metrics with bootstrap intervals; ECE is a point value only (see the module docstring).
+INTERVAL_METRICS = ("logLoss", "brier", "accuracy", "calibrationIntercept", "calibrationSlope")
 LOWER_IS_BETTER = {"logLoss": True, "brier": True, "accuracy": False, "ece10": True, "ece20": True}
 
 
@@ -111,12 +114,6 @@ class ClusterBootstrap:
     def replicate_means(self, values: np.ndarray) -> np.ndarray:
         return (self.draws @ self.per_cluster(values)) / np.maximum(self.draws @ self.per_cluster(np.ones(len(values))), 1e-12)
 
-    def replicate_ece(self, y: np.ndarray, p: np.ndarray, bins: int) -> np.ndarray:
-        index = np.minimum(bins - 1, np.floor(np.clip(p, 0, 1) * bins).astype(int))
-        gap = np.bincount(self.group * bins + index, weights=y - p, minlength=self.clusters * bins).reshape(self.clusters, bins)
-        total = self.draws @ self.per_cluster(np.ones(len(y)))
-        return np.abs(self.draws @ gap).sum(axis=1) / np.maximum(total, 1e-12)
-
     def replicate_calibration(self, y: np.ndarray, p: np.ndarray) -> np.ndarray:
         """One Newton step per replicate from the full-sample fit (score bootstrap); R x 2."""
         beta, hessian = calibration_fit(y, p)
@@ -125,6 +122,27 @@ class ClusterBootstrap:
         scores = np.stack([self.per_cluster(residual), self.per_cluster(residual * z)], axis=1)
         steps = np.linalg.solve(hessian, ((self.draws - 1.0) @ scores).T).T
         return beta[None, :] - steps
+
+    def refit_calibration(self, y: np.ndarray, p: np.ndarray, batch: int = 50, iterations: int = 30) -> np.ndarray:
+        """(intercept, slope) refit to convergence in every replicate, by batched Newton from the
+        full-sample fit; R x 2. Slower than replicate_calibration but exact in small samples."""
+        start, _ = calibration_fit(y, p)
+        design = np.stack([np.ones(len(p)), sf.logit(p)], axis=1)
+        y = np.asarray(y, dtype=np.float64)
+        out = np.empty((len(self.draws), 2))
+        for first in range(0, len(self.draws), batch):
+            weight = self.draws[first:first + batch][:, self.group]
+            beta = np.repeat(start[None, :], len(weight), axis=0)
+            for _ in range(iterations):
+                q = sf.sigmoid(beta @ design.T)
+                gradient = (weight * (q - y)) @ design
+                hessian = np.einsum("bn,ni,nj->bij", weight * q * (1 - q), design, design, optimize=True) + 1e-9 * np.eye(2)
+                step = np.clip(np.linalg.solve(hessian, gradient[:, :, None])[:, :, 0], -1.0, 1.0)
+                beta -= step
+                if np.max(np.abs(step)) < 1e-9:
+                    break
+            out[first:first + len(weight)] = beta
+        return out
 
 
 def score(y: np.ndarray, p: np.ndarray, boot: ClusterBootstrap | None = None) -> tuple[dict, dict[str, np.ndarray]]:
@@ -138,8 +156,6 @@ def score(y: np.ndarray, p: np.ndarray, boot: ClusterBootstrap | None = None) ->
     if boot is None:
         return point, {}
     replicates = {name: boot.replicate_means(values) for name, values in losses.items()}
-    replicates["ece10"] = boot.replicate_ece(y, p, 10)
-    replicates["ece20"] = boot.replicate_ece(y, p, 20)
     calibration = boot.replicate_calibration(y, p)
     replicates["calibrationIntercept"], replicates["calibrationSlope"] = calibration[:, 0], calibration[:, 1]
     return point, replicates
@@ -172,8 +188,8 @@ def benchmark(y: np.ndarray, minute: np.ndarray, match: np.ndarray, predictions:
             "matches": matches,
             "candidates": {name: {
                 **point,
-                **{f"{metric}Low": interval(reps[metric])[0] for metric in METRICS},
-                **{f"{metric}High": interval(reps[metric])[1] for metric in METRICS},
+                **{f"{metric}Low": interval(reps[metric])[0] for metric in INTERVAL_METRICS},
+                **{f"{metric}High": interval(reps[metric])[1] for metric in INTERVAL_METRICS},
             } for name, (point, reps) in scored.items()},
             "differences": [],
         }
@@ -181,9 +197,9 @@ def benchmark(y: np.ndarray, minute: np.ndarray, match: np.ndarray, predictions:
             (point_a, reps_a), (point_b, reps_b) = scored[first], scored[second]
             row = {"first": first, "second": second}
             for metric in METRICS:
-                diff = reps_a[metric] - reps_b[metric]
-                low, high = interval(diff)
-                row[metric] = {"difference": point_a[metric] - point_b[metric], "low": low, "high": high}
+                row[metric] = {"difference": point_a[metric] - point_b[metric]}
+                if metric in INTERVAL_METRICS:
+                    row[metric]["low"], row[metric]["high"] = interval(reps_a[metric] - reps_b[metric])
             cell["differences"].append(row)
         if family == "overall":
             out["overall"] = cell
@@ -191,7 +207,7 @@ def benchmark(y: np.ndarray, minute: np.ndarray, match: np.ndarray, predictions:
             out[family][label] = cell
     return {"schemaVersion": BENCHMARK_VERSION, "replicates": replicates, "seed": seed,
             "interval": "paired match-clustered Poisson bootstrap, 95% percentile; calibration intercept and slope "
-                        "by one Newton step from the full-sample fit per replicate",
+                        "by one Newton step from the full-sample fit per replicate; no interval for ECE",
             "candidates": names, **out}
 
 

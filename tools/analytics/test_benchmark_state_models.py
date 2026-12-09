@@ -52,9 +52,16 @@ class PairedBootstrapTest(unittest.TestCase):
     def test_identical_candidates_differ_by_exactly_zero(self):
         y, minute, match, truth = simulated()
         result = bm.benchmark(y, minute, match, {"a": truth, "b": truth.copy()}, replicates=100)
-        for metric in bm.METRICS:
+        for metric in bm.INTERVAL_METRICS:
             diff = result["overall"]["differences"][0][metric]
             self.assertEqual((diff["difference"], diff["low"], diff["high"]), (0.0, 0.0, 0.0), metric)
+
+    def test_ece_has_no_interval(self):
+        """ECE sums absolute gaps, so bootstrap noise only raises it: its replicates would not centre on the estimate."""
+        y, minute, match, truth = simulated()
+        result = bm.benchmark(y, minute, match, {"a": truth, "b": truth.copy()}, replicates=50)
+        self.assertNotIn("ece20Low", result["overall"]["candidates"]["a"])
+        self.assertEqual(result["overall"]["differences"][0]["ece20"], {"difference": 0.0})
 
     def test_a_better_candidate_gets_an_interval_below_zero(self):
         y, minute, match, truth = simulated(seed=2)
@@ -89,6 +96,7 @@ class PairedBootstrapTest(unittest.TestCase):
                 beta -= np.linalg.solve(hessian, design.T @ (weights * (q - y)))
             exact.append(beta[1])
         self.assertAlmostEqual(np.std(one_step) / np.std(exact), 1.0, delta=0.1)
+        np.testing.assert_allclose(boot.refit_calibration(y, p, batch=40)[:, 1], exact, atol=1e-6)
 
     def test_bucket_cells_use_only_their_frames(self):
         y, minute, match, truth = simulated(frames=45, seed=6)
