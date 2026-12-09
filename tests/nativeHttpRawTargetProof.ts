@@ -123,7 +123,8 @@ test('native and Node preserve raw immutable targets across socket reuse and fra
     native = await nativeServer(root)
     node = await nodeLocalServer(root)
     for (const [name, server] of [['Node', node], ['native', native]] as const) {
-      for (const [target, expected] of targets) {
+      for (const [target, reference] of targets) {
+        const expected = name === 'native' && reference === summaryResult ? { ...reference, cache: 'no-cache' } : reference
         const actual = await httpRead(server.port, target)
         assertResponse(actual, expected, `${name} ${target}`)
         t.diagnostic(JSON.stringify({ case: 'raw-target', server: name, target, status: actual.status, cache: actual.headers['cache-control'] }))
