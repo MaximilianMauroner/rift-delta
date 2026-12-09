@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { championIconUrl, championIconUrlById, championInitials } from '../../browser/branding/championIcons'
-import type { PublishedChampionCatalogEntry, PublishedTierRow } from '../../domains/champions/published'
+import type { PublishedChampionCatalogEntry, PublishedRoleSummary, PublishedTierRow } from '../../domains/champions/published'
 import { HazeBar } from '../../components/matchday'
 import { RATE_AXIS, formatInterval, formatPct, formatPp, formatPpRange } from './format'
 
@@ -144,9 +144,20 @@ export function DamageSplitBar({
   )
 }
 
-/** Blind-pick risk: the shrunken lane matchup spread and its 95% interval, or why it is unresolved. */
-export function BlindPickCell({ row }: { row: PublishedTierRow }) {
+/**
+ * Blind-pick risk: the shrunken lane matchup spread and its 95% interval, the role's typical spread
+ * when the role cannot separate champions, or why it is unresolved.
+ */
+export function BlindPickCell({ row, laneSpread }: { row: PublishedTierRow; laneSpread: PublishedRoleSummary['laneSpread'] }) {
   const bp = row.blindPick
+  if (bp.status === 'role-only' && laneSpread) {
+    return (
+      <span title={`The data cannot yet separate champions in this role, so no per-champion value is shown. The role's typical lane spread is ${formatPp(laneSpread.faced.typical)}, 95% interval ${formatPpRange(laneSpread.faced.typical95)}.`}>
+        <span className="text-muted">Role {formatPp(laneSpread.faced.typical)}</span>
+        <span className="ch-subline">not per champion</span>
+      </span>
+    )
+  }
   if (bp.status !== 'estimated' || bp.spread === null || bp.spread95 === null) {
     return (
       <span className="ch-not-enough" title={bp.unresolvedReason ?? undefined}>

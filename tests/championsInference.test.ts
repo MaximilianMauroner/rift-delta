@@ -18,8 +18,10 @@ import {
   type RowCount,
 } from '../src/domains/champions/internal/inference.ts'
 import { matchupSpreads } from '../src/domains/champions/internal/spread.ts'
+import { LANE_SIGNAL_MIN_RUNS, laneSignal } from '../src/domains/champions/validation.ts'
+import { buildPublishedArtifacts } from '../tools/champions/publish.ts'
 import { benjaminiHochberg, durationContrasts, durationVerdicts } from '../src/domains/champions/internal/duration.ts'
-import type { PublishedTierRow } from '../src/domains/champions/published.ts'
+import type { PublishedTierRow, PublishedValidation } from '../src/domains/champions/published.ts'
 import type { ChampionDataset, ChampionMatch, Participant, Role } from '../src/domains/champions/types.ts'
 import { sortTierRows } from '../src/views/champions/ranking.ts'
 import { demoDataset } from '../tools/champions/demo.ts'
@@ -62,6 +64,8 @@ test('hierarchical shrinkage recovers a known prior and keeps nominal coverage o
     rawError += (cell.estimate - cell.truth) ** 2
     shrunkError += (posterior.mean - cell.truth) ** 2
     assert.ok(Math.abs(posterior.mean) <= Math.abs(cell.estimate) + 1e-15, 'shrinkage never moves an estimate away from the baseline')
+    assert.ok(posterior.dataWeight >= 0 && posterior.dataWeight <= 1)
+    assert.ok(Math.abs(posterior.mean - posterior.dataWeight * cell.estimate) < 1e-12, 'the data weight is the share of the raw estimate the posterior keeps')
     assert.ok(lo <= posterior.mean && posterior.mean <= hi)
   }
   const coverage = covered / cells.length
@@ -472,4 +476,60 @@ test('sampling frame comes from collector metadata, not from the platform name',
   const unknown = await loadSamplingFrame(join(dir, 'missing'), 'EUW1')
   assert.equal(unknown.frame.design, 'unspecified')
   assert.doesNotMatch(unknown.frame.label, /Master/)
+})
+
+test('a role separates champions only when its typical lane spread beats every one of enough shuffled runs', () => {
+  const runs = (count: number, typical: number) => Array.from({ length: count }, (_, i) => new Map<Role, number>([['MIDDLE', typical - i * 1e-5], ['TOP', 0.009]]))
+  const observed = new Map<Role, number>([['MIDDLE', 0.018], ['TOP', 0.009]])
+  const signal = new Map(laneSignal(observed, runs(LANE_SIGNAL_MIN_RUNS, 0.013)).map(s => [s.role, s]))
+  assert.equal(signal.get('MIDDLE')!.separates, true)
+  assert.equal(signal.get('MIDDLE')!.runs, LANE_SIGNAL_MIN_RUNS)
+  assert.equal(signal.get('MIDDLE')!.nullTypicalMax, 0.013)
+  assert.equal(signal.get('TOP')!.separates, false, 'a tie with the largest shuffled run does not pass')
+  assert.equal(signal.get('JUNGLE')!.separates, false, 'a role without a fit does not pass')
+  assert.equal(signal.get('JUNGLE')!.observedTypical, null)
+  const few = new Map(laneSignal(observed, runs(LANE_SIGNAL_MIN_RUNS - 1, 0.013)).map(s => [s.role, s]))
+  assert.equal(few.get('MIDDLE')!.separates, false, 'too few runs cannot reach p ≤ 0.01')
+  const beaten = new Map(laneSignal(observed, [...runs(LANE_SIGNAL_MIN_RUNS, 0.013), new Map<Role, number>([['MIDDLE', 0.02]])]).map(s => [s.role, s]))
+  assert.equal(beaten.get('MIDDLE')!.separates, false, 'one shuffled run above the real value fails the role')
+})
+
+test('published lane spreads keep per-champion values only in roles that separate champions', () => {
+  const random = seededRandom(31)
+  const matches = Array.from({ length: 3000 }, (_, game): ChampionMatch => {
+    const winnerTeamId = random() < 0.5 ? 100 as const : 200 as const
+    const picks = ROLES.map(() => {
+      const blue = Math.floor(random() * 6)
+      return [blue, (blue + 1 + Math.floor(random() * 5)) % 6] as const
+    })
+    return {
+      matchId: `signal-${game}`,
+      scope: demoDataset.scope,
+      startedAt: new Date(Date.parse('2026-10-01T00:00:00Z') + game * 60_000).toISOString(),
+      durationSeconds: 1800,
+      winnerTeamId,
+      participants: Array.from({ length: 10 }, (_, slot): Participant => {
+        const teamId = slot < 5 ? 100 as const : 200 as const
+        return { participantId: String(slot + 1), teamId, championId: (slot % 5 + 1) * 100 + picks[slot % 5]![slot < 5 ? 0 : 1], role: ROLES[slot % 5]!, won: teamId === winnerTeamId }
+      }),
+    }
+  })
+  const analysis = analyzeChampions({ ...demoDataset, source: { ...demoDataset.source, collectedAt: '2026-10-05T00:00:00.000Z' }, window: { start: '2026-10-01T00:00:00.000Z', end: '2026-10-04T00:00:00.000Z' }, matches, analysis: { ...demoDataset.analysis, minCellGames: 20 } })
+  const estimatedRoles = [...new Set(analysis.matchupSpread.filter(s => s.status === 'estimated' && s.otherRole === s.role).map(s => s.role))]
+  assert.ok(estimatedRoles.length >= 2, 'the demo needs two roles with estimated lane spreads')
+  const [passing, failing] = estimatedRoles as [Role, Role]
+  const validation = { laneSignal: ROLES.map(role => ({ role, observedTypical: 0.01, nullTypicalMax: 0.005, nullTypicalMean: 0.004, runs: LANE_SIGNAL_MIN_RUNS, separates: role === passing })) } as unknown as PublishedValidation
+  const { index, details } = buildPublishedArtifacts({ analysis, champions: {}, caveat: '', samplingFrame: null, minRoleGames: 1, validation, generatedAt: '2026-12-09T00:00:00.000Z' })
+
+  const lane = (role: Role) => [...details.values()].flatMap(d => d.roles.filter(r => r.role === role).flatMap(r => r.matchupSpread.filter(s => s.otherRole === role)))
+  assert.ok(lane(passing).some(s => s.status === 'estimated' && s.faced !== null))
+  assert.ok(lane(failing).every(s => s.status !== 'estimated' && s.faced === null && s.meta === null), 'a failing role publishes no per-champion lane spread')
+  assert.ok(lane(failing).some(s => s.status === 'role-only'))
+  const rows = (role: Role) => index.tierRows.filter(r => r.role === role)
+  assert.ok(rows(failing).every(r => r.blindPick.spread === null && r.blindPick.spread95 === null && r.blindPick.status !== 'estimated'))
+  assert.ok(rows(passing).some(r => r.blindPick.status === 'estimated' && r.blindPick.spread !== null))
+  assert.equal(index.roles.find(r => r.role === failing)!.laneSpread!.separatesChampions, false)
+  assert.equal(index.roles.find(r => r.role === passing)!.laneSpread!.separatesChampions, true)
+  const crossRole = [...details.values()].flatMap(d => d.roles.filter(r => r.role === failing).flatMap(r => r.matchupSpread.filter(s => s.otherRole !== failing)))
+  assert.ok(crossRole.every(s => s.status !== 'role-only'), 'cross-role spreads are not withheld')
 })

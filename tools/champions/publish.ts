@@ -41,7 +41,7 @@ import {
   type NormalizedStreamMatchLine,
   type NormalizedStreamMeta,
 } from './convert-archive.ts'
-import { validateInference } from '../../src/domains/champions/validation.ts'
+import { LANE_SIGNAL_MIN_RUNS, validateInference } from '../../src/domains/champions/validation.ts'
 
 export interface PublishChampionsOptions {
   archiveDir?: string
@@ -84,7 +84,8 @@ export interface PublishChampionsResult {
   validation: PublishedValidation | null
 }
 
-export const DEFAULT_VALIDATION_PERMUTATIONS = 40
+/** Enough shuffled runs for the lane-signal rule; the other null checks reuse them. */
+export const DEFAULT_VALIDATION_PERMUTATIONS = LANE_SIGNAL_MIN_RUNS
 const VALIDATION_SEED = 20_261_208
 
 const r5 = (n: number): number => Math.round(n * 100_000) / 100_000
@@ -153,6 +154,7 @@ function toSupportedCell(c: PairCell): PublishedSupportedCell {
     association: r5(c.association),
     designEffect: r5(c.designEffect),
     shrunkAssociation: r5(c.shrunkAssociation),
+    dataWeight: r5(c.dataWeight),
     shrunk95: [r5(c.shrunk95![0]), r5(c.shrunk95![1])],
     evidence: c.evidence,
   }
@@ -171,7 +173,15 @@ function byShrunkDescending(a: PublishedSupportedCell, b: PublishedSupportedCell
     || a.otherChampionId - b.otherChampionId
 }
 
-function blindPickSummary(lane: MatchupSpread | undefined, minCellGames: number): PublishedBlindPickSummary {
+/**
+ * A lane spread whose role fails the lane-signal rule loses its per-champion estimates: the page
+ * cannot show or rank what the data cannot separate.
+ */
+function withheldLane(spread: PublishedMatchupSpread): PublishedMatchupSpread {
+  return spread.status === 'estimated' ? { ...spread, status: 'role-only', faced: null, meta: null } : spread
+}
+
+function blindPickSummary(lane: PublishedMatchupSpread | undefined, minCellGames: number): PublishedBlindPickSummary {
   const faced = lane?.faced ?? null
   const meta = lane?.meta ?? null
   return {
@@ -272,8 +282,12 @@ export function buildPublishedArtifacts(params: {
     roleAppearances.set(row.role, (roleAppearances.get(row.role) ?? 0) + row.appearances)
   }
 
-  const spreadByKey = new Map<string, MatchupSpread[]>()
-  for (const spread of analysis.matchupSpread) listPush(spreadByKey, keyOf(spread.role, spread.championId), spread)
+  const separates = new Set((validation?.laneSignal ?? []).filter(s => s.separates).map(s => s.role))
+  const spreadByKey = new Map<string, PublishedMatchupSpread[]>()
+  for (const spread of analysis.matchupSpread) {
+    const rounded = roundSpread(spread)
+    listPush(spreadByKey, keyOf(spread.role, spread.championId), spread.otherRole === spread.role && !separates.has(spread.role) ? withheldLane(rounded) : rounded)
+  }
 
   const damageByKey = new Map<string, DamageComposition>()
   for (const d of analysis.damageComposition) {
@@ -348,7 +362,7 @@ export function buildPublishedArtifacts(params: {
       enemyInsufficient: enemyInsufficientByKey.get(k) ?? [],
       allySupported: (allySupportedByKey.get(k) ?? []).sort(byShrunkDescending),
       allyInsufficient: allyInsufficientByKey.get(k) ?? [],
-      matchupSpread: spreads.map(roundSpread),
+      matchupSpread: spreads,
       durationResults: (durationByKey.get(k) ?? []).map(roundDuration),
       damage: dmg ? roundDamage(dmg) : null,
     }
@@ -394,6 +408,7 @@ export function buildPublishedArtifacts(params: {
             faced: { typical: r5(lane.faced.typical), typical95: [r5(lane.faced.typical95[0]), r5(lane.faced.typical95[1])] },
             meta: { typical: r5(lane.meta.typical), typical95: [r5(lane.meta.typical95[0]), r5(lane.meta.typical95[1])] },
             rankCorrelation: r5Nullable(lane.rankCorrelation),
+            separatesChampions: separates.has(role),
           }
         : null,
     }
@@ -419,14 +434,14 @@ export function buildPublishedArtifacts(params: {
         concentrationThreshold: analysis.methods.concentrationThreshold,
       },
       methods: {
-        version: 'rift-delta-champions-3',
+        version: 'rift-delta-champions-4',
         winRate: `Observed win rate across distinct matches. ${analysis.methods.intervals} Each "above 50%" or "below 50%" verdict is a sign claim for that one champion, not corrected for the number of champions in the table, so a few of them can have the wrong sign.`,
         pickShare: 'Share of all known-role picks in the selected role (sums to 100% over the role).',
         presence: analysis.methods.presence,
         association: `Observed win rate minus the expected rate (${analysis.methods.baseline}) The raw value includes sampling noise. Lists and sorting use the shrunken value. Pairs below ${minCellGames} games show as "Not enough data".`,
         shrinkage: analysis.methods.shrinkage,
         clustering: analysis.methods.clustering,
-        blindPick: analysis.methods.matchupSpread,
+        blindPick: `${analysis.methods.matchupSpread} Per-champion values and ranks show only in roles whose typical lane spread is above the same fit on every one of at least ${LANE_SIGNAL_MIN_RUNS} runs with shuffled match winners (p ≤ 0.01 per role). In other roles the page shows the role's typical spread only, because the data cannot yet separate champions there.`,
         damage: 'Final champion damage dealt (physical / magic / true) in games with damage telemetry. The bar is damage-volume-weighted: summed damage by type over summed total, so long, high-damage games weigh more. The per-game mean share weighs each game equally. Final totals do not measure DPS or scaling.',
         duration: `${analysis.methods.duration} Completed duration is outcome-dependent selection and is NOT evidence of champion scaling or power growth. Games under ${SHORT_GAME_SECONDS / 60} minutes (mostly surrenders) stay in the data; the validation report shows how much they move the results.`,
         durationWindows: analysis.methods.durationWindows,

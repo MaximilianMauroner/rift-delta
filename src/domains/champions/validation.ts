@@ -3,6 +3,7 @@ import {
   hashSeed,
   inferTable,
   isCanonical,
+  ROLE_ORDER,
   seededRandom,
   type CountedTable,
   type MatchTable,
@@ -10,15 +11,23 @@ import {
 } from './internal/inference.ts'
 import { durationContrasts, durationVerdicts } from './internal/duration.ts'
 import { matchupSpreads, SPREAD_MIN_CELLS, SPREAD_MIN_COVERAGE } from './internal/spread.ts'
-import type {
-  PublishedListCheck,
-  PublishedPriorSdRange,
-  PublishedSlope,
-  PublishedSpreadCheck,
-  PublishedStabilityCheck,
-  PublishedValidation,
+import {
+  ROLE_LABELS,
+  type PublishedLaneSignal,
+  type PublishedListCheck,
+  type PublishedPriorSdRange,
+  type PublishedSlope,
+  type PublishedSpreadCheck,
+  type PublishedStabilityCheck,
+  type PublishedValidation,
 } from './published.ts'
-import type { DurationWindow } from './types.ts'
+import type { DurationWindow, Role } from './types.ts'
+
+/**
+ * Shuffled runs a role needs before it can pass the lane-signal rule. With 99 runs, "above every
+ * run" is a permutation p ≤ 1/100 per role, so at most 5% over the five roles (Bonferroni).
+ */
+export const LANE_SIGNAL_MIN_RUNS = 99
 
 /**
  * Reproducible checks of the inference layer: a permuted-outcome null, a time-split stability
@@ -256,15 +265,42 @@ function slopes(early: Fitted, late: Fitted, minCellGames: number): PublishedVal
   return { lane: slope(sums.lane), crossRole: slope(sums.crossRole), ally: slope(sums.ally) }
 }
 
-function laneSpreadCheck(fitted: Fitted, minCellGames: number): PublishedSpreadCheck {
+interface LaneSpreadRun {
+  check: PublishedSpreadCheck
+  /** Fitted typical lane spread (faced mix) per role that has estimated champions. */
+  typical: Map<Role, number>
+}
+
+function laneSpreadCheck(fitted: Fitted, minCellGames: number): LaneSpreadRun {
   const fitResult = matchupSpreads(fitted.counted, fitted.inference, { minCellGames, minCells: SPREAD_MIN_CELLS, minCoverage: SPREAD_MIN_COVERAGE, laneOnly: true })
   const estimated = fitResult.spreads.flatMap(s => (s.faced ? [s.faced.posterior] : []))
+  const faced = fitResult.groups.filter(g => g.weighting === 'faced')
   return {
-    champions: estimated.length,
-    meanSpread: mean(estimated.map(p => p.mean)),
-    meanTypical: mean(fitResult.groups.filter(g => g.weighting === 'faced').map(g => g.typical)),
-    meanDataWeight: mean(estimated.map(p => p.dataWeight)),
+    check: {
+      champions: estimated.length,
+      meanSpread: mean(estimated.map(p => p.mean)),
+      meanTypical: mean(faced.map(g => g.typical)),
+      meanDataWeight: mean(estimated.map(p => p.dataWeight)),
+    },
+    typical: new Map(faced.map(g => [g.role, g.typical])),
   }
+}
+
+/** Applies the lane-signal rule (see PublishedLaneSignal.separates) to every role. */
+export function laneSignal(observed: ReadonlyMap<Role, number>, permuted: ReadonlyArray<ReadonlyMap<Role, number>>): PublishedLaneSignal[] {
+  return ROLE_ORDER.map(role => {
+    const real = observed.get(role) ?? null
+    const nulls = permuted.flatMap(run => (run.has(role) ? [run.get(role)!] : []))
+    const nullMax = nulls.length ? Math.max(...nulls) : null
+    return {
+      role,
+      observedTypical: real,
+      nullTypicalMax: nullMax,
+      nullTypicalMean: mean(nulls),
+      runs: nulls.length,
+      separates: real !== null && nullMax !== null && nulls.length >= LANE_SIGNAL_MIN_RUNS && real > nullMax,
+    }
+  })
 }
 
 function averageSpreadChecks(checks: PublishedSpreadCheck[]): PublishedSpreadCheck {
@@ -509,7 +545,7 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
   const permutedAfter: PublishedListCheck[] = []
   const permutedClear: number[] = []
   const permutedPriors: TableInference['groups'] = []
-  const permutedSpreads: PublishedSpreadCheck[] = []
+  const permutedSpreads: LaneSpreadRun[] = []
   const permutedDurations: number[] = []
   for (let i = 0; i < options.permutations; i++) {
     const winner = shuffled(table.winner, seededRandom(hashSeed(options.seed, 1, i)))
@@ -526,7 +562,8 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
   const clearCellsSe = permutedClear.length > 1
     ? Math.sqrt(permutedClear.reduce((sum, c) => sum + (c - clearCellsMean) ** 2, 0) / (permutedClear.length - 1) / permutedClear.length)
     : 0
-  const nullSpread = averageSpreadChecks(permutedSpreads)
+  const nullSpread = averageSpreadChecks(permutedSpreads.map(run => run.check))
+  const signal = laneSignal(observedSpread.typical, permutedSpreads.map(run => run.typical))
   const nullDurations = mean(permutedDurations) ?? 0
 
   const order = Array.from({ length: table.games }, (_, g) => g).sort((a, b) => table.startMs[a]! - table.startMs[b]! || a - b)
@@ -562,7 +599,8 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
     `Prior SD of true pair associations, averaged over the relation and role-pair groups: ${pp(observedPriors.mean)} on the real data (largest ${pp(observedPriors.max)}, largest 95% upper bound ${pp(observedPriors.maxUpper95)}), against ${pp(nullPriors.mean)} under permutation (largest ${pp(nullPriors.max)}).`,
     `Time split at ${new Date(splitAtMs).toISOString().slice(0, 10)}, each unordered pair once: early-half raw extremes keep their sign in ${pct(timeBefore.signAgreement)} of late-half pairs (early mean ${pp(timeBefore.meanEarlyEstimate)}, late ${pp(timeBefore.meanLateObserved)}). Top and bottom shrunken values: ${pct(timeRanked.signAgreement)} keep their sign (early ${pp(timeRanked.meanEarlyEstimate)}, late ${pp(timeRanked.meanLateObserved)}). Clear shrunken extremes: ${timeAfter.listedCells} listed${timeAfter.listedCells ? `, ${pct(timeAfter.signAgreement)} keep their sign (early ${pp(timeAfter.meanEarlyEstimate)}, late ${pp(timeAfter.meanLateObserved)})` : ''}.`,
     `Out-of-sample calibration slope of the shrunken estimates (1 = calibrated, 0 = no signal; ±95%): lane ${signedSlope(timeSlopes.lane)} over ${timeSlopes.lane.cells.toLocaleString('en-US')} pairs, cross-role ${signedSlope(timeSlopes.crossRole)} over ${timeSlopes.crossRole.cells.toLocaleString('en-US')}, ally ${signedSlope(timeSlopes.ally)} over ${timeSlopes.ally.cells.toLocaleString('en-US')}. ${noSignal.length ? `${noSignal.join(' and ').replace(/^./, c => c.toUpperCase())} estimates show no out-of-sample signal yet.` : 'Every kind of pair shows some out-of-sample signal.'}`,
-    `Lane blind-pick spread: mean shrunken spread ${pp(observedSpread.meanSpread)} over ${observedSpread.champions} champion-roles on the real data (role typical ${pp(observedSpread.meanTypical)}), against ${pp(nullSpread.meanSpread)} under permuted outcomes (typical ${pp(nullSpread.meanTypical)}). Mean data weight ${observedSpread.meanDataWeight?.toFixed(2) ?? 'n/a'}: the rest comes from the role average.`,
+    `Lane blind-pick spread: mean shrunken spread ${pp(observedSpread.check.meanSpread)} over ${observedSpread.check.champions} champion-roles on the real data (role typical ${pp(observedSpread.check.meanTypical)}), against ${pp(nullSpread.meanSpread)} under permuted outcomes (typical ${pp(nullSpread.meanTypical)}). Mean data weight ${observedSpread.check.meanDataWeight?.toFixed(2) ?? 'n/a'}: the rest comes from the role average.`,
+    `Lane blind-pick signal by role (a role shows per-champion values and ranks only when its typical lane spread is above every one of at least ${LANE_SIGNAL_MIN_RUNS} shuffled runs): ${signal.map(s => `${ROLE_LABELS[s.role]} ${pp(s.observedTypical)} against at most ${pp(s.nullTypicalMax)} over ${s.runs} runs, ${s.separates ? 'separates champions' : 'cannot separate champions yet'}`).join('; ')}.`,
     `Game-length verdicts after Benjamini-Hochberg control: ${observedDurations} on the real data, against ${nullDurations.toFixed(2)} per run under permutation (at most ${Math.max(0, ...permutedDurations)}).`,
     `Map side: red won ${pct(side.redWinShare, 1)} of ${side.games.toLocaleString('en-US')} games (z = ${side.z.toFixed(1)}). The side term moves the expected rate of ${side.supportedCells.toLocaleString('en-US')} published pairs by ${pp(side.meanExpectedShift)} on average and at most ${pp(side.maxExpectedShift)}; ${side.verdictChanges} clear/unclear verdicts change (clear pairs: ${side.clearPairsWithoutSide} without it, ${observedClear} with it).`,
     players.available
@@ -573,12 +611,12 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
   ]
 
   return {
-    version: 2,
+    version: 3,
     seed: options.seed,
     nullSimulation: {
       permutations: options.permutations,
       description: 'Match winners are shuffled across games, which keeps every draft and player but removes all champion and pair effects. Each run refits baselines, the player correlation, the priors and the spread distributions.',
-      observed: { before: observedBefore, after: observedAfter, clearPairs: observedClear, priorSd: observedPriors, durationVerdicts: observedDurations, laneSpread: observedSpread },
+      observed: { before: observedBefore, after: observedAfter, clearPairs: observedClear, priorSd: observedPriors, durationVerdicts: observedDurations, laneSpread: observedSpread.check },
       permuted: {
         before: nullBefore,
         after: nullAfter,
@@ -591,6 +629,7 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
         laneSpread: nullSpread,
       },
     },
+    laneSignal: signal,
     timeSplit: {
       splitAt: new Date(splitAtMs).toISOString(),
       earlyGames: splitIndex,

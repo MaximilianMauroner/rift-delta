@@ -27,7 +27,7 @@ export interface PublishedChampionCatalogEntry {
   ddragonId: string
 }
 
-export const PUBLISHED_CHAMPIONS_VERSION = 3
+export const PUBLISHED_CHAMPIONS_VERSION = 4
 
 export interface PublishedArchiveStats {
   filesScanned: number
@@ -76,7 +76,7 @@ export interface PublishedSamplingFrame {
 }
 
 export interface PublishedMethodNotes {
-  version: 'rift-delta-champions-3'
+  version: 'rift-delta-champions-4'
   winRate: string
   pickShare: string
   presence: string
@@ -108,6 +108,25 @@ export interface PublishedSpreadCheck {
   meanDataWeight: number | null
 }
 
+/**
+ * Whether a role's lane spreads separate champions: the fitted typical lane spread (faced mix) on
+ * the real data against the same fit on shuffled outcomes.
+ */
+export interface PublishedLaneSignal {
+  role: Role
+  observedTypical: number | null
+  /** Largest and mean typical spread over the shuffled runs that fitted this role. */
+  nullTypicalMax: number | null
+  nullTypicalMean: number | null
+  runs: number
+  /**
+   * True when the real typical spread is above every shuffled run and there are at least
+   * LANE_SIGNAL_MIN_RUNS runs (permutation p ≤ 0.01 per role, 5% over the five roles). Only then do
+   * pages show per-champion blind-pick values and ranks in this role.
+   */
+  separates: boolean
+}
+
 /** Late raw association regressed on the early shrunken estimate, through the origin, weighted by late games. */
 export interface PublishedSlope {
   cells: number
@@ -117,7 +136,7 @@ export interface PublishedSlope {
 }
 
 export interface PublishedValidation {
-  version: 2
+  version: 3
   seed: number
   nullSimulation: {
     permutations: number
@@ -144,6 +163,8 @@ export interface PublishedValidation {
       laneSpread: PublishedSpreadCheck
     }
   }
+  /** One entry per role, in role order. */
+  laneSignal: PublishedLaneSignal[]
   timeSplit: {
     splitAt: string
     earlyGames: number
@@ -229,7 +250,7 @@ export interface PublishedStabilityCheck {
 }
 
 export interface PublishedCohortMeta {
-  version: 3
+  version: typeof PUBLISHED_CHAMPIONS_VERSION
   generatedAt: string
   source: {
     kind: 'riot' | 'synthetic' | 'other-recorded'
@@ -265,7 +286,12 @@ export interface PublishedCohortMeta {
 export interface PublishedBlindPickSummary {
   estimand: 'lane-matchup-spread'
   weighting: 'faced'
-  status: 'estimated' | 'unresolved'
+  /**
+   * `role-only`: the champion has enough lane opponents, but its role fails the lane-signal rule
+   * (PublishedLaneSignal.separates), so the per-champion values are withheld and every spread field
+   * is null. Show the role's typical spread instead.
+   */
+  status: SpreadStatus
   /** Posterior mean of the spread; rank by it. */
   spread: number | null
   /** Central 95% posterior interval (2.5% and 97.5% points). */
@@ -327,11 +353,14 @@ export interface PublishedRoleSummary {
   }
   roleInteractions: RoleInteraction[]
   /** The fitted distribution of lane spreads in this role; null when no champion is estimated. */
-  laneSpread: Omit<MatchupSpreadGroup, 'role' | 'otherRole'> | null
+  laneSpread: (Omit<MatchupSpreadGroup, 'role' | 'otherRole'> & {
+    /** The role passes the lane-signal rule; only then do rows carry per-champion values. */
+    separatesChampions: boolean
+  }) | null
 }
 
 export interface PublishedChampionsIndex {
-  version: 3
+  version: typeof PUBLISHED_CHAMPIONS_VERSION
   meta: PublishedCohortMeta
   champions: Record<string, PublishedChampionCatalogEntry>
   roles: PublishedRoleSummary[]
@@ -353,6 +382,8 @@ export interface PublishedSupportedCell {
   designEffect: number
   /** Posterior mean of the true association (hierarchical shrinkage). Rank by this value. */
   shrunkAssociation: number
+  /** Share of the shrunken estimate that comes from this cell's own games (0 = role prior alone). */
+  dataWeight: number
   shrunk95: [number, number]
   /** "above"/"below" when the shrunken 95% interval excludes zero. */
   evidence: 'above' | 'below' | 'unclear'
@@ -370,7 +401,10 @@ export interface PublishedInsufficientCell {
   wilson95: [number, number] | null
 }
 
-export type PublishedMatchupSpread = Omit<MatchupSpread, 'role' | 'championId'>
+export type SpreadStatus = MatchupSpread['status'] | 'role-only'
+
+/** The lane row has status `role-only` and null estimates when its role fails the lane-signal rule. */
+export type PublishedMatchupSpread = Omit<MatchupSpread, 'role' | 'championId' | 'status'> & { status: SpreadStatus }
 
 export interface PublishedChampionRoleDetailRaw {
   role: Role
@@ -386,7 +420,7 @@ export interface PublishedChampionRoleDetailRaw {
 }
 
 export interface PublishedChampionDetailRaw {
-  version: 3
+  version: typeof PUBLISHED_CHAMPIONS_VERSION
   championId: number
   scope: Scope
   minCellGames: number
@@ -406,7 +440,7 @@ export interface PublishedChampionRoleDetail {
 }
 
 export interface PublishedChampionDetail {
-  version: 3
+  version: typeof PUBLISHED_CHAMPIONS_VERSION
   championId: number
   scope: Scope
   minCellGames: number

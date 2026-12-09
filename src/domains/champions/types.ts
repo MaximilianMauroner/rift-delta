@@ -87,6 +87,8 @@ export interface PairCell extends Rate {
    * over the role pair's prior SD and corrects for the cell's leverage on its own baseline.
    */
   shrunkAssociation: number
+  /** Share of the shrunken estimate that comes from this cell's own games (0 = role prior alone, 1 = no shrinkage). */
+  dataWeight: number
   /** Central 95% posterior interval; null below minCellGames. */
   shrunk95: [number, number] | null
   /** Whether the shrunken 95% interval excludes zero. */
@@ -225,7 +227,7 @@ export interface ChampionAnalysis {
   scope: Scope
   window: ChampionDataset['window']
   methods: {
-    version: 'rift-delta-champions-3'
+    version: 'rift-delta-champions-4'
     eligibility: string
     unit: string
     intervals: string

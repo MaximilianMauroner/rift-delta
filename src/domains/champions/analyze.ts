@@ -75,6 +75,7 @@ function buildPairCells(counted: CountedTable, inference: TableInference, relati
       designEffect: inferred.designEffect,
       samplingSd: Math.sqrt(inferred.samplingVariance),
       shrunkAssociation: inferred.posterior.mean,
+      dataWeight: inferred.posterior.dataWeight,
       shrunk95: inferred.posterior.interval,
       evidence: inferred.posterior.evidence,
     }])
@@ -517,7 +518,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
       scope: header.scope,
       window: header.window,
       methods: {
-        version: 'rift-delta-champions-3',
+        version: 'rift-delta-champions-4',
         eligibility: 'Normalized records include every supplied match. Document remake and early-ending selection in source.selectionDescription. The local Riot adapter requires modern timestamps and explicit early-surrender flags, and refuses flagged matches.',
         unit: 'Each champion-role and directional pair cell counts distinct games. Cells and participants share games and are not independent replicates. A reverse cell is the same evidence: enemy rates complement, ally rates repeat.',
         intervals: 'Wilson 95% intervals at the effective sample size n / design effect. The champion-role design effect is the larger of the cluster-robust (CR1, by opaque player key) and the pooled intra-player-correlation (Kish) values, and at least 1. Cells use the Kish value for both players. Records without player keys count as single-game players.',

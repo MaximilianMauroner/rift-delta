@@ -20,6 +20,7 @@ import {
   championCatalogEntry,
   ROLE_LABELS,
   type PublishedChampionsIndex,
+  type PublishedRoleSummary,
   type PublishedTierRow,
 } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
@@ -79,7 +80,7 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
       {loadingEvidence && report.roles.every((role) => role.evidence === null) ? <LoadingState presentation="page" layout="board" label="Loading population evidence" /> : null}
 
       {report.roles.map((role) => (
-        <RoleSection key={role.role} role={role} report={report} champion={champion} patch={patch} loadingEvidence={loadingEvidence} onToggleStated={(championId) => toggleStated(role.role, championId)} />
+        <RoleSection key={role.role} role={role} report={report} laneSpread={index.roles.find((summary) => summary.role === role.role)?.laneSpread ?? null} champion={champion} patch={patch} loadingEvidence={loadingEvidence} onToggleStated={(championId) => toggleStated(role.role, championId)} />
       ))}
     </>
   )
@@ -87,9 +88,10 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
 
 type ChampionLookup = (id: number) => ReturnType<typeof championCatalogEntry>
 
-function RoleSection({ role, report, champion, patch, loadingEvidence, onToggleStated }: {
+function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidence, onToggleStated }: {
   role: RolePoolReport
   report: PoolReport
+  laneSpread: PublishedRoleSummary['laneSpread']
   champion: ChampionLookup
   patch: string
   loadingEvidence: boolean
@@ -139,11 +141,11 @@ function RoleSection({ role, report, champion, patch, loadingEvidence, onToggleS
             </TableHeader>
             <TableBody>
               {role.pool.map((entry) => (
-                <PopulationRow key={entry.championId} championId={entry.championId} population={entry.population} champion={champion} patch={patch} />
+                <PopulationRow key={entry.championId} championId={entry.championId} population={entry.population} laneSpread={laneSpread} champion={champion} patch={patch} />
               ))}
             </TableBody>
           </Table>
-          <p className="pool-footnote">Win-rate intervals allow for players who appear in many games. Blind-pick risk is how much a champion&rsquo;s lane results depend on the opponent: the spread of its true lane-matchup results over the opponents it faced, shrunk toward its role&rsquo;s typical spread, with the 95% interval. Unresolved means too few opponents have enough games.</p>
+          <p className="pool-footnote">Win-rate intervals allow for players who appear in many games. Blind-pick risk is how much a champion&rsquo;s lane results depend on the opponent: the spread of its true lane-matchup results over the opponents it faced, shrunk toward its role&rsquo;s typical spread, with the 95% interval. Unresolved means too few opponents have enough games.{laneSpread && !laneSpread.separatesChampions ? ` In ${label} the data cannot yet separate champions, so the table shows the role's typical spread instead of a value per champion.` : ''}</p>
         </div>
 
         {role.evidence === null ? (
@@ -152,7 +154,7 @@ function RoleSection({ role, report, champion, patch, loadingEvidence, onToggleS
           <>
             <div className="pool-block">
               <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Common {label.toLowerCase()} opponents</h3>
-              <p className="pool-footnote">The {role.commonOpponents.length} most-picked {label.toLowerCase()} champions in the population. Each result is the win rate against the expected rate, shrunk toward zero for small samples, with its 95% interval. Covered means the data show that a pool champion is at most {formatPp(report.population.coverageMargin, 0)} behind against this opponent: its whole 95% interval sits above −{formatPp(report.population.coverageMargin, 0)}. Unclear means the pool has ≥{report.population.minCellGames} population games against it, but the interval is too wide to show that. Behind means every such pool champion is clearly below the expected rate. Choose Find answers on an opponent you struggle against to list candidates for it.</p>
+              <p className="pool-footnote">The {role.commonOpponents.length} most-picked {label.toLowerCase()} champions in the population. Each result is the win rate against the expected rate, shrunk toward zero for small samples, with its 95% interval. Covered means the data show that a pool champion is at most {formatPp(report.population.coverageMargin, 0)} behind against this opponent: its whole 95% interval sits above −{formatPp(report.population.coverageMargin, 0)}, and that pair&rsquo;s own games carry at least {formatPct(report.population.minCoverageDataWeight, 0)} of the estimate, so the verdict does not rest on the role average. Unclear means the pool has ≥{report.population.minCellGames} population games against it, but they are too few or too spread to show that. Behind means every such pool champion is clearly below the expected rate. Choose Find answers on an opponent you struggle against to list candidates for it.</p>
               <ul className="pool-opponents">
                 {role.commonOpponents.map((opponent) => (
                   <OpponentCard key={opponent.championId} opponent={opponent} champion={champion} patch={patch} minCellGames={report.population.minCellGames} stated={stated.has(opponent.championId)} onToggleStated={() => onToggleStated(opponent.championId)} />
@@ -211,9 +213,10 @@ function PersonalRow({ result, inPool, champion, patch, fetchedAt }: {
   )
 }
 
-function PopulationRow({ championId, population, champion, patch }: {
+function PopulationRow({ championId, population, laneSpread, champion, patch }: {
   championId: number
   population: PopulationChampionEvidence
+  laneSpread: PublishedRoleSummary['laneSpread']
   champion: ChampionLookup
   patch: string
 }) {
@@ -232,7 +235,7 @@ function PopulationRow({ championId, population, champion, patch }: {
             <span className="font-semibold text-text">{formatInt(population.row.distinctGames)}</span>
             <span className="ch-subline">{formatPct(population.row.pickShare)} pick</span>
           </TableCell>
-          <TableCell className="ch-num-cell"><BlindPickCell row={population.row} /></TableCell>
+          <TableCell className="ch-num-cell"><BlindPickCell row={population.row} laneSpread={laneSpread} /></TableCell>
         </>
       )}
     </TableRow>
@@ -355,6 +358,7 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 
 function blindPickText(row: PublishedTierRow): string {
   const bp = row.blindPick
+  if (bp.status === 'role-only') return 'blind-pick risk not per champion in this role'
   if (bp.status !== 'estimated' || bp.spread === null) return 'blind-pick risk unresolved'
   return `blind-pick spread ${formatPp(bp.spread)}`
 }

@@ -31,6 +31,12 @@ export function RoleTierTable({
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
 
   const roleSummary = index.roles.find(r => r.role === role)
+  const laneSpread = roleSummary?.laneSpread ?? null
+  // Per-champion blind-pick values and ranks show only in roles whose lane spread separates champions.
+  const separates = laneSpread?.separatesChampions ?? false
+  const laneSignal = index.meta.validation?.laneSignal.find(s => s.role === role) ?? null
+  const activeSort: TierSortKey = sortKey === 'blindRisk' && !separates ? 'games' : sortKey
+  const activeDir = activeSort === sortKey ? sortDir : 'desc'
   const patch = index.meta.scope.patch
   const minRoleGames = index.meta.thresholds.minRoleGames
 
@@ -50,11 +56,11 @@ export function RoleTierTable({
     })
 
     // Keep supported rows ahead of insufficient rows when browsing without a name filter
-    return sortTierRows(list, sortKey, sortDir, id => championCatalogEntry(index.champions, id).name, !q)
-  }, [roleRows, index.champions, search, showLowSample, sortKey, sortDir])
+    return sortTierRows(list, activeSort, activeDir, id => championCatalogEntry(index.champions, id).name, !q)
+  }, [roleRows, index.champions, search, showLowSample, activeSort, activeDir])
 
   function toggleSort(key: TierSortKey) {
-    if (sortKey === key) {
+    if (activeSort === key) {
       setSortDir(prev => (prev === 'desc' ? 'asc' : 'desc'))
     } else {
       setSortKey(key)
@@ -63,20 +69,20 @@ export function RoleTierTable({
   }
 
   function renderSortIcon(key: TierSortKey) {
-    if (sortKey !== key) return <ArrowUpDown size={12} aria-hidden="true" />
-    return sortDir === 'desc' ? <ArrowDown size={12} aria-hidden="true" /> : <ArrowUp size={12} aria-hidden="true" />
+    if (activeSort !== key) return <ArrowUpDown size={12} aria-hidden="true" />
+    return activeDir === 'desc' ? <ArrowDown size={12} aria-hidden="true" /> : <ArrowUp size={12} aria-hidden="true" />
   }
 
-  const sortLabel = sortKey === 'games'
+  const sortLabel = activeSort === 'games'
     ? 'Sorted by games played'
-    : sortKey === 'lowerCi'
+    : activeSort === 'lowerCi'
       ? 'Sorted by lower 95% CI'
-      : sortKey === 'winRate'
+      : activeSort === 'winRate'
         ? 'Sorted by observed win rate'
-        : sortKey === 'pickShare'
+        : activeSort === 'pickShare'
           ? 'Sorted by role pick share'
-          : sortKey === 'blindRisk'
-            ? 'Sorted by blind-pick risk (95% upper bound, unresolved last)'
+          : activeSort === 'blindRisk'
+            ? 'Sorted by blind-pick risk (shrunken estimate, unresolved last)'
             : 'Sorted by champion name'
 
   return (
@@ -93,6 +99,9 @@ export function RoleTierTable({
           <>
             <RailStat lead value={formatInt(roleSummary?.supportedChampions ?? 0)} label={`champions with ≥${minRoleGames} games`} />
             <RailStat value={formatInt(roleSummary?.totalAppearances ?? 0)} label={`${ROLE_LABELS[role]} picks in the sample`} />
+            {laneSpread && !separates ? (
+              <RailStat value={formatPp(laneSpread.faced.typical)} label={`typical lane spread in ${ROLE_LABELS[role]}; the data cannot yet separate champions here`} />
+            ) : null}
           </>
         }
       />
@@ -125,14 +134,14 @@ export function RoleTierTable({
             <TableRow>
               <TableHead className="w-10 text-right">#</TableHead>
               <TableHead className="ch-col-champ">
-                <button type="button" className="ch-sort-btn" data-active={sortKey === 'name'} onClick={() => toggleSort('name')}>
+                <button type="button" className="ch-sort-btn" data-active={activeSort === 'name'} onClick={() => toggleSort('name')}>
                   Champion {renderSortIcon('name')}
                 </button>
               </TableHead>
               <TableHead className="text-right">
                 <Tooltip>
                   <TooltipTrigger render={
-                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'winRate'} onClick={() => toggleSort('winRate')}>
+                    <button type="button" className="ch-sort-btn" data-active={activeSort === 'winRate'} onClick={() => toggleSort('winRate')}>
                       Win rate {renderSortIcon('winRate')}
                     </button>
                   } />
@@ -146,7 +155,7 @@ export function RoleTierTable({
               <TableHead className="text-right">
                 <Tooltip>
                   <TooltipTrigger render={
-                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'lowerCi'} onClick={() => toggleSort('lowerCi')}>
+                    <button type="button" className="ch-sort-btn" data-active={activeSort === 'lowerCi'} onClick={() => toggleSort('lowerCi')}>
                       Lower 95% {renderSortIcon('lowerCi')}
                     </button>
                   } />
@@ -156,7 +165,7 @@ export function RoleTierTable({
               <TableHead className="text-right">
                 <Tooltip>
                   <TooltipTrigger render={
-                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'games'} onClick={() => toggleSort('games')}>
+                    <button type="button" className="ch-sort-btn" data-active={activeSort === 'games'} onClick={() => toggleSort('games')}>
                       Games {renderSortIcon('games')}
                     </button>
                   } />
@@ -166,23 +175,25 @@ export function RoleTierTable({
               <TableHead className="text-right">
                 <Tooltip>
                   <TooltipTrigger render={
-                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'pickShare'} onClick={() => toggleSort('pickShare')}>
+                    <button type="button" className="ch-sort-btn" data-active={activeSort === 'pickShare'} onClick={() => toggleSort('pickShare')}>
                       Pick share {renderSortIcon('pickShare')}
                     </button>
                   } />
                   <TooltipContent>{index.meta.methods.pickShare}</TooltipContent>
                 </Tooltip>
               </TableHead>
-              <TableHead className="text-right">
-                <Tooltip>
-                  <TooltipTrigger render={
-                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'blindRisk'} onClick={() => toggleSort('blindRisk')}>
-                      Blind-pick risk {renderSortIcon('blindRisk')}
-                    </button>
-                  } />
-                  <TooltipContent>{index.meta.methods.blindPick}</TooltipContent>
-                </Tooltip>
-              </TableHead>
+              {separates ? (
+                <TableHead className="text-right">
+                  <Tooltip>
+                    <TooltipTrigger render={
+                      <button type="button" className="ch-sort-btn" data-active={activeSort === 'blindRisk'} onClick={() => toggleSort('blindRisk')}>
+                        Blind-pick risk {renderSortIcon('blindRisk')}
+                      </button>
+                    } />
+                    <TooltipContent>{index.meta.methods.blindPick}</TooltipContent>
+                  </Tooltip>
+                </TableHead>
+              ) : null}
               <TableHead>
                 <Tooltip>
                   <TooltipTrigger render={<span>Damage mix</span>} />
@@ -195,7 +206,7 @@ export function RoleTierTable({
           <TableBody>
             {filteredRows.length === 0 ? (
               <TableRow className="ch-row-empty">
-                <TableCell colSpan={11}>
+                <TableCell colSpan={separates ? 11 : 10}>
                   <StatePlate
                     title={search.trim() ? `No ${ROLE_LABELS[role]} champion matches “${search}”` : `No ${ROLE_LABELS[role]} champion has ${minRoleGames} games yet`}
                     actions={
@@ -251,9 +262,11 @@ export function RoleTierTable({
                     <span className="ch-subline" title="Picked in any role or banned">{formatPct(row.presence)} presence</span>
                     {row.banRate !== null ? <span className="ch-subline">{formatPct(row.banRate)} banned</span> : null}
                   </TableCell>
-                  <TableCell className="ch-num-cell">
-                    <BlindPickCell row={row} />
-                  </TableCell>
+                  {separates ? (
+                    <TableCell className="ch-num-cell">
+                      <BlindPickCell row={row} laneSpread={laneSpread} />
+                    </TableCell>
+                  ) : null}
                   <TableCell className="w-24">
                     <DamageSplitBar
                       physicalShare={row.damage.physicalShare}
@@ -276,8 +289,11 @@ export function RoleTierTable({
           Blue never means map side. Pick share counts this role only. Presence is the share of all games in which the champion was picked in any role or banned,
           and banned is the share in which either team banned it. Blind-pick risk is how much the champion&rsquo;s lane results depend on the opponent: the spread of
           its true lane-matchup results over the opponents it faced, shrunk toward its role&rsquo;s typical spread, with the 95% interval below it.
-          {roleSummary?.laneSpread && blindPickWeight !== null
-            ? <> In {ROLE_LABELS[role]} the typical lane spread is {formatPp(roleSummary.laneSpread.faced.typical)} (95% {formatPpRange(roleSummary.laneSpread.faced.typical95)}), and a champion&rsquo;s own games carry about {formatPct(blindPickWeight, 0)} of its estimate, so most differences between champions are smaller than their intervals.</>
+          {laneSpread && separates && blindPickWeight !== null
+            ? <> In {ROLE_LABELS[role]} the typical lane spread is {formatPp(laneSpread.faced.typical)} (95% {formatPpRange(laneSpread.faced.typical95)}), and a champion&rsquo;s own games carry about {formatPct(blindPickWeight, 0)} of its estimate, so many differences between champions are still smaller than their intervals.</>
+            : null}
+          {laneSpread && !separates
+            ? <> In {ROLE_LABELS[role]} the typical lane spread is {formatPp(laneSpread.faced.typical)} (95% {formatPpRange(laneSpread.faced.typical95)}), but <b>the data cannot yet separate champions in {ROLE_LABELS[role]}</b>{laneSignal?.nullTypicalMax != null ? <>: with match winners shuffled at random, the same method gives a typical spread of up to {formatPp(laneSignal.nullTypicalMax)} over {laneSignal.runs} runs</> : null}. So this table shows no blind-pick value per champion and does not sort by it.</>
             : null}
           {' '}Select a champion to see its lane and cross-role matchups, synergies, matchup spread, damage mix and results by game length.
         </KeyNote>

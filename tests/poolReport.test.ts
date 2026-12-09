@@ -4,6 +4,7 @@ import type { PersonalHistory, PersonalMatch } from '../src/domains/champions/pe
 import { analyzeChampions } from '../src/domains/champions/analyze.ts'
 import { buildPoolReport } from '../src/domains/champions/pool.ts'
 import {
+  PUBLISHED_CHAMPIONS_VERSION,
   parsePublishedChampionDetail,
   parsePublishedChampionsIndex,
   type PublishedChampionDetail,
@@ -66,7 +67,7 @@ function row(championId: number, pickShare: number, supported = true): Published
 }
 
 const index = {
-  version: 3,
+  version: PUBLISHED_CHAMPIONS_VERSION,
   meta: {
     source: { caveat: 'Synthetic ladder-seeded sample.', samplingFrame: { label: 'Ladder-seeded from NA1 Master+ players' } },
     scope: { patch: '16.23', queueId: 420, platform: 'NA1', population: 'solo-queue', rankSnapshotLabel: 'Master+' },
@@ -79,20 +80,23 @@ const index = {
   detailBaseUrl: '/data/champions/champions',
 } as unknown as PublishedChampionsIndex
 
-/** A supported cell from the shard owner's side. `shrunk` is [estimate, lower, upper]; it defaults to half the raw association ± 5 pp. */
-function cell(otherChampionId: number, distinctGames: number, wins: number, shrunk?: [number, number, number]): PublishedSupportedCell {
+/**
+ * A supported cell from the shard owner's side. `shrunk` is [estimate, lower, upper]; it defaults to
+ * half the raw association ± 5 pp. `dataWeight` is the share of the estimate from the cell's own games.
+ */
+function cell(otherChampionId: number, distinctGames: number, wins: number, shrunk?: [number, number, number], dataWeight = 0.5): PublishedSupportedCell {
   const association = wins / distinctGames - 0.5
   const [shrunkAssociation, lower, upper] = shrunk ?? [association / 2, association / 2 - 0.05, association / 2 + 0.05]
   return {
     otherRole: 'TOP', otherChampionId, distinctGames, wins, winRate: wins / distinctGames, wilson95: [0.3, 0.7], expectedProbability: 0.5,
-    association, designEffect: 1, shrunkAssociation, shrunk95: [lower, upper],
+    association, designEffect: 1, shrunkAssociation, dataWeight, shrunk95: [lower, upper],
     evidence: lower > 0 ? 'above' : upper < 0 ? 'below' : 'unclear',
   }
 }
 
 function detail(championId: number, enemySupported: PublishedSupportedCell[], enemyInsufficient: Array<[number, number, number]> = []): PublishedChampionDetail {
   return {
-    version: 3,
+    version: PUBLISHED_CHAMPIONS_VERSION,
     championId,
     scope: index.meta.scope,
     minCellGames: 20,
@@ -174,7 +178,8 @@ test('coverage needs positive evidence within the margin, and candidates need a 
       cell(DARIUS, 60, 33, [0.025, -0.025, 0.075]),
       // Interval stays above −1.5 pp: covered.
       cell(GAREN, 300, 160, [0.02, -0.015, 0.055]),
-      cell(MALPHITE, 60, 30),
+      // Interval above −2 pp only because the role prior is narrow: the cell's games carry 10% of the estimate.
+      cell(MALPHITE, 60, 25, [-0.002, -0.012, 0.008], 0.1),
       cell(SETT, 60, 30),
     ])],
     // From Jax's side, so candidate values are mirrored.
@@ -195,7 +200,8 @@ test('coverage needs positive evidence within the margin, and candidates need a 
   assert.equal(status(JAX), 'behind', 'a pool that is clearly behind is not covered')
   assert.equal(status(DARIUS), 'unclear', 'an interval reaching below −2 pp is unclear, not covered')
   assert.equal(status(GAREN), 'covered')
-  assert.equal(status(MALPHITE), 'unclear', 'a ±5 pp interval around zero shows nothing either way')
+  assert.equal(status(MALPHITE), 'unclear', 'an interval the role prior holds above −2 pp is not evidence from this pair')
+  assert.equal(status(SETT), 'unclear', 'a ±5 pp interval around zero shows nothing either way')
   assert.deepEqual(role.gaps.map((gap) => gap.opponentChampionId), [JAX], 'only behind, thin and unknown opponents become gaps on their own')
   const gap = role.gaps[0]!
   assert.equal(gap.stated, false)
@@ -206,9 +212,11 @@ test('coverage needs positive evidence within the margin, and candidates need a 
   const wider = buildPoolReport(history, index, details, { coverageMargin: 0.03 })
   assert.equal(wider.roles[0]!.commonOpponents.find((opponent) => opponent.championId === DARIUS)!.status, 'covered', 'the margin is an option')
   assert.equal(wider.population.coverageMargin, 0.03)
+  const looser = buildPoolReport(history, index, details, { minCoverageDataWeight: 0.05 })
+  assert.equal(looser.roles[0]!.commonOpponents.find((opponent) => opponent.championId === MALPHITE)!.status, 'covered', 'the data-weight floor is an option')
 })
 
-test('the pool report reads a published v3 aggregate end to end and the parsers reject v2', () => {
+test('the pool report reads a published aggregate end to end and the parsers reject the previous version', () => {
   const { index: builtIndex, details: builtDetails } = buildPublishedArtifacts({
     analysis: analyzeChampions(demoDataset),
     champions: {},
@@ -235,17 +243,18 @@ test('the pool report reads a published v3 aggregate end to end and the parsers 
   assert.deepEqual(top.personal.poolChampionIds, [POOL])
   const met = top.commonOpponents.find((opponent) => opponent.championId === MET)!
   const metCell = met.cells[0]!
-  assert.ok(metCell.supported, 'a v3 supported cell reaches the opponent card')
+  assert.ok(metCell.supported, 'a published supported cell reaches the opponent card')
   assert.ok(metCell.shrunk95[0] <= metCell.shrunkAssociation && metCell.shrunkAssociation <= metCell.shrunk95[1])
-  assert.equal(met.status, metCell.shrunk95[0] > -0.02 ? 'covered' : metCell.evidence === 'below' ? 'behind' : 'unclear')
+  assert.ok(metCell.dataWeight > 0 && metCell.dataWeight < 1, 'the published cell carries its own-data weight')
+  assert.equal(met.status, metCell.shrunk95[0] > -0.02 && metCell.dataWeight >= 0.3 ? 'covered' : metCell.evidence === 'below' ? 'behind' : 'unclear')
   assert.equal(top.commonOpponents.find((opponent) => opponent.championId === UNMET)!.status, 'unknown')
   const gap = top.gaps.find((entry) => entry.opponentChampionId === UNMET)!
   assert.equal(gap.candidatesLoaded, true)
   assert.ok(gap.candidates.every((candidate) => candidate.shrunkAssociation > 0 && candidate.championId !== POOL))
   assert.equal(top.pool[0]!.population.status, 'supported')
 
-  assert.throws(() => parsePublishedChampionsIndex({ ...indexJson, version: 2 }), /must have version 3/)
-  assert.throws(() => parsePublishedChampionDetail({ ...detailJson.get(POOL), version: 2 }, POOL), /must have version 3/)
+  assert.throws(() => parsePublishedChampionsIndex({ ...indexJson, version: 3 }), /must have version 4/)
+  assert.throws(() => parsePublishedChampionDetail({ ...detailJson.get(POOL), version: 3 }, POOL), /must have version 4/)
 })
 
 test('an account with no games gives an empty report without population calls', () => {

@@ -440,6 +440,7 @@ export function ChampionDetailView({
   const bp = summary.blindPick
   const bpInterval = bp.status === 'estimated' && bp.spread !== null ? bp.spread95 : null
   const laneSpread = index.roles.find(r => r.role === activeRole)?.laneSpread ?? null
+  const roleOnly = bp.status === 'role-only' && laneSpread !== null
   const minCellGames = index.meta.thresholds.minCellGames
   const validation = index.meta.validation
   const perGame = roleDetail.damage?.meanGameShares ?? null
@@ -474,14 +475,21 @@ export function ChampionDetailView({
               value={formatInt(summary.distinctGames)}
               label={<>games, {formatPct(summary.pickShare)} of {ROLE_LABELS[activeRole]} picks; {formatPct(summary.presence)} presence{summary.banRate !== null ? ` (picked in any role or banned; ${formatPct(summary.banRate)} banned)` : ' (picked in any role)'}</>}
             />
-            <RailStat
-              value={bpInterval ? formatPp(bp.spread) : 'Unresolved'}
-              label={
-                <>blind-pick risk, the lane matchup spread over the opponents it faced: {bpInterval
-                  ? `95% interval ${formatPpRange(bpInterval)}, ${bp.opponents} lane opponents, ${formatPct(bp.coverage, 0)} of lane games`
-                  : bp.unresolvedReason ?? 'not enough lane evidence'}</>
-              }
-            />
+            {roleOnly ? (
+              <RailStat
+                value={formatPp(laneSpread.faced.typical)}
+                label={<>typical lane spread in {ROLE_LABELS[activeRole]} (95% {formatPpRange(laneSpread.faced.typical95)}). The data cannot yet separate champions in this role, so there is no blind-pick value for {champ.name}.</>}
+              />
+            ) : (
+              <RailStat
+                value={bpInterval ? formatPp(bp.spread) : 'Unresolved'}
+                label={
+                  <>blind-pick risk, the lane matchup spread over the opponents it faced: {bpInterval
+                    ? `95% interval ${formatPpRange(bpInterval)}, ${bp.opponents} lane opponents, ${formatPct(bp.coverage, 0)} of lane games`
+                    : bp.unresolvedReason ?? 'not enough lane evidence'}</>
+                }
+              />
+            )}
           </>
         }
       >
@@ -564,7 +572,12 @@ export function ChampionDetailView({
                         <span className="ch-subline">{row ? formatPct(row.coverage, 0) : '0%'} of games</span>
                       </TableCell>
                       <TableCell className="ch-num-cell">
-                        {faced ? (
+                        {row?.status === 'role-only' && laneSpread ? (
+                          <span className="ch-not-enough">
+                            Not per champion
+                            <span className="ch-subline">role typical {formatPp(laneSpread.faced.typical)}</span>
+                          </span>
+                        ) : faced ? (
                           <>
                             <span className="font-semibold text-text">{formatPp(faced.spread)}</span>
                             <span className="ch-subline">95% {formatPpRange(faced.spread95)}</span>
@@ -585,8 +598,10 @@ export function ChampionDetailView({
             {laneSpread ? (
               <p className="ch-section-say ch-num">
                 Typical lane spread for {ROLE_LABELS[activeRole]}: {formatPp(laneSpread.faced.typical)} (95% {formatPpRange(laneSpread.faced.typical95)}) over {laneSpread.champions} champions.
-                {bp.dataWeight !== null ? ` This champion's own games carry ${formatPct(bp.dataWeight, 0)} of its estimate; the rest comes from that role average.` : ''}
-                {laneSpread.rankCorrelation !== null ? ` Weighting opponents by pick rate instead of by games faced gives a rank correlation of ${laneSpread.rankCorrelation.toFixed(2)} with the faced order; the page uses the faced order.` : ''}
+                {laneSpread.separatesChampions ? <>
+                  {bp.dataWeight !== null ? ` This champion's own games carry ${formatPct(bp.dataWeight, 0)} of its estimate; the rest comes from that role average.` : ''}
+                  {laneSpread.rankCorrelation !== null ? ` Weighting opponents by pick rate instead of by games faced gives a rank correlation of ${laneSpread.rankCorrelation.toFixed(2)} with the faced order; the page uses the faced order.` : ''}
+                </> : ` The data cannot yet separate champions in ${ROLE_LABELS[activeRole]}: with match winners shuffled at random, the same method gives a typical spread about as large. So the lane row shows no value for this champion. The other rows are not tested this way.`}
               </p>
             ) : null}
             <KeyNote>{index.meta.methods.blindPick}</KeyNote>

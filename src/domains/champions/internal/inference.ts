@@ -536,6 +536,11 @@ export function normalCdf(z: number): number {
 export interface Posterior {
   mean: number
   sd: number
+  /**
+   * Share of the estimate that comes from the cell's own games: mean = dataWeight · y, with
+   * dataWeight = Σ w_j τ_j²/(τ_j² + v). 0 means the role prior alone, 1 means no shrinkage.
+   */
+  dataWeight: number
   /** Central 95% interval, or null when the caller skipped it (cells below the interval threshold). */
   interval: [number, number] | null
   evidence: Evidence
@@ -552,6 +557,7 @@ const TAIL = 0.025
 export function shrink(observation: Observation, prior: PriorSdPosterior, withInterval = true): Posterior {
   const { estimate: y, variance: v } = observation
   let mean = 0
+  let dataWeight = 0
   let second = 0
   let belowZero = 0
   let aboveZero = 0
@@ -563,6 +569,7 @@ export function shrink(observation: Observation, prior: PriorSdPosterior, withIn
     const m = factor * y
     const s = Math.sqrt(factor * v)
     mean += w * m
+    dataWeight += w * factor
     second += w * (s * s + m * m)
     if (s === 0) {
       pointMass += w
@@ -575,6 +582,7 @@ export function shrink(observation: Observation, prior: PriorSdPosterior, withIn
   return {
     mean,
     sd,
+    dataWeight,
     interval: withInterval ? mixtureInterval(observation, prior, mean, sd, belowZero, pointMass) : null,
     evidence: belowZero + pointMass < TAIL ? 'above' : aboveZero + pointMass < TAIL ? 'below' : 'unclear',
   }
@@ -787,6 +795,7 @@ export function inferTable(counted: CountedTable, options: InferenceOptions): Ta
           // 0 - x keeps +0 (JSON cannot represent -0).
           mean: 0 - posterior.mean,
           sd: posterior.sd,
+          dataWeight: posterior.dataWeight,
           interval: posterior.interval && [0 - posterior.interval[1], 0 - posterior.interval[0]],
           evidence: posterior.evidence === 'above' ? 'below' : posterior.evidence === 'below' ? 'above' : 'unclear',
         }
