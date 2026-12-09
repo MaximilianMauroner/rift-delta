@@ -141,7 +141,8 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
 function BenchmarkLine({ benchmark }: { benchmark: NonNullable<GameStateModelCard['card']['benchmark']> }) {
   return (
     <p className="scaling-comparison">
-      Other methods, rebuilt from their public descriptions and trained on the same matches, on the same test matches:{' '}
+      Test log loss of other methods, rebuilt from their public descriptions and trained on the same matches, against this model's{' '}
+      <span className="tabular-nums">{decimal(benchmark.selectedLogLoss, 4)}</span>:{' '}
       {benchmark.versus.map((row, index) => {
         // row.difference is this model minus the other method; the sentence reads from the other method's side.
         const higher = row.difference < 0
@@ -150,8 +151,8 @@ function BenchmarkLine({ benchmark }: { benchmark: NonNullable<GameStateModelCar
         return (
           <span key={row.model}>
             {index > 0 ? '; ' : ''}
-            {row.label} log loss <span className="tabular-nums">{decimal(row.logLoss, 4)}</span>,{' '}
-            <span className="tabular-nums">{decimal(Math.abs(row.difference), 4)}</span> {higher ? 'higher' : 'lower'} than this model (95% interval{' '}
+            {row.label} <span className="tabular-nums">{decimal(row.logLoss, 4)}</span>,{' '}
+            <span className="tabular-nums">{decimal(Math.abs(row.difference), 4)}</span> {higher ? 'higher' : 'lower'} (95% interval{' '}
             <span className="tabular-nums">{decimal(low, 4)} to {decimal(high, 4)}</span>)
             {exceptions > 0 ? `, but ${higher ? 'lower' : 'higher'} in ${exceptions} of ${row.buckets} 4-minute periods` : ''}
           </span>

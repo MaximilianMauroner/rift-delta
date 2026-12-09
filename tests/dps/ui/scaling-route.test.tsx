@@ -48,8 +48,9 @@ describe("game-state panels", () => {
     expect(html).toContain("Past minute 36 the side term");
     expect(html).toContain("150 game-state features at each minute, including who is dead and which buffs are active");
     expect(html).toContain("rebuilt from their public descriptions");
-    expect(html).toContain("previous model log loss <span class=\"tabular-nums\">0.4835</span>");
-    expect(html).toContain("0.0035</span> higher than this model (95% interval <span class=\"tabular-nums\">0.0029 to 0.0040</span>)");
+    expect(html).toContain("against this model&#x27;s <span class=\"tabular-nums\">0.4800</span>");
+    expect(html).toContain("previous model <span class=\"tabular-nums\">0.4835</span>");
+    expect(html).toContain("0.0035</span> higher (95% interval <span class=\"tabular-nums\">0.0029 to 0.0040</span>)");
     expect(html).toContain("but lower in 1 of 11 4-minute periods");
     expect(html).toContain("above 1 means they are not sure enough");
   });
