@@ -102,6 +102,7 @@ export type IncrementalBuildMetrics = {
   memoryCollections?: {
     afterInputRelease?: { heapUsedBytes: number; heapTotalBytes: number; rssBytes: number }
     afterReplayState?: { heapUsedBytes: number; heapTotalBytes: number; rssBytes: number }
+    afterScopedSnapshot?: { heapUsedBytes: number; heapTotalBytes: number; rssBytes: number }
   }
 }
 
@@ -449,6 +450,7 @@ export async function buildRankingIncrementally({
       silent,
     })
     diagnosticEnd(candidateSpan, { logicalWrites: candidate.publicPlan.writes.length })
+    if (mode === 'gated' && !comparisonMode) memoryCollections.afterScopedSnapshot = collectRefreshGarbage()
     const validScopeKeys = publishedScopeKeys(candidate.publicPlan.manifest)
     const validTournamentIds = new Set(deriveTournamentInstances({
       matches: sourceData.matches,
