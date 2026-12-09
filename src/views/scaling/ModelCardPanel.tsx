@@ -22,7 +22,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
       <PanelHeader
         titleId="scaling-model-title"
         title="Win-probability model"
-        description={`${modelLabel(card.selected)} on ${card.featureCount} game-state features at each minute, including who is dead and which buffs are active. Scored on the newest ${count(test.matches)} matches (${dateSpan(test.firstGameCreation, test.lastGameCreation)}), which it never trained on.`}
+        description={`${modelLabel(card.selected)} on ${card.featureCount} game-state features at each minute, including who is dead and who holds the Baron or Elder buff. Scored on the newest ${count(test.matches)} matches (${dateSpan(test.firstGameCreation, test.lastGameCreation)}), which it never trained on.`}
         actions={<Badge variant="secondary">Held-out test</Badge>}
       />
       <PanelBody className="scaling-model-grid">
@@ -118,12 +118,12 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
           <BucketTable title="Calibration error by minute" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byMinute} label={(bucket) => `${bucket} min`} />
           <BucketTable title="Calibration error by team gold difference" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byGoldDiff} label={goldBucketLabel} />
           <SideTable candidate={selected} clamp={card.calibratorClamp} />
-          <LateMinuteTable candidate={selected} />
+          <LateMinuteTable candidate={selected} lateMatches={card.calibratorClamp.lateMatches} />
         </div>
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
         <p>
-          Splits run forward in time and keep each match whole: {count(card.splits.train.matches)} matches train the model, the next {count(card.splits.earlyStop.matches)} stop training and pick the model, {count(card.splits.calibrate.matches)} only calibrate it, and {count(test.matches)} test it. Every minute frame counts once, so longer games contribute more frames.
+          Splits run forward in time and keep each match whole: {count(card.splits.train.matches)} matches train the model, the next {count(card.splits.earlyStop.matches)} stop training and pick the model, the next {count(card.splits.calibrate.matches)} calibrate the comparison methods, and the newest {count(test.matches)} test everything. This model's calibrator is fit on out-of-fold predictions for all {count(card.splits.train.matches + card.splits.earlyStop.matches + card.splits.calibrate.matches)} matches before the test split: each fifth of them is scored by a copy of the model trained without it. Every minute frame counts once, so longer games contribute more frames.
         </p>
         <p>
           Lobby rank is missing and not a model input: {card.lobbyRank.pollsFrom ? <>rank polls began on {formatDate(card.lobbyRank.pollsFrom)}, and </> : <>no rank polls were read, and </>}only {count(card.lobbyRank.matchesWithAnyObservedRank)} of {count(card.lobbyRank.inPatchMatches)} matches have any observed rank.
@@ -137,11 +137,11 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
   )
 }
 
-/** One line: each rebuilt comparison method's test log loss against the selected model. */
+/** One line: each comparison method's test log loss against the selected model. */
 function BenchmarkLine({ benchmark }: { benchmark: NonNullable<GameStateModelCard['card']['benchmark']> }) {
   return (
     <p className="scaling-comparison">
-      Test log loss of other methods, rebuilt from their public descriptions and trained on the same matches, against this model's{' '}
+      Test log loss of other methods, each trained on the same minute frames as this model plus their team-swapped copies, so that blue and red add up to 100%, against this model's{' '}
       <span className="tabular-nums">{decimal(benchmark.selectedLogLoss, 4)}</span>:{' '}
       {benchmark.versus.map((row, index) => {
         // row.difference is this model minus the other method; the sentence reads from the other method's side.
@@ -267,7 +267,7 @@ function SideTable({ candidate, clamp }: { candidate: ModelCandidate; clamp: Gam
   )
 }
 
-function LateMinuteTable({ candidate }: { candidate: ModelCandidate }) {
+function LateMinuteTable({ candidate, lateMatches }: { candidate: ModelCandidate; lateMatches: number }) {
   if (candidate.lateMinutes.length === 0) return null
   return (
     <>
@@ -275,7 +275,7 @@ function LateMinuteTable({ candidate }: { candidate: ModelCandidate }) {
         <TableHeader>
           <TableRow>
             <TableHead>Calibration in long games</TableHead>
-            <TableHead className="text-right">Slope</TableHead>
+            <TableHead className="text-right">Slope, 95%</TableHead>
             <TableHead className="text-right">Favoured side: predicted</TableHead>
             <TableHead className="text-right">Observed</TableHead>
             <TableHead className="text-right">Matches</TableHead>
@@ -285,7 +285,7 @@ function LateMinuteTable({ candidate }: { candidate: ModelCandidate }) {
           {candidate.lateMinutes.map((row) => (
             <TableRow key={row.bucket}>
               <TableHead scope="row" className="font-normal text-muted">{row.bucket} min</TableHead>
-              <TableCell className="text-right tabular-nums">{decimal(row.plattSlope, 2)}</TableCell>
+              <TableCell className="text-right tabular-nums">{decimal(row.plattSlope, 2)} <span className="text-muted">({decimal(row.plattSlopeLow, 2)} to {decimal(row.plattSlopeHigh, 2)})</span></TableCell>
               <TableCell className="text-right tabular-nums">{percent(row.favouredPredicted)}</TableCell>
               <TableCell className="text-right tabular-nums">{percent(row.favouredObserved)}</TableCell>
               <TableCell className="text-right tabular-nums">{count(row.matches)}</TableCell>
@@ -294,7 +294,8 @@ function LateMinuteTable({ candidate }: { candidate: ModelCandidate }) {
         </TableBody>
       </Table>
       <p className="scaling-note">
-        Slope is a logistic fit of the result on the predicted log-odds in held-out matches: 1 means calibrated, below 1 means the predictions are too sure of the favoured side, and above 1 means they are not sure enough.
+        Slope is a logistic fit of the result on the predicted log-odds in held-out matches: 1 means calibrated, below 1 means the predictions are too sure of the favoured side, and above 1 means they are not sure enough. The interval refits the slope on matches drawn again with replacement.
+        {' '}{count(lateMatches)} matches that reached minute 40 set the late part of the calibrator. Earlier versions were tuned after these test numbers had been seen, so the 40+ row is not a clean check; a check on new matches is planned.
       </p>
     </>
   )

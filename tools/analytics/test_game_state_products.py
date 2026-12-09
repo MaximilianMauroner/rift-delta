@@ -112,12 +112,17 @@ class PublishShapesTest(unittest.TestCase):
 
 
 class ObjectiveTakesTest(unittest.TestCase):
-    def frames(self, objectives, blue_win=1):
+    def frames(self, objectives, blue_win=1, dead_diff=(0, 0, 0)):
         frame_ms = np.array([120_000, 180_000, 240_000], dtype=np.int64)
         return SimpleNamespace(
             match_list=np.array([0]), span={0: (0, 3)}, frame_ms=frame_ms, value=np.array([0.5, 0.6, 0.7]),
-            context=lambda match: {"objectives": objectives, "blueWin": blue_win},
+            dead_diff=np.array(dead_diff), context=lambda match: {"objectives": objectives, "blueWin": blue_win},
         )
+
+    def test_a_take_is_even_only_when_both_sides_have_as_many_dead_at_the_frame_before(self):
+        baron = [{"kind": "baron", "team": 100, "timestampMs": 200_000}]
+        self.assertTrue(gsp.objective_takes(self.frames(baron, dead_diff=(3, 0, 0)))[0]["even"])
+        self.assertFalse(gsp.objective_takes(self.frames(baron, dead_diff=(0, -2, 0)))[0]["even"])
 
     def test_objective_on_a_frame_timestamp_counts_after_that_frame(self):
         takes = gsp.objective_takes(self.frames([{"kind": "dragon", "team": 100, "timestampMs": 180_000}]))

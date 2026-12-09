@@ -46,8 +46,11 @@ describe("game-state panels", () => {
     expect(html).toContain("0.86");
     expect(html).toContain("stays at its minute-36 value");
     expect(html).toContain("Past minute 36 the side term");
-    expect(html).toContain("150 game-state features at each minute, including who is dead and which buffs are active");
-    expect(html).toContain("rebuilt from their public descriptions");
+    expect(html).toContain("150 game-state features at each minute, including who is dead and who holds the Baron or Elder buff");
+    expect(html).toContain("trained on the same minute frames as this model plus their team-swapped copies");
+    expect(html).toContain("out-of-fold predictions for all 800 matches before the test split");
+    expect(html).toContain("0.86 <span class=\"text-muted\">(0.70 to 1.04)</span>");
+    expect(html).toContain("1,011 matches that reached minute 40 set the late part of the calibrator");
     expect(html).toContain("against this model&#x27;s <span class=\"tabular-nums\">0.4800</span>");
     expect(html).toContain("previous model <span class=\"tabular-nums\">0.4835</span>");
     expect(html).toContain("0.0035</span> higher (95% interval <span class=\"tabular-nums\">0.0029 to 0.0040</span>)");
@@ -62,8 +65,9 @@ describe("game-state panels", () => {
     expect(html).toContain("Share of games still running");
     expect(html).toContain("Low sample");
     expect(html).toContain("+3.0 pp");
-    expect(html).not.toContain("+6.0 pp"); // only the shrunk shape is shown
+    expect(html).toContain("the 15→30 min change is +6.0 pp against a no-scaling reference of −0.6 pp");
     expect(html).toContain("+0.4 to +5.6 pp");
+    expect(html).toContain("holds after FDR control across the ranked list (q 0.040)");
     expect(html).toContain("Rises more than a non-scaling champion:");
     expect(html).toContain('data-clear="up"');
     expect(html).toContain("0.040");
@@ -75,19 +79,42 @@ describe("game-state panels", () => {
     expect(html).toContain("Champion stat totals");
   });
 
-  test("champion scaling names no direction when the interval includes the reference, and none for few players", () => {
+  test("champion verdict and colour follow the FDR flag alone", () => {
     const [kayle, zed] = products.champions.entries;
-    const close = { ...products.champions, entries: [{ ...kayle!, shapeShrunkLow: -0.01 }] };
-    const html = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: close }));
-    expect(html).toContain("Too close to call:");
-    expect(html).not.toContain("data-clear=");
+    // Shrunk interval includes the reference, but the FDR test holds: still a firm, coloured verdict.
+    const flagged = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: { ...products.champions, entries: [{ ...kayle!, shapeShrunkLow: -0.01 }] } }));
+    expect(flagged).toContain("Rises more than a non-scaling champion:");
+    expect(flagged).toContain('data-clear="up"');
+    expect(flagged).not.toContain("Too close to call");
+    // Shrunk interval excludes the reference, but the FDR test fails: no direction and no colour.
+    const unflagged = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: { ...products.champions, entries: [{ ...kayle!, ranked: true, fdrSignificant: false, qValue: 0.2 }] } }));
+    expect(unflagged).toContain("Too close to call:");
+    expect(unflagged).toContain("does not hold after FDR control");
+    expect(unflagged).not.toContain("data-clear=");
+    const untested = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: { ...products.champions, entries: [{ ...kayle!, fdrSignificant: false, qValue: null }] } }));
+    expect(untested).toContain("Not tested:");
+    expect(untested).not.toContain("data-clear=");
+    expect(zed).toBeDefined();
+  });
+
+  test("a few-player entry draws no curve or band and says why", () => {
+    const [, zed] = products.champions.entries;
     const few = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: { ...products.champions, entries: [zed!] } }));
     expect(few).toContain("No scaling estimate:");
+    expect(few).toContain("No curve for this champion");
+    expect(few).toContain("12 effective players");
+    expect(few).not.toContain("Win probability at an even game state");
+    expect(few).not.toContain("95% pointwise interval");
+    expect(() => parseGameStateProducts(DATASET, { ...fixtureFiles(), champions: { ...fixtureFiles().champions, entries: [{ ...zed!, curve: fixtureFiles().champions.entries[0]!.curve }] } }))
+      .toThrow("publishes no curve");
   });
 
   test("champion scaling leaves the change empty when an end minute is cut", () => {
-    const html = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: products.champions }));
-    expect(html).toMatch(/Zed.*?—/s);
+    const [kayle] = products.champions.entries;
+    const cut = { ...kayle!, shape: null, shapeLow: null, shapeHigh: null, shapeShrunk: null, shapeShrunkLow: null, shapeShrunkHigh: null, qValue: null, fdrSignificant: false };
+    const html = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: { ...products.champions, entries: [cut] } }));
+    expect(html).toContain("too few games reached one end of the change");
+    expect(html).toMatch(/Kayle.*?—/s);
   });
 
   test("gold value renders one chart per role as an association with nothing held fixed", () => {
@@ -97,16 +124,23 @@ describe("game-state panels", () => {
     expect(html).not.toContain("worth</");
   });
 
-  test("objective table labels association, shows solo takes and game-ending share, and leaves thin cells empty", () => {
+  test("objective table leads with even takes, labels all takes second, and leaves thin cells empty", () => {
     const html = renderToStaticMarkup(createElement(ObjectiveValuePanel, { objectives: products.objectives }));
     expect(html).toContain("Association, not the causal effect");
     expect(html).toContain("Baron Nashor");
+    expect(html).toContain("Even takes");
+    expect(html).toContain("All takes");
     expect(html).toContain("+12.0 pp");
+    expect(html).toContain("+6.5 pp");
+    expect(html).toContain("54% even · n 600");
+    expect(html.indexOf(">+12.0 pp</span>")).toBeLessThan(html.indexOf(">+6.5 pp</span>"));
+    expect(html).toContain("Not comparable with earlier versions");
     expect(html).toContain("Solo takes");
     expect(html).toContain("before 62%");
     expect(html).toContain("Realized");
     expect(html).toContain("+15.0 pp");
-    expect(html).toContain("Active buffs are in V.");
+    expect(html).toContain("What V knows.");
+    expect(html).not.toContain("Active buffs are in V.");
     expect(html).toContain("—");
   });
 });
@@ -167,8 +201,8 @@ function candidate(logLoss: number) {
     ],
     evenState: [{ minute: 10, blue: 0.47 }, { minute: 20, blue: 0.48 }],
     lateMinutes: [
-      { bucket: "35-40", frames: 2000, matches: 700, plattSlope: 0.93, favouredPredicted: 0.71, favouredObserved: 0.7, ece: 0.02 },
-      { bucket: "40+", frames: 500, matches: 160, plattSlope: 0.86, favouredPredicted: 0.7, favouredObserved: 0.68, ece: 0.03 },
+      { bucket: "35-40", frames: 2000, matches: 700, plattSlope: 0.93, plattSlopeLow: 0.85, plattSlopeHigh: 1.01, favouredPredicted: 0.71, favouredObserved: 0.7, ece: 0.02 },
+      { bucket: "40+", frames: 500, matches: 160, plattSlope: 0.86, plattSlopeLow: 0.7, plattSlopeHigh: 1.04, favouredPredicted: 0.7, favouredObserved: 0.68, ece: 0.03 },
     ],
     maxAntisymmetryError: 1e-16,
     maxMinuteBoundaryJump: 0.02,
@@ -225,7 +259,7 @@ function fixtureFiles() {
         featureCount: 150,
         selectionRule: "lowest early-stop-split log loss among non-baseline candidates; test split only scored",
         sideTerm: "Past minute 36 the side term keeps that minute's value.",
-        calibratorClamp: { sideMinuteMax: 36, slopeMinuteMax: 42, sideSupportMatches: 400, slopeSupportMatches: 50 },
+        calibratorClamp: { sideMinuteMax: 36, slopeMinuteMax: 42, sideSupportMatches: 400, slopeSupportMatches: 50, lateMatches: 1011 },
         candidates: { lightgbm: candidate(0.48), logistic: candidate(0.49), "gold-baseline": candidate(0.511) },
         baselineComparison: {
           baseline: "gold-baseline",
@@ -275,8 +309,8 @@ function fixtureFiles() {
       overallRunning: curve.map((point) => ({ minute: point.minute, share: point.running / 260 })),
       suppressed: 3,
       entries: [
-        { ...entryStats(), championId: 10, championName: "Kayle", role: "TOP", matches: 240, winRate: 0.52, lowSample: true, shape: 0.06, shapeLow: 0.02, shapeHigh: 0.1, shapeReference: -0.006, shapeShrunk: 0.03, shapeShrunkLow: 0.004, shapeShrunkHigh: 0.056, qValue: 0.04, fdrSignificant: true, curve },
-        { ...entryStats(), championId: 238, championName: "Zed", role: "MIDDLE", matches: 180, winRate: 0.49, lowSample: true, fewPlayers: true, shape: null, shapeLow: null, shapeHigh: null, shapeReference: 0.003, shapeShrunk: null, shapeShrunkLow: null, shapeShrunkHigh: null, qValue: null, fdrSignificant: false, curve },
+        { ...entryStats(), championId: 10, championName: "Kayle", role: "TOP", matches: 240, winRate: 0.52, lowSample: true, ranked: true, shape: 0.06, shapeLow: 0.02, shapeHigh: 0.1, shapeReference: -0.006, shapeShrunk: 0.03, shapeShrunkLow: 0.004, shapeShrunkHigh: 0.056, qValue: 0.04, fdrSignificant: true, curve },
+        { ...entryStats(), championId: 238, championName: "Zed", role: "MIDDLE", matches: 180, winRate: 0.49, lowSample: true, players: 30, effectivePlayers: 12.4, topPlayerShare: 0.2, fewPlayers: true, shape: null, shapeLow: null, shapeHigh: null, shapeReference: 0.003, shapeShrunk: null, shapeShrunkLow: null, shapeShrunkHigh: null, qValue: null, fdrSignificant: false, curve: [] },
       ],
     },
     gold: {
@@ -302,8 +336,11 @@ function fixtureFiles() {
       method: {
         estimand: "delta V",
         caveat: "Association, not the causal effect of choosing the objective",
+        even: "The main value counts only even takes.",
+        allTakes: "All takes: every take.",
+        comparability: "Not comparable with earlier versions of this table.",
         realizedExcess: "Realized: win rate minus V before.",
-        buffNote: "V knows which buffs are running at each minute frame.",
+        buffNote: "V sees who is dead.",
         interval: "bootstrap",
         grouping: "one take per window",
         solo: "solo takes share their window with nothing else",
@@ -313,11 +350,13 @@ function fixtureFiles() {
       minuteBuckets: ["0-10", "10-15"],
       rows: [{
         kind: "baron",
-        all: {
+        evenShare: 0.54,
+        allTakes: { n: 600, matches: 500, meanDelta: 0.065, low: 0.06, high: 0.07 },
+        even: {
           n: 300, matches: 280, meanDelta: 0.12, low: 0.1, high: 0.14, realizedExcess: 0.15, realizedExcessLow: 0.13, realizedExcessHigh: 0.17, meanBefore: 0.62, contestedShare: 0.3, tradedShare: 0.01, gameEndedShare: 0.05,
           solo: { n: 120, matches: 118, meanDelta: 0.08, low: 0.06, high: 0.1 },
         },
-        byMinute: [{ bucket: "0-10", stats: null }, { bucket: "10-15", stats: null }],
+        byMinute: [{ bucket: "0-10", even: null, allTakes: null }, { bucket: "10-15", even: null, allTakes: null }],
       }],
     },
   };
