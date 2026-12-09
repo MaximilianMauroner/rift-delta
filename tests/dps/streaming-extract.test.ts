@@ -230,6 +230,23 @@ describe("game-state eligibility and leakage checks", () => {
     expect(check.checkedFrames).toBeGreaterThan(0);
   });
 
+  test("the truncation check keeps an event stamped at the cut time that Riot lists under the next frame", () => {
+    const archive = withoutEnvelopeOverrides(generateSyntheticOfflinePipeline({ inPatch: 1, outOfPatch: 0 }).archives[0]!);
+    const frames = archive.timeline.info.frames;
+    // Every frame after the first also lists a kill stamped exactly at the previous frame's time.
+    const timeline = {
+      ...archive.timeline,
+      info: {
+        ...archive.timeline.info,
+        frames: frames.map((frame, index) => index === 0 ? frame : {
+          ...frame,
+          events: [{ type: "CHAMPION_KILL", killerId: 1, victimId: 6, timestamp: frames[index - 1]!.timestamp }, ...(frame.events ?? [])],
+        }),
+      },
+    };
+    expect(verifyMinuteFrameTruncation(archive.match as MatchV5, timeline).failure).toBeNull();
+  });
+
   test("reports null instead of a pass when no truncation check ran", async () => {
     const empty = await extractDatasetFromSource(arrayArchiveSource([]), {}, { patch: "16.23", createdAt: CREATED_AT });
     expect(empty.truncationInvariancePassed).toBeNull();

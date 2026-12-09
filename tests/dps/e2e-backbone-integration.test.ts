@@ -55,6 +55,13 @@ describe("statistical backbone end-to-end", () => {
     const p = scoreStateModel(model, frame);
     const pSwap = scoreStateModel(model, swapTeamPerspective(frame));
     expect(Math.abs(p + pSwap - 1)).toBeLessThan(1e-12);
+    // The Elder term (state_frames.apply_elder_term) keeps both views summing to 1 and favours the holders.
+    const elder = { ...model, elderTerm: { coefficient: 0.5 } };
+    const held = { ...frame, elderBuffPlayersBlue: 4, elderBuffPlayersRed: 0 };
+    expect(scoreStateModel(elder, held) + scoreStateModel(elder, swapTeamPerspective(held))).toBeCloseTo(1, 12);
+    expect(scoreStateModel(elder, held)).toBeGreaterThan(scoreStateModel(model, held));
+    const quiet = { ...frame, elderBuffPlayersBlue: 0, elderBuffPlayersRed: 0 };
+    expect(scoreStateModel(elder, quiet)).toBeCloseTo(scoreStateModel(model, quiet), 12);
 
     const bundle = await evaluateFromExtractedDataset(dataset, model, pipeline.forks, PIPELINE_EVALUATE_OPTIONS);
     expect(bundle.published).toHaveLength(bundle.artifacts.length);
