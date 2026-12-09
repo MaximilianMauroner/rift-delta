@@ -6,13 +6,13 @@ import type { PregamePlayerRatingEdge } from '../players/playerModel.ts'
 import { eventKFactorForMatch, eventWeightForMatch } from './eventWeighting.ts'
 import { isInternationalMatch } from './ratingCalculations.ts'
 import type { RatingRunState } from './ratingRunState.ts'
-import { sideAdjustmentFor } from './sideAdjustments.ts'
 import type { SeriesResultInput, SeriesResultUpdate } from './seriesResultUpdate.ts'
 import {
   seriesPassTeamMaps, seriesPassLeagueMaps,
-  type Pair, type SeriesPassCapture, type SeriesPassFrame, type SeriesPassLeague, type SeriesPassMemberTrail,
-  type SeriesPassRoster, type SeriesPassSamples, type SeriesPassSideCalculation, type SeriesPassSideTrail,
-  type SeriesPassSource, type SeriesPassSeriesTrail, type SeriesPassTeamBefore,
+  type Pair, type SeriesPassCapture, type SeriesPassContext, type SeriesPassFrame, type SeriesPassLeague,
+  type SeriesPassMemberTrail, type SeriesPassPrepared, type SeriesPassRoster, type SeriesPassSamples,
+  type SeriesPassSideCalculation, type SeriesPassSideTrail, type SeriesPassSource, type SeriesPassSeriesTrail,
+  type SeriesPassTeamAfter, type SeriesPassTeamBefore,
 } from './seriesPass.ts'
 
 export type SeriesPassGroup = Readonly<{
@@ -70,6 +70,63 @@ function leagueState(league: string, state: RatingRunState): SeriesPassLeague {
   }
 }
 
+function teamContext(team: string, state: RatingRunState): SeriesPassContext {
+  return {
+    lastRatedDate: state.teamLastRatedDates.get(team) ?? null,
+    lastSeason: state.teamLastSeasons.get(team) ?? null,
+    lastSplit: state.teamLastSplits.get(team) ?? null,
+  }
+}
+
+function leagueContext(league: string, state: RatingRunState): SeriesPassContext {
+  return {
+    lastRatedDate: state.leagueLastRatedDates.get(league) ?? null,
+    lastSeason: state.leagueLastSeasons.get(league) ?? null,
+    lastSplit: state.leagueLastSplits.get(league) ?? null,
+  }
+}
+
+type StateMap = keyof typeof seriesPassTeamMaps | keyof typeof seriesPassLeagueMaps
+
+function stateKeys(state: RatingRunState): Map<string, ReadonlySet<string>> {
+  return new Map([...Object.keys(seriesPassTeamMaps), ...Object.keys(seriesPassLeagueMaps)].map((name) => [
+    name, new Set(state[name as StateMap].keys()),
+  ]))
+}
+
+/** The state date preparation reads: after completed placement residuals, before entity-local decay. */
+export type SeriesPassDateStart = Readonly<{
+  processedThroughUtcDate: string | null
+  teams: ReadonlyMap<string, Readonly<{ state: SeriesPassTeamBefore; context: SeriesPassContext }>>
+  leagues: ReadonlyMap<string, Readonly<{ state: SeriesPassLeague; context: SeriesPassContext }>>
+  keys: ReadonlyMap<string, ReadonlySet<string>>
+}>
+
+export function observeSeriesPassDateStart(
+  matches: readonly MatchRecord[],
+  profiles: Record<string, TeamProfile>,
+  state: RatingRunState,
+): SeriesPassDateStart {
+  const teams = matches.flatMap((match) => [match.teamA, match.teamB])
+  const leagues = matches.flatMap((match) => [homeLeagueForMatch(match, 'A', profiles), homeLeagueForMatch(match, 'B', profiles)])
+  return {
+    processedThroughUtcDate: state.processedThroughUtcDate ?? null,
+    teams: new Map(teams.map((team) => [team, detached({ state: teamBefore(team, state), context: teamContext(team, state) })])),
+    leagues: new Map(leagues.map((league) => [league, detached({ state: leagueState(league, state), context: leagueContext(league, state) })])),
+    keys: stateKeys(state),
+  }
+}
+
+/** Adds the completed-date marker that the date boundary wrote after the series pass. */
+export function withSeriesPassCommit(capture: SeriesPassCapture, state: RatingRunState): SeriesPassCapture {
+  if (!state.processedThroughUtcDate || !state.previousMatch) throw new Error('Missing completed date marker')
+  return detached({ ...capture, expected: { ...capture.expected, commit: {
+    utcDate: state.processedThroughUtcDate,
+    matchIds: state.processedThroughUtcDateMatchIds,
+    previousMatchId: state.previousMatch.id,
+  } } })
+}
+
 function detached<T>(value: T): T {
   const copy = structuredClone(value)
   const freeze = (value: unknown) => {
@@ -88,13 +145,15 @@ export class SeriesPassRecorder {
   private readonly state: RatingRunState
   private readonly teamIndexes: Map<string, number>
   private readonly leagueIndexes: Map<string, number>
-  private readonly keysBefore: Map<string, Set<string>>
+  private readonly keysBefore: ReadonlyMap<string, ReadonlySet<string>>
   private readonly rosterSources = new Map<string, SeriesPassSource>()
   private readonly updateSources = new Map<string, SeriesPassSource>()
   private readonly preservedRosterStrength = new Map<number, Pair<boolean>>()
   private readonly trails: Array<Omit<SeriesPassSeriesTrail, 'members'> & { members: SeriesPassMemberTrail[] }> = []
+  private readonly prepared: SeriesPassPrepared | null
 
-  constructor({ groups, matches, profiles, state, lastDate, sideAdjustments, playerEdges }: {
+  /** Without `dateStart` the frame starts after date preparation; with it, before entity-local decay. */
+  constructor({ groups, matches, profiles, state, lastDate, sideAdjustments, playerEdges, dateStart }: {
     groups: readonly SeriesPassGroup[]
     matches: readonly MatchRecord[]
     profiles: Record<string, TeamProfile>
@@ -102,6 +161,7 @@ export class SeriesPassRecorder {
     lastDate: string
     sideAdjustments: Map<string, number>
     playerEdges: Map<string, PregamePlayerRatingEdge>
+    dateStart?: SeriesPassDateStart
   }) {
     this.groups = groups
     this.state = state
@@ -111,12 +171,14 @@ export class SeriesPassRecorder {
     ])))]
     this.teamIndexes = new Map(teamNames.map((team, index) => [team, index]))
     this.leagueIndexes = new Map(leagueNames.map((league, index) => [league, index]))
-    this.keysBefore = new Map([...Object.keys(seriesPassTeamMaps), ...Object.keys(seriesPassLeagueMaps)].map((name) => [
-      name, new Set(state[name as keyof typeof seriesPassTeamMaps | keyof typeof seriesPassLeagueMaps].keys()),
-    ]))
+    this.keysBefore = dateStart?.keys ?? stateKeys(state)
+    const teamStart = (team: string) => dateStart ? dateStart.teams.get(team)!.state : teamBefore(team, state)
+    const leagueStart = (league: string) => dateStart ? dateStart.leagues.get(league)!.state : leagueState(league, state)
     for (const team of teamNames) {
-      if (state.lastRosterByTeam.has(team)) this.rosterSources.set(team, 'prior')
-      if (state.latestRatingUpdates.has(team)) this.updateSources.set(team, 'prior')
+      const start = teamStart(team)
+      if (start.lastRoster) this.rosterSources.set(team, 'prior')
+      if (start.hasLatestRatingUpdate) this.updateSources.set(team, 'prior')
+      else if (state.latestRatingUpdates.has(team)) this.updateSources.set(team, 'initial')
     }
     const side = (match: MatchRecord, position: 'A' | 'B') => {
       const team = position === 'A' ? match.teamA : match.teamB
@@ -126,7 +188,6 @@ export class SeriesPassRecorder {
         team: this.teamIndexes.get(team)!, league: this.leagueIndexes.get(league)!,
         region: (position === 'A' ? match.teamARegion : match.teamBRegion) ?? profiles[team]?.region ?? match.region,
         colour: (position === 'A' ? match.teamASide : match.teamBSide) ?? null,
-        sideAdjustment: sideAdjustmentFor(match, position, sideAdjustments),
         playerAdjustment: (position === 'A' ? edge?.teamAAdjustment : edge?.teamBAdjustment) ?? null,
         roster: roster(position === 'A' ? match.teamARoster : match.teamBRoster),
         kills: position === 'A' ? match.teamAKills : match.teamBKills,
@@ -138,8 +199,13 @@ export class SeriesPassRecorder {
     }
     this.frame = detached({
       utcDate: matches[0].date, lastDate,
+      start: dateStart
+        ? { date: { processedThroughUtcDate: dateStart.processedThroughUtcDate,
+          teams: teamNames.map((team) => dateStart.teams.get(team)!.context),
+          leagues: leagueNames.map((league) => dateStart.leagues.get(league)!.context) } }
+        : { series: { sideAdjustments: [...sideAdjustments] } },
       authoritativeMatchIds: matches.map((match) => match.officialGameId ?? match.sourceGameId ?? match.id).sort(),
-      teams: teamNames.map((team) => teamBefore(team, state)), leagues: leagueNames.map((league) => leagueState(league, state)),
+      teams: teamNames.map(teamStart), leagues: leagueNames.map(leagueStart),
       sideSamples: [...state.sideAdjustmentSamples], processedMatchCount: state.processedMatchCount,
       series: groups.map((group) => {
         const final = group.finalMatch
@@ -151,14 +217,27 @@ export class SeriesPassRecorder {
           members: group.matches.map((match) => ({
             matchId: match.officialGameId ?? match.sourceGameId ?? match.id, id: match.id,
             ordering: { datetimeUtc: match.datetimeUtc ?? null, gameNumber: gameNumberFor(match),
+              recordedGameNumber: match.gameNumber ?? null,
               officialGameId: match.officialGameId ?? null, sourceGameId: match.sourceGameId ?? null },
             sides: [side(match, 'A'), side(match, 'B')], winner: match.winner === match.teamA ? 0 : 1,
             international: isInternationalMatch(match), eventK: eventKFactorForMatch(match, state.eventWeightContext),
-            eventWeight: eventWeightForMatch(match, state.eventWeightContext), patch: match.patch, event: match.event, tier: match.tier,
+            eventWeight: eventWeightForMatch(match, state.eventWeightContext), season: match.season,
+            patch: match.patch, event: match.event, tier: match.tier,
           })),
         }
       }),
     })
+    this.prepared = dateStart ? detached({
+      teams: teamNames.map((team) => ({ ...this.teamAfter(team), ...teamContext(team, state) })),
+      leagues: leagueNames.map((league) => ({ ...leagueState(league, state), ...leagueContext(league, state) })),
+      sideAdjustments: [...sideAdjustments],
+    }) : null
+  }
+
+  private teamAfter(team: string): SeriesPassTeamAfter {
+    const { hasLatestRatingUpdate, ...values } = teamBefore(team, this.state)
+    return { ...values, lastRoster: this.rosterSources.get(team) ?? null,
+      latestRatingUpdate: hasLatestRatingUpdate ? this.updateSources.get(team) ?? null : null }
   }
 
   recordRosterRetention(seriesIndex: number, preserved: Pair<boolean>) {
@@ -233,7 +312,7 @@ export class SeriesPassRecorder {
 
   finish(): SeriesPassCapture {
     const state = this.state
-    const inserted = <K extends keyof typeof seriesPassTeamMaps | keyof typeof seriesPassLeagueMaps>(name: K, indexes: Map<string, number>) =>
+    const inserted = <K extends StateMap>(name: K, indexes: Map<string, number>) =>
       [...state[name].keys()].filter((key) => !this.keysBefore.get(name)!.has(key)).map((key) => {
         const index = indexes.get(key)
         if (index === undefined) throw new Error(`Unexpected affected key ${key}`)
@@ -245,12 +324,8 @@ export class SeriesPassRecorder {
         return preserveRosterStrength ? { ...series, preserveRosterStrength } : series
       }) },
       expected: {
-        utcDate: this.frame.utcDate, series: this.trails,
-        teams: this.frame.teams.map(({ team }) => {
-          const { hasLatestRatingUpdate, ...values } = teamBefore(team, state)
-          return { ...values, lastRoster: this.rosterSources.get(team) ?? null,
-            latestRatingUpdate: hasLatestRatingUpdate ? this.updateSources.get(team) ?? null : null }
-        }),
+        utcDate: this.frame.utcDate, prepared: this.prepared, series: this.trails,
+        teams: this.frame.teams.map(({ team }) => this.teamAfter(team)),
         leagues: this.frame.leagues.map(({ league }) => leagueState(league, state)),
         sideSamples: [...state.sideAdjustmentSamples],
         inserted: {
@@ -263,6 +338,8 @@ export class SeriesPassRecorder {
             factorSums: inserted('factorSums', this.teamIndexes), factorCounts: inserted('factorCounts', this.teamIndexes),
             lastRosters: inserted('lastRosterByTeam', this.teamIndexes), lastPatches: inserted('lastPatchByTeam', this.teamIndexes),
             lastRosterFingerprints: inserted('lastRosterFingerprintByTeam', this.teamIndexes), latestRatingUpdates: inserted('latestRatingUpdates', this.teamIndexes),
+            lastRatedDates: inserted('teamLastRatedDates', this.teamIndexes), lastSeasons: inserted('teamLastSeasons', this.teamIndexes),
+            lastSplits: inserted('teamLastSplits', this.teamIndexes),
           },
           leagues: {
             scores: inserted('leagueScores', this.leagueIndexes), previousScores: inserted('previousLeagueScores', this.leagueIndexes),
@@ -270,9 +347,12 @@ export class SeriesPassRecorder {
             expectedWins: inserted('leagueExpectedWins', this.leagueIndexes), opponentRatingSums: inserted('leagueOpponentRatingSums', this.leagueIndexes),
             forms: inserted('leagueForms', this.leagueIndexes), matchCounts: inserted('leagueMatchCounts', this.leagueIndexes),
             lastEvents: inserted('leagueLastEvents', this.leagueIndexes), lastUpdated: inserted('leagueLastUpdated', this.leagueIndexes),
+            lastRatedDates: inserted('leagueLastRatedDates', this.leagueIndexes), lastSeasons: inserted('leagueLastSeasons', this.leagueIndexes),
+            lastSplits: inserted('leagueLastSplits', this.leagueIndexes),
           },
         },
         processedMatchCount: state.processedMatchCount,
+        commit: null,
       },
     })
   }

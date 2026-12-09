@@ -11,7 +11,7 @@ export const MAX_DATE_BYTES = 8 << 20
 const BATCH_INPUT_BUDGET = 16 << 20
 const model = { version: transparentGprModelMetadata.version, configHash: transparentGprModelMetadata.configHash }
 const RESPONSE_ENVELOPE_BYTES = Buffer.byteLength(JSON.stringify({
-  schema: 'series-pass-response-v1', requestSha256: '0'.repeat(64), model, dates: [],
+  schema: 'series-pass-response-v2', requestSha256: '0'.repeat(64), model, dates: [],
 }))
 
 type SizedDate = Readonly<{ capture: SeriesPassCapture; requestBytes: number; responseBytes: number }>
@@ -53,7 +53,7 @@ function wireFrame(frame: SeriesPassFrame) {
 export function encodeSeriesPassRequest(frames: readonly SeriesPassFrame[]) {
   const dates = frames.map(wireFrame)
   for (const date of dates) assert(Buffer.byteLength(JSON.stringify(date)) <= MAX_DATE_BYTES, 'Complete date exceeds 8 MiB')
-  const bytes = Buffer.from(JSON.stringify({ schema: 'series-pass-batch-v1', model, dates }))
+  const bytes = Buffer.from(JSON.stringify({ schema: 'series-pass-batch-v2', model, dates }))
   assert(bytes.length <= MAX_BATCH_BYTES, 'Request exceeds 64 MiB')
   return bytes
 }
@@ -82,7 +82,7 @@ function keys(value: Record<string, unknown>, expected: readonly string[], path:
 export function compareSeriesPassResponse(value: unknown, captures: readonly SeriesPassCapture[], request: Uint8Array) {
   record(value)
   keys(value, ['schema', 'requestSha256', 'model', 'dates'], 'Native envelope')
-  assert.equal(value.schema, 'series-pass-response-v1')
+  assert.equal(value.schema, 'series-pass-response-v2')
   assert.equal(value.requestSha256, sha256(request), 'Native input hash mismatch')
   assert.deepEqual(value.model, model, 'Native model mismatch')
   assert(Array.isArray(value.dates), 'Missing native dates')

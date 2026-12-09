@@ -23,7 +23,7 @@ test('a proven stronger played lineup keeps live, execution and frozen result st
 test('full production replay preserves proven upgrade strength before applying series results', () => {
   const { captures } = observe([...retentionHistory(), ...retentionTargets()])
   const target = captures.find(({ frame }) => frame.utcDate === '2026-01-20')!
-  const alpha = target.frame.teams.find(({ team }) => team === 'Alpha')!
+  const alpha = target.expected.prepared!.teams[target.frame.teams.findIndex(({ team }) => team === 'Alpha')]
   const upgrade = target.expected.series[0].continuity[1]
   assert.equal(upgrade.rating, alpha.rating)
   assert.equal(upgrade.executionRating, alpha.executionRating)

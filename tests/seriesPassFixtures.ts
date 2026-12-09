@@ -72,6 +72,22 @@ export function variedGames(): MatchRecord[] {
   ]
 }
 
+/** Three dates whose preparation decays across a patch change, a split break and a season start, and adds a new team. */
+export function preparedDates() {
+  const lec: Partial<MatchRecord> = { league: 'LEC', region: 'LEC', teamA: 'Gamma', teamB: 'Zulu', winner: 'Gamma' }
+  return observe([
+    game('opening-lck', { date: '2026-01-02', datetimeUtc: '2026-01-02T12:00:00Z' }),
+    game('opening-lec', { ...lec, event: 'LEC 2026 Winter', winner: 'Zulu', date: '2026-01-02',
+      datetimeUtc: '2026-01-02T15:00:00Z' }),
+    game('patch-change', { date: '2026-01-03', datetimeUtc: '2026-01-03T12:00:00Z', patch: '26.2', winner: 'Beta',
+      teamASide: 'red', teamBSide: 'blue' }),
+    game('split-break', { ...lec, date: '2026-02-03', datetimeUtc: '2026-02-03T12:00:00Z', event: 'LEC 2026 Spring',
+      patch: '26.3' }),
+    game('season-start', { date: '2026-02-03', datetimeUtc: '2026-02-03T09:00:00Z', season: 2027, event: 'LCK Split 1',
+      teamB: 'Newcomer', teamBRoster: roster('Newcomer'), patch: '27.1' }),
+  ]).captures
+}
+
 export function sparseDate() {
   const match = game('sparse', {
     bestOf: 3, patch: '', winner: 'Beta', teamARoster: undefined, teamBRoster: undefined,
