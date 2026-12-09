@@ -35,6 +35,8 @@ interface Archive {
 interface Tally {
   observations: number;
   agree: number;
+  /** Checks where the model says the champion is still dead; most checks are easy "alive" calls long after a death. */
+  predictedDead: number;
   nearBoundary: number;
   nearBoundaryAgree: number;
   predictedDeadObservedAlive: number;
@@ -45,13 +47,15 @@ export interface RespawnValidation {
   matches: number;
   deaths: number;
   overall: Tally;
+  /** Share of checks the model calls dead where the champion has already left its death spot. */
+  predictedDeadError: number;
   byMinuteOfDeath: Array<{ bucket: string } & Tally>;
   /** Observed dead share by (frame time - predicted respawn), in 1-second bins from -6 s to +6 s. */
   aroundRespawn: Array<{ fromSeconds: number; observations: number; observedDeadShare: number }>;
 }
 
 export async function validateArchives(archives: Iterable<Archive> | AsyncIterable<Archive>): Promise<RespawnValidation> {
-  const empty = (): Tally => ({ observations: 0, agree: 0, nearBoundary: 0, nearBoundaryAgree: 0, predictedDeadObservedAlive: 0, predictedAliveObservedDead: 0 });
+  const empty = (): Tally => ({ observations: 0, agree: 0, predictedDead: 0, nearBoundary: 0, nearBoundaryAgree: 0, predictedDeadObservedAlive: 0, predictedAliveObservedDead: 0 });
   const overall = empty();
   const buckets = [...MINUTE_EDGES, Infinity].map(() => empty());
   const around = Array.from({ length: 12 }, () => ({ observations: 0, dead: 0 }));
@@ -81,6 +85,7 @@ export async function validateArchives(archives: Iterable<Archive> | AsyncIterab
         const offset = frame.timestamp - death.until;
         for (const tally of [overall, bucket]) {
           tally.observations += 1;
+          if (predictedDead) tally.predictedDead += 1;
           if (observedDead === predictedDead) tally.agree += 1;
           else if (predictedDead) tally.predictedDeadObservedAlive += 1;
           else tally.predictedAliveObservedDead += 1;
@@ -103,6 +108,7 @@ export async function validateArchives(archives: Iterable<Archive> | AsyncIterab
     matches,
     deaths,
     overall,
+    predictedDeadError: overall.predictedDead ? overall.predictedDeadObservedAlive / overall.predictedDead : 0,
     byMinuteOfDeath: buckets.map((tally, index) => ({ bucket: labels[index]!, ...tally })),
     aroundRespawn: around.map((row, index) => ({
       fromSeconds: index - 6,
