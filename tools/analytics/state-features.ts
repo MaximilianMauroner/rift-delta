@@ -262,20 +262,24 @@ export interface SmoothMinuteCalibrator {
   minuteMax: number;
   /** The side term (intercept) holds its value past this minute. */
   sideMinuteMax: number;
+  /** Minutes where the slope bends: one hinge max(0, minute - knot) / minuteScale per knot, after the polynomial terms in `slope`. Missing means none. */
+  slopeKnots?: number[];
 }
 
 /**
  * The calibrator is fit on every minute (state_frames.py mirrors this). When applied, the linear
  * side term is held past the last minute with 400 calibration matches still running, and the
- * cubic slope past the last minute with 50.
+ * cubic slope, which bends at minute 35, past the last minute with 50.
  */
 export const CALIBRATOR_SIDE_DEGREE = 1;
 export const CALIBRATOR_SIDE_SUPPORT_MATCHES = 400;
 export const CALIBRATOR_SLOPE_SUPPORT_MATCHES = 50;
+export const CALIBRATOR_SLOPE_KNOTS: readonly number[] = [35];
 
 export interface FitCalibratorOptions {
   degree?: number;
   lambda?: number;
+  slopeKnots?: readonly number[];
 }
 
 /**
@@ -485,12 +489,13 @@ export function fitSmoothMinuteCalibrator(
 ): SmoothMinuteCalibrator {
   const degree = options.degree ?? 3;
   const lambda = options.lambda ?? 1;
+  const slopeKnots = [...(options.slopeKnots ?? CALIBRATOR_SLOPE_KNOTS)];
   const minuteShift = 15;
   const minuteScale = 10;
   const intercept = new Array(degree + 1).fill(0);
-  const slope = new Array(degree + 1).fill(0);
+  const slope = new Array(degree + 1 + slopeKnots.length).fill(0);
   slope[0] = 1;
-  const identity = { degree, intercept, slope, minuteShift, minuteScale, minuteMin: 0, minuteMax: 60, sideMinuteMax: 60 };
+  const identity = { degree, intercept, slope, slopeKnots, minuteShift, minuteScale, minuteMin: 0, minuteMax: 60, sideMinuteMax: 60 };
   const sampleWeights = rows.map((row) => {
     const weight = row.weight ?? 1;
     if (!Number.isFinite(weight) || weight < 0) {
@@ -508,7 +513,8 @@ export function fitSmoothMinuteCalibrator(
   for (const row of rows) {
     const basis = minuteBasis(row.minute, degree, minuteShift, minuteScale);
     const logitP = logit(clipProb(row.p));
-    features.push([...basis.slice(0, sideTerms), ...basis.map((value) => value * logitP)]);
+    const slopeTerms = slopeBasis(row.minute, degree, slopeKnots, minuteShift, minuteScale);
+    features.push([...basis.slice(0, sideTerms), ...slopeTerms.map((value) => value * logitP)]);
     y.push(row.y);
   }
   const weights = fitLogistic(features, y, sampleWeights, lambda);
@@ -517,6 +523,7 @@ export function fitSmoothMinuteCalibrator(
     degree,
     intercept: [...weights.slice(0, sideTerms), ...new Array(degree + 1 - sideTerms).fill(0)],
     slope: weights.slice(sideTerms),
+    slopeKnots,
     minuteShift,
     minuteScale,
     minuteMin,
@@ -550,14 +557,12 @@ export function applySmoothMinuteCalibrator(
 ): number {
   const clip = (upper: number) => Math.min(Math.max(minute, calibrator.minuteMin), upper);
   const { degree, minuteShift, minuteScale } = calibrator;
-  const sideBasis = minuteBasis(clip(calibrator.sideMinuteMax), degree, minuteShift, minuteScale);
-  const slopeBasis = minuteBasis(clip(calibrator.minuteMax), degree, minuteShift, minuteScale);
+  const sideTerms = minuteBasis(clip(calibrator.sideMinuteMax), degree, minuteShift, minuteScale);
+  const slopeTerms = slopeBasis(clip(calibrator.minuteMax), degree, calibrator.slopeKnots ?? [], minuteShift, minuteScale);
   let intercept = 0;
   let slope = 0;
-  for (let i = 0; i <= degree; i++) {
-    intercept += (calibrator.intercept[i] ?? 0) * sideBasis[i]!;
-    slope += (calibrator.slope[i] ?? 0) * slopeBasis[i]!;
-  }
+  for (let i = 0; i <= degree; i++) intercept += (calibrator.intercept[i] ?? 0) * sideTerms[i]!;
+  for (const [i, term] of slopeTerms.entries()) slope += (calibrator.slope[i] ?? 0) * term;
   return sigmoid((side === 1 ? intercept : -intercept) + slope * logit(clipProb(p)));
 }
 
@@ -1126,6 +1131,11 @@ function minuteBasis(minute: number, degree: number, shift: number, scale: numbe
   const terms = [1];
   for (let power = 1; power <= degree; power++) terms.push(t ** power);
   return terms;
+}
+
+/** Slope terms: the polynomial minute basis plus max(0, minute - knot) / scale per knot (state_frames.slope_basis). */
+function slopeBasis(minute: number, degree: number, knots: readonly number[], shift: number, scale: number): number[] {
+  return [...minuteBasis(minute, degree, shift, scale), ...knots.map((knot) => Math.max(0, (minute - knot) / scale))];
 }
 
 function minuteBucket(minute: number): string {

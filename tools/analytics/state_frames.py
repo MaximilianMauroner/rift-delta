@@ -27,9 +27,14 @@ MINUTE_SCALE = 10.0
 # where the raw model is overconfident, needs at least 50. A cubic side term fit to the thin tail
 # moved blue's even state by 7 pp at 40+ minutes; a slope frozen at minute 33 left 40+ minute
 # predictions overconfident (test Platt slope 0.61).
+# The slope also bends at minute 35 (a hinge max(0, minute - 35) / scale), so the late slope does
+# not have to follow the cubic fit to the busy early minutes. On calibrate-split cross-fits plus the
+# early-stop split this moved the 40+ slope from 0.87 to 1.05 and the 32-36 slope from 1.08 to 1.00
+# at equal overall log loss (knots 30, 35, 30+40 and a linear spline were also tried).
 CALIBRATOR_SIDE_DEGREE = 1
 CALIBRATOR_SIDE_SUPPORT_MATCHES = 400
 CALIBRATOR_SLOPE_SUPPORT_MATCHES = 50
+CALIBRATOR_SLOPE_KNOTS = (35.0,)
 SPLITS = ("train", "calibrate", "test", "out_of_patch")
 SIDES = ("blue", "red")
 
@@ -266,10 +271,18 @@ def minute_basis(minute: np.ndarray, degree: int, shift: float = MINUTE_SHIFT, s
     return np.stack([t ** power for power in range(degree + 1)], axis=1)
 
 
-def identity_calibrator(degree: int = 3) -> dict:
-    slope = [0.0] * (degree + 1)
+def slope_basis(minute: np.ndarray, degree: int, knots, shift: float = MINUTE_SHIFT,
+                scale: float = MINUTE_SCALE) -> np.ndarray:
+    """Polynomial minute basis plus one hinge max(0, minute - knot) / scale per knot."""
+    minute = np.asarray(minute, dtype=np.float64)
+    hinges = [np.maximum(0.0, (minute - knot) / scale) for knot in knots]
+    return np.concatenate([minute_basis(minute, degree, shift, scale), *(h[:, None] for h in hinges)], axis=1)
+
+
+def identity_calibrator(degree: int = 3, knots=CALIBRATOR_SLOPE_KNOTS) -> dict:
+    slope = [0.0] * (degree + 1 + len(knots))
     slope[0] = 1.0
-    return {"degree": degree, "intercept": [0.0] * (degree + 1), "slope": slope,
+    return {"degree": degree, "intercept": [0.0] * (degree + 1), "slope": slope, "slopeKnots": list(knots),
             "minuteShift": MINUTE_SHIFT, "minuteScale": MINUTE_SCALE, "minuteMin": 0.0, "minuteMax": 60.0,
             "sideMinuteMax": 60.0}
 
@@ -283,26 +296,27 @@ def supported_minute(minute: np.ndarray, matches: int) -> float:
     return float(values[counts >= need].max())
 
 
-def fit_calibrator(p: np.ndarray, minute: np.ndarray, y: np.ndarray, degree: int = 3, lam: float = 1.0) -> dict:
+def fit_calibrator(p: np.ndarray, minute: np.ndarray, y: np.ndarray, degree: int = 3, lam: float = 1.0,
+                   knots=CALIBRATOR_SLOPE_KNOTS) -> dict:
     """Fit on blue-perspective frames scored side-neutrally, every minute as it is. The intercept
     is the blue-side term, linear in minute: apply_calibrator adds it for blue and subtracts it for
     red, so P(blue) + P(red) = 1 while an even state need not be 50%. The slope on logit(p) is
-    cubic in minute. The returned bounds say where apply_calibrator holds each term
-    (sideMinuteMax for the side term, minuteMax for the slope)."""
+    cubic in minute plus a hinge at each knot. The returned bounds say where apply_calibrator holds
+    each term (sideMinuteMax for the side term, minuteMax for the slope)."""
     if len(y) < 8:
-        return identity_calibrator(degree)
+        return identity_calibrator(degree, knots)
     minute = np.asarray(minute, dtype=np.float64)
     bounds = {"minuteMin": float(minute.min()),
               "minuteMax": supported_minute(minute, CALIBRATOR_SLOPE_SUPPORT_MATCHES),
               "sideMinuteMax": supported_minute(minute, CALIBRATOR_SIDE_SUPPORT_MATCHES)}
     side_terms = min(degree, CALIBRATOR_SIDE_DEGREE) + 1
-    basis = minute_basis(minute, degree)
-    design = np.concatenate([basis[:, :side_terms], basis * logit(p)[:, None]], axis=1)
+    design = np.concatenate([minute_basis(minute, degree)[:, :side_terms],
+                             slope_basis(minute, degree, knots) * logit(p)[:, None]], axis=1)
     penalty = np.full(design.shape[1], lam)
     penalty[0] = 0.0
     fitted = fit_logistic(design, y, np.ones(len(y)), penalty)
     intercept = [*fitted[:side_terms].tolist(), *[0.0] * (degree + 1 - side_terms)]
-    return {"degree": degree, "intercept": intercept, "slope": fitted[side_terms:].tolist(),
+    return {"degree": degree, "intercept": intercept, "slope": fitted[side_terms:].tolist(), "slopeKnots": list(knots),
             "minuteShift": MINUTE_SHIFT, "minuteScale": MINUTE_SCALE, **bounds}
 
 
@@ -312,7 +326,8 @@ def apply_calibrator(calibrator: dict, p: np.ndarray, minute: np.ndarray, blue: 
     side_minute = np.clip(minute, calibrator["minuteMin"], calibrator["sideMinuteMax"])
     slope_minute = np.clip(minute, calibrator["minuteMin"], calibrator["minuteMax"])
     intercept = minute_basis(side_minute, degree, shift, scale) @ np.asarray(calibrator["intercept"], dtype=np.float64)
-    slope = minute_basis(slope_minute, degree, shift, scale) @ np.asarray(calibrator["slope"], dtype=np.float64)
+    slope = (slope_basis(slope_minute, degree, calibrator.get("slopeKnots", []), shift, scale)
+             @ np.asarray(calibrator["slope"], dtype=np.float64))
     return sigmoid((intercept if blue else -intercept) + slope * logit(p))
 
 

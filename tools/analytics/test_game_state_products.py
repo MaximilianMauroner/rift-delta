@@ -182,6 +182,31 @@ class CalibratorSideTest(unittest.TestCase):
         at_30, at_40 = sf.apply_calibrator(calibrator, np.array([0.9, 0.9]), np.array([30.0, 40.0]))
         self.assertLess(at_40, at_30 - 0.05)
 
+    def test_slope_bend_tracks_overconfidence_that_starts_late(self):
+        """A slope that is flat to minute 35 and then falls is fit better with the minute-35 bend than by the cubic alone."""
+        def sample(seed, n=60_000):
+            rng = np.random.default_rng(seed)
+            minute = rng.integers(2, 50, n).astype(np.float64)
+            truth = rng.normal(0, 1.2, n)
+            needed_slope = 1 - 0.05 * np.maximum(0, minute - 35)
+            raw = sf.sigmoid(truth / needed_slope)
+            return raw, minute, (rng.random(n) < sf.sigmoid(truth)).astype(np.float64)
+
+        raw, minute, y = sample(7)
+        bent, cubic = sf.fit_calibrator(raw, minute, y), sf.fit_calibrator(raw, minute, y, knots=())
+        self.assertEqual(bent["slopeKnots"], [35.0])
+        self.assertEqual(len(bent["slope"]), 5)
+        at = np.array([30.0, 35.0, 40.0, 45.0, 48.0])
+        slope_error = lambda calibrator: np.max(np.abs(
+            sf.logit(sf.apply_calibrator(calibrator, np.full(len(at), 0.8), at)) / sf.logit(np.array([0.8]))
+            - (1 - 0.05 * np.maximum(0, at - 35))))
+        self.assertLess(slope_error(bent), 0.06)
+        self.assertLess(slope_error(bent), slope_error(cubic) / 2)
+        raw, minute, y = sample(8)
+        late = minute >= 30
+        loss = lambda calibrator: sf.summarize(y[late], sf.apply_calibrator(calibrator, raw[late], minute[late]))["logLoss"]
+        self.assertLess(loss(bent), loss(cubic))
+
 
 if __name__ == "__main__":
     unittest.main()

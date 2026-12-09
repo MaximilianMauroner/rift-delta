@@ -6,7 +6,8 @@ Candidates for V share the time-forward, match-grouped splits written by extract
   logistic            regularized-logistic-v1 (train-state-model.ts semantics, TS-scorable artifact)
   lightgbm            gradient-boosted trees on every feature; settings picked from a small grid
 Benchmark-only models, never selected:
-  lightgbm-round2     the round-2 model: round-2 features and settings (state_frames.ROUND2_FEATURES)
+  lightgbm-round2     the round-2 model: round-2 features and settings (state_frames.ROUND2_FEATURES) and its
+                      cubic calibrator without the minute-35 slope bend
   thesis-mlp          per-player feed-forward network (state_baselines.py), raw and calibrated
   gold-table          minute x gold x XP win-rate table with objective terms, raw and calibrated
 The train split is cut again by time: the oldest part fits each model (plus its team-swapped
@@ -72,6 +73,8 @@ LIGHTGBM_GRID = (
     {"num_leaves": 127, "min_data_in_leaf": 1000},
     {"num_leaves": 31, "min_data_in_leaf": 200},
     {"num_leaves": 63, "min_data_in_leaf": 2000, "feature_fraction": 0.6},
+    {"num_leaves": 63, "min_data_in_leaf": 5000, "feature_fraction": 0.5},
+    {"num_leaves": 127, "min_data_in_leaf": 3000, "feature_fraction": 0.5, "lambda_l2": 20.0},
 )
 
 
@@ -268,8 +271,9 @@ def fit_candidate(family: str, table: sf.FrameTable, fit_rows: np.ndarray, stop_
         candidate = train_lightgbm(lgb, train_set, valid, family, names, {**(params or {})}, threads, drop)
     else:
         raise SystemExit(f"Unknown family {family}")
+    knots = () if family == "lightgbm-round2" else sf.CALIBRATOR_SLOPE_KNOTS
     candidate.calibrator = sf.fit_calibrator(candidate.neutral(table.x[calibrate_rows]), table.minute[calibrate_rows],
-                                             table.y[calibrate_rows], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA)
+                                             table.y[calibrate_rows], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA, knots)
     return candidate
 
 
@@ -551,8 +555,13 @@ def side_term_note(calibrator: dict) -> str:
             "minute, added for blue and subtracted for red. Past minute "
             f"{calibrator['sideMinuteMax']:g} (the last minute with {sf.CALIBRATOR_SIDE_SUPPORT_MATCHES} calibration "
             "matches still running) the side term keeps that minute's value. The slope on the model's log-odds is "
-            f"cubic in minute and keeps its minute-{calibrator['minuteMax']:g} value after that minute (the last "
-            f"with {sf.CALIBRATOR_SLOPE_SUPPORT_MATCHES} matches).")
+            f"cubic in minute{bend_note(calibrator)} and keeps its minute-{calibrator['minuteMax']:g} value after "
+            f"that minute (the last with {sf.CALIBRATOR_SLOPE_SUPPORT_MATCHES} matches).")
+
+
+def bend_note(calibrator: dict) -> str:
+    knots = calibrator.get("slopeKnots", [])
+    return f", with a bend at minute {' and '.join(f'{knot:g}' for knot in knots)}," if knots else ""
 
 
 def scope(table: sf.FrameTable, in_patch: list[dict], polls: dict | None) -> dict:

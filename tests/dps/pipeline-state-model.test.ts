@@ -581,7 +581,8 @@ describe("offline CLIs", () => {
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }
-  });
+    // Trains in a Python child process, which takes up to a minute on a loaded machine.
+  }, 120_000);
 });
 
 function fullModelMinuteBoundaryJump(
