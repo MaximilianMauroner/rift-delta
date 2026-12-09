@@ -147,6 +147,29 @@ class ObjectiveTakesTest(unittest.TestCase):
         self.assertEqual([take["contested"] for take in takes], [False, False])
 
 
+class BenchmarkSummaryTest(unittest.TestCase):
+    def test_differences_read_selected_minus_other_whatever_the_stored_order(self):
+        """benchmark.json stores each pair once, in either order; the card always shows selected minus other,
+        picks each method's stronger variant, and counts clearly better and worse buckets."""
+        def cell(ll, pairs):
+            return {"frames": 10, "matches": 2, "candidates": {name: {"logLoss": value} for name, value in ll.items()},
+                    "differences": [{"first": a, "second": b, "logLoss": {"difference": d, "low": lo, "high": hi}}
+                                    for a, b, d, lo, hi in pairs]}
+        losses = {"lightgbm": 0.50, "gold-table": 0.56, "gold-table-calibrated": 0.53}
+        overall = cell(losses, [("gold-table-calibrated", "lightgbm", 0.03, 0.02, 0.04),
+                                ("lightgbm", "gold-table", -0.06, -0.07, -0.05)])
+        better = cell(losses, [("gold-table-calibrated", "lightgbm", 0.01, 0.005, 0.02)])
+        worse = cell(losses, [("lightgbm", "gold-table-calibrated", 0.01, 0.002, 0.02)])
+        unclear = cell(losses, [("lightgbm", "gold-table-calibrated", 0.01, -0.01, 0.03)])
+        summary = gsp.benchmark_summary({"selected": "lightgbm", "overall": overall,
+                                         "fourMinute": {"0-4": better, "4-8": worse, "8-12": unclear}})
+        [row] = summary["versus"]
+        self.assertEqual(row["model"], "gold-table-calibrated")
+        self.assertEqual((row["difference"], row["low"], row["high"]), (-0.03, -0.04, -0.02))
+        self.assertEqual((row["bucketsBetter"], row["bucketsWorse"], row["buckets"]), (1, 1, 3))
+        self.assertEqual(summary["selectedLogLoss"], 0.5)
+
+
 class CalibratorSideTest(unittest.TestCase):
     def test_side_term_survives_and_sides_sum_to_one(self):
         calibrator = {"degree": 0, "intercept": [-0.1], "slope": [1.0], "minuteShift": 15.0, "minuteScale": 10.0,

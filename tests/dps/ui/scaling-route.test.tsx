@@ -46,6 +46,12 @@ describe("game-state panels", () => {
     expect(html).toContain("0.86");
     expect(html).toContain("stays at its minute-36 value");
     expect(html).toContain("Past minute 36 the side term");
+    expect(html).toContain("150 game-state features at each minute, including who is dead and which buffs are active");
+    expect(html).toContain("rebuilt from their public descriptions");
+    expect(html).toContain("previous model log loss <span class=\"tabular-nums\">0.4835</span>");
+    expect(html).toContain("0.0035</span> higher than this model (95% interval <span class=\"tabular-nums\">0.0029 to 0.0040</span>)");
+    expect(html).toContain("but lower in 1 of 11 4-minute periods");
+    expect(html).toContain("above 1 means they are not sure enough");
   });
 
   test("champion scaling shows the most-played champion with players, shape interval and survival context", () => {
@@ -99,7 +105,7 @@ describe("game-state panels", () => {
     expect(html).toContain("before 62%");
     expect(html).toContain("Realized");
     expect(html).toContain("+15.0 pp");
-    expect(html).toContain("Active buffs are not in V.");
+    expect(html).toContain("Active buffs are in V.");
     expect(html).toContain("—");
   });
 });
@@ -215,6 +221,7 @@ function fixtureFiles() {
           note: "polls began late",
         },
         selected: "lightgbm",
+        featureCount: 150,
         selectionRule: "lowest early-stop-split log loss among non-baseline candidates; test split only scored",
         sideTerm: "Past minute 36 the side term keeps that minute's value.",
         calibratorClamp: { sideMinuteMax: 36, slopeMinuteMax: 42, sideSupportMatches: 400, slopeSupportMatches: 50 },
@@ -226,6 +233,16 @@ function fixtureFiles() {
           logLossReductionLow: 0.028,
           logLossReductionHigh: 0.034,
           relativeReduction: 0.06,
+        },
+        benchmark: {
+          selectedLogLoss: 0.48,
+          frames: 5000,
+          matches: 200,
+          interval: "paired match-clustered bootstrap, 95%",
+          versus: [
+            { model: "lightgbm-round2", label: "previous model", logLoss: 0.4835, difference: -0.0035, low: -0.004, high: -0.0029, bucketsBetter: 9, bucketsWorse: 0, buckets: 11 },
+            { model: "gold-table-calibrated", label: "gold and XP win-rate table", logLoss: 0.49, difference: -0.01, low: -0.012, high: -0.009, bucketsBetter: 10, bucketsWorse: 1, buckets: 11 },
+          ],
         },
       },
       crossFit: { family: "lightgbm", folds: 5, overall: metrics(0.485), byMinute: [] },
@@ -285,7 +302,7 @@ function fixtureFiles() {
         estimand: "delta V",
         caveat: "Association, not the causal effect of choosing the objective",
         realizedExcess: "Realized: win rate minus V before.",
-        buffNote: "V does not know the buff is running.",
+        buffNote: "V knows which buffs are running at each minute frame.",
         interval: "bootstrap",
         grouping: "one take per window",
         solo: "solo takes share their window with nothing else",

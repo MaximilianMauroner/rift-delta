@@ -29,7 +29,7 @@ import numpy as np
 import state_frames as sf
 from train_state_models import STAT_TOTAL_FEATURES, fit_candidate, write_json
 
-PRODUCTS_VERSION = "game-state-products-v3"
+PRODUCTS_VERSION = "game-state-products-v4"
 FOLDS = 5
 FOLD_EARLY_STOP_SHARE = 0.15
 Z95 = 1.959964
@@ -80,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--publish", required=True, help="Root of the dev-served game-state data, e.g. public/data/game-state")
     parser.add_argument("--threads", type=int, default=3)
     parser.add_argument("--values", help="Directory to cache cross-fitted V arrays (value.npy, value-no-stats.npy)")
+    parser.add_argument("--benchmark", help="benchmark.json from benchmark_state_models.py; summarized on the model card")
     args = parser.parse_args(argv)
     started = time.time()
     dataset_dir, models_dir, publish_root = Path(args.dataset), Path(args.models), Path(args.publish)
@@ -118,7 +119,8 @@ def main(argv: list[str] | None = None) -> int:
     gold_meta = {**meta, "matches": int(len(np.unique(table.match[gold_rows]))), "frames": int(len(gold_rows))}
     out_dir = publish_root / dataset_id
     out_dir.mkdir(parents=True, exist_ok=True)
-    write_json(out_dir / "model-card.json", {**meta, "card": web_card(card), "crossFit": crossfit}, compact=True)
+    benchmark = json.loads(Path(args.benchmark).read_text(encoding="utf8")) if args.benchmark else None
+    write_json(out_dir / "model-card.json", {**meta, "card": web_card(card, benchmark), "crossFit": crossfit}, compact=True)
     write_json(out_dir / "champion-scaling.json", {**meta, **champions}, compact=True)
     write_json(out_dir / "gold-value.json", {**gold_meta, **gold}, compact=True)
     write_json(out_dir / "objective-value.json", {**meta, **objectives}, compact=True)
@@ -165,7 +167,7 @@ def crossfit_value(table: sf.FrameTable, rows: np.ndarray, card: dict, threads: 
         training = (fold != k) & (fold != calibrate_fold)
         candidate = fit_candidate(family, table, rows[training & ~stopping], rows[training & stopping],
                                   rows[fold == calibrate_fold], lam=config.get("lambda", 1.0), threads=threads,
-                                  drop=drop)
+                                  drop=drop, params=config.get("params"))
         value[rows[fold == k]] = candidate.score(table.x[rows[fold == k]])
         iterations.append(candidate.config.get("bestIteration"))
         log(f"cross-fit fold {k + 1}/{FOLDS}{' without ' + ', '.join(drop) if drop else ''}")
@@ -377,9 +379,9 @@ def champion_scaling(frames: FrameView, crossfit: dict) -> dict:
             "estimand": f"Win probability for the champion's team when a state model without champion stat totals "
                         f"gives 50%, by minute. Shape: that probability at minute {SHAPE_TO} minus at minute {SHAPE_FROM}.",
             "evenState": "Even means equal gold (total and spread across roles), XP and levels, kills, objectives and "
-                         "structures, vision and map position. Champion stat totals (attack damage, ability power, "
-                         "armor, magic resist, health, ability haste) are left out of this model so they do not "
-                         "absorb the champion's own strength.",
+                         "structures, vision and map position, the same players dead for the same time, and the same "
+                         "active buffs. Champion stat totals (attack damage, ability power, armor, magic resist, health, "
+                         "ability haste) are left out of this model so they do not absorb the champion's own strength.",
             "model": "logistic offset on logit(V) with a champion level plus zero-sum, smoothness-penalized minute "
                      "deviations (knots " + ", ".join(str(int(k)) for k in KNOTS) + ") shrunk toward the level",
             "interval": f"player-clustered bootstrap, {CHAMPION_REPLICATES} replicates (each replicate refit to "
@@ -738,10 +740,11 @@ def objective_value(frames: FrameView) -> dict:
                       "fight or pressure that made the objective available, and V itself counts the objective.",
             "realizedExcess": "Realized: how often the taking team went on to win, minus V before the take. If V "
                               "were right about the state after the take, this would match the model change.",
-            "buffNote": "V counts how many Barons, Elders and Heralds each team has taken, but not whether the buff "
-                        "is still active. Right after one of these takes, V does not know the buff is running, so the "
-                        "model change understates what the take is worth; read it next to the realized value. V does "
-                        "know which team holds the Dragon Soul, but its realized value is also above the model change.",
+            "buffNote": "V knows which buffs are running at each minute frame: how many players hold Baron or Elder "
+                        "and for how many more seconds, whether a team holds or has just used the Herald eye, which "
+                        "Dragon Soul a team holds, and who is dead and for how long. So the after-value includes an "
+                        "active buff. A buff that starts and ends between two frames is still missed, and the realized "
+                        "value also counts everything the team did with the buff after the next frame.",
             "interval": f"match-clustered Poisson bootstrap, {OBJECTIVE_REPLICATES} replicates, 95%",
             "grouping": "takes of the same kind by the same team within one minute window count once (a grub camp, "
                         "two towers in a push)",
@@ -754,12 +757,66 @@ def objective_value(frames: FrameView) -> dict:
     }
 
 
-def web_card(card: dict) -> dict:
+# Comparison methods on the page, each shown in its stronger variant (raw or with our calibrator).
+BENCHMARK_METHODS = (
+    ("previous model", ("lightgbm-round2",)),
+    ("per-player network (thesis method)", ("thesis-mlp", "thesis-mlp-calibrated")),
+    ("gold and XP win-rate table", ("gold-table", "gold-table-calibrated")),
+)
+
+
+def web_card(card: dict, benchmark: dict | None = None) -> dict:
     candidates = {}
     for family, candidate in card["candidates"].items():
         candidates[family] = {key: value for key, value in candidate.items() if key not in ("config",)}
         candidates[family]["test"] = {key: value for key, value in candidate["test"].items() if key != "slices"}
-    return {key: value for key, value in card.items() if key not in ("candidates", "sampling")} | {"candidates": candidates}
+    hidden = ("candidates", "sampling", "lightgbmSearch", "benchmarkModels")
+    return ({key: value for key, value in card.items() if key not in hidden}
+            | {"candidates": candidates, "benchmark": benchmark_summary(benchmark)})
+
+
+def benchmark_summary(benchmark: dict | None) -> dict | None:
+    """The selected model against each comparison method on the test split (the method's better
+    variant): overall log loss difference with its paired interval, and in how many 4-minute
+    buckets the selected model is clearly better or worse."""
+    if benchmark is None:
+        return None
+    selected = benchmark["selected"]
+    overall = benchmark["overall"]
+    rows = []
+    for label, variants in BENCHMARK_METHODS:
+        present = [name for name in variants if name in overall["candidates"]]
+        if not present:
+            continue
+        name = min(present, key=lambda variant: overall["candidates"][variant]["logLoss"])
+        difference = paired_difference(overall, selected, name)
+        buckets = [paired_difference(cell, selected, name) for cell in benchmark["fourMinute"].values()]
+        rows.append({
+            "model": name,
+            "label": label,
+            "logLoss": round_float(overall["candidates"][name]["logLoss"], 5),
+            "difference": round_float(difference["difference"], 5),
+            "low": round_float(difference["low"], 5),
+            "high": round_float(difference["high"], 5),
+            "bucketsBetter": sum(1 for row in buckets if row["high"] < 0),
+            "bucketsWorse": sum(1 for row in buckets if row["low"] > 0),
+            "buckets": len(buckets),
+        })
+    return {
+        "selectedLogLoss": round_float(overall["candidates"][selected]["logLoss"], 5),
+        "frames": overall["frames"],
+        "matches": overall["matches"],
+        "interval": "paired match-clustered bootstrap, 95%",
+        "versus": rows,
+    }
+
+
+def paired_difference(cell: dict, selected: str, other: str) -> dict:
+    """Selected minus other, log loss; negative means the selected model is better."""
+    row = next(d for d in cell["differences"] if {d["first"], d["second"]} == {selected, other})
+    sign = 1 if row["first"] == selected else -1
+    low, high = sorted((sign * row["logLoss"]["low"], sign * row["logLoss"]["high"]))
+    return {"difference": sign * row["logLoss"]["difference"], "low": low, "high": high}
 
 
 def public_sampling(sampling: dict | None) -> dict | None:

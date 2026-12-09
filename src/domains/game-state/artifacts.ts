@@ -4,7 +4,7 @@ import { z } from 'zod'
  * Published game-state products (tools/analytics/game_state_products.py). One dataset is one
  * platform, population and patch; the index lists every published dataset.
  */
-export const GAME_STATE_PRODUCTS_VERSION = 'game-state-products-v3'
+export const GAME_STATE_PRODUCTS_VERSION = 'game-state-products-v4'
 export const GAME_STATE_DATA_ROOT = '/data/game-state'
 
 const ROLES = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
@@ -105,6 +105,19 @@ const scopeSchema = z.object({
   generalization: text,
 })
 
+/** The selected model against one comparison model on the test split; difference = selected minus other. */
+const benchmarkRow = z.object({
+  model: text,
+  label: text,
+  logLoss: finite,
+  difference: finite,
+  low: finite,
+  high: finite,
+  bucketsBetter: count,
+  bucketsWorse: count,
+  buckets: count,
+})
+
 const modelCardSchema = datasetMeta.extend({
   card: z.object({
     scope: scopeSchema,
@@ -121,6 +134,7 @@ const modelCardSchema = datasetMeta.extend({
       note: text,
     }),
     selected: text,
+    featureCount: count,
     selectionRule: text,
     sideTerm: text,
     calibratorClamp: z.object({ sideMinuteMax: finite, slopeMinuteMax: finite, sideSupportMatches: count, slopeSupportMatches: count }),
@@ -132,6 +146,13 @@ const modelCardSchema = datasetMeta.extend({
       logLossReductionLow: finite,
       logLossReductionHigh: finite,
       relativeReduction: finite.nullable(),
+    }).nullable(),
+    benchmark: z.object({
+      selectedLogLoss: finite,
+      frames: count,
+      matches: count,
+      interval: text,
+      versus: z.array(benchmarkRow),
     }).nullable(),
   }),
   crossFit: z.object({ family: text, folds: count, overall: metrics, byMinute: z.array(bucketMetrics) }),
