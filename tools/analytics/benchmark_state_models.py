@@ -64,16 +64,27 @@ def ece(y: np.ndarray, p: np.ndarray, bins: int, weight: np.ndarray | None = Non
 
 
 def calibration_fit(y: np.ndarray, p: np.ndarray, iterations: int = 50) -> tuple[np.ndarray, np.ndarray]:
-    """Logistic fit of y on [1, logit(p)]: coefficients (intercept, slope) and the Hessian."""
+    """Logistic fit of y on [1, logit(p)]: coefficients (intercept, slope) and the Hessian. Newton
+    steps are halved until the log loss does not rise, so saturated predictions (p at 0 or 1) cannot
+    make the fit diverge."""
     z = sf.logit(p)
     beta = np.array([0.0, 1.0])
     y = np.asarray(y, dtype=np.float64)
     design = np.stack([np.ones(len(z)), z], axis=1)
+
+    def loss_of(candidate: np.ndarray) -> float:
+        s = design @ candidate
+        return float(np.sum(np.logaddexp(0.0, s) - y * s))
+
+    loss = loss_of(beta)
     for _ in range(iterations):
         q = sf.sigmoid(design @ beta)
         hessian = (design * (q * (1 - q))[:, None]).T @ design + 1e-9 * np.eye(2)
         step = np.linalg.solve(hessian, design.T @ (q - y))
-        beta -= step
+        while np.max(np.abs(step)) > 1e-12 and loss_of(beta - step) > loss:
+            step = step / 2
+        beta = beta - step
+        loss = loss_of(beta)
         if np.max(np.abs(step)) < 1e-10:
             break
     q = sf.sigmoid(design @ beta)
