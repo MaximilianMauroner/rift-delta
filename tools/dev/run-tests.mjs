@@ -4,7 +4,9 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureReferencePublicData } from '../../scripts/reference-public-data.mjs'
+import { requirePrerequisites } from './prerequisites.mjs'
 
+requirePrerequisites('node', 'browser')
 await ensureReferencePublicData()
 
 const browserJourneys = [...globSync('tests/**/*Browser.test.ts')].sort()
