@@ -11,12 +11,19 @@ Benchmark-only models, never selected:
   thesis-mlp          per-player feed-forward network (state_baselines.py), raw and calibrated
   gold-table          minute x gold x XP win-rate table with objective terms, raw and calibrated
 The train split is cut again by time: the oldest part fits each model (plus its team-swapped
-mirror) and the newest part early-stops it and picks settings and the family. The calibrate split
-only fits the minute calibrator, whose intercept is the blue-side term (P(blue) + P(red) = 1, but
-an even state need not be 50%). The test split is only scored. Every frame counts once.
+mirror) and the newest part early-stops it and picks settings and the family. The selected model's
+minute calibrator, whose intercept is the blue-side term (P(blue) + P(red) = 1, but an even state
+need not be 50%), is fit on out-of-fold predictions for every train and calibrate match: five
+match folds, each scored by the selected settings fit on the other four. The same out-of-fold
+predictions decide by cross-validation whether the slope keeps its minute-35 bend, and fit one
+Elder term outside the trees. The other models' calibrators are fit on the calibrate split. The
+test split is only scored. Every frame counts once.
 Outputs go to --out: state-model.json (selected), state-model.logistic.json, state-model.lgb.txt
-(when selected), model-card.json, test-predictions.npz (every candidate on the test split, read by
-benchmark_state_models.py) and raw-predictions.npz (uncalibrated V candidates on every split).
+(when selected), state-model.round2.lgb.txt, model-card.json, test-predictions.npz (every candidate
+on the test split, read by benchmark_state_models.py), raw-predictions.npz (uncalibrated V
+candidates on every split) and oof-raw.npz (the selected model's out-of-fold predictions).
+--reuse-fits <dir> loads the V models an earlier run saved there instead of fitting them again;
+out-of-fold folds and benchmark baselines are cached in --out, so an interrupted run resumes.
 """
 
 from __future__ import annotations
@@ -24,6 +31,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import sys
 import time
 from dataclasses import dataclass, field
@@ -32,6 +40,7 @@ from typing import Callable
 
 import numpy as np
 
+import benchmark_state_models as bm
 import state_baselines as baselines
 import state_frames as sf
 
@@ -48,6 +57,7 @@ BOUNDARY_SAMPLE = 20_000
 EVEN_STATE_MINUTES = (2, 5, 10, 15, 20, 25, 30, 35, 40)
 LATE_MINUTE_EDGES = (25, 30, 35, 40)
 LATE_MINUTE_LABELS = ("25-30", "30-35", "35-40", "40+")
+LATE_SLOPE_REPLICATES = 1000
 STAT_TOTAL_FEATURES = ("attackDamageDiff", "abilityPowerDiff", "armorDiff", "magicResistDiff",
                        "maxHealthDiff", "abilityHasteDiff")
 LIGHTGBM_PARAMS = {
@@ -65,6 +75,15 @@ LIGHTGBM_PARAMS = {
     "deterministic": True,
     "force_row_wise": True,
 }
+# Out-of-fold calibration of the selected model: match folds over the train and calibrate splits.
+OOF_FOLDS = 5
+OOF_EARLY_STOP_SHARE = 0.15
+OOF_SEED = 53
+SLOPE_BEND = (35.0,)
+LATE_MINUTE = 40
+CHOICE_REPLICATES = 2000
+ROUND2_MODEL_FILE = "state-model.round2.lgb.txt"
+ELDER_HOLDERS_NOTE = "(elderBuffPlayersBlue - elderBuffPlayersRed) / 5 in the scored perspective, times the coefficient, added to the calibrated log-odds"
 LIGHTGBM_MAX_ROUNDS = 3000
 LIGHTGBM_EARLY_STOP = 100
 # Settings tried for the lightgbm family; the early-stop split picks one (uncalibrated log loss).
@@ -88,6 +107,10 @@ class Candidate:
     config: dict
     artifact_fields: dict = field(default_factory=dict)
     booster: object | None = None
+    # Log-odds per sf.elder_holders unit, added after the calibrator (0 for models that do not use it).
+    elder: float = 0.0
+    # The file an earlier run saved this model to (--reuse-fits); copied as is so its hash holds.
+    model_file: Path | None = None
 
     def neutral(self, x: np.ndarray) -> np.ndarray:
         """Side-neutral probability: f(S) and 1 - f(swap S) averaged."""
@@ -95,7 +118,8 @@ class Candidate:
 
     def score(self, x: np.ndarray, blue: bool = True) -> np.ndarray:
         """P(win) for the side whose perspective `x` is written from (blue unless blue=False)."""
-        return sf.apply_calibrator(self.calibrator, self.neutral(x), x[:, sf.FEATURE_INDEX["minute"]], blue)
+        calibrated = sf.apply_calibrator(self.calibrator, self.neutral(x), x[:, sf.FEATURE_INDEX["minute"]], blue)
+        return sf.apply_elder_term(self.elder, calibrated, sf.elder_holders(x))
 
 
 @dataclass
@@ -117,6 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--population", default="unspecified", help="Population label for the model card")
     parser.add_argument("--lambda", dest="lam", type=float, default=1.0, help="Logistic L2 penalty")
     parser.add_argument("--threads", type=int, default=3)
+    parser.add_argument("--reuse-fits", help="Models directory of an earlier run on this dataset: load its saved V models")
     args = parser.parse_args(argv)
     families = [name.strip() for name in args.families.split(",") if name.strip()]
     benchmark = [name.strip() for name in args.benchmark.split(",") if name.strip() and name.strip() != "none"]
@@ -136,39 +161,51 @@ def main(argv: list[str] | None = None) -> int:
     splits = Splits(fit, stop, table.rows("calibrate"), table.rows("test"))
     if min(len(splits.fit), len(splits.stop), len(splits.calibrate), len(splits.test)) == 0:
         raise SystemExit("Every split (train, calibrate, test) needs minute frames")
+    reused = previous_run(Path(args.reuse_fits), table) if args.reuse_fits else None
 
     candidates: dict[str, Candidate] = {}
     timings: dict[str, float] = {}
     searches: dict[str, list[dict]] = {}
     for family in [*families, *(name for name in benchmark if name == "lightgbm-round2")]:
         family_started = time.time()
+        loaded = load_fit(reused, family, args.threads) if reused else None
+        if loaded is not None:
+            candidates[family], timings[family] = loaded
+            if family == "lightgbm":
+                searches[family] = reused["card"].get("lightgbmSearch", [])
+            log(f"reused {family} from {reused['dir']}")
+            continue
         if family == "lightgbm":
             candidates[family], searches[family] = tune_lightgbm(table, splits, args.threads)
         else:
-            candidates[family] = fit_candidate(family, table, splits.fit, splits.stop, splits.calibrate,
-                                               lam=args.lam, threads=args.threads)
+            candidates[family] = fit_raw(family, table, splits.fit, splits.stop, lam=args.lam, threads=args.threads)
         timings[family] = round(time.time() - family_started, 1)
         log(f"fit {family} in {timings[family]}s")
+    if "lightgbm-round2" in candidates and candidates["lightgbm-round2"].model_file is None:
+        candidates["lightgbm-round2"].booster.save_model(str(out_dir / ROUND2_MODEL_FILE))
 
-    evaluations = {family: evaluate(candidate, table, splits) for family, candidate in candidates.items()}
     selectable = [family for family in candidates if family in FAMILIES and family != "gold-baseline"] or list(candidates)
-    selected = min(selectable, key=lambda family: evaluations[family]["earlyStopUncalibrated"]["logLoss"])
+    stop_losses = {family: sf.summarize(table.y[splits.stop], candidate.neutral(table.x[splits.stop]))["logLoss"]
+                   for family, candidate in candidates.items()}
+    selected = min(selectable, key=lambda family: stop_losses[family])
     log(f"selected {selected}")
+    calibration = out_of_fold_calibration(table, splits, candidates[selected], args.threads, out_dir)
+    knots = tuple(calibration["slopeKnots"])
+    for family, candidate in candidates.items():
+        if family != selected:
+            # The round-2 model keeps its shipped cubic calibrator; the others get the selected form.
+            candidate.calibrator = calibrate(candidate.neutral(table.x[splits.calibrate]), table, splits.calibrate,
+                                             () if family == "lightgbm-round2" else knots)
+    evaluations = {family: evaluate(candidate, table, splits) for family, candidate in candidates.items()}
 
     test_predictions = {family: evaluation["_testPredictions"] for family, evaluation in evaluations.items()}
     benchmark_only: dict[str, dict] = {}
     for family in (name for name in benchmark if name != "lightgbm-round2"):
-        family_started = time.time()
-        fitted = (baselines.fit_thesis_mlp(table, splits.fit, splits.stop, args.threads, log) if family == "thesis-mlp"
-                  else baselines.fit_gold_table(table, splits.fit, splits.stop, log))
-        calibrator = sf.fit_calibrator(fitted.predict(splits.calibrate), table.minute[splits.calibrate],
-                                       table.y[splits.calibrate], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA)
-        raw_test = fitted.predict(splits.test)
-        test_predictions[family] = raw_test
-        test_predictions[f"{family}-calibrated"] = sf.apply_calibrator(calibrator, raw_test, table.minute[splits.test])
-        benchmark_only[family] = {"config": fitted.config, "search": fitted.search, "earlyStopLogLoss": fitted.stop_log_loss,
-                                  "calibrator": calibrator, "fitSeconds": round(time.time() - family_started, 1)}
-        log(f"fit {family} in {benchmark_only[family]['fitSeconds']}s")
+        stored = benchmark_baseline(family, table, splits, args.threads, out_dir)
+        calibrator = calibrate(stored["calibrate"], table, splits.calibrate, knots)
+        test_predictions[family] = stored["test"]
+        test_predictions[f"{family}-calibrated"] = sf.apply_calibrator(calibrator, stored["test"], table.minute[splits.test])
+        benchmark_only[family] = {**stored["meta"], "calibrator": calibrator}
     if "lightgbm-round2" in candidates:
         benchmark_only["lightgbm-round2"] = {
             "config": candidates["lightgbm-round2"].config,
@@ -180,6 +217,8 @@ def main(argv: list[str] | None = None) -> int:
 
     contexts = sf.read_contexts(dataset_dir)
     card = model_card(table, contexts, splits, candidates, evaluations, timings, selected, args)
+    card["calibration"] = {key: value for key, value in calibration.items() if not key.startswith("_")}
+    card["calibratorClamp"]["lateMatches"] = calibration["lateMatches"]
     card["lightgbmSearch"] = searches.get("lightgbm", [])
     card["benchmarkModels"] = benchmark_only
     for family, candidate in candidates.items():
@@ -188,7 +227,11 @@ def main(argv: list[str] | None = None) -> int:
     selected_candidate = candidates[selected]
     if selected == "lightgbm":
         model_path = out_dir / "state-model.lgb.txt"
-        selected_candidate.booster.save_model(str(model_path))
+        if selected_candidate.model_file is not None:
+            if selected_candidate.model_file.resolve() != model_path.resolve():
+                shutil.copyfile(selected_candidate.model_file, model_path)
+        else:
+            selected_candidate.booster.save_model(str(model_path))
         selected_candidate.artifact_fields["gbdtModel"] = {
             "format": "lightgbm-text",
             "file": model_path.name,
@@ -206,10 +249,16 @@ def main(argv: list[str] | None = None) -> int:
     print(json.dumps({
         "out": str(out_dir),
         "selected": selected,
-        "earlyStopUncalibrated": {family: evaluations[family]["earlyStopUncalibrated"]["logLoss"] for family in candidates},
+        "earlyStopUncalibrated": stop_losses,
+        "slopeKnots": list(knots),
+        "elderCoefficient": candidates[selected].elder,
         "seconds": round(time.time() - started),
     }, indent=2))
     return 0
+
+
+def calibrate(raw: np.ndarray, table: sf.FrameTable, rows: np.ndarray, knots: tuple[float, ...]) -> dict:
+    return sf.fit_calibrator(raw, table.minute[rows], table.y[rows], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA, knots)
 
 
 def time_forward_holdout(table: sf.FrameTable, rows: np.ndarray, share: float) -> tuple[np.ndarray, np.ndarray]:
@@ -232,10 +281,19 @@ def columns(names: tuple[str, ...]) -> np.ndarray:
 
 def fit_candidate(family: str, table: sf.FrameTable, fit_rows: np.ndarray, stop_rows: np.ndarray,
                   calibrate_rows: np.ndarray, lam: float = 1.0, threads: int = 3,
-                  drop: tuple[str, ...] = (), params: dict | None = None) -> Candidate:
-    """Fit one family on `fit_rows` (plus mirror), early-stop LightGBM on `stop_rows`, and fit the
-    minute calibrator on `calibrate_rows`. Features named in `drop` are left out. `params`
-    overrides LightGBM settings (the tuned lightgbm config)."""
+                  drop: tuple[str, ...] = (), params: dict | None = None,
+                  knots: tuple[float, ...] = sf.CALIBRATOR_SLOPE_KNOTS) -> Candidate:
+    """fit_raw, then the minute calibrator (slope bend at `knots`) on `calibrate_rows`."""
+    candidate = fit_raw(family, table, fit_rows, stop_rows, lam, threads, drop, params)
+    candidate.calibrator = calibrate(candidate.neutral(table.x[calibrate_rows]), table, calibrate_rows, knots)
+    return candidate
+
+
+def fit_raw(family: str, table: sf.FrameTable, fit_rows: np.ndarray, stop_rows: np.ndarray, lam: float = 1.0,
+            threads: int = 3, drop: tuple[str, ...] = (), params: dict | None = None) -> Candidate:
+    """Fit one family on `fit_rows` (plus mirror) and early-stop LightGBM on `stop_rows`; no
+    calibrator. Features named in `drop` are left out. `params` overrides LightGBM settings (the
+    tuned lightgbm config)."""
     names = feature_set(family, drop)
     cols = columns(names)
     if family == "gold-baseline":
@@ -271,9 +329,6 @@ def fit_candidate(family: str, table: sf.FrameTable, fit_rows: np.ndarray, stop_
         candidate = train_lightgbm(lgb, train_set, valid, family, names, {**(params or {})}, threads, drop)
     else:
         raise SystemExit(f"Unknown family {family}")
-    knots = () if family == "lightgbm-round2" else sf.CALIBRATOR_SLOPE_KNOTS
-    candidate.calibrator = sf.fit_calibrator(candidate.neutral(table.x[calibrate_rows]), table.minute[calibrate_rows],
-                                             table.y[calibrate_rows], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA, knots)
     return candidate
 
 
@@ -299,12 +354,16 @@ def train_lightgbm(lgb, train_set, valid, family: str, names: tuple[str, ...], o
     booster = lgb.train(params, train_set, num_boost_round=LIGHTGBM_MAX_ROUNDS, valid_sets=[valid],
                         callbacks=[lgb.early_stopping(LIGHTGBM_EARLY_STOP, verbose=False)])
     best = booster.best_iteration or booster.current_iteration()
-    cols = columns(names)
+    return lightgbm_candidate(booster, family, {"params": {key: value for key, value in params.items() if key != "num_threads"},
+                                                "bestIteration": int(best), "dropped": list(drop), "features": list(names)},
+                              threads)
+
+
+def lightgbm_candidate(booster, family: str, config: dict, threads: int, model_file: Path | None = None) -> Candidate:
+    cols = columns(tuple(config["features"]))
+    best = int(config["bestIteration"])
     return Candidate(family, lambda x: booster.predict(x[:, cols], num_iteration=best, num_threads=threads),
-                     sf.identity_calibrator(),
-                     {"params": {key: value for key, value in params.items() if key != "num_threads"},
-                      "bestIteration": int(best), "dropped": list(drop), "features": list(names)},
-                     booster=booster)
+                     sf.identity_calibrator(), config, booster=booster, model_file=model_file)
 
 
 def tune_lightgbm(table: sf.FrameTable, splits: "Splits", threads: int) -> tuple[Candidate, list[dict]]:
@@ -327,10 +386,228 @@ def tune_lightgbm(table: sf.FrameTable, splits: "Splits", threads: int) -> tuple
             best = (loss, candidate)
         else:
             del candidate
-    candidate = best[1]
-    candidate.calibrator = sf.fit_calibrator(candidate.neutral(table.x[splits.calibrate]), table.minute[splits.calibrate],
-                                             table.y[splits.calibrate], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA)
-    return candidate, search
+    return best[1], search
+
+
+def previous_run(source: Path, table: sf.FrameTable) -> dict:
+    card = json.loads((source / "model-card.json").read_text(encoding="utf8"))
+    if card["datasetFramesSha256"] != table.manifest["files"]["minuteFramesSha256"]:
+        raise SystemExit(f"--reuse-fits {source} was trained on another dataset")
+    return {"dir": source, "card": card}
+
+
+def load_fit(previous: dict, family: str, threads: int) -> tuple[Candidate, float] | None:
+    """A fitted V model (no calibrator) from an earlier run's output, or None when that run did not save it."""
+    source, card = previous["dir"], previous["card"]
+    stored = (card.get("benchmarkModels", {}) if family == "lightgbm-round2" else card["candidates"]).get(family)
+    if stored is None:
+        return None
+    config, seconds = stored["config"], float(stored["fitSeconds"])
+    if family == "gold-baseline":
+        beta = np.asarray(config["coefficients"], dtype=np.float64)
+        return Candidate(family, lambda x: sf.sigmoid(gold_design(x) @ beta), sf.identity_calibrator(), config), seconds
+    if family == "logistic":
+        saved = json.loads((source / "state-model.logistic.json").read_text(encoding="utf8"))
+        means, stds = (np.asarray(saved["standardization"][key], dtype=np.float64) for key in ("means", "stds"))
+        weights, bias = np.asarray(saved["weights"], dtype=np.float64), float(saved["bias"])
+        return Candidate(family, lambda x: sf.sigmoid(bias + ((x - means) / stds) @ weights), sf.identity_calibrator(),
+                         config, {"standardization": saved["standardization"], "weights": saved["weights"], "bias": bias}), seconds
+    path = source / ("state-model.lgb.txt" if family == "lightgbm" else ROUND2_MODEL_FILE)
+    if (family == "lightgbm" and card["selected"] != "lightgbm") or not path.exists():
+        return None
+    if family == "lightgbm":
+        saved = json.loads((source / "state-model.json").read_text(encoding="utf8"))["gbdtModel"]
+        if hashlib.sha256(path.read_bytes()).hexdigest() != saved["sha256"]:
+            raise SystemExit(f"{path} does not match the hash in state-model.json")
+    booster = import_lightgbm().Booster(model_file=str(path))
+    return lightgbm_candidate(booster, family, config, threads, model_file=path), seconds
+
+
+def match_folds(table: sf.FrameTable, rows: np.ndarray, folds: int, seed: int) -> np.ndarray:
+    """Fold per row: whole matches dealt at random into `folds` groups."""
+    matches = np.unique(table.match[rows])
+    fold_of_match = np.empty(table.match.max() + 1, dtype=np.int8)
+    fold_of_match[np.random.default_rng(seed).permutation(matches)] = np.arange(len(matches)) % folds
+    return fold_of_match[table.match[rows]]
+
+
+def out_of_fold_raw(table: sf.FrameTable, rows: np.ndarray, candidate: Candidate, threads: int,
+                    cache_dir: Path) -> tuple[np.ndarray, np.ndarray]:
+    """Side-neutral raw P(blue wins) for every row from a model that never saw its match. Fold k is
+    scored by the candidate's family and settings fit on the other folds (plus mirror), early-stopped
+    on a random OOF_EARLY_STOP_SHARE of their matches. Each fold is cached in `cache_dir`."""
+    fold = match_folds(table, rows, OOF_FOLDS, OOF_SEED)
+    matches = np.unique(table.match[rows])
+    stop_match = np.zeros(table.match.max() + 1, dtype=bool)
+    stop_match[np.random.default_rng(OOF_SEED + 1).choice(matches, size=int(len(matches) * OOF_EARLY_STOP_SHARE),
+                                                          replace=False)] = True
+    stopping = stop_match[table.match[rows]]
+    config = candidate.config
+    key = hashlib.sha256(json.dumps({
+        "frames": table.manifest["files"]["minuteFramesSha256"], "family": candidate.family,
+        "params": config.get("params"), "lambda": config.get("lambda"), "dropped": config.get("dropped", []),
+        "rows": hashlib.sha256(rows.tobytes()).hexdigest(), "folds": OOF_FOLDS, "seed": OOF_SEED,
+    }, sort_keys=True, default=str).encode("utf8")).hexdigest()[:16]
+    raw = np.empty(len(rows))
+    for k in range(OOF_FOLDS):
+        path = cache_dir / f"oof-{candidate.family}-{key}-fold{k}.npy"
+        if path.exists():
+            raw[fold == k] = np.load(path)
+            log(f"out-of-fold {k + 1}/{OOF_FOLDS}: reused {path.name}")
+            continue
+        training = fold != k
+        model = fit_raw(candidate.family, table, rows[training & ~stopping], rows[training & stopping],
+                        lam=config.get("lambda", 1.0), threads=threads, drop=tuple(config.get("dropped", [])),
+                        params=config.get("params"))
+        raw[fold == k] = model.neutral(table.x[rows[fold == k]])
+        np.save(path, raw[fold == k])
+        log(f"out-of-fold {k + 1}/{OOF_FOLDS}: best iteration {model.config.get('bestIteration')}")
+        del model
+    return raw, fold
+
+
+def held_out(raw: np.ndarray, minute: np.ndarray, y: np.ndarray, fold: np.ndarray, knots: tuple[float, ...],
+             holders: np.ndarray | None = None) -> np.ndarray:
+    """Each fold calibrated (and, with `holders`, given the Elder term) by a fit on the other folds."""
+    out = np.empty(len(raw))
+    for k in np.unique(fold):
+        train, scored = fold != k, fold == k
+        calibrator = sf.fit_calibrator(raw[train], minute[train], y[train], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA, knots)
+        out[scored] = sf.apply_calibrator(calibrator, raw[scored], minute[scored])
+        if holders is not None:
+            coefficient = sf.fit_elder_term(sf.apply_calibrator(calibrator, raw[train], minute[train]), holders[train], y[train])
+            out[scored] = sf.apply_elder_term(coefficient, out[scored], holders[scored])
+    return out
+
+
+def clustered_interval(values: np.ndarray, match: np.ndarray, seed: int = 61, batch: int = 200) -> dict:
+    """Mean of `values` with a match-clustered Poisson bootstrap 95% interval. Draws come in batches
+    so 40,000+ matches do not need one replicates x matches matrix in memory."""
+    _, group = np.unique(match, return_inverse=True)
+    sums, counts = np.bincount(group, weights=values), np.bincount(group).astype(np.float64)
+    rng = np.random.default_rng(seed)
+    boot = np.concatenate([
+        (draws @ sums) / np.maximum(draws @ counts, 1e-12)
+        for draws in (rng.poisson(1.0, size=(batch, len(sums))).astype(np.float64)
+                      for _ in range(CHOICE_REPLICATES // batch))
+    ])
+    return {"estimate": float(values.mean()), "low": float(np.quantile(boot, 0.025)),
+            "high": float(np.quantile(boot, 0.975)), "frames": int(len(values)), "matches": int(len(np.unique(match)))}
+
+
+def log_loss_difference(y: np.ndarray, first: np.ndarray, second: np.ndarray, match: np.ndarray) -> dict:
+    """Mean per-frame log loss of `first` minus `second`, paired match-clustered 95% interval."""
+    return clustered_interval(bm.frame_losses(y, first)["logLoss"] - bm.frame_losses(y, second)["logLoss"], match)
+
+
+def calibration_summary(y: np.ndarray, p: np.ndarray) -> dict:
+    beta, _ = bm.calibration_fit(y, p)
+    return {"logLoss": float(bm.frame_losses(y, p)["logLoss"].mean()), "slope": float(beta[1])}
+
+
+def choose_slope_knots(raw: np.ndarray, minute: np.ndarray, y: np.ndarray, match: np.ndarray, fold: np.ndarray) -> dict:
+    """Pre-registered rule (.agents/artifacts/game-state-model-v4/preregistration.md): keep the
+    minute-35 bend only if, on held-out folds, it lowers 40+ log loss with a paired interval below
+    zero and does not raise log loss over all minutes."""
+    cubic, bend = held_out(raw, minute, y, fold, ()), held_out(raw, minute, y, fold, SLOPE_BEND)
+    late = minute >= LATE_MINUTE
+    overall = log_loss_difference(y, bend, cubic, match)
+    late_difference = log_loss_difference(y[late], bend[late], cubic[late], match[late])
+    keep = late_difference["high"] < 0 and overall["estimate"] <= 0
+    buckets = {label: (minute >= low) & (minute < high) for label, low, high in
+               (("all", 0, np.inf), ("32-36", 32, 36), ("36-40", 36, 40), ("40+", LATE_MINUTE, np.inf))}
+    return {
+        "rule": "keep the minute-35 bend only if its held-out 40+ log loss minus the cubic's has a paired 95% "
+                "interval below zero and its held-out log loss over all minutes is not higher",
+        "bendMinusCubic": {"all": overall, "40+": late_difference},
+        "heldOut": {name: {label: calibration_summary(y[mask], p[mask]) for label, mask in buckets.items()}
+                    for name, p in (("cubic", cubic), ("bend", bend))},
+        "chosen": list(SLOPE_BEND if keep else ()),
+    }
+
+
+def holder_gap(p: np.ndarray, y: np.ndarray, holders: np.ndarray, match: np.ndarray) -> dict:
+    """Result minus V for the team with more Elder holders, on frames where one team has more."""
+    held = holders != 0
+    blue = holders[held] > 0
+    v = np.where(blue, p[held], 1 - p[held])
+    outcome = np.where(blue, y[held], 1 - y[held])
+    return {**clustered_interval(outcome - v, match[held]), "meanV": float(v.mean()), "winRate": float(outcome.mean())}
+
+
+def out_of_fold_calibration(table: sf.FrameTable, splits: Splits, candidate: Candidate, threads: int,
+                            cache_dir: Path) -> dict:
+    """Fit the candidate's calibrator and Elder term on out-of-fold predictions for every train and
+    calibrate match, choose the slope form by the pre-registered rule, and check that the fold
+    models and the final model share one raw scale. Sets candidate.calibrator and candidate.elder."""
+    rows = np.sort(np.concatenate([splits.fit, splits.stop, splits.calibrate]))
+    raw, fold = out_of_fold_raw(table, rows, candidate, threads, cache_dir)
+    np.savez(cache_dir / "oof-raw.npz", rows=rows, raw=raw, fold=fold)
+    minute = table.minute[rows].astype(np.float64)
+    y = table.y[rows].astype(np.float64)
+    match = table.match[rows]
+    holders = sf.elder_holders(table.x[rows])
+    choice = choose_slope_knots(raw, minute, y, match, fold)
+    knots = tuple(choice["chosen"])
+    without, with_term = held_out(raw, minute, y, fold, knots), held_out(raw, minute, y, fold, knots, holders)
+    elder_with = holder_gap(with_term, y, holders, match)
+    candidate.calibrator = sf.fit_calibrator(raw, minute, y, CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA, knots)
+    candidate.elder = sf.fit_elder_term(sf.apply_calibrator(candidate.calibrator, raw, minute), holders, y)
+    late = minute >= LATE_MINUTE
+    return {
+        "method": f"out-of-fold predictions for every train and calibrate match: {OOF_FOLDS} match folds, each scored "
+                  "by the selected settings fit on the other folds and early-stopped on "
+                  f"{OOF_EARLY_STOP_SHARE:.0%} of their matches",
+        "folds": OOF_FOLDS,
+        "matches": int(len(np.unique(match))),
+        "frames": int(len(rows)),
+        "lateMatches": int(len(np.unique(match[late]))),
+        "slopeKnots": list(knots),
+        "knotChoice": choice,
+        "elderTerm": {
+            "coefficient": candidate.elder,
+            "holders": "(Elder holders on the team minus on the other team) / 5, added to the log-odds after the calibrator",
+            "rule": "the term works if, on held-out folds, result minus V for the team holding Elder has a match-clustered "
+                    "95% interval that contains zero",
+            "heldOutWithout": holder_gap(without, y, holders, match),
+            "heldOutWith": elder_with,
+            "logLossChange": log_loss_difference(y, with_term, without, match),
+            "works": bool(elder_with["low"] <= 0 <= elder_with["high"]),
+        },
+        "scaleCheck": scale_check(table, splits, candidate, rows, raw),
+    }
+
+
+def scale_check(table: sf.FrameTable, splits: Splits, candidate: Candidate, rows: np.ndarray, raw: np.ndarray) -> dict:
+    """Raw log loss and calibration slope of the final model and of the fold models on the same
+    early-stop and calibrate frames. Close values mean a calibrator fit on fold-model predictions
+    suits the final model."""
+    out = {}
+    for name, part in (("earlyStop", splits.stop), ("calibrate", splits.calibrate)):
+        position = np.searchsorted(rows, part)
+        y, late = table.y[part].astype(np.float64), table.minute[part] >= LATE_MINUTE
+        final = candidate.neutral(table.x[part])
+        out[name] = {model: {"all": calibration_summary(y, p), "40+": calibration_summary(y[late], p[late])}
+                     for model, p in (("final", final), ("outOfFold", raw[position]))}
+    return out
+
+
+def benchmark_baseline(family: str, table: sf.FrameTable, splits: Splits, threads: int, cache_dir: Path) -> dict:
+    """Raw predictions of a benchmark-only baseline on the calibrate and test splits, cached in `cache_dir`."""
+    path = cache_dir / f"baseline-{family}-{table.manifest['files']['minuteFramesSha256'][:16]}.npz"
+    if path.exists():
+        stored = np.load(path, allow_pickle=False)
+        log(f"reused {family} from {path.name}")
+        return {"calibrate": stored["calibrate"], "test": stored["test"], "meta": json.loads(str(stored["meta"]))}
+    started = time.time()
+    fitted = (baselines.fit_thesis_mlp(table, splits.fit, splits.stop, threads, log, cache_dir) if family == "thesis-mlp"
+              else baselines.fit_gold_table(table, splits.fit, splits.stop, log))
+    meta = {"config": fitted.config, "search": fitted.search, "earlyStopLogLoss": fitted.stop_log_loss,
+            "fitSeconds": round(time.time() - started, 1)}
+    stored = {"calibrate": fitted.predict(splits.calibrate), "test": fitted.predict(splits.test), "meta": meta}
+    np.savez(path, calibrate=stored["calibrate"], test=stored["test"], meta=np.asarray(json.dumps(meta)))
+    log(f"fit {family} in {meta['fitSeconds']}s")
+    return stored
 
 
 def augmented(table: sf.FrameTable, rows: np.ndarray, cols: np.ndarray | None = None,
@@ -391,8 +668,9 @@ def evaluate(candidate: Candidate, table: sf.FrameTable, splits: Splits) -> dict
 
 def late_minute_calibration(y: np.ndarray, p: np.ndarray, minute: np.ndarray, match: np.ndarray) -> list[dict]:
     """Test-split calibration in long games. Platt slope is the slope of a logistic fit of the
-    outcome on logit(p): 1 is calibrated, below 1 means the predictions are too confident.
-    Favoured is the side the model gives 50% or more."""
+    outcome on logit(p): 1 is calibrated, below 1 means the predictions are too confident. Its 95%
+    interval refits the slope in each match-clustered bootstrap replicate. Favoured is the side the
+    model gives 50% or more."""
     bucket = np.digitize(minute, LATE_MINUTE_EDGES)
     rows = []
     for index, label in enumerate(LATE_MINUTE_LABELS, start=1):
@@ -404,11 +682,14 @@ def late_minute_calibration(y: np.ndarray, p: np.ndarray, minute: np.ndarray, ma
         platt = sf.fit_logistic(design, yb, np.ones(len(yb)), np.zeros(2))
         favoured = np.maximum(pb, 1 - pb)
         favoured_won = np.where(pb >= 0.5, yb, 1 - yb)
+        refit = bm.ClusterBootstrap(match[mask], LATE_SLOPE_REPLICATES, 19).refit_calibration(yb, pb)[:, 1]
         rows.append({
             "bucket": label,
             "frames": int(mask.sum()),
             "matches": int(len(np.unique(match[mask]))),
             "plattSlope": float(platt[1]),
+            "plattSlopeLow": float(np.quantile(refit, 0.025)),
+            "plattSlopeHigh": float(np.quantile(refit, 0.975)),
             "favouredPredicted": float(favoured.mean()),
             "favouredObserved": float(favoured_won.mean()),
             "ece": sf.summarize(yb, pb)["ece"],
@@ -469,6 +750,7 @@ def artifact(candidate: Candidate, table: sf.FrameTable, splits: Splits, evaluat
         "bias": 0,
         **candidate.artifact_fields,
         "calibrator": candidate.calibrator,
+        **({"elderTerm": {"coefficient": candidate.elder, "holders": ELDER_HOLDERS_NOTE}} if candidate.elder else {}),
         "evaluation": {
             "overall": test["overall"],
             "slices": test["slices"],
@@ -525,8 +807,8 @@ def model_card(table: sf.FrameTable, contexts: list[dict], splits: Splits, candi
         "selected": selected,
         "featureCount": len(candidates[selected].config.get("features", sf.FEATURE_NAMES)),
         "selectionRule": "lowest uncalibrated early-stop-split log loss among the logistic and LightGBM candidates "
-                         "(LightGBM settings also picked there); calibrate split only fits the calibrator; test split "
-                         "only scored",
+                         "(LightGBM settings also picked there); the selected model's calibrator is fit on out-of-fold "
+                         "predictions for every train and calibrate match; test split only scored",
         "sideTerm": side_term_note(candidates[selected].calibrator),
         "calibratorClamp": {
             "sideMinuteMax": candidates[selected].calibrator["sideMinuteMax"],
@@ -551,12 +833,12 @@ def model_card(table: sf.FrameTable, contexts: list[dict], splits: Splits, candi
 
 
 def side_term_note(calibrator: dict) -> str:
-    return ("The calibrator is fit on every calibration minute. Its intercept is the blue-side term, linear in "
-            "minute, added for blue and subtracted for red. Past minute "
-            f"{calibrator['sideMinuteMax']:g} (the last minute with {sf.CALIBRATOR_SIDE_SUPPORT_MATCHES} calibration "
-            "matches still running) the side term keeps that minute's value. The slope on the model's log-odds is "
-            f"cubic in minute{bend_note(calibrator)} and keeps its minute-{calibrator['minuteMax']:g} value after "
-            f"that minute (the last with {sf.CALIBRATOR_SLOPE_SUPPORT_MATCHES} matches).")
+    return ("The calibrator is fit on out-of-fold predictions for every match before the test split, at every "
+            "minute. Its intercept is the blue-side term, linear in minute, added for blue and subtracted for red. "
+            f"Past minute {calibrator['sideMinuteMax']:g} (the last minute with {sf.CALIBRATOR_SIDE_SUPPORT_MATCHES} "
+            "calibration matches still running) the side term keeps that minute's value. The slope on the model's "
+            f"log-odds is cubic in minute{bend_note(calibrator)} and keeps its minute-{calibrator['minuteMax']:g} value "
+            f"after that minute (the last with {sf.CALIBRATOR_SLOPE_SUPPORT_MATCHES} matches).")
 
 
 def bend_note(calibrator: dict) -> str:

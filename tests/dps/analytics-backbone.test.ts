@@ -234,7 +234,8 @@ describe("smooth minute calibrator", () => {
     expect(at(30)).toBeCloseTo((1 + 0.1 * 1.5) * logOdds, 12);
     expect(at(40)).toBeCloseTo((1 + 0.1 * 2.5 - 0.4 * 0.5) * logOdds, 12);
     expect(at(60)).toBeCloseTo((1 + 0.1 * 3 - 0.4 * 1) * logOdds, 12);
-    expect(fitSmoothMinuteCalibrator(calibrationRows(400, 3)).slopeKnots).toEqual([35]);
+    expect(fitSmoothMinuteCalibrator(calibrationRows(400, 3)).slopeKnots).toEqual([]);
+    expect(fitSmoothMinuteCalibrator(calibrationRows(400, 3), { slopeKnots: [35] }).slopeKnots).toEqual([35]);
   });
 
   test.each([-1, Number.NaN, Number.POSITIVE_INFINITY])("rejects invalid calibration weight %s", (weight) => {

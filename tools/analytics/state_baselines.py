@@ -3,10 +3,13 @@
   thesis-mlp   Feed-forward network on single states (Jalovaara, "Win probability estimation for
                strategic decision-making in esports", Aalto MSc thesis 2024, section 5.1). Per player:
                level, gold, kills, deaths, assists, damage dealt, damage taken and map position. Per
-               team: voidgrubs, dragons, barons, turrets and inhibitors. Plus time. Training takes one
-               uniformly sampled state per 5-minute interval per match. Rank is left out: the
-               population is Master+ only. The thesis does not give the architecture, so the hidden
-               layers and L2 penalty are picked on the early-stop split.
+               team: voidgrubs, dragons, barons, turrets and inhibitors. Plus time. Rank is left out:
+               the population is Master+ only. The thesis does not give the architecture, so the
+               hidden layers and L2 penalty are picked on the early-stop split. The network gets the
+               same rows and help as V: every fit frame plus its team-swapped copy, and the average of
+               the blue view and the swapped red view at scoring. (The thesis samples one state per
+               match and 5-minute interval from 350,000 matches; on 30,738 matches that rule leaves a
+               tenth of V's rows and doubles the gap to V.)
   gold-table   Win rate binned by minute on team gold and XP difference, with additive objective-count
                terms fitted where gold is even, the method that public objective-value articles describe.
                Bin widths and smoothing are picked on the early-stop split.
@@ -17,21 +20,26 @@ Both predict P(blue wins) for table rows. Neither is a candidate for the publish
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
+import pickle
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
 import state_frames as sf
 
-THESIS_INTERVAL_MINUTES = 5
 THESIS_GRID = (
     {"hidden": (128, 64), "alpha": 1e-4},
     {"hidden": (256, 128), "alpha": 1e-4},
     {"hidden": (256, 128), "alpha": 1e-3},
 )
-THESIS_MAX_EPOCHS = 60
-THESIS_PATIENCE = 6
+# Each epoch covers every fit frame and its mirror (8.6 times the sampled rows), and the
+# early-stop loss turns up after one to three epochs, so three stale epochs end a setting.
+THESIS_MAX_EPOCHS = 30
+THESIS_PATIENCE = 3
 THESIS_BATCH = 512
 
 GOLD_TABLE_GRID = (
@@ -67,15 +75,6 @@ class BaselineFit:
     search: list[dict] = field(default_factory=list)
 
 
-def thesis_sample(table: sf.FrameTable, rows: np.ndarray, seed: int = 29) -> np.ndarray:
-    """One uniformly drawn minute frame per match and 5-minute interval."""
-    rng = np.random.default_rng(seed)
-    keys = table.match[rows].astype(np.int64) * 1000 + (table.minute[rows] // THESIS_INTERVAL_MINUTES)
-    order = rng.permutation(len(rows))
-    _, first = np.unique(keys[order], return_index=True)
-    return np.sort(rows[order[first]])
-
-
 def thesis_features(table: sf.FrameTable, rows: np.ndarray) -> np.ndarray:
     out = np.empty((len(rows), sf.PLAYER_BLOCK_WIDTH + 1), dtype=np.float32)
     for start in range(0, len(rows), 200_000):
@@ -85,45 +84,91 @@ def thesis_features(table: sf.FrameTable, rows: np.ndarray) -> np.ndarray:
     return out
 
 
+_PLAYER_WIDTH = len(sf.PER_PLAYER_FIELDS)
+_TEAM_HALF = _PLAYER_WIDTH * len(sf.ROLE_ORDER)
+_X, _Y = sf.PER_PLAYER_FIELDS.index("x"), sf.PER_PLAYER_FIELDS.index("y")
+
+
+def swap_thesis_features(features: np.ndarray) -> np.ndarray:
+    """Red-perspective copy of thesis_features rows (state-features.ts swapPerPlayer and perTeam):
+    the team halves trade places, each position is mirrored, (blue, red) team pairs swap, and
+    minute stays."""
+    out = features.copy()
+    out[:, :_TEAM_HALF], out[:, _TEAM_HALF:2 * _TEAM_HALF] = features[:, _TEAM_HALF:2 * _TEAM_HALF], features[:, :_TEAM_HALF]
+    for start in range(0, 2 * _TEAM_HALF, _PLAYER_WIDTH):
+        out[:, start + _X], out[:, start + _Y] = sf._mirror(out[:, start + _X], out[:, start + _Y])
+    teams = slice(2 * _TEAM_HALF, sf.PLAYER_BLOCK_WIDTH)
+    out[:, teams] = features[:, teams].reshape(len(features), -1, 2)[:, :, ::-1].reshape(len(features), -1)
+    return out
+
+
 def fit_thesis_mlp(table: sf.FrameTable, fit_rows: np.ndarray, stop_rows: np.ndarray, threads: int = 3,
-                   log=print) -> BaselineFit:
+                   log=print, cache_dir: Path | None = None) -> BaselineFit:
+    """The thesis network, with the grid chosen on `stop_rows`. Each trained setting is saved in
+    `cache_dir`, so a stopped run resumes at the next setting."""
     from sklearn.neural_network import MLPClassifier
     from threadpoolctl import threadpool_limits
 
-    sample = thesis_sample(table, fit_rows)
-    x = thesis_features(table, sample)
-    y = table.y[sample].astype(np.int64)
+    blue = thesis_features(table, fit_rows)
+    x = np.concatenate([blue, swap_thesis_features(blue)])
+    del blue
+    y = np.concatenate([table.y[fit_rows], 1 - table.y[fit_rows]]).astype(np.int64)
     means = x.mean(axis=0, dtype=np.float64).astype(np.float32)
     stds = x.std(axis=0, dtype=np.float64).astype(np.float32)
     stds[stds < 1e-6] = 1.0
-    x = (x - means) / stds
-    x_stop = (thesis_features(table, stop_rows) - means) / stds
+    x -= means
+    x /= stds
+    stop = thesis_features(table, stop_rows)
+    x_stop, x_stop_swapped = (stop - means) / stds, (swap_thesis_features(stop) - means) / stds
+    del stop
     y_stop = table.y[stop_rows]
-    rng = np.random.default_rng(31)
+
+    def neutral(net, blue_view: np.ndarray, red_view: np.ndarray) -> np.ndarray:
+        return 0.5 * (net.predict_proba(blue_view)[:, 1] + 1.0 - net.predict_proba(red_view)[:, 1])
+
+    def train(index: int, setting: dict) -> tuple[float, object, dict]:
+        rng = np.random.default_rng((31, index))
+        started = time.time()
+        net = MLPClassifier(hidden_layer_sizes=setting["hidden"], alpha=setting["alpha"], batch_size=THESIS_BATCH,
+                            learning_rate_init=1e-3, random_state=7)
+        best_loss, best_net, stale, epochs = np.inf, None, 0, 0
+        for epoch in range(THESIS_MAX_EPOCHS):
+            order = rng.permutation(len(y))
+            net.partial_fit(x[order], y[order], classes=np.array([0, 1]))
+            del order
+            loss = sf.summarize(y_stop, neutral(net, x_stop, x_stop_swapped))["logLoss"]
+            epochs = epoch + 1
+            log(f"thesis-mlp {setting} epoch {epochs}: early-stop log loss {loss:.5f}")
+            if loss < best_loss - 1e-5:
+                best_loss, best_net, stale = loss, copy.deepcopy(net), 0
+            else:
+                stale += 1
+                if stale >= THESIS_PATIENCE:
+                    break
+        return float(best_loss), best_net, {**setting, "hidden": list(setting["hidden"]), "epochs": epochs,
+                                            "stopLogLoss": float(best_loss), "seconds": round(time.time() - started, 1)}
+
     search, best = [], None
     with threadpool_limits(threads):
-        for setting in THESIS_GRID:
-            started = time.time()
-            net = MLPClassifier(hidden_layer_sizes=setting["hidden"], alpha=setting["alpha"], batch_size=THESIS_BATCH,
-                                learning_rate_init=1e-3, random_state=7)
-            best_loss, best_net, stale, epochs = np.inf, None, 0, 0
-            for epoch in range(THESIS_MAX_EPOCHS):
-                order = rng.permutation(len(y))
-                net.partial_fit(x[order], y[order], classes=np.array([0, 1]))
-                loss = sf.summarize(y_stop, net.predict_proba(x_stop)[:, 1])["logLoss"]
-                epochs = epoch + 1
-                if loss < best_loss - 1e-5:
-                    best_loss, best_net, stale = loss, copy.deepcopy(net), 0
-                else:
-                    stale += 1
-                    if stale >= THESIS_PATIENCE:
-                        break
-            row = {**setting, "hidden": list(setting["hidden"]), "epochs": epochs, "stopLogLoss": float(best_loss),
-                   "seconds": round(time.time() - started, 1)}
-            search.append(row)
-            log(f"thesis-mlp {row}")
-            if best is None or best_loss < best[0]:
-                best = (best_loss, best_net, row)
+        for index, setting in enumerate(THESIS_GRID):
+            key = hashlib.sha256(json.dumps([table.manifest["files"]["minuteFramesSha256"], setting, THESIS_MAX_EPOCHS,
+                                             THESIS_PATIENCE, THESIS_BATCH], default=str).encode("utf8")
+                                 + fit_rows.tobytes() + stop_rows.tobytes()).hexdigest()[:16]
+            path = None if cache_dir is None else cache_dir / f"thesis-mlp-{key}.pkl"
+            if path is not None and path.exists():
+                with path.open("rb") as handle:
+                    fitted = pickle.load(handle)
+                log(f"thesis-mlp reused {fitted[2]}")
+            else:
+                fitted = train(index, setting)
+                if path is not None:
+                    with path.open("wb") as handle:
+                        pickle.dump(fitted, handle)
+                log(f"thesis-mlp {fitted[2]}")
+            search.append(fitted[2])
+            if best is None or fitted[0] < best[0]:
+                best = fitted
+    del x
 
     loss, net, row = best
 
@@ -131,13 +176,14 @@ def fit_thesis_mlp(table: sf.FrameTable, fit_rows: np.ndarray, stop_rows: np.nda
         out = np.empty(len(rows))
         with threadpool_limits(threads):
             for start in range(0, len(rows), 200_000):
-                chunk = rows[start:start + 200_000]
-                out[start:start + len(chunk)] = net.predict_proba((thesis_features(table, chunk) - means) / stds)[:, 1]
+                chunk = thesis_features(table, rows[start:start + 200_000])
+                out[start:start + len(chunk)] = neutral(net, (chunk - means) / stds, (swap_thesis_features(chunk) - means) / stds)
         return out
 
-    config = {"hidden": row["hidden"], "alpha": row["alpha"], "epochs": row["epochs"], "trainStates": int(len(sample)),
-              "trainMatches": int(len(np.unique(table.match[sample]))), "inputs": sf.PLAYER_BLOCK_WIDTH + 1,
-              "sampling": f"one uniformly drawn state per match and {THESIS_INTERVAL_MINUTES}-minute interval"}
+    config = {"hidden": row["hidden"], "alpha": row["alpha"], "epochs": row["epochs"], "trainStates": int(len(y)),
+              "trainMatches": int(len(np.unique(table.match[fit_rows]))), "inputs": sf.PLAYER_BLOCK_WIDTH + 1,
+              "sampling": "every minute frame of the fit matches plus its team-swapped copy (the rows V trains on); "
+                          "scored as the average of the blue view and the swapped red view"}
     return BaselineFit("thesis-mlp", config, float(loss), predict, search)
 
 

@@ -216,8 +216,8 @@ class CalibratorSideTest(unittest.TestCase):
             return raw, minute, (rng.random(n) < sf.sigmoid(truth)).astype(np.float64)
 
         raw, minute, y = sample(7)
-        bent, cubic = sf.fit_calibrator(raw, minute, y), sf.fit_calibrator(raw, minute, y, knots=())
-        self.assertEqual(bent["slopeKnots"], [35.0])
+        bent, cubic = sf.fit_calibrator(raw, minute, y, knots=(35.0,)), sf.fit_calibrator(raw, minute, y)
+        self.assertEqual((bent["slopeKnots"], cubic["slopeKnots"]), ([35.0], []))
         self.assertEqual(len(bent["slope"]), 5)
         at = np.array([30.0, 35.0, 40.0, 45.0, 48.0])
         slope_error = lambda calibrator: np.max(np.abs(
@@ -229,6 +229,64 @@ class CalibratorSideTest(unittest.TestCase):
         late = minute >= 30
         loss = lambda calibrator: sf.summarize(y[late], sf.apply_calibrator(calibrator, raw[late], minute[late]))["logLoss"]
         self.assertLess(loss(bent), loss(cubic))
+
+
+class ElderTermTest(unittest.TestCase):
+    def holders_frame(self, holders: np.ndarray) -> np.ndarray:
+        x = np.zeros((len(holders), len(sf.FEATURE_NAMES)), dtype=np.float32)
+        x[:, sf.FEATURE_INDEX["elderBuffPlayersBlue"]] = np.maximum(holders, 0)
+        x[:, sf.FEATURE_INDEX["elderBuffPlayersRed"]] = np.maximum(-holders, 0)
+        return x
+
+    def test_recovers_a_buff_the_base_model_ignores_and_keeps_sides_summing_to_one(self):
+        rng = np.random.default_rng(12)
+        n = 40_000
+        state = rng.normal(0, 1, n)
+        count = np.where(rng.random(n) < 0.2, rng.integers(-5, 6, n), 0)
+        x = self.holders_frame(count)
+        y = (rng.random(n) < sf.sigmoid(state + 0.6 * count / 5)).astype(np.float64)
+        coefficient = sf.fit_elder_term(sf.sigmoid(state), sf.elder_holders(x), y)
+        self.assertAlmostEqual(coefficient, 0.6, delta=0.12)
+        blue = sf.apply_elder_term(coefficient, sf.sigmoid(state), sf.elder_holders(x))
+        red = sf.apply_elder_term(coefficient, 1 - sf.sigmoid(state), sf.elder_holders(sf.swap_features(x)))
+        np.testing.assert_allclose(blue + red, 1.0, atol=1e-12)
+        np.testing.assert_allclose(blue[count == 0], sf.sigmoid(state)[count == 0], rtol=1e-12)
+
+
+class SlopeChoiceTest(unittest.TestCase):
+    def sample(self, bend: float, seed: int, n: int = 60_000):
+        """Independent frames whose raw log-odds need a slope of 1 - bend x (minute - 35) after minute 35."""
+        rng = np.random.default_rng(seed)
+        minute = rng.integers(2, 55, n).astype(np.float64)
+        truth = rng.normal(0, 1.2, n)
+        raw = sf.sigmoid(truth / (1 - bend * np.maximum(0, minute - 35)))
+        y = (rng.random(n) < sf.sigmoid(truth)).astype(np.float64)
+        return raw, minute, y, np.arange(n) // 20, (np.arange(n) // 20) % 5
+
+    def test_keeps_the_bend_only_when_held_out_late_loss_clearly_falls(self):
+        import train_state_models as tsm
+        bent = tsm.choose_slope_knots(*self.sample(0.05, 1))
+        self.assertEqual(bent["chosen"], [35.0])
+        self.assertLess(bent["bendMinusCubic"]["40+"]["high"], 0)
+        straight = tsm.choose_slope_knots(*self.sample(0.0, 2))
+        self.assertEqual(straight["chosen"], [])
+
+
+class ThesisSwapTest(unittest.TestCase):
+    def test_swap_trades_teams_mirrors_positions_and_undoes_itself(self):
+        import state_baselines as sb
+        rng = np.random.default_rng(3)
+        rows = rng.integers(1, 14000, size=(6, sf.PLAYER_BLOCK_WIDTH + 1)).astype(np.float32)
+        swapped = sb.swap_thesis_features(rows)
+        width, half = len(sf.PER_PLAYER_FIELDS), len(sf.PER_PLAYER_FIELDS) * len(sf.ROLE_ORDER)
+        level = sf.PER_PLAYER_FIELDS.index("level")
+        x, y = sf.PER_PLAYER_FIELDS.index("x"), sf.PER_PLAYER_FIELDS.index("y")
+        np.testing.assert_array_equal(swapped[:, level], rows[:, half + level])
+        np.testing.assert_array_equal(swapped[:, x], sf.SUMMONERS_RIFT_MAP_MAX - rows[:, half + y])
+        np.testing.assert_array_equal(swapped[:, 2 * half:2 * half + 2], rows[:, [2 * half + 1, 2 * half]])
+        np.testing.assert_array_equal(swapped[:, -1], rows[:, -1])
+        np.testing.assert_array_equal(sb.swap_thesis_features(swapped), rows)
+        self.assertEqual(width * 2 * len(sf.ROLE_ORDER) + 2 * len(sf.PER_TEAM_FIELDS), sf.PLAYER_BLOCK_WIDTH)
 
 
 if __name__ == "__main__":

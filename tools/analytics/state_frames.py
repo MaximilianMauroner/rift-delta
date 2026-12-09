@@ -27,14 +27,13 @@ MINUTE_SCALE = 10.0
 # where the raw model is overconfident, needs at least 50. A cubic side term fit to the thin tail
 # moved blue's even state by 7 pp at 40+ minutes; a slope frozen at minute 33 left 40+ minute
 # predictions overconfident (test Platt slope 0.61).
-# The slope also bends at minute 35 (a hinge max(0, minute - 35) / scale), so the late slope does
-# not have to follow the cubic fit to the busy early minutes. On calibrate-split cross-fits plus the
-# early-stop split this moved the 40+ slope from 0.87 to 1.05 and the 32-36 slope from 1.08 to 1.00
-# at equal overall log loss (knots 30, 35, 30+40 and a linear spline were also tried).
+# The slope may also bend at a knot (a hinge max(0, minute - knot) / scale). Out-of-fold validation
+# decides whether V's calibrator bends at minute 35 (train_state_models.choose_slope_knots). In v5
+# the bend did not lower held-out 40+ log loss, so the default form has no bend.
 CALIBRATOR_SIDE_DEGREE = 1
 CALIBRATOR_SIDE_SUPPORT_MATCHES = 400
 CALIBRATOR_SLOPE_SUPPORT_MATCHES = 50
-CALIBRATOR_SLOPE_KNOTS = (35.0,)
+CALIBRATOR_SLOPE_KNOTS: tuple[float, ...] = ()
 SPLITS = ("train", "calibrate", "test", "out_of_patch")
 SIDES = ("blue", "red")
 
@@ -318,6 +317,30 @@ def fit_calibrator(p: np.ndarray, minute: np.ndarray, y: np.ndarray, degree: int
     intercept = [*fitted[:side_terms].tolist(), *[0.0] * (degree + 1 - side_terms)]
     return {"degree": degree, "intercept": intercept, "slope": fitted[side_terms:].tolist(), "slopeKnots": list(knots),
             "minuteShift": MINUTE_SHIFT, "minuteScale": MINUTE_SCALE, **bounds}
+
+
+def elder_holders(x: np.ndarray) -> np.ndarray:
+    """(Elder holders on the row's side minus on the other side) / 5. The team swap negates it."""
+    return (x[:, FEATURE_INDEX["elderBuffPlayersBlue"]].astype(np.float64)
+            - x[:, FEATURE_INDEX["elderBuffPlayersRed"]].astype(np.float64)) / 5.0
+
+
+def fit_elder_term(p: np.ndarray, holders: np.ndarray, y: np.ndarray) -> float:
+    """One log-odds coefficient on `holders` (elder_holders), with logit(p) as a fixed offset. The
+    trees cannot split on a buff that fewer rows hold than a leaf needs, so this term carries it."""
+    held = holders != 0
+    if np.unique(y[held]).size < 2:
+        return 0.0
+    return float(fit_logistic(holders[held, None], y[held], np.ones(int(held.sum())), np.zeros(1),
+                              offset=logit(p[held]))[0])
+
+
+def apply_elder_term(coefficient: float, p: np.ndarray, holders: np.ndarray) -> np.ndarray:
+    """Shift the log-odds of p by coefficient x holders. Both come from one team's view and the
+    swap negates holders, so P(blue) + P(red) = 1 still holds."""
+    if coefficient == 0.0:
+        return p
+    return sigmoid(logit(p) + coefficient * holders)
 
 
 def apply_calibrator(calibrator: dict, p: np.ndarray, minute: np.ndarray, blue: bool = True) -> np.ndarray:

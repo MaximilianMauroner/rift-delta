@@ -174,6 +174,8 @@ export interface StateModelArtifact {
   weights: number[];
   bias: number;
   calibrator: SmoothMinuteCalibrator;
+  /** Log-odds per (Elder holders on the frame's side minus the other side) / 5, added after the calibrator. */
+  elderTerm?: { coefficient: number };
   evaluation: StateModelEvaluationReceipt;
   gbdtModel?: unknown;
 }

@@ -199,12 +199,17 @@ export function trainStateModel(
 }
 
 export function scoreStateModel(
-  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator">,
+  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator" | "elderTerm">,
   frame: MinuteStateFrame,
 ): number {
   assertRegularizedLogisticScorer(artifact);
   const sideNeutral = predictAntisymmetric((row) => rawLogisticProbability(artifact, row), frame);
-  return applySmoothMinuteCalibrator(artifact.calibrator, sideNeutral, frame.minute, frame.side);
+  const calibrated = applySmoothMinuteCalibrator(artifact.calibrator, sideNeutral, frame.minute, frame.side);
+  const coefficient = artifact.elderTerm?.coefficient ?? 0;
+  if (coefficient === 0) return calibrated;
+  // Same as state_frames.apply_elder_term: the holder difference is read in the frame's own perspective.
+  const holders = (frame.elderBuffPlayersBlue - frame.elderBuffPlayersRed) / 5;
+  return 1 / (1 + Math.exp(-(Math.log(calibrated / (1 - calibrated)) + coefficient * holders)));
 }
 
 export async function runTrainStateModelCli(args: readonly string[]): Promise<void> {

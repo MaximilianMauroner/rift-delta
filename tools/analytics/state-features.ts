@@ -269,12 +269,13 @@ export interface SmoothMinuteCalibrator {
 /**
  * The calibrator is fit on every minute (state_frames.py mirrors this). When applied, the linear
  * side term is held past the last minute with 400 calibration matches still running, and the
- * cubic slope, which bends at minute 35, past the last minute with 50.
+ * cubic slope past the last minute with 50. The slope bends only at `slopeKnots`; by default it
+ * does not bend (train_state_models.choose_slope_knots decides).
  */
 export const CALIBRATOR_SIDE_DEGREE = 1;
 export const CALIBRATOR_SIDE_SUPPORT_MATCHES = 400;
 export const CALIBRATOR_SLOPE_SUPPORT_MATCHES = 50;
-export const CALIBRATOR_SLOPE_KNOTS: readonly number[] = [35];
+export const CALIBRATOR_SLOPE_KNOTS: readonly number[] = [];
 
 export interface FitCalibratorOptions {
   degree?: number;
