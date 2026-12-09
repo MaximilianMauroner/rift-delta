@@ -984,9 +984,12 @@ export function verifyMinuteFrameTruncation(
     Math.round(frame.timestamp / MINUTE_MS) === target.minute && Math.abs(frame.timestamp - target.minute * MINUTE_MS) <= MINUTE_TOLERANCE_MS);
   if (cutIndex < 0) return { checkedFrames: 0, failure: `no timeline frame for minute ${target.minute}` };
   const cut = frames[cutIndex]!;
-  const kept = frames.slice(0, cutIndex + 1).map((frame) => ({
+  // Riot sometimes lists an event stamped exactly at a frame time under the next frame. The cut
+  // keeps every event up to its time, whichever frame lists it, as extraction does.
+  const tied = frames.slice(cutIndex + 1).flatMap((frame) => (frame.events ?? []).filter((event) => event.timestamp <= cut.timestamp));
+  const kept = frames.slice(0, cutIndex + 1).map((frame, index) => ({
     ...frame,
-    events: (frame.events ?? []).filter((event) => event.timestamp <= cut.timestamp),
+    events: [...(frame.events ?? []).filter((event) => event.timestamp <= cut.timestamp), ...(index === cutIndex ? tied : [])],
   }));
   const terminal = { ...cut, timestamp: cut.timestamp + MINUTE_MS, events: [] };
   const truncatedTimeline: TimelineV5 = { ...timeline, info: { ...timeline.info, frames: [...kept, terminal] } };
