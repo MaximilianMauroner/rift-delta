@@ -5,37 +5,72 @@ export const ARCHIVE_FORMAT_VERSION = 1
 export const ARCHIVE_PAGE_BYTES = 512_000
 export const ARCHIVE_MAX_DEPTH = 24
 const TARGET_BYTES = 480_000
-const encoder = new TextEncoder()
-const byteSize = (value) => encoder.encode(JSON.stringify(value)).byteLength
+
+function utf8ByteLength(text) {
+  let bytes = 0
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length
+      && text.charCodeAt(index + 1) >= 0xdc00 && text.charCodeAt(index + 1) <= 0xdfff) {
+      bytes += 4
+      index += 1
+    } else bytes += 3
+  }
+  return bytes
+}
+
+function jsonBytes(value) {
+  const json = JSON.stringify(value)
+  return json === undefined ? undefined : utf8ByteLength(json)
+}
+
+const byteSize = (value) => jsonBytes(value) ?? 0
+const jsonContainerBytes = (memberBytes, memberCount) => 2 + memberBytes + Math.max(0, memberCount - 1)
 
 export function isPublicArchive(value) {
   return value?.artifactKind === 'public-artifact-archive'
 }
 
 export function createArchive(content, store) {
-  if (byteSize(content) <= TARGET_BYTES) return content
-  const tree = partition(content, store, 0)
+  const size = byteSize(content)
+  if (size <= TARGET_BYTES) return content
+  const tree = partition(content, store, 0, '', size)
   return { artifactKind: 'public-artifact-archive', formatVersion: ARCHIVE_FORMAT_VERSION, originalKind: content.artifactKind, tree }
 }
 
-function partition(value, store, depth, path = '') {
+function partition(value, store, depth, path, size) {
   if (depth > ARCHIVE_MAX_DEPTH) throw new Error('Public archive nesting limit exceeded')
-  if (byteSize(value) <= TARGET_BYTES) return { kind: 'inline', value }
+  if (size <= TARGET_BYTES) return { kind: 'inline', value }
   if (!value || typeof value !== 'object') throw new Error('Public archive indivisible value exceeds page budget')
   const array = Array.isArray(value)
   const groups = array ? atomicGroups(value) : Object.entries(value).sort(([a], [b]) => compareCodeUnits(a, b)).map((entry) => ({ year: yearOf(entry[1], entry[0]), values: [entry] }))
   const parts = []
-  let pending = [], pendingYear, pendingBytes = 0
+  let pending = [], pendingYear, pendingBytes = 0, pendingMemberBytes = 0, pendingMemberCount = 0
   const flush = () => {
     if (!pending.length) return
     const chunk = array ? pending : Object.fromEntries(pending)
-    const tree = partition(chunk, store, depth + 1, path)
+    const tree = partition(chunk, store, depth + 1, path, jsonContainerBytes(pendingMemberBytes, pendingMemberCount))
     const reference = store({ artifactKind: 'public-archive-node', formatVersion: ARCHIVE_FORMAT_VERSION, tree })
     parts.push({ ...reference, count: pending.length, path, ...dateRange(array ? pending : pending.map((entry) => entry[1])), ...(!array ? { keyStart: pending[0][0], keyEnd: pending.at(-1)[0] } : {}), ...(pendingYear ? { year: pendingYear } : {}) })
-    pending = []; pendingBytes = 0
+    pending = []; pendingBytes = 0; pendingMemberBytes = 0; pendingMemberCount = 0
   }
   for (const group of groups) {
-    const size = byteSize(group.values)
+    let memberBytes = 0, memberCount = 0, size, valueBytes
+    if (array) {
+      // Inside an array, an unserializable item is written as null.
+      for (const item of group.values) memberBytes += jsonBytes(item) ?? 4
+      memberCount = group.values.length
+      size = jsonContainerBytes(memberBytes, memberCount)
+    } else {
+      // In an object, JSON.stringify omits a property whose value it cannot serialize.
+      const [key, item] = group.values[0]
+      const keyBytes = utf8ByteLength(JSON.stringify(key))
+      valueBytes = jsonBytes(item)
+      size = jsonContainerBytes(jsonContainerBytes(keyBytes + (valueBytes ?? 4), 2), 1)
+      if (valueBytes !== undefined) { memberBytes = keyBytes + 1 + valueBytes; memberCount = 1 }
+    }
     if (pending.length && (group.year !== pendingYear || pendingBytes + size > TARGET_BYTES)) flush()
     if (size > TARGET_BYTES && group.atomic) throw new Error(`Public archive series ${group.atomic} exceeds page budget: ${size} bytes > ${TARGET_BYTES} bytes`)
     // A single object property can itself be a large list or record. Descend
@@ -43,13 +78,14 @@ function partition(value, store, depth, path = '') {
     if (size > TARGET_BYTES && !array) {
       flush()
       const [key, item] = group.values[0]
-      const tree = { kind: 'record', entries: [[key, partition(item, store, depth + 1, `${path}/${key}`)]] }
+      const tree = { kind: 'record', entries: [[key, partition(item, store, depth + 1, `${path}/${key}`, valueBytes)]] }
       const reference = store({ artifactKind: 'public-archive-node', formatVersion: ARCHIVE_FORMAT_VERSION, tree })
       parts.push({ ...reference, count: 1, path, keyStart: key, keyEnd: key, ...(group.year ? { year: group.year } : {}) })
       continue
     }
     if (size > TARGET_BYTES && array) throw new Error('Public archive indivisible array item exceeds page budget')
     pendingYear = group.year; pending.push(...group.values); pendingBytes += size
+    pendingMemberBytes += memberBytes; pendingMemberCount += memberCount
   }
   flush()
   return boundedParts({ kind: array ? 'list' : 'map', parts }, store, depth)
