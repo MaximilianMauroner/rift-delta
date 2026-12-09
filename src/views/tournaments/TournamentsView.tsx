@@ -2,7 +2,7 @@ import { TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { currentHashQuery, hashParam, writeNavigationHash } from '../../browser/navigation'
 import { eventAddress, resolveEventLink } from '../../browser/tournaments/eventAddress'
-import { REFRESH_MS, useTournamentResources, type ForecastArtifacts } from '../../browser/tournaments/resources'
+import { useTournamentResources, type ForecastArtifacts } from '../../browser/tournaments/resources'
 import { worldsFeedEventKey } from '../../browser/tournaments/worldsArtifacts'
 import { TeamMark } from '../../components/TeamMark'
 import { Alert } from '../../components/ui/alert'
@@ -20,8 +20,9 @@ import { WorldsTournamentPanel } from './WorldsTournamentPanel'
 import { cn } from '../../shared/utils'
 import type { TournamentTab, TournamentTabContext } from '../../browser/tournament-reports/navigation'
 
+const MINUTE_MS = 60_000
 /** The server rechecks Leaguepedia every five minutes while the hub is viewed. */
-const STALE_MS = 15 * REFRESH_MS
+const STALE_MS = 15 * MINUTE_MS
 const EMPTY_EVENTS: TournamentEvent[] = []
 
 function replaceLegacyEventAlias(requested: string, address: string | undefined): void {
@@ -149,7 +150,7 @@ function formatFeedAge(timestamp: string, now: number) {
   const age = now - Date.parse(timestamp)
   if (!Number.isFinite(age)) return 'age unknown'
   if (age < 0) return 'timestamp is in the future'
-  const minutes = Math.floor(age / REFRESH_MS)
+  const minutes = Math.floor(age / MINUTE_MS)
   if (minutes < 1) return 'less than a minute ago'
   if (minutes < 60) return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'} ago`
   const hours = Math.floor(minutes / 60)
