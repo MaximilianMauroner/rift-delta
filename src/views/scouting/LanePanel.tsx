@@ -1,14 +1,16 @@
 import { Badge } from '../../components/ui/badge'
 import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
-import { rate, verdict, type LaneSplit, type Tally } from '../../domains/scouting/report'
+import { SCOUTING_RULES, rate, verdict, type LaneSplit, type Tally } from '../../domains/scouting/report'
 import { baselineRate, gameCount, laneShares, percent, verdictBadge } from './presentation'
+
+const LANE_BIN = SCOUTING_RULES.laneBin
 
 function LaneBar({ label, split, base }: { label: string; split: LaneSplit; base?: boolean }) {
   const shares = laneShares(split)
   return <div className="sc-lrow" data-base={base || undefined}>
     <span>{label}</span>
     {shares ? <div className="sc-stack" role="img"
-      aria-label={`${label}: behind by 500 or more ${percent(shares.behind)}, within 500 ${percent(shares.even)}, ahead by 500 or more ${percent(shares.ahead)}, over ${gameCount(split.games)}`}>
+      aria-label={`${label}: behind by ${LANE_BIN} or more ${percent(shares.behind)}, within ${LANE_BIN} ${percent(shares.even)}, ahead by ${LANE_BIN} or more ${percent(shares.ahead)}, over ${gameCount(split.games)}`}>
       {split.behind > 0 ? <i data-part="behind" style={{ flex: split.behind }}>{shares.behind >= 0.12 ? <b className="sc-num">{percent(shares.behind)}</b> : null}</i> : null}
       {split.even > 0 ? <i data-part="even" style={{ flex: split.even }}>{shares.even >= 0.12 ? <b className="sc-num">{percent(shares.even)}</b> : null}</i> : null}
       {split.ahead > 0 ? <i data-part="ahead" style={{ flex: split.ahead }}>{shares.ahead >= 0.12 ? <b className="sc-num">{percent(shares.ahead)}</b> : null}</i> : null}
@@ -41,7 +43,7 @@ export function LanePanel({ name, role, lane, behind, ahead, baseline }: {
     <PanelBody className="sc-lanebody">
       <LaneBar label={name} split={lane} />
       <LaneBar label={`Average ${role}`} split={baseline.lane} base />
-      <p className="sc-legend"><span><i data-part="behind" />Behind 500+ gold</span><span><i data-part="even" />Within 500</span><span><i data-part="ahead" />Ahead 500+</span></p>
+      <p className="sc-legend"><span><i data-part="behind" />Behind {LANE_BIN}+ gold</span><span><i data-part="even" />Within {LANE_BIN}</span><span><i data-part="ahead" />Ahead {LANE_BIN}+</span></p>
     </PanelBody>
     <div className="sc-duo">
       <RateCell label="Wins when behind" tally={behind} base={baseline.behind} />
