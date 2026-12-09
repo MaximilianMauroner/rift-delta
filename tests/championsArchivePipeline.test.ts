@@ -47,6 +47,8 @@ function makeRawMatch(params: {
   blueIds?: number[]
   redIds?: number[]
   duplicateBlueRole?: boolean
+  /** Ban champion IDs per team; Riot writes -1 for an empty ban. */
+  bans?: [number[], number[]]
 }) {
   const startMs = params.startMs ?? Date.parse('2026-12-06T12:00:00.000Z')
   const duration = params.duration ?? 1680
@@ -97,6 +99,7 @@ function makeRawMatch(params: {
       gameDuration: duration,
       endOfGameResult: params.endOfGameResult ?? 'GameComplete',
       participants,
+      ...(params.bans ? { teams: params.bans.map((ids, i) => ({ teamId: 100 * (i + 1), bans: ids.map((championId, pickTurn) => ({ championId, pickTurn })) })) } : {}),
     },
   }
 }
@@ -139,7 +142,7 @@ test('streaming converter filters platform/patch/remakes/early-surrenders, strip
   }
 
   // 2 valid EUW1 16.23 matches + 1 with duplicate role conflict
-  await writeEnvelope('EUW1_1', makeRawMatch({ matchId: 'EUW1_1', winnerTeamId: 100 }))
+  await writeEnvelope('EUW1_1', makeRawMatch({ matchId: 'EUW1_1', winnerTeamId: 100, bans: [[50, -1, 51], [51, 99]] }))
   await writeEnvelope('EUW1_2', makeRawMatch({ matchId: 'EUW1_2', winnerTeamId: 200, startMs: Date.parse('2026-12-06T13:00:00.000Z') }))
   await writeEnvelope('EUW1_3', makeRawMatch({ matchId: 'EUW1_3', duplicateBlueRole: true, startMs: Date.parse('2026-12-06T14:00:00.000Z') }))
   // Duplicate matchId in another filename
@@ -193,6 +196,11 @@ test('streaming converter filters platform/patch/remakes/early-surrenders, strip
   assert.equal(keys.length, 30)
   assert.equal(new Set(keys).size, 10, 'the same account maps to the same key across matches')
   assert.ok(keys.every(k => /^[A-Za-z0-9_-]{22}$/.test(k)))
+  // Ban lists become distinct sorted champion IDs without the empty -1 slot; matches without teams carry none.
+  const lines = serialized.trim().split('\n').map(line => JSON.parse(line) as { kind: string; match?: { matchId: string; bans?: number[] } })
+  const banned = lines.filter(line => line.kind === 'match').map(line => [line.match!.matchId, line.match!.bans] as const)
+  assert.deepEqual(banned.find(([id]) => id === 'EUW1_1')![1], [50, 51, 99])
+  assert.ok(banned.filter(([id]) => id !== 'EUW1_1').every(([, bans]) => bans === undefined))
 
   // Verify --format json emits a valid ChampionDataset consumable directly by analyzeChampions
   const jsonOut = join(dir, 'out.json')
@@ -228,7 +236,7 @@ test('streaming accumulator matches analyzeChampions bit-for-bit on demoDataset'
   assert.deepEqual(streamed, direct)
 })
 
-test('publishChampions builds parseable index and champion shards with insufficient cells and similarity reasons', async t => {
+test('publishChampions builds parseable index and champion shards with insufficient cells, bans and duration contrasts', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'champions-publish-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
 
@@ -252,7 +260,7 @@ test('publishChampions builds parseable index and champion shards with insuffici
 
   // Generate 8 matches:
   // - 4 matches with Aatrox (266) Top vs K'Sante (897) Top (3 wins, 1 loss)
-  // - 3 matches with Jayce (126) Top vs K'Sante (897) Top (2 wins, 1 loss) -> gives shared opponent dimensions with Aatrox!
+  // - 3 matches with Jayce (126) Top vs K'Sante (897) Top (2 wins, 1 loss)
   // - 1 match with Aatrox (266) Top vs Olaf (2) Top -> below minCellGames=3 -> must appear in enemyInsufficient, NOT hidden!
   const specs = [
     { id: 'EUW1_101', blue: [266, 62, 103, 145, 412], red: [897, 9, 4, 236, 1], win: 100 as const, dur: 1100 },
@@ -287,7 +295,6 @@ test('publishChampions builds parseable index and champion shards with insuffici
     patch: '16.23',
     minCellGames: 3,
     minRoleGames: 4,
-    minSimilarityDimensions: 3,
     playerKeySecretPath: join(dir, 'secrets', 'player-key'),
     validationPermutations: 2,
   })
@@ -331,13 +338,17 @@ test('publishChampions builds parseable index and champion shards with insuffici
   assert.ok(olafCell)
   assert.equal(olafCell.distinctGames, 1)
   assert.equal(olafCell.wins, 1)
-  // Jayce (126) shares 5 enemy dimensions with Aatrox -> appears in similarChampions with an explicit reason
-  const similarJayce = topDetail.similarChampions.find(s => s.championId === 126)
-  assert.ok(similarJayce)
-  assert.equal(similarJayce.commonOpponentDimensions, 5)
-  assert.match(similarJayce.reason, /^5 shared opponents; profile distance (\d+\.\d pp|within sampling noise), at most \d+\.\d pp \(95%\)/)
-  assert.ok(similarJayce.distanceUpper95 >= similarJayce.noiseCorrectedDistance)
-  assert.doesNotMatch(similarJayce.reason, /struggle|outperform/)
+  assert.ok(!('similarChampions' in topDetail), 'the similar-champions panel is no longer published')
+  // Every duration bucket carries the comparison with Aatrox's own rate and no verdict in 5 games.
+  assert.equal(topDetail.durationResults.length, index.meta.methods.durationWindows.length)
+  for (const bucket of topDetail.durationResults) {
+    assert.ok(Math.abs(bucket.overallWinRate! - 4 / 5) < 1e-5)
+    assert.equal(bucket.verdict, null)
+  }
+  // The raw matches carry no ban lists, so presence falls back to the pick rate.
+  assert.equal(index.meta.coverage.gamesWithBans, 0)
+  assert.equal(aatroxRow.banRate, null)
+  assert.ok(Math.abs(aatroxRow.presence - 5 / 8) < 1e-5)
   const kSante = topDetail.enemySupported.find(c => c.otherChampionId === 897)!
   assert.ok(Math.abs(kSante.shrunkAssociation) <= Math.abs(kSante.association))
   assert.ok(topDetail.matchupSpread.some(s => s.otherRole === 'TOP'))

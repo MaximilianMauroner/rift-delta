@@ -56,22 +56,22 @@ function row(championId: number, pickShare: number, supported = true): Published
   return {
     role: 'TOP', championId, distinctGames: Math.round(pickShare * 1000), wins: Math.round(pickShare * 500), winRate: 0.5,
     wilson95: [0.45, 0.55], naiveWilson95: [0.46, 0.54], designEffect: 1.2, effectiveGames: Math.round(pickShare * 1000 / 1.2),
-    pickShare, presence: pickShare, supported,
+    pickShare, pickRate: pickShare / 5, banRate: 0.01, presence: pickShare / 5 + 0.01, supported,
     blindPick: {
-      estimand: 'lane-matchup-spread', status: 'estimated', spread: 0.02, spread95: [0, 0.05],
-      opponents: 4, includedGames: 80, coverage: 0.8, unresolvedReason: null,
+      estimand: 'lane-matchup-spread', weighting: 'faced', status: 'estimated', spread: 0.02, spread95: [0.005, 0.04],
+      metaSpread: 0.021, metaSpread95: [0.005, 0.041], dataWeight: 0.3, opponents: 4, includedGames: 80, coverage: 0.8, unresolvedReason: null,
     },
     damage: { observedDamageGames: 0, missingDamageGames: 0, physicalShare: null, magicShare: null, trueShare: null, perGameMean: null },
   }
 }
 
 const index = {
-  version: 2,
+  version: 3,
   meta: {
     source: { caveat: 'Synthetic ladder-seeded sample.', samplingFrame: { label: 'Ladder-seeded from NA1 Master+ players' } },
     scope: { patch: '16.23', queueId: 420, platform: 'NA1', population: 'solo-queue', rankSnapshotLabel: 'Master+' },
     coverage: { distinctGames: 1000 },
-    thresholds: { minRoleGames: 50, minCellGames: 20, minSimilarityDimensions: 5, concentrationThreshold: 0.8 },
+    thresholds: { minRoleGames: 50, minCellGames: 20, concentrationThreshold: 0.8 },
   },
   champions: {},
   roles: [],
@@ -92,7 +92,7 @@ function cell(otherChampionId: number, distinctGames: number, wins: number, shru
 
 function detail(championId: number, enemySupported: PublishedSupportedCell[], enemyInsufficient: Array<[number, number, number]> = []): PublishedChampionDetail {
   return {
-    version: 2,
+    version: 3,
     championId,
     scope: index.meta.scope,
     minCellGames: 20,
@@ -104,7 +104,6 @@ function detail(championId: number, enemySupported: PublishedSupportedCell[], en
       allySupported: [],
       allyInsufficient: [],
       matchupSpread: [],
-      similarChampions: [],
       durationResults: [],
       damage: null,
     }],
@@ -129,12 +128,12 @@ test('pool report separates personal results from population evidence and asks f
   assert.match(first.population.notes.join('\n'), /plays on EUW1, but the population is NA1/)
   assert.match(first.population.notes.join('\n'), /patch 16.22, 16.23/)
 
-  const details = new Map([[AATROX, detail(AATROX, [cell(JAX, 40, 22)], [[DARIUS, 5, 2]])]])
+  const details = new Map([[AATROX, detail(AATROX, [cell(JAX, 40, 22, [0.025, -0.01, 0.06])], [[DARIUS, 5, 2]])]])
   const second = buildPoolReport(history, index, details)
   assert.deepEqual(second.missingDetails, [MALPHITE, GAREN, DARIUS, SETT], 'gap opponents load next')
   const opponents = new Map(second.roles[0]!.commonOpponents.map((opponent) => [opponent.championId, opponent]))
   assert.equal(opponents.has(AATROX), false, 'a pool champion is never its own lane opponent')
-  assert.equal(opponents.get(JAX)!.status, 'covered')
+  assert.equal(opponents.get(JAX)!.status, 'covered', 'the shrunken interval sits wholly above −2 pp')
   assert.equal(opponents.get(DARIUS)!.status, 'thin')
   assert.equal(opponents.get(DARIUS)!.cells[0]!.distinctGames, 5)
   assert.equal(opponents.get(GAREN)!.status, 'unknown')
@@ -166,40 +165,56 @@ test('pool report separates personal results from population evidence and asks f
   assert.deepEqual(jax.candidates.map((candidate) => [candidate.championId, candidate.winRate]), [[SETT, 25 / 40]])
 })
 
-test('gaps and candidates follow the shrunken association, not the raw rate', () => {
+test('coverage needs positive evidence within the margin, and candidates need a positive shrunken result', () => {
   const details = new Map<number, PublishedChampionDetail>([
-    // The pool's only supported cell against Jax is clearly below the baseline.
-    [AATROX, detail(AATROX, [cell(JAX, 200, 80, [-0.04, -0.07, -0.01]), cell(DARIUS, 60, 33), cell(GAREN, 60, 30), cell(MALPHITE, 60, 30), cell(SETT, 60, 30)])],
+    [AATROX, detail(AATROX, [
+      // Clearly below the expected rate.
+      cell(JAX, 200, 80, [-0.04, -0.07, -0.01]),
+      // Interval reaches −2.5 pp: the data cannot rule out a pool more than 2 pp behind.
+      cell(DARIUS, 60, 33, [0.025, -0.025, 0.075]),
+      // Interval stays above −1.5 pp: covered.
+      cell(GAREN, 300, 160, [0.02, -0.015, 0.055]),
+      cell(MALPHITE, 60, 30),
+      cell(SETT, 60, 30),
+    ])],
     // From Jax's side, so candidate values are mirrored.
     [JAX, detail(JAX, [
-      // Raw 75% for Darius against Jax, but a wide shrunken interval.
-      cell(DARIUS, 24, 6, [-0.02, -0.08, 0.04]),
-      // Raw 60% for Garen against Jax, with a tight shrunken interval above zero.
+      // Darius against Jax: +3.5 pp with a wide interval.
+      cell(DARIUS, 24, 6, [-0.035, -0.10, 0.03]),
+      // Garen against Jax: +3 pp with a tight interval above zero.
       cell(GAREN, 400, 160, [-0.03, -0.05, -0.01]),
+      // Sett against Jax: interval spans zero and the estimate is below it.
+      cell(SETT, 50, 26, [0.005, -0.03, 0.04]),
       // Malphite is clearly behind Jax.
       cell(MALPHITE, 300, 180, [0.04, 0.02, 0.06]),
     ])],
   ])
   const report = buildPoolReport(history, index, details)
   const role = report.roles[0]!
-  const jax = role.commonOpponents.find((opponent) => opponent.championId === JAX)!
-  assert.equal(jax.status, 'behind', 'a pool that is clearly behind is not covered')
-  assert.equal(role.commonOpponents.find((opponent) => opponent.championId === DARIUS)!.status, 'covered', 'an unclear interval still counts as covered')
-  const gap = role.gaps.find((entry) => entry.opponentChampionId === JAX)!
+  const status = (id: number) => role.commonOpponents.find((opponent) => opponent.championId === id)!.status
+  assert.equal(status(JAX), 'behind', 'a pool that is clearly behind is not covered')
+  assert.equal(status(DARIUS), 'unclear', 'an interval reaching below −2 pp is unclear, not covered')
+  assert.equal(status(GAREN), 'covered')
+  assert.equal(status(MALPHITE), 'unclear', 'a ±5 pp interval around zero shows nothing either way')
+  assert.deepEqual(role.gaps.map((gap) => gap.opponentChampionId), [JAX], 'only behind, thin and unknown opponents become gaps on their own')
+  const gap = role.gaps[0]!
   assert.equal(gap.stated, false)
-  assert.deepEqual(gap.candidates.map((candidate) => candidate.championId), [GAREN, DARIUS], 'ranked by the lower bound of shrunk95; clearly behind is left out')
-  assert.deepEqual(gap.candidates[0]!.shrunk95, [0.01, 0.05])
-  assert.equal(gap.candidates[0]!.evidence, 'above')
+  assert.deepEqual(gap.candidates.map((candidate) => candidate.championId), [DARIUS, GAREN], 'ranked by the shrunken estimate; zero or below is left out')
+  assert.deepEqual(gap.candidates[1]!.shrunk95, [0.01, 0.05])
+  assert.equal(gap.candidates[1]!.evidence, 'above')
+
+  const wider = buildPoolReport(history, index, details, { coverageMargin: 0.03 })
+  assert.equal(wider.roles[0]!.commonOpponents.find((opponent) => opponent.championId === DARIUS)!.status, 'covered', 'the margin is an option')
+  assert.equal(wider.population.coverageMargin, 0.03)
 })
 
-test('the pool report reads a published v2 aggregate end to end and the parsers reject v1', () => {
+test('the pool report reads a published v3 aggregate end to end and the parsers reject v2', () => {
   const { index: builtIndex, details: builtDetails } = buildPublishedArtifacts({
     analysis: analyzeChampions(demoDataset),
     champions: {},
     caveat: 'Synthetic example.',
     samplingFrame: null,
     minRoleGames: 2,
-    minSimilarityDimensions: 2,
     validation: null,
     generatedAt: '2026-12-08T00:00:00.000Z',
   })
@@ -220,17 +235,17 @@ test('the pool report reads a published v2 aggregate end to end and the parsers 
   assert.deepEqual(top.personal.poolChampionIds, [POOL])
   const met = top.commonOpponents.find((opponent) => opponent.championId === MET)!
   const metCell = met.cells[0]!
-  assert.ok(metCell.supported, 'a v2 supported cell reaches the opponent card')
-  assert.equal(met.status, 'covered')
+  assert.ok(metCell.supported, 'a v3 supported cell reaches the opponent card')
   assert.ok(metCell.shrunk95[0] <= metCell.shrunkAssociation && metCell.shrunkAssociation <= metCell.shrunk95[1])
+  assert.equal(met.status, metCell.shrunk95[0] > -0.02 ? 'covered' : metCell.evidence === 'below' ? 'behind' : 'unclear')
   assert.equal(top.commonOpponents.find((opponent) => opponent.championId === UNMET)!.status, 'unknown')
   const gap = top.gaps.find((entry) => entry.opponentChampionId === UNMET)!
-  assert.deepEqual(gap.candidates.map((candidate) => candidate.championId), [MET])
-  assert.equal(gap.candidates[0]!.evidence, 'unclear')
+  assert.equal(gap.candidatesLoaded, true)
+  assert.ok(gap.candidates.every((candidate) => candidate.shrunkAssociation > 0 && candidate.championId !== POOL))
   assert.equal(top.pool[0]!.population.status, 'supported')
 
-  assert.throws(() => parsePublishedChampionsIndex({ ...indexJson, version: 1 }), /must have version 2/)
-  assert.throws(() => parsePublishedChampionDetail({ ...detailJson.get(POOL), version: 1 }, POOL), /must have version 2/)
+  assert.throws(() => parsePublishedChampionsIndex({ ...indexJson, version: 2 }), /must have version 3/)
+  assert.throws(() => parsePublishedChampionDetail({ ...detailJson.get(POOL), version: 2 }, POOL), /must have version 3/)
 })
 
 test('an account with no games gives an empty report without population calls', () => {

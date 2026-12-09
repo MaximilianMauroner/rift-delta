@@ -1,7 +1,7 @@
 import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
 import type {
-  ChampionAnalysis, ChampionDataset, ChampionMatch, ChampionRole, DamageComposition, MatchupSpread,
-  PairCell, PlayerHistory, PoolEvidence, ProfileSimilarity, Rate, Role, RoleInteraction,
+  ChampionAnalysis, ChampionDataset, ChampionMatch, ChampionPresence, ChampionRole, DamageComposition, DurationResult,
+  MatchupSpread, MatchupSpreadGroup, PairCell, PlayerHistory, PoolEvidence, Rate, Role, RoleInteraction, SpreadEstimate,
 } from './types.ts'
 import {
   parseMatchRecord,
@@ -15,17 +15,16 @@ import {
 import { rate } from './internal/statistics.ts'
 import { exposureConcentration } from './internal/preparation.ts'
 import {
-  compareProfiles,
   countTable,
   createMatchTableBuilder,
-  enemyProfiles,
   inferTable,
-  matchupSpreads,
   PRIOR_SD_MAX,
   type CountedTable,
   type MatchTable,
   type TableInference,
 } from './internal/inference.ts'
+import { matchupSpreads, SPREAD_MIN_CELLS, SPREAD_MIN_COVERAGE, type SpreadEstimate as FittedSpread } from './internal/spread.ts'
+import { differenceInterval, durationContrasts, durationVerdicts, DURATION_FDR } from './internal/duration.ts'
 
 export type { MatchTable } from './internal/inference.ts'
 
@@ -35,12 +34,7 @@ const keyOf = (role: Role, championId: number) => `${role}:${championId}`
 
 /** Canonical cells with fewer games do not inform the shrinkage prior. */
 export const DEFAULT_PRIOR_MIN_GAMES = 5
-export const SPREAD_MIN_CELLS = 3
-export const SPREAD_MIN_COVERAGE = 0.5
-export const SPREAD_REPLICATES = 400
-export const SPREAD_SEED = 20_261_208
 
-interface Count { wins: number; games: number }
 interface DamageCount {
   role: Role | null
   championId: number
@@ -59,16 +53,6 @@ interface PlayerMatchEntry {
   championId: number
   won: boolean
   durationSeconds: number
-}
-
-function addCount<K>(map: Map<K, Count>, key: K, won: boolean) {
-  let count = map.get(key)
-  if (!count) {
-    count = { wins: 0, games: 0 }
-    map.set(key, count)
-  }
-  count.games++
-  if (won) count.wins++
 }
 
 function buildPairCells(counted: CountedTable, inference: TableInference, relation: 'enemy' | 'ally'): PairCell[] {
@@ -102,42 +86,37 @@ const isCanonicalCell = (cell: PairCell) =>
   ROLE_INDEX[cell.focalRole] < ROLE_INDEX[cell.otherRole]
   || (cell.focalRole === cell.otherRole && cell.focalChampionId < cell.otherChampionId)
 
-function similarities(champions: ChampionRole[], counted: CountedTable, inference: TableInference, minGames: number): ProfileSimilarity[] {
-  const profiles = enemyProfiles(counted, inference, minGames)
-  const rowIndex = new Map(counted.rows.map((row, index) => [keyOf(row.role, row.championId), index]))
-  const profileOf = (c: ChampionRole) => profiles.get(rowIndex.get(keyOf(c.role, c.championId)) ?? -1)
+function spreadEstimate(fitted: FittedSpread | null): SpreadEstimate | null {
+  if (!fitted) return null
+  return { spread: fitted.posterior.mean, spread95: fitted.posterior.interval, rawVariance: fitted.rawVariance, dataWeight: fitted.posterior.dataWeight }
+}
 
-  const byRole = new Map<Role, ChampionRole[]>()
-  for (const c of champions) {
-    let list = byRole.get(c.role)
-    if (!list) {
-      list = []
-      byRole.set(c.role, list)
+/** Spearman rank correlation with average ranks for ties; null below three pairs. */
+function spearman(a: readonly number[], b: readonly number[]): number | null {
+  if (a.length < 3) return null
+  const ranks = (values: readonly number[]) => {
+    const order = values.map((v, i) => [v, i] as const).sort((x, y) => x[0] - y[0])
+    const out = new Array<number>(values.length)
+    for (let k = 0; k < order.length;) {
+      let end = k
+      while (end + 1 < order.length && order[end + 1]![0] === order[k]![0]) end++
+      for (let j = k; j <= end; j++) out[order[j]![1]] = (k + end) / 2
+      k = end + 1
     }
-    list.push(c)
+    return out
   }
-
-  const rows: ProfileSimilarity[] = []
-  for (const list of byRole.values()) {
-    for (let i = 0; i < list.length; i++) {
-      const a = list[i]!
-      for (let j = i + 1; j < list.length; j++) {
-        const b = list[j]!
-        const comparison = compareProfiles(profileOf(a), profileOf(b))
-        rows.push({
-          role: a.role,
-          championA: a.championId,
-          championB: b.championId,
-          commonOpponentDimensions: comparison.commonOpponents,
-          associationRmse: comparison.rmse,
-          centeredCorrelation: comparison.correlation,
-          noiseCorrectedMsd: comparison.noiseCorrectedMsd,
-          noiseCorrectedMsdUpper95: comparison.msdUpper95,
-        })
-      }
-    }
+  const ra = ranks(a)
+  const rb = ranks(b)
+  const mean = (a.length - 1) / 2
+  let sab = 0
+  let saa = 0
+  let sbb = 0
+  for (let i = 0; i < a.length; i++) {
+    sab += (ra[i]! - mean) * (rb[i]! - mean)
+    saa += (ra[i]! - mean) ** 2
+    sbb += (rb[i]! - mean) ** 2
   }
-  return rows
+  return saa > 0 && sbb > 0 ? sab / Math.sqrt(saa * sbb) : null
 }
 
 function buildPoolEvidence(
@@ -230,9 +209,6 @@ function buildPlayerHistory(
 }
 
 export interface FinalizeOptions {
-  includeProfileSimilarity?: boolean
-  /** The lane-spread bootstrap is the slowest step; validation runs can skip it. */
-  includeMatchupSpread?: boolean
   priorMinGames?: number
 }
 
@@ -251,10 +227,13 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
   const analysis = validateAnalysisOptions(analysisInput)
   const seenMatchIds = new Set<string>()
   const tableBuilder = createMatchTableBuilder()
-  const durations = new Map<string, Count>()
   const damageCounts = new Map<string, DamageCount>()
   const enemyRoleGames = new Int32Array(25)
   const allyRoleGames = new Int32Array(25)
+  const pickedGames = new Map<number, number>()
+  const bannedGames = new Map<number, number>()
+  const presentGames = new Map<number, number>()
+  const bump = (map: Map<number, number>, id: number) => map.set(id, (map.get(id) ?? 0) + 1)
 
   const poolSet = analysis.pool ? new Set(analysis.pool.championIds) : null
   let distinctGamesWithPool = 0
@@ -269,6 +248,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
     participantsWithOpaquePlayerKey: 0,
     distinctPlayerKeys: 0,
     participantsWithDamage: 0,
+    gamesWithBans: 0,
   }
 
   let firstScope: ChampionMatch['scope'] | null = null
@@ -300,13 +280,11 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
     let blueMask = 0
     let redMask = 0
 
-    // Determine matching duration window once per match
-    let matchedWindowLabel: string | null = null
-    for (const window of analysis.durationWindows) {
-      if (match.durationSeconds >= window.minSeconds && (window.maxSeconds === null || match.durationSeconds < window.maxSeconds)) {
-        matchedWindowLabel = window.label
-        break
-      }
+    for (const p of match.participants) bump(pickedGames, p.championId)
+    if (match.bans) {
+      coverage.gamesWithBans++
+      for (const id of match.bans) bump(bannedGames, id)
+      for (const id of new Set([...match.bans, ...match.participants.map(p => p.championId)])) bump(presentGames, id)
     }
 
     for (const p of match.participants) {
@@ -325,9 +303,6 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
             won: p.won,
             durationSeconds: match.durationSeconds,
           })
-        }
-        if (matchedWindowLabel !== null) {
-          addCount(durations, `${keyOf(p.role, p.championId)}\0${matchedWindowLabel}`, p.won)
         }
       } else {
         coverage.unknownRoleParticipants++
@@ -450,16 +425,68 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
       })
     })
 
-    const matchupSpread: MatchupSpread[] = (options?.includeMatchupSpread ?? true)
-      ? matchupSpreads(counted, inference, {
-          minCellGames: analysis.minCellGames,
-          minCells: SPREAD_MIN_CELLS,
-          minCoverage: SPREAD_MIN_COVERAGE,
-          replicates: SPREAD_REPLICATES,
-          seed: SPREAD_SEED,
-        }).map(({ focal, ...rest }) => ({ role: counted.rows[focal]!.role, championId: counted.rows[focal]!.championId, ...rest }))
-          .sort((a, b) => compareCodeUnits(keyOf(a.role, a.championId), keyOf(b.role, b.championId)) || ROLE_INDEX[a.otherRole] - ROLE_INDEX[b.otherRole])
-      : []
+    const spreadFit = matchupSpreads(counted, inference, {
+      minCellGames: analysis.minCellGames,
+      minCells: SPREAD_MIN_CELLS,
+      minCoverage: SPREAD_MIN_COVERAGE,
+    })
+    const matchupSpread: MatchupSpread[] = spreadFit.spreads
+      .map(({ focal, faced, meta, ...rest }) => ({
+        role: counted.rows[focal]!.role,
+        championId: counted.rows[focal]!.championId,
+        ...rest,
+        faced: spreadEstimate(faced),
+        meta: spreadEstimate(meta),
+      }))
+      .sort((a, b) => compareCodeUnits(keyOf(a.role, a.championId), keyOf(b.role, b.championId)) || ROLE_INDEX[a.otherRole] - ROLE_INDEX[b.otherRole])
+    const matchupSpreadGroups: MatchupSpreadGroup[] = []
+    for (const role of ROLES) {
+      for (const otherRole of ROLES) {
+        const faced = spreadFit.groups.find(g => g.role === role && g.otherRole === otherRole && g.weighting === 'faced')
+        const meta = spreadFit.groups.find(g => g.role === role && g.otherRole === otherRole && g.weighting === 'meta')
+        if (!faced || !meta) continue
+        const members = matchupSpread.filter(s => s.role === role && s.otherRole === otherRole && s.faced && s.meta)
+        matchupSpreadGroups.push({
+          role,
+          otherRole,
+          champions: faced.champions,
+          faced: { typical: faced.typical, typical95: faced.typical95 },
+          meta: { typical: meta.typical, typical95: meta.typical95 },
+          rankCorrelation: spearman(members.map(s => s.faced!.spread), members.map(s => s.meta!.spread)),
+        })
+      }
+    }
+
+    const contrasts = durationContrasts(table, analysis.durationWindows, inference.playerCorrelation)
+    const { qValues, verdicts } = durationVerdicts(contrasts, analysis.minCellGames)
+    const durationByKey = new Map<string, DurationResult>()
+    contrasts.forEach((c, i) => {
+      const window = analysis.durationWindows[c.window]!
+      durationByKey.set(`${keyOf(c.role, c.championId)}\0${c.window}`, {
+        role: c.role,
+        championId: c.championId,
+        window: window.label,
+        minSeconds: window.minSeconds,
+        maxSeconds: window.maxSeconds,
+        ...rate(c.bucket.wins, c.bucket.games, c.bucket.effectiveGames),
+        designEffect: c.bucket.designEffect,
+        overallWinRate: c.overallWins / c.overallGames,
+        difference: c.difference,
+        difference95: differenceInterval(c),
+        pValue: c.pValue,
+        qValue: qValues[i]!,
+        verdict: verdicts[i]!,
+      })
+    })
+    // durationContrasts covers every champion-role of the table in every window.
+    const durationResults = championRoles.flatMap(c => analysis.durationWindows.map((_, index) => durationByKey.get(`${keyOf(c.role, c.championId)}\0${index}`)!))
+
+    const championPresence: ChampionPresence[] = [...new Set([...pickedGames.keys(), ...bannedGames.keys()])].sort((a, b) => a - b).map(championId => ({
+      championId,
+      pickedGames: pickedGames.get(championId) ?? 0,
+      bannedGames: coverage.gamesWithBans ? bannedGames.get(championId) ?? 0 : null,
+      presence: coverage.gamesWithBans ? (presentGames.get(championId) ?? 0) / coverage.gamesWithBans : null,
+    }))
 
     const damageComposition: DamageComposition[] = [...damageCounts]
       .sort(([a], [b]) => compareCodeUnits(a, b))
@@ -482,7 +509,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
       })
 
     const scenario = analysis.counterAvailability
-    const includeSimilarity = options?.includeProfileSimilarity ?? true
+    const redShare = `${(inference.side.redWinShare * 100).toFixed(1)}%`
 
     return {
       version: 1,
@@ -490,15 +517,19 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
       scope: header.scope,
       window: header.window,
       methods: {
-        version: 'rift-delta-champions-2',
+        version: 'rift-delta-champions-3',
         eligibility: 'Normalized records include every supplied match. Document remake and early-ending selection in source.selectionDescription. The local Riot adapter requires modern timestamps and explicit early-surrender flags, and refuses flagged matches.',
         unit: 'Each champion-role and directional pair cell counts distinct games. Cells and participants share games and are not independent replicates. A reverse cell is the same evidence: enemy rates complement, ally rates repeat.',
         intervals: 'Wilson 95% intervals at the effective sample size n / design effect. The champion-role design effect is the larger of the cluster-robust (CR1, by opaque player key) and the pooled intra-player-correlation (Kish) values, and at least 1. Cells use the Kish value for both players. Records without player keys count as single-game players.',
-        baseline: 'Odds combination of Jeffreys-smoothed marginal rates p=(wins+0.5)/(games+1). Enemy odds divide, ally odds multiply. Fitted on this same sample.',
+        baseline: `Odds combination of Jeffreys-smoothed marginal rates p=(wins+0.5)/(games+1), with a map-side term. The red side won ${redShare} of games. Each champion gets a side-neutral log-odds strength from its own record and red-side share. A pair's expected rate mixes its red-side and blue-side games at the pair's own split, with the red-side log-odds added or subtracted. Enemy strengths subtract, ally strengths add. Fitted on this same sample.`,
         association: 'Observed win rate minus odds baseline. Empirical baseline-adjusted association, NOT calibrated or causal prediction. The raw value includes sampling noise; rank by the shrunken value.',
         shrinkage: `Hierarchical normal model, one per relation and unordered role pair; each unordered champion pair counts once. The association d has sampling variance v = e(1-e)/n × design effect. The baseline is fitted on the same games, and the cell's games make up the share h = n/n_focal + n/n_other of its two marginal rows, so the residual variance is (1-h)·v. True associations are N(0, τ²). τ has a uniform prior on 0-${Math.round(PRIOR_SD_MAX * 100)} pp, and its grid posterior comes from pairs with ≥${priorMinGames} games. Each cell's posterior averages N(B·d, B·V), with V = (1-h)·v and B = τ²/(τ²+V), over that τ posterior, so uncertainty about τ widens the intervals. "Clear" means the central 95% posterior interval excludes zero.`,
         clustering: 'Repeated players: a keyed hash of the provider account groups games locally and is never emitted. The pooled intra-player correlation ρ uses a moment estimator across champion-role rows.',
-        matchupSpread: `Blind-pick estimand: the game-weighted SD of true enemy-matchup associations against one enemy role. The opponents are those this champion faced, weighted by games, so counter-picks count at their observed rate. Only opponents with ≥${analysis.minCellGames} games count. The estimate subtracts design-effect-inflated binomial noise from the observed weighted variance. A bootstrap over this champion's players (${SPREAD_REPLICATES} replicates) gives the 95% interval. Its percentiles of the variance are shifted down by the bootstrap mean minus the point estimate, because each replicate adds the sampling noise once more; the bounds are then square-rooted and floored at zero. Unresolved below ${SPREAD_MIN_CELLS} opponents or ${Math.round(SPREAD_MIN_COVERAGE * 100)}% game coverage.`,
+        matchupSpread: `Blind-pick risk is the spread (SD) of true lane-matchup results over the opponents this champion met at least ${analysis.minCellGames} times. The page weighs each opponent by how often this champion met it (the faced mix, so counter-picks count at their real rate); the meta mix, which weighs each opponent by its pick count, is shown next to it. For each champion, Q − N removes sampling noise from the weighted variance Q of the cell results. N adds up each cell's binomial variance × player design effect × (1 − its share of the opponent's games). Across the champions of one role, true spreads follow a gamma distribution fitted from all of them. Each champion's spread is shrunk toward that distribution, and its 95% interval is the central posterior interval (2.5% to 97.5%). Rank by the shrunken estimate. Unresolved below ${SPREAD_MIN_CELLS} opponents or ${Math.round(SPREAD_MIN_COVERAGE * 100)}% game coverage.`,
+        duration: `Win rate by completed game length (minimum inclusive, maximum exclusive), with 95% intervals widened for repeated players. Each bucket is compared with the champion's own win rate over all its games, using a player-clustered test. Benjamini-Hochberg control holds the expected share of false verdicts at ${Math.round(DURATION_FDR * 100)}% over all ${contrasts.length.toLocaleString('en-US')} published buckets; only buckets that pass and have at least ${analysis.minCellGames} games get a verdict.`,
+        presence: coverage.gamesWithBans
+          ? `Pick rate is the share of games where the champion was picked in any role. Ban rate is the share where either team banned it. Presence is the share where it was picked or banned, over the ${coverage.gamesWithBans.toLocaleString('en-US')} games with ban lists.`
+          : 'Presence is the share of games where the champion was picked in any role. The records carry no ban lists.',
         minCellGames: analysis.minCellGames,
         priorMinGames,
         concentrationThreshold: analysis.concentrationThreshold,
@@ -506,24 +537,16 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
       },
       coverage: { ...coverage, distinctPlayerKeys: table.players },
       playerCorrelation: inference.playerCorrelation,
+      side: inference.side,
       championRoles,
       enemyMatchups,
       allySynergies,
       roleInteractions,
       matchupSpread,
-      profileSimilarity: includeSimilarity ? similarities(championRoles, counted, inference, analysis.minCellGames) : [],
+      matchupSpreadGroups,
+      championPresence,
       damageComposition,
-      durationResults: championRoles.flatMap(c => analysis.durationWindows.map(w => {
-        const count = durations.get(`${keyOf(c.role, c.championId)}\0${w.label}`)
-        return {
-          role: c.role,
-          championId: c.championId,
-          window: w.label,
-          minSeconds: w.minSeconds,
-          maxSeconds: w.maxSeconds,
-          ...rate(count?.wins ?? 0, count?.games ?? 0),
-        }
-      })),
+      durationResults,
       concentration: ROLES.map(role => exposureConcentration(championRoles, role, analysis.concentrationThreshold)),
       poolEvidence: buildPoolEvidence(analysis, distinctGamesWithPool, champions, enemyMatchups),
       privatePlayerHistory: buildPlayerHistory(analysis, playerEntries),

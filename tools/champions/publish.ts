@@ -7,8 +7,6 @@ import { createChampionAccumulator, DEFAULT_PRIOR_MIN_GAMES, type MatchTable } f
 import {
   CHAMPION_ROLES,
   PUBLISHED_CHAMPIONS_VERSION,
-  ROLE_LABELS,
-  championCatalogEntry,
   roleIndex,
   type PublishedBlindPickSummary,
   type PublishedChampionCatalogEntry,
@@ -19,8 +17,6 @@ import {
   type PublishedMatchupSpread,
   type PublishedRoleSummary,
   type PublishedSamplingFrame,
-  type PublishedSharedMatchupHighlight,
-  type PublishedSimilarChampion,
   type PublishedSupportedCell,
   type PublishedTierRow,
   type PublishedValidation,
@@ -31,7 +27,6 @@ import type {
   DurationResult,
   MatchupSpread,
   PairCell,
-  ProfileSimilarity,
   Role,
 } from '../../src/domains/champions/types.ts'
 import { compareCodeUnits } from '../../src/shared/codeUnitOrder.mjs'
@@ -59,7 +54,6 @@ export interface PublishChampionsOptions {
   minDurationSeconds?: number
   minCellGames?: number
   minRoleGames?: number
-  minSimilarityDimensions?: number
   concentrationThreshold?: number
   /** Explicit, verified rank label. Never derived from the platform. */
   rankSnapshotLabel?: string
@@ -90,16 +84,13 @@ export interface PublishChampionsResult {
   validation: PublishedValidation | null
 }
 
-export const DEFAULT_MIN_SIMILARITY_DIMENSIONS = 15
-export const DEFAULT_VALIDATION_PERMUTATIONS = 10
+export const DEFAULT_VALIDATION_PERMUTATIONS = 40
 const VALIDATION_SEED = 20_261_208
-const SIMILAR_LIMIT = 6
 
 const r5 = (n: number): number => Math.round(n * 100_000) / 100_000
 const r5Nullable = (n: number | null): number | null => (n === null ? null : r5(n))
 const r5Interval = (ci: [number, number] | null): [number, number] | null => (ci === null ? null : [r5(ci[0]), r5(ci[1])])
 const fmtPp = (n: number) => `${n >= 0 ? '+' : ''}${(n * 100).toFixed(1)} pp`
-const fmtPct = (n: number) => `${Math.round(n * 100)}%`
 
 function roundDamage(d: DamageComposition): DamageComposition {
   return {
@@ -118,6 +109,21 @@ function roundDuration(d: DurationResult): DurationResult {
     ...d,
     winRate: r5Nullable(d.winRate),
     wilson95: r5Interval(d.wilson95),
+    designEffect: r5(d.designEffect),
+    overallWinRate: r5(d.overallWinRate),
+    difference: r5Nullable(d.difference),
+    difference95: r5Interval(d.difference95),
+    pValue: r5(d.pValue),
+    qValue: r5(d.qValue),
+  }
+}
+
+function roundEstimate(estimate: MatchupSpread['faced']): MatchupSpread['faced'] {
+  return estimate && {
+    spread: r5(estimate.spread),
+    spread95: [r5(estimate.spread95[0]), r5(estimate.spread95[1])],
+    rawVariance: Math.round(estimate.rawVariance * 1e8) / 1e8,
+    dataWeight: r5(estimate.dataWeight),
   }
 }
 
@@ -125,13 +131,13 @@ function roundSpread(spread: MatchupSpread): PublishedMatchupSpread {
   return {
     otherRole: spread.otherRole,
     status: spread.status,
-    spread: r5Nullable(spread.spread),
-    spread95: r5Interval(spread.spread95),
     includedCells: spread.includedCells,
     includedGames: spread.includedGames,
     candidateGames: spread.candidateGames,
     coverage: r5(spread.coverage),
     unresolvedReason: spread.unresolvedReason,
+    faced: roundEstimate(spread.faced),
+    meta: roundEstimate(spread.meta),
   }
 }
 
@@ -166,90 +172,22 @@ function byShrunkDescending(a: PublishedSupportedCell, b: PublishedSupportedCell
 }
 
 function blindPickSummary(lane: MatchupSpread | undefined, minCellGames: number): PublishedBlindPickSummary {
-  if (!lane) {
-    return {
-      estimand: 'lane-matchup-spread',
-      status: 'unresolved',
-      spread: null,
-      spread95: null,
-      opponents: 0,
-      includedGames: 0,
-      coverage: 0,
-      unresolvedReason: `no lane opponent with ≥${minCellGames} games`,
-    }
-  }
+  const faced = lane?.faced ?? null
+  const meta = lane?.meta ?? null
   return {
     estimand: 'lane-matchup-spread',
-    status: lane.status,
-    spread: r5Nullable(lane.spread),
-    spread95: r5Interval(lane.spread95),
-    opponents: lane.includedCells,
-    includedGames: lane.includedGames,
-    coverage: r5(lane.coverage),
-    unresolvedReason: lane.unresolvedReason,
+    weighting: 'faced',
+    status: lane?.status ?? 'unresolved',
+    spread: faced && r5(faced.spread),
+    spread95: faced && [r5(faced.spread95[0]), r5(faced.spread95[1])],
+    metaSpread: meta && r5(meta.spread),
+    metaSpread95: meta && [r5(meta.spread95[0]), r5(meta.spread95[1])],
+    dataWeight: faced && r5(faced.dataWeight),
+    opponents: lane?.includedCells ?? 0,
+    includedGames: lane?.includedGames ?? 0,
+    coverage: r5(lane?.coverage ?? 0),
+    unresolvedReason: lane ? lane.unresolvedReason : `no lane opponent with ≥${minCellGames} games`,
   }
-}
-
-function dominantDamageLabel(d: DamageComposition | undefined): { label: string; share: number } | null {
-  if (!d || d.physicalShare === null || d.magicShare === null || d.trueShare === null) return null
-  if (d.physicalShare >= 0.65) return { label: 'physical', share: d.physicalShare }
-  if (d.magicShare >= 0.65) return { label: 'magic', share: d.magicShare }
-  if (d.trueShare >= 0.35) return { label: 'true-heavy', share: d.trueShare }
-  return { label: 'mixed', share: Math.max(d.physicalShare, d.magicShare) }
-}
-
-function describeSimilarityReason(params: {
-  commonOpponentDimensions: number
-  noiseCorrectedDistance: number
-  distanceUpper95: number
-  sharedTough: PublishedSharedMatchupHighlight[]
-  sharedFavorable: PublishedSharedMatchupHighlight[]
-  focalDamage: DamageComposition | undefined
-  similarDamage: DamageComposition | undefined
-  champions: Record<string, PublishedChampionCatalogEntry>
-}): string {
-  const {
-    commonOpponentDimensions,
-    noiseCorrectedDistance,
-    distanceUpper95,
-    sharedTough,
-    sharedFavorable,
-    focalDamage,
-    similarDamage,
-    champions,
-  } = params
-
-  const parts: string[] = [
-    `${commonOpponentDimensions} shared opponents; profile distance ${noiseCorrectedDistance > 0 ? `${(noiseCorrectedDistance * 100).toFixed(1)} pp` : 'within sampling noise'}, at most ${(distanceUpper95 * 100).toFixed(1)} pp (95%)`,
-  ]
-
-  const fmtOpps = (list: PublishedSharedMatchupHighlight[]) =>
-    list.map(o => `${championCatalogEntry(champions, o.otherChampionId).name} (${ROLE_LABELS[o.otherRole]})`).join(' & ')
-
-  if (sharedTough.length > 0) parts.push(`both clearly below baseline against ${fmtOpps(sharedTough)}`)
-  if (sharedFavorable.length > 0) parts.push(`both clearly above baseline against ${fmtOpps(sharedFavorable)}`)
-
-  if (
-    focalDamage?.physicalShare !== null && focalDamage?.physicalShare !== undefined
-    && similarDamage?.physicalShare !== null && similarDamage?.physicalShare !== undefined
-    && focalDamage.magicShare !== null && similarDamage.magicShare !== null
-    && focalDamage.trueShare !== null && similarDamage.trueShare !== null
-  ) {
-    const l1 = (
-      Math.abs(focalDamage.physicalShare - similarDamage.physicalShare)
-      + Math.abs(focalDamage.magicShare - similarDamage.magicShare)
-      + Math.abs(focalDamage.trueShare - similarDamage.trueShare)
-    ) / 2
-    const domA = dominantDamageLabel(focalDamage)
-    const domB = dominantDamageLabel(similarDamage)
-    if (l1 <= 0.16 && domA && domB) {
-      parts.push(`similar ${domA.label} damage split (${fmtPct(domA.share)} vs ${fmtPct(domB.share)})`)
-    } else if (l1 >= 0.35 && domA && domB && domA.label !== domB.label) {
-      parts.push(`different damage type (${domA.label} vs ${domB.label})`)
-    }
-  }
-
-  return `${parts.join('; ')}.`
 }
 
 export async function analyzeNormalizedStream(ndjsonPath: string): Promise<{
@@ -308,14 +246,13 @@ export function buildPublishedArtifacts(params: {
   samplingFrame: PublishedSamplingFrame | null
   archiveStats?: NormalizedStreamMeta['archiveStats']
   minRoleGames: number
-  minSimilarityDimensions: number
   validation: PublishedValidation | null
   generatedAt?: string
 }): {
   index: PublishedChampionsIndex
   details: Map<number, PublishedChampionDetailRaw>
 } {
-  const { analysis, champions, caveat, samplingFrame, archiveStats, minRoleGames, minSimilarityDimensions, validation } = params
+  const { analysis, champions, caveat, samplingFrame, archiveStats, minRoleGames, validation } = params
   const generatedAt = params.generatedAt ?? new Date().toISOString()
   const minCellGames = analysis.methods.minCellGames
   const keyOf = (role: Role, championId: number) => `${role}:${championId}`
@@ -346,22 +283,15 @@ export function buildPublishedArtifacts(params: {
   const durationByKey = new Map<string, DurationResult[]>()
   for (const d of analysis.durationResults) listPush(durationByKey, keyOf(d.role, d.championId), d)
 
+  const presenceById = new Map(analysis.championPresence.map(p => [p.championId, p]))
+  const totalGames = analysis.coverage.distinctGames
+
   const enemySupportedByKey = new Map<string, PublishedSupportedCell[]>()
   const enemyInsufficientByKey = new Map<string, PublishedInsufficientCellTuple[]>()
-  const supportedEnemyMapByKey = new Map<string, Map<string, PairCell>>()
   for (const cell of analysis.enemyMatchups) {
     const k = keyOf(cell.focalRole, cell.focalChampionId)
-    if (cell.distinctGames >= minCellGames) {
-      listPush(enemySupportedByKey, k, toSupportedCell(cell))
-      let map = supportedEnemyMapByKey.get(k)
-      if (!map) {
-        map = new Map<string, PairCell>()
-        supportedEnemyMapByKey.set(k, map)
-      }
-      map.set(keyOf(cell.otherRole, cell.otherChampionId), cell)
-    } else {
-      listPush(enemyInsufficientByKey, k, toInsufficientTuple(cell))
-    }
+    if (cell.distinctGames >= minCellGames) listPush(enemySupportedByKey, k, toSupportedCell(cell))
+    else listPush(enemyInsufficientByKey, k, toInsufficientTuple(cell))
   }
 
   const allySupportedByKey = new Map<string, PublishedSupportedCell[]>()
@@ -370,78 +300,6 @@ export function buildPublishedArtifacts(params: {
     const k = keyOf(cell.focalRole, cell.focalChampionId)
     if (cell.distinctGames >= minCellGames) listPush(allySupportedByKey, k, toSupportedCell(cell))
     else listPush(allyInsufficientByKey, k, toInsufficientTuple(cell))
-  }
-
-  // Group profile similarities per focal champion-role (bidirectional from unordered (A, B))
-  const similarityCandidates = new Map<string, Array<{ otherId: number; entry: ProfileSimilarity }>>()
-  for (const sim of analysis.profileSimilarity) {
-    if (sim.noiseCorrectedMsdUpper95 === null || sim.associationRmse === null || sim.commonOpponentDimensions < minSimilarityDimensions) continue
-    listPush(similarityCandidates, keyOf(sim.role, sim.championA), { otherId: sim.championB, entry: sim })
-    listPush(similarityCandidates, keyOf(sim.role, sim.championB), { otherId: sim.championA, entry: sim })
-  }
-
-  const buildSimilarList = (role: Role, focalId: number): PublishedSimilarChampion[] => {
-    const k = keyOf(role, focalId)
-    const focalProfile = supportedEnemyMapByKey.get(k)
-    const pool = [...(similarityCandidates.get(k) ?? [])].sort((a, b) =>
-      (a.entry.noiseCorrectedMsdUpper95! - b.entry.noiseCorrectedMsdUpper95!)
-      || (b.entry.commonOpponentDimensions - a.entry.commonOpponentDimensions)
-      || (a.otherId - b.otherId),
-    )
-    const focalDamage = damageByKey.get(k)
-
-    return pool.slice(0, SIMILAR_LIMIT).map(({ otherId, entry }) => {
-      const otherKey = keyOf(role, otherId)
-      const otherProfile = supportedEnemyMapByKey.get(otherKey)
-      const tough: Array<{ highlight: PublishedSharedMatchupHighlight; score: number }> = []
-      const favorable: Array<{ highlight: PublishedSharedMatchupHighlight; score: number }> = []
-
-      if (focalProfile && otherProfile) {
-        for (const [oppKey, cellA] of focalProfile) {
-          const cellB = otherProfile.get(oppKey)
-          if (!cellB || cellA.evidence === 'unclear' || cellA.evidence !== cellB.evidence) continue
-          const ranked = {
-            highlight: {
-              otherRole: cellA.otherRole,
-              otherChampionId: cellA.otherChampionId,
-              focalAssociation: r5(cellA.shrunkAssociation),
-              similarAssociation: r5(cellB.shrunkAssociation),
-            },
-            score: cellA.shrunkAssociation + cellB.shrunkAssociation,
-          }
-          if (cellA.evidence === 'below') tough.push(ranked)
-          else favorable.push(ranked)
-        }
-      }
-
-      tough.sort((a, b) => a.score - b.score || a.highlight.otherChampionId - b.highlight.otherChampionId)
-      favorable.sort((a, b) => b.score - a.score || a.highlight.otherChampionId - b.highlight.otherChampionId)
-      const sharedTough = tough.slice(0, 2).map(entry => entry.highlight)
-      const sharedFavorable = favorable.slice(0, 2).map(entry => entry.highlight)
-      const noiseCorrectedDistance = Math.sqrt(Math.max(0, entry.noiseCorrectedMsd ?? 0))
-      const distanceUpper95 = Math.sqrt(Math.max(0, entry.noiseCorrectedMsdUpper95!))
-
-      return {
-        championId: otherId,
-        commonOpponentDimensions: entry.commonOpponentDimensions,
-        noiseCorrectedDistance: r5(noiseCorrectedDistance),
-        distanceUpper95: r5(distanceUpper95),
-        associationRmse: r5(entry.associationRmse!),
-        centeredCorrelation: r5Nullable(entry.centeredCorrelation),
-        sharedTough,
-        sharedFavorable,
-        reason: describeSimilarityReason({
-          commonOpponentDimensions: entry.commonOpponentDimensions,
-          noiseCorrectedDistance,
-          distanceUpper95,
-          sharedTough,
-          sharedFavorable,
-          focalDamage,
-          similarDamage: damageByKey.get(otherKey),
-          champions,
-        }),
-      }
-    })
   }
 
   // Build tier rows and group role details by championId
@@ -453,6 +311,8 @@ export function buildPublishedArtifacts(params: {
     const totalRoleApp = roleAppearances.get(cr.role) ?? 0
     const spreads = spreadByKey.get(k) ?? []
     const dmg = damageByKey.get(k) ?? null
+    const presence = presenceById.get(cr.championId)
+    const pickRate = totalGames > 0 && presence ? presence.pickedGames / totalGames : 0
 
     const tierRow: PublishedTierRow = {
       role: cr.role,
@@ -465,7 +325,9 @@ export function buildPublishedArtifacts(params: {
       designEffect: r5(cr.designEffect),
       effectiveGames: r5(cr.effectiveGames),
       pickShare: totalRoleApp > 0 ? r5(cr.appearances / totalRoleApp) : 0,
-      presence: analysis.coverage.distinctGames > 0 ? r5(cr.distinctGames / analysis.coverage.distinctGames) : 0,
+      pickRate: r5(pickRate),
+      banRate: presence?.bannedGames != null && analysis.coverage.gamesWithBans > 0 ? r5(presence.bannedGames / analysis.coverage.gamesWithBans) : null,
+      presence: r5(presence?.presence ?? pickRate),
       supported: cr.distinctGames >= minRoleGames,
       blindPick: blindPickSummary(spreads.find(s => s.otherRole === cr.role), minCellGames),
       damage: {
@@ -487,7 +349,6 @@ export function buildPublishedArtifacts(params: {
       allySupported: (allySupportedByKey.get(k) ?? []).sort(byShrunkDescending),
       allyInsufficient: allyInsufficientByKey.get(k) ?? [],
       matchupSpread: spreads.map(roundSpread),
-      similarChampions: buildSimilarList(cr.role, cr.championId),
       durationResults: (durationByKey.get(k) ?? []).map(roundDuration),
       damage: dmg ? roundDamage(dmg) : null,
     }
@@ -515,6 +376,7 @@ export function buildPublishedArtifacts(params: {
     const interactions = analysis.roleInteractions
       .filter(i => i.focalRole === role)
       .map(i => ({ ...i, meanAbsoluteAssociation: r5Nullable(i.meanAbsoluteAssociation), priorSd: r5(i.priorSd), priorSdUpper95: r5(i.priorSdUpper95) }))
+    const lane = analysis.matchupSpreadGroups.find(g => g.role === role && g.otherRole === role)
     return {
       role,
       totalAppearances: roleAppearances.get(role) ?? 0,
@@ -526,6 +388,14 @@ export function buildPublishedArtifacts(params: {
         cumulativeShare: r5Nullable(conc?.cumulativeShare ?? null),
       },
       roleInteractions: interactions,
+      laneSpread: lane
+        ? {
+            champions: lane.champions,
+            faced: { typical: r5(lane.faced.typical), typical95: [r5(lane.faced.typical95[0]), r5(lane.faced.typical95[1])] },
+            meta: { typical: r5(lane.meta.typical), typical95: [r5(lane.meta.typical95[0]), r5(lane.meta.typical95[1])] },
+            rankCorrelation: r5Nullable(lane.rankCorrelation),
+          }
+        : null,
     }
   })
 
@@ -545,25 +415,25 @@ export function buildPublishedArtifacts(params: {
       thresholds: {
         minRoleGames,
         minCellGames,
-        minSimilarityDimensions,
         priorMinGames: analysis.methods.priorMinGames,
         concentrationThreshold: analysis.methods.concentrationThreshold,
       },
       methods: {
-        version: 'rift-delta-champions-2',
-        winRate: `Observed win rate across distinct matches. ${analysis.methods.intervals}`,
-        pickShare: 'Share of all known-role picks in the selected role (sums to 100%; equals half of per-match presence because both teams draft one champion per role).',
-        association: `Observed win rate minus a Jeffreys-smoothed odds baseline (${analysis.methods.baseline}) The raw value includes sampling noise. Lists and sorting use the shrunken value. Pairs below ${minCellGames} games show as "Not enough data".`,
+        version: 'rift-delta-champions-3',
+        winRate: `Observed win rate across distinct matches. ${analysis.methods.intervals} Each "above 50%" or "below 50%" verdict is a sign claim for that one champion, not corrected for the number of champions in the table, so a few of them can have the wrong sign.`,
+        pickShare: 'Share of all known-role picks in the selected role (sums to 100% over the role).',
+        presence: analysis.methods.presence,
+        association: `Observed win rate minus the expected rate (${analysis.methods.baseline}) The raw value includes sampling noise. Lists and sorting use the shrunken value. Pairs below ${minCellGames} games show as "Not enough data".`,
         shrinkage: analysis.methods.shrinkage,
         clustering: analysis.methods.clustering,
         blindPick: analysis.methods.matchupSpread,
-        similarity: `Noise-corrected, precision-weighted distance between enemy-matchup association profiles: (Σ w·d² − k)/Σ w, with weights 1/(v_A + v_B) and v = (1 − n/n_focal)·e(1−e)/n·deff (the shared opponent's marginal cancels its side of the baseline leverage), over at least ${minSimilarityDimensions} shared opponents with ≥${minCellGames} games each. Lists rank by the one-sided 95% upper bound of that distance, so a champion ranks high only when the data show the profiles are close. A shared matchup is named only when both shrunken intervals exclude zero in the same direction. Describes matchup-profile alignment, not player interchangeability.`,
         damage: 'Final champion damage dealt (physical / magic / true) in games with damage telemetry. The bar is damage-volume-weighted: summed damage by type over summed total, so long, high-damage games weigh more. The per-game mean share weighs each game equally. Final totals do not measure DPS or scaling.',
-        duration: `Observed win rates by completed game length (min inclusive, max exclusive) with independent-games Wilson 95% intervals. Completed duration is outcome-dependent selection and is NOT evidence of champion scaling or power growth. Games under ${SHORT_GAME_SECONDS / 60} minutes (mostly surrenders) stay in the data; the validation report shows how much they move the results.`,
+        duration: `${analysis.methods.duration} Completed duration is outcome-dependent selection and is NOT evidence of champion scaling or power growth. Games under ${SHORT_GAME_SECONDS / 60} minutes (mostly surrenders) stay in the data; the validation report shows how much they move the results.`,
         durationWindows: analysis.methods.durationWindows,
       },
       coverage: analysis.coverage,
       playerCorrelation: r5(analysis.playerCorrelation),
+      side: { redWinShare: r5(analysis.side.redWinShare), logOdds: r5(analysis.side.logOdds) },
       validation,
     },
     champions,
@@ -594,7 +464,6 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
   const patch = options.patch.trim()
   const minCellGames = options.minCellGames ?? 20
   const minRoleGames = options.minRoleGames ?? 50
-  const minSimilarityDimensions = options.minSimilarityDimensions ?? DEFAULT_MIN_SIMILARITY_DIMENSIONS
   const permutations = options.validationPermutations ?? DEFAULT_VALIDATION_PERMUTATIONS
   const outputDir = resolve(options.outputDir)
 
@@ -636,7 +505,6 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
     ? validateInference(table, {
         minCellGames: analysis.methods.minCellGames,
         minRoleGames,
-        minSimilarityDimensions,
         priorMinGames: analysis.methods.priorMinGames ?? DEFAULT_PRIOR_MIN_GAMES,
         permutations,
         bootstrapReplicates: 200,
@@ -654,7 +522,6 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
     samplingFrame: meta.samplingFrame ?? null,
     archiveStats: meta.archiveStats,
     minRoleGames,
-    minSimilarityDimensions,
     validation,
   })
 
@@ -718,7 +585,7 @@ const USAGE = [
   'Usage: pnpm champions:build [--archive <dir> | --normalized-input <ndjson>] \\',
   '  [--output public/data/champions] [--normalized-out data/derived/champions/<id>.ndjson] \\',
   '  [--platform EUW1] [--patch 16.23] [--queue-id 420] [--min-duration 300] \\',
-  `  [--min-cell-games 20] [--min-role-games 50] [--min-similarity-dims ${DEFAULT_MIN_SIMILARITY_DIMENSIONS}] \\`,
+  '  [--min-cell-games 20] [--min-role-games 50] \\',
   `  [--player-key-secret ${DEFAULT_PLAYER_KEY_SECRET} | --no-player-keys true] [--permutations ${DEFAULT_VALIDATION_PERMUTATIONS}] \\`,
   '  [--rank-label <verified label>] [--caveat "..."] [--source-id "..."] [--concurrency 4] \\',
   '  [--samples <archive>/samples] [--exclude-regime retrospective_stratified[,...]]',
@@ -764,7 +631,6 @@ function parseCliArgs(args: string[]): PublishChampionsOptions {
     minDurationSeconds: intFlag('--min-duration'),
     minCellGames: intFlag('--min-cell-games'),
     minRoleGames: intFlag('--min-role-games'),
-    minSimilarityDimensions: intFlag('--min-similarity-dims'),
     rankSnapshotLabel: values.get('--rank-label'),
     caveat: values.get('--caveat'),
     sourceId: values.get('--source-id'),

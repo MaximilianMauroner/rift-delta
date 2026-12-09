@@ -22,6 +22,8 @@ export interface ChampionMatch {
   durationSeconds: number
   winnerTeamId: 100 | 200
   participants: Participant[]
+  /** Distinct champion IDs banned by either team. Absent when the record carries no ban list. */
+  bans?: number[]
 }
 export interface DurationWindow {
   label: string
@@ -105,22 +107,6 @@ export interface RoleInteraction {
   priorSdUpper95: number
   estimationCells: number
 }
-export interface ProfileSimilarity {
-  role: Role
-  championA: number
-  championB: number
-  commonOpponentDimensions: number
-  associationRmse: number | null
-  centeredCorrelation: number | null
-  /**
-   * Precision-weighted mean squared difference of the true association profiles:
-   * (Σ w_i d_i² − k) / Σ w_i with w_i = 1 / (v_A,i + v_B,i), where v is the focal-side
-   * profile variance (1 − n/n_focal) · e(1 − e)/n · deff. Unbiased; can be negative.
-   */
-  noiseCorrectedMsd: number | null
-  /** One-sided 95% upper bound of noiseCorrectedMsd. Similar lists rank by it. */
-  noiseCorrectedMsdUpper95: number | null
-}
 export interface DamageComposition {
   role: Role | null
   championId: number
@@ -135,12 +121,29 @@ export interface DamageComposition {
   meanGameShares: { physical: number; magic: number; true: number } | null
   shareGames: number
 }
+/**
+ * Win rate of one champion-role in one completed-duration bucket. wilson95 uses the effective
+ * games (repeated players). The bucket is compared with the champion-role's own overall rate.
+ */
 export interface DurationResult extends Rate {
   role: Role
   championId: number
   window: string
   minSeconds: number
   maxSeconds: number | null
+  designEffect: number
+  /** The champion-role's win rate over all its games. */
+  overallWinRate: number
+  /** Bucket rate minus overall rate; null when the bucket or the rest of the games is empty. */
+  difference: number | null
+  /** 95% interval of the difference, clustered by player. */
+  difference95: [number, number] | null
+  /** Two-sided p-value of difference = 0; 1 when untestable. */
+  pValue: number
+  /** Benjamini-Hochberg q-value over every published bucket. */
+  qValue: number
+  /** Set only when qValue ≤ 0.05 and the bucket has at least minCellGames games. */
+  verdict: 'above' | 'below' | null
 }
 export interface PoolEvidence {
   role: Role
@@ -157,23 +160,57 @@ export interface Concentration {
   poolSize: number | null
   cumulativeShare: number | null
 }
+/** Shrunken spread of true matchup associations under one opponent weighting. */
+export interface SpreadEstimate {
+  /** Posterior mean of the true spread S (an SD on the win-probability scale). */
+  spread: number
+  /** Central 95% posterior interval: the 2.5% and 97.5% points. */
+  spread95: [number, number]
+  /** Unbiased Ŝ² = Q − N from this champion's games alone; negative when the cells vary less than noise. */
+  rawVariance: number
+  /** 1 − posterior variance / role prior variance: 0 is the role average alone, 1 is this champion's games alone. */
+  dataWeight: number
+}
+
 /**
- * Game-weighted SD of true enemy-matchup associations for one champion-role against one
- * enemy role, over the opponents it faced with at least minCellGames games.
+ * SD of true enemy-matchup associations for one champion-role against one enemy role, over the
+ * opponents it met at least minCellGames times. `faced` weighs opponents by games against this
+ * champion; `meta` weighs them by their pick count in their role.
  */
 export interface MatchupSpread {
   role: Role
   championId: number
   otherRole: Role
   status: 'estimated' | 'unresolved'
-  spread: number | null
-  /** Percentile interval from a bootstrap over this champion's players. */
-  spread95: [number, number] | null
   includedCells: number
   includedGames: number
   candidateGames: number
   coverage: number
   unresolvedReason: string | null
+  faced: SpreadEstimate | null
+  meta: SpreadEstimate | null
+}
+
+/** The fitted distribution of true spreads over the champions of one role against one enemy role. */
+export interface MatchupSpreadGroup {
+  role: Role
+  otherRole: Role
+  champions: number
+  /** Posterior mean and 95% interval of the role's mean true spread, per weighting. */
+  faced: { typical: number; typical95: [number, number] }
+  meta: { typical: number; typical95: [number, number] }
+  /** Spearman correlation of the faced and meta shrunken spreads over the group's champions. */
+  rankCorrelation: number | null
+}
+
+/** Pick and ban counts of one champion over all roles. */
+export interface ChampionPresence {
+  championId: number
+  pickedGames: number
+  /** Null when no game carries a ban list. */
+  bannedGames: number | null
+  /** Share of games with a ban list where the champion was picked or banned. */
+  presence: number | null
 }
 export interface PlayerHistory extends Rate {
   role: Role
@@ -188,7 +225,7 @@ export interface ChampionAnalysis {
   scope: Scope
   window: ChampionDataset['window']
   methods: {
-    version: 'rift-delta-champions-2'
+    version: 'rift-delta-champions-3'
     eligibility: string
     unit: string
     intervals: string
@@ -197,6 +234,8 @@ export interface ChampionAnalysis {
     shrinkage: string
     clustering: string
     matchupSpread: string
+    duration: string
+    presence: string
     minCellGames: number
     priorMinGames: number
     concentrationThreshold: number
@@ -211,15 +250,19 @@ export interface ChampionAnalysis {
     participantsWithOpaquePlayerKey: number
     distinctPlayerKeys: number
     participantsWithDamage: number
+    gamesWithBans: number
   }
   /** Pooled intra-player correlation of results on the same champion-role. */
   playerCorrelation: number
+  /** Map side in the pair baseline: the share of games the red side won and its log-odds (0 when off). */
+  side: { redWinShare: number; logOdds: number }
   championRoles: ChampionRole[]
   enemyMatchups: PairCell[]
   allySynergies: PairCell[]
   matchupSpread: MatchupSpread[]
+  matchupSpreadGroups: MatchupSpreadGroup[]
+  championPresence: ChampionPresence[]
   roleInteractions: RoleInteraction[]
-  profileSimilarity: ProfileSimilarity[]
   damageComposition: DamageComposition[]
   durationResults: DurationResult[]
   concentration: Concentration[]

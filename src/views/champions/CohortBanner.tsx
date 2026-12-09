@@ -50,13 +50,13 @@ function RankCheckLine({ meta }: { meta: PublishedCohortMeta }) {
   )
 }
 
-/** The validation report: permuted outcomes, a time split and repeated players. */
+/** The validation report: permuted outcomes, a time split, the map side and repeated players. */
 function MethodCheck({ meta }: { meta: PublishedCohortMeta }) {
   const v = meta.validation
   if (!v) return null
   return (
     <details className="ch-methods-disclosure">
-      <summary>Method check: permuted outcomes, time split, repeated players</summary>
+      <summary>Method check: permuted outcomes, time split, map side, repeated players</summary>
       <ul className="ch-method-check ch-num">
         {v.summary.map(line => <li key={line}>{line}</li>)}
       </ul>
@@ -107,12 +107,8 @@ export function CohortBanner({ meta }: { meta: PublishedCohortMeta }) {
             <dd>{meta.methods.blindPick}</dd>
           </div>
           <div className="ch-methods-item">
-            <dt>Champion profile similarity</dt>
-            <dd>{meta.methods.similarity}</dd>
-          </div>
-          <div className="ch-methods-item">
-            <dt>Pick share &amp; presence</dt>
-            <dd>{meta.methods.pickShare}</dd>
+            <dt>Pick share, bans &amp; presence</dt>
+            <dd>{meta.methods.pickShare} {meta.methods.presence}</dd>
           </div>
           <div className="ch-methods-item">
             <dt>Final damage &amp; completed duration</dt>

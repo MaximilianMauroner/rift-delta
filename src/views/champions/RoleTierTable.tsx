@@ -12,7 +12,7 @@ import {
 } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
 import { BlindPickCell, ChampionAvatar, DamageSplitBar, WhiskerTrack } from './ChampionVisuals'
-import { RATE_AXIS, formatInt, formatInterval, formatPct } from './format'
+import { RATE_AXIS, formatInt, formatInterval, formatPct, formatPp, formatPpRange } from './format'
 import { sortTierRows, type TierSortKey } from './ranking'
 import { RATE_WORDS, rateVerdict } from './verdict'
 
@@ -36,6 +36,10 @@ export function RoleTierTable({
 
   const roleRows = useMemo(() => index.tierRows.filter(row => row.role === role), [index.tierRows, role])
   const lowSampleCount = useMemo(() => roleRows.filter(row => !row.supported).length, [roleRows])
+  const blindPickWeight = useMemo(() => {
+    const weights = roleRows.flatMap(row => (row.blindPick.status === 'estimated' && row.blindPick.dataWeight !== null ? [row.blindPick.dataWeight] : []))
+    return weights.length ? weights.reduce((sum, w) => sum + w, 0) / weights.length : null
+  }, [roleRows])
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -244,7 +248,8 @@ export function RoleTierTable({
                   </TableCell>
                   <TableCell className="ch-num-cell">
                     <span>{formatPct(row.pickShare)}</span>
-                    <span className="ch-subline">{formatPct(row.presence)} presence</span>
+                    <span className="ch-subline" title="Picked in any role or banned">{formatPct(row.presence)} presence</span>
+                    {row.banRate !== null ? <span className="ch-subline">{formatPct(row.banRate)} banned</span> : null}
                   </TableCell>
                   <TableCell className="ch-num-cell">
                     <BlindPickCell row={row} />
@@ -268,9 +273,13 @@ export function RoleTierTable({
         <KeyNote>
           The bar starts at 50%. It is <b>solid blue or red only when the whole 95% interval, widened for repeated players, clears 50%</b>,
           and it fades to the far end of the interval. A grey bar is an interval that includes 50%, and an outline is a champion under {minRoleGames} games.
-          Blue never means map side. Blind-pick risk is the 95% upper bound of the lane matchup spread; &ldquo;est.&rdquo; is the
-          noise-corrected point estimate. Select a champion to see its lane and cross-role matchups, synergies, matchup spread,
-          similar profiles, damage mix and results by game length.
+          Blue never means map side. Pick share counts this role only. Presence is the share of all games in which the champion was picked in any role or banned,
+          and banned is the share in which either team banned it. Blind-pick risk is how much the champion&rsquo;s lane results depend on the opponent: the spread of
+          its true lane-matchup results over the opponents it faced, shrunk toward its role&rsquo;s typical spread, with the 95% interval below it.
+          {roleSummary?.laneSpread && blindPickWeight !== null
+            ? <> In {ROLE_LABELS[role]} the typical lane spread is {formatPp(roleSummary.laneSpread.faced.typical)} (95% {formatPpRange(roleSummary.laneSpread.faced.typical95)}), and a champion&rsquo;s own games carry about {formatPct(blindPickWeight, 0)} of its estimate, so most differences between champions are smaller than their intervals.</>
+            : null}
+          {' '}Select a champion to see its lane and cross-role matchups, synergies, matchup spread, damage mix and results by game length.
         </KeyNote>
       </div>
     </div>

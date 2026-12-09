@@ -57,7 +57,7 @@ export function SplitBar({ low, high, expected, thin = false, label, className }
  * out to the far bound. When the interval includes the reference, the bar is
  * the plain interval with no side colour. A thin sample is an outline.
  */
-export function HazeBar({ value, low, high, min, max, reference = 0.5, thin = false, label, className }: {
+export function HazeBar({ value, low, high, min, max, reference = 0.5, thin = false, plain = false, label, className }: {
   value: number
   low: number
   high: number
@@ -65,12 +65,14 @@ export function HazeBar({ value, low, high, min, max, reference = 0.5, thin = fa
   max: number
   reference?: number
   thin?: boolean
+  /** Draws the open interval even when it clears the reference: for results that carry no verdict. */
+  plain?: boolean
   label: string
   className?: string
 }) {
   const at = (point: number) => max > min ? clamp(((point - min) / (max - min)) * 100) : 50
   const [a, b, mid] = [at(low), at(high), at(reference)]
-  const state = thin ? 'thin' : low > reference ? 'own' : high < reference ? 'other' : 'open'
+  const state = thin ? 'thin' : plain ? 'open' : low > reference ? 'own' : high < reference ? 'other' : 'open'
   return (
     <span className={cn('md-haze', className)} data-state={state} role="img" aria-label={label} style={{ '--md-ref': `${mid}%` } as CSSProperties}>
       {state === 'own' ? <><i className="md-haze-solid" style={{ left: `${mid}%`, width: `${a - mid}%` }} /><i className="md-haze-fade" style={{ left: `${a}%`, width: `${b - a}%` }} /></> : null}

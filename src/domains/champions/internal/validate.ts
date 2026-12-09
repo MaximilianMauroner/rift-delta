@@ -23,6 +23,7 @@ const matchSchema = z.strictObject({
   durationSeconds: z.number().finite().positive().max(Number.MAX_SAFE_INTEGER),
   winnerTeamId: z.union([z.literal(100), z.literal(200)]),
   participants: z.array(participantSchema).length(10),
+  bans: z.array(id).max(10).optional(),
 })
 const analysisSchema = z.strictObject({
   minCellGames: z.number().int().min(2).max(Number.MAX_SAFE_INTEGER),

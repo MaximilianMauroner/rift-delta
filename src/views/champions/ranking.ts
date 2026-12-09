@@ -3,13 +3,12 @@ import type { PublishedSupportedCell, PublishedTierRow } from '../../domains/cha
 export type TierSortKey = 'winRate' | 'lowerCi' | 'games' | 'pickShare' | 'blindRisk' | 'name'
 
 /**
- * Blind-pick risk ranks by the 95% upper bound of the lane matchup spread: the most spread the
- * data cannot rule out. A clipped zero estimate with a wide interval therefore never ranks as safe.
+ * Blind-pick risk ranks by the shrunken estimate of the lane matchup spread. An interval bound
+ * would rank by sample size instead: with weak data every bound sits near the role's spread.
  */
 function blindRiskKey(row: PublishedTierRow): number | null {
   const bp = row.blindPick
-  if (bp.status !== 'estimated') return null
-  return bp.spread95?.[1] ?? bp.spread
+  return bp.status === 'estimated' ? bp.spread : null
 }
 
 /** Sorts tier rows. Unresolved blind-pick rows stay last in both directions. */

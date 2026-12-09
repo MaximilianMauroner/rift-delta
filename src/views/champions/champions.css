@@ -440,38 +440,6 @@
 .ch-detail-grid [data-slot="table"] th {
   padding-inline: 12px;
 }
-.ch-similar-list {
-  display: grid;
-  gap: 3px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.ch-similar-card {
-  display: grid;
-  gap: 6px;
-  padding: 10px 14px;
-  background: var(--surface);
-}
-.ch-similar-top {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-}
-.ch-similar-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  color: var(--muted);
-  font-size: var(--type-sm);
-}
-.ch-similar-reason {
-  color: var(--muted);
-  font-size: var(--type-sm);
-  line-height: 1.45;
-}
 .ch-slab {
   display: grid;
   gap: 10px;
@@ -489,7 +457,7 @@
 }
 .ch-duration-row {
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr) 64px 118px;
+  grid-template-columns: 72px minmax(0, 1fr) 64px 148px;
   align-items: center;
   gap: 12px;
   min-height: 44px;

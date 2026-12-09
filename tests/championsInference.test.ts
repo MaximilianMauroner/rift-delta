@@ -12,12 +12,13 @@ import {
   fitPriorSd,
   inferTable,
   isCanonical,
-  matchupSpreads,
   pooledPlayerCorrelation,
   seededRandom,
   shrink,
   type RowCount,
 } from '../src/domains/champions/internal/inference.ts'
+import { matchupSpreads } from '../src/domains/champions/internal/spread.ts'
+import { benjaminiHochberg, durationContrasts, durationVerdicts } from '../src/domains/champions/internal/duration.ts'
 import type { PublishedTierRow } from '../src/domains/champions/published.ts'
 import type { ChampionDataset, ChampionMatch, Participant, Role } from '../src/domains/champions/types.ts'
 import { sortTierRows } from '../src/views/champions/ranking.ts'
@@ -219,16 +220,17 @@ test('end to end: the fitted lane prior matches the simulated effect SD and inte
   assert.ok(covered / total > 0.88, `lane interval coverage ${covered}/${total}`)
 })
 
-test('matchup spread intervals cover zero without lane effects and cover the simulated spread with them', () => {
-  const options = { minCellGames: 20, minCells: 3, minCoverage: 0.5, replicates: 100, seed: 7 }
-  const lanes = (sim: ReturnType<typeof laneSimulation>) => matchupSpreads(sim.counted, sim.inference, options)
+test('shrunken matchup spreads stay small without lane effects and cover the simulated spread with them', () => {
+  const options = { minCellGames: 20, minCells: 3, minCoverage: 0.5 }
+  const lanes = (sim: ReturnType<typeof laneSimulation>) => matchupSpreads(sim.counted, sim.inference, options).spreads
     .filter(s => s.otherRole === sim.counted.rows[s.focal]!.role)
 
   const flat = lanes(laneSimulation(12_000, 10, 0, 23))
   assert.equal(flat.length, 50)
-  assert.ok(flat.every(s => s.status === 'estimated'))
-  const zeroCovered = flat.filter(s => s.spread95![0] === 0).length
-  assert.ok(zeroCovered >= 45, `${zeroCovered} of 50 intervals reach zero without lane effects`)
+  assert.ok(flat.every(s => s.status === 'estimated' && s.faced && s.meta))
+  const flatMean = flat.reduce((sum, s) => sum + s.faced!.posterior.mean, 0) / flat.length
+  assert.ok(flatMean < 0.012, `mean shrunken spread ${flatMean} without lane effects`)
+  assert.ok(flat.every(s => s.faced!.posterior.interval[0] < 0.005), 'every interval reaches near zero without lane effects')
 
   const sim = laneSimulation(12_000, 10, 0.05, 24)
   let covered = 0
@@ -240,7 +242,8 @@ test('matchup spread intervals cover zero without lane effects and cover the sim
     const total = cells.reduce((sum, { cell }) => sum + cell.games, 0)
     const mean = cells.reduce((sum, { cell, index }) => sum + cell.games * sim.truth(index)!, 0) / total
     const truth = Math.sqrt(cells.reduce((sum, { cell, index }) => sum + cell.games * (sim.truth(index)! - mean) ** 2, 0) / total)
-    if (s.spread95![0] <= truth && truth <= s.spread95![1]) covered++
+    const [lo, hi] = s.faced!.posterior.interval
+    if (lo <= truth && truth <= hi) covered++
   }
   assert.equal(spreads.length, 50)
   assert.ok(covered >= 44, `${covered} of 50 intervals cover the simulated lane spread`)
@@ -254,8 +257,10 @@ function rowFromClusters(clusters: Array<[number, number]>): RowCount {
     wins: clusters.reduce((s, [, w]) => s + w, 0),
     clusters: clusters.length,
     sumN2: clusters.reduce((s, [n]) => s + n * n, 0),
+    sumN3: clusters.reduce((s, [n]) => s + n * n * n, 0),
     sumW2: clusters.reduce((s, [, w]) => s + w * w, 0),
     sumNW: clusters.reduce((s, [n, w]) => s + n * w, 0),
+    redGames: 0,
   }
 }
 
@@ -276,6 +281,66 @@ test('pooled intra-player correlation recovers a simulated beta-binomial correla
   })))
   const estimate = pooledPlayerCorrelation(rows)
   assert.ok(Math.abs(estimate - rho) < 0.02, `estimated rho ${estimate}`)
+})
+
+test('pooled intra-player correlation stays unbiased when each row has only a few large clusters', () => {
+  // Centring on each row's own mean removes part of the between-player variance; with four
+  // 20-game players per row a plug-in estimator lands well below the truth.
+  const random = seededRandom(1)
+  const rho = 0.05
+  const ab = 1 / rho - 1
+  const gamma = (k: number) => Array.from({ length: k }, () => -Math.log(Math.max(random(), 1e-12))).reduce((a, b) => a + b, 0)
+  const beta = () => {
+    const x = gamma(ab / 2)
+    return x / (x + gamma(ab / 2))
+  }
+  const rows = Array.from({ length: 500 }, () => rowFromClusters(Array.from({ length: 4 }, () => [20, binomial(20, beta(), random)] as [number, number])))
+  const estimate = pooledPlayerCorrelation(rows)
+  assert.ok(Math.abs(estimate - rho) < 0.008, `estimated rho ${estimate}`)
+})
+
+test('Benjamini-Hochberg q-values match a hand calculation and keep input order', () => {
+  const q = benjaminiHochberg([0.04, 0.001, 0.03, 0.5])
+  // Sorted p: 0.001, 0.03, 0.04, 0.5 with m = 4: 0.004, 0.06, 0.0533, 0.5, then the running minimum from the top.
+  const expected = [0.04 * 4 / 3, 0.004, 0.04 * 4 / 3, 0.5]
+  q.forEach((value, i) => assert.ok(Math.abs(value - expected[i]!) < 1e-12, `q[${i}] = ${value}`))
+})
+
+test('duration contrasts find a real bucket effect and stay quiet under permuted outcomes', () => {
+  const random = seededRandom(31)
+  const builder = createMatchTableBuilder()
+  const windows = [{ label: 'short', minSeconds: 0, maxSeconds: 1500 }, { label: 'long', minSeconds: 1500, maxSeconds: null }]
+  for (let game = 0; game < 4000; game++) {
+    const long = random() < 0.5
+    // Champion 1 (blue top) wins 60% of long games and 40% of short ones; everyone else is even.
+    const blueWins = random() < (long ? 0.6 : 0.4)
+    builder.add({
+      matchId: `d-${game}`,
+      scope: demoDataset.scope,
+      startedAt: new Date(Date.parse('2026-10-01T00:00:00Z') + game * 60_000).toISOString(),
+      durationSeconds: long ? 2000 : 1000,
+      winnerTeamId: blueWins ? 100 : 200,
+      participants: Array.from({ length: 10 }, (_, slot): Participant => ({
+        participantId: String(slot + 1),
+        teamId: slot < 5 ? 100 : 200,
+        championId: slot === 0 ? 1 : 10 + slot * 10 + (game % 7),
+        role: ROLES[slot % 5]!,
+        won: (slot < 5) === blueWins,
+        playerKey: `d-${game}-${slot}`,
+      })),
+    })
+  }
+  const table = builder.finish()
+  const contrasts = durationContrasts(table, windows, 0)
+  const { verdicts } = durationVerdicts(contrasts, 20)
+  const top = contrasts.flatMap((c, i) => (c.role === 'TOP' && c.championId === 1 ? [{ c, verdict: verdicts[i] }] : []))
+  assert.deepEqual(top.map(t => t.verdict), ['below', 'above'])
+  const winner = table.winner.slice()
+  for (let i = winner.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1))
+    ;[winner[i], winner[j]] = [winner[j]!, winner[i]!]
+  }
+  assert.equal(durationVerdicts(durationContrasts(table, windows, 0, winner), 20).verdicts.filter(v => v !== null).length, 0)
 })
 
 test('clustered win-rate intervals widen with repeated players and match Wilson for distinct players', () => {
@@ -355,16 +420,17 @@ test('analysis applies the player design effect to champion-role intervals and n
 function tierRow(championId: number, spread: number | null, upper: number | null, status: 'estimated' | 'unresolved'): PublishedTierRow {
   return {
     role: 'TOP', championId, distinctGames: 100, wins: 50, winRate: 0.5, wilson95: [0.4, 0.6], naiveWilson95: [0.4, 0.6],
-    designEffect: 1, effectiveGames: 100, pickShare: 0.1, presence: 0.1, supported: true,
+    designEffect: 1, effectiveGames: 100, pickShare: 0.1, pickRate: 0.1, banRate: 0.05, presence: 0.15, supported: true,
     blindPick: {
-      estimand: 'lane-matchup-spread', status, spread, spread95: spread === null ? null : [0, upper!],
+      estimand: 'lane-matchup-spread', weighting: 'faced', status, spread, spread95: spread === null ? null : [0, upper!],
+      metaSpread: spread, metaSpread95: spread === null ? null : [0, upper!], dataWeight: spread === null ? null : 0.3,
       opponents: status === 'estimated' ? 5 : 1, includedGames: 50, coverage: 0.6, unresolvedReason: status === 'unresolved' ? 'too few opponents' : null,
     },
     damage: { observedDamageGames: 0, missingDamageGames: 100, physicalShare: null, magicShare: null, trueShare: null, perGameMean: null },
   }
 }
 
-test('blind-pick risk sorts by the 95% upper bound and keeps unresolved rows last in both directions', () => {
+test('blind-pick risk sorts by the shrunken estimate, not a bound, and keeps unresolved rows last in both directions', () => {
   const rows = [
     tierRow(1, null, null, 'unresolved'),
     tierRow(2, 0, 0.06, 'estimated'),
@@ -374,8 +440,8 @@ test('blind-pick risk sorts by the 95% upper bound and keeps unresolved rows las
   ]
   const names = { 1: 'A', 2: 'B', 3: 'C', 4: 'D', 5: 'E' } as Record<number, string>
   const ids = (dir: 'asc' | 'desc') => sortTierRows(rows, 'blindRisk', dir, id => names[id]!, false).map(r => r.championId)
-  assert.deepEqual(ids('asc'), [4, 3, 2, 1, 5])
-  assert.deepEqual(ids('desc'), [2, 3, 4, 1, 5])
+  assert.deepEqual(ids('asc'), [2, 4, 3, 1, 5])
+  assert.deepEqual(ids('desc'), [3, 4, 2, 1, 5])
 })
 
 test('sampling frame comes from collector metadata, not from the platform name', async t => {

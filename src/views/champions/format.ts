@@ -26,6 +26,12 @@ export function formatPp(value: number | null, digits = 1): string {
   return `${(value * 100).toFixed(digits)} pp`
 }
 
+/** Unsigned percentage-point range, e.g. "1.2–6.3 pp". */
+export function formatPpRange(interval: [number, number] | null, digits = 1): string {
+  if (!interval) return '—'
+  return `${(interval[0] * 100).toFixed(digits)}–${(interval[1] * 100).toFixed(digits)} pp`
+}
+
 export function formatInterval(ci: [number, number] | null, digits = 1): string {
   if (!ci) return '—'
   return `${(ci[0] * 100).toFixed(digits)}–${(ci[1] * 100).toFixed(digits)}%`

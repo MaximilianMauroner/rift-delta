@@ -416,9 +416,22 @@ interface RawMatch {
     gameDuration?: unknown
     endOfGameResult?: unknown
     gameEndedInEarlySurrender?: unknown
-    teams?: Array<{ earlySurrender?: unknown }>
+    teams?: Array<{ earlySurrender?: unknown; bans?: Array<{ championId?: unknown }> }>
     participants?: RawParticipant[]
   }
+}
+
+/** Distinct banned champion IDs of both teams, or undefined when either team lacks a ban list. Riot marks an empty ban as -1. */
+function bannedChampions(teams: NonNullable<RawMatch['info']>['teams']): number[] | undefined {
+  if (!Array.isArray(teams) || teams.length !== 2 || !teams.every(team => Array.isArray(team?.bans))) return undefined
+  const ids = new Set<number>()
+  for (const team of teams) {
+    for (const ban of team.bans!) {
+      const id = ban?.championId
+      if (typeof id === 'number' && Number.isInteger(id) && id > 0) ids.add(id)
+    }
+  }
+  return [...ids].sort((a, b) => a - b)
 }
 
 function isFiniteNonNegative(value: unknown): value is number {
@@ -592,6 +605,7 @@ export function normalizeArchiveMatch(
   }
 
   options.seenMatchIds.add(matchId)
+  const bans = bannedChampions(info.teams)
   return {
     status: 'kept',
     match: {
@@ -601,6 +615,7 @@ export function normalizeArchiveMatch(
       durationSeconds,
       winnerTeamId,
       participants,
+      ...(bans ? { bans } : {}),
     },
     champions,
     roleConflictsCleared,

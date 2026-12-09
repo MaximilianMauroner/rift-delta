@@ -29,6 +29,11 @@ export const POOL_REPORT_DEFAULTS = {
   concentrationThreshold: 0.8,
   /** A pool champion needs at least this many personal games in the role. */
   minPoolGames: 2,
+  /**
+   * Non-inferiority margin for coverage: an opponent is covered when a pool champion's shrunken 95%
+   * interval against it sits wholly above −coverageMargin.
+   */
+  coverageMargin: 0.02,
 }
 
 export type PoolReportOptions = Partial<typeof POOL_REPORT_DEFAULTS> & {
@@ -59,16 +64,18 @@ export type PopulationChampionEvidence =
 
 /**
  * Coverage of one common lane opponent by the pool, judged on shrunken associations.
- * - `covered`: a pool champion has a supported cell whose shrunken 95% interval is not below zero.
- * - `behind`: every supported pool cell is clearly below the odds baseline.
+ * - `covered`: positive evidence. A pool champion's shrunken 95% interval against the opponent sits
+ *   wholly above −coverageMargin, so the data rule out that it is more than the margin behind.
+ * - `unclear`: supported cells exist, but none rules that out and not every one is clearly behind.
+ * - `behind`: every supported pool cell is clearly below the expected rate (interval below zero).
  * - `thin`: pool champions met this opponent, but every cell is below the cell threshold.
  * - `unknown`: no published game puts a pool champion against this opponent.
  */
-export type OpponentCoverageStatus = 'covered' | 'behind' | 'thin' | 'unknown'
+export type OpponentCoverageStatus = 'covered' | 'unclear' | 'behind' | 'thin' | 'unknown'
 
 /**
  * Population estimate for one lane matchup, from one side. Only cells at or above the cell
- * threshold carry it. Rank by the lower bound of shrunk95, never by the raw rate.
+ * threshold carry it. Never rank by the raw rate.
  */
 export interface MatchupEstimate {
   distinctGames: number
@@ -91,10 +98,14 @@ export interface CommonOpponent {
   pickShare: number
   status: OpponentCoverageStatus
   supportedPoolChampions: number
-  /** Observed cells only. A pool champion absent here has no evidence against the opponent. */
+  /**
+   * Observed cells only, the best answer first: supported cells by the lower end of the shrunken
+   * interval (the coverage rule), then cells below the threshold by games.
+   */
   cells: PoolMatchupCell[]
 }
 
+/** A champion outside the pool with a positive shrunken result against a gap opponent. */
 export interface CandidateAddition extends MatchupEstimate {
   championId: number
   /** The estimate is the candidate's result against the gap opponent, from the candidate's side. */
@@ -104,7 +115,7 @@ export interface CandidateAddition extends MatchupEstimate {
 export interface PoolGap {
   opponentChampionId: number
   status: OpponentCoverageStatus
-  /** True when the player named this opponent; false when the pool lacks evidence or is clearly behind. */
+  /** True when the player named this opponent; false when the pool is behind, thin or unknown against it. */
   stated: boolean
   candidates: CandidateAddition[]
   /** False until the opponent's detail shard is loaded. */
@@ -128,6 +139,8 @@ export interface PopulationContext {
   rankLabel: string | null
   games: number
   minCellGames: number
+  /** Non-inferiority margin of the covered status, as a probability. */
+  coverageMargin: number
   notes: string[]
 }
 
@@ -218,7 +231,7 @@ export function buildPoolReport(
       return {
         championId: row.championId,
         pickShare: row.pickShare,
-        status: coverageStatus(opponentCells),
+        status: coverageStatus(opponentCells, settings.coverageMargin),
         supportedPoolChampions: entry?.supportedPoolChampions ?? 0,
         cells: opponentCells,
       }
@@ -226,7 +239,7 @@ export function buildPoolReport(
 
     const gaps = commonOpponents.flatMap((opponent): PoolGap[] => {
       const stated = (settings.statedGaps ?? []).some(gap => gap.role === role && gap.championId === opponent.championId)
-      if (opponent.status === 'covered' && !stated) return []
+      if ((opponent.status === 'covered' || opponent.status === 'unclear') && !stated) return []
       const detail = need(opponent.championId)
       const opponentRole = detail?.roles.find(r => r.role === role)
       const candidates = (opponentRole?.enemySupported ?? [])
@@ -237,8 +250,8 @@ export function buildPoolReport(
           ...mirroredEstimate(cell),
           population: populationOf(role, cell.otherChampionId),
         }))
-        .filter(candidate => candidate.population.status === 'supported' && candidate.evidence !== 'below')
-        .sort((a, b) => compareEstimates(a, b) || a.championId - b.championId)
+        .filter(candidate => candidate.population.status === 'supported' && candidate.shrunkAssociation > 0)
+        .sort((a, b) => b.shrunkAssociation - a.shrunkAssociation || b.distinctGames - a.distinctGames || a.championId - b.championId)
         .slice(0, settings.candidatesPerGap)
       return [{ opponentChampionId: opponent.championId, status: opponent.status, stated, candidates, candidatesLoaded: detail !== undefined }]
     })
@@ -257,7 +270,7 @@ export function buildPoolReport(
       patches: [...new Set(history.matches.map(match => match.patch))].sort(comparePatch),
       unknownRoleGames: own.filter(p => p.role === null).length,
     },
-    population: populationContext(history, index),
+    population: populationContext(history, index, settings.coverageMargin),
     roles,
     missingDetails: [...missing].sort((a, b) => a - b),
   }
@@ -369,7 +382,7 @@ function mirroredEstimate(cell: PublishedSupportedCell): MatchupEstimate {
   }
 }
 
-/** Most reliable first: lower bound of the shrunken interval, then the shrunken estimate, then games. */
+/** The coverage order: lower bound of the shrunken interval, then the shrunken estimate, then games. */
 function compareEstimates(a: MatchupEstimate, b: MatchupEstimate): number {
   return b.shrunk95[0] - a.shrunk95[0] || b.shrunkAssociation - a.shrunkAssociation || b.distinctGames - a.distinctGames
 }
@@ -381,14 +394,15 @@ function compareMatchupCells(a: PoolMatchupCell, b: PoolMatchupCell): number {
   return b.distinctGames - a.distinctGames || a.poolChampionId - b.poolChampionId
 }
 
-function coverageStatus(cells: readonly PoolMatchupCell[]): OpponentCoverageStatus {
+export function coverageStatus(cells: readonly PoolMatchupCell[], margin: number): OpponentCoverageStatus {
   if (cells.length === 0) return 'unknown'
   const supported = cells.filter(cell => cell.supported)
   if (supported.length === 0) return 'thin'
-  return supported.some(cell => cell.evidence !== 'below') ? 'covered' : 'behind'
+  if (supported.some(cell => cell.shrunk95[0] > -margin)) return 'covered'
+  return supported.every(cell => cell.evidence === 'below') ? 'behind' : 'unclear'
 }
 
-function populationContext(history: PersonalHistory, index: PublishedChampionsIndex): PopulationContext {
+function populationContext(history: PersonalHistory, index: PublishedChampionsIndex, coverageMargin: number): PopulationContext {
   const { scope, coverage, source } = index.meta
   const rankLabel = scope.rankSnapshotLabel ?? null
   const population = source.samplingFrame?.label ?? `${scope.platform}${rankLabel ? ` ${rankLabel}` : ''} sample`
@@ -405,7 +419,7 @@ function populationContext(history: PersonalHistory, index: PublishedChampionsIn
   if (patches.size > 0 && (patches.size > 1 || !patches.has(scope.patch))) {
     notes.push(`Personal games span patch ${[...patches].sort(comparePatch).join(', ')}; population estimates are from patch ${scope.patch} only.`)
   }
-  return { label, platform: scope.platform, patch: scope.patch, rankLabel, games: coverage.distinctGames, minCellGames: index.meta.thresholds.minCellGames, notes }
+  return { label, platform: scope.platform, patch: scope.patch, rankLabel, games: coverage.distinctGames, minCellGames: index.meta.thresholds.minCellGames, coverageMargin, notes }
 }
 
 function comparePatch(a: string, b: string): number {

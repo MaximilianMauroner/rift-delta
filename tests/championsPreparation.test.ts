@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { analyzeChampions } from '../src/domains/champions/analyze.ts'
-import { spreadEstimate } from '../src/domains/champions/internal/inference.ts'
+import { seededRandom } from '../src/domains/champions/internal/inference.ts'
+import { spreadMoments } from '../src/domains/champions/internal/spread.ts'
 import { demoDataset } from '../tools/champions/demo.ts'
 import { renderReport } from '../tools/champions/report.ts'
 import { normalizeRiotExport } from '../tools/champions/riot.ts'
@@ -41,19 +42,30 @@ test('explicit selected-player request gives chronological role-specific history
   assert.equal(analyzeChampions(data).privatePlayerHistory, null)
 })
 
-test('matchup spread subtracts design-effect-weighted binomial noise from the weighted association variance', () => {
-  // Two equal cells at +25 pp and -25 pp: observed weighted variance 0.0625,
-  // noise 2 × 0.5 × 0.5 × (0.75 × 0.25 / 3) = 0.03125, so the spread variance is 0.03125.
-  near(spreadEstimate([
-    { games: 4, wins: 3, expected: 0.5, designEffect: 1 },
-    { games: 4, wins: 1, expected: 0.5, designEffect: 1 },
-  ])!, 0.03125)
-  // A design effect of 2 doubles the noise term and leaves nothing above noise.
-  near(spreadEstimate([
-    { games: 4, wins: 3, expected: 0.5, designEffect: 2 },
-    { games: 4, wins: 1, expected: 0.5, designEffect: 2 },
-  ])!, 0)
-  assert.equal(spreadEstimate([{ games: 4, wins: 3, expected: 0.5, designEffect: 1 }]), null)
+test('matchup spread moments: Q − N is unbiased for the weighted variance of the true associations', () => {
+  // Two equal cells at +25 pp and −25 pp with v = 0.0625: Q = 0.0625 and N = 2 × 0.5 × 0.5 × v = 0.03125.
+  const v = 0.0625
+  const two = spreadMoments([0.25, -0.25], [v, v], [0.5, 0.5])
+  near(two.observed, 0.0625)
+  near(two.noise, 0.03125)
+  near(two.linear, 0.5 * v)
+  near(two.quadratic, 0.25 * v * v)
+
+  // Unequal weights and variances: the mean of Q − N over simulated noise equals S² of the truth.
+  const random = seededRandom(5)
+  const normal = () => Math.sqrt(-2 * Math.log(Math.max(random(), 1e-12))) * Math.cos(2 * Math.PI * random())
+  const weight = [0.3, 0.2, 0.15, 0.15, 0.1, 0.05, 0.05]
+  const variance = weight.map((_, i) => 0.002 + 0.001 * i)
+  const truth = [0.04, -0.03, 0.01, 0, -0.02, 0.05, -0.04]
+  const mean = truth.reduce((sum, t, i) => sum + weight[i]! * t, 0)
+  const s2 = truth.reduce((sum, t, i) => sum + weight[i]! * (t - mean) ** 2, 0)
+  let total = 0
+  const runs = 20_000
+  for (let r = 0; r < runs; r++) {
+    const m = spreadMoments(truth.map((t, i) => t + Math.sqrt(variance[i]!) * normal()), variance, weight)
+    total += m.observed - m.noise
+  }
+  near(total / runs, s2, 0.0002)
 
   const data = structuredClone(demoDataset)
   data.matches = data.matches.slice(0, 4)
@@ -65,10 +77,12 @@ test('matchup spread subtracts design-effect-weighted binomial noise from the we
   })
   const lane = analyzeChampions(data).matchupSpread.find(c => c.championId === 1 && c.otherRole === 'TOP')!
   assert.equal(lane.status, 'unresolved')
-  assert.equal(lane.spread, null)
-  assert.equal(lane.includedCells, 2)
-  assert.equal(lane.coverage, 1)
-  assert.match(lane.unresolvedReason!, /2 of 3 required opponents/)
+  assert.equal(lane.faced, null)
+  // Each lane opponent played only against champion 1, so its baseline absorbs the whole cell.
+  assert.equal(lane.includedCells, 0)
+  assert.equal(lane.candidateGames, 4)
+  assert.equal(lane.coverage, 0)
+  assert.match(lane.unresolvedReason!, /0 of 3 required opponents usable/)
 })
 
 test('Riot adapter checks source patch and queue and drops provider identity fields', () => {

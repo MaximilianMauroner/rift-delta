@@ -1,21 +1,20 @@
 import {
-  compareProfiles,
   countTable,
-  enemyProfiles,
   hashSeed,
   inferTable,
   isCanonical,
-  ONE_SIDED_Z95,
   seededRandom,
-  wilsonInterval,
   type CountedTable,
   type MatchTable,
   type TableInference,
 } from './internal/inference.ts'
+import { durationContrasts, durationVerdicts } from './internal/duration.ts'
+import { matchupSpreads, SPREAD_MIN_CELLS, SPREAD_MIN_COVERAGE } from './internal/spread.ts'
 import type {
   PublishedListCheck,
   PublishedPriorSdRange,
-  PublishedProfileSignal,
+  PublishedSlope,
+  PublishedSpreadCheck,
   PublishedStabilityCheck,
   PublishedValidation,
 } from './published.ts'
@@ -23,13 +22,12 @@ import type { DurationWindow } from './types.ts'
 
 /**
  * Reproducible checks of the inference layer: a permuted-outcome null, a time-split stability
- * check, repeated-player sensitivity and short-game sensitivity. Every run reuses the
- * production estimators on a modified copy of the same match table.
+ * check, the map-side term, repeated-player sensitivity and short-game sensitivity. Every run
+ * reuses the production estimators on a modified copy of the same match table.
  */
 export interface ValidationOptions {
   minCellGames: number
   minRoleGames: number
-  minSimilarityDimensions: number
   priorMinGames: number
   permutations: number
   bootstrapReplicates: number
@@ -48,9 +46,29 @@ interface Fitted {
 type Direction = 1 | -1
 interface Listed { cell: number; direction: Direction }
 
-function fit(table: MatchTable, options: ValidationOptions, count: Parameters<typeof countTable>[1] = {}, clusterAdjust = true): Fitted {
+function fit(table: MatchTable, options: ValidationOptions, count: Parameters<typeof countTable>[1] = {}): Fitted {
   const counted = countTable(table, count)
-  return { counted, inference: inferTable(counted, { priorMinGames: options.priorMinGames, intervalMinGames: Number.POSITIVE_INFINITY, clusterAdjust }) }
+  return { counted, inference: inferTable(counted, { priorMinGames: options.priorMinGames, intervalMinGames: Number.POSITIVE_INFINITY }) }
+}
+
+const canonicalIndex = (counted: CountedTable, index: number) => (isCanonical(counted, counted.cells[index]!) ? index : counted.cells[index]!.reverse)
+
+/**
+ * Every scope lists a pair from its own side, so an enemy lane pair or an ally pair can appear in two
+ * scopes. Keep the first entry of each unordered pair.
+ */
+function uniquePairs(fitted: Fitted, lists: Listed[][]): Listed[] {
+  const seen = new Set<number>()
+  const out: Listed[] = []
+  for (const list of lists) {
+    for (const entry of list) {
+      const key = canonicalIndex(fitted.counted, entry.cell)
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(entry)
+    }
+  }
+  return out
 }
 
 const median = (values: readonly number[]): number | null => quantile(values, 0.5)
@@ -112,16 +130,11 @@ function buildLists(fitted: Fitted, scopeList: number[][], method: 'raw' | 'rank
 }
 
 function listCheck(fitted: Fitted, lists: Listed[][], method: 'raw' | 'shrunk'): PublishedListCheck {
-  const values: number[] = []
-  let scopesWithEntries = 0
-  for (const list of lists) {
-    if (list.length) scopesWithEntries++
-    for (const entry of list) {
-      const inferred = fitted.inference.cells[entry.cell]!
-      values.push(Math.abs(method === 'raw' ? inferred.association : inferred.posterior.mean))
-    }
-  }
-  return { listedEntries: values.length, scopesWithEntries, meanAbsListed: mean(values) }
+  const values = uniquePairs(fitted, lists).map(entry => {
+    const inferred = fitted.inference.cells[entry.cell]!
+    return Math.abs(method === 'raw' ? inferred.association : inferred.posterior.mean)
+  })
+  return { listedPairs: values.length, scopesWithEntries: lists.filter(list => list.length).length, meanAbsListed: mean(values) }
 }
 
 function clearCanonicalCells(fitted: Fitted, minCellGames: number): number {
@@ -141,43 +154,10 @@ function priorSdRange(groups: TableInference['groups']): PublishedPriorSdRange {
   }
 }
 
-/** Pairwise same-role profile comparisons, as the similarity panel ranks them. */
-function profileSignal(fitted: Fitted, minCellGames: number, minDimensions: number): PublishedProfileSignal {
-  const profiles = enemyProfiles(fitted.counted, fitted.inference, minCellGames)
-  const byRole = new Map<string, number[]>()
-  for (const row of profiles.keys()) {
-    const role = fitted.counted.rows[row]!.role
-    byRole.set(role, [...(byRole.get(role) ?? []), row])
-  }
-  const z: number[] = []
-  for (const rows of byRole.values()) {
-    for (let i = 0; i < rows.length; i++) {
-      for (let j = i + 1; j < rows.length; j++) {
-        const comparison = compareProfiles(profiles.get(rows[i]!), profiles.get(rows[j]!))
-        if (comparison.commonOpponents >= minDimensions && comparison.excessZ !== null) z.push(comparison.excessZ)
-      }
-    }
-  }
-  return {
-    pairs: z.length,
-    meanExcessZ: mean(z),
-    shareBeyondNoise: z.length ? z.filter(value => value > ONE_SIDED_Z95).length / z.length : null,
-  }
-}
-
-function averageSignals(signals: PublishedProfileSignal[]): PublishedProfileSignal {
-  const defined = (values: Array<number | null>) => values.filter((v): v is number => v !== null)
-  return {
-    pairs: mean(signals.map(s => s.pairs)) ?? 0,
-    meanExcessZ: mean(defined(signals.map(s => s.meanExcessZ))),
-    shareBeyondNoise: mean(defined(signals.map(s => s.shareBeyondNoise))),
-  }
-}
-
 function averageChecks(checks: PublishedListCheck[]): PublishedListCheck {
   const means = checks.map(c => c.meanAbsListed).filter((v): v is number => v !== null)
   return {
-    listedEntries: mean(checks.map(c => c.listedEntries)) ?? 0,
+    listedPairs: mean(checks.map(c => c.listedPairs)) ?? 0,
     scopesWithEntries: mean(checks.map(c => c.scopesWithEntries)) ?? 0,
     meanAbsListed: mean(means),
   }
@@ -202,6 +182,7 @@ function cellKey(counted: CountedTable, index: number): string {
 }
 
 function stability(early: Fitted, late: Fitted, lists: Listed[][], method: 'raw' | 'ranked' | 'shrunk', minCellGames: number): PublishedStabilityCheck {
+  const entries = uniquePairs(early, lists)
   const lateIndex = new Map<string, number>()
   late.counted.cells.forEach((_, index) => lateIndex.set(cellKey(late.counted, index), index))
   const estimate = (index: number) => {
@@ -213,16 +194,14 @@ function stability(early: Fitted, late: Fitted, lists: Listed[][], method: 'raw'
   let agree = 0
   const earlyValues: number[] = []
   const lateValues: number[] = []
-  for (const list of lists) {
-    for (const entry of list) {
-      const lateCell = lateIndex.get(cellKey(early.counted, entry.cell))
-      if (lateCell === undefined) continue
-      listed++
-      const observed = late.inference.cells[lateCell]!.association
-      if (entry.direction * observed > 0) agree++
-      earlyValues.push(entry.direction * estimate(entry.cell))
-      lateValues.push(entry.direction * observed)
-    }
+  for (const entry of entries) {
+    const lateCell = lateIndex.get(cellKey(early.counted, entry.cell))
+    if (lateCell === undefined) continue
+    listed++
+    const observed = late.inference.cells[lateCell]!.association
+    if (entry.direction * observed > 0) agree++
+    earlyValues.push(entry.direction * estimate(entry.cell))
+    lateValues.push(entry.direction * observed)
   }
 
   let sxy = 0
@@ -243,6 +222,86 @@ function stability(early: Fitted, late: Fitted, lists: Listed[][], method: 'raw'
     meanEarlyEstimate: mean(earlyValues),
     meanLateObserved: mean(lateValues),
     calibrationSlope: sxx > 0 ? sxy / sxx : null,
+  }
+}
+
+/**
+ * Late raw association on the early shrunken estimate per kind of pair, each unordered pair once,
+ * through the origin and weighted by late games, with a sandwich standard error.
+ */
+function slopes(early: Fitted, late: Fitted, minCellGames: number): PublishedValidation['timeSplit']['slopes'] {
+  const lateIndex = new Map<string, number>()
+  late.counted.cells.forEach((_, index) => lateIndex.set(cellKey(late.counted, index), index))
+  const sums = { lane: [] as Array<[number, number, number]>, crossRole: [] as Array<[number, number, number]>, ally: [] as Array<[number, number, number]> }
+  early.counted.cells.forEach((cell, index) => {
+    if (cell.games < minCellGames || !isCanonical(early.counted, cell)) return
+    const lateCell = lateIndex.get(cellKey(early.counted, index))
+    if (lateCell === undefined) return
+    const kind = cell.relation === 'ally' ? 'ally' : early.counted.rows[cell.focal]!.role === early.counted.rows[cell.other]!.role ? 'lane' : 'crossRole'
+    sums[kind].push([late.counted.cells[lateCell]!.games, early.inference.cells[index]!.posterior.mean, late.inference.cells[lateCell]!.association])
+  })
+  const slope = (points: Array<[number, number, number]>): PublishedSlope => {
+    let sxx = 0
+    let sxy = 0
+    for (const [w, x, y] of points) {
+      sxx += w * x * x
+      sxy += w * x * y
+    }
+    if (!(sxx > 0)) return { cells: points.length, slope: null, se: null }
+    const b = sxy / sxx
+    let meat = 0
+    for (const [w, x, y] of points) meat += (w * x * (y - b * x)) ** 2
+    return { cells: points.length, slope: b, se: Math.sqrt(meat) / sxx }
+  }
+  return { lane: slope(sums.lane), crossRole: slope(sums.crossRole), ally: slope(sums.ally) }
+}
+
+function laneSpreadCheck(fitted: Fitted, minCellGames: number): PublishedSpreadCheck {
+  const fitResult = matchupSpreads(fitted.counted, fitted.inference, { minCellGames, minCells: SPREAD_MIN_CELLS, minCoverage: SPREAD_MIN_COVERAGE, laneOnly: true })
+  const estimated = fitResult.spreads.flatMap(s => (s.faced ? [s.faced.posterior] : []))
+  return {
+    champions: estimated.length,
+    meanSpread: mean(estimated.map(p => p.mean)),
+    meanTypical: mean(fitResult.groups.filter(g => g.weighting === 'faced').map(g => g.typical)),
+    meanDataWeight: mean(estimated.map(p => p.dataWeight)),
+  }
+}
+
+function averageSpreadChecks(checks: PublishedSpreadCheck[]): PublishedSpreadCheck {
+  const defined = (values: Array<number | null>) => values.filter((v): v is number => v !== null)
+  return {
+    champions: mean(checks.map(c => c.champions)) ?? 0,
+    meanSpread: mean(defined(checks.map(c => c.meanSpread))),
+    meanTypical: mean(defined(checks.map(c => c.meanTypical))),
+    meanDataWeight: mean(defined(checks.map(c => c.meanDataWeight))),
+  }
+}
+
+function durationVerdictCount(table: MatchTable, options: ValidationOptions, rho: number, winner?: Uint8Array): number {
+  return durationVerdicts(durationContrasts(table, options.durationWindows, rho, winner), options.minCellGames).verdicts.filter(v => v !== null).length
+}
+
+/** The map-side term: how far it moves the expected rate of supported cells and which verdicts it changes. */
+function sideCheck(fitted: Fitted, options: ValidationOptions): PublishedValidation['side'] {
+  const { counted, inference } = fitted
+  const without = inferTable(counted, { priorMinGames: options.priorMinGames, intervalMinGames: Number.POSITIVE_INFINITY, sideAdjust: false })
+  const shifts: number[] = []
+  let verdictChanges = 0
+  counted.cells.forEach((cell, index) => {
+    if (cell.games < options.minCellGames) return
+    shifts.push(Math.abs(inference.cells[index]!.expectedProbability - without.cells[index]!.expectedProbability))
+    if (isCanonical(counted, cell) && inference.cells[index]!.posterior.evidence !== without.cells[index]!.posterior.evidence) verdictChanges++
+  })
+  const share = counted.redWins / counted.games
+  return {
+    redWinShare: share,
+    games: counted.games,
+    z: (share - 0.5) / Math.sqrt(0.25 / counted.games),
+    supportedCells: shifts.length,
+    meanExpectedShift: mean(shifts) ?? 0,
+    maxExpectedShift: Math.max(0, ...shifts),
+    verdictChanges,
+    clearPairsWithoutSide: clearCanonicalCells({ counted, inference: without }, options.minCellGames),
   }
 }
 
@@ -367,7 +426,6 @@ function shortGames(table: MatchTable, fitted: Fitted, options: ValidationOption
 
   const window = [...options.durationWindows].sort((a, b) => a.minSeconds - b.minSeconds)[0]
   const bucketShifts: number[] = []
-  let bucketChanges = 0
   if (window) {
     const all = new Map<string, [number, number]>()
     const cut = new Map<string, [number, number]>()
@@ -395,7 +453,6 @@ function shortGames(table: MatchTable, fitted: Fitted, options: ValidationOption
       const [cn, cw] = cut.get(key) ?? [0, 0]
       if (cn === 0) continue
       bucketShifts.push(Math.abs(cw / cn - w / n))
-      if (clearOf50(wilsonInterval(cw / cn, cn)) !== clearOf50(wilsonInterval(w / n, n))) bucketChanges++
     }
   }
 
@@ -412,7 +469,6 @@ function shortGames(table: MatchTable, fitted: Fitted, options: ValidationOption
       buckets: bucketShifts.length,
       maxShift: bucketShifts.length ? Math.max(...bucketShifts) : null,
       medianShift: median(bucketShifts),
-      bucketsChangingClearOf50: bucketChanges,
     },
   }
 }
@@ -437,28 +493,41 @@ const pp = (value: number | null) => {
   return `${fixed === '-0.0' ? '0.0' : fixed} pp`
 }
 
+const signedSlope = (s: PublishedSlope) => (s.slope === null ? 'n/a' : `${s.slope.toFixed(2)} ± ${(1.96 * s.se!).toFixed(2)}`)
+const hasSignal = (s: PublishedSlope) => s.slope !== null && s.se !== null && s.slope - 1.96 * s.se > 0
+
 export function validateInference(table: MatchTable, options: ValidationOptions): PublishedValidation {
   const observed = fit(table, options)
   const observedScopes = scopes(observed, options.minCellGames)
   const observedBefore = listCheck(observed, buildLists(observed, observedScopes, 'raw', options.listSize), 'raw')
   const observedAfter = listCheck(observed, buildLists(observed, observedScopes, 'shrunk', options.listSize), 'shrunk')
   const observedClear = clearCanonicalCells(observed, options.minCellGames)
+  const observedSpread = laneSpreadCheck(observed, options.minCellGames)
+  const observedDurations = durationVerdictCount(table, options, observed.inference.playerCorrelation)
 
   const permutedBefore: PublishedListCheck[] = []
   const permutedAfter: PublishedListCheck[] = []
   const permutedClear: number[] = []
   const permutedPriors: TableInference['groups'] = []
-  const permutedSignals: PublishedProfileSignal[] = []
+  const permutedSpreads: PublishedSpreadCheck[] = []
+  const permutedDurations: number[] = []
   for (let i = 0; i < options.permutations; i++) {
-    const permuted = fit(table, options, { winner: shuffled(table.winner, seededRandom(hashSeed(options.seed, 1, i))) })
+    const winner = shuffled(table.winner, seededRandom(hashSeed(options.seed, 1, i)))
+    const permuted = fit(table, options, { winner })
     const permutedScopes = scopes(permuted, options.minCellGames)
     permutedBefore.push(listCheck(permuted, buildLists(permuted, permutedScopes, 'raw', options.listSize), 'raw'))
     permutedAfter.push(listCheck(permuted, buildLists(permuted, permutedScopes, 'shrunk', options.listSize), 'shrunk'))
     permutedClear.push(clearCanonicalCells(permuted, options.minCellGames))
     permutedPriors.push(...permuted.inference.groups)
-    permutedSignals.push(profileSignal(permuted, options.minCellGames, options.minSimilarityDimensions))
+    permutedSpreads.push(laneSpreadCheck(permuted, options.minCellGames))
+    permutedDurations.push(durationVerdictCount(table, options, permuted.inference.playerCorrelation, winner))
   }
   const clearCellsMean = mean(permutedClear) ?? 0
+  const clearCellsSe = permutedClear.length > 1
+    ? Math.sqrt(permutedClear.reduce((sum, c) => sum + (c - clearCellsMean) ** 2, 0) / (permutedClear.length - 1) / permutedClear.length)
+    : 0
+  const nullSpread = averageSpreadChecks(permutedSpreads)
+  const nullDurations = mean(permutedDurations) ?? 0
 
   const order = Array.from({ length: table.games }, (_, g) => g).sort((a, b) => table.startMs[a]! - table.startMs[b]! || a - b)
   const splitIndex = Math.floor(table.games / 2)
@@ -475,22 +544,27 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
   const timeBefore = stability(early, late, buildLists(early, earlyScopes, 'raw', options.listSize), 'raw', options.minCellGames)
   const timeRanked = stability(early, late, buildLists(early, earlyScopes, 'ranked', options.listSize), 'ranked', options.minCellGames)
   const timeAfter = stability(early, late, buildLists(early, earlyScopes, 'shrunk', options.listSize), 'shrunk', options.minCellGames)
+  const timeSlopes = slopes(early, late, options.minCellGames)
   const observedPriors = priorSdRange(observed.inference.groups)
-  const observedSignal = profileSignal(observed, options.minCellGames, options.minSimilarityDimensions)
-  const nullSignal = averageSignals(permutedSignals)
   const nullPriors = priorSdRange(permutedPriors)
 
+  const side = sideCheck(observed, options)
   const players = repeatPlayers(table, observed, options)
   const short = shortGames(table, observed, options)
   const extreme = extremes(observed, options.minCellGames)
-  const falseShare = observedClear > 0 ? clearCellsMean / observedClear : null
+  const nullBefore = averageChecks(permutedBefore)
+  const nullAfter = averageChecks(permutedAfter)
+  const noSignal = [hasSignal(timeSlopes.crossRole) ? null : 'cross-role', hasSignal(timeSlopes.ally) ? null : 'ally'].filter(Boolean)
 
   const summary = [
-    `Permuted outcomes (${options.permutations} runs): the raw method still lists ${Math.round(averageChecks(permutedBefore).listedEntries)} best/worst entries (mean |association| ${pp(averageChecks(permutedBefore).meanAbsListed)}), against ${observedBefore.listedEntries} on the real data (${pp(observedBefore.meanAbsListed)}). The shrunken method lists ${averageChecks(permutedAfter).listedEntries.toFixed(1)} entries on average under the null and ${observedAfter.listedEntries} on the real data.`,
-    `Clear pairs (shrunken 95% interval excludes zero, each unordered pair once): ${observedClear} on the real data, ${clearCellsMean.toFixed(1)} on average under permutation (estimated false-discovery share ${pct(falseShare, 1)}).`,
+    `Permuted outcomes (${options.permutations} runs): the raw method still lists ${Math.round(nullBefore.listedPairs)} best/worst pairs (mean |association| ${pp(nullBefore.meanAbsListed)}), against ${observedBefore.listedPairs} on the real data (${pp(observedBefore.meanAbsListed)}). The shrunken method lists ${nullAfter.listedPairs.toFixed(2)} pairs on average under the null and ${observedAfter.listedPairs} on the real data. Each unordered pair counts once.`,
+    `Clear pairs (shrunken 95% interval excludes zero, each unordered pair once): ${observedClear} on the real data, against ${clearCellsMean.toFixed(2)} ± ${clearCellsSe.toFixed(2)} (Monte Carlo SE) per run under permutation, at most ${Math.max(0, ...permutedClear)} in one run.`,
     `Prior SD of true pair associations, averaged over the relation and role-pair groups: ${pp(observedPriors.mean)} on the real data (largest ${pp(observedPriors.max)}, largest 95% upper bound ${pp(observedPriors.maxUpper95)}), against ${pp(nullPriors.mean)} under permutation (largest ${pp(nullPriors.max)}).`,
-    `Time split at ${new Date(splitAtMs).toISOString().slice(0, 10)}: early-half raw extremes keep their sign in ${pct(timeBefore.signAgreement)} of late-half cells (early mean ${pp(timeBefore.meanEarlyEstimate)}, late ${pp(timeBefore.meanLateObserved)}, calibration slope ${timeBefore.calibrationSlope?.toFixed(2) ?? 'n/a'}). Top and bottom shrunken values: ${pct(timeRanked.signAgreement)} keep their sign (early ${pp(timeRanked.meanEarlyEstimate)}, late ${pp(timeRanked.meanLateObserved)}, slope ${timeRanked.calibrationSlope?.toFixed(2) ?? 'n/a'}). Clear shrunken extremes: ${timeAfter.listedCells} listed${timeAfter.listedCells ? `, ${pct(timeAfter.signAgreement)} keep their sign (early ${pp(timeAfter.meanEarlyEstimate)}, late ${pp(timeAfter.meanLateObserved)})` : ''}.`,
-    `Similar champions: ${pct(observedSignal.shareBeyondNoise, 1)} of ${observedSignal.pairs.toLocaleString('en-US')} same-role profile pairs (≥${options.minSimilarityDimensions} shared opponents) differ beyond sampling noise at the 5% level, against ${pct(nullSignal.shareBeyondNoise, 1)} with permuted outcomes (mean excess z ${observedSignal.meanExcessZ?.toFixed(2) ?? 'n/a'} vs ${nullSignal.meanExcessZ?.toFixed(2) ?? 'n/a'}). When these are close, the similarity order is mostly noise.`,
+    `Time split at ${new Date(splitAtMs).toISOString().slice(0, 10)}, each unordered pair once: early-half raw extremes keep their sign in ${pct(timeBefore.signAgreement)} of late-half pairs (early mean ${pp(timeBefore.meanEarlyEstimate)}, late ${pp(timeBefore.meanLateObserved)}). Top and bottom shrunken values: ${pct(timeRanked.signAgreement)} keep their sign (early ${pp(timeRanked.meanEarlyEstimate)}, late ${pp(timeRanked.meanLateObserved)}). Clear shrunken extremes: ${timeAfter.listedCells} listed${timeAfter.listedCells ? `, ${pct(timeAfter.signAgreement)} keep their sign (early ${pp(timeAfter.meanEarlyEstimate)}, late ${pp(timeAfter.meanLateObserved)})` : ''}.`,
+    `Out-of-sample calibration slope of the shrunken estimates (1 = calibrated, 0 = no signal; ±95%): lane ${signedSlope(timeSlopes.lane)} over ${timeSlopes.lane.cells.toLocaleString('en-US')} pairs, cross-role ${signedSlope(timeSlopes.crossRole)} over ${timeSlopes.crossRole.cells.toLocaleString('en-US')}, ally ${signedSlope(timeSlopes.ally)} over ${timeSlopes.ally.cells.toLocaleString('en-US')}. ${noSignal.length ? `${noSignal.join(' and ').replace(/^./, c => c.toUpperCase())} estimates show no out-of-sample signal yet.` : 'Every kind of pair shows some out-of-sample signal.'}`,
+    `Lane blind-pick spread: mean shrunken spread ${pp(observedSpread.meanSpread)} over ${observedSpread.champions} champion-roles on the real data (role typical ${pp(observedSpread.meanTypical)}), against ${pp(nullSpread.meanSpread)} under permuted outcomes (typical ${pp(nullSpread.meanTypical)}). Mean data weight ${observedSpread.meanDataWeight?.toFixed(2) ?? 'n/a'}: the rest comes from the role average.`,
+    `Game-length verdicts after Benjamini-Hochberg control: ${observedDurations} on the real data, against ${nullDurations.toFixed(2)} per run under permutation (at most ${Math.max(0, ...permutedDurations)}).`,
+    `Map side: red won ${pct(side.redWinShare, 1)} of ${side.games.toLocaleString('en-US')} games (z = ${side.z.toFixed(1)}). The side term moves the expected rate of ${side.supportedCells.toLocaleString('en-US')} published pairs by ${pp(side.meanExpectedShift)} on average and at most ${pp(side.maxExpectedShift)}; ${side.verdictChanges} clear/unclear verdicts change (clear pairs: ${side.clearPairsWithoutSide} without it, ${observedClear} with it).`,
     players.available
       ? `Repeated players: ${players.distinctPlayers.toLocaleString('en-US')} distinct players; ${pct(players.shareFromPlayersWith5Plus)} of participant games come from players with 5+ games. Pooled intra-player correlation ${players.playerCorrelation.toFixed(4)}; median champion-role design effect ${players.designEffect?.median.toFixed(2) ?? 'n/a'} (max ${players.designEffect?.max.toFixed(2) ?? 'n/a'}). Win-rate intervals clear of 50%: ${players.rowsClearOf50Naive} independent-games vs ${players.rowsClearOf50Clustered} clustered. Player bootstrap SE / model SE median ${players.bootstrap?.medianSeRatio.toFixed(2) ?? 'n/a'}.`
       : 'Repeated players: no player keys in this dataset, so intervals assume every game has different players.',
@@ -499,20 +573,23 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
   ]
 
   return {
-    version: 1,
+    version: 2,
     seed: options.seed,
     nullSimulation: {
       permutations: options.permutations,
-      description: 'Match winners are shuffled across games, which keeps every draft and player but removes all champion and pair effects. Each run refits baselines, the player correlation and the priors.',
-      observed: { before: observedBefore, after: observedAfter, clearCells: observedClear, priorSd: observedPriors },
+      description: 'Match winners are shuffled across games, which keeps every draft and player but removes all champion and pair effects. Each run refits baselines, the player correlation, the priors and the spread distributions.',
+      observed: { before: observedBefore, after: observedAfter, clearPairs: observedClear, priorSd: observedPriors, durationVerdicts: observedDurations, laneSpread: observedSpread },
       permuted: {
-        before: averageChecks(permutedBefore),
-        after: averageChecks(permutedAfter),
-        clearCellsMean,
-        clearCellsMax: Math.max(0, ...permutedClear),
+        before: nullBefore,
+        after: nullAfter,
+        clearPairsMean: clearCellsMean,
+        clearPairsSe: clearCellsSe,
+        clearPairsMax: Math.max(0, ...permutedClear),
         priorSd: nullPriors,
+        durationVerdictsMean: nullDurations,
+        durationVerdictsMax: Math.max(0, ...permutedDurations),
+        laneSpread: nullSpread,
       },
-      estimatedFalseDiscoveryShare: falseShare,
     },
     timeSplit: {
       splitAt: new Date(splitAtMs).toISOString(),
@@ -522,8 +599,9 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
       before: timeBefore,
       ranked: timeRanked,
       after: timeAfter,
+      slopes: timeSlopes,
     },
-    similarity: { minDimensions: options.minSimilarityDimensions, observed: observedSignal, permuted: nullSignal },
+    side,
     repeatPlayers: players,
     shortGames: short,
     extremes: extreme,

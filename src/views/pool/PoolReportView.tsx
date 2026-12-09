@@ -143,7 +143,7 @@ function RoleSection({ role, report, champion, patch, loadingEvidence, onToggleS
               ))}
             </TableBody>
           </Table>
-          <p className="pool-footnote">Win-rate intervals allow for players who appear in many games. Blind-pick risk is the spread of true lane-matchup results over the opponents the champion faced, shown as the 95% upper bound: the most spread the data cannot rule out. Unresolved means too few opponents have enough games.</p>
+          <p className="pool-footnote">Win-rate intervals allow for players who appear in many games. Blind-pick risk is how much a champion&rsquo;s lane results depend on the opponent: the spread of its true lane-matchup results over the opponents it faced, shrunk toward its role&rsquo;s typical spread, with the 95% interval. Unresolved means too few opponents have enough games.</p>
         </div>
 
         {role.evidence === null ? (
@@ -152,7 +152,7 @@ function RoleSection({ role, report, champion, patch, loadingEvidence, onToggleS
           <>
             <div className="pool-block">
               <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Common {label.toLowerCase()} opponents</h3>
-              <p className="pool-footnote">The {role.commonOpponents.length} most-picked {label.toLowerCase()} champions in the population. Each result is the win rate against the odds baseline, shrunk toward zero for small samples, with its 95% interval. Covered means a pool champion has ≥{report.population.minCellGames} population games against the opponent and is not clearly behind. Behind means every such pool champion is clearly below the baseline. Choose Find answers on an opponent you struggle against to list candidates for it.</p>
+              <p className="pool-footnote">The {role.commonOpponents.length} most-picked {label.toLowerCase()} champions in the population. Each result is the win rate against the expected rate, shrunk toward zero for small samples, with its 95% interval. Covered means the data show that a pool champion is at most {formatPp(report.population.coverageMargin, 0)} behind against this opponent: its whole 95% interval sits above −{formatPp(report.population.coverageMargin, 0)}. Unclear means the pool has ≥{report.population.minCellGames} population games against it, but the interval is too wide to show that. Behind means every such pool champion is clearly below the expected rate. Choose Find answers on an opponent you struggle against to list candidates for it.</p>
               <ul className="pool-opponents">
                 {role.commonOpponents.map((opponent) => (
                   <OpponentCard key={opponent.championId} opponent={opponent} champion={champion} patch={patch} minCellGames={report.population.minCellGames} stated={stated.has(opponent.championId)} onToggleStated={() => onToggleStated(opponent.championId)} />
@@ -162,10 +162,10 @@ function RoleSection({ role, report, champion, patch, loadingEvidence, onToggleS
             <div className="pool-block">
               <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Candidates for the gaps</h3>
               {role.gaps.length === 0 ? (
-                <p className="text-sm text-muted">Your pool has evidence against every common {label.toLowerCase()} opponent listed above. Choose Find answers on an opponent to list candidates for it.</p>
+                <p className="text-sm text-muted">{noGapText(role, label.toLowerCase())}</p>
               ) : (
                 <>
-                  <p className="pool-footnote">For each opponent you chose, or that your pool lacks evidence against or is behind, the {label.toLowerCase()} champions with the most reliable population results against it. They are sorted by the lower end of the 95% interval of the shrunken result; champions clearly behind are left out. These are associations in sampled games, not effects of picking the champion.</p>
+                  <p className="pool-footnote">For each opponent you chose, or that your pool is behind against or has too few games against, the {label.toLowerCase()} champions outside your pool whose shrunken result against it is above zero, with ≥{report.population.minCellGames} population games. They are sorted by that shrunken result, highest first. A positive estimate is not proof: most of these intervals still include zero. These are associations in sampled games, not effects of picking the champion.</p>
                   <div className="pool-gaps">
                     {role.gaps.map((gap) => <GapCard key={gap.opponentChampionId} gap={gap} champion={champion} patch={patch} />)}
                   </div>
@@ -248,7 +248,7 @@ function OpponentCard({ opponent, champion, patch, minCellGames, stated, onToggl
   onToggleStated: () => void
 }) {
   const entry = champion(opponent.championId)
-  // Cells arrive sorted: supported by the shrunken lower bound, then thin cells by games.
+  // Cells arrive sorted: the best answer by the coverage rule first, then thin cells by games.
   const ranked = opponent.cells
   const best = ranked.slice(0, 2)
   return (
@@ -267,6 +267,7 @@ function OpponentCard({ opponent, champion, patch, minCellGames, stated, onToggl
         </Button>
       </span>
       <span className="pool-opponent-evidence ch-num">
+        {opponent.status === 'unclear' ? <span>Best answer so far; the interval is too wide to call it covered.</span> : null}
         {opponent.status === 'unknown' ? 'No pool games against it: matchup unknown'
           : best.map((cell) => {
             const pool = champion(cell.poolChampionId)
@@ -292,7 +293,7 @@ function GapCard({ gap, champion, patch }: { gap: PoolGap; champion: ChampionLoo
         <span className="pool-status" data-status={gap.stated ? 'stated' : gap.status}>{gap.stated ? 'Your choice' : STATUS_LABEL[gap.status]}</span>
       </div>
       {!gap.candidatesLoaded ? <p className="pool-footnote">Loading…</p>
-        : gap.candidates.length === 0 ? <p className="pool-footnote"><Info size={13} aria-hidden="true" /> No champion outside your pool has enough population games against {entry.name}.</p>
+        : gap.candidates.length === 0 ? <p className="pool-footnote"><Info size={13} aria-hidden="true" /> No champion outside your pool has a positive shrunken result against {entry.name} with enough population games.</p>
         : (
           <ol className="pool-candidates">
             {gap.candidates.map((candidate) => <CandidateRow key={candidate.championId} candidate={candidate} opponent={entry.name} champion={champion} patch={patch} />)}
@@ -320,7 +321,15 @@ function CandidateRow({ candidate, opponent, champion, patch }: { candidate: Can
   )
 }
 
-const STATUS_LABEL = { covered: 'Covered', behind: 'Pool behind', thin: 'Thin evidence', unknown: 'Unknown' } as const
+const STATUS_LABEL = { covered: 'Covered', unclear: 'Unclear', behind: 'Pool behind', thin: 'Thin evidence', unknown: 'Unknown' } as const
+
+/** The empty gap list, worded from the opponent statuses so it never claims more than they show. */
+function noGapText(role: RolePoolReport, label: string): string {
+  const covered = role.commonOpponents.filter((opponent) => opponent.status === 'covered').length
+  const unclear = role.commonOpponents.length - covered
+  if (unclear === 0) return `The data show that your pool holds up against every common ${label} opponent listed above. Choose Find answers on an opponent to list candidates for it.`
+  return `No opponent above is a clear gap: your pool is covered against ${covered} of ${role.commonOpponents.length}, and against the other ${unclear} the data cannot yet tell. Choose Find answers on an opponent to list candidates for it.`
+}
 
 const EVIDENCE_LABEL = { above: 'clearly ahead', below: 'clearly behind', unclear: 'interval spans zero' } as const
 
@@ -346,8 +355,8 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 
 function blindPickText(row: PublishedTierRow): string {
   const bp = row.blindPick
-  if (bp.status !== 'estimated' || bp.spread95 === null) return 'blind-pick risk unresolved'
-  return `blind-pick spread ≤ ${formatPp(bp.spread95[1])}`
+  if (bp.status !== 'estimated' || bp.spread === null) return 'blind-pick risk unresolved'
+  return `blind-pick spread ${formatPp(bp.spread)}`
 }
 
 function exclusionText(excluded: PersonalHistory['excluded']): string {

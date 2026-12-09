@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PersonalHistory, Platform, PoolLookupEvent } from '../../domains/champions/personal'
 import { buildPoolReport, type PoolReport, type PoolReportOptions } from '../../domains/champions/pool'
 import {
+  PUBLISHED_CHAMPIONS_VERSION,
   parsePublishedChampionDetail,
   type PublishedChampionDetail,
   type PublishedChampionsIndex,
@@ -94,7 +95,7 @@ export function usePoolReport(history: PersonalHistory | null, index: PublishedC
     Promise.all(ids.map(async (championId): Promise<PublishedChampionDetail> => {
       const response = await fetch(`${base}/${championId}.json`, { signal: controller.signal, headers: { accept: 'application/json' } })
       if (response.status === 404) {
-        return { version: 2, championId, scope: index.meta.scope, minCellGames: index.meta.thresholds.minCellGames, roles: [] }
+        return { version: PUBLISHED_CHAMPIONS_VERSION, championId, scope: index.meta.scope, minCellGames: index.meta.thresholds.minCellGames, roles: [] }
       }
       if (!response.ok) throw new Error(`Champion evidence ${championId} failed with HTTP ${response.status}.`)
       return parsePublishedChampionDetail(await response.json(), championId)

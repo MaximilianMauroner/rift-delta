@@ -4,6 +4,7 @@ import type {
   DurationResult,
   DurationWindow,
   MatchupSpread,
+  MatchupSpreadGroup,
   Role,
   RoleInteraction,
   Scope,
@@ -26,7 +27,7 @@ export interface PublishedChampionCatalogEntry {
   ddragonId: string
 }
 
-export const PUBLISHED_CHAMPIONS_VERSION = 2
+export const PUBLISHED_CHAMPIONS_VERSION = 3
 
 export interface PublishedArchiveStats {
   filesScanned: number
@@ -75,14 +76,14 @@ export interface PublishedSamplingFrame {
 }
 
 export interface PublishedMethodNotes {
-  version: 'rift-delta-champions-2'
+  version: 'rift-delta-champions-3'
   winRate: string
   pickShare: string
+  presence: string
   association: string
   shrinkage: string
   clustering: string
   blindPick: string
-  similarity: string
   damage: string
   duration: string
   durationWindows: DurationWindow[]
@@ -90,31 +91,58 @@ export interface PublishedMethodNotes {
 
 /** Before/after numbers for one list-building method. */
 export interface PublishedListCheck {
-  /** Listed best/worst entries across all champion scopes. */
-  listedEntries: number
+  /** Distinct unordered pairs listed as best or worst across all champion scopes. */
+  listedPairs: number
   /** Scopes (champion-role × enemy-lane or ally) with at least one listed entry. */
   scopesWithEntries: number
-  /** Mean |association| of listed entries, in fractions (raw for "before", shrunken for "after"). */
+  /** Mean |association| of the listed pairs, in fractions (raw for "before", shrunken for "after"). */
   meanAbsListed: number | null
 }
 
+/** Shrunken lane spreads (faced mix) over the estimated champion-roles. */
+export interface PublishedSpreadCheck {
+  champions: number
+  meanSpread: number | null
+  /** Mean over roles of the fitted typical spread. */
+  meanTypical: number | null
+  meanDataWeight: number | null
+}
+
+/** Late raw association regressed on the early shrunken estimate, through the origin, weighted by late games. */
+export interface PublishedSlope {
+  cells: number
+  slope: number | null
+  /** Sandwich standard error of the slope. */
+  se: number | null
+}
+
 export interface PublishedValidation {
-  version: 1
+  version: 2
   seed: number
   nullSimulation: {
     permutations: number
     description: string
-    observed: { before: PublishedListCheck; after: PublishedListCheck; clearCells: number; priorSd: PublishedPriorSdRange }
+    observed: {
+      before: PublishedListCheck
+      after: PublishedListCheck
+      clearPairs: number
+      priorSd: PublishedPriorSdRange
+      durationVerdicts: number
+      laneSpread: PublishedSpreadCheck
+    }
     permuted: {
       before: PublishedListCheck
       after: PublishedListCheck
-      clearCellsMean: number
-      clearCellsMax: number
+      clearPairsMean: number
+      /** Monte Carlo standard error of clearPairsMean. */
+      clearPairsSe: number
+      clearPairsMax: number
       /** Over all runs and role-pair groups. */
       priorSd: PublishedPriorSdRange
+      durationVerdictsMean: number
+      durationVerdictsMax: number
+      laneSpread: PublishedSpreadCheck
     }
-    /** Mean permuted clear cells over observed clear cells: an empirical false-discovery estimate. */
-    estimatedFalseDiscoveryShare: number | null
   }
   timeSplit: {
     splitAt: string
@@ -127,13 +155,21 @@ export interface PublishedValidation {
     ranked: PublishedStabilityCheck
     /** Shrunken values whose 95% interval excludes zero (what the UI lists). */
     after: PublishedStabilityCheck
+    /** Calibration slope of the shrunken estimates by kind of pair, each unordered pair once. */
+    slopes: { lane: PublishedSlope; crossRole: PublishedSlope; ally: PublishedSlope }
   }
-  /** Whether same-role enemy-matchup profiles differ beyond sampling noise (the similarity signal). */
-  similarity: {
-    minDimensions: number
-    observed: PublishedProfileSignal
-    /** Averaged over the permutation runs. */
-    permuted: PublishedProfileSignal
+  /** The map-side term in the pair baseline and how much it moves the published cells. */
+  side: {
+    redWinShare: number
+    games: number
+    /** z of the red-side share against 50%, one result per game. */
+    z: number
+    supportedCells: number
+    meanExpectedShift: number
+    maxExpectedShift: number
+    /** Supported cells whose clear/unclear verdict differs without the side term. */
+    verdictChanges: number
+    clearPairsWithoutSide: number
   }
   repeatPlayers: {
     available: boolean
@@ -160,7 +196,7 @@ export interface PublishedValidation {
     maxWinRateShift: number | null
     medianWinRateShift: number | null
     rowsChangingClearOf50: number
-    shortestBucket: { label: string; buckets: number; maxShift: number | null; medianShift: number | null; bucketsChangingClearOf50: number }
+    shortestBucket: { label: string; buckets: number; maxShift: number | null; medianShift: number | null }
   }
   extremes: {
     supportedCells: number
@@ -169,15 +205,6 @@ export interface PublishedValidation {
     medianGamesTop200Shrunk: number | null
   }
   summary: string[]
-}
-
-export interface PublishedProfileSignal {
-  /** Same-role pairs with at least minDimensions shared opponents. */
-  pairs: number
-  /** Mean of (Σ w d² − k)/√(2k); about 0 when profiles differ only by noise. */
-  meanExcessZ: number | null
-  /** Share of pairs whose profile difference exceeds noise at the one-sided 5% level. */
-  shareBeyondNoise: number | null
 }
 
 /** Posterior-mean prior SD τ across the relation and role-pair groups. */
@@ -189,7 +216,7 @@ export interface PublishedPriorSdRange {
 }
 
 export interface PublishedStabilityCheck {
-  /** Early-half listed cells that also appear in the late half. */
+  /** Early-half listed pairs (each unordered pair once) that also appear in the late half. */
   listedCells: number
   /** Share whose late-half raw association has the listed sign. */
   signAgreement: number | null
@@ -202,7 +229,7 @@ export interface PublishedStabilityCheck {
 }
 
 export interface PublishedCohortMeta {
-  version: 2
+  version: 3
   generatedAt: string
   source: {
     kind: 'riot' | 'synthetic' | 'other-recorded'
@@ -218,7 +245,6 @@ export interface PublishedCohortMeta {
   thresholds: {
     minRoleGames: number
     minCellGames: number
-    minSimilarityDimensions: number
     priorMinGames: number
     concentrationThreshold: number
   }
@@ -226,18 +252,28 @@ export interface PublishedCohortMeta {
   coverage: ChampionAnalysis['coverage']
   /** Pooled intra-player correlation of results on the same champion-role. */
   playerCorrelation: number
+  /** Map side in the pair baseline. */
+  side: ChampionAnalysis['side']
   validation: PublishedValidation | null
 }
 
 /**
- * Blind-pick risk: game-weighted SD of true lane-matchup associations over the lane
- * opponents this champion faced (counter-picks included at their observed rate).
+ * Blind-pick risk: the shrunken SD of true lane-matchup associations over the lane opponents this
+ * champion faced (the faced mix; counter-picks count at their observed rate). The meta-mix value
+ * weighs the same opponents by their pick count.
  */
 export interface PublishedBlindPickSummary {
   estimand: 'lane-matchup-spread'
+  weighting: 'faced'
   status: 'estimated' | 'unresolved'
+  /** Posterior mean of the spread; rank by it. */
   spread: number | null
+  /** Central 95% posterior interval (2.5% and 97.5% points). */
   spread95: [number, number] | null
+  metaSpread: number | null
+  metaSpread95: [number, number] | null
+  /** 0 means the role average alone, 1 means this champion's games alone. */
+  dataWeight: number | null
   opponents: number
   includedGames: number
   coverage: number
@@ -268,6 +304,11 @@ export interface PublishedTierRow {
   designEffect: number
   effectiveGames: number
   pickShare: number
+  /** Share of games with the champion picked in any role. */
+  pickRate: number
+  /** Share of games with a ban list where either team banned the champion; null without ban lists. */
+  banRate: number | null
+  /** Picked in any role or banned, over games with a ban list; the pick rate when there are no ban lists. */
   presence: number
   supported: boolean
   blindPick: PublishedBlindPickSummary
@@ -285,10 +326,12 @@ export interface PublishedRoleSummary {
     cumulativeShare: number | null
   }
   roleInteractions: RoleInteraction[]
+  /** The fitted distribution of lane spreads in this role; null when no champion is estimated. */
+  laneSpread: Omit<MatchupSpreadGroup, 'role' | 'otherRole'> | null
 }
 
 export interface PublishedChampionsIndex {
-  version: 2
+  version: 3
   meta: PublishedCohortMeta
   champions: Record<string, PublishedChampionCatalogEntry>
   roles: PublishedRoleSummary[]
@@ -327,30 +370,6 @@ export interface PublishedInsufficientCell {
   wilson95: [number, number] | null
 }
 
-/** A shared opponent where both champions' shrunken intervals exclude zero in the same direction. */
-export interface PublishedSharedMatchupHighlight {
-  otherRole: Role
-  otherChampionId: number
-  /** Shrunken associations. */
-  focalAssociation: number
-  similarAssociation: number
-}
-
-export interface PublishedSimilarChampion {
-  championId: number
-  commonOpponentDimensions: number
-  /** Precision-weighted, noise-corrected RMS difference of the true association profiles (0 when within noise). */
-  noiseCorrectedDistance: number
-  /** One-sided 95% upper bound of that distance. Lists rank by it, smallest first. */
-  distanceUpper95: number
-  /** Raw RMS difference of observed associations (includes noise). */
-  associationRmse: number
-  centeredCorrelation: number | null
-  sharedTough: PublishedSharedMatchupHighlight[]
-  sharedFavorable: PublishedSharedMatchupHighlight[]
-  reason: string
-}
-
 export type PublishedMatchupSpread = Omit<MatchupSpread, 'role' | 'championId'>
 
 export interface PublishedChampionRoleDetailRaw {
@@ -362,13 +381,12 @@ export interface PublishedChampionRoleDetailRaw {
   allyInsufficient: PublishedInsufficientCellTuple[]
   /** One entry per enemy role faced; the lane entry is the blind-pick estimand. */
   matchupSpread: PublishedMatchupSpread[]
-  similarChampions: PublishedSimilarChampion[]
   durationResults: DurationResult[]
   damage: DamageComposition | null
 }
 
 export interface PublishedChampionDetailRaw {
-  version: 2
+  version: 3
   championId: number
   scope: Scope
   minCellGames: number
@@ -383,13 +401,12 @@ export interface PublishedChampionRoleDetail {
   allySupported: PublishedSupportedCell[]
   allyInsufficient: PublishedInsufficientCell[]
   matchupSpread: PublishedMatchupSpread[]
-  similarChampions: PublishedSimilarChampion[]
   durationResults: DurationResult[]
   damage: DamageComposition | null
 }
 
 export interface PublishedChampionDetail {
-  version: 2
+  version: 3
   championId: number
   scope: Scope
   minCellGames: number

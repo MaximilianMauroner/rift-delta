@@ -8,7 +8,6 @@ import type { ChampionMatch, Role } from '../types.ts'
  */
 
 export const Z95 = 1.959963984540054
-export const ONE_SIDED_Z95 = 1.6448536269514722
 export const ROLE_ORDER: readonly Role[] = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
 const ROLE_INDEX: Record<Role, number> = { TOP: 0, JUNGLE: 1, MIDDLE: 2, BOTTOM: 3, UTILITY: 4 }
 const MAX_CHAMPION_ID = 1_000_000
@@ -26,13 +25,38 @@ export function wilsonInterval(p: number, n: number): [number, number] {
   return [Math.max(0, center - radius), Math.min(1, center + radius)]
 }
 
-/** Jeffreys-smoothed odds combination of two marginal records. Enemy odds divide; ally odds multiply. */
-function oddsBaseline(a: { wins: number; games: number }, b: { wins: number; games: number }, relation: Relation): number {
-  const p = (a.wins + 0.5) / (a.games + 1)
-  const q = (b.wins + 0.5) / (b.games + 1)
-  const positive = relation === 'enemy' ? p * (1 - q) : p * q
-  const negative = relation === 'enemy' ? (1 - p) * q : (1 - p) * (1 - q)
-  return positive / (positive + negative)
+const logit = (p: number) => Math.log(p / (1 - p))
+const sigmoid = (x: number) => 1 / (1 + Math.exp(-x))
+
+/**
+ * Side-neutral log-odds strength α of a marginal record: the value with
+ * red · σ(α + δ) + (1 − red) · σ(α − δ) = p, where red is the record's share of red-side games and δ
+ * the red-side log-odds. p is Jeffreys-smoothed, (wins + 0.5)/(games + 1). δ = 0 gives logit(p).
+ */
+function sideNeutralStrength(record: { wins: number; games: number; redGames: number }, delta: number): number {
+  const p = (record.wins + 0.5) / (record.games + 1)
+  const red = record.redGames / record.games
+  let alpha = logit(p) - delta * (2 * red - 1)
+  for (let i = 0; i < 4; i++) {
+    const up = sigmoid(alpha + delta)
+    const down = sigmoid(alpha - delta)
+    const slope = red * up * (1 - up) + (1 - red) * down * (1 - down)
+    alpha -= (red * up + (1 - red) * down - p) / slope
+  }
+  return alpha
+}
+
+/**
+ * Odds baseline of a pair cell with a map-side term: enemy strengths subtract and ally strengths add
+ * on the log-odds scale, and the cell's own side mix adds ±δ. With δ = 0 this is the plain odds
+ * combination p(1−q)/(p(1−q) + (1−p)q) for enemies and pq/(pq + (1−p)(1−q)) for allies.
+ */
+function sideBaseline(focal: RowCount, other: RowCount, cell: CellCount, delta: number): number {
+  const a = sideNeutralStrength(focal, delta)
+  const b = sideNeutralStrength(other, delta)
+  const x = cell.relation === 'enemy' ? a - b : a + b
+  const red = cell.focalRedGames / cell.games
+  return red * sigmoid(x + delta) + (1 - red) * sigmoid(x - delta)
 }
 
 /** Deterministic 32-bit PRNG (mulberry32). */
@@ -162,10 +186,13 @@ export interface RowCount {
   wins: number
   /** Distinct player clusters (keyless slots count as singletons). */
   clusters: number
-  /** Sums over player clusters c of n_c², w_c², n_c·w_c. */
+  /** Sums over player clusters c of n_c², n_c³, w_c², n_c·w_c. */
   sumN2: number
+  sumN3: number
   sumW2: number
   sumNW: number
+  /** Games on the red side (team 200). */
+  redGames: number
 }
 
 export interface CellCount {
@@ -176,11 +203,16 @@ export interface CellCount {
   wins: number
   /** Sum over focal-player clusters of n_c² within this cell. */
   focalSumN2: number
+  /** Games with the focal champion on the red side (team 200). */
+  focalRedGames: number
   /** Index of the same games seen from the other champion. */
   reverse: number
 }
 
 export interface CountedTable {
+  /** Included games and how many of them the red side (team 200) won. */
+  games: number
+  redWins: number
   rows: RowCount[]
   cells: CellCount[]
   /** Per enemy cell incidence, sorted by (cell, focal player): packed (cell * P + player) * 2 + won. */
@@ -223,12 +255,16 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
   const rowIncidence = new GrowableFloat64()
   const cellIncidence = new GrowableFloat64()
 
+  let games = 0
+  let redWins = 0
   const slotRow = new Int32Array(10)
   const slotPlayer = new Float64Array(10)
   const slotWon = new Uint8Array(10)
 
   for (let g = 0; g < table.games; g++) {
     if (include && !include[g]) continue
+    games++
+    redWins += winner[g]!
     const base = g * 10
     for (let i = 0; i < 10; i++) {
       const s = base + i
@@ -242,7 +278,7 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
       if (row === undefined) {
         row = rows.length
         rowIndex.set(key, row)
-        rows.push({ role: ROLE_ORDER[r]!, championId: table.champion[s]!, games: 0, wins: 0, clusters: 0, sumN2: 0, sumW2: 0, sumNW: 0 })
+        rows.push({ role: ROLE_ORDER[r]!, championId: table.champion[s]!, games: 0, wins: 0, clusters: 0, sumN2: 0, sumN3: 0, sumW2: 0, sumNW: 0, redGames: 0 })
       }
       const won = table.team[s] === winner[g] ? 1 : 0
       const p = table.player[s]!
@@ -251,6 +287,7 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
       slotWon[i] = won
       rows[row]!.games++
       rows[row]!.wins += won
+      rows[row]!.redGames += table.team[s]!
       rowIncidence.push((row * playerSpace + slotPlayer[i]!) * 2 + won)
     }
     for (let i = 0; i < 10; i++) {
@@ -266,11 +303,12 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
         if (cell === undefined) {
           cell = cells.length
           cellIndex.set(key, cell)
-          cells.push({ relation: relation === ENEMY ? 'enemy' : 'ally', focal, other, games: 0, wins: 0, focalSumN2: 0, reverse: -1 })
+          cells.push({ relation: relation === ENEMY ? 'enemy' : 'ally', focal, other, games: 0, wins: 0, focalSumN2: 0, focalRedGames: 0, reverse: -1 })
         }
         const c = cells[cell]!
         c.games++
         c.wins += slotWon[i]!
+        c.focalRedGames += table.team[base + i]!
         cellIncidence.push((cell * playerSpace + slotPlayer[i]!) * 2 + slotWon[i]!)
       }
     }
@@ -290,6 +328,7 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
     const row = rows[Math.floor(group / playerSpace)]!
     row.clusters++
     row.sumN2 += n * n
+    row.sumN3 += n * n * n
     row.sumW2 += w * w
     row.sumNW += n * w
   }
@@ -322,7 +361,7 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
     cells[index]!.reverse = reverse
   }
 
-  return { rows, cells, enemyIncidence: enemyKeys.data.slice(0, enemyKeys.length), playerSpace }
+  return { games, redWins, rows, cells, enemyIncidence: enemyKeys.data.slice(0, enemyKeys.length), playerSpace }
 }
 
 // ---------------------------------------------------------------------------
@@ -330,29 +369,47 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
 
 /**
  * Pooled intra-player correlation of results on the same champion-role (moment estimator).
- * For a cluster of n_c games, Var(w_c) = n_c p(1-p)[1 + (n_c - 1)ρ]. Summing the centred
- * squares over clusters and correcting for the estimated row mean gives
- * E[S_r] = q_r[(n_r - 1) + ρ(M_r - n_r)(1 - 1/n_r)], with M_r = Σ n_c².
+ * For a cluster of n_c games, Var(w_c) = n_c σ²[1 + (n_c − 1)ρ]. The centred squares
+ * S_r = Σ_c (w_c − n_c p̂)² around the estimated row mean have the exact expectation
+ * E[S_r] = σ²_r[(n − M/n) + ρ(M − n − 2(T − M)/n + M(M − n)/n²)], with M = Σ n_c² and T = Σ n_c³.
+ * The plug-in q = p̂(1 − p̂) has E[q] = σ²[1 − (n + ρ(M − n))/n²], so σ²_r = q/(that factor);
+ * because that factor depends on ρ, the pooled equation is solved by fixed-point iteration.
  */
 export function pooledPlayerCorrelation(rows: readonly RowCount[]): number {
-  let numerator = 0
-  let denominator = 0
-  for (const row of rows) {
+  const usable = rows.flatMap(row => {
     const n = row.games
-    if (n < 2 || row.sumN2 === n) continue
+    if (n < 2 || row.sumN2 === n) return []
     const p = row.wins / n
     const q = p * (1 - p)
-    if (q === 0) continue
-    const centred = row.sumW2 - 2 * p * row.sumNW + p * p * row.sumN2
-    numerator += centred - q * (n - 1)
-    denominator += q * (row.sumN2 - n) * (1 - 1 / n)
+    if (q === 0) return []
+    const m = row.sumN2
+    return [{
+      n,
+      m,
+      q,
+      centred: row.sumW2 - 2 * p * row.sumNW + p * p * m,
+      a: n - m / n,
+      b: m - n - 2 * (row.sumN3 - m) / n + m * (m - n) / (n * n),
+    }]
+  })
+  let rho = 0
+  for (let iteration = 0; iteration < 100; iteration++) {
+    let numerator = 0
+    let denominator = 0
+    for (const r of usable) {
+      const sigma2 = r.q / (1 - (r.n + rho * (r.m - r.n)) / (r.n * r.n))
+      numerator += r.centred - sigma2 * r.a
+      denominator += sigma2 * r.b
+    }
+    const next = denominator > 0 ? Math.min(0.5, Math.max(0, numerator / denominator)) : 0
+    if (Math.abs(next - rho) < 1e-12) return next
+    rho = next
   }
-  if (denominator <= 0) return 0
-  return Math.min(0.5, Math.max(0, numerator / denominator))
+  return rho
 }
 
 /** Kish design effect for one clustering dimension: 1 + ρ(m − 1), m = Σ n_c² / n. */
-function kishDesignEffect(rho: number, sumN2: number, games: number): number {
+export function kishDesignEffect(rho: number, sumN2: number, games: number): number {
   if (games <= 0) return 1
   return 1 + rho * Math.max(0, sumN2 / games - 1)
 }
@@ -469,7 +526,7 @@ export function fitPriorSd(observations: readonly Observation[]): PriorSdPosteri
 }
 
 /** Standard normal CDF (Abramowitz-Stegun 26.2.17, absolute error < 7.5e-8). */
-function normalCdf(z: number): number {
+export function normalCdf(z: number): number {
   const t = 1 / (1 + 0.2316419 * Math.abs(z))
   const tail = Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI)
     * t * (0.319381530 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))))
@@ -589,12 +646,6 @@ export interface CellInference {
    * games and co-varies with the cell rate, so this is (1 − leverage) · rateVariance.
    */
   samplingVariance: number
-  /**
-   * Variance of d when it is compared with another champion's association against the same
-   * opponent. Both subtract the same noisy opponent marginal, which cancels the opponent-side
-   * leverage, so only the focal share applies: (1 − n/n_focal) · rateVariance.
-   */
-  profileVariance: number
   posterior: Posterior
 }
 
@@ -619,10 +670,20 @@ export interface InferenceOptions {
   intervalMinGames: number
   /** When false, cell variances assume independent games (sensitivity runs). */
   clusterAdjust?: boolean
+  /** When false, the baseline has no map-side term (sensitivity runs). */
+  sideAdjust?: boolean
+}
+
+export interface SideEffect {
+  /** Share of included games the red side (team 200) won, Jeffreys-smoothed. */
+  redWinShare: number
+  /** Red-side log-odds δ = logit(redWinShare) used in the baseline; 0 when the side term is off. */
+  logOdds: number
 }
 
 export interface TableInference {
   playerCorrelation: number
+  side: SideEffect
   rows: ClusteredRate[]
   cells: CellInference[]
   groups: GroupPrior[]
@@ -647,11 +708,13 @@ export function inferTable(counted: CountedTable, options: InferenceOptions): Ta
   const clusterAdjust = options.clusterAdjust ?? true
   const rho = clusterAdjust ? pooledPlayerCorrelation(counted.rows) : 0
   const rows = counted.rows.map(row => clusteredRate(clusterAdjust ? row : { ...row, clusters: row.games, sumN2: row.games, sumW2: row.wins, sumNW: row.wins }, rho))
+  const redWinShare = (counted.redWins + 0.5) / (counted.games + 1)
+  const side: SideEffect = { redWinShare, logOdds: options.sideAdjust ?? true ? logit(redWinShare) : 0 }
 
   const base = counted.cells.map(cell => {
     const focalRow = counted.rows[cell.focal]!
     const otherRow = counted.rows[cell.other]!
-    const expected = oddsBaseline(focalRow, otherRow, cell.relation)
+    const expected = sideBaseline(focalRow, otherRow, cell, side.logOdds)
     const association = cell.wins / cell.games - expected
     const reverse = counted.cells[cell.reverse]!
     const designEffect = clusterAdjust
@@ -666,7 +729,6 @@ export function inferTable(counted: CountedTable, options: InferenceOptions): Ta
       rateVariance,
       leverage,
       samplingVariance: rateVariance * (1 - leverage),
-      profileVariance: rateVariance * (1 - Math.min(MAX_LEVERAGE, cell.games / focalRow.games)),
     }
   })
   const observation = (index: number): Observation => {
@@ -731,310 +793,5 @@ export function inferTable(counted: CountedTable, options: InferenceOptions): Ta
     cells[cell.reverse] = { ...reverse, posterior: mirrored }
   })
 
-  return { playerCorrelation: rho, rows, cells, groups }
-}
-
-// ---------------------------------------------------------------------------
-// Enemy-matchup profiles (similarity)
-
-export interface ProfileDimension {
-  association: number
-  /** Focal-side profile variance (see CellInference.profileVariance). */
-  variance: number
-}
-
-/** Per champion-role row index: its enemy cells with ≥ minGames games, keyed by opponent row index. */
-export function enemyProfiles(counted: CountedTable, inference: TableInference, minGames: number): Map<number, Map<number, ProfileDimension>> {
-  const profiles = new Map<number, Map<number, ProfileDimension>>()
-  counted.cells.forEach((cell, index) => {
-    if (cell.relation !== 'enemy' || cell.games < minGames) return
-    let profile = profiles.get(cell.focal)
-    if (!profile) {
-      profile = new Map()
-      profiles.set(cell.focal, profile)
-    }
-    const inferred = inference.cells[index]!
-    profile.set(cell.other, { association: inferred.association, variance: inferred.profileVariance })
-  })
-  return profiles
-}
-
-export interface ProfileComparison {
-  commonOpponents: number
-  rmse: number | null
-  correlation: number | null
-  /** (Σ w d² − k) / Σ w with w = 1/(v_A + v_B): unbiased for the weighted mean squared true difference. */
-  noiseCorrectedMsd: number | null
-  /**
-   * One-sided 95% upper bound of the true weighted mean squared difference. Each w·d² is
-   * noncentral χ²₁, so Var(Σ w d²) ≈ 2k + 4·excess with excess = max(0, Σ w d² − k). The excess
-   * is floored at zero (a power-constrained limit): a pair whose differences fall below the noise
-   * level gets the bound its shared data can resolve, not a smaller one drawn from noise.
-   */
-  msdUpper95: number | null
-  /** (Σ w d² − k) / √(2k): about N(0, 1) when the two true profiles are equal. */
-  excessZ: number | null
-}
-
-export function compareProfiles(
-  first: ReadonlyMap<number, ProfileDimension> | undefined,
-  second: ReadonlyMap<number, ProfileDimension> | undefined,
-): ProfileComparison {
-  let common = 0
-  let sumSqDiff = 0
-  let sumA = 0
-  let sumB = 0
-  let sumAA = 0
-  let sumBB = 0
-  let sumAB = 0
-  let weightedSq = 0
-  let weightSum = 0
-  if (first && second) {
-    const [small, large] = first.size <= second.size ? [first, second] : [second, first]
-    for (const [opponent, x] of small) {
-      const y = large.get(opponent)
-      if (y === undefined) continue
-      common++
-      const diff = x.association - y.association
-      sumSqDiff += diff * diff
-      sumA += x.association
-      sumB += y.association
-      sumAA += x.association * x.association
-      sumBB += y.association * y.association
-      sumAB += x.association * y.association
-      const weight = 1 / (x.variance + y.variance)
-      weightedSq += weight * diff * diff
-      weightSum += weight
-    }
-  }
-  if (common < 2) return { commonOpponents: common, rmse: null, correlation: null, noiseCorrectedMsd: null, msdUpper95: null, excessZ: null }
-  const meanA = sumA / common
-  const meanB = sumB / common
-  const varA = Math.max(0, sumAA - common * meanA * meanA)
-  const varB = Math.max(0, sumBB - common * meanB * meanB)
-  const denominator = Math.sqrt(varA * varB)
-  const finite = Number.isFinite(weightSum) && weightSum > 0
-  return {
-    commonOpponents: common,
-    rmse: Math.sqrt(sumSqDiff / common),
-    correlation: denominator > 1e-15 ? Math.max(-1, Math.min(1, (sumAB - common * meanA * meanB) / denominator)) : null,
-    noiseCorrectedMsd: finite ? (weightedSq - common) / weightSum : null,
-    msdUpper95: finite
-      ? (Math.max(0, weightedSq - common) + ONE_SIDED_Z95 * Math.sqrt(2 * common + 4 * Math.max(0, weightedSq - common))) / weightSum
-      : null,
-    excessZ: finite ? (weightedSq - common) / Math.sqrt(2 * common) : null,
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Matchup spread (blind-pick estimand)
-
-export interface MatchupSpread {
-  focal: number
-  otherRole: Role
-  status: 'estimated' | 'unresolved'
-  /** Game-weighted SD of true matchup associations across the included opponents. */
-  spread: number | null
-  spread95: [number, number] | null
-  includedCells: number
-  includedGames: number
-  candidateGames: number
-  coverage: number
-  unresolvedReason: string | null
-}
-
-export interface SpreadOptions {
-  minCellGames: number
-  minCells: number
-  minCoverage: number
-  replicates: number
-  seed: number
-}
-
-interface SpreadCell {
-  games: number
-  wins: number
-  expected: number
-  designEffect: number
-}
-
-/**
- * Weighted variance of true associations with a_i = n_i / N over included cells:
- * Ŝ² = Σ a_i (d_i − d̄)² − Σ a_i (1 − a_i) v_i, with v_i = p_i(1 − p_i)/(n_i − 1) · deff_i.
- */
-export function spreadEstimate(cells: readonly SpreadCell[]): number | null {
-  return spreadOf(
-    cells.map(c => c.games),
-    cells.map(c => c.wins),
-    cells.map(c => c.expected),
-    cells.map(c => c.designEffect),
-  )
-}
-
-/** spreadEstimate over parallel arrays; cells with fewer than 2 games drop out. */
-function spreadOf(
-  games: ArrayLike<number>,
-  wins: ArrayLike<number>,
-  expected: ArrayLike<number>,
-  designEffect: ArrayLike<number>,
-): number | null {
-  let total = 0
-  let usable = 0
-  for (let i = 0; i < games.length; i++) {
-    if (games[i]! < 2) continue
-    total += games[i]!
-    usable++
-  }
-  if (usable < 2) return null
-  let mean = 0
-  for (let i = 0; i < games.length; i++) {
-    if (games[i]! >= 2) mean += (games[i]! / total) * (wins[i]! / games[i]! - expected[i]!)
-  }
-  let observed = 0
-  let noise = 0
-  for (let i = 0; i < games.length; i++) {
-    const n = games[i]!
-    if (n < 2) continue
-    const a = n / total
-    const p = wins[i]! / n
-    observed += a * (p - expected[i]! - mean) ** 2
-    noise += a * (1 - a) * p * (1 - p) / (n - 1) * designEffect[i]!
-  }
-  return observed - noise
-}
-
-/** One cluster-bootstrap replicate: draw clusters with replacement and tally games and wins per cell. */
-function resampleClusters(offsets: Int32Array, entries: Int32Array, games: Int32Array, wins: Int32Array, random: () => number): void {
-  games.fill(0)
-  wins.fill(0)
-  const count = offsets.length - 1
-  for (let c = 0; c < count; c++) {
-    const pick = Math.floor(random() * count)
-    const end = offsets[pick + 1]!
-    for (let e = offsets[pick]!; e < end; e++) {
-      const entry = entries[e]!
-      const local = entry >> 1
-      games[local] = games[local]! + 1
-      wins[local] = wins[local]! + (entry & 1)
-    }
-  }
-}
-
-function quantile(sorted: readonly number[], q: number): number {
-  const position = (sorted.length - 1) * q
-  const lower = Math.floor(position)
-  const upper = Math.ceil(position)
-  return sorted[lower]! + (sorted[upper]! - sorted[lower]!) * (position - lower)
-}
-
-/**
- * Per champion-role and enemy role: the opponent distribution is the opponents this champion
- * faced in that role, weighted by games, restricted to cells with ≥ minCellGames. Uncertainty
- * comes from a bootstrap that resamples this champion's players (clusters). In the bootstrap
- * world the true spread is the observed, uncorrected spread, so replicates sit higher by about
- * the noise term. The interval therefore shifts the percentiles of Ŝ²* by their mean minus Ŝ².
- */
-export function matchupSpreads(counted: CountedTable, inference: TableInference, options: SpreadOptions): MatchupSpread[] {
-  const { cells, rows } = counted
-  const candidate = new Map<string, number>()
-  const included = new Map<string, number[]>()
-  cells.forEach((cell, index) => {
-    if (cell.relation !== 'enemy') return
-    const key = `${cell.focal}|${rows[cell.other]!.role}`
-    candidate.set(key, (candidate.get(key) ?? 0) + cell.games)
-    if (cell.games >= options.minCellGames) {
-      let list = included.get(key)
-      if (!list) {
-        list = []
-        included.set(key, list)
-      }
-      list.push(index)
-    }
-  })
-
-  // Group the sorted enemy incidences into this champion's player clusters, per enemy role.
-  const localIndex = new Map<number, number>()
-  for (const list of included.values()) list.forEach((cellIndex, i) => localIndex.set(cellIndex, i))
-  const clusters = new Map<string, Map<number, number[]>>()
-  const incidence = counted.enemyIncidence
-  for (let k = 0; k < incidence.length; k++) {
-    const packed = incidence[k]!
-    const won = packed % 2
-    const group = (packed - won) / 2
-    const player = group % counted.playerSpace
-    const cellIndex = (group - player) / counted.playerSpace
-    const local = localIndex.get(cellIndex)
-    if (local === undefined) continue
-    const cell = cells[cellIndex]!
-    const key = `${cell.focal}|${rows[cell.other]!.role}`
-    let byPlayer = clusters.get(key)
-    if (!byPlayer) {
-      byPlayer = new Map()
-      clusters.set(key, byPlayer)
-    }
-    let games = byPlayer.get(player)
-    if (!games) {
-      games = []
-      byPlayer.set(player, games)
-    }
-    games.push(local * 2 + won)
-  }
-
-  const results: MatchupSpread[] = []
-  rows.forEach((row, focal) => {
-    for (const otherRole of ROLE_ORDER) {
-      const key = `${focal}|${otherRole}`
-      const candidateGames = candidate.get(key) ?? 0
-      if (candidateGames === 0) continue
-      const members = included.get(key) ?? []
-      const includedGames = members.reduce((sum, i) => sum + cells[i]!.games, 0)
-      const coverage = includedGames / candidateGames
-      const common = { focal, otherRole, includedCells: members.length, includedGames, candidateGames, coverage }
-      let reason: string | null = null
-      if (members.length < options.minCells) reason = `${members.length} of ${options.minCells} required opponents have ≥${options.minCellGames} games`
-      else if (coverage < options.minCoverage) reason = `included opponents cover ${Math.round(coverage * 100)}% of games, below ${Math.round(options.minCoverage * 100)}%`
-      if (reason !== null) {
-        results.push({ ...common, status: 'unresolved', spread: null, spread95: null, unresolvedReason: reason })
-        continue
-      }
-
-      const expected = Float64Array.from(members, i => inference.cells[i]!.expectedProbability)
-      const designEffect = Float64Array.from(members, i => inference.cells[i]!.designEffect)
-      const point = spreadOf(members.map(i => cells[i]!.games), members.map(i => cells[i]!.wins), expected, designEffect)!
-      // Flatten this key's player clusters (sorted by player) into offsets + entries for the resampling loop.
-      const clusterLists = [...(clusters.get(key) ?? new Map<number, number[]>()).entries()].sort(([a], [b]) => a - b)
-      const clusterCount = clusterLists.length
-      const offsets = new Int32Array(clusterCount + 1)
-      clusterLists.forEach(([, list], c) => { offsets[c + 1] = offsets[c]! + list.length })
-      const entries = new Int32Array(offsets[clusterCount]!)
-      clusterLists.forEach(([, list], c) => entries.set(list, offsets[c]!))
-      const random = seededRandom(hashSeed(options.seed, row.championId, ROLE_INDEX[row.role], ROLE_INDEX[otherRole]))
-      const draws: number[] = []
-      let drawSum = 0
-      const games = new Int32Array(members.length)
-      const wins = new Int32Array(members.length)
-      for (let b = 0; b < options.replicates; b++) {
-        resampleClusters(offsets, entries, games, wins, random)
-        const replicate = spreadOf(games, wins, expected, designEffect)
-        if (replicate === null) continue
-        draws.push(replicate)
-        drawSum += replicate
-      }
-      if (!draws.length) {
-        results.push({ ...common, status: 'unresolved', spread: null, spread95: null, unresolvedReason: 'no bootstrap replicate kept two opponents' })
-        continue
-      }
-      draws.sort((a, b) => a - b)
-      const bias = drawSum / draws.length - point
-      const bound = (q: number) => Math.sqrt(Math.max(0, quantile(draws, q) - bias))
-      results.push({
-        ...common,
-        status: 'estimated',
-        spread: Math.sqrt(Math.max(0, point)),
-        spread95: [bound(0.025), bound(0.975)],
-        unresolvedReason: null,
-      })
-    }
-  })
-  return results
+  return { playerCorrelation: rho, side, rows, cells, groups }
 }

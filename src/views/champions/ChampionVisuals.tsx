@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { championIconUrl, championIconUrlById, championInitials } from '../../browser/branding/championIcons'
 import type { PublishedChampionCatalogEntry, PublishedTierRow } from '../../domains/champions/published'
 import { HazeBar } from '../../components/matchday'
-import { RATE_AXIS, formatInterval, formatPct, formatPp } from './format'
+import { RATE_AXIS, formatInterval, formatPct, formatPp, formatPpRange } from './format'
 
 export function ChampionAvatar({
   champion,
@@ -144,7 +144,7 @@ export function DamageSplitBar({
   )
 }
 
-/** Blind-pick risk: the 95% upper bound of the lane matchup spread, or why it is unresolved. */
+/** Blind-pick risk: the shrunken lane matchup spread and its 95% interval, or why it is unresolved. */
 export function BlindPickCell({ row }: { row: PublishedTierRow }) {
   const bp = row.blindPick
   if (bp.status !== 'estimated' || bp.spread === null || bp.spread95 === null) {
@@ -156,9 +156,9 @@ export function BlindPickCell({ row }: { row: PublishedTierRow }) {
     )
   }
   return (
-    <div title={`Lane matchup spread: estimate ${formatPp(bp.spread)}, 95% interval ${formatPp(bp.spread95[0])} to ${formatPp(bp.spread95[1])}`}>
-      <span className="font-semibold text-text">≤ {formatPp(bp.spread95[1])}</span>
-      <span className="ch-subline">est. {formatPp(bp.spread)}, {bp.opponents} opp., {formatPct(bp.coverage, 0)} cov</span>
+    <div title={`Lane matchup spread over the opponents it faced: ${formatPp(bp.spread)}, 95% interval ${formatPp(bp.spread95[0])} to ${formatPp(bp.spread95[1])}${bp.metaSpread !== null ? `. Weighted by opponent pick count instead: ${formatPp(bp.metaSpread)}` : ''}. ${bp.opponents} lane opponents, ${formatPct(bp.coverage, 0)} of lane games.`}>
+      <span className="font-semibold text-text">{formatPp(bp.spread)}</span>
+      <span className="ch-subline">95% {formatPpRange(bp.spread95)}</span>
     </div>
   )
 }
