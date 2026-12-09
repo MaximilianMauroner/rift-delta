@@ -293,7 +293,7 @@ export function RoleTierTable({
             ? <> In {ROLE_LABELS[role]} the typical lane spread is {formatPp(laneSpread.faced.typical)} (95% {formatPpRange(laneSpread.faced.typical95)}), and a champion&rsquo;s own games carry about {formatPct(blindPickWeight, 0)} of its estimate, so many differences between champions are still smaller than their intervals.</>
             : null}
           {laneSpread && !separates
-            ? <> In {ROLE_LABELS[role]} the typical lane spread is {formatPp(laneSpread.faced.typical)} (95% {formatPpRange(laneSpread.faced.typical95)}), but <b>the data cannot yet separate champions in {ROLE_LABELS[role]}</b>{laneSignal?.nullTypicalMax != null ? <>: with match winners shuffled at random, the same method gives a typical spread of up to {formatPp(laneSignal.nullTypicalMax)} over {laneSignal.runs} runs</> : null}. So this table shows no blind-pick value per champion and does not sort by it.</>
+            ? <> In {ROLE_LABELS[role]} the typical lane spread is {formatPp(laneSpread.faced.typical)} (95% {formatPpRange(laneSpread.faced.typical95)}), but <b>the data cannot yet separate champions in {ROLE_LABELS[role]}</b>{laneSignal?.nullTypicalMax != null ? <>: with match winners shuffled at random, the same method gives a typical spread at least this large in {laneSignal.runsAtOrAbove} of {laneSignal.runs} runs (up to {formatPp(laneSignal.nullTypicalMax)})</> : null}. So this table shows no blind-pick value per champion and does not sort by it.</>
             : null}
           {' '}Select a champion to see its lane and cross-role matchups, synergies, matchup spread, damage mix and results by game length.
         </KeyNote>

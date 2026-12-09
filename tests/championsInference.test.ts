@@ -485,6 +485,8 @@ test('a role separates champions only when its typical lane spread beats every o
   assert.equal(signal.get('MIDDLE')!.separates, true)
   assert.equal(signal.get('MIDDLE')!.runs, LANE_SIGNAL_MIN_RUNS)
   assert.equal(signal.get('MIDDLE')!.nullTypicalMax, 0.013)
+  assert.equal(signal.get('MIDDLE')!.runsAtOrAbove, 0)
+  assert.equal(signal.get('TOP')!.runsAtOrAbove, LANE_SIGNAL_MIN_RUNS)
   assert.equal(signal.get('TOP')!.separates, false, 'a tie with the largest shuffled run does not pass')
   assert.equal(signal.get('JUNGLE')!.separates, false, 'a role without a fit does not pass')
   assert.equal(signal.get('JUNGLE')!.observedTypical, null)
@@ -518,7 +520,7 @@ test('published lane spreads keep per-champion values only in roles that separat
   const estimatedRoles = [...new Set(analysis.matchupSpread.filter(s => s.status === 'estimated' && s.otherRole === s.role).map(s => s.role))]
   assert.ok(estimatedRoles.length >= 2, 'the demo needs two roles with estimated lane spreads')
   const [passing, failing] = estimatedRoles as [Role, Role]
-  const validation = { laneSignal: ROLES.map(role => ({ role, observedTypical: 0.01, nullTypicalMax: 0.005, nullTypicalMean: 0.004, runs: LANE_SIGNAL_MIN_RUNS, separates: role === passing })) } as unknown as PublishedValidation
+  const validation = { laneSignal: ROLES.map(role => ({ role, observedTypical: 0.01, nullTypicalMax: 0.005, nullTypicalMean: 0.004, runs: LANE_SIGNAL_MIN_RUNS, runsAtOrAbove: role === passing ? 0 : 50, separates: role === passing })) } as unknown as PublishedValidation
   const { index, details } = buildPublishedArtifacts({ analysis, champions: {}, caveat: '', samplingFrame: null, minRoleGames: 1, validation, generatedAt: '2026-12-09T00:00:00.000Z' })
 
   const lane = (role: Role) => [...details.values()].flatMap(d => d.roles.filter(r => r.role === role).flatMap(r => r.matchupSpread.filter(s => s.otherRole === role)))

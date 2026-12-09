@@ -119,6 +119,8 @@ export interface PublishedLaneSignal {
   nullTypicalMax: number | null
   nullTypicalMean: number | null
   runs: number
+  /** Shuffled runs whose typical spread is at or above the real one; the permutation p is (this + 1) / (runs + 1). */
+  runsAtOrAbove: number
   /**
    * True when the real typical spread is above every shuffled run and there are at least
    * LANE_SIGNAL_MIN_RUNS runs (permutation p ≤ 0.01 per role, 5% over the five roles). Only then do
