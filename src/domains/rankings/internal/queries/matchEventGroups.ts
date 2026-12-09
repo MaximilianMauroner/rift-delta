@@ -8,16 +8,22 @@ type EventRef = Pick<PublicMatchHistorySeriesRef, 'league' | 'event'>
 // Display policy only. These positions do not change competition tiers or weights.
 const premierFamilies = ['Worlds', 'MSI', 'FST', 'EWC']
 const leagueDisplayOrder = ['LCK', 'LPL', 'LEC', 'LCS', 'LCP', 'LTA', 'LTA N', 'CBLOL', 'PCS', 'VCS', 'LJL', 'LLA', 'LCO', 'LTA S']
+// Source match ids name AC and ASI: "2026 Americas Cup", "2025 League of Legends Asia Invitational".
 const familyLabels: Record<string, string> = {
   Worlds: 'Worlds',
   MSI: 'MSI',
   FST: 'First Stand',
   EWC: 'Esports World Cup',
   'Asia Master': 'Asia Masters',
-  AC: 'AC',
-  ASI: 'ASI',
+  AC: 'Americas Cup',
+  ASI: 'Asia Invitational',
   DCup: 'Demacia Cup',
   KeSPA: 'KeSPA Cup',
+}
+
+/** A league or competition code as visitors read it. Leagues keep their own short names (LCK, LEC). */
+export function leagueDisplayName(league: string) {
+  return familyLabels[league] ?? league
 }
 const domesticTierOrder = { 'tier-one': 1, 'tier-two': 2, 'tier-three': 3, emerging: 6, unknown: 7 }
 

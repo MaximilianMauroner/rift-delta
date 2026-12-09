@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chartPointFromHistoryPoint, dailyChartPointsFromHistoryPoints, deriveDailyRankSeries, internationalChartEvents, tournamentChartPoints } from '../src/views/rankings/teamHistoryChart.ts'
+import { chartPointFromHistoryPoint, dailyChartPointsFromHistory, deriveDailyRankSeries, internationalChartEvents, tournamentChartPoints } from '../src/views/rankings/teamHistoryChart.ts'
+import { powerTimeline } from '../src/views/rankings/trajectory.ts'
 import type { PublicTournamentMovementIndexEntry } from '../src/domains/rankings/types.ts'
-import { formatChartInfluence, nonMatchDeltaFor } from '../src/shared/chartPoints.ts'
+import { formatChartInfluence, powerChangeFor } from '../src/shared/chartPoints.ts'
 import type { TeamHistorySeries } from '../src/domains/rankings/internal/projections/snapshot.ts'
 
 type HistoryPoint = TeamHistorySeries['points'][number]
+
+/** A series whose current standing is its last recorded point. */
+function seriesEndingAtLastPoint(points: HistoryPoint[]): TeamHistorySeries {
+  const [asOf, rating, rank] = points.at(-1)!
+  return { team: 'Alpha', points, currentStanding: { asOf, rating, rank, lastMatchRating: rating, adjustment: 0 } }
+}
 
 test('chart point conversion expands compact model context for tooltip display', () => {
   const point = chartPointFromHistoryPoint([
@@ -72,7 +79,7 @@ test('daily chart aggregation preserves same-day matches and reconciles visible 
     ],
   ]
 
-  const daily = dailyChartPointsFromHistoryPoints(points)
+  const daily = dailyChartPointsFromHistory(seriesEndingAtLastPoint(points))
 
   assert.equal(daily.length, 2)
   assert.equal(daily[1].y, 1507)
@@ -106,7 +113,7 @@ test('daily chart aggregation contains match results only', () => {
     ],
   ]
 
-  const daily = dailyChartPointsFromHistoryPoints(points)
+  const daily = dailyChartPointsFromHistory(seriesEndingAtLastPoint(points))
 
   assert.equal(daily[1].y, 1510)
   assert.equal(daily[1].detail?.visibleDelta, 10)
@@ -123,7 +130,7 @@ test('tournament boundaries remain annotations instead of counted match results'
     ['2026-07-10', 1520, 2, { kind: 'tournament-today', event: 'MSI 2026 today' }],
   ]
 
-  const daily = dailyChartPointsFromHistoryPoints(points)
+  const daily = dailyChartPointsFromHistory(seriesEndingAtLastPoint(points))
 
   assert.equal(daily[0]?.detail?.dayMatchCount, 1)
   assert.equal(daily[0]?.detail?.dayMatches?.[0]?.kind, 'tournament-start')
@@ -133,16 +140,16 @@ test('tournament boundaries remain annotations instead of counted match results'
 
 
 test('rank chart keeps Power match annotations separate from unchanged rank', () => {
-  const history = { alpha: { team: 'Alpha', points: [
+  const history = { alpha: seriesEndingAtLastPoint([
     ['2026-03-18', 2000, 1, { delta: 10, opponent: 'Beta', result: 'W' }],
     ['2026-03-19', 1974, 1, { delta: -26, opponent: 'Beta', result: 'L' }],
-  ] } } as unknown as Record<string, TeamHistorySeries>
+  ]) }
   const detail = deriveDailyRankSeries(history).get('alpha')?.[1].detail
   assert.equal(detail?.visibleDelta, 0)
   assert.equal(detail?.visibleDeltaUnit, 'rank')
   assert.equal(detail?.delta, -26)
-  assert.equal(nonMatchDeltaFor(detail), undefined)
-  assert.match(formatChartInfluence(detail)!, /-26 Power points/)
+  assert.equal(powerChangeFor(detail), undefined)
+  assert.match(formatChartInfluence(detail)!, /match impact -26 Power/)
 })
 
 test('tournament rank movement never reconciles Power attribution as rank positions', () => {
@@ -154,11 +161,61 @@ test('tournament rank movement never reconciles Power attribution as rank positi
   assert.equal(rank.y, 1)
   assert.equal(rank.detail?.visibleDelta, 0)
   assert.equal(rank.detail?.visibleDeltaUnit, 'rank')
-  assert.equal(nonMatchDeltaFor(rank.detail), undefined)
+  assert.equal(powerChangeFor(rank.detail), undefined)
   const power = tournamentChartPoints(points, 'rating')[1]
   assert.equal(power.detail?.visibleDelta, -26)
   assert.equal(power.detail?.visibleDeltaUnit, 'power')
-  assert.equal(nonMatchDeltaFor(power.detail), undefined)
+  assert.deepEqual(powerChangeFor(power.detail), { total: -26, match: -26, other: 0 })
+})
+
+test('the Power chart and its summary end on the current standing the header shows', () => {
+  // G2 on 2026 data through Oct 6: header 2,070, last match Sep 20 at 2,011, context edge +59.1.
+  const g2: TeamHistorySeries = {
+    team: 'G2 Esports',
+    points: [
+      ['2026-09-06', 2002, 6, { opponent: 'Karmine Corp', result: 'W', delta: 16, model: { c: [1631, 165.8, 203.8, 1.6, 0] } }],
+      ['2026-09-20', 2011, 6, { opponent: 'Movistar KOI', result: 'W', delta: 13, model: { c: [1631, 172.3, 203.8, 3.6, 0] } }],
+    ],
+    currentStanding: { asOf: '2026-10-06', rating: 2070, rank: 5, lastMatchRating: 2011, adjustment: 59, model: { c: [1631, 172.3, 203.8, 3.6, 59.1] } },
+  }
+
+  const power = dailyChartPointsFromHistory(g2)
+  const end = power.at(-1)!
+  assert.equal(end.y, 2070)
+  assert.equal(end.t, Date.parse('2026-10-06'))
+  assert.equal(end.detail?.kind, 'current-standing')
+  assert.deepEqual(end.detail?.model?.componentAttribution?.map((entry) => [entry.key, entry.value]), [['context', 59.1]])
+  assert.deepEqual(powerChangeFor(end.detail), { total: 59, other: 59 })
+  assert.deepEqual(deriveDailyRankSeries({ g2 }).get('g2')?.map((point) => point.y), [6, 6, 5])
+  assert.deepEqual(powerTimeline(g2).at(-1), ['2026-10-06', 2070, 5])
+})
+
+test('a same-day standing adjustment follows the day\'s last match instead of replacing it', () => {
+  const series: TeamHistorySeries = {
+    team: 'G2 Esports',
+    points: [
+      ['2026-09-06', 2002, 6, { opponent: 'Karmine Corp', result: 'W', delta: 16 }],
+      ['2026-09-20', 2011, 6, { opponent: 'Movistar KOI', result: 'W', delta: 13 }],
+    ],
+    currentStanding: { asOf: '2026-09-20', rating: 2070, rank: 5, lastMatchRating: 2011, adjustment: 59 },
+  }
+  const power = dailyChartPointsFromHistory(series)
+  assert.deepEqual(power.map((point) => point.y), [2002, 2011, 2070])
+  assert.equal(power[1].detail?.opponent, 'Movistar KOI')
+  assert.ok(power[2].t > power[1].t)
+})
+
+test('a win keeps its positive match impact when Power fell since the previous point', () => {
+  // G2 3-0 Team Vitality: match impact +10, but form decay left the rating only +3 above Aug 24.
+  const points: HistoryPoint[] = [
+    ['2026-08-24', 1982, 8, { opponent: 'GiantX', result: 'L', delta: -19, model: { c: [1631, 152.8, 203.8, -5.5, 0] } }],
+    ['2026-09-05', 1975, 7, { opponent: 'Team Vitality', result: 'W', wins: 3, losses: 0, delta: 10, model: { c: [1631, 152.8, 203.8, -11.6, 0] } }],
+  ]
+  const detail = dailyChartPointsFromHistory(seriesEndingAtLastPoint(points))[1].detail
+  const change = powerChangeFor(detail)
+  assert.deepEqual(change, { total: -7, match: 10, other: -17 })
+  assert.equal(change!.match! + change!.other, change!.total)
+  assert.equal(formatChartInfluence(detail), 'W 3-0 vs Team Vitality · match impact +10 Power')
 })
 
 test('loading another team does not renumber published historical ranks', () => {

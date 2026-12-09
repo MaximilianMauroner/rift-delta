@@ -371,7 +371,8 @@ export function RankingRoute() {
         meta: `${formatRating(team.rating)}${team.rank ? ` · #${team.rank}` : ''}`,
       }))
   // Only the team board has a matchup model. Two regions do not play each other.
-  const compareMatchup = mode === 'rankings' && activeTeamPicks.length >= 2
+  // With three or four picks no pair is the obvious one, so the reader chooses it on the comparison page.
+  const compareMatchup = mode === 'rankings' && activeTeamPicks.length === 2
     ? { home: activeTeamPicks[0], away: activeTeamPicks[1], model: loadedData.model }
     : undefined
   const regionColumns = regionCompareColumns(activeRegionPicks)
@@ -519,6 +520,8 @@ export function RankingRoute() {
                   model={loadedData.model}
                   historyState={teamHistoryState}
                   scopeLabel={scopeLabel(effectiveScope)}
+                  pair={compare.pair}
+                  onChoosePair={compare.choosePair}
                   onClose={compare.close}
                   onRemove={(id) => {
                     setTeamPicks((current) => current.filter((team) => teamKey(team) !== id))

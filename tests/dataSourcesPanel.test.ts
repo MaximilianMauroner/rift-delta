@@ -66,7 +66,7 @@ test('the Oracle quota failure reaches visitors as plain freshness, without oper
   }
   assert.doesNotMatch(html, /var\(--down\)/, 'a provider failure is not an error for visitors')
 
-  assert.match(text, /Latest match Oct 13, 2026/)
+  assert.match(text, /Latest published match Oct 13, 2026/)
   assert.match(text, /Oracle's Elixir 2,779 games in this view Published data through Oct 10, 2026/)
   assert.match(text, /Leaguepedia 2,682 games in this view Published data through Oct 13, 2026/)
   assert.match(text, /Oracle's Elixir could not be updated in the latest refresh\. Its published data ends on Oct 10, 2026\. Later published matches come from Leaguepedia\./)

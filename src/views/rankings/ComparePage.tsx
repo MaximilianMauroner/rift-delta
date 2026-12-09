@@ -7,7 +7,9 @@ import { LoadingState } from '../../components/ui/loading'
 import { PageShell } from '../../components/ui/page-shell'
 import type { PublicMatchupModel } from '../../domains/rankings/read'
 import type { RankingSummaryStanding } from '../../domains/rankings/types'
-import { TEAM_COMPARE_ROWS, teamCompareColumns } from './compareAnalysisData'
+import { Select } from '../../components/ui/select'
+import { teamKey } from '../../shared/display'
+import { compareSeriesColors, matchupPair, TEAM_COMPARE_ROWS, teamCompareColumns } from './compareAnalysisData'
 import { CompareTable } from './CompareDrawer'
 import { HeadToHead, PowerScale } from './HeadToHead'
 import { TeamCompareAnalysis } from './routeLoading'
@@ -18,6 +20,8 @@ export function ComparePage({
   model,
   historyState,
   scopeLabel,
+  pair,
+  onChoosePair,
   onClose,
   onRemove,
 }: {
@@ -25,6 +29,8 @@ export function ComparePage({
   model?: PublicMatchupModel
   historyState: TeamHistoryArtifactState
   scopeLabel: string
+  pair?: readonly [string, string]
+  onChoosePair: (home: string, away: string) => void
   onClose: () => void
   onRemove: (id: string) => void
 }) {
@@ -34,7 +40,10 @@ export function ComparePage({
     headingRef.current?.focus({ preventScroll: true })
   }, [])
   const columns = teamCompareColumns(teams)
-  const [home, away] = teams
+  const matchup = matchupPair(teams, pair)
+  // Each team keeps its colour from the table and the trend chart, whichever pair is shown.
+  const colors = compareSeriesColors(teams.map((team) => team.league))
+  const colorOf = (team: RankingSummaryStanding) => colors[teams.indexOf(team)]
 
   return (
     <PageShell className="compare-page gap-3 pt-2" role="region" aria-label="Team comparison">
@@ -52,7 +61,12 @@ export function ComparePage({
         </DataState>
       ) : (
         <>
-          {home && away ? <HeadToHead home={home} away={away} model={model} /> : (
+          {matchup ? (
+            <>
+              {teams.length > 2 ? <MatchupPicker teams={teams} home={matchup[0]} away={matchup[1]} onChoose={onChoosePair} /> : null}
+              <HeadToHead home={matchup[0]} away={matchup[1]} colors={[colorOf(matchup[0]), colorOf(matchup[1])]} model={model} />
+            </>
+          ) : (
             <p className="text-sm text-muted">Pick one more team on the board to see who would win.</p>
           )}
           {teams.length >= 2 ? <PowerScale teams={teams} /> : null}
@@ -63,5 +77,34 @@ export function ComparePage({
         </>
       )}
     </PageShell>
+  )
+}
+
+/** With three or four teams the reader picks which two "Who would win" matches. The pair is part of the address. */
+function MatchupPicker({ teams, home, away, onChoose }: {
+  teams: readonly RankingSummaryStanding[]
+  home: RankingSummaryStanding
+  away: RankingSummaryStanding
+  onChoose: (home: string, away: string) => void
+}) {
+  const homeKey = teamKey(home)
+  const awayKey = teamKey(away)
+  // Picking the other side's team swaps the two sides instead of matching a team against itself.
+  const chooseHome = (key: string) => onChoose(key, key === awayKey ? homeKey : awayKey)
+  const chooseAway = (key: string) => onChoose(key === homeKey ? awayKey : homeKey, key)
+  const options = teams.map((team) => <option key={teamKey(team)} value={teamKey(team)}>{team.team}</option>)
+  return (
+    <fieldset className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-x-2 sm:max-w-[520px]">
+      <legend className="mb-1.5 text-sm font-semibold text-text">Who would win</legend>
+      <label className="grid min-w-0 gap-1 text-xs text-muted">
+        First team
+        <Select className="w-full min-w-0 max-w-none" value={homeKey} onChange={(event) => chooseHome(event.target.value)}>{options}</Select>
+      </label>
+      <span className="pb-2 text-sm text-muted">vs</span>
+      <label className="grid min-w-0 gap-1 text-xs text-muted">
+        Second team
+        <Select className="w-full min-w-0 max-w-none" value={awayKey} onChange={(event) => chooseAway(event.target.value)}>{options}</Select>
+      </label>
+    </fieldset>
   )
 }

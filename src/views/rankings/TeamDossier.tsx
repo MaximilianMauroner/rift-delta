@@ -24,7 +24,8 @@ import { LazyTeamHistoryLineChart } from './historyChart'
 import { TeamLeagueProfile } from './TeamLeagueProfile'
 import { ComponentBreakdown, PlayerRankingCard } from './PlayerDisclosure'
 import { RecentMatches } from './RecentMatches'
-import { dailyChartPointsFromHistoryPoints, tournamentChartPoints } from './teamHistoryChart'
+import { dailyChartPointsFromHistory, tournamentChartPoints } from './teamHistoryChart'
+import { powerTimeline } from './trajectory'
 import { type PlayerLoadState } from './types'
 
 type RankEvidenceSummary = {
@@ -159,7 +160,7 @@ export function TeamDossier({
       id: teamKey(team),
       label: team.code ?? team.team,
       color,
-      points: tournament ? tournamentChartPoints(series.points, 'rating') : dailyChartPointsFromHistoryPoints(series.points),
+      points: tournament ? tournamentChartPoints(series.points, 'rating') : dailyChartPointsFromHistory(series),
     }]
   }, [color, series, team, tournament])
 
@@ -427,7 +428,7 @@ type TeamTrendSummary = {
 
 function summarizeTeamTrend(series?: TeamHistorySeries): TeamTrendSummary | null {
   if (!series || series.points.length < 2) return null
-  const points = series.points
+  const points = powerTimeline(series)
   const first = points[0]
   const last = points.at(-1)!
   let peak = { value: first[1], date: first[0] }

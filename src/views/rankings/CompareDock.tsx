@@ -19,8 +19,8 @@ export type CompareDockEntity = {
  * It is visible before the first pick, with empty slots and a sentence that
  * says what picking does, so the feature is legible before it is used. Two
  * team picks answer the question most people are asking inline: the chance
- * each side wins a single game and a best-of-five. The full comparison is one
- * button away.
+ * each side wins a single game and a best-of-five. With more teams the reader
+ * chooses the pair in the full comparison, which is one button away.
  */
 export function CompareDock({
   subject,
@@ -35,7 +35,7 @@ export function CompareDock({
   subject: 'teams' | 'regions'
   entities: CompareDockEntity[]
   limit: number
-  /** Only supplied by the team board. Regions have no matchup model. */
+  /** Only supplied by the team board with exactly two picks. Regions have no matchup model. */
   matchup?: { home: RankingSummaryStanding; away: RankingSummaryStanding; model?: PublicMatchupModel }
   onRemove: (id: string) => void
   onClear: () => void
@@ -47,16 +47,16 @@ export function CompareDock({
 
   return (
     <div
-      className={cn('flex min-h-11 items-center gap-x-3 gap-y-1.5 max-sm:flex-wrap', className)}
+      className={cn('flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1.5', className)}
       role="region"
       aria-label={`Compare ${subject}: ${entities.length} selected`}
     >
       <b className="shrink-0 text-sm font-semibold text-text max-sm:sr-only">Compare</b>
-      <div className="flex min-w-0 items-center gap-1.5 max-sm:flex-wrap">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {entities.map((entity) => (
           <span
             key={entity.id}
-            className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-focus bg-[var(--focus-wash)] py-0.5 pr-0.5 pl-2 text-sm"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-focus bg-[var(--focus-wash)] py-0.5 pr-0.5 pl-2 text-sm"
             title={entity.meta ? `${entity.name} · ${entity.meta}` : entity.name}
           >
             {entity.badge}
@@ -98,9 +98,10 @@ export function CompareDock({
           <span className="sr-only">{odds.awayCode} {100 - odds.game}% per game.</span>
         </div>
       ) : (
-        <p className="min-w-0 flex-1 text-sm text-muted">
+        // On phones the picked chips already show a ready selection, so its sentence is for screen readers only.
+        <p className={cn('min-w-[12rem] flex-1 text-sm text-muted', ready && 'max-sm:sr-only')}>
           {ready
-            ? `${entities.length} ${subject} selected.`
+            ? `${entities.length} ${subject} selected.${subject === 'teams' ? ' Choose who plays in the comparison.' : ''}`
             : entities.length === 0
               ? subject === 'teams' ? 'Tick Compare on two teams to see who would win.' : 'Tick Compare on two regions to put them side by side.'
               : `Pick one more ${subject === 'teams' ? 'team' : 'region'}.`}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { groupedMatchEvents } from '../src/domains/rankings/internal/queries/matchEventGroups.ts'
+import { groupedMatchEvents, leagueDisplayName } from '../src/domains/rankings/internal/queries/matchEventGroups.ts'
 import { compatibleMatchEvents } from '../src/domains/rankings/internal/queries/matchLedger.ts'
 
 test('premier events lead domestic families while qualifiers and development stay lower', () => {
@@ -32,7 +32,7 @@ test('premier events lead domestic families while qualifiers and development sta
   assert.ok(qualifierIndex < groups.findIndex((group) => group.label === 'LCK CL'))
   assert.deepEqual(groups.find((group) => group.label === 'LCK')?.events, ['LCK 2026 Cup', 'LCK/2026 Season/Rounds 3-4'])
   assert.deepEqual(groups.find((group) => group.label === 'Esports World Cup')?.events, ['EWC 2026'])
-  assert.deepEqual(groups.find((group) => group.label === 'AC')?.events, ['AC 2026'])
+  assert.deepEqual(groups.find((group) => group.label === 'Americas Cup')?.events, ['AC 2026'])
   assert.deepEqual(groups.flatMap((group) => group.events).sort(), compatibleMatchEvents(refs, 'All'))
 })
 
@@ -106,4 +106,9 @@ test('generic development names use emerging source families and keep major or a
   assert.deepEqual(groupedMatchEvents(refs, 'LPL'), [
     { label: 'Other events', events: ['Development League 2026'] },
   ])
+})
+
+test('League filter shows no raw source codes for competitions', () => {
+  for (const code of ['AC', 'ASI', 'DCup', 'FST', 'EWC', 'KeSPA']) assert.notEqual(leagueDisplayName(code), code)
+  assert.equal(leagueDisplayName('LCK'), 'LCK')
 })

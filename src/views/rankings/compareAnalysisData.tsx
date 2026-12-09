@@ -23,6 +23,15 @@ export const REPEAT_COLORS = ['var(--text)', 'var(--muted)', 'var(--forecast)']
  * Each compared entity takes its league colour. A second pick from a league
  * already shown takes a neutral colour instead, so two lines never match.
  */
+/** The teams "Who would win" matches: the reader's pair when both are still compared, else the first two picks. */
+export function matchupPair(teams: readonly RankingSummaryStanding[], pair?: readonly [string, string]) {
+  const byKey = new Map(teams.map((team) => [teamKey(team), team]))
+  const home = pair ? byKey.get(pair[0]) : undefined
+  const away = pair ? byKey.get(pair[1]) : undefined
+  if (home && away) return [home, away] as const
+  return teams.length >= 2 ? [teams[0], teams[1]] as const : undefined
+}
+
 export function compareSeriesColors(leagues: readonly string[]) {
   const used = new Set<string>()
   let repeats = 0

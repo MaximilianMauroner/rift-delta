@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatChartInfluence, formatProbability, nonMatchDeltaFor, isValidChartPoint } from '../src/shared/chartPoints.ts'
+import { formatChartInfluence, formatProbability, powerChangeFor, isValidChartPoint } from '../src/shared/chartPoints.ts'
 
 test('chart influence formatter describes the match behind a rating point', () => {
   assert.equal(formatChartInfluence({ event: 'DCup 2025' }), 'Demacia Cup 2025')
@@ -13,7 +13,7 @@ test('chart influence formatter describes the match behind a rating point', () =
       event: 'LCK 2026 Rounds 1-2',
       delta: 11,
     }),
-    'W 3-2 vs Gen.G · LCK 2026 Rounds 1-2 · +11 Power points',
+    'W 3-2 vs Gen.G · LCK 2026 Rounds 1-2 · match impact +11 Power',
   )
 })
 
@@ -29,28 +29,27 @@ test('chart influence formatter describes aggregated day-close points', () => {
       dayMatchCount: 3,
       delta: -8,
     }),
-    'Day close · 3 matches · match ledger -8 Power points',
+    'Day close · 3 matches · match impact -8 Power',
   )
 })
 
-test('chart helpers reconcile visible movement against model attribution', () => {
+test('match impacts and other changes of a day add up to the visible Power change', () => {
   assert.equal(formatProbability(0.764), '76%')
-  assert.equal(
-    nonMatchDeltaFor({
+  assert.deepEqual(
+    powerChangeFor({
       visibleDelta: -8,
-      model: {
-        attribution: [
-          { key: 'stable', label: 'Stable', value: 5 },
-          { key: 'roster', label: 'Roster', value: -12 },
-        ],
-      },
+      dayMatchCount: 2,
+      dayMatches: [
+        { opponent: 'Alpha', result: 'W', delta: 5 },
+        { kind: 'tournament-end' },
+        { opponent: 'Beta', result: 'L', delta: -11 },
+      ],
     }),
-    -1,
+    { total: -8, match: -6, other: -2 },
   )
 })
 
-
-test('rank movement is never reconciled against Power-point attribution', () => {
-  assert.equal(nonMatchDeltaFor({ visibleDelta: 0, visibleDeltaUnit: 'rank', delta: -26 }), undefined)
-  assert.equal(nonMatchDeltaFor({ visibleDelta: 0, visibleDeltaUnit: 'power', delta: -26 }), 26)
+test('rank movement is never reconciled against Power match impact', () => {
+  assert.equal(powerChangeFor({ visibleDelta: 0, visibleDeltaUnit: 'rank', delta: -26 }), undefined)
+  assert.deepEqual(powerChangeFor({ visibleDelta: 0, visibleDeltaUnit: 'power', delta: -26 }), { total: 0, match: -26, other: 26 })
 })
