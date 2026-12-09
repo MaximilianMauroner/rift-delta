@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """Train and compare minute-by-minute win-probability models V(S_t) on an extracted dataset.
 
-Candidates share the time-forward, match-grouped splits written by extract-dataset.ts:
+Candidates for V share the time-forward, match-grouped splits written by extract-dataset.ts:
   gold-baseline       team gold difference only, slope varying smoothly with minute
   logistic            regularized-logistic-v1 (train-state-model.ts semantics, TS-scorable artifact)
-  lightgbm            gradient-boosted trees on the same features
+  lightgbm            gradient-boosted trees on every feature; settings picked from a small grid
+Benchmark-only models, never selected:
+  lightgbm-round2     the round-2 model: round-2 features and settings (state_frames.ROUND2_FEATURES)
+  thesis-mlp          per-player feed-forward network (state_baselines.py), raw and calibrated
+  gold-table          minute x gold x XP win-rate table with objective terms, raw and calibrated
 The train split is cut again by time: the oldest part fits each model (plus its team-swapped
-mirror) and the newest part early-stops LightGBM and picks the family. The calibrate split only
-fits the minute calibrator, whose intercept is the blue-side term (P(blue) + P(red) = 1, but an
-even state need not be 50%). The test split is only scored. Every frame counts once.
-Outputs go to --out: state-model.json (selected), state-model.logistic.json,
-state-model.lgb.txt (when selected), and model-card.json.
+mirror) and the newest part early-stops it and picks settings and the family. The calibrate split
+only fits the minute calibrator, whose intercept is the blue-side term (P(blue) + P(red) = 1, but
+an even state need not be 50%). The test split is only scored. Every frame counts once.
+Outputs go to --out: state-model.json (selected), state-model.logistic.json, state-model.lgb.txt
+(when selected), model-card.json, test-predictions.npz (every candidate on the test split, read by
+benchmark_state_models.py) and raw-predictions.npz (uncalibrated V candidates on every split).
 """
 
 from __future__ import annotations
@@ -26,12 +31,14 @@ from typing import Callable
 
 import numpy as np
 
+import state_baselines as baselines
 import state_frames as sf
 
 STATE_MODEL_ARTIFACT_VERSION = "state-model-v2"
-MODEL_CARD_VERSION = "game-state-model-card-v2"
-INSTALL_HINT = "Install LightGBM with: pip install -r tools/analytics/requirements-ml.txt"
+MODEL_CARD_VERSION = "game-state-model-card-v3"
+INSTALL_HINT = "Install the model dependencies with: pip install -r tools/analytics/requirements-ml.txt"
 FAMILIES = ("gold-baseline", "logistic", "lightgbm")
+BENCHMARK_FAMILIES = ("lightgbm-round2", "thesis-mlp", "gold-table")
 CALIBRATOR_DEGREE = 3
 CALIBRATOR_LAMBDA = 1.0
 EARLY_STOP_SHARE = 0.15
@@ -59,10 +66,19 @@ LIGHTGBM_PARAMS = {
 }
 LIGHTGBM_MAX_ROUNDS = 3000
 LIGHTGBM_EARLY_STOP = 100
+# Settings tried for the lightgbm family; the early-stop split picks one (uncalibrated log loss).
+LIGHTGBM_GRID = (
+    {},
+    {"num_leaves": 127, "min_data_in_leaf": 1000},
+    {"num_leaves": 31, "min_data_in_leaf": 200},
+    {"num_leaves": 63, "min_data_in_leaf": 2000, "feature_fraction": 0.6},
+)
 
 
 @dataclass
 class Candidate:
+    """A V model: `raw` maps full feature rows (sf.FEATURE_NAMES) to P(blue wins)."""
+
     family: str
     raw: Callable[[np.ndarray], np.ndarray]
     calibrator: dict
@@ -92,16 +108,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", required=True, help="Directory written by extract-dataset.ts")
     parser.add_argument("--out", required=True, help="Output directory for models and model-card.json")
     parser.add_argument("--families", default=",".join(FAMILIES), help=f"Comma list from {FAMILIES}")
+    parser.add_argument("--benchmark", default="none",
+                        help=f"Comma list of benchmark-only models from {BENCHMARK_FAMILIES} (run-game-state.ts passes all), or none")
     parser.add_argument("--platform", default="unknown", help="Platform label for the model card, e.g. EUW1")
     parser.add_argument("--population", default="unspecified", help="Population label for the model card")
     parser.add_argument("--lambda", dest="lam", type=float, default=1.0, help="Logistic L2 penalty")
     parser.add_argument("--threads", type=int, default=3)
     args = parser.parse_args(argv)
     families = [name.strip() for name in args.families.split(",") if name.strip()]
-    unknown = [name for name in families if name not in FAMILIES]
+    benchmark = [name.strip() for name in args.benchmark.split(",") if name.strip() and name.strip() != "none"]
+    unknown = [name for name in families if name not in FAMILIES] + [name for name in benchmark if name not in BENCHMARK_FAMILIES]
     if unknown:
-        raise SystemExit(f"Unknown families {unknown}; choose from {FAMILIES}")
-    if "lightgbm" in families:
+        raise SystemExit(f"Unknown families {unknown}; choose from {FAMILIES} and {BENCHMARK_FAMILIES}")
+    if "lightgbm" in families or "lightgbm-round2" in benchmark:
         import_lightgbm()
 
     started = time.time()
@@ -117,20 +136,49 @@ def main(argv: list[str] | None = None) -> int:
 
     candidates: dict[str, Candidate] = {}
     timings: dict[str, float] = {}
-    for family in families:
+    searches: dict[str, list[dict]] = {}
+    for family in [*families, *(name for name in benchmark if name == "lightgbm-round2")]:
         family_started = time.time()
-        candidates[family] = fit_candidate(family, table, splits.fit, splits.stop, splits.calibrate,
-                                           lam=args.lam, threads=args.threads)
+        if family == "lightgbm":
+            candidates[family], searches[family] = tune_lightgbm(table, splits, args.threads)
+        else:
+            candidates[family] = fit_candidate(family, table, splits.fit, splits.stop, splits.calibrate,
+                                               lam=args.lam, threads=args.threads)
         timings[family] = round(time.time() - family_started, 1)
         log(f"fit {family} in {timings[family]}s")
 
     evaluations = {family: evaluate(candidate, table, splits) for family, candidate in candidates.items()}
-    selectable = [family for family in candidates if family != "gold-baseline"] or list(candidates)
+    selectable = [family for family in candidates if family in FAMILIES and family != "gold-baseline"] or list(candidates)
     selected = min(selectable, key=lambda family: evaluations[family]["earlyStopUncalibrated"]["logLoss"])
     log(f"selected {selected}")
 
+    test_predictions = {family: evaluation["_testPredictions"] for family, evaluation in evaluations.items()}
+    benchmark_only: dict[str, dict] = {}
+    for family in (name for name in benchmark if name != "lightgbm-round2"):
+        family_started = time.time()
+        fitted = (baselines.fit_thesis_mlp(table, splits.fit, splits.stop, args.threads, log) if family == "thesis-mlp"
+                  else baselines.fit_gold_table(table, splits.fit, splits.stop, log))
+        calibrator = sf.fit_calibrator(fitted.predict(splits.calibrate), table.minute[splits.calibrate],
+                                       table.y[splits.calibrate], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA)
+        raw_test = fitted.predict(splits.test)
+        test_predictions[family] = raw_test
+        test_predictions[f"{family}-calibrated"] = sf.apply_calibrator(calibrator, raw_test, table.minute[splits.test])
+        benchmark_only[family] = {"config": fitted.config, "search": fitted.search, "earlyStopLogLoss": fitted.stop_log_loss,
+                                  "calibrator": calibrator, "fitSeconds": round(time.time() - family_started, 1)}
+        log(f"fit {family} in {benchmark_only[family]['fitSeconds']}s")
+    if "lightgbm-round2" in candidates:
+        benchmark_only["lightgbm-round2"] = {
+            "config": candidates["lightgbm-round2"].config,
+            "earlyStopLogLoss": evaluations["lightgbm-round2"]["earlyStopUncalibrated"]["logLoss"],
+            "fitSeconds": timings["lightgbm-round2"],
+            "calibrator": candidates["lightgbm-round2"].calibrator,
+            "lateMinutes": evaluations["lightgbm-round2"]["lateMinutes"],
+        }
+
     contexts = sf.read_contexts(dataset_dir)
     card = model_card(table, contexts, splits, candidates, evaluations, timings, selected, args)
+    card["lightgbmSearch"] = searches.get("lightgbm", [])
+    card["benchmarkModels"] = benchmark_only
     for family, candidate in candidates.items():
         if family == "logistic":
             write_json(out_dir / "state-model.logistic.json", artifact(candidate, table, splits, evaluations[family]))
@@ -143,13 +191,19 @@ def main(argv: list[str] | None = None) -> int:
             "file": model_path.name,
             "sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),
             "bestIteration": selected_candidate.config["bestIteration"],
+            "featureNames": list(selected_candidate.config["features"]),
         }
     write_json(out_dir / "state-model.json", artifact(selected_candidate, table, splits, evaluations[selected]))
     write_json(out_dir / "model-card.json", card)
+    np.savez(out_dir / "test-predictions.npz", rows=splits.test, **test_predictions)
+    np.savez(out_dir / "raw-predictions.npz", **{
+        f"{family}-{part}": candidate.neutral(table.x[rows]) for family, candidate in candidates.items()
+        for part, rows in (("stop", splits.stop), ("calibrate", splits.calibrate), ("test", splits.test))
+    }, stop=splits.stop, calibrate=splits.calibrate, test=splits.test)
     print(json.dumps({
         "out": str(out_dir),
         "selected": selected,
-        "test": {family: evaluations[family]["test"]["overall"] for family in candidates},
+        "earlyStopUncalibrated": {family: evaluations[family]["earlyStopUncalibrated"]["logLoss"] for family in candidates},
         "seconds": round(time.time() - started),
     }, indent=2))
     return 0
@@ -164,28 +218,30 @@ def time_forward_holdout(table: sf.FrameTable, rows: np.ndarray, share: float) -
     return rows[~held], rows[held]
 
 
+def feature_set(family: str, drop: tuple[str, ...] = ()) -> tuple[str, ...]:
+    names = sf.ROUND2_FEATURES if family == "lightgbm-round2" else tuple(sf.FEATURE_NAMES)
+    return tuple(name for name in names if name not in drop)
+
+
+def columns(names: tuple[str, ...]) -> np.ndarray:
+    return np.array([sf.FEATURE_INDEX[name] for name in names])
+
+
 def fit_candidate(family: str, table: sf.FrameTable, fit_rows: np.ndarray, stop_rows: np.ndarray,
                   calibrate_rows: np.ndarray, lam: float = 1.0, threads: int = 3,
-                  drop: tuple[str, ...] = ()) -> Candidate:
+                  drop: tuple[str, ...] = (), params: dict | None = None) -> Candidate:
     """Fit one family on `fit_rows` (plus mirror), early-stop LightGBM on `stop_rows`, and fit the
-    minute calibrator on `calibrate_rows`. Features named in `drop` are held at zero."""
-    zeroed = [sf.FEATURE_INDEX[name] for name in drop]
-
-    def view(x: np.ndarray) -> np.ndarray:
-        if not zeroed:
-            return x
-        x = x.copy()
-        x[:, zeroed] = 0
-        return x
-
-    x_train, y_train = augmented(table, fit_rows)
-    x_train = view(x_train)
-    ones = np.ones(len(y_train))
+    minute calibrator on `calibrate_rows`. Features named in `drop` are left out. `params`
+    overrides LightGBM settings (the tuned lightgbm config)."""
+    names = feature_set(family, drop)
+    cols = columns(names)
     if family == "gold-baseline":
-        beta = sf.fit_logistic(gold_design(x_train), y_train, ones, np.zeros(CALIBRATOR_DEGREE + 1))
+        x_train, y_train = augmented(table, fit_rows)
+        beta = sf.fit_logistic(gold_design(x_train), y_train, np.ones(len(y_train)), np.zeros(CALIBRATOR_DEGREE + 1))
         candidate = Candidate(family, lambda x: sf.sigmoid(gold_design(x) @ beta), sf.identity_calibrator(),
                               {"features": "teamGoldDiff/1000 x cubic(minute)", "coefficients": beta.tolist()})
     elif family == "logistic":
+        x_train, y_train = augmented(table, fit_rows, cols)
         means = x_train.mean(axis=0, dtype=np.float64)
         stds = x_train.std(axis=0, dtype=np.float64)
         stds = np.where(stds > 1e-12, stds, 1.0)
@@ -193,36 +249,96 @@ def fit_candidate(family: str, table: sf.FrameTable, fit_rows: np.ndarray, stop_
         design[:, 0] = 1.0
         np.subtract(x_train, means.astype(np.float32), out=design[:, 1:])
         design[:, 1:] /= stds.astype(np.float32)
+        del x_train
         penalty = np.full(design.shape[1], lam)
         penalty[0] = 0.0
-        beta = sf.fit_logistic(design, y_train, ones, penalty)
+        beta = sf.fit_logistic(design, y_train, np.ones(len(y_train)), penalty)
+        del design
         bias, weights = float(beta[0]), beta[1:]
-        candidate = Candidate(family, lambda x: sf.sigmoid(bias + ((view(x) - means) / stds) @ weights),
+        # Dropped features keep their slot with weight 0, so the artifact stays TS-scorable.
+        full_means, full_stds, full_weights = np.zeros(len(sf.FEATURE_NAMES)), np.ones(len(sf.FEATURE_NAMES)), np.zeros(len(sf.FEATURE_NAMES))
+        full_means[cols], full_stds[cols], full_weights[cols] = means, stds, weights
+        candidate = Candidate(family, lambda x: sf.sigmoid(bias + ((x[:, cols] - means) / stds) @ weights),
                               sf.identity_calibrator(), {"lambda": lam, "dropped": list(drop)},
-                              {"standardization": {"means": means.tolist(), "stds": stds.tolist()},
-                               "weights": weights.tolist(), "bias": bias})
-    elif family == "lightgbm":
+                              {"standardization": {"means": full_means.tolist(), "stds": full_stds.tolist()},
+                               "weights": full_weights.tolist(), "bias": bias})
+    elif family in ("lightgbm", "lightgbm-round2"):
         lgb = import_lightgbm()
-        params = {**LIGHTGBM_PARAMS, "num_threads": threads}
-        train_set = lgb.Dataset(x_train, label=y_train, feature_name=sf.FEATURE_NAMES, free_raw_data=True)
-        x_stop, y_stop = augmented(table, stop_rows)
-        valid = lgb.Dataset(view(x_stop), label=y_stop, reference=train_set)
-        booster = lgb.train(params, train_set, num_boost_round=LIGHTGBM_MAX_ROUNDS, valid_sets=[valid],
-                            callbacks=[lgb.early_stopping(LIGHTGBM_EARLY_STOP, verbose=False)])
-        best = booster.best_iteration or booster.current_iteration()
-        candidate = Candidate(family, lambda x: booster.predict(view(x), num_iteration=best), sf.identity_calibrator(),
-                              {"params": params, "bestIteration": int(best), "dropped": list(drop)}, booster=booster)
+        train_set, valid = lightgbm_datasets(lgb, table, fit_rows, stop_rows, names)
+        candidate = train_lightgbm(lgb, train_set, valid, family, names, {**(params or {})}, threads, drop)
     else:
         raise SystemExit(f"Unknown family {family}")
-    del x_train
     candidate.calibrator = sf.fit_calibrator(candidate.neutral(table.x[calibrate_rows]), table.minute[calibrate_rows],
                                              table.y[calibrate_rows], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA)
     return candidate
 
 
-def augmented(table: sf.FrameTable, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    x = table.x[rows]
-    return np.concatenate([x, sf.swap_features(x)]), np.concatenate([table.y[rows], 1 - table.y[rows]])
+def lightgbm_datasets(lgb, table: sf.FrameTable, fit_rows: np.ndarray, stop_rows: np.ndarray, names: tuple[str, ...]):
+    """Binned train (fit rows plus mirror) and early-stop sets; the float copies are freed once binned."""
+    cols = columns(names)
+    x_train, y_train = augmented(table, fit_rows, cols)
+    # feature_pre_filter off: one binned set serves every min_data_in_leaf in the grid.
+    train_set = lgb.Dataset(x_train, label=y_train, feature_name=list(names), free_raw_data=True,
+                            params={"max_bin": LIGHTGBM_PARAMS["max_bin"], "feature_pre_filter": False, "verbose": -1})
+    train_set.construct()
+    del x_train
+    x_stop, y_stop = augmented(table, stop_rows, cols)
+    valid = lgb.Dataset(x_stop, label=y_stop, reference=train_set, free_raw_data=True)
+    valid.construct()
+    del x_stop
+    return train_set, valid
+
+
+def train_lightgbm(lgb, train_set, valid, family: str, names: tuple[str, ...], overrides: dict, threads: int,
+                   drop: tuple[str, ...] = ()) -> Candidate:
+    params = {**LIGHTGBM_PARAMS, **overrides, "num_threads": threads, "feature_pre_filter": False}
+    booster = lgb.train(params, train_set, num_boost_round=LIGHTGBM_MAX_ROUNDS, valid_sets=[valid],
+                        callbacks=[lgb.early_stopping(LIGHTGBM_EARLY_STOP, verbose=False)])
+    best = booster.best_iteration or booster.current_iteration()
+    cols = columns(names)
+    return Candidate(family, lambda x: booster.predict(x[:, cols], num_iteration=best, num_threads=threads),
+                     sf.identity_calibrator(),
+                     {"params": {key: value for key, value in params.items() if key != "num_threads"},
+                      "bestIteration": int(best), "dropped": list(drop), "features": list(names)},
+                     booster=booster)
+
+
+def tune_lightgbm(table: sf.FrameTable, splits: "Splits", threads: int) -> tuple[Candidate, list[dict]]:
+    """Fit every LIGHTGBM_GRID setting on the fit split; keep the lowest uncalibrated early-stop log loss."""
+    lgb = import_lightgbm()
+    names = feature_set("lightgbm")
+    train_set, valid = lightgbm_datasets(lgb, table, splits.fit, splits.stop, names)
+    y_stop = table.y[splits.stop]
+    x_stop = table.x[splits.stop]
+    search, best = [], None
+    for overrides in LIGHTGBM_GRID:
+        started = time.time()
+        candidate = train_lightgbm(lgb, train_set, valid, "lightgbm", names, overrides, threads)
+        loss = sf.summarize(y_stop, candidate.neutral(x_stop))["logLoss"]
+        row = {"overrides": overrides, "bestIteration": candidate.config["bestIteration"], "earlyStopLogLoss": loss,
+               "seconds": round(time.time() - started, 1)}
+        search.append(row)
+        log(f"lightgbm {row}")
+        if best is None or loss < best[0]:
+            best = (loss, candidate)
+        else:
+            del candidate
+    candidate = best[1]
+    candidate.calibrator = sf.fit_calibrator(candidate.neutral(table.x[splits.calibrate]), table.minute[splits.calibrate],
+                                             table.y[splits.calibrate], CALIBRATOR_DEGREE, CALIBRATOR_LAMBDA)
+    return candidate, search
+
+
+def augmented(table: sf.FrameTable, rows: np.ndarray, cols: np.ndarray | None = None,
+              chunk: int = 200_000) -> tuple[np.ndarray, np.ndarray]:
+    """Rows plus their team-swapped mirror, keeping only `cols`, built in chunks to cap memory."""
+    cols = np.arange(len(sf.FEATURE_NAMES)) if cols is None else cols
+    out = np.empty((2 * len(rows), len(cols)), dtype=np.float32)
+    for start in range(0, len(rows), chunk):
+        x = table.x[rows[start:start + chunk]]
+        out[start:start + len(x)] = x[:, cols]
+        out[len(rows) + start:len(rows) + start + len(x)] = sf.swap_features(x)[:, cols]
+    return out, np.concatenate([table.y[rows], 1 - table.y[rows]])
 
 
 def gold_design(x: np.ndarray) -> np.ndarray:
@@ -403,8 +519,10 @@ def model_card(table: sf.FrameTable, contexts: list[dict], splits: Splits, candi
             "note": "Most archived games predate the first rank poll, so lobby rank is not a model feature.",
         },
         "selected": selected,
-        "selectionRule": "lowest uncalibrated early-stop-split log loss among non-baseline candidates; calibrate "
-                         "split only fits the calibrator; test split only scored",
+        "featureCount": len(candidates[selected].config.get("features", sf.FEATURE_NAMES)),
+        "selectionRule": "lowest uncalibrated early-stop-split log loss among the logistic and LightGBM candidates "
+                         "(LightGBM settings also picked there); calibrate split only fits the calibrator; test split "
+                         "only scored",
         "sideTerm": side_term_note(candidates[selected].calibrator),
         "calibratorClamp": {
             "sideMinuteMax": candidates[selected].calibrator["sideMinuteMax"],
@@ -418,7 +536,7 @@ def model_card(table: sf.FrameTable, contexts: list[dict], splits: Splits, candi
                 "fitSeconds": timings[family],
                 **{key: value for key, value in evaluations[family].items() if not key.startswith("_")},
             }
-            for family in candidates
+            for family in candidates if family in FAMILIES
         },
         "baselineComparison": None if baseline_ll is None else {
             "baseline": "gold-baseline",

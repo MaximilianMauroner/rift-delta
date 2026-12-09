@@ -531,13 +531,14 @@ describe("offline CLIs", () => {
     expect(result.status, result.stderr || result.stdout).toBe(0);
   });
 
+  // Runs every tools/analytics/test_*.py module (products and benchmark), which takes longer than one unit test.
   test("python product estimators keep their statistical properties", () => {
     const result = spawnSync("python3", ["-m", "unittest", "discover", "-s", "tools/analytics", "-p", "test_*.py"], {
       encoding: "utf8",
       cwd: process.cwd(),
     });
     expect(result.status, result.stderr || result.stdout).toBe(0);
-  });
+  }, 300_000);
 
   test("python trainer fails with the requirements-ml.txt hint when lightgbm is missing", () => {
     const result = spawnSync("python3", ["tools/analytics/train_state_models.py", "--dataset", ".", "--out", "models"], {
