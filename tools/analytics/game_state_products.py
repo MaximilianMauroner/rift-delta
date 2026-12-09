@@ -19,6 +19,13 @@ the form the selected model's card names. Every frame counts once.
 
 from __future__ import annotations
 
+import os
+
+# One BLAS thread unless the caller sets more. The dense solves in the logistic and calibrator fits
+# are small, and one OpenBLAS thread per core made them up to 100 times slower on a busy machine.
+# LightGBM and the thesis network take their thread counts from --threads.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
 import argparse
 import hashlib
 import json
