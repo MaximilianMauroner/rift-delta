@@ -358,7 +358,7 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
 
 function blindPickText(row: PublishedTierRow): string {
   const bp = row.blindPick
-  if (bp.status === 'role-only') return 'blind-pick risk not per champion in this role'
+  if (bp.status === 'role-only') return 'blind-pick risk: role only'
   if (bp.status !== 'estimated' || bp.spread === null) return 'blind-pick risk unresolved'
   return `blind-pick spread ${formatPp(bp.spread)}`
 }

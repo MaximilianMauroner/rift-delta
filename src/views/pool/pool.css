@@ -401,7 +401,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .pool-candidate > .ch-num {
+  .pool-candidate > .ch-num,
+  .pool-candidate > .ch-num:last-child {
     text-align: left;
     white-space: normal;
   }
