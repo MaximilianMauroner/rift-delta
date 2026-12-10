@@ -30,6 +30,7 @@ from typing import Any, Callable, Iterable
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import sampling  # noqa: E402
+from lobby_ranks import LobbyRanks  # noqa: E402
 from sampling import STRATA, STRATA_BY_KEY, Stratum, Window  # noqa: E402
 
 MATCH_SCHEMA = "riot-match-timeline-v1"
@@ -41,6 +42,9 @@ HOUR_MS = 3_600_000
 
 # Dev key limits are 20 req/1 s and 100 req/120 s for each routing value. Stay under both.
 DEV_KEY_LIMITS = ((18, 1.0), (92, 124.0))
+# Lobby-rank lookups pace the platform host on their own client. They leave room under the
+# 100 per 120 s key limit for the league pages the main loop fetches on the same host.
+LOBBY_RANK_LIMITS = ((12, 1.0), (80, 124.0))
 MAX_RETRIES = 6
 STATE_SAVE_INTERVAL_SEC = 15.0
 
@@ -119,6 +123,8 @@ class Config:
     apex_refresh_ms: int
     sync_static: bool
     discord_config: pathlib.Path
+    lobby_ranks: bool = True
+    lobby_rank_max_lag_ms: int = 26 * 3600 * 1000
 
     @property
     def platform_host(self) -> str:
@@ -169,6 +175,8 @@ def load_config(args: argparse.Namespace) -> Config:
         sync_static=not args.no_static,
         discord_config=pathlib.Path(os.environ.get(
             "DISCORD_ALERT_CONFIG", str(pathlib.Path.home() / ".config" / "claude-usage-alert" / "config.json"))),
+        lobby_ranks=os.environ.get("COLLECT_LOBBY_RANKS", "1") != "0",
+        lobby_rank_max_lag_ms=int(env_float("COLLECT_LOBBY_RANK_MAX_LAG_HOURS", 26) * HOUR_MS),
     )
 
 
@@ -541,6 +549,18 @@ class Collector:
         self.archived_this_run = 0
         self.since_offload = 0
         self.last_save = 0.0
+        self.lobby: LobbyRanks | None = None
+        if config.lobby_ranks:
+            self.lobby = LobbyRanks(archive.root, config.platform, max_lag_ms=config.lobby_rank_max_lag_ms)
+            self.lobby.load_state(state.get("lobbyRanks"))
+        self.rank_client: RiotClient | None = None
+
+    def start_lobby_ranks(self, api_key: str) -> None:
+        """Look up lobby ranks on a thread with its own pacer, below the platform-host limit."""
+        if self.lobby is None:
+            return
+        self.rank_client = RiotClient(api_key, limits=LOBBY_RANK_LIMITS)
+        self.lobby.start_worker(self.rank_client.get, self.config.platform_host, lambda: STOP_REQUESTED)
 
     # -- bookkeeping
 
@@ -550,12 +570,17 @@ class Collector:
             return
         self.state["updatedAt"] = utc_iso()
         self.state["localDiskBytes"] = self.archive.local_bytes
-        for host, count in self.client.requests.items():
-            bump(self.state["requestsByHost"], host, count)
-        for host, count in self.client.rate_limited.items():
-            bump(self.state["rateLimitedByHost"], host, count)
-        self.client.requests.clear()
-        self.client.rate_limited.clear()
+        for client in (self.client, self.rank_client):
+            if client is None:
+                continue
+            for host, count in list(client.requests.items()):
+                bump(self.state["requestsByHost"], host, count)
+                client.requests[host] -= count
+            for host, count in list(client.rate_limited.items()):
+                bump(self.state["rateLimitedByHost"], host, count)
+                client.rate_limited[host] -= count
+        if self.lobby is not None:
+            self.state["lobbyRanks"] = self.lobby.to_state()
         atomic_write_bytes(self.archive.state_path, (json.dumps(self.state, separators=(",", ":")) + "\n").encode("utf-8"))
         self.last_save = now
 
@@ -574,6 +599,7 @@ class Collector:
         if ok:
             self.since_offload = 0
         return ok
+
 
     # -- seeds
 
@@ -603,6 +629,8 @@ class Collector:
             body, received_at = result
             name = self.archive_page("apex_full_ladder", {"tier": stratum.tier, "receivedAt": received_at, "response": body})
             entries = sampling.eligible_entries(body.get("entries") or [])
+            if self.lobby is not None:
+                self.lobby.seed_ladder(stratum.tier, body.get("entries") or [], received_at)
             self.apex[stratum.tier] = {"entries": entries, "receivedAt": received_at, "rankPoll": name}
             bump(stats, "pagesFetched")
             return entries, received_at, name, "apex_full_ladder"
@@ -619,6 +647,8 @@ class Collector:
         stats["pageBound"] = sampling.update_page_bound(stats["pageBound"], page, len(body))
         if not body:
             return [], received_at, "", selection
+        if self.lobby is not None:
+            self.lobby.seed_ladder(stratum.tier, body, received_at)
         name = self.archive_page("league_entries_page", {
             "tier": stratum.tier, "division": stratum.division, "page": page,
             "receivedAt": received_at, "response": body,
@@ -723,6 +753,8 @@ class Collector:
             bump(self.state["rejected"], reason)
             return
         self.archive.write_match(match_id, match_archive_bytes(match[0], timeline[0]), self.offload)
+        if self.lobby is not None:
+            self.lobby.on_match(match[0])
         primary, others = attributions[0], attributions[1:]
         self.archive.append_sample({
             "schemaVersion": SAMPLE_SCHEMA, "kind": "archive", "matchId": match_id,
@@ -837,7 +869,7 @@ def offload_to_host(config: Config, archive: Archive, state: dict[str, Any]) -> 
                        check=True, capture_output=True, timeout=timeout)
 
     try:
-        subdirs = ("matches", "rank-polls", "static", "samples")
+        subdirs = ("matches", "rank-polls", "static", "samples", "lobby-ranks")
         subprocess.run(["ssh", *SSH_OPTIONS, config.offload_host,
                         "mkdir -p " + " ".join(shlex.quote(f"{remote}/{d}") for d in subdirs)],
                        check=True, capture_output=True, timeout=30)
@@ -849,6 +881,8 @@ def offload_to_host(config: Config, archive: Archive, state: dict[str, Any]) -> 
             rsync([f"{archive.polls}/"], f"{remote}/rank-polls/", True, 300)
         rsync([f"{archive.static}/"], f"{remote}/static/", False, 120)
         rsync([f"{archive.samples}/"], f"{remote}/samples/", False, 120)
+        if (archive.root / "lobby-ranks").is_dir():
+            rsync([f"{archive.root / 'lobby-ranks'}/"], f"{remote}/lobby-ranks/", False, 120)
         left = [p for p in moving if p.exists()]
         state["offloadedFilesTotal"] += len(moving) - len(left)
         state["offloadedBytesTotal"] += moving_bytes - sum(p.stat().st_size for p in left)
@@ -992,6 +1026,7 @@ def summarize(archive: Archive, state: dict[str, Any]) -> dict[str, Any]:
         "rejected": state["rejected"],
         "errors": state["errors"],
         "lastStopReason": state["lastStopReason"],
+        "lobbyRanks": (state.get("lobbyRanks") or {}).get("stats", {}),
     }
 
 
@@ -1040,6 +1075,7 @@ def main(argv: list[str] | None = None) -> int:
     key_fingerprint = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
     client = RiotClient(api_key)
     collector = Collector(config, client, archive, state, random.Random())
+    collector.start_lobby_ranks(api_key)
     state["status"] = "running"
     state["lastStopReason"] = None
     collector.save(force=True)
