@@ -1,7 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-pub(crate) const REQUEST_SCHEMA: &str = "series-pass-batch-v1";
-pub(crate) const RESPONSE_SCHEMA: &str = "series-pass-response-v1";
+pub(crate) const REQUEST_SCHEMA: &str = "series-pass-batch-v2";
+pub(crate) const RESPONSE_SCHEMA: &str = "series-pass-response-v2";
 
 /// A finite binary64 value carried as 16 lowercase hex digits of its bits.
 #[derive(Clone, Copy, Debug)]
@@ -92,18 +92,50 @@ pub(crate) struct Request {
     pub(crate) dates: Vec<Frame>,
 }
 
-/// One complete authoritative UTC date: the pre-series state of every affected entity and the ordered series.
+/// One complete authoritative UTC date: the state of every affected entity at `start` and the ordered series.
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Frame {
     pub(crate) utc_date: String,
     pub(crate) last_date: String,
+    pub(crate) start: Start,
     pub(crate) authoritative_match_ids: Vec<String>,
     pub(crate) teams: Vec<TeamBefore>,
     pub(crate) leagues: Vec<League>,
     pub(crate) side_samples: Vec<(String, SideSample)>,
     pub(crate) processed_match_count: Bits,
     pub(crate) series: Vec<SeriesFrame>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum Start {
+    /// The series pass alone. The frame state follows date preparation and the blue-side edges are an input.
+    Series {
+        side_adjustments: Vec<(String, Bits)>,
+    },
+    /// The whole date boundary. The frame state precedes date preparation; `teams` and `leagues` are parallel to the
+    /// frame's.
+    Date {
+        #[serde(deserialize_with = "present")]
+        processed_through_utc_date: Option<String>,
+        teams: Vec<Context>,
+        leagues: Vec<Context>,
+    },
+}
+/// When date preparation last saw a team or league.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Context {
+    #[serde(deserialize_with = "present")]
+    pub(crate) last_rated_date: Option<String>,
+    #[serde(deserialize_with = "present")]
+    pub(crate) last_season: Option<Bits>,
+    #[serde(deserialize_with = "present")]
+    pub(crate) last_split: Option<String>,
 }
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -212,6 +244,9 @@ pub(crate) struct MemberOrder {
     #[serde(deserialize_with = "present")]
     pub(crate) datetime_utc: Option<String>,
     pub(crate) game_number: Bits,
+    /// The game number the match record carries, which orders a date's matches for preparation.
+    #[serde(deserialize_with = "present")]
+    pub(crate) recorded_game_number: Option<Bits>,
     #[serde(deserialize_with = "present")]
     pub(crate) official_game_id: Option<String>,
     #[serde(deserialize_with = "present")]
@@ -229,6 +264,7 @@ pub(crate) struct Member {
     pub(crate) international: bool,
     pub(crate) event_k: Bits,
     pub(crate) event_weight: Bits,
+    pub(crate) season: Bits,
     pub(crate) patch: String,
     pub(crate) event: String,
     pub(crate) tier: String,
@@ -241,7 +277,6 @@ pub(crate) struct Side {
     pub(crate) region: String,
     #[serde(deserialize_with = "present")]
     pub(crate) colour: Option<Colour>,
-    pub(crate) side_adjustment: Bits,
     #[serde(deserialize_with = "present")]
     pub(crate) player_adjustment: Option<Bits>,
     #[serde(deserialize_with = "present")]
@@ -265,16 +300,49 @@ pub(crate) struct Response {
     pub(crate) dates: Vec<DateResult>,
 }
 /// The affected state after the whole date, in frame order, plus the keys each map gained in insertion order.
+/// `prepared` and `commit` are present for a date start only.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DateResult {
     pub(crate) utc_date: String,
+    pub(crate) prepared: Option<Prepared>,
     pub(crate) series: Vec<SeriesTrail>,
     pub(crate) teams: Vec<TeamAfter>,
     pub(crate) leagues: Vec<League>,
     pub(crate) side_samples: Vec<(String, SideSample)>,
     pub(crate) inserted: Inserted,
     pub(crate) processed_match_count: Bits,
+    pub(crate) commit: Option<Commit>,
+}
+/// The affected state after date preparation, in frame order, and the blue-side edge of each sampled patch.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Prepared {
+    pub(crate) teams: Vec<PreparedTeam>,
+    pub(crate) leagues: Vec<PreparedLeague>,
+    pub(crate) side_adjustments: Vec<(String, Bits)>,
+}
+#[derive(Serialize)]
+pub(crate) struct PreparedTeam {
+    #[serde(flatten)]
+    pub(crate) state: TeamAfter,
+    #[serde(flatten)]
+    pub(crate) context: Context,
+}
+#[derive(Serialize)]
+pub(crate) struct PreparedLeague {
+    #[serde(flatten)]
+    pub(crate) state: League,
+    #[serde(flatten)]
+    pub(crate) context: Context,
+}
+/// The completed-date marker: the date, its replay identities in code-unit order and the last match processed.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Commit {
+    pub(crate) utc_date: String,
+    pub(crate) match_ids: Vec<String>,
+    pub(crate) previous_match_id: String,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -471,11 +539,13 @@ pub(crate) struct LeaguePoint {
     pub(crate) average_opponent_rating: Option<Bits>,
     pub(crate) international_matches: Bits,
 }
-/// Where a stored object came from: the pre-date value, or a member side's observed value.
+/// Where a stored object came from: the frame's value, date preparation's empty ledger, or a member side's observed
+/// value.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Source {
     Prior,
+    Initial,
     Member {
         series: usize,
         member: usize,
@@ -528,6 +598,9 @@ pub(crate) struct TeamInsertions {
     pub(crate) last_patches: Vec<usize>,
     pub(crate) last_roster_fingerprints: Vec<usize>,
     pub(crate) latest_rating_updates: Vec<usize>,
+    pub(crate) last_rated_dates: Vec<usize>,
+    pub(crate) last_seasons: Vec<usize>,
+    pub(crate) last_splits: Vec<usize>,
 }
 /// Frame league indexes that each league-keyed map gained, in insertion order.
 #[derive(Serialize)]
@@ -543,4 +616,7 @@ pub(crate) struct LeagueInsertions {
     pub(crate) match_counts: Vec<usize>,
     pub(crate) last_events: Vec<usize>,
     pub(crate) last_updated: Vec<usize>,
+    pub(crate) last_rated_dates: Vec<usize>,
+    pub(crate) last_seasons: Vec<usize>,
+    pub(crate) last_splits: Vec<usize>,
 }

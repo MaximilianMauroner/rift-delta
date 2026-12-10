@@ -40,6 +40,7 @@ import { createRatingRunState, ensureMatchRunEntities, type RatingRunState } fro
 import type { PlacementTournamentLifecycle } from './placementResiduals.ts'
 import { emitPregamePredictionsForDate, processRatingSeriesForDate } from '../../../../lib/ratingSeriesEngine.ts'
 import type { SeriesPassObserver } from './seriesPass.ts'
+import { observeSeriesPassDateStart, withSeriesPassCommit, type SeriesPassDateStart } from './seriesPassCapture.ts'
 import { roundedContinuity } from './rosterContinuityRating.ts'
 import { rosterBasisByTeam } from '../players/rosters.ts'
 import { sideAdjustmentsFromSamples } from './sideAdjustments.ts'
@@ -187,7 +188,8 @@ export function prepareRatingUtcDateBoundary({
   dateMatches,
   teams,
   state,
-}: Pick<RatingUtcDateBoundaryInput, 'dateMatches' | 'teams' | 'state'>) {
+  onDateStart,
+}: Pick<RatingUtcDateBoundaryInput, 'dateMatches' | 'teams' | 'state'> & { onDateStart?: () => void }) {
   const firstMatch = dateMatches[0]
   if (!firstMatch) throw new Error('A rating UTC date boundary cannot be empty')
   if (!/^\d{4}-\d{2}-\d{2}$/.test(firstMatch.date)) {
@@ -212,6 +214,7 @@ export function prepareRatingUtcDateBoundary({
     leaguePlacementDeltas: state.leaguePlacementDeltas,
     latestRatingUpdates: state.latestRatingUpdates,
   })
+  onDateStart?.()
 
   applyEntityLocalContextDecayForDate(
     dateMatches,
@@ -253,7 +256,11 @@ export function prepareRatingUtcDateBoundary({
 
 export function processRatingUtcDateBoundary(input: RatingUtcDateBoundaryInput) {
   const { dateMatches, teams, state, lastDate, pregamePlayerRatingEdges, onSeriesPassDate } = input
-  prepareRatingUtcDateBoundary(input)
+  let dateStart: SeriesPassDateStart | undefined
+  prepareRatingUtcDateBoundary({
+    ...input,
+    onDateStart: onSeriesPassDate && (() => { dateStart = observeSeriesPassDateStart(dateMatches, teams, state) }),
+  })
   const firstMatch = dateMatches[0]
   const sideAdjustments = sideAdjustmentsFromSamples(state.sideAdjustmentSamples)
   emitPregamePredictionsForDate({
@@ -271,12 +278,13 @@ export function processRatingUtcDateBoundary(input: RatingUtcDateBoundaryInput) 
     lastDate,
     pregamePlayerRatingEdges,
     capture: onSeriesPassDate !== undefined,
+    dateStart,
   })
   state.processedThroughUtcDate = firstMatch.date
   state.processedThroughUtcDateMatchIds = dateMatches
     .map(replayMatchIdentity)
     .sort()
-  if (onSeriesPassDate) onSeriesPassDate(capture!)
+  if (onSeriesPassDate) onSeriesPassDate(withSeriesPassCommit(capture!, state))
 }
 
 export function finalizeRatingRunStateAtUtcBoundary(

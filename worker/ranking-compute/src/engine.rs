@@ -9,7 +9,14 @@ pub(crate) struct Model {
     pub(crate) initial_team_rating: f64,
     initial_league_rating: f64,
     league_elo_weight: f64,
-    recency_half_life_days: f64,
+    pub(crate) recency_half_life_days: f64,
+    pub(crate) normal_patch_team_retention: f64,
+    pub(crate) split_break_team_retention: f64,
+    pub(crate) season_start_team_retention: f64,
+    pub(crate) split_break_league_retention: f64,
+    pub(crate) season_start_league_retention: f64,
+    pub(crate) split_break_minimum_gap_days: f64,
+    pub(crate) side_adjustment_shrinkage_games: f64,
     win_probability_elo_scale: f64,
     win_probability_uncertainty_scale: f64,
     win_probability_uncertainty_floor: f64,
@@ -29,6 +36,8 @@ pub(crate) struct Model {
     pub(crate) roster_change_uncertainty_penalty: f64,
     roster_continuity: RosterContinuityConfig,
     pub(crate) momentum_game_decay: f64,
+    pub(crate) momentum_split_retention: f64,
+    pub(crate) momentum_patch_retention: f64,
     pub(crate) momentum_cap: f64,
     player_rating_prediction_published_weight: f64,
     execution_residual: ExecutionResidual,
@@ -518,7 +527,8 @@ fn series_points(probability: f64, games: u8) -> f64 {
 fn word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
-fn starts_word(chars: &[char], start: usize, text: &str) -> bool {
+/// Whether lowercase ASCII `text` starts at `start` of `chars`, already ASCII-lowercased, after a JS `\b`.
+pub(crate) fn starts_word(chars: &[char], start: usize, text: &str) -> bool {
     (start == 0 || !word(chars[start - 1]))
         && chars[start..]
             .iter()
@@ -526,9 +536,9 @@ fn starts_word(chars: &[char], start: usize, text: &str) -> bool {
             .take(text.len())
             .eq(text.chars())
 }
-fn boundary_after(chars: &[char], end: usize) -> bool {
+pub(crate) fn boundary_after(chars: &[char], end: usize) -> bool {
     end == chars.len() || chars.get(end).is_some_and(|c| !word(*c))
 }
-fn js_space(c: char) -> bool {
+pub(crate) fn js_space(c: char) -> bool {
     matches!(c, '\u{0009}'..='\u{000d}' | '\u{0020}' | '\u{00a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')
 }

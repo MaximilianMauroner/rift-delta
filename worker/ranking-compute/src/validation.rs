@@ -104,6 +104,44 @@ pub(crate) fn series_start(series: &SeriesFrame) -> &str {
         .unwrap_or("")
 }
 
+/// A date start must follow the last completed date and give one context per frame team and league.
+fn start(frame: &Frame) -> Result<()> {
+    match &frame.start {
+        Start::Series { side_adjustments } => {
+            if side_adjustments.len() > 4096 {
+                return Err("side adjustments exceed bounds".into());
+            }
+            unique(side_adjustments.iter().map(|(key, _)| key.as_str()))?;
+        }
+        Start::Date {
+            processed_through_utc_date,
+            teams,
+            leagues,
+        } => {
+            if processed_through_utc_date
+                .as_ref()
+                .is_some_and(|date| !calendar(date) || *date >= frame.utc_date)
+            {
+                return Err("date does not follow the last completed date".into());
+            }
+            if teams.len() != frame.teams.len() || leagues.len() != frame.leagues.len() {
+                return Err("date context does not match frame entities".into());
+            }
+            for context in teams.iter().chain(leagues) {
+                text(context.last_split.as_deref().unwrap_or(""))?;
+                if context
+                    .last_rated_date
+                    .as_ref()
+                    .is_some_and(|date| !calendar(date) || *date >= frame.utc_date)
+                {
+                    return Err("entity was last rated on or after the date".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn validate(request: &Request) -> Result<()> {
     let metadata = ranking_contracts::model::metadata();
     if request.schema != REQUEST_SCHEMA
@@ -204,6 +242,7 @@ pub(crate) fn validate(request: &Request) -> Result<()> {
         unique(frame.teams.iter().map(|team| team.team.as_str()))?;
         unique(frame.leagues.iter().map(|league| league.league.as_str()))?;
         unique(frame.side_samples.iter().map(|(key, _)| key.as_str()))?;
+        start(frame)?;
         let mut teams_used = vec![false; frame.teams.len()];
         let mut leagues_used = vec![false; frame.leagues.len()];
         let mut use_team = |index: usize| match teams_used.get_mut(index) {
@@ -299,6 +338,7 @@ pub(crate) fn validate(request: &Request) -> Result<()> {
                     date_anchored = true;
                 }
                 count(Some(member.ordering.game_number), true, 0)?;
+                count(member.ordering.recorded_game_number, true, 0)?;
                 if member.ordering.game_number.0 < 1.0
                     || member.event_k.0 < 0.0
                     || member.event_weight.0 < 0.0

@@ -6,7 +6,22 @@ export type SeriesPassRoster = Readonly<{
   completeness: 'complete-five-role' | 'partial'
   players: readonly Readonly<{ role: Role; id: string }>[]
 }>
-export type SeriesPassSource = 'prior' | Readonly<{ member: Readonly<{ series: number; member: number; side: number }> }>
+/** The frame's value, date preparation's empty ledger, or the value a member side observed. */
+export type SeriesPassSource = 'prior' | 'initial' | Readonly<{ member: Readonly<{ series: number; member: number; side: number }> }>
+/** When date preparation last rated a team or league. */
+export type SeriesPassContext = Readonly<{ lastRatedDate: string | null; lastSeason: number | null; lastSplit: string | null }>
+export type SeriesPassSideAdjustments = readonly (readonly [string, number])[]
+/**
+ * Where the pass starts. A series start follows date preparation and takes the blue-side edges as input.
+ * A date start precedes date preparation; its contexts are parallel to the frame's teams and leagues.
+ */
+export type SeriesPassStart =
+  | Readonly<{ series: Readonly<{ sideAdjustments: SeriesPassSideAdjustments }> }>
+  | Readonly<{ date: Readonly<{
+    processedThroughUtcDate: string | null
+    teams: readonly SeriesPassContext[]
+    leagues: readonly SeriesPassContext[]
+  }> }>
 export type SeriesPassSample = Readonly<{ blueWins: number; total: number }>
 export type SeriesPassSamples = readonly (readonly [string, SeriesPassSample])[]
 
@@ -47,7 +62,6 @@ export type SeriesPassSide = Readonly<{
   league: number
   region: string
   colour: 'blue' | 'red' | null
-  sideAdjustment: number
   playerAdjustment: number | null
   roster: SeriesPassRoster | null
   kills: number
@@ -62,6 +76,7 @@ export type SeriesPassMember = Readonly<{
   ordering: Readonly<{
     datetimeUtc: string | null
     gameNumber: number
+    recordedGameNumber: number | null
     officialGameId: string | null
     sourceGameId: string | null
   }>
@@ -70,6 +85,7 @@ export type SeriesPassMember = Readonly<{
   international: boolean
   eventK: number
   eventWeight: number
+  season: number
   patch: string
   event: string
   tier: string
@@ -86,6 +102,7 @@ export type SeriesPassSeries = Readonly<{
 export type SeriesPassFrame = Readonly<{
   utcDate: string
   lastDate: string
+  start: SeriesPassStart
   authoritativeMatchIds: readonly string[]
   teams: readonly SeriesPassTeamBefore[]
   leagues: readonly SeriesPassLeague[]
@@ -193,15 +210,27 @@ export const seriesPassTeamMaps = {
   wins: 'wins', losses: 'losses', forms: 'forms', factorSums: 'factorSums', factorCounts: 'factorCounts',
   lastRosterByTeam: 'lastRosters', lastPatchByTeam: 'lastPatches', lastRosterFingerprintByTeam: 'lastRosterFingerprints',
   latestRatingUpdates: 'latestRatingUpdates',
+  teamLastRatedDates: 'lastRatedDates', teamLastSeasons: 'lastSeasons', teamLastSplits: 'lastSplits',
 } as const
 export const seriesPassLeagueMaps = {
   leagueScores: 'scores', previousLeagueScores: 'previousScores', leagueWins: 'wins', leagueLosses: 'losses',
   leagueExpectedWins: 'expectedWins', leagueOpponentRatingSums: 'opponentRatingSums', leagueForms: 'forms',
   leagueMatchCounts: 'matchCounts', leagueLastEvents: 'lastEvents', leagueLastUpdated: 'lastUpdated',
+  leagueLastRatedDates: 'lastRatedDates', leagueLastSeasons: 'lastSeasons', leagueLastSplits: 'lastSplits',
 } as const
 
+/** The affected state after date preparation, in frame order, and the blue-side edge of each sampled patch. */
+export type SeriesPassPrepared = Readonly<{
+  teams: readonly (SeriesPassTeamAfter & SeriesPassContext)[]
+  leagues: readonly (SeriesPassLeague & SeriesPassContext)[]
+  sideAdjustments: SeriesPassSideAdjustments
+}>
+export type SeriesPassCommit = Readonly<{ utcDate: string; matchIds: readonly string[]; previousMatchId: string }>
+
+/** `prepared` and `commit` are present for a date start only. */
 export type SeriesPassExpectation = Readonly<{
   utcDate: string
+  prepared: SeriesPassPrepared | null
   series: readonly SeriesPassSeriesTrail[]
   teams: readonly SeriesPassTeamAfter[]
   leagues: readonly SeriesPassLeague[]
@@ -211,6 +240,7 @@ export type SeriesPassExpectation = Readonly<{
     leagues: Readonly<Record<typeof seriesPassLeagueMaps[keyof typeof seriesPassLeagueMaps], readonly number[]>>
   }>
   processedMatchCount: number
+  commit: SeriesPassCommit | null
 }>
 export type SeriesPassCapture = Readonly<{ frame: SeriesPassFrame; expected: SeriesPassExpectation }>
 export type SeriesPassObserver = (capture: SeriesPassCapture) => void
