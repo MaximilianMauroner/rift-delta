@@ -141,6 +141,16 @@ export interface PublishedSlope {
   se: number | null
 }
 
+/** Half-width of the slope's 95% interval in the time-split check. */
+export function slopeHalfWidth(se: number): number {
+  return 1.96 * se
+}
+
+/** Out-of-sample signal: the slope's 95% interval sits wholly above zero. */
+export function slopeShowsSignal(s: PublishedSlope): boolean {
+  return s.slope !== null && s.se !== null && s.slope - slopeHalfWidth(s.se) > 0
+}
+
 export interface PublishedValidation {
   version: 4
   seed: number

@@ -19,6 +19,8 @@ import {
   type PublishedSpreadSignal,
   type PublishedStabilityCheck,
   type PublishedValidation,
+  slopeHalfWidth,
+  slopeShowsSignal,
 } from './published.ts'
 import { ROLES, type DurationWindow, type Role } from './types.ts'
 
@@ -538,8 +540,7 @@ const pp = (value: number | null) => {
 }
 
 const permutationP = (s: PublishedSpreadSignal) => ((s.runsAtOrAbove + 1) / (s.runs + 1)).toFixed(2)
-const signedSlope = (s: PublishedSlope) => (s.slope === null ? 'n/a' : `${s.slope.toFixed(2)} ± ${(1.96 * s.se!).toFixed(2)}`)
-const hasSignal = (s: PublishedSlope) => s.slope !== null && s.se !== null && s.slope - 1.96 * s.se > 0
+const signedSlope = (s: PublishedSlope) => (s.slope === null ? 'n/a' : `${s.slope.toFixed(2)} ± ${slopeHalfWidth(s.se!).toFixed(2)}`)
 
 export function validateInference(table: MatchTable, options: ValidationOptions): PublishedValidation {
   const observed = fit(table, options)
@@ -602,7 +603,7 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
   const extreme = extremes(observed, options.minCellGames)
   const nullBefore = averageChecks(permutedBefore)
   const nullAfter = averageChecks(permutedAfter)
-  const noSignal = [hasSignal(timeSlopes.crossRole) ? null : 'cross-role', hasSignal(timeSlopes.ally) ? null : 'ally'].filter(Boolean)
+  const noSignal = [slopeShowsSignal(timeSlopes.crossRole) ? null : 'cross-role', slopeShowsSignal(timeSlopes.ally) ? null : 'ally'].filter(Boolean)
 
   const summary = [
     `Permuted outcomes (${options.permutations} runs): the raw method still lists ${Math.round(nullBefore.listedPairs)} best/worst pairs (mean |association| ${pp(nullBefore.meanAbsListed)}), against ${observedBefore.listedPairs} on the real data (${pp(observedBefore.meanAbsListed)}). The shrunken method lists ${nullAfter.listedPairs.toFixed(2)} pairs on average under the null and ${observedAfter.listedPairs} on the real data. Each unordered pair counts once.`,

@@ -7,6 +7,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import {
   ROLE_LABELS,
   championCatalogEntry,
+  slopeHalfWidth,
+  slopeShowsSignal,
   type PublishedChampionDetail,
   type PublishedChampionRoleDetail,
   type PublishedChampionsIndex,
@@ -55,8 +57,8 @@ function listRoles(roles: readonly Role[]): string {
 }
 
 function noSignalNote(slope: PublishedSlope | undefined, kind: string): string | null {
-  if (!slope || slope.slope === null || slope.se === null || slope.slope - 1.96 * slope.se > 0) return null
-  return `${kind} estimates show no out-of-sample signal yet. Fitted on the first half of the games, they did not predict the second half (calibration slope ${slope.slope.toFixed(2)} ± ${(1.96 * slope.se).toFixed(2)}, where 1 is calibrated and 0 is no signal). Read them as a description of this sample, not as a forecast.`
+  if (!slope || slope.slope === null || slope.se === null || slopeShowsSignal(slope)) return null
+  return `${kind} estimates show no out-of-sample signal yet. Fitted on the first half of the games, they did not predict the second half (calibration slope ${slope.slope.toFixed(2)} ± ${slopeHalfWidth(slope.se).toFixed(2)}, where 1 is calibrated and 0 is no signal). Read them as a description of this sample, not as a forecast.`
 }
 
 type ThinRow =
