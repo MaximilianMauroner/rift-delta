@@ -123,7 +123,9 @@ python3 tools/soloq/nn/score_v5.py --dataset $WORK/dataset --frozen $FROZEN --ou
 
 `colab-screen.ipynb` trains the runs of the extended-data screen on a Colab GPU, one at a time, and scores each run without `test`. It checks out the code at the commit pinned in its first cell.
 
-1. Copy `$WORK/packed` to `MyDrive/rift-delta-nn/packed2`, and copy `model-card.json` and `dataset-match-ids.txt` from `$FROZEN` to `MyDrive/rift-delta-nn/frozen`.
+1. Give the notebook the corpus in one of two ways:
+	- Copy `$WORK/packed` to `MyDrive/rift-delta-nn/packed2`, and copy `model-card.json` and `dataset-match-ids.txt` from `$FROZEN` to `MyDrive/rift-delta-nn/frozen`.
+	- Or encrypt a tar of `packed2/` and `frozen/` with `openssl enc -aes-256-cbc -pbkdf2 -iter 200000`, split it into parts, and upload the parts. The notebook then asks for a transfer key: base64 of the JSON object `{"urls": [...], "sha256": [...], "passphrase": "..."}`. It downloads, checks and decrypts the parts, and copies the corpus to Drive.
 2. Open [the notebook in Colab](https://colab.research.google.com/github/MaximilianMauroner/rift-delta/blob/feat/soloq-nn-tier1/tools/soloq/nn/colab-screen.ipynb), choose a GPU runtime, and select **Runtime > Run all**.
 
 The notebook copies each finished run to `MyDrive/rift-delta-nn/runs3/<run>`. Run it again after a disconnect; it skips the finished runs. On a GPU without native bfloat16, such as the T4, `train.py` trains in float16 with a gradient scaler.
