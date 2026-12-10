@@ -17,6 +17,9 @@ import { createTournamentFeedService } from './scripts/leaguepedia-tournament-fe
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [dpsApiPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
+  // Each browser journey adds its own fixture plugin, and plugin names change the dependency
+  // optimizer hash. Journeys run in parallel, so each test process needs its own optimizer cache.
+  cacheDir: process.env.RIFT_TEST_VITE_CACHE_ROOT ? join(process.env.RIFT_TEST_VITE_CACHE_ROOT, String(process.pid)) : undefined,
   build: { manifest: true },
   server: {
     allowedHosts: ['coding.tailbc92d.ts.net'],

@@ -145,6 +145,7 @@ test('the Rankings board follows its address after load: typed and linked hashes
     await page.goBack()
     await expectBoard(page, 5, '', 'Back to page 2')
     await page.goBack()
+    await expectBoard(page, 15, '', 'Back to the size address')
     await page.goBack()
     await expectBoard(page, 10, 'Amer', 'Back to the LCS address')
     await page.goForward()
