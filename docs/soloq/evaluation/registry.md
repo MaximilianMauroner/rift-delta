@@ -11,6 +11,7 @@ The registered documents live in `.agents/artifacts/`, which Git ignores. This t
 | 2026-12-09 | `.agents/artifacts/game-state-model-v4/preregistration.md`: 40+ minute calibration of V on new EUW matches | `3da4a88f70eae6ab138dc80c31a9e4a8938af0ab5ef94d0f9ba26eece60ce494` | Open. Moved to 16.24 by its fallback rule; see the next row. |
 | 2026-12-09 | `.agents/artifacts/game-state-model-v4/preregistration-addendum-16.24.md`: cross-patch run on 16.24, adds a minute 20–32 slope diagnostic, changes no rule | `08e49fb87b1fd01b756a10404f6bdb329fb095d0b6ee083299bbde330cafc22e` | Open. Runs once at 700 late EUW 16.24 matches. |
 | 2026-12-10 | `.agents/artifacts/soloq-nn-tier1/preregistration-test.md`: Tier 1 timeline Transformer (champion-aware, run 2, `acb14fabb`) against v5 on the v5 test split, scored once | `067959b1cfd6ace3f609b71e07a9ff9459739164f3e9ad0e2e2d3881b1ed844b` | Open. Runs once after this row is pushed. |
+| 2026-12-10 | `.agents/artifacts/soloq-nn-tier1/tier1-test-20261210/test-primary-p.json`: result of the Tier 1 test-split row above, scored once at `4e6eb1c6a` | `c1c3aedf14f0e4dea13273aa423f2096604ea9f52313db3985feb5cef8a5640e` | Closed. Better at margin 0.002: calibrated test log loss 0.51042 against v5 0.51424, seed-mean difference -0.00382 (95% interval -0.00680 to -0.00115). The gain is at minute 12 and later; minutes 4–8 are worse (+0.00403, interval +0.00079 to +0.00695). |
 
 ## Frozen models
 
