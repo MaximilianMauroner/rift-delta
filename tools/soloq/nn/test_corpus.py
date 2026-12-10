@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 
+import blend
 import compare
 import player_history as ph
 import testing
@@ -349,6 +350,59 @@ class CompareTest(unittest.TestCase):
         result = compare.compare(self.rows(np.full(len(self.truth), 0.5)), {"seed1": self.rows(self.truth)}, "raw", replicates=50)
         self.assertIn("Verdict at margin 0.002: better", compare.markdown(result))
         json.dumps(result)
+
+
+class BlendTest(unittest.TestCase):
+    def inputs(self):
+        rng = np.random.default_rng(42)
+        baseline, candidates = {}, [{}, {}]
+        minutes = np.array([2, 5, 10, 15, 20, 25, 30, 35])
+        for split in blend.SPLITS:
+            a, b = rng.normal(size=(2, 600))
+            y = rng.random(600) < 1 / (1 + np.exp(-a - b))
+            keys = {"match_id": np.repeat([f"{split}_{index}" for index in range(600)], len(minutes)),
+                    "minute": np.tile(minutes, 600), "y": np.repeat(y.astype(np.int8), len(minutes)),
+                    "split": np.full(600 * len(minutes), split)}
+            v5 = np.repeat(1 / (1 + np.exp(-a)), len(minutes))
+            raw = np.repeat(1 / (1 + np.exp(-b)), len(minutes))
+            baseline[split] = {**keys, "raw": v5, "p": v5}
+            for index, candidate in enumerate(candidates):
+                candidate[split] = {**keys, "raw": raw + (index * 2 - 1) * .001, "p": raw}
+        return baseline, candidates
+
+    def test_blend_fits_on_early_stop_and_scores_paired_calibrate_losses(self):
+        baseline, candidates = self.inputs()
+        result = blend.blend(baseline, candidates, replicates=100)
+        self.assertEqual(result["frames"], 4800)
+        self.assertEqual(result["matches"], 600)
+        self.assertEqual(sum(row["frames"] for row in result["byMinute"]), result["frames"])
+        self.assertLess(result["scores"]["blend"]["high"], 0)
+        self.assertAlmostEqual(result["scores"]["blend"]["difference"],
+                               result["scores"]["blend"]["logLoss"] - result["scores"]["transformer"]["logLoss"])
+        # Candidate probabilities are averaged before the logit, and calibrate labels never fit coefficients.
+        averaged = {split: {**candidates[0][split], "raw": (candidates[0][split]["raw"] + candidates[1][split]["raw"]) / 2}
+                    for split in blend.SPLITS}
+        changed = {**baseline, "calibrate": {**baseline["calibrate"], "y": 1 - baseline["calibrate"]["y"]}}
+        flipped = [{**averaged, "calibrate": {**averaged["calibrate"], "y": changed["calibrate"]["y"]}}]
+        other = blend.blend(changed, flipped, replicates=10)
+        self.assertEqual([row["coefficients"] for row in result["byMinute"]], [row["coefficients"] for row in other["byMinute"]])
+        json.dumps(result)
+
+    def test_blend_cli_loads_only_early_stop_and_calibrate(self):
+        baseline, candidates = self.inputs()
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory) / "blend.json"
+            def read(path, split):
+                self.assertIn(split, blend.SPLITS)
+                return baseline[split] if path.name == "v5.npz" else candidates[int(path.stem)][split]
+            with mock.patch.object(blend, "load_predictions", side_effect=read):
+                blend.main(["--baseline", "v5.npz", "--candidate", "0.npz", "1.npz", "--out", str(out)])
+            self.assertEqual(json.loads(out.read_text())["runs"], 2)
+        with self.assertRaisesRegex(SystemExit, "only earlyStop and calibrate"):
+            blend.blend({**baseline, "test": {}}, candidates, replicates=10)
+        candidates[0]["earlyStop"]["minute"] = candidates[0]["earlyStop"]["minute"] + 1
+        with self.assertRaisesRegex(SystemExit, "Predictions differ"):
+            blend.blend(baseline, candidates, replicates=10)
 
 
 if __name__ == "__main__":
