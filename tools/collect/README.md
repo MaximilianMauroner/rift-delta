@@ -22,9 +22,14 @@ Under `COLLECT_OUT_ROOT`:
 | `rank-polls/rank-poll-<PLATFORM>-<utc>-<sha12>.json.gz` | `riot-rank-poll-v1` with one page. Apex pages hold the raw `LeagueListDTO`. Division pages hold the raw `LeagueEntryDTO[]` plus `division` and `page`. |
 | `samples/samples-<PLATFORM>-<yyyymmdd>.jsonl` | One `riot-match-sample-v1` row for each archived match (`kind: "archive"`) or later rediscovery: regime, stratum, tier, division, seed PUUID, rank-poll file, snapshot time, window, and `gameCreation`. |
 | `static/items-<version>.json` | Data Dragon item shapes. |
+| `lobby-ranks/lobby-ranks-<PLATFORM>-<yyyymmdd>.jsonl` | One `riot-lobby-rank-v1` row per player of each archived match: Ranked Solo/Duo `entry` (null if unranked), `asOf`, `lagMs` after game end, and `source` (`ladder`, `cache` or `lookup`). See below. |
 | `seen_matches.txt`, `state.json` | Dedupe index and resumable state: strata counters, active seeds, queued matches. |
 
 Match and rank-poll archives move to `COLLECT_OFFLOAD_HOST:COLLECT_OFFLOAD_PATH`. Samples, static files, `state.json` and `seen_matches.txt` are copied there.
+
+## Lobby ranks
+
+`lobby_ranks.py` records the rank of all ten players of each new match, so rank cells can describe the lobby instead of only the seed. A player is answered from a league page the collector already fetched, then from a lookup made within 24 hours of the game, then by `league/v4/entries/by-puuid` on the platform host. Lookups use only spare platform-host budget: they run while a match request waits for the regional host, or while the collector is idle. Match collection keeps its pace. A lookup still queued 26 hours after the game ended is dropped and counted (`COLLECT_LOBBY_RANK_MAX_LAG_HOURS`). Ranks are read after the game, not before it, and cannot be backfilled; filter on `lagMs` for analyses that need rank close to game time. Set `COLLECT_LOBBY_RANKS=0` to turn this off. Counters are in `state.json` under `lobbyRanks.stats` and in `--summary`.
 
 ## Use the labels offline
 

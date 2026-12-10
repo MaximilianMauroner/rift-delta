@@ -30,6 +30,7 @@ from typing import Any, Callable, Iterable
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import sampling  # noqa: E402
+from lobby_ranks import LobbyRanks  # noqa: E402
 from sampling import STRATA, STRATA_BY_KEY, Stratum, Window  # noqa: E402
 
 MATCH_SCHEMA = "riot-match-timeline-v1"
@@ -119,6 +120,8 @@ class Config:
     apex_refresh_ms: int
     sync_static: bool
     discord_config: pathlib.Path
+    lobby_ranks: bool = True
+    lobby_rank_max_lag_ms: int = 26 * 3600 * 1000
 
     @property
     def platform_host(self) -> str:
@@ -169,6 +172,8 @@ def load_config(args: argparse.Namespace) -> Config:
         sync_static=not args.no_static,
         discord_config=pathlib.Path(os.environ.get(
             "DISCORD_ALERT_CONFIG", str(pathlib.Path.home() / ".config" / "claude-usage-alert" / "config.json"))),
+        lobby_ranks=os.environ.get("COLLECT_LOBBY_RANKS", "1") != "0",
+        lobby_rank_max_lag_ms=int(env_float("COLLECT_LOBBY_RANK_MAX_LAG_HOURS", 26) * HOUR_MS),
     )
 
 
@@ -246,6 +251,14 @@ class RiotClient:
         self.blocked_until: dict[str, float] = {}
         self.requests: collections.Counter[str] = collections.Counter()
         self.rate_limited: collections.Counter[str] = collections.Counter()
+        # Called with the waiting host while a request waits for budget; returns True if it did work.
+        self.idle_hook: Callable[[str], bool] | None = None
+        self._in_idle_hook = False
+
+    def ready(self, host: str) -> bool:
+        """True when one request to `host` would go out now without waiting."""
+        now = self.clock()
+        return limiter_wait(self.history[host], now, self.limits) <= 0 and self.blocked_until.get(host, 0.0) <= now
 
     def _acquire(self, host: str) -> None:
         longest = max(window for _count, window in self.limits)
@@ -261,6 +274,13 @@ class RiotClient:
                 history.append(now)
                 self.requests[host] += 1
                 return
+            if self.idle_hook is not None and not self._in_idle_hook:
+                self._in_idle_hook = True
+                try:
+                    if self.idle_hook(host):
+                        continue
+                finally:
+                    self._in_idle_hook = False
             self.sleep(min(wait, 1.0))
 
     def get(self, url: str, auth: bool = True) -> tuple[Any, str] | None:
@@ -541,6 +561,11 @@ class Collector:
         self.archived_this_run = 0
         self.since_offload = 0
         self.last_save = 0.0
+        self.lobby: LobbyRanks | None = None
+        if config.lobby_ranks:
+            self.lobby = LobbyRanks(archive.root, config.platform, max_lag_ms=config.lobby_rank_max_lag_ms)
+            self.lobby.load_state(state.get("lobbyRanks"))
+            client.idle_hook = self.lobby_rank_while_waiting
 
     # -- bookkeeping
 
@@ -556,6 +581,8 @@ class Collector:
             bump(self.state["rateLimitedByHost"], host, count)
         self.client.requests.clear()
         self.client.rate_limited.clear()
+        if self.lobby is not None:
+            self.state["lobbyRanks"] = self.lobby.to_state()
         atomic_write_bytes(self.archive.state_path, (json.dumps(self.state, separators=(",", ":")) + "\n").encode("utf-8"))
         self.last_save = now
 
@@ -574,6 +601,18 @@ class Collector:
         if ok:
             self.since_offload = 0
         return ok
+
+    # -- lobby ranks
+
+    def lobby_rank_now(self) -> bool:
+        """One rank lookup if the platform host has budget free right now."""
+        lobby = self.lobby
+        if lobby is None or not lobby.has_work() or not self.client.ready(self.config.platform_host):
+            return False
+        return lobby.run_one(self.client.get, self.config.platform_host)
+
+    def lobby_rank_while_waiting(self, waiting_host: str) -> bool:
+        return waiting_host != self.config.platform_host and self.lobby_rank_now()
 
     # -- seeds
 
@@ -603,6 +642,8 @@ class Collector:
             body, received_at = result
             name = self.archive_page("apex_full_ladder", {"tier": stratum.tier, "receivedAt": received_at, "response": body})
             entries = sampling.eligible_entries(body.get("entries") or [])
+            if self.lobby is not None:
+                self.lobby.seed_ladder(stratum.tier, body.get("entries") or [], received_at)
             self.apex[stratum.tier] = {"entries": entries, "receivedAt": received_at, "rankPoll": name}
             bump(stats, "pagesFetched")
             return entries, received_at, name, "apex_full_ladder"
@@ -619,6 +660,8 @@ class Collector:
         stats["pageBound"] = sampling.update_page_bound(stats["pageBound"], page, len(body))
         if not body:
             return [], received_at, "", selection
+        if self.lobby is not None:
+            self.lobby.seed_ladder(stratum.tier, body, received_at)
         name = self.archive_page("league_entries_page", {
             "tier": stratum.tier, "division": stratum.division, "page": page,
             "receivedAt": received_at, "response": body,
@@ -723,6 +766,8 @@ class Collector:
             bump(self.state["rejected"], reason)
             return
         self.archive.write_match(match_id, match_archive_bytes(match[0], timeline[0]), self.offload)
+        if self.lobby is not None:
+            self.lobby.on_match(match[0])
         primary, others = attributions[0], attributions[1:]
         self.archive.append_sample({
             "schemaVersion": SAMPLE_SCHEMA, "kind": "archive", "matchId": match_id,
@@ -759,7 +804,7 @@ class Collector:
         if retro is not None:
             self.fetch_pending(retro)
             return True
-        return False
+        return self.lobby_rank_now()
 
     def idle_seconds(self) -> float:
         if not self.state["seeds"]:
@@ -780,7 +825,8 @@ class Collector:
                 pause = self.idle_seconds()
                 deadline = time.monotonic() + pause
                 while not STOP_REQUESTED and time.monotonic() < deadline:
-                    time.sleep(min(1.0, deadline - time.monotonic()))
+                    if not self.lobby_rank_now():
+                        time.sleep(min(1.0, deadline - time.monotonic()))
 
 
 # ---------------------------------------------------------------- static data
@@ -837,7 +883,7 @@ def offload_to_host(config: Config, archive: Archive, state: dict[str, Any]) -> 
                        check=True, capture_output=True, timeout=timeout)
 
     try:
-        subdirs = ("matches", "rank-polls", "static", "samples")
+        subdirs = ("matches", "rank-polls", "static", "samples", "lobby-ranks")
         subprocess.run(["ssh", *SSH_OPTIONS, config.offload_host,
                         "mkdir -p " + " ".join(shlex.quote(f"{remote}/{d}") for d in subdirs)],
                        check=True, capture_output=True, timeout=30)
@@ -849,6 +895,8 @@ def offload_to_host(config: Config, archive: Archive, state: dict[str, Any]) -> 
             rsync([f"{archive.polls}/"], f"{remote}/rank-polls/", True, 300)
         rsync([f"{archive.static}/"], f"{remote}/static/", False, 120)
         rsync([f"{archive.samples}/"], f"{remote}/samples/", False, 120)
+        if (archive.root / "lobby-ranks").is_dir():
+            rsync([f"{archive.root / 'lobby-ranks'}/"], f"{remote}/lobby-ranks/", False, 120)
         left = [p for p in moving if p.exists()]
         state["offloadedFilesTotal"] += len(moving) - len(left)
         state["offloadedBytesTotal"] += moving_bytes - sum(p.stat().st_size for p in left)
@@ -992,6 +1040,7 @@ def summarize(archive: Archive, state: dict[str, Any]) -> dict[str, Any]:
         "rejected": state["rejected"],
         "errors": state["errors"],
         "lastStopReason": state["lastStopReason"],
+        "lobbyRanks": (state.get("lobbyRanks") or {}).get("stats", {}),
     }
 
 
