@@ -1,0 +1,20 @@
+# Read-only HTTP view of the SoloQ match mirror on 127.0.0.1:8791. See tools/soloq/nn/README.md.
+# Another machine of the same owner reaches it through an SSH tunnel; no public port is opened.
+# Install: cp ops/systemd/rift-delta-mirror-proxy.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now rift-delta-mirror-proxy.service
+[Unit]
+Description=Rift Delta read-only mirror proxy on 127.0.0.1:8791
+
+[Service]
+Type=simple
+Environment=MIRROR_ROOT=/home/codex/work/rift-delta/data/derived/soloq/mirror
+Environment=MIRROR_PROXY_PORT=8791
+Environment=PATH=/home/codex/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node /home/codex/work/rift-delta/tools/soloq/mirror-proxy.mjs
+Restart=on-failure
+RestartSec=10s
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+[Install]
+WantedBy=default.target
