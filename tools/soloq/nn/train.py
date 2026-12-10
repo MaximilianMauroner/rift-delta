@@ -2,8 +2,9 @@
 """Train one timeline Transformer on the v5 fit split.
 
 Each step scores a batch of matches from both sides and averages binary cross-entropy over their
-minute frames, so every frame counts once, as in v5. After each epoch the side-neutral V is scored
-on the early-stop split without a calibrator; the epoch with the lowest log loss is kept. The
+minute frames, so every frame counts once, as in v5. The model that is scored and saved is an
+exponential moving average of the trained weights. Several times per epoch its side-neutral V is
+scored on the early-stop split without a calibrator; the evaluation with the lowest log loss is kept. The
 future-leakage and side-symmetry checks (checks.py) run in float32 on early-stop matches before
 the first step and on the kept model. The calibrate and test splits are not read here.
 
@@ -71,16 +72,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--variant", choices=VARIANTS, default="aware",
                         help="blind drops champion ID, champion base stats, keystone and summoner spells")
-    parser.add_argument("--epochs", type=int, default=30)
-    parser.add_argument("--patience", type=int, default=4, help="Stop after this many epochs without a lower early-stop log loss")
+    parser.add_argument("--epochs", type=int, default=10, help="Length of the learning-rate schedule, which decays to the end")
+    parser.add_argument("--evals-per-epoch", type=int, default=2, help="Early-stop evaluations per epoch")
+    parser.add_argument("--patience", type=int, default=6, help="Stop after this many evaluations without a lower early-stop log loss")
+    parser.add_argument("--ema-decay", type=float, default=0.998, help="Decay of the weight average that is scored and saved")
     parser.add_argument("--batch-size", type=int, default=64, help="Matches per step; each is scored from both sides")
-    parser.add_argument("--learning-rate", type=float, default=5e-4)
+    parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--weight-decay", type=float, default=0.05)
     parser.add_argument("--width", type=int, default=128)
     parser.add_argument("--heads", type=int, default=4)
     parser.add_argument("--player-layers", type=int, default=1)
     parser.add_argument("--temporal-layers", type=int, default=4)
-    parser.add_argument("--dropout", type=float, default=0.1)
+    parser.add_argument("--dropout", type=float, default=0.2)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--no-autocast", action="store_true", help="Train in float32 instead of bfloat16 autocast (CUDA only)")
     parser.add_argument("--partial", action="store_true", help="Allow a corpus that holds only part of the frozen splits")
@@ -119,13 +122,15 @@ def main(argv: list[str] | None = None) -> int:
     plain = [value for value in model.parameters() if value.ndim < 2]
     optimizer = torch.optim.AdamW([{"params": decayed, "weight_decay": args.weight_decay}, {"params": plain, "weight_decay": 0.0}],
                                   lr=args.learning_rate, betas=(0.9, 0.95))
+    average = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(args.ema_decay))
     lengths = corpus.frame_count + corpus.event_count
-    total_steps = args.epochs * math.ceil(len(fit) / args.batch_size)
-    step, best, epochs = 0, {"epoch": 0, "logLoss": math.inf}, []
-    for epoch in range(1, args.epochs + 1):
+    steps_per_epoch = math.ceil(len(fit) / args.batch_size)
+    eval_steps = {round(steps_per_epoch * part / args.evals_per_epoch) for part in range(1, args.evals_per_epoch + 1)}
+    total_steps = args.epochs * steps_per_epoch
+    step, best, evaluations, losses = 0, {"epoch": 0.0, "logLoss": math.inf, "evaluation": 0}, [], []
+    for epoch in range(args.epochs):
         model.train()
-        losses = []
-        for matches in epoch_batches(lengths, fit, args.batch_size, rng):
+        for position, matches in enumerate(epoch_batches(lengths, fit, args.batch_size, rng), start=1):
             for group in optimizer.param_groups:
                 group["lr"] = learning_rate(step, total_steps, args.learning_rate)
             loss = frame_loss(model, collate(corpus, matches, device), autocast)
@@ -133,28 +138,34 @@ def main(argv: list[str] | None = None) -> int:
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
+            average.update_parameters(model)
             losses.append(float(loss.detach()))
             step += 1
-        scored = predict(model, corpus, stop, device)
-        row = {"epoch": epoch, "trainLoss": float(np.mean(losses)), "earlyStopLogLoss": sf.summarize(scored["y"], scored["raw"])["logLoss"],
-               "seconds": round(time.time() - started)}
-        epochs.append(row)
-        print(json.dumps(row), flush=True)
-        if row["earlyStopLogLoss"] < best["logLoss"] - MIN_IMPROVEMENT:
-            best = {"epoch": epoch, "logLoss": row["earlyStopLogLoss"]}
-            save_model(out_dir, model)
-        elif epoch - best["epoch"] >= args.patience:
+            if position not in eval_steps:
+                continue
+            scored = predict(average.module, corpus, stop, device)
+            row = {"epoch": round(epoch + position / steps_per_epoch, 2), "trainLoss": float(np.mean(losses)),
+                   "earlyStopLogLoss": sf.summarize(scored["y"], scored["raw"])["logLoss"], "seconds": round(time.time() - started)}
+            losses = []
+            evaluations.append(row)
+            print(json.dumps(row), flush=True)
+            if row["earlyStopLogLoss"] < best["logLoss"] - MIN_IMPROVEMENT:
+                best = {"epoch": row["epoch"], "logLoss": row["earlyStopLogLoss"], "evaluation": len(evaluations)}
+                save_model(out_dir, average.module)
+            model.train()
+        if len(evaluations) - best["evaluation"] >= args.patience:
             break
 
     model = load_model(out_dir, device)
     checks["trained"] = run_checks(model, probe)
     log = {
         "variant": args.variant, "seed": args.seed, "parameters": parameters, "config": asdict(config),
-        "training": {key: getattr(args, key) for key in ("epochs", "patience", "batch_size", "learning_rate", "weight_decay")},
+        "training": {key: getattr(args, key) for key in ("epochs", "evals_per_epoch", "patience", "ema_decay", "batch_size",
+                                                          "learning_rate", "weight_decay")},
         "autocast": "bfloat16" if autocast else "none", "device": str(device), "torch": torch.__version__,
         "packManifestSha256": sha256_file(Path(args.packed) / "pack-manifest.json"),
         "matches": {"fit": len(fit), "earlyStop": len(stop)}, "complete": not args.partial,
-        "best": best, "epochs": epochs, "checks": checks, "seconds": round(time.time() - started),
+        "best": best, "evaluations": evaluations, "checks": checks, "seconds": round(time.time() - started),
     }
     (out_dir / "train-log.json").write_text(json.dumps(log, indent=2) + "\n", encoding="utf8")
     print(json.dumps({"out": str(out_dir), "best": best, "checks": checks["trained"], "seconds": log["seconds"]}))

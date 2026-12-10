@@ -81,7 +81,7 @@ python3 tools/soloq/nn/score_v5.py --dataset $WORK/dataset --frozen $FROZEN --ou
 
 ## Train and score a configuration
 
-1. Train at least three seeds. Each run prints the two checks, then one line per epoch.
+1. Train at least three seeds. Each run prints the two checks, then one line per early-stop evaluation, two per epoch by default. The saved model is a moving average of the trained weights.
 
 	```sh
 	for seed in 1 2 3; do
