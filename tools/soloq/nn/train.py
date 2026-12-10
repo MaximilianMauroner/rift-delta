@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Train one timeline Transformer on the v5 fit split.
+
+Each step scores a batch of matches from both sides and averages binary cross-entropy over their
+minute frames, so every frame counts once, as in v5. After each epoch the side-neutral V is scored
+on the early-stop split without a calibrator; the epoch with the lowest log loss is kept. The
+future-leakage and side-symmetry checks (checks.py) run in float32 on early-stop matches before
+the first step and on the kept model. The calibrate and test splits are not read here.
+
+Writes model.pt and train-log.json to --out.
+
+python3 tools/soloq/nn/train.py --packed <packed dir> --frozen <frozen v5 dir> --out <run dir> --seed 1 [--variant blind]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from dataclasses import asdict
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analytics"))
+
+import state_frames as sf  # noqa: E402
+
+from batches import collate, swap_sides  # noqa: E402
+from checks import run_checks  # noqa: E402
+from corpus import epoch_batches, fit_scales, load_corpus  # noqa: E402
+from model import ModelConfig, TimelineModel, load_model, save_model  # noqa: E402
+from pack_shards import sha256_file  # noqa: E402
+from score import predict  # noqa: E402
+from views import SPLITS, assign_splits, check_complete, load_frozen  # noqa: E402
+
+VARIANTS = ("aware", "blind")
+CHECK_MATCHES = 32
+WARMUP_STEPS = 300
+FINAL_RATE_SHARE = 0.1
+MIN_IMPROVEMENT = 1e-5
+
+
+def learning_rate(step: int, total: int, peak: float) -> float:
+    """Linear warm-up, then a cosine from `peak` down to a tenth of it."""
+    if step < WARMUP_STEPS:
+        return peak * (step + 1) / WARMUP_STEPS
+    progress = min(1.0, (step - WARMUP_STEPS) / max(1, total - WARMUP_STEPS))
+    return peak * (FINAL_RATE_SHARE + (1 - FINAL_RATE_SHARE) * 0.5 * (1 + math.cos(math.pi * progress)))
+
+
+def frame_loss(model: TimelineModel, batch: dict[str, torch.Tensor], autocast: bool) -> torch.Tensor:
+    """Mean binary cross-entropy over the minute frames of the batch seen from both sides."""
+    swapped = swap_sides(batch)
+    both = {name: torch.cat([value, swapped[name]]) for name, value in batch.items()}
+    with torch.autocast(device_type=both["win"].device.type, dtype=torch.bfloat16, enabled=autocast):
+        logits = model(both)
+    mask = both["frame_mask"]
+    return F.binary_cross_entropy_with_logits(logits[mask], both["win"][:, None].expand_as(logits)[mask])
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--packed", required=True, help="Directory written by pack_shards.py")
+    parser.add_argument("--frozen", required=True, help="Frozen game-state v5 directory (model-card.json, dataset-match-ids.txt)")
+    parser.add_argument("--out", required=True, help="Run directory for model.pt and train-log.json")
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--variant", choices=VARIANTS, default="aware",
+                        help="blind drops champion ID, champion base stats, keystone and summoner spells")
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--patience", type=int, default=4, help="Stop after this many epochs without a lower early-stop log loss")
+    parser.add_argument("--batch-size", type=int, default=64, help="Matches per step; each is scored from both sides")
+    parser.add_argument("--learning-rate", type=float, default=5e-4)
+    parser.add_argument("--weight-decay", type=float, default=0.05)
+    parser.add_argument("--width", type=int, default=128)
+    parser.add_argument("--heads", type=int, default=4)
+    parser.add_argument("--player-layers", type=int, default=1)
+    parser.add_argument("--temporal-layers", type=int, default=4)
+    parser.add_argument("--dropout", type=float, default=0.1)
+    parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--no-autocast", action="store_true", help="Train in float32 instead of bfloat16 autocast (CUDA only)")
+    parser.add_argument("--partial", action="store_true", help="Allow a corpus that holds only part of the frozen splits")
+    args = parser.parse_args(argv)
+
+    started = time.time()
+    torch.manual_seed(args.seed)
+    rng = np.random.default_rng(args.seed)
+    device = torch.device(args.device)
+    autocast = device.type == "cuda" and not args.no_autocast
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    corpus, frozen = load_corpus(Path(args.packed)), load_frozen(Path(args.frozen))
+    split = assign_splits(corpus.match_id, corpus.game_creation, frozen)
+    if not args.partial:
+        check_complete(split, corpus.frame_count, frozen)
+    fit, stop = (np.flatnonzero(split == SPLITS.index(name)) for name in ("fit", "earlyStop"))
+    if min(len(fit), len(stop)) == 0:
+        raise SystemExit("The fit and earlyStop splits both need matches")
+
+    sizes = corpus.sizes()
+    config = ModelConfig(
+        champions=sizes["champions"], keystones=sizes["keystones"], spells=sizes["spells"], items=sizes["items"],
+        champion_stats=corpus.champion_stats.shape[1], player_width=corpus.players.shape[2], team_width=corpus.team.shape[2],
+        soul_width=corpus.soul.shape[1], champion_aware=args.variant == "aware", width=args.width, heads=args.heads,
+        player_layers=args.player_layers, temporal_layers=args.temporal_layers, dropout=args.dropout,
+    )
+    model = TimelineModel(config, fit_scales(corpus, fit), corpus.champion_stats).to(device)
+    parameters = sum(value.numel() for value in model.parameters())
+    probe = collate(corpus, stop[:CHECK_MATCHES], device)
+    checks = {"untrained": run_checks(model, probe)}
+    print(json.dumps({"parameters": parameters, "fitMatches": len(fit), "earlyStopMatches": len(stop), "checks": checks["untrained"]}), flush=True)
+
+    decayed = [value for value in model.parameters() if value.ndim >= 2]
+    plain = [value for value in model.parameters() if value.ndim < 2]
+    optimizer = torch.optim.AdamW([{"params": decayed, "weight_decay": args.weight_decay}, {"params": plain, "weight_decay": 0.0}],
+                                  lr=args.learning_rate, betas=(0.9, 0.95))
+    lengths = corpus.frame_count + corpus.event_count
+    total_steps = args.epochs * math.ceil(len(fit) / args.batch_size)
+    step, best, epochs = 0, {"epoch": 0, "logLoss": math.inf}, []
+    for epoch in range(1, args.epochs + 1):
+        model.train()
+        losses = []
+        for matches in epoch_batches(lengths, fit, args.batch_size, rng):
+            for group in optimizer.param_groups:
+                group["lr"] = learning_rate(step, total_steps, args.learning_rate)
+            loss = frame_loss(model, collate(corpus, matches, device), autocast)
+            optimizer.zero_grad(set_to_none=True)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            losses.append(float(loss.detach()))
+            step += 1
+        scored = predict(model, corpus, stop, device)
+        row = {"epoch": epoch, "trainLoss": float(np.mean(losses)), "earlyStopLogLoss": sf.summarize(scored["y"], scored["raw"])["logLoss"],
+               "seconds": round(time.time() - started)}
+        epochs.append(row)
+        print(json.dumps(row), flush=True)
+        if row["earlyStopLogLoss"] < best["logLoss"] - MIN_IMPROVEMENT:
+            best = {"epoch": epoch, "logLoss": row["earlyStopLogLoss"]}
+            save_model(out_dir, model)
+        elif epoch - best["epoch"] >= args.patience:
+            break
+
+    model = load_model(out_dir, device)
+    checks["trained"] = run_checks(model, probe)
+    log = {
+        "variant": args.variant, "seed": args.seed, "parameters": parameters, "config": asdict(config),
+        "training": {key: getattr(args, key) for key in ("epochs", "patience", "batch_size", "learning_rate", "weight_decay")},
+        "autocast": "bfloat16" if autocast else "none", "device": str(device), "torch": torch.__version__,
+        "packManifestSha256": sha256_file(Path(args.packed) / "pack-manifest.json"),
+        "matches": {"fit": len(fit), "earlyStop": len(stop)}, "complete": not args.partial,
+        "best": best, "epochs": epochs, "checks": checks, "seconds": round(time.time() - started),
+    }
+    (out_dir / "train-log.json").write_text(json.dumps(log, indent=2) + "\n", encoding="utf8")
+    print(json.dumps({"out": str(out_dir), "best": best, "checks": checks["trained"], "seconds": log["seconds"]}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
