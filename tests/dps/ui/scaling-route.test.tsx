@@ -33,7 +33,7 @@ describe("game-state panels", () => {
   test("model card compares the selected model with the gold-only baseline on held-out matches", () => {
     const html = renderToStaticMarkup(createElement(ModelCardPanel, { modelCard: products.modelCard }));
     expect(html).toContain("Win-probability model");
-    expect(html).toContain("Held-out test");
+    expect(html).toContain("Held-out test, reused");
     expect(html).toContain("Gradient-boosted trees");
     expect(html).toContain("Gold difference only");
     expect(html).toContain("0.031 lower");
@@ -104,7 +104,7 @@ describe("game-state panels", () => {
     expect(few).toContain("No scaling estimate:");
     expect(few).toContain("No curve for this champion");
     expect(few).toContain("12 effective players");
-    expect(few).not.toContain("Win probability at an even game state");
+    expect(few).not.toContain("Win probability at an even (50%) game state");
     expect(few).not.toContain("95% pointwise interval");
     expect(() => parseGameStateProducts(DATASET, { ...fixtureFiles(), champions: { ...fixtureFiles().champions, entries: [{ ...zed!, curve: fixtureFiles().champions.entries[0]!.curve }] } }))
       .toThrow("publishes no curve");

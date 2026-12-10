@@ -45,7 +45,7 @@ export function ChampionScalingPanel({ scaling, role, onRoleChange }: { scaling:
       <PanelHeader
         titleId="scaling-champions-title"
         title="Champion scaling"
-        description={`Win probability for a champion's team when the game state is even, minute by minute. Above 50% means teams with this champion win more often than the state model predicts at that minute. ${scaling.method.evenState}`}
+        description={`Win probability for a champion's team when the state model gives the game 50%, minute by minute. Above 50% means teams with this champion win more often than the state model predicts at that minute. ${scaling.method.evenState}`}
         actions={<Badge variant="secondary">Observed association</Badge>}
       />
       <PanelBody className="scaling-champion-grid">
@@ -78,7 +78,7 @@ export function ChampionScalingPanel({ scaling, role, onRoleChange }: { scaling:
           {visible.length === 0 ? <p className="scaling-note">No published champion matches this filter.</p> : null}
           {SORTS[sort].ranked ? (
             <p className="scaling-note">
-              Sorted by the shrunk {scaling.method.shapeFrom}→{scaling.method.shapeTo} change, which pulls noisy values toward each champion's no-scaling reference. Champions under {count(scaling.method.lowSampleBelow)} games or {scaling.method.minimumEffectivePlayers} effective players are left out.
+              Sorted by the shrunk {scaling.method.shapeFrom}→{scaling.method.shapeTo} change, which pulls noisy values toward each champion's no-scaling reference. Champions under {count(scaling.method.lowSampleBelow)} games or {scaling.method.minimumEffectivePlayers} effective players are left out. That player count covers all of a champion's games; the games that reach minute {scaling.method.shapeTo} can come from fewer players.
             </p>
           ) : null}
         </div>
@@ -151,8 +151,8 @@ function ChampionCurves({ entry, scaling, label }: { entry: ChampionScalingEntry
   return (
     <>
       <figure className="scaling-figure">
-        <figcaption><span className="scaling-figure-title">Win probability at an even game state</span></figcaption>
-        <div className="scaling-chart" role="img" aria-label={`${label}: win probability at an even game state from minute ${minutes[0]} to ${minutes[1]}`}>
+        <figcaption><span className="scaling-figure-title">Win probability at an even (50%) game state</span></figcaption>
+        <div className="scaling-chart" role="img" aria-label={`${label}: win probability at an even (50%) game state from minute ${minutes[0]} to ${minutes[1]}`}>
           <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <ComposedChart data={data} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
               <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} vertical={false} />
@@ -162,7 +162,7 @@ function ChampionCurves({ entry, scaling, label }: { entry: ChampionScalingEntry
               <Tooltip cursor={{ stroke: 'var(--muted)', strokeOpacity: 0.5 }} content={({ payload }) => {
                 const point = payload?.[0]?.payload as (typeof data)[number] | undefined
                 return point ? <ChartTooltip title={`Minute ${point.minute}`} rows={[
-                  { label: 'Win probability at even state', value: percent(point.p), color: VIZ.primary },
+                  { label: 'Win probability at a 50% state', value: percent(point.p), color: VIZ.primary },
                   { label: '95% pointwise interval', value: `${percent(point.low)}–${percent(point.high)}` },
                   { label: 'Games still running', value: count(point.running) },
                 ]} /> : null
