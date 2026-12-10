@@ -187,6 +187,8 @@ test('the Power chart and its summary end on the current standing the header sho
   assert.deepEqual(end.detail?.model?.componentAttribution?.map((entry) => [entry.key, entry.value]), [['context', 59.1]])
   assert.deepEqual(powerChangeFor(end.detail), { total: 59, other: 59 })
   assert.deepEqual(deriveDailyRankSeries({ g2 }).get('g2')?.map((point) => point.y), [6, 6, 5])
+  assert.equal(formatChartInfluence(end.detail), 'Current Power, as the rankings show it')
+  assert.equal(formatChartInfluence(deriveDailyRankSeries({ g2 }).get('g2')?.at(-1)?.detail), 'Current rank, as the rankings show it')
   assert.deepEqual(powerTimeline(g2).at(-1), ['2026-10-06', 2070, 5])
 })
 
