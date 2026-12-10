@@ -108,9 +108,10 @@ def load_corpus(packed_dir: Path, verify: bool = True) -> Corpus:
             raise SystemExit(f"{shard['file']} does not match its hash in pack-manifest.json")
         shards.append(arrays)
 
-    def joined(name: str) -> np.ndarray:
-        # Each shard array is dropped once joined, so a field is never held twice.
-        return np.concatenate([arrays.pop(name) for arrays in shards])
+    # Each shard array is dropped once it is joined, and vocabulary lookups run one shard at a time,
+    # so the peak memory stays near the size of the finished corpus.
+    def joined(name: str, convert=lambda value: value) -> np.ndarray:
+        return np.concatenate([convert(arrays.pop(name)) for arrays in shards])
 
     def starts(name: str) -> np.ndarray:
         counts = np.concatenate([np.diff(arrays.pop(name)) for arrays in shards])
@@ -118,8 +119,15 @@ def load_corpus(packed_dir: Path, verify: bool = True) -> Corpus:
 
     vocabulary = manifest["vocabulary"]
     platform_name, patch_name = joined("platform"), joined("patch")
-    players = joined("players")
-    has_position = (players[:, :, P_X] != 0) | (players[:, :, P_Y] != 0)
+    items = joined("items", lambda ids: _index(vocabulary["items"], ids))
+    width = len(fields["player"])
+    players = np.empty((sum(len(arrays["players"]) for arrays in shards), SLOTS, width + 1), dtype=np.float32)
+    row = 0
+    for arrays in shards:
+        block = arrays.pop("players")
+        players[row:row + len(block), :, :width] = block
+        row += len(block)
+    players[:, :, width] = (players[:, :, P_X] != 0) | (players[:, :, P_Y] != 0)
     raw_events = joined("events")
     _check_event_ranges(raw_events)
     events = np.empty((len(raw_events), E_ITEM + 1), dtype=np.int64)
@@ -147,8 +155,7 @@ def load_corpus(packed_dir: Path, verify: bool = True) -> Corpus:
         spells=_index(vocabulary["spells"], joined("spells")), has_role=joined("has_role").astype(np.float32),
         frame_start=frame_start, event_start=event_start, event_count=event_count,
         minute=joined("minute").astype(np.int64), frame_ms=frame_ms.astype(np.int64),
-        players=np.concatenate([players, has_position[:, :, None].astype(np.float32)], axis=2),
-        items=_index(vocabulary["items"], joined("items")), team=joined("team"), soul=joined("soul").astype(np.float32), v5=joined("v5"),
+        players=players, items=items, team=joined("team"), soul=joined("soul").astype(np.float32), v5=joined("v5"),
         events=events, champion_stats=champion_stats,
     )
 
