@@ -119,6 +119,15 @@ python3 tools/soloq/nn/score_v5.py --dataset $WORK/dataset --frozen $FROZEN --ou
 
 `--field raw` compares the side-neutral V before any calibrator. This is the number that picked v5. `--field p` compares the calibrated probabilities.
 
+## Train on Colab
+
+`colab-screen.ipynb` trains the runs of the extended-data screen on a Colab GPU, one at a time, and scores each run without `test`. It checks out the code at the commit pinned in its first cell.
+
+1. Copy `$WORK/packed` to `MyDrive/rift-delta-nn/packed2`, and copy `model-card.json` and `dataset-match-ids.txt` from `$FROZEN` to `MyDrive/rift-delta-nn/frozen`.
+2. Open [the notebook in Colab](https://colab.research.google.com/github/MaximilianMauroner/rift-delta/blob/feat/soloq-nn-tier1/tools/soloq/nn/colab-screen.ipynb), choose a GPU runtime, and select **Runtime > Run all**.
+
+The notebook copies each finished run to `MyDrive/rift-delta-nn/runs3/<run>`. Run it again after a disconnect; it skips the finished runs. On a GPU without native bfloat16, such as the T4, `train.py` trains in float16 with a gradient scaler.
+
 ## Read the comparison
 
 A difference is the candidate's log loss minus the baseline's log loss. A negative difference favours the candidate. The 95% interval comes from a paired bootstrap over matches. The interval covers the choice of matches. The interval does not cover the choice of seed, so the table lists the seed spread next to it.
