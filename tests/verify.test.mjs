@@ -20,7 +20,12 @@ test('local verification reuses success for the same inputs and reruns after a c
 
   write('.gitignore', '.cache/\nnode_modules/\n')
   write('tools/dev/verify.mjs', '')
-  copyFileSync(fileURLToPath(new URL('../tools/dev/verify.mjs', import.meta.url)), join(cwd, 'tools/dev/verify.mjs'))
+  for (const name of ['verify.mjs', 'prerequisites.mjs']) {
+    copyFileSync(fileURLToPath(new URL(`../tools/dev/${name}`, import.meta.url)), join(cwd, 'tools/dev', name))
+  }
+  const major = Number(process.versions.node.split('.')[0])
+  write('package.json', JSON.stringify({ packageManager: 'pnpm@1.0.0', engines: { node: `>=${major} <${major + 1}` } }))
+  write('pnpm-lock.yaml', 'lock\n')
   write('scripts/reference-public-data.mjs', 'export const referencePublicDataDir = ""; export async function verifyReferencePublicData() {}\n')
   write('node_modules/playwright-core/package.json', JSON.stringify({ exports: { '.': './index.cjs', './lib/coreBundle': './coreBundle.cjs' } }))
   write('node_modules/playwright-core/coreBundle.cjs', 'exports.registry = { registry: { findExecutable: (name) => ({ executablePath: () => `.cache/${name}` }) } };\n')
@@ -39,7 +44,7 @@ exit "$(cat .cache/test-exit)"
   git('add', '.')
   git('-c', 'user.name=Verify Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'fixture')
 
-  const env = { PATH: [join(cwd, 'bin'), process.env.PATH].join(delimiter) }
+  const env = { PATH: [join(cwd, 'bin'), process.env.PATH].join(delimiter), npm_config_user_agent: 'pnpm/1.0.0' }
   const verify = (args = [], extras = {}) => spawnSync(process.execPath, ['tools/dev/verify.mjs', ...args], {
     cwd, env: { ...env, ...extras }, encoding: 'utf8',
   })
@@ -69,7 +74,11 @@ exit "$(cat .cache/test-exit)"
   write('.cache/chromium-headless-shell', 'headless shell', 0o755)
   assert.match(verify().stdout, /^Full run/u)
   write('node_modules/.pnpm/lock.yaml', 'changed lock\n')
-  assert.match(verify().stdout, /^Full run/u)
+  const stale = verify()
+  assert.equal(stale.status, 1)
+  assert.equal(stale.stdout, '')
+  assert.match(stale.stderr, /node_modules does not match pnpm-lock\.yaml\. Fix: pnpm install --frozen-lockfile/u)
+  write('node_modules/.pnpm/lock.yaml', 'lock\n')
   write('.gitignore', '.cache/\nnode_modules/\n# edited checkout\n')
   assert.match(verify().stdout, /^Full run/u)
 })

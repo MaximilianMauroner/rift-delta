@@ -12,6 +12,7 @@ Use the Node and pnpm versions in `package.json`. Native service builds use `wor
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm exec playwright-core install chromium
 pnpm data:pull
 pnpm dev
 ```
@@ -22,8 +23,11 @@ pnpm dev
 pnpm verify
 pnpm test
 pnpm build
+pnpm test:worker
 pnpm ranking:baseline
 ```
+
+`pnpm verify`, `pnpm test`, `pnpm build` and `pnpm test:worker` first run `tools/dev/prerequisites.mjs`. If a prerequisite is missing, it stops in seconds and prints one line for each missing prerequisite with the command that fixes it. `pnpm test:worker` checks formatting, lints and tests the Rust workspace. It needs the toolchain in `worker/rust-toolchain.toml`.
 
 Use `pnpm verify --fresh` to bypass the verification cache. Run heavy checks one at a time on a shared coding VM.
 
