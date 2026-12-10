@@ -4,6 +4,8 @@ import json
 import pathlib
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -75,44 +77,37 @@ class LobbyRankFlow(unittest.TestCase):
             self.assertEqual(other.next_puuid(), "a")
 
 
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 1000.0
+class Worker(unittest.TestCase):
+    def test_worker_thread_answers_the_queue_and_stops(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            lobby = LobbyRanks(root, "NA1", clock_ms=lambda: GAME_END)
+            lobby.on_match(match("NA1_1", ["a", "b"]))
+            stop = threading.Event()
 
-    def __call__(self) -> float:
-        return self.now
+            def get(url):
+                return [{"queueType": "RANKED_SOLO_5x5", "tier": "IRON", "rank": "I"}], iso(GAME_END)
 
-    def sleep(self, seconds: float) -> None:
-        self.now += seconds
+            thread = lobby.start_worker(get, "na1.api.riotgames.com", stop.is_set, idle_sleep=0.01)
+            deadline = time.monotonic() + 5
+            while lobby.has_work() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            stop.set()
+            thread.join(2)
+            self.assertFalse(thread.is_alive())
+            self.assertIsNone(lobby.worker_error)
+            self.assertEqual(sorted(r["puuid"] for r in rows(root)), ["a", "b"])
 
+    def test_key_expiry_is_kept_for_the_collector(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lobby = LobbyRanks(pathlib.Path(tmp), "NA1", clock_ms=lambda: GAME_END)
+            lobby.on_match(match("NA1_1", ["a"]))
 
-class IdleHook(unittest.TestCase):
-    def test_waiting_on_one_host_runs_work_on_another(self):
-        clock = FakeClock()
-        calls: list[str] = []
+            def get(url):
+                raise collector.KeyExpiredError("403")
 
-        def transport(url, headers):
-            calls.append(url)
-            return 200, {}, b"[]"
-
-        client = collector.RiotClient("k", transport, clock, clock.sleep, limits=((1, 10.0),))
-        done: list[str] = []
-
-        def hook(host):
-            if host == "americas.api.riotgames.com" and client.ready("na1.api.riotgames.com") and not done:
-                client.get("https://na1.api.riotgames.com/lol/league/v4/entries/by-puuid/x")
-                done.append(host)
-                return True
-            return False
-
-        client.idle_hook = hook
-        client.get("https://americas.api.riotgames.com/a")
-        client.get("https://americas.api.riotgames.com/b")  # waits 10 s; the na1 lookup runs inside the wait
-        self.assertEqual([urlsplit_host(u) for u in calls], ["americas", "na1", "americas"])
-
-
-def urlsplit_host(url: str) -> str:
-    return url.split("/")[2].split(".")[0]
+            lobby.start_worker(get, "na1.api.riotgames.com", lambda: False).join(2)
+            self.assertIsInstance(lobby.worker_error, collector.KeyExpiredError)
 
 
 if __name__ == "__main__":

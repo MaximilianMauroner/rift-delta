@@ -42,6 +42,9 @@ HOUR_MS = 3_600_000
 
 # Dev key limits are 20 req/1 s and 100 req/120 s for each routing value. Stay under both.
 DEV_KEY_LIMITS = ((18, 1.0), (92, 124.0))
+# Lobby-rank lookups pace the platform host on their own client. They leave room under the
+# 100 per 120 s key limit for the league pages the main loop fetches on the same host.
+LOBBY_RANK_LIMITS = ((12, 1.0), (80, 124.0))
 MAX_RETRIES = 6
 STATE_SAVE_INTERVAL_SEC = 15.0
 
@@ -251,14 +254,6 @@ class RiotClient:
         self.blocked_until: dict[str, float] = {}
         self.requests: collections.Counter[str] = collections.Counter()
         self.rate_limited: collections.Counter[str] = collections.Counter()
-        # Called with the waiting host while a request waits for budget; returns True if it did work.
-        self.idle_hook: Callable[[str], bool] | None = None
-        self._in_idle_hook = False
-
-    def ready(self, host: str) -> bool:
-        """True when one request to `host` would go out now without waiting."""
-        now = self.clock()
-        return limiter_wait(self.history[host], now, self.limits) <= 0 and self.blocked_until.get(host, 0.0) <= now
 
     def _acquire(self, host: str) -> None:
         longest = max(window for _count, window in self.limits)
@@ -274,13 +269,6 @@ class RiotClient:
                 history.append(now)
                 self.requests[host] += 1
                 return
-            if self.idle_hook is not None and not self._in_idle_hook:
-                self._in_idle_hook = True
-                try:
-                    if self.idle_hook(host):
-                        continue
-                finally:
-                    self._in_idle_hook = False
             self.sleep(min(wait, 1.0))
 
     def get(self, url: str, auth: bool = True) -> tuple[Any, str] | None:
@@ -565,7 +553,14 @@ class Collector:
         if config.lobby_ranks:
             self.lobby = LobbyRanks(archive.root, config.platform, max_lag_ms=config.lobby_rank_max_lag_ms)
             self.lobby.load_state(state.get("lobbyRanks"))
-            client.idle_hook = self.lobby_rank_while_waiting
+        self.rank_client: RiotClient | None = None
+
+    def start_lobby_ranks(self, api_key: str) -> None:
+        """Look up lobby ranks on a thread with its own pacer, below the platform-host limit."""
+        if self.lobby is None:
+            return
+        self.rank_client = RiotClient(api_key, limits=LOBBY_RANK_LIMITS)
+        self.lobby.start_worker(self.rank_client.get, self.config.platform_host, lambda: STOP_REQUESTED)
 
     # -- bookkeeping
 
@@ -575,12 +570,15 @@ class Collector:
             return
         self.state["updatedAt"] = utc_iso()
         self.state["localDiskBytes"] = self.archive.local_bytes
-        for host, count in self.client.requests.items():
-            bump(self.state["requestsByHost"], host, count)
-        for host, count in self.client.rate_limited.items():
-            bump(self.state["rateLimitedByHost"], host, count)
-        self.client.requests.clear()
-        self.client.rate_limited.clear()
+        for client in (self.client, self.rank_client):
+            if client is None:
+                continue
+            for host, count in list(client.requests.items()):
+                bump(self.state["requestsByHost"], host, count)
+                client.requests[host] -= count
+            for host, count in list(client.rate_limited.items()):
+                bump(self.state["rateLimitedByHost"], host, count)
+                client.rate_limited[host] -= count
         if self.lobby is not None:
             self.state["lobbyRanks"] = self.lobby.to_state()
         atomic_write_bytes(self.archive.state_path, (json.dumps(self.state, separators=(",", ":")) + "\n").encode("utf-8"))
@@ -602,17 +600,6 @@ class Collector:
             self.since_offload = 0
         return ok
 
-    # -- lobby ranks
-
-    def lobby_rank_now(self) -> bool:
-        """One rank lookup if the platform host has budget free right now."""
-        lobby = self.lobby
-        if lobby is None or not lobby.has_work() or not self.client.ready(self.config.platform_host):
-            return False
-        return lobby.run_one(self.client.get, self.config.platform_host)
-
-    def lobby_rank_while_waiting(self, waiting_host: str) -> bool:
-        return waiting_host != self.config.platform_host and self.lobby_rank_now()
 
     # -- seeds
 
@@ -804,7 +791,7 @@ class Collector:
         if retro is not None:
             self.fetch_pending(retro)
             return True
-        return self.lobby_rank_now()
+        return False
 
     def idle_seconds(self) -> float:
         if not self.state["seeds"]:
@@ -825,8 +812,7 @@ class Collector:
                 pause = self.idle_seconds()
                 deadline = time.monotonic() + pause
                 while not STOP_REQUESTED and time.monotonic() < deadline:
-                    if not self.lobby_rank_now():
-                        time.sleep(min(1.0, deadline - time.monotonic()))
+                    time.sleep(min(1.0, deadline - time.monotonic()))
 
 
 # ---------------------------------------------------------------- static data
@@ -1089,6 +1075,7 @@ def main(argv: list[str] | None = None) -> int:
     key_fingerprint = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
     client = RiotClient(api_key)
     collector = Collector(config, client, archive, state, random.Random())
+    collector.start_lobby_ranks(api_key)
     state["status"] = "running"
     state["lastStopReason"] = None
     collector.save(force=True)

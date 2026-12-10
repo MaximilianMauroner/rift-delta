@@ -3,8 +3,8 @@
 Shared by the NA1 collector (`collector.py`) and the EUW1 backfill runner. A match's ten
 players are answered from, in order: a ladder page the collector already polled, a lookup
 younger than the cache lifetime, or a new `league/v4/entries/by-puuid` request on the
-platform host. The collectors run lookups only while the platform host has spare budget,
-so match collection keeps its pace. A lookup that waits longer than `max_lag_ms` after the
+platform host. Lookups run on a background thread with its own rate pacer for the
+platform host (`start_worker`), so match collection on the regional host keeps its pace. A lookup that waits longer than `max_lag_ms` after the
 game ended is dropped and counted: a rank read much later is not the rank at game time.
 
 Output: `lobby-ranks/lobby-ranks-<PLATFORM>-<yyyymmdd>.jsonl`, one `riot-lobby-rank-v1` row
@@ -17,6 +17,7 @@ import collections
 import datetime as dt
 import json
 import pathlib
+import threading
 import time
 import urllib.parse
 from typing import Any, Callable
@@ -69,82 +70,107 @@ class LobbyRanks:
         # puuid -> list of {matchId, gameEndMs}
         self.waiting: collections.OrderedDict[str, list[dict[str, Any]]] = collections.OrderedDict()
         self.stats: collections.Counter[str] = collections.Counter()
+        # The worker thread and the collector loop share the queue, cache and output files.
+        self.lock = threading.RLock()
+        self.worker_error: BaseException | None = None
 
     # -- state
 
     def to_state(self) -> dict[str, Any]:
-        return {"waiting": [[puuid, items] for puuid, items in self.waiting.items()], "stats": dict(self.stats)}
+        with self.lock:
+            return {"waiting": [[puuid, items] for puuid, items in self.waiting.items()], "stats": dict(self.stats)}
 
     def load_state(self, state: dict[str, Any] | None) -> None:
-        if not state:
-            return
-        self.waiting = collections.OrderedDict((puuid, items) for puuid, items in state.get("waiting", []))
-        self.stats.update(state.get("stats", {}))
+        with self.lock:
+            if not state:
+                return
+            self.waiting = collections.OrderedDict((puuid, items) for puuid, items in state.get("waiting", []))
+            self.stats.update(state.get("stats", {}))
 
     # -- inputs
 
     def seed_ladder(self, tier: str, entries: list[dict[str, Any]], received_at: str) -> None:
         """Cache ranks from a league page the collector already fetched (apex league or division page)."""
-        as_of = parse_iso_ms(received_at)
-        for entry in entries:
-            puuid = entry.get("puuid")
-            if isinstance(puuid, str) and puuid:
-                current = self.cache.get(puuid)
-                if current is None or current[0] <= as_of:
-                    self.cache[puuid] = (as_of, compact_entry(entry, tier), "ladder")
+        with self.lock:
+            as_of = parse_iso_ms(received_at)
+            for entry in entries:
+                puuid = entry.get("puuid")
+                if isinstance(puuid, str) and puuid:
+                    current = self.cache.get(puuid)
+                    if current is None or current[0] <= as_of:
+                        self.cache[puuid] = (as_of, compact_entry(entry, tier), "ladder")
 
     def on_match(self, match: dict[str, Any]) -> None:
         """Answer each player of a newly archived match from the cache, or queue a lookup."""
-        info = match.get("info") or {}
-        match_id = (match.get("metadata") or {}).get("matchId")
-        game_end = info.get("gameEndTimestamp") or (info.get("gameCreation", 0) + 1000 * int(info.get("gameDuration", 0)))
-        if not isinstance(match_id, str):
-            return
-        self.stats["matches"] += 1
-        for participant in info.get("participants") or []:
-            puuid = participant.get("puuid")
-            if not isinstance(puuid, str) or not puuid or puuid == "BOT":
-                self.stats["noPuuid"] += 1
-                continue
-            item = {"matchId": match_id, "gameEndMs": int(game_end)}
-            cached = self.cache.get(puuid)
-            if cached and abs(int(game_end) - cached[0]) <= self.cache_ttl_ms:
-                as_of, entry, source = cached
-                self._write(item, puuid, as_of, entry, "cache" if source == "lookup" else source)
-                continue
-            self.waiting.setdefault(puuid, []).append(item)
-            self.stats["queued"] += 1
-        while len(self.waiting) > self.max_queue:
-            _puuid, items = self.waiting.popitem(last=False)
-            self.stats["droppedQueueFull"] += len(items)
+        with self.lock:
+            info = match.get("info") or {}
+            match_id = (match.get("metadata") or {}).get("matchId")
+            game_end = info.get("gameEndTimestamp") or (info.get("gameCreation", 0) + 1000 * int(info.get("gameDuration", 0)))
+            if not isinstance(match_id, str):
+                return
+            self.stats["matches"] += 1
+            for participant in info.get("participants") or []:
+                puuid = participant.get("puuid")
+                if not isinstance(puuid, str) or not puuid or puuid == "BOT":
+                    self.stats["noPuuid"] += 1
+                    continue
+                item = {"matchId": match_id, "gameEndMs": int(game_end)}
+                cached = self.cache.get(puuid)
+                if cached and abs(int(game_end) - cached[0]) <= self.cache_ttl_ms:
+                    as_of, entry, source = cached
+                    self._write(item, puuid, as_of, entry, "cache" if source == "lookup" else source)
+                    continue
+                self.waiting.setdefault(puuid, []).append(item)
+                self.stats["queued"] += 1
+            while len(self.waiting) > self.max_queue:
+                _puuid, items = self.waiting.popitem(last=False)
+                self.stats["droppedQueueFull"] += len(items)
 
     # -- lookups
 
     def has_work(self) -> bool:
-        self._drop_stale()
-        return bool(self.waiting)
+        with self.lock:
+            self._drop_stale()
+            return bool(self.waiting)
 
     def lookup_url(self, platform_host: str, puuid: str) -> str:
         return f"https://{platform_host}/lol/league/v4/entries/by-puuid/{urllib.parse.quote(puuid, safe='')}"
 
     def next_puuid(self) -> str | None:
-        self._drop_stale()
-        return next(iter(self.waiting), None)
+        with self.lock:
+            self._drop_stale()
+            return next(iter(self.waiting), None)
 
     def record(self, puuid: str, body: Any, received_at: str) -> None:
         """Store the answer for `puuid`. `body` is the LeagueEntryDTO list, or None for 404."""
-        as_of = parse_iso_ms(received_at)
-        solo = next((e for e in body or [] if isinstance(e, dict) and e.get("queueType") == QUEUE_TYPE), None)
-        entry = compact_entry(solo) if solo else None
-        self.cache[puuid] = (as_of, entry, "lookup")
-        self.stats["lookups"] += 1
-        for item in self.waiting.pop(puuid, []):
-            self._write(item, puuid, as_of, entry, "lookup")
+        with self.lock:
+            as_of = parse_iso_ms(received_at)
+            solo = next((e for e in body or [] if isinstance(e, dict) and e.get("queueType") == QUEUE_TYPE), None)
+            entry = compact_entry(solo) if solo else None
+            self.cache[puuid] = (as_of, entry, "lookup")
+            self.stats["lookups"] += 1
+            for item in self.waiting.pop(puuid, []):
+                self._write(item, puuid, as_of, entry, "lookup")
 
     def fail(self, puuid: str) -> None:
-        self.stats["lookupErrors"] += 1
-        items = self.waiting.pop(puuid, [])
-        self.stats["droppedError"] += len(items)
+        with self.lock:
+            self.stats["lookupErrors"] += 1
+            items = self.waiting.pop(puuid, [])
+            self.stats["droppedError"] += len(items)
+
+    def start_worker(self, get: Callable[[str], tuple[Any, str] | None], platform_host: str,
+                     stop: Callable[[], bool], idle_sleep: float = 1.0) -> threading.Thread:
+        """Run lookups on a daemon thread until `stop()`. `get` must pace the platform host itself."""
+        def loop() -> None:
+            try:
+                while not stop():
+                    if not self.run_one(get, platform_host):
+                        time.sleep(idle_sleep)
+            except BaseException as err:  # noqa: BLE001 - surfaced through worker_error
+                self.worker_error = err
+        thread = threading.Thread(target=loop, name="lobby-ranks", daemon=True)
+        thread.start()
+        return thread
 
     def run_one(self, get: Callable[[str], tuple[Any, str] | None], platform_host: str) -> bool:
         """Do one lookup with `get` (the collector's client). Returns False when there was nothing to do."""
