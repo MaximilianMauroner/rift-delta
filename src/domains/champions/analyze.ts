@@ -1,7 +1,7 @@
 import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
-import type {
-  ChampionAnalysis, ChampionDataset, ChampionMatch, ChampionPresence, ChampionRole, DamageComposition, DurationResult,
-  MatchupSpread, MatchupSpreadGroup, PairCell, PlayerHistory, PoolEvidence, Rate, Role, RoleInteraction, SpreadEstimate,
+import {
+  ROLE_INDEX, ROLES, type ChampionAnalysis, type ChampionDataset, type ChampionMatch, type ChampionPresence, type ChampionRole, type DamageComposition, type DurationResult,
+  type MatchupSpread, type MatchupSpreadGroup, type PairCell, type PlayerHistory, type PoolEvidence, type Rate, type Role, type RoleInteraction, type SpreadEstimate,
 } from './types.ts'
 import {
   parseMatchRecord,
@@ -28,8 +28,6 @@ import { differenceInterval, durationContrasts, durationVerdicts, DURATION_FDR }
 
 export type { MatchTable } from './internal/inference.ts'
 
-const ROLES: Role[] = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
-const ROLE_INDEX: Record<Role, number> = { TOP: 0, JUNGLE: 1, MIDDLE: 2, BOTTOM: 3, UTILITY: 4 }
 const keyOf = (role: Role, championId: number) => `${role}:${championId}`
 
 /** Canonical cells with fewer games do not inform the shrinkage prior. */

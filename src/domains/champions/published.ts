@@ -1,17 +1,17 @@
-import type {
-  ChampionAnalysis,
-  DamageComposition,
-  DurationResult,
-  DurationWindow,
-  MatchupSpread,
-  MatchupSpreadGroup,
-  Role,
-  RoleInteraction,
-  Scope,
+import {
+  ROLE_INDEX,
+  ROLES,
+  type ChampionAnalysis,
+  type DamageComposition,
+  type DurationResult,
+  type DurationWindow,
+  type MatchupSpread,
+  type MatchupSpreadGroup,
+  type Role,
+  type RoleInteraction,
+  type Scope,
 } from './types.ts'
 import { rate } from './internal/statistics.ts'
-
-export const CHAMPION_ROLES: readonly Role[] = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
 
 export const ROLE_LABELS: Record<Role, string> = {
   TOP: 'Top',
@@ -475,16 +475,16 @@ export interface PublishedChampionDetail {
 }
 
 export function isRole(value: unknown): value is Role {
-  return value === 'TOP' || value === 'JUNGLE' || value === 'MIDDLE' || value === 'BOTTOM' || value === 'UTILITY'
+  return (ROLES as readonly unknown[]).includes(value)
 }
 
 export function roleIndex(role: Role): number {
-  return CHAMPION_ROLES.indexOf(role)
+  return ROLE_INDEX[role]
 }
 
 export function decodeInsufficientTuple(tuple: PublishedInsufficientCellTuple): PublishedInsufficientCell {
   const [rIdx, otherChampionId, distinctGames, wins] = tuple
-  const otherRole = CHAMPION_ROLES[rIdx]
+  const otherRole = ROLES[rIdx]
   if (!otherRole) throw new Error(`Invalid insufficient-cell role index: ${String(rIdx)}`)
   const observed = rate(wins, distinctGames)
   return {

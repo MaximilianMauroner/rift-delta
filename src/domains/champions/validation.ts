@@ -3,7 +3,6 @@ import {
   hashSeed,
   inferTable,
   isCanonical,
-  ROLE_ORDER,
   seededRandom,
   type CountedTable,
   type MatchTable,
@@ -21,7 +20,7 @@ import {
   type PublishedStabilityCheck,
   type PublishedValidation,
 } from './published.ts'
-import type { DurationWindow, Role } from './types.ts'
+import { ROLES, type DurationWindow, type Role } from './types.ts'
 
 /**
  * Shuffled runs a role pair needs before it can pass the spread-signal rule. With 99 runs, "above
@@ -295,7 +294,7 @@ function spreadRun(fitted: Fitted, minCellGames: number): SpreadRun {
 
 /** Applies the spread-signal rule (see PublishedSpreadSignal.separates) to every role pair fitted on the real data. */
 export function spreadSignal(observed: TypicalSpreads, permuted: ReadonlyArray<TypicalSpreads>): PublishedSpreadSignal[] {
-  return ROLE_ORDER.flatMap(role => ROLE_ORDER.flatMap((otherRole): PublishedSpreadSignal[] => {
+  return ROLES.flatMap(role => ROLES.flatMap((otherRole): PublishedSpreadSignal[] => {
     const key = spreadPairKey(role, otherRole)
     const real = observed.get(key)
     if (real === undefined) return []
@@ -384,13 +383,12 @@ function repeatPlayers(table: MatchTable, fitted: Fitted, options: ValidationOpt
   // Player-clustered bootstrap SE of each supported row's win rate, against the model SE.
   const supportedIndex = new Map(supported.map(({ row, index }) => [rowKey(row), index]))
   const clusters = new Map<number, Map<number, [number, number]>>()
-  const roles = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
   for (let g = 0; g < table.games; g++) {
     for (let i = 0; i < 10; i++) {
       const s = g * 10 + i
       const r = table.role[s]!
       if (r < 0) continue
-      const index = supportedIndex.get(`${roles[r]}:${table.champion[s]}`)
+      const index = supportedIndex.get(`${ROLES[r]}:${table.champion[s]}`)
       if (index === undefined) continue
       let byPlayer = clusters.get(index)
       if (!byPlayer) {
@@ -476,7 +474,6 @@ function shortGames(table: MatchTable, fitted: Fitted, options: ValidationOption
   if (window) {
     const all = new Map<string, [number, number]>()
     const cut = new Map<string, [number, number]>()
-    const roles = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
     for (let g = 0; g < table.games; g++) {
       const d = table.durationSeconds[g]!
       if (d < window.minSeconds || (window.maxSeconds !== null && d >= window.maxSeconds)) continue
@@ -484,7 +481,7 @@ function shortGames(table: MatchTable, fitted: Fitted, options: ValidationOption
         const s = g * 10 + i
         const r = table.role[s]!
         if (r < 0) continue
-        const key = `${roles[r]}:${table.champion[s]}`
+        const key = `${ROLES[r]}:${table.champion[s]}`
         const won = table.team[s] === table.winner[g] ? 1 : 0
         for (const [map, use] of [[all, true], [cut, include[g] === 1]] as const) {
           if (!use) continue

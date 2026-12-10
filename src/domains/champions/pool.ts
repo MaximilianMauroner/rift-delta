@@ -4,14 +4,13 @@ import { playerHistory } from './internal/preparation.ts'
 import { rate } from './internal/statistics.ts'
 import type { PersonalHistory } from './personal.ts'
 import {
-  CHAMPION_ROLES,
   type PublishedChampionDetail,
   type PublishedChampionsIndex,
   type PublishedPoolCoverage,
   type PublishedSupportedCell,
   type PublishedTierRow,
 } from './published.ts'
-import type { PlayerHistory, PoolEvidence, Rate, Role } from './types.ts'
+import { ROLES, type PlayerHistory, type PoolEvidence, type Rate, type Role } from './types.ts'
 
 /**
  * Personal pool report: one account's own results joined with a published population
@@ -279,7 +278,7 @@ export function buildPoolReport(
 /** Per-role personal results: the account's own games in each role, counted by playerHistory. */
 export function personalRoleResults(history: PersonalHistory, concentrationThreshold: number, minPoolGames: number): PersonalRoleResult[] {
   const results: PersonalRoleResult[] = []
-  for (const role of CHAMPION_ROLES) {
+  for (const role of ROLES) {
     const entries = history.matches.flatMap(match => {
       const self = match.participants[match.selfIndex]!
       return self.role === role ? [{ startedAt: match.startedAt, championId: self.championId, won: self.won, durationSeconds: match.durationSeconds }] : []
@@ -287,7 +286,7 @@ export function personalRoleResults(history: PersonalHistory, concentrationThres
     if (entries.length === 0) continue
     results.push(roleResult(playerHistory(entries, role, concentrationThreshold), minPoolGames))
   }
-  return results.sort((a, b) => b.distinctGames - a.distinctGames || CHAMPION_ROLES.indexOf(a.role) - CHAMPION_ROLES.indexOf(b.role))
+  return results.sort((a, b) => b.distinctGames - a.distinctGames || ROLES.indexOf(a.role) - ROLES.indexOf(b.role))
 }
 
 function roleResult(player: PlayerHistory, minPoolGames: number): PersonalRoleResult {

@@ -7,8 +7,8 @@ import { HeadToHeadSkeleton, SectionHead, StatePlate } from '../../components/ma
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { Button } from '../../components/ui/button'
 import { RIOT_PROJECT_NOTICE } from '../../data/legal'
-import { CHAMPION_ROLES, ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
-import type { Role } from '../../domains/champions/types'
+import { ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
+import { ROLES, type Role } from '../../domains/champions/types'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, ModeHeader, SkipLink } from '../AppShell'
 import { ChampionDetailView } from './ChampionDetailView'
@@ -54,7 +54,7 @@ function ChampionsContent({
     </div>
   ) : championId === null ? (
     <div className="ch-role-tabs" role="group" aria-label="Role filter">
-      {CHAMPION_ROLES.map(role => (
+      {ROLES.map(role => (
         <button key={role} type="button" className="plate ch-num" aria-pressed={routeState.role === role} onClick={() => onSelectRole(role)}>
           <span>{ROLE_LABELS[role]}</span>
           <small>{index.roles.find(entry => entry.role === role)?.supportedChampions ?? 0}</small>

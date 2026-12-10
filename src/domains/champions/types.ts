@@ -1,4 +1,7 @@
-export type Role = 'TOP' | 'JUNGLE' | 'MIDDLE' | 'BOTTOM' | 'UTILITY'
+/** Lane roles in wire order: encoded role indices, packed role pairs and published tuples all use it. */
+export const ROLES = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
+export type Role = (typeof ROLES)[number]
+export const ROLE_INDEX = Object.fromEntries(ROLES.map((role, index) => [role, index])) as Record<Role, number>
 export interface Scope {
   patch: string
   queueId: number

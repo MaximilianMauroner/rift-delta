@@ -5,7 +5,6 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { createChampionAccumulator, DEFAULT_PRIOR_MIN_GAMES, type MatchTable } from '../../src/domains/champions/analyze.ts'
 import {
-  CHAMPION_ROLES,
   PUBLISHED_CHAMPIONS_VERSION,
   ROLE_LABELS,
   roleIndex,
@@ -22,13 +21,14 @@ import {
   type PublishedTierRow,
   type PublishedValidation,
 } from '../../src/domains/champions/published.ts'
-import type {
-  ChampionAnalysis,
-  DamageComposition,
-  DurationResult,
-  MatchupSpread,
-  PairCell,
-  Role,
+import {
+  ROLES,
+  type ChampionAnalysis,
+  type DamageComposition,
+  type DurationResult,
+  type MatchupSpread,
+  type PairCell,
+  type Role,
 } from '../../src/domains/champions/types.ts'
 import { compareCodeUnits } from '../../src/shared/codeUnitOrder.mjs'
 import { formatSamplingMix, parseExcludedRegimes } from '../collect/sample-labels.ts'
@@ -284,7 +284,7 @@ export function buildPublishedArtifacts(params: {
 
   // Total appearances per role
   const roleAppearances = new Map<Role, number>()
-  for (const role of CHAMPION_ROLES) roleAppearances.set(role, 0)
+  for (const role of ROLES) roleAppearances.set(role, 0)
   for (const row of analysis.championRoles) {
     roleAppearances.set(row.role, (roleAppearances.get(row.role) ?? 0) + row.appearances)
   }
@@ -395,7 +395,7 @@ export function buildPublishedArtifacts(params: {
     || (a.championId - b.championId),
   )
 
-  const roles: PublishedRoleSummary[] = CHAMPION_ROLES.map(role => {
+  const roles: PublishedRoleSummary[] = ROLES.map(role => {
     const rows = tierRows.filter(r => r.role === role)
     const conc = analysis.concentration.find(c => c.role === role)
     // Canonical role pairs: each unordered pair appears once, under its first role.
