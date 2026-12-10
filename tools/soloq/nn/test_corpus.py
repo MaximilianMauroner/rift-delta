@@ -13,7 +13,7 @@ import numpy as np
 import compare
 import testing
 import views
-from corpus import E_HAS_POSITION, E_ITEM, E_TIME, E_TYPE, EVENT_CODES, EVENT_TYPES, FIRST_ITEM_EVENT, fit_scales, load_corpus
+from corpus import E_HAS_POSITION, E_ITEM, E_TIME, E_TYPE, EVENT_CODES, EVENT_TYPES, FIRST_ITEM_EVENT, _moments, fit_scales, load_corpus
 from pack_shards import pack
 
 
@@ -140,6 +140,14 @@ class CorpusTest(unittest.TestCase):
         self.assertEqual(scales["player_mean"][[0, 1, -1]].tolist(), [0, 0, 0])
         self.assertEqual(scales["player_std"][[0, 1, -1]].tolist(), [14870, 14870, 1])
         self.assertEqual(scales["team_mean"].shape, (len(testing.TEAM_FIELDS),))
+
+    def test_block_moments_equal_the_moments_of_all_rows(self):
+        values = np.random.default_rng(3).normal(5000, 300, size=(50, 4, 3)).astype(np.float32)
+        rows = np.array([0, 3, 4, 9, 10, 11, 20, 33, 34, 49])
+        mean, std = _moments(values, rows, chunk=3)
+        chosen = values[rows].reshape(-1, 3).astype(np.float64)
+        np.testing.assert_allclose(mean, chosen.mean(axis=0), rtol=1e-12)
+        np.testing.assert_allclose(std, chosen.std(axis=0), rtol=1e-10)
 
 
 class ViewTest(unittest.TestCase):

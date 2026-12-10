@@ -109,23 +109,24 @@ def load_corpus(packed_dir: Path, verify: bool = True) -> Corpus:
         shards.append(arrays)
 
     def joined(name: str) -> np.ndarray:
-        return np.concatenate([arrays[name] for arrays in shards])
+        # Each shard array is dropped once joined, so a field is never held twice.
+        return np.concatenate([arrays.pop(name) for arrays in shards])
 
     def starts(name: str) -> np.ndarray:
-        counts = np.concatenate([np.diff(arrays[name]) for arrays in shards])
+        counts = np.concatenate([np.diff(arrays.pop(name)) for arrays in shards])
         return np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
 
     vocabulary = manifest["vocabulary"]
+    platform_name, patch_name = joined("platform"), joined("patch")
     players = joined("players")
     has_position = (players[:, :, P_X] != 0) | (players[:, :, P_Y] != 0)
-    raw_events = joined("events").astype(np.int64)
+    raw_events = joined("events")
     _check_event_ranges(raw_events)
-    item_event = raw_events[:, E_TYPE] >= FIRST_ITEM_EVENT
-    events = np.concatenate([
-        raw_events,
-        ((raw_events[:, E_X] != 0) | (raw_events[:, E_Y] != 0))[:, None],
-        np.where(item_event, _index(vocabulary["items"], raw_events[:, E_ARG]), 0)[:, None],
-    ], axis=1)
+    events = np.empty((len(raw_events), E_ITEM + 1), dtype=np.int64)
+    events[:, :E_HAS_POSITION] = raw_events
+    del raw_events
+    events[:, E_HAS_POSITION] = (events[:, E_X] != 0) | (events[:, E_Y] != 0)
+    events[:, E_ITEM] = np.where(events[:, E_TYPE] >= FIRST_ITEM_EVENT, _index(vocabulary["items"], events[:, E_ARG]), 0)
     frame_start, event_start, frame_ms = starts("frame_start"), starts("event_start"), joined("frame_ms")
     event_count = np.array([
         np.searchsorted(events[first:last, E_TIME], frame_ms[frame_end - 1], side="right")
@@ -139,8 +140,8 @@ def load_corpus(packed_dir: Path, verify: bool = True) -> Corpus:
     champion_stats = np.concatenate([np.zeros((1, stats.shape[1])), stats[rows]]).astype(np.float32)
 
     return Corpus(
-        manifest=manifest, match_id=joined("match_id"), platform_name=joined("platform"), patch_name=joined("patch"),
-        platform=_index(vocabulary["platforms"], joined("platform")), patch=_index(vocabulary["patches"], joined("patch")),
+        manifest=manifest, match_id=joined("match_id"), platform_name=platform_name, patch_name=patch_name,
+        platform=_index(vocabulary["platforms"], platform_name), patch=_index(vocabulary["patches"], patch_name),
         game_creation=joined("game_creation"), blue_win=joined("blue_win"),
         champion=_index(vocabulary["champions"], joined("champion")), keystone=_index(vocabulary["keystones"], joined("keystone")),
         spells=_index(vocabulary["spells"], joined("spells")), has_role=joined("has_role").astype(np.float32),
@@ -156,15 +157,27 @@ def fit_scales(corpus: Corpus, matches: np.ndarray) -> dict[str, np.ndarray]:
     """Mean and spread per player and team column over the frames of `matches`. One scale serves all
     ten slots and both teams, and positions use the map size, so the side swap commutes with scaling."""
     rows = corpus.frame_rows(matches)
-    players = corpus.players[rows].reshape(-1, corpus.players.shape[2]).astype(np.float64)
-    team = corpus.team[rows].reshape(-1, corpus.team.shape[2]).astype(np.float64)
-    v5 = corpus.v5[rows].astype(np.float64)
-    scales = {"player_mean": players.mean(axis=0), "player_std": np.maximum(players.std(axis=0), 1e-6),
-              "team_mean": team.mean(axis=0), "team_std": np.maximum(team.std(axis=0), 1e-6),
-              "v5_mean": v5.mean(axis=0), "v5_std": np.maximum(v5.std(axis=0), 1e-6)}
-    for column, (mean, std) in ((P_X, (0, MAP_MAX)), (P_Y, (0, MAP_MAX)), (players.shape[1] - 1, (0, 1))):
+    scales = {}
+    for name, values in (("player", corpus.players), ("team", corpus.team), ("v5", corpus.v5)):
+        mean, std = _moments(values, rows)
+        scales[f"{name}_mean"], scales[f"{name}_std"] = mean, np.maximum(std, 1e-6)
+    for column, (mean, std) in ((P_X, (0, MAP_MAX)), (P_Y, (0, MAP_MAX)), (corpus.players.shape[2] - 1, (0, 1))):
         scales["player_mean"][column], scales["player_std"][column] = mean, std
     return {name: value.astype(np.float32) for name, value in scales.items()}
+
+
+def _moments(values: np.ndarray, rows: np.ndarray, chunk: int = 1 << 16) -> tuple[np.ndarray, np.ndarray]:
+    """Mean and population standard deviation per last-axis column over `values[rows]`, in float64.
+    Blocks of rows are combined with Chan's update, so no float64 copy of all rows is held."""
+    count, mean, square_sum = 0, np.zeros(values.shape[-1]), np.zeros(values.shape[-1])
+    for start in range(0, len(rows), chunk):
+        block = values[rows[start:start + chunk]].reshape(-1, values.shape[-1]).astype(np.float64)
+        size, block_mean = len(block), block.mean(axis=0)
+        delta, total = block_mean - mean, count + size
+        mean = mean + delta * size / total
+        square_sum = square_sum + ((block - block_mean) ** 2).sum(axis=0) + delta ** 2 * count * size / total
+        count = total
+    return mean, np.sqrt(square_sum / count)
 
 
 def epoch_batches(lengths: np.ndarray, matches: np.ndarray, batch_size: int, rng: np.random.Generator,

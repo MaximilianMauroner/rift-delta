@@ -58,14 +58,22 @@ def learning_rate(step: int, total: int, peak: float) -> float:
     return peak * (FINAL_RATE_SHARE + (1 - FINAL_RATE_SHARE) * 0.5 * (1 + math.cos(math.pi * progress)))
 
 
-def frame_loss(model: TimelineModel, batch: dict[str, torch.Tensor], autocast: bool, aux_weight: float = 0.0,
+def autocast_dtype(device: torch.device, disabled: bool) -> torch.dtype | None:
+    """bfloat16 on a GPU that computes it natively (compute capability 8 or later), float16 on an older
+    GPU such as the T4, and None (float32) on a CPU or when disabled."""
+    if device.type != "cuda" or disabled:
+        return None
+    return torch.bfloat16 if torch.cuda.get_device_capability(device)[0] >= 8 else torch.float16
+
+
+def frame_loss(model: TimelineModel, batch: dict[str, torch.Tensor], autocast: torch.dtype | None, aux_weight: float = 0.0,
                columns: tuple[int, int] = (0, 0), label_smoothing: float = 0.0) -> dict[str, torch.Tensor]:
     """Losses over the minute frames of the batch seen from both sides: `win` is the mean binary
     cross-entropy, `total` adds the auxiliary losses times `aux_weight`. `columns` are the player
-    columns of total gold and experience."""
+    columns of total gold and experience. `autocast` is the reduced precision of the forward pass, or None."""
     swapped = swap_sides(batch)
     both = {name: torch.cat([value, swapped[name]]) for name, value in batch.items()}
-    with torch.autocast(device_type=both["win"].device.type, dtype=torch.bfloat16, enabled=autocast):
+    with torch.autocast(device_type=both["win"].device.type, dtype=autocast or torch.bfloat16, enabled=autocast is not None):
         logits, states = model(both, states=True)
     mask = both["frame_mask"]
     target = both["win"][:, None].expand_as(logits)[mask] * (1 - label_smoothing) + label_smoothing / 2
@@ -102,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--aux-weight", type=float, default=0.0, help="Weight of each auxiliary loss; 0 trains no auxiliary heads")
     parser.add_argument("--label-smoothing", type=float, default=0.0, help="Train toward y * (1 - s) + s / 2 instead of y")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
-    parser.add_argument("--no-autocast", action="store_true", help="Train in float32 instead of bfloat16 autocast (CUDA only)")
+    parser.add_argument("--no-autocast", action="store_true", help="Train in float32 instead of bfloat16 or float16 autocast (CUDA only)")
     parser.add_argument("--partial", action="store_true", help="Allow a corpus that holds only part of the frozen splits")
     args = parser.parse_args(argv)
 
@@ -110,7 +118,9 @@ def main(argv: list[str] | None = None) -> int:
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
     device = torch.device(args.device)
-    autocast = device.type == "cuda" and not args.no_autocast
+    autocast = autocast_dtype(device, args.no_autocast)
+    # float16 gradients can underflow, so its loss is scaled; the scaler is a no-op otherwise.
+    scaler = torch.amp.GradScaler(device.type, enabled=autocast == torch.float16)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -159,9 +169,11 @@ def main(argv: list[str] | None = None) -> int:
                 group["lr"] = learning_rate(step, total_steps, args.learning_rate)
             parts = frame_loss(model, collate(corpus, matches, device), autocast, args.aux_weight, columns, args.label_smoothing)
             optimizer.zero_grad(set_to_none=True)
-            parts["total"].backward()
+            scaler.scale(parts["total"]).backward()
+            scaler.unscale_(optimizer)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            optimizer.step()
+            scaler.step(optimizer)
+            scaler.update()
             average.update_parameters(model)
             losses.append({name: float(value.detach()) for name, value in parts.items()})
             step += 1
@@ -187,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
         "variant": args.variant, "seed": args.seed, "parameters": parameters, "config": asdict(config),
         "training": {key: getattr(args, key) for key in ("epochs", "evals_per_epoch", "patience", "ema_decay", "batch_size",
                                                           "learning_rate", "weight_decay", "aux_weight", "label_smoothing")},
-        "autocast": "bfloat16" if autocast else "none", "device": str(device), "torch": torch.__version__,
+        "autocast": str(autocast).removeprefix("torch.") if autocast else "none", "device": str(device), "torch": torch.__version__,
         "packManifestSha256": sha256_file(Path(args.packed) / "pack-manifest.json"),
         "matches": {"fit": len(fit), "earlyStop": len(stop)}, "fitScopes": scopes, "complete": not args.partial,
         "best": best, "evaluations": evaluations, "checks": checks, "seconds": round(time.time() - started),

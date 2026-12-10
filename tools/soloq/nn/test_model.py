@@ -147,7 +147,7 @@ class ModelTest(unittest.TestCase):
     def test_the_auxiliary_loss_trains_its_heads(self):
         model = self.models["options"]
         model.zero_grad()
-        parts = train.frame_loss(model, self.batch, False, 0.1, self.columns)
+        parts = train.frame_loss(model, self.batch, None, 0.1, self.columns)
         self.assertEqual(set(parts), {"win", "total", "zone", "economy", "objective"})
         expected = parts["win"] + 0.1 * (parts["zone"] + parts["economy"] + parts["objective"])
         self.assertAlmostEqual(float(parts["total"]), float(expected), places=5)
@@ -227,7 +227,7 @@ class ModelTest(unittest.TestCase):
     def test_every_frame_counts_once_in_the_loss(self):
         model, batch = self.models["aware"], self.batch
         with torch.no_grad():
-            loss = float(train.frame_loss(model, batch, autocast=False)["win"])
+            loss = float(train.frame_loss(model, batch, autocast=None)["win"])
             terms = []
             for side in (batch, swap_sides(batch)):
                 logits, mask = model(side), side["frame_mask"]
