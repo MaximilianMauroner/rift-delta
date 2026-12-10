@@ -57,7 +57,6 @@ try {
     const path = { CHALLENGER: "challengerleagues", GRANDMASTER: "grandmasterleagues", MASTER: "masterleagues" }[tier];
     let received = false;
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      if (requestCount >= budget.maxRequests) throw new Error("Rank poll Riot request ceiling reached");
       await checkPostgresSize(pgCeiling, 8192);
       requestCount = await budget.recordRequest("rank-poll", pollRunId);
       const response = await fetch(

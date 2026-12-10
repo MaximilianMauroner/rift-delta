@@ -142,12 +142,9 @@ const routingHost = `${routing.toLowerCase()}.api.riotgames.com`;
 const headers = { "X-Riot-Token": apiKey };
 let lastRequestAt = 0;
 let requestCount = 0;
-let maxRequests = configuredMaxRequests;
 
 async function riotJson<T>(url: string): Promise<T> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    if (requestCount >= maxRequests)
-      throw new Error(`Riot request ceiling reached (${maxRequests}).`);
     requestCount = await budget.recordRequest("ingestion", runId);
     const wait = Math.max(0, 110 - (Date.now() - lastRequestAt));
     if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
@@ -200,8 +197,7 @@ const championStats = new Map<number, AnyRecord>(
   championRows.rows.map((row) => [Number(row.champion_id), row.stats]),
 );
 const budget = await acquireRiotBudget(configuredMaxRequests, untrackedRequestReserve);
-maxRequests = budget.maxRequests;
-batchCeilings.requests = maxRequests;
+batchCeilings.requests = budget.maxRequests;
 const runId = randomUUID();
 try {
   await database().query(
