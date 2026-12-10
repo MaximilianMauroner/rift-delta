@@ -13,7 +13,7 @@ the first step and on the kept model. The calibrate and test splits are not read
 Writes model.pt and train-log.json to --out.
 
 python3 tools/soloq/nn/train.py --packed <packed dir> --frozen <frozen v5 dir> --out <run dir> --seed 1 [--variant blind] \
-    [--v5-features] [--aux-weight 0.1] [--label-smoothing 0.05]
+    [--v5-features] [--aux-weight 0.1] [--label-smoothing 0.05] [--fit-fraction 0.25]
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ from corpus import epoch_batches, fit_scales, load_corpus  # noqa: E402
 from model import ModelConfig, TimelineModel, load_model, save_model  # noqa: E402
 from pack_shards import sha256_file  # noqa: E402
 from score import predict  # noqa: E402
-from views import EXTRA, SPLITS, assign_splits, check_complete, load_frozen  # noqa: E402
+from views import EXTRA, SPLITS, assign_splits, check_complete, load_frozen, training_share  # noqa: E402
 
 VARIANTS = ("aware", "blind")
 CHECK_MATCHES = 32
@@ -109,6 +109,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--v5-features", action="store_true", help="Feed the v5 model's input row into each frame token")
     parser.add_argument("--aux-weight", type=float, default=0.0, help="Weight of each auxiliary loss; 0 trains no auxiliary heads")
     parser.add_argument("--label-smoothing", type=float, default=0.0, help="Train toward y * (1 - s) + s / 2 instead of y")
+    parser.add_argument("--fit-fraction", type=float, default=1.0,
+                        help="Train on this random share of the training matches, for a learning curve; the shares of one seed are nested")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--no-autocast", action="store_true", help="Train in float32 instead of bfloat16 or float16 autocast (CUDA only)")
     parser.add_argument("--partial", action="store_true", help="Allow a corpus that holds only part of the frozen splits")
@@ -128,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     split = assign_splits(corpus.match_id, corpus.game_creation, corpus.platform_name, corpus.patch_name, frozen)
     if not args.partial:
         check_complete(split, corpus.frame_count, frozen)
-    fit = np.flatnonzero((split == SPLITS.index("fit")) | (split == EXTRA))
+    fit = training_share(np.flatnonzero((split == SPLITS.index("fit")) | (split == EXTRA)), args.fit_fraction, args.seed)
     stop = np.flatnonzero(split == SPLITS.index("earlyStop"))
     if min(len(fit), len(stop)) == 0:
         raise SystemExit("The fit and earlyStop splits both need matches")
@@ -198,7 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     log = {
         "variant": args.variant, "seed": args.seed, "parameters": parameters, "config": asdict(config),
         "training": {key: getattr(args, key) for key in ("epochs", "evals_per_epoch", "patience", "ema_decay", "batch_size",
-                                                          "learning_rate", "weight_decay", "aux_weight", "label_smoothing")},
+                                                          "learning_rate", "weight_decay", "aux_weight", "label_smoothing",
+                                                          "fit_fraction")},
         "autocast": str(autocast).removeprefix("torch.") if autocast else "none", "device": str(device), "torch": torch.__version__,
         "packManifestSha256": sha256_file(Path(args.packed) / "pack-manifest.json"),
         "matches": {"fit": len(fit), "earlyStop": len(stop)}, "fitScopes": scopes, "complete": not args.partial,

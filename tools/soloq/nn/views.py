@@ -82,6 +82,17 @@ def check_complete(split: np.ndarray, frames_per_match: np.ndarray, frozen: Froz
                          f"frames {frames} against {frozen.frames}")
 
 
+def training_share(matches: np.ndarray, fraction: float, seed: int) -> np.ndarray:
+    """A random share of the training matches, in corpus order. For one seed the shares are nested:
+    the matches of a smaller fraction are always part of a larger one."""
+    if not 0 < fraction <= 1:
+        raise SystemExit(f"The training fraction must lie in (0, 1], not {fraction}")
+    if fraction == 1:
+        return matches
+    order = np.random.default_rng((seed, 1)).permutation(matches)
+    return np.sort(order[:max(1, round(len(matches) * fraction))])
+
+
 def save_predictions(path: Path, **columns: np.ndarray) -> None:
     """One row per minute frame: match ID, minute, result for blue, split name, raw V and calibrated P(blue wins)."""
     if set(columns) != set(PREDICTION_FIELDS) or len({len(value) for value in columns.values()}) != 1:

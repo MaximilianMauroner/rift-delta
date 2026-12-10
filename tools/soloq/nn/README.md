@@ -102,6 +102,7 @@ python3 tools/soloq/nn/score_v5.py --dataset $WORK/dataset --frozen $FROZEN --ou
 	| `--v5-features` | Each frame token also reads the 150 values of the v5 model input row. |
 	| `--aux-weight W` | Adds three auxiliary heads on the frame states, each with loss weight `W`: the map zone of each player at the next minute frame (an 8 by 8 grid), the gold and experience each player gains until then, and which side takes the next elite monster within 180 s. |
 	| `--label-smoothing S` | Trains toward `y * (1 - S) + S / 2`. |
+	| `--fit-fraction F` | Trains on a random share `F` of the training matches, for a learning curve. For one seed, a smaller share is part of every larger one. |
 
 2. Score each run. `score.py` fits the minute calibrator on `calibrate` and writes `predictions.npz` to the run directory.
 

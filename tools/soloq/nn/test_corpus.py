@@ -186,6 +186,18 @@ class ViewTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             views.check_complete(split, self.frames[1:], self.frozen())
 
+    def test_training_shares_are_nested_and_repeatable(self):
+        matches = np.arange(5, 205)
+        quarter, half = views.training_share(matches, 0.25, 3), views.training_share(matches, 0.5, 3)
+        self.assertEqual((len(quarter), len(half)), (50, 100))
+        self.assertTrue(set(quarter) <= set(half) <= set(matches))
+        np.testing.assert_array_equal(quarter, np.sort(quarter))
+        np.testing.assert_array_equal(quarter, views.training_share(matches, 0.25, 3))
+        self.assertFalse(np.array_equal(quarter, views.training_share(matches, 0.25, 4)))
+        self.assertIs(views.training_share(matches, 1.0, 3), matches)
+        with self.assertRaises(SystemExit):
+            views.training_share(matches, 0.0, 3)
+
     def test_predictions_are_stored_in_match_and_minute_order(self):
         path = self.directory / "predictions.npz"
         views.save_predictions(path, match_id=np.array(["B", "A", "B"]), minute=np.array([3, 2, 2]), y=np.array([1, 0, 1]),
