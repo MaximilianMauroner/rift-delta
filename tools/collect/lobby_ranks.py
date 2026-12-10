@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import collections
 import datetime as dt
+import hashlib
 import json
 import pathlib
 import threading
@@ -57,6 +58,7 @@ class LobbyRanks:
         cache_ttl_ms: int = 24 * 3600 * 1000,
         max_lag_ms: int = 26 * 3600 * 1000,
         max_queue: int = 50_000,
+        match_fraction: float = 1.0,
         clock_ms: Callable[[], int] = now_ms,
     ) -> None:
         self.dir = out_root / "lobby-ranks"
@@ -64,6 +66,10 @@ class LobbyRanks:
         self.cache_ttl_ms = cache_ttl_ms
         self.max_lag_ms = max_lag_ms
         self.max_queue = max_queue
+        # Share of matches whose ten players are ranked, chosen by a hash of the match ID. Below 1
+        # when lookup budget cannot cover every match: whole lobbies for a fixed random share are
+        # more useful than partial lobbies for all.
+        self.match_fraction = match_fraction
         self.clock_ms = clock_ms
         # puuid -> (asOfMs, compact entry or None, source)
         self.cache: dict[str, tuple[int, dict[str, Any] | None, str]] = {}
@@ -108,6 +114,9 @@ class LobbyRanks:
             game_end = info.get("gameEndTimestamp") or (info.get("gameCreation", 0) + 1000 * int(info.get("gameDuration", 0)))
             if not isinstance(match_id, str):
                 return
+            if not self.sampled(match_id):
+                self.stats["matchesNotSampled"] += 1
+                return
             self.stats["matches"] += 1
             for participant in info.get("participants") or []:
                 puuid = participant.get("puuid")
@@ -125,6 +134,12 @@ class LobbyRanks:
             while len(self.waiting) > self.max_queue:
                 _puuid, items = self.waiting.popitem(last=False)
                 self.stats["droppedQueueFull"] += len(items)
+
+    def sampled(self, match_id: str) -> bool:
+        if self.match_fraction >= 1:
+            return True
+        bucket = int.from_bytes(hashlib.sha256(match_id.encode("utf-8")).digest()[:8], "big") / 2**64
+        return bucket < self.match_fraction
 
     # -- lookups
 

@@ -68,6 +68,17 @@ class LobbyRankFlow(unittest.TestCase):
             self.assertFalse(lobby.has_work())
             self.assertEqual(lobby.stats["droppedLate"], 2)
 
+    def test_match_fraction_ranks_whole_lobbies_for_a_hashed_share(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lobby = LobbyRanks(pathlib.Path(tmp), "EUW1", match_fraction=0.25, clock_ms=lambda: GAME_END)
+            ids = [f"EUW1_{i}" for i in range(2000)]
+            for match_id in ids:
+                lobby.on_match(match(match_id, [f"{match_id}-{k}" for k in range(10)]))
+            share = lobby.stats["matches"] / len(ids)
+            self.assertAlmostEqual(share, 0.25, delta=0.03)
+            self.assertEqual(lobby.stats["queued"], 10 * lobby.stats["matches"])
+            self.assertEqual(lobby.sampled("EUW1_7"), LobbyRanks(pathlib.Path(tmp), "EUW1", match_fraction=0.25).sampled("EUW1_7"))
+
     def test_state_round_trip(self):
         with tempfile.TemporaryDirectory() as tmp:
             lobby = LobbyRanks(pathlib.Path(tmp), "NA1", clock_ms=lambda: GAME_END)
