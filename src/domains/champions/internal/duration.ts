@@ -1,5 +1,6 @@
 import type { DurationWindow, Role } from '../types.ts'
-import { clusteredRate, kishDesignEffect, normalCdf, ROLE_ORDER, Z95, type ClusteredRate, type MatchTable } from './inference.ts'
+import { clusteredRate, kishDesignEffect, normalCdf, Z95, type ClusteredRate, type MatchTable } from './inference.ts'
+import { ROLES } from '../types.ts'
 
 /**
  * Completed-duration buckets against the champion-role's own overall win rate.
@@ -115,7 +116,7 @@ export function durationContrasts(table: MatchTable, windows: readonly DurationW
   for (const row of [...rowOf.keys()].sort((a, b) => a - b)) {
     const total = rowOf.get(row)!
     const members = byRow.get(row)!
-    const role = ROLE_ORDER[Math.floor(row / MAX_CHAMPION_ID)]!
+    const role = ROLES[Math.floor(row / MAX_CHAMPION_ID)]!
     const championId = row % MAX_CHAMPION_ID
     let n = 0
     let wins = 0

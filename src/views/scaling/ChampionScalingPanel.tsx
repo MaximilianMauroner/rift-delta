@@ -1,4 +1,4 @@
-import { AlertTriangle, ChartSpline } from 'lucide-react'
+import { AlertTriangle, ChartSpline, UsersRound } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Area, CartesianGrid, ComposedChart, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { DataState, Segmented } from '../../components/ui'
@@ -103,6 +103,36 @@ export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) 
 }
 
 function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scaling: ChampionScaling }) {
+  const label = `${entry.championName} ${ROLE_LABELS[entry.role]}`
+  const verdict = shapeVerdict(entry, scaling)
+  return (
+    <section className="scaling-champion-detail" aria-label={label}>
+      <header className="scaling-detail-head">
+        <h3>{entry.championName} <span className="text-muted">{ROLE_LABELS[entry.role]}</span></h3>
+        {entry.lowSample ? <Badge variant="warning">Low sample</Badge> : null}
+        {entry.fewPlayers ? <Badge variant="warning">Few players</Badge> : null}
+        <p className="scaling-verdict" data-clear={verdict.clear}><b>{verdict.lead}</b> {verdict.detail}</p>
+      </header>
+      {entry.fewPlayers ? (
+        <DataState icon={<UsersRound size={26} aria-hidden="true" />} title="No curve for this champion">
+          Its {count(entry.matches)} games come from {count(entry.players)} players, and the top player has {percent(entry.topPlayerShare, 0)} of them. That is {decimal(entry.effectivePlayers, 0)} effective players. Under {scaling.method.minimumEffectivePlayers} effective players, a curve would show how these players do, not how the champion scales, so the page draws no curve, band or change.
+        </DataState>
+      ) : <ChampionCurves entry={entry} scaling={scaling} label={label} />}
+      <dl className="scaling-facts">
+        <div><dt>Games</dt><dd className="tabular-nums">{count(entry.matches)}</dd></div>
+        <div><dt>Players</dt><dd className="tabular-nums">{count(entry.players)} <span className="text-muted">({decimal(entry.effectivePlayers, 0)} effective; top player {percent(entry.topPlayerShare, 0)})</span></dd></div>
+        <div><dt>Raw win rate</dt><dd className="tabular-nums">{percent(entry.winRate)}</dd></div>
+        <div><dt>{scaling.method.shapeFrom}→{scaling.method.shapeTo} min change, 95%</dt><dd className="tabular-nums">{entry.shape === null || entry.shapeLow === null || entry.shapeHigh === null ? '—' : <>{points(entry.shape)} <span className="text-muted">({interval(entry.shapeLow, entry.shapeHigh)})</span></>}</dd></div>
+        <div><dt>Shrunk change, 95%</dt><dd className="tabular-nums">{entry.shapeShrunk === null || entry.shapeShrunkLow === null || entry.shapeShrunkHigh === null ? '—' : <>{points(entry.shapeShrunk)} <span className="text-muted">({interval(entry.shapeShrunkLow, entry.shapeShrunkHigh)})</span></>}</dd></div>
+        <div><dt>No-scaling reference</dt><dd className="tabular-nums">{points(entry.shapeReference)}</dd></div>
+        {entry.qValue === null ? null : <div><dt>Against the reference, FDR q</dt><dd className="tabular-nums">{decimal(entry.qValue, 3)}</dd></div>}
+      </dl>
+      <p className="scaling-note">{scaling.method.colliderNote}</p>
+    </section>
+  )
+}
+
+function ChampionCurves({ entry, scaling, label }: { entry: ChampionScalingEntry; scaling: ChampionScaling; label: string }) {
   const overall = new Map(scaling.overallRunning.map((row) => [row.minute, row.share]))
   const data = entry.curve.map((point) => ({
     ...point,
@@ -119,16 +149,8 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
   const ticks = niceTicks(Math.max(0, 0.5 - span), Math.min(1, 0.5 + span), 4)
   const domain: [number, number] = [ticks[0] ?? 0, ticks.at(-1) ?? 1]
   const minutes: [number, number] = [data[0]?.minute ?? 2, data.at(-1)?.minute ?? 40]
-  const label = `${entry.championName} ${ROLE_LABELS[entry.role]}`
-  const verdict = shapeVerdict(entry, scaling)
   return (
-    <section className="scaling-champion-detail" aria-label={label}>
-      <header className="scaling-detail-head">
-        <h3>{entry.championName} <span className="text-muted">{ROLE_LABELS[entry.role]}</span></h3>
-        {entry.lowSample ? <Badge variant="warning">Low sample</Badge> : null}
-        {entry.fewPlayers ? <Badge variant="warning">Few players</Badge> : null}
-        <p className="scaling-verdict" data-clear={verdict.clear}><b>{verdict.lead}</b> {verdict.detail}</p>
-      </header>
+    <>
       <figure className="scaling-figure">
         <figcaption><span className="scaling-figure-title">Win probability at an even game state</span></figcaption>
         <div className="scaling-chart" role="img" aria-label={`${label}: win probability at an even game state from minute ${minutes[0]} to ${minutes[1]}`}>
@@ -154,15 +176,6 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
           </ResponsiveContainer>
         </div>
       </figure>
-      <dl className="scaling-facts">
-        <div><dt>Games</dt><dd className="tabular-nums">{count(entry.matches)}</dd></div>
-        <div><dt>Players</dt><dd className="tabular-nums">{count(entry.players)} <span className="text-muted">({decimal(entry.effectivePlayers, 0)} effective; top player {percent(entry.topPlayerShare, 0)})</span></dd></div>
-        <div><dt>Raw win rate</dt><dd className="tabular-nums">{percent(entry.winRate)}</dd></div>
-        <div><dt>Shrunk {scaling.method.shapeFrom}→{scaling.method.shapeTo} min change, 95%</dt><dd className="tabular-nums">{entry.shapeShrunk === null || entry.shapeShrunkLow === null || entry.shapeShrunkHigh === null ? '—' : <>{points(entry.shapeShrunk)} <span className="text-muted">({interval(entry.shapeShrunkLow, entry.shapeShrunkHigh)})</span></>}</dd></div>
-        <div><dt>No-scaling reference</dt><dd className="tabular-nums">{points(entry.shapeReference)}</dd></div>
-        {entry.qValue === null ? null : <div><dt>Against the reference, FDR q</dt><dd className="tabular-nums">{decimal(entry.qValue, 3)}</dd></div>}
-      </dl>
-      <p className="scaling-note">{scaling.method.colliderNote}</p>
       <figure className="scaling-figure">
         <figcaption>
           <span className="scaling-figure-title">Share of games still running</span>
@@ -206,7 +219,7 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
           </TableBody>
         </Table>
       </TableView>
-    </section>
+    </>
   )
 }
 
@@ -218,27 +231,29 @@ interface ShapeVerdict {
 }
 
 /**
- * Words and colour for the 15→30 change. A firm direction and colour need FDR significance across the
- * ranked list; an interval that excludes the reference on its own only earns a neutral "leans".
+ * Words and colour for the 15→30 change. Both come from one test: Benjamini-Hochberg FDR control of
+ * the raw change against the entry's no-scaling reference, over the ranked list.
  */
 function shapeVerdict(entry: ChampionScalingEntry, scaling?: ChampionScaling): ShapeVerdict {
   const span = scaling ? `${scaling.method.shapeFrom}→${scaling.method.shapeTo} min` : 'mid-to-late'
-  const reference = points(entry.shapeReference)
   if (entry.fewPlayers) {
     return { clear: undefined, lead: 'No scaling estimate:', detail: `${decimal(entry.effectivePlayers, 0)} effective players are too few to tell the champion from the people who play it.` }
   }
-  if (entry.shapeShrunk === null || entry.shapeShrunkLow === null || entry.shapeShrunkHigh === null) {
+  if (entry.shape === null || entry.shapeShrunk === null || entry.shapeShrunkLow === null || entry.shapeShrunkHigh === null) {
     return { clear: undefined, lead: 'No scaling estimate:', detail: 'too few games reached one end of the change.' }
   }
-  const change = `the shrunk ${span} change is ${points(entry.shapeShrunk)} (95% ${interval(entry.shapeShrunkLow, entry.shapeShrunkHigh)}) against a no-scaling reference of ${reference}`
-  const direction = entry.shapeShrunkLow > entry.shapeReference ? 'up' : entry.shapeShrunkHigh < entry.shapeReference ? 'down' : undefined
-  if (direction === undefined) return { clear: undefined, lead: 'Too close to call:', detail: `${change}, and the interval includes the reference.` }
-  if (entry.fdrSignificant) {
-    const lead = direction === 'up' ? 'Rises more than a non-scaling champion:' : 'Falls more than a non-scaling champion:'
-    return { clear: direction, lead, detail: `${change}. This holds after FDR control across the ranked list.` }
+  const change = `the ${span} change is ${points(entry.shape)} against a no-scaling reference of ${points(entry.shapeReference)}; pulled toward the reference, it is ${points(entry.shapeShrunk)} (95% ${interval(entry.shapeShrunkLow, entry.shapeShrunkHigh)})`
+  if (entry.qValue === null) {
+    const games = scaling ? `${count(scaling.method.lowSampleBelow)} games` : 'enough games'
+    return { clear: undefined, lead: 'Not tested:', detail: `${change}. Only entries with ${games} or more are tested against the reference.` }
   }
-  const lead = direction === 'up' ? 'Leans later:' : 'Leans earlier:'
-  return { clear: undefined, lead, detail: `${change}. The interval excludes the reference, but the difference does not hold after FDR control across the ranked list.` }
+  const test = `after FDR control across the ranked list (q ${decimal(entry.qValue, 3)})`
+  if (!entry.fdrSignificant) {
+    return { clear: undefined, lead: 'Too close to call:', detail: `${change}. The difference from the reference does not hold ${test}.` }
+  }
+  const direction = entry.shape > entry.shapeReference ? 'up' : 'down'
+  const lead = direction === 'up' ? 'Rises more than a non-scaling champion:' : 'Falls more than a non-scaling champion:'
+  return { clear: direction, lead, detail: `${change}. The difference from the reference holds ${test}.` }
 }
 
 function minuteTicks([first, last]: [number, number]): number[] {

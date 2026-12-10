@@ -10,14 +10,24 @@ Every product is an observational association in the sampled population:
   gold-value         change in win probability from a side-neutral even state per +1000 gold lead
                      in one role, by minute, with nothing else held fixed (total association)
   objective-value    change in V for the taking team across the minute that contains each objective;
-                     a take that ends the game uses the result as the after-value
+                     a take that ends the game uses the result as the after-value. The headline counts
+                     takes that start with the same number of players dead on each side
 V is cross-fitted (5 match-grouped folds, early stopping inside each fold) so no frame is scored
-by a model that saw its match. Every frame counts once.
+by a model that saw its match. Each fold's calibrator and Elder term are fit on another fold, in
+the form the selected model's card names. Every frame counts once.
 """
 
 from __future__ import annotations
 
+import os
+
+# One BLAS thread unless the caller sets more. The dense solves in the logistic and calibrator fits
+# are small, and one OpenBLAS thread per core made them up to 100 times slower on a busy machine.
+# LightGBM and the thesis network take their thread counts from --threads.
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -27,9 +37,9 @@ from pathlib import Path
 import numpy as np
 
 import state_frames as sf
-from train_state_models import STAT_TOTAL_FEATURES, fit_candidate, write_json
+from train_state_models import STAT_TOTAL_FEATURES, calibrate, fit_raw, holder_gap, write_json
 
-PRODUCTS_VERSION = "game-state-products-v4"
+PRODUCTS_VERSION = "game-state-products-v5"
 FOLDS = 5
 FOLD_EARLY_STOP_SHARE = 0.15
 Z95 = 1.959964
@@ -79,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--models", required=True, help="Directory written by train_state_models.py")
     parser.add_argument("--publish", required=True, help="Root of the dev-served game-state data, e.g. public/data/game-state")
     parser.add_argument("--threads", type=int, default=3)
-    parser.add_argument("--values", help="Directory to cache cross-fitted V arrays (value.npy, value-no-stats.npy)")
+    parser.add_argument("--values", help="Directory to cache the cross-fit's raw fold predictions")
     parser.add_argument("--benchmark", help="benchmark.json from benchmark_state_models.py; summarized on the model card")
     args = parser.parse_args(argv)
     started = time.time()
@@ -91,16 +101,16 @@ def main(argv: list[str] | None = None) -> int:
     log(f"{len(rows)} in-patch frames")
 
     cache = Path(args.values) if args.values else None
-    value, crossfit = cached_crossfit(cache, "value", table, rows, card, args.threads, ())
+    value, crossfit = crossfit_value(table, rows, card, args.threads, (), cache, "value")
     log(f"cross-fit V done at {time.time() - started:.0f}s: {crossfit['overall']}")
-    value_ns, crossfit_ns = cached_crossfit(cache, "value-no-stats", table, rows, card, args.threads, STAT_TOTAL_FEATURES)
+    value_ns, crossfit_ns = crossfit_value(table, rows, card, args.threads, STAT_TOTAL_FEATURES, cache, "value-no-stats")
     log(f"cross-fit V without stat totals done at {time.time() - started:.0f}s: {crossfit_ns['overall']}")
     champions = champion_scaling(FrameView(table, rows, value_ns, contexts), crossfit_ns)
     log(f"champion scaling done at {time.time() - started:.0f}s ({len(champions['entries'])} published, "
         f"gate passed={champions['method']['flatCurveGate']['passed']})")
     gold, gold_rows = gold_value(table)
     log(f"gold value done at {time.time() - started:.0f}s")
-    objectives = objective_value(FrameView(table, rows, value, contexts))
+    objectives = objective_value(FrameView(table, rows, value, contexts), card["calibration"]["elderTerm"])
     log(f"objective value done at {time.time() - started:.0f}s")
 
     dataset_id = f"{card['platform'].lower()}-{card['patch']}"
@@ -129,29 +139,16 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-def cached_crossfit(cache: Path | None, name: str, table: sf.FrameTable, rows: np.ndarray, card: dict,
-                    threads: int, drop: tuple[str, ...]) -> tuple[np.ndarray, dict]:
-    """Cross-fit once per dataset and drop set; reuse the arrays on reruns of the products only."""
-    key = f"{table.manifest['files']['minuteFramesSha256'][:16]}-{card['createdAt']}"
-    if cache is not None:
-        path = cache / f"{name}-{key.replace(':', '')}.npz"
-        if path.exists():
-            stored = np.load(path, allow_pickle=False)
-            return stored["value"], json.loads(str(stored["metrics"]))
-    value, metrics = crossfit_value(table, rows, card, threads, drop)
-    if cache is not None:
-        cache.mkdir(parents=True, exist_ok=True)
-        np.savez(path, value=value, metrics=np.asarray(json.dumps(metrics)))
-    return value, metrics
-
-
 def crossfit_value(table: sf.FrameTable, rows: np.ndarray, card: dict, threads: int,
-                   drop: tuple[str, ...] = ()) -> tuple[np.ndarray, dict]:
+                   drop: tuple[str, ...] = (), cache: Path | None = None, name: str = "value") -> tuple[np.ndarray, dict]:
     """Out-of-fold P(blue wins) for every in-patch frame: fold k is scored by a model trained on
     three other folds (minus a random 15% of their matches, which early-stop it) and calibrated
-    on the fourth, using the selected family's settings."""
+    on the fourth, using the selected family's settings and calibrator form. When the selected
+    model has an Elder term, each fold fits its own on the calibration fold."""
     family = card["selected"]
     config = card["candidates"][family]["config"]
+    knots = tuple(card["calibration"]["slopeKnots"])
+    with_elder = card["calibration"]["elderTerm"]["coefficient"] != 0.0
     matches = np.unique(table.match[rows])
     rng = np.random.default_rng(23)
     fold_of_match = np.empty(table.match.max() + 1, dtype=np.int8)
@@ -160,21 +157,47 @@ def crossfit_value(table: sf.FrameTable, rows: np.ndarray, card: dict, threads: 
     stop_match[rng.choice(matches, size=int(len(matches) * FOLD_EARLY_STOP_SHARE), replace=False)] = True
     fold = fold_of_match[table.match[rows]]
     stopping = stop_match[table.match[rows]]
+    key = hashlib.sha256(json.dumps({"frames": table.manifest["files"]["minuteFramesSha256"], "family": family,
+                                     "params": config.get("params"), "lambda": config.get("lambda"), "drop": list(drop),
+                                     "rows": hashlib.sha256(rows.tobytes()).hexdigest()},
+                                    sort_keys=True, default=str).encode("utf8")).hexdigest()[:16]
     value = np.full(len(table.y), np.nan)
-    iterations = []
+    iterations, elder = [], []
     for k in range(FOLDS):
-        calibrate_fold = (k + 1) % FOLDS
-        training = (fold != k) & (fold != calibrate_fold)
-        candidate = fit_candidate(family, table, rows[training & ~stopping], rows[training & stopping],
-                                  rows[fold == calibrate_fold], lam=config.get("lambda", 1.0), threads=threads,
-                                  drop=drop, params=config.get("params"))
-        value[rows[fold == k]] = candidate.score(table.x[rows[fold == k]])
-        iterations.append(candidate.config.get("bestIteration"))
+        scored, calibrating = rows[fold == k], rows[fold == (k + 1) % FOLDS]
+        path = cache / f"{name}-{key}-fold{k}.npz" if cache is not None else None
+        if path is not None and path.exists():
+            stored = np.load(path, allow_pickle=False)
+            raw_scored, raw_calibrating, best = stored["scored"], stored["calibrating"], int(stored["best"])
+        else:
+            training = (fold != k) & (fold != (k + 1) % FOLDS)
+            model = fit_raw(family, table, rows[training & ~stopping], rows[training & stopping],
+                            lam=config.get("lambda", 1.0), threads=threads, drop=drop, params=config.get("params"))
+            raw_scored, raw_calibrating = model.neutral(table.x[scored]), model.neutral(table.x[calibrating])
+            best = int(model.config.get("bestIteration") or 0)
+            del model
+            if path is not None:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                np.savez(path, scored=raw_scored, calibrating=raw_calibrating, best=best)
+        calibrator = calibrate(raw_calibrating, table, calibrating, knots)
+        value[scored] = sf.apply_calibrator(calibrator, raw_scored, table.minute[scored])
+        if with_elder:
+            coefficient = sf.fit_elder_term(sf.apply_calibrator(calibrator, raw_calibrating, table.minute[calibrating]),
+                                            sf.elder_holders(table.x[calibrating]), table.y[calibrating].astype(np.float64))
+            value[scored] = sf.apply_elder_term(coefficient, value[scored], sf.elder_holders(table.x[scored]))
+            elder.append(coefficient)
+        iterations.append(best)
         log(f"cross-fit fold {k + 1}/{FOLDS}{' without ' + ', '.join(drop) if drop else ''}")
     gold = table.x[rows, sf.FEATURE_INDEX["teamGoldDiff"]]
     metrics = sf.calibration_slices(table.y[rows], value[rows], table.minute[rows], gold)
-    return value, {"family": family, "folds": FOLDS, "dropped": list(drop), "bestIterations": iterations,
-                   "overall": metrics["overall"], "byMinute": metrics["byMinute"]}
+    elder_gap = holder_gap(value[rows], table.y[rows].astype(np.float64), sf.elder_holders(table.x[rows]), table.match[rows])
+    summary = {"family": family, "folds": FOLDS, "dropped": list(drop), "bestIterations": iterations,
+               "slopeKnots": list(knots), "elderCoefficients": elder, "elderHeldResultMinusV": elder_gap,
+               "overall": metrics["overall"], "byMinute": metrics["byMinute"]}
+    if cache is not None:
+        # The calibrated V the products read, for checks outside this script.
+        np.savez(cache / f"{name}-{key}-calibrated.npz", value=value, metrics=np.asarray(json.dumps(summary)))
+    return value, summary
 
 
 class FrameView:
@@ -188,6 +211,9 @@ class FrameView:
         self.frame_ms = table.frame_ms[self.rows].astype(np.int64)
         self.y = table.y[self.rows].astype(np.float64)
         self.value = value[self.rows]
+        # Players dead on blue minus on red at each frame.
+        self.dead_diff = (table.x[self.rows, sf.FEATURE_INDEX["deadBlue"]]
+                          - table.x[self.rows, sf.FEATURE_INDEX["deadRed"]]).astype(np.int64)
         self.match_ids = table.match_ids
         self.contexts = contexts
         self.match_list = np.unique(self.match)
@@ -342,6 +368,7 @@ def champion_scaling(frames: FrameView, crossfit: dict) -> dict:
         running = np.array([(duration >= m).sum() for m in CURVE_MINUTES])
         wins = sum(int(frames.context(match)["blueWin"] == (side == "blue")) for side, match, _ in appearances)
         ends_kept = all(running[CURVE_MINUTES == m][0] >= CHAMPION_MIN_RUNNING for m in (SHAPE_FROM, SHAPE_TO))
+        few = effective < CHAMPION_MIN_EFFECTIVE_PLAYERS
         shape_boot = shape_of(replicates)
         estimate = float(shape_of(beta)[0])
         se = float(np.std(shape_boot, ddof=1))
@@ -355,13 +382,14 @@ def champion_scaling(frames: FrameView, crossfit: dict) -> dict:
             "players": distinct,
             "effectivePlayers": round_float(effective, 1),
             "topPlayerShare": round_float(top_share),
-            "fewPlayers": effective < CHAMPION_MIN_EFFECTIVE_PLAYERS,
+            "fewPlayers": few,
             "level": round_float(float(sf.sigmoid(beta[0]))),
-            "_shape": estimate if ends_kept and gate["passed"] and effective >= CHAMPION_MIN_EFFECTIVE_PLAYERS else None,
+            "_shape": estimate if ends_kept and gate["passed"] and not few else None,
             "_se": se,
             "_low": float(np.quantile(shape_boot, 0.025)),
             "_high": float(np.quantile(shape_boot, 0.975)),
-            "curve": [
+            # Too few players to tell the champion from its players: no shape, so no curve either.
+            "curve": [] if few else [
                 {
                     "minute": int(m),
                     "p": round_float(curve[i]),
@@ -390,7 +418,7 @@ def champion_scaling(frames: FrameView, crossfit: dict) -> dict:
             "ranking": "sorted by the empirical-Bayes shrunk shape, which pulls each raw shape toward its no-scaling "
                        f"reference; entries under {CHAMPION_LOW_SAMPLE_MATCHES} games or under "
                        f"{CHAMPION_MIN_EFFECTIVE_PLAYERS} effective players are left out of the sorted extremes, and "
-                       f"entries under {CHAMPION_MIN_EFFECTIVE_PLAYERS} effective players publish no shape",
+                       f"entries under {CHAMPION_MIN_EFFECTIVE_PLAYERS} effective players publish no shape and no curve",
             "shrinkage": "normal prior centred on the no-scaling reference; its spread is fit by maximum likelihood "
                          "over ranked entries. The shrunk interval is the 95% posterior interval.",
             "shrinkagePriorSd": round_float(prior_sd),
@@ -636,12 +664,14 @@ def cluster_robust_covariance(x, y, beta, penalty, cluster) -> np.ndarray:
 def objective_takes(frames: FrameView) -> list[dict]:
     """One take per (kind, team, minute window). V before is the last frame strictly before the
     objective; an objective exactly on a frame timestamp is already in that frame. When the game
-    ends before the next frame, the after-value is the result (1 for a win, 0 for a loss)."""
+    ends before the next frame, the after-value is the result (1 for a win, 0 for a loss). A take
+    is even when both teams have the same number of players dead at the frame before."""
     takes = []
     for match in frames.match_list.tolist():
         start, end = frames.span[match]
         frame_ms = frames.frame_ms[start:end]
         value = frames.value[start:end]
+        dead_diff = frames.dead_diff[start:end]
         context = frames.context(match)
         dragons = {100: 0, 200: 0}
         windows: dict[tuple[str, int, int], dict] = {}
@@ -668,7 +698,8 @@ def objective_takes(frames: FrameView) -> list[dict]:
             else:
                 v_after = value[before + 1] if blue else 1 - value[before + 1]
             windows[key] = {"kind": kind, "team": team, "minute": t / 60_000, "before": v_before,
-                            "delta": v_after - v_before, "excess": won - v_before, "ended": ended, "match": match, "window": before}
+                            "delta": v_after - v_before, "excess": won - v_before, "ended": ended, "match": match,
+                            "window": before, "even": bool(dead_diff[before] == 0)}
         for take in windows.values():
             others = [(kind, team) for kind, team in in_window[take["window"]] if (kind, team) != (take["kind"], take["team"])]
             take["contested"] = any(kind != take["kind"] for kind, _ in others)
@@ -678,17 +709,18 @@ def objective_takes(frames: FrameView) -> list[dict]:
     return takes
 
 
-def objective_value(frames: FrameView) -> dict:
+def objective_value(frames: FrameView, elder_term: dict) -> dict:
     takes = objective_takes(frames)
     kinds = np.array([take["kind"] for take in takes])
     minutes = np.array([take["minute"] for take in takes])
     before = np.array([take["before"] for take in takes])
     delta = np.array([take["delta"] for take in takes])
     excess = np.array([take["excess"] for take in takes])
-    flags = {name: np.array([take[name] for take in takes]) for name in ("contested", "traded", "solo", "ended")}
+    flags = {name: np.array([take[name] for take in takes]) for name in ("contested", "traded", "solo", "ended", "even")}
     _, cluster = np.unique(np.array([take["match"] for take in takes]), return_inverse=True)
     draws = np.random.default_rng(41).poisson(1.0, size=(OBJECTIVE_REPLICATES, cluster.max() + 1)).astype(np.float64)
     bucket = np.digitize(minutes, OBJECTIVE_MINUTE_EDGES)
+    even = flags["even"]
 
     def clustered_mean(mask: np.ndarray, values: np.ndarray) -> tuple[float, float, float]:
         sums = np.bincount(cluster[mask], weights=values[mask], minlength=draws.shape[1])
@@ -705,20 +737,21 @@ def objective_value(frames: FrameView) -> dict:
                 "low": round_float(low), "high": round_float(high)}
 
     def summarize(mask: np.ndarray) -> dict | None:
-        stats = mean_delta(mask)
+        """The headline: even takes in `mask`."""
+        stats = mean_delta(mask & even)
         if stats is None:
             return None
-        realized, realized_low, realized_high = clustered_mean(mask, excess)
+        realized, realized_low, realized_high = clustered_mean(mask & even, excess)
         return {
             **stats,
             "realizedExcess": round_float(realized),
             "realizedExcessLow": round_float(realized_low),
             "realizedExcessHigh": round_float(realized_high),
-            "meanBefore": round_float(float(before[mask].mean())),
-            "contestedShare": round_float(float(flags["contested"][mask].mean())),
-            "tradedShare": round_float(float(flags["traded"][mask].mean())),
-            "gameEndedShare": round_float(float(flags["ended"][mask].mean())),
-            "solo": mean_delta(mask & flags["solo"]),
+            "meanBefore": round_float(float(before[mask & even].mean())),
+            "contestedShare": round_float(float(flags["contested"][mask & even].mean())),
+            "tradedShare": round_float(float(flags["traded"][mask & even].mean())),
+            "gameEndedShare": round_float(float(flags["ended"][mask & even].mean())),
+            "solo": mean_delta(mask & even & flags["solo"]),
         }
 
     rows = []
@@ -728,23 +761,27 @@ def objective_value(frames: FrameView) -> dict:
             continue
         rows.append({
             "kind": kind,
-            "all": summarize(of_kind),
-            "byMinute": [{"bucket": label, "stats": summarize(of_kind & (bucket == i))}
+            "evenShare": round_float(float(even[of_kind].mean())),
+            "even": summarize(of_kind),
+            "allTakes": mean_delta(of_kind),
+            "byMinute": [{"bucket": label, "even": summarize(of_kind & (bucket == i)), "allTakes": mean_delta(of_kind & (bucket == i))}
                          for i, label in enumerate(OBJECTIVE_MINUTE_LABELS)],
         })
     return {
         "method": {
             "estimand": "Change in cross-fitted V for the taking team from the last minute frame before the objective "
                         "to the first frame after it; when the game ends first, the after-value is the result",
-            "caveat": "Association, not the causal effect of choosing the objective: the window also contains the "
-                      "fight or pressure that made the objective available, and V itself counts the objective.",
+            "even": "The main value counts only even takes: both teams had the same number of players dead at the "
+                    "frame before. V counts who is dead, so when a fight ended before that frame, part of the take's "
+                    "value is already in V before it, and how much depends on where the minute frame falls.",
+            "allTakes": "All takes: every take, whatever the numbers dead at the frame before.",
+            "comparability": "Not comparable with earlier versions of this table: V now counts deaths and buffs, and the "
+                             "main value now counts even takes only.",
+            "caveat": "Association, not the causal effect of choosing the objective: the minute also contains any "
+                      "fight or pressure after the frame before, and V itself counts the objective.",
             "realizedExcess": "Realized: how often the taking team went on to win, minus V before the take. If V "
                               "were right about the state after the take, this would match the model change.",
-            "buffNote": "V knows which buffs are running at each minute frame: how many players hold Baron or Elder "
-                        "and for how many more seconds, whether a team holds or has just used the Herald eye, which "
-                        "Dragon Soul a team holds, and who is dead and for how long. So the after-value includes an "
-                        "active buff. A buff that starts and ends between two frames is still missed, and the realized "
-                        "value also counts everything the team did with the buff after the next frame.",
+            "buffNote": buff_note(elder_term),
             "interval": f"match-clustered Poisson bootstrap, {OBJECTIVE_REPLICATES} replicates, 95%",
             "grouping": "takes of the same kind by the same team within one minute window count once (a grub camp, "
                         "two towers in a push)",
@@ -757,10 +794,26 @@ def objective_value(frames: FrameView) -> dict:
     }
 
 
+def buff_note(elder_term: dict) -> str:
+    """What V knows about buffs, as the trees and the Elder term actually use them."""
+    base = ("V sees who is dead and for how long, how many players hold the Baron buff, which team owns the Dragon "
+            "Soul and, with a small effect, whether a team holds the Herald eye. ")
+    if elder_term["works"]:
+        elder = ("Elder enters V through one extra term outside the trees, because too few frames hold Elder for the "
+                 "trees to use it; on matches before the test split, V with that term is right on average while a "
+                 "team holds Elder. ")
+    else:
+        direction = "low" if elder_term["heldOutWith"]["estimate"] > 0 else "high"
+        elder = ("Elder enters V through one extra term outside the trees, because too few frames hold Elder for the "
+                 f"trees to use it, but V is still too {direction} on average while a team holds Elder. ")
+    return (base + elder + "The Soul type and a summoned Herald have no effect on V. A buff that starts and ends "
+            "between two minute frames is missed.")
+
+
 # Comparison methods on the page, each shown in its stronger variant (raw or with our calibrator).
 BENCHMARK_METHODS = (
     ("previous model", ("lightgbm-round2",)),
-    ("per-player network (thesis method)", ("thesis-mlp", "thesis-mlp-calibrated")),
+    ("per-player network after a 2024 thesis", ("thesis-mlp", "thesis-mlp-calibrated")),
     ("gold and XP win-rate table", ("gold-table", "gold-table-calibrated")),
 )
 
@@ -770,7 +823,7 @@ def web_card(card: dict, benchmark: dict | None = None) -> dict:
     for family, candidate in card["candidates"].items():
         candidates[family] = {key: value for key, value in candidate.items() if key not in ("config",)}
         candidates[family]["test"] = {key: value for key, value in candidate["test"].items() if key != "slices"}
-    hidden = ("candidates", "sampling", "lightgbmSearch", "benchmarkModels")
+    hidden = ("candidates", "sampling", "lightgbmSearch", "benchmarkModels", "calibration")
     return ({key: value for key, value in card.items() if key not in hidden}
             | {"candidates": candidates, "benchmark": benchmark_summary(benchmark)})
 

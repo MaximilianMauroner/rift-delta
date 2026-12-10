@@ -75,8 +75,9 @@ export async function loadStaticChampionCatalog(archiveDir: string, patch?: stri
   let entries: string[]
   try {
     entries = await readdir(staticDir)
-  } catch {
-    return catalog
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return catalog
+    throw error
   }
 
   const candidates = entries
@@ -94,25 +95,28 @@ export async function loadStaticChampionCatalog(archiveDir: string, patch?: stri
     })
 
   for (const filename of candidates) {
+    const path = join(staticDir, filename)
+    const text = await readFile(path, 'utf8')
+    let parsed: unknown
     try {
-      const parsed: unknown = JSON.parse(await readFile(join(staticDir, filename), 'utf8'))
-      if (!parsed || typeof parsed !== 'object' || !('data' in parsed)) continue
-      const data = (parsed as { data?: unknown }).data
-      if (!data || typeof data !== 'object') continue
-      for (const value of Object.values(data as Record<string, unknown>)) {
-        if (!value || typeof value !== 'object') continue
-        const rec = value as Record<string, unknown>
-        const id = Number(rec.key)
-        const ddragonId = typeof rec.id === 'string' ? normalizeDdragonId(rec.id) : ''
-        const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : displayNameFromDdragonId(ddragonId)
-        if (Number.isInteger(id) && id > 0 && ddragonId) {
-          catalog.set(id, { id, name, ddragonId })
-        }
-      }
-      if (catalog.size > 0) break
-    } catch {
-      continue
+      parsed = JSON.parse(text)
+    } catch (error) {
+      throw new Error(`Champion catalog ${path} is not valid JSON`, { cause: error })
     }
+    if (!parsed || typeof parsed !== 'object' || !('data' in parsed)) continue
+    const data = (parsed as { data?: unknown }).data
+    if (!data || typeof data !== 'object') continue
+    for (const value of Object.values(data as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object') continue
+      const rec = value as Record<string, unknown>
+      const id = Number(rec.key)
+      const ddragonId = typeof rec.id === 'string' ? normalizeDdragonId(rec.id) : ''
+      const name = typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : displayNameFromDdragonId(ddragonId)
+      if (Number.isInteger(id) && id > 0 && ddragonId) {
+        catalog.set(id, { id, name, ddragonId })
+      }
+    }
+    if (catalog.size > 0) break
   }
 
   return catalog

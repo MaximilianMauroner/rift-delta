@@ -1,5 +1,6 @@
 import type { Role } from '../types.ts'
-import { ROLE_ORDER, type CountedTable, type TableInference } from './inference.ts'
+import { type CountedTable, type TableInference } from './inference.ts'
+import { ROLES } from '../types.ts'
 
 /**
  * Matchup spread (the blind-pick estimand) with hierarchical shrinkage across champions.
@@ -280,7 +281,7 @@ export function matchupSpreads(counted: CountedTable, inference: TableInference,
   const spreads: ChampionSpread[] = []
   const moments = new Map<string, { faced: SpreadMoments; meta: SpreadMoments }>()
   rows.forEach((_, focal) => {
-    for (const otherRole of ROLE_ORDER) {
+    for (const otherRole of ROLES) {
       const key = `${focal}|${otherRole}`
       const candidateGames = candidate.get(key) ?? 0
       if (candidateGames === 0) continue
@@ -306,8 +307,8 @@ export function matchupSpreads(counted: CountedTable, inference: TableInference,
   })
 
   const groups: SpreadGroup[] = []
-  for (const role of ROLE_ORDER) {
-    for (const otherRole of ROLE_ORDER) {
+  for (const role of ROLES) {
+    for (const otherRole of ROLES) {
       const members = spreads.filter(s => s.status === 'estimated' && rows[s.focal]!.role === role && s.otherRole === otherRole)
       if (!members.length) continue
       for (const weighting of ['faced', 'meta'] as const) {

@@ -18,6 +18,8 @@ import {
   analyzeNormalizedStream,
   publishChampions,
 } from '../tools/champions/publish.ts'
+import { loadStaticChampionCatalog } from '../tools/champions/catalog.ts'
+import { loadSamplingFrame } from '../tools/champions/sampling-frame.ts'
 
 const ROLES = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
 const CHAMP_NAMES: Record<number, string> = {
@@ -352,4 +354,32 @@ test('publishChampions builds parseable index and champion shards with insuffici
   const kSante = topDetail.enemySupported.find(c => c.otherChampionId === 897)!
   assert.ok(Math.abs(kSante.shrunkAssociation) <= Math.abs(kSante.association))
   assert.ok(topDetail.matchupSpread.some(s => s.otherRole === 'TOP'))
+})
+
+test('corrupt archive metadata and header-less streams fail instead of falling back', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'champions-corrupt-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const state = JSON.stringify({ schemaVersion: 'riot-stratified-collector-v1', allocation: 'equal' })
+
+  const missing = join(dir, 'missing')
+  await mkdir(missing)
+  assert.equal((await loadSamplingFrame(missing, 'EUW1')).frame.design, 'unspecified', 'an archive without state.json stays unspecified')
+  assert.equal((await loadStaticChampionCatalog(missing)).size, 0, 'an archive without static/ has no catalog')
+
+  const ok = join(dir, 'ok')
+  await mkdir(ok)
+  await writeFile(join(ok, 'state.json'), state)
+  assert.equal((await loadSamplingFrame(ok, 'EUW1')).frame.design, 'rank-stratified')
+
+  const truncated = join(dir, 'truncated')
+  await mkdir(join(truncated, 'static'), { recursive: true })
+  await writeFile(join(truncated, 'state.json'), state.slice(0, -1))
+  await assert.rejects(loadSamplingFrame(truncated, 'EUW1'), /state\.json is not valid JSON/)
+  await writeFile(join(truncated, 'static', 'champion.json'), '{"data": {')
+  await assert.rejects(loadStaticChampionCatalog(truncated), /champion\.json is not valid JSON/)
+
+  const headerless = join(dir, 'headerless.ndjson')
+  const match = demoDataset.matches[0]!
+  await writeFile(headerless, `${JSON.stringify({ kind: 'match', match })}\n`)
+  await assert.rejects(analyzeNormalizedStream(headerless), /has a match record before its header/)
 })

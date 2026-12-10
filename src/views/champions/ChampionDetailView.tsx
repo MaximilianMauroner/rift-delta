@@ -5,9 +5,10 @@ import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import {
-  CHAMPION_ROLES,
   ROLE_LABELS,
   championCatalogEntry,
+  slopeHalfWidth,
+  slopeShowsSignal,
   type PublishedChampionDetail,
   type PublishedChampionRoleDetail,
   type PublishedChampionsIndex,
@@ -15,7 +16,7 @@ import {
   type PublishedSlope,
   type PublishedSupportedCell,
 } from '../../domains/champions/published'
-import type { Role } from '../../domains/champions/types'
+import { ROLES, type Role } from '../../domains/champions/types'
 import { championsHashFor } from '../../browser/champions/navigation'
 import { ChampionAvatar, DamageSplitBar } from './ChampionVisuals'
 import { RATE_AXIS, formatInt, formatInterval, formatPct, formatPp, formatPpRange, formatSignedPp, formatSignedPpInterval } from './format'
@@ -56,8 +57,8 @@ function listRoles(roles: readonly Role[]): string {
 }
 
 function noSignalNote(slope: PublishedSlope | undefined, kind: string): string | null {
-  if (!slope || slope.slope === null || slope.se === null || slope.slope - 1.96 * slope.se > 0) return null
-  return `${kind} estimates show no out-of-sample signal yet. Fitted on the first half of the games, they did not predict the second half (calibration slope ${slope.slope.toFixed(2)} ± ${(1.96 * slope.se).toFixed(2)}, where 1 is calibrated and 0 is no signal). Read them as a description of this sample, not as a forecast.`
+  if (!slope || slope.slope === null || slope.se === null || slopeShowsSignal(slope)) return null
+  return `${kind} estimates show no out-of-sample signal yet. Fitted on the first half of the games, they did not predict the second half (calibration slope ${slope.slope.toFixed(2)} ± ${slopeHalfWidth(slope.se).toFixed(2)}, where 1 is calibrated and 0 is no signal). Read them as a description of this sample, not as a forecast.`
 }
 
 type ThinRow =
@@ -237,9 +238,9 @@ function PairTableSection({
 
   const selectableRoles = relation === 'enemy'
     ? scope === 'cross'
-      ? CHAMPION_ROLES.filter(r => r !== focalRole)
-      : CHAMPION_ROLES
-    : CHAMPION_ROLES.filter(r => r !== focalRole)
+      ? ROLES.filter(r => r !== focalRole)
+      : ROLES
+    : ROLES.filter(r => r !== focalRole)
 
   const lane = relation === 'enemy' && scope === 'lane'
   const shownSignalNote = lane ? null : signalNote
@@ -446,7 +447,7 @@ export function ChampionDetailView({
   const bpInterval = bp.status === 'estimated' && bp.spread !== null ? bp.spread95 : null
   const laneSpread = index.roles.find(r => r.role === activeRole)?.laneSpread ?? null
   // The lane row always shows; a row against another enemy role shows only when its role pair passes the shuffled-run test.
-  const spreadRoles = CHAMPION_ROLES.filter(otherRole => otherRole === activeRole || roleDetail.matchupSpread.some(w => w.otherRole === otherRole))
+  const spreadRoles = ROLES.filter(otherRole => otherRole === activeRole || roleDetail.matchupSpread.some(w => w.otherRole === otherRole))
   const hiddenCrossRoles = (index.meta.validation?.spreadSignal ?? [])
     .filter(s => s.role === activeRole && s.otherRole !== activeRole && !s.separates)
     .map(s => s.otherRole)

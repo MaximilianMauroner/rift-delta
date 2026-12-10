@@ -5,7 +5,6 @@ import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
 import { createChampionAccumulator, DEFAULT_PRIOR_MIN_GAMES, type MatchTable } from '../../src/domains/champions/analyze.ts'
 import {
-  CHAMPION_ROLES,
   PUBLISHED_CHAMPIONS_VERSION,
   ROLE_LABELS,
   roleIndex,
@@ -22,18 +21,18 @@ import {
   type PublishedTierRow,
   type PublishedValidation,
 } from '../../src/domains/champions/published.ts'
-import type {
-  ChampionAnalysis,
-  DamageComposition,
-  DurationResult,
-  MatchupSpread,
-  PairCell,
-  Role,
+import {
+  ROLES,
+  type ChampionAnalysis,
+  type DamageComposition,
+  type DurationResult,
+  type MatchupSpread,
+  type PairCell,
+  type Role,
 } from '../../src/domains/champions/types.ts'
 import { compareCodeUnits } from '../../src/shared/codeUnitOrder.mjs'
 import { formatSamplingMix, parseExcludedRegimes } from '../collect/sample-labels.ts'
 import {
-  DEFAULT_DURATION_WINDOWS,
   DEFAULT_PLAYER_KEY_SECRET,
   SHORT_GAME_SECONDS,
   convertArchiveToChampions,
@@ -227,13 +226,7 @@ export async function analyzeNormalizedStream(ndjsonPath: string): Promise<{
     if (parsed.kind === 'header') {
       accumulator = createChampionAccumulator(parsed.analysis)
     } else if (parsed.kind === 'match') {
-      if (!accumulator) {
-        accumulator = createChampionAccumulator({
-          minCellGames: 20,
-          concentrationThreshold: 0.8,
-          durationWindows: DEFAULT_DURATION_WINDOWS,
-        })
-      }
+      if (!accumulator) throw new Error(`Normalized dataset ${ndjsonPath} has a match record before its header`)
       accumulator.addMatch(parsed.match)
     } else if (parsed.kind === 'meta') {
       meta = parsed
@@ -244,7 +237,7 @@ export async function analyzeNormalizedStream(ndjsonPath: string): Promise<{
     throw new Error(`Normalized dataset ${ndjsonPath} is missing its final metadata record`)
   }
   if (!accumulator) {
-    accumulator = createChampionAccumulator(meta.analysis)
+    throw new Error(`Normalized dataset ${ndjsonPath} is missing its header record`)
   }
 
   const analysis = accumulator.finalize({
@@ -284,7 +277,7 @@ export function buildPublishedArtifacts(params: {
 
   // Total appearances per role
   const roleAppearances = new Map<Role, number>()
-  for (const role of CHAMPION_ROLES) roleAppearances.set(role, 0)
+  for (const role of ROLES) roleAppearances.set(role, 0)
   for (const row of analysis.championRoles) {
     roleAppearances.set(row.role, (roleAppearances.get(row.role) ?? 0) + row.appearances)
   }
@@ -395,7 +388,7 @@ export function buildPublishedArtifacts(params: {
     || (a.championId - b.championId),
   )
 
-  const roles: PublishedRoleSummary[] = CHAMPION_ROLES.map(role => {
+  const roles: PublishedRoleSummary[] = ROLES.map(role => {
     const rows = tierRows.filter(r => r.role === role)
     const conc = analysis.concentration.find(c => c.role === role)
     // Canonical role pairs: each unordered pair appears once, under its first role.

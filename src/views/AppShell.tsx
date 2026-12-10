@@ -166,7 +166,7 @@ export function AppNavigation({
 
   const intent = onIntent ?? preloadView
   const pages = section === 'esports' ? MODES.map((entry) => ({ ...entry, href: hashForModeAndScope(entry.id, scope) }))
-    : section === 'soloq' ? SOLOQ_PAGES.map((entry) => ({ ...entry, href: `#${entry.id}` }))
+    : section === 'soloq' ? SOLOQ_PAGES.filter((entry) => !entry.devOnly || import.meta.env.DEV).map((entry) => ({ ...entry, href: `#${entry.id}` }))
       : []
   // Profiles and scouting reports are reached from Players and belong to it.
   const currentPage = mode === 'profiles' || mode === 'scouting' ? 'players' : mode

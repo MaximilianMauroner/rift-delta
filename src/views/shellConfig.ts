@@ -12,12 +12,15 @@ export const MODES: { id: Mode; label: string; icon: typeof BarChart3 }[] = [
   { id: 'tournaments', label: 'Tournaments', icon: CalendarDays },
 ]
 
-/** The SoloQ pages, in the order a player uses them. */
-export const SOLOQ_PAGES: { id: Mode; label: string; icon: typeof BarChart3 }[] = [
+/**
+ * The SoloQ pages, in the order a player uses them. `devOnly` pages stay out of the production navigation:
+ * Pool's Riot ID lookup runs only on the development server.
+ */
+export const SOLOQ_PAGES: { id: Mode; label: string; icon: typeof BarChart3; devOnly?: true }[] = [
   { id: 'champions', label: 'Champions', icon: Swords },
   { id: 'builds', label: 'Builds', icon: Scale },
   { id: 'scaling', label: 'Scaling', icon: ChartSpline },
-  { id: 'pool', label: 'Pool', icon: UserRound },
+  { id: 'pool', label: 'Pool', icon: UserRound, devOnly: true },
 ]
 
 export type Section = 'esports' | 'soloq' | 'lab'

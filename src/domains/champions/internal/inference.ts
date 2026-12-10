@@ -1,4 +1,4 @@
-import type { ChampionMatch, Role } from '../types.ts'
+import { ROLE_INDEX, ROLES, type ChampionMatch, type Role } from '../types.ts'
 
 /**
  * Numeric inference core for champion-role rows and directed pair cells.
@@ -8,8 +8,6 @@ import type { ChampionMatch, Role } from '../types.ts'
  */
 
 export const Z95 = 1.959963984540054
-export const ROLE_ORDER: readonly Role[] = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
-const ROLE_INDEX: Record<Role, number> = { TOP: 0, JUNGLE: 1, MIDDLE: 2, BOTTOM: 3, UTILITY: 4 }
 const MAX_CHAMPION_ID = 1_000_000
 const MAX_LEVERAGE = 0.5
 const ENEMY = 0
@@ -278,7 +276,7 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
       if (row === undefined) {
         row = rows.length
         rowIndex.set(key, row)
-        rows.push({ role: ROLE_ORDER[r]!, championId: table.champion[s]!, games: 0, wins: 0, clusters: 0, sumN2: 0, sumN3: 0, sumW2: 0, sumNW: 0, redGames: 0 })
+        rows.push({ role: ROLES[r]!, championId: table.champion[s]!, games: 0, wins: 0, clusters: 0, sumN2: 0, sumN3: 0, sumW2: 0, sumNW: 0, redGames: 0 })
       }
       const won = table.team[s] === winner[g] ? 1 : 0
       const p = table.player[s]!
@@ -775,8 +773,8 @@ export function inferTable(counted: CountedTable, options: InferenceOptions): Ta
         const weight = members.reduce((sum, i) => sum + counted.cells[i]!.games, 0)
         groups.push({
           relation,
-          roleA: ROLE_ORDER[a]!,
-          roleB: ROLE_ORDER[b]!,
+          roleA: ROLES[a]!,
+          roleB: ROLES[b]!,
           estimationCells: members.length,
           priorSd: prior.mean,
           priorSdUpper95: prior.upper95,

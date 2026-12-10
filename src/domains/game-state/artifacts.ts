@@ -4,7 +4,7 @@ import { z } from 'zod'
  * Published game-state products (tools/analytics/game_state_products.py). One dataset is one
  * platform, population and patch; the index lists every published dataset.
  */
-export const GAME_STATE_PRODUCTS_VERSION = 'game-state-products-v4'
+export const GAME_STATE_PRODUCTS_VERSION = 'game-state-products-v5'
 export const GAME_STATE_DATA_ROOT = '/data/game-state'
 
 const ROLES = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
@@ -65,6 +65,9 @@ const lateMinute = z.object({
   frames: count,
   matches: count,
   plattSlope: finite,
+  /** 95% interval from a match-clustered bootstrap that refits the slope in every replicate. */
+  plattSlopeLow: finite,
+  plattSlopeHigh: finite,
   favouredPredicted: probability,
   favouredObserved: probability,
   ece: finite,
@@ -137,7 +140,14 @@ const modelCardSchema = datasetMeta.extend({
     featureCount: count,
     selectionRule: text,
     sideTerm: text,
-    calibratorClamp: z.object({ sideMinuteMax: finite, slopeMinuteMax: finite, sideSupportMatches: count, slopeSupportMatches: count }),
+    calibratorClamp: z.object({
+      sideMinuteMax: finite,
+      slopeMinuteMax: finite,
+      sideSupportMatches: count,
+      slopeSupportMatches: count,
+      /** Matches that reached minute 40 in the data the calibrator was fit on. */
+      lateMatches: count,
+    }),
     candidates: z.record(z.string(), candidate),
     baselineComparison: z.object({
       baseline: text,
@@ -161,6 +171,37 @@ const modelCardSchema = datasetMeta.extend({
 const curvePoint = z.object({ minute: count, p: probability, low: probability, high: probability, running: count })
 
 const gateCell = z.object({ matches: count, winRate: probability, trials: count, meanShape: finite, meanShapeSe: finite, coverage: probability })
+
+const championEntry = z.object({
+  championId: count,
+  championName: text,
+  role,
+  matches: count,
+  winRate: probability,
+  lowSample: z.boolean(),
+  players: count,
+  effectivePlayers: finite,
+  topPlayerShare: probability,
+  fewPlayers: z.boolean(),
+  level: probability,
+  shape: finite.nullable(),
+  shapeLow: finite.nullable(),
+  shapeHigh: finite.nullable(),
+  /** Shape a champion with a steady edge and no scaling gets from the horizon effect alone. */
+  shapeReference: finite,
+  shapeShrunk: finite.nullable(),
+  /** 95% posterior interval of the shrunk shape. */
+  shapeShrunkLow: finite.nullable(),
+  shapeShrunkHigh: finite.nullable(),
+  /** Benjamini-Hochberg q against the no-scaling reference; ranked entries only. */
+  qValue: probability.nullable(),
+  fdrSignificant: z.boolean(),
+  ranked: z.boolean(),
+  curve: z.array(curvePoint),
+}).refine(
+  (entry) => !entry.fewPlayers || (entry.curve.length === 0 && entry.shape === null && !entry.fdrSignificant),
+  { message: 'An entry with too few effective players publishes no curve, shape or verdict' },
+)
 
 const championScalingSchema = datasetMeta.extend({
   method: z.object({
@@ -187,33 +228,7 @@ const championScalingSchema = datasetMeta.extend({
   }),
   overallRunning: z.array(z.object({ minute: count, share: probability })),
   suppressed: count,
-  entries: z.array(z.object({
-    championId: count,
-    championName: text,
-    role,
-    matches: count,
-    winRate: probability,
-    lowSample: z.boolean(),
-    players: count,
-    effectivePlayers: finite,
-    topPlayerShare: probability,
-    fewPlayers: z.boolean(),
-    level: probability,
-    shape: finite.nullable(),
-    shapeLow: finite.nullable(),
-    shapeHigh: finite.nullable(),
-    /** Shape a champion with a steady edge and no scaling gets from the horizon effect alone. */
-    shapeReference: finite,
-    shapeShrunk: finite.nullable(),
-    /** 95% posterior interval of the shrunk shape. */
-    shapeShrunkLow: finite.nullable(),
-    shapeShrunkHigh: finite.nullable(),
-    /** Benjamini-Hochberg q against the no-scaling reference; ranked entries only. */
-    qValue: probability.nullable(),
-    fdrSignificant: z.boolean(),
-    ranked: z.boolean(),
-    curve: z.array(curvePoint),
-  })),
+  entries: z.array(championEntry),
 })
 
 const goldValueSchema = datasetMeta.extend({
@@ -236,6 +251,7 @@ const goldValueSchema = datasetMeta.extend({
 
 const meanDelta = z.object({ n: count, matches: count, meanDelta: finite, low: finite, high: finite })
 
+/** Even takes: both teams had the same number of players dead at the frame before. */
 const objectiveStats = meanDelta.extend({
   /** Taking team's win rate minus V before the take. */
   realizedExcess: finite,
@@ -258,6 +274,9 @@ const objectiveValueSchema = datasetMeta.extend({
   method: z.object({
     estimand: text,
     caveat: text,
+    even: text,
+    allTakes: text,
+    comparability: text,
     realizedExcess: text,
     buffNote: text,
     interval: text,
@@ -269,8 +288,11 @@ const objectiveValueSchema = datasetMeta.extend({
   minuteBuckets: z.array(text),
   rows: z.array(z.object({
     kind: z.enum(OBJECTIVE_KINDS),
-    all: objectiveStats.nullable(),
-    byMinute: z.array(z.object({ bucket: text, stats: objectiveStats.nullable() })),
+    /** Share of this kind's takes that were even. */
+    evenShare: probability,
+    even: objectiveStats.nullable(),
+    allTakes: meanDelta.nullable(),
+    byMinute: z.array(z.object({ bucket: text, even: objectiveStats.nullable(), allTakes: meanDelta.nullable() })),
   })),
 })
 
@@ -285,6 +307,7 @@ export type ChampionScalingEntry = ChampionScaling['entries'][number]
 export type GoldValue = z.infer<typeof goldValueSchema>
 export type ObjectiveValue = z.infer<typeof objectiveValueSchema>
 export type ObjectiveStats = z.infer<typeof objectiveStats>
+export type ObjectiveMeanDelta = z.infer<typeof meanDelta>
 
 export interface GameStateProducts {
   modelCard: GameStateModelCard

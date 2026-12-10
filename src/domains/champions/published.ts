@@ -1,17 +1,17 @@
-import type {
-  ChampionAnalysis,
-  DamageComposition,
-  DurationResult,
-  DurationWindow,
-  MatchupSpread,
-  MatchupSpreadGroup,
-  Role,
-  RoleInteraction,
-  Scope,
+import {
+  ROLE_INDEX,
+  ROLES,
+  type ChampionAnalysis,
+  type DamageComposition,
+  type DurationResult,
+  type DurationWindow,
+  type MatchupSpread,
+  type MatchupSpreadGroup,
+  type Role,
+  type RoleInteraction,
+  type Scope,
 } from './types.ts'
 import { rate } from './internal/statistics.ts'
-
-export const CHAMPION_ROLES: readonly Role[] = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
 
 export const ROLE_LABELS: Record<Role, string> = {
   TOP: 'Top',
@@ -139,6 +139,16 @@ export interface PublishedSlope {
   slope: number | null
   /** Sandwich standard error of the slope. */
   se: number | null
+}
+
+/** Half-width of the slope's 95% interval in the time-split check. */
+export function slopeHalfWidth(se: number): number {
+  return 1.96 * se
+}
+
+/** Out-of-sample signal: the slope's 95% interval sits wholly above zero. */
+export function slopeShowsSignal(s: PublishedSlope): boolean {
+  return s.slope !== null && s.se !== null && s.slope - slopeHalfWidth(s.se) > 0
 }
 
 export interface PublishedValidation {
@@ -475,16 +485,16 @@ export interface PublishedChampionDetail {
 }
 
 export function isRole(value: unknown): value is Role {
-  return value === 'TOP' || value === 'JUNGLE' || value === 'MIDDLE' || value === 'BOTTOM' || value === 'UTILITY'
+  return (ROLES as readonly unknown[]).includes(value)
 }
 
 export function roleIndex(role: Role): number {
-  return CHAMPION_ROLES.indexOf(role)
+  return ROLE_INDEX[role]
 }
 
 export function decodeInsufficientTuple(tuple: PublishedInsufficientCellTuple): PublishedInsufficientCell {
   const [rIdx, otherChampionId, distinctGames, wins] = tuple
-  const otherRole = CHAMPION_ROLES[rIdx]
+  const otherRole = ROLES[rIdx]
   if (!otherRole) throw new Error(`Invalid insufficient-cell role index: ${String(rIdx)}`)
   const observed = rate(wins, distinctGames)
   return {

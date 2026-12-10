@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { PersonalHistory, PersonalMatch } from '../src/domains/champions/personal.ts'
 import { analyzeChampions } from '../src/domains/champions/analyze.ts'
-import { buildPoolReport } from '../src/domains/champions/pool.ts'
+import { buildPoolReport, personalRoleResults } from '../src/domains/champions/pool.ts'
 import {
   PUBLISHED_CHAMPIONS_VERSION,
   parsePublishedChampionDetail,
@@ -271,4 +271,68 @@ test('an account with no games gives an empty report without population calls', 
   assert.deepEqual(report.missingDetails, [])
   assert.equal(report.personal.distinctGames, 0)
   assert.equal(report.personal.winRate, null)
+})
+
+/** 100 games across two roles, five pool champions in the self slot, seeded. */
+function mixedRoleHistory(): PersonalHistory {
+  const roles = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
+  let seed = 7
+  const random = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32)
+  const matches = Array.from({ length: 100 }, (_, i): PersonalMatch => {
+    const won = random() < 0.5
+    const selfRole = roles[Math.floor(random() * 2)]!
+    const slotRoles = [selfRole, ...roles.filter(role => role !== selfRole)]
+    const ids = Array.from({ length: 10 }, (_, k) => 1 + k * 16 + Math.floor(random() * 16))
+    ids[0] = [201, 202, 203, 204, 205][Math.floor(random() * 5)]!
+    return {
+      matchId: `EUW1_${i}`,
+      patch: '16.23',
+      startedAt: new Date(Date.parse('2026-11-01T00:00:00Z') + i * 3_600_000).toISOString(),
+      durationSeconds: 1_700,
+      winnerTeamId: won ? 100 : 200,
+      selfIndex: 0,
+      participants: ids.map((championId, k) => ({
+        teamId: (k < 5 ? 100 : 200) as 100 | 200, championId, role: slotRoles[k % 5]!, won: k < 5 ? won : !won,
+      })),
+    }
+  })
+  return { ...history, requestedGames: 100, listedGames: 100, matches }
+}
+
+test('personal role results equal the analysis player history of each role', () => {
+  const mixed = mixedRoleHistory()
+  const results = personalRoleResults(mixed, 0.8, 2)
+  assert.deepEqual(results.map(result => result.role), ['TOP', 'JUNGLE'], 'roles by games')
+  const scope = { patch: 'personal-recent', queueId: 420, platform: 'EUW1', population: 'solo-queue' as const }
+  const dataset = {
+    version: 1,
+    source: { kind: 'riot', id: 'personal-lookup', collectedAt: '2026-12-08T12:00:00.000Z', selectionDescription: 'Synthetic.' },
+    scope,
+    window: { start: mixed.matches[0]!.startedAt, end: '2026-11-06T00:00:00.000Z' },
+    matches: mixed.matches.map(match => ({
+      matchId: match.matchId, scope, startedAt: match.startedAt, durationSeconds: match.durationSeconds, winnerTeamId: match.winnerTeamId,
+      participants: match.participants.map((p, i) => ({ participantId: String(i + 1), ...p, ...(i === match.selfIndex ? { playerKey: 'self' } : {}) })),
+    })),
+  }
+  for (const result of results) {
+    const player = analyzeChampions({
+      ...dataset,
+      analysis: { minCellGames: 2, concentrationThreshold: 0.8, durationWindows: [], player: { playerKey: 'self', role: result.role } },
+    }).privatePlayerHistory!
+    const { role, distinctGames, wins, winRate, wilson95 } = player
+    assert.deepEqual({ role, distinctGames, wins, winRate, wilson95 }, {
+      role: result.role, distinctGames: result.distinctGames, wins: result.wins, winRate: result.winRate, wilson95: result.wilson95,
+    })
+    assert.deepEqual(
+      [...result.champions].sort((a, b) => a.championId - b.championId).map(c => [c.championId, c.distinctGames, c.wins, c.winRate, c.wilson95]),
+      player.championResults.map(c => [c.championId, c.distinctGames, c.wins, c.winRate, c.wilson95]),
+    )
+    for (const champion of result.champions) {
+      assert.equal(champion.lastPlayedAt, player.matches.findLast(m => m.championId === champion.championId)!.startedAt)
+    }
+    assert.equal(result.lastPlayedAt, player.matches.at(-1)!.startedAt)
+    const covering = result.champions.slice(0, Math.max(1, player.concentration.poolSize ?? 0))
+    const repeated = covering.filter(c => c.distinctGames >= 2)
+    assert.deepEqual(result.poolChampionIds, (repeated.length ? repeated : covering.slice(0, 1)).map(c => c.championId))
+  }
 })

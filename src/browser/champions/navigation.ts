@@ -1,5 +1,5 @@
-import { CHAMPION_ROLES, isRole } from '../../domains/champions/published'
-import type { Role } from '../../domains/champions/types'
+import { isRole } from '../../domains/champions/published'
+import { ROLES, type Role } from '../../domains/champions/types'
 import { writeNavigationHash } from '../navigation'
 
 export interface ChampionsRouteState {
@@ -18,7 +18,7 @@ function readParams(): URLSearchParams {
 export function readChampionsRouteState(): ChampionsRouteState {
   const params = readParams()
   const rawRole = params.get('role')?.toUpperCase()
-  const role: Role = isRole(rawRole) ? rawRole : CHAMPION_ROLES[0]!
+  const role: Role = isRole(rawRole) ? rawRole : ROLES[0]!
   const rawChamp = Number(params.get('champion'))
   const championId = Number.isInteger(rawChamp) && rawChamp > 0 ? rawChamp : null
   return { role, championId }

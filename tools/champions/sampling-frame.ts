@@ -25,11 +25,20 @@ interface CollectorState {
   seedPuuids?: unknown
 }
 
+/** The collector state, or null when the archive has none. A file that cannot be read or parsed throws. */
 async function readState(archiveDir: string): Promise<CollectorState | null> {
+  const path = join(archiveDir, 'state.json')
+  let text: string
   try {
-    return JSON.parse(await readFile(join(archiveDir, 'state.json'), 'utf8')) as CollectorState
-  } catch {
-    return null
+    text = await readFile(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+  try {
+    return JSON.parse(text) as CollectorState
+  } catch (error) {
+    throw new Error(`Collector state ${path} is not valid JSON`, { cause: error })
   }
 }
 

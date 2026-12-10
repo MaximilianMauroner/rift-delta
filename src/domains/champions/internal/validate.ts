@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import type { ChampionDataset, ChampionMatch, Scope } from '../types.ts'
+import { ROLES, type ChampionDataset, type ChampionMatch, type Scope } from '../types.ts'
 
 const text = z.string().trim().min(1).refine(value => ![...value].some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127), 'Control characters are not allowed')
 const timestamp = z.iso.datetime({ offset: true }).refine(value => Number.isFinite(Date.parse(value)), 'Invalid timestamp')
-const role = z.enum(['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'])
+const role = z.enum(ROLES)
 const id = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
 const nonnegative = z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const scopeSchema = z.strictObject({
