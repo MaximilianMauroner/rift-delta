@@ -13,7 +13,7 @@ import {
   type ChampionDatasetHeader,
 } from './internal/validate.ts'
 import { rate } from './internal/statistics.ts'
-import { exposureConcentration } from './internal/preparation.ts'
+import { exposureConcentration, playerHistory } from './internal/preparation.ts'
 import {
   countTable,
   createMatchTableBuilder,
@@ -47,12 +47,6 @@ interface DamageCount {
   physicalShareSum: number
   magicShareSum: number
   trueShareSum: number
-}
-interface PlayerMatchEntry {
-  startedAt: string
-  championId: number
-  won: boolean
-  durationSeconds: number
 }
 
 function buildPairCells(counted: CountedTable, inference: TableInference, relation: 'enemy' | 'ally'): PairCell[] {
@@ -179,36 +173,6 @@ export function poolOpponentEvidence(
   }
 }
 
-function buildPlayerHistory(
-  analysis: ChampionDataset['analysis'],
-  entries: PlayerMatchEntry[],
-): PlayerHistory | null {
-  const query = analysis.player
-  if (!query) return null
-  const matches = [...entries].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt) || a.championId - b.championId || compareCodeUnits(a.startedAt, b.startedAt))
-  const counts = new Map<number, { wins: number; games: number }>()
-  for (const match of matches) {
-    let count = counts.get(match.championId)
-    if (!count) {
-      count = { wins: 0, games: 0 }
-      counts.set(match.championId, count)
-    }
-    count.games++
-    if (match.won) count.wins++
-  }
-  const championResults = [...counts].sort(([a], [b]) => a - b).map(([championId, count]) => ({
-    role: query.role, championId, appearances: count.games, ...rate(count.wins, count.games),
-  }))
-  return {
-    role: query.role,
-    status: matches.length ? 'observed' : 'unavailable',
-    ...rate(matches.filter(m => m.won).length, matches.length),
-    championResults,
-    concentration: exposureConcentration(championResults, query.role, analysis.concentrationThreshold),
-    matches,
-  }
-}
-
 export interface FinalizeOptions {
   priorMinGames?: number
 }
@@ -238,7 +202,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
 
   const poolSet = analysis.pool ? new Set(analysis.pool.championIds) : null
   let distinctGamesWithPool = 0
-  const playerEntries: PlayerMatchEntry[] = []
+  const playerEntries: PlayerHistory['matches'] = []
 
   const coverage = {
     distinctGames: 0,
@@ -553,7 +517,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
       durationResults,
       concentration: ROLES.map(role => exposureConcentration(championRoles, role, analysis.concentrationThreshold)),
       poolEvidence: buildPoolEvidence(analysis, distinctGamesWithPool, champions, enemyMatchups),
-      privatePlayerHistory: buildPlayerHistory(analysis, playerEntries),
+      privatePlayerHistory: analysis.player ? playerHistory(playerEntries, analysis.player.role, analysis.concentrationThreshold) : null,
       counterAvailability: scenario ? { ...scenario, probability: scenario.k === 0 ? 0 : -Math.expm1(scenario.k * Math.log1p(-scenario.q)), label: 'Hypothetical independent availability. NOT measured actual counterpick chance.' } : null,
       unavailableCapabilities: [
         { capability: 'Timeline and scaling', reason: 'Final-duration results describe selected completed games. They do not measure power growth or controlled combat.', requiredFields: ['timestampSeconds', 'all ten participants at each timestamp', 'level', 'gold', 'inventory', 'health', 'position', 'alive state', 'game state and sampling policy'] },

@@ -1,7 +1,8 @@
 import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
-import { analyzeChampions, poolOpponentEvidence } from './analyze.ts'
+import { poolOpponentEvidence } from './analyze.ts'
+import { playerHistory } from './internal/preparation.ts'
 import { rate } from './internal/statistics.ts'
-import type { PersonalHistory, PersonalMatch } from './personal.ts'
+import type { PersonalHistory } from './personal.ts'
 import {
   CHAMPION_ROLES,
   type PublishedChampionDetail,
@@ -10,11 +11,11 @@ import {
   type PublishedSupportedCell,
   type PublishedTierRow,
 } from './published.ts'
-import type { ChampionDataset, ChampionMatch, PlayerHistory, PoolEvidence, Rate, Role } from './types.ts'
+import type { PlayerHistory, PoolEvidence, Rate, Role } from './types.ts'
 
 /**
  * Personal pool report: one account's own results joined with a published population
- * aggregate. Personal rates come from analyzeChampions with analysis.player; population
+ * aggregate. Personal rates come from the domain's playerHistory; population
  * coverage comes from poolOpponentEvidence over the published matchup cells.
  *
  * buildPoolReport is pure. It lists the champion detail shards it still needs in
@@ -153,8 +154,6 @@ export interface PoolReport {
   missingDetails: number[]
 }
 
-const SELF_KEY = 'self'
-
 export function buildPoolReport(
   history: PersonalHistory,
   index: PublishedChampionsIndex,
@@ -277,16 +276,16 @@ export function buildPoolReport(
   }
 }
 
-/** Per-role personal results through analyzeChampions with analysis.player. */
+/** Per-role personal results: the account's own games in each role, counted by playerHistory. */
 export function personalRoleResults(history: PersonalHistory, concentrationThreshold: number, minPoolGames: number): PersonalRoleResult[] {
-  if (history.matches.length === 0) return []
-  const dataset = personalDataset(history, concentrationThreshold)
   const results: PersonalRoleResult[] = []
   for (const role of CHAMPION_ROLES) {
-    if (!history.matches.some(match => match.participants[match.selfIndex]!.role === role)) continue
-    const player = analyzeChampions({ ...dataset, analysis: { ...dataset.analysis, player: { playerKey: SELF_KEY, role } } }).privatePlayerHistory
-    if (player?.status !== 'observed') continue
-    results.push(roleResult(player, minPoolGames))
+    const entries = history.matches.flatMap(match => {
+      const self = match.participants[match.selfIndex]!
+      return self.role === role ? [{ startedAt: match.startedAt, championId: self.championId, won: self.won, durationSeconds: match.durationSeconds }] : []
+    })
+    if (entries.length === 0) continue
+    results.push(roleResult(playerHistory(entries, role, concentrationThreshold), minPoolGames))
   }
   return results.sort((a, b) => b.distinctGames - a.distinctGames || CHAMPION_ROLES.indexOf(a.role) - CHAMPION_ROLES.indexOf(b.role))
 }
@@ -318,45 +317,6 @@ function roleResult(player: PlayerHistory, minPoolGames: number): PersonalRoleRe
       return (repeated.length > 0 ? repeated : covering.slice(0, 1)).map(champion => champion.championId)
     })(),
     lastPlayedAt: player.matches.at(-1)!.startedAt,
-  }
-}
-
-/** The account's games as a single-account champion dataset. Only the account carries a player key. */
-export function personalDataset(history: PersonalHistory, concentrationThreshold: number): ChampionDataset {
-  const scope = { patch: 'personal-recent', queueId: 420, platform: history.account.platform, population: 'solo-queue' as const }
-  const starts = history.matches.map(match => Date.parse(match.startedAt))
-  const ends = history.matches.map(match => Date.parse(match.startedAt) + match.durationSeconds * 1000)
-  const end = Math.max(...starts) + 1000
-  return {
-    version: 1,
-    source: {
-      kind: 'riot',
-      id: 'personal-lookup',
-      collectedAt: new Date(Math.max(Date.parse(history.fetchedAt), end, ...ends)).toISOString(),
-      selectionDescription: `Most recent ${history.matches.length} ranked solo-queue games of one looked-up account.`,
-    },
-    scope,
-    window: { start: new Date(Math.min(...starts)).toISOString(), end: new Date(end).toISOString() },
-    matches: history.matches.map(match => toChampionMatch(match, scope)),
-    analysis: { minCellGames: 2, concentrationThreshold, durationWindows: [] },
-  }
-}
-
-function toChampionMatch(match: PersonalMatch, scope: ChampionMatch['scope']): ChampionMatch {
-  return {
-    matchId: match.matchId,
-    scope,
-    startedAt: match.startedAt,
-    durationSeconds: match.durationSeconds,
-    winnerTeamId: match.winnerTeamId,
-    participants: match.participants.map((participant, index) => ({
-      participantId: String(index + 1),
-      teamId: participant.teamId,
-      championId: participant.championId,
-      role: participant.role,
-      won: participant.won,
-      ...(index === match.selfIndex ? { playerKey: SELF_KEY } : {}),
-    })),
   }
 }
 
