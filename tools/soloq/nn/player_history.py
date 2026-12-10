@@ -19,6 +19,7 @@ import numpy as np
 
 from pack_shards import sha256_file
 
+PLATFORMS = ("EUW1", "NA1")
 GAME_STATE_EMBARGOES = (("EUW1", "16.24"),)
 FEATURE_NAMES = ("historyGames", "championGames", "championWinRate", "firstTime", "roleShare", "offRole")
 DEFAULT_MIRROR = Path("/home/codex/work/rift-delta/data/derived/soloq/mirror")
@@ -78,9 +79,12 @@ def match_part(path: Path) -> dict:
 
 
 def read_archive(path: Path) -> tuple[Match | None, str | None]:
-    info = match_part(path)["info"]
     match_id = path.name.removesuffix(".json.gz")
-    platform, patch = match_id.split("_")[0], ".".join(info["gameVersion"].split(".")[:2])
+    platform = match_id.split("_")[0]
+    if platform not in PLATFORMS:
+        return None, "platform"
+    info = match_part(path)["info"]
+    patch = ".".join(info["gameVersion"].split(".")[:2])
     if (platform, patch) in GAME_STATE_EMBARGOES:
         return None, "embargoed"
     if info["queueId"] != 420:
@@ -148,7 +152,7 @@ def build(roots: list[Path], out: Path, workers: int = 3) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--archives", nargs="+", type=Path, default=[DEFAULT_MIRROR / p / "matches" for p in ("EUW1", "NA1")],
+    parser.add_argument("--archives", nargs="+", type=Path, default=[DEFAULT_MIRROR / p / "matches" for p in PLATFORMS],
                         help="Directories containing matchId.json.gz archives")
     parser.add_argument("--out", required=True, type=Path, help="Output .npz; the manifest uses the same stem and .json")
     parser.add_argument("--workers", type=int, choices=range(1, 4), default=3)

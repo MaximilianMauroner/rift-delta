@@ -178,9 +178,10 @@ class HistoryTest(unittest.TestCase):
         testing.write_match_archive(root, "EUW1_queue", 1050, 1100, queue=400, champion=12)
         testing.write_match_archive(root, "EUW1_remake", 1050, 1100, remake=True, champion=12)
         testing.write_match_archive(root, "NA1_allowed", 1700, 1800, patch="16.24")
+        testing.write_match_archive(root, "LA1_foreign", 1050, 1100, champion=12, role="MIDDLE")
         out = self.directory / "history.npz"
         manifest = ph.build([root], out, workers=1)
-        self.assertEqual(manifest["skipped"], {"embargoed": 1, "queue": 1, "remake": 1})
+        self.assertEqual(manifest["skipped"], {"embargoed": 1, "platform": 1, "queue": 1, "remake": 1})
         self.assertEqual(manifest["counts"], {"EUW1 16.23": 13, "NA1 16.24": 1})
         self.assertEqual(manifest["matches"], 14)
         self.assertEqual(json.loads(out.with_suffix(".json").read_text()), manifest)
