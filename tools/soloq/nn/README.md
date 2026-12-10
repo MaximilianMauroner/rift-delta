@@ -70,6 +70,20 @@ Skip this section if the training machine holds the mirror.
 
 `pack-manifest.json` lists a content hash per shard. The loader checks each hash.
 
+## Build the player-history file
+
+Read the local match archives for both platforms. The builder keeps queue 420, skips remakes and embargoed scopes, and never decodes timelines.
+
+```sh
+python3 tools/soloq/nn/player_history.py \
+	--archives $MIRROR_ROOT/EUW1/matches $MIRROR_ROOT/NA1/matches \
+	--out $WORK/history.npz --workers 3
+```
+
+Each player's inputs use only games that ended at or before the current match started. The six values describe history size, champion experience, champion win rate, first-time champion, role share, and off-role play. The JSON manifest beside the file records counts, sources, embargoes, feature names, the code commit, and the file hash.
+
+Pass the same `--history $WORK/history.npz` to training and scoring. The loader joins by match and champion ID and stops on a missing match or a different champion set.
+
 ## Score v5 on the same frames
 
 The v5 run kept no predictions for `earlyStop` and `calibrate`. Extract the v5 dataset again, then apply the frozen model.
@@ -99,6 +113,8 @@ python3 tools/soloq/nn/score_v5.py --dataset $WORK/dataset --frozen $FROZEN --ou
 
 	| Option | Effect |
 	|---|---|
+	| `--history FILE` | Adds six pre-game player-history values to each slot token. Scoring requires the history file when the saved model uses it. |
+	| `--inactive` | Adds whether each player's experience and position stayed unchanged, plus the consecutive inactive-frame count divided by 10. Scoring reads the option from the saved model. |
 	| `--v5-features` | Each frame token also reads the 150 values of the v5 model input row. |
 	| `--aux-weight W` | Adds three auxiliary heads on the frame states, each with loss weight `W`: the map zone of each player at the next minute frame (an 8 by 8 grid), the gold and experience each player gains until then, and which side takes the next elite monster within 180 s. |
 	| `--label-smoothing S` | Trains toward `y * (1 - S) + S / 2`. |
@@ -119,6 +135,15 @@ python3 tools/soloq/nn/score_v5.py --dataset $WORK/dataset --frozen $FROZEN --ou
 	```
 
 `--field raw` compares the side-neutral V before any calibrator. This is the number that picked v5. `--field p` compares the calibrated probabilities.
+
+To screen a blend, fit bucket-specific logistic stackers on `earlyStop` and compare them on `calibrate`:
+
+```sh
+python3 tools/soloq/nn/blend.py --baseline $WORK/v5-predictions.npz \
+	--candidate $WORK/runs/aware-*/predictions.npz --out $WORK/blend.json
+```
+
+The script averages the Transformer runs' raw probabilities before fitting. It compares Transformer-only, v5-only, and both logits with intercepts in five-minute buckets through minute 35, then one bucket through minute 99. The paired intervals resample calibrate matches with the fitted coefficients fixed. The script does not use `test`.
 
 ## Train on Colab
 
