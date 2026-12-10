@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Rift Delta pre-registration late-match counter daily
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+Persistent=true
+RandomizedDelaySec=15m
+
+[Install]
+WantedBy=timers.target

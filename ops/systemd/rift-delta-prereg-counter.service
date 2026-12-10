@@ -1,0 +1,15 @@
+# Daily count of EUW1 16.24 matches that reach minute 40, for the pre-registered v5 check.
+# Reads match headers and frame timestamps only; never scores a model. See docs/soloq/evaluation/registry.md.
+# Install: cp ops/systemd/rift-delta-prereg-counter.{service,timer} ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now rift-delta-prereg-counter.timer
+[Unit]
+Description=Rift Delta pre-registration late-match counter (EUW1 16.24)
+
+[Service]
+Type=oneshot
+Environment=SOLOQ_ROOT=/home/codex/work/rift-delta/data/derived/soloq
+Environment=SOLOQ_CODE=/home/codex/work/rift-delta
+Environment=PATH=/home/codex/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/usr/bin/rsync -a --ignore-existing -e "ssh -o BatchMode=yes -o ConnectTimeout=10" tower:/mnt/disk3/rift-delta/riot-archive/matches/ ${SOLOQ_ROOT}/mirror/EUW1/matches/
+ExecStart=/usr/bin/env bash -c 'cd "$SOLOQ_CODE" && exec node_modules/.bin/tsx tools/soloq/count-late-matches.ts --archive "$SOLOQ_ROOT/mirror/EUW1" --platform EUW1 --patch 16.24 --after 1796787705339 --cache "$SOLOQ_ROOT/prereg-counter/cache-euw1-16.24.json" --log "$SOLOQ_ROOT/prereg-counter/late-matches.jsonl"'
+Nice=10
+IOSchedulingClass=idle
