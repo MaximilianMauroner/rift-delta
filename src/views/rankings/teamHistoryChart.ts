@@ -1,7 +1,7 @@
 import type { PublicTeamHistoryAttributionKey } from '../../domains/rankings/types'
 import type { PublicTournamentMovementIndexEntry, TeamHistorySeries } from '../../domains/rankings/types'
 import type { ChartEvent } from '../../components/LineChart'
-import { isMatchChartPointDetail, type ChartAttributionEntry, type ChartModelDetail, type ChartPoint, type ChartPointDetail } from '../../shared/chartPoints'
+import { finiteNumber, isMatchChartPointDetail, roundOne, type ChartAttributionEntry, type ChartModelDetail, type ChartPoint, type ChartPointDetail } from '../../shared/chartPoints'
 import { groupEntriesByDate } from '../../domains/rankings/read'
 import { POWER_COMPONENT_LABELS } from '../../domains/rankings/read'
 
@@ -71,15 +71,16 @@ export function chartPointDetailFromHistoryPoint(point: TeamHistoryPoint): Chart
   }
 }
 
-export function dailyChartPointsFromHistoryPoints(points: TeamHistoryPoint[]): ChartPoint[] {
-  return withVisibleDeltas(dailyHistoryGroups(points).map((group) => {
-    const latest = group.points.at(-1)!
-    return {
-      t: Date.parse(group.date),
-      y: latest[1],
-      detail: chartPointDetailFromHistoryGroup(group.points),
-    }
+type TeamPowerHistory = Pick<TeamHistorySeries, 'points' | 'currentStanding'>
+
+/** Power at the close of each match day, ending on the published current standing that the board and team header show. */
+export function dailyChartPointsFromHistory(series: TeamPowerHistory): ChartPoint[] {
+  const daily = dailyHistoryGroups(series.points).map((group) => ({
+    t: Date.parse(group.date),
+    y: group.points.at(-1)![1],
+    detail: chartPointDetailFromHistoryGroup(group.points),
   }))
+  return withVisibleDeltas(endOnCurrentStanding(daily, series.currentStanding, 'rating'))
 }
 
 export function withVisibleDeltas(points: ChartPoint[]): ChartPoint[] {
@@ -96,8 +97,8 @@ export function withVisibleDeltas(points: ChartPoint[]): ChartPoint[] {
   })
 }
 
-/** Use the published rank at each recorded day, independent of loaded team shards. */
-export function deriveDailyRankSeries(history: Record<string, TeamHistorySeries>) {
+/** Use the published rank at each recorded day, independent of loaded team shards, ending on the current rank. */
+export function deriveDailyRankSeries(history: Record<string, TeamPowerHistory>) {
   return new Map(Object.entries(history).map(([key, series]) => {
     const points = dailyHistoryGroups(series.points).flatMap((group) => {
       const latest = group.points.at(-1)!
@@ -108,8 +109,29 @@ export function deriveDailyRankSeries(history: Record<string, TeamHistorySeries>
         detail: chartPointDetailFromHistoryGroup(group.points),
       }]
     })
-    return [key, withRankVisibleDeltas(points)]
+    return [key, withRankVisibleDeltas(endOnCurrentStanding(points, series.currentStanding, 'rank'))]
   }))
+}
+
+/**
+ * Match points stop at the last match, but the published standing can move
+ * after it (for example its context edge) and is dated through the scope's
+ * last result. Close the line there so the chart ends on the header value.
+ */
+function endOnCurrentStanding(points: ChartPoint[], standing: TeamHistorySeries['currentStanding'], metric: 'rating' | 'rank'): ChartPoint[] {
+  const last = points.at(-1)
+  if (!last) return points
+  const y = metric === 'rating' ? standing.rating : standing.rank
+  const date = Date.parse(standing.asOf.slice(0, 10))
+  if ((metric === 'rank' && y < 1) || !Number.isFinite(date) || date < last.t) return points
+  if (date === last.t && y === last.y) return points
+  const components = metric === 'rating' ? chartComponentsFromHistoryPoint(standing.model?.c) : undefined
+  return [...points, {
+    // A same-day standing sits one minute after the day's last match, as tournament boundaries do.
+    t: Math.max(date, last.t + 60_000),
+    y,
+    detail: { kind: 'current-standing', ...(components ? { model: { components } } : {}) },
+  }]
 }
 
 function dailyHistoryGroups(points: TeamHistoryPoint[]) {
@@ -273,15 +295,6 @@ function componentAttributionFrom(
     })
     .filter((entry): entry is ChartAttributionEntry => Boolean(entry))
   return attribution.length > 0 ? attribution : undefined
-}
-
-function finiteNumber(value: unknown) {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
-}
-
-function roundOne(value: number) {
-  const rounded = Math.round(value * 10) / 10
-  return Object.is(rounded, -0) ? 0 : rounded
 }
 
 function roundOptional(value: number | undefined, decimals: number) {

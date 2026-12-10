@@ -18,7 +18,7 @@ const shortName = (team: RankingSummaryStanding) => team.code ?? team.team
  * rest of the comparison, so two teams from one league get two colours.
  * The range under it is the chance's sensitivity to both evidence bands.
  */
-export function HeadToHead({ home, away, model }: { home: RankingSummaryStanding; away: RankingSummaryStanding; model?: PublicMatchupModel }) {
+export function HeadToHead({ home, away, colors, model }: { home: RankingSummaryStanding; away: RankingSummaryStanding; colors: readonly [string, string]; model?: PublicMatchupModel }) {
   const [format, setFormat] = useState<Format>('3')
   const bestOf = Number(format)
   const estimate = estimatePublicMatchup(home, away, model, { bestOf, sideAssumption: 'neutral', uncertaintyBands: true })
@@ -27,7 +27,7 @@ export function HeadToHead({ home, away, model }: { home: RankingSummaryStanding
   const band = estimate.uncertaintyBand?.homeSeriesWinProbability
   const low = band ? Math.round(band.lower * 100) : undefined
   const high = band ? Math.round(band.upper * 100) : undefined
-  const [homeColor, awayColor] = compareSeriesColors([home.league, away.league])
+  const [homeColor, awayColor] = colors
 
   return (
     <section data-first-answer="comparison" className="head-to-head grid gap-3" aria-label={`${home.team} against ${away.team}`}>

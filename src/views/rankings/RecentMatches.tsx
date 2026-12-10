@@ -100,7 +100,7 @@ export function RecentMatches({
                     <b className="inline-block min-w-0 whitespace-normal [overflow-wrap:anywhere] text-sm font-bold text-text">vs {match.opponent}</b>
                     {opponent ? <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-muted tabular-nums" title="Current opponent rank and power score in this scope">{formatOpponentContext(opponent)}</span> : null}
                   </span>
-                  <small className="mt-0.5 block whitespace-normal [overflow-wrap:anywhere] text-xs text-muted" title={formatTeamMatchDetail(match)}>{formatTeamMatchMeta(match)}</small>
+                  <small className="mt-0.5 block whitespace-normal [overflow-wrap:anywhere] text-xs text-muted">{formatTeamMatchMeta(match)}</small>
                   <span className="mt-1.5 flex flex-wrap items-center gap-1 [&>span]:inline-flex [&>span]:min-h-[18px] [&>span]:max-w-full [&>span]:items-center [&>span]:whitespace-nowrap [&>span]:rounded-full [&>span]:border [&>span]:border-line [&>span]:bg-[color-mix(in_srgb,var(--detail-surface-2,var(--raised))_72%,transparent)] [&>span]:px-1.5 [&>span]:py-0.5 [&>span]:text-xs [&>span]:font-bold [&>span]:leading-none [&>span]:text-muted [&>span.miss]:border-[color-mix(in_srgb,var(--down)_44%,var(--line))] [&>span.miss]:text-down [&>span.upset]:border-transparent [&>span.upset]:bg-raised [&>span.upset]:text-text" aria-label="Match context">
                     {tierChip ? <span title={tierChip.title}>{tierChip.label}</span> : null}
                     {typeof match.expectedWinProbability === 'number' ? (
@@ -230,15 +230,11 @@ function recentMatchesFromHistorySeries(series?: TeamHistorySeries): RecentMatch
     .filter((match): match is RecentMatchSource => match !== null)
 }
 
+/** Series score first, so the sign of the match impact can be checked against the result. */
 function formatTeamMatchMeta(match: RecentMatchSource) {
-  return [formatDate(match.date), match.event].filter(Boolean).join(' · ')
-}
-
-function formatTeamMatchDetail(match: RecentMatchSource) {
-  if (typeof match.wins !== 'number' || typeof match.losses !== 'number') return undefined
-  const score = `${match.wins}-${match.losses}`
+  const score = typeof match.wins === 'number' && typeof match.losses === 'number' ? `${match.wins}-${match.losses}` : undefined
   const bestOf = typeof match.bestOf === 'number' && match.bestOf > 1 ? `Bo${match.bestOf}` : undefined
-  return [formatTeamMatchMeta(match), score, bestOf].filter(Boolean).join(' · ')
+  return [score, bestOf, formatDate(match.date), match.event].filter(Boolean).join(' · ')
 }
 
 function opponentContextLookup(standings: readonly RankingSummaryStanding[]) {

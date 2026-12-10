@@ -1,3 +1,5 @@
+import { gameVersion } from '../../shared/patch'
+
 const DATA_DRAGON_CDN = 'https://ddragon.leagueoflegends.com/cdn'
 
 // Data Dragon ids drop spaces and punctuation from the display name. These
@@ -32,14 +34,7 @@ export function championInitials(champion: string) {
   return champion.replace(/[^A-Za-z]/g, '').slice(0, 2) || '?'
 }
 
-// From 2025 Riot names patches by year (25.S1.3, 25.8, 26.17) while Data
-// Dragon keeps counting (15.3.1, 15.8.1, 16.17.1), so year majors drop by 10.
-// Older patches and Oracle's Elixir's 15.x/16.x patches already match.
 function dataDragonVersion(patch: string) {
-  const parsed = /^(\d+)\.(?:S\d+\.)?(\d+)/.exec(patch.trim())
-  if (!parsed) return undefined
-  const major = Number(parsed[1])
-  const minor = Number(parsed[2])
-  if (minor < 1) return undefined
-  return `${major >= 25 ? major - 10 : major}.${minor}.1`
+  const version = gameVersion(patch)
+  return version ? `${version.major}.${version.minor}.1` : undefined
 }

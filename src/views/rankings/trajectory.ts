@@ -50,6 +50,18 @@ function pickDriver(standing: RankingSummaryStanding): TrajectoryInsight['driver
   return key && key in FACTOR_LABELS ? { key, label: FACTOR_LABELS[key] } : undefined
 }
 
+type PowerTimelinePoint = [date: string, rating: number, rank: number]
+
+/** Recorded [date, Power, rank] points closed by the current standing, so summaries end on the board's value. */
+export function powerTimeline(series: Pick<TeamHistorySeries, 'points' | 'currentStanding'>): PowerTimelinePoint[] {
+  const points = series.points.map(([date, rating, rank]): PowerTimelinePoint => [date, rating, rank])
+  const last = points.at(-1)
+  const { asOf, rating, rank } = series.currentStanding
+  const date = asOf.slice(0, 10)
+  if (!last || date < last[0] || (date === last[0] && rating === last[1] && rank === last[2])) return points
+  return [...points, [date, rating, rank]]
+}
+
 /**
  * Summarizes how a team's rating moved over its tracked history and why, using
  * only public series data plus the standing's factor mix and recent form.
@@ -58,7 +70,7 @@ export function deriveTrajectoryInsight(
   standing: RankingSummaryStanding,
   series: TeamHistorySeries | undefined,
 ): TrajectoryInsight | null {
-  const points = series?.points ?? []
+  const points = series ? powerTimeline(series) : []
   if (points.length < 2) return null
 
   const start = points[0][1]

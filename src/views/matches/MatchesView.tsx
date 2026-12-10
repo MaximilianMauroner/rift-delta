@@ -16,7 +16,7 @@ import { Select } from '../../components/ui/select'
 import { LoadingState } from '../../components/ui/loading'
 import { currentHashQuery, hashInt, hashParam, useHashSync } from '../../browser/navigation'
 import { compatibleMatchEvents, matchEventFilterLabels } from '../../domains/rankings/read'
-import { groupedMatchEvents } from '../../domains/rankings/read'
+import { groupedMatchEvents, leagueDisplayName } from '../../domains/rankings/read'
 import { SeriesCards, SeriesTable, type MatchSeries } from './SeriesLedger'
 import './matches.css'
 
@@ -203,7 +203,7 @@ export function MatchesView({ hashQuery, state, onRequestPages, searchRef, archi
             <Input ref={searchRef} type="search" aria-keyshortcuts="/" className="w-full pl-9" value={view.search} onChange={(event) => update({ search: event.target.value })} placeholder="Find a team" />
           </span>
         </label>
-        <label data-league-filter className="grid min-w-0 gap-1"><span className="text-xs text-muted">League</span><Select className="w-full min-w-0 max-w-none" value={view.league} onChange={(event) => { const league = event.target.value; update({ league, event: compatibleMatchEvents(refs, league).includes(view.event) ? view.event : 'All' }) }}><option>All</option>{leagues.map((league) => <option key={league}>{league}</option>)}</Select></label>
+        <label data-league-filter className="grid min-w-0 gap-1"><span className="text-xs text-muted">League</span><Select className="w-full min-w-0 max-w-none" value={view.league} onChange={(event) => { const league = event.target.value; update({ league, event: compatibleMatchEvents(refs, league).includes(view.event) ? view.event : 'All' }) }}><option>All</option>{leagues.map((league) => <option key={league} value={league}>{leagueDisplayName(league)}</option>)}</Select></label>
         <label className="matches-event-filter grid min-w-0 gap-1">
           <span className="text-xs text-muted">Event</span>
           <Select data-wrap className="w-full min-w-0 max-w-none" value={view.event} onChange={(event) => update({ event: event.target.value })}>

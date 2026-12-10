@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { TeamMark } from '../../components/TeamMark'
 import { ChampionPicks } from './ChampionPicks'
+import { patchLabel } from '../../shared/patch'
 import { deltaBarWidth, seriesRatingChange, seriesWinner, isUnresolvedSeries, type SeriesRatingChange, type SeriesSide } from './seriesOutcome'
 
 export type MatchSeries = {
@@ -111,7 +112,7 @@ function GameTableRow({ game }: { game: PublicMatchHistoryEntry }) {
     <TableRow className="border-dotted border-line bg-[color-mix(in_srgb,var(--raised)_62%,transparent)] hover:bg-raised">
       <TableCell className="text-xs text-muted">
         Game {game.gameNumber}
-        <span className="block text-xs">{game.patch ? `Patch ${game.patch}` : 'Patch unknown'}</span>
+        <span className="block text-xs">{game.patch ? `Patch ${patchLabel(game.patch)}` : 'Patch unknown'}</span>
       </TableCell>
       <TableCell />
       <TableCell>
@@ -201,7 +202,7 @@ function SeriesCard({ series, expanded, onToggle, publication }: { series: Match
                 <TeamName team={game.teamA} result={teamResult(gameWinner, 'A')} align="end" useCode />
                 <span className="text-xs text-muted tabular-nums" aria-label={`Series score after game ${game.gameNumber}`}>{game.seriesWinsA}–{game.seriesWinsB}</span>
                 <TeamName team={game.teamB} result={teamResult(gameWinner, 'B')} align="start" useCode />
-                <span className="col-span-4 text-xs text-muted">{game.patch ? `Patch ${game.patch}` : 'Patch unknown'}</span>
+                <span className="col-span-4 text-xs text-muted">{game.patch ? `Patch ${patchLabel(game.patch)}` : 'Patch unknown'}</span>
                 {game.picks ? (
                   <>
                     <span />
@@ -365,5 +366,5 @@ function teamResult(winner: SeriesSide | undefined, side: SeriesSide): TeamResul
 function seriesContext(series: MatchSeries) {
   const match = series.summary
   const games = `${series.games.length} ${series.games.length === 1 ? 'game' : 'games'}`
-  return [`Bo${match.bestOf}`, games, match.patch ? `Patch ${match.patch}` : 'Patch unknown'].join(' · ')
+  return [`Bo${match.bestOf}`, games, match.patch ? `Patch ${patchLabel(match.patch)}` : 'Patch unknown'].join(' · ')
 }

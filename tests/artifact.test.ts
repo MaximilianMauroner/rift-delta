@@ -350,7 +350,8 @@ test('generated histories separate observed matches, current state, and region m
   const defaultRegionScope = regionHistory.scopes[regionHistory.defaultScopeKey]
 
   assert.equal(Object.values(teamHistory.series).every((series) => series.points.length >= 2), true)
-  assert.equal(Object.values(teamHistory.series).every((series) => series.currentStanding.asOf === teamHistory.generatedAt), true)
+  // Charts close on the current standing, so it can never predate the last match. tests/snapshot.test.ts pins the exact date.
+  assert.equal(Object.values(teamHistory.series).every((series) => series.currentStanding.asOf.slice(0, 10) >= series.points.at(-1)![0]), true)
   assert.equal(Object.values(teamHistory.series).flatMap((series) => series.points)
     .some((point) => (point[3] as { kind?: string } | undefined)?.kind === 'standing-adjustment'), false)
   assert.equal(Object.values(defaultRegionScope.leagueStrengthSeries).flatMap((series) => series.points).every((point) => point[3]?.source === 'league-strength-history'), true)
