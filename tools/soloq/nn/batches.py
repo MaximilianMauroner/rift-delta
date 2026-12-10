@@ -7,11 +7,17 @@ it twice returns the batch bit for bit.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import numpy as np
 import torch
 
-from corpus import E_ACTOR, E_ASSIST, E_HAS_POSITION, E_TARGET, E_TEAM, E_X, E_Y, MAP_MAX, P_X, P_Y, SLOTS, TEAM_SLOTS, Corpus
-from pack_shards import sf
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analytics"))
+
+import state_frames as sf  # noqa: E402
+
+from corpus import E_ACTOR, E_ASSIST, E_HAS_POSITION, E_TARGET, E_TEAM, E_X, E_Y, MAP_MAX, P_X, P_Y, SLOTS, TEAM_SLOTS, Corpus  # noqa: E402
 
 V5_PERMUTATION = torch.as_tensor(sf.SWAP_PERMUTATION)
 V5_SIGN = torch.as_tensor(sf.SWAP_SIGN)

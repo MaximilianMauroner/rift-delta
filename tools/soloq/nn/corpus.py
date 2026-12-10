@@ -79,11 +79,8 @@ class Corpus:
 def _index(vocabulary: list, ids: np.ndarray) -> np.ndarray:
     """1-based position of each ID in the sorted vocabulary, 0 for an ID outside it."""
     table = np.asarray(vocabulary)
-    if len(table) == 0:
-        return np.zeros(np.shape(ids), dtype=np.int64)
     position = np.searchsorted(table, ids)
-    found = table[np.minimum(position, len(table) - 1)] == ids
-    return np.where(found, position + 1, 0).astype(np.int64)
+    return np.where(np.append(table, -1)[position] == ids, position + 1, 0).astype(np.int64)
 
 
 def _check_event_ranges(events: np.ndarray) -> None:
