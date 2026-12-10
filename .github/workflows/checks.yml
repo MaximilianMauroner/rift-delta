@@ -56,6 +56,16 @@ jobs:
       - name: Verify
         run: pnpm run verify:full
 
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # The analytics unit tests need numpy. lightgbm stays out on purpose:
+      # a test checks the trainer's hint when lightgbm is missing.
+      - name: Install Python test dependencies
+        run: python -m pip install numpy
+
       - name: Test
         run: pnpm test
 
