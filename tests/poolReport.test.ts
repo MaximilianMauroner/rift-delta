@@ -182,7 +182,8 @@ test('coverage needs positive evidence within the margin, and candidates need a 
       cell(GAREN, 300, 160, [0.02, -0.015, 0.055]),
       // Interval above −2 pp only because the role prior is narrow: the cell's games carry 10% of the estimate.
       cell(MALPHITE, 60, 25, [-0.002, -0.012, 0.008], 0.1),
-      cell(SETT, 60, 30),
+      // −0.03 pp shows as −0.0 pp: no lean.
+      cell(SETT, 60, 30, [-0.0003, -0.05, 0.05]),
     ])],
     // From Jax's side, so candidate values are mirrored.
     [JAX, detail(JAX, [
@@ -207,7 +208,7 @@ test('coverage needs positive evidence within the margin, and candidates need a 
   const lean = (id: number) => role.commonOpponents.find((opponent) => opponent.championId === id)!.lean
   assert.equal(lean(DARIUS), 'good', 'an unclear card leans by the sign of its best answer: +2.5 pp')
   assert.equal(lean(MALPHITE), 'bad', 'an estimate below zero leans bad, however small')
-  assert.equal(lean(SETT), null, 'an estimate of exactly zero has no lean')
+  assert.equal(lean(SETT), null, 'an estimate that shows as 0.0 pp has no lean')
   assert.equal(lean(GAREN), null, 'covered and behind cards carry their verdict, not a lean')
   assert.equal(lean(JAX), null)
   assert.deepEqual(role.gaps.map((gap) => gap.opponentChampionId), [JAX], 'only behind, thin and unknown opponents become gaps on their own')

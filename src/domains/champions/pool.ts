@@ -373,7 +373,9 @@ function compareMatchupCells(a: PoolMatchupCell, b: PoolMatchupCell, rule: Cover
   return b.distinctGames - a.distinctGames || a.poolChampionId - b.poolChampionId
 }
 
-const leanOf = (estimate: number) => (estimate > 0 ? 'good' as const : estimate < 0 ? 'bad' as const : null)
+/** Below this size the estimate shows as 0.0 pp, so a lean word would contradict the number beside it. */
+const LEAN_MIN = 0.0005
+const leanOf = (estimate: number) => (estimate >= LEAN_MIN ? 'good' as const : estimate <= -LEAN_MIN ? 'bad' as const : null)
 
 function coverageStatus(cells: readonly PoolMatchupCell[], rule: CoverageRule): OpponentCoverageStatus {
   if (cells.length === 0) return 'unknown'
