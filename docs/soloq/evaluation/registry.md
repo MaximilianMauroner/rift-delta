@@ -10,6 +10,7 @@ The registered documents live in `.agents/artifacts/`, which Git ignores. This t
 |---|---|---|---|
 | 2026-12-09 | `.agents/artifacts/game-state-model-v4/preregistration.md`: 40+ minute calibration of V on new EUW matches | `3da4a88f70eae6ab138dc80c31a9e4a8938af0ab5ef94d0f9ba26eece60ce494` | Open. Moved to 16.24 by its fallback rule; see the next row. |
 | 2026-12-09 | `.agents/artifacts/game-state-model-v4/preregistration-addendum-16.24.md`: cross-patch run on 16.24, adds a minute 20–32 slope diagnostic, changes no rule | `08e49fb87b1fd01b756a10404f6bdb329fb095d0b6ee083299bbde330cafc22e` | Open. Runs once at 700 late EUW 16.24 matches. |
+| 2026-12-10 | `.agents/artifacts/soloq-nn-tier1/preregistration-test.md`: Tier 1 timeline Transformer (champion-aware, run 2, `acb14fabb`) against v5 on the v5 test split, scored once | `067959b1cfd6ace3f609b71e07a9ff9459739164f3e9ad0e2e2d3881b1ed844b` | Open. Runs once after this row is pushed. |
 
 ## Frozen models
 
