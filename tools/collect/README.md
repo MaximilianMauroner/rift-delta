@@ -1,0 +1,79 @@
+# Stratified ranked solo-queue collector
+
+`collector.py` collects ranked solo-queue (queue 420) matches and timelines from one Riot platform for all tiers, Iron through Challenger. It runs continuously, stays inside development-key rate limits, and moves finished archives to an offload host.
+
+Live collection uses the Riot API. Run it only with authorization for that platform.
+
+## Sampling design
+
+- **Strata.** There are 31 strata: each division of Iron through Diamond (28) and Master, Grandmaster and Challenger (3). The allocation `equal_tier_v1` gives each tier an equal share of forward matches and splits that share equally across divisions. Low-population tiers are oversampled relative to the ladder. Use the archived league pages to reweight by population.
+- **Seeds.** To enroll seeds, the collector picks the stratum that is furthest below its share of expected forward matches. Expected matches use the unique matches each seed found so far, so strata whose players share games (for example Challenger) get more seeds. For a division, it fetches one `entries/RANKED_SOLO_5x5/{tier}/{division}?page=N` page. For apex tiers, it fetches the full league and reuses it for `COLLECT_APEX_REFRESH_HOURS`. Seeds are a uniform sample of active entries. In a division, pages double and then bisect until the last page is known (`probe_page_N`). After that, pages are uniform (`uniform_page_N`).
+- **No lookahead.** Each league response is archived as a `riot-rank-poll-v1` object before it seeds anything. Its `receivedAt` is the seed snapshot time. A forward window holds only games with `gameCreation` after the snapshot. The collector checks it again after the window closes, so games still in progress are included.
+- **Retrospective window.** To get data before the first forward windows close, each new seed can also list up to `COLLECT_RETRO_PER_SEED` games from the 24 hours before the snapshot. These games have the `retrospective_stratified` regime. The snapshot rank can include their result, so exclude them from any analysis that conditions on rank. Forward work always runs first; retrospective games use spare request budget. Set `COLLECT_RETRO_PER_SEED=0` to turn this off.
+- **Dedupe.** A match is fetched once. `seen_matches.txt` holds every archived ID. A match found by several seeds keeps all attributions. The archive row names the first forward attribution whose window contains the game, and the others go in `alsoDiscoveredBy`. A seed that finds an already archived match adds a `rediscovery` row.
+
+## Output
+
+Under `COLLECT_OUT_ROOT`:
+
+| Path | Contents |
+| --- | --- |
+| `matches/<matchId>.json.gz` | `{schemaVersion: "riot-match-timeline-v1", match, timeline}`. Immutable. A retried write is byte-identical. |
+| `rank-polls/rank-poll-<PLATFORM>-<utc>-<sha12>.json.gz` | `riot-rank-poll-v1` with one page. Apex pages hold the raw `LeagueListDTO`. Division pages hold the raw `LeagueEntryDTO[]` plus `division` and `page`. |
+| `samples/samples-<PLATFORM>-<yyyymmdd>.jsonl` | One `riot-match-sample-v1` row for each archived match (`kind: "archive"`) or later rediscovery: regime, stratum, tier, division, seed PUUID, rank-poll file, snapshot time, window, and `gameCreation`. |
+| `static/items-<version>.json` | Data Dragon item shapes. |
+| `seen_matches.txt`, `state.json` | Dedupe index and resumable state: strata counters, active seeds, queued matches. |
+
+Match and rank-poll archives move to `COLLECT_OFFLOAD_HOST:COLLECT_OFFLOAD_PATH`. Samples, static files, `state.json` and `seen_matches.txt` are copied there.
+
+## Use the labels offline
+
+`pnpm champions:build` and `pnpm analytics:game-state` read `samples/` beside or inside the archive path (or `--samples <dir>`). Both report the regime and tier mix of the matches they keep. Matches without a label count as `unknown`. Add `--exclude-regime retrospective_stratified` for any analysis that conditions on rank.
+
+## Limits and failures
+
+- Each routing host (for example `na1` and `americas`) has its own request budget: 18 per second and 92 per 124 seconds. HTTP 429 blocks that host for `Retry-After`. 5xx and network errors back off and retry.
+- HTTP 401 or 403 saves state, offloads, and sends one Discord alert for each key (config: `~/.config/claude-usage-alert/config.json`, or `DISCORD_ALERT_CONFIG`). Then the process exits 0. Update the key and restart to resume.
+- If staging would exceed `COLLECT_MAX_DISK_BYTES` after an offload attempt, the collector pauses with a Discord alert.
+
+## Commands
+
+Run the offline tests:
+
+```sh
+python3 -B -m unittest discover -s tools/collect
+```
+
+Run a capped smoke collection into a scratch directory, with no offload:
+
+```sh
+COLLECT_ENV_FILE=/home/codex/work/rift-delta/.env COLLECT_OUT_ROOT="${TMPDIR:-/tmp}/agent-scratch/rift-delta/na-smoke" \
+COLLECT_SEEDS_PER_PAGE=1 COLLECT_RETRO_PER_SEED=1 \
+python3 -B tools/collect/collector.py --platform NA1 --no-offload --max-matches 30 --max-requests 400
+```
+
+Print a summary of matches by tier and regime, requests, and errors:
+
+```sh
+COLLECT_OUT_ROOT=/home/codex/work/rift-delta/data/raw/riot-archive-na1 python3 -B tools/collect/collector.py --summary
+```
+
+Install and run the NA1 service ([unit file](../../ops/systemd/rift-delta-collect-na1.service)). It runs the copy in the main checkout:
+
+```sh
+cp ops/systemd/rift-delta-collect-na1.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now rift-delta-collect-na1.service
+journalctl --user -u rift-delta-collect-na1.service -f
+```
+
+Other operations:
+
+```sh
+systemctl --user stop rift-delta-collect-na1.service       # stop cleanly; state is saved
+systemctl --user restart rift-delta-collect-na1.service    # resume after a key update
+python3 -B tools/collect/collector.py --offload-now        # with the service environment set
+python3 -B tools/collect/collector.py --dry-run-discord    # print a redacted alert
+```
+
+For another platform, copy the unit and change `COLLECT_PLATFORM`, `COLLECT_OUT_ROOT` and `COLLECT_OFFLOAD_PATH`. The routing value comes from the platform.

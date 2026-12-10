@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { MatchdayHeader, RailStat } from '../../components/matchday'
 import { ArrowRight, ChevronLeft, ChevronRight, Globe2, X } from 'lucide-react'
 import {
   displayRegionPowerScore,
@@ -115,9 +116,20 @@ export function RegionsView({
   return (
     <PageShell className={cn('regions-view', selectedRegion && 'regions-view--selected')}>
       <div ref={boardRef} className="regions-board">
-        <p className="regions-lead" data-first-answer="regions">
-          <strong>{strongest?.region}</strong> leads with {formatRating(strongest ? displayRegionPowerScore(strongest) : undefined)} Region power.
-        </p>
+        <MatchdayHeader
+          className="regions-head"
+          title={strongest?.region}
+          rail={
+            <>
+              <RailStat lead value={formatRating(strongest ? displayRegionPowerScore(strongest) : undefined)} label="Region power" />
+              <RailStat value={regions.length} label="regions in this scope" />
+            </>
+          }
+        >
+          <p className="regions-lead md-head-say" data-first-answer="regions">
+            <strong>{strongest?.region}</strong> leads with {formatRating(strongest ? displayRegionPowerScore(strongest) : undefined)} Region power.
+          </p>
+        </MatchdayHeader>
         <details className="regions-scope-summary">
           <summary>{regions.length} regions in this scope</summary>
           <p>{regions.map((region) => region.region).join(', ')}.</p>

@@ -4,8 +4,12 @@
 
 .matches-heading {
   scroll-margin-top: calc(var(--app-nav-h) + 12px);
-  font-size: 16px;
-  font-weight: 600;
+  font-size: var(--type-xl);
+  font-stretch: 72%;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  text-transform: uppercase;
 }
 
 .matches-ledger-heading {
@@ -76,7 +80,6 @@
 .matches-score {
   min-width: 42px;
   padding: 2px 6px;
-  border-radius: 6px;
   background: var(--raised);
   color: var(--text);
   text-align: center;
@@ -87,12 +90,11 @@
 
 .matches-series-card {
   min-width: 0;
-  border-left: 3px solid var(--league-other);
   background: var(--surface);
 }
 
 .matches-series-card + .matches-series-card {
-  border-top: 1px solid var(--line);
+  border-top: 3px solid var(--ground);
 }
 
 .matches-series-card .matches-date {

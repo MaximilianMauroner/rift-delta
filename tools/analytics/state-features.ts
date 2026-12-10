@@ -4,6 +4,18 @@ import type {
   RiotTimeline,
   TimelineFrame,
 } from "../../src/domains/dps/observation-types.ts";
+import {
+  buildLiveTimeline,
+  INHIBITOR_RESPAWN_MS,
+  LIVE_STATE_NEGATED,
+  LIVE_STATE_SWAPPED_PAIRS,
+  liveStateAt,
+  PER_PLAYER_FIELDS,
+  PER_TEAM_FIELDS,
+  type LiveEvent,
+  type LiveStateFeatures,
+  type LiveTimeline,
+} from "./live-state.ts";
 
 /** Riot Summoner's Rift coordinate bound used by the anti-diagonal team-swap map. */
 export const SUMMONERS_RIFT_MAP_MAX = 14870;
@@ -22,7 +34,6 @@ const BLUE_TEAM = 100;
 const RED_TEAM = 200;
 const MINUTE_MS = 60_000;
 const MINUTE_TOLERANCE_MS = 5000;
-const INHIB_RESPAWN_MS = 300_000;
 const DEFAULT_PIT_RADIUS = 2000;
 const DEFAULT_BASE_RADIUS = 2500;
 const DEFAULT_WARD_WINDOW_MS = 180_000;
@@ -33,6 +44,7 @@ export interface TimelineV5ParticipantFrame extends ParticipantFrame {
   minionsKilled?: number;
   jungleMinionsKilled?: number;
   position?: { x: number; y: number };
+  damageStats?: { totalDamageDoneToChampions?: number; totalDamageTaken?: number };
   championStats: ChampionStatsFrame & {
     abilityHaste?: number;
     cooldownReduction?: number;
@@ -54,6 +66,32 @@ export interface TimelineV5Event {
   monsterSubType?: string;
   creatorId?: number;
   wardType?: string;
+  killerTeamId?: number;
+  level?: number;
+  itemId?: number;
+  name?: string;
+  actualStartTime?: number;
+}
+
+export const OBJECTIVE_KINDS = [
+  "dragon",
+  "elder",
+  "voidgrub",
+  "herald",
+  "baron",
+  "outer_turret",
+  "inner_turret",
+  "base_turret",
+  "nexus_turret",
+  "inhibitor",
+] as const;
+export type ObjectiveKind = (typeof OBJECTIVE_KINDS)[number];
+
+export interface ObjectiveEvent {
+  timestampMs: number;
+  kind: ObjectiveKind;
+  /** Team that took the objective (100 blue, 200 red). */
+  team: 100 | 200;
 }
 
 export interface TimelineV5Frame {
@@ -105,11 +143,10 @@ export interface RoleDiff {
   assists: number;
 }
 
-export interface MinuteStateFrame {
+export interface MinuteStateFrame extends LiveStateFeatures {
   matchId: string;
   minute: number;
   side: 0 | 1;
-  inverseMatchLengthWeight: number;
   y: number;
   teamGoldDiff: number;
   roles: Record<RoleName, RoleDiff>;
@@ -172,6 +209,14 @@ export interface MinuteStateFrame {
   elderDiff: number;
   wardPlacedDiff: number;
   wardKilledDiff: number;
+  teamXpDiff: number;
+  /** Team gold difference over both teams' gold; the same lead matters less in a richer game. */
+  goldDiffShare: number;
+  xpDiffShare: number;
+  /** Per-player benchmark block (PER_PLAYER_FIELDS for blue then red roles); not a V feature. */
+  perPlayer: number[];
+  /** Cumulative team counts (PER_TEAM_FIELDS, blue then red each); not a V feature. */
+  perTeam: number[];
 }
 
 export interface ExtractMinuteStateOptions {
@@ -211,11 +256,31 @@ export interface SmoothMinuteCalibrator {
   slope: number[];
   minuteShift: number;
   minuteScale: number;
+  /** Lowest calibration minute; both terms hold their value below it. */
+  minuteMin: number;
+  /** The slope on logit(p) holds its value past this minute (last minute with enough calibration matches). */
+  minuteMax: number;
+  /** The side term (intercept) holds its value past this minute. */
+  sideMinuteMax: number;
+  /** Minutes where the slope bends: one hinge max(0, minute - knot) / minuteScale per knot, after the polynomial terms in `slope`. Missing means none. */
+  slopeKnots?: number[];
 }
+
+/**
+ * The calibrator is fit on every minute (state_frames.py mirrors this). When applied, the linear
+ * side term is held past the last minute with 400 calibration matches still running, and the
+ * cubic slope past the last minute with 50. The slope bends only at `slopeKnots`; by default it
+ * does not bend (train_state_models.choose_slope_knots decides).
+ */
+export const CALIBRATOR_SIDE_DEGREE = 1;
+export const CALIBRATOR_SIDE_SUPPORT_MATCHES = 400;
+export const CALIBRATOR_SLOPE_SUPPORT_MATCHES = 50;
+export const CALIBRATOR_SLOPE_KNOTS: readonly number[] = [];
 
 export interface FitCalibratorOptions {
   degree?: number;
   lambda?: number;
+  slopeKnots?: readonly number[];
 }
 
 /**
@@ -264,20 +329,20 @@ export function extractMinuteStateFrames(
     .map((event) => event as TimelineV5Event)
     .sort((left, right) => left.timestamp - right.timestamp);
 
+  const live = buildLiveTimeline(events as LiveEvent[], teamByParticipant);
   const pitRadius = options.pitRadius ?? DEFAULT_PIT_RADIUS;
   const baseRadius = options.baseRadius ?? DEFAULT_BASE_RADIUS;
   const wardWindowMs = options.wardWindowMs ?? DEFAULT_WARD_WINDOW_MS;
-  const weight = 1 / retained.length;
 
   return retained.map((frame) =>
     extractFrame({
       frame: frame as TimelineV5Frame,
       matchId,
       y,
-      inverseMatchLengthWeight: weight,
       teamByParticipant,
       roleByParticipant,
       events,
+      live,
       pitRadius,
       baseRadius,
       wardWindowMs,
@@ -356,7 +421,38 @@ export function swapTeamPerspective(frame: MinuteStateFrame): MinuteStateFrame {
     elderDiff: -frame.elderDiff,
     wardPlacedDiff: -frame.wardPlacedDiff,
     wardKilledDiff: -frame.wardKilledDiff,
+    teamXpDiff: -frame.teamXpDiff,
+    goldDiffShare: -frame.goldDiffShare,
+    xpDiffShare: -frame.xpDiffShare,
+    ...swapLiveState(frame),
+    perPlayer: swapPerPlayer(frame.perPlayer),
+    perTeam: frame.perTeam.map((_, index) => frame.perTeam[index ^ 1]!),
   };
+}
+
+function swapLiveState(frame: LiveStateFeatures): LiveStateFeatures {
+  const swapped = {} as LiveStateFeatures;
+  for (const [blue, red] of LIVE_STATE_SWAPPED_PAIRS) {
+    swapped[blue] = frame[red];
+    swapped[red] = frame[blue];
+  }
+  for (const name of LIVE_STATE_NEGATED) swapped[name] = frame[name] === 0 ? 0 : -frame[name];
+  return swapped;
+}
+
+/** Red's players take blue's slots and every position is mirrored across the anti-diagonal. */
+function swapPerPlayer(block: readonly number[]): number[] {
+  const width = PER_PLAYER_FIELDS.length;
+  const half = width * ROLE_ORDER.length;
+  const x = PER_PLAYER_FIELDS.indexOf("x");
+  const y = PER_PLAYER_FIELDS.indexOf("y");
+  const out = [...block.slice(half), ...block.slice(0, half)];
+  for (let start = 0; start < out.length; start += width) {
+    const point = mirrorPoint(out[start + x]!, out[start + y]!);
+    out[start + x] = point.x;
+    out[start + y] = point.y;
+  }
+  return out;
 }
 
 export function predictAntisymmetric(
@@ -394,12 +490,13 @@ export function fitSmoothMinuteCalibrator(
 ): SmoothMinuteCalibrator {
   const degree = options.degree ?? 3;
   const lambda = options.lambda ?? 1;
+  const slopeKnots = [...(options.slopeKnots ?? CALIBRATOR_SLOPE_KNOTS)];
   const minuteShift = 15;
   const minuteScale = 10;
   const intercept = new Array(degree + 1).fill(0);
-  const slope = new Array(degree + 1).fill(0);
+  const slope = new Array(degree + 1 + slopeKnots.length).fill(0);
   slope[0] = 1;
-  const identity = { degree, intercept, slope, minuteShift, minuteScale };
+  const identity = { degree, intercept, slope, slopeKnots, minuteShift, minuteScale, minuteMin: 0, minuteMax: 60, sideMinuteMax: 60 };
   const sampleWeights = rows.map((row) => {
     const weight = row.weight ?? 1;
     if (!Number.isFinite(weight) || weight < 0) {
@@ -409,48 +506,75 @@ export function fitSmoothMinuteCalibrator(
   });
   if (sampleWeights.filter((weight) => weight > 0).length < 8) return identity;
 
+  const minutes = rows.filter((_, index) => sampleWeights[index]! > 0).map((row) => row.minute);
+  const minuteMin = Math.min(...minutes);
+  const sideTerms = Math.min(degree, CALIBRATOR_SIDE_DEGREE) + 1;
   const features: number[][] = [];
   const y: number[] = [];
   for (const row of rows) {
     const basis = minuteBasis(row.minute, degree, minuteShift, minuteScale);
     const logitP = logit(clipProb(row.p));
-    features.push([...basis, ...basis.map((value) => value * logitP)]);
+    const slopeTerms = slopeBasis(row.minute, degree, slopeKnots, minuteShift, minuteScale);
+    features.push([...basis.slice(0, sideTerms), ...slopeTerms.map((value) => value * logitP)]);
     y.push(row.y);
   }
   const weights = fitLogistic(features, y, sampleWeights, lambda);
   if (!weights) return identity;
   return {
     degree,
-    intercept: weights.slice(0, degree + 1),
-    slope: weights.slice(degree + 1),
+    intercept: [...weights.slice(0, sideTerms), ...new Array(degree + 1 - sideTerms).fill(0)],
+    slope: weights.slice(sideTerms),
+    slopeKnots,
     minuteShift,
     minuteScale,
+    minuteMin,
+    minuteMax: supportedMinute(minutes, CALIBRATOR_SLOPE_SUPPORT_MATCHES),
+    sideMinuteMax: supportedMinute(minutes, CALIBRATOR_SIDE_SUPPORT_MATCHES),
   };
 }
 
+/**
+ * Last whole minute that at least `matches` calibration frames sit on (one frame per match and
+ * minute, so: matches still running). With fewer matches than 2 x `matches`, half of the busiest
+ * minute counts as support.
+ */
+function supportedMinute(minutes: readonly number[], matches: number): number {
+  const counts = new Map<number, number>();
+  for (const minute of minutes) counts.set(Math.floor(minute), (counts.get(Math.floor(minute)) ?? 0) + 1);
+  const need = Math.min(matches, Math.max(...counts.values()) / 2);
+  return Math.max(...[...counts].filter(([, count]) => count >= need).map(([minute]) => minute));
+}
+
+/**
+ * The intercept is the blue-side term: it is added for a blue-perspective frame (side 1) and
+ * subtracted for a red-perspective frame (side 0). Applied to an antisymmetric p, this keeps
+ * P(blue) + P(red) = 1 while side keeps its own effect.
+ */
 export function applySmoothMinuteCalibrator(
   calibrator: SmoothMinuteCalibrator,
   p: number,
   minute: number,
+  side: 0 | 1 = 1,
 ): number {
-  const basis = minuteBasis(minute, calibrator.degree, calibrator.minuteShift, calibrator.minuteScale);
+  const clip = (upper: number) => Math.min(Math.max(minute, calibrator.minuteMin), upper);
+  const { degree, minuteShift, minuteScale } = calibrator;
+  const sideTerms = minuteBasis(clip(calibrator.sideMinuteMax), degree, minuteShift, minuteScale);
+  const slopeTerms = slopeBasis(clip(calibrator.minuteMax), degree, calibrator.slopeKnots ?? [], minuteShift, minuteScale);
   let intercept = 0;
   let slope = 0;
-  for (let i = 0; i < basis.length; i++) {
-    intercept += (calibrator.intercept[i] ?? 0) * basis[i]!;
-    slope += (calibrator.slope[i] ?? 0) * basis[i]!;
-  }
-  return sigmoid(intercept + slope * logit(clipProb(p)));
+  for (let i = 0; i <= degree; i++) intercept += (calibrator.intercept[i] ?? 0) * sideTerms[i]!;
+  for (const [i, term] of slopeTerms.entries()) slope += (calibrator.slope[i] ?? 0) * term;
+  return sigmoid((side === 1 ? intercept : -intercept) + slope * logit(clipProb(p)));
 }
 
 function extractFrame(input: {
   frame: TimelineV5Frame;
   matchId: string;
   y: number;
-  inverseMatchLengthWeight: number;
   teamByParticipant: Map<number, number>;
   roleByParticipant: Map<number, RoleName>;
   events: TimelineV5Event[];
+  live: LiveTimeline;
   pitRadius: number;
   baseRadius: number;
   wardWindowMs: number;
@@ -493,13 +617,16 @@ function extractFrame(input: {
     input.wardWindowMs,
     input.teamByParticipant,
   );
-  const teamGoldDiff = ROLE_ORDER.reduce((sum, role) => sum + roles[role].totalGold, 0);
+  const teamTotal = (players: PlayerSnapshot[], key: "totalGold" | "xp") => players.reduce((sum, player) => sum + num(player[key]), 0);
+  const teamGoldDiff = teamTotal(bluePlayers, "totalGold") - teamTotal(redPlayers, "totalGold");
+  const teamGoldSum = teamTotal(bluePlayers, "totalGold") + teamTotal(redPlayers, "totalGold");
+  const teamXpDiff = teamTotal(bluePlayers, "xp") - teamTotal(redPlayers, "xp");
+  const teamXpSum = teamTotal(bluePlayers, "xp") + teamTotal(redPlayers, "xp");
 
   return {
     matchId: input.matchId,
     minute,
     side: 1,
-    inverseMatchLengthWeight: input.inverseMatchLengthWeight,
     y: input.y,
     teamGoldDiff,
     roles,
@@ -508,7 +635,47 @@ function extractFrame(input: {
     ...spatial,
     ...objectives,
     ...wards,
+    teamXpDiff,
+    goldDiffShare: teamGoldSum > 0 ? teamGoldDiff / teamGoldSum : 0,
+    xpDiffShare: teamXpSum > 0 ? teamXpDiff / teamXpSum : 0,
+    ...liveStateAt(input.live, input.frame.timestamp),
+    perPlayer: perPlayerBlock(bluePlayers, redPlayers, kda),
+    perTeam: perTeamBlock(objectives, eventsToNow),
   };
+}
+
+/** Blue then red, each in ROLE_ORDER; a player without a role fills the first empty slot. */
+function perPlayerBlock(
+  blue: PlayerSnapshot[],
+  red: PlayerSnapshot[],
+  kda: Map<number, { kills: number; deaths: number; assists: number }>,
+): number[] {
+  const out: number[] = [];
+  for (const team of [blue, red]) {
+    const slots = ROLE_ORDER.map((role) => team.find((player) => player.role === role));
+    const spare = [...team].filter((player) => !slots.includes(player)).sort((left, right) => left.participantId - right.participantId);
+    for (const player of slots.map((slot) => slot ?? spare.shift())) {
+      const score = kda.get(player?.participantId ?? -1) ?? { kills: 0, deaths: 0, assists: 0 };
+      out.push(num(player?.level), num(player?.totalGold), score.kills, score.deaths, score.assists,
+        num(player?.damageDealt), num(player?.damageTaken), num(player?.x), num(player?.y));
+    }
+  }
+  return out;
+}
+
+function perTeamBlock(objectives: ReturnType<typeof objectiveState>, events: TimelineV5Event[]): number[] {
+  const inhibitors = (owner: number) => events.filter((event) => event.type === "BUILDING_KILL"
+    && event.buildingType === "INHIBITOR_BUILDING" && event.teamId === owner).length;
+  const turrets = (side: "Blue" | "Red") => objectives[`outerTurrets${side}`] + objectives[`innerTurrets${side}`]
+    + objectives[`inhibTurrets${side}`] + objectives[`nexusTurrets${side}`];
+  const values: Record<(typeof PER_TEAM_FIELDS)[number], [number, number]> = {
+    voidgrubs: [objectives.voidgrubsBlue, objectives.voidgrubsRed],
+    dragons: [objectives.dragonKillsBlue + objectives.elderBlue, objectives.dragonKillsRed + objectives.elderRed],
+    barons: [objectives.baronBlue, objectives.baronRed],
+    turrets: [turrets("Blue"), turrets("Red")],
+    inhibitors: [inhibitors(RED_TEAM), inhibitors(BLUE_TEAM)],
+  };
+  return PER_TEAM_FIELDS.flatMap((field) => values[field]);
 }
 
 interface PlayerSnapshot {
@@ -529,6 +696,8 @@ interface PlayerSnapshot {
   magicResist: number;
   maxHealth: number;
   abilityHaste: number;
+  damageDealt: number;
+  damageTaken: number;
 }
 
 function snapshotPlayer(
@@ -561,6 +730,8 @@ function snapshotPlayer(
     magicResist: num(stats.magicResist),
     maxHealth: num(stats.healthMax),
     abilityHaste: num(stats.abilityHaste, num(stats.cooldownReduction)),
+    damageDealt: num(frame.damageStats?.totalDamageDoneToChampions),
+    damageTaken: num(frame.damageStats?.totalDamageTaken),
   };
 }
 
@@ -630,8 +801,8 @@ function spatialFeatures(
   const centroid = (players: PlayerSnapshot[]) => {
     if (players.length === 0) return { x: 0, y: 0 };
     return {
-      x: players.reduce((sum, player) => sum + player.x, 0) / players.length,
-      y: players.reduce((sum, player) => sum + player.y, 0) / players.length,
+      x: Math.round(players.reduce((sum, player) => sum + player.x, 0) / players.length),
+      y: Math.round(players.reduce((sum, player) => sum + player.y, 0) / players.length),
     };
   };
   const blueMean = centroid(blue);
@@ -652,6 +823,57 @@ function spatialFeatures(
   };
 }
 
+const TURRET_KINDS: Record<string, ObjectiveKind> = {
+  OUTER_TURRET: "outer_turret",
+  INNER_TURRET: "inner_turret",
+  BASE_TURRET: "base_turret",
+  NEXUS_TURRET: "nexus_turret",
+};
+
+/**
+ * The objective an event takes, credited to the taking team. Elite monsters prefer
+ * Riot's killerTeamId because killerId is 0 when a minion or pet lands the last hit.
+ */
+export function classifyObjectiveEvent(
+  event: TimelineV5Event,
+  teamByParticipant: ReadonlyMap<number, number>,
+): ObjectiveEvent | null {
+  if (event.type === "BUILDING_KILL") {
+    const team = event.teamId === RED_TEAM ? BLUE_TEAM : event.teamId === BLUE_TEAM ? RED_TEAM : undefined;
+    const kind = event.buildingType === "INHIBITOR_BUILDING"
+      ? "inhibitor"
+      : event.buildingType === "TOWER_BUILDING" ? TURRET_KINDS[event.towerType ?? ""] : undefined;
+    return team && kind ? { timestampMs: event.timestamp, kind, team } : null;
+  }
+  if (event.type !== "ELITE_MONSTER_KILL") return null;
+  const team = event.killerTeamId === BLUE_TEAM || event.killerTeamId === RED_TEAM
+    ? event.killerTeamId
+    : teamOf(event.killerId, teamByParticipant);
+  if (team !== BLUE_TEAM && team !== RED_TEAM) return null;
+  const monster = event.monsterType ?? "";
+  const kind: ObjectiveKind | undefined =
+    monster === "ELDER_DRAGON" || event.monsterSubType === "ELDER_DRAGON" ? "elder"
+    : monster === "DRAGON" ? "dragon"
+    : monster === "HORDE" || monster === "VOIDGRUB" ? "voidgrub"
+    : monster === "RIFTHERALD" ? "herald"
+    : monster === "BARON_NASHOR" ? "baron"
+    : undefined;
+  return kind ? { timestampMs: event.timestamp, kind, team } : null;
+}
+
+/** Every objective taken before the final timeline frame, in timestamp order. */
+export function extractObjectiveEvents(match: MatchV5, timeline: TimelineV5 | RiotTimeline): ObjectiveEvent[] {
+  const teamByParticipant = new Map(match.info.participants.map((row) => [row.participantId, row.teamId]));
+  const events: ObjectiveEvent[] = [];
+  for (const frame of timeline.info?.frames ?? []) {
+    for (const event of frame.events ?? []) {
+      const objective = classifyObjectiveEvent(event as TimelineV5Event, teamByParticipant);
+      if (objective) events.push(objective);
+    }
+  }
+  return events.sort((left, right) => left.timestampMs - right.timestampMs);
+}
+
 function objectiveState(
   events: TimelineV5Event[],
   timestamp: number,
@@ -659,134 +881,88 @@ function objectiveState(
 ) {
   let platesBlue = 0;
   let platesRed = 0;
-  let outerBlue = 0;
-  let outerRed = 0;
-  let innerBlue = 0;
-  let innerRed = 0;
-  let inhibTurretBlue = 0;
-  let inhibTurretRed = 0;
-  let nexusTurretBlue = 0;
-  let nexusTurretRed = 0;
-  let dragonBlue = 0;
-  let dragonRed = 0;
-  let voidBlue = 0;
-  let voidRed = 0;
-  let heraldBlue = 0;
-  let heraldRed = 0;
-  let baronBlue = 0;
-  let baronRed = 0;
-  let elderBlue = 0;
-  let elderRed = 0;
+  const taken = new Map<string, number>();
   const inhibKills: Array<{ teamId: number; lane: string; timestamp: number }> = [];
 
   for (const event of events) {
-    const killerTeam = teamOf(event.killerId, teamByParticipant);
     if (event.type === "TURRET_PLATE_DESTROYED") {
       if (event.teamId === BLUE_TEAM) platesRed += 1;
       else if (event.teamId === RED_TEAM) platesBlue += 1;
       continue;
     }
-    if (event.type === "BUILDING_KILL") {
-      const victim = event.teamId;
-      const takerIsBlue = victim === RED_TEAM;
-      if (event.buildingType === "INHIBITOR_BUILDING") {
-        inhibKills.push({
-          teamId: victim ?? 0,
-          lane: event.laneType ?? "UNKNOWN",
-          timestamp: event.timestamp,
-        });
-        continue;
-      }
-      if (event.buildingType !== "TOWER_BUILDING") continue;
-      const bump = (blue: number, red: number) =>
-        takerIsBlue ? { blue: blue + 1, red } : victim === BLUE_TEAM ? { blue, red: red + 1 } : { blue, red };
-      if (event.towerType === "OUTER_TURRET") {
-        const next = bump(outerBlue, outerRed);
-        outerBlue = next.blue;
-        outerRed = next.red;
-      } else if (event.towerType === "INNER_TURRET") {
-        const next = bump(innerBlue, innerRed);
-        innerBlue = next.blue;
-        innerRed = next.red;
-      } else if (event.towerType === "BASE_TURRET") {
-        const next = bump(inhibTurretBlue, inhibTurretRed);
-        inhibTurretBlue = next.blue;
-        inhibTurretRed = next.red;
-      } else if (event.towerType === "NEXUS_TURRET") {
-        const next = bump(nexusTurretBlue, nexusTurretRed);
-        nexusTurretBlue = next.blue;
-        nexusTurretRed = next.red;
-      }
+    const objective = classifyObjectiveEvent(event, teamByParticipant);
+    if (!objective) continue;
+    if (objective.kind === "inhibitor") {
+      inhibKills.push({
+        teamId: objective.team === BLUE_TEAM ? RED_TEAM : BLUE_TEAM,
+        lane: event.laneType ?? "UNKNOWN",
+        timestamp: event.timestamp,
+      });
       continue;
     }
-    if (event.type !== "ELITE_MONSTER_KILL") continue;
-    const takerBlue = killerTeam === BLUE_TEAM;
-    const takerRed = killerTeam === RED_TEAM;
-    const monster = event.monsterType ?? "";
-    const sub = event.monsterSubType ?? "";
-    const elder = monster === "ELDER_DRAGON" || sub === "ELDER_DRAGON";
-    if (elder) {
-      if (takerBlue) elderBlue += 1;
-      else if (takerRed) elderRed += 1;
-    } else if (monster === "DRAGON") {
-      if (takerBlue) dragonBlue += 1;
-      else if (takerRed) dragonRed += 1;
-    } else if (monster === "HORDE" || monster === "VOIDGRUB") {
-      if (takerBlue) voidBlue += 1;
-      else if (takerRed) voidRed += 1;
-    } else if (monster === "RIFTHERALD") {
-      if (takerBlue) heraldBlue += 1;
-      else if (takerRed) heraldRed += 1;
-    } else if (monster === "BARON_NASHOR") {
-      if (takerBlue) baronBlue += 1;
-      else if (takerRed) baronRed += 1;
-    }
+    const key = `${objective.kind}:${objective.team}`;
+    taken.set(key, (taken.get(key) ?? 0) + 1);
   }
+  const count = (kind: ObjectiveKind, team: number) => taken.get(`${kind}:${team}`) ?? 0;
+  const pair = (kind: ObjectiveKind) => {
+    const blue = count(kind, BLUE_TEAM);
+    const red = count(kind, RED_TEAM);
+    return { blue, red, diff: blue - red };
+  };
+  const outer = pair("outer_turret");
+  const inner = pair("inner_turret");
+  const base = pair("base_turret");
+  const nexus = pair("nexus_turret");
+  const dragon = pair("dragon");
+  const voidgrub = pair("voidgrub");
+  const herald = pair("herald");
+  const baron = pair("baron");
+  const elder = pair("elder");
 
   const inhibsDownBlue = activeInhibsDown(inhibKills, BLUE_TEAM, timestamp);
   const inhibsDownRed = activeInhibsDown(inhibKills, RED_TEAM, timestamp);
-  const soulPointsBlue = Math.min(4, dragonBlue);
-  const soulPointsRed = Math.min(4, dragonRed);
-  const soulOwner: -1 | 0 | 1 = dragonBlue >= 4 ? 1 : dragonRed >= 4 ? -1 : 0;
+  const soulPointsBlue = Math.min(4, dragon.blue);
+  const soulPointsRed = Math.min(4, dragon.red);
+  const soulOwner: -1 | 0 | 1 = dragon.blue >= 4 ? 1 : dragon.red >= 4 ? -1 : 0;
 
   return {
     platesTakenBlue: platesBlue,
     platesTakenRed: platesRed,
     platesTakenDiff: platesBlue - platesRed,
-    outerTurretsBlue: outerBlue,
-    outerTurretsRed: outerRed,
-    outerTurretsDiff: outerBlue - outerRed,
-    innerTurretsBlue: innerBlue,
-    innerTurretsRed: innerRed,
-    innerTurretsDiff: innerBlue - innerRed,
-    inhibTurretsBlue: inhibTurretBlue,
-    inhibTurretsRed: inhibTurretRed,
-    inhibTurretsDiff: inhibTurretBlue - inhibTurretRed,
-    nexusTurretsBlue: nexusTurretBlue,
-    nexusTurretsRed: nexusTurretRed,
-    nexusTurretsDiff: nexusTurretBlue - nexusTurretRed,
+    outerTurretsBlue: outer.blue,
+    outerTurretsRed: outer.red,
+    outerTurretsDiff: outer.diff,
+    innerTurretsBlue: inner.blue,
+    innerTurretsRed: inner.red,
+    innerTurretsDiff: inner.diff,
+    inhibTurretsBlue: base.blue,
+    inhibTurretsRed: base.red,
+    inhibTurretsDiff: base.diff,
+    nexusTurretsBlue: nexus.blue,
+    nexusTurretsRed: nexus.red,
+    nexusTurretsDiff: nexus.diff,
     inhibsDownBlue,
     inhibsDownRed,
     inhibsDownDiff: inhibsDownBlue - inhibsDownRed,
-    dragonKillsBlue: dragonBlue,
-    dragonKillsRed: dragonRed,
-    dragonKillsDiff: dragonBlue - dragonRed,
+    dragonKillsBlue: dragon.blue,
+    dragonKillsRed: dragon.red,
+    dragonKillsDiff: dragon.diff,
     soulPointsBlue,
     soulPointsRed,
     soulPointsDiff: soulPointsBlue - soulPointsRed,
     soulOwner,
-    voidgrubsBlue: voidBlue,
-    voidgrubsRed: voidRed,
-    voidgrubsDiff: voidBlue - voidRed,
-    heraldBlue,
-    heraldRed,
-    heraldDiff: heraldBlue - heraldRed,
-    baronBlue,
-    baronRed,
-    baronDiff: baronBlue - baronRed,
-    elderBlue,
-    elderRed,
-    elderDiff: elderBlue - elderRed,
+    voidgrubsBlue: voidgrub.blue,
+    voidgrubsRed: voidgrub.red,
+    voidgrubsDiff: voidgrub.diff,
+    heraldBlue: herald.blue,
+    heraldRed: herald.red,
+    heraldDiff: herald.diff,
+    baronBlue: baron.blue,
+    baronRed: baron.red,
+    baronDiff: baron.diff,
+    elderBlue: elder.blue,
+    elderRed: elder.red,
+    elderDiff: elder.diff,
   };
 }
 
@@ -849,7 +1025,7 @@ function activeInhibsDown(
   }
   let down = 0;
   for (const killedAt of latest.values()) {
-    if (timestamp - killedAt < INHIB_RESPAWN_MS) down += 1;
+    if (timestamp - killedAt < INHIBITOR_RESPAWN_MS) down += 1;
   }
   return down;
 }
@@ -867,13 +1043,13 @@ function isEligibleMatch(match: MatchV5): boolean {
   return true;
 }
 
-function blueWon(match: MatchV5): number {
+export function blueWon(match: MatchV5): number {
   const team = match.info.teams?.find((entry) => entry.teamId === BLUE_TEAM);
   if (team && team.win !== undefined) return team.win === true || team.win === "Win" ? 1 : 0;
   return match.info.participants.find((participant) => participant.teamId === BLUE_TEAM)?.win ? 1 : 0;
 }
 
-function normalizeRole(value: string | undefined): RoleName | undefined {
+export function normalizeRole(value: string | undefined): RoleName | undefined {
   const role = (value ?? "").toUpperCase();
   if (role === "TOP") return "TOP";
   if (role === "JUNGLE") return "JUNGLE";
@@ -913,7 +1089,7 @@ function carrySupportLead(players: PlayerSnapshot[]): number {
   return num(carry?.totalGold) - num(support?.totalGold);
 }
 
-function teamOf(participantId: number | undefined, teamByParticipant: Map<number, number>) {
+function teamOf(participantId: number | undefined, teamByParticipant: ReadonlyMap<number, number>) {
   if (!participantId) return undefined;
   return teamByParticipant.get(participantId);
 }
@@ -956,6 +1132,11 @@ function minuteBasis(minute: number, degree: number, shift: number, scale: numbe
   const terms = [1];
   for (let power = 1; power <= degree; power++) terms.push(t ** power);
   return terms;
+}
+
+/** Slope terms: the polynomial minute basis plus max(0, minute - knot) / scale per knot (state_frames.slope_basis). */
+function slopeBasis(minute: number, degree: number, knots: readonly number[], shift: number, scale: number): number[] {
+  return [...minuteBasis(minute, degree, shift, scale), ...knots.map((knot) => Math.max(0, (minute - knot) / scale))];
 }
 
 function minuteBucket(minute: number): string {

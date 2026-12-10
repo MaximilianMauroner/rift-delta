@@ -94,7 +94,7 @@ test('Regions and Matches recover and follow addressed state', { timeout: 60_000
       assert.equal(await alert.count(), 0)
     })
 
-    await t.test('the sidebar keeps minor league filters reachable by keyboard and pointer', async () => {
+    await t.test('the league plates keep minor league filters reachable by keyboard and pointer', async () => {
       await page.goto(`${base}/#matches?scope=all`)
       const leagues = page.getByRole('navigation', { name: 'League filter' })
       const more = leagues.locator('summary')
@@ -108,7 +108,8 @@ test('Regions and Matches recover and follow addressed state', { timeout: 60_000
       const selected = leagues.getByRole('link', { name: 'MSI', exact: true })
       await selected.waitFor()
       assert.equal(await selected.getAttribute('aria-current'), 'true')
-      assert.equal(await selected.locator('.league-dot').evaluate((dot) => getComputedStyle(dot).backgroundColor), 'rgb(154, 160, 170)')
+      // A chosen plate is ink on the ground colour; league plates carry no colour dot.
+      assert.equal(await selected.evaluate((plate) => getComputedStyle(plate).color), 'rgb(6, 11, 24)')
       await more.click()
       assert.equal(await selected.isVisible(), false)
       await more.click()
@@ -141,7 +142,7 @@ test('Regions and Matches recover and follow addressed state', { timeout: 60_000
           await isolated.route((url) => url.pathname === `/${chunk}`, (route) => route.fulfill({ status: 503, body: 'Synthetic local chunk failure' }))
           await isolated.goto(`${base}/#${mode}?scope=all`)
           await isolated.getByRole('button', { name: 'Reload page', exact: true }).waitFor()
-          assert.equal(await isolated.getByRole('complementary', { name: 'Site sidebar' }).count(), 1, 'a view failure must keep navigation')
+          assert.equal(await isolated.getByRole('banner').count(), 1, 'a view failure must keep navigation')
           const navigation = isolated.getByRole('navigation', { name: 'Primary', exact: true }).filter({ visible: true })
           await navigation.getByRole('link', { name: 'Rankings', exact: true }).click()
           await isolated.getByRole('heading', { name: 'Team Power Index', exact: true }).waitFor()

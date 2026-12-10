@@ -34,7 +34,12 @@ const domainDefinitions = {
   champions: {
     entries: {
       'analyze.ts': { browserRuntime: true },
+      'coverage.ts': {},
+      'personal.ts': { browserRuntime: true },
+      'pool.ts': { browserRuntime: true },
+      'published.ts': { browserRuntime: true },
       'types.ts': { browserRuntime: true },
+      'validation.ts': {},
     },
   },
   dps: {
@@ -68,6 +73,11 @@ const domainDefinitions = {
       'cohort-cache.ts': { browserRuntime: true },
       'evidence-contract.ts': { browserRuntime: true },
       'contracts/index.ts': { browserRuntime: true },
+    },
+  },
+  'game-state': {
+    entries: {
+      'artifacts.ts': { browserRuntime: true },
     },
   },
   style: {

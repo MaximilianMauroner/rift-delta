@@ -38,6 +38,7 @@ import {
   type StateModelArtifact,
   type TreatmentArm,
 } from "../../tools/analytics/dataset-schema.ts";
+import { LIVE_STATE_FIELDS, type LiveStateFeatures } from "../../tools/analytics/live-state.ts";
 import { ROLE_ORDER, type RoleDiff } from "../../tools/analytics/state-features.ts";
 import { MINUTE_STATE_FEATURE_NAMES, scoreStateModel } from "../../tools/analytics/train-state-model.ts";
 import {
@@ -669,7 +670,7 @@ describe("extracted evaluation inputs", () => {
         [YUNARA_FORK],
         evalOptions,
       ),
-    ).rejects.toThrow(/rift-delta-dataset-v1.*incompatible with rift-delta-dataset-v2/);
+    ).rejects.toThrow(new RegExp(`rift-delta-dataset-v1.*incompatible with ${DATASET_SCHEMA_VERSION}`));
 
     const zeroDurationFrames = [
       extractedFrame({ matchId: "m1", minute: 10, split: "test", gameDurationMinutes: 0 }),
@@ -781,7 +782,6 @@ function extractedFrame(
 ): ExtractedMinuteFrameRecord {
   return {
     side: 0,
-    inverseMatchLengthWeight: 1,
     y: 1,
     teamGoldDiff: 0,
     roles: rolesWith(),
@@ -844,6 +844,12 @@ function extractedFrame(
     elderDiff: 0,
     wardPlacedDiff: 0,
     wardKilledDiff: 0,
+    teamXpDiff: 0,
+    goldDiffShare: 0,
+    xpDiffShare: 0,
+    ...(Object.fromEntries(LIVE_STATE_FIELDS.map((field) => [field, 0])) as unknown as LiveStateFeatures),
+    perPlayer: [],
+    perTeam: [],
     patch: "16.23",
     gameCreation: 1,
     observedLobbyRank: emptyObservedLobbyRank(),
@@ -910,9 +916,14 @@ function extractedManifest(
     },
     frameCount: frames.length,
     checkpointCount: checkpoints.length,
+    matchContextCount: new Set(frames.map((frame) => frame.matchId)).size,
+    skippedArchives: {},
+    sampling: { labelsDir: null, excludedRegimes: [], regimes: {}, tiers: {} },
     truncationInvariancePassed: true,
     truncationFailures: [],
-    files: { minuteFramesSha256: "aa", decisionCheckpointsSha256: "bb" },
+    minuteFrameTruncation: { checkedMatches: 1, checkedFrames: 3, failures: 0 },
+    rankPolls: null,
+    files: { minuteFramesSha256: "aa", decisionCheckpointsSha256: "bb", matchContextSha256: "cc" },
   };
 }
 
@@ -928,7 +939,7 @@ function stubStateModel(): StateModelArtifact {
     standardization: { means: Array(n).fill(0), stds: Array(n).fill(1) },
     weights: Array(n).fill(0),
     bias: 0,
-    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1 },
+    calibrator: { degree: 0, intercept: [0], slope: [1], minuteShift: 0, minuteScale: 1, minuteMin: 0, minuteMax: 60, sideMinuteMax: 60 },
     evaluation: {
       overall: { logLoss: 0, brier: 0, ece: 0, n: 0 },
       slices: [],

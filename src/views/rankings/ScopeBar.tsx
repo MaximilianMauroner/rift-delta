@@ -1,18 +1,18 @@
 import type { SnapshotCheckpointOption } from '../../domains/rankings/types'
 import { rankingScopePeriod } from '../../domains/rankings/read'
 import { formatDate } from '../../shared/display'
-import { Segmented, type SegmentedOption } from '../../components/ui'
+import type { ReactNode } from 'react'
+import type { SegmentedOption } from '../../components/ui'
 
 export type PendingCheckpoint = { id: string; label: string }
 
 const FULL_YEAR = 'full-year'
 
 /**
- * Season and split scope, as one row plus one sentence.
+ * Season, split and league scope, as plates plus one sentence.
  *
- * Season and split are segmented controls, so exactly one segment is filled
- * and that fill is the selection. The sentence beside them gives the selected
- * window, how far an ongoing split has reached, the date of the latest rated
+ * Exactly one plate per group is ink, and that plate is the choice. The
+ * sentence beside them gives the selected window, how far an ongoing split has reached, the date of the latest rated
  * match and the publication date. Nothing here hides behind a hover.
  */
 export function ScopeBar({
@@ -27,6 +27,7 @@ export function ScopeBar({
   onSelectSeason,
   onSelectCheckpoint,
   onIntent,
+  leagues,
 }: {
   seasons: string[]
   activeSeason?: string
@@ -41,6 +42,8 @@ export function ScopeBar({
   onSelectSeason: (season: string) => void
   onSelectCheckpoint: (checkpointId: string | undefined) => void
   onIntent?: (checkpointId: string | undefined) => void
+  /** League plates, where the view filters by league. */
+  leagues?: ReactNode
 }) {
   const season = activeSeason ?? 'All'
   const showSplits = season !== 'All' && checkpoints.length > 0
@@ -58,27 +61,42 @@ export function ScopeBar({
   const selection = season === 'All' ? 'all seasons' : active ? `${season}, ${active.label}` : `${season}, full year`
 
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-line px-[var(--page-x)] pt-1 pb-3 max-sm:pb-2.5" role="group" aria-label="Ranking period">
-      <Segmented
-        value={season}
-        options={seasons.map((value) => ({ value, label: value === 'All' ? 'All seasons' : value }))}
-        onChange={onSelectSeason}
-        ariaLabel="Season"
-      />
+    <div className="scope" role="group" aria-label="Ranking period">
+      <div className="scope-group" role="group" aria-label="Season">
+        {seasons.map((value) => (
+          <button key={value} type="button" className="plate" aria-pressed={season === value} onClick={() => onSelectSeason(value)}>
+            {value === 'All' ? 'All seasons' : value}
+          </button>
+        ))}
+      </div>
       {showSplits ? (
-        <Segmented
-          value={activeCheckpoint ?? FULL_YEAR}
-          options={options}
-          onChange={(value) => onSelectCheckpoint(value === FULL_YEAR ? undefined : value)}
-          onIntent={onIntent ? (value) => onIntent(value === FULL_YEAR ? undefined : value) : undefined}
-          ariaLabel={`${season} period`}
-        />
+        <div className="scope-group" role="group" aria-label={`${season} period`}>
+          {options.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              className="plate"
+              aria-pressed={(activeCheckpoint ?? FULL_YEAR) === option.value}
+              disabled={option.disabled}
+              title={option.title}
+              onClick={() => onSelectCheckpoint(option.value === FULL_YEAR ? undefined : option.value)}
+              onPointerEnter={onIntent ? () => onIntent(option.value === FULL_YEAR ? undefined : option.value) : undefined}
+              onFocus={onIntent ? () => onIntent(option.value === FULL_YEAR ? undefined : option.value) : undefined}
+            >
+              {option.label}
+              {option.marker}
+            </button>
+          ))}
+        </div>
       ) : null}
-      <p className="text-sm text-muted" aria-live="polite">
-        <span className="sr-only">Showing {selection}. </span>
-        {season === 'All' ? null : <>{rankingScopePeriod(season, active)}{progress === undefined ? '. ' : `, ${progress}% of its dates played. `}</>}
-        {scopeThroughDate ? <>Results through <b className="font-semibold text-text">{formatDate(scopeThroughDate)}</b>.</> : null}
-        {publishedAt ? <span className="max-sm:hidden"> Updated {formatDate(publishedAt)}.</span> : null}
+      {leagues}
+      <p className="scope-note" aria-live="polite">
+        <span>
+          <span className="sr-only">Showing {selection}. </span>
+          {season === 'All' ? null : <>{rankingScopePeriod(season, active)}{progress === undefined ? '. ' : `, ${progress}% of its dates played. `}</>}
+          {scopeThroughDate ? <>Results through <b>{formatDate(scopeThroughDate)}</b>.</> : null}
+          {publishedAt ? <span className="max-sm:hidden"> Updated {formatDate(publishedAt)}.</span> : null}
+        </span>
       </p>
     </div>
   )
@@ -86,10 +104,10 @@ export function ScopeBar({
 
 function LiveMarker() {
   return (
-    <span className="inline-flex items-center gap-1 text-xs text-muted">
-      <span className="size-1.5 rounded-full bg-text" aria-hidden="true" />
-      <span className="max-sm:sr-only">live</span>
-    </span>
+    <>
+      <span className="plate-live" aria-hidden="true" />
+      <span className="sr-only">live</span>
+    </>
   )
 }
 

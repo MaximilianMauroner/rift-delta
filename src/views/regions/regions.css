@@ -9,10 +9,12 @@
   gap: 16px;
 }
 
-.regions-lead {
+.regions-head {
+  padding: 16px;
+}
+
+.regions-lead strong {
   color: var(--text);
-  font-size: 20px;
-  line-height: 1.4;
 }
 
 .regions-scope-summary {
@@ -202,10 +204,6 @@
 }
 
 @media (max-width: 639px) {
-  .regions-lead {
-    font-size: 17px;
-  }
-
   .regions-scale {
     display: none;
   }

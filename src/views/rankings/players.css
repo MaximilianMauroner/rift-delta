@@ -11,7 +11,7 @@
 .r8-player-layout { display: grid; min-width: 0; align-items: start; gap: 16px; }
 .r8-player-list { min-width: 0; }
 .r8-player-table { width: 100%; table-layout: fixed; font-size: 14px; }
-.r8-player-table th { background: var(--surface); }
+.r8-player-table th { background: var(--ground); }
 .r8-player-table tbody tr { cursor: pointer; }
 .r8-player-table :is(th, td) { padding: 10px 8px; }
 .r8-player-table .player-col-rank { width: 44px; text-align: center; color: var(--text); }
@@ -31,11 +31,12 @@
 .r8-player-table .player-score-figure { font-size: 16px; grid-template-columns: auto; }
 .r8-player-table .player-score-figure > span { display: contents; }
 .r8-player-table .player-score-evidence { font-size: 12px; }
-.r8-player-table tr[data-selected="true"] [data-player-profile] { text-decoration: underline; text-underline-offset: 3px; }
+/* Gold marks the player whose profile is open. */
+.r8-player-table tr[data-selected="true"] { background: var(--raised); box-shadow: inset 0 0 0 2px var(--focus); }
 .r8-player-profile { min-width: 0; overflow: hidden; }
-.r8-player-profile-heading { display: flex; align-items: center; gap: 10px; padding: 14px; border-bottom: 1px solid var(--line); }
+.r8-player-profile-heading { display: flex; align-items: center; gap: 12px; padding: 14px; border-bottom: 2px solid var(--ground); }
 .r8-player-profile-heading > div:first-of-type { flex: 1; min-width: 0; }
-.r8-player-profile-heading h2 { color: var(--text); font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.r8-player-profile-heading h2 { color: var(--text); font-size: 1.75rem; font-stretch: 118%; font-weight: 800; line-height: 1; overflow-wrap: anywhere; text-transform: uppercase; }
 .r8-player-profile-heading > div > span { display: flex; flex-wrap: wrap; gap: 4px 8px; color: var(--muted); font-size: 12px; }
 .r8-player-profile-score { display: grid; justify-items: end; gap: 2px; font-variant-numeric: tabular-nums; }
 .r8-player-profile-score b { color: var(--text); font-size: 24px; font-weight: 600; }
@@ -53,7 +54,7 @@
 @media (min-width: 1280px) {
   .r8-player-profile-back { display: none; }
   .r8-player-layout { grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); }
-  .r8-player-profile { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; scrollbar-gutter: stable; }
+  .r8-player-profile { position: sticky; top: calc(var(--bug-h) + 12px); max-height: calc(100dvh - var(--bug-h) - 24px); overflow-y: auto; scrollbar-gutter: stable; }
 }
 @media (max-width: 1279px) {
   .r8-players:not([data-profile-open="true"]) .r8-player-profile { display: none; }

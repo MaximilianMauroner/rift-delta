@@ -1,0 +1,559 @@
+/* Matchday parts. See src/components/matchday.tsx for the colour rule. */
+
+/* Type roles on Archivo's width axis. */
+.md-cap {
+  font-stretch: var(--cap-stretch);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.md-num {
+  font-stretch: var(--num-stretch);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Header that leads the page. */
+.md-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 24px;
+  padding: 18px var(--page-x);
+  background: var(--surface);
+}
+/* Without a picture the text takes the first column. */
+.md-head:not(:has(> .md-head-media)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.md-head-media {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 96px;
+  height: 96px;
+  place-items: center;
+  overflow: hidden;
+  background: var(--raised);
+}
+/* The frame is drawn over the portrait, so the picture cannot cover it. */
+.md-head-media[data-selected]::after {
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 3px var(--focus);
+  content: "";
+  pointer-events: none;
+}
+.md-head-media > :is(img, span, svg) {
+  width: 100%;
+  height: 100%;
+}
+.md-head-id {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
+  background: var(--text);
+  color: var(--ground);
+  font-size: 30px;
+  font-stretch: 112%;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+.md-head-main {
+  min-width: 0;
+}
+.md-head-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: clamp(2rem, 1.1rem + 2.4vw, 3.25rem);
+  font-stretch: 122%;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 0.95;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+.md-head-title > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.md-head-title .md-tag {
+  font-size: 1rem;
+}
+.md-head-say {
+  max-width: 62ch;
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: var(--type-base);
+  line-height: 1.4;
+}
+.md-head-say b {
+  color: var(--text);
+  font-weight: 600;
+}
+.md-head-meta {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: var(--type-sm);
+}
+.md-rail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 30px;
+  margin: 0;
+}
+.md-rail-stat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 22ch;
+}
+.md-rail-stat dd {
+  margin: 0;
+  font-size: 2.1rem;
+  font-stretch: var(--num-stretch);
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+.md-rail-stat[data-lead] dd {
+  font-size: 3rem;
+}
+.md-rail-stat dt {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: var(--type-sm);
+  line-height: 1.3;
+}
+
+.md-tag {
+  display: inline-grid;
+  min-width: 2.2em;
+  height: 1.6em;
+  padding: 0 0.6em;
+  place-items: center;
+  background: var(--text);
+  color: var(--ground);
+  font-stretch: 84%;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  clip-path: polygon(0.42em 0, 100% 0, calc(100% - 0.42em) 100%, 0 100%);
+}
+.md-tag[data-quiet] {
+  background: var(--raised);
+  color: var(--text);
+}
+
+/* Section heading. */
+.md-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin: 28px 0 8px;
+}
+.md-section-head:first-child {
+  margin-top: 0;
+}
+.md-section-head :is(h2, h3, h4) {
+  font-size: var(--type-xl);
+  font-stretch: 72%;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+.md-section-head h4 {
+  font-size: var(--type-lg);
+}
+.md-section-note {
+  color: var(--muted);
+  font-size: var(--type-sm);
+}
+.md-section-action {
+  margin-left: auto;
+  font-size: var(--type-sm);
+}
+
+/* Verdict words. Colour only for a clear result. */
+.md-verdict {
+  display: inline-block;
+  padding: 3px 10px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+  font-stretch: var(--cap-stretch);
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.3;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.md-verdict[data-verdict="edge"] {
+  background: var(--own);
+  color: var(--own-ink);
+}
+.md-verdict[data-verdict="loss"] {
+  background: var(--other);
+  color: var(--other-ink);
+}
+.md-verdict[data-verdict="thin"] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--muted);
+  color: var(--muted);
+}
+
+/* Result split. */
+.md-split {
+  position: relative;
+  display: block;
+  height: 18px;
+  min-width: 80px;
+}
+.md-split i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+.md-split-own {
+  left: 0;
+  background: var(--own);
+}
+.md-split-blur {
+  background: linear-gradient(90deg, var(--own), var(--other));
+}
+.md-split-other {
+  right: 0;
+  background: var(--other);
+}
+.md-split .md-split-mark {
+  top: -5px;
+  bottom: auto;
+  width: 0;
+  height: 0;
+  margin-left: -4px;
+  border-top: 6px solid var(--text);
+  border-right: 4px solid transparent;
+  border-left: 4px solid transparent;
+}
+.md-split[data-thin] {
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+.md-split[data-thin] :is(.md-split-own, .md-split-blur, .md-split-other) {
+  background: none;
+}
+.md-split[data-thin] .md-split-blur {
+  box-shadow: inset 1px 0 0 var(--muted), inset -1px 0 0 var(--muted);
+  background: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--muted) 35%, transparent) 4px 5px);
+}
+
+/* Rate against a reference. */
+.md-haze {
+  position: relative;
+  display: block;
+  height: 16px;
+  min-width: 80px;
+  background: linear-gradient(var(--muted), var(--muted)) var(--md-ref, 50%) 0 / 2px 100% no-repeat;
+}
+.md-haze i {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+}
+.md-haze[data-state="own"] .md-haze-solid {
+  background: var(--own);
+}
+.md-haze[data-state="own"] .md-haze-fade {
+  background: linear-gradient(90deg, var(--own), transparent);
+}
+.md-haze[data-state="other"] .md-haze-solid {
+  background: var(--other);
+}
+.md-haze[data-state="other"] .md-haze-fade {
+  background: linear-gradient(270deg, var(--other), transparent);
+}
+.md-haze[data-state="open"] .md-haze-open {
+  background: color-mix(in srgb, var(--muted) 42%, transparent);
+}
+.md-haze[data-state="thin"] .md-haze-open {
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+.md-haze .md-haze-point {
+  top: -1px;
+  bottom: -1px;
+  width: 3px;
+  margin-left: -1.5px;
+  background: var(--text);
+}
+.md-haze[data-state="thin"] .md-haze-point {
+  background: var(--muted);
+}
+.md-haze-axis {
+  position: relative;
+  display: block;
+  height: 1.2em;
+  min-width: 80px;
+}
+.md-haze-axis i {
+  position: absolute;
+  font-style: normal;
+  transform: translateX(-50%);
+}
+
+/* Head-to-head rows: plates on the stage with a 3px gap. */
+.md-h2h {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.md-h2h-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 14px;
+  background: var(--surface);
+}
+.md-h2h-row[data-thin] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--muted);
+}
+.md-h2h-own {
+  flex: none;
+  width: 2.2ch;
+  color: var(--text);
+  font-size: 1.5rem;
+  font-stretch: var(--num-stretch);
+  font-weight: 800;
+  text-align: right;
+}
+.md-h2h-other {
+  flex: none;
+  width: 2.4ch;
+  color: var(--muted);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+/* A number takes its side's colour only in a row whose interval is clear. */
+.md-h2h-row[data-verdict="edge"] .md-h2h-own {
+  color: var(--up);
+}
+.md-h2h-row[data-verdict="loss"] .md-h2h-other {
+  color: var(--down);
+}
+.md-h2h-row[data-thin] :is(.md-h2h-own, .md-h2h-other) {
+  color: var(--muted);
+  font-weight: 500;
+}
+.md-h2h-row .md-split {
+  flex: 0 1 150px;
+}
+.md-h2h-skeleton {
+  gap: 14px;
+}
+
+/* Skeleton bar. */
+.md-sk {
+  display: block;
+  height: 12px;
+  background: var(--raised);
+}
+.md-sk-bar {
+  flex: 0 0 150px;
+  height: 18px;
+}
+
+/* Empty and low-sample plate. */
+.md-state {
+  padding: 18px 20px;
+  box-shadow: inset 0 0 0 2px var(--line);
+  color: var(--muted);
+  font-size: var(--type-base);
+  line-height: 1.45;
+}
+.md-state > b {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--text);
+  font-size: var(--type-lg);
+  font-weight: 700;
+  line-height: 1.25;
+}
+.md-state > p {
+  max-width: 68ch;
+}
+.md-state code {
+  padding: 1px 5px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 0.92em;
+}
+.md-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* Reading key and caveats. */
+.md-key {
+  max-width: 78ch;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: var(--type-sm);
+  line-height: 1.5;
+}
+.md-key :is(b, strong) {
+  color: var(--text);
+  font-weight: 600;
+}
+.md-key-own,
+.md-key-other {
+  display: inline-block;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.35em;
+  background: var(--own);
+}
+.md-key-other {
+  background: var(--other);
+}
+
+/* A caveat that must stay on screen: outlined, never a colour alarm. */
+.md-caveat {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  box-shadow: inset 0 0 0 1px var(--muted);
+  color: var(--muted);
+  font-size: var(--type-sm);
+  line-height: 1.45;
+}
+.md-caveat > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text);
+}
+.md-caveat :is(b, strong) {
+  color: var(--text);
+  font-weight: 600;
+}
+
+@media (max-width: 1100px) {
+  .md-head {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 16px;
+  }
+  .md-head:not(:has(> .md-head-media)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .md-rail {
+    grid-column: 1 / -1;
+    margin-top: 14px;
+    gap: 10px 24px;
+  }
+}
+
+@media (max-width: 639px) {
+  .md-head {
+    padding: 14px var(--page-x);
+  }
+  .md-head-media {
+    width: 64px;
+    height: 64px;
+  }
+  .md-head-id {
+    font-size: 20px;
+  }
+  .md-head-say {
+    margin-top: 6px;
+    font-size: var(--type-sm);
+  }
+  .md-rail-stat dd {
+    font-size: 1.5rem;
+  }
+  .md-rail-stat[data-lead] dd {
+    font-size: 2.1rem;
+  }
+  .md-rail-stat dt {
+    margin-top: 3px;
+    font-size: var(--type-xs);
+  }
+  .md-section-head {
+    margin-top: 22px;
+  }
+  .md-section-head :is(h2, h3, h4) {
+    font-size: var(--type-lg);
+  }
+  .md-h2h-row {
+    padding: 6px 10px;
+    gap: 8px;
+  }
+  .md-h2h-own {
+    font-size: 1.3rem;
+  }
+  .md-h2h-row .md-split {
+    flex-basis: 96px;
+  }
+}
+
+/* Panel: the heading sits on the stage, the slab holds the data, and the
+   method note sits on the stage again. */
+.md-panel-title {
+  color: var(--text);
+  font-size: var(--type-xl);
+  font-stretch: 72%;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+.md-panel-foot {
+  color: var(--muted);
+  font-size: var(--type-sm);
+  line-height: 1.5;
+}
+
+/* Shared empty and error state inside a slab. */
+.md-data-state {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 14px;
+  padding: 20px;
+  color: var(--muted);
+}
+.md-data-state-icon {
+  grid-row: span 3;
+  color: var(--text);
+}
+.md-data-state > :not(.md-data-state-icon) {
+  grid-column: 2;
+}
+.md-data-state > h3 {
+  color: var(--text);
+  font-size: var(--type-lg);
+  font-weight: 700;
+  line-height: 1.25;
+}
+.md-data-state > p {
+  max-width: 62ch;
+  font-size: var(--type-base);
+  line-height: 1.45;
+}
+.md-data-state code {
+  padding: 1px 5px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 0.92em;
+}

@@ -1,14 +1,22 @@
-import type { CalibrationSlice, MetricSummary, MinuteStateFrame, SmoothMinuteCalibrator } from "./state-features.ts";
+import type {
+  CalibrationSlice,
+  MetricSummary,
+  MinuteStateFrame,
+  ObjectiveEvent,
+  RoleName,
+  SmoothMinuteCalibrator,
+} from "./state-features.ts";
 import type { SamplingRegime } from "../../scripts/dps/ingestion/seed-sampling.ts";
+import type { CollectorSamplingRegime, SamplingMix } from "../collect/sample-labels.ts";
 
-export const DATASET_SCHEMA_VERSION = "rift-delta-dataset-v2";
-export const DATASET_EXTRACTOR_VERSION = "archive-dataset-extractor-v1";
-export const STATE_MODEL_ARTIFACT_VERSION = "state-model-v1";
+export const DATASET_SCHEMA_VERSION = "rift-delta-dataset-v5";
+export const DATASET_EXTRACTOR_VERSION = "archive-dataset-extractor-v4";
+export const STATE_MODEL_ARTIFACT_VERSION = "state-model-v2";
 
 export type DatasetSplit = "train" | "calibrate" | "test" | "out_of_patch";
 export type TreatmentArm = "A" | "B" | "other" | "waited" | "unassigned";
 export type StateModelFamily = "regularized-logistic-v1" | "gbdt-json-v1";
-export type DatasetSamplingRegime = SamplingRegime | "unknown";
+export type DatasetSamplingRegime = SamplingRegime | CollectorSamplingRegime | "unknown";
 
 export const VISIBLE_RANK_TIERS = [
   "IRON",
@@ -47,6 +55,26 @@ export interface ExtractedMinuteFrameRecord extends MinuteStateFrame {
   frameTimestampMs: number;
 }
 
+/** Per-match facts that minute frames do not repeat: who played where, and when objectives fell. */
+export interface ExtractedMatchContextRecord {
+  matchId: string;
+  patch: string;
+  gameCreation: number;
+  split: DatasetSplit;
+  samplingRegime: DatasetSamplingRegime;
+  gameDurationMinutes: number;
+  /** 1 when blue (team 100) won. */
+  blueWin: 0 | 1;
+  /** Champion id by side and team position; 0 when Riot assigned no position. */
+  champions: Record<"blue" | "red", Record<RoleName, number>>;
+  /** Hashed player id by side and team position (hashPlayer); "" when unknown. Local use only. */
+  players: Record<"blue" | "red", Record<RoleName, string>>;
+  /** Riot championName for each champion id in this match. */
+  championNames: Record<string, string>;
+  objectives: ObjectiveEvent[];
+  observedLobbyRank: ObservedLobbyRankSummary;
+}
+
 export interface ExtractedDecisionCheckpointRecord {
   forkId: string;
   championId: number;
@@ -76,6 +104,7 @@ export interface ExtractedDecisionCheckpointRecord {
 export interface DatasetManifestFiles {
   minuteFramesSha256: string;
   decisionCheckpointsSha256: string;
+  matchContextSha256: string;
 }
 
 export interface DatasetManifest {
@@ -86,9 +115,31 @@ export interface DatasetManifest {
   matchCountsBySplit: Record<DatasetSplit, number>;
   frameCount: number;
   checkpointCount: number;
-  truncationInvariancePassed: boolean;
+  /** Matches with at least one minute frame; split counts also include matches that yield none. */
+  matchContextCount: number;
+  /** Archives read but not extracted, by reason (invalid source, short game, duplicate id, unreadable). */
+  skippedArchives: Record<string, number>;
+  /** null when no truncation check ran. */
+  truncationInvariancePassed: boolean | null;
   truncationFailures: TruncationFailure[];
+  minuteFrameTruncation: { checkedMatches: number; checkedFrames: number; failures: number };
+  /** Span of the rank polls read for observed lobby rank; null when none were given. */
+  rankPolls: {
+    players: number;
+    firstCapturedAt: string;
+    lastCapturedAt: string;
+    playersByTier: Record<string, number>;
+    masterMinLp: number | null;
+  } | null;
   files: DatasetManifestFiles;
+  sampling: DatasetSamplingSummary;
+}
+
+/** Regime and tier mix of the planned matches, after any regime exclusion. */
+export interface DatasetSamplingSummary extends SamplingMix {
+  /** Collector `samples/` directory the labels came from; null when only envelopes labelled matches. */
+  labelsDir: string | null;
+  excludedRegimes: string[];
 }
 
 export interface TruncationFailure {
@@ -123,6 +174,8 @@ export interface StateModelArtifact {
   weights: number[];
   bias: number;
   calibrator: SmoothMinuteCalibrator;
+  /** Log-odds per (Elder holders on the frame's side minus the other side) / 5, added after the calibrator. */
+  elderTerm?: { coefficient: number };
   evaluation: StateModelEvaluationReceipt;
   gbdtModel?: unknown;
 }

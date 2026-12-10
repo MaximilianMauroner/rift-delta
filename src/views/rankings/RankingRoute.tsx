@@ -28,7 +28,7 @@ import {
 } from '../../shared/display'
 import { cn } from '../../shared/utils'
 import { useCompareAddress } from '../../hooks/useCompareAddress'
-import { AppNavigation, ErrorScreen, ManifestRouteShell, ModeHeader, ScopedSnapshotState } from '../AppShell'
+import { AppNavigation, ErrorScreen, LeagueFilter, ManifestRouteShell, ModeHeader, ScopedSnapshotState, SkipLink } from '../AppShell'
 import { MODE_TITLES, PAGE_LAYOUTS, type Mode } from '../shellConfig'
 import {
   REGION_COMPARE_ROWS,
@@ -395,7 +395,7 @@ export function RankingRoute() {
 
   return (
     <div className="flex min-h-full flex-col">
-      <a className="fixed top-[-56px] left-3 z-80 rounded-md border border-focus bg-raised px-3 py-2 text-sm font-semibold text-text no-underline transition-[top] duration-120 ease-out focus-visible:top-3" href="#main-content" onClick={(event) => { event.preventDefault(); mainRef.current?.focus(); mainRef.current?.scrollIntoView({ block: 'start' }) }}>Skip to content</a>
+      <SkipLink onActivate={() => { mainRef.current?.focus(); mainRef.current?.scrollIntoView({ block: 'start' }) }} />
       <AppNavigation
         mode={mode}
         scope={effectiveScope}
@@ -404,10 +404,6 @@ export function RankingRoute() {
         onSearch={mode === 'matches' || mode === 'players' ? undefined : searchTeams}
         searchRef={searchRef}
         onIntent={prepareMode}
-        leagues={mode === 'players'
-          ? activePlayers.map(playerLeague)
-          : universe.regionOptions}
-        leagueEvents={mode === 'matches' && matchHistoryState.status === 'ready' ? matchHistoryState.data.catalog.series : undefined}
       />
 
       {/* Space is reserved for the fixed compare tray on the two views that have
@@ -415,7 +411,7 @@ export function RankingRoute() {
       <main
         id="main-content"
         className={cn(
-          'flex min-w-0 flex-col pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px+env(safe-area-inset-bottom))]',
+          'app-main flex min-w-0 flex-col pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px+env(safe-area-inset-bottom))]',
           hasCompareTray && 'pb-[calc(var(--tray-h)+24px)]',
           hasCompareTray && compareEntities.length > 0 && 'max-sm:pb-[calc(var(--tabbar-h)+var(--tray-h)+24px+env(safe-area-inset-bottom))]',
         )}
@@ -423,9 +419,14 @@ export function RankingRoute() {
         ref={mainRef}
       >
         {/* The board chrome steps aside when a team takes the whole screen. */}
-        {comparePage ? null : <div className="board-chrome contents"><ModeHeader mode={mode} /></div>}
-
         {comparePage ? null : <div className="board-chrome contents"><ScopeBar
+          leagues={mode === 'rankings' || mode === 'players' || mode === 'matches' ? (
+            <LeagueFilter
+              mode={mode}
+              leagues={mode === 'players' ? activePlayers.map(playerLeague) : universe.regionOptions}
+              leagueEvents={mode === 'matches' && matchHistoryState.status === 'ready' ? matchHistoryState.data.catalog.series : undefined}
+            />
+          ) : null}
           seasons={seasonTabs}
           activeSeason={activeSeason}
           checkpoints={mode === 'players' ? [] : checkpointTabs}
@@ -443,6 +444,8 @@ export function RankingRoute() {
             preloadOnIntent(checkpointId ? checkpointScope(activeSeason, checkpointId) : `season:${activeSeason}`)
           }}
         /></div>}
+
+        {comparePage ? null : <div className="board-chrome contents"><ModeHeader mode={mode} /></div>}
 
         {/* Fixed to the bottom edge and, on wider screens, present before the
             first pick. Inline, it scrolled out of view while the reader picked

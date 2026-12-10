@@ -44,6 +44,14 @@ See the [DPS command and setup guide](scripts/dps/README.md) for live data, priv
 
 Run `pnpm test:dps` for the lab tests.
 
+## Look up a champion pool (local only)
+
+Open `/pool` in `pnpm dev`. Enter a Riot ID (`gameName#tagLine`) and a platform. Set `RIOT_API_KEY` in `.env`. Only the development server mounts `/api/pool/lookup`, so the production build shows the form without a working lookup.
+
+The lookup reads the account's last 100 or fewer ranked solo-queue games from match-v5 and does not verify ownership. It stays inside the development-key limits (20 requests per second and 100 per two minutes per routing value). It adopts the counts Riot reports for other users of the key and waits for `Retry-After`. If another tool uses the same key on that routing value, a first lookup can take several minutes. Responses are cached in `.cache/pool/`. The cache stores the entered account's PUUID and a reduced copy of each game that keeps only team, champion, role and result for the other nine players.
+
+The report joins the account's games with the published aggregate in `public/data/champions/` (`pnpm champions:build`). Personal rates come from `analysis.player`, and population coverage comes from the matchup cells through `poolOpponentEvidence`. A matchup with no published games is unknown, not zero.
+
 ## Railway services
 
 The web and refresh service definitions are in `railway.toml` and `railway.refresh.toml`. To check the web service image locally:

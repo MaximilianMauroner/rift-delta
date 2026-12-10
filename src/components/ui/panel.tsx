@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react'
 import * as React from 'react'
 import { Card } from './card'
-import { leagueColor } from '../../shared/teamColor'
 import { cn } from '@/shared/utils'
 
 /**
@@ -16,7 +15,7 @@ import { cn } from '@/shared/utils'
  * so a header, a full-bleed table and a footer can sit flush against the edges.
  */
 export function Panel({ className, league, style, ...props }: React.ComponentProps<'div'> & { league?: string }) {
-  return <Card className={cn('gap-0 py-0', className)} style={league ? { ...style, borderTop: `3px solid ${leagueColor(league)}` } : style} {...props} />
+  return <Card className={cn('gap-0 py-0', className)} data-league={league} style={style} {...props} />
 }
 
 /**
@@ -50,10 +49,10 @@ export function PanelHeader({
   return (
     <div
       data-slot="panel-header"
-      className={cn('flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-line px-4 py-3', className)}
+      className={cn('flex flex-wrap items-end gap-x-4 gap-y-2 bg-ground pb-2.5', className)}
     >
       <div className="mr-auto grid min-w-0 flex-[1_1_260px] gap-0.5">
-        <h2 id={titleId} className="text-base font-semibold text-text">{title}</h2>
+        <h2 id={titleId} className="md-panel-title">{title}</h2>
         {description ? (
           <p className="max-w-[74ch] text-sm leading-[1.45] text-muted">{description}</p>
         ) : null}
@@ -72,7 +71,7 @@ export function PanelFooter({ className, ...props }: React.ComponentProps<'div'>
   return (
     <div
       data-slot="panel-footer"
-      className={cn('min-w-0 border-t border-line px-4 py-2.5', className)}
+      className={cn('md-panel-foot min-w-0 bg-ground pt-2.5', className)}
       {...props}
     />
   )

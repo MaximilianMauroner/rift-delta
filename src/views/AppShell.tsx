@@ -1,4 +1,4 @@
-import { AlertTriangle, FlaskConical, RefreshCw, Scale, Search, X } from 'lucide-react'
+import { AlertTriangle, RefreshCw, Search, X } from 'lucide-react'
 import { type MouseEvent, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { hashForModeAndScope } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
@@ -12,9 +12,25 @@ import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { LoadingState, type PageLayout } from '../components/ui/loading'
-import { leagueColor } from '../shared/teamColor'
 import { preloadView } from './rankings/routeLoading'
-import { MODE_TITLES, MODES, PAGE_LAYOUTS, type Mode } from './shellConfig'
+import { MODE_TITLES, MODES, PAGE_LAYOUTS, SOLOQ_PAGES, sectionOf, type Mode } from './shellConfig'
+
+export function SkipLink({ onActivate }: { onActivate?: () => void }) {
+  return (
+    <a
+      className="skip-link"
+      href="#main-content"
+      onClick={(event) => {
+        event.preventDefault()
+        if (onActivate) return onActivate()
+        document.getElementById('main-content')?.focus()
+        document.getElementById('main-content')?.scrollIntoView({ block: 'start' })
+      }}
+    >
+      Skip to content
+    </a>
+  )
+}
 
 export function ManifestRouteShell({
   mode,
@@ -29,13 +45,13 @@ export function ManifestRouteShell({
 }) {
   return (
     <div className="flex min-h-full flex-col">
-      <a className="fixed top-[-56px] left-3 z-80 rounded-md border border-focus bg-raised px-3 py-2 text-sm font-semibold text-text no-underline focus-visible:top-3" href="#main-content" onClick={(event) => { event.preventDefault(); document.getElementById('main-content')?.focus(); document.getElementById('main-content')?.scrollIntoView({ block: 'start' }) }}>Skip to content</a>
+      <SkipLink />
       <AppNavigation mode={mode} scope={scope} onGoHome={onGoHome} />
-      <main id="main-content" className="flex min-w-0 flex-col" tabIndex={-1}>
-        <ModeHeader mode={mode} />
-        {mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' && mode !== 'builds' ? <div className="flex min-h-[53px] items-center border-b border-line px-[var(--page-x)] pb-2 text-sm text-muted max-sm:min-h-[86px]">
-          Requested scope: <b className="ml-2 text-text">{scopeLabel(scope)}</b>
+      <main id="main-content" className="app-main flex min-w-0 flex-col" tabIndex={-1}>
+        {sectionOf(mode) === 'esports' && mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' ? <div className="scope">
+          <span className="scope-note">Requested scope: <b className="ml-2 text-text">{scopeLabel(scope)}</b></span>
         </div> : null}
+        <ModeHeader mode={mode} />
         {error ? (
           <section className="px-[var(--page-x)] pt-6">
             <Card role="alert">
@@ -62,8 +78,9 @@ export function ManifestRouteShell({
 }
 
 /**
- * Title and the one explanatory line, rendered in the same slot for every view
- * so no view can ship without one.
+ * The page's name and the one line that says what its numbers are, in the same
+ * slot for every view so no view can ship without one. It is a single quiet
+ * line: the selected champion or team leads the page, not the page title.
  */
 export function ModeHeader({ mode }: { mode: Mode }) {
   return (
@@ -74,6 +91,19 @@ export function ModeHeader({ mode }: { mode: Mode }) {
   )
 }
 
+function RiftMark() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="M8 2l6.5 12h-13z" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+/**
+ * The scorebug: the brand plate, the three sections, the pages of the current
+ * section and the search. Phones keep the plate, the sections and the search on
+ * top and move the pages to a bottom bar within thumb reach.
+ */
 export function AppNavigation({
   mode,
   scope,
@@ -82,8 +112,6 @@ export function AppNavigation({
   onSearch,
   searchRef,
   onIntent,
-  leagues = LEAGUES,
-  leagueEvents,
 }: {
   mode: Mode | 'lab'
   scope: string
@@ -92,8 +120,6 @@ export function AppNavigation({
   onSearch?: (value: string) => void
   searchRef?: RefObject<HTMLInputElement | null>
   onIntent?: (mode: Mode) => void
-  leagues?: readonly string[]
-  leagueEvents?: readonly Pick<PublicMatchHistorySeriesRef, 'league' | 'event'>[]
 }) {
   const ownRef = useRef<HTMLInputElement | null>(null)
   const inputRef = searchRef ?? ownRef
@@ -101,13 +127,9 @@ export function AppNavigation({
     if (!onSearch || window.innerWidth >= 1024) return false
     return new URLSearchParams(window.location.hash.split('?', 2)[1]).get('find') === 'team'
   })
-  const hash = useSyncExternalStore(subscribeToAddress, () => window.location.hash, () => '')
-  const query = new URLSearchParams(hash.split('?', 2)[1] ?? '')
-  const filterKey = mode === 'matches' ? 'league' : 'region'
-  const filtersLeague = mode === 'rankings' || mode === 'players' || mode === 'matches'
-  const activeLeague = filtersLeague ? query.get(filterKey) ?? 'All' : undefined
+  const section = sectionOf(mode)
   const home = hashForModeAndScope('rankings', scope)
-  const publicHref = (hash: string) => (mode === 'lab' || (typeof window !== 'undefined' && window.location.pathname !== '/')) ? `/${hash}` : hash
+  const publicHref = usePublicHref(mode)
 
   useEffect(() => {
     if (searchOpen) inputRef.current?.focus()
@@ -142,44 +164,30 @@ export function AppNavigation({
     setSearchOpen(false)
   }
 
-  function leagueHref(league: string) {
-    const target = filtersLeague ? mode : 'rankings'
-    const next = filtersLeague ? new URLSearchParams(query) : new URLSearchParams({ scope })
-    const key = target === 'matches' ? 'league' : 'region'
-    for (const key of ['page', 'teamDetail', 'compare', 'profile']) next.delete(key)
-    const event = next.get('event')
-    if (target === 'matches' && event && leagueEvents && !compatibleMatchEvents(leagueEvents, league).includes(event)) next.delete('event')
-    if (league === 'All') next.delete(key)
-    else next.set(key, league)
-    return publicHref(`#${target}?${next.toString()}`)
-  }
-
-  const availableLeagues = leagueEvents?.map((entry) => entry.league) ?? leagues
-  const otherLeagues = [...new Set(availableLeagues)].filter((league) => league !== 'All' && !LEAGUES.includes(league)).sort()
-  const leagueLink = (league: string) => (
-    <a key={league} href={leagueHref(league)} aria-current={activeLeague === league ? 'true' : undefined}>
-      <span className="league-dot" style={{ background: leagueColor(league) }} aria-hidden="true" />
-      {league === 'All' ? 'All leagues' : league}
-    </a>
-  )
-
-  const viewLinks = MODES.map((entry) => {
+  const intent = onIntent ?? preloadView
+  const pages = section === 'esports' ? MODES.map((entry) => ({ ...entry, href: hashForModeAndScope(entry.id, scope) }))
+    : section === 'soloq' ? SOLOQ_PAGES.filter((entry) => !entry.devOnly || import.meta.env.DEV).map((entry) => ({ ...entry, href: `#${entry.id}` }))
+      : []
+  // Profiles and scouting reports are reached from Players and belong to it.
+  const currentPage = mode === 'profiles' || mode === 'scouting' ? 'players' : mode
+  const pageLinks = pages.map((entry) => {
     const Icon = entry.icon
     return (
       <a
         key={entry.id}
-        href={publicHref(hashForModeAndScope(entry.id, scope))}
+        href={publicHref(entry.href)}
         className="app-view-link"
-        aria-current={mode === entry.id ? 'page' : undefined}
-        onPointerEnter={() => (onIntent ?? preloadView)(entry.id)}
-        onFocus={() => (onIntent ?? preloadView)(entry.id)}
-        onTouchStart={() => (onIntent ?? preloadView)(entry.id)}
+        aria-current={currentPage === entry.id ? 'page' : undefined}
+        onPointerEnter={() => intent(entry.id)}
+        onFocus={() => intent(entry.id)}
+        onTouchStart={() => intent(entry.id)}
       >
         <Icon size={18} aria-hidden="true" />
         <span className="app-view-label">{entry.label}</span>
       </a>
     )
   })
+  const pagesLabel = section === 'soloq' ? 'SoloQ' : 'Primary'
 
   const searchControl = onSearch ? (
     <label className="app-search">
@@ -189,58 +197,82 @@ export function AppNavigation({
         onChange={(event) => onSearch(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Escape') closeSearch() }} />
     </label>
-  ) : <Button variant="outline" className="app-search-button" onClick={openSearch}><Search aria-hidden="true" /><span>Search</span></Button>
+  ) : <Button variant="ghost" className="app-search-button" onClick={openSearch}><Search aria-hidden="true" /><span>Find a team</span></Button>
 
-  const wordmark = <a className="app-wordmark" aria-label="rift-delta" href={publicHref(home)} onClick={onGoHome}>rift<span aria-hidden="true">Δ</span>delta</a>
   return (
     <>
-      <header className="app-phone-header">
-        {wordmark}
-        <div className="app-phone-actions">
-          <a href={publicHref('#builds')} aria-current={mode === 'builds' ? 'page' : undefined}>Builds</a>
-          <a href="/lab" aria-current={mode === 'lab' ? 'page' : undefined}>DPS lab</a>
-          <Button variant="ghost" size="icon" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
-        </div>
+      <header className="bug">
+        <a className="bug-mark" href={publicHref(home)} onClick={onGoHome}><RiftMark /><span>Rift Delta</span></a>
+        <nav className="bug-sections" aria-label="Sections">
+          <a href={publicHref(home)} aria-current={section === 'esports' ? 'true' : undefined} onClick={section === 'esports' ? onGoHome : undefined}>Esports</a>
+          <a href={publicHref('#champions')} aria-current={section === 'soloq' ? 'true' : undefined} onPointerEnter={() => intent('champions')} onFocus={() => intent('champions')}>SoloQ</a>
+          <a href="/lab" aria-current={section === 'lab' ? 'true' : undefined}>Lab</a>
+        </nav>
+        {pages.length > 0 ? <nav className="bug-pages" aria-label={pagesLabel}>{pageLinks}</nav> : null}
+        {section === 'esports' ? (
+          <div className="bug-find">
+            <span className="bug-find-wide">{!searchOpen ? searchControl : null}</span>
+            <Button variant="ghost" size="icon" className="bug-find-narrow" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
+          </div>
+        ) : null}
       </header>
-      <aside className="app-sidebar" aria-label="Site sidebar">
-        {wordmark}
-        <div className="app-sidebar-search">{!searchOpen ? searchControl : null}</div>
-        <Button variant="ghost" size="icon" className="app-rail-search" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
-        <nav aria-label="Primary">
-          <span className="app-nav-heading">Esports</span>
-          {viewLinks}
-        </nav>
-        <nav className="app-leagues" aria-label={filtersLeague ? 'League filter' : 'Leagues'}>
-          <span className="app-leagues-heading">Leagues</span>
-          {['All', ...LEAGUES].map(leagueLink)}
-          {otherLeagues.length > 0 ? (
-            <details open={otherLeagues.includes(activeLeague ?? '')}>
-              <summary>More leagues</summary>
-              {otherLeagues.map(leagueLink)}
-            </details>
-          ) : null}
-        </nav>
-        <nav className="app-subproducts" aria-label="SoloQ builds">
-          <span className="app-nav-heading">SoloQ</span>
-          <a
-            href={publicHref('#builds')}
-            className="app-view-link"
-            aria-current={mode === 'builds' ? 'page' : undefined}
-            onPointerEnter={() => (onIntent ?? preloadView)('builds')}
-            onFocus={() => (onIntent ?? preloadView)('builds')}
-            onTouchStart={() => (onIntent ?? preloadView)('builds')}
-          >
-            <Scale size={18} aria-hidden="true" />
-            <span className="app-view-label">Build evidence</span>
-          </a>
-        </nav>
-        <a href="/lab" className="app-view-link app-lab-link" aria-current={mode === 'lab' ? 'page' : undefined}>
-          <FlaskConical size={18} aria-hidden="true" /><span className="app-view-label">DPS lab</span>
-        </a>
-      </aside>
       {searchOpen && onSearch ? <div className="app-search-overlay">{searchControl}<Button variant="ghost" size="icon" aria-label="Close search" onClick={closeSearch}><X aria-hidden="true" /></Button></div> : null}
-      <nav className="app-tabbar" aria-label="Primary">{viewLinks}</nav>
+      {pages.length > 0 ? <nav className="app-tabbar" aria-label={pagesLabel}>{pageLinks}</nav> : null}
     </>
+  )
+}
+
+function usePublicHref(mode: Mode | 'lab') {
+  return (hash: string) => (mode === 'lab' || (typeof window !== 'undefined' && window.location.pathname !== '/')) ? `/${hash}` : hash
+}
+
+/**
+ * League plates for the scope strip. On Rankings, Players and Matches a plate
+ * filters the page in place and keeps the rest of the address.
+ */
+export function LeagueFilter({
+  mode,
+  leagues = LEAGUES,
+  leagueEvents,
+}: {
+  mode: 'rankings' | 'players' | 'matches'
+  leagues?: readonly string[]
+  leagueEvents?: readonly Pick<PublicMatchHistorySeriesRef, 'league' | 'event'>[]
+}) {
+  const hash = useSyncExternalStore(subscribeToAddress, () => window.location.hash, () => '')
+  const query = new URLSearchParams(hash.split('?', 2)[1] ?? '')
+  const filterKey = mode === 'matches' ? 'league' : 'region'
+  const activeLeague = query.get(filterKey) ?? 'All'
+  const publicHref = usePublicHref(mode)
+
+  function leagueHref(league: string) {
+    const next = new URLSearchParams(query)
+    for (const key of ['page', 'teamDetail', 'compare', 'profile']) next.delete(key)
+    const event = next.get('event')
+    if (mode === 'matches' && event && leagueEvents && !compatibleMatchEvents(leagueEvents, league).includes(event)) next.delete('event')
+    if (league === 'All') next.delete(filterKey)
+    else next.set(filterKey, league)
+    return publicHref(`#${mode}?${next.toString()}`)
+  }
+
+  const availableLeagues = leagueEvents?.map((entry) => entry.league) ?? leagues
+  const otherLeagues = [...new Set(availableLeagues)].filter((league) => league !== 'All' && !LEAGUES.includes(league)).sort()
+  const leagueLink = (league: string) => (
+    <a key={league} className="plate" href={leagueHref(league)} aria-current={activeLeague === league ? 'true' : undefined}>
+      {league === 'All' ? 'All leagues' : league}
+    </a>
+  )
+
+  return (
+    <nav className="scope-leagues" aria-label="League filter">
+      {['All', ...LEAGUES].map(leagueLink)}
+      {otherLeagues.length > 0 ? (
+        <details className="scope-more" open={otherLeagues.includes(activeLeague) ? true : undefined}>
+          <summary className="plate">More leagues</summary>
+          <div className="scope-more-list">{otherLeagues.map(leagueLink)}</div>
+        </details>
+      ) : null}
+    </nav>
   )
 }
 

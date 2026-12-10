@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const roots = new Set([
-  '.agents', '.github', '.gitignore', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'LICENSE',
+  '.agents', '.github', '.gitignore', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'LICENSE', 'PRODUCT.md',
   'components.json', 'index.html', 'eslint.config.js', 'vite.config.ts',
   'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml',
   'tsconfig.json', 'tsconfig.app.json', 'tsconfig.node.json', 'tsconfig.test.json',

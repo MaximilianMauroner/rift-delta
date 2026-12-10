@@ -61,7 +61,7 @@ test('the Regions page charts region power over time for the compared regions', 
       assert.ok(ladderY < chartY, 'the league ladder is the first data panel')
       for (const [region, color] of [['LEC', 'rgb(183, 148, 255)'], ['LCS', 'rgb(47, 212, 207)']]) {
         const row = ladder.getByRole('row').filter({ has: page.getByTitle(`Open ${region} region detail`, { exact: true }) })
-        assert.equal(await row.evaluate((node) => getComputedStyle(node).borderLeftColor), color)
+        assert.equal(await row.locator('.league-dot').first().evaluate((dot) => getComputedStyle(dot).backgroundColor), color)
         assert.equal(await row.locator('.regions-top-team').count(), 3)
         assert.equal(await row.getByRole('img', { name: new RegExp(`^${region} Region power`) }).count(), 1)
       }

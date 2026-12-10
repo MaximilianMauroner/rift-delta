@@ -50,7 +50,7 @@ export function LoadingState(props: LoadingStateProps) {
 
   return (
     <Card
-      className={cn(reveal, 'rounded-md border border-line bg-surface p-4', presentation === 'chart' && 'min-h-[260px] p-5', className)}
+      className={cn(reveal, 'bg-surface p-4', presentation === 'chart' && 'min-h-[260px] p-5', className)}
       {...status}
       aria-busy="true"
     >
@@ -59,26 +59,26 @@ export function LoadingState(props: LoadingStateProps) {
         <p className="text-sm font-bold text-text">{label}</p>
       </div>
       {presentation === 'rows' ? (
-        <div className="mt-4 grid gap-px overflow-hidden rounded-md border border-line bg-line" aria-hidden="true">
+        <div className="mt-4 grid gap-1 overflow-hidden bg-ground" aria-hidden="true">
           {Array.from({ length: rowCount }, (_, index) => (
             <div className="grid min-h-14 grid-cols-[32px_minmax(0,1fr)_64px] items-center gap-3 bg-raised px-3 py-2.5" key={index}>
-              <Skeleton className="size-7 rounded-full" />
-              <span className="grid gap-2"><Skeleton className="h-2.5 w-[min(260px,78%)] rounded-md" /><Skeleton className="h-2 w-[min(180px,54%)] rounded-md" /></span>
-              <Skeleton className="h-3 w-full rounded-md" />
+              <Skeleton className="size-7" />
+              <span className="grid gap-2"><Skeleton className="h-2.5 w-[min(260px,78%)]" /><Skeleton className="h-2 w-[min(180px,54%)]" /></span>
+              <Skeleton className="h-3 w-full" />
             </div>
           ))}
         </div>
       ) : presentation === 'chart' ? (
-        <div className="relative mt-4 min-h-[210px] overflow-hidden rounded-md border border-line bg-raised" aria-hidden="true">
+        <div className="relative mt-4 min-h-[210px] overflow-hidden bg-raised" aria-hidden="true">
           <div className="absolute inset-0 grid grid-rows-4 [&>span]:border-b [&>span]:border-dashed [&>span]:border-line"><span /><span /><span /><span /></div>
           <svg className="absolute inset-[12%_5%] h-[76%] w-[90%] text-line" viewBox="0 0 100 60" preserveAspectRatio="none">
             <polyline points="0,48 14,43 28,46 43,27 57,32 72,16 86,22 100,8" fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
           </svg>
-          <Skeleton className="absolute bottom-3 left-3 h-2.5 w-24 rounded-md" />
+          <Skeleton className="absolute bottom-3 left-3 h-2.5 w-24" />
         </div>
       ) : (
         <div className="mt-4 grid gap-2" aria-hidden="true">
-          {Array.from({ length: rowCount }, (_, index) => <Skeleton className={cn('h-9 w-full rounded-md', index === rowCount - 1 && 'w-[72%]')} key={index} />)}
+          {Array.from({ length: rowCount }, (_, index) => <Skeleton className={cn('h-9 w-full', index === rowCount - 1 && 'w-[72%]')} key={index} />)}
         </div>
       )}
     </Card>
@@ -89,13 +89,13 @@ export function LoadingState(props: LoadingStateProps) {
 function Line({ size, className }: { size: 'xs' | 'sm' | 'base' | 'lg'; className?: string }) {
   const box = { xs: 'h-4', sm: 'h-5', base: 'h-6', lg: 'h-7' }[size]
   const bar = { xs: 'h-2.5', sm: 'h-3', base: 'h-3.5', lg: 'h-4' }[size]
-  return <span className={cn('flex items-center', box)}><Skeleton className={cn('rounded-md', bar, className)} /></span>
+  return <span className={cn('flex items-center', box)}><Skeleton className={cn(bar, className)} /></span>
 }
 
 /** Same box as `StatRibbon` and `StatCell`. */
 function RibbonSkeleton({ details }: { details: boolean[] }) {
   return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-px overflow-hidden border border-line bg-line">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-1 overflow-hidden bg-ground">
       {details.map((detail, index) => (
         <div className="grid min-w-0 gap-0.5 bg-surface px-4 py-3" key={index}>
           <Line size="xs" className="w-24" />
@@ -107,11 +107,22 @@ function RibbonSkeleton({ details }: { details: boolean[] }) {
   )
 }
 
+/** Same box as `MatchdayHeader`: picture, name and sentence, then the rail. */
+function HeadSkeleton({ media = true }: { media?: boolean }) {
+  return (
+    <div className="md-head p-4">
+      {media ? <div className="md-head-media"><Skeleton className="size-full" /></div> : null}
+      <div className="grid min-w-0 gap-3"><Skeleton className="h-9 w-[min(420px,70%)]" /><Line size="sm" className="w-[min(460px,90%)]" /></div>
+      <div className="md-rail"><Skeleton className="h-12 w-24" /><Skeleton className="h-12 w-24 max-sm:hidden" /></div>
+    </div>
+  )
+}
+
 /** Same box as `Panel` with a `PanelHeader`. */
 function PanelSkeleton({ titleWidth, children }: { titleWidth: string; children: ReactNode }) {
   return (
     <Panel>
-      <div className="border-b border-line px-4 py-3"><Line size="base" className={titleWidth} /></div>
+      <div className="bg-ground pb-2.5"><Line size="lg" className={titleWidth} /></div>
       {children}
     </Panel>
   )
@@ -121,10 +132,10 @@ function Rows({ count, height }: { count: number; height: string }) {
   return (
     <div className="flex flex-col">
       {Array.from({ length: count }, (_, index) => (
-        <div className={cn('flex items-center gap-3 border-t border-line px-4 first:border-t-0', height)} key={index}>
-          <Skeleton className="size-7 shrink-0 rounded-full" />
-          <span className="grid min-w-0 flex-1 gap-2"><Skeleton className="h-3 w-[min(220px,70%)] rounded-md" /><Skeleton className="h-2.5 w-[min(140px,45%)] rounded-md" /></span>
-          <Skeleton className="h-3 w-16 shrink-0 rounded-md" />
+        <div className={cn('flex items-center gap-3 border-t-[3px] border-ground px-4 first:border-t-0', height)} key={index}>
+          <Skeleton className="size-7 shrink-0" />
+          <span className="grid min-w-0 flex-1 gap-2"><Skeleton className="h-3 w-[min(220px,70%)]" /><Skeleton className="h-2.5 w-[min(140px,45%)]" /></span>
+          <Skeleton className="h-3 w-16 shrink-0" />
         </div>
       ))}
     </div>
@@ -132,7 +143,7 @@ function Rows({ count, height }: { count: number; height: string }) {
 }
 
 function Control({ className }: { className?: string }) {
-  return <Skeleton className={cn('h-[var(--control-h)] rounded-md', className)} />
+  return <Skeleton className={cn('h-[var(--control-h)]', className)} />
 }
 
 function PageSkeleton({ layout }: { layout: PageLayout }) {
@@ -140,16 +151,16 @@ function PageSkeleton({ layout }: { layout: PageLayout }) {
     // TournamentsView: competition picker and view tabs, meta line, event title, bracket.
     return (
       <div className="grid min-w-0 gap-5 px-[var(--page-x)] py-5" aria-hidden="true">
-        <div className="grid gap-y-3 border-b border-line pb-4">
+        <div className="grid gap-y-3 pb-4">
           <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
             <div className="grid gap-1"><Line size="sm" className="w-24" /><Control className="w-[min(312px,80vw)]" /></div>
             <div className="flex gap-1.5"><Control className="w-20" /><Control className="w-24" /></div>
           </div>
-          <div className="flex flex-wrap items-center gap-3"><Line size="xs" className="w-56" /><Skeleton className="h-8 w-20 rounded-md" /></div>
+          <div className="flex flex-wrap items-center gap-3"><Line size="xs" className="w-56" /><Skeleton className="h-8 w-20" /></div>
         </div>
         <Line size="lg" className="w-56" />
-        <div className="grid min-h-[340px] grid-cols-[repeat(auto-fill,minmax(212px,1fr))] content-start gap-x-11 gap-y-3 border border-line bg-surface p-4">
-          {Array.from({ length: 6 }, (_, index) => <Skeleton className="h-[70px] rounded-md" key={index} />)}
+        <div className="grid min-h-[340px] grid-cols-[repeat(auto-fill,minmax(212px,1fr))] content-start gap-x-11 gap-y-3 bg-surface p-4">
+          {Array.from({ length: 6 }, (_, index) => <Skeleton className="h-[70px]" key={index} />)}
         </div>
       </div>
     )
@@ -164,7 +175,7 @@ function PageSkeleton({ layout }: { layout: PageLayout }) {
           <div className="grid items-end gap-2 px-4 py-3.5 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1fr)_180px_220px_auto]">
             <Control /><Control /><Control /><Control className="max-lg:hidden" />
           </div>
-          <div className="h-9 border-y border-line bg-raised" />
+          <div className="h-9 bg-ground" />
           <Rows count={8} height="h-[58px]" />
         </PanelSkeleton>
       </div>
@@ -175,9 +186,9 @@ function PageSkeleton({ layout }: { layout: PageLayout }) {
     // RegionsView: summary ribbon, depth chart, standings.
     return (
       <div className="flex min-w-0 flex-col gap-6 px-[var(--page-x)] pt-6" aria-hidden="true">
-        <RibbonSkeleton details={[true, false, true]} />
+        <HeadSkeleton media={false} />
         <PanelSkeleton titleWidth="w-28">
-          <div className="grid gap-3 px-4 py-3.5"><Line size="xs" className="w-48" /><Skeleton className="h-[380px] rounded-md" /></div>
+          <div className="grid gap-3 px-4 py-3.5"><Line size="xs" className="w-48" /><Skeleton className="h-[380px]" /></div>
         </PanelSkeleton>
         <PanelSkeleton titleWidth="w-40"><Rows count={6} height="h-[88px]" /></PanelSkeleton>
       </div>
@@ -187,10 +198,10 @@ function PageSkeleton({ layout }: { layout: PageLayout }) {
   // TeamsView: headline, ranking board with filters, and the side column on wide screens.
   return (
     <div className="flex min-w-0 flex-col gap-6 px-[var(--page-x)] pt-6" aria-hidden="true">
-      <Line size="lg" className="w-[min(560px,80%)]" />
+      <HeadSkeleton />
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_320px] items-start gap-6 max-[1488px]:grid-cols-1">
         <PanelSkeleton titleWidth="w-32">
-          <div className="flex flex-wrap gap-2 border-b border-line px-4 py-3">
+          <div className="flex flex-wrap gap-2 px-4 py-3">
             {Array.from({ length: 6 }, (_, index) => <Control className="w-16" key={index} />)}
           </div>
           <Rows count={10} height="h-[53px]" />

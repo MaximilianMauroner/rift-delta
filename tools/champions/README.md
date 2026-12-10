@@ -21,14 +21,31 @@ See `tests/fixtures/champions/riot.ts` for an example. The adapter does not conv
 
 For an explicit local private player review, map authorized source accounts to opaque keys outside this tool and use `analysis.player`. Keep PUUID and RiotID fields out of the normalized input. Keep reports containing player chronology private. This command cannot verify account ownership. Keep direct identifiers and raw records out of source metadata.
 
+## Publish the web aggregate
+
+`pnpm champions:build` converts a local DPS archive and writes the static files that the `/champions` page reads. Run it from the repository root:
+
+```sh
+pnpm champions:build --archive /path/to/archive --platform EUW1 --patch 16.23 --output public/data/champions
+```
+
+For a stratified collector archive, the converter reads the per-match sampling labels in `<archive>/samples/`. It prints the regime and tier mix and publishes it in `archiveStats.sampling`. To read labels from another directory, add `--samples <dir>`. To drop games whose result can affect the seed's snapshot rank, add `--exclude-regime retrospective_stratified`. See [the collector README](../collect/README.md).
+
+To rebuild from an existing normalized dataset without a new archive scan, replace `--archive` with `--normalized-input data/derived/champions/euw1-16.23.ndjson`.
+
+The converter groups repeated players with an opaque key: an HMAC-SHA256 of the provider account ID. The secret is in `data/secrets/champions-player-key`. The converter creates it on the first run, and Git ignores it. The key stays in the normalized dataset. The published files contain no key, hash or account ID. Keep the same secret between runs, because a new secret changes every key. To use another secret file, add `--player-key-secret <path>`. To skip player keys, add `--no-player-keys true`. Without keys, every game counts as a different player.
+
+Each build also runs the validation in `src/domains/champions/validation.ts` and writes the result to `meta.validation` in `index.json`. The page shows it under **Method check**. `--permutations` sets the number of permuted-outcome runs (default 10). `--rank-label` adds a rank label to the scope. Set it only when the collector recorded the rank at game time. The headline comes from the sampling frame in the archive metadata, not from the platform.
+
 ## Interpret results
 
 Use one exact cohort scope per invocation. The source declaration and historical rank snapshot label are caller claims. The tool cannot detect false provenance, identity mappings, role misassignment or incomplete collection. For records extracted from authorized DPS archives, disclose Yunara enrichment and ladder-seed selection. A valid import does not establish representativeness.
 
-- Rates count distinct games. Wilson intervals assume independent Bernoulli games and cannot account for repeated players, shared cells or selection effects.
-- Each direction's ally/enemy association subtracts a generic odds baseline using the same sample's Jeffreys-smoothed marginals. These fitted baselines do not establish calibrated predictions or causal effects. Raw cells are unshrunk; no adjusted confidence interval models fitted marginal uncertainty or covariance.
-- Raw spread and downside RMS describe supported sample cells. Downside RMS is not a confidence bound. The within-role approximation uses disjoint cells and subtracts a plug-in variance estimate with fixed observed weights. Repeated players remain unmodeled. An excess estimate of zero indicates insufficient evidence to resolve excess spread. True rates may vary. Combined cross-role cells share games and cannot receive that correction. Role interaction union counts are not the denominator of weighted associations.
-- Similarity describes observed association profiles, not player interchangeability. Pool coverage measures evidence for requested champions, not favorable counters. Concentration describes sample picks, not optimal personal pool size. Hypothetical counter availability assumes equal, independent opportunities and omits bans, draft order and proficiency.
+- Rates count distinct games. Wilson intervals use the effective sample size: games divided by a design effect for repeated players. Intervals do not cover selection effects.
+- An ally or enemy association is the observed rate minus an odds baseline from the same sample's Jeffreys-smoothed marginal rates. The baseline is not a calibrated prediction, and the association is not a causal effect. Each unordered champion pair counts once.
+- Rank and list pairs by the shrunken association, not the raw one. A hierarchical normal model per relation and role pair shrinks each cell toward the baseline. A pair is "clear" only when its 95% posterior interval excludes zero. Cells that share games are still treated as independent.
+- Blind-pick risk is the spread of true lane-matchup associations over the opponents that the champion faced. Sort by its 95% upper bound. A row is unresolved when fewer than 3 opponents have enough games or when they cover less than 50% of lane games.
+- Similarity compares enemy-matchup profiles and ranks champions by the 95% upper bound of the noise-corrected distance. It does not show that players can swap champions. Check the similarity line in `meta.validation.summary` before you trust the order. Pool coverage measures evidence for requested champions, not favorable counters. Concentration describes sample picks, not optimal personal pool size. Hypothetical counter availability assumes equal, independent opportunities and omits bans, draft order and proficiency.
 - Final observed damage shares do not measure DPS, build effects or scaling. Completed duration is outcome-dependent. Missing observations remain unavailable.
 
 The report labels units and method versions. Its HTML previews are bounded, so use the complete `analysis.json` for large cohorts.
@@ -37,7 +54,7 @@ The report labels units and method versions. Its HTML previews are bounded, so u
 
 Timeline and scaling analysis need timed complete ten-player/game-state snapshots with a sampling policy. Objective effects additionally need pre-event states, treatment definitions, confounders and an identification plan. Comparable gold alone does not establish causation. Historical rank needs contemporaneous queue, platform, tier, division, LP, timestamp and linkage evidence. A current rank is insufficient.
 
-Build simulation adapters need patch rules, levels, skill ranks, inventories, runes, target state and a scenario for the existing DPS engine. Player chronology does not infer missing games, skill or mastery. Improve estimates with explicit representative cohorts, retained selection details, role checks and held-out baseline validation. Model shared games, repeated players and fitted marginals before claiming adjusted uncertainty.
+Build simulation adapters need patch rules, levels, skill ranks, inventories, runes, target state and a scenario for the existing DPS engine. Player chronology does not infer missing games, skill or mastery. Improve estimates with explicit representative cohorts, retained selection details, role checks and held-out baseline validation. Model the correlation between cells that share games before claiming joint uncertainty across cells.
 
 ## Refresh research evidence
 

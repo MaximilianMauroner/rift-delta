@@ -12,6 +12,7 @@ import {
   type StateModelArtifact,
   type StateModelEvaluationReceipt,
 } from "./dataset-schema.ts";
+import { LIVE_STATE_FIELDS } from "./live-state.ts";
 import {
   applySmoothMinuteCalibrator,
   evaluateCalibrationSlices,
@@ -108,6 +109,10 @@ const SCALAR_FIELDS = [
   "elderDiff",
   "wardPlacedDiff",
   "wardKilledDiff",
+  "teamXpDiff",
+  "goldDiffShare",
+  "xpDiffShare",
+  ...LIVE_STATE_FIELDS,
 ] as const;
 
 export const MINUTE_STATE_FEATURE_NAMES: string[] = [
@@ -147,7 +152,7 @@ export function trainStateModel(
   const augmented = augmentTrainFrames(train);
   const trainMatrix = augmented.map((frame) => vectorizeMinuteStateFrame(frame));
   const trainY = augmented.map((frame) => frame.y);
-  const trainWeights = augmented.map((frame) => frame.inverseMatchLengthWeight);
+  const trainWeights = augmented.map(() => 1);
   const standardization = fitStandardization(trainMatrix);
   const standardized = trainMatrix.map((row) => standardize(row, standardization));
   const fitted = fitRegularizedLogistic(standardized, trainY, trainWeights, lambda);
@@ -168,10 +173,9 @@ export function trainStateModel(
   const calibrator = fitSmoothMinuteCalibrator(
     calibrate.map((frame) => ({
       y: frame.y,
-      p: rawLogisticProbability(draft, frame),
+      p: predictAntisymmetric((row) => rawLogisticProbability(draft, row), frame),
       minute: frame.minute,
       goldDiff: frame.teamGoldDiff,
-      weight: frame.inverseMatchLengthWeight,
     })),
     { degree: calibratorDegree, lambda: calibratorLambda },
   );
@@ -195,11 +199,17 @@ export function trainStateModel(
 }
 
 export function scoreStateModel(
-  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator">,
+  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator" | "elderTerm">,
   frame: MinuteStateFrame,
 ): number {
   assertRegularizedLogisticScorer(artifact);
-  return predictAntisymmetric((row) => calibratedRawProbability(artifact, row), frame);
+  const sideNeutral = predictAntisymmetric((row) => rawLogisticProbability(artifact, row), frame);
+  const calibrated = applySmoothMinuteCalibrator(artifact.calibrator, sideNeutral, frame.minute, frame.side);
+  const coefficient = artifact.elderTerm?.coefficient ?? 0;
+  if (coefficient === 0) return calibrated;
+  // Same as state_frames.apply_elder_term: the holder difference is read in the frame's own perspective.
+  const holders = (frame.elderBuffPlayersBlue - frame.elderBuffPlayersRed) / 5;
+  return 1 / (1 + Math.exp(-(Math.log(calibrated / (1 - calibrated)) + coefficient * holders)));
 }
 
 export async function runTrainStateModelCli(args: readonly string[]): Promise<void> {
@@ -269,7 +279,6 @@ function evaluateStateModel(
     p: scoreStateModel(artifact, frame),
     minute: frame.minute,
     goldDiff: frame.teamGoldDiff,
-    weight: frame.inverseMatchLengthWeight,
   }));
   const report = evaluateCalibrationSlices(scored);
   let maxAntisymmetryError = 0;
@@ -321,6 +330,13 @@ function assertRegularizedLogisticScorer(
       `State model weights length ${artifact.weights.length} does not match featureNames length ${artifact.featureNames.length}`,
     );
   }
+  const mismatch = MINUTE_STATE_FEATURE_NAMES.findIndex((name, index) => artifact.featureNames[index] !== name);
+  if (mismatch >= 0 || artifact.featureNames.length !== MINUTE_STATE_FEATURE_NAMES.length) {
+    throw new Error(
+      `State model featureNames differ from MINUTE_STATE_FEATURE_NAMES at index ${mismatch >= 0 ? mismatch : MINUTE_STATE_FEATURE_NAMES.length}; `
+      + "retrain it, or keep state_frames.py FEATURE_NAMES and train-state-model.ts SCALAR_FIELDS in the same order",
+    );
+  }
 }
 
 function rawLogisticProbability(
@@ -332,13 +348,6 @@ function rawLogisticProbability(
   }
   const features = standardize(vectorizeMinuteStateFrame(frame), artifact.standardization);
   return sigmoid(artifact.bias + dot(artifact.weights, features));
-}
-
-function calibratedRawProbability(
-  artifact: Pick<StateModelArtifact, "weights" | "bias" | "standardization" | "calibrator">,
-  frame: MinuteStateFrame,
-): number {
-  return applySmoothMinuteCalibrator(artifact.calibrator, rawLogisticProbability(artifact, frame), frame.minute);
 }
 
 function fitStandardization(rows: number[][]): FeatureStandardization {

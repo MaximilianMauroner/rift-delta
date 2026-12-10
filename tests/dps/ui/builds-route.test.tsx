@@ -77,7 +77,7 @@ test("BuildsRoute renders EpistemicEvidencePanel in awaiting state with separati
   expect(html).toContain(DEFAULT_NON_CAUSAL_DISCLAIMER);
   expect(html).toContain('href="/lab"');
   expect(html).toContain("Open DPS lab");
-  expect(html).toContain('aria-label="SoloQ builds"');
+  expect(html).toContain('aria-label="SoloQ"');
   expect(html).toContain('href="#builds"');
   expect(html).toContain('aria-current="page"');
 });

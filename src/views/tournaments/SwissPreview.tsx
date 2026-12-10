@@ -9,7 +9,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { TeamMark } from '../../components/TeamMark'
 import { teamBrandingFor } from '../../data/teamBranding'
 import { canonicalTeamNameFor, teamCodeFor, teamIdentityFor } from '../../domains/rankings/evidence'
-import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
 import { hashEnum, hashParam, useHashSync } from '../../browser/navigation'
 import { formatTournamentTime, type TournamentEvent } from '../../domains/tournaments/read'
@@ -450,7 +449,7 @@ function RecordBox({ box, children }: { box: BracketBox; children: ReactNode }) 
   )
 }
 
-const ROW = 'league-row flex h-auto min-h-10 w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0 px-1.5 py-1 text-xs font-semibold whitespace-normal'
+const ROW = 'flex h-auto min-h-10 w-full min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0 px-1.5 py-1 text-xs font-semibold whitespace-normal'
 
 /** Teams known to hold a record, then quiet open places for teams that have not reached it yet. */
 function TeamSlots({ ids, size, team }: { ids: readonly string[]; size: number; team: TeamLookup }) {
@@ -459,8 +458,7 @@ function TeamSlots({ ids, size, team }: { ids: readonly string[]; size: number; 
     <ul className="grid gap-1">
       {ids.map((id) => {
         const info = team(id)
-        return <li key={id} title={info.name} data-team-name={info.name}
-          style={{ borderLeftColor: leagueColor(teamIdentityFor(info.name)?.league ?? '') }} className={cn(ROW, 'rounded-md bg-raised text-text')}>
+        return <li key={id} title={info.name} data-team-name={info.name} className={cn(ROW, 'rounded-md bg-raised text-text')}>
           <TeamLine info={info} oddsId={id} />
         </li>
       })}
@@ -515,7 +513,7 @@ function TeamRow({ id, info, match, locked, onPick }: { id: string; info: TeamIn
   const lost = Boolean(match.winnerId) && !won
   if (locked) {
     return (
-      <span title={info.name} data-team-name={info.name} style={{ borderLeftColor: leagueColor(teamIdentityFor(info.name)?.league ?? '') }} className={cn(ROW, won
+      <span title={info.name} data-team-name={info.name} className={cn(ROW, won
         ? 'bg-[color-mix(in_srgb,var(--up)_16%,var(--raised))] text-text shadow-[inset_2px_0_0_var(--up)]'
         : 'bg-raised text-muted')}>
         <TeamLine info={info} faded={lost} oddsId={match.winnerId ? undefined : id} />
@@ -524,7 +522,7 @@ function TeamRow({ id, info, match, locked, onPick }: { id: string; info: TeamIn
     )
   }
   return (
-    <Button variant="ghost" aria-pressed={won} title={info.name} data-team-name={info.name} style={{ borderLeftColor: leagueColor(teamIdentityFor(info.name)?.league ?? '') }} onClick={() => onPick(won ? null : id)}
+    <Button variant="ghost" aria-pressed={won} title={info.name} data-team-name={info.name} onClick={() => onPick(won ? null : id)}
       className={cn(ROW, 'justify-start rounded-none border-0 bg-raised text-text hover:bg-line hover:text-text',
         'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
         won && 'bg-raised text-text outline-1 -outline-offset-1 outline-dashed outline-[var(--forecast)]',

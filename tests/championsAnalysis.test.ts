@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { analyzeChampions } from '../src/domains/champions/analyze.ts'
+import { countTable, createMatchTableBuilder, inferTable } from '../src/domains/champions/internal/inference.ts'
 import type { ChampionDataset } from '../src/domains/champions/types.ts'
 import { demoDataset } from '../tools/champions/demo.ts'
 import { renderReport } from '../tools/champions/report.ts'
@@ -41,32 +42,54 @@ test('one game is one champion-role or directional pair observation, not ten sam
   assert.equal(win.wins, 1)
   near(win.wilson95![0], 0.20654931437723745)
   near(win.wilson95![1], 1)
-  near(a.enemyMatchups.find(c => c.focalChampionId === 1 && c.otherChampionId === 6)!.expectedProbability, 0.9)
-  near(a.allySynergies.find(c => c.focalChampionId === 1 && c.otherChampionId === 2)!.expectedProbability, 0.9)
+  // Red won 0 of 1 game, so δ = logit(0.5/2). Each champion played only its side and matches its
+  // side's record, so every side-neutral strength is 0 and a blue focal expects σ(−δ) = 0.75.
+  near(a.enemyMatchups.find(c => c.focalChampionId === 1 && c.otherChampionId === 6)!.expectedProbability, 0.75)
+  near(a.allySynergies.find(c => c.focalChampionId === 1 && c.otherChampionId === 2)!.expectedProbability, 0.75)
   assert.equal(a.roleInteractions.find(c => c.relation === 'enemy' && c.focalRole === 'TOP' && c.otherRole === 'JUNGLE')!.distinctGames, 1)
-  assert.equal(a.variability[0].weightedSd, null)
 })
 
-test('Wilson and odds use independent hand-calculated four-game values', () => {
+test('Wilson and the side-adjusted baseline use independent hand-calculated four-game values', () => {
   const a = analyzeChampions(fixture())
   const top = a.championRoles.find(c => c.championId === 1)!
   assert.equal(top.distinctGames, 4)
   near(top.winRate, 0.75)
   near(top.wilson95![0], 0.30064184258240184)
   near(top.wilson95![1], 0.9544127391902995)
+  // Red won 1 of 4: δ = logit(1.5/5) = logit(0.3). Blue champion 1 has p = 3.5/5 = 0.7, so
+  // α1 = logit(0.7) + δ = 0; red champion 7 has p = 0.3, so α7 = logit(0.3) − δ = 0. Blue focal: σ(0 − δ) = 0.7.
+  near(a.side.redWinShare, 0.3)
   const enemy = a.enemyMatchups.find(c => c.focalChampionId === 1 && c.otherChampionId === 7)!
-  near(enemy.expectedProbability, 49 / 58)
-  near(enemy.association, 3 / 4 - 49 / 58)
+  near(enemy.expectedProbability, 0.7)
+  near(enemy.association, 3 / 4 - 0.7)
   const reverse = a.enemyMatchups.find(c => c.focalChampionId === 7 && c.otherChampionId === 1)!
-  near(reverse.expectedProbability, 9 / 58)
+  near(reverse.expectedProbability, 0.3)
   near(reverse.winRate, 1 / 4)
   near(reverse.association, -enemy.association)
   const ally = a.allySynergies.find(c => c.focalChampionId === 1 && c.otherChampionId === 2)!
-  near(ally.expectedProbability, 49 / 58)
-  near(ally.association, 3 / 4 - 49 / 58)
+  near(ally.expectedProbability, 0.7)
+  near(ally.association, 3 / 4 - 0.7)
   const allyReverse = a.allySynergies.find(c => c.focalChampionId === 2 && c.otherChampionId === 1)!
   near(allyReverse.association, ally.association)
-  assert.equal(a.variability.find(c => c.championId === 1 && c.relation === 'enemy')!.noiseCorrectedVariance, null)
+})
+
+test('without the side term the baseline is the plain odds combination of Jeffreys-smoothed rates', () => {
+  const builder = createMatchTableBuilder()
+  for (const match of fixture().matches) builder.add(match)
+  const counted = countTable(builder.finish())
+  const plain = inferTable(counted, { priorMinGames: 5, intervalMinGames: 2, sideAdjust: false })
+  const sided = inferTable(counted, { priorMinGames: 5, intervalMinGames: 2 })
+  assert.equal(plain.side.logOdds, 0)
+  const find = (relation: 'enemy' | 'ally', focal: number, other: number) => counted.cells.findIndex(c =>
+    c.relation === relation && counted.rows[c.focal]!.championId === focal && counted.rows[c.other]!.championId === other)
+  // p1 = 3.5/5 = 0.7, p7 = 1.5/5 = 0.3: enemy 0.7·0.7/(0.7·0.7 + 0.3·0.3) = 49/58; ally p1 = p2 = 0.7 gives the same.
+  near(plain.cells[find('enemy', 1, 7)]!.expectedProbability, 49 / 58)
+  near(plain.cells[find('enemy', 7, 1)]!.expectedProbability, 9 / 58)
+  near(plain.cells[find('ally', 1, 2)]!.expectedProbability, 49 / 58)
+  // With the side term the two views of an enemy pair still sum to one.
+  counted.cells.forEach((cell, index) => {
+    if (cell.relation === 'enemy') near(sided.cells[index]!.expectedProbability + sided.cells[cell.reverse]!.expectedProbability, 1)
+  })
 })
 
 test('neutral odds baseline and scenario boundary values remain finite', () => {
@@ -79,22 +102,6 @@ test('neutral odds baseline and scenario boundary values remain finite', () => {
     data.analysis.counterAvailability = { q, k }
     near(analyzeChampions(data).counterAvailability!.probability, expected)
   }
-})
-
-test('raw weighted spread separates mean, SD, and downside and declines noise correction', () => {
-  const data = fixture()
-  data.matches.forEach((match, i) => {
-    match.winnerTeamId = i < 2 ? 100 : 200
-    match.participants.forEach(p => { p.won = p.teamId === match.winnerTeamId })
-    if (i >= 2) match.participants[7].championId = 18
-  })
-  const s = analyzeChampions(data).variability.find(c => c.championId === 1 && c.relation === 'enemy')!
-  assert.equal(s.supportedCells, 6)
-  near(s.meanWinRate, 0.5)
-  near(s.weightedSd, Math.sqrt(0.05))
-  near(s.downsideRms, Math.sqrt(0.025))
-  assert.equal(s.noiseCorrectedVariance, null)
-  assert.match(s.correctionUnavailableReason, /share games/)
 })
 
 test('pool evidence keeps an unobserved champion unavailable and uses the requested denominator', () => {
@@ -131,10 +138,10 @@ test('unknown roles are excluded from estimates and retained in coverage and dam
   assert.equal(a.damageComposition.filter(c => c.role === null).length, 2)
 })
 
-test('empty data has unavailable estimates and no invented damage, similarity, or pool evidence', () => {
+test('empty data has unavailable estimates and no invented damage, spread, or pool evidence', () => {
   const a = analyzeChampions(fixture(0))
   assert.equal(a.coverage.distinctGames, 0)
-  for (const rows of [a.championRoles, a.enemyMatchups, a.allySynergies, a.variability, a.roleInteractions, a.profileSimilarity, a.damageComposition, a.durationResults]) assert.equal(rows.length, 0)
+  for (const rows of [a.championRoles, a.enemyMatchups, a.allySynergies, a.matchupSpread, a.matchupSpreadGroups, a.championPresence, a.roleInteractions, a.damageComposition, a.durationResults]) assert.equal(rows.length, 0)
   assert.ok(a.concentration.every(c => c.poolSize === null && c.cumulativeShare === null))
   assert.ok(a.poolEvidence!.requestedChampions.every(c => c.evidence.winRate === null))
   assert.match(renderReport(a), /No supported rows/)
@@ -167,18 +174,32 @@ test('duration strata use inclusive minimum and exclusive maximum and remain NOT
   assert.match(renderReport(a), /Results by final duration. NOT scaling/)
 })
 
-test('similarity compares common supported dimensions and declines constant-profile correlation', () => {
+test('duration buckets compare with the champion-role rate and give no verdict without a clear difference', () => {
   const data = fixture()
-  data.matches.forEach((m, i) => { if (i >= 2) m.participants[0].championId = 11 })
+  data.matches.forEach((m, i) => { m.durationSeconds = i < 2 ? 1000 : 2000 })
   const a = analyzeChampions(data)
-  const pair = a.profileSimilarity.find(c => c.role === 'TOP' && c.championA === 1 && c.championB === 11)!
-  assert.equal(pair.commonOpponentDimensions, 5)
-  assert.notEqual(pair.associationRmse, null)
-  assert.equal(pair.centeredCorrelation, null)
-  data.analysis.minCellGames = 3
-  const unsupported = analyzeChampions(data).profileSimilarity[0]
-  assert.equal(unsupported.commonOpponentDimensions, 0)
-  assert.equal(unsupported.associationRmse, null)
+  const rows = a.durationResults.filter(c => c.role === 'TOP' && c.championId === 1)
+  const short = rows.find(r => r.window === 'Under 30 minutes')!
+  assert.equal(short.distinctGames, 2)
+  near(short.overallWinRate, 0.75)
+  near(short.winRate, 1)
+  near(short.difference, 0.25)
+  assert.ok(rows.every(r => r.verdict === null && r.qValue >= r.pValue))
+})
+
+test('presence counts a champion picked in any role or banned, over games with ban lists', () => {
+  const data = fixture()
+  data.matches[0].bans = [50, 51]
+  data.matches[1].bans = [50]
+  const a = analyzeChampions(data)
+  assert.equal(a.coverage.gamesWithBans, 2)
+  const banned = a.championPresence.find(p => p.championId === 50)!
+  assert.equal(banned.pickedGames, 0)
+  assert.equal(banned.bannedGames, 2)
+  near(banned.presence, 1)
+  const picked = a.championPresence.find(p => p.championId === 1)!
+  assert.equal(picked.pickedGames, 4)
+  near(picked.presence, 1)
 })
 
 test('input is not mutated and aggregate output excludes match and player identity', () => {
@@ -209,7 +230,7 @@ test('HTML escapes user strings and consumes chart arrays without executable scr
   assert.doesNotMatch(html, /<script|<img|<a href|<svg onload/)
   assert.match(html, /SYNTHETIC DATA/)
   assert.match(html, /<svg xmlns=/)
-  for (const title of ['Directional enemy matchups', 'Directional ally synergy', 'Variability separated', 'Role interactions', 'Champion profile similarity', 'Observed final damage', 'Observed role pool concentration', 'Caller pool evidence']) assert.ok(html.includes(title))
+  for (const title of ['Directional enemy matchups', 'Directional ally synergy', 'Matchup spread against one enemy role', 'Role interactions', 'Observed final damage', 'Observed role pool concentration', 'Caller pool evidence']) assert.ok(html.includes(title))
 })
 
 const invalidCases: Array<[string, (d: ChampionDataset) => void]> = [

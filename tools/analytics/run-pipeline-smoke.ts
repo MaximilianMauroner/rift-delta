@@ -107,7 +107,7 @@ export interface PipelineSmokeReceipt {
   status: string;
   methodBadge: string;
   artifactSha256: string;
-  truncationInvariancePassed: boolean;
+  truncationInvariancePassed: boolean | null;
   maxAntisymmetryError: number;
   laggedAdjustmentNco: string;
   nextMatchNco: string;

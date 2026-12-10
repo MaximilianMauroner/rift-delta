@@ -4,7 +4,7 @@ import { Badge } from '../../components/ui/badge'
 import { Panel } from '../../components/ui/panel'
 import { SCOUTING_RULES, STALE_DAYS, staleDays, type Measure, type PlayerReport, type RoleBaseline } from '../../domains/scouting/report'
 import type { Role } from '../../domains/rankings/types'
-import { fullDate, gameCount, leadTone, percent, poolSegments, readingSentence, signed, winLoss } from './presentation'
+import { fullDate, gameCount, percent, poolSegments, readingSentence, signed, winLoss } from './presentation'
 
 function PoolStrip({ player }: { player: PlayerReport }) {
   const segments = poolSegments(player)
@@ -43,7 +43,7 @@ export function ScoutingHero({ player, roles, through, measures }: { player: Pla
     <dl className="sc-ribbon">
       <div><dt>Win rate</dt><dd className="sc-fig">{percent(player.wins / player.games)}</dd><small>{gameCount(player.games)}</small></div>
       <div><dt>Lane lead at 15</dt>
-        <dd className="sc-fig" data-tone={leadTone(lead?.value ?? null)}>{lead?.value == null ? '–' : signed(lead.value)}</dd>
+        <dd className="sc-fig">{lead?.value == null ? '–' : signed(lead.value)}</dd>
         <small>{lead?.rank ? `${ordinal(lead.rank)} of ${lead.of}` : lead?.value == null ? 'No lane data' : 'Not ranked'}</small></div>
       <div><dt>{form.length === 1 ? 'Last game' : `Last ${form.length} games`}</dt><dd className="sc-fig">{winLoss(formWins, form.length)}</dd>
         <small>{player.before.games ? `${winLoss(player.before.wins, player.before.games)} the ${player.before.games} before` : 'No earlier games'}</small></div>

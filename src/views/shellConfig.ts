@@ -1,4 +1,4 @@
-import { BarChart3, CalendarDays, Globe2, History, Users } from 'lucide-react'
+import { BarChart3, CalendarDays, ChartSpline, Globe2, History, Scale, Swords, UserRound, Users } from 'lucide-react'
 import { type AppMode } from '../browser/bootstrap'
 import { type PageLayout } from '../components/ui/loading'
 
@@ -12,14 +12,44 @@ export const MODES: { id: Mode; label: string; icon: typeof BarChart3 }[] = [
   { id: 'tournaments', label: 'Tournaments', icon: CalendarDays },
 ]
 
+/**
+ * The SoloQ pages, in the order a player uses them. `devOnly` pages stay out of the production navigation:
+ * Pool's Riot ID lookup runs only on the development server.
+ */
+export const SOLOQ_PAGES: { id: Mode; label: string; icon: typeof BarChart3; devOnly?: true }[] = [
+  { id: 'champions', label: 'Champions', icon: Swords },
+  { id: 'builds', label: 'Builds', icon: Scale },
+  { id: 'scaling', label: 'Scaling', icon: ChartSpline },
+  { id: 'pool', label: 'Pool', icon: UserRound, devOnly: true },
+]
+
+export type Section = 'esports' | 'soloq' | 'lab'
+
+export function sectionOf(mode: Mode | 'lab'): Section {
+  if (mode === 'lab') return 'lab'
+  return SOLOQ_PAGES.some((page) => page.id === mode) ? 'soloq' : 'esports'
+}
+
 /** One title per view and one short line that says what the numbers are. */
 /** The skeleton each view shows while its data loads. */
-export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'board', players: 'board', profiles: 'board', scouting: 'board', builds: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
+export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'board', players: 'board', profiles: 'board', scouting: 'board', builds: 'board', scaling: 'board', champions: 'board', pool: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
 
 export const MODE_TITLES: Record<Mode, { title: string; intro: string }> = {
   builds: {
     title: 'Build evidence',
     intro: 'State-adjusted SoloQ item-choice evidence, separate from pro rankings and DPS simulation.',
+  },
+  scaling: {
+    title: 'Game-state scaling',
+    intro: 'Minute-by-minute SoloQ win probability from a held-out-tested model. Associations in sampled games, not effects of choices.',
+  },
+  pool: {
+    title: 'Your champion pool',
+    intro: 'Your recent ranked games next to population matchup evidence. Personal results and population estimates stay separate.',
+  },
+  champions: {
+    title: 'Champion evidence',
+    intro: 'Observed SoloQ win rates, matchups, synergies and blind-pick spread with 95% intervals.',
   },
   profiles: {
     title: 'Style profiles',

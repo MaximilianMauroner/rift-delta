@@ -3,6 +3,8 @@
 @import "tw-animate-css";
 
 @import './styles/base.css';
+@import './styles/shell.css';
+@import './styles/matchday.css';
 @import './styles/rankings.css';
 
 @custom-variant dark (&:is(.dark *));
@@ -32,6 +34,8 @@
     --color-focus: var(--focus);
     --color-up: var(--up);
     --color-down: var(--down);
+    --color-own: var(--own);
+    --color-other: var(--other);
 
     --text-*: initial;
     --text-xs: var(--type-xs);
@@ -49,6 +53,7 @@
     --font-weight-normal: 400;
     --font-weight-semibold: 600;
     --font-weight-bold: 700;
+    --font-weight-extrabold: 800;
 
     --radius-*: initial;
     --radius-md: var(--radius);
