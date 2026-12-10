@@ -60,6 +60,7 @@ class Corpus:
     events: np.ndarray
     # Row 0 is "no champion"; columns are standardised over the champions of the patch.
     champion_stats: np.ndarray
+    history: np.ndarray | None = None
 
     @property
     def frame_count(self) -> np.ndarray:
@@ -94,7 +95,7 @@ def _check_event_ranges(events: np.ndarray) -> None:
         raise SystemExit("An event holds a type, code, lane, team, slot or assist mask outside the range the model embeds")
 
 
-def load_corpus(packed_dir: Path, verify: bool = True) -> Corpus:
+def load_corpus(packed_dir: Path, verify: bool = True, inactive: bool = False) -> Corpus:
     manifest = json.loads((packed_dir / "pack-manifest.json").read_text(encoding="utf8"))
     fields = manifest["fields"]
     if manifest.get("schema") != PACK_SCHEMA or tuple(fields["event"]) != EVENT_FIELDS or fields["eventTypes"] != EVENT_TYPES \
@@ -136,6 +137,8 @@ def load_corpus(packed_dir: Path, verify: bool = True) -> Corpus:
     events[:, E_HAS_POSITION] = (events[:, E_X] != 0) | (events[:, E_Y] != 0)
     events[:, E_ITEM] = np.where(events[:, E_TYPE] >= FIRST_ITEM_EVENT, _index(vocabulary["items"], events[:, E_ARG]), 0)
     frame_start, event_start, frame_ms = starts("frame_start"), starts("event_start"), joined("frame_ms")
+    if inactive:
+        players = inactive_columns(players, frame_start, fields["player"].index("xp"))
     event_count = np.array([
         np.searchsorted(events[first:last, E_TIME], frame_ms[frame_end - 1], side="right")
         for first, last, frame_end in zip(event_start[:-1], event_start[1:], frame_start[1:])
@@ -160,6 +163,48 @@ def load_corpus(packed_dir: Path, verify: bool = True) -> Corpus:
     )
 
 
+def inactive_columns(players: np.ndarray, frame_start: np.ndarray, xp: int) -> np.ndarray:
+    """Append causal inactivity columns before the last, has-position column."""
+    columns = [P_X, P_Y, xp]
+    inactive = np.zeros(players.shape[:2], dtype=bool)
+    inactive[1:] = np.all(players[1:, :, columns] == players[:-1, :, columns], axis=-1)
+    inactive[frame_start[:-1]] = False
+    row = np.arange(len(players))[:, None]
+    last_active = np.maximum.accumulate(np.where(inactive, 0, row), axis=0)
+    out = np.empty((*players.shape[:2], players.shape[2] + 2), dtype=np.float32)
+    out[..., :-3], out[..., -1] = players[..., :-1], players[..., -1]
+    out[..., -3], out[..., -2] = inactive, (row - last_active) / 10
+    return out
+
+
+def load_history(path: Path, corpus: Corpus) -> np.ndarray:
+    """Join pre-game inputs by match ID and raw champion ID into corpus slot order."""
+    from player_history import FEATURE_NAMES
+
+    with np.load(path, allow_pickle=False) as stored:
+        ids, champion, features, names = (stored[name] for name in ("match_id", "champion", "features", "names"))
+    if ids.ndim != 1 or champion.shape != (len(ids), SLOTS) or features.shape != (len(ids), SLOTS, len(FEATURE_NAMES)) \
+            or names.tolist() != list(FEATURE_NAMES) or not np.isfinite(features).all():
+        raise SystemExit(f"{path} has invalid history arrays or feature names")
+    by_id = {str(match_id): index for index, match_id in enumerate(ids)}
+    if len(by_id) != len(ids):
+        raise SystemExit(f"{path} has duplicate match IDs")
+    missing = [str(match_id) for match_id in corpus.match_id if str(match_id) not in by_id]
+    if missing:
+        raise SystemExit(f"History is missing {len(missing)} corpus matches, for example {missing[:3]}")
+    rows = np.asarray([by_id[str(match_id)] for match_id in corpus.match_id])
+    raw = np.asarray(corpus.manifest["vocabulary"]["champions"])[corpus.champion - 1]
+    champions = champion[rows]
+    order = np.argsort(champions, axis=1)
+    sorted_champions = np.take_along_axis(champions, order, axis=1)
+    different = (np.sort(raw, axis=1) != sorted_champions).any(axis=1) | (np.diff(sorted_champions, axis=1) == 0).any(axis=1)
+    if different.any():
+        raise SystemExit(f"History champion sets differ for {corpus.match_id[np.flatnonzero(different)[0]]}")
+    slots = np.take_along_axis(order, np.argsort(np.argsort(raw, axis=1), axis=1), axis=1)
+    corpus.history = np.take_along_axis(features[rows], slots[..., None], axis=1).astype(np.float32)
+    return corpus.history
+
+
 def fit_scales(corpus: Corpus, matches: np.ndarray) -> dict[str, np.ndarray]:
     """Mean and spread per player and team column over the frames of `matches`. One scale serves all
     ten slots and both teams, and positions use the map size, so the side swap commutes with scaling."""
@@ -168,6 +213,9 @@ def fit_scales(corpus: Corpus, matches: np.ndarray) -> dict[str, np.ndarray]:
     for name, values in (("player", corpus.players), ("team", corpus.team), ("v5", corpus.v5)):
         mean, std = _moments(values, rows)
         scales[f"{name}_mean"], scales[f"{name}_std"] = mean, np.maximum(std, 1e-6)
+    if corpus.history is not None:
+        mean, std = _moments(corpus.history, matches)
+        scales["history_mean"], scales["history_std"] = mean, np.maximum(std, 1e-6)
     for column, (mean, std) in ((P_X, (0, MAP_MAX)), (P_Y, (0, MAP_MAX)), (corpus.players.shape[2] - 1, (0, 1))):
         scales["player_mean"][column], scales["player_std"][column] = mean, std
     return {name: value.astype(np.float32) for name, value in scales.items()}

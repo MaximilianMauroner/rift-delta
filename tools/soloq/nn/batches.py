@@ -49,6 +49,8 @@ def collate(corpus: Corpus, matches: np.ndarray, device: torch.device | str = "c
         **{name: rows(getattr(corpus, name), frame_index, frame_mask) for name in ("minute", "frame_ms", "players", "items", "team", "soul", "v5")},
         "events": rows(corpus.events, event_index, event_mask),
     }
+    if corpus.history is not None:
+        batch["history"] = corpus.history[matches]
     return {name: torch.from_numpy(np.ascontiguousarray(value)).to(device) for name, value in batch.items()}
 
 
@@ -73,6 +75,8 @@ def swap_sides(batch: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     out = dict(batch)
     for name in ("champion", "keystone", "spells", "has_role"):
         out[name] = batch[name].roll(TEAM_SLOTS, dims=1)
+    if "history" in batch:
+        out["history"] = batch["history"].roll(TEAM_SLOTS, dims=1)
     out["items"] = batch["items"].roll(TEAM_SLOTS, dims=2)
     out["team"] = batch["team"].flip(2)
     out["soul"] = -batch["soul"]

@@ -116,3 +116,18 @@ def synthetic_corpus(directory: Path, matches: int = 12, seed: int = 0) -> Corpu
     write_champions(directory / "championFull.json")
     pack([directory / "export"], directory / "championFull.json", directory / "packed")
     return load_corpus(directory / "packed")
+
+
+def write_match_archive(root: Path, match_id: str, start: int, end: int, patch: str = "16.23", queue: int = 420,
+                        remake: bool = False, champion: int = 1, role: str = "TOP") -> Path:
+    """Ten recurring players, distinct champions, and a timeline the history builder cannot decode."""
+    root.mkdir(parents=True, exist_ok=True)
+    participants = [{"puuid": f"player-{slot}", "championId": champion if slot == 0 else slot + 1,
+                     "teamPosition": role if slot == 0 else "JUNGLE", "win": slot < 5,
+                     "gameEndedInEarlySurrender": remake} for slot in range(10)]
+    match = {"info": {"gameVersion": patch + ".1", "queueId": queue, "gameStartTimestamp": start,
+                      "gameEndTimestamp": end, "participants": participants}}
+    path = root / f"{match_id}.json.gz"
+    with gzip.open(path, "wt", encoding="utf8") as handle:
+        handle.write(json.dumps({"schemaVersion": 1, "match": match})[:-1] + ', "timeline": invalid}')
+    return path

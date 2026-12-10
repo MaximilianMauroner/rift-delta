@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analytics"))
 import state_frames as sf  # noqa: E402
 
 from batches import collate  # noqa: E402
-from corpus import Corpus, load_corpus  # noqa: E402
+from corpus import Corpus, load_corpus, load_history  # noqa: E402
 from model import TimelineModel, load_model, neutral_probability  # noqa: E402
 from views import SPLITS, assign_splits, check_complete, load_frozen, save_predictions  # noqa: E402
 
@@ -58,18 +58,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--packed", required=True, help="Directory written by pack_shards.py")
     parser.add_argument("--frozen", required=True, help="Frozen game-state v5 directory (model-card.json, dataset-match-ids.txt)")
     parser.add_argument("--run", required=True, help="Run directory written by train.py")
+    parser.add_argument("--history", type=Path, help="The pre-game player-history .npz used for training")
     parser.add_argument("--include-test", action="store_true", help="Also score the test split and record that it was scored")
     parser.add_argument("--partial", action="store_true", help="Allow a corpus that holds only part of the frozen splits")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args(argv)
 
     run_dir = Path(args.run)
-    corpus, frozen = load_corpus(Path(args.packed)), load_frozen(Path(args.frozen))
+    model = load_model(run_dir, args.device)
+    if bool(model.config.history_features) != bool(args.history):
+        raise SystemExit("--history must be supplied exactly when the saved model was trained with history")
+    corpus, frozen = load_corpus(Path(args.packed), inactive=model.config.inactive), load_frozen(Path(args.frozen))
+    if args.history:
+        load_history(args.history, corpus)
+        if corpus.history.shape[2] != model.config.history_features:
+            raise SystemExit("The history feature width differs from the saved model")
     split = assign_splits(corpus.match_id, corpus.game_creation, corpus.platform_name, corpus.patch_name, frozen)
     if not args.partial:
         check_complete(split, corpus.frame_count, frozen)
-    model = load_model(run_dir, args.device)
-
     names = [name for name in SPLITS[1:] if name != "test" or args.include_test]
     scored = {name: predict(model, corpus, np.flatnonzero(split == SPLITS.index(name)), args.device) for name in names}
     fit = scored["calibrate"]

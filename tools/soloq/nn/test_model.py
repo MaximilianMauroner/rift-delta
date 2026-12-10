@@ -6,7 +6,10 @@ same leakage and symmetry checks on real matches before and after every training
 Run with: python3 -m unittest discover -s tools/soloq/nn -p "test_*.py"
 """
 
+import hashlib
+import json
 import tempfile
+from dataclasses import asdict, replace
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -24,10 +27,11 @@ except ImportError:
 else:
     import auxiliary
     import checks
+    import score
     import train
     from batches import collate, swap_sides
-    from corpus import fit_scales
-    from model import Block, ModelConfig, TimelineModel, neutral_probability
+    from corpus import fit_scales, load_corpus
+    from model import Block, ModelConfig, TimelineModel, neutral_probability, save_model, load_model
 
 
 @unittest.skipIf(torch is None, "PyTorch is not installed")
@@ -56,6 +60,71 @@ class ModelTest(unittest.TestCase):
         with torch.no_grad():
             model.head.weight.normal_()  # an untrained head is near zero; this makes every difference visible
         return model
+
+    def test_default_model_matches_the_baseline_parameter_names_shapes_and_config(self):
+        model = self.models["aware"]
+        # Signatures of the same small model at baseline commit 60b6aa80c.
+        signature = lambda pairs: hashlib.sha256(json.dumps([(name, list(value.shape)) for name, value in pairs]).encode()).hexdigest()
+        self.assertEqual(signature(model.named_parameters()), "72666188ebe41dcbbdabf9dace4bf42bfe5910f75fb108b1758718ea13e501d0")
+        self.assertEqual(signature(model.state_dict().items()), "732515acdba89ac0921a8eebde930ae88bd0b9ec405049918f306a63ebe78076")
+        required = {name: getattr(model.config, name) for name in ("champions", "keystones", "spells", "items", "champion_stats",
+                                                                  "player_width", "team_width", "soul_width")}
+        default = ModelConfig(**required)
+        self.assertEqual(asdict(default), {**required, "champion_aware": True, "width": 128, "heads": 4, "player_layers": 1,
+                                          "temporal_layers": 4, "dropout": .1, "time_frequencies": 16, "platforms": 0,
+                                          "patches": 0, "v5_features": 0, "auxiliary": False, "history_features": 0, "inactive": False})
+        explicit = TimelineModel(replace(model.config, history_features=0, inactive=False)).eval()
+        explicit.load_state_dict(model.state_dict())
+        extra = {**self.batch, "history": torch.randn(6, 10, 6)}
+        with torch.no_grad():
+            self.assertTrue(torch.equal(explicit(extra), model(self.batch)))
+
+    def test_old_checkpoints_load_without_the_new_config_fields(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            model = self.models["aware"]
+            config = {name: value for name, value in asdict(model.config).items() if name not in ("history_features", "inactive")}
+            torch.save({"config": config, "state": model.state_dict()}, path / "model.pt")
+            loaded = load_model(path, "cpu").eval()
+            with torch.no_grad():
+                self.assertTrue(torch.equal(loaded(self.batch), model(self.batch)))
+
+    def test_history_and_inactive_options_pass_both_checks_and_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            testing.synthetic_corpus(path)
+            for history, inactive in ((True, False), (False, True), (True, True)):
+                with self.subTest(history=history, inactive=inactive):
+                    corpus = load_corpus(path / "packed", inactive=inactive)
+                    if history:
+                        corpus.history = np.random.default_rng(42).normal(size=(len(corpus.match_id), 10, 6)).astype(np.float32)
+                    config = replace(self.models["aware"].config, player_width=corpus.players.shape[2],
+                                     history_features=6 if history else 0, inactive=inactive)
+                    model = TimelineModel(config, fit_scales(corpus, np.arange(4)), corpus.champion_stats).eval()
+                    batch = collate(corpus, np.arange(6))
+                    result = checks.run_checks(model, batch)
+                    self.assertEqual(result["leakage"], 0)
+                    self.assertTrue(result["swapIsInvolution"])
+                    if history:
+                        self.assertTrue(torch.equal(swap_sides(batch)["history"][:, 5:], batch["history"][:, :5]))
+                        other = {**batch, "history": batch["history"] + 2}
+                        with torch.no_grad():
+                            self.assertFalse(torch.equal(model(batch), model(other)))
+                    save_model(path, model)
+                    loaded = load_model(path, "cpu").eval()
+                    self.assertEqual(loaded.config, config)
+                    with torch.no_grad():
+                        self.assertTrue(torch.equal(loaded(batch), model(batch)))
+
+    def test_score_requires_history_exactly_when_the_model_does(self):
+        model = self.models["aware"]
+        for trained, supplied in ((False, True), (True, False)):
+            configured = mock.Mock(config=replace(model.config, history_features=6 if trained else 0))
+            args = ["--packed", "unused", "--frozen", "unused", "--run", "unused"]
+            if supplied:
+                args += ["--history", "unused.npz"]
+            with mock.patch.object(score, "load_model", return_value=configured), self.assertRaisesRegex(SystemExit, "--history"):
+                score.main(args)
 
     def changed(self, **columns) -> dict:
         """The batch with some event columns of match 0 replaced: {row: {column: value}}."""

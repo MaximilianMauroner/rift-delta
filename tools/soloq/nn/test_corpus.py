@@ -4,6 +4,9 @@ Run with: python3 -m unittest discover -s tools/soloq/nn -p "test_*.py"
 """
 
 import json
+import re
+from dataclasses import replace
+from unittest import mock
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,9 +14,10 @@ from pathlib import Path
 import numpy as np
 
 import compare
+import player_history as ph
 import testing
 import views
-from corpus import E_HAS_POSITION, E_ITEM, E_TIME, E_TYPE, EVENT_CODES, EVENT_TYPES, FIRST_ITEM_EVENT, _moments, fit_scales, load_corpus
+from corpus import E_HAS_POSITION, E_ITEM, E_TIME, E_TYPE, EVENT_CODES, EVENT_TYPES, FIRST_ITEM_EVENT, _moments, fit_scales, load_corpus, load_history
 from pack_shards import pack
 
 
@@ -148,6 +152,100 @@ class CorpusTest(unittest.TestCase):
         chosen = values[rows].reshape(-1, 3).astype(np.float64)
         np.testing.assert_allclose(mean, chosen.mean(axis=0), rtol=1e-12)
         np.testing.assert_allclose(std, chosen.std(axis=0), rtol=1e-10)
+
+
+class HistoryTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_python_embargo_scopes_match_the_exporter(self):
+        source = Path(__file__).with_name("export-matches.ts").read_text(encoding="utf8")
+        declaration = source.split("export const GAME_STATE_EMBARGOES = [", 1)[1].split("] as const", 1)[0]
+        scopes = re.findall(r"platform:\s*'([^']+)'.*?patch:\s*'([^']+)'", declaration, re.DOTALL)
+        self.assertEqual(sorted(scopes), sorted(ph.GAME_STATE_EMBARGOES))
+
+    def test_builder_excludes_overlapping_and_embargoed_games(self):
+        root = self.directory / "archives"
+        # Ten completed games, one overlapping game, then the match whose inputs we inspect.
+        for index in range(10):
+            testing.write_match_archive(root, f"EUW1_{index}", index * 100, index * 100 + 50)
+        testing.write_match_archive(root, "EUW1_overlap", 1000, 1300, champion=11)
+        testing.write_match_archive(root, "EUW1_current", 1200, 1500, champion=12, role="MIDDLE")
+        # The equality boundary admits current, but overlap still excludes current at its own start.
+        testing.write_match_archive(root, "EUW1_boundary", 1500, 1600)
+        testing.write_match_archive(root, "EUW1_embargo", 1050, 1100, patch="16.24", champion=12, role="MIDDLE")
+        testing.write_match_archive(root, "EUW1_queue", 1050, 1100, queue=400, champion=12)
+        testing.write_match_archive(root, "EUW1_remake", 1050, 1100, remake=True, champion=12)
+        testing.write_match_archive(root, "NA1_allowed", 1700, 1800, patch="16.24")
+        out = self.directory / "history.npz"
+        manifest = ph.build([root], out, workers=1)
+        self.assertEqual(manifest["skipped"], {"embargoed": 1, "queue": 1, "remake": 1})
+        self.assertEqual(manifest["counts"], {"EUW1 16.23": 13, "NA1 16.24": 1})
+        self.assertEqual(manifest["matches"], 14)
+        self.assertEqual(json.loads(out.with_suffix(".json").read_text()), manifest)
+        with np.load(out) as stored:
+            self.assertEqual(stored["features"].dtype, np.float32)
+            self.assertEqual(stored["champion"].dtype, np.int32)
+            current = stored["features"][stored["match_id"] == "EUW1_current"][0, 0]
+            np.testing.assert_allclose(current, [np.log1p(10), 0, 0.5, 1, 1 / 12, 1])
+            boundary = stored["features"][stored["match_id"] == "EUW1_boundary"][0, 0]
+            np.testing.assert_allclose(boundary, [np.log1p(12), np.log1p(10), 12 / 14, 0, 12 / 14, 0])
+            first = stored["features"][stored["match_id"] == "EUW1_0"][0, 0]
+            np.testing.assert_allclose(first, [0, 0, 0.5, 0, 0.5, 0])
+        with self.assertRaises(AssertionError):
+            ph.History(last_end=1300).features(1, "TOP", 1200)
+
+    def test_history_join_reorders_slots_and_rejects_missing_matches_and_champions(self):
+        original = testing.synthetic_corpus(self.directory)
+        vocabulary = {**original.manifest["vocabulary"], "champions": list(range(1, 11))}
+        corpus = replace(original, manifest={**original.manifest, "vocabulary": vocabulary},
+                         champion=np.tile(np.arange(1, 11), (len(original.match_id), 1)))
+        features = np.arange(len(corpus.match_id) * 60, dtype=np.float32).reshape(-1, 10, 6)
+        path = self.directory / "history.npz"
+        arrays = {"match_id": corpus.match_id[::-1], "champion": corpus.champion[::-1, ::-1],
+                  "features": features[::-1, ::-1], "names": np.array(ph.FEATURE_NAMES)}
+        np.savez(path, **arrays)
+        np.testing.assert_array_equal(load_history(path, corpus), features)
+        scales = fit_scales(corpus, np.array([0, 1]))
+        np.testing.assert_allclose(scales["history_mean"], features[:2].mean(axis=(0, 1)))
+        np.testing.assert_allclose(scales["history_std"], features[:2].std(axis=(0, 1)))
+        np.savez(path, **{**arrays, "match_id": np.full(len(corpus.match_id), "missing")})
+        with self.assertRaisesRegex(SystemExit, "duplicate match IDs"):
+            load_history(path, corpus)
+        np.savez(path, **{**arrays, "match_id": np.array(["missing", *arrays["match_id"][1:]])})
+        with self.assertRaisesRegex(SystemExit, "missing.*corpus matches"):
+            load_history(path, corpus)
+        np.savez(path, **{**arrays, "champion": arrays["champion"] + 100})
+        with self.assertRaisesRegex(SystemExit, "champion sets differ"):
+            load_history(path, corpus)
+
+    def test_inactive_columns_reset_each_match_and_keep_has_position_last(self):
+        records = testing.synthetic_records(2)
+        xp = testing.PLAYER_FIELDS.index("xp")
+        for record in records:
+            for frame, (x, y, experience) in zip(record["frames"]["players"], [(4, 8, 100), (4, 8, 100),
+                                                                                 (4, 8, 100), (4, 8, 101), (5, 8, 101)]):
+                frame[0][0], frame[0][1], frame[0][xp] = x, y, experience
+        testing.write_export(self.directory / "export", records)
+        testing.write_champions(self.directory / "championFull.json")
+        pack([self.directory / "export"], self.directory / "championFull.json", self.directory / "packed")
+        plain = load_corpus(self.directory / "packed")
+        corpus = load_corpus(self.directory / "packed", inactive=True)
+        np.testing.assert_array_equal(corpus.players[..., :-3], plain.players[..., :-1])
+        np.testing.assert_array_equal(corpus.players[..., -1], plain.players[..., -1])
+        np.testing.assert_array_equal(corpus.players[:, 0, -3], [0, 1, 1, 0, 0, 1, 1, 0, 0])
+        np.testing.assert_allclose(corpus.players[:, 0, -2], [0, .1, .2, 0, 0, .1, .2, 0, 0])
+        scales = fit_scales(corpus, np.array([0]))
+        self.assertEqual(scales["player_mean"][-1], 0)
+        self.assertEqual(scales["player_std"][-1], 1)
+        self.assertGreater(scales["player_std"][-2], 0)
+        self.assertGreater(scales["player_std"][-3], 0)
+        # A future frame cannot change any earlier inactivity input.
+        records[0]["frames"]["players"][-1][0][xp] += 999
+        testing.write_export(self.directory / "changed", records)
+        pack([self.directory / "changed"], self.directory / "championFull.json", self.directory / "changed-packed")
+        changed = load_corpus(self.directory / "changed-packed", inactive=True)
+        np.testing.assert_array_equal(corpus.players[:3], changed.players[:3])
 
 
 class ViewTest(unittest.TestCase):

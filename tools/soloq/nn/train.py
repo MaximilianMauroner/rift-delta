@@ -37,7 +37,7 @@ import state_frames as sf  # noqa: E402
 import auxiliary  # noqa: E402
 from batches import collate, swap_sides  # noqa: E402
 from checks import run_checks  # noqa: E402
-from corpus import epoch_batches, fit_scales, load_corpus  # noqa: E402
+from corpus import epoch_batches, fit_scales, load_corpus, load_history  # noqa: E402
 from model import ModelConfig, TimelineModel, load_model, save_model  # noqa: E402
 from pack_shards import sha256_file  # noqa: E402
 from score import predict  # noqa: E402
@@ -107,6 +107,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--temporal-layers", type=int, default=4)
     parser.add_argument("--dropout", type=float, default=0.2)
     parser.add_argument("--v5-features", action="store_true", help="Feed the v5 model's input row into each frame token")
+    parser.add_argument("--history", type=Path, help="Pre-game player-history .npz from player_history.py")
+    parser.add_argument("--inactive", action="store_true", help="Add inactive and inactiveRun player columns")
     parser.add_argument("--aux-weight", type=float, default=0.0, help="Weight of each auxiliary loss; 0 trains no auxiliary heads")
     parser.add_argument("--label-smoothing", type=float, default=0.0, help="Train toward y * (1 - s) + s / 2 instead of y")
     parser.add_argument("--fit-fraction", type=float, default=1.0,
@@ -126,7 +128,9 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    corpus, frozen = load_corpus(Path(args.packed)), load_frozen(Path(args.frozen))
+    corpus, frozen = load_corpus(Path(args.packed), inactive=args.inactive), load_frozen(Path(args.frozen))
+    if args.history:
+        load_history(args.history, corpus)
     split = assign_splits(corpus.match_id, corpus.game_creation, corpus.platform_name, corpus.patch_name, frozen)
     if not args.partial:
         check_complete(split, corpus.frame_count, frozen)
@@ -142,7 +146,8 @@ def main(argv: list[str] | None = None) -> int:
         soul_width=corpus.soul.shape[1], champion_aware=args.variant == "aware", width=args.width, heads=args.heads,
         player_layers=args.player_layers, temporal_layers=args.temporal_layers, dropout=args.dropout,
         platforms=sizes["platforms"], patches=sizes["patches"], v5_features=corpus.v5.shape[1] if args.v5_features else 0,
-        auxiliary=args.aux_weight > 0,
+        auxiliary=args.aux_weight > 0, history_features=corpus.history.shape[2] if corpus.history is not None else 0,
+        inactive=args.inactive,
     )
     columns = tuple(corpus.manifest["fields"]["player"].index(name) for name in ("totalGold", "xp"))
     scopes = {f"{platform} {patch}": int(count) for (platform, patch), count in
@@ -207,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
         "matches": {"fit": len(fit), "earlyStop": len(stop)}, "fitScopes": scopes, "complete": not args.partial,
         "best": best, "evaluations": evaluations, "checks": checks, "seconds": round(time.time() - started),
     }
+    if args.history:
+        log["historySha256"] = sha256_file(args.history)
     (out_dir / "train-log.json").write_text(json.dumps(log, indent=2) + "\n", encoding="utf8")
     print(json.dumps({"out": str(out_dir), "best": best, "checks": checks["trained"], "seconds": log["seconds"]}))
     return 0

@@ -55,6 +55,8 @@ class ModelConfig:
     v5_features: int = 0
     # Zone, economy and objective heads on the frame states.
     auxiliary: bool = False
+    history_features: int = 0
+    inactive: bool = False
 
 
 class SwiGLU(nn.Module):
@@ -96,9 +98,12 @@ class TimelineModel(nn.Module):
         zeros = lambda count: np.zeros(count, dtype=np.float32)
         scales = scales or {"player_mean": zeros(config.player_width), "player_std": zeros(config.player_width) + 1,
                             "team_mean": zeros(config.team_width), "team_std": zeros(config.team_width) + 1,
-                            "v5_mean": zeros(config.v5_features), "v5_std": zeros(config.v5_features) + 1}
+                            "v5_mean": zeros(config.v5_features), "v5_std": zeros(config.v5_features) + 1,
+                            "history_mean": zeros(config.history_features), "history_std": zeros(config.history_features) + 1}
         if not config.v5_features:
             scales = {name: value for name, value in scales.items() if not name.startswith("v5_")}
+        if not config.history_features:
+            scales = {name: value for name, value in scales.items() if not name.startswith("history_")}
         for name, value in scales.items():
             self.register_buffer(name, torch.as_tensor(value, dtype=torch.float32))
         stats = np.zeros((config.champions, config.champion_stats), dtype=np.float32) if champion_stats is None else champion_stats
@@ -118,6 +123,8 @@ class TimelineModel(nn.Module):
             self.spell = nn.Embedding(config.spells, width, padding_idx=0)
             self.actor_champion = nn.Linear(width, width, bias=False)
             self.target_champion = nn.Linear(width, width, bias=False)
+        if config.history_features:
+            self.history_in = nn.Linear(config.history_features, width)
         self.draft = nn.Linear(SLOTS * width, width)
         if config.platforms:
             self.platform = nn.Embedding(config.platforms, width)
@@ -159,6 +166,8 @@ class TimelineModel(nn.Module):
             champion = batch["champion"]
             tokens = (tokens + self.champion(champion) + self.champion_stats_in(self.champion_stats[champion])
                       + self.keystone(batch["keystone"]) + self.spell(batch["spells"]).sum(dim=2))
+        if self.config.history_features:
+            tokens = tokens + self.history_in((batch["history"] - self.history_mean) / self.history_std)
         return tokens
 
     def frame_tokens(self, batch: dict[str, torch.Tensor], slots: torch.Tensor) -> torch.Tensor:
