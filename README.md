@@ -25,7 +25,7 @@ pnpm build
 pnpm ranking:baseline
 ```
 
-Use `pnpm verify --fresh` to bypass the verification cache. Run heavy checks one at a time through `heavy-check` on a shared coding VM.
+Use `pnpm verify --fresh` to bypass the verification cache. Run heavy checks one at a time on a shared coding VM.
 
 After approval for provider collection, use:
 

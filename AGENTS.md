@@ -1,3 +1,5 @@
 # Repository instructions
 
 Work locally with retained or fixture data. Provider collection, production activation, bucket changes, deployment and deletion require explicit authorization.
+
+Run `pnpm run verify` before you finish a change. The command runs `typecheck` and `lint` in parallel, then `node tools/dev/check-layout.mjs`. A clean checkout reuses the last pass from `.cache/verify`. Run `pnpm verify --fresh` to bypass the cache and rerun every check.

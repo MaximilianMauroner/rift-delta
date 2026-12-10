@@ -953,6 +953,7 @@ type ProductionIncrementalMetrics = {
   memoryCollections?: {
     afterInputRelease?: { heapUsedBytes: number; heapTotalBytes: number; rssBytes: number }
     afterReplayState?: { heapUsedBytes: number; heapTotalBytes: number; rssBytes: number }
+    afterScopedSnapshot?: { heapUsedBytes: number; heapTotalBytes: number; rssBytes: number }
   }
 }
 
