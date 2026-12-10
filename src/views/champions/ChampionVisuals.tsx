@@ -47,16 +47,19 @@ export function ChampionAvatar({
 
 /**
  * Win rate against 50% on the 35% to 65% axis. Solid blue or red only when
- * the whole 95% interval clears 50%; otherwise the plain interval.
+ * the whole 95% interval clears 50% and the row carries a verdict; `plain`
+ * draws the open interval for a row without one.
  */
 export function WhiskerTrack({
   winRate,
   wilson95,
   insufficient,
+  plain,
 }: {
   winRate: number | null
   wilson95: [number, number] | null
   insufficient?: boolean
+  plain?: boolean
 }) {
   if (winRate === null || !wilson95) return null
   return (
@@ -68,6 +71,7 @@ export function WhiskerTrack({
       min={RATE_AXIS.min}
       max={RATE_AXIS.max}
       thin={insufficient}
+      plain={plain}
       label={`Win rate ${formatPct(winRate)}, 95% interval ${formatInterval(wilson95)}. The line marks 50%.`}
     />
   )
@@ -80,10 +84,12 @@ export function WinRateWhisker({
   winRate,
   wilson95,
   insufficient,
+  plain,
 }: {
   winRate: number | null
   wilson95: [number, number] | null
   insufficient?: boolean
+  plain?: boolean
 }) {
   if (winRate === null || !wilson95) {
     return <span className="ch-not-enough">Not enough data</span>
@@ -95,7 +101,7 @@ export function WinRateWhisker({
         <span className="ch-wr-point" data-thin={insufficient || undefined}>{formatPct(winRate)}</span>
         <span className="ch-wr-ci" title="95% confidence interval">95% CI {formatInterval(wilson95)}</span>
       </div>
-      <WhiskerTrack winRate={winRate} wilson95={wilson95} insufficient={insufficient} />
+      <WhiskerTrack winRate={winRate} wilson95={wilson95} insufficient={insufficient} plain={plain} />
     </div>
   )
 }
@@ -145,19 +151,12 @@ export function DamageSplitBar({
 }
 
 /**
- * Blind-pick risk: the shrunken lane matchup spread and its 95% interval, the role's typical spread
- * when the role cannot separate champions, or why it is unresolved.
+ * Blind-pick risk: the shrunken lane matchup spread and its 95% interval, or why it is unresolved.
+ * In a role whose lane spread cannot yet separate champions, the value is muted and marked
+ * "not yet separable": shown, but not a basis for ranking.
  */
 export function BlindPickCell({ row, laneSpread }: { row: PublishedTierRow; laneSpread: PublishedRoleSummary['laneSpread'] }) {
   const bp = row.blindPick
-  if (bp.status === 'role-only' && laneSpread) {
-    return (
-      <span title={`The data cannot yet separate champions in this role, so no per-champion value is shown. The role's typical lane spread is ${formatPp(laneSpread.faced.typical)}, 95% interval ${formatPpRange(laneSpread.faced.typical95)}.`}>
-        <span className="text-muted">Role {formatPp(laneSpread.faced.typical)}</span>
-        <span className="ch-subline">not per champion</span>
-      </span>
-    )
-  }
   if (bp.status !== 'estimated' || bp.spread === null || bp.spread95 === null) {
     return (
       <span className="ch-not-enough" title={bp.unresolvedReason ?? undefined}>
@@ -166,9 +165,20 @@ export function BlindPickCell({ row, laneSpread }: { row: PublishedTierRow; lane
       </span>
     )
   }
+  const separable = laneSpread?.separatesChampions ?? false
+  const detail = `Lane matchup spread over the opponents it faced: ${formatPp(bp.spread)}, 95% interval ${formatPp(bp.spread95[0])} to ${formatPp(bp.spread95[1])}${bp.metaSpread !== null ? `. Weighted by opponent pick count instead: ${formatPp(bp.metaSpread)}` : ''}. ${bp.opponents} lane opponents, ${formatPct(bp.coverage, 0)} of lane games.`
+  if (!separable) {
+    return (
+      <div className="ch-bp" data-separable="false" title={`${detail} The data cannot yet separate champions in this role${laneSpread ? `; its typical lane spread is ${formatPp(laneSpread.faced.typical)}` : ''}, so the table does not rank by this value.`}>
+        <span className="ch-bp-value">{formatPp(bp.spread)}</span>
+        <span className="ch-subline">95% {formatPpRange(bp.spread95)}</span>
+        <span className="ch-subline">not yet separable</span>
+      </div>
+    )
+  }
   return (
-    <div title={`Lane matchup spread over the opponents it faced: ${formatPp(bp.spread)}, 95% interval ${formatPp(bp.spread95[0])} to ${formatPp(bp.spread95[1])}${bp.metaSpread !== null ? `. Weighted by opponent pick count instead: ${formatPp(bp.metaSpread)}` : ''}. ${bp.opponents} lane opponents, ${formatPct(bp.coverage, 0)} of lane games.`}>
-      <span className="font-semibold text-text">{formatPp(bp.spread)}</span>
+    <div className="ch-bp" data-separable="true" title={detail}>
+      <span className="ch-bp-value">{formatPp(bp.spread)}</span>
       <span className="ch-subline">95% {formatPpRange(bp.spread95)}</span>
     </div>
   )

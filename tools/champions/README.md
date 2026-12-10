@@ -35,7 +35,7 @@ To rebuild from an existing normalized dataset without a new archive scan, repla
 
 The converter groups repeated players with an opaque key: an HMAC-SHA256 of the provider account ID. The secret is in `data/secrets/champions-player-key`. The converter creates it on the first run, and Git ignores it. The key stays in the normalized dataset. The published files contain no key, hash or account ID. Keep the same secret between runs, because a new secret changes every key. To use another secret file, add `--player-key-secret <path>`. To skip player keys, add `--no-player-keys true`. Without keys, every game counts as a different player.
 
-Each build also runs the validation in `src/domains/champions/validation.ts` and writes the result to `meta.validation` in `index.json`. The page shows it under **Method check**. `--permutations` sets the number of permuted-outcome runs (default 10). `--rank-label` adds a rank label to the scope. Set it only when the collector recorded the rank at game time. The headline comes from the sampling frame in the archive metadata, not from the platform.
+Each build also runs the validation in `src/domains/champions/validation.ts` and writes the result to `meta.validation` in `index.json`. The page shows it under **Method check**. `--permutations` sets the number of permuted-outcome runs (default 99). A cross-role spread pair at p ≤ 0.05 after those runs gets more runs, up to 399 in total, before the spread-signal rule decides it. `--rank-label` adds a rank label to the scope. Set it only when the collector recorded the rank at game time. The headline comes from the sampling frame in the archive metadata, not from the platform.
 
 ## Interpret results
 

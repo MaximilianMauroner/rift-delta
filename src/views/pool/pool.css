@@ -254,6 +254,39 @@
   gap: 8px;
 }
 
+/* An unclear card leads with its best answer. The lean is plain muted text, quieter than any status plate. */
+.pool-lead {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pool-lead-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.pool-lead-value {
+  color: var(--text);
+  font-size: var(--type-base);
+  font-weight: 700;
+}
+
+.pool-lead-interval,
+.pool-lead-who {
+  color: var(--muted);
+  font-size: var(--type-xs);
+}
+
+.pool-lean {
+  color: var(--muted);
+  font-size: var(--type-xs);
+  font-style: italic;
+  font-weight: 400;
+}
+
 .pool-opponent-evidence {
   display: grid;
   gap: 2px;

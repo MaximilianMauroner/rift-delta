@@ -103,6 +103,11 @@ export interface CommonOpponent {
    * supported cells by the lower end of the shrunken interval, then cells below the threshold by games.
    */
   cells: PoolMatchupCell[]
+  /**
+   * Unclear opponents only: the sign of the best answer's shrunken estimate (cells[0]). It is a lean,
+   * not a verdict; null for every other status and for an estimate of exactly zero.
+   */
+  lean: 'good' | 'bad' | null
 }
 
 /** A champion outside the pool with a positive shrunken result against a gap opponent. */
@@ -227,12 +232,15 @@ export function buildPoolReport(
         .filter(cell => cell.otherRole === role && cell.otherChampionId === row.championId)
         .map(cell => cell.matchup)
         .sort((a, b) => compareMatchupCells(a, b, coverageRule))
+      const status = coverageStatus(opponentCells, coverageRule)
+      const best = opponentCells[0]
       return {
         championId: row.championId,
         pickShare: row.pickShare,
-        status: coverageStatus(opponentCells, coverageRule),
+        status,
         supportedPoolChampions: entry?.supportedPoolChampions ?? 0,
         cells: opponentCells,
+        lean: status === 'unclear' && best?.supported ? leanOf(best.shrunkAssociation) : null,
       }
     })
 
@@ -364,6 +372,8 @@ function compareMatchupCells(a: PoolMatchupCell, b: PoolMatchupCell, rule: Cover
   if (a.supported !== b.supported) return a.supported ? -1 : 1
   return b.distinctGames - a.distinctGames || a.poolChampionId - b.poolChampionId
 }
+
+const leanOf = (estimate: number) => (estimate > 0 ? 'good' as const : estimate < 0 ? 'bad' as const : null)
 
 function coverageStatus(cells: readonly PoolMatchupCell[], rule: CoverageRule): OpponentCoverageStatus {
   if (cells.length === 0) return 'unknown'

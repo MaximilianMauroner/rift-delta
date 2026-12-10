@@ -1,16 +1,23 @@
-import { verdictFor, type Verdict } from '../../shared/verdict'
-import type { PublishedSupportedCell } from '../../domains/champions/published'
+import type { Verdict } from '../../shared/verdict'
+import type { PublishedSupportedCell, PublishedTierRow } from '../../domains/champions/published'
 
 /**
  * The one place that decides whether a champion number is clear.
  *
- * A win rate is clear when its 95% interval, widened for repeated players,
- * excludes 50%. A matchup or synergy cell is clear when its shrunken 95%
- * interval excludes zero, which the publisher records as `evidence`. Nothing
- * here reads a point estimate.
+ * A champion's win rate is clear when the publisher's test against 50% passes
+ * Benjamini-Hochberg control over every supported row (`versusHalf`). A row
+ * whose interval clears 50% but fails that control is not clear. A matchup or
+ * synergy cell is clear when its shrunken 95% interval excludes zero, which the
+ * publisher records as `evidence`. Nothing here reads a point estimate.
  */
-export function rateVerdict(wilson95: readonly [number, number] | null, enough: boolean): Verdict {
-  return verdictFor(wilson95, 0.5, enough)
+export function tierVerdict(row: Pick<PublishedTierRow, 'supported' | 'versusHalf'>): Verdict {
+  if (!row.supported || !row.versusHalf) return 'thin'
+  return row.versusHalf.verdict === 'above' ? 'edge' : row.versusHalf.verdict === 'below' ? 'loss' : 'close'
+}
+
+/** The interval clears 50% on its own, whatever the correction says. */
+export function clearsHalf(wilson95: readonly [number, number] | null): boolean {
+  return wilson95 !== null && (wilson95[0] > 0.5 || wilson95[1] < 0.5)
 }
 
 const PAIR_VERDICT: Record<PublishedSupportedCell['evidence'], Verdict> = {

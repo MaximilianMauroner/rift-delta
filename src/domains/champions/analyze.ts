@@ -27,6 +27,7 @@ import { matchupSpreads, SPREAD_MIN_CELLS, SPREAD_MIN_COVERAGE, type SpreadEstim
 import { differenceInterval, durationContrasts, durationVerdicts, DURATION_FDR } from './internal/duration.ts'
 
 export type { MatchTable } from './internal/inference.ts'
+export { halfTests } from './internal/statistics.ts'
 
 const keyOf = (role: Role, championId: number) => `${role}:${championId}`
 
@@ -421,7 +422,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
     }
 
     const contrasts = durationContrasts(table, analysis.durationWindows, inference.playerCorrelation)
-    const { qValues, verdicts } = durationVerdicts(contrasts, analysis.minCellGames)
+    const { qValues, verdicts, half } = durationVerdicts(contrasts, analysis.minCellGames)
     const durationByKey = new Map<string, DurationResult>()
     contrasts.forEach((c, i) => {
       const window = analysis.durationWindows[c.window]!
@@ -439,6 +440,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
         pValue: c.pValue,
         qValue: qValues[i]!,
         verdict: verdicts[i]!,
+        versusHalf: half[i]!,
       })
     })
     // durationContrasts covers every champion-role of the table in every window.
@@ -489,7 +491,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
         shrinkage: `Hierarchical normal model, one per relation and unordered role pair; each unordered champion pair counts once. The association d has sampling variance v = e(1-e)/n × design effect. The baseline is fitted on the same games, and the cell's games make up the share h = n/n_focal + n/n_other of its two marginal rows, so the residual variance is (1-h)·v. True associations are N(0, τ²). τ has a uniform prior on 0-${Math.round(PRIOR_SD_MAX * 100)} pp, and its grid posterior comes from pairs with ≥${priorMinGames} games. Each cell's posterior averages N(B·d, B·V), with V = (1-h)·v and B = τ²/(τ²+V), over that τ posterior, so uncertainty about τ widens the intervals. "Clear" means the central 95% posterior interval excludes zero.`,
         clustering: 'Repeated players: a keyed hash of the provider account groups games locally and is never emitted. The pooled intra-player correlation ρ uses a moment estimator across champion-role rows.',
         matchupSpread: `Blind-pick risk is the spread (SD) of true lane-matchup results over the opponents this champion met at least ${analysis.minCellGames} times. The page weighs each opponent by how often this champion met it (the faced mix, so counter-picks count at their real rate); the meta mix, which weighs each opponent by its pick count, is shown next to it. For each champion, Q − N removes sampling noise from the weighted variance Q of the cell results. N adds up each cell's binomial variance × player design effect × (1 − its share of the opponent's games). Across the champions of one role, true spreads follow a gamma distribution fitted from all of them. Each champion's spread is shrunk toward that distribution, and its 95% interval is the central posterior interval (2.5% to 97.5%). Rank by the shrunken estimate. Unresolved below ${SPREAD_MIN_CELLS} opponents or ${Math.round(SPREAD_MIN_COVERAGE * 100)}% game coverage.`,
-        duration: `Win rate by completed game length (minimum inclusive, maximum exclusive), with 95% intervals widened for repeated players. Each bucket is compared with the champion's own win rate over all its games, using a player-clustered test. Benjamini-Hochberg control holds the expected share of false verdicts at ${Math.round(DURATION_FDR * 100)}% over all ${contrasts.length.toLocaleString('en-US')} published buckets; only buckets that pass and have at least ${analysis.minCellGames} games get a verdict.`,
+        duration: `Win rate by completed game length (minimum inclusive, maximum exclusive), with 95% intervals widened for repeated players. Each bucket is compared with the champion's own win rate over all its games, using a player-clustered test. Benjamini-Hochberg control holds the expected share of false verdicts at ${Math.round(DURATION_FDR * 100)}% over all ${contrasts.length.toLocaleString('en-US')} published buckets; only buckets that pass and have at least ${analysis.minCellGames} games get a verdict. Each bucket's own rate is also tested against 50% at its player-clustered effective games, under the same Benjamini-Hochberg control over all buckets and the same game minimum.`,
         presence: coverage.gamesWithBans
           ? `Pick rate is the share of games where the champion was picked in any role. Ban rate is the share where either team banned it. Presence is the share where it was picked or banned, over the ${coverage.gamesWithBans.toLocaleString('en-US')} games with ban lists.`
           : 'Presence is the share of games where the champion was picked in any role. The records carry no ban lists.',
