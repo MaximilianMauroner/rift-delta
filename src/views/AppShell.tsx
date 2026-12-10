@@ -7,12 +7,14 @@ import {
 } from '../browser/rankings/usePublicArtifacts'
 import { compatibleMatchEvents } from '../domains/rankings/read'
 import type { PublicMatchHistorySeriesRef } from '../domains/rankings/types'
+import type { Role } from '../domains/champions/types'
 import { DataState } from '../components/ui'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { LoadingState, type PageLayout } from '../components/ui/loading'
 import { preloadView } from './rankings/routeLoading'
+import { ChampionSearch } from './ChampionSearch'
 import { MODE_TITLES, MODES, PAGE_LAYOUTS, SOLOQ_PAGES, sectionOf, type Mode } from './shellConfig'
 
 export function SkipLink({ onActivate }: { onActivate?: () => void }) {
@@ -112,6 +114,7 @@ export function AppNavigation({
   onSearch,
   searchRef,
   onIntent,
+  championRole,
 }: {
   mode: Mode | 'lab'
   scope: string
@@ -120,6 +123,7 @@ export function AppNavigation({
   onSearch?: (value: string) => void
   searchRef?: RefObject<HTMLInputElement | null>
   onIntent?: (mode: Mode) => void
+  championRole?: Role
 }) {
   const ownRef = useRef<HTMLInputElement | null>(null)
   const inputRef = searchRef ?? ownRef
@@ -197,7 +201,7 @@ export function AppNavigation({
         onChange={(event) => onSearch(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Escape') closeSearch() }} />
     </label>
-  ) : <Button variant="ghost" className="app-search-button" onClick={openSearch}><Search aria-hidden="true" /><span>Find a team</span></Button>
+  ) : <Button variant="ghost" className="app-search-button" onClick={openSearch}><Search aria-hidden="true" /><span>{mode === 'players' ? 'Find a player or team' : 'Find a team'}</span></Button>
 
   return (
     <>
@@ -209,7 +213,7 @@ export function AppNavigation({
           <a href="/lab" aria-current={section === 'lab' ? 'true' : undefined}>Lab</a>
         </nav>
         {pages.length > 0 ? <nav className="bug-pages" aria-label={pagesLabel}>{pageLinks}</nav> : null}
-        {section === 'esports' ? (
+        {section === 'soloq' && mode !== 'lab' ? <ChampionSearch key={mode} mode={mode} role={championRole} /> : section === 'esports' ? (
           <div className="bug-find">
             <span className="bug-find-wide">{!searchOpen ? searchControl : null}</span>
             <Button variant="ghost" size="icon" className="bug-find-narrow" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>

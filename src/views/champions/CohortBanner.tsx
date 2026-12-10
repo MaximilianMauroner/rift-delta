@@ -50,20 +50,29 @@ function RankCheckLine({ meta }: { meta: PublishedCohortMeta }) {
   )
 }
 
-/** The validation report: permuted outcomes, a time split, the map side and repeated players. */
+/**
+ * The validation report: two or three plain lines up front, and every number behind a Details
+ * toggle (permuted outcomes, the spread tests, the time split, the map side, repeated players).
+ */
 function MethodCheck({ meta }: { meta: PublishedCohortMeta }) {
   const v = meta.validation
   if (!v) return null
   return (
-    <details className="ch-methods-disclosure">
-      <summary>Method check: permuted outcomes, time split, map side, repeated players</summary>
-      <ul className="ch-method-check ch-num">
-        {v.summary.map(line => <li key={line}>{line}</li>)}
+    <section className="ch-method-check-panel" aria-labelledby="ch-method-check-title">
+      <h3 id="ch-method-check-title" className="ch-method-check-title">Method check</h3>
+      <ul className="ch-method-plain">
+        {v.plain.map(line => <li key={line}>{line}</li>)}
       </ul>
-      <p className="ch-exclusion-line">
-        Seed {v.seed}. {v.nullSimulation.description} {v.timeSplit.description}
-      </p>
-    </details>
+      <details className="ch-methods-disclosure">
+        <summary>Details: every check and number</summary>
+        <ul className="ch-method-check ch-num">
+          {v.summary.map(line => <li key={line}>{line}</li>)}
+        </ul>
+        <p className="ch-exclusion-line">
+          Seed {v.seed}. {v.nullSimulation.description} {v.timeSplit.description}
+        </p>
+      </details>
+    </section>
   )
 }
 

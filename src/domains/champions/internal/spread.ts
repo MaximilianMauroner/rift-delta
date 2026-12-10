@@ -34,7 +34,13 @@ export interface SpreadOptions {
   minCellGames: number
   minCells: number
   minCoverage: number
+  /** Fit only these role pairs (keys from spreadPairKey); every pair when omitted. */
+  pairs?: ReadonlySet<string>
+  /** Fit only these weightings; both when omitted. */
+  weightings?: readonly SpreadWeighting[]
 }
+
+export const spreadPairKey = (role: Role, otherRole: Role) => `${role}|${otherRole}`
 
 /** Moments of the weighted spread statistic for one champion, one enemy role and one weighting. */
 export interface SpreadMoments {
@@ -309,9 +315,10 @@ export function matchupSpreads(counted: CountedTable, inference: TableInference,
   const groups: SpreadGroup[] = []
   for (const role of ROLES) {
     for (const otherRole of ROLES) {
+      if (options.pairs && !options.pairs.has(spreadPairKey(role, otherRole))) continue
       const members = spreads.filter(s => s.status === 'estimated' && rows[s.focal]!.role === role && s.otherRole === otherRole)
       if (!members.length) continue
-      for (const weighting of ['faced', 'meta'] as const) {
+      for (const weighting of options.weightings ?? ['faced', 'meta'] as const) {
         const observations = members.map(s => moments.get(`${s.focal}|${s.otherRole}`)![weighting])
         const fit = fitSpreadPopulation(observations)
         members.forEach((s, i) => {

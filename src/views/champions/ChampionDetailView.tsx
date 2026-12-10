@@ -21,7 +21,7 @@ import { championsHashFor } from '../../browser/champions/navigation'
 import { ChampionAvatar, DamageSplitBar } from './ChampionVisuals'
 import { RATE_AXIS, formatInt, formatInterval, formatPct, formatPp, formatPpRange, formatSignedPp, formatSignedPpInterval } from './format'
 import { clearExtremes } from './ranking'
-import { pairVerdict, rateVerdict } from './verdict'
+import { clearsHalf, pairVerdict, tierVerdict } from './verdict'
 import type { Verdict } from '../../shared/verdict'
 
 type MatchupScope = 'lane' | 'cross' | 'all'
@@ -446,17 +446,18 @@ export function ChampionDetailView({
   const bp = summary.blindPick
   const bpInterval = bp.status === 'estimated' && bp.spread !== null ? bp.spread95 : null
   const laneSpread = index.roles.find(r => r.role === activeRole)?.laneSpread ?? null
+  const separable = laneSpread?.separatesChampions ?? false
   // The lane row always shows; a row against another enemy role shows only when its role pair passes the shuffled-run test.
   const spreadRoles = ROLES.filter(otherRole => otherRole === activeRole || roleDetail.matchupSpread.some(w => w.otherRole === otherRole))
   const hiddenCrossRoles = (index.meta.validation?.spreadSignal ?? [])
     .filter(s => s.role === activeRole && s.otherRole !== activeRole && !s.separates)
     .map(s => s.otherRole)
-  const roleOnly = bp.status === 'role-only' && laneSpread !== null
   const minCellGames = index.meta.thresholds.minCellGames
   const validation = index.meta.validation
   const perGame = roleDetail.damage?.meanGameShares ?? null
   const minRoleGames = index.meta.thresholds.minRoleGames
-  const verdict = rateVerdict(summary.wilson95, summary.supported)
+  const verdict = tierVerdict(summary)
+  const testedRows = index.tierRows.filter(row => row.supported).length
 
   return (
     <div className="ch-detail">
@@ -470,7 +471,7 @@ export function ChampionDetailView({
             {!summary.supported ? <span className="md-verdict" data-verdict="thin">Low sample (&lt;{minRoleGames} games)</span> : null}
           </>
         }
-        say={<><b>{HEADLINE[verdict]}</b>{DETAIL[verdict](minRoleGames)}</>}
+        say={<><b>{HEADLINE[verdict]}</b>{verdictDetail(verdict, { minRoleGames, testedRows, clears: clearsHalf(summary.wilson95) })}</>}
         rail={
           <>
             <RailStat
@@ -486,10 +487,12 @@ export function ChampionDetailView({
               value={formatInt(summary.distinctGames)}
               label={<>games, {formatPct(summary.pickShare)} of {ROLE_LABELS[activeRole]} picks; {formatPct(summary.presence)} presence{summary.banRate !== null ? ` (picked in any role or banned; ${formatPct(summary.banRate)} banned)` : ' (picked in any role)'}</>}
             />
-            {roleOnly ? (
+            {laneSpread && !separable ? (
               <RailStat
                 value={formatPp(laneSpread.faced.typical)}
-                label={<>typical lane spread in {ROLE_LABELS[activeRole]} (95% {formatPpRange(laneSpread.faced.typical95)}). The data cannot yet separate champions in this role, so there is no blind-pick value for {champ.name}.</>}
+                label={<>typical lane spread in {ROLE_LABELS[activeRole]} (95% {formatPpRange(laneSpread.faced.typical95)}). {bpInterval
+                  ? <>{champ.name}: {formatPp(bp.spread)}, 95% {formatPpRange(bpInterval)}, <i>not yet separable</i>: the data cannot yet tell champions in this role apart.</>
+                  : <>{champ.name}: {bp.unresolvedReason ?? 'not enough lane evidence'}.</>}</>}
               />
             ) : (
               <RailStat
@@ -572,6 +575,8 @@ export function ChampionDetailView({
                 {spreadRoles.map(otherRole => {
                   const row = roleDetail.matchupSpread.find(w => w.otherRole === otherRole)
                   const faced = row?.status === 'estimated' ? row.faced : null
+                  // Cross-role rows exist only for pairs that pass; the lane row follows its role.
+                  const rowSeparable = otherRole !== activeRole || separable
                   return (
                     <TableRow key={otherRole}>
                       <TableCell className="font-semibold text-text">
@@ -583,17 +588,13 @@ export function ChampionDetailView({
                         <span className="ch-subline">{row ? formatPct(row.coverage, 0) : '0%'} of games</span>
                       </TableCell>
                       <TableCell className="ch-num-cell">
-                        {row?.status === 'role-only' && laneSpread ? (
-                          <span className="ch-not-enough">
-                            Not per champion
-                            <span className="ch-subline">role typical {formatPp(laneSpread.faced.typical)}</span>
-                          </span>
-                        ) : faced ? (
-                          <>
-                            <span className="font-semibold text-text">{formatPp(faced.spread)}</span>
+                        {faced ? (
+                          <span className="ch-bp" data-separable={rowSeparable}>
+                            <span className="ch-bp-value">{formatPp(faced.spread)}</span>
                             <span className="ch-subline">95% {formatPpRange(faced.spread95)}</span>
                             {row?.meta ? <span className="ch-subline" title="The same opponents weighted by how often they are picked in their role">by pick rate {formatPp(row.meta.spread)}</span> : null}
-                          </>
+                            {!rowSeparable && laneSpread ? <span className="ch-subline">not yet separable; role typical {formatPp(laneSpread.faced.typical)}</span> : null}
+                          </span>
                         ) : (
                           <span className="ch-not-enough">
                             Unresolved
@@ -612,12 +613,12 @@ export function ChampionDetailView({
                 {laneSpread.separatesChampions ? <>
                   {bp.dataWeight !== null ? ` This champion's own games carry ${formatPct(bp.dataWeight, 0)} of its estimate; the rest comes from that role average.` : ''}
                   {laneSpread.rankCorrelation !== null ? ` Weighting opponents by pick rate instead of by games faced gives a rank correlation of ${laneSpread.rankCorrelation.toFixed(2)} with the faced order; the page uses the faced order.` : ''}
-                </> : ` The data cannot yet separate champions in ${ROLE_LABELS[activeRole]}: with match winners shuffled at random, the same method gives a typical spread about as large. So the lane row shows no value for this champion.`}
+                </> : ` The data cannot yet separate champions in ${ROLE_LABELS[activeRole]}: with match winners shuffled at random, the same method gives a typical spread about as large. So the lane row shows this champion's value, marked not yet separable, and the role's typical spread is the number to read.`}
               </p>
             ) : null}
             {hiddenCrossRoles.length > 0 ? (
               <p className="ch-section-say">
-                No row against {listRoles(hiddenCrossRoles)}. For {ROLE_LABELS[activeRole]} against {hiddenCrossRoles.length === 1 ? 'that role' : 'those roles'}, the typical spread is not above every run with shuffled match winners, so the data cannot yet separate champions there.
+                No row against {listRoles(hiddenCrossRoles)}. For {ROLE_LABELS[activeRole]} against {hiddenCrossRoles.length === 1 ? 'that role' : 'those roles'}, the typical spread does not clearly beat runs with shuffled match winners (the test allows at most a 5% chance of any false pass over all cross-role pairs), so the data cannot yet separate champions there.
               </p>
             ) : null}
             <KeyNote>{index.meta.methods.blindPick}</KeyNote>
@@ -697,6 +698,11 @@ export function ChampionDetailView({
                     {bucket.verdict ? (
                       <VerdictPlate verdict={bucket.verdict === 'above' ? 'edge' : 'loss'} words={{ edge: 'Above its average', loss: 'Below its average' }} />
                     ) : <span aria-hidden="true" />}
+                    {bucket.versusHalf.verdict ? (
+                      <span className="ch-duration-half" data-verdict={bucket.versusHalf.verdict} title={`Win rate against 50%: q = ${bucket.versusHalf.qValue.toFixed(3)} after correcting for every bucket on this site`}>
+                        {bucket.versusHalf.verdict === 'above' ? 'Above 50%' : 'Below 50%'}
+                      </span>
+                    ) : <span className="ch-duration-half" data-verdict="none">Not clear of 50%</span>}
                   </div>
                 )
               })}
@@ -704,6 +710,7 @@ export function ChampionDetailView({
             <p className="ch-section-say ch-num">
               The line in each bar is {champ.name}&rsquo;s own win rate over all its {ROLE_LABELS[activeRole]} games. A bucket gets a verdict only when it differs from that rate
               after correcting for the {formatInt(index.tierRows.length * index.meta.methods.durationWindows.length)} buckets on this site; the others show the rate and its interval without a verdict.
+              The last column says whether the bucket&rsquo;s own win rate is above or below 50%, with the same correction and intervals widened for repeated players.
             </p>
             <KeyNote>{index.meta.methods.duration}</KeyNote>
           </section>
@@ -720,9 +727,11 @@ const HEADLINE: Record<Verdict, string> = {
   thin: 'Not enough games for a verdict',
 }
 
-const DETAIL: Record<Verdict, (minRoleGames: number) => string> = {
-  edge: () => ', and the whole 95% interval sits above 50%.',
-  loss: () => ', and the whole 95% interval sits under 50%.',
-  close: () => ': the 95% interval, widened for repeated players, includes 50%.',
-  thin: (minRoleGames) => `: under ${minRoleGames} games in this role.`,
+function verdictDetail(verdict: Verdict, { minRoleGames, testedRows, clears }: { minRoleGames: number; testedRows: number; clears: boolean }): string {
+  const correction = `the ${formatInt(testedRows)} champions with ${minRoleGames} or more games on this site`
+  if (verdict === 'edge' || verdict === 'loss') return `, after correcting for ${correction}.`
+  if (verdict === 'thin') return `: under ${minRoleGames} games in this role.`
+  return clears
+    ? `: its 95% interval clears 50% on its own, but not after correcting for ${correction}.`
+    : ': the 95% interval, widened for repeated players, includes 50%.'
 }

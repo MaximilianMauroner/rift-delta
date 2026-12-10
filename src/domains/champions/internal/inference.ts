@@ -213,8 +213,6 @@ export interface CountedTable {
   redWins: number
   rows: RowCount[]
   cells: CellCount[]
-  /** Per enemy cell incidence, sorted by (cell, focal player): packed (cell * P + player) * 2 + won. */
-  enemyIncidence: Float64Array
   /** Multiplier P used in the packed incidence keys. */
   playerSpace: number
 }
@@ -333,20 +331,14 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
 
   // Focal-player cluster sizes per directed cell.
   const sortedCells = cellIncidence.sorted()
-  const enemyKeys = new GrowableFloat64()
   for (let k = 0; k < sortedCells.length;) {
     const group = Math.floor(sortedCells[k]! / 2)
     let n = 0
-    const start = k
     while (k < sortedCells.length && Math.floor(sortedCells[k]! / 2) === group) {
       n++
       k++
     }
-    const cell = cells[Math.floor(group / playerSpace)]!
-    cell.focalSumN2 += n * n
-    if (cell.relation === 'enemy') {
-      for (let m = start; m < k; m++) enemyKeys.push(sortedCells[m]!)
-    }
+    cells[Math.floor(group / playerSpace)]!.focalSumN2 += n * n
   }
 
   for (const [key, index] of cellIndex) {
@@ -359,7 +351,109 @@ export function countTable(table: MatchTable, options: CountOptions = {}): Count
     cells[index]!.reverse = reverse
   }
 
-  return { games, redWins, rows, cells, enemyIncidence: enemyKeys.data.slice(0, enemyKeys.length), playerSpace }
+  return { games, redWins, rows, cells, playerSpace }
+}
+
+/**
+ * Where every slot and every ordered slot pair of a table lands in its full count. Shuffled match
+ * winners change only the wins, so `recount` reuses this layout instead of rebuilding the rows,
+ * cells and player clusters on every validation run.
+ */
+export interface CountLayout {
+  counted: CountedTable
+  /** Per slot: row index, or -1 when the role is unknown. */
+  slotRow: Int32Array
+  /** Per slot: index of its (row, player) cluster, or -1. */
+  slotCluster: Int32Array
+  clusterRow: Int32Array
+  clusterGames: Float64Array
+  /** Per game, slot i and slot j at game * 100 + i * 10 + j: the directed cell, or -1. */
+  pairCell: Int32Array
+}
+
+export function countLayout(table: MatchTable): CountLayout {
+  const counted = countTable(table)
+  const rowIndex = new Map(counted.rows.map((row, index) => [ROLE_INDEX[row.role] * MAX_CHAMPION_ID + row.championId, index]))
+  const cellIndex = new Map(counted.cells.map((cell, index) => [((cell.relation === 'enemy' ? ENEMY : ALLY) * 1_048_576 + cell.focal) * 1_048_576 + cell.other, index]))
+  const slotRow = new Int32Array(table.games * 10).fill(-1)
+  const slotCluster = new Int32Array(table.games * 10).fill(-1)
+  const pairCell = new Int32Array(table.games * 100).fill(-1)
+  const clusterIndex = new Map<number, number>()
+  const clusterRow: number[] = []
+  const clusterGames: number[] = []
+  for (let g = 0; g < table.games; g++) {
+    const base = g * 10
+    for (let i = 0; i < 10; i++) {
+      const s = base + i
+      const r = table.role[s]!
+      if (r < 0) continue
+      const row = rowIndex.get(r * MAX_CHAMPION_ID + table.champion[s]!)!
+      const p = table.player[s]!
+      const key = row * counted.playerSpace + (p >= 0 ? p : table.players + s)
+      let cluster = clusterIndex.get(key)
+      if (cluster === undefined) {
+        cluster = clusterRow.length
+        clusterIndex.set(key, cluster)
+        clusterRow.push(row)
+        clusterGames.push(0)
+      }
+      clusterGames[cluster]!++
+      slotRow[s] = row
+      slotCluster[s] = cluster
+    }
+    for (let i = 0; i < 10; i++) {
+      const focal = slotRow[base + i]!
+      if (focal < 0) continue
+      for (let j = 0; j < 10; j++) {
+        const other = slotRow[base + j]!
+        if (i === j || other < 0) continue
+        const relation = table.team[base + i] === table.team[base + j] ? ALLY : ENEMY
+        pairCell[g * 100 + i * 10 + j] = cellIndex.get((relation * 1_048_576 + focal) * 1_048_576 + other)!
+      }
+    }
+  }
+  return { counted, slotRow, slotCluster, clusterRow: Int32Array.from(clusterRow), clusterGames: Float64Array.from(clusterGames), pairCell }
+}
+
+/** The full count of the layout's table with a replacement winner vector; equal to countTable(table, { winner }). */
+export function recount(table: MatchTable, layout: CountLayout, winner: Uint8Array): CountedTable {
+  const { counted, slotRow, slotCluster, clusterRow, clusterGames, pairCell } = layout
+  const rowWins = new Float64Array(counted.rows.length)
+  const clusterWins = new Float64Array(clusterRow.length)
+  const cellWins = new Float64Array(counted.cells.length)
+  const slotWon = new Uint8Array(10)
+  let redWins = 0
+  for (let g = 0; g < table.games; g++) {
+    redWins += winner[g]!
+    const base = g * 10
+    for (let i = 0; i < 10; i++) {
+      const s = base + i
+      const row = slotRow[s]!
+      if (row < 0) continue
+      const won = table.team[s] === winner[g] ? 1 : 0
+      slotWon[i] = won
+      rowWins[row]! += won
+      clusterWins[slotCluster[s]!]! += won
+    }
+    for (let k = 0; k < 100; k++) {
+      const cell = pairCell[g * 100 + k]!
+      if (cell >= 0) cellWins[cell]! += slotWon[Math.floor(k / 10)]!
+    }
+  }
+  const sumW2 = new Float64Array(counted.rows.length)
+  const sumNW = new Float64Array(counted.rows.length)
+  for (let c = 0; c < clusterRow.length; c++) {
+    const w = clusterWins[c]!
+    sumW2[clusterRow[c]!]! += w * w
+    sumNW[clusterRow[c]!]! += clusterGames[c]! * w
+  }
+  return {
+    games: counted.games,
+    redWins,
+    rows: counted.rows.map((row, index) => ({ ...row, wins: rowWins[index]!, sumW2: sumW2[index]!, sumNW: sumNW[index]! })),
+    cells: counted.cells.map((cell, index) => ({ ...cell, wins: cellWins[index]! })),
+    playerSpace: counted.playerSpace,
+  }
 }
 
 // ---------------------------------------------------------------------------

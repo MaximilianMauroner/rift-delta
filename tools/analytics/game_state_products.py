@@ -406,10 +406,13 @@ def champion_scaling(frames: FrameView, crossfit: dict) -> dict:
         "method": {
             "estimand": f"Win probability for the champion's team when a state model without champion stat totals "
                         f"gives 50%, by minute. Shape: that probability at minute {SHAPE_TO} minus at minute {SHAPE_FROM}.",
-            "evenState": "Even means equal gold (total and spread across roles), XP and levels, kills, objectives and "
-                         "structures, vision and map position, the same players dead for the same time, and the same "
-                         "active buffs. Champion stat totals (attack damage, ability power, armor, magic resist, health, "
-                         "ability haste) are left out of this model so they do not absorb the champion's own strength.",
+            "evenState": "Even means the state model gives the champion's team 50%. The model reads gold (total and "
+                         "spread across roles), XP and levels, kills, objectives and structures, vision and map "
+                         "position, who is dead and for how long, and active buffs, so a 50% game is usually close on "
+                         "all of them, but one lead can also offset another. Champion stat totals (attack damage, "
+                         "ability power, armor, magic resist, health, ability haste) are left out of this model so they "
+                         "do not absorb the champion's own strength. The curve is a model estimate: a check on close "
+                         "games alone can give a smaller change.",
             "model": "logistic offset on logit(V) with a champion level plus zero-sum, smoothness-penalized minute "
                      "deviations (knots " + ", ".join(str(int(k)) for k in KNOTS) + ") shrunk toward the level",
             "interval": f"player-clustered bootstrap, {CHAMPION_REPLICATES} replicates (each replicate refit to "
@@ -794,14 +797,23 @@ def objective_value(frames: FrameView, elder_term: dict) -> dict:
     }
 
 
+def versus_v(gap: float) -> str:
+    """A result-minus-V gap in words, such as "0.7 pp less often"."""
+    return f"{abs(gap) * 100:.1f} pp {'more' if gap > 0 else 'less'} often"
+
+
 def buff_note(elder_term: dict) -> str:
     """What V knows about buffs, as the trees and the Elder term actually use them."""
     base = ("V sees who is dead and for how long, how many players hold the Baron buff, which team owns the Dragon "
             "Soul and, with a small effect, whether a team holds the Herald eye. ")
     if elder_term["works"]:
+        held = elder_term["heldOutWith"]
+        worst = max(abs(held["low"]), abs(held["high"])) * 100
         elder = ("Elder enters V through one extra term outside the trees, because too few frames hold Elder for the "
-                 "trees to use it; on matches before the test split, V with that term is right on average while a "
-                 "team holds Elder. ")
+                 "trees to use it. On matches before the test split, the team holding Elder won "
+                 f"{versus_v(held['estimate'])} than V with that term predicted (95% interval: "
+                 f"{versus_v(held['low'])} to {versus_v(held['high'])}). That shows no clear average error, but V "
+                 f"can still be off by up to {worst:.1f} pp. ")
     else:
         direction = "low" if elder_term["heldOutWith"]["estimate"] > 0 else "high"
         elder = ("Elder enters V through one extra term outside the trees, because too few frames hold Elder for the "

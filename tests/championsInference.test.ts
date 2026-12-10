@@ -7,23 +7,34 @@ import { gzipSync } from 'node:zlib'
 import { analyzeChampions } from '../src/domains/champions/analyze.ts'
 import {
   clusteredRate,
+  countLayout,
   countTable,
   createMatchTableBuilder,
   fitPriorSd,
   inferTable,
   isCanonical,
   pooledPlayerCorrelation,
+  recount,
   seededRandom,
   shrink,
+  wilsonInterval,
   type RowCount,
 } from '../src/domains/champions/internal/inference.ts'
 import { matchupSpreads } from '../src/domains/champions/internal/spread.ts'
-import { SPREAD_SIGNAL_MIN_RUNS, spreadPairKey, spreadSignal } from '../src/domains/champions/validation.ts'
+import {
+  SPREAD_SIGNAL_EXTENDED_RUNS,
+  SPREAD_SIGNAL_RUNS,
+  spreadPairKey,
+  spreadSignal,
+  spreadSignalExtensions,
+} from '../src/domains/champions/validation.ts'
 import { buildPublishedArtifacts } from '../tools/champions/publish.ts'
-import { benjaminiHochberg, durationContrasts, durationVerdicts } from '../src/domains/champions/internal/duration.ts'
+import { durationContrasts, durationVerdicts } from '../src/domains/champions/internal/duration.ts'
+import { benjaminiHochberg, halfPValue, halfTests } from '../src/domains/champions/internal/statistics.ts'
 import type { PublishedTierRow, PublishedValidation } from '../src/domains/champions/published.ts'
 import type { ChampionDataset, ChampionMatch, Participant, Role } from '../src/domains/champions/types.ts'
 import { sortTierRows } from '../src/views/champions/ranking.ts'
+import { tierVerdict } from '../src/views/champions/verdict.ts'
 import { demoDataset } from '../tools/champions/demo.ts'
 import { loadSamplingFrame } from '../tools/champions/sampling-frame.ts'
 
@@ -336,15 +347,49 @@ test('duration contrasts find a real bucket effect and stay quiet under permuted
   }
   const table = builder.finish()
   const contrasts = durationContrasts(table, windows, 0)
-  const { verdicts } = durationVerdicts(contrasts, 20)
-  const top = contrasts.flatMap((c, i) => (c.role === 'TOP' && c.championId === 1 ? [{ c, verdict: verdicts[i] }] : []))
+  const { verdicts, half } = durationVerdicts(contrasts, 20)
+  const top = contrasts.flatMap((c, i) => (c.role === 'TOP' && c.championId === 1 ? [{ c, verdict: verdicts[i], half: half[i]!.verdict }] : []))
   assert.deepEqual(top.map(t => t.verdict), ['below', 'above'])
+  assert.deepEqual(top.map(t => t.half), ['below', 'above'], 'the bucket rates are also clear of 50%')
   const winner = table.winner.slice()
   for (let i = winner.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1))
     ;[winner[i], winner[j]] = [winner[j]!, winner[i]!]
   }
-  assert.equal(durationVerdicts(durationContrasts(table, windows, 0, winner), 20).verdicts.filter(v => v !== null).length, 0)
+  const permuted = durationVerdicts(durationContrasts(table, windows, 0, winner), 20)
+  assert.equal(permuted.verdicts.filter(v => v !== null).length, 0)
+  assert.equal(permuted.half.filter(h => h.verdict !== null).length, 0)
+})
+
+test('the 50% test is the one the Wilson interval inverts, and Benjamini-Hochberg removes verdicts that only clear 50% alone', () => {
+  for (const [winRate, games] of [[0.55, 400], [0.549, 400], [0.45, 300], [0.5, 100], [0.6, 30]] as const) {
+    const [lo, hi] = wilsonInterval(winRate, games)
+    assert.equal(halfPValue(winRate, games) < 0.05, lo > 0.5 || hi < 0.5, `${winRate} over ${games} games`)
+  }
+  const alone = halfTests([{ winRate: 0.55, effectiveGames: 400, eligible: true }], 0.05)
+  assert.equal(alone[0]!.verdict, 'above', 'p = 0.046 passes on its own')
+  const amongMany = halfTests([
+    { winRate: 0.55, effectiveGames: 400, eligible: true },
+    ...Array.from({ length: 19 }, () => ({ winRate: 0.5, effectiveGames: 400, eligible: true })),
+  ], 0.05)
+  assert.ok(amongMany[0]!.qValue > 0.05)
+  assert.equal(amongMany[0]!.verdict, null, 'the same row fails among 20 tested rows')
+  assert.equal(halfTests([{ winRate: 0.9, effectiveGames: 400, eligible: false }], 0.05)[0]!.verdict, null, 'a row with too few games gets no verdict')
+})
+
+test('tier rows carry a 50% verdict only when supported and only after Benjamini-Hochberg over the supported rows', () => {
+  const analysis = analyzeChampions(dataset(simulatedMatches(300, g => `player-${g}`, g => g % 10 < 7)))
+  const { index } = buildPublishedArtifacts({ analysis, champions: {}, caveat: '', samplingFrame: null, minRoleGames: 150, validation: null, generatedAt: '2026-12-09T00:00:00.000Z' })
+  const supported = index.tierRows.filter(r => r.supported)
+  assert.ok(supported.length >= 1)
+  assert.ok(index.tierRows.every(r => (r.versusHalf === null) === !r.supported), 'unsupported rows are not tested')
+  const top = index.tierRows.find(r => r.role === 'TOP' && r.championId === 1)!
+  assert.equal(top.versusHalf!.verdict, 'above')
+  assert.equal(tierVerdict(top), 'edge')
+  assert.equal(tierVerdict({ ...top, versusHalf: { ...top.versusHalf!, verdict: null } }), 'close', 'a row that fails the correction reads as too close to call')
+  assert.equal(tierVerdict({ ...top, supported: false, versusHalf: null }), 'thin')
+  assert.match(index.meta.methods.winRate, new RegExp(`over all ${supported.length} such rows`))
+  assert.doesNotMatch(index.meta.methods.winRate, /sign claim|wrong sign/)
 })
 
 test('clustered win-rate intervals widen with repeated players and match Wilson for distinct players', () => {
@@ -425,6 +470,7 @@ function tierRow(championId: number, spread: number | null, upper: number | null
   return {
     role: 'TOP', championId, distinctGames: 100, wins: 50, winRate: 0.5, wilson95: [0.4, 0.6], naiveWilson95: [0.4, 0.6],
     designEffect: 1, effectiveGames: 100, pickShare: 0.1, pickRate: 0.1, banRate: 0.05, presence: 0.15, supported: true,
+    versusHalf: { pValue: 1, qValue: 1, verdict: null },
     blindPick: {
       estimand: 'lane-matchup-spread', weighting: 'faced', status, spread, spread95: spread === null ? null : [0, upper!],
       metaSpread: spread, metaSpread95: spread === null ? null : [0, upper!], dataWeight: spread === null ? null : 0.3,
@@ -478,30 +524,79 @@ test('sampling frame comes from collector metadata, not from the platform name',
   assert.doesNotMatch(unknown.frame.label, /Master/)
 })
 
-test('a role pair separates champions only when its typical spread beats every one of enough shuffled runs', () => {
+test('the spread signal uses the exact permutation p at 5% over each family of role pairs', () => {
+  const lanes = ROLES.map(role => spreadPairKey(role, role))
+  const cross = ROLES.flatMap(role => ROLES.filter(other => other !== role).map(other => spreadPairKey(role, other)))
   const MID = spreadPairKey('MIDDLE', 'MIDDLE')
-  const TOP = spreadPairKey('TOP', 'TOP')
+  const TOP_JUNGLE = spreadPairKey('TOP', 'JUNGLE')
   const BOT_TOP = spreadPairKey('BOTTOM', 'TOP')
-  const runs = (count: number, typical: number) => Array.from({ length: count }, (_, i) => new Map([[MID, typical - i * 1e-5], [TOP, 0.009], [BOT_TOP, 0.012]]))
-  const observed = new Map([[MID, 0.018], [TOP, 0.009], [BOT_TOP, 0.011]])
-  const find = (signals: ReturnType<typeof spreadSignal>, role: Role, otherRole: Role) => signals.find(s => s.role === role && s.otherRole === otherRole)
-  const signal = spreadSignal(observed, runs(SPREAD_SIGNAL_MIN_RUNS, 0.013))
-  assert.deepEqual(signal.map(s => spreadPairKey(s.role, s.otherRole)), [TOP, MID, BOT_TOP], 'one entry per fitted pair, in role then enemy-role order')
-  assert.equal(find(signal, 'MIDDLE', 'MIDDLE')!.separates, true)
-  assert.equal(find(signal, 'MIDDLE', 'MIDDLE')!.runs, SPREAD_SIGNAL_MIN_RUNS)
-  assert.equal(find(signal, 'MIDDLE', 'MIDDLE')!.nullTypicalMax, 0.013)
-  assert.equal(find(signal, 'MIDDLE', 'MIDDLE')!.runsAtOrAbove, 0)
-  assert.equal(find(signal, 'TOP', 'TOP')!.runsAtOrAbove, SPREAD_SIGNAL_MIN_RUNS)
-  assert.equal(find(signal, 'TOP', 'TOP')!.separates, false, 'a tie with the largest shuffled run does not pass')
-  assert.equal(find(signal, 'BOTTOM', 'TOP')!.separates, false, 'a cross-role pair takes the same test')
-  assert.equal(find(signal, 'JUNGLE', 'JUNGLE'), undefined, 'a pair without a real fit has no entry')
-  const few = spreadSignal(observed, runs(SPREAD_SIGNAL_MIN_RUNS - 1, 0.013))
-  assert.equal(find(few, 'MIDDLE', 'MIDDLE')!.separates, false, 'too few runs cannot reach p ≤ 0.01')
-  const beaten = spreadSignal(observed, [...runs(SPREAD_SIGNAL_MIN_RUNS, 0.013), new Map([[MID, 0.02]])])
-  assert.equal(find(beaten, 'MIDDLE', 'MIDDLE')!.separates, false, 'one shuffled run above the real value fails the pair')
+  const observed = new Map([...lanes, ...cross].map(key => [key, 0.01]))
+  observed.set(MID, 0.018)
+  observed.set(TOP_JUNGLE, 0.018)
+  observed.set(BOT_TOP, 0.0125)
+  // Every null run sits below the real Mid and Top-vs-Jungle values; Bot vs Top is reached in the first 3 runs.
+  const run = (i: number, keys: readonly string[]) => new Map(keys.map(key => [key, key === BOT_TOP && i < 3 ? 0.0125 : key === MID || key === TOP_JUNGLE ? 0.013 : 0.012]))
+  const first = Array.from({ length: SPREAD_SIGNAL_RUNS }, (_, i) => run(i, [...lanes, ...cross]))
+  const find = (signals: ReturnType<typeof spreadSignal>, key: string) => signals.find(s => spreadPairKey(s.role, s.otherRole) === key)!
+
+  const stage1 = spreadSignal(observed, first)
+  assert.equal(stage1.length, 25)
+  assert.equal(find(stage1, MID).family, 'lane')
+  assert.equal(find(stage1, MID).threshold, 0.01, '5% over five lanes')
+  assert.equal(find(stage1, MID).pValue, 0.01)
+  assert.equal(find(stage1, MID).separates, true, 'a lane above all 99 runs passes')
+  assert.equal(find(stage1, TOP_JUNGLE).family, 'cross-role')
+  assert.equal(find(stage1, TOP_JUNGLE).threshold, 0.0025, '5% over twenty cross-role pairs')
+  assert.equal(find(stage1, TOP_JUNGLE).separates, false, '99 runs cannot reach p = 0.0025')
+  assert.equal(find(stage1, BOT_TOP).pValue, 0.04)
+
+  const extend = spreadSignalExtensions(stage1)
+  assert.deepEqual([...extend].sort(), [BOT_TOP, TOP_JUNGLE].sort(), 'only cross-role pairs at p ≤ 0.05 are extended; lanes are not')
+
+  const extension = Array.from({ length: SPREAD_SIGNAL_EXTENDED_RUNS - SPREAD_SIGNAL_RUNS }, (_, i) => run(SPREAD_SIGNAL_RUNS + i, [...extend]))
+  const stage2 = spreadSignal(observed, [...first, ...extension])
+  assert.equal(find(stage2, TOP_JUNGLE).runs, SPREAD_SIGNAL_EXTENDED_RUNS)
+  assert.equal(find(stage2, TOP_JUNGLE).pValue, 1 / 400)
+  assert.equal(find(stage2, TOP_JUNGLE).separates, true, 'above every one of 399 runs passes')
+  assert.equal(find(stage2, BOT_TOP).runsAtOrAbove, 3)
+  assert.equal(find(stage2, BOT_TOP).separates, false)
+  assert.equal(find(stage2, MID).runs, SPREAD_SIGNAL_RUNS, 'a lane keeps its 99 runs')
+  assert.equal(spreadSignalExtensions(stage2).size, 0, 'extended pairs are not extended again')
+
+  const beaten = spreadSignal(observed, [...first, ...extension.slice(0, -1), new Map([[TOP_JUNGLE, 0.02]])])
+  assert.equal(find(beaten, TOP_JUNGLE).separates, false, 'one shuffled run at or above the real value fails a cross-role pair')
+  const few = spreadSignal(observed, first.slice(1))
+  assert.equal(find(few, MID).separates, false, '98 runs cannot reach p = 0.01')
 })
 
-test('published spreads keep per-champion values only for role pairs that separate champions', () => {
+test('recount gives the same counts as a fresh count with the same winners', () => {
+  const random = seededRandom(5)
+  const builder = createMatchTableBuilder()
+  for (let game = 0; game < 400; game++) {
+    builder.add({
+      matchId: `r-${game}`,
+      scope: demoDataset.scope,
+      startedAt: new Date(Date.parse('2026-10-01T00:00:00Z') + game * 60_000).toISOString(),
+      durationSeconds: 1800,
+      winnerTeamId: random() < 0.5 ? 100 : 200,
+      participants: Array.from({ length: 10 }, (_, slot): Participant => ({
+        participantId: String(slot + 1),
+        teamId: slot < 5 ? 100 : 200,
+        championId: (slot % 5 + 1) * 100 + Math.floor(random() * 6) + (slot < 5 ? 0 : 10),
+        role: slot === 3 && game % 7 === 0 ? null : ROLES[slot % 5]!,
+        won: false,
+        ...(game % 3 === 0 ? {} : { playerKey: `p${slot}-${Math.floor(random() * 20)}` }),
+      })),
+    })
+  }
+  const table = builder.finish()
+  const layout = countLayout(table)
+  assert.deepEqual(layout.counted, countTable(table))
+  const winner = table.winner.map(() => (random() < 0.5 ? 1 : 0))
+  assert.deepEqual(recount(table, layout, winner), countTable(table, { winner }))
+})
+
+test('published lane spreads keep per-champion values in every role, and cross-role rows only where the pair separates champions', () => {
   const random = seededRandom(31)
   const matches = Array.from({ length: 3000 }, (_, game): ChampionMatch => {
     const winnerTeamId = random() < 0.5 ? 100 as const : 200 as const
@@ -529,18 +624,20 @@ test('published spreads keep per-champion values only for role pairs that separa
   const crossPassing = ROLES.find(role => role !== passing && analysis.matchupSpread.some(s => s.role === passing && s.otherRole === role && s.status === 'estimated'))!
   const passes = (role: Role, otherRole: Role) => role === passing && (otherRole === passing || otherRole === crossPassing)
   const spreadSignal = ROLES.flatMap(role => ROLES.map(otherRole => ({
-    role, otherRole, observedTypical: 0.01, nullTypicalMax: 0.005, nullTypicalMean: 0.004, runs: SPREAD_SIGNAL_MIN_RUNS, runsAtOrAbove: passes(role, otherRole) ? 0 : 50, separates: passes(role, otherRole),
+    role, otherRole, family: role === otherRole ? 'lane' : 'cross-role', observedTypical: 0.01, nullTypicalMax: 0.005, nullTypicalMean: 0.004,
+    runs: SPREAD_SIGNAL_RUNS, runsAtOrAbove: passes(role, otherRole) ? 0 : 50, pValue: passes(role, otherRole) ? 0.001 : 0.5, threshold: 0.01, separates: passes(role, otherRole),
   })))
   const validation = { spreadSignal } as unknown as PublishedValidation
   const { index, details } = buildPublishedArtifacts({ analysis, champions: {}, caveat: '', samplingFrame: null, minRoleGames: 1, validation, generatedAt: '2026-12-09T00:00:00.000Z' })
 
   const lane = (role: Role) => [...details.values()].flatMap(d => d.roles.filter(r => r.role === role).flatMap(r => r.matchupSpread.filter(s => s.otherRole === role)))
   assert.ok(lane(passing).some(s => s.status === 'estimated' && s.faced !== null))
-  assert.ok(lane(failing).every(s => s.status !== 'estimated' && s.faced === null && s.meta === null), 'a failing role publishes no per-champion lane spread')
-  assert.ok(lane(failing).some(s => s.status === 'role-only'))
+  assert.ok(lane(failing).some(s => s.status === 'estimated' && s.faced !== null && s.meta !== null), 'a failing role still publishes its per-champion lane spreads')
+  assert.ok(lane(failing).every(s => (s.status === 'estimated') === (s.faced !== null)))
   const rows = (role: Role) => index.tierRows.filter(r => r.role === role)
-  assert.ok(rows(failing).every(r => r.blindPick.spread === null && r.blindPick.spread95 === null && r.blindPick.status !== 'estimated'))
-  assert.ok(rows(passing).some(r => r.blindPick.status === 'estimated' && r.blindPick.spread !== null))
+  for (const role of [passing, failing]) {
+    assert.ok(rows(role).some(r => r.blindPick.status === 'estimated' && r.blindPick.spread !== null && r.blindPick.spread95 !== null))
+  }
   assert.equal(index.roles.find(r => r.role === failing)!.laneSpread!.separatesChampions, false)
   assert.equal(index.roles.find(r => r.role === passing)!.laneSpread!.separatesChampions, true)
   const crossRole = (role: Role) => [...details.values()].flatMap(d => d.roles.filter(r => r.role === role).flatMap(r => r.matchupSpread.filter(s => s.otherRole !== role)))

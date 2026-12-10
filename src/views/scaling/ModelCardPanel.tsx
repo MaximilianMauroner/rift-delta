@@ -23,7 +23,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
         titleId="scaling-model-title"
         title="Win-probability model"
         description={`${modelLabel(card.selected)} on ${card.featureCount} game-state features at each minute, including who is dead and who holds the Baron or Elder buff. Scored on the newest ${count(test.matches)} matches (${dateSpan(test.firstGameCreation, test.lastGameCreation)}), which it never trained on.`}
-        actions={<Badge variant="secondary">Held-out test</Badge>}
+        actions={<Badge variant="secondary">Held-out test, reused</Badge>}
       />
       <PanelBody className="scaling-model-grid">
         <figure className="scaling-figure">
@@ -141,7 +141,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
 function BenchmarkLine({ benchmark }: { benchmark: NonNullable<GameStateModelCard['card']['benchmark']> }) {
   return (
     <p className="scaling-comparison">
-      Test log loss of other methods, each trained on the same minute frames as this model plus their team-swapped copies, so that blue and red add up to 100%, against this model's{' '}
+      These test matches were also used to check earlier versions, so this comparison is after the fact. Test log loss of other methods, each trained on the same minute frames as this model plus their team-swapped copies, so that blue and red add up to 100%, against this model's{' '}
       <span className="tabular-nums">{decimal(benchmark.selectedLogLoss, 4)}</span>:{' '}
       {benchmark.versus.map((row, index) => {
         // row.difference is this model minus the other method; the sentence reads from the other method's side.
