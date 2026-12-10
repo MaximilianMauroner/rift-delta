@@ -11,7 +11,7 @@ import { GAME_ROLES, ROLE_LABELS, type ChampionScaling, type ChampionScalingEntr
 import { ChartTooltip, LegendKey, TableView } from './chartParts'
 import { championLabel, count, decimal, interval, niceTicks, percent, points, VIZ } from './format'
 
-type RoleFilter = GameRole | 'ALL'
+export type RoleFilter = GameRole | 'ALL'
 type SortKey = 'games' | 'later' | 'earlier'
 
 const ROLE_OPTIONS = [{ value: 'ALL' as const, label: 'All' }, ...GAME_ROLES.map((role) => ({ value: role, label: ROLE_LABELS[role] }))]
@@ -25,8 +25,7 @@ const SORTS: Record<SortKey, { label: string; ranked: boolean; compare: (left: C
 
 const entryKey = (entry: ChampionScalingEntry) => `${entry.championId}:${entry.role}`
 
-export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) {
-  const [role, setRole] = useState<RoleFilter>('ALL')
+export function ChampionScalingPanel({ scaling, role, onRoleChange }: { scaling: ChampionScaling; role: RoleFilter; onRoleChange: (role: RoleFilter) => void }) {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortKey>('games')
   const entries = useMemo(() => scaling.entries.map((entry) => ({ ...entry, championName: championLabel(entry.championName) })), [scaling.entries])
@@ -51,7 +50,7 @@ export function ChampionScalingPanel({ scaling }: { scaling: ChampionScaling }) 
       />
       <PanelBody className="scaling-champion-grid">
         <div className="scaling-champion-picker">
-          <Segmented value={role} options={ROLE_OPTIONS} onChange={setRole} ariaLabel="Role" className="w-full" />
+          <Segmented value={role} options={ROLE_OPTIONS} onChange={onRoleChange} ariaLabel="Role" className="w-full" />
           <div className="scaling-picker-row">
             <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a champion" aria-label="Find a champion" />
             <Select value={sort} onChange={(event) => setSort(event.target.value as SortKey)} aria-label="Sort champions">

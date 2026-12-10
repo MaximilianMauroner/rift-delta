@@ -13,6 +13,7 @@ import { ModelCardPanel } from "../../../src/views/scaling/ModelCardPanel.tsx";
 import { ObjectiveValuePanel } from "../../../src/views/scaling/ObjectiveValuePanel.tsx";
 
 const DATASET = "euw1-16.23";
+const roleFilter = { role: "ALL" as const, onRoleChange: () => {} };
 
 describe("game-state products boundary", () => {
   test("accepts the published shape and rejects files from another dataset", () => {
@@ -59,7 +60,7 @@ describe("game-state panels", () => {
   });
 
   test("champion scaling shows the most-played champion with players, shape interval and survival context", () => {
-    const html = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: products.champions }));
+    const html = renderToStaticMarkup(createElement(ChampionScalingPanel, { ...roleFilter, scaling: products.champions }));
     expect(html).toContain("Observed association");
     expect(html).toContain("<h3>Kayle <span class=\"text-muted\">Top</span></h3>");
     expect(html).toContain("Share of games still running");
@@ -82,16 +83,16 @@ describe("game-state panels", () => {
   test("champion verdict and colour follow the FDR flag alone", () => {
     const [kayle, zed] = products.champions.entries;
     // Shrunk interval includes the reference, but the FDR test holds: still a firm, coloured verdict.
-    const flagged = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: { ...products.champions, entries: [{ ...kayle!, shapeShrunkLow: -0.01 }] } }));
+    const flagged = renderToStaticMarkup(createElement(ChampionScalingPanel, { ...roleFilter, scaling: { ...products.champions, entries: [{ ...kayle!, shapeShrunkLow: -0.01 }] } }));
     expect(flagged).toContain("Rises more than a non-scaling champion:");
     expect(flagged).toContain('data-clear="up"');
     expect(flagged).not.toContain("Too close to call");
     // Shrunk interval excludes the reference, but the FDR test fails: no direction and no colour.
-    const unflagged = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: { ...products.champions, entries: [{ ...kayle!, ranked: true, fdrSignificant: false, qValue: 0.2 }] } }));
+    const unflagged = renderToStaticMarkup(createElement(ChampionScalingPanel, { ...roleFilter, scaling: { ...products.champions, entries: [{ ...kayle!, ranked: true, fdrSignificant: false, qValue: 0.2 }] } }));
     expect(unflagged).toContain("Too close to call:");
     expect(unflagged).toContain("does not hold after FDR control");
     expect(unflagged).not.toContain("data-clear=");
-    const untested = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: { ...products.champions, entries: [{ ...kayle!, fdrSignificant: false, qValue: null }] } }));
+    const untested = renderToStaticMarkup(createElement(ChampionScalingPanel, { ...roleFilter, scaling: { ...products.champions, entries: [{ ...kayle!, fdrSignificant: false, qValue: null }] } }));
     expect(untested).toContain("Not tested:");
     expect(untested).not.toContain("data-clear=");
     expect(zed).toBeDefined();
@@ -99,7 +100,7 @@ describe("game-state panels", () => {
 
   test("a few-player entry draws no curve or band and says why", () => {
     const [, zed] = products.champions.entries;
-    const few = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: { ...products.champions, entries: [zed!] } }));
+    const few = renderToStaticMarkup(createElement(ChampionScalingPanel, { ...roleFilter, scaling: { ...products.champions, entries: [zed!] } }));
     expect(few).toContain("No scaling estimate:");
     expect(few).toContain("No curve for this champion");
     expect(few).toContain("12 effective players");
@@ -112,7 +113,7 @@ describe("game-state panels", () => {
   test("champion scaling leaves the change empty when an end minute is cut", () => {
     const [kayle] = products.champions.entries;
     const cut = { ...kayle!, shape: null, shapeLow: null, shapeHigh: null, shapeShrunk: null, shapeShrunkLow: null, shapeShrunkHigh: null, qValue: null, fdrSignificant: false };
-    const html = renderToStaticMarkup(createElement(ChampionScalingPanel, { scaling: { ...products.champions, entries: [cut] } }));
+    const html = renderToStaticMarkup(createElement(ChampionScalingPanel, { ...roleFilter, scaling: { ...products.champions, entries: [cut] } }));
     expect(html).toContain("too few games reached one end of the change");
     expect(html).toMatch(/Kayle.*?—/s);
   });

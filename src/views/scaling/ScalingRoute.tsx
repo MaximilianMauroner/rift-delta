@@ -12,7 +12,7 @@ import { RIOT_PROJECT_NOTICE } from '../../data/legal'
 import type { GameStateDatasetSummary, GameStateScope } from '../../domains/game-state/artifacts'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, ModeHeader, SkipLink } from '../AppShell'
-import { ChampionScalingPanel } from './ChampionScalingPanel'
+import { ChampionScalingPanel, type RoleFilter } from './ChampionScalingPanel'
 import { count, dateSpan } from './format'
 import { GoldValuePanel } from './GoldValuePanel'
 import { ModelCardPanel } from './ModelCardPanel'
@@ -22,15 +22,17 @@ import './scaling.css'
 export function ScalingRoute() {
   const scope = readScopeFromHash() ?? currentSeasonScope()
   const [datasetId, setDatasetId] = useState(() => hashParam('dataset'))
+  const [role, setRole] = useState<RoleFilter>('ALL')
   const { state, retry } = useGameStateProducts(datasetId)
   const chooseDataset = (next: string) => {
     setDatasetId(next)
+    setRole('ALL')
     writeNavigationHash(`#scaling?dataset=${encodeURIComponent(next)}`, 'replace')
   }
   return (
     <div className="flex min-h-full flex-col">
       <SkipLink />
-      <AppNavigation mode="scaling" scope={scope} />
+      <AppNavigation mode="scaling" scope={scope} championRole={role === 'ALL' ? undefined : role} />
       <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
         {state.status === 'ready' ? <ScopeLine datasets={state.datasets} datasetId={state.datasetId} meta={state.products.modelCard} scope={state.products.modelCard.card.scope} onChoose={chooseDataset} /> : null}
         <ModeHeader mode="scaling" />
@@ -50,7 +52,7 @@ export function ScalingRoute() {
               </Panel></section>
             ) : (
               <div className="scaling-page">
-                <ChampionScalingPanel key={state.datasetId} scaling={state.products.champions} />
+                <ChampionScalingPanel key={state.datasetId} scaling={state.products.champions} role={role} onRoleChange={setRole} />
                 <GoldValuePanel gold={state.products.gold} />
                 <ObjectiveValuePanel objectives={state.products.objectives} />
                 <ModelCardPanel modelCard={state.products.modelCard} />
