@@ -10,7 +10,7 @@ export default defineConfig({
   },
   test: {
     include: ['tests/dps/**/*.test.{ts,tsx}'],
-    maxWorkers: Math.max(1, Math.min(availableParallelism() - 1, 2)),
+    maxWorkers: Math.max(1, availableParallelism() - 1),
     testTimeout: 30_000,
   },
 })

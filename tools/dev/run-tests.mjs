@@ -7,13 +7,15 @@ import { ensureReferencePublicData } from '../../scripts/reference-public-data.m
 
 await ensureReferencePublicData()
 
-const browserJourneys = [...globSync('tests/**/*Browser.test.ts')].sort()
-const browserSet = new Set(browserJourneys)
-const otherTests = [...globSync('tests/**/*.test.ts'), ...globSync('tests/**/*.test.mjs')]
-  .filter((path) => !path.startsWith('tests/dps/') && !browserSet.has(path))
+const largestFirst = (paths) => paths
   .map((path) => ({ path, size: statSync(path).size }))
   .sort((a, b) => b.size - a.size)
   .map(({ path }) => path)
+
+const browserJourneys = largestFirst(globSync('tests/**/*Browser.test.ts'))
+const browserSet = new Set(browserJourneys)
+const otherTests = largestFirst([...globSync('tests/**/*.test.ts'), ...globSync('tests/**/*.test.mjs')]
+  .filter((path) => !path.startsWith('tests/dps/') && !browserSet.has(path)))
 
 const env = { ...process.env, TSX_TSCONFIG_PATH: 'tsconfig.app.json' }
 
@@ -29,20 +31,27 @@ async function run(files, concurrency, childEnv = env) {
   })
 }
 
-async function runBrowserJourneys() {
+async function runBrowserJourneys(concurrency) {
   if (!browserJourneys.length) return 0
-  const outDir = await mkdtemp(join(tmpdir(), 'rift-browser-test-'))
+  const tempDir = await mkdtemp(join(tmpdir(), 'rift-browser-test-'))
   try {
+    const outDir = join(tempDir, 'build')
     const { build } = await import('vite')
     await build({ logLevel: 'warn', build: { outDir, copyPublicDir: false, emptyOutDir: true } })
-    return await run(browserJourneys, 1, { ...env, RIFT_BROWSER_TEST_BUILD_DIR: outDir })
+    return await run(browserJourneys, concurrency, {
+      ...env,
+      RIFT_BROWSER_TEST_BUILD_DIR: outDir,
+      RIFT_TEST_VITE_CACHE_ROOT: join(tempDir, 'vite-cache'),
+    })
   } finally {
-    await rm(outDir, { recursive: true, force: true })
+    await rm(tempDir, { recursive: true, force: true })
   }
 }
 
-const workers = Math.max(1, Math.min(availableParallelism() - 2, 2))
-const results = await Promise.allSettled([run(otherTests, workers), runBrowserJourneys()])
+// Each journey drives its own Chromium. Given more than half the cores, journeys starve each other past their timeouts.
+const browserWorkers = Math.max(1, Math.floor(availableParallelism() / 2))
+const workers = Math.max(1, availableParallelism() - browserWorkers)
+const results = await Promise.allSettled([run(otherTests, workers), runBrowserJourneys(browserWorkers)])
 const errors = results.filter((result) => result.status === 'rejected').map((result) => result.reason)
 if (errors.length) throw new AggregateError(errors, 'Could not run ranking tests')
 process.exitCode = results.find((result) => result.value !== 0)?.value ?? 0
