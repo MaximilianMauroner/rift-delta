@@ -6,11 +6,12 @@ This page shows how to train Tier 1 (about 1.3 million parameters) and compare i
 
 ## Rules the tools enforce
 
-- `export-matches.ts` exports only the matches on the match-ID list you pass. Pass the frozen v5 list, `dataset-match-ids.txt`. The 16.23 games that v5 never saw are not on that list, so they stay unused.
+- `export-matches.ts` exports only the matches on the match-ID list you pass, for one platform and patch per run.
 - `export-matches.ts` refuses an embargoed scope (`GAME_STATE_EMBARGOES`, now EUW1 16.24). It skips an embargoed match on the list and counts the match as `embargoed`.
 - The match filter and the minute frames are the v5 ones. The exporter stops if a frame differs from `extractMinuteStateFrames`.
-- `views.py` gives each match the v5 split of its `gameCreation`: `fit`, `earlyStop`, `calibrate`, or `test`. `train.py` and `score.py` stop unless every split has the match and frame counts of the frozen v5 model card.
-- `train.py` reads only `fit` and `earlyStop`. Make every choice on `earlyStop`.
+- `views.py` gives each match on the frozen v5 list, of the v5 platform and patch, the v5 split of its `gameCreation`: `fit`, `earlyStop`, `calibrate`, or `test`. `train.py` and `score.py` stop unless every split has the match and frame counts of the frozen v5 model card.
+- Every other match is extra training data. An extra match must come from another platform, or it must be created no later than the last `fit` match. `views.py` refuses any other match, so no training game from the v5 platform shares days with `earlyStop`, `calibrate`, or `test`.
+- `train.py` trains on `fit` and the extra matches, and picks the kept model on `earlyStop`. Make every choice on `earlyStop`.
 - `score.py` scores `test` only with `--include-test`, and writes a line to `test-scores.jsonl` each time. Score `test` once per registered configuration.
 
 ## Before you start
@@ -50,19 +51,21 @@ Skip this section if the training machine holds the mirror.
 
 ## Build the corpus
 
-1. Export one record per match.
+1. Export one record per match, once per platform and patch. `--items` takes a collector `items-<version>.json` or a Data Dragon `item.json`. Each record also holds the v5 model input row of every minute frame.
 
 	```sh
 	pnpm exec tsx tools/soloq/nn/export-matches.ts --archives $MIRROR/matches \
-		--ids $FROZEN/dataset-match-ids.txt --items $MIRROR/static/items-16.23.1.json \
+		--ids $IDS/EUW1-16.23.txt --items $DDRAGON/16.23.1/item.json \
 		--platform EUW1 --patch 16.23 --out $WORK/export --workers 8
 	```
 
-2. Pack the records into one NumPy shard per UTC game day.
+	The ID list of the v5 platform and patch holds the frozen v5 list and may add unseen matches created no later than the last `fit` match.
+
+2. Pack all scopes into one NumPy shard per UTC game day. Give the champion file of the newest patch, so every champion has base stats.
 
 	```sh
-	python3 tools/soloq/nn/pack_shards.py --export $WORK/export/EUW1/16.23 \
-		--champions $DDRAGON/16.23.1/championFull.json --out $WORK/packed
+	python3 tools/soloq/nn/pack_shards.py --export $WORK/export/EUW1/16.23 $WORK/export/EUW1/16.22 $WORK/export/NA1/16.23 \
+		--champions $DDRAGON/16.24.1/championFull.json --out $WORK/packed
 	```
 
 `pack-manifest.json` lists a content hash per shard. The loader checks each hash.
@@ -91,6 +94,14 @@ python3 tools/soloq/nn/score_v5.py --dataset $WORK/dataset --frozen $FROZEN --ou
 	```
 
 	Add `--variant blind` for the model without champion ID, champion base stats, keystone, and summoner spells. That model still reads items.
+
+	The model always reads the platform and the patch of the match in its draft token. These options change the model or its loss:
+
+	| Option | Effect |
+	|---|---|
+	| `--v5-features` | Each frame token also reads the 150 values of the v5 model input row. |
+	| `--aux-weight W` | Adds three auxiliary heads on the frame states, each with loss weight `W`: the map zone of each player at the next minute frame (an 8 by 8 grid), the gold and experience each player gains until then, and which side takes the next elite monster within 180 s. |
+	| `--label-smoothing S` | Trains toward `y * (1 - S) + S / 2`. |
 
 2. Score each run. `score.py` fits the minute calibrator on `calibrate` and writes `predictions.npz` to the run directory.
 
@@ -136,7 +147,7 @@ node --import tsx --test tests/soloqNnExport.test.ts tests/soloqMirrorProxy.test
 
 ## Differences from the v1 specification
 
-- Training uses the win loss only. The movement, economy, and next-objective heads are not built.
+- The auxiliary heads are optional and use simple targets: an 8 by 8 map grid for movement, the gold and experience gain to the next minute frame for economy, and the next elite monster within 180 s for the objective head.
 - An item enters as a learned embedding of its ID. The Data Dragon item statistics are not joined.
 - Time enters each token as Fourier features of the timestamp and the time since the previous token. The attention has no rotary positions.
-- The corpus is EUW1 16.23 only, so the model has no patch, region, or rank input.
+- The model reads the platform and the patch, but not the rank.

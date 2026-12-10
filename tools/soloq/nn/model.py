@@ -5,6 +5,9 @@ in time order. An event at or before a frame's timestamp comes before that frame
 frame state. Each token attends only to itself and to earlier tokens, so the output at a frame
 uses nothing that happened later. The model returns one logit per minute frame for "the side in
 slots 0-4 wins"; `neutral_probability` averages both orientations into the side-neutral V.
+
+Options: the draft token can carry the platform and patch, each frame token can read the v5 model's
+input row, and auxiliary heads (auxiliary.py) can train the frame states on the next minute.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from auxiliary import ZONES
 from batches import swap_sides
 from corpus import (E_ACTOR, E_ARG, E_ARG2, E_ASSIST, E_HAS_POSITION, E_ITEM, E_TARGET, E_TEAM, E_TIME, E_TYPE, E_X, E_Y,
                     EVENT_CODES, EVENT_TYPES, FIRST_ITEM_EVENT, LANES, MAP_MAX, SLOTS, TEAM_SLOTS)
@@ -44,6 +48,13 @@ class ModelConfig:
     temporal_layers: int = 4
     dropout: float = 0.1
     time_frequencies: int = 16
+    # Vocabulary sizes of platform and patch; 0 leaves the input out.
+    platforms: int = 0
+    patches: int = 0
+    # Width of the v5 input row per frame; 0 leaves it out.
+    v5_features: int = 0
+    # Zone, economy and objective heads on the frame states.
+    auxiliary: bool = False
 
 
 class SwiGLU(nn.Module):
@@ -84,7 +95,10 @@ class TimelineModel(nn.Module):
         width = config.width
         zeros = lambda count: np.zeros(count, dtype=np.float32)
         scales = scales or {"player_mean": zeros(config.player_width), "player_std": zeros(config.player_width) + 1,
-                            "team_mean": zeros(config.team_width), "team_std": zeros(config.team_width) + 1}
+                            "team_mean": zeros(config.team_width), "team_std": zeros(config.team_width) + 1,
+                            "v5_mean": zeros(config.v5_features), "v5_std": zeros(config.v5_features) + 1}
+        if not config.v5_features:
+            scales = {name: value for name, value in scales.items() if not name.startswith("v5_")}
         for name, value in scales.items():
             self.register_buffer(name, torch.as_tensor(value, dtype=torch.float32))
         stats = np.zeros((config.champions, config.champion_stats), dtype=np.float32) if champion_stats is None else champion_stats
@@ -105,9 +119,15 @@ class TimelineModel(nn.Module):
             self.actor_champion = nn.Linear(width, width, bias=False)
             self.target_champion = nn.Linear(width, width, bias=False)
         self.draft = nn.Linear(SLOTS * width, width)
+        if config.platforms:
+            self.platform = nn.Embedding(config.platforms, width)
+        if config.patches:
+            self.patch = nn.Embedding(config.patches, width)
 
         self.player_in = nn.Linear(config.player_width, width)
         self.board_in = nn.Linear(2 * config.team_width + config.soul_width + 1, width)
+        if config.v5_features:
+            self.v5_in = nn.Linear(config.v5_features, width)
         self.player_blocks = nn.ModuleList(Block(width, config.heads, config.dropout) for _ in range(config.player_layers))
         self.frame_norm = nn.RMSNorm(3 * width)
         self.frame_out = nn.Linear(3 * width, width)
@@ -127,6 +147,10 @@ class TimelineModel(nn.Module):
         self.head = nn.Linear(width, 1)
         nn.init.normal_(self.head.weight, std=0.02)
         nn.init.zeros_(self.head.bias)
+        if config.auxiliary:
+            self.zone_head = nn.Linear(width, SLOTS * ZONES)
+            self.economy_head = nn.Linear(width, SLOTS * 2)
+            self.objective_head = nn.Linear(width, 3)
 
     def slot_tokens(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
         """What is known about each slot before the game starts; [matches, 10, width]."""
@@ -144,8 +168,10 @@ class TimelineModel(nn.Module):
         players = (batch["players"][where] - self.player_mean) / self.player_std
         tokens = self.player_in(players) + self.item(batch["items"][where]).sum(dim=2) + slots[match]
         team = (batch["team"][where] - self.team_mean) / self.team_std
-        board = torch.cat([team.flatten(1), batch["soul"][where], batch["minute"][where][:, None] / 30.0], dim=1)
-        x = torch.cat([self.board_in(board)[:, None], tokens], dim=1)
+        board = self.board_in(torch.cat([team.flatten(1), batch["soul"][where], batch["minute"][where][:, None] / 30.0], dim=1))
+        if self.config.v5_features:
+            board = board + self.v5_in((batch["v5"][where] - self.v5_mean) / self.v5_std)
+        x = torch.cat([board[:, None], tokens], dim=1)
         for block in self.player_blocks:
             x = block(x)
         pooled = torch.cat([x[:, 0], x[:, 1:1 + TEAM_SLOTS].mean(dim=1), x[:, 1 + TEAM_SLOTS:].mean(dim=1)], dim=-1)
@@ -185,12 +211,21 @@ class TimelineModel(nn.Module):
         angles = seconds[..., None] * self.time_rates
         return torch.cat([angles.sin(), angles.cos(), seconds[..., None] / 1800.0, torch.log1p(since_previous)[..., None] / 8.0], dim=-1)
 
-    def forward(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
-        """Logit per minute frame that the side in slots 0-4 wins; [matches, frames], float32."""
+    def draft_token(self, batch: dict[str, torch.Tensor], slots: torch.Tensor) -> torch.Tensor:
+        token = self.draft(slots.flatten(1))
+        if self.config.platforms:
+            token = token + self.platform(batch["platform"])
+        if self.config.patches:
+            token = token + self.patch(batch["patch"])
+        return token
+
+    def forward(self, batch: dict[str, torch.Tensor], states: bool = False) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
+        """Logit per minute frame that the side in slots 0-4 wins; [matches, frames], float32. With
+        `states`, also the normalised frame states the heads read; [matches, frames, width]."""
         frame_mask, event_mask = batch["frame_mask"], batch["event_mask"]
         matches, frames = frame_mask.shape
         slots = self.slot_tokens(batch)
-        tokens = torch.cat([self.draft(slots.flatten(1))[:, None], self.frame_tokens(batch, slots), self.event_tokens(batch)], dim=1)
+        tokens = torch.cat([self.draft_token(batch, slots)[:, None], self.frame_tokens(batch, slots), self.event_tokens(batch)], dim=1)
         time_ms = torch.cat([batch["frame_ms"].new_zeros(matches, 1), batch["frame_ms"], batch["events"][..., E_TIME]], dim=1)
         valid = torch.cat([frame_mask.new_ones(matches, 1), frame_mask, event_mask], dim=1)
         kind = torch.cat([time_ms.new_full((1,), DRAFT), time_ms.new_full((frames,), FRAME),
@@ -209,8 +244,10 @@ class TimelineModel(nn.Module):
         mask = (causal & valid[:, None, :])[:, None]
         for block in self.temporal_blocks:
             x = block(x, mask)
-        logits = self.head(self.out_norm(x)).squeeze(-1).float()
-        return logits.gather(1, rank[:, 1:1 + frames])
+        at_frames = rank[:, 1:1 + frames]
+        x = self.out_norm(x).gather(1, at_frames[..., None].expand(-1, -1, x.shape[-1]))
+        logits = self.head(x).squeeze(-1).float()
+        return (logits, x) if states else logits
 
 
 def neutral_probability(model: TimelineModel, batch: dict[str, torch.Tensor]) -> torch.Tensor:

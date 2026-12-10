@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
 
     run_dir = Path(args.run)
     corpus, frozen = load_corpus(Path(args.packed)), load_frozen(Path(args.frozen))
-    split = assign_splits(corpus.match_id, corpus.game_creation, frozen)
+    split = assign_splits(corpus.match_id, corpus.game_creation, corpus.platform_name, corpus.patch_name, frozen)
     if not args.partial:
         check_complete(split, corpus.frame_count, frozen)
     model = load_model(run_dir, args.device)

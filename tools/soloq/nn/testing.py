@@ -10,9 +10,9 @@ from pathlib import Path
 import numpy as np
 
 from corpus import EVENT_FIELDS, EVENT_TYPES, FIRST_ITEM_EVENT, MAP_MAX, Corpus, load_corpus
-from pack_shards import CHAMPION_TAGS, MATCH_RECORD_SCHEMA, pack
+from pack_shards import CHAMPION_TAGS, MATCH_RECORD_SCHEMA, pack, sf
 
-PLAYER_FIELDS = ["x", "y", "level", "totalGold", "dead"]
+PLAYER_FIELDS = ["x", "y", "level", "xp", "totalGold", "dead"]
 TEAM_FIELDS = ["dragonKills", "outerTurrets", "baron"]
 SOUL_FIELDS = ["soulInfernal", "soulOcean"]
 ITEM_SLOTS = 3
@@ -22,9 +22,10 @@ FIRST_GAME_CREATION = 1_796_000_000_000
 DAY_MS = 86_400_000
 
 
-def synthetic_record(rng: np.random.Generator, match_id: str, game_creation: int, frames: int) -> dict:
+def synthetic_record(rng: np.random.Generator, match_id: str, game_creation: int, frames: int, patch: str = "16.23") -> dict:
     """One match with `frames` minute frames from minute 2 and events up to 30 s after the last one.
-    Event 0 sits on the timestamp of the third frame, event 1 one millisecond after it."""
+    Event 0 sits on the timestamp of the third frame, event 1 one millisecond after it. The v5 row
+    of the second frame puts the blue centroid at (0, 0), the value of a team without positions."""
     stamps = (np.arange(2, 2 + frames) * 60_000 + rng.integers(0, 50, frames)).tolist()
     players = np.concatenate([rng.integers(1, MAP_MAX, (frames, 10, 2)), rng.integers(0, 3000, (frames, 10, len(PLAYER_FIELDS) - 2)),
                               rng.choice([0, *ITEM_IDS], (frames, 10, ITEM_SLOTS))], axis=2)
@@ -40,8 +41,11 @@ def synthetic_record(rng: np.random.Generator, match_id: str, game_creation: int
     ], axis=1)
     events[0, 0], events[1, 0] = stamps[2], stamps[2] + 1
     events = events[np.argsort(events[:, 0], kind="stable")]
+    v5 = rng.integers(-500, 500, (frames, len(sf.FEATURE_NAMES)))
+    v5[1, [sf.FEATURE_INDEX["blueMeanX"], sf.FEATURE_INDEX["blueMeanY"]]] = 0
     return {
-        "schema": MATCH_RECORD_SCHEMA, "matchId": match_id, "platform": "EUW1", "patch": "16.23", "gameCreation": game_creation,
+        "schema": MATCH_RECORD_SCHEMA, "matchId": match_id, "platform": match_id.split("_")[0], "patch": patch,
+        "gameCreation": game_creation,
         "gameDurationS": stamps[-1] // 1000 + 40, "blueWin": int(rng.integers(0, 2)),
         "slots": [{"participantId": slot + 1, "championId": int(rng.choice(CHAMPION_IDS)), "keystone": int(rng.choice([8005, 8112])),
                    "spells": sorted(int(value) for value in rng.choice([4, 11, 12, 14], 2, replace=False)), "hasRole": int(slot != 7)}
@@ -49,15 +53,16 @@ def synthetic_record(rng: np.random.Generator, match_id: str, game_creation: int
         "inventoryAmbiguous": [0] * 10,
         "frames": {"minute": list(range(2, 2 + frames)), "timestampMs": stamps, "players": players.tolist(),
                    "team": rng.integers(0, 4, (frames, 2, len(TEAM_FIELDS))).tolist(),
-                   "soul": rng.integers(-1, 2, (frames, len(SOUL_FIELDS))).tolist()},
+                   "soul": rng.integers(-1, 2, (frames, len(SOUL_FIELDS))).tolist(), "v5": v5.tolist()},
         "events": events.tolist(),
     }
 
 
-def synthetic_records(matches: int, seed: int = 0) -> list[dict]:
+def synthetic_records(matches: int, seed: int = 0, platform: str = "EUW1", patch: str = "16.23",
+                      first_game_creation: int = FIRST_GAME_CREATION, first_id: int = 7_000_000) -> list[dict]:
     """Matches of 4 to 9 frames, two per UTC day, in time order."""
     rng = np.random.default_rng(seed)
-    return [synthetic_record(rng, f"EUW1_{7_000_000 + index}", FIRST_GAME_CREATION + index * DAY_MS // 2, 4 + index % 6)
+    return [synthetic_record(rng, f"{platform}_{first_id + index}", first_game_creation + index * DAY_MS // 2, 4 + index % 6, patch)
             for index in range(matches)]
 
 
@@ -75,10 +80,10 @@ def write_export(export_dir: Path, records: list[dict], workers: int = 1) -> Non
             handle.writelines(json.dumps(record) + "\n" for record in parts[name])
         written.append({"file": name, "matches": len(parts[name]), "sha256": hashlib.sha256((export_dir / name).read_bytes()).hexdigest()})
     manifest = {
-        "schema": MATCH_RECORD_SCHEMA, "exporterVersion": "test", "platform": "EUW1", "patch": "16.23",
+        "schema": MATCH_RECORD_SCHEMA, "exporterVersion": "test", "platform": records[0]["platform"], "patch": records[0]["patch"],
         "allowList": {"sha256": "test", "ids": len(records)}, "itemsSha256": "test", "playerFields": PLAYER_FIELDS,
         "itemSlots": ITEM_SLOTS, "teamFields": TEAM_FIELDS, "soulFields": SOUL_FIELDS, "eventFields": list(EVENT_FIELDS),
-        "eventTypes": EVENT_TYPES,
+        "eventTypes": EVENT_TYPES, "v5Features": sf.FEATURE_NAMES,
         "counts": {"matches": len(records), "frames": sum(len(record["frames"]["minute"]) for record in records),
                    "events": sum(len(record["events"]) for record in records)},
         "parts": written,
@@ -109,5 +114,5 @@ def write_frozen(frozen_dir: Path, records: list[dict], matches: tuple[int, int,
 def synthetic_corpus(directory: Path, matches: int = 12, seed: int = 0) -> Corpus:
     write_export(directory / "export", synthetic_records(matches, seed))
     write_champions(directory / "championFull.json")
-    pack(directory / "export", directory / "championFull.json", directory / "packed")
+    pack([directory / "export"], directory / "championFull.json", directory / "packed")
     return load_corpus(directory / "packed")

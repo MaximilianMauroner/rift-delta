@@ -11,6 +11,11 @@ import numpy as np
 import torch
 
 from corpus import E_ACTOR, E_ASSIST, E_HAS_POSITION, E_TARGET, E_TEAM, E_X, E_Y, MAP_MAX, P_X, P_Y, SLOTS, TEAM_SLOTS, Corpus
+from pack_shards import sf
+
+V5_PERMUTATION = torch.as_tensor(sf.SWAP_PERMUTATION)
+V5_SIGN = torch.as_tensor(sf.SWAP_SIGN)
+BLUE_X, BLUE_Y, RED_X, RED_Y = (sf.FEATURE_INDEX[name] for name in sf.CENTROID_FIELDS)
 
 
 def collate(corpus: Corpus, matches: np.ndarray, device: torch.device | str = "cpu") -> dict[str, torch.Tensor]:
@@ -32,9 +37,10 @@ def collate(corpus: Corpus, matches: np.ndarray, device: torch.device | str = "c
 
     batch = {
         "champion": corpus.champion[matches], "keystone": corpus.keystone[matches], "spells": corpus.spells[matches],
+        "platform": corpus.platform[matches], "patch": corpus.patch[matches],
         "has_role": corpus.has_role[matches], "win": corpus.blue_win[matches].astype(np.float32),
         "frame_mask": frame_mask, "event_mask": event_mask,
-        **{name: rows(getattr(corpus, name), frame_index, frame_mask) for name in ("minute", "frame_ms", "players", "items", "team", "soul")},
+        **{name: rows(getattr(corpus, name), frame_index, frame_mask) for name in ("minute", "frame_ms", "players", "items", "team", "soul", "v5")},
         "events": rows(corpus.events, event_index, event_mask),
     }
     return {name: torch.from_numpy(np.ascontiguousarray(value)).to(device) for name, value in batch.items()}
@@ -46,6 +52,15 @@ def _mirror(x: torch.Tensor, y: torch.Tensor, has_position: torch.Tensor) -> tup
     return (MAP_MAX - y) * has_position, (MAP_MAX - x) * has_position
 
 
+def _swap_v5(v5: torch.Tensor) -> torch.Tensor:
+    """state_frames.swap_features on a batch: red-perspective v5 rows with mirrored team centroids."""
+    out = v5[..., V5_PERMUTATION.to(v5.device)] * V5_SIGN.to(v5.device)
+    for (x, y), (from_x, from_y) in (((BLUE_X, BLUE_Y), (RED_X, RED_Y)), ((RED_X, RED_Y), (BLUE_X, BLUE_Y))):
+        has_position = ((v5[..., from_x] != 0) | (v5[..., from_y] != 0)).to(v5.dtype)
+        out[..., x], out[..., y] = _mirror(v5[..., from_x], v5[..., from_y], has_position)
+    return out
+
+
 def swap_sides(batch: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     """The same matches seen from the other side: the teams trade slots by role, positions are
     mirrored, per-team values trade places and `win` flips."""
@@ -55,6 +70,7 @@ def swap_sides(batch: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     out["items"] = batch["items"].roll(TEAM_SLOTS, dims=2)
     out["team"] = batch["team"].flip(2)
     out["soul"] = -batch["soul"]
+    out["v5"] = _swap_v5(batch["v5"])
     out["win"] = 1 - batch["win"]
 
     players = batch["players"].roll(TEAM_SLOTS, dims=2)

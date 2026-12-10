@@ -13,7 +13,7 @@ from corpus import E_TIME
 from model import TimelineModel, neutral_probability
 
 SYMMETRY_TOLERANCE = 1e-5
-FRAME_INPUTS = ("players", "items", "team", "soul")
+FRAME_INPUTS = ("players", "items", "team", "soul", "v5")
 
 
 def replace_after(batch: dict[str, torch.Tensor], cut_ms: torch.Tensor, generator: torch.Generator) -> dict[str, torch.Tensor]:

@@ -30,9 +30,10 @@ import {
   blueWon, extractMinuteStateFrames, normalizeRole, ROLE_ORDER,
   type MatchV5, type TimelineV5Event, type TimelineV5Frame,
 } from '../../analytics/state-features.ts'
+import { MINUTE_STATE_FEATURE_NAMES, vectorizeMinuteStateFrame } from '../../analytics/train-state-model.ts'
 
-export const MATCH_RECORD_SCHEMA = 'rift-delta-nn-match-v1'
-export const EXPORTER_VERSION = 'nn-match-exporter-v1'
+export const MATCH_RECORD_SCHEMA = 'rift-delta-nn-match-v2'
+export const EXPORTER_VERSION = 'nn-match-exporter-v2'
 
 /** No game-state input may be built from these until the named check has run. */
 export const GAME_STATE_EMBARGOES = [
@@ -127,6 +128,8 @@ export interface MatchRecord {
     team: number[][][]
     /** [frame][SOUL_FIELDS] */
     soul: number[][]
+    /** [frame][MINUTE_STATE_FEATURE_NAMES]: the v5 model's input row */
+    v5: number[][]
   }
   /** Rows of EVENT_FIELDS, sorted by time. Slots are 0-9, teams 0 (blue) and 1 (red), -1 = none. */
   events: number[][]
@@ -236,7 +239,7 @@ export function buildMatchRecord(
     }
   })
 
-  const frames: MatchRecord['frames'] = { minute: [], timestampMs: [], players: [], team: [], soul: [] }
+  const frames: MatchRecord['frames'] = { minute: [], timestampMs: [], players: [], team: [], soul: [], v5: [] }
   const kda = slots.map(() => ({ kills: 0, deaths: 0, assists: 0 }))
   let cursor = 0
   for (const v5 of v5Frames) {
@@ -295,6 +298,7 @@ export function buildMatchRecord(
     frames.players.push(players)
     frames.team.push(['Blue', 'Red'].map((suffix) => TEAM_FIELDS.map((field) => value(field + suffix))))
     frames.soul.push(SOUL_FIELDS.map((field) => value(field)))
+    frames.v5.push(vectorizeMinuteStateFrame(v5))
   }
 
   const positionOf = (event: RawEvent) => [Math.round(num(event.position?.x)), Math.round(num(event.position?.y))] as const
@@ -384,6 +388,7 @@ export interface ExportManifest {
   soulFields: readonly string[]
   eventFields: readonly string[]
   eventTypes: Record<string, number>
+  v5Features: readonly string[]
   counts: { matches: number; frames: number; events: number; ambiguousInventories: number; skipped: Record<string, number> }
   parts: Array<{ file: string; matches: number; sha256: string }>
 }
@@ -406,6 +411,33 @@ async function sha256File(path: string): Promise<string> {
   return hash.digest('hex')
 }
 
+interface DataDragonItem {
+  name?: string
+  tags?: string[]
+  gold?: { total?: number; sell?: number; purchasable?: boolean }
+  from?: string[]
+  into?: string[]
+  maps?: Record<string, boolean>
+}
+
+/** Item shapes from a collector items-<version>.json list, or from a Data Dragon item.json as the collector converts it. */
+export function staticItemShapes(parsed: unknown): StaticItemShape[] {
+  if (Array.isArray(parsed)) return parsed as StaticItemShape[]
+  const data = (parsed as { data?: Record<string, DataDragonItem> }).data
+  if (!data) throw new ExportError('The items file is neither a list of item shapes nor a Data Dragon item.json')
+  return Object.entries(data).map(([id, item]) => ({
+    id: Number(id),
+    name: item.name ?? '',
+    tags: item.tags ?? [],
+    goldTotal: item.gold?.total ?? 0,
+    goldSell: item.gold?.sell ?? 0,
+    purchasable: item.gold?.purchasable ?? false,
+    fromIds: (item.from ?? []).map(Number),
+    intoIds: (item.into ?? []).map(Number),
+    maps: item.maps ?? {},
+  }))
+}
+
 const gameDay = (gameCreation: number) => new Date(gameCreation).toISOString().slice(0, 10).replaceAll('-', '')
 
 /** Export one shard (or everything) into <out>/<platform>/<patch>/. */
@@ -413,7 +445,7 @@ export async function exportMatches(options: ExportOptions): Promise<ExportManif
   assertNotEmbargoed(options.platform, options.patch)
   const idsText = await readFile(options.ids, 'utf8')
   const itemsText = await readFile(options.items, 'utf8')
-  const items: StaticItems = new Map((JSON.parse(itemsText) as StaticItemShape[]).map((item) => [item.id, item]))
+  const items: StaticItems = new Map(staticItemShapes(JSON.parse(itemsText)).map((item) => [item.id, item]))
   const allIds = [...new Set(idsText.split('\n').map((line) => line.trim()).filter(Boolean))].sort()
   const shard = options.shard
   const ids = shard ? allIds.filter((_, position) => position % shard.count === shard.index) : allIds
@@ -468,6 +500,7 @@ export async function exportMatches(options: ExportOptions): Promise<ExportManif
     soulFields: SOUL_FIELDS,
     eventFields: EVENT_FIELDS,
     eventTypes: EVENT_TYPES,
+    v5Features: MINUTE_STATE_FEATURE_NAMES,
     counts,
     parts: written,
   }

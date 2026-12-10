@@ -2,7 +2,9 @@
 """Train one timeline Transformer on the v5 fit split.
 
 Each step scores a batch of matches from both sides and averages binary cross-entropy over their
-minute frames, so every frame counts once, as in v5. The model that is scored and saved is an
+minute frames, so every frame counts once, as in v5. Training reads the fit split and any extra
+matches of the corpus (views.EXTRA). With --aux-weight the zone, economy and objective losses
+(auxiliary.py) are added to the win loss, each times that weight. The model that is scored and saved is an
 exponential moving average of the trained weights. Several times per epoch its side-neutral V is
 scored on the early-stop split without a calibrator; the evaluation with the lowest log loss is kept. The
 future-leakage and side-symmetry checks (checks.py) run in float32 on early-stop matches before
@@ -10,7 +12,8 @@ the first step and on the kept model. The calibrate and test splits are not read
 
 Writes model.pt and train-log.json to --out.
 
-python3 tools/soloq/nn/train.py --packed <packed dir> --frozen <frozen v5 dir> --out <run dir> --seed 1 [--variant blind]
+python3 tools/soloq/nn/train.py --packed <packed dir> --frozen <frozen v5 dir> --out <run dir> --seed 1 [--variant blind] \
+    [--v5-features] [--aux-weight 0.1] [--label-smoothing 0.05]
 """
 
 from __future__ import annotations
@@ -31,13 +34,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "analytics"))
 
 import state_frames as sf  # noqa: E402
 
+import auxiliary  # noqa: E402
 from batches import collate, swap_sides  # noqa: E402
 from checks import run_checks  # noqa: E402
 from corpus import epoch_batches, fit_scales, load_corpus  # noqa: E402
 from model import ModelConfig, TimelineModel, load_model, save_model  # noqa: E402
 from pack_shards import sha256_file  # noqa: E402
 from score import predict  # noqa: E402
-from views import SPLITS, assign_splits, check_complete, load_frozen  # noqa: E402
+from views import EXTRA, SPLITS, assign_splits, check_complete, load_frozen  # noqa: E402
 
 VARIANTS = ("aware", "blind")
 CHECK_MATCHES = 32
@@ -54,14 +58,24 @@ def learning_rate(step: int, total: int, peak: float) -> float:
     return peak * (FINAL_RATE_SHARE + (1 - FINAL_RATE_SHARE) * 0.5 * (1 + math.cos(math.pi * progress)))
 
 
-def frame_loss(model: TimelineModel, batch: dict[str, torch.Tensor], autocast: bool) -> torch.Tensor:
-    """Mean binary cross-entropy over the minute frames of the batch seen from both sides."""
+def frame_loss(model: TimelineModel, batch: dict[str, torch.Tensor], autocast: bool, aux_weight: float = 0.0,
+               columns: tuple[int, int] = (0, 0), label_smoothing: float = 0.0) -> dict[str, torch.Tensor]:
+    """Losses over the minute frames of the batch seen from both sides: `win` is the mean binary
+    cross-entropy, `total` adds the auxiliary losses times `aux_weight`. `columns` are the player
+    columns of total gold and experience."""
     swapped = swap_sides(batch)
     both = {name: torch.cat([value, swapped[name]]) for name, value in batch.items()}
     with torch.autocast(device_type=both["win"].device.type, dtype=torch.bfloat16, enabled=autocast):
-        logits = model(both)
+        logits, states = model(both, states=True)
     mask = both["frame_mask"]
-    return F.binary_cross_entropy_with_logits(logits[mask], both["win"][:, None].expand_as(logits)[mask])
+    target = both["win"][:, None].expand_as(logits)[mask] * (1 - label_smoothing) + label_smoothing / 2
+    parts = {"win": F.binary_cross_entropy_with_logits(logits[mask], target)}
+    parts["total"] = parts["win"]
+    if aux_weight:
+        extra = auxiliary.losses(model, states, both, *columns)
+        parts.update(extra)
+        parts["total"] = parts["win"] + aux_weight * sum(extra.values())
+    return parts
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -84,6 +98,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--player-layers", type=int, default=1)
     parser.add_argument("--temporal-layers", type=int, default=4)
     parser.add_argument("--dropout", type=float, default=0.2)
+    parser.add_argument("--v5-features", action="store_true", help="Feed the v5 model's input row into each frame token")
+    parser.add_argument("--aux-weight", type=float, default=0.0, help="Weight of each auxiliary loss; 0 trains no auxiliary heads")
+    parser.add_argument("--label-smoothing", type=float, default=0.0, help="Train toward y * (1 - s) + s / 2 instead of y")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--no-autocast", action="store_true", help="Train in float32 instead of bfloat16 autocast (CUDA only)")
     parser.add_argument("--partial", action="store_true", help="Allow a corpus that holds only part of the frozen splits")
@@ -98,10 +115,11 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     corpus, frozen = load_corpus(Path(args.packed)), load_frozen(Path(args.frozen))
-    split = assign_splits(corpus.match_id, corpus.game_creation, frozen)
+    split = assign_splits(corpus.match_id, corpus.game_creation, corpus.platform_name, corpus.patch_name, frozen)
     if not args.partial:
         check_complete(split, corpus.frame_count, frozen)
-    fit, stop = (np.flatnonzero(split == SPLITS.index(name)) for name in ("fit", "earlyStop"))
+    fit = np.flatnonzero((split == SPLITS.index("fit")) | (split == EXTRA))
+    stop = np.flatnonzero(split == SPLITS.index("earlyStop"))
     if min(len(fit), len(stop)) == 0:
         raise SystemExit("The fit and earlyStop splits both need matches")
 
@@ -111,12 +129,18 @@ def main(argv: list[str] | None = None) -> int:
         champion_stats=corpus.champion_stats.shape[1], player_width=corpus.players.shape[2], team_width=corpus.team.shape[2],
         soul_width=corpus.soul.shape[1], champion_aware=args.variant == "aware", width=args.width, heads=args.heads,
         player_layers=args.player_layers, temporal_layers=args.temporal_layers, dropout=args.dropout,
+        platforms=sizes["platforms"], patches=sizes["patches"], v5_features=corpus.v5.shape[1] if args.v5_features else 0,
+        auxiliary=args.aux_weight > 0,
     )
+    columns = tuple(corpus.manifest["fields"]["player"].index(name) for name in ("totalGold", "xp"))
+    scopes = {f"{platform} {patch}": int(count) for (platform, patch), count in
+              zip(*np.unique(np.stack([corpus.platform_name[fit], corpus.patch_name[fit]], axis=1), axis=0, return_counts=True))}
     model = TimelineModel(config, fit_scales(corpus, fit), corpus.champion_stats).to(device)
     parameters = sum(value.numel() for value in model.parameters())
     probe = collate(corpus, stop[:CHECK_MATCHES], device)
     checks = {"untrained": run_checks(model, probe)}
-    print(json.dumps({"parameters": parameters, "fitMatches": len(fit), "earlyStopMatches": len(stop), "checks": checks["untrained"]}), flush=True)
+    print(json.dumps({"parameters": parameters, "fitMatches": len(fit), "fitScopes": scopes, "earlyStopMatches": len(stop),
+                      "checks": checks["untrained"]}), flush=True)
 
     decayed = [value for value in model.parameters() if value.ndim >= 2]
     plain = [value for value in model.parameters() if value.ndim < 2]
@@ -133,18 +157,19 @@ def main(argv: list[str] | None = None) -> int:
         for position, matches in enumerate(epoch_batches(lengths, fit, args.batch_size, rng), start=1):
             for group in optimizer.param_groups:
                 group["lr"] = learning_rate(step, total_steps, args.learning_rate)
-            loss = frame_loss(model, collate(corpus, matches, device), autocast)
+            parts = frame_loss(model, collate(corpus, matches, device), autocast, args.aux_weight, columns, args.label_smoothing)
             optimizer.zero_grad(set_to_none=True)
-            loss.backward()
+            parts["total"].backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
             average.update_parameters(model)
-            losses.append(float(loss.detach()))
+            losses.append({name: float(value.detach()) for name, value in parts.items()})
             step += 1
             if position not in eval_steps:
                 continue
             scored = predict(average.module, corpus, stop, device)
-            row = {"epoch": round(epoch + position / steps_per_epoch, 2), "trainLoss": float(np.mean(losses)),
+            row = {"epoch": round(epoch + position / steps_per_epoch, 2),
+                   **{f"train{name.title()}Loss": float(np.mean([loss[name] for loss in losses])) for name in losses[0]},
                    "earlyStopLogLoss": sf.summarize(scored["y"], scored["raw"])["logLoss"], "seconds": round(time.time() - started)}
             losses = []
             evaluations.append(row)
@@ -161,10 +186,10 @@ def main(argv: list[str] | None = None) -> int:
     log = {
         "variant": args.variant, "seed": args.seed, "parameters": parameters, "config": asdict(config),
         "training": {key: getattr(args, key) for key in ("epochs", "evals_per_epoch", "patience", "ema_decay", "batch_size",
-                                                          "learning_rate", "weight_decay")},
+                                                          "learning_rate", "weight_decay", "aux_weight", "label_smoothing")},
         "autocast": "bfloat16" if autocast else "none", "device": str(device), "torch": torch.__version__,
         "packManifestSha256": sha256_file(Path(args.packed) / "pack-manifest.json"),
-        "matches": {"fit": len(fit), "earlyStop": len(stop)}, "complete": not args.partial,
+        "matches": {"fit": len(fit), "earlyStop": len(stop)}, "fitScopes": scopes, "complete": not args.partial,
         "best": best, "evaluations": evaluations, "checks": checks, "seconds": round(time.time() - started),
     }
     (out_dir / "train-log.json").write_text(json.dumps(log, indent=2) + "\n", encoding="utf8")

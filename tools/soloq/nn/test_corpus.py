@@ -25,7 +25,7 @@ class PackTest(unittest.TestCase):
 
     def pack(self, name: str, workers: int = 1) -> dict:
         testing.write_export(self.directory / name, self.records, workers)
-        return pack(self.directory / name, self.directory / "championFull.json", self.directory / f"{name}-packed")
+        return pack([self.directory / name], self.directory / "championFull.json", self.directory / f"{name}-packed")
 
     def test_shards_hold_every_match_frame_and_event_of_the_export(self):
         manifest = self.pack("export")
@@ -40,8 +40,30 @@ class PackTest(unittest.TestCase):
             self.assertEqual(corpus.frame_ms[first:last].tolist(), record["frames"]["timestampMs"])
             np.testing.assert_array_equal(corpus.players[first:last, :, :-1], np.asarray(record["frames"]["players"])[:, :, :len(testing.PLAYER_FIELDS)])
             np.testing.assert_array_equal(corpus.team[first:last], record["frames"]["team"])
+            np.testing.assert_array_equal(corpus.v5[first:last], record["frames"]["v5"])
             events = corpus.events[corpus.event_start[index]:corpus.event_start[index + 1]]
             np.testing.assert_array_equal(events[:, :len(record["events"][0])], record["events"])
+
+    def test_scopes_pack_into_one_corpus_with_platform_and_patch_indexes(self):
+        older = testing.synthetic_records(4, seed=1, patch="16.22", first_game_creation=testing.FIRST_GAME_CREATION - 10 * testing.DAY_MS,
+                                          first_id=6_000_000)
+        other = testing.synthetic_records(3, seed=2, platform="NA1")
+        for name, records in (("euw23", self.records), ("euw22", older), ("na23", other)):
+            testing.write_export(self.directory / name, records)
+        manifest = pack([self.directory / name for name in ("euw23", "euw22", "na23")], self.directory / "championFull.json",
+                        self.directory / "packed")
+        corpus = load_corpus(self.directory / "packed")
+        self.assertEqual(manifest["vocabulary"]["platforms"], ["EUW1", "NA1"])
+        self.assertEqual(manifest["vocabulary"]["patches"], ["16.22", "16.23"])
+        self.assertEqual(manifest["counts"]["matches"], 19)
+        by_id = {record["matchId"]: record for record in [*self.records, *older, *other]}
+        for index, match_id in enumerate(corpus.match_id):
+            record = by_id[str(match_id)]
+            self.assertEqual((corpus.platform_name[index], corpus.patch_name[index]), (record["platform"], record["patch"]))
+            self.assertEqual(manifest["vocabulary"]["platforms"][corpus.platform[index] - 1], record["platform"])
+            self.assertEqual(manifest["vocabulary"]["patches"][corpus.patch[index] - 1], record["patch"])
+        with self.assertRaises(SystemExit):
+            pack([self.directory / "euw23", self.directory / "euw23"], self.directory / "championFull.json", self.directory / "again")
 
     def test_pack_does_not_depend_on_the_number_of_export_workers(self):
         hashes = lambda manifest: [shard["contentSha256"] for shard in manifest["shards"]]
@@ -52,7 +74,7 @@ class PackTest(unittest.TestCase):
         part = next((self.directory / "export").glob("matches-*.ndjson.gz"))
         part.write_bytes(part.read_bytes() + b"\n")
         with self.assertRaises(SystemExit):
-            pack(self.directory / "export", self.directory / "championFull.json", self.directory / "packed")
+            pack([self.directory / "export"], self.directory / "championFull.json", self.directory / "packed")
 
     def test_load_refuses_a_shard_that_differs_from_the_pack_manifest(self):
         manifest = self.pack("export")
@@ -88,7 +110,8 @@ class CorpusTest(unittest.TestCase):
         item_event = corpus.events[:, E_TYPE] >= FIRST_ITEM_EVENT
         np.testing.assert_array_equal(np.asarray([0, *vocabulary["items"]])[corpus.events[item_event, E_ITEM]], corpus.events[item_event, 8])
         self.assertFalse(corpus.events[~item_event, E_ITEM].any())
-        self.assertEqual(corpus.sizes(), {"champions": len(vocabulary["champions"]) + 1, "keystones": 3, "spells": 5, "items": 5})
+        self.assertEqual(corpus.sizes(), {"champions": len(vocabulary["champions"]) + 1, "keystones": 3, "spells": 5, "items": 5,
+                                          "platforms": 2, "patches": 2})
         self.assertEqual(corpus.champion_stats.shape, (len(vocabulary["champions"]) + 1, 3 + 6))
         self.assertFalse(corpus.champion_stats[0].any())
 
@@ -131,24 +154,29 @@ class ViewTest(unittest.TestCase):
         testing.write_frozen(self.directory, self.records if records is None else records, (5, 3, 2, 2))
         return views.load_frozen(self.directory)
 
-    def test_matches_take_the_split_of_their_creation_time(self):
-        frozen = self.frozen()
-        split = views.assign_splits(self.ids, self.created, frozen)
-        self.assertEqual(split.tolist(), [0] * 5 + [1] * 3 + [2] * 2 + [3] * 2)
-        views.check_complete(split, self.frames, frozen)
+    def assign(self, ids, created, platform="EUW1", patch="16.23"):
+        return views.assign_splits(ids, created, np.full(len(ids), platform), np.full(len(ids), patch), self.frozen())
 
-    def test_a_match_the_frozen_model_never_saw_is_refused(self):
-        frozen = self.frozen()
+    def test_matches_take_the_split_of_their_creation_time(self):
+        split = self.assign(self.ids, self.created)
+        self.assertEqual(split.tolist(), [0] * 5 + [1] * 3 + [2] * 2 + [3] * 2)
+        views.check_complete(split, self.frames, self.frozen())
+
+    def test_an_unlisted_match_trains_only_when_it_shares_no_day_with_evaluation(self):
+        fit_last, test_last = self.created[4], self.created[-1]
+        self.assertEqual(self.assign(np.array(["EUW1_9999999"]), np.array([fit_last - 1])).tolist(), [views.EXTRA])
+        self.assertEqual(self.assign(np.array(["EUW1_9999999"]), np.array([fit_last - 1]), patch="16.22").tolist(), [views.EXTRA])
+        self.assertEqual(self.assign(np.array(["NA1_9999999"]), np.array([test_last]), platform="NA1").tolist(), [views.EXTRA])
+        for patch in ("16.23", "16.22"):
+            with self.assertRaises(SystemExit):
+                self.assign(np.array(["EUW1_9999999"]), np.array([fit_last + 1]), patch=patch)
         with self.assertRaises(SystemExit):
-            views.assign_splits(np.append(self.ids, "EUW1_9999999"), np.append(self.created, self.created[3]), frozen)
-        with self.assertRaises(SystemExit):
-            views.assign_splits(self.ids[:1], self.created[-1:] + 1, frozen)
+            self.assign(self.ids[:1], self.created[-1:] + 1)
 
     def test_an_incomplete_corpus_is_refused(self):
-        frozen = self.frozen()
-        split = views.assign_splits(self.ids[1:], self.created[1:], frozen)
+        split = self.assign(self.ids[1:], self.created[1:])
         with self.assertRaises(SystemExit):
-            views.check_complete(split, self.frames[1:], frozen)
+            views.check_complete(split, self.frames[1:], self.frozen())
 
     def test_predictions_are_stored_in_match_and_minute_order(self):
         path = self.directory / "predictions.npz"

@@ -34,6 +34,11 @@ class Corpus:
 
     manifest: dict
     match_id: np.ndarray
+    # Platform and patch as text, and as 1-based vocabulary indexes for the model.
+    platform_name: np.ndarray
+    patch_name: np.ndarray
+    platform: np.ndarray
+    patch: np.ndarray
     game_creation: np.ndarray
     blue_win: np.ndarray
     champion: np.ndarray
@@ -50,6 +55,8 @@ class Corpus:
     items: np.ndarray
     team: np.ndarray
     soul: np.ndarray
+    # The v5 model's input row per frame (state_frames.FEATURE_NAMES), blue perspective.
+    v5: np.ndarray
     events: np.ndarray
     # Row 0 is "no champion"; columns are standardised over the champions of the patch.
     champion_stats: np.ndarray
@@ -69,11 +76,14 @@ class Corpus:
         return {name: len(values) + 1 for name, values in self.manifest["vocabulary"].items()}
 
 
-def _index(vocabulary: list[int], ids: np.ndarray) -> np.ndarray:
+def _index(vocabulary: list, ids: np.ndarray) -> np.ndarray:
     """1-based position of each ID in the sorted vocabulary, 0 for an ID outside it."""
-    table = np.asarray(vocabulary, dtype=np.int64)
+    table = np.asarray(vocabulary)
+    if len(table) == 0:
+        return np.zeros(np.shape(ids), dtype=np.int64)
     position = np.searchsorted(table, ids)
-    return np.where(np.append(table, -1)[position] == ids, position + 1, 0).astype(np.int64)
+    found = table[np.minimum(position, len(table) - 1)] == ids
+    return np.where(found, position + 1, 0).astype(np.int64)
 
 
 def _check_event_ranges(events: np.ndarray) -> None:
@@ -132,13 +142,15 @@ def load_corpus(packed_dir: Path, verify: bool = True) -> Corpus:
     champion_stats = np.concatenate([np.zeros((1, stats.shape[1])), stats[rows]]).astype(np.float32)
 
     return Corpus(
-        manifest=manifest, match_id=joined("match_id"), game_creation=joined("game_creation"), blue_win=joined("blue_win"),
+        manifest=manifest, match_id=joined("match_id"), platform_name=joined("platform"), patch_name=joined("patch"),
+        platform=_index(vocabulary["platforms"], joined("platform")), patch=_index(vocabulary["patches"], joined("patch")),
+        game_creation=joined("game_creation"), blue_win=joined("blue_win"),
         champion=_index(vocabulary["champions"], joined("champion")), keystone=_index(vocabulary["keystones"], joined("keystone")),
         spells=_index(vocabulary["spells"], joined("spells")), has_role=joined("has_role").astype(np.float32),
         frame_start=frame_start, event_start=event_start, event_count=event_count,
         minute=joined("minute").astype(np.int64), frame_ms=frame_ms.astype(np.int64),
         players=np.concatenate([players, has_position[:, :, None].astype(np.float32)], axis=2),
-        items=_index(vocabulary["items"], joined("items")), team=joined("team"), soul=joined("soul").astype(np.float32),
+        items=_index(vocabulary["items"], joined("items")), team=joined("team"), soul=joined("soul").astype(np.float32), v5=joined("v5"),
         events=events, champion_stats=champion_stats,
     )
 
@@ -149,8 +161,10 @@ def fit_scales(corpus: Corpus, matches: np.ndarray) -> dict[str, np.ndarray]:
     rows = corpus.frame_rows(matches)
     players = corpus.players[rows].reshape(-1, corpus.players.shape[2]).astype(np.float64)
     team = corpus.team[rows].reshape(-1, corpus.team.shape[2]).astype(np.float64)
+    v5 = corpus.v5[rows].astype(np.float64)
     scales = {"player_mean": players.mean(axis=0), "player_std": np.maximum(players.std(axis=0), 1e-6),
-              "team_mean": team.mean(axis=0), "team_std": np.maximum(team.std(axis=0), 1e-6)}
+              "team_mean": team.mean(axis=0), "team_std": np.maximum(team.std(axis=0), 1e-6),
+              "v5_mean": v5.mean(axis=0), "v5_std": np.maximum(v5.std(axis=0), 1e-6)}
     for column, (mean, std) in ((P_X, (0, MAP_MAX)), (P_Y, (0, MAP_MAX)), (players.shape[1] - 1, (0, 1))):
         scales["player_mean"][column], scales["player_std"][column] = mean, std
     return {name: value.astype(np.float32) for name, value in scales.items()}

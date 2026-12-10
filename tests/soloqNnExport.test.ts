@@ -6,9 +6,11 @@ import { test } from 'node:test'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import type { OfflineArchiveRecord } from '../tools/analytics/extract-dataset.ts'
 import {
-  buildMatchRecord, EVENT_TYPES, ExportError, exportMatches, ITEM_SLOTS, PLAYER_FIELDS, TEAM_FIELDS,
+  buildMatchRecord, EVENT_TYPES, ExportError, exportMatches, ITEM_SLOTS, PLAYER_FIELDS, staticItemShapes, TEAM_FIELDS,
   type MatchRecord,
 } from '../tools/soloq/nn/export-matches.ts'
+import { extractMinuteStateFrames, type MatchV5 } from '../tools/analytics/state-features.ts'
+import { MINUTE_STATE_FEATURE_NAMES, vectorizeMinuteStateFrame } from '../tools/analytics/train-state-model.ts'
 
 const ROLES = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY']
 const ITEMS = [
@@ -92,6 +94,24 @@ test('a match record holds the v5 minute frames in v5 slot order', () => {
   assert.equal(built.frames.players[0]!.length, 10)
   assert.equal(built.frames.players[0]![0]!.length, PLAYER_FIELDS.length + ITEM_SLOTS)
   assert.equal(built.frames.team[0]![0]!.length, TEAM_FIELDS.length)
+})
+
+test('each minute frame carries the v5 model input row', () => {
+  const source = archive('EUW1_7000001')
+  const built = record()
+  const expected = extractMinuteStateFrames(source.match as MatchV5, source.timeline).map(vectorizeMinuteStateFrame)
+  assert.deepEqual(built.frames.v5, expected)
+  assert.equal(built.frames.v5[0]!.length, MINUTE_STATE_FEATURE_NAMES.length)
+})
+
+test('a Data Dragon item.json gives the same item shapes as the collector file', () => {
+  const ddragon = { data: { 3006: { name: "Berserker's Greaves", tags: ['Boots'], gold: { total: 1100, sell: 770, purchasable: true }, from: ['1001'], maps: { 11: true } } } }
+  assert.deepEqual(staticItemShapes(ddragon), [{
+    id: 3006, name: "Berserker's Greaves", tags: ['Boots'], goldTotal: 1100, goldSell: 770, purchasable: true,
+    fromIds: [1001], intoIds: [], maps: { 11: true },
+  }])
+  assert.equal(staticItemShapes(ITEMS), ITEMS)
+  assert.throws(() => staticItemShapes({ items: [] }), ExportError)
 })
 
 test('a match record keeps a game that did not end with GameComplete, as the v5 filter does', () => {

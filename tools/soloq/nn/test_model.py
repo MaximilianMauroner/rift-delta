@@ -14,16 +14,19 @@ from unittest import mock
 import numpy as np
 
 import testing
-from corpus import E_ACTOR, E_ARG, E_ASSIST, E_TARGET, E_TEAM, E_TIME, E_X, E_Y, MAP_MAX
+from corpus import E_ACTOR, E_ARG, E_ASSIST, E_TARGET, E_TEAM, E_TIME, E_TYPE, E_X, E_Y, EVENT_TYPES, MAP_MAX
+from pack_shards import sf
 
 try:
     import torch
 except ImportError:
     torch = None
 else:
+    import auxiliary
     import checks
     import train
     from batches import collate, swap_sides
+    from corpus import fit_scales
     from model import Block, ModelConfig, TimelineModel, neutral_probability
 
 
@@ -34,16 +37,22 @@ class ModelTest(unittest.TestCase):
         cls.corpus = testing.synthetic_corpus(Path(cls.enterClassContext(tempfile.TemporaryDirectory())))
         cls.batch = collate(cls.corpus, np.arange(6))
         cls.models = {variant: cls.model(variant == "aware") for variant in train.VARIANTS}
+        sizes = cls.corpus.sizes()
+        # Every option on: platform and patch, the v5 row and the auxiliary heads.
+        cls.models["options"] = cls.model(True, platforms=sizes["platforms"], patches=sizes["patches"],
+                                          v5_features=cls.corpus.v5.shape[1], auxiliary=True)
+        cls.columns = tuple(testing.PLAYER_FIELDS.index(name) for name in ("totalGold", "xp"))
 
     @classmethod
-    def model(cls, champion_aware: bool) -> "TimelineModel":
+    def model(cls, champion_aware: bool, **options) -> "TimelineModel":
         torch.manual_seed(5)
         corpus, sizes = cls.corpus, cls.corpus.sizes()
         config = ModelConfig(champions=sizes["champions"], keystones=sizes["keystones"], spells=sizes["spells"], items=sizes["items"],
                              champion_stats=corpus.champion_stats.shape[1], player_width=corpus.players.shape[2],
                              team_width=corpus.team.shape[2], soul_width=corpus.soul.shape[1], champion_aware=champion_aware,
-                             width=32, heads=2, temporal_layers=2)
-        model = TimelineModel(config, None, corpus.champion_stats).eval()
+                             width=32, heads=2, temporal_layers=2, **options)
+        scales = {name: np.asarray(value) for name, value in fit_scales(corpus, np.arange(len(corpus.match_id))).items()}
+        model = TimelineModel(config, scales, corpus.champion_stats).eval()
         with torch.no_grad():
             model.head.weight.normal_()  # an untrained head is near zero; this makes every difference visible
         return model
@@ -87,6 +96,65 @@ class ModelTest(unittest.TestCase):
         self.assertFalse(mirrored[~placed][:, [E_X, E_Y]].any())
         self.assertTrue(torch.equal(mirrored[:, [E_TIME, E_ARG]], events[:, [E_TIME, E_ARG]]))
         self.assertFalse(swapped["events"][~batch["event_mask"]].any())
+
+    def test_v5_rows_swap_as_state_frames_swaps_them(self):
+        mask = self.batch["frame_mask"]
+        v5 = self.batch["v5"][mask]
+        np.testing.assert_array_equal(swap_sides(self.batch)["v5"][mask].numpy(), sf.swap_features(v5.numpy()))
+        # Frame 1 of each match puts the blue centroid at (0, 0); it stays there as the red centroid.
+        swapped = swap_sides(self.batch)["v5"][0, 1]
+        self.assertEqual(swapped[[sf.FEATURE_INDEX["redMeanX"], sf.FEATURE_INDEX["redMeanY"]]].tolist(), [0, 0])
+
+    def test_platform_patch_and_v5_row_reach_only_the_model_that_reads_them(self):
+        other = {**self.batch, "platform": torch.zeros_like(self.batch["platform"]), "patch": torch.zeros_like(self.batch["patch"]),
+                 "v5": self.batch["v5"] + 100}
+        with torch.no_grad():
+            self.assertTrue(torch.equal(self.models["aware"](self.batch), self.models["aware"](other)))
+            for name in ("platform", "patch", "v5"):
+                changed = {**self.batch, name: other[name]}
+                self.assertFalse(torch.equal(self.models["options"](self.batch), self.models["options"](changed)), name)
+
+    def test_auxiliary_targets_follow_the_next_frame_and_the_next_objective(self):
+        batch = {name: value.clone() for name, value in self.batch.items()}
+        elite = batch["event_mask"] & (batch["events"][..., E_TYPE] == EVENT_TYPES["ELITE_MONSTER_KILL"])
+        self.assertTrue(elite.any())
+        for swapped in (False, True):
+            side = swap_sides(batch) if swapped else batch
+            known = auxiliary.targets(side, *self.columns)
+            for match in range(side["frame_mask"].shape[0]):
+                frames = int(side["frame_mask"][match].sum())
+                events = side["events"][match][side["event_mask"][match]]
+                for frame in range(frames):
+                    at = int(side["frame_ms"][match, frame])
+                    following = frame + 1 < frames
+                    self.assertEqual(bool(known["economy_mask"][match, frame]), following)
+                    if following:
+                        later = side["players"][match, frame + 1]
+                        zone = (later[:, 0] / MAP_MAX * 8).long().clamp(0, 7) * 8 + (later[:, 1] / MAP_MAX * 8).long().clamp(0, 7)
+                        self.assertTrue(torch.equal(known["zone"][match, frame], zone))
+                        self.assertTrue(torch.equal(known["zone_mask"][match, frame], later[:, -1] > 0))
+                        gold = (later[:, self.columns[0]] - side["players"][match, frame, :, self.columns[0]]) / auxiliary.ECONOMY_SCALE
+                        self.assertTrue(torch.equal(known["economy"][match, frame, :, 0], gold))
+                    taken = [int(event[E_TEAM]) for event in events
+                             if event[E_TYPE] == EVENT_TYPES["ELITE_MONSTER_KILL"] and event[E_TEAM] >= 0
+                             and at < event[E_TIME] <= at + auxiliary.OBJECTIVE_WINDOW_MS]
+                    self.assertEqual(int(known["objective"][match, frame]), taken[0] if taken else auxiliary.NO_OBJECTIVE)
+                    last = int(side["frame_ms"][match, frames - 1])
+                    self.assertEqual(bool(known["objective_mask"][match, frame]), at + auxiliary.OBJECTIVE_WINDOW_MS <= last)
+        own, other = auxiliary.targets(batch, *self.columns)["objective"], auxiliary.targets(swap_sides(batch), *self.columns)["objective"]
+        self.assertTrue(torch.equal(torch.where(own < 2, 1 - own, own), other))
+
+    def test_the_auxiliary_loss_trains_its_heads(self):
+        model = self.models["options"]
+        model.zero_grad()
+        parts = train.frame_loss(model, self.batch, False, 0.1, self.columns)
+        self.assertEqual(set(parts), {"win", "total", "zone", "economy", "objective"})
+        expected = parts["win"] + 0.1 * (parts["zone"] + parts["economy"] + parts["objective"])
+        self.assertAlmostEqual(float(parts["total"]), float(expected), places=5)
+        parts["total"].backward()
+        for head in (model.zone_head, model.economy_head, model.objective_head):
+            self.assertGreater(float(head.weight.grad.abs().sum()), 0.0)
+        model.zero_grad()
 
     def test_mirror_trades_the_bases_and_keeps_each_lane(self):
         batch = {name: value.clone() for name, value in self.batch.items()}
@@ -159,7 +227,7 @@ class ModelTest(unittest.TestCase):
     def test_every_frame_counts_once_in_the_loss(self):
         model, batch = self.models["aware"], self.batch
         with torch.no_grad():
-            loss = float(train.frame_loss(model, batch, autocast=False))
+            loss = float(train.frame_loss(model, batch, autocast=False)["win"])
             terms = []
             for side in (batch, swap_sides(batch)):
                 logits, mask = model(side), side["frame_mask"]
