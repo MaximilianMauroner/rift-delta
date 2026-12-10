@@ -1,7 +1,7 @@
 import { ordinal } from '../../components/fieldFormat'
 import type { Role } from '../../domains/rankings/types'
 import {
-  rate, type Band, type ChampionRow, type LaneSplit, type Measure, type Metric, type PlayerReport, type RoleBaseline,
+  SCOUTING_RULES, rate, type Band, type ChampionRow, type LaneSplit, type Measure, type Metric, type PlayerReport, type RoleBaseline,
   type Trend, type Verdict,
 } from '../../domains/scouting/report'
 
@@ -81,7 +81,7 @@ export function middleHalf(metric: Metric, band: Band) {
 
 export type PoolSegment = { name: string; games: number; other: boolean; size: 'big' | 'mid' | 'low' | 'tiny' }
 /**
- * The last 90 days split by champion. Games on champions outside the pool table are one muted "Others" segment.
+ * The recent window split by champion. Games on champions outside the pool table are one muted "Others" segment.
  */
 export function poolSegments(player: Pick<PlayerReport, 'pool' | 'recent'>): PoolSegment[] {
   const rows = player.pool.filter(row => row.recent.games > 0)
@@ -108,11 +108,11 @@ export function readingSentence(player: PlayerReport, roles: Record<Role, RoleBa
   const lane = laneShares(player.lane)
   const base = laneShares(roles[player.role].lane)
   const laneClause = lane && base
-    ? `, and led by 500 or more at 15 minutes in ${percent(lane.ahead)} of games with lane data (${roleWord(player.role)} average ${percent(base.ahead)})`
+    ? `, and led by ${SCOUTING_RULES.laneBin} or more at 15 minutes in ${percent(lane.ahead)} of games with lane data (${roleWord(player.role)} average ${percent(base.ahead)})`
     : ''
   return top.length
-    ? `Played ${joinNames(top)} most in the last 90 days, won ${results} overall${laneClause}.`
-    : `${player.recent.games ? `Played ${gameCount(player.recent.games)}` : 'No games'} in the last 90 days. Won ${results} on record${laneClause}.`
+    ? `Played ${joinNames(top)} most in the last ${SCOUTING_RULES.windowDays} days, won ${results} overall${laneClause}.`
+    : `${player.recent.games ? `Played ${gameCount(player.recent.games)}` : 'No games'} in the last ${SCOUTING_RULES.windowDays} days. Won ${results} on record${laneClause}.`
 }
 
 export function poolRowLabel(row: ChampionRow) {
@@ -120,7 +120,7 @@ export function poolRowLabel(row: ChampionRow) {
   const trend = TREND_WORDS[row.trend]
   return [
     `${row.champion}${trend ? `, ${trend}` : ''}.`,
-    recent.games ? `Last 90 days: ${gameCount(recent.games)}, ${recent.wins} won and ${recent.games - recent.wins} lost.` : 'No games in the last 90 days.',
+    recent.games ? `Last ${SCOUTING_RULES.windowDays} days: ${gameCount(recent.games)}, ${recent.wins} won and ${recent.games - recent.wins} lost.` : `No games in the last ${SCOUTING_RULES.windowDays} days.`,
     `Win rate ${percent(all.wins / all.games)} over ${gameCount(all.games)}.`,
     row.lead ? `Lane lead at 15 minutes ${signed(row.lead.mean)} over ${gameCount(row.lead.games)}.` : 'Lane lead not shown, too few lane games.',
   ].join(' ')
