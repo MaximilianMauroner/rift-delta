@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import {
-  IMPLEMENTATION_EVIDENCE_CONTRACTS,
+  CURRENT_IMPLEMENTATION_EVIDENCE_CONTRACTS,
   IMPLEMENTATION_EVIDENCE_REQUIREMENTS,
   generateImplementationEvidence,
 } from '../scripts/rollout-implementation-evidence.mjs'
@@ -38,7 +38,7 @@ export async function createImplementationRepositoryFixture({
   const paths = [...new Set([
     ...discoveredPaths,
     ...IMPLEMENTATION_EVIDENCE_REQUIREMENTS.flatMap(
-      (id) => IMPLEMENTATION_EVIDENCE_CONTRACTS[id].sourcePaths,
+      (id) => CURRENT_IMPLEMENTATION_EVIDENCE_CONTRACTS[id].sourcePaths,
     ),
   ])]
   for (const path of paths) {

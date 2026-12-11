@@ -36,6 +36,7 @@ export const IMPLEMENTATION_EVIDENCE_CONTRACTS = Object.freeze({
       'scripts/download-local-data.mjs',
       'scripts/fetch-leaguepedia.mjs',
       'scripts/fetch-lolesports-schedule.mjs',
+      'scripts/fetch-riot-gpr-snapshot.mjs',
       'scripts/lolesports-schedule-probe.mjs',
       'tests/providerFetchRetry.test.ts',
       'tests/providerFetchCallSites.test.ts',
@@ -196,6 +197,24 @@ export const IMPLEMENTATION_EVIDENCE_CONTRACTS = Object.freeze({
   }),
 })
 
+// Stored v2 receipts bind the GPR fetcher that was retired before v3.
+const retryV2 = IMPLEMENTATION_EVIDENCE_CONTRACTS['provider-request-retry']
+export const CURRENT_IMPLEMENTATION_EVIDENCE_CONTRACTS = Object.freeze({
+  ...IMPLEMENTATION_EVIDENCE_CONTRACTS,
+  'provider-request-retry': Object.freeze({
+    ...retryV2,
+    contractId: 'provider-request-retry-v3',
+    sourcePaths: Object.freeze(retryV2.sourcePaths.filter((path) => path !== 'scripts/fetch-riot-gpr-snapshot.mjs')),
+  }),
+})
+
+function evidenceContract({ requirementId, contractId }) {
+  if (requirementId === 'provider-request-retry' && contractId === retryV2.contractId) return retryV2
+  const contract = CURRENT_IMPLEMENTATION_EVIDENCE_CONTRACTS[requirementId]
+  if (contractId !== contract.contractId) throw new Error('Invalid implementation evidence contract')
+  return contract
+}
+
 const EVIDENCE_KEYS = Object.freeze([
   'artifactKind',
   'schemaVersion',
@@ -228,7 +247,7 @@ export async function generateImplementationEvidence({
   if (currentCommit !== subjectCommit) throw new Error('Implementation evidence subject commit must equal the checked-out producer source commit')
   const values = []
   for (const requirementId of IMPLEMENTATION_EVIDENCE_REQUIREMENTS) {
-    const contract = IMPLEMENTATION_EVIDENCE_CONTRACTS[requirementId]
+    const contract = CURRENT_IMPLEMENTATION_EVIDENCE_CONTRACTS[requirementId]
     const sourceDigests = await digestContractSources(root, contract, subjectCommit)
     const commands = []
     for (const command of contract.commands) {
@@ -277,8 +296,7 @@ export function parseImplementationEvidence(value) {
   if (!IMPLEMENTATION_EVIDENCE_REQUIREMENTS.includes(value.requirementId)) {
     throw new Error('Invalid implementation evidence requirement')
   }
-  const contract = IMPLEMENTATION_EVIDENCE_CONTRACTS[value.requirementId]
-  if (value.contractId !== contract.contractId) throw new Error('Invalid implementation evidence contract')
+  const contract = evidenceContract(value)
   assertCommit(value.subjectCommit, 'subjectCommit')
   assertCommit(value.producerSourceCommit, 'producerSourceCommit')
   if (value.subjectCommit !== value.producerSourceCommit) throw new Error('Implementation evidence producer commit mismatch')
@@ -334,7 +352,7 @@ export async function verifyImplementationEvidenceSources(value, { repositoryRoo
   const root = await inspectRepositoryRoot(repositoryRoot)
   await assertCleanRepository(root)
   if (await readCurrentCommit(root) !== evidence.subjectCommit) throw new Error('Implementation evidence subject is not the checked-out HEAD')
-  const contract = IMPLEMENTATION_EVIDENCE_CONTRACTS[evidence.requirementId]
+  const contract = evidenceContract(evidence)
   const current = await digestContractSources(root, contract, evidence.subjectCommit)
   if (canonicalJsonFor(current) !== canonicalJsonFor(evidence.sourceDigests)) {
     throw new Error(`Implementation evidence source digest mismatch for ${evidence.requirementId}`)

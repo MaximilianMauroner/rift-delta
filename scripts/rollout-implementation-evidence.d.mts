@@ -37,6 +37,7 @@ export const IMPLEMENTATION_EVIDENCE_CONTRACTS: Readonly<Record<ImplementationRe
   commands: readonly Array<{ id: string; argv: readonly string[] }>
   assertionIds: readonly string[]
 }>>
+export const CURRENT_IMPLEMENTATION_EVIDENCE_CONTRACTS: typeof IMPLEMENTATION_EVIDENCE_CONTRACTS
 export function generateImplementationEvidence(options: {
   repositoryRoot: string
   subjectCommit: string

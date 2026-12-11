@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -8,6 +9,7 @@ import test from 'node:test'
 import { promisify } from 'node:util'
 import { canonicalJsonFor } from '../scripts/public-artifact-storage.mjs'
 import {
+  CURRENT_IMPLEMENTATION_EVIDENCE_CONTRACTS,
   IMPLEMENTATION_EVIDENCE_CONTRACTS,
   IMPLEMENTATION_EVIDENCE_REQUIREMENTS,
   generateImplementationEvidence,
@@ -25,13 +27,44 @@ import {
 const exec = promisify(execFile)
 const linuxDescriptors = { skip: process.platform !== 'linux' && 'implementation evidence resolves descriptors through Linux /proc' }
 
+test('stored and current retry receipts require the source list for their own version', () => {
+  const requirementId = 'provider-request-retry'
+  const previous = IMPLEMENTATION_EVIDENCE_CONTRACTS[requirementId]
+  const current = CURRENT_IMPLEMENTATION_EVIDENCE_CONTRACTS[requirementId]
+  assert.deepEqual(current, {
+    ...previous,
+    contractId: 'provider-request-retry-v3',
+    sourcePaths: previous.sourcePaths.filter((path) => path !== 'scripts/fetch-riot-gpr-snapshot.mjs'),
+  })
+  for (const contract of [previous, current]) {
+    const receipt = {
+      artifactKind: 'ranking-rollout-implementation-test-evidence',
+      schemaVersion: 1,
+      evidenceClass: 'repository-implementation',
+      requirementId,
+      contractId: contract.contractId,
+      subjectCommit: 'a'.repeat(40),
+      producerSourceCommit: 'a'.repeat(40),
+      sourceDigests: contract.sourcePaths.map((path) => ({ path, sha256: 'b'.repeat(64) })),
+      commands: contract.commands.map((command) => ({ ...command, exitCode: 0, passed: 1, failed: 0, cancelled: 0 })),
+      assertions: contract.assertionIds.map((id) => ({ id, passed: true })),
+      result: 'proved',
+    }
+    const hash = createHash('sha256').update(canonicalJsonFor(receipt)).digest('hex')
+    const value = { ...receipt, runId: 'repository-' + requirementId + '-' + hash.slice(0, 16) }
+    assert.equal(parseImplementationEvidence(value), value)
+    const other = contract === current ? previous : current
+    assert.throws(() => parseImplementationEvidence({ ...value, contractId: other.contractId }), /source digests/)
+  }
+})
+
 test('fixture construction supports source archives and preserves tracked-file filtering when Git exists', linuxDescriptors, async () => {
   const sourceRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
   const archiveRoot = await mkdtemp(join(tmpdir(), 'implementation-evidence-archive-'))
   let fixture: Awaited<ReturnType<typeof createImplementationRepositoryFixture>> | undefined
   try {
     const sourcePaths = [...new Set(IMPLEMENTATION_EVIDENCE_REQUIREMENTS.flatMap(
-      (id) => IMPLEMENTATION_EVIDENCE_CONTRACTS[id].sourcePaths,
+      (id) => CURRENT_IMPLEMENTATION_EVIDENCE_CONTRACTS[id].sourcePaths,
     ))]
     for (const path of sourcePaths) {
       await mkdir(dirname(join(archiveRoot, path)), { recursive: true })
@@ -86,7 +119,7 @@ test('native implementation evidence generation is deterministic, exact, and com
       assert.equal(value.subjectCommit, fixture.commit)
       assert.equal(value.producerSourceCommit, fixture.commit)
       assert.equal(value.result, 'proved')
-      assert.deepEqual(value.assertions.map((entry) => entry.id), IMPLEMENTATION_EVIDENCE_CONTRACTS[value.requirementId].assertionIds)
+      assert.deepEqual(value.assertions.map((entry) => entry.id), CURRENT_IMPLEMENTATION_EVIDENCE_CONTRACTS[value.requirementId].assertionIds)
       assert.equal(Object.hasOwn(value, 'recordedAt'), false)
       assert.equal(Object.hasOwn(value, 'deploymentId'), false)
       assert.equal(JSON.stringify(value).includes(fixture.root), false)
