@@ -4,6 +4,7 @@ import { PUBLIC_ARTIFACT_SCHEMA_VERSION } from '../src/domains/rankings/internal
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { snapshotsFor } from '../src/browser/rankings/published/snapshotStore.ts'
 import { fetchPublicSnapshotShard } from '../src/browser/rankings/published/resolver.ts'
 import { parsePublicRankingManifest, parsePublicRankingShard } from '../src/domains/rankings/internal/published/schema.ts'
 import { createPublicRankingManifestLoader } from '../src/browser/rankings/published/manifestLoader.ts'
@@ -110,6 +111,36 @@ test('reused immutable content is hydrated with each active generation identity'
   assert.equal(next.artifactMeta?.runId, nextGeneration.runId)
   assert.equal(next.generatedAt, nextGeneration.generatedAt)
   assert.equal(rootRequests, 1)
+})
+
+test('season requests share work only within the same manifest and can retry a failed load', async t => {
+  const manifest = parsePublicRankingManifest(JSON.parse(await readFile(join(referencePublicDataDir, 'ranking-summary.json'), 'utf8')))
+  const key = '2026__All__All'
+  const shard = await readFile(join(referencePublicDataDir, 'scopes/season-2026.json'), 'utf8')
+  let offline = true
+  const fetcher = t.mock.method(globalThis, 'fetch', async () => offline ? new Response(null, { status: 503 }) : new Response(shard))
+  const store = snapshotsFor(manifest)
+  function load() {
+    return new Promise<void>(resolve => {
+      const stop = store.subscribe(() => {
+        if (store.get(key)?.status === 'loading') return
+        stop()
+        resolve()
+      })
+      store.load(key)
+    })
+  }
+  await load()
+  assert.equal(store.get(key)?.status, 'error')
+  offline = false
+  const attempts = fetcher.mock.callCount()
+  const ready = load()
+  snapshotsFor(manifest).load(key)
+  await ready
+  assert.equal(store.get(key)?.status, 'ready')
+  snapshotsFor(manifest).load(key)
+  assert.equal(fetcher.mock.callCount(), attempts + 1)
+  assert.equal(snapshotsFor(structuredClone(manifest)).get(key), undefined)
 })
 
 test('snapshot loading repairs a cached shard from an older publish', async () => {

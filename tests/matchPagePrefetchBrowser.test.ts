@@ -104,6 +104,16 @@ test('prefetching an older match page retains the loaded page on screen', { time
     await rows.nth(24).waitFor({ timeout: 5_000 })
     assert.equal(await rows.count(), 25, 'Next-page prefetch must retain all 25 visible series')
     assert.equal(await page.getByText('Loading matches', { exact: true }).count(), 0)
+    await next.click()
+    await page.getByText('Page 18 of 18', { exact: true }).waitFor()
+    await rows.nth(24).waitFor()
+    await page.getByRole('button', { name: 'Previous page', exact: true }).click()
+    await page.getByText('Page 17 of 18', { exact: true }).waitFor()
+    await rows.nth(24).waitFor()
+    const previousPath = new URL(catalog.pages.find(entry => entry.page === catalog.series[400]!.page)!.url, 'http://fixture.invalid').pathname
+    for (const path of [previousPath, oldestPath]) {
+      assert.equal(requests.filter(request => request === path).length, 1, 'Revisiting a recent page should reuse its loaded series')
+    }
     const first = page.getByRole('button', { name: 'First page', exact: true })
     await first.hover()
     await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))

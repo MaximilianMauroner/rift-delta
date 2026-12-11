@@ -1,6 +1,6 @@
 import { teamKey } from '../../shared/display'
 export type { PublicSnapshotState } from './published/resolver'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { ArtifactMeta, PublicPlayerDirectory, PublicRankingManifest, PublicRegionHistoryDirectory, PublicRegionHistoryScope, PublicTeamHistoryIndex, PublicTeamHistoryShard, PublicTournamentMovementIndex, PublicTournamentMovementIndexEntry, PublicTournamentMovementShard, PublicMatchHistoryCatalog, PublicMatchHistoryIndex, PublicMatchHistoryPage, SnapshotCheckpointOption, SnapshotFilter } from '../../domains/rankings/types'
 import {
   parsePublicPlayerDirectory,
@@ -15,14 +15,13 @@ import {
   snapshotKey,
 } from '../../domains/rankings/published-read'
 import {
-  fetchPublicSnapshotShard,
   resolvePublicSnapshotState,
   validatePublicTeamHistoryShard,
   validatePublicTournamentMovementIndex,
   validatePublicTournamentMovementShard,
-  type PublicSnapshotCacheEntry,
 } from './published/resolver'
 import { tournamentEntriesForScope, type TournamentInstanceId } from '../../domains/rankings/evidence'
+import { snapshotsFor } from './published/snapshotStore'
 import { loadRankingManifest, RANKING_MANIFEST_URL } from './published/rankingManifest'
 import {
   assertGenerationMapping,
@@ -80,6 +79,9 @@ const REGION_HISTORY_URL = import.meta.env.VITE_REGION_HISTORY_URL || '/data/his
 const TOURNAMENT_MOVEMENT_INDEX_URL = import.meta.env.VITE_TOURNAMENT_MOVEMENT_INDEX_URL || '/data/history/tournament-moves/index.json'
 const MATCH_HISTORY_INDEX_URL = import.meta.env.VITE_MATCH_HISTORY_INDEX_URL || '/data/matches/index.json'
 
+const RECENT_MATCH_PAGES = 16
+const subscribeToNothing = () => () => {}
+
 export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOptions = {}) {
   const {
     loadPlayers = false,
@@ -106,22 +108,24 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
   const tournamentMovementCacheRef = useRef(tournamentMovementCache)
   // The prefetch writes only into the cache of the index it started for.
   const tournamentMovementIndexRef = useRef<PublicTournamentMovementIndex | undefined>(undefined)
-  const [snapshotCache, setSnapshotCache] = useState<Record<string, PublicSnapshotCacheEntry>>({})
   const [matchHistoryAttempt, setMatchHistoryAttempt] = useState(0)
   const [matchHistoryIndexState, setMatchHistoryIndexState] = useState<PublicArtifactState<PublicMatchHistoryIndex>>({ status: 'idle' })
   const [matchHistoryCatalogState, setMatchHistoryCatalogState] = useState<PublicArtifactState<{ catalog: PublicMatchHistoryCatalog; year?: string }>>({ status: 'idle' })
   const [matchHistoryPages, setMatchHistoryPages] = useState<Record<number, MatchHistoryPageState>>({})
   const matchHistoryCatalogRef = useRef<PublicMatchHistoryCatalog | undefined>(undefined)
-  const matchHistoryPagesRef = useRef(matchHistoryPages)
-  const snapshotCacheRef = useRef(snapshotCache)
+  const matchHistoryPagesRef = useRef(new Map<number, MatchHistoryPageState>())
 
   const data = manifestState.status === 'ready' ? manifestState.data : undefined
   const effectiveScope = useMemo(() => (data ? normalizeScopeForData(scope, data) : scope), [data, scope])
   const filter = useMemo(() => scopeToFilter(effectiveScope), [effectiveScope])
+  const snapshots = data && snapshotsFor(data)
+  const key = snapshotKey(filter)
+  const cachedSnapshot = useSyncExternalStore(snapshots?.subscribe ?? subscribeToNothing, () => snapshots?.get(key))
   const snapshotState = useMemo(
-    () => resolvePublicSnapshotState(data, filter, snapshotCache),
-    [data, filter, snapshotCache],
+    () => resolvePublicSnapshotState(data, filter, cachedSnapshot ? { [key]: cachedSnapshot } : {}),
+    [data, filter, key, cachedSnapshot],
   )
+  useEffect(() => { snapshots?.load(key) }, [snapshots, key])
   const selectedTeamsKey = (teamHistoryTeams?.length ? [...teamHistoryTeams] : snapshotState.status === 'ready'
     ? snapshotState.snapshot.standings.slice(0, 5).map(teamKey) : []).sort().join('\u0000')
   const teamHistoryState = useMemo(
@@ -154,6 +158,7 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
   }, [filter, loadMatchHistory, matchHistoryCatalogState, matchHistoryPages, selectedMatchYear])
 
   useEffect(() => {
+    if (data) return
     let active = true
     async function load() {
       try {
@@ -167,7 +172,7 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
     }
     void load()
     return () => { active = false }
-  }, [])
+  }, [data])
 
   useEffect(() => {
     if (!data || !loadPlayers) return
@@ -316,17 +321,14 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
     }
     const controller = new AbortController()
     setMatchHistoryCatalogState({ status: 'loading' })
+    matchHistoryPagesRef.current.clear()
     setMatchHistoryPages({})
-    matchHistoryPagesRef.current = {}
-    matchHistoryCatalogRef.current = undefined
     async function load() {
       try {
         const catalog = await fetchPublicArtifact(index, expected.url, RANKING_MANIFEST_URL, parsePublicMatchHistoryCatalog, { signal: controller.signal, ...(selectedMatchYear ? { archiveSelection: { years: [selectedMatchYear] } } : {}) })
         if (controller.signal.aborted) return
         validateMatchHistoryCatalog(key, expected, catalog, index, Boolean(selectedMatchYear))
         catalog.pages.forEach((entry) => assertGenerationMapping(catalog, entry.url))
-        matchHistoryPagesRef.current = {}
-        setMatchHistoryPages({})
         matchHistoryCatalogRef.current = catalog
         setMatchHistoryCatalogState({ status: 'ready', data: { catalog, year: selectedMatchYear } })
       } catch (error) {
@@ -341,28 +343,34 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
   const requestMatchHistoryPages = useCallback((pageNumbers: number[]) => {
     const catalog = matchHistoryCatalogRef.current
     if (!catalog) { setMatchHistoryAttempt((attempt) => attempt + 1); return }
-    const retained = new Set([...pageNumbers, ...Object.keys(matchHistoryPagesRef.current).map(Number).slice(-16)])
-    matchHistoryPagesRef.current = Object.fromEntries(Object.entries(matchHistoryPagesRef.current).filter(([key]) => retained.has(Number(key))))
-    setMatchHistoryPages(matchHistoryPagesRef.current)
-    for (const pageNumber of [...new Set(pageNumbers)]) {
-      const expected = catalog.pages.find((page) => page.page === pageNumber)
-      if (!expected) {
-        const missing: MatchHistoryPageState = { status: 'missing', message: `Match history page ${pageNumber} is not in the catalog.` }
-        matchHistoryPagesRef.current = { ...matchHistoryPagesRef.current, [pageNumber]: missing }
-        setMatchHistoryPages((current) => ({ ...current, [pageNumber]: missing }))
+    const pages = matchHistoryPagesRef.current
+    const requested = new Set(pageNumbers)
+    for (const pageNumber of requested) {
+      const current = pages.get(pageNumber)
+      pages.delete(pageNumber)
+      if (current?.status === 'ready' || current?.status === 'loading') {
+        pages.set(pageNumber, current)
         continue
       }
-      if (matchHistoryPagesRef.current[pageNumber]?.status === 'ready' || matchHistoryPagesRef.current[pageNumber]?.status === 'loading') continue
+      const expected = catalog.pages.find(page => page.page === pageNumber)
+      if (!expected) {
+        pages.set(pageNumber, { status: 'missing', message: `Match history page ${pageNumber} is not in the catalog.` })
+        continue
+      }
       const loading: MatchHistoryPageState = { status: 'loading' }
-      matchHistoryPagesRef.current = { ...matchHistoryPagesRef.current, [pageNumber]: loading }
-      setMatchHistoryPages((current) => ({ ...current, [pageNumber]: loading }))
-      void loadMatchHistoryPage(catalog, expected, pageNumber).then((state) => {
-        const activeCatalog = matchHistoryCatalogRef.current
-        if (activeCatalog !== catalog) return
-        matchHistoryPagesRef.current = { ...matchHistoryPagesRef.current, [pageNumber]: state }
-        setMatchHistoryPages((current) => ({ ...current, [pageNumber]: state }))
+      pages.set(pageNumber, loading)
+      void loadMatchHistoryPage(catalog, expected, pageNumber).then(state => {
+        if (matchHistoryCatalogRef.current !== catalog || pages.get(pageNumber) !== loading) return
+        pages.set(pageNumber, state)
+        setMatchHistoryPages(Object.fromEntries(pages))
       })
     }
+    const limit = Math.max(RECENT_MATCH_PAGES, requested.size)
+    for (const page of pages.keys()) {
+      if (pages.size <= limit) break
+      pages.delete(page)
+    }
+    setMatchHistoryPages(Object.fromEntries(pages))
   }, [])
 
   useEffect(() => {
@@ -372,10 +380,6 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
     const initialPages = [...new Set(matchHistoryCatalogState.data.catalog.series.slice(0, 25).map((series) => series.page))]
     if (initialPages.length) requestMatchHistoryPages(initialPages)
   }, [matchHistoryCatalogState, requestMatchHistoryPages])
-
-  useEffect(() => {
-    snapshotCacheRef.current = snapshotCache
-  }, [snapshotCache])
 
   useEffect(() => {
     teamHistoryCacheRef.current = teamHistoryCache
@@ -433,34 +437,8 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
   }, [tournamentId, tournamentMovementIndexState])
 
   const prefetchScope = useCallback((nextScope: string) => {
-    if (!data) return
-    const manifest = data
-    const prefetchFilter = scopeToFilter(normalizeScopeForData(nextScope, manifest))
-    const snapshotCacheKey = snapshotKey(prefetchFilter)
-    if (manifest.snapshots?.[snapshotCacheKey]) return
-    const snapshotEntry = snapshotCacheRef.current[snapshotCacheKey]
-    if (!snapshotEntry || (snapshotEntry.status !== 'ready' && snapshotEntry.status !== 'loading')) {
-      const expected = manifest.snapshotIndex?.[snapshotCacheKey]
-      if (expected) {
-        const loadingEntry: PublicSnapshotCacheEntry = { status: 'loading' }
-        snapshotCacheRef.current = { ...snapshotCacheRef.current, [snapshotCacheKey]: loadingEntry }
-        setSnapshotCache((current) => ({ ...current, [snapshotCacheKey]: loadingEntry }))
-        const url = resolvePublicArtifactUrl(expected.url, RANKING_MANIFEST_URL)
-        void fetchPublicSnapshotShard(url, snapshotCacheKey, expected, manifest)
-          .then((next) => {
-            const readyEntry: PublicSnapshotCacheEntry = { status: 'ready', snapshot: next }
-            snapshotCacheRef.current = { ...snapshotCacheRef.current, [snapshotCacheKey]: readyEntry }
-            setSnapshotCache((current) => ({ ...current, [snapshotCacheKey]: readyEntry }))
-          })
-          .catch((error: unknown) => {
-            const errorEntry: PublicSnapshotCacheEntry = { status: 'error', message: error instanceof Error ? error.message : 'Unable to load filtered snapshot' }
-            snapshotCacheRef.current = { ...snapshotCacheRef.current, [snapshotCacheKey]: errorEntry }
-            setSnapshotCache((current) => ({ ...current, [snapshotCacheKey]: errorEntry }))
-          })
-      }
-    }
-
-  }, [data])
+    if (data) snapshots?.load(snapshotKey(scopeToFilter(normalizeScopeForData(nextScope, data))))
+  }, [data, snapshots])
 
   const prefetchTournament = useCallback((id: TournamentInstanceId) => {
     if (tournamentMovementIndexState.status !== 'ready') return
@@ -505,24 +483,6 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
     tournamentMovementIndexRef.current = undefined
     setTournamentMovementIndexAttempt((attempt) => attempt + 1)
   }, [])
-
-  useEffect(() => {
-    if (!data) return
-    const manifest = data
-    const key = snapshotKey(filter)
-    if (manifest.snapshots?.[key]) return
-    const cacheEntry = snapshotCacheRef.current[key]
-    if (cacheEntry?.status === 'ready' || cacheEntry?.status === 'loading') return
-    const expected = manifest.snapshotIndex?.[key]
-    if (!expected) {
-      setSnapshotCache((current) => ({
-        ...current,
-        [key]: { status: 'missing', message: `No generated snapshot exists for ${scopeLabel(effectiveScope)}.` },
-      }))
-      return
-    }
-    prefetchScope(effectiveScope)
-  }, [data, effectiveScope, filter, prefetchScope])
 
   useEffect(() => {
     if (!loadTeamHistory || teamHistoryRootState.status !== 'ready' || teamHistoryRootState.data.artifactKind !== 'team-history-index') return

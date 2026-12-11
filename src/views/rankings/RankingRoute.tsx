@@ -240,10 +240,10 @@ export function RankingRoute() {
   const activeSeason = seasonFromScope(effectiveScope)
   const activeCheckpoint = checkpointFromScope(effectiveScope)
   const checkpointTabs = useMemo(
-    () => readyData && activeSeason && activeSeason !== 'All'
+    () => mode !== 'players' && readyData && activeSeason && activeSeason !== 'All'
       ? checkpointOptionsForSeason(readyData, activeSeason)
       : [],
-    [activeSeason, readyData],
+    [activeSeason, mode, readyData],
   )
   const preloadScopes = useMemo(
     () => visiblePreloadScopes(seasonTabs, activeSeason, checkpointTabs, effectiveScope),
@@ -432,7 +432,7 @@ export function RankingRoute() {
           ) : null}
           seasons={seasonTabs}
           activeSeason={activeSeason}
-          checkpoints={mode === 'players' ? [] : checkpointTabs}
+          checkpoints={checkpointTabs}
           activeCheckpoint={activeCheckpoint}
           pendingCheckpoint={pendingCheckpoint}
           throughDate={loadedData.coverage?.latestMatchDate}

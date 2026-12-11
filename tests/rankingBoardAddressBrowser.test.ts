@@ -123,6 +123,16 @@ test('the Rankings board follows its address after load: typed and linked hashes
     await manifestShells.dispose()
     assert.equal(dataRequests.filter((path) => path === '/data/ranking-summary.json').length, manifestRequestsBeforeReturn)
 
+    const season = '#rankings?scope=season:2026&eligibility=all&region=LEC'
+    await setHash(season)
+    await expectBoard(page, 10, 'Euro', 'season loaded')
+    await page.waitForFunction(() => performance.getEntriesByType('resource').some(entry => entry.name.includes('/scopes/season-2026.json')))
+    await setHash('#tournaments')
+    await page.getByRole('heading', { name: 'Tournaments', exact: true }).waitFor()
+    await setHash(season)
+    await expectBoard(page, 10, 'Euro', 'season restored')
+    assert.equal(dataRequests.filter(path => path.endsWith('/scopes/season-2026.json')).length, 1)
+
     // A typed address and an in-app link change the hash in the open tab.
     await setHash(board('region=LCS'))
     await expectBoard(page, 10, 'Amer', 'region changed in the hash')
