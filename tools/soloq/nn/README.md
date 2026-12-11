@@ -82,6 +82,10 @@ python3 tools/soloq/nn/player_history.py \
 
 Each player's inputs use only games that ended at or before the current match started. The six values describe history size, champion experience, champion win rate, first-time champion, role share, and off-role play. The JSON manifest beside the file records counts, sources, embargoes, feature names, the code commit, and the file hash.
 
+Add `--performance` to append eight values for past in-game performance relative to the role average: `kda`, `csPerMin`, `goldPerMin`, `damagePerMin`, `visionPerMin`, `laneAdvantage`, `killParticipation`, and `csAdvantage`. Each past game's stat becomes a z-score for that game's `teamPosition`, clipped to [-4, 4]. Each value is the sum of those scores divided by the stat's observed-game count plus 5. Missing challenge values do not count. Per-minute values use at least one minute of game duration.
+
+The builder computes global per-role scaling constants over all kept games in a first pass, including games later than the current match. These constants are not fitted separately for each chronological split. The manifest records the constants and whether `--performance` was used. Only completed past games contribute to each player's sums and counts. Without the flag, the file retains the original six values.
+
 Pass the same `--history $WORK/history.npz` to training and scoring. The loader joins by match and champion ID and stops on a missing match or a different champion set.
 
 ## Score v5 on the same frames
@@ -113,7 +117,7 @@ python3 tools/soloq/nn/score_v5.py --dataset $WORK/dataset --frozen $FROZEN --ou
 
 	| Option | Effect |
 	|---|---|
-	| `--history FILE` | Adds six pre-game player-history values to each slot token. Scoring requires the history file when the saved model uses it. |
+	| `--history FILE` | Adds the file's six or fourteen pre-game player-history values to each slot token. Scoring requires the history file when the saved model uses it. |
 	| `--inactive` | Adds whether each player's experience and position stayed unchanged, plus the consecutive inactive-frame count divided by 10. Scoring reads the option from the saved model. |
 	| `--v5-features` | Each frame token also reads the 150 values of the v5 model input row. |
 	| `--aux-weight W` | Adds three auxiliary heads on the frame states, each with loss weight `W`: the map zone of each player at the next minute frame (an 8 by 8 grid), the gold and experience each player gains until then, and which side takes the next elite monster within 180 s. |
