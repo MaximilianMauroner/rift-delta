@@ -192,3 +192,25 @@ test('native gateway ends an active response at the absolute delivery deadline',
     await close(origin)
   }
 })
+
+test('native gateway replaces the caching header when the caller marks data private', async () => {
+  const origin = createServer((incoming, response) => {
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400', ETag: '"e"' })
+    response.end('{}')
+  })
+  const originPort = await listen(origin)
+  const gateway = createServer((incoming, response) => {
+    void proxyNativeData(incoming, response, originPort, incoming.url.startsWith('/data/champions/') ? { cacheControl: 'private, no-cache' } : {})
+  })
+  const port = await listen(gateway)
+  try {
+    const privateData = await read(port, '/data/champions/index.json')
+    assert.equal(privateData.headers['cache-control'], 'private, no-cache')
+    assert.equal(privateData.headers.etag, '"e"')
+    const publicData = await read(port, '/data/scopes/index.json')
+    assert.equal(publicData.headers['cache-control'], 'public, max-age=86400')
+  } finally {
+    await close(gateway)
+    await close(origin)
+  }
+})

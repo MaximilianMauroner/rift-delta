@@ -1,6 +1,7 @@
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import { type FormEvent, useState } from "react";
+import { loginDestination } from "./loginDestination.ts";
 
 export default function LoginPage() {
   const [password, setPassword] = useState("");
@@ -19,7 +20,7 @@ export default function LoginPage() {
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error ?? "Login failed");
-      window.location.assign("/lab");
+      window.location.assign(loginDestination(window.location.search));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Login failed");
     } finally {
@@ -30,9 +31,9 @@ export default function LoginPage() {
   return (
     <main className="login-shell">
       <form data-first-answer="lab-login" className="login-card" onSubmit={submit}>
-        <h1>rift-delta DPS lab</h1>
+        <h1>rift-delta private pages</h1>
         <p>
-          Private test prototype. Enter the access password to inspect the patch-pinned simulator.
+          SoloQ and the DPS lab are private test pages. Enter the access password to open them.
         </p>
         <label>
           <span>Access password</span>
@@ -46,7 +47,7 @@ export default function LoginPage() {
         </label>
         {error && <div className="error">{error}</div>}
         <Button type="submit" disabled={loading || !password}>
-          {loading ? "Checking…" : "Enter prototype"}
+          {loading ? "Checking…" : "Enter"}
         </Button>
         <small>
           Private tester access. Riot credentials and raw match archives stay server-side.

@@ -12,7 +12,8 @@ function endToEndHeaders(headers) {
   return Object.fromEntries(Object.entries(headers).filter(([name]) => !excluded.has(name.toLowerCase())))
 }
 
-export async function proxyNativeData(request, response, port) {
+/** `cacheControl` replaces the native service's caching header, for data that shared caches must not keep. */
+export async function proxyNativeData(request, response, port, { cacheControl } = {}) {
   const upstream = httpRequest({
     hostname: '127.0.0.1', port, method: request.method, path: request.url,
     headers: endToEndHeaders(request.headers),
@@ -37,6 +38,10 @@ export async function proxyNativeData(request, response, port) {
     const headers = endToEndHeaders(incoming.headers)
     // Railway otherwise compresses plain responses even when gzip has quality zero.
     if (incoming.statusCode === 200 && headers['content-encoding'] === undefined) headers['content-encoding'] = 'identity'
+    if (cacheControl) {
+      for (const name of Object.keys(headers)) if (name.toLowerCase() === 'cache-control') delete headers[name]
+      headers['cache-control'] = cacheControl
+    }
     response.writeHead(incoming.statusCode, headers)
     await pipeline(incoming, response)
   } catch {

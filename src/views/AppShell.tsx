@@ -170,7 +170,8 @@ export function AppNavigation({
 
   const intent = onIntent ?? preloadView
   const pages = section === 'esports' ? MODES.map((entry) => ({ ...entry, href: hashForModeAndScope(entry.id, scope) }))
-    : section === 'soloq' ? SOLOQ_PAGES.filter((entry) => !entry.devOnly || import.meta.env.DEV).map((entry) => ({ ...entry, href: `#${entry.id}` }))
+    // SoloQ pages load from their own paths, which the server keeps behind the access password.
+    : section === 'soloq' ? SOLOQ_PAGES.filter((entry) => !entry.devOnly || import.meta.env.DEV).map((entry) => ({ ...entry, href: `/${entry.id}` }))
       : []
   // Profiles and scouting reports are reached from Players and belong to it.
   const currentPage = mode === 'profiles' || mode === 'scouting' ? 'players' : mode
@@ -179,7 +180,7 @@ export function AppNavigation({
     return (
       <a
         key={entry.id}
-        href={publicHref(entry.href)}
+        href={entry.href.startsWith('#') ? publicHref(entry.href) : entry.href}
         className="app-view-link"
         aria-current={currentPage === entry.id ? 'page' : undefined}
         onPointerEnter={() => intent(entry.id)}
@@ -209,7 +210,7 @@ export function AppNavigation({
         <a className="bug-mark" href={publicHref(home)} onClick={onGoHome}><RiftMark /><span>Rift Delta</span></a>
         <nav className="bug-sections" aria-label="Sections">
           <a href={publicHref(home)} aria-current={section === 'esports' ? 'true' : undefined} onClick={section === 'esports' ? onGoHome : undefined}>Esports</a>
-          <a href={publicHref('#champions')} aria-current={section === 'soloq' ? 'true' : undefined} onPointerEnter={() => intent('champions')} onFocus={() => intent('champions')}>SoloQ</a>
+          <a href="/champions" aria-current={section === 'soloq' ? 'true' : undefined} onPointerEnter={() => intent('champions')} onFocus={() => intent('champions')}>SoloQ</a>
           <a href="/lab" aria-current={section === 'lab' ? 'true' : undefined}>Lab</a>
         </nav>
         {pages.length > 0 ? <nav className="bug-pages" aria-label={pagesLabel}>{pageLinks}</nav> : null}

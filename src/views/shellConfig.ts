@@ -23,6 +23,17 @@ export const SOLOQ_PAGES: { id: Mode; label: string; icon: typeof BarChart3; dev
   { id: 'pool', label: 'Pool', icon: UserRound, devOnly: true },
 ]
 
+/**
+ * Where a SoloQ view must load from. The server checks the access password only on the SoloQ page paths,
+ * so a SoloQ hash on any other path (for example `/#champions`) moves to `/champions`. Null: stay.
+ */
+export function soloqPathRedirect(mode: Mode, location: Pick<Location, 'pathname' | 'search' | 'hash'>): string | null {
+  if (!SOLOQ_PAGES.some((page) => page.id === mode)) return null
+  const path = location.pathname !== '/' && location.pathname.endsWith('/') ? location.pathname.slice(0, -1) : location.pathname
+  if (SOLOQ_PAGES.some((page) => `/${page.id}` === path)) return null
+  return `/${mode}${location.search}${location.hash}`
+}
+
 export type Section = 'esports' | 'soloq' | 'lab'
 
 export function sectionOf(mode: Mode | 'lab'): Section {
