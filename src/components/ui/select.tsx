@@ -8,7 +8,7 @@ function Select({ className, children, ...props }: React.ComponentProps<'select'
       <select
         data-slot="select"
         className={cn(
-          'h-[var(--control-h)] min-w-[120px] max-w-[260px] appearance-none rounded-md border border-transparent bg-raised px-3 py-1 pr-8 text-sm text-text transition-colors duration-150 hover:border-muted disabled:cursor-not-allowed disabled:opacity-45',
+          'h-[var(--control-h)] min-w-[120px] max-w-[260px] appearance-none rounded-md border border-line bg-raised px-3 py-1 pr-8 text-sm text-text transition-colors duration-150 hover:border-muted disabled:cursor-not-allowed disabled:opacity-45',
           className,
         )}
         {...props}

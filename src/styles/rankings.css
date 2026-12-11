@@ -1,7 +1,6 @@
 /* Power Index list.
 
-   One table grouped under tier headers. Rows are surface plates divided by
-   the ground colour; the league is the dot beside the team. The board sizes itself from its own width: beside the
+   One table grouped under tier headers. Rows have subtle separators; the league is the dot beside the team. The board sizes itself from its own width: beside the
    dossier at 1280px it is as narrow as a 900px screen, so the lane and the
    Compare label give way by container width, not viewport width. */
 
@@ -13,12 +12,10 @@
 .ranking-table thead th > button { padding-inline: 8px; }
 .ranking-table tbody td {
   padding: 8px;
-  border-bottom: 3px solid var(--ground);
+  border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
 .ranking-table tbody tr.board-row:hover { background: var(--raised); }
-/* Picked and selected rows use raised, not the focus wash: tier C text
-   falls to 4.15:1 on the wash and holds 4.73:1 on raised. */
 .ranking-table tbody tr.is-picked { background: var(--raised); }
 .ranking-table tbody tr.is-excluded { color: var(--muted); }
 .ranking-table td.right, .ranking-table th.right { text-align: right; }
@@ -41,13 +38,13 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
 
 /* Tier headers sit on the ground between groups of row plates. */
 .ranking-table tbody .board-tier-row th {
-  padding: 14px 14px 6px;
+  padding: 9px 14px 6px;
   border-bottom: 0;
   background: var(--ground);
   text-align: left;
   font-weight: 400;
 }
-.board-tier-name { margin-right: 8px; color: var(--text); font-size: var(--type-base); font-stretch: var(--cap-stretch); font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
+.board-tier-name { margin-right: 8px; color: var(--text); font-size: var(--type-base); font-stretch: var(--cap-stretch); font-weight: 800; letter-spacing: 0; }
 .board-tier-name.text-text { color: var(--text); }
 .board-tier-row small { color: var(--muted); font-size: var(--type-xs); }
 
@@ -112,7 +109,7 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
     row-gap: 6px;
     align-items: center;
     padding: 12px 10px 10px 14px;
-    border-bottom: 3px solid var(--ground);
+    border-bottom: 1px solid var(--line);
   }
   table.ranking-table.board-grid tbody tr.board-row > td {
     padding: 0;
@@ -493,7 +490,7 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   align-items: start;
   min-width: 0;
 }
-/* Gold marks the team the reader opened. */
+
 .ranking-table tbody tr.is-selected {
   background: var(--raised);
   box-shadow: inset 0 0 0 2px var(--focus);
@@ -544,10 +541,10 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   font-variant-numeric: tabular-nums;
 }
 @media (min-width: 1280px) {
-  .board-layout:has(> .team-dossier) {
-    grid-template-columns: minmax(0, 1fr) 380px;
+  .board-layout:has(.board-overview:not(:empty), .team-dossier) {
+    grid-template-columns: minmax(0, 1fr) clamp(380px, 30vw, 520px);
   }
-  .team-dossier {
+  .board-context {
     position: sticky;
     top: calc(var(--bug-h) + 12px);
     max-height: calc(100dvh - var(--bug-h) - 24px - var(--tray-h, 0px));
@@ -560,13 +557,15 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   main:has(.team-dossier) .board-chrome,
   main:has(.team-dossier) .compare-tray,
   .rankings-view:has(.team-dossier) > :not(.board-layout),
-  .board-layout:has(> .team-dossier) > .board-main {
+  .board-layout:has(.team-dossier) > .board-main,
+  .board-context:has(.team-dossier) .board-overview {
     display: none;
   }
   .team-dossier__close { display: none; }
+  .board-context { order: -1; }
 }
 
-/* Power field: every team in scope on one Power axis, above the list. */
+/* Power field: every team in scope on one Power axis. */
 .power-field {
   display: grid;
   gap: 6px;
@@ -574,6 +573,22 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   background: var(--surface);
   min-width: 0;
 }
+.power-field__readout {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: var(--type-sm);
+  white-space: nowrap;
+}
+.power-field__readout strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-size: var(--type-base);
+}
+.power-field__readout b { margin-left: auto; color: var(--focus); font-variant-numeric: tabular-nums; }
 .power-field__plot {
   position: relative;
   min-width: 0;
@@ -627,7 +642,7 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   border: 2px solid var(--league-color);
   background: var(--surface);
 }
-.power-field__mark:hover { z-index: 1; filter: brightness(1.15); }
+.power-field__mark:enabled:hover { z-index: 1; outline: 1px solid var(--league-color); outline-offset: 1px; }
 .power-field__mark.is-selected {
   z-index: 2;
   outline: 2px solid var(--focus);
@@ -700,6 +715,48 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
 .board-disclosure[open] > summary { border-bottom: 2px solid var(--ground); }
 .board-disclosure[open] > summary::after { content: '−'; }
 
-/* The team that leads the board, as a slab inside the page padding. */
-.board-lead { padding: 16px; }
-.board-lead .md-head-media { background: var(--ground); }
+.board-context,
+.board-overview {
+  min-width: 0;
+  display: grid;
+  gap: 16px;
+}
+.board-context:has(> .board-overview:only-child:empty),
+.board-overview:empty { display: none; }
+.board-lead,
+.power-field {
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+}
+.board-lead {
+  padding: 16px;
+  background: var(--surface);
+}
+.board-lead .md-head-media { width: 60px; height: 60px; }
+.board-lead .md-head-title { font-size: var(--type-xl); }
+.board-lead .md-tag { font-size: var(--type-xs); background: var(--raised); color: var(--muted); }
+.board-lead .md-head-say { margin-top: 6px; font-size: var(--type-sm); }
+.board-lead .md-rail-stat dd { font-size: var(--type-xl); }
+.board-lead .md-rail-stat[data-lead] dd { font-size: var(--type-2xl); color: var(--focus); }
+@media (min-width: 1101px) and (max-width: 1279px) {
+  .board-overview:has(.board-lead + .power-field) {
+    grid-template-columns: minmax(340px, 32%) minmax(0, 1fr);
+  }
+}
+@media (min-width: 1101px) {
+  .board-lead {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 12px;
+  }
+  .board-lead .md-rail {
+    grid-column: 1 / -1;
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+  }
+}
+@media (max-width: 639px) {
+  .board-overview { gap: 8px; }
+  .board-lead { padding: 14px; }
+  .board-lead .md-head-title { font-size: var(--type-lg); }
+  .board-lead .md-head-media { width: 54px; height: 54px; }
+}

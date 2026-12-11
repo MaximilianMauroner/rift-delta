@@ -50,10 +50,10 @@ export function ManifestRouteShell({
       <SkipLink />
       <AppNavigation mode={mode} scope={scope} onGoHome={onGoHome} />
       <main id="main-content" className="app-main flex min-w-0 flex-col" tabIndex={-1}>
+        <ModeHeader mode={mode} />
         {sectionOf(mode) === 'esports' && mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' ? <div className="scope">
           <span className="scope-note">Requested scope: <b className="ml-2 text-text">{scopeLabel(scope)}</b></span>
         </div> : null}
-        <ModeHeader mode={mode} />
         {error ? (
           <section className="px-[var(--page-x)] pt-6">
             <Card role="alert">
@@ -96,14 +96,14 @@ export function ModeHeader({ mode }: { mode: Mode }) {
 function RiftMark() {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M8 2l6.5 12h-13z" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" />
+      <path fill="currentColor" d="M8 1 0 15h4l4-7 2 3.5H8L6 15h10L8 1Z" />
     </svg>
   )
 }
 
 /**
- * The scorebug: the brand plate, the three sections, the pages of the current
- * section and the search. Phones keep the plate, the sections and the search on
+ * The header: the brand, the sections, the pages of the current
+ * section and the search. Phones keep the brand, the sections and the search on
  * top and move the pages to a bottom bar within thumb reach.
  */
 export function AppNavigation({

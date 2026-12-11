@@ -363,6 +363,7 @@ export function TeamsView({
     setPageState({ scopeKey: pageScopeKey, page: 1 })
   }
 
+  const contextRef = useRef<HTMLDivElement>(null)
   const detailKey = detailTeam ? teamKey(detailTeam) : undefined
   const neighbours = useMemo(() => {
     if (!detailKey) return undefined
@@ -378,6 +379,7 @@ export function TeamsView({
   useEffect(() => {
     const previous = shownKey.current
     shownKey.current = detailKey
+    if (detailKey) contextRef.current?.scrollTo(0, 0)
     if (detailKey && !previous && isTeamPageWidth()) window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
     if (!detailKey && previous) {
       // A team opened from the field or by Previous and Next can be on another
@@ -437,32 +439,6 @@ export function TeamsView({
           This team is not available in {dataSummary?.scopeLabel ?? 'the selected scope'}. Showing the ranking board.
           <Button variant="ghost" onClick={detail.dismissMissing}>Dismiss</Button>
         </Alert>
-      ) : null}
-      {headline && leader ? (
-        <MatchdayHeader
-          className="board-lead"
-          media={<TeamMark team={leader.team} className="size-full text-2xl" imageClassName="p-3" />}
-          title={leader.team}
-          tags={<TagPlate>{leader.league}</TagPlate>}
-          say={headline}
-          rail={
-            <>
-              <RailStat lead value={Math.round(leader.rating).toLocaleString('en-US')} label="Power" />
-              <RailStat value={`${leader.wins}–${leader.losses}`} label="games won and lost" />
-            </>
-          }
-        />
-      ) : null}
-      {rows.length >= 2 ? (
-        <PowerField
-          teams={rows}
-          ranked={universe.rankedStandings}
-          tierFor={tierFor}
-          selectedKey={detailKey}
-          gapExample={gapExample}
-          onOpen={openTeam}
-          onPrepare={prepareTeamDetails}
-        />
       ) : null}
       <div className="board-layout">
         <div className="board-main min-w-0">
@@ -644,30 +620,60 @@ export function TeamsView({
             ) : null}
           </Panel>
         </div>
-        {detailTeam ? (
-          <TeamDossier
-            team={detailTeam}
-            standings={standings}
-            rankedStandings={universe.rankedStandings}
-            model={model}
-            tier={tierFor(detailTeam)}
-            series={activeHistory?.[teamKey(detailTeam)]}
-            historyState={historyState}
-            tournament={activeTournament}
-            tournamentMovement={movementByTeamId.get(detailTeam.teamId)}
-            players={detailPlayers}
-            currentLineup={detailLineup}
-            playerLoadState={playerLoadState}
-            playerScopeLabel={playerScopeLabel}
-            onRequestPlayers={onRequestPlayers}
-            seeded={Boolean(panelData?.seeded)}
-            events={seasonEvents}
-            neighbours={neighbours}
-            matchesHref={`#matches?${new URLSearchParams({ scope: effectiveScope, team: detailTeam.team })}`}
-            onClose={detail.close}
-            onShow={(team) => detail.replace(teamKey(team))}
-          />
-        ) : null}
+        <div className="board-context" ref={contextRef}>
+          {detailTeam ? (
+            <TeamDossier
+              team={detailTeam}
+              standings={standings}
+              rankedStandings={universe.rankedStandings}
+              model={model}
+              tier={tierFor(detailTeam)}
+              series={activeHistory?.[teamKey(detailTeam)]}
+              historyState={historyState}
+              tournament={activeTournament}
+              tournamentMovement={movementByTeamId.get(detailTeam.teamId)}
+              players={detailPlayers}
+              currentLineup={detailLineup}
+              playerLoadState={playerLoadState}
+              playerScopeLabel={playerScopeLabel}
+              onRequestPlayers={onRequestPlayers}
+              seeded={Boolean(panelData?.seeded)}
+              events={seasonEvents}
+              neighbours={neighbours}
+              matchesHref={`#matches?${new URLSearchParams({ scope: effectiveScope, team: detailTeam.team })}`}
+              onClose={detail.close}
+              onShow={(team) => detail.replace(teamKey(team))}
+            />
+          ) : null}
+          <div className="board-overview">
+            {headline && leader ? (
+              <MatchdayHeader
+                className="board-lead"
+                media={<TeamMark team={leader.team} className="size-full text-2xl" imageClassName="p-3" />}
+                title={leader.team}
+                tags={<TagPlate>{leader.league}</TagPlate>}
+                say={headline}
+                rail={
+                  <>
+                    <RailStat lead value={Math.round(leader.rating).toLocaleString('en-US')} label="Power" />
+                    <RailStat value={`${leader.wins}–${leader.losses}`} label="games won and lost" />
+                  </>
+                }
+              />
+            ) : null}
+            {rows.length >= 2 ? (
+              <PowerField
+                teams={rows}
+                ranked={universe.rankedStandings}
+                tierFor={tierFor}
+                selectedKey={detailKey}
+                gapExample={gapExample}
+                onOpen={openTeam}
+                onPrepare={prepareTeamDetails}
+              />
+            ) : null}
+          </div>
+        </div>
       </div>
 
       <div className="board-extras grid min-w-0 gap-4">

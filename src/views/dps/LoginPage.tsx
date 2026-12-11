@@ -35,9 +35,9 @@ export default function LoginPage() {
       <AppNavigation mode="login" scope="all" />
       <main className="login-shell">
         <form data-first-answer="login" className="login-card" onSubmit={submit}>
-          <h1>rift-delta private pages</h1>
+          <h1>Rift Delta Coach</h1>
           <p>
-            Enter the access password to open Coach.
+            Sign in with your private tester password.
           </p>
           <label>
             <span>Access password</span>

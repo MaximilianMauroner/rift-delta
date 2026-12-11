@@ -13,26 +13,27 @@
    - ground, surface, raised, line: the stage and its plates.
    - own / other: the row's own side of a result and the other side. Blue never
      means map side. A fill appears only where the interval supports it.
-   - focus: gold. It marks what the reader selected: a row, a pick, or the
+   - focus: mint. It marks what the reader selected: a row, a pick, or the
      keyboard cursor. Navigation and tabs use an ink plate or an ink underline.
    - up / down are the text tones of own / other, bright enough for small type. */
 :root {
   color-scheme: dark;
 
-  --ground: #060B18;
-  --surface: #0F1830;
-  --raised: #19254B;
-  --line: #27376A;
-  --text: #F4F7FD;
-  --muted: #A8B5D4;
-  --own: #3D85FF;
-  --other: #FF4D5E;
+  --ground: #0C1115;
+  --surface: #151D22;
+  --raised: #222F36;
+  --line: #34434B;
+  --text: #F2F6F7;
+  --muted: #A7B7BF;
+  --own: #60ACFF;
+  --other: #FF7689;
   --own-ink: #04122E;
   --other-ink: #2C0409;
-  --focus: #FFC83D;
-  --up: #7FB0FF;
-  --down: #FF8791;
-  --live: var(--text);
+  --focus: #69E4C2;
+  --up: #83C1FF;
+  --down: #FF97A5;
+  --live: #F4F7FD;
+  --live-ink: #060B18;
   --warn: var(--text);
   --forecast: var(--muted);
   --league-lck: #5AA9FF;
@@ -68,12 +69,11 @@
   --type-xl: 1.44rem;
   --type-2xl: 1.73rem;
   --type-3xl: 2.07rem;
-  --cap-stretch: 74%;
-  --num-stretch: 90%;
+  --cap-stretch: 94%;
+  --num-stretch: 98%;
 
-  /* Plates are square. */
-  --radius: 0px;
-  --panel-radius: 0px;
+  --radius: 6px;
+  --panel-radius: 12px;
 
   /* Height of the sticky scorebug. Views offset sticky heads by it. */
   --bug-h: 48px;
@@ -82,7 +82,7 @@
      by these so the last rows are never hidden behind them. */
   --tabbar-h: 56px;
   --tray-h: 60px;
-  --page-x: 24px;
+  --page-x: clamp(20px, 3vw, 64px);
   /* One height for every control in a filter or scope row, so tabs,
      selects, inputs and buttons share a baseline. */
   --control-h: 36px;
@@ -96,7 +96,7 @@
   color: var(--text);
   background: var(--ground);
   scrollbar-color: var(--line) var(--ground);
-  accent-color: var(--text);
+  accent-color: var(--focus);
 }
 
 ::selection {
@@ -318,11 +318,10 @@ body {
 }
 .tier-chip, .tier-badge {
   border: 0;
-  background: var(--tier-color);
-  color: var(--ground);
-  font-stretch: 110%;
+  background: color-mix(in srgb, var(--tier-color) 12%, transparent);
+  color: var(--tier-color);
+  border-radius: 4px;
   font-weight: 800;
-  clip-path: polygon(18% 0, 100% 0, 82% 100%, 0 100%);
 }
 .power-lane {
   position: relative;

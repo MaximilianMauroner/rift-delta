@@ -67,7 +67,6 @@
   font-stretch: var(--cap-stretch);
   font-weight: 700;
   letter-spacing: 0.05em;
-  text-transform: uppercase;
 }
 
 .scaling-legend {
@@ -347,11 +346,9 @@
   margin: 0;
   color: var(--text);
   font-size: clamp(1.75rem, 3.2vw, 2.5rem);
-  font-stretch: 122%;
-  font-weight: 800;
-  letter-spacing: 0;
-  line-height: 0.95;
-  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
 }
 
 .scaling-detail-head h3 span {
@@ -363,7 +360,7 @@
   font-weight: 700;
   letter-spacing: 0.05em;
   line-height: 1.2;
-  transform: skewX(-14deg);
+  border-radius: var(--radius);
 }
 
 /* The verdict names a direction only when the shrunk interval excludes the no-scaling reference. */

@@ -10,7 +10,7 @@ import { fieldAxis, swarmOffsets, tierZones } from './powerField'
 
 const DISC_COUNT = 8
 /** Below this width the field is a thin strip of dots, as on phones. */
-const STRIP_BELOW = 600
+const STRIP_BELOW = 320
 /** `top` keeps the tier names clear of the marks. */
 const WIDE = { height: 148, top: 18, inset: 18, disc: 16, dot: 12 }
 const STRIP = { height: 48, top: 0, inset: 5, dot: 4 }
@@ -43,12 +43,15 @@ export function PowerField({
   const plotRef = useRef<HTMLDivElement | null>(null)
   const fieldRef = useRef<HTMLElement | null>(null)
   const [width, setWidth] = useState(0)
+  const [strip, setStrip] = useState(false)
   useLayoutEffect(() => {
     const plot = fieldRef.current
     if (!plot) return
     const measure = () => {
       const style = getComputedStyle(plot)
-      setWidth(plot.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
+      const available = plot.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      setWidth(available)
+      setStrip(available < STRIP_BELOW || window.matchMedia('(max-width: 639px)').matches)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -56,7 +59,6 @@ export function PowerField({
     return () => observer.disconnect()
   }, [])
 
-  const strip = width > 0 && width < STRIP_BELOW
   const size = strip ? STRIP : WIDE
   const byPower = useMemo(() => [...teams].sort((left, right) => right.rating - left.rating), [teams])
   const axis = useMemo(() => fieldAxis(byPower.map((team) => team.rating)), [byPower])
@@ -83,6 +85,10 @@ export function PowerField({
 
   const selectedTeam = byPower.find((team) => teamKey(team) === selectedKey)
   const [active, setActive] = useState<string>()
+  const [hovered, setHovered] = useState<string>()
+  const [focused, setFocused] = useState(false)
+  const previewKey = hovered ?? (focused ? active : undefined)
+  const preview = previewKey ? byPower.find((team) => teamKey(team) === previewKey) : undefined
   const keys = byPower.map(teamKey)
   const activeKey = active && keys.includes(active) ? active : selectedKey && keys.includes(selectedKey) ? selectedKey : keys[0]
 
@@ -107,6 +113,18 @@ export function PowerField({
     <section ref={fieldRef} className={cn('power-field', strip && 'is-strip')} data-first-answer="rankings" aria-label="Power field">
       <details open={!strip}>
         <summary className="power-field__summary">Power field</summary>
+        {!strip ? (
+          <div className="power-field__readout" aria-hidden="true">
+            {preview ? <>
+              <strong>{preview.team}</strong>
+              <span>{preview.league}</span>
+              <b>{formatRating(preview.rating)} Power</b>
+            </> : <>
+              <strong>Power field</strong>
+              <span>{formatNumber(teams.length)} teams</span>
+            </>}
+          </div>
+        ) : null}
         <div
           ref={plotRef}
           className="power-field__plot"
@@ -123,7 +141,7 @@ export function PowerField({
               style={{ left: xFor(zone.from), width: xFor(zone.to) - xFor(zone.from), '--tier-color': `var(--tier-${zone.tier.toLowerCase()})` } as CSSProperties}
               aria-hidden="true"
             >
-              {zone.tier} tier
+              {zone.tier}{width >= 600 ? ' tier' : null}
             </span>
           ))}
           {strip ? null : axis.ticks.map((tick) => (
@@ -143,10 +161,17 @@ export function PowerField({
                 aria-current={key === selectedKey ? 'true' : undefined}
                 aria-label={`${team.eligibility?.eligible === false || team.rank == null ? 'Unranked' : `Rank ${team.rank}`}, ${team.team}, ${team.league}, Power ${formatRating(team.rating)}${tier ? `, ${tier} tier` : ''}`}
                 onFocus={() => {
+                  setHovered(undefined)
+                  setFocused(true)
                   setActive(key)
                   onPrepare()
                 }}
-                onPointerEnter={onPrepare}
+                onBlur={() => setFocused(false)}
+                onPointerEnter={() => {
+                  setHovered(key)
+                  onPrepare()
+                }}
+                onPointerLeave={() => setHovered(undefined)}
                 onClick={() => onOpen(team)}
               >
                 {disc ? <TeamMark team={team.team} code={team.code} fallback="initial" className="size-6 rounded-full border-0 bg-transparent" /> : null}

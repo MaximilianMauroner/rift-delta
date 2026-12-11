@@ -8,12 +8,11 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-text font-bold text-ground hover:bg-text/85",
-        outline: "border-muted bg-transparent text-text hover:bg-raised aria-expanded:bg-raised",
+        default: "bg-focus font-bold text-ground hover:bg-focus/85",
+        outline: "border-line bg-transparent text-text hover:bg-raised aria-expanded:bg-raised",
         secondary: "bg-raised text-text hover:bg-line aria-expanded:bg-line",
         ghost: "text-muted hover:bg-raised hover:text-text aria-expanded:bg-raised aria-expanded:text-text",
-        // The one selected treatment, shared by nav, scope rows and filter strips.
-        tab: "md-cap border-transparent bg-surface text-muted hover:text-text aria-pressed:bg-text aria-pressed:text-ground aria-pressed:hover:text-ground aria-[current=page]:bg-text aria-[current=page]:text-ground",
+        tab: "md-cap border-transparent bg-surface text-muted hover:text-text aria-pressed:bg-focus aria-pressed:text-ground aria-pressed:hover:text-ground aria-[current=page]:bg-focus aria-[current=page]:text-ground",
         link: "text-text underline underline-offset-2",
       },
       size: {

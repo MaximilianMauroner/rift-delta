@@ -58,7 +58,7 @@ function TableRow({ className, league, style, ...props }: React.ComponentProps<"
       data-league={league}
       style={style}
       className={cn(
-        "border-b-[3px] border-ground transition-colors duration-150 hover:bg-raised has-aria-expanded:bg-raised",
+        "border-b border-line transition-colors duration-150 hover:bg-raised has-aria-expanded:bg-raised",
         className
       )}
       {...props}

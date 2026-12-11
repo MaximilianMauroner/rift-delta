@@ -13,7 +13,7 @@
     font: 400 14px/1.55 var(--sans);
     display: grid;
     place-items: center;
-    min-height: calc(100dvh - 48px);
+    min-height: calc(100dvh - var(--bug-h));
     padding: 24px 24px 40px;
   }
 
@@ -21,7 +21,7 @@
     display: grid;
     width: min(440px, 100%);
     gap: 14px;
-    padding: 24px;
+    padding: clamp(20px, 4vw, 36px);
     border: 1px solid var(--line);
     border-radius: var(--panel-radius);
     background: var(--surface);

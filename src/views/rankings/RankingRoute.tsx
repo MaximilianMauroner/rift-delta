@@ -420,6 +420,7 @@ export function RankingRoute() {
         tabIndex={-1}
         ref={mainRef}
       >
+        {comparePage ? null : <div className="board-chrome contents"><ModeHeader mode={mode} /></div>}
         {mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : null}
         {/* The board chrome steps aside when a team takes the whole screen. */}
         {comparePage ? null : <div className="board-chrome contents"><ScopeBar
@@ -447,8 +448,6 @@ export function RankingRoute() {
             preloadOnIntent(checkpointId ? checkpointScope(activeSeason, checkpointId) : `season:${activeSeason}`)
           }}
         /></div>}
-
-        {comparePage ? null : <div className="board-chrome contents"><ModeHeader mode={mode} /></div>}
 
         {/* Fixed to the bottom edge and, on wider screens, present before the
             first pick. Inline, it scrolled out of view while the reader picked

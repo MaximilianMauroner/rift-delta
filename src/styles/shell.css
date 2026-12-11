@@ -1,7 +1,3 @@
-/* The scorebug shell: brand plate, sections, pages, search, and the scope
-   strip under it. Labels are condensed capitals; the current section and page
-   carry an ink underline, never the selection gold. */
-
 .skip-link {
   position: fixed;
   top: -64px;
@@ -28,75 +24,70 @@
 }
 .bug-mark {
   display: flex;
-  flex: none;
   align-items: center;
-  gap: 8px;
-  padding: 0 28px 0 var(--page-x);
-  background: var(--text);
-  color: var(--ground);
-  font-size: 15px;
-  font-stretch: 114%;
+  gap: 9px;
+  padding: 0 24px 0 var(--page-x);
+  font-size: 19px;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: -0.035em;
   text-decoration: none;
   white-space: nowrap;
-  clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
 }
 .bug-mark svg {
-  width: 18px;
-  height: 18px;
-}
-/* The plate is clipped, so its focus ring is drawn inside it. */
-.bug-mark:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 3px var(--ground), inset 0 0 0 5px var(--focus);
+  width: 26px;
+  height: 26px;
+  color: var(--focus);
 }
 .bug-sections,
 .bug-pages {
   display: flex;
   min-width: 0;
 }
+.bug-sections {
+  align-self: center;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ground);
+}
 .bug-sections a,
 .bug-pages a {
   display: flex;
   align-items: center;
-  padding: 0 14px;
+  gap: 7px;
+  padding: 0 12px;
   color: var(--muted);
-  font-size: 16px;
-  font-stretch: 70%;
-  font-weight: 700;
-  letter-spacing: 0.05em;
+  font-size: var(--type-sm);
+  font-weight: 600;
   text-decoration: none;
-  text-transform: uppercase;
   white-space: nowrap;
 }
-.bug-pages a {
-  font-size: 15px;
+.bug-sections a {
+  min-height: 32px;
+  border-radius: var(--radius);
+  justify-content: center;
 }
-.bug-pages a svg {
-  display: none;
-}
-.bug :is(.bug-sections, .bug-pages) a:hover {
+.bug-sections a[aria-current] {
+  background: var(--raised);
   color: var(--text);
 }
-.bug :is(.bug-sections, .bug-pages) a[aria-current] {
-  color: var(--text);
-  box-shadow: inset 0 -4px 0 var(--text);
+.bug-pages a svg { width: 16px; }
+.bug :is(.bug-sections, .bug-pages) a:hover { color: var(--text); }
+.bug-pages a[aria-current] {
+  color: var(--focus);
+  box-shadow: inset 0 -2px var(--focus);
 }
-.bug :is(.bug-sections, .bug-pages) a:focus-visible {
-  outline-offset: -3px;
-}
-.bug-pages {
-  margin-left: 14px;
-  padding-left: 6px;
-  border-left: 2px solid var(--ground);
+.bug :is(.bug-sections, .bug-pages) a:focus-visible { outline-offset: -3px; }
+.bug-pages { margin-left: 18px; }
+@media (min-width: 1024px) and (max-width: 1199px) {
+  .bug-pages a svg { display: none; }
+  .bug-pages a { padding-inline: 8px; }
 }
 .bug-find {
   display: flex;
   align-items: center;
   margin-left: auto;
   padding: 0 var(--page-x) 0 12px;
-  border-left: 2px solid var(--ground);
+
 }
 .bug-find-narrow {
   display: none;
@@ -117,7 +108,7 @@
   width: 200px;
   min-width: 0;
   padding-left: 30px;
-  border-color: transparent;
+  border-color: var(--line);
   background: var(--ground);
   font-size: 13px;
 }
@@ -204,15 +195,13 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 14px;
-  padding: 14px var(--page-x) 12px;
+  padding: 22px var(--page-x) 14px;
 }
 .app-mode-header h1 {
-  font-size: var(--type-lg);
-  font-stretch: var(--cap-stretch);
-  font-weight: 800;
-  letter-spacing: 0.03em;
+  font-size: var(--type-2xl);
+  font-weight: 700;
+  letter-spacing: -0.035em;
   line-height: 1.15;
-  text-transform: uppercase;
 }
 .app-mode-header p {
   color: var(--muted);
@@ -222,72 +211,55 @@
 
 /* Scope strip. Every plate states one part of what the numbers describe:
    platform, population, patch, season, league. The note beside them gives the
-   game count and the dates. A plate that is a control turns ink when chosen. */
+   game count and the dates. */
 .scope {
   /* Positioned so screen-reader-only text stays inside the phone scroll row. */
   position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: stretch;
-  gap: 2px 0;
+  gap: 6px 0;
   min-height: 36px;
-  padding: 0 var(--page-x);
-  border-bottom: 2px solid var(--surface);
+  padding: 0 var(--page-x) 8px;
+  border-bottom: 1px solid var(--line);
   background: var(--ground);
 }
 .scope-group {
   display: flex;
   flex: none;
-  margin-right: 14px;
+  margin-right: 12px;
+}
+.scope-group,
+.scope-leagues {
+  padding: 3px;
+  background: var(--surface);
+  border-radius: 9px;
 }
 .plate {
-  position: relative;
-  z-index: 0;
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
-  padding: 0 16px;
-  border: 0;
-  background: none;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius);
   color: var(--text);
-  font-size: 14px;
-  font-stretch: var(--cap-stretch);
-  font-weight: 700;
-  letter-spacing: 0.05em;
+  font-size: var(--type-xs);
+  font-weight: 600;
   text-decoration: none;
-  text-transform: uppercase;
   white-space: nowrap;
-}
-/* The slanted fill is a pseudo-element, so the plate keeps a square focus
-   ring that nothing clips. */
-.plate::before {
-  position: absolute;
-  inset: 0 2px;
-  z-index: -1;
-  background: var(--raised);
-  content: "";
-  transform: skewX(-14deg);
-}
-.plate:nth-child(even)::before {
-  background: var(--surface);
 }
 :is(a, button, summary).plate {
   cursor: pointer;
   color: var(--muted);
 }
 :is(a, button, summary).plate:hover {
+  background: var(--raised);
   color: var(--text);
 }
 .plate:is([aria-pressed="true"], [aria-current]) {
-  color: var(--ground);
-}
-.plate:is([aria-pressed="true"], [aria-current]):hover {
-  color: var(--ground);
-}
-.plate:is([aria-pressed="true"], [aria-current])::before {
-  background: var(--text);
+  background: var(--focus-wash);
+  color: var(--focus);
 }
 .plate:disabled {
   opacity: 0.55;
@@ -317,14 +289,6 @@
   display: flex;
   margin-left: auto;
 }
-.scope-end .plate::before {
-  inset: 0;
-  background: none;
-  transform: none;
-}
-.scope-end .plate:is([aria-pressed="true"], [aria-current])::before {
-  background: var(--text);
-}
 .scope-end .plate small {
   font-stretch: 98%;
   font-weight: 400;
@@ -335,7 +299,7 @@
 .scope-bar {
   display: flex;
   align-items: stretch;
-  border-bottom: 2px solid var(--surface);
+  border-bottom: 1px solid var(--line);
   background: var(--ground);
 }
 .scope-bar > .scope {
@@ -351,7 +315,7 @@
 .scope-leagues {
   display: flex;
   flex: none;
-  margin-right: 14px;
+  margin-right: 12px;
 }
 .scope-more {
   position: relative;
@@ -376,14 +340,6 @@
 .scope-more-list .plate {
   justify-content: flex-start;
 }
-.scope-more-list .plate::before {
-  inset: 0;
-  background: none;
-  transform: none;
-}
-.scope-more-list .plate[aria-current]::before {
-  background: var(--text);
-}
 
 /* The league plates replace the in-page league controls on wide screens. */
 @media (min-width: 1024px) {
@@ -401,7 +357,6 @@
     flex-wrap: wrap;
   }
   .bug-mark,
-  .bug-sections,
   .bug-find {
     height: 48px;
   }
@@ -459,20 +414,22 @@
   .bug-mark {
     padding: 0 20px 0 12px;
   }
-  .bug-mark span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
+  @media (max-width: 359px) {
+    .bug-mark span {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
   .bug-mark svg {
     width: 22px;
     height: 22px;
   }
   .bug-sections {
-    flex: 1;
+    margin-right: auto;
   }
   .bug-sections a {
     min-width: 44px;
@@ -508,16 +465,15 @@
     min-height: var(--tabbar-h);
     color: var(--muted);
     font-size: 12px;
-    font-stretch: 64%;
+    font-stretch: 76%;
     font-weight: 700;
     letter-spacing: 0.02em;
     text-decoration: none;
-    text-transform: uppercase;
     white-space: nowrap;
   }
   .app-tabbar .app-view-link[aria-current="page"] {
-    color: var(--text);
-    box-shadow: inset 0 3px 0 var(--text);
+    color: var(--focus);
+    box-shadow: inset 0 2px var(--focus);
   }
   .app-tabbar .app-view-link:focus-visible {
     outline-offset: -3px;
@@ -527,7 +483,7 @@
     padding-bottom: 10px;
   }
   .app-mode-header h1 {
-    font-size: var(--type-base);
+    font-size: var(--type-xl);
   }
   .app-mode-header p {
     font-size: var(--type-xs);

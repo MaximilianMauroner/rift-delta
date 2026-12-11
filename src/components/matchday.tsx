@@ -94,7 +94,7 @@ export function HazeAxis({ ticks, min, max, format, className }: { ticks: number
 
 /**
  * The header that leads a page: who is selected, one plain sentence about
- * them, and their numbers on a rail. `selected` draws the gold frame, which is
+ * them, and their numbers on a rail. `selected` draws the focus frame, which is
  * reserved for the reader's selection.
  */
 export function MatchdayHeader({ media, selected = false, title, tags, say, rail, children, className, headingLevel = 2, ...props }: {
@@ -131,7 +131,7 @@ export function RailStat({ value, label, lead = false }: { value: ReactNode; lab
   )
 }
 
-/** A skewed ink plate for a short code: a role, a tier letter, a team code. */
+/** A label for a short code: a role, a tier letter, a team code. */
 export function TagPlate({ children, className, ...props }: React.ComponentProps<'span'>) {
   return <span className={cn('md-tag', className)} {...props}>{children}</span>
 }

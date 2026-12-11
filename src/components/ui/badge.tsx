@@ -22,7 +22,7 @@ const badgeVariants = cva(
         win: 'border-transparent bg-own font-bold text-[var(--own-ink)]',
         loss: 'border-transparent bg-other font-bold text-[var(--other-ink)]',
         /* A series in progress. Always carries the word Live. */
-        live: 'border-[var(--live)] bg-[var(--live)] text-ground',
+        live: 'border-[var(--live)] bg-[var(--live)] text-[var(--live-ink)]',
         /* Hypothetical scenario content, never a live result. */
         preview: 'border-dashed border-[var(--forecast)] bg-transparent text-[var(--forecast)]',
       },
