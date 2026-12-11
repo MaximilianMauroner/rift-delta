@@ -40,6 +40,7 @@ class ModelTest(unittest.TestCase):
     def setUpClass(cls):
         cls.corpus = testing.synthetic_corpus(Path(cls.enterClassContext(tempfile.TemporaryDirectory())))
         cls.batch = collate(cls.corpus, np.arange(6))
+        cls.history_batch = {**cls.batch, "history": torch.arange(360, dtype=torch.float32).reshape(6, 10, 6) + 20}
         cls.models = {variant: cls.model(variant == "aware") for variant in train.VARIANTS}
         sizes = cls.corpus.sizes()
         # Every option on: platform and patch, the v5 row and the auxiliary heads.
@@ -56,6 +57,9 @@ class ModelTest(unittest.TestCase):
                              team_width=corpus.team.shape[2], soul_width=corpus.soul.shape[1], champion_aware=champion_aware,
                              width=32, heads=2, temporal_layers=2, **options)
         scales = {name: np.asarray(value) for name, value in fit_scales(corpus, np.arange(len(corpus.match_id))).items()}
+        if config.history_features:
+            scales.update(history_mean=np.arange(config.history_features, dtype=np.float32) + 5,
+                          history_std=np.arange(config.history_features, dtype=np.float32) + 2)
         model = TimelineModel(config, scales, corpus.champion_stats).eval()
         with torch.no_grad():
             model.head.weight.normal_()  # an untrained head is near zero; this makes every difference visible
@@ -72,7 +76,8 @@ class ModelTest(unittest.TestCase):
         default = ModelConfig(**required)
         self.assertEqual(asdict(default), {**required, "champion_aware": True, "width": 128, "heads": 4, "player_layers": 1,
                                           "temporal_layers": 4, "dropout": .1, "time_frequencies": 16, "platforms": 0,
-                                          "patches": 0, "v5_features": 0, "auxiliary": False, "history_features": 0, "inactive": False})
+                                          "patches": 0, "v5_features": 0, "auxiliary": False, "history_features": 0,
+                                          "history_dropout": 0.0, "inactive": False})
         explicit = TimelineModel(replace(model.config, history_features=0, inactive=False)).eval()
         explicit.load_state_dict(model.state_dict())
         extra = {**self.batch, "history": torch.randn(6, 10, 6)}
@@ -83,7 +88,8 @@ class ModelTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             model = self.models["aware"]
-            config = {name: value for name, value in asdict(model.config).items() if name not in ("history_features", "inactive")}
+            config = {name: value for name, value in asdict(model.config).items()
+                      if name not in ("history_features", "history_dropout", "inactive")}
             torch.save({"config": config, "state": model.state_dict()}, path / "model.pt")
             loaded = load_model(path, "cpu").eval()
             with torch.no_grad():
@@ -99,7 +105,7 @@ class ModelTest(unittest.TestCase):
                     if history:
                         corpus.history = np.random.default_rng(42).normal(size=(len(corpus.match_id), 10, history)).astype(np.float32)
                     config = replace(self.models["aware"].config, player_width=corpus.players.shape[2],
-                                     history_features=history, inactive=inactive)
+                                     history_features=history, history_dropout=0.4, inactive=inactive)
                     model = TimelineModel(config, fit_scales(corpus, np.arange(4)), corpus.champion_stats).eval()
                     batch = collate(corpus, np.arange(6))
                     result = checks.run_checks(model, batch)
@@ -115,6 +121,87 @@ class ModelTest(unittest.TestCase):
                     self.assertEqual(loaded.config, config)
                     with torch.no_grad():
                         self.assertTrue(torch.equal(loaded(batch), model(batch)))
+
+    def test_zero_history_dropout_matches_the_original_history_path_bit_for_bit(self):
+        model = self.model(True, history_features=6, history_dropout=0.0, dropout=0.0)
+        batch = {**self.history_batch, "history_mask": torch.ones(6, 10, dtype=torch.bool)}
+        with torch.no_grad():
+            champion = batch["champion"]
+            slots = model.slot + model.has_role(batch["has_role"][..., None])
+            slots = (slots + model.champion(champion) + model.champion_stats_in(model.champion_stats[champion])
+                     + model.keystone(batch["keystone"]) + model.spell(batch["spells"]).sum(dim=2))
+            slots = slots + model.history_in((batch["history"] - model.history_mean) / model.history_std)
+            for training in (True, False):
+                with self.subTest(training=training):
+                    model.train(training)
+                    rng = torch.get_rng_state()
+                    actual = model(batch)
+                    self.assertTrue(torch.equal(rng, torch.get_rng_state()))
+                    with mock.patch.object(model, "slot_tokens", return_value=slots):
+                        self.assertTrue(torch.equal(actual, model(batch)))
+
+    def test_history_dropout_is_a_no_op_in_eval_even_with_a_supplied_mask(self):
+        model = self.model(True, history_features=6, history_dropout=1.0, dropout=0.0)
+        batch = {**self.history_batch, "history_mask": torch.ones(6, 10, dtype=torch.bool)}
+        with torch.no_grad():
+            rng = torch.get_rng_state()
+            actual = model(batch)
+            self.assertTrue(torch.equal(rng, torch.get_rng_state()))
+            model.config = replace(model.config, history_dropout=0.0)
+            self.assertTrue(torch.equal(actual, model(self.history_batch)))
+
+    def test_history_dropout_masks_whole_standardised_players_at_the_expected_rate(self):
+        batch = {name: self.history_batch[name].repeat((200,) + (1,) * (self.history_batch[name].ndim - 1))
+                 for name in ("champion", "keystone", "spells", "has_role", "history")}
+        for probability in (0.35, 1.0):
+            with self.subTest(probability=probability):
+                model = self.model(True, history_features=6, history_dropout=probability).train()
+                seen = []
+                with torch.no_grad(), model.history_in.register_forward_pre_hook(lambda module, args: seen.append(args[0])):
+                    model.slot_tokens(batch)
+                history = seen[0]
+                dropped = (history == 0).all(dim=-1)
+                self.assertTrue(torch.equal(dropped, (history == 0).any(dim=-1)))
+                self.assertAlmostEqual(float(dropped.float().mean()), probability, delta=0.02)
+                expected = (batch["history"] - model.history_mean) / model.history_std
+                self.assertTrue(torch.equal(history[~dropped], expected[~dropped]))
+                for slot in range(10):
+                    self.assertAlmostEqual(float(dropped[:, slot].float().mean()), probability, delta=0.05)
+                if probability < 1:
+                    self.assertFalse(torch.equal(dropped, dropped[:, :1].expand_as(dropped)))
+                    self.assertFalse(torch.equal(dropped, dropped[:1].expand_as(dropped)))
+
+    def test_history_dropout_keeps_the_same_players_masked_in_both_training_views(self):
+        model = self.model(True, history_features=6, history_dropout=0.5, dropout=0.0).train()
+        seen = []
+        original = self.history_batch["history"].clone()
+        with torch.no_grad(), model.history_in.register_forward_pre_hook(lambda module, args: seen.append(args[0])):
+            train.frame_loss(model, self.history_batch, autocast=None)
+        own, other = seen[0].chunk(2)
+        self.assertTrue(torch.equal(other, own.roll(5, dims=1)))
+        dropped = (own == 0).all(dim=-1)
+        self.assertTrue(dropped.any() and (~dropped).any())
+        self.assertFalse(torch.equal(dropped, dropped.roll(5, dims=1)))
+        self.assertTrue(checks.swap_is_involution({**self.history_batch, "history_mask": dropped}))
+        self.assertTrue(torch.equal(self.history_batch["history"], original))
+        self.assertNotIn("history_mask", self.history_batch)
+
+    def test_history_checkpoint_without_dropout_loads_with_zero_dropout(self):
+        model = self.model(True, history_features=6)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            config = {name: value for name, value in asdict(model.config).items() if name != "history_dropout"}
+            torch.save({"config": config, "state": model.state_dict()}, path / "model.pt")
+            loaded = load_model(path, "cpu").eval()
+            self.assertEqual(loaded.config.history_dropout, 0.0)
+            with torch.no_grad():
+                self.assertTrue(torch.equal(loaded(self.history_batch), model(self.history_batch)))
+
+    def test_history_dropout_flag_rejects_invalid_probabilities_before_reading_data(self):
+        for probability in ("-0.1", "1.1", "nan", "inf"):
+            with self.subTest(probability=probability), self.assertRaisesRegex(SystemExit, "2"):
+                train.main(["--packed", "unused", "--frozen", "unused", "--out", "unused", "--seed", "1",
+                            f"--history-dropout={probability}"])
 
     def test_score_requires_history_exactly_when_the_model_does(self):
         model = self.models["aware"]

@@ -120,6 +120,7 @@ python3 tools/soloq/nn/score_v5.py --dataset $WORK/dataset --frozen $FROZEN --ou
 	| Option | Effect |
 	|---|---|
 	| `--history FILE` | Adds the file's six, fourteen, or thirty pre-game player-history values to each slot token. Scoring requires the history file when the saved model uses it. |
+	| `--history-dropout P` | During training, masks each player's whole standardised history with probability `P`, using the same mask in both side views; defaults to `0.0`. |
 	| `--inactive` | Adds whether each player's experience and position stayed unchanged, plus the consecutive inactive-frame count divided by 10. Scoring reads the option from the saved model. |
 	| `--v5-features` | Each frame token also reads the 150 values of the v5 model input row. |
 	| `--aux-weight W` | Adds three auxiliary heads on the frame states, each with loss weight `W`: the map zone of each player at the next minute frame (an 8 by 8 grid), the gold and experience each player gains until then, and which side takes the next elite monster within 180 s. |

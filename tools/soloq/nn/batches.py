@@ -75,8 +75,9 @@ def swap_sides(batch: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     out = dict(batch)
     for name in ("champion", "keystone", "spells", "has_role"):
         out[name] = batch[name].roll(TEAM_SLOTS, dims=1)
-    if "history" in batch:
-        out["history"] = batch["history"].roll(TEAM_SLOTS, dims=1)
+    for name in ("history", "history_mask"):
+        if name in batch:
+            out[name] = batch[name].roll(TEAM_SLOTS, dims=1)
     out["items"] = batch["items"].roll(TEAM_SLOTS, dims=2)
     out["team"] = batch["team"].flip(2)
     out["soul"] = -batch["soul"]

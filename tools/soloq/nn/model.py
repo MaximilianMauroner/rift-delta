@@ -56,6 +56,7 @@ class ModelConfig:
     # Zone, economy and objective heads on the frame states.
     auxiliary: bool = False
     history_features: int = 0
+    history_dropout: float = 0.0
     inactive: bool = False
 
 
@@ -159,6 +160,14 @@ class TimelineModel(nn.Module):
             self.economy_head = nn.Linear(width, SLOTS * 2)
             self.objective_head = nn.Linear(width, 3)
 
+    def history_dropout_mask(self, batch: dict[str, torch.Tensor]) -> torch.Tensor | None:
+        if not (self.training and self.config.history_features and self.config.history_dropout):
+            return None
+        if "history_mask" in batch:
+            return batch["history_mask"]
+        history = batch["history"]
+        return torch.rand(history.shape[:2], device=history.device) < self.config.history_dropout
+
     def slot_tokens(self, batch: dict[str, torch.Tensor]) -> torch.Tensor:
         """What is known about each slot before the game starts; [matches, 10, width]."""
         tokens = self.slot + self.has_role(batch["has_role"][..., None])
@@ -167,7 +176,11 @@ class TimelineModel(nn.Module):
             tokens = (tokens + self.champion(champion) + self.champion_stats_in(self.champion_stats[champion])
                       + self.keystone(batch["keystone"]) + self.spell(batch["spells"]).sum(dim=2))
         if self.config.history_features:
-            tokens = tokens + self.history_in((batch["history"] - self.history_mean) / self.history_std)
+            history = (batch["history"] - self.history_mean) / self.history_std
+            mask = self.history_dropout_mask(batch)
+            if mask is not None:
+                history = history.masked_fill(mask[..., None], 0)
+            tokens = tokens + self.history_in(history)
         return tokens
 
     def frame_tokens(self, batch: dict[str, torch.Tensor], slots: torch.Tensor) -> torch.Tensor:

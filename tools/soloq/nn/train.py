@@ -71,6 +71,9 @@ def frame_loss(model: TimelineModel, batch: dict[str, torch.Tensor], autocast: t
     """Losses over the minute frames of the batch seen from both sides: `win` is the mean binary
     cross-entropy, `total` adds the auxiliary losses times `aux_weight`. `columns` are the player
     columns of total gold and experience. `autocast` is the reduced precision of the forward pass, or None."""
+    history_mask = model.history_dropout_mask(batch)
+    if history_mask is not None:
+        batch = {**batch, "history_mask": history_mask}
     swapped = swap_sides(batch)
     both = {name: torch.cat([value, swapped[name]]) for name, value in batch.items()}
     with torch.autocast(device_type=both["win"].device.type, dtype=autocast or torch.bfloat16, enabled=autocast is not None):
@@ -108,6 +111,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dropout", type=float, default=0.2)
     parser.add_argument("--v5-features", action="store_true", help="Feed the v5 model's input row into each frame token")
     parser.add_argument("--history", type=Path, help="Pre-game player-history .npz from player_history.py")
+    parser.add_argument("--history-dropout", type=float, default=0.0,
+                        help="Probability of masking each player's standardised history during training")
     parser.add_argument("--inactive", action="store_true", help="Add inactive and inactiveRun player columns")
     parser.add_argument("--aux-weight", type=float, default=0.0, help="Weight of each auxiliary loss; 0 trains no auxiliary heads")
     parser.add_argument("--label-smoothing", type=float, default=0.0, help="Train toward y * (1 - s) + s / 2 instead of y")
@@ -117,6 +122,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-autocast", action="store_true", help="Train in float32 instead of bfloat16 or float16 autocast (CUDA only)")
     parser.add_argument("--partial", action="store_true", help="Allow a corpus that holds only part of the frozen splits")
     args = parser.parse_args(argv)
+    if not 0 <= args.history_dropout <= 1:
+        parser.error("--history-dropout must be between 0 and 1")
 
     started = time.time()
     torch.manual_seed(args.seed)
@@ -147,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
         player_layers=args.player_layers, temporal_layers=args.temporal_layers, dropout=args.dropout,
         platforms=sizes["platforms"], patches=sizes["patches"], v5_features=corpus.v5.shape[1] if args.v5_features else 0,
         auxiliary=args.aux_weight > 0, history_features=corpus.history.shape[2] if corpus.history is not None else 0,
-        inactive=args.inactive,
+        history_dropout=args.history_dropout, inactive=args.inactive,
     )
     columns = tuple(corpus.manifest["fields"]["player"].index(name) for name in ("totalGold", "xp"))
     scopes = {f"{platform} {patch}": int(count) for (platform, patch), count in
