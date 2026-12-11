@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { prepareSemanticArtifact } from '../scripts/public-artifact-storage.mjs'
+import { buildStyleProfiles } from '../src/domains/style/build.ts'
 import { scoutingShardPath } from '../src/domains/scouting/build.ts'
 import {
   parseScoutingIndex, parseScoutingShard, reportKey, scoutingField, scoutingMeasures, staleDays, verdict, wilson95, type ScoutingPlayer,
@@ -8,6 +9,23 @@ import {
 import { FOCAL, focalSeason, reportOf, scoutingGame, scoutingOf } from './scoutingFixtures.ts'
 
 const focal = (games = focalSeason()) => reportOf(games)!
+
+test('scouting and style require ten distinct players and one player per role on each side', () => {
+  const game = (id: string) => scoutingGame({ id, date: '2026-06-01' })
+  const teammate = game('same-side')
+  const opponent = game('opponents')
+  const duplicateRole = game('duplicate-role')
+  const missingStats = game('missing-stats')
+  teammate.teamARoster!.players[1]!.id = teammate.teamARoster!.players[0]!.id
+  opponent.teamBRoster!.players[1]!.id = opponent.teamARoster!.players[0]!.id
+  duplicateRole.teamBRoster!.players[1]!.role = 'Top'
+  delete missingStats.teamBRoster!.players[1]!.stats
+  const games = [game('valid'), teammate, opponent, duplicateRole, missingStats]
+  for (const report of [scoutingOf(games).index, buildStyleProfiles(games, 'a'.repeat(64)).scopes.all]) {
+    assert.equal(report.countedGames, 1)
+    assert.equal(report.excludedByReason['incomplete-pair'], 4)
+  }
+})
 
 test('a game is counted only when both teams are complete and every champion is read correctly', () => {
   const missing = scoutingGame({ id: 'missing', date: '2026-06-01' })
