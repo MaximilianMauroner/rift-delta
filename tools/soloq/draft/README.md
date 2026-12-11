@@ -1,6 +1,6 @@
 # Champion-select prototype
 
-The scripts use local Riot match archives and past-only player histories. They do not call Riot. The value model uses champion and role terms, allied pairs, same-role matchups, and aggregate past history. The next-pick model uses champion frequency and co-occurrence from unordered drafts. It does not learn Riot's actual pick order.
+The scripts use local Riot match archives and past-only player histories. They do not call Riot. The value model uses champion and role terms, allied pairs, same-role matchups, and aggregate past history. The value model selects regularization on the tuning set using two seeded training samples. The next-pick model uses champion frequency and co-occurrence from unordered drafts. It does not learn Riot's actual pick order.
 
 Use the Python environment described in `tools/soloq/nn/requirements.txt` with scikit-learn installed. Run CPU-intensive commands under the shared lock:
 
