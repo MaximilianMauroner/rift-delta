@@ -108,7 +108,7 @@ test('Profiles restores URL state, compares peers, excludes missing axes, filter
     assert.deepEqual(errors, [])
     await page.setViewportSize({ width: 1280, height: 1000 })
     await page.getByRole('link', { name: 'Players', exact: true }).first().click()
-    await page.getByRole('heading', { name: 'Player rankings', exact: true, level: 1 }).waitFor()
+    await page.getByRole('heading', { name: 'Player statistics', exact: true, level: 1 }).waitFor()
     await page.waitForLoadState('networkidle')
     assert.ok(new URL(page.url()).hash.startsWith('#players?'))
     assert.equal(await page.locator('.style-profiles').count(), 0)

@@ -1,6 +1,6 @@
 # rift-delta
 
-An independent League of Legends app with team and league rankings, match history, player timelines, tournament forecasts, and ranked champion and build analysis. See the [product purpose](docs/product.md) and [product specification](docs/product-specification.md) for plans beyond the features available today.
+An independent League of Legends app with team and league rankings, match history, observed player statistics, tournament forecasts, and ranked champion and game-state analysis. See the [product purpose](docs/product.md) and [product specification](docs/product-specification.md) for plans beyond the features available today.
 
 [Live site](https://lol.lab4code.com/) · [Source](https://github.com/MaximilianMauroner/rift-delta)
 
@@ -40,15 +40,19 @@ pnpm data:crunch
 
 Review the resulting changes to `data/raw/manifest.json` for source provenance. Set `VITE_RANKING_DATA_URL` to use an external browser manifest. With no input arguments, `pnpm data:build` generates an explicit no-data payload.
 
+## Explore Pro
+
+Open a team or player for style comparisons. Player profiles also contain scouting reports. Players are listed alphabetically until a ranking model passes validation. Matches combines Results and Upcoming. Tournaments includes competition reports and format-specific simulations.
+
 ## Open the private Coach pages
 
-Set fresh local `PROTOTYPE_ACCESS_PASSWORD` and `PROTOTYPE_SESSION_SECRET` values in the server environment. Start the app with `pnpm dev` and open `/builds`. After login, the app returns to the requested page.
+Set fresh local `PROTOTYPE_ACCESS_PASSWORD` and `PROTOTYPE_SESSION_SECRET` values in the server environment. Start the app with `pnpm dev` and open `/champions`. Choose Scaling for game-state estimates or `/methodology` for model evaluation. After login, the app returns to the requested page.
 
 See the [setup guide](scripts/dps/README.md) for private archives and reverse proxy settings. Run `pnpm test:dps` to check the ranked analytics and access controls.
 
 ## Look up a champion pool (local only)
 
-Open `/pool` in `pnpm dev`. Enter a Riot ID (`gameName#tagLine`) and a platform. Set `RIOT_API_KEY` in `.env`. Only the development server mounts `/api/pool/lookup`, so the production build shows the form without a working lookup.
+Open `/profile` in `pnpm dev`. Enter a Riot ID (`gameName#tagLine`) and a platform. Set `RIOT_API_KEY` in `.env`. Only the development server mounts `/api/pool/lookup`, so Profile stays out of the production navigation.
 
 The lookup reads the account's last 100 or fewer ranked solo-queue games from match-v5 and does not verify ownership. It stays inside the development-key limits (20 requests per second and 100 per two minutes per routing value). It adopts the counts Riot reports for other users of the key and waits for `Retry-After`. If another tool uses the same key on that routing value, a first lookup can take several minutes. Responses are cached in `.cache/pool/`. The cache stores the entered account's PUUID and a reduced copy of each game that keeps only team, champion, role and result for the other nine players.
 

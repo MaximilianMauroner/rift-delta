@@ -14,7 +14,7 @@ Develop all five capabilities in parallel. They can use separate specialists or 
 
 Help the user choose their own champion. Update the advice after every draft change.
 
-- Accept the user's role, side, pick slot, pick order, bans, and both teams' picks. Suggest an editable pool from the user's ranked games, results, and recency on each champion.
+- Accept the user's role, side, pick slot, pick order, bans, and both teams' picks. Use the editable champion pool from the user's profile. Suggest it from ranked games, results, and recency on each champion.
 - Accept optional teammate names, hovers, and positions. Infer missing roles, allow manual overrides, and treat hovers and flex picks as uncertain.
 - Show the best overall ban and the best lane ban. Weigh how likely the enemy is to pick each champion and how much the pick threatens the team at this rank and patch.
 - Rank available champions for the user's role by how well they work with allies and against enemies. Account for likely later picks and whether trading pick order would help.
@@ -54,7 +54,7 @@ Break down each score by characteristic, such as laning, resource use, vision, a
 
 ### Builds
 
-Searching for a champion such as Shen should immediately show two answers for the current patch. Show the most common builds by pick rate and the builds with the best adjusted results against the field. Weight opponents by how often they appear in the selected role, rank, and region.
+In Champions, keep scaling alongside matchup and build research. Searching for a champion such as Shen should immediately show two answers for the current patch. Show the most common builds by pick rate and the builds with the best adjusted results against the field. Weight opponents by how often they appear in the selected role, rank, and region.
 
 Start with defaults for runes, starting items, boots, and purchase order. Update the defaults as the user selects a lane opponent, fills in the enemy team, or adds allies. Keep explicit choices fixed and explain which recommendations changed and why.
 

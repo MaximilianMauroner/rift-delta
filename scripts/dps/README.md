@@ -16,4 +16,4 @@ Private Coach pages require server-side `PROTOTYPE_ACCESS_PASSWORD` and `PROTOTY
 
 Set `DPS_TRUST_PROXY=true` only after verifying that a trusted proxy overwrites or appends the client IP in `X-Forwarded-For` and blocking direct public server access. The login limiter uses the nearest forwarded IP. Keep this setting off for direct public connections. Without verified forwarded identities, users behind one proxy share a login lockout. Local tests cannot verify production ingress.
 
-Run offline ruleset commands with `pnpm exec tsx tools/dps/rulesets/<command>.ts`. See the [ruleset reference](../../tools/dps/rulesets/README.md) and [source attribution](../../docs/dps-source.md).
+See [source attribution](../../docs/dps-source.md) for the history of the ranked data pipeline.

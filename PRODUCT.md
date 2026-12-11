@@ -2,7 +2,7 @@
 
 <!-- impeccable:product-schema 1 -->
 
-This record is derived from `README.md`, `docs/product.md` and `docs/product-specification.md`. No interview took place. A line marked "inferred" comes from the code or the redesign brief and has no owner confirmation yet. `docs/product.md` stays the authority for product purpose.
+This record is derived from `README.md`, `docs/product.md` and `docs/product-specification.md`. A line marked "inferred" comes from the code or the redesign brief and has no owner confirmation yet. `docs/product.md` stays the authority for product purpose.
 
 ## Platform
 
@@ -15,13 +15,13 @@ web
 - Scouts compare candidates inside their role and competition.
 - Ranked players look up builds, champion behaviour and their own patterns.
 
-No first commercial audience is selected (decision Q-01 in the specification).
+No first commercial audience is selected.
 
 Usage scene, inferred from the redesign brief. People use the app for draft preparation, scouting and self-review. It often sits on a second monitor during or between games. People also open it on a phone for a quick lookup.
 
 ## Product purpose
 
-Rift Delta helps people decide things about League of Legends from connected evidence. It publishes team and league rankings, match history, player timelines, tournament forecasts, and SoloQ build and game-state evidence.
+Rift Delta helps people decide things about League of Legends from connected evidence. It publishes team and league rankings, match history, observed player profiles, tournament forecasts, and ranked champion and game-state evidence.
 
 A page succeeds when the reader can find the answer fast and can see what the number means: its scope, sample, version, uncertainty and source.
 
@@ -34,16 +34,17 @@ Rankings are independent of Riot. Each ranking claim ties to the source manifest
 ## Operating context
 
 - Esports views: Rankings, Players, Regions, Matches, Tournaments, a league filter and a team search.
-- SoloQ views: Build evidence (`#builds`) and Game-state scaling (`#scaling`). A champions explorer and a personal pool designer are in development and will join this group.
+- Coach includes Champions with Scaling, Methodology and the local Profile with its champion pool.
+- Pro profiles include style comparisons. Players also have scouting reports. Matches includes Results and Upcoming. Tournaments holds competition reports and supported simulations.
 - Scope controls select a season, a split checkpoint or a tournament. SoloQ views select a dataset, which is one platform, population and patch.
 - The address holds the view, scope and filters, so a reload or a shared link restores the same view.
 - Data sources: Leaguepedia and Oracle's Elixir for esports, sampled SoloQ matches for build and game-state evidence, and Data Dragon assets.
 
 ## Capabilities and constraints
 
-- Keep every feature, data contract, route, number, uncertainty label and the Riot legal notice.
+- Preserve published data compatibility, uncertainty labels and the Riot legal notice. Show observed player stats only until a ranking passes validation.
 - Team strength, individual performance, recent form, draft assessment, percentile and probability measure different things. Keep them apart.
-- Popularity, outcome association and simulated damage are separate evidence types. Label each one.
+- Separate popularity from adjusted estimates of outcomes.
 - Report missing observations, low samples, stale data, unsupported calculations and failures. Missing is not zero.
 - Separate observations, probabilities and assumptions. A hypothetical result never enters match history.
 - A historical reconstruction is not a pregame forecast.
@@ -54,7 +55,7 @@ Rankings are independent of Riot. Each ranking claim ties to the source manifest
 - Local work uses retained or fixture data. Provider collection, production activation, bucket changes, deployment and deletion need explicit authorization.
 - Stack: React 19, Vite, Tailwind 4, Base UI and Recharts. The startup bundle has a size limit, and charts load after startup.
 
-Open product decisions are in the decision register of `docs/product-specification.md`.
+See the delivery boundaries in `docs/product-specification.md` for future integrations and the dogfooding requirement before monetization.
 
 ## Brand commitments
 
@@ -80,4 +81,4 @@ Open product decisions are in the decision register of `docs/product-specificati
 
 ## Accessibility and inclusion
 
-The specification requires keyboard navigation, visible focus, readable scaling, reduced motion, distinctions that do not depend on colour, and a text or table alternative for each important graphic (X-02, C-10). No conformance level is chosen.
+The specification requires keyboard navigation, visible focus, readable scaling, reduced motion, distinctions that do not depend on colour, and a text or table alternative for each important graphic. No conformance level is chosen.

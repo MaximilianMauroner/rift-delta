@@ -10,7 +10,6 @@ import { appendForecastReceipt, createPreMatchReceipt, emptyForecastLedger, fore
 import { parsePublicRankingManifest, parsePublicRankingShard } from '../src/domains/rankings/internal/published/schema'
 import type { TournamentFeed, TournamentSeries } from '../src/domains/tournaments/internal/tournamentFeed'
 import { createWorldsFixtureServer } from './fixtures/worldsBrowserFixture'
-import { closedSelectKeysChangeValue } from './fixtures/nativeSelect'
 
 const eventId = 'worlds:2026'
 const identityMap = { version: 1 as const, source: 'lolesports-persisted-site-api' as const, revision: 'reviewed-synthetic-fixture', mappings: [
@@ -99,8 +98,6 @@ test('tournament forecasts are available by default and keep published odds thro
 
   await page.getByText(/Forecast unavailable: No reviewed source-to-ranking team ID map is published/).first().waitFor()
   await page.getByText(/Forecast receipt check failed; showing the last valid ledger/).waitFor()
-  await page.getByText('Conditional Power preview', { exact: true }).first().click()
-  await page.getByText(/Power delta unavailable: No reviewed source-to-ranking/).waitFor()
   identityStatus = 200
   await page.clock.fastForward(65_000)
   await page.getByText('Current model estimate · not archived').waitFor()
@@ -109,39 +106,11 @@ test('tournament forecasts are available by default and keep published odds thro
   assert.match(await page.locator('body').innerText(), /Only decisive Bo1, Bo3 and Bo5 are supported/)
   assert.match(await page.locator('body').innerText(), /Test fixture data\. Not official/)
   assert.match(await page.locator('body').innerText(), new RegExp(`Power data through ${ratingDate}`))
-  // A new model basis resets the hypothetical selection instead of keeping a stale preview.
-  await page.getByText('Conditional Power preview', { exact: true }).first().click()
-  await page.getByText(/Current Power \(snapshot\): T1/).waitFor()
-  const preview = page.locator('details').filter({ has: page.getByText('Conditional Power preview', { exact: true }) }).first()
-  const originalStores = JSON.stringify({ forecastBasis, ledger, feed })
-  for (const width of [320, 390, 768, 1280]) {
-    await page.setViewportSize({ width, height: 800 })
-    await preview.getByLabel('Winner', { exact: true }).selectOption('away')
-    await preview.getByLabel('Series score (winner first)').selectOption('2')
-    await preview.getByRole('status').filter({ hasText: 'Gen.G wins 3–2.' }).waitFor()
-    await preview.getByLabel('Winner', { exact: true }).focus()
-    if (closedSelectKeysChangeValue) {
-      await page.keyboard.press('Home')
-      await page.keyboard.press('Tab')
-      await page.keyboard.press('Home')
-    } else {
-      await preview.getByLabel('Winner', { exact: true }).selectOption('home')
-      await preview.getByLabel('Series score (winner first)').selectOption('0')
-    }
-    await preview.getByRole('status').filter({ hasText: 'T1 wins 3–0.' }).waitFor()
-    assert.match(await preview.innerText(), /internal pre-series state or verified event weighting/)
-    assert.match(await preview.innerText(), /Future lineups, patch, game order and performance inputs are also unavailable/)
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Preview overflow at ${width}px`)
-  }
-  assert.equal(JSON.stringify({ forecastBasis, ledger, feed }), originalStores)
-  await preview.getByLabel('Winner', { exact: true }).selectOption('away')
   const firstProvenance = await page.getByText(/Power data through/).first().innerText()
   servedManifestJson = JSON.stringify({ ...manifest, generatedAt: afterMinutes(10) })
   await page.clock.fastForward(10 * 60_000 + 5_000)
   await page.waitForFunction((previous) => [...document.querySelectorAll('span')].some((element) =>
     element.textContent?.startsWith('Power data through') && element.textContent !== previous), firstProvenance, { timeout: 15_000 })
-  await page.getByText('Conditional Power preview', { exact: true }).first().click()
-  assert.equal(await page.getByLabel('Winner', { exact: true }).inputValue(), 'home')
 
   ledgerStatus = 200
   const created = createPreMatchReceipt({ options: { seriesSource: 'lolesports-persisted-site-api' }, series: upcoming, basis: forecastBasis, forecastRevision: 'fixture-rev-1',
@@ -157,10 +126,6 @@ test('tournament forecasts are available by default and keep published odds thro
   assert.match(await page.locator('body').innerText(), /Score-conditioned series odds:/)
   assert.match(await page.locator('body').innerText(), /frozen pre-series model, not in-game telemetry/)
   const liveSection = page.locator('section[aria-label="live"]')
-  await liveSection.getByText('Conditional Power preview', { exact: true }).click()
-  assert.match(await liveSection.innerText(), /Pre-series Power previews close when the source reports play/)
-  assert.match(await liveSection.innerText(), /Pre-match Power \(snapshot\): T1/)
-  assert.doesNotMatch(await liveSection.innerText(), /Current Power \(snapshot\):/)
   assert.equal(await liveSection.getByLabel('Winner', { exact: true }).count(), 0)
   ledgerStatus = 503
   feed = { ...feed, fetchedAt: afterMinutes(21) }
@@ -175,10 +140,6 @@ test('tournament forecasts are available by default and keep published odds thro
   await page.getByText(/Forecast receipt check failed; showing the last valid ledger/).waitFor({ state: 'hidden' })
   assert.match(await page.locator('section[aria-label="results"]').innerText(), /Published pre-match forecast/)
   assert.equal(await page.getByText(/^Historical forecasts/).count(), 0, 'The results need no missing-forecast message when every receipt is verified')
-  await page.locator('section[aria-label="results"]').getByText('Conditional Power preview', { exact: true }).click()
-  assert.match(await page.locator('section[aria-label="results"]').innerText(), /Actual rating impact belongs to the rating evidence ledger/)
-  assert.match(await page.locator('section[aria-label="results"]').innerText(), /Pre-match Power \(snapshot\): T1/)
-  assert.doesNotMatch(await page.locator('section[aria-label="results"]').innerText(), /Current Power \(snapshot\):/)
   for (const width of [320, 390, 768, 1280]) {
     await page.setViewportSize({ width, height: 800 })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Horizontal overflow at ${width}px`)

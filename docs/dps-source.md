@@ -1,10 +1,8 @@
 # DPS source and evidence
 
-rift-delta combines the LoL Esports Power Index and former dps.lol project, both by Maximilian Mauroner. `tools/dev/dps-import.json` preserves original paths and source hashes. The old dps.lol GitHub repository has been deleted. Its links remain historical identifiers.
+rift-delta combines the LoL Esports Power Index and former dps.lol project, both by Maximilian Mauroner. The original dps.lol repository has been retired. Git history retains the import receipt. The ranked pipeline keeps match ingestion, archive recovery, purchase reconstruction and statistical evaluation. The offline evaluator compares observed outcomes at purchase opportunities.
 
-The offline build evaluator estimates combat damage from patch-pinned, independently implemented formulas. Expected critical strikes do not establish a kill probability. Fixtures, manual targets and synthetic tests do not prove live behavior. Data Dragon provides names, stats, recipes and tooltips, but incomplete combat mechanics. Validate mechanics independently against retained evidence for a named patch.
-
-Original references:
+## Historical references
 
 - [Data Dragon 16.18.1](https://ddragon.leagueoflegends.com/cdn/16.18.1/data/en_US/)
 - [CommunityDragon 16.18 Yunara data](https://raw.communitydragon.org/16.18/game/data/characters/yunara/yunara.bin.json)

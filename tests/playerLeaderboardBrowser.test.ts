@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import test from 'node:test'
 import { chromium, type Page } from 'playwright-core'
+import { closedSelectKeysChangeValue } from './fixtures/nativeSelect'
 import { startBrowserFixture, type BrowserFixture } from './fixtures/browserFixture'
 import { createStaticRankingData } from '../src/domains/rankings/internal/projections/snapshot.ts'
 import { createPublicArtifactWritePlan } from '../src/domains/rankings/internal/published/writePlan.ts'
@@ -389,7 +390,8 @@ test('Players profile navigation keeps focus, addressed history and responsive l
     assert.equal(await playerProfile.getByRole('button', { name: 'Players', exact: true }).count(), 0, 'The desktop profile has no back button')
     const picker = playerProfile.getByRole('combobox', { name: 'Profile player', exact: true })
     await picker.focus()
-    await picker.press('ArrowDown')
+    if (closedSelectKeysChangeValue) await picker.press('ArrowDown')
+    else await picker.selectOption('synthetic-Beacon')
     await playerProfile.getByRole('heading', { name: 'Beacon', exact: true }).waitFor()
     assert.equal(await picker.evaluate(element => element === document.activeElement), true, 'ArrowDown keeps focus in the profile picker')
     await playerProfile.getByRole('button', { name: 'Previous player', exact: true }).click()

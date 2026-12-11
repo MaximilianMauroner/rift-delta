@@ -318,7 +318,7 @@ test('the optional report family uses schema24 closure and semantic URLs while l
 
 test('regional reports keep leagues and splits separate and include playoff games', () => {
   const games = ['LCK Spring', 'LCK Spring Playoffs', 'LCK Summer', 'LEC Spring'].map(event => ({
-    ...reportGame(event), event, league: event.split(' ')[0]!, region: event.split(' ')[0]!,
+    ...reportGame(event), event, league: event.split(' ')[0]!, region: event.startsWith('LCK') ? 'LCK' as const : 'LEC' as const,
   }))
   const { index, shards } = build(games)
   assert.equal(index.tournaments.length, 3)

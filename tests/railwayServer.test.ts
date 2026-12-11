@@ -924,7 +924,7 @@ test('crawler HTML and sitemap follow one verified bucket generation and fall ba
     for (const route of ['/legal', '/privacy', '/licenses', '/tournaments']) {
       assert.equal((await httpRequest(server.port, route)).statusCode, 200)
     }
-    for (const route of ['/builds', '/scaling']) {
+    for (const route of ['/champions', '/methodology', '/profile']) {
       assert.equal((await httpRequest(server.port, route)).statusCode, 302, `${route} asks for the access password`)
     }
     assert.equal(reads.length, readsBeforeLegal, 'Non-ranking HTML does not read ranking storage')
