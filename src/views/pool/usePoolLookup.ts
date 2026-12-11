@@ -1,13 +1,14 @@
+import { loadChampionDetail } from '../../browser/champions/championData'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PersonalHistory, Platform, PoolLookupEvent } from '../../domains/champions/personal'
 import { buildPoolReport, type PoolReport, type PoolReportOptions } from '../../domains/champions/pool'
 import {
   PUBLISHED_CHAMPIONS_VERSION,
-  parsePublishedChampionDetail,
   type PublishedChampionDetail,
   type PublishedChampionsIndex,
 } from '../../domains/champions/published'
 
+const EMPTY_DETAILS = new Map<number, PublishedChampionDetail>()
 const LOOKUP_URL = '/api/pool/lookup'
 const NO_STATED_GAPS: NonNullable<PoolReportOptions['statedGaps']> = []
 
@@ -78,8 +79,9 @@ export function usePoolLookup() {
  * A shard that does not exist counts as a champion with no published cells.
  */
 export function usePoolReport(history: PersonalHistory | null, index: PublishedChampionsIndex | null, statedGaps: PoolReportOptions['statedGaps'] = NO_STATED_GAPS) {
-  const [details, setDetails] = useState<ReadonlyMap<number, PublishedChampionDetail>>(new Map())
-  const [failure, setFailure] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState<{ index: PublishedChampionsIndex; details: ReadonlyMap<number, PublishedChampionDetail> }>()
+  const [failed, setFailed] = useState<{ index: PublishedChampionsIndex; key: string; message: string }>()
+  const details = loaded && loaded.index === index ? loaded.details : EMPTY_DETAILS
 
   const report: PoolReport | null = useMemo(
     () => (history && index ? buildPoolReport(history, index, details, { statedGaps }) : null),
@@ -90,26 +92,28 @@ export function usePoolReport(history: PersonalHistory | null, index: PublishedC
   useEffect(() => {
     if (!index || !missingKey) return
     const controller = new AbortController()
-    const base = index.detailBaseUrl.replace(/\/$/, '')
     const ids = missingKey.split(',').map(Number)
     Promise.all(ids.map(async (championId): Promise<PublishedChampionDetail> => {
-      const response = await fetch(`${base}/${championId}.json`, { signal: controller.signal, headers: { accept: 'application/json' } })
-      if (response.status === 404) {
+      try {
+        return await loadChampionDetail(index, championId, controller.signal)
+      } catch (error) {
+        if (!(error instanceof Error && 'status' in error && error.status === 404)) throw error
         return { version: PUBLISHED_CHAMPIONS_VERSION, championId, scope: index.meta.scope, minCellGames: index.meta.thresholds.minCellGames, roles: [] }
       }
-      if (!response.ok) throw new Error(`Champion evidence ${championId} failed with HTTP ${response.status}.`)
-      return parsePublishedChampionDetail(await response.json(), championId)
     })).then(
-      (loaded) => {
+      batch => {
         if (controller.signal.aborted) return
-        setDetails((previous) => new Map([...previous, ...loaded.map((detail) => [detail.championId, detail] as const)]))
+        const next = new Map(details)
+        for (const detail of batch) next.set(detail.championId, detail)
+        setLoaded({ index, details: next })
       },
       (error: unknown) => {
-        if (!controller.signal.aborted) setFailure(error instanceof Error ? error.message : 'Champion evidence failed to load.')
+        if (!controller.signal.aborted) setFailed({ index, key: missingKey, message: error instanceof Error ? error.message : 'Champion evidence failed to load.' })
       },
     )
     return () => controller.abort()
-  }, [index, missingKey])
+  }, [index, missingKey, details])
 
+  const failure = failed && failed.index === index && failed.key === missingKey ? failed.message : null
   return { report, loadingEvidence: missingKey !== '' && failure === null, failure }
 }
