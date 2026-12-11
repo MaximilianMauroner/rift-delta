@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import dataclasses
 import datetime as dt
+import fcntl
 import gzip
 import hashlib
 import json
@@ -25,7 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -125,6 +127,8 @@ class Config:
     discord_config: pathlib.Path
     lobby_ranks: bool = True
     lobby_rank_max_lag_ms: int = 26 * 3600 * 1000
+    # Set when several platforms run at once: routing-host pacing and the key-expiry alert go through it.
+    shared_dir: pathlib.Path | None = None
 
     @property
     def platform_host(self) -> str:
@@ -153,6 +157,7 @@ def load_config(args: argparse.Namespace) -> Config:
         # Games still in progress at the window end are listed only after they finish.
         checks_ms.append(forward_window_ms + HOUR_MS)
     offload_host = os.environ.get("COLLECT_OFFLOAD_HOST", "").strip()
+    shared_dir = os.environ.get("COLLECT_SHARED_DIR", "").strip()
     return Config(
         platform=platform,
         routing=routing,
@@ -177,6 +182,7 @@ def load_config(args: argparse.Namespace) -> Config:
             "DISCORD_ALERT_CONFIG", str(pathlib.Path.home() / ".config" / "claude-usage-alert" / "config.json"))),
         lobby_ranks=os.environ.get("COLLECT_LOBBY_RANKS", "1") != "0",
         lobby_rank_max_lag_ms=int(env_float("COLLECT_LOBBY_RANK_MAX_LAG_HOURS", 26) * HOUR_MS),
+        shared_dir=pathlib.Path(shared_dir) if shared_dir else None,
     )
 
 
@@ -236,6 +242,29 @@ def urllib_transport(url: str, headers: dict[str, str]) -> tuple[int, dict[str, 
         return 0, {}, b""
 
 
+def shared_pace_files(config: Config) -> dict[str, pathlib.Path]:
+    """The routing host is the one host that collectors for different platforms share.
+
+    Request times come from time.monotonic, which every process on one boot shares, so the file name carries the boot ID.
+    """
+    if config.shared_dir is None:
+        return {}
+    boot = pathlib.Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    return {config.routing_host: config.shared_dir / f"pace-{config.routing_host}-{boot}.json"}
+
+
+@contextlib.contextmanager
+def shared_pace(path: pathlib.Path) -> Iterator[dict[str, Any]]:
+    """Yield one host's shared pace record under an exclusive lock, then write it back."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.with_name(f"{path.name}.lock"), "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        stored = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        pace = {"times": stored.get("times", []), "blockedUntil": stored.get("blockedUntil", 0.0)}
+        yield pace
+        atomic_write_bytes(path, json.dumps(pace).encode("utf-8"))
+
+
 class RiotClient:
     def __init__(
         self,
@@ -244,8 +273,11 @@ class RiotClient:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         limits: tuple[tuple[int, float], ...] = DEV_KEY_LIMITS,
+        shared: dict[str, pathlib.Path] | None = None,
     ) -> None:
+        """`shared` maps a host to the pace file that every collector process calling that host uses."""
         self.api_key = api_key
+        self.shared = shared or {}
         self.transport = transport
         self.clock = clock
         self.sleep = sleep
@@ -256,6 +288,9 @@ class RiotClient:
         self.rate_limited: collections.Counter[str] = collections.Counter()
 
     def _acquire(self, host: str) -> None:
+        if host in self.shared:
+            self._acquire_shared(host, self.shared[host])
+            return
         longest = max(window for _count, window in self.limits)
         history = self.history[host]
         while True:
@@ -270,6 +305,30 @@ class RiotClient:
                 self.requests[host] += 1
                 return
             self.sleep(min(wait, 1.0))
+
+    def _acquire_shared(self, host: str, path: pathlib.Path) -> None:
+        """Pace a host that the collectors of other platforms on the same routing value also call."""
+        longest = max(window for _count, window in self.limits)
+        while True:
+            if STOP_REQUESTED:
+                raise KeyboardInterrupt()
+            with shared_pace(path) as pace:
+                now = self.clock()
+                pace["times"] = [t for t in pace["times"] if now - t < longest]
+                wait = max(limiter_wait(pace["times"], now, self.limits), pace["blockedUntil"] - now)
+                if wait <= 0:
+                    pace["times"].append(now)
+                    self.requests[host] += 1
+                    return
+            self.sleep(min(wait, 1.0))
+
+    def _block(self, host: str, delay: float) -> None:
+        until = self.clock() + delay
+        if host in self.shared:
+            with shared_pace(self.shared[host]) as pace:
+                pace["blockedUntil"] = max(pace["blockedUntil"], until)
+        else:
+            self.blocked_until[host] = max(self.blocked_until.get(host, 0.0), until)
 
     def get(self, url: str, auth: bool = True) -> tuple[Any, str] | None:
         """GET JSON. Returns (body, receivedAt) or None for 404."""
@@ -293,7 +352,7 @@ class RiotClient:
                 raise RiotHTTPError(status, url)
             if status == 429:
                 self.rate_limited[host] += 1
-                self.blocked_until[host] = max(self.blocked_until.get(host, 0.0), self.clock() + delay)
+                self._block(host, delay)
             else:
                 self.sleep(delay)
         raise RiotHTTPError(status, url)
@@ -916,9 +975,12 @@ def load_discord_config(path: pathlib.Path) -> tuple[str, str]:
 
 def build_discord_alert(kind: str, config: Config, state: dict[str, Any], detail: str, user_id: str) -> dict[str, Any]:
     host = socket.gethostname()
-    service = f"rift-delta-collect-{config.platform.lower()}.service"
+    service = f"rift-delta-collect@{config.platform.lower()}.service"
     if kind == "key_expired":
-        content = f"<@{user_id}> 🔑 **Rift Delta Riot API key expired on `{host}` — {config.platform} collector paused cleanly.**"
+        # With a shared directory, every collector on this key has paused, and this alert is the only one.
+        paused, service = (("every collector on this key", "rift-delta-collect.target") if config.shared_dir
+                           else (f"{config.platform} collector", service))
+        content = f"<@{user_id}> 🔑 **Rift Delta Riot API key expired on `{host}` — {paused} paused cleanly.**"
         title, color = f"Rift Delta {config.platform} Collector Paused: Riot API Key Expired", 0xED4245
         next_step = (
             "1. Regenerate your 24h key at https://developer.riotgames.com/\n"
@@ -984,13 +1046,24 @@ def send_discord_alert(kind: str, config: Config, state: dict[str, Any], detail:
 
 def pause_for_key_expiry(config: Config, state: dict[str, Any], err: Exception, key_fingerprint: str,
                          alert: Callable[..., bool] = send_discord_alert) -> None:
-    """Record the pause and alert once per key."""
+    """Record the pause and alert once per key. With a shared directory, only the first collector to pause alerts."""
     state["status"] = "paused_key_expired"
     state["lastStopReason"] = str(err)
-    if state.get("lastKeyExpiredAlertKeyHash") != key_fingerprint:
-        if alert("key_expired", config, state, f"{err}. Cursor and archived matches were saved cleanly."):
+    if state.get("lastKeyExpiredAlertKeyHash") == key_fingerprint:
+        return
+    marker = config.shared_dir / f"key-expired-{key_fingerprint}" if config.shared_dir else None
+    if marker:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
             state["lastKeyExpiredAlertKeyHash"] = key_fingerprint
-            state["lastKeyExpiredAlertAt"] = utc_iso()
+            return
+    if alert("key_expired", config, state, f"{err}. Cursor and archived matches were saved cleanly."):
+        state["lastKeyExpiredAlertKeyHash"] = key_fingerprint
+        state["lastKeyExpiredAlertAt"] = utc_iso()
+    elif marker:
+        marker.unlink()
 
 
 # ---------------------------------------------------------------- reporting
@@ -1073,7 +1146,7 @@ def main(argv: list[str] | None = None) -> int:
 
     api_key = load_api_key(config)
     key_fingerprint = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
-    client = RiotClient(api_key)
+    client = RiotClient(api_key, shared=shared_pace_files(config))
     collector = Collector(config, client, archive, state, random.Random())
     collector.start_lobby_ranks(api_key)
     state["status"] = "running"

@@ -1,0 +1,34 @@
+# Stratified ranked solo-queue collector for one platform; the instance is the lowercase platform (na1, euw1, kr).
+# See tools/collect/README.md.
+# Install with rift-delta-collect.target; see the README for commands.
+[Unit]
+Description=Rift Delta %I stratified ranked solo-queue collector (all tiers, forward windows, offloads to tower)
+After=network-online.target
+Wants=network-online.target
+PartOf=rift-delta-collect.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/codex/work/rift-delta
+Environment=COLLECT_PLATFORM=%i
+Environment=COLLECT_ENV_FILE=/home/codex/work/rift-delta/.env
+Environment=COLLECT_OUT_ROOT=/home/codex/work/rift-delta/data/raw/riot-archive-%i
+# Collectors on the same routing value (for example na1 and br1 on americas) pace that host together through here.
+Environment=COLLECT_SHARED_DIR=%t/rift-delta-collect
+Environment=COLLECT_MAX_DISK_BYTES=4294967296
+Environment=COLLECT_OFFLOAD_HOST=tower
+Environment=COLLECT_OFFLOAD_PATH=/mnt/disk3/rift-delta/riot-archive-%i
+Environment=COLLECT_OFFLOAD_EVERY_MATCHES=100
+Environment=COLLECT_FORWARD_WINDOW_HOURS=24
+Environment=COLLECT_FORWARD_CHECK_HOURS=4,25
+Environment=COLLECT_RETRO_WINDOW_HOURS=24
+Environment=COLLECT_RETRO_PER_SEED=2
+ExecStart=/usr/bin/python3 -B /home/codex/work/rift-delta/tools/collect/collector.py
+Restart=on-failure
+RestartSec=30s
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+
+[Install]
+WantedBy=rift-delta-collect.target
