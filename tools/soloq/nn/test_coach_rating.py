@@ -23,6 +23,20 @@ class CoachRatingTest(unittest.TestCase):
         self.assertLess(contributions[5, CATEGORIES.index('deaths')], 0)
         self.assertEqual(moments[0]['events'][0]['players'], [1, 2, 6])
 
+    def test_event_uses_frame_timestamp_not_rounded_minute(self):
+        players = [{'participantId': i, 'teamId': 100 if i <= 5 else 200,
+                    'teamPosition': str((i - 1) % 5)} for i in range(1, 11)]
+        def frame(timestamp, events):
+            return {'timestamp': timestamp, 'events': events, 'participantFrames': {
+                str(i): {'totalGold': 0, 'xp': 0, 'minionsKilled': 0, 'jungleMinionsKilled': 0}
+                for i in range(1, 11)}}
+        ward = {'type': 'WARD_PLACED', 'timestamp': 180100, 'creatorId': 1}
+        archive = {'match': {'info': {'participants': players}}, 'timeline': {'info': {
+            'frames': [frame(120100, []), frame(180200, [ward]), frame(190000, [])]}}}
+        _, contributions, moments = rate_match(archive, np.array([2, 3]), np.array([0.5, 0.6]))
+        self.assertGreater(contributions[0, CATEGORIES.index('vision')], 0)
+        self.assertEqual(moments[0]['events'][0]['type'], 'WARD_PLACED')
+
     def test_champion_reference_requires_100_games(self):
         rows = [{'split': 'earlyStop', 'role': 'TOP', 'champion': 'A', 'total': i} for i in range(100)]
         rows += [{'split': 'earlyStop', 'role': 'TOP', 'champion': 'B', 'total': 200}]
