@@ -1,3 +1,4 @@
+import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { navigateChampions, readChampionsRouteState, type ChampionsRouteState } from '../../browser/champions/navigation'
@@ -69,11 +70,9 @@ function ChampionsContent({
       <CohortScope meta={index.meta} end={roleTabs} />
       <ModeHeader mode="champions" />
       {championId === null ? (
-        <RoleTierTable
-          index={index}
-          role={routeState.role}
-          onSelectChampion={onSelectChampion}
-        />
+        <TooltipProvider>
+          <RoleTierTable index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+        </TooltipProvider>
       ) : detailState.status === 'loading' ? (
         <ChampionDetailSkeleton />
       ) : detailState.status === 'ready' ? (

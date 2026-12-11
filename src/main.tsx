@@ -1,8 +1,7 @@
-import { StrictMode, Suspense } from 'react'
+import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { App, LegalPage, LoginPage } from './browser/routeLoading'
-import { trackPreloadFailures } from './browser/routeRecovery'
-import { RouteErrorBoundary } from './components/RouteErrorBoundary'
+import { recoverRouteLoad, trackPreloadFailures } from './browser/routeRecovery'
+import { RouteErrorBoundary, RouteLoadFailure } from './components/RouteErrorBoundary'
 import { LoadingState } from './components/ui/loading'
 import { legalPageFromPath } from './data/legal'
 import './index.css'
@@ -14,15 +13,27 @@ if (!rootElement) {
   throw new Error('Root element #root was not found')
 }
 
-const legalPage = legalPageFromPath(window.location.pathname)
-const login = window.location.pathname === '/login' || window.location.pathname === '/login/'
+async function loadPage() {
+  const { pathname } = window.location
+  const legalPage = legalPageFromPath(pathname)
+  if (legalPage) {
+    const { LegalPage } = await import('./views/LegalPage')
+    return <LegalPage page={legalPage} />
+  }
+  if (pathname === '/login' || pathname === '/login/') {
+    const { default: LoginPage } = await import('./views/dps/LoginPage')
+    return <LoginPage />
+  }
+  const { default: App } = await import('./App')
+  return <App />
+}
+
 const root = createRoot(rootElement)
-root.render(
-  <StrictMode>
-    <RouteErrorBoundary>
-      <Suspense fallback={<LoadingState presentation="page" layout="board" label="Loading page" />}>
-        {legalPage ? <LegalPage page={legalPage} /> : login ? <LoginPage /> : <App />}
-      </Suspense>
-    </RouteErrorBoundary>
-  </StrictMode>,
+root.render(<LoadingState presentation="page" layout="board" label="Loading page" />)
+void loadPage().then(
+  page => root.render(<StrictMode><RouteErrorBoundary>{page}</RouteErrorBoundary></StrictMode>),
+  error => {
+    recoverRouteLoad(error)
+    root.render(<RouteLoadFailure />)
+  },
 )

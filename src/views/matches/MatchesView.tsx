@@ -1,3 +1,4 @@
+import { TooltipProvider } from '../../components/ui/tooltip'
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { History, Search } from 'lucide-react'
 import type { PublicMatchHistoryEntry, PublicMatchHistorySeriesRef } from '../../domains/rankings/types'
@@ -230,7 +231,7 @@ export function MatchesView({ hashQuery, state, onRequestPages, searchRef, archi
             <DataState icon={<History size={26} aria-hidden="true" />} title="No series recorded for this scope" />
           )
         ) : (
-          <>
+          <TooltipProvider>
             {visible.length > 0 ? (
               desktop
                 ? <SeriesTable series={visible} expanded={expanded} onToggle={toggleSeries} publication={publication} />
@@ -243,7 +244,7 @@ export function MatchesView({ hashQuery, state, onRequestPages, searchRef, archi
                 {pageFailure.status === 'error' ? <Button type="button" variant="outline" className="mt-2 w-fit" onClick={() => onRequestPages(neededPages)}>Retry</Button> : null}
               </Alert>
             ) : null}
-          </>
+          </TooltipProvider>
         )}
 
         </div>
