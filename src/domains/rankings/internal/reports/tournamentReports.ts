@@ -76,6 +76,7 @@ export function buildTournamentReports(
   urlForPath: (path: string) => string,
 ) {
   const byEdition = new Map<string, MatchRecord[]>()
+  const profiles = { ...input.ratedTeams, ...input.observed.teams }
   const ratedIds = new Set(input.ratedMatches.map(match => match.id))
   for (const match of input.observed.matches) {
     const id = reportIdentity(match)?.id
@@ -107,7 +108,7 @@ export function buildTournamentReports(
     const identity = reportIdentity(matches[0]!)!
     const since = matches[0]!.date
     const through = matches.at(-1)!.date
-    const teams = observedTeams(matches, input.observed.teams)
+    const teams = observedTeams(matches, profiles)
     const scoreTeams = new Map<string, Set<string>>()
     for (const team of teams)
       for (const player of team.participants) {
@@ -150,7 +151,7 @@ export function buildTournamentReports(
         dataMode: input.dataMode,
         inputDigest: stableDigest({
           matches,
-          teams: teams.map(team => input.observed.teams[team.name]),
+          teams: teams.map(team => profiles[team.name]),
           rated: rated.map(match => match.id),
         }),
         providers: [

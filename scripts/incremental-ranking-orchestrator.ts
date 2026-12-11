@@ -4,6 +4,7 @@ import { mapBucketObjects } from './bucket-object-concurrency.mjs'
 import { createHash } from 'node:crypto'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { buildCausalContextIdentity, causalInputRow, CAUSAL_PREFIX_SCHEMA_VERSION, type CausalInputRow, type CausalSurfaceId } from '../src/domains/rankings/build.ts'
 import { affectedPublicArtifacts, assertArtifactDependencyPlanMatchesSemanticChanges, type ArtifactScopeDependency, type PublicArtifactChange } from '../src/lib/incremental/artifactDependencies.ts'
 import { buildCanonicalMatchLedger, canonicalMatchLedgerKey, classifyRankingChange, parseCanonicalMatchLedger } from '../src/lib/incremental/changeClassifier.ts'
@@ -802,9 +803,20 @@ function isNumberedPagePath(path: string, prefix: string) {
 function ledgerContext(sourceData: RankingSourceImport, previous?: CanonicalMatchLedger) {
   const previousByKey = new Map(previous?.rows.map((row) => [row.key, row]) ?? [])
   const reports = retainTournamentReportInput(sourceData.importedMatches, sourceData.mergedTeams)
+  const ratedById = new Map(sourceData.matches.map(match => [match.id, match]))
+  const profiles = { ...sourceData.teams, ...reports.teams }
+  // The rated ledger already covers these games unless the report uses different evidence.
+  const reportOnly = reports.matches.filter(match =>
+    !isDeepStrictEqual(match, ratedById.get(match.id))
+    || !isDeepStrictEqual(profiles[match.teamA], sourceData.teams[match.teamA])
+    || !isDeepStrictEqual(profiles[match.teamB], sourceData.teams[match.teamB]))
   const scheduleCausalRows = [
     ...scheduleCausalRowsFor(sourceData),
-    ...reports.matches.map(match => ({ key: `tournament-report:${match.id}`, utcDate: match.date, digest: stableDigest({ match, teams: [reports.teams[match.teamA], reports.teams[match.teamB]] }) })),
+    ...reportOnly.map(match => ({
+      key: `tournament-report:${match.id}`,
+      utcDate: match.date,
+      digest: stableDigest({ match, teams: [profiles[match.teamA], profiles[match.teamB]] }),
+    })),
   ].sort((a, b) => compareCodeUnits(a.utcDate ?? '', b.utcDate ?? '') || compareCodeUnits(a.key, b.key))
   return {
     modelVersion: transparentGprModelMetadata.version,
