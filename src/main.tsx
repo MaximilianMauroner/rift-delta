@@ -1,11 +1,13 @@
 import { StrictMode, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import { App, LegalPage, LoginPage } from './browser/routeLoading'
+import { trackPreloadFailures } from './browser/routeRecovery'
 import { RouteErrorBoundary } from './components/RouteErrorBoundary'
 import { LoadingState } from './components/ui/loading'
 import { legalPageFromPath } from './data/legal'
 import './index.css'
 
+trackPreloadFailures()
 const rootElement = document.getElementById('root')
 
 if (!rootElement) {

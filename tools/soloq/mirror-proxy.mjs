@@ -130,8 +130,8 @@ export async function createMirrorProxy({ root, log = () => {} }) {
       if (missing.length > 0) return send(response, 404, `Not in the mirror: ${missing.slice(0, 20).join(' ')}${missing.length > 20 ? ` and ${missing.length - 20} more` : ''}\n`)
       if (tarStreams >= MAX_TAR_STREAMS) return send(response, 429, `At most ${MAX_TAR_STREAMS} tar streams at a time\n`)
       tarStreams += 1
-      // Lowest CPU and I/O priority: this host is shared and the reader can wait.
-      const tar = spawn('nice', ['-n', '15', 'ionice', '-c', '2', '-n', '7', 'tar', '-cf', '-', '-C', dir, '--no-recursion', '--files-from=-'], { stdio: ['pipe', 'pipe', 'pipe'] })
+      const ioPriority = process.platform === 'linux' ? ['ionice', '-c', '2', '-n', '7'] : []
+      const tar = spawn('nice', ['-n', '15', ...ioPriority, 'tar', '-cf', '-', '-C', dir, '--no-recursion', '-T', '-'])
       let released = false
       const release = () => {
         if (!released) {
@@ -144,14 +144,16 @@ export async function createMirrorProxy({ root, log = () => {} }) {
       tar.on('error', (error) => { release(); log(`tar failed to start: ${error.message}`); response.destroy() })
       tar.on('close', (code) => {
         release()
-        if (code !== 0) {
+        if (code === 0) {
+          response.end()
+        } else {
           log(`tar exited ${code}: ${stderr.trim()}`)
           response.destroy()
         }
       })
       response.on('close', () => { if (tar.exitCode === null) tar.kill('SIGTERM') })
       response.writeHead(200, { 'content-type': 'application/x-tar', 'x-archive-count': String(names.length), 'cache-control': 'no-store' })
-      tar.stdout.pipe(response)
+      tar.stdout.pipe(response, { end: false })
       tar.stdin.end(names.join('\n') + '\n')
       return undefined
     }
