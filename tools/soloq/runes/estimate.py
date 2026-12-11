@@ -89,7 +89,8 @@ def recommend(d: pd.DataFrame, treatment: str, opponent: int | None = None, mini
     if not results:
         return []
     # Baseline is zero by definition, not an independently estimated effect.
-    results.append(dict(a=baseline, b=baseline, effect=0., low=None, high=None, n=int(counts[baseline]), thin=True, reference=True))
+    reference_games = counts[baseline] if opponent is None else (d.loc[d.opponent == opponent, treatment] == baseline).sum()
+    results.append(dict(a=baseline, b=baseline, effect=0., low=None, high=None, n=int(reference_games), thin=True, reference=True))
     return sorted(results, key=lambda x: -x['effect'])
 
 
