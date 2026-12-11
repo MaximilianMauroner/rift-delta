@@ -45,6 +45,7 @@ export function recordPlayerPerformance(accumulator: PlayerPerformanceAccumulato
     accumulator[key].total += value
     accumulator[key].games += 1
   }
+  return values
 }
 
 export function summarizePlayerPerformance(accumulator: PlayerPerformanceAccumulator, sampleGames: number): PlayerPerformanceSummary {

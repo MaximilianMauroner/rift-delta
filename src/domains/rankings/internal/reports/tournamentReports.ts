@@ -7,7 +7,7 @@ import { isResultOnlyGapFill } from '../evidence/communitySources.ts'
 import {
   createPlayerPerformanceAccumulator,
   playerPerformanceMetricKeys,
-  playerPerformanceValues,
+  recordPlayerPerformance,
   summarizePlayerPerformance,
 } from '../players/playerPerformance.ts'
 import { stableDigest } from '../replay/incremental/types.ts'
@@ -109,22 +109,7 @@ export function buildTournamentReports(
     const since = matches[0]!.date
     const through = matches.at(-1)!.date
     const teams = observedTeams(matches, profiles)
-    const scoreTeams = new Map<string, Set<string>>()
-    for (const team of teams)
-      for (const player of team.participants) {
-        const key = `${player.playerId}|${player.role}`
-        const ids = scoreTeams.get(key) ?? new Set<string>()
-        ids.add(team.id)
-        scoreTeams.set(key, ids)
-      }
-    for (const team of teams)
-      for (const player of team.participants) {
-        player.scoreTeamIds = [
-          ...scoreTeams.get(`${player.playerId}|${player.role}`)!,
-        ].sort(compareCodeUnits)
-      }
     const rated = matches.filter((match) => ratedIds.has(match.id))
-    const players = teams.flatMap((team) => team.participants)
     const teamIds = new Map(teams.map((team) => [team.name, team.id]))
     const report: TournamentReport = {
       artifactKind: 'tournament-report',
@@ -141,7 +126,7 @@ export function buildTournamentReports(
         ratedTeams: new Set(
           rated.flatMap((match) => [match.teamA, match.teamB]),
         ).size,
-        participants: players.length,
+        participants: teams.reduce((count, team) => count + team.participants.length, 0),
         scoredParticipants: 0,
         since,
         through,
@@ -222,7 +207,18 @@ function observedTeams(
   profiles: Record<string, TeamProfile>,
 ): TournamentReportTeam[] {
   const teams = new Map<string, TournamentReportTeam>()
+  const byName = new Map<string, TournamentReportTeam>()
+  const teamsByPlayerRole = new Map<string, Set<string>>()
+  const stints = new Map<string, {
+    team: TournamentReportTeam
+    player: Pick<TournamentReportPlayer, 'key' | 'playerId' | 'name' | 'role' | 'teamId'>
+    teamIds: Set<string>
+    totals: ReturnType<typeof createPlayerPerformanceAccumulator>
+    games: TournamentReportPlayer['games']
+  }>()
   const getTeam = (name: string) => {
+    const existing = byName.get(name)
+    if (existing) return existing
     const profile = profiles[name]
     const id = teamIdFor({
       team: name,
@@ -244,6 +240,7 @@ function observedTeams(
       }
       teams.set(id, team)
     }
+    byName.set(name, team)
     return team
   }
   for (const match of matches) {
@@ -255,26 +252,25 @@ function observedTeams(
       if (match.winner === opponent.name) team.losses++
       for (const appearance of match[`team${side}Roster`]?.players ?? []) {
         const key = reportPlayerKey(team.id, appearance.id, appearance.role)
-        let player = team.participants.find((player) => player.key === key)
-        if (!player) {
-          player = {
-            key,
-            playerId: appearance.id,
-            name: appearance.name,
-            role: appearance.role,
-            teamId: team.id,
-            scoreTeamIds: [team.id],
-            statsPower: null,
-            performance: summarizePlayerPerformance(
-              createPlayerPerformanceAccumulator(),
-              0,
-            ),
+        let stint = stints.get(key)
+        if (!stint) {
+          const playerRole = appearance.id + '|' + appearance.role
+          const teamIds = teamsByPlayerRole.get(playerRole) ?? new Set<string>()
+          teamIds.add(team.id)
+          teamsByPlayerRole.set(playerRole, teamIds)
+          stint = {
+            team,
+            player: { key, playerId: appearance.id, name: appearance.name, role: appearance.role, teamId: team.id },
+            teamIds,
+            totals: createPlayerPerformanceAccumulator(),
             games: [],
           }
-          team.participants.push(player)
+          stints.set(key, stint)
         }
-        const values = playerPerformanceValues(appearance.stats)
-        player.games.push({
+        const values = recordPlayerPerformance(stint.totals, appearance.stats)
+        const metrics = {} as TournamentReportPlayer['games'][number]['metrics']
+        for (const metric of playerPerformanceMetricKeys) metrics[metric] = values[metric] ?? null
+        stint.games.push({
           matchId: match.id,
           sourceProvider: match.sourceProvider ?? 'unknown',
           sourceGameId: match.sourceGameId || null,
@@ -295,29 +291,21 @@ function observedTeams(
                 ? 'L'
                 : 'T',
           champion: appearance.stats?.champion || null,
-          metrics: Object.fromEntries(
-            playerPerformanceMetricKeys.map((key) => [key, values[key] ?? null]),
-          ) as TournamentReportPlayer['games'][number]['metrics'],
+          metrics,
         })
       }
     }
   }
+  for (const { team, player, teamIds, totals, games } of stints.values()) {
+    team.participants.push({
+      ...player,
+      scoreTeamIds: [...teamIds].sort(compareCodeUnits),
+      statsPower: null,
+      performance: summarizePlayerPerformance(totals, games.length),
+      games,
+    })
+  }
   for (const team of teams.values()) {
-    for (const player of team.participants) {
-      const accumulator = createPlayerPerformanceAccumulator()
-      for (const game of player.games) {
-        for (const key of playerPerformanceMetricKeys) {
-          const value = game.metrics[key]
-          if (value === null) continue
-          accumulator[key].total += value
-          accumulator[key].games++
-        }
-      }
-      player.performance = summarizePlayerPerformance(
-        accumulator,
-        player.games.length,
-      )
-    }
     team.participants.sort(
       (a, b) =>
         REPORT_ROLES.indexOf(a.role) - REPORT_ROLES.indexOf(b.role) ||
