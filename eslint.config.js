@@ -63,14 +63,6 @@ export default defineConfig([
     },
   },
   {
-    files: [
-      'src/domains/dps/progression.ts', 'src/domains/dps/level-cohort.ts',
-      'src/domains/dps/optimizer-engine.ts', 'src/domains/dps/contracts/schemas.ts',
-      'scripts/dps/api/simulate/route.ts',
-    ],
-    rules: { 'no-restricted-properties': 'off' },
-  },
-  {
     files: ['src/components/ui/**/*.{ts,tsx}'],
     rules: {
       'react-refresh/only-export-components': 'off',

@@ -88,13 +88,6 @@ export const REGION_COMPARE_ROWS: CompareRow<RegionStrength>[] = [
 export const TEAM_COMPARE_ROWS: CompareRow<RankingSummaryStanding>[] = [
   { key: 'rating', label: 'Power', cell: (t) => formatRating(teamScore(t)), score: (t) => teamScore(t) ?? 0, better: 'high' },
   { key: 'rank', label: 'Rank', cell: (t) => `#${t.rank ?? '—'}`, score: (t) => t.rank ?? Infinity, better: 'low' },
-  {
-    key: 'results-rank',
-    label: 'Rank on results alone',
-    cell: (t) => (t.deservedStanding ? `#${formatNumber(t.deservedStanding.rank)}` : '—'),
-    score: (t) => t.deservedStanding?.rank ?? Infinity,
-    better: 'low',
-  },
   { key: 'league', label: 'League', cell: (t) => t.league ?? '—' },
   { key: 'record', label: 'Record', cell: (t) => formatRecord(t.wins, t.losses) },
   {

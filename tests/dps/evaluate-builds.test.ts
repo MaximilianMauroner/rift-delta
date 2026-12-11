@@ -5,10 +5,7 @@ import { describe, expect, test } from "vitest";
 import {
   BUILD_EVIDENCE_SCHEMA_VERSION,
   NON_CAUSAL_DISCLAIMER,
-  SIMULATOR_COMPARISON_LABEL,
-  SIMULATOR_UNSUPPORTED_REASON,
   computeSurvivalScalingCurve,
-  computeYunaraSimulatorSummary,
   evaluateBuildFork,
   evaluateFromExtractedDataset,
   extractedCheckpointToInput,
@@ -47,7 +44,6 @@ import {
   generateSyntheticBuildDataset,
   runPipelineSmoke,
 } from "../../tools/analytics/run-pipeline-smoke.ts";
-import { fixtureTargets } from "../../src/domains/dps/fixtures.ts";
 
 const CLEAN_OPTIONS = {
   ...SMOKE_EVALUATE_OPTIONS,
@@ -348,38 +344,6 @@ describe("survival game-end hazard from extracted frames", () => {
     expect(byMinute[15]?.empiricalEndHazard).toBeCloseTo(0.5, 12);
     expect(byMinute[31]?.gamesReachingMinute).toBe(1);
     expect(byMinute[31]?.empiricalEndHazard).toBe(1);
-  });
-});
-
-describe("computeYunaraSimulatorSummary", () => {
-  test("returns unsupported for non-Yunara champions", () => {
-    const summary = computeYunaraSimulatorSummary(NON_YUNARA_FORK, {
-      obsDelta: 0.04,
-      targets: fixtureTargets,
-      defaultBuild: { name: "IE", itemIds: [6672, 3085, 3006, 3031] },
-      candidateBuild: { name: "LDR", itemIds: [6672, 3085, 3006, 3036] },
-    });
-    expect(summary).toEqual({ status: "unsupported", reason: SIMULATOR_UNSUPPORTED_REASON });
-  });
-
-  test("reports observed win-probability and simulator damage deltas side by side for Yunara", () => {
-    const summary = computeYunaraSimulatorSummary(YUNARA_FORK, {
-      obsDelta: 0.08,
-      targets: fixtureTargets.slice(0, 4),
-      defaultBuild: { name: "IE", itemIds: [6672, 3085, 3006, 3031] },
-      candidateBuild: { name: "LDR", itemIds: [6672, 3085, 3006, 3036] },
-    });
-    expect(summary.status).toBe("compared");
-    if (summary.status !== "compared") return;
-    expect(summary.label).toBe(SIMULATOR_COMPARISON_LABEL);
-    expect(summary.label).not.toBe("tempo/utility signal");
-    expect(summary.count).toBe(4);
-    expect(summary.obsDelta).toBe(0.08);
-    expect(summary.obsDeltaUnit).toBe("win-probability-delta");
-    expect(summary.simPredictedDelta).toBeCloseTo(summary.medianRelativeDelta / 100, 12);
-    expect(summary.simPredictedDeltaUnit).toBe("relative-damage-delta");
-    expect(summary).not.toHaveProperty("shrunkResidual");
-    expect(summary).not.toHaveProperty("shrinkage");
   });
 });
 

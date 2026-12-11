@@ -13,7 +13,7 @@ export function playersForTeam(players: CompactPlayer[] | undefined, team: Ranki
       const playerTeam = player.team.toLowerCase()
       return playerTeam === teamName
     })
-    .sort((a, b) => a.rank - b.rank || (ROLE_ORDER.get(a.role) ?? 99) - (ROLE_ORDER.get(b.role) ?? 99) || a.name.localeCompare(b.name))
+    .sort((a, b) => (ROLE_ORDER.get(a.role) ?? 99) - (ROLE_ORDER.get(b.role) ?? 99) || a.name.localeCompare(b.name))
 }
 
 export function playerLeague(player: CompactPlayer): string {

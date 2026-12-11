@@ -1,10 +1,8 @@
-import { AlertTriangle, ClipboardList, Search, Users } from 'lucide-react'
+import { AlertTriangle, Search, Users } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { currentHashQuery, hashEnum, hashParam, hashWithParam, useHashSync, writeNavigationHash } from '../../browser/navigation'
 import type { PlayerDirectoryState } from '../../browser/rankings/usePublicArtifacts'
-import { scoutingHref } from '../../browser/scouting/navigation'
 import { TeamMark } from '../../components/TeamMark'
-import { Lane } from '../../components/ui/lane'
 import { DataState, RegionBadge } from '../../components/ui'
 import { Button } from '../../components/ui/button'
 import { Card } from '../../components/ui/card'
@@ -13,9 +11,9 @@ import { LoadingState } from '../../components/ui/loading'
 import { Select } from '../../components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { providerFreshness } from '../../domains/rankings/evidence'
-import { playerLeaderboardForScope } from '../../domains/rankings/read'
+import { playersForScope } from '../../domains/rankings/read'
 import type { PublicRankingManifest, Role, SnapshotFilter } from '../../domains/rankings/types'
-import { formatDate, formatDecimal, formatNumber, formatRating } from '../../shared/display'
+import { formatDate, formatNumber } from '../../shared/display'
 import { PlayerRoleProfile } from './PlayerRoleProfile'
 import { playerLeague } from './playerData'
 import './players.css'
@@ -53,22 +51,8 @@ export function PlayersView({ state, manifest, filter, scopeLabel, hashQuery, se
   }
   useHashSync('players', { region: filters.region === 'All' ? '' : filters.region, player: filters.search, role: filters.role === 'All' ? '' : filters.role, profile: filters.profile })
   const directory = state.status === 'ready' ? state.data : undefined
-  const scopeBoard = useMemo(() => playerLeaderboardForScope(directory, filter), [directory, filter])
-  const { scoreFamily, rows: players } = scopeBoard
-  const selectedPlayers = useMemo(() => filters.role === 'All'
-    ? players
-    : playerLeaderboardForScope(directory, filter, filters.role).rows, [directory, filter, filters.role, players])
-  const rankedScores = players.flatMap((player) => player.leaderboardScore.status === 'ranked' ? [player.leaderboardScore.value] : [])
-  const scoreRange = rankedScores.length ? { min: Math.min(...rankedScores), max: Math.max(...rankedScores) } : undefined
-  const rankedCount = selectedPlayers.filter((player) => player.leaderboardScore.status === 'ranked').length
-  const unrankedCount = selectedPlayers.length - rankedCount
-  const statsPowerVersion = players.find((player) => player.statsPower)?.statsPower?.version
-  const statsFamily = scoreFamily === 'stats-power'
-  const scoreLabel = statsFamily ? 'Stats Power' : 'Role Power'
-  const unrankedNote = unrankedCount > 0
-    ? `Players without a usable ${scoreLabel} score are unranked, show a dash, and follow the ranked players.`
-    : ''
-  const teamLabel = filter.season === 'All' ? 'Latest team' : 'Season team'
+  const players = useMemo(() => playersForScope(directory, filter), [directory, filter])
+  const selectedPlayers = filters.role === 'All' ? players : players.filter(player => player.role === filters.role)
   const teamAttribution = filter.season === 'All'
     ? 'Latest team is the latest observed team across all seasons.'
     : 'Season team is the most-played credited team in the selected season.'
@@ -123,26 +107,8 @@ export function PlayersView({ state, manifest, filter, scopeLabel, hashQuery, se
     }
   }
 
-  const methodDisclosure = (
-    <details className="players-method">
-      <summary>Method</summary>
-      <div className="grid gap-1.5 text-xs leading-relaxed text-muted">
-        {statsFamily ? (
-          <>
-            <p>Stats Power compares selected stats within each role. It does not measure overall player ability. Its ordering across roles is not validated as a measure of player ability or role importance. Newer games get more weight, with a 90-day half-life. Inactivity alone does not lower Stats Power.</p>
-            <p>The selected stats for each role have equal base weight, with smaller samples reduced toward the league anchor. Support uses kill participation, wards placed per minute, and wards cleared per minute. Ward counts measure activity, not ward quality.</p>
-            <p>Only players with stat games in this scope get a rank. A player without stat games is unranked, because a league-anchor score is not an observation. Role Power stays in its own column and never sets a Stats Power rank.</p>
-          </>
-        ) : <p>This scope has no Stats Power, so ranks use Role Power.</p>}
-        <p>Role Power includes individual stats, team results, opponent strength and event context. Because it includes team results, it does not measure individual skill alone.</p>
-        {unrankedNote ? <p>{unrankedNote}</p> : null}
-        <p>{teamAttribution} Games count games credited to that team where available, otherwise all rated games.</p>
-      </div>
-    </details>
-  )
-
   return (
-    <section className="r8-players" data-profile-open={profileOpen} aria-label="Player leaderboard">
+    <section className="r8-players" data-profile-open={profileOpen} aria-label="Player directory">
       <div className="r8-player-filters">
         <label>
           Role
@@ -180,29 +146,24 @@ export function PlayersView({ state, manifest, filter, scopeLabel, hashQuery, se
       </p>
 
       {state.status === 'idle' || state.status === 'loading' ? (
-        <LoadingState label="Loading player rankings" presentation="rows" rowCount={6} />
+        <LoadingState label="Loading player statistics" presentation="rows" rowCount={6} />
       ) : state.status === 'error' || state.status === 'missing' ? (
         <Card role="alert">
-          <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Player rankings unavailable" action={<Button onClick={() => window.location.reload()}>Retry</Button>}>
+          <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Player statistics unavailable" action={<Button onClick={() => window.location.reload()}>Retry</Button>}>
             {state.message}
           </DataState>
         </Card>
       ) : players.length === 0 ? (
         <Card role="status">
-          <DataState icon={<Users size={26} aria-hidden="true" />} title="No ranked players in this scope">
-            No player rankings are published for {scopeLabel}. Select another season or period.
+          <DataState icon={<Users size={26} aria-hidden="true" />} title="No players in this scope">
+            No player statistics are published for {scopeLabel}. Select another season or period.
           </DataState>
         </Card>
       ) : (
         <>
           <p className="players-count flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted" role="status">
-            <span>{formatNumber(visible.length)} of {formatNumber(selectedPlayers.length)} {filters.role === 'All' ? 'players' : `${filters.role} players`} in {scopeLabel}.{filters.role === 'All' ? ' Ranks across roles are rough. Pick a role to compare fairly.' : ''}</span>
-            {unrankedCount > 0 ? <span>{formatNumber(rankedCount)} ranked by {scoreLabel}. {formatNumber(unrankedCount)} unranked without a usable {scoreLabel} score.</span> : null}
-            {scoreRange && visible.length > 0 ? (
-              <span className="player-score-key">
-                Scores run from {formatDecimal(scoreRange.min)} to {formatDecimal(scoreRange.max)}. Filters keep this scale.
-              </span>
-            ) : null}
+            <span>{formatNumber(visible.length)} of {formatNumber(selectedPlayers.length)} {filters.role === 'All' ? 'players' : `${filters.role} players`} in {scopeLabel}.</span>
+            <span>Alphabetical by player name</span>
           </p>
           <div className="r8-player-layout">
             <div ref={list} tabIndex={-1} className="r8-player-list">
@@ -214,30 +175,21 @@ export function PlayersView({ state, manifest, filter, scopeLabel, hashQuery, se
                 </Card>
               ) : (
                 <Card className="r8-player-board min-w-0 overflow-hidden p-0">
-                  <Table role="table" aria-label="Player rankings" className="r8-player-table">
-                    <caption className="sr-only">Player rankings for {scopeLabel}, {filters.role === 'All' ? 'all roles' : `${filters.role} players`}, ordered by {scoreLabel}, highest first. {unrankedNote ? `${unrankedNote} ` : ''}Ranks use full precision. Equal full-precision scores share a rank. Displayed scores are rounded. {teamAttribution}{statsFamily ? ' Stat games count games with usable role stats in this scope, including previous teams.' : ''} Games count games credited to the displayed team where available, otherwise all rated games.</caption>
+                  <Table role="table" aria-label="Player statistics" className="r8-player-table">
+                    <caption className="sr-only">Player statistics for {scopeLabel}, {filters.role === 'All' ? 'all roles' : `${filters.role} players`}, in alphabetical order.</caption>
                     <TableHeader role="rowgroup">
                       <TableRow role="row">
-                        <TableHead role="columnheader" scope="col" className="player-col-rank" aria-label="Rank">#</TableHead>
-                        <TableHead role="columnheader" scope="col" className="player-col-name">Player</TableHead>
-                        <TableHead role="columnheader" scope="col" className="player-col-score text-right" aria-sort="descending">{scoreLabel}</TableHead>
+                        <TableHead role="columnheader" scope="col" className="player-col-name" aria-sort="ascending">Player</TableHead>
+                        <TableHead role="columnheader" scope="col" className="w-20 text-right">Games</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody role="rowgroup">
                       {visible.slice(0, visibleCount).map((player) => {
                         const league = playerLeague(player)
-                        const score = player.leaderboardScore
-                        const scoreValue = score.status === 'ranked' ? score.value : undefined
-                        const scoreText = statsFamily ? formatDecimal(scoreValue) : formatRating(scoreValue)
-                        const evidenceThrough = score.status === 'unranked' ? undefined : statsFamily ? player.statsPower?.evidenceThrough : player.latestObservedAt
-                        const decimalIndex = scoreText.lastIndexOf('.')
                         return (
                           <TableRow data-first-answer="players" role="row" key={player.id} league={league} data-selected={profilePlayer?.id === player.id} onClick={(event) => {
                             if (!(event.target as HTMLElement).closest('button, details, a')) selectProfile(player.id)
                           }}>
-                            <TableCell role="cell" className="player-col-rank pl-4 text-muted tabular-nums">
-                              {player.leaderboardRank ?? <><span aria-hidden="true">—</span><span className="sr-only">Unranked</span></>}
-                            </TableCell>
                             <TableCell role="cell" className="player-col-name">
                               <div className="r8-player-identity">
                                 <TeamMark team={player.team} code={player.teamCode} className="size-7" fallback="initial" />
@@ -258,42 +210,8 @@ export function PlayersView({ state, manifest, filter, scopeLabel, hashQuery, se
                                   </span>
                                 </div>
                               </div>
-                              <details className="r8-player-row-details">
-                                <summary>More stats and scouting report</summary>
-                                <dl>
-                                  <div><dt>{teamLabel}</dt><dd data-player-stat="team">{player.team}</dd></div>
-                                  <div><dt>Role</dt><dd data-player-stat="role">{player.role}</dd></div>
-                                  {statsFamily ? (
-                                    <>
-                                      <div><dt>Stat games</dt><dd data-player-stat="stat-games">{formatNumber(player.statsPower?.sampleGames)}</dd></div>
-                                      <div><dt>Role Power</dt><dd data-player-stat="role-power">{formatRating(player.rating)}</dd></div>
-                                    </>
-                                  ) : null}
-                                  {evidenceThrough ? <div><dt>Score evidence</dt><dd className="player-score-evidence">Through {formatDate(evidenceThrough)}</dd></div> : null}
-                                  <div><dt>Games</dt><dd data-player-stat="games">{formatNumber(player.teamGames ?? player.games)}</dd></div>
-                                </dl>
-                                <a href={scoutingHref(player)} aria-label={`Scouting report for ${player.name}`}><ClipboardList size={14} aria-hidden="true" />Scouting report</a>
-                              </details>
                             </TableCell>
-                            <TableCell role="cell" className="player-col-score text-right font-semibold text-text tabular-nums">
-                              <span className="player-score-figure"><span>{decimalIndex < 0 ? scoreText : scoreText.slice(0, decimalIndex)}</span><span>{decimalIndex < 0 ? '' : scoreText.slice(decimalIndex)}</span></span>
-                              {scoreValue !== undefined && scoreRange ? (
-                                <Lane
-                                  league={league}
-                                  value={scoreValue}
-                                  low={scoreValue}
-                                  high={scoreValue}
-                                  min={scoreRange.min}
-                                  max={scoreRange.max}
-                                  label={`${player.name} ${scoreLabel} ${scoreText} on the full scope range ${formatDecimal(scoreRange.min)} to ${formatDecimal(scoreRange.max)}`}
-                                />
-                              ) : null}
-                              {score.status === 'unranked' ? (
-                                <span className="player-score-unranked block text-xs font-normal whitespace-normal text-muted">
-                                  Unranked. {score.reason === 'no-stat-games' ? 'No stat games.' : `No ${scoreLabel}.`}
-                                </span>
-                              ) : null}
-                            </TableCell>
+                            <TableCell role="cell" className="text-right tabular-nums">{formatNumber(player.teamGames ?? player.games)}</TableCell>
                           </TableRow>
                         )
                       })}
@@ -316,9 +234,6 @@ export function PlayersView({ state, manifest, filter, scopeLabel, hashQuery, se
               players={players}
               choices={visible}
               selectedId={profilePlayer.id}
-              scoreLabel={scoreLabel}
-              scoreValue={profilePlayer.leaderboardScore.status === 'ranked' ? profilePlayer.leaderboardScore.value : undefined}
-              rank={profilePlayer.leaderboardRank}
               open={profileOpen}
               onSelect={selectProfile}
               onClose={closeProfile}
@@ -326,16 +241,7 @@ export function PlayersView({ state, manifest, filter, scopeLabel, hashQuery, se
           </div>
         </>
       )}
-      {methodDisclosure}
-      {directory ? (
-        <p className="players-source break-words text-xs leading-relaxed text-muted">
-          Source {directory.sourceProvider}.{' '}
-          {statsPowerVersion
-            ? `Stats Power ${statsPowerVersion} scores lane leads at 15 minutes, kill participation and ward activity against each role's average. It weights each game by event and home-league strength, then gives a game half the weight of a game 90 days later in the supplied history. It pulls small samples to the league anchor and excludes wins, KDA and gold share. For each player, newer games get more weight than older games. Inactivity alone does not lower the score. Stat games count raw games with usable role stats in this scope, including previous teams. `
-            : ''}
-          Role Power uses model {directory.modelVersion}, configuration {directory.modelConfigHash}, and includes individual stats, results, opponent strength and event context. Its history and deltas still track Role Power. Games count games credited to the displayed team where available, otherwise all rated games. Game counts do not measure certainty.
-        </p>
-      ) : null}
+      {directory ? <p className="players-source text-xs text-muted">{directory.sourceProvider}. {teamAttribution} Games count appearances for the displayed team when available, otherwise all recorded games in scope.</p> : null}
     </section>
   )
 }

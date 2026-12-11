@@ -1,3 +1,4 @@
+import { normalizedSplitIdentity } from '../../../../shared/competition.ts'
 import type { MatchRecord, TeamProfile } from '../../types.ts'
 import { leaguePriorFor } from '../policy/leagueTiers.ts'
 import { homeLeagueForMatch } from '../evidence/matchContext.ts'
@@ -52,14 +53,6 @@ export function applyEntityLocalContextDecayForDate(
   for (const [league, match] of firstMatchByLeague) {
     applyLeagueContext(league, match, leagueScores, context, config)
   }
-}
-
-export function normalizedSplitIdentity(match: Pick<MatchRecord, 'season' | 'event'>) {
-  const season = String(match.season)
-  const named = match.event.match(/\b(Winter|Spring|Summer|Fall|Autumn)\b/i)?.[1]?.toLowerCase()
-  if (named) return `${season}:${named === 'autumn' ? 'fall' : named}`
-  const numbered = match.event.match(/\bsplit\s*([1-4])\b/i)?.[1]
-  return numbered ? `${season}:split-${numbered}` : undefined
 }
 
 function applyTeamContext(

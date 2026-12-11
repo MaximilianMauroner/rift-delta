@@ -44,8 +44,7 @@ export {
 } from './internal/queries/nearTies.ts'
 export {
   emptyPlayerScope,
-  playerLeaderboardForScope,
-  playerLeaderboardScore,
+  playersForScope,
   resolvePlayerScope,
 } from './internal/queries/playerScopes.ts'
 export {

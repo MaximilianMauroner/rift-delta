@@ -90,7 +90,7 @@ test('retained safety ownership and exact adapter exceptions survive policy cons
   assert.equal(reordered.ownerOf('src/lib/rankingExplanations.ts').name, 'rankings')
   assert.equal(policy.ownerOf('scripts/benchmark-incremental-ranking.ts').name, 'tools')
   const codec = 'src/domains/rankings/published-read.ts'
-  for (const path of ['src/browser/rankings/read.ts', 'scripts/rankings/load.ts', 'scripts/public-artifact-materialization.mjs', 'scripts/public-artifact-storage.mjs', 'scripts/railway-bucket.mjs', 'scripts/ranking-bucket-gc.mjs', 'scripts/incremental-ranking-orchestrator.ts', 'tools/calibration/compare-riot-gpr.ts']) {
+  for (const path of ['src/browser/rankings/read.ts', 'scripts/rankings/load.ts', 'scripts/public-artifact-materialization.mjs', 'scripts/public-artifact-storage.mjs', 'scripts/railway-bucket.mjs', 'scripts/ranking-bucket-gc.mjs', 'scripts/incremental-ranking-orchestrator.ts']) {
     assert.equal(policy.domainImportError(path, codec), undefined, path)
   }
   for (const path of ['src/views/page.ts', 'scripts/server.ts', 'scripts/incremental-ranking-orchestrator-extra.ts', 'tools/calibration/other.ts']) {
@@ -98,6 +98,5 @@ test('retained safety ownership and exact adapter exceptions survive policy cons
   }
   assert.ok(policy.ownerOf('src/domains/tournaments/read.ts').imports.includes('rankings'))
   assert.ok(!policy.ownerOf('src/domains/rankings/read.ts').imports.includes('tournaments'))
-  assert.equal(policy.isProducer('src/domains/rankings/internal/scenarios/conditionalPowerResult.ts'), true)
   assert.equal(policy.isProducer('scripts/rankings/providers/provider.ts'), true)
 })

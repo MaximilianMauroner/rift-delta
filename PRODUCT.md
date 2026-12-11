@@ -21,7 +21,7 @@ Usage scene, inferred from the redesign brief. People use the app for draft prep
 
 ## Product purpose
 
-Rift Delta helps people decide things about League of Legends from connected evidence. It publishes team and league rankings, match history, player timelines, tournament forecasts, SoloQ build and game-state evidence, and a patch-pinned damage lab.
+Rift Delta helps people decide things about League of Legends from connected evidence. It publishes team and league rankings, match history, player timelines, tournament forecasts, and SoloQ build and game-state evidence.
 
 A page succeeds when the reader can find the answer fast and can see what the number means: its scope, sample, version, uncertainty and source.
 
@@ -35,7 +35,6 @@ Rankings are independent of Riot. Each ranking claim ties to the source manifest
 
 - Esports views: Rankings, Players, Regions, Matches, Tournaments, a league filter and a team search.
 - SoloQ views: Build evidence (`#builds`) and Game-state scaling (`#scaling`). A champions explorer and a personal pool designer are in development and will join this group.
-- DPS lab (`/lab`), behind the prototype login.
 - Scope controls select a season, a split checkpoint or a tournament. SoloQ views select a dataset, which is one platform, population and patch.
 - The address holds the view, scope and filters, so a reload or a shared link restores the same view.
 - Data sources: Leaguepedia and Oracle's Elixir for esports, sampled SoloQ matches for build and game-state evidence, and Data Dragon assets.

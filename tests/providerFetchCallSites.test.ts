@@ -6,7 +6,6 @@ const callSites = [
   'scripts/download-local-data.mjs',
   'scripts/fetch-leaguepedia.mjs',
   'scripts/fetch-lolesports-schedule.mjs',
-  'scripts/fetch-riot-gpr-snapshot.mjs',
   'scripts/lolesports-schedule-probe.mjs',
 ]
 

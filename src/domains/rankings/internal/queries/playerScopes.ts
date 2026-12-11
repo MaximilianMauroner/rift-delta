@@ -1,4 +1,4 @@
-import type { CompactPlayer, PublicPlayerDirectory, Role, SnapshotFilter } from '../../types.ts'
+import type { CompactPlayer, PublicPlayerDirectory, SnapshotFilter } from '../../types.ts'
 import { snapshotKey } from '../published/schema.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
 
@@ -14,69 +14,12 @@ export function emptyPlayerScope(filter: SnapshotFilter): ResolvedPlayerScope {
   return { players: [], currentLineups: {}, label: playerScopeLabel(filter, 'current') }
 }
 
-export type PlayerScoreFamily = 'stats-power' | 'role-power'
-
-export type PlayerUnrankedReason = 'no-stat-games' | 'no-score'
-
-export type PlayerLeaderboardScore =
-  | { status: 'ranked'; value: number }
-  | { status: 'unranked'; reason: PlayerUnrankedReason }
-
-export type PlayerLeaderboardRow = CompactPlayer & (
-  | { leaderboardRank: number; leaderboardScore: Extract<PlayerLeaderboardScore, { status: 'ranked' }> }
-  | { leaderboardRank: null; leaderboardScore: Extract<PlayerLeaderboardScore, { status: 'unranked' }> }
-)
-
-export type PlayerLeaderboard = { scoreFamily: PlayerScoreFamily; rows: PlayerLeaderboardRow[] }
-
-export function playerLeaderboardScore(
-  player: Pick<CompactPlayer, 'rating' | 'statsPower'>,
-  family: PlayerScoreFamily,
-): PlayerLeaderboardScore {
-  if (family === 'role-power') {
-    return Number.isFinite(player.rating) ? { status: 'ranked', value: player.rating } : { status: 'unranked', reason: 'no-score' }
-  }
-  const power = player.statsPower
-  if (!power || !Number.isFinite(power.score)) return { status: 'unranked', reason: 'no-score' }
-  if (power.priorOnly || !(power.sampleGames > 0)) return { status: 'unranked', reason: 'no-stat-games' }
-  return { status: 'ranked', value: power.score }
-}
-
-/**
- * Ranks one exact scope by one score family: Stats Power when any row has it, otherwise
- * Role Power. A selected role narrows the ranking population after the family is chosen.
- * Equal full-precision scores share a rank. Unranked rows follow ranked rows.
- * Stored strength rank and stable IDs only order rows that the score does not separate.
- */
-export function playerLeaderboardForScope(
-  directory: PublicPlayerDirectory | undefined,
-  filter: SnapshotFilter,
-  role: Role | 'All' = 'All',
-): PlayerLeaderboard {
-  if (!directory) return { scoreFamily: 'role-power', rows: [] }
+export function playersForScope(directory: PublicPlayerDirectory | undefined, filter: SnapshotFilter): CompactPlayer[] {
+  if (!directory) return []
   const players = filter.season === 'All' && filter.event === 'All' && filter.region === 'All' && !filter.checkpoint
     ? directory.players
     : directory.scopedPlayers?.[snapshotKey(filter)] ?? []
-  const scoreFamily: PlayerScoreFamily = players.some((player) => player.statsPower) ? 'stats-power' : 'role-power'
-  const ordered = (role === 'All' ? players : players.filter((player) => player.role === role))
-    .map((player) => ({ player, score: playerLeaderboardScore(player, scoreFamily) }))
-    .sort((left, right) =>
-      compareScores(left.score, right.score) || left.player.rank - right.player.rank || compareCodeUnits(left.player.id, right.player.id),
-    )
-  let previous: { value: number; rank: number } | undefined
-  const rows = ordered.map(({ player, score }, index): PlayerLeaderboardRow => {
-    if (score.status === 'unranked') return { ...player, leaderboardRank: null, leaderboardScore: score }
-    const rank = previous?.value === score.value ? previous.rank : index + 1
-    previous = { value: score.value, rank }
-    return { ...player, leaderboardRank: rank, leaderboardScore: score }
-  })
-  return { scoreFamily, rows }
-}
-
-function compareScores(left: PlayerLeaderboardScore, right: PlayerLeaderboardScore) {
-  if (left.status === 'ranked' && right.status === 'ranked') return right.value - left.value
-  if (left.status === right.status) return 0
-  return left.status === 'ranked' ? -1 : 1
+  return [...players].sort((a, b) => compareCodeUnits(a.name.toLowerCase(), b.name.toLowerCase()) || compareCodeUnits(a.id, b.id))
 }
 
 export function resolvePlayerScope(

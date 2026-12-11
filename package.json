@@ -37,7 +37,6 @@
     "test:worker": "node tools/dev/prerequisites.mjs rust && cd worker && cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked",
     "test:release": "RANKING_TEST_PUBLIC_DIR=public node tools/dev/run-tests.mjs",
     "test:browser": "tsx --tsconfig tsconfig.app.json --test tests/tournamentBrowser.test.ts",
-    "benchmark:riot-gpr": "tsx tools/calibration/compare-riot-gpr.ts",
     "benchmark:incremental": "node --expose-gc --import tsx scripts/benchmark-incremental-ranking.ts",
     "benchmark:incremental:smoke": "node --expose-gc --import tsx scripts/benchmark-incremental-ranking.ts --smoke",
     "benchmark:player-memory": "node --expose-gc --import tsx scripts/benchmark-incremental-ranking.ts --player-memory-profile",
@@ -52,7 +51,6 @@
     "railway:refresh-once": "node scripts/refresh-once.mjs",
     "fetch:lolesports": "node scripts/fetch-lolesports-schedule.mjs",
     "fetch:leaguepedia": "node scripts/fetch-leaguepedia.mjs",
-    "fetch:riot-gpr": "node scripts/fetch-riot-gpr-snapshot.mjs",
     "bucket:gc": "node scripts/ranking-bucket-gc.mjs",
     "rollout:evidence": "node scripts/rollout-evidence.mjs",
     "rollout:implementation-evidence": "node scripts/rollout-implementation-evidence.mjs",
@@ -77,7 +75,6 @@
     "dps:storage:audit": "tsx scripts/dps/storage-audit.ts",
     "dps:storage:status": "tsx scripts/dps/storage-status.ts",
     "dps:ingest:euw": "tsx scripts/dps/ingest.ts --region EUW1 --routing EUROPE --tiers CHALLENGER,GRANDMASTER,MASTER",
-    "dps:benchmark:optimizer": "tsx tools/dps/benchmark-optimizer.ts",
     "test:integration": "tsx tools/dps/smoke.ts",
     "test:integration:dev": "tsx tools/dps/dev-smoke.ts",
     "ui:capture": "tsx tools/dev/capture-ui.ts"

@@ -19,9 +19,10 @@ import type { CompactPlayer, EventTier, PublicCurrentLineup, PublicTournamentMov
 import { formatDate, formatModelVersion, formatNumber, formatRating, formatRatio, formatRecord, teamKey } from '../../shared/display'
 import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
-import { activeMovement, formatEventWeight, formatRankMovementLabel, formatRankValue, formatRatingMovement, formatUncertaintyBand, isEventTier, powerResumeGapSummary, rankMovementTone, recordBasisLabel, scoreFamilyLabel, teamRankFor, teamScoreFor } from './boardFormat'
+import { activeMovement, formatEventWeight, formatRankMovementLabel, formatRankValue, formatRatingMovement, formatUncertaintyBand, isEventTier, rankMovementTone, recordBasisLabel, scoreFamilyLabel, teamRankFor, teamScoreFor } from './boardFormat'
 import { LazyTeamHistoryLineChart } from './historyChart'
 import { TeamLeagueProfile } from './TeamLeagueProfile'
+import { ProfileDetails } from './ProfileDetails'
 import { ComponentBreakdown, PlayerRankingCard } from './PlayerDisclosure'
 import { RecentMatches } from './RecentMatches'
 import { dailyChartPointsFromHistory, tournamentChartPoints } from './teamHistoryChart'
@@ -179,12 +180,11 @@ export function TeamDossier({
   const rankEvidence = useMemo(() => summarizeRankEvidence(team, standings), [team, standings])
   const weightSummary = useMemo(() => summarizeTeamMatchWeights(series), [series])
   const nearTie = useMemo(() => nearTieFact(team, rankedStandings, model), [model, rankedStandings, team])
-  const powerResumeGap = powerResumeGapSummary(team)
   const movement = activeMovement(team)
   const opponents = useMemo(() => wouldBeatOdds(team, rankedStandings, model), [team, rankedStandings, model])
   const dossierLoading = [
     historyState.status === 'loading' ? 'rating and match history' : '',
-    playerLoadState.status === 'loading' ? 'player rankings' : '',
+    playerLoadState.status === 'loading' ? 'player stats' : '',
   ].filter(Boolean).join(' and ')
 
   return (
@@ -255,7 +255,6 @@ export function TeamDossier({
               <div><dt>Likely rank</dt><dd><b>{rankEvidence?.label ?? 'Unavailable'}</b><small>{rankEvidence?.range ?? 'range its results support'}</small></dd></div>
               <div><dt>Last 30 days</dt><dd><b className={cn(movement && (movement.rankMovement ?? 0) > 0 && 'text-up!', movement && (movement.rankMovement ?? 0) < 0 && 'text-down!')}>{movement ? formatRankMovementLabel(movement.rankMovement) : 'No series'}</b><small>{movement ? `${formatRatingMovement(movement.ratingDelta ?? 0)} Power, #${movement.baselineRank} to #${movement.currentRank} over ${formatNumber(movement.scoredSeries)} series` : 'no scored matches'}</small></dd></div>
               <div><dt>Record</dt><dd><b>{formatRecord(team.wins, team.losses)}</b><small>{formatRatio(totalGames > 0 ? team.wins / totalGames : undefined)} of series won</small></dd></div>
-              <div><dt>Rank on results alone</dt><dd><b>{team.deservedStanding?.rank ? `#${team.deservedStanding.rank}` : 'Unavailable'}</b><small>{powerResumeGap?.rankDetail ?? 'results rank unavailable'}{team.deservedStanding ? `, results score ${formatRating(team.deservedStanding.score)}` : ''}</small></dd></div>
               {nearTie ? <div><dt>Near tie</dt><dd><b>{nearTie.label}</b><small>{nearTie.detail}</small></dd></div> : null}
             </>
           )}
@@ -332,13 +331,6 @@ export function TeamDossier({
           <summary>How the score is built</summary>
           <p className="mt-3 text-sm text-muted">League strength plus this team's results, roster and form. Evidence band {formatUncertaintyBand(uncertainty ?? 0)}{rankEvidence ? `, so its likely rank is ${rankEvidence.label}` : ''}. Score family {scoreFamilyLabel(team.scoreFamily)}. The record counts the {recordBasisLabel(team.recordBasis)}.</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 [&_small]:block [&_small]:text-xs [&_small]:text-muted [&_b]:block [&_em]:block [&_em]:text-xs [&_em]:not-italic [&_em]:text-muted">
-            {!tournament ? (
-              <span>
-                <small>Power rank vs results rank</small>
-                <b>{powerResumeGap?.label ?? 'No results check'}</b>
-                <em>{powerResumeGap?.detail ?? 'results rank unavailable'}</em>
-              </span>
-            ) : null}
             <span>
               <small>Most important events</small>
               <b>{weightSummary?.label ?? 'Pending'}</b>
@@ -372,6 +364,7 @@ export function TeamDossier({
           if (event.currentTarget.open) onRequestPlayers?.()
         }}>
           <summary>Players</summary>
+          {team.teamId ? <ProfileDetails key={team.teamId} id={team.teamId} /> : null}
           <PlayerRankingCard team={team} players={players} currentLineup={currentLineup} loadState={playerLoadState} playerScopeLabel={playerScopeLabel} />
         </details>
       </article>

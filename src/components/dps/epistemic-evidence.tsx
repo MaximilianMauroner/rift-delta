@@ -42,10 +42,6 @@ function AwaitingEvidence({ state }: { state: AwaitingEvidenceState | null }) {
       <p className="context">State-adjusted outcome evidence</p>
       <h2 id="epistemic-evidence-title">{headline}</h2>
       <p className="lede">{summary}</p>
-      <p>
-        The live Mechanistic Simulation above is not State-Adjusted Outcome Evidence. A simulated
-        damage advantage does not establish a match win-rate increase.
-      </p>
       <p className="note">{DEFAULT_NON_CAUSAL_DISCLAIMER}</p>
     </Panel>
   );

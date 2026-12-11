@@ -14,23 +14,11 @@
 .r8-player-table th { background: var(--ground); }
 .r8-player-table tbody tr { cursor: pointer; }
 .r8-player-table :is(th, td) { padding: 10px 8px; }
-.r8-player-table .player-col-rank { width: 44px; text-align: center; color: var(--text); }
 .r8-player-table .player-col-name { width: auto; white-space: normal; }
-.r8-player-table .player-col-score { width: 164px; }
 .r8-player-identity { display: flex; align-items: center; gap: 10px; }
 .r8-player-identity > div { display: grid; min-width: 0; gap: 3px; }
 .r8-player-identity button { width: fit-content; min-height: 20px; text-align: left; font-weight: 600; color: var(--text); overflow-wrap: anywhere; cursor: pointer; }
 .r8-player-affiliation { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; color: var(--muted); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
-.r8-player-row-details { margin: 0 0 0 38px; color: var(--muted); font-size: 12px; }
-.r8-player-row-details summary { min-height: 32px; padding-block: 6px; cursor: pointer; }
-.r8-player-row-details dl { display: grid; gap: 5px; padding-block: 8px; }
-.r8-player-row-details dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; }
-.r8-player-row-details dd { color: var(--text); }
-.r8-player-row-details a { display: flex; align-items: center; gap: 5px; min-height: 32px; }
-.r8-player-table .power-lane { display: inline-block; width: 80px; margin-left: 12px; vertical-align: middle; }
-.r8-player-table .player-score-figure { font-size: 16px; grid-template-columns: auto; }
-.r8-player-table .player-score-figure > span { display: contents; }
-.r8-player-table .player-score-evidence { font-size: 12px; }
 /* Gold marks the player whose profile is open. */
 .r8-player-table tr[data-selected="true"] { background: var(--raised); box-shadow: inset 0 0 0 2px var(--focus); }
 .r8-player-profile { min-width: 0; overflow: hidden; }
@@ -38,19 +26,14 @@
 .r8-player-profile-heading > div:first-of-type { flex: 1; min-width: 0; }
 .r8-player-profile-heading h2 { color: var(--text); font-size: 1.75rem; font-stretch: 118%; font-weight: 800; line-height: 1; overflow-wrap: anywhere; text-transform: uppercase; }
 .r8-player-profile-heading > div > span { display: flex; flex-wrap: wrap; gap: 4px 8px; color: var(--muted); font-size: 12px; }
-.r8-player-profile-score { display: grid; justify-items: end; gap: 2px; font-variant-numeric: tabular-nums; }
-.r8-player-profile-score b { color: var(--text); font-size: 24px; font-weight: 600; }
-.r8-player-profile-score small { color: var(--muted); font-size: 12px; }
 .r8-player-profile-nav { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
 .r8-player-profile-nav > :first-child { margin-right: auto; }
-.r8-player-profile-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; font-variant-numeric: tabular-nums; }
+.r8-player-profile-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; font-variant-numeric: tabular-nums; }
 .r8-player-profile-facts dt { color: var(--muted); font-size: 12px; }
 .r8-player-profile-facts dd { color: var(--text); font-size: 16px; font-weight: 600; }
-.r8-player-profile-links { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 12px; }
 .r8-players a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .r8-players :is(button, a, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius); }
 .r8-players .players-count { margin: 0; }
-.r8-players .player-score-key { display: inline; color: var(--muted); }
 @media (min-width: 1280px) {
   .r8-player-profile-back { display: none; }
   .r8-player-layout { grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); }
@@ -65,17 +48,8 @@
   .r8-players { padding-top: 12px; }
   .r8-player-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
   .r8-player-search { grid-column: 1 / -1; grid-row: 2; }
-  .r8-player-table, .r8-player-table :is(thead, tbody) { display: block; }
-  .r8-player-table thead tr { display: grid; grid-template-columns: 32px minmax(0, 1fr) 96px; }
-  .r8-player-table tbody tr { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: center; padding-block: 4px; }
-  .r8-player-table .player-col-rank { width: 32px; padding-inline: 4px; }
-  .r8-player-table .player-col-score { width: 96px; }
-  .r8-player-table tbody .player-col-score { display: flex; grid-column: 1 / -1; align-items: center; gap: 12px; width: auto; padding-top: 0; }
-  .r8-player-table .power-lane { flex: 1; width: auto; margin: 0; }
-  .r8-player-table .player-score-unranked { text-align: left; }
   .r8-player-identity { gap: 6px; }
   .r8-player-identity [data-slot="team-mark"] { width: 24px; height: 24px; }
-  .r8-player-row-details { margin-left: 0; }
   .r8-player-profile-heading { flex-wrap: wrap; padding: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -30,10 +30,24 @@ function optionLabel(entity: StyleEntity) {
   return `${entity.name} (${'role' in entity ? `${entity.team}, ` : ''}${entity.games} games${entity.games < MIN_GAMES ? ', no percentiles' : ''})`
 }
 
-function Profiles({ artifact, query }: { artifact: StyleProfileArtifact; query: URLSearchParams }) {
+export function EntityStyle({ id, role, scope }: { id: string; role?: string; scope: string }) {
+  const { state, retry } = useStyleProfiles()
+  const [query, setQuery] = useState(() => new URLSearchParams(role
+    ? { scope, view: 'player', role, pa: `${id}|${role}` }
+    : { scope, view: 'team', ta: id }))
+  if (state.status === 'loading') return <p role="status">Loading style…</p>
+  if (state.status !== 'ready') return <p>Style data unavailable. <Button onClick={retry}>Retry</Button></p>
+  return <Profiles artifact={state.data} query={query} onChange={params => {
+    const next = new URLSearchParams(query)
+    for (const [key, value] of Object.entries(params)) next.set(key, value)
+    setQuery(next)
+  }} />
+}
+
+function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifact; query: URLSearchParams; onChange?: (params: Record<string, string>) => void }) {
   const state = useMemo(() => profileSelection(artifact, query), [artifact, query])
   const { view, scope, table, role, league } = state
-  const change = (params: Record<string, string>) => changeProfileQuery(params, artifact)
+  const change = (params: Record<string, string>) => onChange ? onChange(params) : changeProfileQuery(params, artifact)
   const population = useMemo(() => stylePopulation(table, view === 'player'
     ? { kind: 'player', role: role ?? 'Jungle' } : { kind: 'team', league: league || null }), [table, view, role, league])
   const cohorts = useMemo(() => buildStyleCohorts(population), [population])
@@ -58,8 +72,12 @@ function Profiles({ artifact, query }: { artifact: StyleProfileArtifact; query: 
     if (window.location.hash !== canonical) writeNavigationHash(canonical, 'replace')
   }, [artifact, query])
 
+  if (onChange && (!entity || entityKey(entity) !== query.get(view === 'player' ? 'pa' : 'ta'))) {
+    return <p className="px-5">No style data for this profile in the selected period.</p>
+  }
   return <div className="style-profiles">
     <div className="style-controls" data-scope={scope}>
+      {onChange ? null : <>
       <div className="style-field style-field-view"><span aria-hidden="true">View</span>
         <Segmented ariaLabel="Profile view" value={view} options={VIEW_OPTIONS} onChange={next => change({ view: next })} /></div>
       <label className="style-field"><span>Scope</span><Select data-wrap aria-label="Scope" value={scope} onChange={e => change({ scope: e.target.value })}>
@@ -74,6 +92,7 @@ function Profiles({ artifact, query }: { artifact: StyleProfileArtifact; query: 
         <Select data-wrap aria-label={view === 'player' ? 'Player' : 'Team'} value={entity ? entityKey(entity) : ''} disabled={!entity} onChange={e => change({ [view === 'player' ? 'pa' : 'ta']: e.target.value })}>
           {options.map(entity => <option value={entityKey(entity)} key={entityKey(entity)}>{optionLabel(entity)}</option>)}
         </Select></label>
+      </>}
       <label className="style-field style-field-grow"><span>Compare with</span>
         <Select data-wrap aria-label="Compare with" value={comparison ? entityKey(comparison) : ''} disabled={!entity} onChange={e => change({ [view === 'player' ? 'pb' : 'tb']: e.target.value })}>
           <option value="">No comparison{view === 'player' ? ' (same role only)' : ''}</option>

@@ -5,7 +5,7 @@ const WINDOW_MS = 15 * 60 * 1000
 
 export async function login(request: Request, ip: string): Promise<Response> {
   if (!process.env.PROTOTYPE_ACCESS_PASSWORD || !process.env.PROTOTYPE_SESSION_SECRET) {
-    return Response.json({ error: 'Lab sign-in is not configured.' }, { status: 503 })
+    return Response.json({ error: 'Coach sign-in is not configured.' }, { status: 503 })
   }
   const now = Date.now()
   for (const [key, state] of attempts) if (state.resetAt <= now) attempts.delete(key)

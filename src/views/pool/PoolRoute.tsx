@@ -28,11 +28,12 @@ export function PoolRoute() {
   return (
     <div className="flex min-h-full flex-col">
       <SkipLink />
-      <AppNavigation mode="pool" scope={scope} />
+      <AppNavigation mode="profile" scope={scope} />
       <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-        <ModeHeader mode="pool" />
+        <ModeHeader mode="profile" />
         <RouteErrorBoundary>
           <div className="pool-page">
+            <h2 className="text-xl font-semibold">Champion pool</h2>
             <LookupForm running={state.status === 'running'} onSubmit={lookup} />
             <LookupStatus state={state} />
             {state.status !== 'ready' ? null

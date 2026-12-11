@@ -13,7 +13,6 @@ import { Select } from '../../components/ui/select'
 import { forecastTournamentSeries, pinnedForecast, scoreConditionedSeriesOdds, type ForecastReceipt, type TournamentForecast } from '../../domains/tournaments/forecast'
 import { formatTournamentTime, groupTournamentSeries, seriesWinner, type TournamentEvent, type TournamentFeed, type TournamentSeries } from '../../domains/tournaments/read'
 import { findSwissEvent } from '../../domains/tournaments/simulation'
-import { ConditionalPowerPreview } from './ConditionalPowerPreview'
 import { SwissPreview } from './SwissPreview'
 import { TournamentBracket } from './TournamentBracket'
 import { WorldsTournamentPanel } from './WorldsTournamentPanel'
@@ -234,7 +233,6 @@ function SeriesRow({ series, timezone, now, seriesSource, forecasts }: ScheduleP
     </p>
     {!historical || forecast?.status === 'ready' ? <div className="grid min-w-0 gap-2 sm:col-start-2 lg:col-span-2">
       {forecast ? <SeriesForecast series={series} forecast={forecast} timezone={timezone} seriesSource={seriesSource} /> : null}
-      <ConditionalPowerPreview key={JSON.stringify([series, forecast, forecasts.powerPreviews])} series={series} forecast={forecast} now={now} basis={forecasts.basis} powerPreviews={forecasts.powerPreviews} />
     </div> : null}
   </li>
 }

@@ -10,6 +10,7 @@ import { RIOT_PROJECT_NOTICE } from '../../data/legal'
 import { ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
 import { ROLES, type Role } from '../../domains/champions/types'
 import { currentSeasonScope } from '../../domains/rankings/read'
+import { ChampionTabs } from '../champions/ChampionTabs'
 import { AppNavigation, ModeHeader, SkipLink } from '../AppShell'
 import { ChampionDetailView } from './ChampionDetailView'
 import { CohortBanner, CohortScope } from './CohortBanner'
@@ -201,6 +202,7 @@ export function ChampionsRoute() {
       <SkipLink />
       <AppNavigation mode="champions" scope={scope} />
       <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
+        <ChampionTabs />
         <RouteErrorBoundary>
           {indexState.status === 'loading' ? (
             <>

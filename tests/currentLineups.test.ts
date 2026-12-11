@@ -269,9 +269,9 @@ test('the player disclosure describes qualified career rows beside the sourced r
     playerScopeLabel: 'Career',
   }))
 
-  assert.match(html, /Ranked career rows in Career/)
+  assert.match(html, /Recorded appearances in Career/)
   assert.match(html, /Roster evidence from/)
-  assert.match(html, /Observed players can have too few games to qualify for rankings/)
+  assert.doesNotMatch(html, />Rank<|>Rating<|impact ×/)
   assert.match(html, /Historical affiliation/)
   assert.doesNotMatch(html, /Last observed starter/)
 
@@ -282,7 +282,7 @@ test('the player disclosure describes qualified career rows beside the sourced r
     loadState: { status: 'ready' },
     playerScopeLabel: '2026',
   }))
-  assert.match(empty, /No ranked player data in 2026/)
+  assert.match(empty, /No player data in 2026/)
 })
 
 test('completion times order sourced games when start times are unavailable', () => {

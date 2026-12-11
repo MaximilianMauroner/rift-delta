@@ -2,16 +2,14 @@ import { createPublicRankingManifestLoader } from '../rankings/published/manifes
 import { fetchPublicSnapshotShard } from '../rankings/published/resolver'
 import { resolvePublicArtifactUrl } from '../rankings/published/urlResolver'
 import { isForecastLedger, isTournamentTeamIdentityMap, type ForecastBasis, type ForecastLedger } from '../../domains/tournaments/forecast'
-import { isConditionalPowerResultLedger, type ConditionalPowerResultLedger } from '../../domains/tournaments/forecast'
 
 const MANIFEST_URL = import.meta.env?.VITE_RANKING_DATA_URL || '/data/ranking-summary.json'
 const IDENTITY_URL = '/tournament-data/forecasts/team-ids.json'
 const LEDGER_URL = '/tournament-data/forecasts/ledger.json'
-const POWER_PREVIEWS_URL = '/tournament-data/forecasts/power-previews.json'
 
 /** Optional read-only artifacts; absence leaves the schedule usable. No collector or publisher calls occur here. */
 export async function loadTournamentForecastArtifacts(fetcher: typeof fetch = fetch): Promise<{
-  basis: ForecastBasis | null; reason?: string; powerPreviews?: ConditionalPowerResultLedger | null
+  basis: ForecastBasis | null; reason?: string
 }> {
   try {
     const boundedFetch: typeof fetch = (input, init) => fetcher(input, {
@@ -23,9 +21,7 @@ export async function loadTournamentForecastArtifacts(fetcher: typeof fetch = fe
     const identityValue: unknown = await identityResponse.json()
     if (!isTournamentTeamIdentityMap(identityValue)) throw new Error('The source-to-ranking team ID map is invalid.')
     const { manifest, key, snapshot } = await loadCurrentRatingSnapshot(boundedFetch)
-    const response = await boundedFetch(POWER_PREVIEWS_URL, { cache: 'no-store' }).catch(() => null)
-    const previewValue: unknown = response?.ok ? await response.json().catch(() => null) : null
-    return { powerPreviews: isConditionalPowerResultLedger(previewValue) ? previewValue : null, basis: {
+    return { basis: {
       snapshotId: `${manifest.artifactMeta?.runId ?? manifest.generatedAt}/${key}`,
       ratingDataAsOf: manifest.coverage.latestMatchDate ?? '', ratingPublishedAt: manifest.generatedAt,
       dataMode: manifest.dataMode, model: manifest.model, snapshot, identityMap: identityValue,

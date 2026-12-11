@@ -1,6 +1,6 @@
 import type { ChartSeries } from '../../components/LineChart'
 import type { RankingSummaryStanding } from '../../domains/rankings/types'
-import { formatNumber, formatRating, formatSigned } from '../../shared/display'
+import { formatNumber, formatRating } from '../../shared/display'
 
 export function activeMovement(team: RankingSummaryStanding) {
   return team.rollingMovement?.status === 'active' ? team.rollingMovement : undefined
@@ -31,34 +31,6 @@ export function teamScoreFor(team: RankingSummaryStanding) {
 
 export function formatUncertaintyBand(value: number) {
   return `±${formatRating(value)}`
-}
-
-type PowerResumeGapSummary = {
-  label: string
-  detail: string
-  rankDetail: string
-  title: string
-}
-
-export function powerResumeGapSummary(team: RankingSummaryStanding): PowerResumeGapSummary | undefined {
-  const dss = team.deservedStanding
-  if (!dss) return undefined
-  const rankGap = dss.rankDeltaFromPower
-  const scoreGap = dss.scoreDeltaFromPower
-  const absRankGap = Math.abs(rankGap)
-  const places = `${formatNumber(absRankGap)} ${absRankGap === 1 ? 'place' : 'places'}`
-  const rankPhrase = rankGap > 0
-    ? `Results rank is ${places} ahead`
-    : rankGap < 0
-      ? `Power rank is ${places} ahead`
-      : 'Power and results ranks align'
-  const scorePhrase = scoreGap === 0 ? 'no score gap' : `${formatSigned(scoreGap)} results score gap`
-  return {
-    label: rankGap > 0 ? 'Results ahead' : rankGap < 0 ? 'Power ahead' : 'Aligned',
-    detail: `${rankPhrase}; ${scorePhrase}`,
-    rankDetail: rankGap === 0 ? 'Same as its Power rank' : `${places} ${rankGap > 0 ? 'ahead of' : 'behind'} its Power rank`,
-    title: `Power rank #${formatNumber(team.rank)} vs results rank #${formatNumber(dss.rank)}. ${rankPhrase}; ${scorePhrase}.`,
-  }
 }
 
 export function scoreFamilyLabel(scoreFamily: RankingSummaryStanding['scoreFamily']) {

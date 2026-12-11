@@ -1,7 +1,6 @@
 import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useRef } from 'react'
-import { currentHashQuery, profileScope } from '../../browser/navigation'
-import { scoutingHref } from '../../browser/scouting/navigation'
+import { ProfileDetails } from './ProfileDetails'
 import { FieldStrip, FieldStripKey } from '../../components/FieldStrip'
 import { TeamMark } from '../../components/TeamMark'
 import { RegionBadge } from '../../components/ui'
@@ -11,7 +10,7 @@ import { Select } from '../../components/ui/select'
 import { PLAYER_FIELD_MIN_GAMES, playerRoleProfile } from '../../domains/rankings/field-statistics'
 import { playerPerformanceMetrics } from '../../domains/rankings/read'
 import type { CompactPlayer } from '../../domains/rankings/types'
-import { formatDecimal, formatNumber, formatRating } from '../../shared/display'
+import { formatNumber } from '../../shared/display'
 import { formatMetric } from './playerMetricFormat'
 import { playerLeague } from './playerData'
 
@@ -19,9 +18,6 @@ export function PlayerRoleProfile({
   players,
   choices,
   selectedId,
-  scoreLabel,
-  scoreValue,
-  rank,
   open,
   onSelect,
   onClose,
@@ -29,9 +25,6 @@ export function PlayerRoleProfile({
   players: readonly CompactPlayer[]
   choices: readonly CompactPlayer[]
   selectedId: string
-  scoreLabel: string
-  scoreValue?: number
-  rank: number | null
   open: boolean
   onSelect: (id: string) => void
   onClose: () => void
@@ -45,7 +38,7 @@ export function PlayerRoleProfile({
   useEffect(() => {
     if (!open) return
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && window.matchMedia('(max-width: 1279px)').matches) {
+      if (event.key === 'Escape' && !document.querySelector('[role="dialog"]') && window.matchMedia('(max-width: 1279px)').matches) {
         event.stopPropagation()
         onClose()
       }
@@ -61,7 +54,6 @@ export function PlayerRoleProfile({
   const games = player.diagnostics?.sampleGames ?? 0
   const peers = `${profile.league ? `${profile.league} ` : ''}${player.role.toLowerCase()} players`
   const index = choices.findIndex((entry) => entry.id === player.id)
-  const styleQuery = new URLSearchParams({ scope: profileScope(currentHashQuery().get('scope')), view: 'player', role: player.role, pa: `${player.id}|${player.role}` })
   return (
     <Panel
       className="r8-player-profile"
@@ -74,11 +66,6 @@ export function PlayerRoleProfile({
         <div>
           <h2 ref={heading} tabIndex={-1} data-first-answer="players">{player.name}</h2>
           <span><RegionBadge region={league} size="sm" /> {player.role}, {player.team}</span>
-        </div>
-        <div className="r8-player-profile-score">
-          <b>{scoreLabel === 'Stats Power' ? formatDecimal(scoreValue) : formatRating(scoreValue)}</b>
-          <small>{scoreLabel}</small>
-          <small>{rank === null ? 'Unranked' : `Rank ${rank}`}</small>
         </div>
       </header>
       <nav className="r8-player-profile-nav" aria-label="Player navigation">
@@ -114,14 +101,10 @@ export function PlayerRoleProfile({
           </Select>
         </label>
         <dl className="r8-player-profile-facts">
-          {player.statsPower ? <div><dt>Stat games</dt><dd>{formatNumber(player.statsPower.sampleGames)}</dd></div> : null}
-          <div><dt>Role Power</dt><dd>{formatRating(player.rating)}</dd></div>
           <div><dt>Games</dt><dd>{formatNumber(player.teamGames ?? player.games)}</dd></div>
+          <div><dt>Stat games</dt><dd>{formatNumber(games)}</dd></div>
         </dl>
-        <div className="r8-player-profile-links">
-          <a href={scoutingHref(player)} aria-label={`Full scouting report for ${player.name}`}>Scouting report</a>
-          <a href={`#profiles?${styleQuery.toString()}`}>Style profile</a>
-        </div>
+        <ProfileDetails key={player.id} id={player.id} role={player.role} />
         <h3 className="text-sm font-semibold text-text">Against other {peers}</h3>
         {games ? (
           <ol className="grid min-w-0 divide-y divide-line">

@@ -1,3 +1,4 @@
+import { reportEditionPattern } from '../../shared/competition.ts'
 import { z } from 'zod'
 import {
   fieldPosition,
@@ -46,7 +47,7 @@ const provenance = z.object({
   providers: z.array(text),
   files: z.array(text),
 })
-const method = z.object({
+const legacyMethod = z.object({
   version: z.literal('event-stats-power-v1'),
   scoreVersion: z.literal('stats-power-v3'),
   scoreScope: z.literal('event-player-role'),
@@ -54,6 +55,7 @@ const method = z.object({
   halfLifeDays: z.literal(90),
   leagueEvidenceThrough: day,
 })
+const method = z.union([z.object({ version: z.literal('observed-games-v1') }), legacyMethod])
 const coverage = z
   .object({
     observedGames: count,
@@ -74,7 +76,7 @@ const coverage = z
     'Invalid report coverage',
   )
 const entry = z.object({
-  id: z.string().regex(/^worlds:\d{4}$/),
+  id: z.string().regex(reportEditionPattern),
   label: text,
   season: text,
   coverage,

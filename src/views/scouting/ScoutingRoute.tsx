@@ -23,6 +23,17 @@ import { ScoutingHero } from './ScoutingHero'
 import { fullDate, gameCount, roleWord } from './presentation'
 import './scouting.css'
 
+export function PlayerScouting({ id, role }: { id: string; role: Role }) {
+  const { state, retry } = useScoutingIndex()
+  if (state.status === 'loading') return <p role="status">Loading scouting report…</p>
+  if (state.status !== 'ready') return <p>Scouting data unavailable. <Button onClick={retry}>Retry</Button></p>
+  const player = state.data.players.find(row => row.id === id && row.role === role)
+  if (!player || player.games < SCOUTING_RULES.minGames) return <p>A report needs {SCOUTING_RULES.minGames} recorded games in this role.</p>
+  return <div className="sc-page"><div className="sc-body">
+    <PlayerReportView index={state.data} player={player} role={role} />
+  </div></div>
+}
+
 function PlayerReportView({ index, player, role }: { index: ScoutingIndex; player: ScoutingPlayer; role: Role }) {
   const { state, retry } = usePlayerGames(index, player)
   const report = useMemo(() => state.status === 'ready' && index.through ? scoutingReport(player, state.data, index.through) : undefined, [state, player, index])

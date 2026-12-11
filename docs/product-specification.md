@@ -36,6 +36,8 @@ Preserve source/snapshot meaning, dated identity and traceability. Scoring-input
 
 ## Esports intelligence, competition tracking, and scouting
 
+The [Pro model goals](pro/model-goals.md) define the current ranking and competition scope. The [Ranked model goals](soloq/model-goals.md) govern solo queue. The standalone damage simulator and its web API are retired. Combat calculations below describe possible offline analysis.
+
 ### E-01: team profiles and overview reports
 
 U-02, U-03, U-05, U-13. A team profile identifies competition and region, selected window, observed lineup, record, strength, trend, and freshness. Offer organization, season, and lineup scopes without implicit pooling. Include domestic and international results, opponent strength, history, recent form, champion tendencies, side/pick order, and supported gameplay metrics. Preserve dated lineup changes.

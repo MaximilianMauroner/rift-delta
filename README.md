@@ -1,6 +1,6 @@
 # rift-delta
 
-An independent League of Legends app with team and league rankings, match history, player timelines, tournament forecasts, and a patch-pinned damage lab. See the [product purpose](docs/product.md) and [product specification](docs/product-specification.md) for plans beyond the features available today.
+An independent League of Legends app with team and league rankings, match history, player timelines, tournament forecasts, and ranked champion and build analysis. See the [product purpose](docs/product.md) and [product specification](docs/product-specification.md) for plans beyond the features available today.
 
 [Live site](https://lol.lab4code.com/) · [Source](https://github.com/MaximilianMauroner/rift-delta)
 
@@ -40,13 +40,11 @@ pnpm data:crunch
 
 Review the resulting changes to `data/raw/manifest.json` for source provenance. Set `VITE_RANKING_DATA_URL` to use an external browser manifest. With no input arguments, `pnpm data:build` generates an explicit no-data payload.
 
-## Use the DPS lab
+## Open the private Coach pages
 
-Open `/lab`. Set fresh local `PROTOTYPE_ACCESS_PASSWORD` and `PROTOTYPE_SESSION_SECRET` values in the server environment. Leave `DATABASE_URL` unset for fixture mode. Both the rankings and the lab run with `pnpm dev` or `pnpm build && pnpm start`.
+Set fresh local `PROTOTYPE_ACCESS_PASSWORD` and `PROTOTYPE_SESSION_SECRET` values in the server environment. Start the app with `pnpm dev` and open `/builds`. After login, the app returns to the requested page.
 
-See the [DPS command and setup guide](scripts/dps/README.md) for live data, private archive variables and reverse proxy requirements, and [source attribution and evidence](docs/dps-source.md) for interpretation of calculations.
-
-Run `pnpm test:dps` for the lab tests.
+See the [setup guide](scripts/dps/README.md) for private archives and reverse proxy settings. Run `pnpm test:dps` to check the ranked analytics and access controls.
 
 ## Look up a champion pool (local only)
 

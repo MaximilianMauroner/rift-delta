@@ -32,9 +32,6 @@ import {
   REQUIRED_FALSIFICATION_GATES,
   type BuildEvidenceArtifact as PublishedBuildEvidenceArtifact,
 } from "../../src/domains/dps/evidence-contract.ts";
-import { fixtureTargets } from "../../src/domains/dps/fixtures.ts";
-import { compareAcrossSamples } from "../../src/domains/dps/simulator.ts";
-import type { Build, SimulationInput, Target } from "../../src/domains/dps/types.ts";
 
 export const BUILD_EVIDENCE_SCHEMA_VERSION = "rift-delta-build-evidence-v1";
 export const NON_CAUSAL_DISCLAIMER = "Absence of alerts does not prove causality.";
@@ -46,12 +43,9 @@ export const DEFAULT_PARITY_GOLD_BAND = 500;
 export const DEFAULT_PLANTED_TAU = 0.04;
 export const DEFAULT_COST_DELAY_GOLD = 400;
 export const DEFAULT_PERMUTATIONS = 24;
-export const SIMULATOR_UNSUPPORTED_REASON = "Mechanistic simulator currently models Yunara only";
-export const SIMULATOR_COMPARISON_LABEL = "mechanistic-vs-observed-comparison" as const;
 
 const Z95 = 1.95996398454;
 const MINUTE_MS = 60_000;
-const YUNARA_CORE_ITEMS = [3032, 3006, 3085];
 const SLOT_INDEX: Record<string, number> = {
   first: 1,
   second: 2,
@@ -68,20 +62,11 @@ const PAIRWISE_ARM_EXCLUSIONS: Record<Exclude<TreatmentArm, "A" | "B">, string> 
 const BLUE_TEAM = 100;
 const RED_TEAM = 200;
 const LOBBY_RANK_HEADCOUNT = 10;
-const DEFAULT_YUNARA_BASE: Omit<SimulationInput, "build" | "target"> = {
-  level: 13,
-  ranks: { q: 5, w: 3, e: 1, r: 2 },
-  durationSeconds: 5,
-  actions: ["R", "Q", "W", "AA", "AA"],
-  continueAutos: true,
-};
-
 export type BuildEvidenceStatus = "published" | "insufficient-evidence" | "failed-falsification";
 export type MethodBadge =
   | "observed-association"
   | "overlap-weighted-ato"
-  | "patch-shock-validated"
-  | "mechanistic-simulation";
+  | "patch-shock-validated";
 export type FalsificationGateStatus = "passed" | "failed" | "unavailable";
 export type TrustSeverity = "warning" | "blocker";
 
@@ -167,18 +152,8 @@ export interface EvaluateBuildOptions extends AtoOptions {
   datasetSchemaVersion?: string;
   evaluatedAt?: string;
   patch?: string;
-  simulator?: SimulatorComparisonOptions;
   evaluationSample?: "test" | "pooled-in-patch";
   pooledInPatchEvaluation?: boolean;
-}
-
-export interface SimulatorComparisonOptions {
-  base?: Omit<SimulationInput, "build" | "target">;
-  defaultBuild?: Build;
-  candidateBuild?: Build;
-  targets?: Target[];
-  metric?: "damage" | "ttk";
-  obsDelta?: number;
 }
 
 export interface PublishBuildEvidenceOptions extends EvaluateBuildOptions {
@@ -252,22 +227,6 @@ export interface BuildEstimate {
   rawDiff: number;
 }
 
-export type SimulatorComparisonSummary =
-  | { status: "unsupported"; reason: string }
-  | { status: "unavailable"; reason: string }
-  | {
-      status: "compared";
-      label: typeof SIMULATOR_COMPARISON_LABEL;
-      obsDelta: number;
-      obsDeltaUnit: "win-probability-delta";
-      simPredictedDelta: number;
-      simPredictedDeltaUnit: "relative-damage-delta" | "relative-ttk-delta";
-      metric: "damage" | "ttk";
-      count: number;
-      medianRelativeDelta: number;
-      buildAWinRate: number;
-    };
-
 export interface BuildEvidenceProvenance {
   patch: string;
   samplingRegime: string;
@@ -290,7 +249,6 @@ export interface BuildEvidenceArtifact {
   trustFlags: EpistemicTrustFlag[];
   nonCausalDisclaimer: typeof NON_CAUSAL_DISCLAIMER;
   survivalScaling: SurvivalScalingPoint[];
-  simulatorComparison: SimulatorComparisonSummary;
   provenance: BuildEvidenceProvenance;
 }
 
@@ -345,14 +303,6 @@ export function evaluateBuildFork(
   const survivalScaling = computeSurvivalScalingCurve(minuteFrames, {
     minutes: options.survivalMinutes,
     parityGoldBand: options.parityGoldBand,
-  });
-  const simulatorComparison = computeYunaraSimulatorSummary(fork, {
-    ...options.simulator,
-    obsDelta: options.simulator?.obsDelta ?? finiteOr(ato.estimate, 0),
-    defaultBuild: options.simulator?.defaultBuild ?? buildFromItem("default-core", fork.defaultCoreItemId),
-    candidateBuild: options.simulator?.candidateBuild ?? buildFromItem("candidate", fork.candidateItemId),
-    targets: options.simulator?.targets ?? fixtureTargets,
-    base: options.simulator?.base ?? DEFAULT_YUNARA_BASE,
   });
 
   const exclusions = tallyExclusions(matched, fork);
@@ -431,7 +381,6 @@ export function evaluateBuildFork(
     trustFlags,
     nonCausalDisclaimer: NON_CAUSAL_DISCLAIMER,
     survivalScaling,
-    simulatorComparison,
     provenance: {
       patch: options.patch ?? fork.frozenFromPatch,
       samplingRegime: options.samplingRegime ?? "supplied-checkpoints",
@@ -769,45 +718,6 @@ export function computeSurvivalScalingCurve(
       survivalContextualized: true,
     };
   });
-}
-
-export function computeYunaraSimulatorSummary(
-  fork: Pick<ForkSpec, "championId" | "championName" | "defaultCoreItemId" | "candidateItemId">,
-  options: SimulatorComparisonOptions = {},
-): SimulatorComparisonSummary {
-  if (!isYunaraChampion(fork)) {
-    return { status: "unsupported", reason: SIMULATOR_UNSUPPORTED_REASON };
-  }
-  const targets = options.targets ?? [];
-  const defaultBuild = options.defaultBuild ?? buildFromItem("default-core", fork.defaultCoreItemId);
-  const candidateBuild = options.candidateBuild ?? buildFromItem("candidate", fork.candidateItemId);
-  if (targets.length === 0) {
-    return { status: "unavailable", reason: "Simulator targets were not supplied" };
-  }
-  const metric = options.metric ?? "damage";
-  const comparison = compareAcrossSamples(
-    options.base ?? DEFAULT_YUNARA_BASE,
-    candidateBuild,
-    defaultBuild,
-    targets,
-    { metric, includeEvents: false },
-  );
-  const obsDelta = options.obsDelta ?? 0;
-  // obsDelta is a win-probability delta; simPredictedDelta is a relative damage/TTK delta.
-  // The units differ, so they are reported side by side and never subtracted.
-  const simPredictedDelta = comparison.medianRelativeDelta / 100;
-  return {
-    status: "compared",
-    label: SIMULATOR_COMPARISON_LABEL,
-    obsDelta,
-    obsDeltaUnit: "win-probability-delta",
-    simPredictedDelta,
-    simPredictedDeltaUnit: metric === "ttk" ? "relative-ttk-delta" : "relative-damage-delta",
-    metric,
-    count: comparison.count,
-    medianRelativeDelta: comparison.medianRelativeDelta,
-    buildAWinRate: comparison.buildAWinRate,
-  };
 }
 
 export function fingerprintArtifact(artifact: BuildEvidenceArtifact): string {
@@ -1240,11 +1150,6 @@ function clusteredMean(rows: Array<{ matchId: string; y: number }>): { mean: num
     : (g / (g - 1)) * [...groups.values()].reduce((meat, sum) => meat + sum * sum, 0) / (n * n);
   const se = Math.sqrt(Math.max(0, clustered));
   return { mean, se, ci95: [mean - Z95 * se, mean + Z95 * se] };
-}
-
-function buildFromItem(name: string, itemId: number): Build {
-  const itemIds = YUNARA_CORE_ITEMS.includes(itemId) ? [itemId] : [...YUNARA_CORE_ITEMS, itemId];
-  return { name, itemIds };
 }
 
 function normalizeRole(value: string): string {

@@ -1,11 +1,9 @@
+import { reportEditionPattern, splitEdition } from '../../../../shared/competition.ts'
 import type { PublicArtifactFamily } from '../published/writePlan.ts'
 import type { MatchRecord, TeamProfile } from '../../types.ts'
 import { teamIdFor } from '../published/schema.ts'
 import { tournamentInstanceForEvent } from '../evidence/internationalTournaments.ts'
 import { isResultOnlyGapFill } from '../evidence/communitySources.ts'
-import { buildRankingModel } from '../replay/model.ts'
-import { eventWeightContextForMatches } from '../replay/eventWeighting.ts'
-import { buildPlayerStatsPower } from '../players/playerStatsPower.ts'
 import {
   createPlayerPerformanceAccumulator,
   playerPerformanceMetricKeys,
@@ -33,22 +31,23 @@ export type TournamentReportInput = {
   teams: Record<string, TeamProfile>
 }
 
-function isWorldsReportMatch(match: MatchRecord) {
-  return (
-    tournamentInstanceForEvent(match.event, match.season)?.family ===
-      'worlds' &&
-    match.tier !== 'qualifier' &&
-    !/\b(?:qualifiers?|regional finals?|road to)\b/i.test(
-      `${match.event} ${match.phase}`,
-    )
-  )
+function reportIdentity(match: MatchRecord) {
+  if (match.tier === 'qualifier' || /\b(?:qualifiers?|regional finals?|road to)\b/i.test(`${match.event} ${match.phase}`)) return
+  const international = tournamentInstanceForEvent(match.event, match.season)
+  if (international) return international
+  if (!match.league || match.region === 'International') return
+  const id = splitEdition(match.league, match.season, match.event)
+  if (!id) return
+  const split = id.split(':')[2]!.replace('-', ' ')
+  const label = `${match.league} ${match.season} ${split[0]!.toUpperCase()}${split.slice(1)}`
+  return { id, label, season: String(match.season) }
 }
 
 export function retainTournamentReportInput(
   matches: readonly MatchRecord[],
   teams: Record<string, TeamProfile>,
 ): TournamentReportInput {
-  const retained = matches.filter(isWorldsReportMatch)
+  const retained = matches.filter(reportIdentity)
   const names = new Set(retained.flatMap((match) => [match.teamA, match.teamB]))
   return {
     matches: retained,
@@ -59,8 +58,8 @@ export function retainTournamentReportInput(
 }
 
 function tournamentReportShardPath(id: string) {
-  if (!/^worlds:\d{4}$/.test(id)) throw new Error('Invalid report edition')
-  return `${TOURNAMENT_REPORT_SHARD_DIR}/${id.replace(':', '-')}.json`
+  if (!reportEditionPattern.test(id)) throw new Error('Invalid report edition')
+  return `${TOURNAMENT_REPORT_SHARD_DIR}/${id.replaceAll(':', '-')}.json`
 }
 
 type ReportBuildInput = {
@@ -77,8 +76,10 @@ export function buildTournamentReports(
   urlForPath: (path: string) => string,
 ) {
   const byEdition = new Map<string, MatchRecord[]>()
-  for (const match of input.observed.matches.filter(isWorldsReportMatch)) {
-    const id = tournamentInstanceForEvent(match.event, match.season)!.id
+  const ratedIds = new Set(input.ratedMatches.map(match => match.id))
+  for (const match of input.observed.matches) {
+    const id = reportIdentity(match)?.id
+    if (!id) continue
     const games = byEdition.get(id) ?? []
     games.push(match)
     byEdition.set(id, games)
@@ -103,28 +104,9 @@ export function buildTournamentReports(
     )
     if (new Set(matches.map((match) => match.id)).size !== matches.length)
       throw new Error('Duplicate tournament report game')
-    const identity = tournamentInstanceForEvent(
-      matches[0]!.event,
-      matches[0]!.season,
-    )!
+    const identity = reportIdentity(matches[0]!)!
     const since = matches[0]!.date
     const through = matches.at(-1)!.date
-    const leagueEvidence = input.ratedMatches.filter(
-      (match) => match.date <= through,
-    )
-    const leagueRatings = new Map(
-      buildRankingModel(leagueEvidence, input.ratedTeams).leagues.map(
-        (league) => [league.league, league.score],
-      ),
-    )
-    const scores = buildPlayerStatsPower(
-      matches,
-      {
-        teams: input.observed.teams,
-        eventWeightContext: eventWeightContextForMatches(matches),
-      },
-      leagueRatings,
-    )
     const teams = observedTeams(matches, input.observed.teams)
     const scoreTeams = new Map<string, Set<string>>()
     for (const team of teams)
@@ -139,10 +121,7 @@ export function buildTournamentReports(
         player.scoreTeamIds = [
           ...scoreTeams.get(`${player.playerId}|${player.role}`)!,
         ].sort(compareCodeUnits)
-        player.statsPower =
-          scores.get(player.playerId)?.get(player.role) ?? null
       }
-    const ratedIds = new Set(input.ratedMatches.map((match) => match.id))
     const rated = matches.filter((match) => ratedIds.has(match.id))
     const players = teams.flatMap((team) => team.participants)
     const teamIds = new Map(teams.map((team) => [team.name, team.id]))
@@ -162,9 +141,7 @@ export function buildTournamentReports(
           rated.flatMap((match) => [match.teamA, match.teamB]),
         ).size,
         participants: players.length,
-        scoredParticipants: players.filter(
-          (player) => player.statsPower && !player.statsPower.priorOnly,
-        ).length,
+        scoredParticipants: 0,
         since,
         through,
         officialCompletion: 'unknown',
@@ -173,9 +150,8 @@ export function buildTournamentReports(
         dataMode: input.dataMode,
         inputDigest: stableDigest({
           matches,
-          teams: input.observed.teams,
-          leagueEvidence,
-          ratedTeams: input.ratedTeams,
+          teams: teams.map(team => input.observed.teams[team.name]),
+          rated: rated.map(match => match.id),
         }),
         providers: [
           ...new Set(matches.map((match) => match.sourceProvider ?? 'unknown')),
@@ -184,14 +160,7 @@ export function buildTournamentReports(
           ...new Set(matches.flatMap((match) => match.sourceFileName ?? [])),
         ].sort(compareCodeUnits),
       },
-      method: {
-        version: 'event-stats-power-v1',
-        scoreVersion: 'stats-power-v3',
-        scoreScope: 'event-player-role',
-        priorGames: 20,
-        halfLifeDays: 90,
-        leagueEvidenceThrough: through,
-      },
+      method: { version: 'observed-games-v1' },
       teams,
       games: matches.map((match) => reportMatch(match, teamIds)),
     }
@@ -207,6 +176,7 @@ export function buildTournamentReports(
       url: urlForPath(path),
     })
   }
+  index.tournaments.sort((a, b) => compareCodeUnits(b.coverage.through, a.coverage.through))
   return { index, shards }
 }
 

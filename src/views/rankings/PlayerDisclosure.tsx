@@ -3,7 +3,7 @@ import { Badge } from '../../components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { POWER_COMPONENT_LABELS } from '../../domains/rankings/read'
 import type { CompactPlayer, PublicCurrentLineup, RankingSummaryStanding } from '../../domains/rankings/types'
-import { formatDate, formatDecimal, formatNumber, formatRating } from '../../shared/display'
+import { formatDate, formatNumber, formatRating } from '../../shared/display'
 import { cn } from '../../shared/utils'
 import { clampNumber, formatRatingMovement, formatUncertaintyBand, movementTone } from './boardFormat'
 import { componentLedgerRowClassName, detailCardClassName, emptyPlayerRankCardClassName, playerRankCardHeadClassName } from './detailStyles'
@@ -28,11 +28,11 @@ export function PlayerRankingCard({
   if (players.length === 0) {
     if (loadState.status === 'loading') {
       return (
-        <aside className={emptyPlayerRankCardClassName} aria-label={`${team.team} player rankings`}>
+        <aside className={emptyPlayerRankCardClassName} aria-label={`${team.team} player stats`}>
           <div className={playerRankCardHeadClassName}>
             <div>
               <h3>
-                Player Rankings
+                Player stats
                 <CountBadge>Loading</CountBadge>
               </h3>
               <p>Loading players.</p>
@@ -45,9 +45,9 @@ export function PlayerRankingCard({
 
     if (loadState.status === 'idle') {
       return (
-        <aside className={emptyPlayerRankCardClassName} aria-label={`${team.team} player rankings`}>
+        <aside className={emptyPlayerRankCardClassName} aria-label={`${team.team} player stats`}>
           <div className={playerRankCardHeadClassName}>
-            <h3>Player Rankings</h3>
+            <h3>Player stats</h3>
           </div>
         </aside>
       )
@@ -55,11 +55,11 @@ export function PlayerRankingCard({
 
     if (loadState.status === 'missing' || loadState.status === 'error') {
       return (
-        <aside className={emptyPlayerRankCardClassName} aria-label={`${team.team} player rankings`}>
+        <aside className={emptyPlayerRankCardClassName} aria-label={`${team.team} player stats`}>
           <div className={playerRankCardHeadClassName}>
             <div>
               <h3>
-                Player Rankings
+                Player stats
                 <CountBadge>Unavailable</CountBadge>
               </h3>
               <p>{loadState.message}</p>
@@ -70,14 +70,14 @@ export function PlayerRankingCard({
     }
 
     return (
-      <aside className={emptyPlayerRankCardClassName} aria-label={`${team.team} player rankings`}>
+      <aside className={emptyPlayerRankCardClassName} aria-label={`${team.team} player stats`}>
         <div className={playerRankCardHeadClassName}>
           <div>
             <h3>
-              Player Rankings
-              <CountBadge>No ranked players</CountBadge>
+              Player stats
+              <CountBadge>No players</CountBadge>
             </h3>
-            <p>No ranked player data in {playerScopeLabel}.</p>
+            <p>No player data in {playerScopeLabel}.</p>
           </div>
         </div>
       </aside>
@@ -88,12 +88,11 @@ export function PlayerRankingCard({
     <div className={detailCardClassName}>
       <div className={playerRankCardHeadClassName}>
         <div>
-          <h3>Player Rankings</h3>
-          <p>Ranked career rows in {playerScopeLabel}.</p>
+          <h3>Player stats</h3>
+          <p>Recorded appearances in {playerScopeLabel}.</p>
           {currentLineup ? (
             <small>
               Roster evidence from {formatDate(currentLineup.observedAt)}{currentLineup.observedEvent ? ` at ${currentLineup.observedEvent}` : ''}.
-              {' '}Observed players can have too few games to qualify for rankings.
             </small>
           ) : null}
           {currentLineup?.missingRoles.length ? <small>Missing roles: {currentLineup.missingRoles.join(', ')}</small> : null}
@@ -104,32 +103,26 @@ export function PlayerRankingCard({
         <Table containerClassName="player-rank-table mt-4 max-h-[360px] overflow-auto rounded-md border border-line max-sm:max-h-none max-sm:overflow-visible [&_.right]:text-right [&_.ent_b]:block [&_.ent_b]:overflow-hidden [&_.ent_b]:text-ellipsis [&_.ent_b]:whitespace-nowrap [&_.ent_small]:block [&_.ent_small]:overflow-hidden [&_.ent_small]:text-ellipsis [&_.ent_small]:whitespace-nowrap [&_table]:w-full [&_table]:table-fixed [&_table]:border-collapse [&_table]:max-sm:block [&_tbody]:max-sm:block [&_td]:border-b [&_td]:border-line [&_td]:px-2 [&_td]:py-2.5 [&_td]:text-left [&_td]:align-middle [&_td]:text-sm [&_th]:sticky [&_th]:top-0 [&_th]:z-[1] [&_th]:border-b [&_th]:border-line [&_th]:bg-[var(--detail-surface-3,var(--line))] [&_th]:py-2.5 [&_tr:last-child_td]:border-b-0">
           <TableHeader>
             <TableRow>
-              <TableHead>Rank</TableHead>
               <TableHead>Player</TableHead>
               <TableHead>Role</TableHead>
-              <TableHead className="text-right">Rating</TableHead>
               <TableHead className="text-right" title="Team games">Games</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {players.map((player) => (
               <TableRow key={player.id} className="hover:bg-transparent">
-                <TableCell className={cn('font-semibold text-muted tabular-nums', player.rank <= 3 && 'text-text')}>#{player.rank}</TableCell>
                 <TableCell>
                   <div className="flex flex-col gap-px [&_b]:font-semibold [&_b]:text-text [&_small]:text-xs [&_small]:text-muted">
                     <b>{player.name}</b>
                     <small>
                       {observedLineupIds.has(player.playerId ?? player.id)
                         ? 'Last observed starter'
-                        : 'Historical affiliation'} · impact ×{formatDecimal(player.impactMultiplier)}
+                        : 'Historical affiliation'}
                     </small>
                   </div>
                 </TableCell>
                 <TableCell>
                   <Badge variant="secondary" className="whitespace-nowrap text-xs">{player.role}</Badge>
-                </TableCell>
-                <TableCell className="right">
-                  <b className="text-sm font-semibold">{formatRating(player.rating)}</b>
                 </TableCell>
                 <TableCell className="right">{formatTeamGames(player)}</TableCell>
               </TableRow>

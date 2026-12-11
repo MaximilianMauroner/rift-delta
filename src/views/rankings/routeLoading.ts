@@ -17,7 +17,6 @@ const loadProfilesView = () => import('../style/StyleProfileRoute').then((module
 
 const loadScoutingView = () => import('../scouting/ScoutingRoute').then((module) => ({ default: module.ScoutingRoute }))
 
-const loadBuildsView = () => import('../builds/BuildsRoute').then((module) => ({ default: module.BuildsRoute }))
 
 const loadScalingView = () => import('../scaling/ScalingRoute').then((module) => ({ default: module.ScalingRoute }))
 const loadChampionsView = () => import('../champions/ChampionsRoute').then((module) => ({ default: module.ChampionsRoute }))
@@ -36,7 +35,6 @@ export const StyleProfileRoute = lazy(loadProfilesView)
 
 export const ScoutingRoute = lazy(loadScoutingView)
 
-export const BuildsRoute = lazy(loadBuildsView)
 
 export const ScalingRoute = lazy(loadScalingView)
 export const ChampionsRoute = lazy(loadChampionsView)
@@ -52,10 +50,10 @@ const VIEW_LOADERS = {
   players: loadPlayersView,
   profiles: loadProfilesView,
   scouting: loadScoutingView,
-  builds: loadBuildsView,
+  methodology: loadScalingView,
   scaling: loadScalingView,
   champions: loadChampionsView,
-  pool: loadPoolView,
+  profile: loadPoolView,
   regions: loadRegionsView,
   matches: loadMatchesView,
   tournaments: loadTournamentsView,

@@ -253,12 +253,6 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         }
     };
-    if options.0.contains_key("riotGpr")
-        || options.enabled("skipRiotGpr")
-        || options.0.contains_key("riotGprOutput")
-    {
-        warnings.push("Riot GPR is not part of the local data-source manifest. Use pnpm run fetch:riot-gpr explicitly for manual benchmark snapshots.".into());
-    }
     if oracle.files.is_empty() {
         warnings.push("No Oracle CSVs were downloaded. Leaguepedia remains available as the backup/gap-fill source if its download succeeded.".into());
     }

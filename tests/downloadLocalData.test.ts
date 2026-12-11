@@ -38,8 +38,6 @@ test('local data download manifest records Oracle primary and Leaguepedia backup
       'false',
       '--lolesports',
       'false',
-      '--riot-gpr',
-      'false',
     ])
 
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
@@ -52,8 +50,6 @@ test('local data download manifest records Oracle primary and Leaguepedia backup
     assert.equal(manifest.files.oracleCsv.length, 1)
     assert.deepEqual(manifest.files.leaguepediaJson, [])
     assert.deepEqual(manifest.files.lolEsportsJson, [])
-    assert.equal('riotGprJson' in manifest.files, false)
-    assert.equal('riotGpr' in manifest.sources, false)
     assert.match(await readFile(manifest.files.oracleCsv[0], 'utf8'), /oe-test/)
   } finally {
     await new Promise<void>((resolve, reject) => {
@@ -95,8 +91,6 @@ test('LoL Esports reference download failure is warning-only unless required', a
       '0',
       '--lolesports-detail-limit',
       '0',
-      '--riot-gpr',
-      'false',
     ])
 
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
@@ -119,8 +113,6 @@ test('LoL Esports reference download failure is warning-only unless required', a
         lolesportsBaseUrl,
         '--lolesports-required',
         'true',
-        '--riot-gpr',
-        'false',
       ]),
       /LoL Esports schedule reference download is required but failed/,
     )
@@ -178,8 +170,6 @@ test('Oracle HTML quota failure still allows Leaguepedia fallback download', asy
       '--leaguepedia-base-url',
       `http://127.0.0.1:${port}/wiki/Special:CargoExport`,
       '--lolesports',
-      'false',
-      '--riot-gpr',
       'false',
     ])
 

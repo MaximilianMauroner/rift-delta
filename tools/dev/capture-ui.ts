@@ -70,19 +70,19 @@ const routes: Route[] = [
     },
   },
   {
-    id: 'lab-login',
+    id: 'login',
     open: async (page, base) => {
       await page.context().clearCookies()
-      await page.goto(`${base}/lab/login`)
+      await page.goto(`${base}/login`)
     },
   },
   {
-    id: 'lab',
+    id: 'champions',
     open: async (page, base) => {
-      await page.goto(`${base}/lab/login`)
+      await page.goto(`${base}/login`)
       await page.locator('input[type="password"]').fill(password)
-      await page.getByRole('button', { name: 'ENTER PROTOTYPE' }).click()
-      await page.waitForURL(`${base}/lab`)
+      await page.getByRole('button', { name: 'Enter' }).click()
+      await page.waitForURL(`${base}/champions`)
     },
   },
 ]

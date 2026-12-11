@@ -7,7 +7,7 @@ const at = (pathname: string, hash = '', search = '') => ({ pathname, hash, sear
 
 test('a SoloQ view off its own path moves to the guarded path, keeping search and hash', () => {
   assert.equal(soloqPathRedirect('champions', at('/', '#champions')), '/champions#champions')
-  assert.equal(soloqPathRedirect('scaling', at('/rankings', '#scaling', '?x=1')), '/scaling?x=1#scaling')
+  assert.equal(soloqPathRedirect('scaling', at('/rankings', '#scaling', '?x=1')), '/champions?x=1#scaling')
   assert.equal(soloqPathRedirect('champions', at('/champions', '#champions/Ahri')), null)
   assert.equal(soloqPathRedirect('scaling', at('/champions/', '#scaling')), null)
   assert.equal(soloqPathRedirect('rankings', at('/', '#rankings')), null)
@@ -15,9 +15,9 @@ test('a SoloQ view off its own path moves to the guarded path, keeping search an
 
 test('login returns only to a path on this site', () => {
   assert.equal(loginDestination('?next=/champions'), '/champions')
-  assert.equal(loginDestination(''), '/lab')
+  assert.equal(loginDestination(''), '/champions')
   for (const next of ['//evil.example', 'https://evil.example', '/\\evil.example']) {
-    assert.equal(loginDestination(`?next=${encodeURIComponent(next)}`), '/lab')
+    assert.equal(loginDestination(`?next=${encodeURIComponent(next)}`), '/champions')
   }
-  assert.equal(loginDestination('?next=/%2Fevil.example'), '/lab')
+  assert.equal(loginDestination('?next=/%2Fevil.example'), '/champions')
 })

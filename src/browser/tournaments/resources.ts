@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ConditionalPowerResultLedger } from '../../domains/tournaments/forecast'
 import { emptyForecastLedger, type ForecastBasis, type ForecastLedger } from '../../domains/tournaments/forecast'
 import { isTournamentFeed, type TournamentFeed } from '../../domains/tournaments/read'
 import { hashParam } from '../navigation'
@@ -11,7 +10,7 @@ import { loadTournamentForecastArtifacts, loadTournamentForecastLedger } from '.
 type FeedHealth = { checkedAt: string; complete: boolean; warnings: string[] }
 type FeedState = { status: 'loading' } | { status: 'ready'; feed: TournamentFeed; health: FeedHealth | null; healthPending: boolean; error?: string } | { status: 'error'; message: string }
 export const REFRESH_MS = 60_000
-export type ForecastArtifacts = { basis: ForecastBasis | null; ledger: ForecastLedger; powerPreviews?: ConditionalPowerResultLedger | null; reason?: string; ledgerWarning?: string }
+export type ForecastArtifacts = { basis: ForecastBasis | null; ledger: ForecastLedger; reason?: string; ledgerWarning?: string }
 
 
 export function useTournamentResources(view: string | undefined) {

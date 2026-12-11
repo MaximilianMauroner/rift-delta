@@ -37,33 +37,42 @@ afterAll(async () => {
   await new Promise<void>((done) => server.close(() => done()))
 })
 
-test('all DPS data endpoints require a session before request parsing', async () => {
-  for (const path of ['cohort', 'progression', 'simulate']) {
-    const response = await fetch(`${base}/api/dps/${path}`, { method: 'POST', body: '{' })
-    expect(response.status).toBe(401)
-    expect(response.headers.get('cache-control')).toBe('private, no-store')
-    expect(await response.json()).toEqual({ error: 'Prototype authentication required.' })
-  }
-})
-
-test('missing, altered, and expired cookies cannot open the lab', async () => {
-  const expired = await createSessionToken(Date.now() - 9 * 60 * 60 * 1000)
-  for (const token of ['', 'invalid', expired]) {
-    const response = await fetch(`${base}/lab`, { redirect: 'manual', headers: { cookie: `${SESSION_COOKIE}=${token}` } })
-    expect(response.status).toBe(302)
-    expect(response.headers.get('location')).toBe('/lab/login?next=/lab')
-  }
-})
-
-test('SoloQ pages share the lab password and return to the page after login', async () => {
-  for (const path of ['/champions', '/scaling/', '/builds', '/pool']) {
+test('old Lab links redirect to Champions and the simulator endpoints are gone', async () => {
+  const cookie = `${SESSION_COOKIE}=${await createSessionToken()}`
+  for (const path of ['/lab', '/lab/', '/lab/login', '/builds']) {
     const response = await fetch(`${base}${path}`, { redirect: 'manual' })
     expect(response.status).toBe(302)
-    expect(response.headers.get('location')).toBe(`/lab/login?next=${path.replace(/\/$/, '')}`)
+    expect(response.headers.get('location')).toBe('/champions')
+  }
+  for (const path of ['cohort', 'progression', 'simulate']) {
+    for (const session of ['', cookie]) {
+      const response = await fetch(`${base}/api/dps/${path}`, {
+        method: path === 'progression' ? 'GET' : 'POST',
+        headers: { cookie: session },
+      })
+      expect(response.status).toBe(404)
+    }
+  }
+})
+
+test('missing, altered, and expired cookies cannot open Champions', async () => {
+  const expired = await createSessionToken(Date.now() - 9 * 60 * 60 * 1000)
+  for (const token of ['', 'invalid', expired]) {
+    const response = await fetch(`${base}/champions`, { redirect: 'manual', headers: { cookie: `${SESSION_COOKIE}=${token}` } })
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe('/login?next=/champions')
+  }
+})
+
+test('SoloQ pages return to the requested page after login', async () => {
+  for (const path of ['/champions', '/methodology/', '/profile']) {
+    const response = await fetch(`${base}${path}`, { redirect: 'manual' })
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe(`/login?next=${path.replace(/\/$/, '')}`)
     expect(response.headers.get('cache-control')).toBe('private, no-store')
   }
   const cookie = `${SESSION_COOKIE}=${await createSessionToken()}`
-  for (const path of ['/champions', '/scaling']) {
+  for (const path of ['/champions', '/methodology', '/profile']) {
     expect((await fetch(`${base}${path}`, { redirect: 'manual', headers: { cookie } })).status).toBe(404)
   }
 })
@@ -96,14 +105,14 @@ test('login sets the retained HttpOnly cookie and logout expires it', async () =
   expect(logout.headers.get('set-cookie')).toContain('Max-Age=0')
 })
 
-test('missing lab credentials report unavailable without locking out a later login', async () => {
+test('missing credentials report unavailable without locking out a later login', async () => {
   const secret = process.env.PROTOTYPE_SESSION_SECRET
   try {
     delete process.env.PROTOTYPE_ACCESS_PASSWORD
     for (let attempt = 0; attempt < 5; attempt++) {
       const response = await fetch(`${base}/api/dps/auth/login`, { method: 'POST', body: JSON.stringify({ password }) })
       expect(response.status).toBe(503)
-      expect(await response.json()).toEqual({ error: 'Lab sign-in is not configured.' })
+      expect(await response.json()).toEqual({ error: 'Coach sign-in is not configured.' })
     }
     process.env.PROTOTYPE_ACCESS_PASSWORD = password
     delete process.env.PROTOTYPE_SESSION_SECRET
@@ -125,7 +134,7 @@ test('body limits apply to streamed requests without content-length', async () =
     body: new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode('x'.repeat(40_000))); controller.close() } }),
     duplex: 'half' as const,
   }
-  const response = await fetch(`${base}/api/dps/cohort`, init)
+  const response = await fetch(`${base}/api/dps/auth/login`, init)
   expect(response.status).toBe(413)
 })
 
@@ -190,9 +199,9 @@ test('trusted proxy clients have separate limits and cannot spoof an earlier add
   }
 })
 
-test('private pages and API errors retain the DPS security headers', async () => {
+test('private pages and API errors retain the security headers', async () => {
   const token = await createSessionToken()
-  for (const path of ['/lab', '/lab/login', '/api/dps/cohort']) {
+  for (const path of ['/champions', '/login', '/api/dps/auth/login']) {
     for (const session of ['', token]) {
       const headers: Record<string, string> = session ? { cookie: `${SESSION_COOKIE}=${session}` } : {}
       const response = await fetch(`${base}${path}`, { redirect: 'manual', headers })

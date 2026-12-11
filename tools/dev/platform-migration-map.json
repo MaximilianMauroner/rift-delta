@@ -379,25 +379,6 @@
     "new": "scripts/rankings/source-input.ts"
   },
   {
-    "old": "src/lib/conditionalPowerResultReceiptBuilder.ts",
-    "new": "scripts/tournaments/conditionalPowerResultReceiptBuilder.ts"
-  },
-  {
-    "old": "src/lib/conditionalPowerReplay.ts",
-    "new": "src/domains/rankings/internal/scenarios/conditionalPowerReplay.ts",
-    "entry": "src/domains/rankings/build.ts"
-  },
-  {
-    "old": "src/lib/conditionalPowerReplayBasis.ts",
-    "new": "src/domains/rankings/internal/scenarios/conditionalPowerReplayBasis.ts",
-    "entry": "src/domains/rankings/build.ts"
-  },
-  {
-    "old": "src/lib/conditionalPowerResultComponent.ts",
-    "new": "src/domains/rankings/internal/scenarios/conditionalPowerResultComponent.ts",
-    "entry": "src/domains/rankings/build.ts"
-  },
-  {
     "old": "src/lib/tournamentFeed.ts",
     "new": "src/domains/tournaments/internal/tournamentFeed.ts",
     "entry": "src/domains/tournaments/read.ts"
@@ -451,16 +432,6 @@
     "old": "src/lib/worldsSimulation.ts",
     "new": "src/domains/tournaments/internal/worldsSimulation.ts",
     "entry": "src/domains/tournaments/simulation.ts"
-  },
-  {
-    "old": "src/lib/conditionalPowerPreview.ts",
-    "new": "src/domains/tournaments/internal/conditionalPowerPreview.ts",
-    "entry": "src/domains/tournaments/forecast.ts"
-  },
-  {
-    "old": "src/lib/conditionalPowerResultReceipts.ts",
-    "new": "src/domains/tournaments/internal/conditionalPowerResultReceipts.ts",
-    "entry": "src/domains/tournaments/forecast.ts"
   },
   {
     "old": "src/lib/publicArtifacts/archive.d.mts",
@@ -633,10 +604,6 @@
   {
     "old": "src/views/RegionsView.tsx",
     "new": "src/views/regions/RegionsView.tsx"
-  },
-  {
-    "old": "src/components/ConditionalPowerPreview.tsx",
-    "new": "src/views/tournaments/ConditionalPowerPreview.tsx"
   },
   {
     "old": "src/components/SwissPreview.tsx",

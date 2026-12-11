@@ -34,7 +34,6 @@ for (const outcome of ['successful cancellation', 'rejected cancellation', 'erro
   for (const scenario of [
     { name: 'Leaguepedia CSV', script: 'fetch-leaguepedia.mjs', flags: ['--output', 'leaguepedia.json'] },
     { name: 'LoL Esports schedule', script: 'fetch-lolesports-schedule.mjs', flags: ['--output', 'schedule.json'] },
-    { name: 'Riot GPR', script: 'fetch-riot-gpr-snapshot.mjs', flags: ['--output', 'gpr.json'] },
     { name: 'Oracle CSV', script: 'download-local-data.mjs', flags: ['--oracle-csv-url', 'https://fixture.invalid/2026.csv', '--oracle-drive', 'false'] },
     { name: 'Oracle Drive discovery', script: 'download-local-data.mjs', flags: [] },
   ]) {

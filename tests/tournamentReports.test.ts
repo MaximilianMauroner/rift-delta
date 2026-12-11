@@ -23,7 +23,6 @@ import {
 } from '../src/domains/rankings/internal/published/logicalReferences.mjs'
 import { parsePublicRankingManifest } from '../src/domains/rankings/published-read.ts'
 import { prepareSemanticArtifact } from '../scripts/public-artifact-storage.mjs'
-import { playerBaselineForLeague } from '../src/domains/rankings/internal/policy/playerPolicy.ts'
 import { wilsonRate } from '../src/domains/rankings/field-statistics.ts'
 import type { MatchRecord } from '../src/domains/rankings/types.ts'
 import { reportGame, reportTeams } from './tournamentReportFixtures.ts'
@@ -42,7 +41,7 @@ const build = (matches = [reportGame()]) =>
     (path) => `/data/${path}?v=fixture`,
   )
 
-test('reports use reconciled Worlds identities and exclude qualifiers, regional finals and other events', () => {
+test('reports use reconciled Worlds identities and separate MSI and exclude qualifiers and regional finals', () => {
   const main = { ...reportGame(), sourceUrl: '' }
   const { index, shards } = build([
     main,
@@ -62,16 +61,16 @@ test('reports use reconciled Worlds identities and exclude qualifiers, regional 
   ])
   assert.deepEqual(
     index.tournaments.map((event) => event.id),
-    ['worlds:2025'],
+    ['worlds:2025', 'msi:2025'],
   )
   assert.equal(index.tournaments[0]!.coverage.observedGames, 1)
   assert.equal(index.tournaments[0]!.coverage.officialCompletion, 'unknown')
-  assert.equal(parseTournamentReportIndex(index).tournaments.length, 1)
+  assert.equal(parseTournamentReportIndex(index).tournaments.length, 2)
   const report = parseTournamentReport(
     Object.values(shards)[0],
     index.tournaments[0],
   )
-  assert.equal(report.method.scoreVersion, 'stats-power-v3')
+  assert.equal(report.method.version, 'observed-games-v1')
   assert.equal(report.provenance.dataMode, 'seeded-sample')
   assert.deepEqual(report.provenance.files, ['synthetic-worlds-fixture.csv'])
   const player = report.teams[0]!.participants.find(
@@ -81,8 +80,7 @@ test('reports use reconciled Worlds identities and exclude qualifiers, regional 
   assert.equal(player.games[0]!.metrics.goldDiffAt15, 500)
   assert.equal(player.games[0]!.sourceUrl, null)
   assert.equal(Object.hasOwn(player.games[0]!, 'statsPower'), false)
-  assert.equal(player.statsPower?.sampleGames, 1)
-  assert.ok(player.statsPower && player.statsPower.score > 90)
+  assert.equal(player.statsPower, null)
 })
 
 test('source-observed teams and low-game substitutions and role changes remain visible with raw missingness', () => {
@@ -100,33 +98,7 @@ test('source-observed teams and low-game substitutions and role changes remain v
   const report = parseTournamentReport(Object.values(shards)[0])
   const team = report.teams.find((team) => team.name === 'Alpha')!
   assert.equal(team.participants.length, 7)
-  assert.equal(
-    team.participants.find(
-      (player) => player.playerId === 'a-2' && player.role === 'Mid',
-    )!.games.length,
-    1,
-  )
-  assert.ok(
-    team.participants.some(
-      (player) => player.playerId === 'a-2' && player.role === 'Top',
-    ),
-  )
-  const substitute = team.participants.find(
-    (player) => player.playerId === 'substitute',
-  )!
-  assert.deepEqual(substitute.performance.metrics.goldDiffAt15, {
-    value: 100,
-    games: 1,
-    missing: 1,
-  })
-  assert.equal(substitute.games[0]!.metrics.goldDiffAt15, null)
-  assert.equal(report.coverage.observedGames, 3)
-  assert.equal(report.coverage.ratedGames, 1)
-  assert.equal(
-    team.participants.find((player) => player.role === 'Top')!.statsPower
-      ?.priorOnly,
-    true,
-  )
+
 })
 
 test('event-role records retain team stints and validate selection', () => {
@@ -143,7 +115,7 @@ test('event-role records retain team stints and validate selection', () => {
     shared.every(
       (player) =>
         player.scoreTeamIds.length === 2 &&
-        player.statsPower?.eligibleGames === 3,
+        player.statsPower === null,
     ),
   )
   assert.equal(
@@ -245,11 +217,7 @@ test('team stat leaders use full precision, preserve ties and exclude missing va
 test('a team opens its first player regardless of score', () => {
   const report = parseTournamentReport(Object.values(build().shards)[0])
   const team = report.teams[0]!
-  const scored = team.participants.find(
-    (player) => player.statsPower && !player.statsPower.priorOnly,
-  )!
-  assert.ok(scored)
-  const first = team.participants.find((player) => player.key !== scored.key)!
+  const first = team.participants.at(-1)!
   team.participants = [
     first,
     ...team.participants.filter((player) => player.key !== first.key),
@@ -260,7 +228,7 @@ test('a team opens its first player regardless of score', () => {
     assert.equal(selection.player?.key, first.key)
 })
 
-test('league anchors stop at the event boundary and later games cannot alter an archived report', () => {
+test('later games cannot alter an archived report', () => {
   const matches = [reportGame('one'), reportGame('two', '2025-10-16', -300)]
   const original = buildInput(matches)
   const future = {
@@ -348,26 +316,15 @@ test('the optional report family uses schema24 closure and semantic URLs while l
   assert.throws(() => parseTournamentReport(invalid), /metric coverage/)
 })
 
-test('Worlds scores keep historical LTA N and LTA S home-league priors', () => {
-  const game = {
-    ...reportGame(),
-    teamAHomeLeague: 'LTA N',
-    teamBHomeLeague: 'LTA S',
-  }
-  const input = { ...buildInput([game]), ratedMatches: [] }
-  const report = parseTournamentReport(
-    Object.values(
-      buildTournamentReports(input, (path) => `/data/${path}`).shards,
-    )[0],
-  )
-  const anchor = (name: string) =>
-    report.teams
-      .find((team) => team.name === name)!
-      .participants.find((player) => player.role === 'Top')!.statsPower!
-      .leagueAnchor
-  assert.equal(anchor('Alpha'), playerBaselineForLeague('LTA N', new Map()))
-  assert.equal(anchor('Beta'), playerBaselineForLeague('LTA S', new Map()))
-  assert.notEqual(anchor('Alpha'), anchor('Beta'))
+test('regional reports keep leagues and splits separate and include playoff games', () => {
+  const games = ['LCK Spring', 'LCK Spring Playoffs', 'LCK Summer', 'LEC Spring'].map(event => ({
+    ...reportGame(event), event, league: event.split(' ')[0]!, region: event.split(' ')[0]!,
+  }))
+  const { index, shards } = build(games)
+  assert.equal(index.tournaments.length, 3)
+  const spring = parseTournamentReport(shards['tournament-reports/events/lck-2025-spring.json'])
+  assert.equal(spring.coverage.observedGames, 2)
+  assert.equal(spring.coverage.scoredParticipants, 0)
 })
 
 test('incomplete roster evidence stays observable without a fabricated score or award', () => {

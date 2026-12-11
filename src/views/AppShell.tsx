@@ -116,7 +116,7 @@ export function AppNavigation({
   onIntent,
   championRole,
 }: {
-  mode: Mode | 'lab'
+  mode: Mode | 'login'
   scope: string
   onGoHome?: (event: MouseEvent<HTMLAnchorElement>) => void
   search?: string
@@ -133,7 +133,6 @@ export function AppNavigation({
   })
   const section = sectionOf(mode)
   const home = hashForModeAndScope('rankings', scope)
-  const publicHref = usePublicHref(mode)
 
   useEffect(() => {
     if (searchOpen) inputRef.current?.focus()
@@ -174,7 +173,7 @@ export function AppNavigation({
     : section === 'soloq' ? SOLOQ_PAGES.filter((entry) => !entry.devOnly || import.meta.env.DEV).map((entry) => ({ ...entry, href: `/${entry.id}` }))
       : []
   // Profiles and scouting reports are reached from Players and belong to it.
-  const currentPage = mode === 'profiles' || mode === 'scouting' ? 'players' : mode
+  const currentPage = mode === 'profiles' || mode === 'scouting' ? 'players' : mode === 'scaling' ? 'champions' : mode
   const pageLinks = pages.map((entry) => {
     const Icon = entry.icon
     return (
@@ -211,10 +210,9 @@ export function AppNavigation({
         <nav className="bug-sections" aria-label="Sections">
           <a href={publicHref(home)} aria-current={section === 'esports' ? 'true' : undefined} onClick={section === 'esports' ? onGoHome : undefined}>Pro</a>
           <a href="/champions" aria-current={section === 'soloq' ? 'true' : undefined} onPointerEnter={() => intent('champions')} onFocus={() => intent('champions')}>Coach</a>
-          <a href="/lab" aria-current={section === 'lab' ? 'true' : undefined}>Lab</a>
         </nav>
         {pages.length > 0 ? <nav className="bug-pages" aria-label={pagesLabel}>{pageLinks}</nav> : null}
-        {section === 'soloq' && mode !== 'lab' ? <ChampionSearch key={mode} mode={mode} role={championRole} /> : section === 'esports' ? (
+        {section === 'soloq' && mode !== 'login' ? <ChampionSearch key={mode} mode={mode} role={championRole} /> : section === 'esports' ? (
           <div className="bug-find">
             <span className="bug-find-wide">{!searchOpen ? searchControl : null}</span>
             <Button variant="ghost" size="icon" className="bug-find-narrow" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
@@ -227,8 +225,8 @@ export function AppNavigation({
   )
 }
 
-function usePublicHref(mode: Mode | 'lab') {
-  return (hash: string) => (mode === 'lab' || (typeof window !== 'undefined' && window.location.pathname !== '/')) ? `/${hash}` : hash
+function publicHref(hash: string) {
+  return (typeof window !== 'undefined' && window.location.pathname !== '/') ? `/${hash}` : hash
 }
 
 /**
@@ -248,7 +246,6 @@ export function LeagueFilter({
   const query = new URLSearchParams(hash.split('?', 2)[1] ?? '')
   const filterKey = mode === 'matches' ? 'league' : 'region'
   const activeLeague = query.get(filterKey) ?? 'All'
-  const publicHref = usePublicHref(mode)
 
   function leagueHref(league: string) {
     const next = new URLSearchParams(query)

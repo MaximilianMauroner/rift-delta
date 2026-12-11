@@ -2,6 +2,8 @@
 
 rift-delta helps people make decisions about League of Legends through connected evidence. Its four product categories are esports intelligence and scouting, builds and gameplay optimization, personal performance analytics, and a Windows and macOS companion. These are target capabilities and need not ship together. No first commercial audience has been selected. See the [product specification](product-specification.md).
 
+The [Pro goals](pro/model-goals.md) define professional rankings, competition viewers, forecasts, and draft grades. The [Ranked goals](soloq/model-goals.md) define solo queue advice, champion research, and match review.
+
 ## Decisions and workflows
 
 - Esports followers examine rankings, trends, schedules, results, brackets and forecasts where evidence supports them.

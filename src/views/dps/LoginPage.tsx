@@ -1,3 +1,5 @@
+import "../../styles/login.css";
+import { AppNavigation } from "../AppShell";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import { type FormEvent, useState } from "react";
@@ -29,30 +31,33 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="login-shell">
-      <form data-first-answer="lab-login" className="login-card" onSubmit={submit}>
-        <h1>rift-delta private pages</h1>
-        <p>
-          Coach and the DPS lab are private test pages. Enter the access password to open them.
-        </p>
-        <label>
-          <span>Access password</span>
-          <Input
-            autoFocus
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </label>
-        {error && <div className="error">{error}</div>}
-        <Button type="submit" disabled={loading || !password}>
-          {loading ? "Checking…" : "Enter"}
-        </Button>
-        <small>
-          Private tester access. Riot credentials and raw match archives stay server-side.
-        </small>
-      </form>
-    </main>
+    <>
+      <AppNavigation mode="login" scope="all" />
+      <main className="login-shell">
+        <form data-first-answer="login" className="login-card" onSubmit={submit}>
+          <h1>rift-delta private pages</h1>
+          <p>
+            Enter the access password to open Coach.
+          </p>
+          <label>
+            <span>Access password</span>
+            <Input
+              autoFocus
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </label>
+          {error && <div className="error">{error}</div>}
+          <Button type="submit" disabled={loading || !password}>
+            {loading ? "Checking…" : "Enter"}
+          </Button>
+          <small>
+            Private tester access. Riot credentials and raw match archives stay server-side.
+          </small>
+        </form>
+      </main>
+    </>
   );
 }

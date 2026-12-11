@@ -52,15 +52,8 @@ export {
   resolveCompetitionHomeLeagues,
 } from './internal/evidence/teamProfiles.ts'
 export {
-  type ConditionalSeriesOutcome,
-  type PowerPreviewUnavailable,
   type RatingContest,
   type RatingContestStatus,
-  conditionalOutcomeProblem,
   ratingContestStateVersion,
   ratingContestStatus,
-  stableResultAssumptions,
-  stableResultPolicy,
-  unavailablePowerPreview,
 } from './internal/scenarios/contest.ts'
-export { legalConditionalScores } from './internal/scenarios/contest.ts'

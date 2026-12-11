@@ -122,10 +122,6 @@ if (!skipLolEsports) {
   warnings.push('LoL Esports schedule reference download skipped by --lolesports false or --skip-lolesports.')
 }
 
-if (args.riotGpr !== undefined || args.skipRiotGpr === true || args.riotGprOutput !== undefined) {
-  warnings.push('Riot GPR is not part of the local data-source manifest. Use pnpm run fetch:riot-gpr explicitly for manual benchmark snapshots.')
-}
-
 if (oracleCsvPaths.length === 0) {
   warnings.push('No Oracle CSVs were downloaded. Leaguepedia remains available as the backup/gap-fill source if its download succeeded.')
 }
