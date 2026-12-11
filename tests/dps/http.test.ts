@@ -2,7 +2,8 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
-import { handleDpsRequest, loginClientAddress } from '../../scripts/dps/http.ts'
+import { handleDpsRequest, loginClientAddress, SOLOQ_PAGE_PATHS } from '../../scripts/dps/http.ts'
+import { SOLOQ_PAGES } from '../../src/views/shellConfig.ts'
 import { sessionCookie } from '../../scripts/dps/auth/login.ts'
 import { createSessionToken, SESSION_COOKIE } from '../../scripts/dps/auth/session.ts'
 
@@ -52,6 +53,37 @@ test('missing, altered, and expired cookies cannot open the lab', async () => {
     expect(response.status).toBe(302)
     expect(response.headers.get('location')).toBe('/lab/login?next=/lab')
   }
+})
+
+test('SoloQ pages share the lab password and return to the page after login', async () => {
+  for (const path of ['/champions', '/scaling/', '/builds', '/pool']) {
+    const response = await fetch(`${base}${path}`, { redirect: 'manual' })
+    expect(response.status).toBe(302)
+    expect(response.headers.get('location')).toBe(`/lab/login?next=${path.replace(/\/$/, '')}`)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+  }
+  const cookie = `${SESSION_COOKIE}=${await createSessionToken()}`
+  for (const path of ['/champions', '/scaling']) {
+    expect((await fetch(`${base}${path}`, { redirect: 'manual', headers: { cookie } })).status).toBe(404)
+  }
+})
+
+test('SoloQ data needs a session, and other published data stays public', async () => {
+  for (const path of ['/data/champions/index.json', '/data/champions/champions/1.json', '/data/game-state/manifest.json']) {
+    const response = await fetch(`${base}${path}`)
+    expect(response.status).toBe(401)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+    expect(await response.json()).toEqual({ error: 'Prototype authentication required.' })
+  }
+  const cookie = `${SESSION_COOKIE}=${await createSessionToken()}`
+  expect((await fetch(`${base}/data/champions/index.json`, { headers: { cookie } })).status).toBe(404)
+  for (const path of ['/data/scopes/index.json', '/data/championship/x.json', '/', '/rankings']) {
+    expect((await fetch(`${base}${path}`, { redirect: 'manual' })).status).toBe(404)
+  }
+})
+
+test('the server guards exactly the SoloQ pages the app shows', () => {
+  expect([...SOLOQ_PAGE_PATHS].sort()).toEqual(SOLOQ_PAGES.map((page) => `/${page.id}`).sort())
 })
 
 test('login sets the retained HttpOnly cookie and logout expires it', async () => {

@@ -12,12 +12,33 @@ const routes: Record<string, { method: string; limit: number; run: (request: Req
   '/api/dps/simulate': { method: 'POST', limit: 128_000, run: simulate },
 }
 
+/** The SoloQ pages share the lab's access password. A test keeps this in step with SOLOQ_PAGES in src/views/shellConfig.ts. */
+export const SOLOQ_PAGE_PATHS: ReadonlySet<string> = new Set(['/champions', '/builds', '/scaling', '/pool'])
+/** Published data that only the SoloQ pages read. */
+const PRIVATE_DATA_PREFIXES = ['/data/champions/', '/data/game-state/']
+/** Browsers may keep private data, but shared caches may not. */
+export const PRIVATE_DATA_CACHE_CONTROL = 'private, no-cache'
+
+export function isPrivateDataPath(path: string): boolean {
+  return PRIVATE_DATA_PREFIXES.some((prefix) => path.startsWith(prefix))
+}
+
+/** Answers DPS API calls and keeps the lab, the SoloQ pages, and their data behind the access password. */
 export async function handleDpsRequest(request: IncomingMessage, response: ServerResponse): Promise<boolean> {
   const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`)
   const path = url.pathname
+  const page = path !== '/' && path.endsWith('/') ? path.slice(0, -1) : path
   const isApi = path === '/api/dps' || path.startsWith('/api/dps/')
   const isLab = path === '/lab' || path.startsWith('/lab/')
-  if (!isApi && !isLab) return false
+  const isSoloqPage = SOLOQ_PAGE_PATHS.has(page)
+  const isPrivateData = isPrivateDataPath(path)
+  if (!isApi && !isLab && !isSoloqPage && !isPrivateData) return false
+  if (isPrivateData) {
+    if (await requestHasSession(request)) return false
+    response.setHeader('cache-control', 'private, no-store')
+    send(response, Response.json({ error: 'Prototype authentication required.' }, { status: 401 }))
+    return true
+  }
   response.setHeader('cache-control', 'private, no-store')
   response.setHeader('x-content-type-options', 'nosniff')
   response.setHeader('x-frame-options', 'DENY')
@@ -25,11 +46,10 @@ export async function handleDpsRequest(request: IncomingMessage, response: Serve
   response.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=()')
   response.setHeader('cross-origin-opener-policy', 'same-origin')
   if (isLab && path === '/lab/login') return false
-  const token = request.headers.cookie?.split(';').map((cookie) => cookie.trim()).find((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1)
-  const authenticated = await verifySessionToken(token)
-  if (isLab) {
+  const authenticated = await requestHasSession(request)
+  if (isLab || isSoloqPage) {
     if (authenticated) return false
-    response.writeHead(302, { location: '/lab/login?next=/lab' })
+    response.writeHead(302, { location: `/lab/login?next=${isLab ? '/lab' : page}` })
     response.end()
     return true
   }
@@ -81,6 +101,11 @@ export async function handleDpsRequest(request: IncomingMessage, response: Serve
     send(response, Response.json({ error: 'DPS request failed.' }, { status: 400 }))
   }
   return true
+}
+
+async function requestHasSession(request: IncomingMessage): Promise<boolean> {
+  const token = request.headers.cookie?.split(';').map((cookie) => cookie.trim()).find((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1)
+  return verifySessionToken(token)
 }
 
 function send(response: ServerResponse, result: Response) {

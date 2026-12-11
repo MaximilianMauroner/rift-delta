@@ -921,8 +921,11 @@ test('crawler HTML and sitemap follow one verified bucket generation and fall ba
     assertCrawlerGeneration((await httpRequest(server.port, '/')).body, 'Bucket Team Two', 'G2', 'Jul 11, 2026')
     assert.equal(reads.filter((path) => path !== '/test-bucket/rankings/active-generation.json').length, immutableReads, 'Unchanged authority reuses its verified snapshot')
     const readsBeforeLegal = reads.length
-    for (const route of ['/legal', '/privacy', '/licenses', '/tournaments', '/builds', '/scaling']) {
+    for (const route of ['/legal', '/privacy', '/licenses', '/tournaments']) {
       assert.equal((await httpRequest(server.port, route)).statusCode, 200)
+    }
+    for (const route of ['/builds', '/scaling']) {
+      assert.equal((await httpRequest(server.port, route)).statusCode, 302, `${route} asks for the access password`)
     }
     assert.equal(reads.length, readsBeforeLegal, 'Non-ranking HTML does not read ranking storage')
     assert.match((await httpRequest(server.port, '/sitemap.xml')).body, /<lastmod>2026-07-11<\/lastmod>/)

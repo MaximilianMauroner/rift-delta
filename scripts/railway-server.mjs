@@ -1,4 +1,4 @@
-import { handleDpsRequest } from './dps/http.ts'
+import { handleDpsRequest, isPrivateDataPath, PRIVATE_DATA_CACHE_CONTROL } from './dps/http.ts'
 import { createReadStream } from 'node:fs'
 import { access, readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -94,8 +94,10 @@ const server = createServer(async (request, response) => {
     }
 
     if (url.pathname.startsWith('/data/')) {
+      // handleDpsRequest already refused private data without a session.
+      const privateCacheControl = isPrivateDataPath(url.pathname) ? PRIVATE_DATA_CACHE_CONTROL : undefined
       if (process.env.RANKING_NATIVE_DATA_PORT) {
-        await proxyNativeData(request, response, Number(process.env.RANKING_NATIVE_DATA_PORT))
+        await proxyNativeData(request, response, Number(process.env.RANKING_NATIVE_DATA_PORT), { cacheControl: privateCacheControl })
         return
       }
       if (encodedPresignedPath || (isImmutableDataObjectPath(url.pathname) && !canonicalPresignedPath)) {
@@ -104,7 +106,7 @@ const server = createServer(async (request, response) => {
       }
       const relativeDataPath = url.pathname.slice('/data/'.length)
       await serveDataFile(response, relativeDataPath, {
-        cacheControl: cacheControlForDataPath(relativeDataPath),
+        cacheControl: privateCacheControl ?? cacheControlForDataPath(relativeDataPath),
         headOnly: request.method === 'HEAD',
         requestMethod: request.method,
         requestHeaders: request.headers,
