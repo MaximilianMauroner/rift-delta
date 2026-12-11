@@ -1,0 +1,7 @@
+# Groups the enabled rift-delta-collect@<platform> instances. Starting or restarting it starts every enabled
+# instance, including collectors that exited after a key expiry. Stopping it stops them all.
+[Unit]
+Description=Rift Delta ranked solo-queue collectors (one per enabled platform)
+
+[Install]
+WantedBy=default.target
