@@ -78,6 +78,14 @@ test('a public mjs entry also permits its paired erased declaration imports', ()
   assert.match(policy.domainImportError('src/browser/page.ts', 'src/domains/builds/read.mjs'), /Browser runtime/)
 })
 
+test('the offline tournament receipt writer cannot enter the production import graph', () => {
+  const { defaultPolicy: policy } = ownership
+  const writer = policy.ownerOf('scripts/tournament-forecast-receipts.ts')
+  assert.equal(writer.name, 'tools')
+  assert.ok(!policy.ownerOf('scripts/railway-server.mjs').imports.includes(writer.name))
+  assert.ok(policy.ownerOf('tests/tournamentForecast.test.ts').imports.includes(writer.name))
+})
+
 test('retained safety ownership and exact adapter exceptions survive policy construction', () => {
   const { defaultPolicy: policy } = ownership
   for (const path of ['src/lib/incremental/artifactDependencies.ts', 'src/lib/incremental/semanticParity.ts', 'src/lib/incremental/changeClassifier.ts', 'src/lib/ratingSeriesEngine.ts', 'src/lib/rankingExplanations.ts']) {

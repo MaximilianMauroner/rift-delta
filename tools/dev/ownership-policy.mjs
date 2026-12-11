@@ -8,7 +8,7 @@ const retainedRankings = new Set([
 const runtimeOwners = [
   { name: 'shared', paths: ['src/shared/', 'src/data/'], imports: ['shared'] },
   { name: 'browser', paths: ['src/browser/', 'src/hooks/', 'src/components/', 'src/views/', 'src/styles/', 'src/App.tsx', 'src/main.tsx'], imports: ['shared', 'browser'] },
-  { name: 'tools', paths: ['tools/', 'scripts/benchmark-incremental-ranking.ts'], imports: ['shared', 'production', 'tools'] },
+  { name: 'tools', paths: ['tools/', 'scripts/benchmark-incremental-ranking.ts', 'scripts/tournament-forecast-receipts.ts'], imports: ['shared', 'production', 'tools'] },
   { name: 'production', paths: ['scripts/', 'vite.config.ts'], imports: ['shared', 'production'] },
   { name: 'tests', paths: ['tests/'], imports: ['shared', 'browser', 'production', 'tools', 'tests'] },
 ]
