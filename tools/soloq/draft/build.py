@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'nn'))
+sys.path.insert(1, str(Path(__file__).resolve().parents[1] / 'nn'))
 from player_history import match_part
 from views import load_frozen
 
@@ -24,17 +24,19 @@ def init_worker(frozen, after_check_only=False):
 
 
 def read_one(path):
-    frozen = FROZEN_VIEW
     match_id = path.name.removesuffix('.json.gz')
+    return parse_draft(match_id, match_part(path)['info'], FROZEN_VIEW, AFTER_CHECK_ONLY)
+
+
+def parse_draft(match_id, info, frozen, after_check_only=False):
     platform = match_id.split('_')[0]
-    info = match_part(path)['info']
     patch = '.'.join(info['gameVersion'].split('.')[:2])
     created = int(info['gameCreation'])
     # Later EUW games include the final exam. Later cross-region games can train
     # draft models, but their supplied histories may contain final-exam results.
     if platform == frozen.platform and (created > frozen.last_game_creation[2] or patch == '16.24'):
         return None, 'later_or_embargo'
-    if AFTER_CHECK_ONLY and created <= frozen.last_game_creation[2]:
+    if after_check_only and created <= frozen.last_game_creation[2]:
         return None, 'before_or_during_check'
     listed = platform == frozen.platform and patch == frozen.patch and match_id in frozen.match_ids
     if not listed and platform == frozen.platform and created > frozen.last_game_creation[0]:

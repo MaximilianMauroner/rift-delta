@@ -39,3 +39,21 @@ To rank a pool, pass a JSON file to `python tools/soloq/draft/recommend.py --mod
 `own_slot` is zero-based. `picks` contains champion IDs in the order of the preceding slots. Every slot needs its role, including future picks. Estimates average sampled completions and use average history for other players. The pool-gap and ban lists compare supported enemy champions against the best pool response in the same role. They use partial drafts, so their percentages are model scores rather than completed-draft forecasts.
 
 The back-test uses a simulated pick order and a proxy pool containing the actual pick and three popular alternatives. The source history does not identify a player's full pool. The adjusted outcome comparison is observational and cannot establish that a recommendation causes a win. Rare-pick support is the number of training games for the champion and role.
+
+## Compare player histories for postgame review
+
+This experiment estimates a blue win from the ten champions, observed roles and prior player histories. Observed roles are a postgame proxy, not information guaranteed at champion select. Do not use this model for pick advice or live predictions.
+
+Check the frozen files against the [evaluation registry](../../../docs/soloq/evaluation/registry.md) first. Use an existing output directory and pass directories of match archives in priority order. The first copy of each match ID wins.
+
+```sh
+lock=/tmp/agent-scratch/rift-delta/heavy.lock
+flock "$lock" nice -n 10 python tools/soloq/draft/review_table.py --archives /path/to/matches --frozen /path/to/game-state-v5 --out /path/to/review.npz
+flock "$lock" nice -n 10 python tools/soloq/draft/compare_review.py --table /path/to/review.npz --out /path/to/scores.json --model /path/to/review.pkl
+```
+
+The builder fits role averages and scales only on games that ended before the first UTC day of tuning. Histories update when games finish, including earlier games in the evaluation period. The models never fit on those evaluation games.
+
+Use `--baseline-only` instead of `--model` to run the six-input baseline on tuning games only. The full run adds overall, recent and on-champion performance in turn. It selects by mean log loss across seeds. Each `paired` array gives the change from baseline and its lower and upper 95% match bootstrap bounds. Only a winner with an upper bound below zero reaches the check set. `--model` writes a new file only if check loss does not rise.
+
+The pickle contains `names` in history column order, `history_vectorizer` for `draft_model.features(champions, history)` and `history_value` for the two fitted models. Use the same review table and role order. The report averages losses, not predictions. This file has no next-pick policy.

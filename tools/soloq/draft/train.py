@@ -11,6 +11,20 @@ from sklearn.linear_model import LogisticRegression
 from draft_model import AverageModel, Policy, features
 
 
+STRENGTHS = (0.0001, 0.001, 0.01, 0.1)
+SEEDS = (17, 43)
+TRAINING_FRACTION = 0.9
+
+
+def fit_seeds(matrix, labels, strength):
+    models = []
+    for seed in SEEDS:
+        indices = np.random.default_rng(seed).choice(len(labels), size=int(len(labels) * TRAINING_FRACTION), replace=False)
+        model = LogisticRegression(C=strength, max_iter=500, solver='lbfgs', random_state=seed)
+        models.append(model.fit(matrix[indices], labels[indices]))
+    return models
+
+
 def losses(y, probability):
     p = np.clip(probability, 1e-8, 1 - 1e-8)
     return -(y * np.log(p) + (1 - y) * np.log(1 - p))
@@ -37,28 +51,21 @@ def main():
     if np.any(split == 3):
         raise ValueError('Final exam rows are forbidden')
     # Fit both seeds on different 90% training samples. Choose C using only earlyStop.
-    candidates = (0.0001, 0.001, 0.01, 0.1)
-    seeds = (17, 43)
     tune = split == 1
     tune_y = y[tune]
     rng = np.random.default_rng(42)
 
     def select(matrix, labels, tune_matrix, label):
         results = []
-        for strength in candidates:
-            models, per_seed = [], []
-            for seed in seeds:
-                indices = np.random.default_rng(seed).choice(len(labels), size=int(len(labels) * 0.9), replace=False)
-                model = LogisticRegression(C=strength, max_iter=500, solver='lbfgs', random_state=seed)
-                model.fit(matrix[indices], labels[indices])
-                models.append(model)
-                per_seed.append(losses(tune_y, model.predict_proba(tune_matrix)[:, 1]))
+        for strength in STRENGTHS:
+            models = fit_seeds(matrix, labels, strength)
+            per_seed = [losses(tune_y, model.predict_proba(tune_matrix)[:, 1]) for model in models]
             per_match = np.mean(per_seed, axis=0)
             results.append((float(per_match.mean()), strength, models, per_match))
             print(f'{label} C={strength} tuning log loss {per_match.mean():.6f}', flush=True)
         results.sort(key=lambda result: result[0])
         best, runner_up = results[:2]
-        details = {'selected_c': best[1], 'seeds': list(seeds), 'training_fraction': 0.9,
+        details = {'selected_c': best[1], 'seeds': list(SEEDS), 'training_fraction': TRAINING_FRACTION,
                    'candidates': {str(result[1]): result[0] for result in results},
                    'difference_vs_next': interval(best[3] - runner_up[3], rng)}
         return AverageModel(best[2]), details
