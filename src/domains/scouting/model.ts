@@ -1,7 +1,7 @@
 import type { Role } from '../rankings/types.ts'
 
 export const SCOUTING_VERSION = 'scouting-v2'
-export const ROLES = ['Top', 'Jungle', 'Mid', 'Bot', 'Support'] as const satisfies readonly Role[]
+export { ROLES } from '../rankings/observed-rosters.ts'
 
 /** Every threshold a report depends on. The artifact stores a copy so a stale file is rejected on load. */
 export const SCOUTING_RULES = {

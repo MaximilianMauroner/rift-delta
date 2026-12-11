@@ -1,8 +1,9 @@
-import type { MatchRecord, MatchRosterSnapshot, PlayerGameStats } from '../rankings/types.ts'
+import { observedRosters } from '../rankings/observed-rosters.ts'
+import type { MatchRecord, PlayerGameStats } from '../rankings/types.ts'
 import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
 import { PLAYER_METRICS, TEAM_METRICS, type PlayerMetricKey, type TeamMetricKey } from './metrics.ts'
 import {
-  DEFINITION_VERSION, ROLES, SAMPLE_RULES, STYLE_SCOPES, STYLE_VERSION, playerKey,
+  DEFINITION_VERSION, SAMPLE_RULES, STYLE_SCOPES, STYLE_VERSION, playerKey,
   type ObservedMean, type PlayerStyleRow, type ScopeProfiles, type StyleProfileArtifact, type TeamStyleRow,
 } from './model.ts'
 
@@ -14,12 +15,6 @@ const integer = (value: unknown): value is number => nonnegative(value) && Numbe
 const share = (value: unknown): value is number => nonnegative(value) && value <= 1
 const leagueName = (value: string | undefined) => value?.trim() || null
 
-function complete(roster: MatchRosterSnapshot | undefined): roster is MatchRosterSnapshot {
-  return Boolean(roster?.sourceProvider === 'oracles-elixir' && roster.completeness === 'complete-five-role'
-    && roster.players.length === 5 && new Set(roster.players.map(player => player.id)).size === 5
-    && ROLES.every(role => roster.players.filter(player => player.role === role).length === 1)
-    && roster.players.every(player => player.id?.trim() && player.name?.trim() && player.stats))
-}
 function add(totals: Map<string, Total>, key: string, value: number | undefined) {
   if (value === undefined) return
   const total = totals.get(key) ?? { sum: 0, games: 0 }
@@ -59,14 +54,10 @@ function buildScope(matches: readonly MatchRecord[]): ScopeProfiles {
   const players = new Map<string, Accumulated<PlayerStyleRow>>()
   const teams = new Map<string, Accumulated<TeamStyleRow>>()
   for (const match of matches) {
-    const a = match.teamARoster
-    const b = match.teamBRoster
-    const reason = match.sourceProvider !== 'oracles-elixir' ? 'other-provider'
-      : !complete(a) || !complete(b) || new Set([...a.players, ...b.players].map(player => player.id)).size !== 10
-        ? 'incomplete-pair' : !a.teamId?.trim() || !b.teamId?.trim() || a.teamId === b.teamId ? 'missing-team-id' : undefined
-    if (reason) {
+    const rosters = observedRosters(match)
+    if (typeof rosters === 'string') {
       table.excludedGames++
-      table.excludedByReason[reason]++
+      table.excludedByReason[rosters]++
       continue
     }
     table.countedGames++
@@ -74,8 +65,8 @@ function buildScope(matches: readonly MatchRecord[]): ScopeProfiles {
     const seconds = match.gameLengthSeconds
     const minutes = finite(seconds) && seconds >= SAMPLE_RULES.minGameSeconds && seconds <= SAMPLE_RULES.maxGameSeconds ? seconds / 60 : undefined
     for (const side of ['A', 'B'] as const) {
-      const roster = match[`team${side}Roster`]!
-      const id = roster.teamId!
+      const roster = rosters[side]
+      const id = roster.teamId
       const name = match[`team${side}`]
       const homeLeague = leagueName(match[`team${side}HomeLeague`])
       const team: Accumulated<TeamStyleRow> = teams.get(id) ?? { row: { id, name, league: homeLeague, games: 0, observed: {}, durationWins: {} }, totals: new Map() }
@@ -101,7 +92,7 @@ function buildScope(matches: readonly MatchRecord[]): ScopeProfiles {
         const value = match[`team${side}${field}`]
         if (integer(value)) values[key] = value
       }
-      const gold = roster.players.map(player => player.stats!.goldDiffAt15)
+      const gold = roster.players.map(player => player.stats.goldDiffAt15)
       if (gold.every(finite)) values.fullTeamGoldDiffAt15 = gold.reduce((sum, value) => sum + value, 0)
       for (const [key, value] of Object.entries(values)) add(team.totals, key, value)
       teams.set(id, team)
@@ -111,7 +102,7 @@ function buildScope(matches: readonly MatchRecord[]): ScopeProfiles {
           teamId: id, team: name, league: homeLeague, games: 0, observed: {} }, totals: new Map() }
         Object.assign(player.row, { name: appearance.name, teamId: id, team: name, league: homeLeague })
         player.row.games++
-        for (const [metric, value] of Object.entries(playerValues(appearance.stats!, minutes))) add(player.totals, metric, value)
+        for (const [metric, value] of Object.entries(playerValues(appearance.stats, minutes))) add(player.totals, metric, value)
         players.set(key, player)
       }
     }

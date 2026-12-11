@@ -1,7 +1,8 @@
 import type { PublicArtifactFamily } from '../rankings/artifact-write.ts'
-import type { MatchRecord, MatchRosterSnapshot, PlayerGameStats, Role } from '../rankings/types.ts'
+import { observedRosters, type ObservedPlayer } from '../rankings/observed-rosters.ts'
+import type { MatchRecord, PlayerGameStats, Role } from '../rankings/types.ts'
 import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
-import { addBaseline, emptyBaseline, laneFacts, observedMeans, recentCutoff } from './compute.ts'
+import { addLaneFacts, emptyBaseline, observedMeans, recentCutoff } from './compute.ts'
 import {
   METRICS, ROLES, SCOUTING_RULES as RULES, SCOUTING_VERSION, reportKey,
   type ExclusionReason, type GameRow, type MetricKey, type RoleBaseline, type ScoutingIndex, type ScoutingPlayer, type ScoutingShard,
@@ -33,16 +34,9 @@ const MEASURES: Record<MetricKey, (stats: PlayerGameStats) => number | undefined
   deaths: stats => nonnegative(stats.deaths) && Number.isSafeInteger(stats.deaths) ? stats.deaths : undefined,
 }
 
-function complete(roster: MatchRosterSnapshot | undefined): roster is MatchRosterSnapshot {
-  return Boolean(roster?.sourceProvider === 'oracles-elixir' && roster.completeness === 'complete-five-role'
-    && roster.players.length === 5 && new Set(roster.players.map(player => player.id)).size === 5
-    && ROLES.every(role => roster.players.filter(player => player.role === role).length === 1)
-    && roster.players.every(player => player.id?.trim() && player.name?.trim() && player.stats))
-}
-
 /** Pro games never repeat a champion, so ten distinct names is the check that the picks were read correctly. */
-function champions(a: MatchRosterSnapshot, b: MatchRosterSnapshot) {
-  const names = [...a.players, ...b.players].map(player => player.stats!.champion?.trim() ?? '')
+function hasDistinctChampions(players: readonly ObservedPlayer[]) {
+  const names = players.map(player => player.stats.champion?.trim() ?? '')
   return names.every(name => name && !NO_CHAMPION.has(name.toLowerCase())) && new Set(names).size === 10
 }
 
@@ -63,29 +57,25 @@ export function buildScouting(matches: readonly MatchRecord[], urlForPath: (rela
   let since: string | null = null
   let through: string | null = null
   for (const match of sorted) {
-    const a = match.teamARoster
-    const b = match.teamBRoster
-    const reason = match.sourceProvider !== 'oracles-elixir' ? 'other-provider'
-      : !complete(a) || !complete(b) || new Set([...a.players, ...b.players].map(player => player.id)).size !== 10 ? 'incomplete-pair'
-        : !a.teamId?.trim() || !b.teamId?.trim() || a.teamId === b.teamId ? 'missing-team-id'
-          : !champions(a, b) ? 'champion-identity' : undefined
-    if (reason) { excludedByReason[reason]++; continue }
+    const rosters = observedRosters(match)
+    if (typeof rosters === 'string') { excludedByReason[rosters]++; continue }
+    if (!hasDistinctChampions([...rosters.A.players, ...rosters.B.players])) { excludedByReason['champion-identity']++; continue }
     counted++
     since ??= match.date
     through = match.date
     for (const side of ['A', 'B'] as const) {
-      const own = match[`team${side}Roster`]!
-      const foe = match[`team${side === 'A' ? 'B' : 'A'}Roster`]!
+      const own = rosters[side]
+      const foe = rosters[side === 'A' ? 'B' : 'A']
       const league = match[`team${side}HomeLeague`]?.trim() || null
       for (const appearance of own.players) {
         const key = reportKey(appearance)
         const opposing = foe.players.find(player => player.role === appearance.role)!
-        const stats = appearance.stats!
+        const stats = appearance.stats
         const values: GameRow['values'] = {}
         for (const { key: metric } of METRICS) { const value = MEASURES[metric](stats); if (value !== undefined) values[metric] = value }
         const previous = identities.get(key)
-        identities.set(key, { id: appearance.id, name: appearance.name, role: appearance.role, teamId: own.teamId!, team: match[`team${side}`], league: league ?? previous?.league ?? null })
-        const row: GameRow = { date: match.date, champion: stats.champion!.trim(), won: stats.won, against: opposing.stats!.champion!.trim(), opponent: opposing.name, values }
+        identities.set(key, { id: appearance.id, name: appearance.name, role: appearance.role, teamId: own.teamId, team: match[`team${side}`], league: league ?? previous?.league ?? null })
+        const row: GameRow = { date: match.date, champion: stats.champion!.trim(), won: stats.won, against: opposing.stats.champion!.trim(), opponent: opposing.name, values }
         const rows = rowsBy.get(key)
         if (rows) rows.push(row)
         else rowsBy.set(key, [row])
@@ -98,7 +88,7 @@ export function buildScouting(matches: readonly MatchRecord[], urlForPath: (rela
   const shards: Record<string, ScoutingShard> = {}
   for (const [key, rows] of [...rowsBy].sort(([x], [y]) => compareCodeUnits(x, y))) {
     const identity = identities.get(key)!
-    addBaseline(roles[identity.role], laneFacts(rows))
+    addLaneFacts(roles[identity.role], rows)
     const path = scoutingShardPath(identity)
     if (shards[path]) throw new Error(`Two scouting players share the file ${path}`)
     shards[path] = { artifactKind: 'scouting-player', version: SCOUTING_VERSION, id: identity.id, role: identity.role, games: rows }

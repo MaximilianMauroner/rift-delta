@@ -4,7 +4,7 @@ import type { PlayerMetricKey, StyleMetric, TeamMetricKey } from './metrics.ts'
 export const STYLE_VERSION = 'style-profiles-v1'
 export const DEFINITION_VERSION = 'observed-style-means-v1'
 export const MIN_GAMES = 20
-export const ROLES = ['Top', 'Jungle', 'Mid', 'Bot', 'Support'] as const satisfies readonly Role[]
+export { ROLES } from '../rankings/observed-rosters.ts'
 export const STYLE_SCOPES = ['all', 'season:2025', 'season:2026'] as const
 export type StyleScope = typeof STYLE_SCOPES[number]
 export const SAMPLE_RULES = {

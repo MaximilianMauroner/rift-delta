@@ -2,7 +2,7 @@ import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
 import {
   METRICS, SCOUTING_RULES as RULES,
   type ChampionRow, type GameRef, type GameRow, type LaneSplit, type Matchup, type PlayedGame, type PlayerReport,
-  type RoleBaseline, type ScoutingPlayer, type ScoutingShard, type Tally, type Trend, type WinCount,
+  type RoleBaseline, type ScoutingPlayer, type ScoutingShard, type Trend, type WinCount,
 } from './model.ts'
 
 /** Adding zero turns -0 into 0, so a value never differs from its JSON copy. */
@@ -22,30 +22,17 @@ const winCount = (rows: readonly GameRow[]): WinCount => ({ games: rows.length, 
 const emptyLane = (): LaneSplit => ({ games: 0, behind: 0, even: 0, ahead: 0 })
 export const emptyBaseline = (): RoleBaseline => ({ lane: emptyLane(), behind: { games: 0, hits: 0 }, ahead: { games: 0, hits: 0 }, deathless: { games: 0, hits: 0 } })
 
-export function laneFacts(rows: readonly GameRow[]): RoleBaseline {
-  const part = emptyBaseline()
+export function addLaneFacts(total: RoleBaseline, rows: readonly GameRow[]) {
   for (const row of rows) {
     const gold = lead(row)
     if (gold !== null) {
-      part.lane.games++
-      if (gold <= -RULES.laneBin) { part.lane.behind++; part.behind.games++; part.behind.hits += Number(row.won) }
-      else if (gold >= RULES.laneBin) { part.lane.ahead++; part.ahead.games++; part.ahead.hits += Number(row.won) }
-      else part.lane.even++
+      total.lane.games++
+      if (gold <= -RULES.laneBin) { total.lane.behind++; total.behind.games++; total.behind.hits += Number(row.won) }
+      else if (gold >= RULES.laneBin) { total.lane.ahead++; total.ahead.games++; total.ahead.hits += Number(row.won) }
+      else total.lane.even++
     }
-    if (row.values.deaths !== undefined) { part.deathless.games++; part.deathless.hits += Number(row.values.deaths === 0) }
+    if (row.values.deaths !== undefined) { total.deathless.games++; total.deathless.hits += Number(row.values.deaths === 0) }
   }
-  return part
-}
-
-function addTally(total: Tally, part: Tally) {
-  total.games += part.games
-  total.hits += part.hits
-}
-export function addBaseline(total: RoleBaseline, part: RoleBaseline) {
-  for (const key of ['games', 'behind', 'even', 'ahead'] as const) total.lane[key] += part.lane[key]
-  addTally(total.behind, part.behind)
-  addTally(total.ahead, part.ahead)
-  addTally(total.deathless, part.deathless)
 }
 
 export function observedMeans(rows: readonly GameRow[]): PlayerReport['observed'] {
@@ -84,12 +71,12 @@ function trendOf(firstSeen: string, cutoff: string, all: WinCount, recent: WinCo
 function pool(rows: readonly GameRow[], cutoff: string, recentRows: readonly GameRow[]): ChampionRow[] {
   const recentBy = groupBy(recentRows, row => row.champion)
   const all = [...groupBy(rows, row => row.champion)].map(([champion, own]): ChampionRow => {
-    const recent = recentBy.get(champion) ?? []
+    const recent = winCount(recentBy.get(champion) ?? [])
     const all = winCount(own)
     const leads = own.flatMap(row => lead(row) === null ? [] : [lead(row)!])
     return {
-      champion, all, recent: winCount(recent),
-      trend: trendOf(own[0]!.date, cutoff, all, winCount(recent), rows.length, recentRows.length),
+      champion, all, recent,
+      trend: trendOf(own[0]!.date, cutoff, all, recent, rows.length, recentRows.length),
       lead: leads.length >= RULES.minChampionLaneGames ? { mean: whole(mean(leads)), games: leads.length } : null,
       last: own.slice(-5).reverse().map(ref),
     }
@@ -122,7 +109,8 @@ export function scoutingReport(player: ScoutingPlayer, shard: ScoutingShard, thr
     if (!worst || gold <= lead(worst)!) worst = row
   }
   const against = matchups(rows)
-  const facts = laneFacts(rows)
+  const facts = emptyBaseline()
+  addLaneFacts(facts, rows)
   return {
     id: player.id, name: player.name, role: player.role, teamId: player.teamId, team: player.team, league: player.league,
     games: rows.length, wins: wins(rows), last: rows.at(-1)!.date,
