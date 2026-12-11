@@ -61,7 +61,7 @@ def model_section(card: dict) -> None:
     print(f"Inputs:          minute-by-minute game state, {config['v5_features']} current-model inputs, "
           f"{config['history_features']} player-history inputs per player")
     minutes = [json.loads((run / "train-log.json").read_text(encoding="utf8"))["seconds"] / 60 for run in BEST_RUNS]
-    print(f"Training:        {len(BEST_RUNS)} copies (seeds), best after {log['best']['epoch']:g} passes over the data, "
+    print(f"Training:        {len(BEST_RUNS)} copies (seeds); seed 1 was best after {log['best']['epoch']:g} passes over the data, "
           f"about {np.mean(minutes):.0f} GPU minutes each")
 
     heading("Games")
