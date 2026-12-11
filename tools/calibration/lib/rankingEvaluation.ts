@@ -87,6 +87,10 @@ export function summarizeEvaluation(rows: readonly EvaluationRow[]) {
     brier: mean(losses.map((loss) => loss.brierScore)), logLoss: mean(losses.map((loss) => loss.logLoss)),
     accuracy: mean(rows.map((row) => Number((row.probability >= 0.5) === (row.actual === 1)))),
     impossibleOutcomes: rows.filter((row) => row.actual ? row.probability === 0 : row.probability === 1).length,
+    ece10: rows.length ? calibration.reduce((sum, bin) => {
+      if (bin.meanPredicted === null || bin.observedWinRate === null) return sum
+      return sum + bin.count * Math.abs(bin.meanPredicted - bin.observedWinRate)
+    }, 0) / rows.length : null,
     calibration }
 }
 
@@ -121,14 +125,17 @@ export function compareEvaluationExports(oldInput: unknown, nextInput: unknown, 
 }
 
 function comparePairs(pairs: Pair[], iterations: number) {
-  const summarize = (selected: Pair[]) => {
+  const metrics = (selected: Pair[]) => {
     const old = summarizeEvaluation(selected.map((pair) => pair.old))
     const next = summarizeEvaluation(selected.map((pair) => pair.next))
     return { count: selected.length, old, next, brierDelta: difference(next.brier, old.brier),
-      logLossDelta: difference(next.logLoss, old.logLoss),
-      confidence95: clusterIntervals(selected, 'eventId', iterations),
-      seriesSensitivity95: clusterIntervals(selected, 'seriesId', iterations) }
+      logLossDelta: difference(next.logLoss, old.logLoss) }
   }
+  const summarize = (selected: Pair[]) => ({ ...metrics(selected),
+    confidence95: clusterIntervals(selected, 'eventId', iterations),
+    seriesSensitivity95: clusterIntervals(selected, 'seriesId', iterations) })
+  const events = [...groupEvaluationBy(pairs, (pair) => pair.next.eventId)]
+    .map(([eventId, games]) => ({ eventId, ...metrics(games) }))
   const global = summarize(pairs)
   const crossRegion = summarize(pairs.filter((pair) => pair.next.segments.includes('cross-region')))
   const segments = [...new Set(pairs.flatMap((pair) => pair.next.segments))].sort()
@@ -155,7 +162,7 @@ function comparePairs(pairs: Pair[], iterations: number) {
     const slice = slices[segment]
     if (slice && slice.count >= 50 && slice.brierDelta !== null && slice.brierDelta > allowance) failures.push(`${segment} Brier worsened`)
   }
-  return { pairedPredictions: pairs.length, global, crossRegion, slices, leagues,
+  return { pairedPredictions: pairs.length, global, crossRegion, slices, leagues, events,
     superiority: { status: global.confidence95.status === 'estimated' && global.confidence95.logLoss.high < 0
       ? 'supported-on-this-cohort' : 'inconclusive', publishedAccuracyClaim: false },
     passed: failures.length === 0, failures }

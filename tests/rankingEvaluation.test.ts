@@ -72,6 +72,25 @@ test('metric endpoints, bins and missing denominators match the shared versioned
   assert.throws(() => readEvaluationExport({ ...fixture(), metricContract: {} }))
 })
 
+test('paired event diagnostics keep regressions visible even when the pooled score improves', () => {
+  const base = fixture()
+  const next = { ...base, rows: base.rows.map((row, i) => ({ ...row, probability: i ? .75 : .25 })) }
+  const result = compareEvaluationExports(base, next, 100)
+  assert.ok(result.global.logLossDelta! < 0)
+  assert.equal(result.events.length, 6)
+  assert.equal(result.events[0].eventId, 'event-0')
+  assert.ok(result.events[0].logLossDelta! > 0)
+  assert.equal(result.events[0].next.ece10, .75)
+  assert.equal(result.events[1].next.ece10, .25)
+})
+
+test('calibration error weights bins by count and measures the gap within each bin', () => {
+  const row = fixture().rows[0]
+  const rows = [{ ...row, probability: .25 }, { ...row, probability: .25, actual: 0 as const }, { ...row, probability: 1 }]
+  assert.equal(summarizeEvaluation(rows).ece10, .5 / 3)
+  assert.equal(summarizeEvaluation([]).ece10, null)
+})
+
 test('chronological folds withhold whole events that cross a boundary', () => {
   const row = fixture().rows[0]
   const rows = [row, { ...row, id: 'later', date: '2025-05-01' },
