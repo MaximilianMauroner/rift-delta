@@ -41,7 +41,9 @@ export function resolveCanonicalSeries(matches: readonly MatchRecord[]): Canonic
     const sourceId = sourceMatchSeriesKey(match)
     const officialMatchId = match.officialMatchId || (sourceId && officialIdsBySourceSeries.get(sourceId))
     const id = officialMatchId ? joinKey('official-match', officialMatchId) : canonicalSeriesId(match)
-    grouped.set(id, [...(grouped.get(id) ?? []), match])
+    const games = grouped.get(id)
+    if (games) games.push(match)
+    else grouped.set(id, [match])
   }
 
   return [...grouped.entries()]
@@ -98,8 +100,14 @@ function buildCanonicalSeries(id: string, inputGames: MatchRecord[]): CanonicalS
     throw new Error(`Canonical series ${id} must contain exactly two teams`)
   }
 
-  const winsA = games.filter((match) => canonicalTeamNameFor(match.winner) === teamA).length
-  const winsB = games.filter((match) => canonicalTeamNameFor(match.winner) === teamB).length
+  let winsA = 0
+  let winsB = 0
+  for (const game of games) {
+    const winner = canonicalTeamNameFor(game.winner)
+    if (winner === teamA) winsA++
+    if (winner === teamB) winsB++
+  }
+  const startTime = earliestStartTime(games)
   const resolvedFormat = resolveSeriesFormat(games, winsA, winsB)
   const state = seriesState(resolvedFormat.format, winsA, winsB, games.length)
   const outcomeA = winsA === winsB ? 0.5 : winsA > winsB ? 1 : 0
@@ -107,7 +115,7 @@ function buildCanonicalSeries(id: string, inputGames: MatchRecord[]): CanonicalS
   return {
     id,
     date: firstMatch.date,
-    ...(earliestStartTime(games) ? { startTime: earliestStartTime(games) } : {}),
+    ...(startTime ? { startTime } : {}),
     teamA,
     teamB,
     games,

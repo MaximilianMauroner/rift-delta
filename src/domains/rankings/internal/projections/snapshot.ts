@@ -1,10 +1,11 @@
+import { gameDateRange, matchHistorySeries, seriesImpactKey, type SeriesImpact } from './matchHistory.ts'
 import { createReplayEvidence } from './replayEvidence.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
 import type {
-  ChampionPicks, CompactPlayer, CompactPlayerRating, ComputedRankingSnapshot, DataCoverage, DataQualityAudit, DataQualityLeagueSummary, DataSourceInfo, EventSummary,
+  CompactPlayer, CompactPlayerRating, ComputedRankingSnapshot, DataCoverage, DataQualityAudit, DataQualityLeagueSummary, DataSourceInfo, EventSummary,
   LeagueStrengthHistoryPoint, LeagueTierName,
   MatchRecord, MatchRosterSnapshot,
-  PlayerAppearanceSummary, PlayerComparisonMetricInfo, PlayerDirectory, PlayerIndividualResidual, PlayerLifecycleEvent, PlayerLifecycleReleaseEvent, PlayerMetricInfo, PlayerProfile, PlayerRatingProof, PlayerStanding, PublicCurrentLineup, PublicMatchHistoryCatalog, PublicMatchHistoryEntry, PublicMatchHistoryIndex, PublicMatchHistoryPage, PublicMatchHistoryPageRef, PublicMatchHistorySeriesRef, PublicRegionHistoryPoint, PublicRegionHistoryPointContext, PublicRegionHistoryScope, PublicRegionHistorySeries, PublicRollingWindow, PublicTeamDirectory, PublicTeamHistoryModelContext, PublicTeamHistoryPoint, PublicTeamHistoryPointContext, PublicTeamHistoryShard, PublicTeamRollingMovement, PublicTournamentMovementShard, PublicTournamentMovementTeam, PublishedRatingScale, RankingSummarySnapshot, Region, RegionHistoryDirectory, Role, SameTeamTopFiveClusteringDiagnostic, SeasonSummary, SnapshotCheckpointOption, SnapshotFilter, SnapshotSourceBreakdown, StaticRankingData, StaticRankingSummaryData, TeamDirectory, TeamEligibility, TeamHistoryArtifacts, TeamHistoryDirectory, TeamHistoryPoint, TeamHistoryPointCompact, TeamHistorySeries, TeamProfile,
+  PlayerAppearanceSummary, PlayerComparisonMetricInfo, PlayerDirectory, PlayerIndividualResidual, PlayerLifecycleEvent, PlayerLifecycleReleaseEvent, PlayerMetricInfo, PlayerProfile, PlayerRatingProof, PlayerStanding, PublicCurrentLineup, PublicMatchHistoryCatalog, PublicMatchHistoryIndex, PublicMatchHistoryPage, PublicMatchHistoryPageRef, PublicMatchHistorySeriesRef, PublicRegionHistoryPoint, PublicRegionHistoryPointContext, PublicRegionHistoryScope, PublicRegionHistorySeries, PublicRollingWindow, PublicTeamDirectory, PublicTeamHistoryModelContext, PublicTeamHistoryPoint, PublicTeamHistoryPointContext, PublicTeamHistoryShard, PublicTeamRollingMovement, PublicTournamentMovementShard, PublicTournamentMovementTeam, PublishedRatingScale, RankingSummarySnapshot, Region, RegionHistoryDirectory, Role, SameTeamTopFiveClusteringDiagnostic, SeasonSummary, SnapshotCheckpointOption, SnapshotFilter, SnapshotSourceBreakdown, StaticRankingData, StaticRankingSummaryData, TeamDirectory, TeamEligibility, TeamHistoryArtifacts, TeamHistoryDirectory, TeamHistoryPoint, TeamHistoryPointCompact, TeamHistorySeries, TeamProfile,
   TeamStanding, TournamentMovementArtifacts
 } from '../../types.ts'
 import {
@@ -1350,18 +1351,6 @@ export function createStaticRankingData({
   return result
 }
 
-const UNKNOWN_PICKS: ChampionPicks = [null, null, null, null, null]
-
-/** Game sides can swap between games of one series, so orient picks to the series teams. */
-function picksForSeriesTeams(match: MatchRecord, seriesTeamA: string) {
-  if (!match.teamAPicks && !match.teamBPicks) return undefined
-  const gamePicksA = match.teamAPicks ?? UNKNOWN_PICKS
-  const gamePicksB = match.teamBPicks ?? UNKNOWN_PICKS
-  return canonicalTeamNameFor(match.teamA) === seriesTeamA
-    ? { teamA: gamePicksA, teamB: gamePicksB }
-    : { teamA: gamePicksB, teamB: gamePicksA }
-}
-
 export function createMatchHistoryArtifacts(
   data: StaticRankingData,
   {
@@ -1386,57 +1375,7 @@ export function createMatchHistoryArtifacts(
     ))
     const standings = publishedTeamStandings(snapshot.standings, ratingScale)
     const impact = matchImpactLookup(standings)
-    const entries = resolveCanonicalSeries([...leadInMatches, ...matches])
-      .flatMap((series) => series.games.map((match, index): PublicMatchHistoryEntry => {
-        const teamA = series.teamA
-        const teamB = series.teamB
-        const profileA = data.teams[teamA]
-        const profileB = data.teams[teamB]
-        const finalGame = match.id === series.finalMatch.id
-        const impactA = impact.get(`${teamA}\u0000${series.id}`)
-        const impactB = impact.get(`${teamB}\u0000${series.id}`)
-        const picks = picksForSeriesTeams(match, teamA)
-        return {
-          id: match.officialGameId ?? match.sourceGameId ?? match.id,
-          date: match.date,
-          ...(match.datetimeUtc ? { datetimeUtc: match.datetimeUtc } : {}),
-          event: match.event,
-          phase: match.phase,
-          league: match.league,
-          region: match.region,
-          patch: match.patch,
-          bestOf: series.format,
-          gameNumber: match.gameNumber ?? index + 1,
-          seriesId: series.id,
-          seriesState: series.state,
-          seriesWinsA: series.games.slice(0, index + 1).filter((game) => canonicalTeamNameFor(game.winner) === series.teamA).length,
-          seriesWinsB: series.games.slice(0, index + 1).filter((game) => canonicalTeamNameFor(game.winner) === series.teamB).length,
-          teamA: { id: teamIdFor({ team: teamA, region: profileA?.region, code: profileA?.code }), name: teamA, code: profileA?.code ?? teamA.slice(0, 4).toUpperCase() },
-          teamB: { id: teamIdFor({ team: teamB, region: profileB?.region, code: profileB?.code }), name: teamB, code: profileB?.code ?? teamB.slice(0, 4).toUpperCase() },
-          winnerId: teamIdFor({ team: canonicalTeamNameFor(match.winner), region: data.teams[canonicalTeamNameFor(match.winner)]?.region, code: data.teams[canonicalTeamNameFor(match.winner)]?.code }),
-          ...(picks ? { picks } : {}),
-          impact: finalGame && (impactA || impactB)
-            ? { unit: 'series-applied', ...(impactA ? { teamA: impactA.delta, ...(impactA.expected !== undefined ? { expectedTeamA: impactA.expected } : {}), eventWeight: impactA.eventWeight } : {}), ...(impactB ? { teamB: impactB.delta, ...(impactB.expected !== undefined ? { expectedTeamB: impactB.expected } : {}) } : {}) }
-            : { unit: 'held' },
-          source: {
-            provider: match.sourceProvider ?? 'seed',
-            ...(match.dataCompleteness ? { completeness: match.dataCompleteness } : {}),
-            ...(match.sourceGameId ? { gameId: match.sourceGameId } : {}),
-            ...(match.sourceMatchId ? { matchId: match.sourceMatchId } : {}),
-            ...(match.officialGameId ? { officialGameId: match.officialGameId } : {}),
-            ...(match.sourceUrl ? { url: match.sourceUrl } : {}),
-          },
-        }
-      }))
-      .sort((left, right) => compareCodeUnits(right.datetimeUtc ?? right.date, left.datetimeUtc ?? left.date) || right.gameNumber - left.gameNumber || compareCodeUnits(right.id, left.id))
-    const gamesBySeries = new Map<string, PublicMatchHistoryEntry[]>()
-    for (const entry of entries) gamesBySeries.set(entry.seriesId, [...(gamesBySeries.get(entry.seriesId) ?? []), entry])
-    const series = [...gamesBySeries.entries()].map(([id, inputGames]) => {
-      const games = inputGames.toSorted((left, right) => left.gameNumber - right.gameNumber || compareCodeUnits(left.id, right.id))
-      const summary = games.findLast((game) => game.impact.unit === 'series-applied') ?? games.at(-1)
-      if (!summary) throw new Error(`Cannot publish empty match history series ${id}`)
-      return { id, games, summary }
-    }).toSorted(compareMatchHistorySeriesChronologically)
+    const series = matchHistorySeries([...leadInMatches, ...matches], data.teams, impact)
     // Page identities are chronological and therefore stable for latest
     // appends. The catalog remains newest-first for display and points each
     // series at its stable storage page.
@@ -1444,7 +1383,7 @@ export function createMatchHistoryArtifacts(
     // the year of its earliest game, including series spanning New Year.
     const groupsByYear = new Map<string, typeof series>()
     for (const entry of series) {
-      const year = entry.games.map((game) => game.date.slice(0, 4)).sort()[0]!
+      const year = entry.startUtcDate.slice(0, 4)
       if (!groupsByYear.has(year)) groupsByYear.set(year, [])
       groupsByYear.get(year)!.push(entry)
     }
@@ -1477,9 +1416,18 @@ export function createMatchHistoryArtifacts(
       teamB: entry.summary.teamB,
       page: stablePageBySeriesId.get(entry.id)!,
       storageYear: String(Math.floor(stablePageBySeriesId.get(entry.id)! / 1_000_000)),
-      startUtcDate: entry.games.map((game) => game.date).sort()[0]!,
-      endUtcDate: entry.games.map((game) => game.date).sort().at(-1)!,
+      startUtcDate: entry.startUtcDate,
+      endUtcDate: entry.endUtcDate,
       gameCount: entry.games.length,
+    }))
+    const dependencyPages: PublicMatchHistoryPageRef[] = Object.values(pages).map(page => ({
+      page: page.page,
+      storageYear: page.storageYear,
+      url: matchHistoryPageUrlForKey(key, page.page),
+      seriesCount: page.seriesCount,
+      gameCount: page.gameCount,
+      seriesIds: [...new Set(page.matches.map(match => match.seriesId))],
+      ...gameDateRange(page.matches),
     }))
     const catalog: PublicMatchHistoryCatalog = {
       artifactKind: 'match-history-catalog',
@@ -1489,29 +1437,13 @@ export function createMatchHistoryArtifacts(
       modelVersion: data.model.version,
       modelConfigHash: data.model.configHash,
       filter: snapshot.filter,
-      gameCount: entries.length,
+      gameCount: matches.length + leadInMatches.length,
       seriesCount: series.length,
-      pages: Object.values(pages).map((page) => ({
-        page: page.page,
-        storageYear: page.storageYear,
-        startUtcDate: page.matches.map((match) => match.date).sort()[0]!,
-        endUtcDate: page.matches.map((match) => match.date).sort().at(-1)!,
-        url: matchHistoryPageUrlForKey(key, page.page),
-        seriesCount: page.seriesCount,
-        gameCount: page.gameCount,
+      pages: dependencyPages.map(({ page, storageYear, startUtcDate, endUtcDate, url, seriesCount, gameCount }) => ({
+        page, storageYear, startUtcDate, endUtcDate, url, seriesCount, gameCount,
       })),
       series: catalogSeries,
     }
-    const dependencyPages: PublicMatchHistoryPageRef[] = Object.values(pages).map((page) => ({
-      page: page.page,
-      storageYear: page.storageYear,
-      url: matchHistoryPageUrlForKey(key, page.page),
-      seriesCount: page.seriesCount,
-      gameCount: page.gameCount,
-      seriesIds: [...new Set(page.matches.map((match) => match.seriesId))],
-      startUtcDate: page.matches.map((match) => match.date).sort()[0]!,
-      endUtcDate: page.matches.map((match) => match.date).sort().at(-1)!,
-    }))
     return [key, { catalog, pages, dependencyPages }] as const
   })
   const catalogs = Object.fromEntries(artifacts.map(([key, artifact]) => [key, artifact.catalog]))
@@ -1544,14 +1476,6 @@ export function createMatchHistoryArtifacts(
   }
 }
 
-function compareMatchHistorySeriesChronologically(
-  left: { id: string; summary: PublicMatchHistoryEntry },
-  right: { id: string; summary: PublicMatchHistoryEntry },
-) {
-  return compareCodeUnits(left.summary.datetimeUtc ?? `${left.summary.date}T00:00:00.000Z`, right.summary.datetimeUtc ?? `${right.summary.date}T00:00:00.000Z`)
-    || compareCodeUnits(left.id, right.id)
-}
-
 function chunk<T>(items: T[], size: number): T[][] {
   const groups: T[][] = []
   for (let index = 0; index < items.length; index += size) groups.push(items.slice(index, index + size))
@@ -1559,7 +1483,7 @@ function chunk<T>(items: T[], size: number): T[][] {
 }
 
 function matchImpactLookup(standings: TeamStanding[]) {
-  const lookup = new Map<string, { delta: number; expected?: number; eventWeight?: number }>()
+  const lookup = new Map<string, SeriesImpact>()
   for (const standing of standings) {
     const history = standing.history ?? []
     const groups = new Map<string, TeamHistoryPoint[]>()
@@ -1574,7 +1498,7 @@ function matchImpactLookup(standings: TeamStanding[]) {
       const update = latestInformativeRatingUpdate(points)
       const expected = finiteNumber(points.at(-1)?.recordedSeriesWinProbability)
       const displayDelta = sumTimelineRatingDeltas(points)
-      lookup.set(`${canonicalTeamNameFor(standing.team)}\u0000${seriesId}`, {
+      lookup.set(seriesImpactKey(canonicalTeamNameFor(standing.team), seriesId), {
         delta: Number(displayDelta.toFixed(1)),
         ...(typeof expected === 'number' ? { expected: Number(expected.toFixed(3)) } : {}),
         ...(typeof update?.eventWeight === 'number' ? { eventWeight: Number(update.eventWeight.toFixed(3)) } : {}),
