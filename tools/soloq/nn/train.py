@@ -66,8 +66,16 @@ def autocast_dtype(device: torch.device, disabled: bool) -> torch.dtype | None:
     return torch.bfloat16 if torch.cuda.get_device_capability(device)[0] >= 8 else torch.float16
 
 
+def ema_warmup(decay: float):
+    def average(averaged, current, count):
+        rate = min(decay, (1 + int(count)) / (10 + int(count)))
+        torch.optim.swa_utils.get_ema_multi_avg_fn(rate)(averaged, current, count)
+    return average
+
+
 def frame_loss(model: TimelineModel, batch: dict[str, torch.Tensor], autocast: torch.dtype | None, aux_weight: float = 0.0,
-               columns: tuple[int, int] = (0, 0), label_smoothing: float = 0.0) -> dict[str, torch.Tensor]:
+               columns: tuple[int, int] = (0, 0), label_smoothing: float = 0.0,
+               neutral_loss: bool = False) -> dict[str, torch.Tensor]:
     """Losses over the minute frames of the batch seen from both sides: `win` is the mean binary
     cross-entropy, `total` adds the auxiliary losses times `aux_weight`. `columns` are the player
     columns of total gold and experience. `autocast` is the reduced precision of the forward pass, or None."""
@@ -80,7 +88,16 @@ def frame_loss(model: TimelineModel, batch: dict[str, torch.Tensor], autocast: t
         logits, states = model(both, states=True)
     mask = both["frame_mask"]
     target = both["win"][:, None].expand_as(logits)[mask] * (1 - label_smoothing) + label_smoothing / 2
-    parts = {"win": F.binary_cross_entropy_with_logits(logits[mask], target)}
+    if neutral_loss:
+        own, other = logits.chunk(2)
+        log_p = torch.logaddexp(F.logsigmoid(own), F.logsigmoid(-other)) - math.log(2)
+        log_not_p = torch.logaddexp(F.logsigmoid(-own), F.logsigmoid(other)) - math.log(2)
+        own_mask = batch["frame_mask"]
+        y = batch["win"][:, None].expand_as(own)[own_mask] * (1 - label_smoothing) + label_smoothing / 2
+        win_loss = -(y * log_p[own_mask] + (1 - y) * log_not_p[own_mask]).mean()
+    else:
+        win_loss = F.binary_cross_entropy_with_logits(logits[mask], target)
+    parts = {"win": win_loss}
     parts["total"] = parts["win"]
     if aux_weight:
         extra = auxiliary.losses(model, states, both, *columns)
@@ -101,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--evals-per-epoch", type=int, default=2, help="Early-stop evaluations per epoch")
     parser.add_argument("--patience", type=int, default=6, help="Stop after this many evaluations without a lower early-stop log loss")
     parser.add_argument("--ema-decay", type=float, default=0.998, help="Decay of the weight average that is scored and saved")
+    parser.add_argument("--ema-warmup", action="store_true", help="Ramp the weight-average decay up to --ema-decay")
     parser.add_argument("--batch-size", type=int, default=64, help="Matches per step; each is scored from both sides")
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--weight-decay", type=float, default=0.05)
@@ -110,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--temporal-layers", type=int, default=4)
     parser.add_argument("--dropout", type=float, default=0.2)
     parser.add_argument("--v5-features", action="store_true", help="Feed the v5 model's input row into each frame token")
+    parser.add_argument("--pooled-v5-scales", action="store_true", help="Fit v5 scales on both side perspectives")
+    parser.add_argument("--neutral-loss", action="store_true", help="Train the side-neutral probability used for scoring")
     parser.add_argument("--history", type=Path, help="Pre-game player-history .npz from player_history.py")
     parser.add_argument("--history-dropout", type=float, default=0.0,
                         help="Probability of masking each player's standardised history during training")
@@ -159,7 +179,8 @@ def main(argv: list[str] | None = None) -> int:
     columns = tuple(corpus.manifest["fields"]["player"].index(name) for name in ("totalGold", "xp"))
     scopes = {f"{platform} {patch}": int(count) for (platform, patch), count in
               zip(*np.unique(np.stack([corpus.platform_name[fit], corpus.patch_name[fit]], axis=1), axis=0, return_counts=True))}
-    model = TimelineModel(config, fit_scales(corpus, fit), corpus.champion_stats).to(device)
+    scales = fit_scales(corpus, fit, pooled_v5=True) if args.pooled_v5_scales else fit_scales(corpus, fit)
+    model = TimelineModel(config, scales, corpus.champion_stats).to(device)
     parameters = sum(value.numel() for value in model.parameters())
     probe = collate(corpus, stop[:CHECK_MATCHES], device)
     checks = {"untrained": run_checks(model, probe)}
@@ -170,7 +191,8 @@ def main(argv: list[str] | None = None) -> int:
     plain = [value for value in model.parameters() if value.ndim < 2]
     optimizer = torch.optim.AdamW([{"params": decayed, "weight_decay": args.weight_decay}, {"params": plain, "weight_decay": 0.0}],
                                   lr=args.learning_rate, betas=(0.9, 0.95))
-    average = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(args.ema_decay))
+    avg_fn = ema_warmup(args.ema_decay) if args.ema_warmup else torch.optim.swa_utils.get_ema_multi_avg_fn(args.ema_decay)
+    average = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=avg_fn)
     lengths = corpus.frame_count + corpus.event_count
     steps_per_epoch = math.ceil(len(fit) / args.batch_size)
     eval_steps = {round(steps_per_epoch * part / args.evals_per_epoch) for part in range(1, args.evals_per_epoch + 1)}
@@ -181,7 +203,8 @@ def main(argv: list[str] | None = None) -> int:
         for position, matches in enumerate(epoch_batches(lengths, fit, args.batch_size, rng), start=1):
             for group in optimizer.param_groups:
                 group["lr"] = learning_rate(step, total_steps, args.learning_rate)
-            parts = frame_loss(model, collate(corpus, matches, device), autocast, args.aux_weight, columns, args.label_smoothing)
+            parts = frame_loss(model, collate(corpus, matches, device), autocast, args.aux_weight, columns, args.label_smoothing,
+                               args.neutral_loss)
             optimizer.zero_grad(set_to_none=True)
             scaler.scale(parts["total"]).backward()
             scaler.unscale_(optimizer)
@@ -219,6 +242,8 @@ def main(argv: list[str] | None = None) -> int:
         "matches": {"fit": len(fit), "earlyStop": len(stop)}, "fitScopes": scopes, "complete": not args.partial,
         "best": best, "evaluations": evaluations, "checks": checks, "seconds": round(time.time() - started),
     }
+    if args.ema_warmup or args.pooled_v5_scales or args.neutral_loss:
+        log["training"].update(ema_warmup=args.ema_warmup, pooled_v5_scales=args.pooled_v5_scales, neutral_loss=args.neutral_loss)
     if args.history:
         log["historySha256"] = sha256_file(args.history)
     (out_dir / "train-log.json").write_text(json.dumps(log, indent=2) + "\n", encoding="utf8")

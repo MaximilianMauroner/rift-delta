@@ -393,6 +393,63 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(frames, int(self.corpus.frame_count[:6].sum()))
         self.assertAlmostEqual(loss, float(sum(terms)) / (2 * frames), places=5)
 
+    def test_pooled_v5_scales_match_both_views_and_preserve_checks(self):
+        corpus, matches = self.corpus, np.array([0, 1, 2])
+        original = fit_scales(corpus, matches)
+        explicit = fit_scales(corpus, matches, pooled_v5=False)
+        for name in original:
+            np.testing.assert_array_equal(original[name], explicit[name])
+        pooled = fit_scales(corpus, matches, pooled_v5=True)
+        rows = corpus.v5[corpus.frame_rows(matches)]
+        both = np.concatenate((rows, sf.swap_features(rows))).astype(np.float64)
+        np.testing.assert_allclose(pooled["v5_mean"], both.mean(axis=0), rtol=1e-6, atol=1e-5)
+        np.testing.assert_allclose(pooled["v5_std"], np.maximum(both.std(axis=0), 1e-6), rtol=1e-6, atol=1e-5)
+        for name in original:
+            if not name.startswith("v5_"):
+                np.testing.assert_array_equal(original[name], pooled[name])
+        model = TimelineModel(self.models["options"].config, pooled, corpus.champion_stats).eval()
+        result = checks.run_checks(model, self.batch)
+        self.assertEqual(result["leakage"], 0)
+        self.assertLess(result["symmetry"], checks.SYMMETRY_TOLERANCE)
+
+    def test_ema_warmup_and_fixed_decay(self):
+        model = torch.nn.Linear(1, 1, bias=False)
+        with torch.no_grad():
+            model.weight.fill_(1)
+        warm = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=train.ema_warmup(0.998))
+        fixed = torch.optim.swa_utils.AveragedModel(model, multi_avg_fn=torch.optim.swa_utils.get_ema_multi_avg_fn(0.998))
+        warm.update_parameters(model)
+        fixed.update_parameters(model)
+        with torch.no_grad():
+            model.weight.fill_(3)
+        warm.update_parameters(model)
+        fixed.update_parameters(model)
+        self.assertAlmostEqual(float(warm.module.weight.item()), 1 * (2 / 11) + 3 * (9 / 11), places=6)
+        self.assertAlmostEqual(float(fixed.module.weight.item()), 1 * .998 + 3 * .002, places=6)
+        values = [torch.tensor([1.0])]
+        train.ema_warmup(.998)(values, [torch.tensor([3.0])], torch.tensor(10000))
+        self.assertAlmostEqual(values[0].item(), 1 * .998 + 3 * .002, places=6)
+        self.assertEqual(checks.run_checks(self.models["options"], self.batch)["leakage"], 0)
+
+    def test_neutral_loss_matches_scoring_and_has_gradients(self):
+        model, batch = self.models["options"], self.batch
+        default = train.frame_loss(model, batch, None)["win"]
+        explicit = train.frame_loss(model, batch, None, neutral_loss=False)["win"]
+        self.assertTrue(torch.equal(default, explicit))
+        loss = train.frame_loss(model, batch, None, neutral_loss=True)["win"]
+        probability = neutral_probability(model, batch)
+        mask = batch["frame_mask"]
+        target = batch["win"][:, None].expand_as(probability)
+        expected = torch.nn.functional.binary_cross_entropy(probability[mask], target[mask].double())
+        self.assertAlmostEqual(loss.item(), expected.item(), places=6)
+        model.zero_grad(set_to_none=True)
+        loss.backward()
+        self.assertTrue(torch.isfinite(model.head.weight.grad).all())
+        self.assertGreater(model.head.weight.grad.abs().sum().item(), 0)
+        result = checks.run_checks(model, batch)
+        self.assertEqual(result["leakage"], 0)
+        self.assertLess(result["symmetry"], checks.SYMMETRY_TOLERANCE)
+
 
 if __name__ == "__main__":
     unittest.main()

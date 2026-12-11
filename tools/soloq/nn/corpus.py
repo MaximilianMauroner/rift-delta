@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pack_shards import PACK_SCHEMA, content_sha256
+from pack_shards import PACK_SCHEMA, content_sha256, sf
 
 MAP_MAX = 14870
 SLOTS = 10
@@ -207,13 +207,13 @@ def load_history(path: Path, corpus: Corpus) -> np.ndarray:
     return corpus.history
 
 
-def fit_scales(corpus: Corpus, matches: np.ndarray) -> dict[str, np.ndarray]:
+def fit_scales(corpus: Corpus, matches: np.ndarray, pooled_v5: bool = False) -> dict[str, np.ndarray]:
     """Mean and spread per player and team column over the frames of `matches`. One scale serves all
     ten slots and both teams, and positions use the map size, so the side swap commutes with scaling."""
     rows = corpus.frame_rows(matches)
     scales = {}
     for name, values in (("player", corpus.players), ("team", corpus.team), ("v5", corpus.v5)):
-        mean, std = _moments(values, rows)
+        mean, std = _moments(values, rows, pooled_v5=pooled_v5 and name == "v5")
         scales[f"{name}_mean"], scales[f"{name}_std"] = mean, np.maximum(std, 1e-6)
     if corpus.history is not None:
         mean, std = _moments(corpus.history, matches)
@@ -223,12 +223,16 @@ def fit_scales(corpus: Corpus, matches: np.ndarray) -> dict[str, np.ndarray]:
     return {name: value.astype(np.float32) for name, value in scales.items()}
 
 
-def _moments(values: np.ndarray, rows: np.ndarray, chunk: int = 1 << 16) -> tuple[np.ndarray, np.ndarray]:
+def _moments(values: np.ndarray, rows: np.ndarray, chunk: int = 1 << 16,
+             pooled_v5: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Mean and population standard deviation per last-axis column over `values[rows]`, in float64.
     Blocks of rows are combined with Chan's update, so no float64 copy of all rows is held."""
     count, mean, square_sum = 0, np.zeros(values.shape[-1]), np.zeros(values.shape[-1])
     for start in range(0, len(rows), chunk):
-        block = values[rows[start:start + chunk]].reshape(-1, values.shape[-1]).astype(np.float64)
+        block = values[rows[start:start + chunk]].reshape(-1, values.shape[-1])
+        if pooled_v5:
+            block = np.concatenate((block, sf.swap_features(block)))
+        block = block.astype(np.float64)
         size, block_mean = len(block), block.mean(axis=0)
         delta, total = block_mean - mean, count + size
         mean = mean + delta * size / total
