@@ -277,17 +277,16 @@ function distinctTeams(series: TournamentSeries[]) {
 function swissSection(tabs: Tab[], laterSeries: TournamentSeries[]): SwissSection {
   const all = tabs.flatMap((tab) => tab.series)
   const { records, before } = recordsBeforeSeries(all)
-  const roundSizes = tabs.every((tab) => tab.kind === 'round') ? tabs.map((tab) => tab.series.length) : null
-  const winsToAdvance = roundSizes ? standardSwissTarget(roundSizes) : null
-  const expected = winsToAdvance ? expectedSwissPools(2 * roundSizes![0]!, winsToAdvance, roundSizes!.length) : null
+  const format = tabs.every(tab => tab.kind === 'round') ? standardSwissFormat(tabs.map(tab => tab.series.length)) : null
+  const winsToAdvance = format?.winsToAdvance ?? null
   const rounds = tabs.map((tab, index) => {
     const pools = new Map<string, SwissPool>()
-    for (const [label, count] of expected?.[index] ?? []) pools.set(label, { label, series: [], pending: count })
+    for (const [label, count] of format?.pools[index] ?? []) pools.set(label, { label, series: [], pending: count })
     const unpaired: TournamentSeries[] = []
     for (const entry of tab.series) {
       const labels = [...new Set((before.get(entry.id) ?? []).filter((record): record is WinLoss => record !== null).map(recordLabel))]
       if (!labels.length) {
-        if (!expected) unpaired.push(entry)
+        if (!format) unpaired.push(entry)
         continue
       }
       const label = labels.join(' vs ')
@@ -312,16 +311,16 @@ function swissSection(tabs: Tab[], laterSeries: TournamentSeries[]): SwissSectio
   return { kind: 'swiss', rounds, standings: standings.sort(compareStandings), winsToAdvance }
 }
 
-/** The win target whose pool arithmetic reproduces every round's size, if any. */
-function standardSwissTarget(roundSizes: number[]) {
-  // Two wins is never Swiss here: swissSpan needs a full-size third round or a team playing on two losses.
-  for (let target = 3; target <= 5; target += 1) {
-    const pools = expectedSwissPools(2 * roundSizes[0]!, target, roundSizes.length)
-    if (pools.every((round, index) => [...round.values()].reduce((sum, count) => sum + count, 0) === roundSizes[index])
-      && roundSizes.length === 2 * target - 1) return target
-  }
-  return null
+function standardSwissFormat(roundSizes: number[]) {
+  // For a target of N, the last round starts with N − 1 wins and N − 1 losses.
+  const winsToAdvance = (roundSizes.length + 1) / 2
+  if (!Number.isInteger(winsToAdvance) || winsToAdvance < 3 || winsToAdvance > 5) return null
+  const pools = expectedSwissPools(2 * roundSizes[0]!, winsToAdvance, roundSizes.length)
+  const matchesSchedule = pools.every((round, index) =>
+    [...round.values()].reduce((sum, count) => sum + count, 0) === roundSizes[index])
+  return matchesSchedule ? { winsToAdvance, pools } : null
 }
+
 function expectedSwissPools(teams: number, target: number, rounds: number) {
   let counts = new Map<string, number>([['0-0', teams]])
   const result: Array<Map<string, number>> = []
