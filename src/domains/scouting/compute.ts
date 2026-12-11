@@ -1,3 +1,4 @@
+import { groupBy } from '../../shared/groupBy.ts'
 import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
 import {
   METRICS, SCOUTING_RULES as RULES,
@@ -46,16 +47,6 @@ export function observedMeans(rows: readonly GameRow[]): PlayerReport['observed'
 
 const ref = (row: GameRow): GameRef => ({ date: row.date, won: row.won, against: row.against, opponent: row.opponent, lead: lead(row) })
 const played = (row: GameRow): PlayedGame => ({ champion: row.champion, ...ref(row) })
-
-function groupBy<K>(rows: readonly GameRow[], key: (row: GameRow) => K) {
-  const groups = new Map<K, GameRow[]>()
-  for (const row of rows) {
-    const group = groups.get(key(row))
-    if (group) group.push(row)
-    else groups.set(key(row), [row])
-  }
-  return groups
-}
 
 function trendOf(firstSeen: string, cutoff: string, all: WinCount, recent: WinCount, totalGames: number, recentGames: number): Trend {
   const rule = RULES.trend

@@ -1,3 +1,4 @@
+import { groupBy } from '../../../../shared/groupBy.ts'
 import { effectiveLeagueRating, leagueConnectivity, leagueTierFor } from '../policy/leagueTiers.ts'
 import type { EventSummary, LeagueStrength, MatchRecord, Region, SeasonSummary, TeamHistoryPoint, TeamProfile, TeamStanding } from '../../types.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
@@ -76,12 +77,7 @@ function clamp(value: number, min: number, max: number) {
 }
 
 export function buildEventSummaries(matches: MatchRecord[], histories: Map<string, TeamHistoryPoint[]>): EventSummary[] {
-  const events = new Map<string, MatchRecord[]>()
-  for (const match of matches) {
-    events.set(match.event, [...(events.get(match.event) ?? []), match])
-  }
-
-  return Array.from(events.entries())
+  return Array.from(groupBy(matches, match => match.event))
     .map(([event, eventMatches]) => {
       const impact = eventMatches.reduce((sum, match) => {
         const teamHistory = histories.get(match.winner) ?? []
@@ -115,12 +111,7 @@ export function buildEventSummaries(matches: MatchRecord[], histories: Map<strin
 }
 
 export function buildSeasonSummaries(matches: MatchRecord[], standings: TeamStanding[]): SeasonSummary[] {
-  const seasons = new Map<number, MatchRecord[]>()
-  for (const match of matches) {
-    seasons.set(match.season, [...(seasons.get(match.season) ?? []), match])
-  }
-
-  return Array.from(seasons.entries())
+  return Array.from(groupBy(matches, match => match.season))
     .map(([season, seasonMatches]) => {
       const eventCount = new Set(seasonMatches.map((match) => match.event)).size
       const seasonTeams = new Set(seasonMatches.flatMap((match) => [match.teamA, match.teamB]))

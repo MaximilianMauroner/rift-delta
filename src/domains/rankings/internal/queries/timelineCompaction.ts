@@ -1,4 +1,5 @@
 import type { SeriesFormatBasis, SeriesFormatConfidence, SeriesState } from '../../types.ts'
+import { groupBy } from '../../../../shared/groupBy.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
 
 export type TimelineResult = 'W' | 'L'
@@ -74,12 +75,7 @@ export function groupTimelineEntriesByKey<T>(
   entries: T[],
   keyFor: (entry: T) => string,
 ): TimelineGroup<T>[] {
-  const groups = new Map<string, T[]>()
-  for (const entry of entries) {
-    const key = keyFor(entry)
-    groups.set(key, [...(groups.get(key) ?? []), entry])
-  }
-  return Array.from(groups.entries()).map(([key, groupEntries]) => ({ key, entries: groupEntries }))
+  return Array.from(groupBy(entries, keyFor), ([key, entries]) => ({ key, entries }))
 }
 
 export function groupEntriesByDate<T>(

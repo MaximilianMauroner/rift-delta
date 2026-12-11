@@ -6,6 +6,7 @@ import {
   resolveHomeLeagueForCompetition,
 } from '../../../src/domains/rankings/evidence.ts'
 import { canonicalTeamNameFor, teamCodeFor, teamIdentityFor } from '../../../src/domains/rankings/evidence.ts'
+import { groupBy } from '../../../src/shared/groupBy.ts'
 import { compareCodeUnits } from '../../../src/shared/codeUnitOrder.mjs'
 import { championPicks, PICK_ROLES } from './championPicks.ts'
 import { providerDate, providerDatetimeUtc } from './providerTime.ts'
@@ -40,19 +41,13 @@ export function importOraclesElixirCsv(
     retrievedAt?: string
   } = {},
 ): OracleImportResult {
-  const records = parseCsv(csvText)
-  const byGame = new Map<string, CsvRecord[]>()
-
-  for (const record of records) {
-    const gameId = value(record, 'gameid')
-    if (!gameId) continue
-    byGame.set(gameId, [...(byGame.get(gameId) ?? []), record])
-  }
+  const byGame = groupBy(parseCsv(csvText), row => value(row, 'gameid'))
 
   const matches: MatchRecord[] = []
   const teams: Record<string, TeamProfile> = {}
 
-  for (const [gameId, rows] of byGame.entries()) {
+  for (const [gameId, rows] of byGame) {
+    if (!gameId) continue
     const match = normalizeGame(gameId, rows, options)
     if (!match) continue
     matches.push(match)
@@ -222,7 +217,7 @@ function picksForSide(rows: CsvRecord[], side: string) {
   for (const row of rows) {
     if (value(row, 'side').toLowerCase() !== side) continue
     const role = roleForOraclePosition(value(row, 'position'))
-    const champion = value(row, 'champion').trim()
+    const champion = value(row, 'champion')
     if (role && champion && !championByRole.has(role)) championByRole.set(role, champion)
   }
   return championPicks(PICK_ROLES.map((role) => championByRole.get(role)))
@@ -306,7 +301,7 @@ function stableHash(input: string) {
 }
 
 function roleForOraclePosition(position: string): Role | undefined {
-  switch (position.trim().toLowerCase()) {
+  switch (position.toLowerCase()) {
     case 'top':
       return 'Top'
     case 'jng':
@@ -365,7 +360,9 @@ function aggregateTeamRows(rows: CsvRecord[]) {
     const side = value(row, 'side')
     const position = value(row, 'position').toLowerCase()
     if (!side || position === 'team') continue
-    sides.set(side, [...(sides.get(side) ?? []), row])
+    const players = sides.get(side)
+    if (players) players.push(row)
+    else sides.set(side, [row])
   }
 
   return Array.from(sides.entries()).map(([side, sideRows]) => {
@@ -437,7 +434,7 @@ function parseCsv(input: string): CsvRecord[] {
 }
 
 function value(row: CsvRecord, key: string) {
-  return row[key.toLowerCase()] ?? ''
+  return row[key] ?? ''
 }
 
 function numberValue(row: CsvRecord, key: string) {
@@ -447,7 +444,7 @@ function numberValue(row: CsvRecord, key: string) {
 
 function optionalNumberValue(row: CsvRecord, key: string) {
   const raw = value(row, key)
-  if (raw.trim() === '') return undefined
+  if (raw === '') return undefined
   const parsed = Number(raw)
   return Number.isFinite(parsed) ? parsed : undefined
 }

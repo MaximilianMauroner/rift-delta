@@ -47,7 +47,7 @@ import {
   type EventWeightContext,
 } from '../replay/eventWeighting.ts'
 import { evaluationEventId } from '../queries/replayEvidence.ts'
-import { homeLeagueForMatch, sourceTraceFor } from '../evidence/matchContext.ts'
+import { homeLeagueForMatch, matchesByDate, sourceTraceFor } from '../evidence/matchContext.ts'
 import { canonicalSeriesForMatches, canonicalSeriesOutcomeForTeam, resolveCanonicalSeries } from '../evidence/seriesResolver.ts'
 import { isCompleteSourcedMatchup, mergeRosterObservation, rosterFingerprint } from './rosters.ts'
 import { buildPlayerStatsPower } from './playerStatsPower.ts'
@@ -609,16 +609,6 @@ function createSourcedPlayerState(includeAuditFields: boolean): SourcedPlayerSta
     individualResiduals: includeAuditFields ? new Map() : undefined,
     lastDeltas: new Map(),
   }
-}
-
-function matchesByDate(matches: MatchRecord[]) {
-  const groups: MatchRecord[][] = []
-  for (const match of matches) {
-    const current = groups.at(-1)
-    if (current?.[0]?.date === match.date) current.push(match)
-    else groups.push([match])
-  }
-  return groups
 }
 
 function registerSourcedRosters(

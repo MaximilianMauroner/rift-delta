@@ -1,3 +1,4 @@
+import { groupBy } from '../../../../shared/groupBy.ts'
 import type { DeservedStandingTeamComponents, MatchRecord } from '../../types.ts'
 import {
   deservedStandingModelParameters,
@@ -214,15 +215,4 @@ function teamSummaryFor(
 
 function defaultReferenceStrength() {
   return deservedStandingModelParameters.baseScore
-}
-
-function groupBy<T>(items: T[], keyFor: (item: T) => string) {
-  const groups = new Map<string, T[]>()
-  for (const item of items) {
-    const key = keyFor(item)
-    const group = groups.get(key)
-    if (group) group.push(item)
-    else groups.set(key, [item])
-  }
-  return groups
 }

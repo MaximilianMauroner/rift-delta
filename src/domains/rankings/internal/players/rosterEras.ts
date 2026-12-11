@@ -1,3 +1,4 @@
+import { groupBy } from '../../../../shared/groupBy.ts'
 import type { DeservedStandingRosterEra, MatchRecord, MatchRosterSnapshot, Role, Side } from '../../types.ts'
 import { clamp } from '../replay/ratingCalculations.ts'
 import { resolveCanonicalSeries } from '../evidence/seriesResolver.ts'
@@ -525,17 +526,6 @@ function eraWithoutUncertainty(era: DeservedStandingRosterEra): Omit<DeservedSta
     playerContributionLedger: era.playerContributionLedger,
     synergyLedger: era.synergyLedger,
   }
-}
-
-function groupBy<T, K extends string>(items: T[], keyFor: (item: T) => K) {
-  const groups = new Map<K, T[]>()
-  for (const item of items) {
-    const key = keyFor(item)
-    const group = groups.get(key)
-    if (group) group.push(item)
-    else groups.set(key, [item])
-  }
-  return groups
 }
 
 function roleOrder(role: Role) {

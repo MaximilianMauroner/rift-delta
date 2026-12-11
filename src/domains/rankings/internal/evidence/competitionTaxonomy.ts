@@ -416,13 +416,6 @@ export function formatCompetitionRegionLabel(region: string | undefined) {
   return region
 }
 
-export function formatCompetitionLeagueLabel(league: string | undefined) {
-  if (!league) return '—'
-  const normalized = normalizeLeagueName(league)
-  if (apacDomesticFeederLeagueSet.has(normalized)) return `${league} domestic (LCP feeder)`
-  return league
-}
-
 export function leagueTierFor(league: string): LeagueTierDefinition {
   const normalized = normalizeLeagueName(league)
   if (!normalized || normalized === 'UNKNOWN') return leagueTierDefinitions.unknown

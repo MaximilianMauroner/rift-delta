@@ -1,6 +1,5 @@
 import { inferLeagueFromEvent, leagueTierFor } from '../evidence/competitionTaxonomy.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
-import { compatibleMatchEvents } from './matchLedger.ts'
 import type { PublicMatchHistorySeriesRef } from '../../types.ts'
 
 type EventRef = Pick<PublicMatchHistorySeriesRef, 'league' | 'event'>
@@ -28,17 +27,17 @@ export function leagueDisplayName(league: string) {
 const domesticTierOrder = { 'tier-one': 1, 'tier-two': 2, 'tier-three': 3, emerging: 6, unknown: 7 }
 
 export function groupedMatchEvents(refs: readonly EventRef[], league: string) {
-  const compatible = refs.filter((row) => league === 'All' || row.league === league)
   const leaguesByEvent = new Map<string, Set<string>>()
-  for (const row of compatible) {
-    const leagues = leaguesByEvent.get(row.event) ?? new Set<string>()
-    leagues.add(row.league)
-    leaguesByEvent.set(row.event, leagues)
+  for (const { event, league: source } of refs) {
+    if (league !== 'All' && source !== league) continue
+    const leagues = leaguesByEvent.get(event)
+    if (leagues) leagues.add(source)
+    else leaguesByEvent.set(event, new Set([source]))
   }
 
   const groups = new Map<string, { label: string; order: number; priority: number; events: string[] }>()
-  for (const event of compatibleMatchEvents(compatible, 'All')) {
-    const family = eventFamily(event, leaguesByEvent.get(event) ?? new Set())
+  for (const [event, leagues] of [...leaguesByEvent].sort(([a], [b]) => compareCodeUnits(a, b))) {
+    const family = eventFamily(event, leagues)
     const group = eventGroup(family, event)
     const existing = groups.get(group.label)
     if (existing) existing.events.push(event)

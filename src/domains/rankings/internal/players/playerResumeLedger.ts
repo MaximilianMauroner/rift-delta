@@ -1,3 +1,4 @@
+import { groupBy } from '../../../../shared/groupBy.ts'
 import type { DeservedStandingPlayerResumeLedger, EventTier, Role } from '../../types.ts'
 import { isDemaciaCupEvent } from '../evidence/competitionTaxonomy.ts'
 import {
@@ -254,17 +255,6 @@ function isInternationalTier(tier: EventTier) {
     || tier === 'msi-bracket'
     || tier === 'msi-play-in'
     || tier === 'minor-international'
-}
-
-function groupBy<T, K extends string>(items: T[], keyFor: (item: T) => K) {
-  const groups = new Map<K, T[]>()
-  for (const item of items) {
-    const key = keyFor(item)
-    const group = groups.get(key)
-    if (group) group.push(item)
-    else groups.set(key, [item])
-  }
-  return groups
 }
 
 function defaultUncertaintyFor() {

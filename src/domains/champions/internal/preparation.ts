@@ -18,6 +18,7 @@ export function exposureConcentration(champions: ReadonlyArray<Pick<ChampionExpo
 /** One player's games in one role: per-champion rates and the concentration of the pool. */
 export function playerHistory(entries: ReadonlyArray<PlayerHistory['matches'][number]>, role: Role, concentrationThreshold: number): PlayerHistory {
   const matches = [...entries].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt) || a.championId - b.championId || compareCodeUnits(a.startedAt, b.startedAt))
+  let wins = 0
   const counts = new Map<number, { wins: number; games: number }>()
   for (const match of matches) {
     let count = counts.get(match.championId)
@@ -26,7 +27,10 @@ export function playerHistory(entries: ReadonlyArray<PlayerHistory['matches'][nu
       counts.set(match.championId, count)
     }
     count.games++
-    if (match.won) count.wins++
+    if (match.won) {
+      count.wins++
+      wins++
+    }
   }
   const championResults = [...counts].sort(([a], [b]) => a - b).map(([championId, count]) => ({
     role, championId, appearances: count.games, ...rate(count.wins, count.games),
@@ -34,7 +38,7 @@ export function playerHistory(entries: ReadonlyArray<PlayerHistory['matches'][nu
   return {
     role,
     status: matches.length ? 'observed' : 'unavailable',
-    ...rate(matches.filter(m => m.won).length, matches.length),
+    ...rate(wins, matches.length),
     championResults,
     concentration: exposureConcentration(championResults, role, concentrationThreshold),
     matches,

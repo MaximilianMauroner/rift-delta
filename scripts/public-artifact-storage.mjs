@@ -175,7 +175,7 @@ export function parseCanonicalJson(text) {
       return matchToken(']')
     }
     if (!matchToken('{')) return false
-    const keys = Object.keys(entry).filter((key) => entry[key] !== undefined).sort()
+    const keys = Object.keys(entry).sort()
     for (let index = 0; index < keys.length; index += 1) {
       if (index > 0 && !matchToken(',')) return false
       const key = keys[index]

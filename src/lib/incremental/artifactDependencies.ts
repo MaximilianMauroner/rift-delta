@@ -81,11 +81,12 @@ export function affectedPublicArtifacts({
     add(inventory.replayPredictionsPath, 'complete-replay-evidence')
     const matches = [change.before, change.after].filter(isMatch)
     const teams = new Set(matches.flatMap((match) => [match.teamA, match.teamB]))
-    const seriesIds = new Set(matches.flatMap((match) => [
+    const seriesIds = [...new Set(matches.flatMap((match) => [
       match.officialMatchId,
       match.sourceMatchId,
       match.id,
-    ].filter(isString)))
+    ].filter(isString)))]
+    const earliestMatchDate = matches.map(match => match.date).sort(compareCodeUnits)[0]
     add(inventory.playerDirectoryPath, 'player-and-roster-state')
     add(inventory.teamDirectoryPath, 'team-state')
     add(inventory.regionHistoryPath, 'region-and-rolling-baseline')
@@ -109,18 +110,15 @@ export function affectedPublicArtifacts({
       if (!matches.some((match) => matchTouchesScope(match, scope, change.kind))) continue
       add(scope.rankingPath, `scope:${scope.key}`)
       add(scope.matchCatalogPath, `match-catalog:${scope.key}`)
-      const matchedPageIndexes = scope.matchPages.flatMap((page, index) => (
-        page.seriesIds.some((id) => [...seriesIds].some((candidate) => seriesIdMatches(id, candidate))) ? [index] : []
-      ))
-      const earliestMatchDate = matches.map((match) => match.date).sort(compareCodeUnits)[0]
-      const datedPageIndex = earliestMatchDate
-        ? scope.matchPages.findIndex((page) => page.endUtcDate !== undefined && page.endUtcDate >= earliestMatchDate)
-        : -1
-      const firstAffectedPage = matchedPageIndexes[0] ?? (datedPageIndex >= 0 ? datedPageIndex : scope.matchPages.length - 1)
-      const pages = change.kind === 'latest-append'
-        ? scope.matchPages.slice(-1)
-        : scope.matchPages.slice(Math.max(0, firstAffectedPage))
-      for (const page of pages) add(page.path, `match-page:${scope.key}`)
+      let firstPage = -1
+      if (change.kind !== 'latest-append') {
+        firstPage = scope.matchPages.findIndex(page =>
+          page.seriesIds.some(id => seriesIds.some(candidate => seriesIdMatches(id, candidate))))
+        if (firstPage === -1 && earliestMatchDate) {
+          firstPage = scope.matchPages.findIndex(page => page.endUtcDate !== undefined && page.endUtcDate >= earliestMatchDate)
+        }
+      }
+      for (const page of scope.matchPages.slice(firstPage)) add(page.path, `match-page:${scope.key}`)
     }
     if (change.rollingBaselineChanged) add(inventory.regionHistoryPath, 'rolling-baseline')
   }

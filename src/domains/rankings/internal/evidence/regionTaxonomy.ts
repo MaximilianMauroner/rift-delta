@@ -3,7 +3,6 @@ export {
   currentRegionTaxonomyModelParameters,
   currentTopTierRegionForLeague,
   currentTopTierRegions,
-  formatCompetitionLeagueLabel,
   formatCompetitionRegionLabel,
   isCurrentTopTierRegion,
   isMajorRegionPowerRegion,

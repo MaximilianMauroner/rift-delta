@@ -1135,6 +1135,7 @@ export function createStaticRankingData({
   const hasRosters = hasRosterProfiles
   const playerRatingProof = buildPlayerRatingProof(globalPlayers)
   const seedMatches = matches.filter((match) => (match.sourceProvider ?? 'seed') === 'seed')
+  const seedCoverage = dateBounds(seedMatches)
   const defaultFilter: SnapshotFilter = { season: 'All', event: 'All', region: 'All' }
   const defaultPlayerSnapshotKey = snapshotKey(defaultFilter)
   let precomputedDefaultPlayers: CompactPlayer[] | undefined
@@ -1236,8 +1237,7 @@ export function createStaticRankingData({
             description: 'Checked-in sample matches used only when seeded sample mode is explicitly enabled.',
             status: resolvedDataMode === 'seeded-sample' ? 'active' as const : 'reference-only' as const,
             retrievedAt: generatedAt,
-            coverageStart: coverageFor(seedMatches).coverageStart,
-            coverageEnd: coverageFor(seedMatches).coverageEnd,
+            ...seedCoverage,
             rowCount: seedMatches.length,
           }]
         : []),
@@ -2026,100 +2026,73 @@ function dataQualityFor(
   teams: Record<string, TeamProfile>,
   pipelineAudit?: { importedMatchCount: number },
 ): DataQualityAudit {
-  const rosterSides = matches.flatMap((match) => [match.teamARoster, match.teamBRoster])
-  const sourceProviderCounts = countBy(matches, (match) => match.sourceProvider ?? 'unknown')
-  const dataCompletenessCounts = countBy(matches, (match) => match.dataCompleteness ?? 'unspecified')
-  const unresolvedLeagueSummaries = unresolvedLeagueSummariesFor(matches, teams)
-  const unknownLeagueTeamCount = Object.values(teams).filter((team) => team.league === 'Unknown').length
-  const internationalRegionTeamCount = Object.values(teams).filter((team) => team.region === 'International').length
-  const missingPatchCount = matches.filter((match) => !match.patch).length
-  const missingSideCount = matches.filter((match) => !match.teamASide || !match.teamBSide).length
-  const missingSourceProviderCount = matches.filter((match) => !match.sourceProvider).length
-  const missingSourceGameIdCount = matches.filter((match) => !match.sourceGameId).length
-  const missingRosterSides = rosterSides.filter((roster) => !roster).length
-  const duplicateTeamCodes = duplicateTeamCodesFor(teams)
-  const unresolvedLineages = unresolvedTeamLineagesFor(teams)
-  const unresolvedPlayerRows = rosterSides.reduce(
-    (total, roster) => total + (roster?.players.filter((player) => player.id.startsWith('oe:player:unresolved:')).length ?? 0),
-    0,
-  )
+  const importedMatchCount = pipelineAudit?.importedMatchCount ?? matches.length
+  const missing = { sourceProviderCount: 0, sourceGameIdCount: 0, patchCount: 0, sideCount: 0 }
+  const rosterCoverage = {
+    rosterSides: matches.length * 2,
+    completeRosterSides: 0,
+    partialRosterSides: 0,
+    missingRosterSides: 0,
+    playerStatRows: 0,
+    unresolvedPlayerRows: 0,
+    postgameObservedRosterSides: 0,
+  }
+  for (const match of matches) {
+    if (!match.sourceProvider) missing.sourceProviderCount++
+    if (!match.sourceGameId) missing.sourceGameIdCount++
+    if (!match.patch) missing.patchCount++
+    if (!match.teamASide || !match.teamBSide) missing.sideCount++
+    for (const roster of [match.teamARoster, match.teamBRoster]) {
+      if (!roster) {
+        rosterCoverage.missingRosterSides++
+        continue
+      }
+      rosterCoverage.postgameObservedRosterSides++
+      if (roster.completeness === 'complete-five-role') rosterCoverage.completeRosterSides++
+      if (roster.completeness === 'partial') rosterCoverage.partialRosterSides++
+      for (const player of roster.players) {
+        if (player.stats) rosterCoverage.playerStatRows++
+        if (player.id.startsWith('oe:player:unresolved:')) rosterCoverage.unresolvedPlayerRows++
+      }
+    }
+  }
 
+  const profiles = Object.values(teams)
+  const identityCoverage = {
+    teamProfileCount: profiles.length,
+    mappedTeamProfileCount: profiles.filter(team => team.league !== 'Unknown' && team.region !== 'International').length,
+    unknownLeagueTeamCount: profiles.filter(team => team.league === 'Unknown').length,
+    internationalRegionTeamCount: profiles.filter(team => team.region === 'International').length,
+    unresolvedLeagueSummaries: unresolvedLeagueSummariesFor(matches, teams),
+    duplicateTeamCodes: duplicateTeamCodesFor(teams),
+    unresolvedLineages: unresolvedTeamLineagesFor(teams),
+  }
   return {
     matchCount: matches.length,
     pipelineCounts: {
-      importedMatchCount: pipelineAudit?.importedMatchCount ?? matches.length,
+      importedMatchCount,
       publishedMatchCount: matches.length,
-      filteredMatchCount: Math.max(0, (pipelineAudit?.importedMatchCount ?? matches.length) - matches.length),
+      filteredMatchCount: Math.max(0, importedMatchCount - matches.length),
     },
-    sourceProviderCounts,
-    dataCompletenessCounts,
-    missing: {
-      sourceProviderCount: missingSourceProviderCount,
-      sourceGameIdCount: missingSourceGameIdCount,
-      patchCount: missingPatchCount,
-      sideCount: missingSideCount,
-    },
-    rosterCoverage: {
-      rosterSides: rosterSides.length,
-      completeRosterSides: rosterSides.filter((roster) => roster?.completeness === 'complete-five-role').length,
-      partialRosterSides: rosterSides.filter((roster) => roster?.completeness === 'partial').length,
-      missingRosterSides,
-      playerStatRows: rosterSides.reduce((total, roster) => total + (roster?.players.filter((player) => player.stats).length ?? 0), 0),
-      unresolvedPlayerRows,
-      postgameObservedRosterSides: rosterSides.filter(Boolean).length,
-    },
-    identityCoverage: {
-      teamProfileCount: Object.keys(teams).length,
-      mappedTeamProfileCount: Object.values(teams).filter((team) => team.league !== 'Unknown' && team.region !== 'International').length,
-      unknownLeagueTeamCount,
-      internationalRegionTeamCount,
-      unresolvedLeagueSummaries,
-      duplicateTeamCodes,
-      unresolvedLineages,
-    },
-    notes: dataQualityNotes({
-      missingPatchCount,
-      missingSideCount,
-      missingSourceProviderCount,
-      missingSourceGameIdCount,
-      missingRosterSides,
-      unknownLeagueTeamCount,
-      internationalRegionTeamCount,
-      unresolvedLeagueSummaries,
-      duplicateTeamCodes,
-      unresolvedLineages,
-    }),
+    sourceProviderCounts: countBy(matches, match => match.sourceProvider ?? 'unknown'),
+    dataCompletenessCounts: countBy(matches, match => match.dataCompleteness ?? 'unspecified'),
+    missing,
+    rosterCoverage,
+    identityCoverage,
+    notes: dataQualityNotes(missing, rosterCoverage.missingRosterSides, identityCoverage),
   }
 }
 
-function dataQualityNotes({
-  missingPatchCount,
-  missingSideCount,
-  missingSourceProviderCount,
-  missingSourceGameIdCount,
-  missingRosterSides,
-  unknownLeagueTeamCount,
-  internationalRegionTeamCount,
-  unresolvedLeagueSummaries,
-  duplicateTeamCodes,
-  unresolvedLineages,
-}: {
-  missingPatchCount: number
-  missingSideCount: number
-  missingSourceProviderCount: number
-  missingSourceGameIdCount: number
-  missingRosterSides: number
-  unknownLeagueTeamCount: number
-  internationalRegionTeamCount: number
-  unresolvedLeagueSummaries: DataQualityLeagueSummary[]
-  duplicateTeamCodes: DataQualityAudit['identityCoverage']['duplicateTeamCodes']
-  unresolvedLineages: DataQualityAudit['identityCoverage']['unresolvedLineages']
-}) {
+function dataQualityNotes(
+  missing: DataQualityAudit['missing'],
+  missingRosterSides: number,
+  { unknownLeagueTeamCount, internationalRegionTeamCount, unresolvedLeagueSummaries, duplicateTeamCodes, unresolvedLineages }: DataQualityAudit['identityCoverage'],
+) {
   const notes: string[] = []
-  if (missingSourceProviderCount > 0) notes.push(`${missingSourceProviderCount} matches are missing source provider metadata.`)
-  if (missingSourceGameIdCount > 0) notes.push(`${missingSourceGameIdCount} matches are missing source game ids.`)
-  if (missingPatchCount > 0) notes.push(`${missingPatchCount} matches are missing patch metadata.`)
-  if (missingSideCount > 0) notes.push(`${missingSideCount} matches are missing side-selection metadata; these rows cannot train side priors.`)
+  if (missing.sourceProviderCount > 0) notes.push(`${missing.sourceProviderCount} matches are missing source provider metadata.`)
+  if (missing.sourceGameIdCount > 0) notes.push(`${missing.sourceGameIdCount} matches are missing source game ids.`)
+  if (missing.patchCount > 0) notes.push(`${missing.patchCount} matches are missing patch metadata.`)
+  if (missing.sideCount > 0) notes.push(`${missing.sideCount} matches are missing side-selection metadata; these rows cannot train side priors.`)
   if (missingRosterSides > 0) notes.push(`${missingRosterSides} team-sides have no sourced roster snapshot; roster continuity falls back to assumed/unknown basis.`)
   if (unknownLeagueTeamCount > 0 || internationalRegionTeamCount > 0) {
     notes.push(`${unknownLeagueTeamCount} teams have unknown league profiles and ${internationalRegionTeamCount} teams still map to International region profiles.`)
@@ -2209,40 +2182,44 @@ function countBy<T>(items: T[], keyFor: (item: T) => string) {
 }
 
 function coverageFor(matches: MatchRecord[]): DataCoverage {
-  const dates = datesFor(matches)
+  const { coverageStart, coverageEnd } = dateBounds(matches)
   const sourceProviders = Array.from(new Set(matches.map((match) => match.sourceProvider ?? 'unknown'))).sort()
   return {
     matchCount: matches.length,
-    coverageStart: dates[0],
-    coverageEnd: dates.at(-1),
-    latestMatchDate: dates.at(-1),
+    coverageStart,
+    coverageEnd,
+    latestMatchDate: coverageEnd,
     sourceProviders,
     seededSample: sourceProviders.includes('seed'),
   }
 }
 
-function datesFor(matches: MatchRecord[]) {
-  const dates: string[] = []
-  for (const match of matches) {
-    if (match.date) dates.push(match.date)
+function dateBounds(matches: MatchRecord[]) {
+  let coverageStart: string | undefined
+  let coverageEnd: string | undefined
+  for (const { date } of matches) {
+    if (!date) continue
+    if (!coverageStart || date < coverageStart) coverageStart = date
+    if (!coverageEnd || date > coverageEnd) coverageEnd = date
   }
-  return dates.sort()
+  return { coverageStart, coverageEnd }
 }
 
 function sourceBreakdown(matches: MatchRecord[]): SnapshotSourceBreakdown[] {
-  const byProvider = new Map<string, MatchRecord[]>()
+  const byProvider = new Map<string, { matchCount: number; completeness: Set<string> }>()
   for (const match of matches) {
     const provider = match.sourceProvider ?? 'unknown'
-    byProvider.set(provider, [...(byProvider.get(provider) ?? []), match])
+    let summary = byProvider.get(provider)
+    if (!summary) {
+      summary = { matchCount: 0, completeness: new Set() }
+      byProvider.set(provider, summary)
+    }
+    summary.matchCount++
+    if (match.dataCompleteness) summary.completeness.add(match.dataCompleteness)
   }
-
-  return Array.from(byProvider.entries())
-    .map(([provider, providerMatches]) => ({
-      provider,
-      matchCount: providerMatches.length,
-      completeness: Array.from(new Set(providerMatches.map((match) => match.dataCompleteness).filter((value): value is string => Boolean(value)))).sort(),
-    }))
-    .sort((left, right) => compareCodeUnits(left.provider, right.provider))
+  return Array.from(byProvider, ([provider, { matchCount, completeness }]) => ({
+    provider, matchCount, completeness: [...completeness].sort(),
+  })).sort((left, right) => compareCodeUnits(left.provider, right.provider))
 }
 
 export function leagueHistoryForFilter(
@@ -2753,7 +2730,7 @@ function filteredStandings(
   const historyKeys = historyKeysForMatches(matches)
   const seriesSiblingKeys = seriesSiblingKeysForMatches(matches)
   const scopedProfiles = scopedTeamProfilesForMatches(matches, teams)
-  const lastDate = datesFor(matches).at(-1) ?? new Date().toISOString().slice(0, 10)
+  const lastDate = dateBounds(matches).coverageEnd ?? new Date().toISOString().slice(0, 10)
   const leagueInternationalMatches = leagueInternationalMatchesFor(matches, teams)
   const scopedStandings = standings
     .filter((standing) => teamNames.has(standing.team))
