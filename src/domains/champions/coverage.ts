@@ -38,6 +38,7 @@ function varianceFor(prior: PriorSdGrid, dataWeight: number): number | null {
   let hi = Math.log(1e4)
   for (let i = 0; i < 80; i++) {
     const mid = (lo + hi) / 2
+    if (mid === lo || mid === hi) break
     if (dataWeightAt(prior, Math.exp(mid)) > dataWeight) lo = mid
     else hi = mid
   }
