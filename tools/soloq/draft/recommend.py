@@ -118,7 +118,7 @@ def main():
             if choices:
                 gaps.append({'enemy_champion': enemy, 'best_pool_win_percent': 100 * max(choices), 'role_games_in_training': support})
         gaps.sort(key=lambda gap: gap['best_pool_win_percent'])
-    print(json.dumps({'recommendations': results, 'pool_gaps': gaps[:5], 'ban_suggestions': gaps[:5], 'samples_per_candidate': args.samples,
+    print(json.dumps({'recommendations': results, 'pool_gaps': gaps[:5], 'ban_suggestions': [gap for gap in gaps if gap['enemy_champion'] not in candidates][:5], 'samples_per_candidate': args.samples,
                       'note': 'Other players use average history. Estimates describe observational drafts, not the causal effect of a pick.'}, indent=2))
 
 if __name__ == '__main__':
