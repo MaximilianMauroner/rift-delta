@@ -8,19 +8,21 @@ type ObservedRoster = Omit<MatchRosterSnapshot, 'players'> & {
   players: ObservedPlayer[]
 }
 
-function complete(roster: MatchRosterSnapshot | undefined): roster is ObservedRoster {
-  return roster?.sourceProvider === 'oracles-elixir' && roster.completeness === 'complete-five-role'
-    && roster.players.length === ROLES.length
-    && ROLES.every(role => roster.players.some(player => player.role === role))
-    && roster.players.every(player => player.id?.trim() && player.name?.trim() && player.stats)
+function collectPlayers(roster: MatchRosterSnapshot | undefined, ids: Set<string>): roster is ObservedRoster {
+  if (roster?.sourceProvider !== 'oracles-elixir' || roster.completeness !== 'complete-five-role'
+    || !Array.isArray(roster.players) || roster.players.length !== ROLES.length) return false
+  for (const player of roster.players) {
+    if (!player?.id?.trim() || !player.name?.trim() || !player.stats || ids.has(player.id)) return false
+    ids.add(player.id)
+  }
+  return ROLES.every(role => roster.players.some(player => player.role === role))
 }
 
 export function observedRosters(match: MatchRecord) {
   if (match.sourceProvider !== 'oracles-elixir') return 'other-provider'
   const { teamARoster: a, teamBRoster: b } = match
-  if (!complete(a) || !complete(b)) return 'incomplete-pair'
-  const ids = new Set([...a.players, ...b.players].map(player => player.id))
-  if (ids.size !== 2 * ROLES.length) return 'incomplete-pair'
+  const ids = new Set<string>()
+  if (!collectPlayers(a, ids) || !collectPlayers(b, ids)) return 'incomplete-pair'
   if (!a.teamId?.trim() || !b.teamId?.trim() || a.teamId === b.teamId) return 'missing-team-id'
   return {
     A: { teamId: a.teamId, players: a.players },

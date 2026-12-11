@@ -20,10 +20,15 @@ test('scouting and style require ten distinct players and one player per role on
   opponent.teamBRoster!.players[1]!.id = opponent.teamARoster!.players[0]!.id
   duplicateRole.teamBRoster!.players[1]!.role = 'Top'
   delete missingStats.teamBRoster!.players[1]!.stats
-  const games = [game('valid'), teammate, opponent, duplicateRole, missingStats]
+  const missingPlayers = game('missing-players')
+  Reflect.deleteProperty(missingPlayers.teamBRoster!, 'players')
+  const mixed = structuredClone(teammate)
+  mixed.id = 'duplicate-and-missing'
+  mixed.teamBRoster = missingPlayers.teamBRoster
+  const games = [game('valid'), teammate, opponent, duplicateRole, missingStats, missingPlayers, mixed]
   for (const report of [scoutingOf(games).index, buildStyleProfiles(games, 'a'.repeat(64)).scopes.all]) {
     assert.equal(report.countedGames, 1)
-    assert.equal(report.excludedByReason['incomplete-pair'], 4)
+    assert.equal(report.excludedByReason['incomplete-pair'], games.length - 1)
   }
 })
 
