@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { link, mkdir, open, readFile, readdir, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
-  appendForecastReceipt, createPreMatchReceipt, emptyForecastLedger, isForecastLedger, pinPreMatchReceipt,
+  createPreMatchReceipt, isForecastReceipt, pinPreMatchReceipt,
   type ForecastBasis, type ForecastOptions, type ForecastLedger, type ForecastReceipt, type ForecastUnavailable,
 } from '../src/domains/tournaments/forecast.ts'
 import type { TournamentSeries, TournamentFeed } from '../src/domains/tournaments/read.ts'
@@ -13,7 +13,7 @@ export async function publishPreMatchReceiptOffline(root: string, input: {
 }, now = new Date()): Promise<ForecastReceipt | ForecastUnavailable> {
   const result = createPreMatchReceipt({ ...input, publishedAt: now.toISOString() })
   if (result.status === 'unavailable') return result
-  if (!isForecastLedger({ version: 1, receipts: { [result.receiptKey]: result }, pinned: {} })) {
+  if (!isForecastReceipt(result)) {
     throw new Error('Invalid offline pre-match forecast receipt')
   }
   const directory = join(root, 'receipts')
@@ -35,24 +35,25 @@ export async function pinPreMatchReceiptOffline(root: string, series: Tournament
 }
 
 export async function readForecastLedgerOffline(root: string): Promise<ForecastLedger> {
-  let ledger = emptyForecastLedger
+  const receipts: Record<string, ForecastReceipt> = {}
   for (const file of await files(join(root, 'receipts'))) {
-    const receipt = JSON.parse(await readFile(join(root, 'receipts', file), 'utf8')) as ForecastReceipt
-    if (file !== `${digest(receipt.receiptKey)}.json` || !isForecastLedger({ version: 1, receipts: { [receipt.receiptKey]: receipt }, pinned: {} })) {
+    const receipt: unknown = JSON.parse(await readFile(join(root, 'receipts', file), 'utf8'))
+    if (!isForecastReceipt(receipt) || file !== `${digest(receipt.receiptKey)}.json`) {
       throw new Error(`Invalid offline forecast receipt: ${file}`)
     }
-    ledger = appendForecastReceipt(ledger, receipt)
+    receipts[receipt.receiptKey] = receipt
   }
   const pinned: Record<string, string> = {}
   for (const file of await files(join(root, 'pins'))) {
-    const pin = JSON.parse(await readFile(join(root, 'pins', file), 'utf8')) as { matchId: string; receiptKey: string }
-    if (file !== `${digest(pin.matchId)}.json` || !ledger.receipts[pin.receiptKey] || ledger.receipts[pin.receiptKey].matchId !== pin.matchId) {
+    const pin: unknown = JSON.parse(await readFile(join(root, 'pins', file), 'utf8'))
+    if (!pin || typeof pin !== 'object' || !('matchId' in pin) || typeof pin.matchId !== 'string'
+      || !('receiptKey' in pin) || typeof pin.receiptKey !== 'string'
+      || file !== `${digest(pin.matchId)}.json` || receipts[pin.receiptKey]?.matchId !== pin.matchId) {
       throw new Error(`Invalid offline forecast pin: ${file}`)
     }
     pinned[pin.matchId] = pin.receiptKey
   }
-  ledger = { ...ledger, pinned }
-  return ledger
+  return { version: 1, receipts, pinned }
 }
 
 async function writeOnce(path: string, value: unknown) {

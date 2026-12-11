@@ -54,6 +54,7 @@ export {
 export {
   type RatingContest,
   type RatingContestStatus,
+  matchesUpcomingContestState,
   ratingContestStateVersion,
   ratingContestStatus,
 } from './internal/scenarios/contest.ts'

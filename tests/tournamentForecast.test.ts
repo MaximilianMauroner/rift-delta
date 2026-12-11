@@ -259,6 +259,22 @@ test('receipt parser rejects backdated, mismatched and non-upcoming persisted ar
     generatedAt: '2026-09-27T11:59:00.000Z', publishedAt: before, observedAt: before }).status, 'unavailable')
 })
 
+test('matching receipt keys cannot hide a changed source state', () => {
+  const saved = receipt()
+  assert.equal(saved.status, 'ready')
+  const state: unknown[] = JSON.parse(saved.eventStateVersion)
+  for (const [index, value] of [
+    [0, 'another-match'], [1, 'another-event'], [2, after], [3, 'live'], [4, 'inProgress'], [5, 3],
+    [6, [['source-b', null, null], ['source-a', null, null]]],
+    [6, [['source-a', 1, null], ['source-b', 0, null]]],
+  ] as const) {
+    const eventStateVersion = JSON.stringify(state.with(index, value))
+    const receiptKey = JSON.stringify([saved.matchId, eventStateVersion, saved.forecastRevision])
+    const changed: ForecastReceipt = { ...saved, eventStateVersion, receiptKey }
+    assert.equal(isForecastLedger(appendForecastReceipt(emptyForecastLedger, changed)), false, eventStateVersion)
+  }
+})
+
 test('offline ledgers reject a malformed receipt and a pin for another match', async () => {
   const root = await mkdtemp(join(tmpdir(), 'forecast-files-'))
   try {

@@ -12,7 +12,6 @@ export type RatingContest = {
   vodUrls: string[]
 }
 
-
 export function ratingContestStatus(source: string): RatingContestStatus {
   switch (source.toLowerCase()) {
     case 'unstarted': case 'scheduled': return 'upcoming'
@@ -27,4 +26,20 @@ export function ratingContestStatus(source: string): RatingContestStatus {
 export function ratingContestStateVersion(series: RatingContest): string {
   return JSON.stringify([series.id, series.eventId, series.startTime, series.status, series.sourceState,
     series.bestOf, series.teams.map((team) => [team.id, team.gameWins, team.outcome])])
+}
+
+export function matchesUpcomingContestState(value: unknown, expected: {
+  id: string; eventId: string; startTime: string; bestOf: number; teamIds: [string, string]
+}) {
+  if (!Array.isArray(value) || value.length !== 7) return false
+  const [id, eventId, startTime, status, sourceState, bestOf, teams] = value
+  if (id !== expected.id || eventId !== expected.eventId || startTime !== expected.startTime
+    || bestOf !== expected.bestOf || status !== 'upcoming'
+    || typeof sourceState !== 'string' || ratingContestStatus(sourceState) !== 'upcoming'
+    || !Array.isArray(teams) || teams.length !== expected.teamIds.length) return false
+  return teams.every((team: unknown, index) => {
+    if (!Array.isArray(team)) return false
+    const [teamId, wins, outcome] = team
+    return teamId === expected.teamIds[index] && (wins === null || wins === 0) && (outcome === null || outcome === '')
+  })
 }

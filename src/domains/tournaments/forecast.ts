@@ -11,6 +11,7 @@ export {
   emptyForecastLedger,
   forecastTournamentSeries,
   isForecastLedger,
+  isForecastReceipt,
   isTournamentTeamIdentityMap,
   pinPreMatchReceipt,
   pinnedForecast,

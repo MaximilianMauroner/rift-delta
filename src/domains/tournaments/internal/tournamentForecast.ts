@@ -1,12 +1,13 @@
-import { ratingContestStateVersion as tournamentEventStateVersion } from '../../rankings/evidence.ts'
-export { ratingContestStateVersion as tournamentEventStateVersion } from '../../rankings/evidence.ts'
-import type { ModelInfo } from '../../rankings/types.ts'
-import type { PublicRankingShard, PublicTeamStanding } from '../../rankings/types.ts'
-import { ratingScaleFromUnknown } from '../../rankings/read.ts'
-import { estimatePublicMatchup, type PublicMatchupSideAssumption } from '../../rankings/read.ts'
-import { DEFAULT_BLUE_SIDE_RATING_EDGE, seriesSwingStateProbability } from '../../rankings/read.ts'
+import { matchesUpcomingContestState, ratingContestStateVersion as tournamentEventStateVersion } from '../../rankings/evidence.ts'
+import type { ModelInfo, PublicRankingShard, PublicTeamStanding } from '../../rankings/types.ts'
+import {
+  DEFAULT_BLUE_SIDE_RATING_EDGE, estimatePublicMatchup, ratingScaleFromUnknown, seriesSwingStateProbability,
+  type PublicMatchupSideAssumption,
+} from '../../rankings/read.ts'
 import { normalizeStatus, type TournamentSeries, type TournamentFeedSource } from './tournamentFeed.ts'
 import { compareCodeUnits } from '../../../shared/codeUnitOrder.mjs'
+
+export { tournamentEventStateVersion }
 
 const OFFICIAL_SOURCE = 'lolesports-persisted-site-api' as const
 
@@ -100,19 +101,22 @@ export function forecastTournamentSeries(
   if (series.status !== 'upcoming' || normalizeStatus(series.sourceState) !== 'upcoming') return unavailable('not-upcoming', 'Only a source-upcoming series can receive a new pre-match forecast.')
   if (!noCompletedGameEvidence(series)) return unavailable('already-started', 'The upcoming source row already contains played-game or result evidence.')
   if (series.bestOf !== 1 && series.bestOf !== 3 && series.bestOf !== 5) return unavailable('unsupported-format', 'Only decisive Bo1, Bo3 and Bo5 are supported; tie-capable or unknown formats need reviewed rules.')
-  if (series.teams.length !== 2 || series.teams.some((team) => !team.id)) return unavailable('missing-team-id', 'Both source team IDs must be known.')
+  const homeId = series.teams[0]?.id
+  const awayId = series.teams[1]?.id
+  if (series.teams.length !== 2 || !homeId || !awayId) return unavailable('missing-team-id', 'Both source team IDs must be known.')
   if (!isTournamentTeamIdentityMap(basis.identityMap)) return unavailable('ambiguous-identity', 'A valid, explicit source-to-ranking team ID crosswalk is required.')
   if (!basis.model?.version || !basis.model.configHash || basis.model.version.startsWith('unknown') || basis.model.configHash.startsWith('unknown')) return unavailable('missing-model', 'The published model version and configuration hash are required.')
-  const parameters = basis.model.parameters as Record<string, unknown> | null
-  if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)
+  const parameters = basis.model.parameters
+  if (!isRecord(parameters)
     || !positive(parameters.winProbabilityEloScale) || !positive(parameters.winProbabilityUncertaintyScale)
-    || typeof parameters.winProbabilityUncertaintyFloor !== 'number' || !Number.isFinite(parameters.winProbabilityUncertaintyFloor)
-    || parameters.winProbabilityUncertaintyFloor < 0 || parameters.winProbabilityUncertaintyFloor > 1) {
+    || !probability(parameters.winProbabilityUncertaintyFloor)) {
     return unavailable('missing-model', 'The published probability calibration parameters are required.')
   }
-  if (!ratingScaleFromUnknown(basis.model.ratingScale) || !ratingScaleFromUnknown(basis.snapshot.ratingScale)) return unavailable('missing-rating-scale', 'The published rating scale is required.')
+  const modelScale = ratingScaleFromUnknown(basis.model.ratingScale)
+  const snapshotScale = ratingScaleFromUnknown(basis.snapshot.ratingScale)
+  if (!modelScale || !snapshotScale) return unavailable('missing-rating-scale', 'The published rating scale is required.')
   if (basis.snapshot.modelVersion !== basis.model.version || basis.snapshot.modelConfigHash !== basis.model.configHash
-    || JSON.stringify(ratingScaleFromUnknown(basis.snapshot.ratingScale)) !== JSON.stringify(ratingScaleFromUnknown(basis.model.ratingScale))) {
+    || JSON.stringify(snapshotScale) !== JSON.stringify(modelScale)) {
     return unavailable('stale-model-basis', 'The chosen snapshot and model metadata disagree.')
   }
   if (!basis.snapshotId || !validTime(basis.ratingDataAsOf) || !validTime(basis.ratingPublishedAt)) return unavailable('stale-model-basis', 'A dated, identified current rating snapshot is required.')
@@ -120,12 +124,13 @@ export function forecastTournamentSeries(
   if (sideAssumption !== 'neutral' && (series.bestOf !== 1 || !options.sideBasis)) return unavailable('unsupported-format', 'Sourced side selection is supported for Bo1 only; series side rotation is unknown.')
   const blueSideRatingEdge = options.blueSideRatingEdge ?? DEFAULT_BLUE_SIDE_RATING_EDGE
   if (!Number.isFinite(blueSideRatingEdge) || blueSideRatingEdge < 0) return unavailable('missing-model', 'A valid side rating edge is required.')
-  const mapped = series.teams.map((team) => basis.identityMap.mappings.find((entry) => entry.sourceTeamId === team.id)?.teamId)
-  if (mapped.some((id) => !id)) return unavailable('unmapped-team', 'A source team ID has no verified ranking identity mapping.')
-  if (mapped[0] === mapped[1]) return unavailable('ambiguous-identity', 'Both source slots map to the same ranking team.')
-  const standings = mapped.map((id) => basis.snapshot.standings.filter((entry) => entry.teamId === id))
-  if (standings.some((matches) => matches.length !== 1)) return unavailable('ambiguous-identity', 'Each mapped team must have exactly one row in the chosen current snapshot.')
-  const [home, away] = standings.map((matches) => matches[0]!) as [PublicTeamStanding, PublicTeamStanding]
+  const homeTeam = basis.identityMap.mappings.find(entry => entry.sourceTeamId === homeId)?.teamId
+  const awayTeam = basis.identityMap.mappings.find(entry => entry.sourceTeamId === awayId)?.teamId
+  if (!homeTeam || !awayTeam) return unavailable('unmapped-team', 'A source team ID has no verified ranking identity mapping.')
+  if (homeTeam === awayTeam) return unavailable('ambiguous-identity', 'Both source slots map to the same ranking team.')
+  const home = uniqueStanding(basis.snapshot.standings, homeTeam)
+  const away = uniqueStanding(basis.snapshot.standings, awayTeam)
+  if (!home || !away) return unavailable('ambiguous-identity', 'Each mapped team must have exactly one row in the chosen current snapshot.')
   if ([home, away].some((standing) => !Number.isFinite(standing.rating) || !Number.isFinite(standing.uncertainty)
     || standing.uncertainty < 0 || !standing.rosterBasis)) return unavailable('missing-rating', 'Published ratings, uncertainty and roster basis are required for both teams.')
   const estimate = estimatePublicMatchup(home, away, basis.model, { bestOf: series.bestOf, sideAssumption, blueSideRatingEdge })
@@ -137,15 +142,29 @@ export function forecastTournamentSeries(
   return {
     status: 'ready', matchId: series.id, eventId: series.eventId, bestOf: series.bestOf,
     sideAssumption, sideBasis: options.sideBasis ?? 'Neutral side; no sourced side-selection policy.', blueSideRatingEdge,
-    teams: [home, away].map((standing, index) => ({
-      sourceTeamId: series.teams[index]!.id!, teamId: standing.teamId, name: standing.team,
-      rating: standing.rating, uncertainty: standing.uncertainty, rosterBasis: standing.rosterBasis,
-    })) as ForecastReady['teams'],
+    teams: [forecastTeam(homeId, home), forecastTeam(awayId, away)],
     homeGameWinProbability: estimate.homeGameWinProbability, awayGameWinProbability: estimate.awayGameWinProbability,
     homeSeriesWinProbability: estimate.homeSeriesWinProbability, awaySeriesWinProbability: estimate.awaySeriesWinProbability,
     modelVersion: basis.model.version, modelConfigHash: basis.model.configHash,
     snapshotId: basis.snapshotId, ratingDataAsOf: basis.ratingDataAsOf, ratingPublishedAt: basis.ratingPublishedAt,
     identityRevision: basis.identityMap.revision, dataMode: basis.dataMode, warnings,
+  }
+}
+
+function uniqueStanding(standings: PublicTeamStanding[], teamId: string) {
+  let found: PublicTeamStanding | undefined
+  for (const row of standings) {
+    if (row.teamId !== teamId) continue
+    if (found) return
+    found = row
+  }
+  return found
+}
+
+function forecastTeam(sourceTeamId: string, standing: PublicTeamStanding): ForecastTeamInput {
+  return {
+    sourceTeamId, teamId: standing.teamId, name: standing.team,
+    rating: standing.rating, uncertainty: standing.uncertainty, rosterBasis: standing.rosterBasis,
   }
 }
 
@@ -166,48 +185,73 @@ export type ForecastLedger = Readonly<{
 }>
 export const emptyForecastLedger: ForecastLedger = { version: 1, receipts: {}, pinned: {} }
 
-export function isForecastLedger(value: unknown): value is ForecastLedger {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  const ledger = value as Partial<ForecastLedger>
-  if (ledger.version !== 1 || !ledger.receipts || !ledger.pinned
-    || typeof ledger.receipts !== 'object' || Array.isArray(ledger.receipts)
-    || typeof ledger.pinned !== 'object' || Array.isArray(ledger.pinned)) return false
-  for (const [key, candidate] of Object.entries(ledger.receipts)) {
-    const receipt = candidate as ForecastReceipt
-    if (!receipt || receipt.status !== 'ready' || receipt.receiptKey !== key
-      || !nonemptyString(receipt.matchId) || !nonemptyString(receipt.eventId)
-      || !nonemptyString(receipt.eventStateVersion) || !nonemptyString(receipt.forecastRevision)
-      || !validTime(receipt.generatedAt) || !validTime(receipt.publishedAt) || !validTime(receipt.sourceObservedAt)
-      || !validTime(receipt.scheduledStartAt)
-      || Date.parse(receipt.publishedAt) >= Date.parse(receipt.scheduledStartAt)
-      || Date.parse(receipt.generatedAt) > Date.parse(receipt.publishedAt)
-      || Date.parse(receipt.sourceObservedAt) > Date.parse(receipt.publishedAt)
-      || !Array.isArray(receipt.teams) || receipt.teams.length !== 2
-      || !receipt.teams.every((team) => team && typeof team.sourceTeamId === 'string' && team.sourceTeamId
-        && typeof team.teamId === 'string' && team.teamId && typeof team.name === 'string'
-        && Number.isFinite(team.rating) && Number.isFinite(team.uncertainty) && team.uncertainty >= 0
-        && typeof team.rosterBasis === 'string')
-      || ![1, 3, 5].includes(receipt.bestOf) || !nonemptyString(receipt.modelVersion)
-      || !nonemptyString(receipt.modelConfigHash) || !nonemptyString(receipt.snapshotId)
-      || !validTime(receipt.ratingDataAsOf) || !validTime(receipt.ratingPublishedAt)
-      || typeof receipt.sideBasis !== 'string' || !['neutral', 'home-blue', 'home-red'].includes(receipt.sideAssumption)
-      || !Number.isFinite(receipt.blueSideRatingEdge) || receipt.blueSideRatingEdge < 0
-      || (receipt.sideAssumption !== 'neutral' && receipt.bestOf !== 1)
-      || !nonemptyString(receipt.identityRevision) || !['scheduled-public-data', 'seeded-sample', 'no-data'].includes(receipt.dataMode)
-      || !Array.isArray(receipt.warnings) || !receipt.warnings.every((warning) => typeof warning === 'string')
-      || Date.parse(receipt.ratingDataAsOf) > Date.parse(receipt.publishedAt)
-      || Date.parse(receipt.ratingPublishedAt) > Date.parse(receipt.publishedAt)
-      || Date.parse(receipt.ratingPublishedAt) > Date.parse(receipt.generatedAt)
-      || Date.parse(receipt.ratingDataAsOf) > Date.parse(receipt.generatedAt)
-      || Date.parse(receipt.sourceObservedAt) > Date.parse(receipt.generatedAt)
-      || !probability(receipt.homeGameWinProbability) || !probability(receipt.awayGameWinProbability)
-      || !probability(receipt.homeSeriesWinProbability) || !probability(receipt.awaySeriesWinProbability)
-      || Math.abs(receipt.homeGameWinProbability + receipt.awayGameWinProbability - 1) > 0.0002
-      || Math.abs(receipt.homeSeriesWinProbability + receipt.awaySeriesWinProbability - 1) > 0.0002
-      || receipt.evaluationEligible !== false || !receiptSourceStateMatches(receipt)) return false
+function timestamp(value: unknown) {
+  return typeof value === 'string' ? Date.parse(value) : NaN
+}
+
+type ReceiptTimes = Pick<ForecastReceipt, 'generatedAt' | 'publishedAt' | 'sourceObservedAt' | 'scheduledStartAt' | 'ratingPublishedAt' | 'ratingDataAsOf'>
+
+function receiptTimeError(times: Partial<ReceiptTimes>) {
+  const generated = timestamp(times.generatedAt)
+  const published = timestamp(times.publishedAt)
+  const start = timestamp(times.scheduledStartAt)
+  const latestInput = Math.max(timestamp(times.sourceObservedAt), timestamp(times.ratingPublishedAt), timestamp(times.ratingDataAsOf))
+  if (![latestInput, generated, published, start].every(Number.isFinite)) {
+    return unavailable('invalid-time', 'A valid scheduled start, observation, generation and publication time are required.')
   }
-  return Object.entries(ledger.pinned).every(([matchId, key]) =>
-    typeof key === 'string' && ledger.receipts?.[key]?.matchId === matchId)
+  if (latestInput > generated || generated > published || published >= start) {
+    return unavailable('already-started', 'Only a genuinely published, source-upcoming forecast before the scheduled start is eligible as pre-match.')
+  }
+  return null
+}
+
+function complementary(home: unknown, away: unknown) {
+  return probability(home) && probability(away) && Math.abs(home + away - 1) <= 0.0002
+}
+
+export function hasValidForecastProbabilities(forecast: Partial<ForecastReady>) {
+  return complementary(forecast.homeGameWinProbability, forecast.awayGameWinProbability)
+    && complementary(forecast.homeSeriesWinProbability, forecast.awaySeriesWinProbability)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isForecastTeam(team: unknown): team is ForecastTeamInput {
+  return isRecord(team) && nonemptyString(team.sourceTeamId) && nonemptyString(team.teamId)
+    && typeof team.name === 'string' && typeof team.rosterBasis === 'string'
+    && Number.isFinite(team.rating) && typeof team.uncertainty === 'number'
+    && Number.isFinite(team.uncertainty) && team.uncertainty >= 0
+}
+
+export function isForecastReceipt(value: unknown): value is ForecastReceipt {
+  if (!isRecord(value)) return false
+  const receipt: Partial<ForecastReceipt> = value
+  const { bestOf, sideAssumption, dataMode, blueSideRatingEdge } = receipt
+  if (receipt.status !== 'ready' || receipt.evaluationEligible !== false
+    || !nonemptyString(receipt.modelVersion) || !nonemptyString(receipt.modelConfigHash)
+    || !nonemptyString(receipt.snapshotId) || !nonemptyString(receipt.identityRevision)
+    || !dataMode || !['scheduled-public-data', 'seeded-sample', 'no-data'].includes(dataMode)
+    || !Array.isArray(receipt.warnings) || !receipt.warnings.every(warning => typeof warning === 'string')) return false
+  if (typeof receipt.sideBasis !== 'string' || typeof blueSideRatingEdge !== 'number'
+    || !Number.isFinite(blueSideRatingEdge) || blueSideRatingEdge < 0) return false
+  if (sideAssumption !== 'neutral' && (bestOf !== 1 || (sideAssumption !== 'home-blue' && sideAssumption !== 'home-red'))) return false
+  return receiptTimeError(receipt) === null && hasValidForecastProbabilities(receipt) && receiptSourceStateMatches(receipt)
+}
+
+export function isForecastLedger(value: unknown): value is ForecastLedger {
+  if (!isRecord(value) || value.version !== 1) return false
+  const { receipts, pinned } = value
+  if (!isRecord(receipts) || !isRecord(pinned)) return false
+  for (const [key, receipt] of Object.entries(receipts)) {
+    if (!isForecastReceipt(receipt) || receipt.receiptKey !== key) return false
+  }
+  return Object.entries(pinned).every(([matchId, key]) => {
+    if (typeof key !== 'string') return false
+    const receipt = receipts[key]
+    return isRecord(receipt) && receipt.matchId === matchId
+  })
 }
 
 export function createPreMatchReceipt(input: {
@@ -218,20 +262,13 @@ export function createPreMatchReceipt(input: {
   const forecast = forecastTournamentSeries(series, basis, options)
   if (forecast.status !== 'ready') return forecast
   if (!forecastRevision) return unavailable('stale-model-basis', 'A forecast revision is required.')
-  if (!validTime(series.startTime) || !validTime(generatedAt) || !validTime(publishedAt) || !validTime(observedAt)) return unavailable('invalid-time', 'A valid scheduled start, observation, generation and publication time are required.')
-  if (series.status !== 'upcoming' || normalizeStatus(series.sourceState) !== 'upcoming' || !noCompletedGameEvidence(series)
-    || Date.parse(publishedAt) >= Date.parse(series.startTime!) || Date.parse(observedAt) > Date.parse(publishedAt)
-    || Date.parse(generatedAt) > Date.parse(publishedAt) || Date.parse(forecast.ratingPublishedAt) > Date.parse(publishedAt)
-    || Date.parse(forecast.ratingDataAsOf) > Date.parse(publishedAt)
-    || Date.parse(observedAt) > Date.parse(generatedAt)
-    || Date.parse(forecast.ratingPublishedAt) > Date.parse(generatedAt)
-    || Date.parse(forecast.ratingDataAsOf) > Date.parse(generatedAt)) {
-    return unavailable('already-started', 'Only a genuinely published, source-upcoming forecast before the scheduled start is eligible as pre-match.')
-  }
+  const scheduledStartAt = series.startTime ?? ''
+  const timeError = receiptTimeError({ ...forecast, scheduledStartAt, generatedAt, publishedAt, sourceObservedAt: observedAt })
+  if (timeError) return timeError
   const eventStateVersion = tournamentEventStateVersion(series)
   const receiptKey = JSON.stringify([series.id, eventStateVersion, forecastRevision])
   return structuredClone({ ...forecast, receiptKey, eventStateVersion, forecastRevision, generatedAt, publishedAt, sourceObservedAt: observedAt,
-    scheduledStartAt: series.startTime!,
+    scheduledStartAt,
     evaluationEligible: false as const })
 }
 
@@ -250,12 +287,21 @@ export function pinPreMatchReceipt(ledger: ForecastLedger, series: TournamentSer
   const sourceStatus = normalizeStatus(series.sourceState)
   if (ledger.pinned[series.id] || (series.status !== 'live' && series.status !== 'completed')
     || (sourceStatus !== 'live' && sourceStatus !== 'completed') || !validTime(firstStartedObservedAt)) return ledger
-  const eligible = Object.values(ledger.receipts).filter((receipt) => receipt.matchId === series.id
-    && sameSeriesBasis(receipt, series)
-    && Date.parse(receipt.publishedAt) < Math.min(Date.parse(receipt.scheduledStartAt), Date.parse(firstStartedObservedAt)))
-    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt)
-      || compareCodeUnits(b.forecastRevision, a.forecastRevision) || compareCodeUnits(b.receiptKey, a.receiptKey))
-  return eligible[0] ? { ...ledger, pinned: { ...ledger.pinned, [series.id]: eligible[0].receiptKey } } : ledger
+  const started = Date.parse(firstStartedObservedAt)
+  let latest: ForecastReceipt | undefined
+  for (const receipt of Object.values(ledger.receipts)) {
+    if (!sameSeriesBasis(receipt, series)) continue
+    const published = Date.parse(receipt.publishedAt)
+    if (!(published < started && published < Date.parse(receipt.scheduledStartAt))) continue
+    if (!latest || comparePublication(receipt, latest) > 0) latest = receipt
+  }
+  return latest ? { ...ledger, pinned: { ...ledger.pinned, [series.id]: latest.receiptKey } } : ledger
+}
+
+function comparePublication(a: ForecastReceipt, b: ForecastReceipt) {
+  return Date.parse(a.publishedAt) - Date.parse(b.publishedAt)
+    || compareCodeUnits(a.forecastRevision, b.forecastRevision)
+    || compareCodeUnits(a.receiptKey, b.receiptKey)
 }
 
 export function pinnedForecast(ledger: ForecastLedger, series: TournamentSeries, seriesSource: TournamentFeedSource): ForecastReceipt | ForecastUnavailable {
@@ -303,7 +349,7 @@ export function scoreConditionedSeriesOdds(receipt: ForecastReceipt, series: Tou
   }
 }
 
-function validTime(value: string | null | undefined): value is string { return typeof value === 'string' && value.length > 0 && Number.isFinite(Date.parse(value)) }
+function validTime(value: string | null | undefined): value is string { return Number.isFinite(timestamp(value)) }
 function positive(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) && value > 0 }
 function probability(value: unknown): value is number { return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 }
 function nonemptyString(value: unknown): value is string { return typeof value === 'string' && value.length > 0 }
@@ -317,18 +363,22 @@ function noCompletedGameEvidence(series: TournamentSeries) {
   return series.teams.every((team) => (team.gameWins === null || team.gameWins === 0)
     && (team.outcome === null || team.outcome.trim() === ''))
 }
-function receiptSourceStateMatches(receipt: ForecastReceipt) {
+function receiptSourceStateMatches(receipt: Partial<ForecastReceipt>) {
+  const { teams, bestOf } = receipt
+  if (!nonemptyString(receipt.receiptKey) || !nonemptyString(receipt.eventStateVersion)
+    || !nonemptyString(receipt.forecastRevision) || !nonemptyString(receipt.matchId)
+    || !nonemptyString(receipt.eventId) || !nonemptyString(receipt.scheduledStartAt)
+    || !Array.isArray(teams) || teams.length !== 2 || !teams.every(isForecastTeam)
+    || (bestOf !== 1 && bestOf !== 3 && bestOf !== 5)) return false
   try {
     const key: unknown = JSON.parse(receipt.receiptKey)
-    const state: unknown = JSON.parse(receipt.eventStateVersion)
-    if (!Array.isArray(key) || key.length !== 3 || key[0] !== receipt.matchId
-      || key[1] !== receipt.eventStateVersion || key[2] !== receipt.forecastRevision
-      || !Array.isArray(state) || state.length !== 7 || state[0] !== receipt.matchId
-      || state[1] !== receipt.eventId || state[2] !== receipt.scheduledStartAt
-      || state[3] !== 'upcoming' || typeof state[4] !== 'string' || normalizeStatus(state[4]) !== 'upcoming'
-      || state[5] !== receipt.bestOf || !Array.isArray(state[6]) || state[6].length !== 2) return false
-    return state[6].every((team: unknown, index: number) => Array.isArray(team) && team[0] === receipt.teams[index]?.sourceTeamId
-      && (team[1] === null || team[1] === 0) && (team[2] === null || team[2] === ''))
+    if (!Array.isArray(key) || key.length !== 3) return false
+    const [matchId, state, revision] = key
+    return matchId === receipt.matchId && state === receipt.eventStateVersion && revision === receipt.forecastRevision
+      && matchesUpcomingContestState(JSON.parse(state), {
+        id: receipt.matchId, eventId: receipt.eventId, startTime: receipt.scheduledStartAt, bestOf,
+        teamIds: [teams[0].sourceTeamId, teams[1].sourceTeamId],
+      })
   } catch { return false }
 }
 function unavailable(reason: ForecastUnavailableReason, detail: string): ForecastUnavailable { return { status: 'unavailable', reason, detail } }
