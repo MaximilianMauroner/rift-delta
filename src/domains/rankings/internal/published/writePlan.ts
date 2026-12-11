@@ -243,17 +243,21 @@ function transitiveWriteClosure(
 ) {
   const generated = new Map(writes.map((entry) => [canonicalPublicLogicalPath(entry.url), entry]))
   const retained = new Set([...retainedLogicalPaths].map(canonicalPublicLogicalPath))
-  const selected = new Map([...generated].filter(([, entry]) => !affectedLogicalPaths || affectedLogicalPaths.has(entry.relativePath)))
+  const selected = affectedLogicalPaths
+    ? new Map([...generated].filter(([, entry]) => affectedLogicalPaths.has(entry.relativePath)))
+    : generated
   const edges = new Map<string, string[]>()
   for (const [logicalPath, entry] of selected) {
     const targets = artifactReferences(entry.value as Record<string, unknown>)
     edges.set(logicalPath, targets)
+    if (!affectedLogicalPaths) continue
     for (const target of targets) {
       const write = generated.get(target)
       if (write && !retained.has(target)) selected.set(target, write)
     }
   }
   assertReferenceClosure(edges, new Set([...selected.keys(), ...retained]))
+  if (selected.size === writes.length) return writes
   const selectedWrites = new Set(selected.values())
   return writes.filter((entry) => selectedWrites.has(entry))
 }

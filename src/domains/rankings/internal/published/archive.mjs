@@ -47,29 +47,29 @@ function partition(value, store, depth, path, size) {
   const array = Array.isArray(value)
   const groups = array ? atomicGroups(value) : Object.entries(value).sort(([a], [b]) => compareCodeUnits(a, b)).map((entry) => ({ year: yearOf(entry[1], entry[0]), values: [entry] }))
   const parts = []
-  let pending = [], pendingYear, pendingBytes = 0, pendingMemberBytes = 0, pendingMemberCount = 0
+  let pending = [], pendingYear, pendingBytes = 0
   const flush = () => {
     if (!pending.length) return
     const chunk = array ? pending : Object.fromEntries(pending)
-    const tree = partition(chunk, store, depth + 1, path, jsonContainerBytes(pendingMemberBytes, pendingMemberCount))
+    const tree = partition(chunk, store, depth + 1, path, pendingBytes)
     const reference = store({ artifactKind: 'public-archive-node', formatVersion: ARCHIVE_FORMAT_VERSION, tree })
     parts.push({ ...reference, count: pending.length, path, ...dateRange(array ? pending : pending.map((entry) => entry[1])), ...(!array ? { keyStart: pending[0][0], keyEnd: pending.at(-1)[0] } : {}), ...(pendingYear ? { year: pendingYear } : {}) })
-    pending = []; pendingBytes = 0; pendingMemberBytes = 0; pendingMemberCount = 0
+    pending = []
+    pendingBytes = 0
   }
   for (const group of groups) {
-    let memberBytes = 0, memberCount = 0, size, valueBytes
+    let size, valueBytes
     if (array) {
+      let memberBytes = 0
       // Inside an array, an unserializable item is written as null.
       for (const item of group.values) memberBytes += jsonBytes(item) ?? 4
-      memberCount = group.values.length
-      size = jsonContainerBytes(memberBytes, memberCount)
+      size = jsonContainerBytes(memberBytes, group.values.length)
     } else {
-      // In an object, JSON.stringify omits a property whose value it cannot serialize.
+      // Budget each entry as [[key, value]] to preserve existing page boundaries.
       const [key, item] = group.values[0]
       const keyBytes = utf8ByteLength(JSON.stringify(key))
       valueBytes = jsonBytes(item)
       size = jsonContainerBytes(jsonContainerBytes(keyBytes + (valueBytes ?? 4), 2), 1)
-      if (valueBytes !== undefined) { memberBytes = keyBytes + 1 + valueBytes; memberCount = 1 }
     }
     if (pending.length && (group.year !== pendingYear || pendingBytes + size > TARGET_BYTES)) flush()
     if (size > TARGET_BYTES && group.atomic) throw new Error(`Public archive series ${group.atomic} exceeds page budget: ${size} bytes > ${TARGET_BYTES} bytes`)
@@ -84,8 +84,9 @@ function partition(value, store, depth, path, size) {
       continue
     }
     if (size > TARGET_BYTES && array) throw new Error('Public archive indivisible array item exceeds page budget')
-    pendingYear = group.year; pending.push(...group.values); pendingBytes += size
-    pendingMemberBytes += memberBytes; pendingMemberCount += memberCount
+    pendingYear = group.year
+    pending.push(...group.values)
+    pendingBytes += size
   }
   flush()
   return boundedParts({ kind: array ? 'list' : 'map', parts }, store, depth)
