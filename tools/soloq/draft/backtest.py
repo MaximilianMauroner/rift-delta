@@ -9,12 +9,12 @@ import numpy as np
 from draft_model import features
 
 
-def evaluate(bundle, champions, own, order, pool, samples, rng):
+def evaluate(bundle, champions, own, order, pool, banned, samples, rng):
     policy, vectorizer, value = bundle['policy'], bundle['vectorizer'], bundle['value']
     prefix = np.zeros(10, dtype=int)
     position = int(np.flatnonzero(order == own)[0])
     prefix[order[:position]] = champions[order[:position]]
-    options, probabilities = policy.distribution(prefix, own)
+    options, probabilities = policy.distribution(prefix, own, banned)
     weights = dict(zip(options, probabilities))
     rows = []
     for champion in pool:
@@ -22,7 +22,7 @@ def evaluate(bundle, champions, own, order, pool, samples, rng):
             filled = prefix.copy()
             filled[own] = champion
             for slot in order[position + 1:]:
-                available, p = policy.distribution(filled, slot)
+                available, p = policy.distribution(filled, slot, banned)
                 filled[slot] = rng.choice(available, p=p)
             rows.append(features(filled))
     p = value.predict_proba(vectorizer.transform(rows))[:, 1].reshape(len(pool), samples).mean(axis=1)
@@ -45,7 +45,7 @@ def main():
         bundle = pickle.load(f)
     with np.load(args.table, allow_pickle=False) as data:
         mask = data['split'] == 2
-        champs, outcomes = data['champion'][mask], data['y'][mask]
+        champs, outcomes, bans = data['champion'][mask], data['y'][mask], data['bans'][mask]
     rng = np.random.default_rng(args.seed)
     indexes = rng.choice(len(champs), size=min(args.matches, len(champs)), replace=False)
     rows = []
@@ -55,12 +55,13 @@ def main():
         position = int(rng.integers(10))
         own = int(order[position])
         actual = int(champions[own])
-        used = set(champions[order[:position]])
+        banned = set(int(c) for c in bans[index, :, :, 0].flat if c > 0)
+        used = set(champions[order[:position]]) | banned
         # Actual plus the most common eligible choices is a proxy, not the player's pool.
         pool = [actual] + [c for c, _ in bundle['policy'].counts[own % 5].most_common() if c not in used and c != actual][:3]
         if len(pool) < 2:
             continue
-        estimates, pre = evaluate(bundle, champions, own, order, pool, args.samples, rng)
+        estimates, pre = evaluate(bundle, champions, own, order, pool, banned, args.samples, rng)
         top = int(np.argmax(estimates))
         outcome = int(blue_win if own < 5 else 1 - blue_win)
         rows.append((top == 0, outcome - pre, bundle['policy'].counts[own % 5][pool[top]] < 100))
