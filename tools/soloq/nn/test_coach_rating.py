@@ -1,0 +1,36 @@
+import unittest
+
+import numpy as np
+
+from coach_rating import CATEGORIES, make_references, percentile, player_reference, rate_match
+
+
+class CoachRatingTest(unittest.TestCase):
+    def test_minute_change_is_shared_and_moment_names_players(self):
+        players = [{'participantId': i, 'teamId': 100 if i <= 5 else 200,
+                    'teamPosition': str((i - 1) % 5)} for i in range(1, 11)]
+        def frame(timestamp, event):
+            return {'timestamp': timestamp, 'events': event, 'participantFrames': {
+                str(i): {'totalGold': timestamp // 60000 * (100 + i), 'xp': 0,
+                         'minionsKilled': 0, 'jungleMinionsKilled': 0} for i in range(1, 11)}}
+        kill = {'type': 'CHAMPION_KILL', 'timestamp': 90000, 'killerId': 1,
+                'victimId': 6, 'assistingParticipantIds': [2]}
+        archive = {'match': {'info': {'participants': players}},
+                   'timeline': {'info': {'frames': [frame(60000, []), frame(120000, [kill])]}}}
+        _, contributions, moments = rate_match(archive, np.array([1, 2]), np.array([0.5, 0.6]))
+        self.assertAlmostEqual(contributions[:5].sum(), 0.1 * (0.5 + 0.5 * 2 / 3))
+        self.assertAlmostEqual(contributions[5:].sum(), -0.1 * (0.5 + 0.5 / 3))
+        self.assertLess(contributions[5, CATEGORIES.index('deaths')], 0)
+        self.assertEqual(moments[0]['events'][0]['players'], [1, 2, 6])
+
+    def test_champion_reference_requires_100_games(self):
+        rows = [{'split': 'earlyStop', 'role': 'TOP', 'champion': 'A', 'total': i} for i in range(100)]
+        rows += [{'split': 'earlyStop', 'role': 'TOP', 'champion': 'B', 'total': 200}]
+        refs = make_references(rows)
+        self.assertEqual(len(player_reference(refs, 'TOP', 'A')), 100)
+        self.assertEqual(len(player_reference(refs, 'TOP', 'B')), 101)
+        self.assertEqual(percentile(player_reference(refs, 'TOP', 'A'), 49.5), 50)
+
+
+if __name__ == '__main__':
+    unittest.main()
