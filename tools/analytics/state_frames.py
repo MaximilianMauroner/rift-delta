@@ -118,7 +118,8 @@ def _swap_plan() -> tuple[np.ndarray, np.ndarray]:
     return permutation, sign
 
 
-_SWAP_PERMUTATION, _SWAP_SIGN = _swap_plan()
+# Column order and sign of the red-perspective row; swap_features also mirrors the team centroids.
+SWAP_PERMUTATION, SWAP_SIGN = _swap_plan()
 
 
 @dataclass
@@ -244,7 +245,7 @@ def player_block(frame: dict) -> list[float]:
 
 def swap_features(x: np.ndarray) -> np.ndarray:
     """Red-perspective copy of blue-perspective rows (TypeScript swapTeamPerspective)."""
-    swapped = x[:, _SWAP_PERMUTATION] * _SWAP_SIGN
+    swapped = x[:, SWAP_PERMUTATION] * SWAP_SIGN
     blue_x, blue_y = x[:, FEATURE_INDEX["blueMeanX"]], x[:, FEATURE_INDEX["blueMeanY"]]
     red_x, red_y = x[:, FEATURE_INDEX["redMeanX"]], x[:, FEATURE_INDEX["redMeanY"]]
     swapped[:, FEATURE_INDEX["blueMeanX"]], swapped[:, FEATURE_INDEX["blueMeanY"]] = _mirror(red_x, red_y)
