@@ -1,3 +1,4 @@
+import { fnv1a64 } from './fingerprint.ts'
 import type { MatchRecord } from '../../types.ts'
 import type { EventWeightContext } from './eventWeighting.ts'
 import { buildEventTrackers, eventTrackerKey, type PlacementTournamentLifecycle } from './placementResiduals.ts'
@@ -407,15 +408,6 @@ function stableJson(value: unknown): string {
     .sort(compareCodeUnits)
     .map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`)
     .join(',')}}`
-}
-
-function fnv1a64(text: string) {
-  let hash = 0xcbf29ce484222325n
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= BigInt(text.charCodeAt(index))
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n)
-  }
-  return `fnv1a64-${hash.toString(16).padStart(16, '0')}`
 }
 
 function codeUnitMinimum(left?: string, right?: string) {

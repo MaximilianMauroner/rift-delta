@@ -1,3 +1,4 @@
+import { fnv1a64 } from './fingerprint.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
 
 export const CAUSAL_PREFIX_SCHEMA_VERSION = 2 as const
@@ -265,13 +266,7 @@ function assertUniqueRows(rows: readonly CausalPrefixRow[]) {
 }
 
 function digestValue(value: unknown) {
-  const text = stableJson(value)
-  let hash = 0xcbf29ce484222325n
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= BigInt(text.charCodeAt(index))
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n)
-  }
-  return `fnv1a64-${hash.toString(16).padStart(16, '0')}`
+  return fnv1a64(stableJson(value))
 }
 
 function stableJson(value: unknown): string {

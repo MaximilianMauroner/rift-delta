@@ -4,6 +4,10 @@ import type { MatchRecord, MatchRosterSnapshot } from '../src/domains/rankings/t
 import { buildCanonicalMatchLedger, classifyRankingChange, parseCanonicalMatchLedger } from '../src/lib/incremental/changeClassifier.ts'
 import { stableDigest, type CanonicalMatchLedgerContext } from '../src/domains/rankings/internal/replay/incremental/types.ts'
 
+test('stored ledger fingerprints preserve non-ASCII names and UTF-16 surrogate pairs', () => {
+  assert.equal(stableDigest({ year: 2026, players: ['이상혁', 'Faker', '😀'] }), 'fnv1a64-d6a04587250408aa')
+})
+
 const context: CanonicalMatchLedgerContext = {
   modelVersion: 'model-v1',
   modelConfigHash: 'config-v1',

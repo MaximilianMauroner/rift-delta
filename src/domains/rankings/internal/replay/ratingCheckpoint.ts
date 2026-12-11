@@ -1,3 +1,4 @@
+import { createFingerprint } from './fingerprint.ts'
 import { transparentGprModelMetadata } from '../policy/modelConfig.ts'
 import {
   isRatingCheckpointEventContract,
@@ -448,15 +449,7 @@ function stringifyCanonical(value: CanonicalJson): string {
 }
 
 function digestCanonical(value: CanonicalJson) {
-  let hash = 0xcbf29ce484222325n
-  function hashToken(text: string) {
-    let currentHash = hash
-    for (let index = 0; index < text.length; index += 1) {
-      currentHash ^= BigInt(text.charCodeAt(index))
-      currentHash = BigInt.asUintN(64, currentHash * 0x100000001b3n)
-    }
-    hash = currentHash
-  }
+  const { update: hashToken, digest } = createFingerprint()
   function hashValue(entry: CanonicalJson) {
     if (entry === null || typeof entry !== 'object') {
       hashToken(JSON.stringify(entry))
@@ -483,7 +476,7 @@ function digestCanonical(value: CanonicalJson) {
     hashToken('}')
   }
   hashValue(value)
-  return `fnv1a64-${hash.toString(16).padStart(16, '0')}`
+  return digest()
 }
 
 function isRatingRunState(value: unknown): value is RatingRunState {

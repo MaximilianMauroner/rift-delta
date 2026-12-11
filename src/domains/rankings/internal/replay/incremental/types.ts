@@ -1,3 +1,4 @@
+import { fnv1a64 } from '../fingerprint.ts'
 import type { MatchRecord, TeamProfile } from '../../../types.ts'
 import { compareCodeUnits } from '../../../../../shared/codeUnitOrder.mjs'
 
@@ -68,13 +69,7 @@ export type RankingChangeClassification = {
 }
 
 export function stableDigest(value: unknown) {
-  const text = stableJson(value)
-  let hash = 0xcbf29ce484222325n
-  for (let index = 0; index < text.length; index += 1) {
-    hash ^= BigInt(text.charCodeAt(index))
-    hash = BigInt.asUintN(64, hash * 0x100000001b3n)
-  }
-  return `fnv1a64-${hash.toString(16).padStart(16, '0')}`
+  return fnv1a64(stableJson(value))
 }
 
 export function stableJson(value: unknown): string {
