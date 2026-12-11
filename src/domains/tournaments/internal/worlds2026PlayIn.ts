@@ -1,5 +1,6 @@
-import { forecastSourceUnavailable, forecastTournamentSeries, type WorldsForecastInput, type ForecastReady } from './tournamentForecast.ts'
-import type { TournamentSeries } from './tournamentFeed.ts'
+import { bracketForecasts, validBestOfFiveResult } from './worldsBestOfFive.ts'
+import { validWorldsEvidence, validWorldsTime } from './worlds2026Swiss.ts'
+import { forecastSourceUnavailable, type WorldsForecastInput, type ForecastReady } from './tournamentForecast.ts'
 import type { ObservationEvidence } from './worldsObservedRules.ts'
 
 /** Riot v1.0, §§4.1.1, 4.1.4.2, 4.2.1 and 4.3.1. Used by the read-only Worlds composition. */
@@ -74,9 +75,9 @@ export type PlayInReplayResult = PlayInReplay | Unsupported
 /** Pure observed-state replay, including independent or partially completed rounds. */
 export function replayWorlds2026PlayIn(input: Worlds2026PlayInInput): PlayInReplayResult {
   if (input.rulesId !== WORLDS_2026_PLAY_IN_RULES.id) return unsupported('rules-unavailable', 'Only the sourced 2026 v1.0 Play-In descriptor is supported.')
-  if (!input.eventId.trim() || !input.stateVersion.trim() || !validTime(input.asOf)) return unsupported('invalid-state', 'Event, state revision and as-of timestamp are required.')
-  if (!validEvidence(input.evidence?.entrants) || !validEvidence(input.evidence?.draw)
-    || ((input.results.length > 0 || input.evidence.results !== undefined) && !validEvidence(input.evidence.results))) {
+  if (!input.eventId.trim() || !input.stateVersion.trim() || !validWorldsTime(input.asOf)) return unsupported('invalid-state', 'Event, state revision and as-of timestamp are required.')
+  if (!validWorldsEvidence(input.evidence?.entrants) || !validWorldsEvidence(input.evidence?.draw)
+    || ((input.results.length > 0 || input.evidence.results !== undefined) && !validWorldsEvidence(input.evidence.results))) {
     return unsupported('evidence-missing', 'Entrants, opening draw and any completed results require separate tagged evidence.')
   }
   const seeds = new Set(input.entrants.map((team) => team.seed))
@@ -101,7 +102,7 @@ export function replayWorlds2026PlayIn(input: Worlds2026PlayInInput): PlayInRepl
       if (pair) readyMatches.push({ slot: definition.id, teamIds: pair })
       continue
     }
-    if (!pair || !validObservedResult(result, pair, input.asOf)) return unsupported('invalid-state', `Invalid or premature completed result for ${definition.id}.`)
+    if (!pair || !validBestOfFiveResult(result, pair, input.asOf)) return unsupported('invalid-state', `Invalid or premature completed result for ${definition.id}.`)
     const winnerId = result.teamIds[result.gameWins[0] === 3 ? 0 : 1]
     resolved[definition.id] = { teamIds: pair, winnerId, loserId: pair.find((id) => id !== winnerId)! }
   }
@@ -145,7 +146,7 @@ export function forecastWorlds2026PlayIn(input: Worlds2026PlayInInput, forecastI
   if (state.status === 'unsupported') return state
   const sourceError = forecastSourceUnavailable(seriesSource)
   if (!state.resolvedMatches.r4 && sourceError) return unsupported('model-unavailable', sourceError.detail)
-  if (!state.resolvedMatches.r4 && (!basis || !validTime(basis.ratingDataAsOf) || !validTime(basis.ratingPublishedAt)
+  if (!state.resolvedMatches.r4 && (!basis || !validWorldsTime(basis.ratingDataAsOf) || !validWorldsTime(basis.ratingPublishedAt)
     || Date.parse(basis.ratingDataAsOf) > Date.parse(basis.ratingPublishedAt)
     || Date.parse(basis.ratingPublishedAt) > Date.parse(input.asOf))) {
     return unsupported('model-unavailable', 'The frozen snapshot must satisfy data cutoff ≤ publication ≤ event-state information cutoff.')
@@ -155,7 +156,8 @@ export function forecastWorlds2026PlayIn(input: Worlds2026PlayInInput, forecastI
     finish18Probability: 0, finish19Probability: 0, deterministicStatus: team.status,
   }]))
   const observedMatches = state.resolvedMatches
-  const matchups = new Map<string, ForecastReady>()
+  const { forecast, matchups } = bracketForecasts(input, forecastInput,
+    'Hypothetical neutral-side Bo5; RoFS/RoDS and pick choices are not modeled.')
   let terminalPaths = 0
   let totalProbability = 0
   function enumerate(index: number, resolved: PlayInReplay['resolvedMatches'], mass: number): Unsupported | null {
@@ -175,24 +177,9 @@ export function forecastWorlds2026PlayIn(input: Worlds2026PlayInInput, forecastI
     if (observedMatches[definition.id]) return enumerate(index + 1, resolved, mass)
     const pair = participants(definition, input.slots, resolved)
     if (!pair) return unsupported('invalid-state', `Missing upstream path for ${definition.id}.`)
-    const key = JSON.stringify([definition.id, pair])
-    let forecast = matchups.get(key)
-    if (!forecast) {
-      const result = forecastTournamentSeries(hypotheticalSeries(input, definition.id, pair), basis, {
-        seriesSource, sideAssumption: 'neutral', sideBasis: 'Hypothetical neutral-side Bo5; RoFS/RoDS and pick choices are not modeled.',
-      })
-      if (result.status === 'unavailable') return unsupported('model-unavailable', `${pair.join(' vs ')}: ${result.reason}: ${result.detail}`)
-      const probabilities = [result.homeGameWinProbability, result.awayGameWinProbability,
-        result.homeSeriesWinProbability, result.awaySeriesWinProbability]
-      if (probabilities.some((value) => !Number.isFinite(value) || value < 0 || value > 1)
-        || Math.abs(result.homeGameWinProbability + result.awayGameWinProbability - 1) > 0.0002
-        || Math.abs(result.homeSeriesWinProbability + result.awaySeriesWinProbability - 1) > 0.0002) {
-        return unsupported('model-unavailable', `${pair.join(' vs ')}: The model must return finite, complementary game and series probabilities.`)
-      }
-      forecast = result
-      matchups.set(key, forecast)
-    }
-    const probabilities = [forecast.homeSeriesWinProbability, forecast.awaySeriesWinProbability]
+    const matchup = forecast(definition.id, 'Play-In', pair)
+    if (typeof matchup === 'string') return unsupported('model-unavailable', matchup)
+    const probabilities = [matchup.homeSeriesWinProbability, matchup.awaySeriesWinProbability]
     for (const winnerIndex of [0, 1]) {
       const probability = probabilities[winnerIndex]
       if (probability === 0) continue
@@ -226,11 +213,11 @@ function participants(definition: MatchDefinition, slots: string[], resolved: Pl
 }
 
 function teamStates(slots: string[], resolved: PlayInReplay['resolvedMatches']): PlayInTeamState[] {
+  const matches = Object.values(resolved)
   return slots.map((id) => {
     const finish = resolved.r4?.winnerId === id ? 'swiss'
       : resolved.r4?.loserId === id ? 17 : resolved.r3?.loserId === id ? 18
         : resolved['r2-lower']?.loserId === id ? 19 : null
-    const matches = Object.values(resolved)
     return {
       id, wins: matches.filter((match) => match.winnerId === id).length,
       losses: matches.filter((match) => match.loserId === id).length,
@@ -239,23 +226,4 @@ function teamStates(slots: string[], resolved: PlayInReplay['resolvedMatches']):
   })
 }
 
-function validObservedResult(result: ObservedPlayInResult, pair: [string, string], asOf: string) {
-  const [home, away] = result.gameWins
-  return result.teamIds.length === 2 && new Set(result.teamIds).size === 2 && result.teamIds.every((id) => pair.includes(id))
-    && result.gameWins.length === 2 && Number.isInteger(home) && Number.isInteger(away)
-    && ((home === 3 && away >= 0 && away < 3) || (away === 3 && home >= 0 && home < 3))
-    && validTime(result.observedAt) && Date.parse(result.observedAt) <= Date.parse(asOf)
-}
-
-function hypotheticalSeries(input: Worlds2026PlayInInput, slot: PlayInMatchSlot, pair: [string, string]): TournamentSeries {
-  return {
-    id: `hypothetical:${JSON.stringify([input.stateVersion, slot, pair])}`, eventId: input.eventId,
-    startTime: null, stage: 'Play-In', status: 'upcoming', sourceState: 'unstarted', bestOf: 5,
-    teams: pair.map((id) => ({ id, name: null, code: null, gameWins: null, outcome: null })), vodUrls: [],
-  }
-}
-function validTime(value: string) { return Boolean(value?.trim()) && Number.isFinite(Date.parse(value)) }
-function validEvidence(value: ObservationEvidence | undefined) {
-  return Boolean(value && (value.kind === 'synthetic-fixture' || value.kind === 'source-observation') && value.reference?.trim())
-}
 function unsupported(reason: Unsupported['reason'], detail: string): Unsupported { return { status: 'unsupported', reason, detail } }

@@ -1,5 +1,5 @@
 import { compareCodeUnits } from '../../../shared/codeUnitOrder.mjs'
-import { forecastSourceUnavailable, forecastTournamentSeries, type ForecastBasis, type WorldsForecastInput, type ForecastReady } from './tournamentForecast.ts'
+import { forecastSourceUnavailable, forecastTournamentSeries, hasValidForecastProbabilities, type ForecastBasis, type WorldsForecastInput, type ForecastReady } from './tournamentForecast.ts'
 import { forecastWorlds2026PlayIn, replayWorlds2026PlayIn, WORLDS_2026_PLAY_IN_RULES, type Worlds2026PlayInInput } from './worlds2026PlayIn.ts'
 import { forecastWorlds2026Knockout, replayWorlds2026Knockout, WORLDS_2026_KNOCKOUT_RULES, type Worlds2026KnockoutInput } from './worlds2026Knockout.ts'
 import { applySwissWinner, replayWorlds2026Swiss, validWorldsEvidence, validWorldsTime, WORLDS_2026_SWISS_RULES, worldsUnavailable,
@@ -293,9 +293,7 @@ async function sampleSwissToKnockout(report: WorldsReport, swiss: SwissReplay, b
         bestOf, status: 'upcoming', sourceState: 'unstarted', vodUrls: [],
         teams: pair.map((id) => ({ id, name: null, code: null, gameWins: null, outcome: null })) }, basis, { seriesSource })
       if (result.status === 'unavailable') return worldsUnavailable('model-unavailable', `${pair.join(' vs ')}: ${result.detail}`)
-      const values = [result.homeSeriesWinProbability, result.awaySeriesWinProbability, result.homeGameWinProbability, result.awayGameWinProbability]
-      if (values.some((value) => !Number.isFinite(value) || value < 0 || value > 1)
-        || Math.abs(values[0] + values[1] - 1) > 0.0002 || Math.abs(values[2] + values[3] - 1) > 0.0002) return worldsUnavailable('model-unavailable', 'The shared provider returned invalid or noncomplementary probabilities.')
+      if (!hasValidForecastProbabilities(result)) return worldsUnavailable('model-unavailable', 'The shared provider returned invalid or noncomplementary probabilities.')
       forecast = result; cache.set(key, forecast)
     }
     return forecast.homeSeriesWinProbability
@@ -308,30 +306,32 @@ async function sampleSwissToKnockout(report: WorldsReport, swiss: SwissReplay, b
       if (typeof checked !== 'number') return checked
     }
   }
+  const remaining = []
   for (const match of swiss.readyMatches) {
-    const checked = probability(match.teamIds, 3)
-    if (typeof checked !== 'number') return checked
+    const chance = probability(match.teamIds, 3)
+    if (typeof chance !== 'number') return chance
+    remaining.push({ pair: match.teamIds, chance })
   }
-  const counts = report.teams.map((row) => ({ id: row.id, stages: { swiss: 0, knockout: 0, semifinal: 0, final: 0, champion: 0 }, finishes: zeroFinishes() }))
+  const counts = report.teams.map(row => {
+    const finishes = zeroFinishes()
+    for (const finish of WORLD_FINISHES) {
+      if (row.finishes[finish] === 1) finishes[finish] = options.trials
+    }
+    const stages = { swiss: row.stages.swiss === 1 ? options.trials : 0, knockout: 0, semifinal: 0, final: 0, champion: 0 }
+    return { id: row.id, stages, finishes }
+  })
   const byId = new Map(counts.map((row) => [row.id, row]))
   let yieldedAt = performance.now()
   for (let trial = 0; trial < options.trials; trial++) {
     hooks.signal?.throwIfAborted()
-    const standings = structuredClone(swiss.standings)
-    for (const match of swiss.readyMatches) {
-      const p = probability(match.teamIds, 3)
-      if (typeof p !== 'number') return p
-      applySwissWinner(standings, match.teamIds, match.teamIds[random() < p ? 0 : 1])
-    }
-    for (const row of report.teams) {
-      const count = byId.get(row.id)!
-      if (row.stages.swiss === 1) count.stages.swiss++
-      for (const finish of WORLD_FINISHES) if (row.finishes[finish] === 1) count.finishes[finish]++
+    const standings = swiss.standings.map(row => ({ ...row, opponents: [...row.opponents] }))
+    for (const { pair, chance } of remaining) {
+      const winner = random() < chance ? 0 : 1
+      applySwissWinner(standings, pair, pair[winner])
+      byId.get(pair[1 - winner])!.finishes['9–11']++
     }
     for (const team of standings) {
-      const count = byId.get(team.id)!
-      if (team.status === 'advanced') count.stages.knockout++
-      else if (team.wins === 2 && report.teams.find((row) => row.id === team.id)!.finishes['9–11'] !== 1) count.finishes['9–11']++
+      if (team.status === 'advanced') byId.get(team.id)!.stages.knockout++
     }
     const slots = drawWorlds2026Knockout(standings, random)
     const winners: string[] = []

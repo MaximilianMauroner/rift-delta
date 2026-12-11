@@ -1,4 +1,6 @@
-import { forecastSourceUnavailable, forecastTournamentSeries, type WorldsForecastInput, type ForecastReady } from './tournamentForecast.ts'
+import { bracketForecasts, validBestOfFiveResult } from './worldsBestOfFive.ts'
+import { validWorldsEvidence, validWorldsTime } from './worlds2026Swiss.ts'
+import { forecastSourceUnavailable, type WorldsForecastInput, type ForecastReady } from './tournamentForecast.ts'
 import type { ObservationEvidence } from './worldsObservedRules.ts'
 
 /** Conditional on a supplied draw, not a simulation of the draw procedure. */
@@ -67,9 +69,9 @@ export type KnockoutReplayResult = Replay | Unsupported
 
 export function replayWorlds2026Knockout(input: Worlds2026KnockoutInput): KnockoutReplayResult {
   if (input.rulesId !== WORLDS_2026_KNOCKOUT_RULES.id) return unsupported('rules-unavailable', 'Only the sourced 2026 v1.0 knockout descriptor is supported.')
-  if (!input.eventId.trim() || !input.stateVersion.trim() || !validTime(input.asOf)) return unsupported('invalid-state', 'Event, state revision and as-of timestamp are required.')
-  if (!validEvidence(input.evidence?.qualifiers) || !validEvidence(input.evidence?.draw)
-    || ((input.results.length > 0 || input.evidence.results !== undefined) && !validEvidence(input.evidence.results))) {
+  if (!input.eventId.trim() || !input.stateVersion.trim() || !validWorldsTime(input.asOf)) return unsupported('invalid-state', 'Event, state revision and as-of timestamp are required.')
+  if (!validWorldsEvidence(input.evidence?.qualifiers) || !validWorldsEvidence(input.evidence?.draw)
+    || ((input.results.length > 0 || input.evidence.results !== undefined) && !validWorldsEvidence(input.evidence.results))) {
     return unsupported('evidence-missing', 'Qualifiers, draw and any completed results require separate tagged evidence.')
   }
   const drawError = validateDraw(input)
@@ -88,7 +90,7 @@ export function replayWorlds2026Knockout(input: Worlds2026KnockoutInput): Knocko
       if (pair) readyMatches.push({ slot, teamIds: pair })
       continue
     }
-    if (!pair || !validResult(result, pair, input.asOf)
+    if (!pair || !validBestOfFiveResult(result, pair, input.asOf)
       || (definition.stage !== 'quarterfinal' && definition.upstream.some((prior) => Date.parse(resolved[prior]!.observedAt!) > Date.parse(result.observedAt)))) {
       return unsupported('invalid-state', `Invalid or premature completed result for slot ${slot}.`)
     }
@@ -133,7 +135,7 @@ export function forecastWorlds2026Knockout(input: Worlds2026KnockoutInput, forec
   if (state.status === 'unsupported') return state
   const sourceError = forecastSourceUnavailable(seriesSource)
   if (!state.resolvedMatches[6] && sourceError) return unsupported('model-unavailable', sourceError.detail)
-  if (!state.resolvedMatches[6] && (!basis || !validTime(basis.ratingDataAsOf) || !validTime(basis.ratingPublishedAt)
+  if (!state.resolvedMatches[6] && (!basis || !validWorldsTime(basis.ratingDataAsOf) || !validWorldsTime(basis.ratingPublishedAt)
     || Date.parse(basis.ratingDataAsOf) > Date.parse(basis.ratingPublishedAt)
     || Date.parse(basis.ratingPublishedAt) > Date.parse(input.asOf))) {
     return unsupported('model-unavailable', 'The frozen snapshot must satisfy data cutoff ≤ publication ≤ event-state cutoff.')
@@ -143,7 +145,8 @@ export function forecastWorlds2026Knockout(input: Worlds2026KnockoutInput, forec
     finish5To8Probability: 0, finish3To4Probability: 0, runnerUpProbability: 0, deterministicState: team,
   }]))
   const observedMatches = state.resolvedMatches
-  const matchups = new Map<string, ForecastReady>()
+  const { forecast, matchups } = bracketForecasts(input, forecastInput,
+    'Hypothetical neutral-side Bo5; selection rights and draft choices are not modeled.')
   let terminalPaths = 0
   let totalProbability = 0
   function enumerate(slot: number, resolved: ResolvedMatches, mass: number): Unsupported | null {
@@ -165,27 +168,9 @@ export function forecastWorlds2026Knockout(input: Worlds2026KnockoutInput, forec
     if (observedMatches[slot]) return enumerate(slot + 1, resolved, mass)
     const pair = participants(slot, input.slots, resolved)
     if (!pair) return unsupported('invalid-state', `Missing upstream path for slot ${slot}.`)
-    const key = JSON.stringify([slot, pair])
-    let forecast = matchups.get(key)
-    if (!forecast) {
-      if (!basis) return unsupported('model-unavailable', 'A frozen snapshot is required for unresolved matches.')
-      const result = forecastTournamentSeries({
-        id: `hypothetical:${JSON.stringify([input.stateVersion, slot, pair])}`, eventId: input.eventId,
-        startTime: null, stage: definition.stage, status: 'upcoming', sourceState: 'unstarted', bestOf: 5, vodUrls: [],
-        teams: pair.map((id) => ({ id, name: null, code: null, gameWins: null, outcome: null })),
-      }, basis, { seriesSource, sideAssumption: 'neutral', sideBasis: 'Hypothetical neutral-side Bo5; selection rights and draft choices are not modeled.' })
-      if (result.status === 'unavailable') return unsupported('model-unavailable', `${pair.join(' vs ')}: ${result.reason}: ${result.detail}`)
-      const probabilities = [result.homeGameWinProbability, result.awayGameWinProbability,
-        result.homeSeriesWinProbability, result.awaySeriesWinProbability]
-      if (probabilities.some((value) => !Number.isFinite(value) || value < 0 || value > 1)
-        || Math.abs(result.homeGameWinProbability + result.awayGameWinProbability - 1) > 0.0002
-        || Math.abs(result.homeSeriesWinProbability + result.awaySeriesWinProbability - 1) > 0.0002) {
-        return unsupported('model-unavailable', `${pair.join(' vs ')}: The model must return finite, complementary game and series probabilities.`)
-      }
-      forecast = result
-      matchups.set(key, forecast)
-    }
-    const probabilities = [forecast.homeSeriesWinProbability, forecast.awaySeriesWinProbability]
+    const matchup = forecast(slot, definition.stage, pair)
+    if (typeof matchup === 'string') return unsupported('model-unavailable', matchup)
+    const probabilities = [matchup.homeSeriesWinProbability, matchup.awaySeriesWinProbability]
     for (const winnerIndex of [0, 1]) {
       if (probabilities[winnerIndex] === 0) continue
       const next = { ...resolved, [slot]: { teamIds: pair, winnerId: pair[winnerIndex], loserId: pair[1 - winnerIndex] } }
@@ -240,16 +225,5 @@ function teamStates(slots: string[], resolved: ResolvedMatches): KnockoutTeamSta
     teams.get(result.winnerId)!.reached = definition.stage === 'quarterfinal' ? 'semifinal' : definition.stage === 'semifinal' ? 'final' : 'champion'
   }
   return [...teams.values()]
-}
-function validResult(result: ObservedKnockoutResult, pair: [string, string], asOf: string) {
-  const [a, b] = result.gameWins
-  return result.teamIds.length === 2 && new Set(result.teamIds).size === 2 && result.teamIds.every((id) => pair.includes(id))
-    && result.gameWins.length === 2 && Number.isInteger(a) && Number.isInteger(b)
-    && ((a === 3 && b >= 0 && b < 3) || (b === 3 && a >= 0 && a < 3))
-    && validTime(result.observedAt) && Date.parse(result.observedAt) <= Date.parse(asOf)
-}
-function validTime(value: string) { return Boolean(value?.trim()) && Number.isFinite(Date.parse(value)) }
-function validEvidence(value: ObservationEvidence | undefined) {
-  return Boolean(value && (value.kind === 'synthetic-fixture' || value.kind === 'source-observation') && value.reference?.trim())
 }
 function unsupported(reason: Unsupported['reason'], detail: string): Unsupported { return { status: 'unsupported', reason, detail } }
