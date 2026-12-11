@@ -44,7 +44,7 @@ import { LazyTeamHistoryLineChart, loadTeamHistoryLineChart } from './historyCha
 import { playersForTeam } from './playerData'
 import { PowerField } from './PowerField'
 import { TeamDossier } from './TeamDossier'
-import { dailyChartPointsFromHistoryPoints, deriveDailyRankSeries, internationalChartEvents, tournamentChartPoints } from './teamHistoryChart'
+import { dailyChartPointsFromHistory, deriveDailyRankSeries, internationalChartEvents, tournamentChartPoints } from './teamHistoryChart'
 import { type TrajectoryInsight } from './trajectory'
 import { type PlayerLoadState, type TeamDataSummary, type TrajectoryMetric } from './types'
 import { WhatChanged } from './WhatChanged'
@@ -323,7 +323,7 @@ export function TeamsView({
           return points.length < 2 ? null : { ...base, points }
         }
         if (!series || series.points.length < 2) return null
-        const daily = dailyChartPointsFromHistoryPoints(series.points)
+        const daily = dailyChartPointsFromHistory(series)
         return daily.length < 2 ? null : { ...base, points: daily }
       })
       .filter((series): series is ChartSeries => series !== null)

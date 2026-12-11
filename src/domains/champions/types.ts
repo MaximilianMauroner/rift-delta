@@ -127,6 +127,17 @@ export interface DamageComposition {
   shareGames: number
 }
 /**
+ * A rate tested against 50% at its player-clustered effective games, with Benjamini-Hochberg control
+ * over the family it was published in.
+ */
+export interface HalfTest {
+  /** Two-sided p-value of rate = 50%; 1 when untestable. */
+  pValue: number
+  qValue: number
+  /** Set only when qValue ≤ 0.05 and the entry has enough games. */
+  verdict: 'above' | 'below' | null
+}
+/**
  * Win rate of one champion-role in one completed-duration bucket. wilson95 uses the effective
  * games (repeated players). The bucket is compared with the champion-role's own overall rate.
  */
@@ -149,6 +160,8 @@ export interface DurationResult extends Rate {
   qValue: number
   /** Set only when qValue ≤ 0.05 and the bucket has at least minCellGames games. */
   verdict: 'above' | 'below' | null
+  /** The bucket's own rate against 50%, under Benjamini-Hochberg control over every published bucket. */
+  versusHalf: HalfTest
 }
 export interface PoolEvidence {
   role: Role

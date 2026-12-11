@@ -46,7 +46,7 @@ import { recordSideAdjustmentSample, sideAdjustmentFor } from '../domains/rankin
 import { resolveCanonicalSeries, type CanonicalSeries } from '../domains/rankings/internal/evidence/seriesResolver.ts'
 import { neutralWinProbability } from '../domains/rankings/internal/queries/winProbability.ts'
 import { calculateSeriesResultUpdate, seriesStrengthSignal, type SeriesResultInput } from '../domains/rankings/internal/replay/seriesResultUpdate.ts'
-import { SeriesPassRecorder } from '../domains/rankings/internal/replay/seriesPassCapture.ts'
+import { SeriesPassRecorder, type SeriesPassDateStart } from '../domains/rankings/internal/replay/seriesPassCapture.ts'
 import type { SeriesPassSample } from '../domains/rankings/internal/replay/seriesPass.ts'
 import {
   initialTeamRating,
@@ -116,6 +116,7 @@ export function processRatingSeriesForDate({
   lastDate,
   pregamePlayerRatingEdges,
   capture = false,
+  dateStart,
 }: {
   matches: MatchRecord[]
   teams: Record<string, TeamProfile>
@@ -124,12 +125,14 @@ export function processRatingSeriesForDate({
   lastDate: string
   pregamePlayerRatingEdges: PregamePlayerRatingEdges
   capture?: boolean
+  /** The state before date preparation, which makes the capture a date start. */
+  dateStart?: SeriesPassDateStart
 }) {
   const batch = ratingBatchSnapshot(state)
   const groups = ratingSeriesGroupsForDate(matches, state.predictions)
   const resultRatings = new Map(batch.ratings)
   const recorder = capture ? new SeriesPassRecorder({
-    groups, matches, profiles: teams, state, lastDate, sideAdjustments, playerEdges: pregamePlayerRatingEdges,
+    groups, matches, profiles: teams, state, lastDate, sideAdjustments, playerEdges: pregamePlayerRatingEdges, dateStart,
   }) : undefined
   for (const [seriesIndex, series] of groups.entries()) {
     const preserved = applyRosterContinuityForSeries(

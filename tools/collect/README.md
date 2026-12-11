@@ -1,6 +1,6 @@
 # Stratified ranked solo-queue collector
 
-`collector.py` collects ranked solo-queue (queue 420) matches and timelines from one Riot platform for all tiers, Iron through Challenger. It runs continuously, stays inside development-key rate limits, and moves finished archives to an offload host.
+`collector.py` collects ranked solo-queue (queue 420) matches and timelines from one Riot platform for all tiers, Iron through Challenger. It runs continuously, stays inside development-key rate limits, and moves finished archives to an offload host. To cover several platforms, run one collector per platform. `sampling.ROUTING_BY_PLATFORM` lists the 15 supported platforms.
 
 Live collection uses the Riot API. Run it only with authorization for that platform.
 
@@ -38,7 +38,8 @@ Match and rank-poll archives move to `COLLECT_OFFLOAD_HOST:COLLECT_OFFLOAD_PATH`
 ## Limits and failures
 
 - Each routing host (for example `na1` and `americas`) has its own request budget: 18 per second and 92 per 124 seconds. HTTP 429 blocks that host for `Retry-After`. 5xx and network errors back off and retry.
-- HTTP 401 or 403 saves state, offloads, and sends one Discord alert for each key (config: `~/.config/claude-usage-alert/config.json`, or `DISCORD_ALERT_CONFIG`). Then the process exits 0. Update the key and restart to resume.
+- Platforms on the same routing value share its budget. NA1, BR1, LA1 and LA2 all fetch matches from `americas`. With `COLLECT_SHARED_DIR` set, every collector paces its routing host through one locked file in that directory, and a 429 blocks all of them. Collectors that run at the same time must use the same directory. Adding a platform therefore slows the other platforms on its routing value. It does not add match budget.
+- HTTP 401 or 403 saves state, offloads, and sends one Discord alert for each key (config: `~/.config/claude-usage-alert/config.json`, or `DISCORD_ALERT_CONFIG`). With `COLLECT_SHARED_DIR` set, only the first collector to pause sends it. Then the process exits 0. Update the key and restart to resume.
 - If staging would exceed `COLLECT_MAX_DISK_BYTES` after an offload attempt, the collector pauses with a Discord alert.
 
 ## Commands
@@ -63,22 +64,33 @@ Print a summary of matches by tier and regime, requests, and errors:
 COLLECT_OUT_ROOT=/home/codex/work/rift-delta/data/raw/riot-archive-na1 python3 -B tools/collect/collector.py --summary
 ```
 
-Install and run the NA1 service ([unit file](../../ops/systemd/rift-delta-collect-na1.service)). It runs the copy in the main checkout:
+Install the service template ([unit file](../../ops/systemd/rift-delta-collect@.service)) and the target that groups its instances ([target](../../ops/systemd/rift-delta-collect.target)). The instance name is the lowercase platform. Each instance runs the copy in the main checkout, writes to `data/raw/riot-archive-<platform>`, and offloads to `/mnt/disk3/rift-delta/riot-archive-<platform>`:
 
 ```sh
-cp ops/systemd/rift-delta-collect-na1.service ~/.config/systemd/user/
+cp ops/systemd/rift-delta-collect@.service ops/systemd/rift-delta-collect.target ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now rift-delta-collect-na1.service
-journalctl --user -u rift-delta-collect-na1.service -f
+systemctl --user enable rift-delta-collect.target rift-delta-collect@na1.service
+systemctl --user start rift-delta-collect.target
+journalctl --user -u rift-delta-collect@na1.service -f
+```
+
+Enable every supported platform, then start them:
+
+```sh
+for p in na1 br1 la1 la2 euw1 eun1 tr1 ru me1 kr jp1 oc1 sg2 tw2 vn2; do
+  systemctl --user enable "rift-delta-collect@$p.service"
+done
+systemctl --user start rift-delta-collect.target
 ```
 
 Other operations:
 
 ```sh
-systemctl --user stop rift-delta-collect-na1.service       # stop cleanly; state is saved
-systemctl --user restart rift-delta-collect-na1.service    # resume after a key update
+systemctl --user stop rift-delta-collect@na1.service      # stop one platform cleanly; state is saved
+systemctl --user stop rift-delta-collect.target           # stop every platform
+systemctl --user restart rift-delta-collect.target        # resume every enabled platform after a key update
 python3 -B tools/collect/collector.py --offload-now        # with the service environment set
 python3 -B tools/collect/collector.py --dry-run-discord    # print a redacted alert
 ```
 
-For another platform, copy the unit and change `COLLECT_PLATFORM`, `COLLECT_OUT_ROOT` and `COLLECT_OFFLOAD_PATH`. The routing value comes from the platform.
+The routing value comes from the platform.

@@ -8,6 +8,7 @@ import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { gunzipSync } from 'node:zlib'
 import { httpRead, nativeServer } from './nativeHttpHelpers.ts'
 
 async function socketTo(port: number) {
@@ -38,6 +39,49 @@ function firstBytes(socket: Socket, timeoutMs = 5_000) {
     socket.once('close', onClose)
   })
 }
+
+function dechunk(wire: Buffer) {
+  const parts: Buffer[] = []
+  for (let offset = 0; ;) {
+    const lineEnd = wire.indexOf('\r\n', offset)
+    assert.ok(lineEnd >= 0, 'chunked content must end with a zero-size chunk')
+    const size = Number.parseInt(wire.subarray(offset, lineEnd).toString('latin1'), 16)
+    assert.ok(Number.isInteger(size), 'chunk size must be hexadecimal')
+    if (size === 0) return Buffer.concat(parts)
+    parts.push(wire.subarray(lineEnd + 2, lineEnd + 2 + size))
+    offset = lineEnd + 2 + size + 2
+  }
+}
+
+// A raw socket sends the target unchanged and shows every byte that follows the header block.
+async function wireRead(port: number, method: 'GET' | 'HEAD', target: string, headers: Record<string, string> = {}) {
+  const socket = await socketTo(port)
+  const chunks: Buffer[] = []
+  socket.on('data', (bytes: Buffer) => chunks.push(bytes))
+  const closed = once(socket, 'close', { signal: AbortSignal.timeout(5_000) })
+  try {
+    const fields = Object.entries({ Host: 'local', Connection: 'close', ...headers })
+    socket.write(`${method} ${target} HTTP/1.1\r\n${fields.map(([name, value]) => `${name}: ${value}\r\n`).join('')}\r\n`)
+    await closed
+  } finally { socket.destroy() }
+  const wire = Buffer.concat(chunks)
+  const boundary = wire.indexOf('\r\n\r\n')
+  assert.ok(boundary > 0, `${method} ${target} must return a header block`)
+  const [statusLine, ...lines] = wire.subarray(0, boundary).toString('latin1').split('\r\n')
+  const received = new Map(lines.map((line) => {
+    const colon = line.indexOf(':')
+    return [line.slice(0, colon).toLowerCase(), line.slice(colon + 1).trim()] as const
+  }))
+  const content = wire.subarray(boundary + 4)
+  return {
+    status: Number(statusLine.split(' ')[1]),
+    headers: received,
+    body: method === 'GET' && received.get('transfer-encoding') === 'chunked' ? dechunk(content) : content,
+  }
+}
+
+const immutableCache = 'public, max-age=31536000, immutable'
+const methods = ['GET', 'HEAD'] as const
 
 for (const outcome of ['data', 'error', 'close', 'timeout'] as const) {
   test(`first-byte observation cleans up after ${outcome}`, async () => {
@@ -268,6 +312,186 @@ test('native forced drain of a slow body exits with failure', async () => {
   } finally {
     socket.destroy()
     if (!closed) await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('native decodes each logical path segment once before it opens a file', async () => {
+  const fixture = await mkdtemp(join(tmpdir(), 'native-decode-'))
+  const root = join(fixture, 'root')
+  await mkdir(join(root, 'dir one'), { recursive: true })
+  await writeFile(join(fixture, 'outside.json'), 'outside secret')
+  await writeFile(join(root, 'a b.json'), 'space name')
+  await writeFile(join(root, 'a%20b.json'), 'percent name')
+  await writeFile(join(root, '100%.json'), 'literal percent name')
+  await writeFile(join(root, 'dir one', 'ü.json'), 'nested name')
+  const server = await nativeServer(root)
+  try {
+    for (const [target, body] of [
+      ['/data/a%20b.json', 'space name'],
+      ['/data/%61%20%62%2Ejson', 'space name'],
+      ['/data/a%2520b.json', 'percent name'],
+      ['/data/100%25.json', 'literal percent name'],
+      ['/data/dir%20one/%C3%BC.json', 'nested name'],
+    ]) {
+      for (const method of methods) {
+        const response = await wireRead(server.port, method, target)
+        assert.equal(response.status, 200, `${method} ${target}`)
+        assert.equal(response.headers.get('content-type'), 'application/json; charset=utf-8', target)
+        assert.equal(response.headers.get('content-length'), String(Buffer.byteLength(body)), target)
+        assert.equal(response.body.toString(), method === 'GET' ? body : '', `${method} ${target}`)
+      }
+    }
+    for (const [target, status] of [
+      ['/data/a%252520b.json', 404], ['/data/%252e%252e/outside.json', 404],
+      ['/data/a%2fb.json', 400], ['/data/a%5cb.json', 400], ['/data/a%00b.json', 400],
+      ['/data/..%2foutside.json', 400], ['/data/%', 400], ['/data/%C0%AF', 400],
+    ] as const) {
+      const response = await wireRead(server.port, 'GET', target)
+      assert.equal(response.status, status, target)
+      assert.equal(response.headers.get('cache-control'), 'no-store', target)
+      assert.doesNotMatch(response.body.toString(), /secret| name/, target)
+    }
+  } finally {
+    await server.close()
+    await rm(fixture, { recursive: true, force: true })
+  }
+})
+
+test('native rejects immutable object paths that are not canonical', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'native-canonical-'))
+  const digest = '0123456789abcdef'.repeat(4)
+  const canonical = `/data/objects/sha256/${digest}`
+  await mkdir(join(root, 'objects/sha256'), { recursive: true })
+  await writeFile(join(root, 'objects/sha256', digest), 'immutable object')
+  await writeFile(join(root, 'objects/sha256/invalid'), 'logical file')
+  const server = await nativeServer(root)
+  try {
+    for (const target of [canonical, `${canonical}?v=generation`]) {
+      const response = await wireRead(server.port, 'GET', target)
+      assert.equal(response.status, 200, target)
+      assert.equal(response.headers.get('cache-control'), immutableCache, target)
+      assert.equal(response.body.toString(), 'immutable object', target)
+    }
+    for (const target of [
+      `/data/objects/sha256/%30${digest.slice(1)}`, `/data/%6fbjects/sha256/${digest}`, `/data/%256fbjects/sha256/${digest}`,
+      `/data/objects%2fsha256/${digest}`, `/data/objects/./sha256/${digest}`, `/data/x/../objects/sha256/${digest}`,
+      `${canonical}/`, `${canonical}#fragment`, `http://local${canonical}`,
+    ]) {
+      const response = await wireRead(server.port, 'GET', target)
+      assert.equal(response.status, 400, target)
+      assert.equal(response.headers.get('cache-control'), 'no-store', target)
+      assert.deepEqual(JSON.parse(response.body.toString()), { ok: false, error: 'Invalid data path' }, target)
+    }
+    // A name that is not a lowercase digest is a logical file, not an object.
+    const logical = await wireRead(server.port, 'GET', '/data/objects/sha256/invalid')
+    assert.equal(logical.status, 200)
+    assert.equal(logical.headers.get('cache-control'), 'no-cache')
+    assert.equal(logical.body.toString(), 'logical file')
+    const uppercase = await wireRead(server.port, 'GET', `/data/objects/sha256/${digest.toUpperCase()}`)
+    assert.equal(uppercase.status, 404)
+    assert.equal(uppercase.headers.get('cache-control'), 'no-store')
+  } finally {
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('native negotiates the content coding before conditional and HEAD responses', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'native-negotiation-'))
+  const files: Record<string, Buffer> = {
+    'large.json': Buffer.from(JSON.stringify({ synthetic: 'x'.repeat(4096) })),
+    'small.json': Buffer.from('{"synthetic":true}'),
+    'image.png': Buffer.alloc(2048, 7),
+  }
+  for (const [name, bytes] of Object.entries(files)) await writeFile(join(root, name), bytes)
+  const selections: [string, string | undefined, 'identity' | 'gzip' | 'refused'][] = [
+    ['large.json', undefined, 'identity'], ['large.json', '', 'identity'], ['large.json', 'gzip;q=0', 'identity'],
+    ['large.json', 'gzip;q=0.5, identity', 'identity'], ['large.json', '*;q=0, identity', 'identity'],
+    ['large.json', 'gzip', 'gzip'], ['large.json', 'gzip;q=0.5', 'gzip'], ['large.json', 'x-gzip', 'gzip'], ['large.json', '*', 'gzip'], ['large.json', 'br, GZIP;q=0.5', 'gzip'],
+    ['large.json', 'identity;q=0', 'refused'], ['large.json', '*;q=0', 'refused'],
+    ['large.json', 'gzip;q=0, identity;q=0', 'refused'], ['large.json', 'br, identity;q=0', 'refused'],
+    ['small.json', 'gzip', 'identity'], ['small.json', 'gzip, identity;q=0', 'gzip'], ['small.json', 'gzip, *;q=0', 'gzip'],
+    ['image.png', 'gzip', 'identity'], ['image.png', 'gzip, identity;q=0', 'gzip'], ['image.png', 'identity;q=0', 'refused'],
+  ]
+  const server = await nativeServer(root)
+  const assertRefused = (response: Awaited<ReturnType<typeof wireRead>>, method: string, label: string) => {
+    assert.equal(response.status, 406, label)
+    assert.equal(response.headers.get('cache-control'), 'no-store', label)
+    assert.equal(response.headers.get('content-encoding'), undefined, label)
+    if (method === 'HEAD') assert.equal(response.body.length, 0, label)
+    else assert.deepEqual(JSON.parse(response.body.toString()), { ok: false, error: 'No acceptable content encoding', available: ['gzip', 'identity'] }, label)
+  }
+  try {
+    for (const [name, accept, expected] of selections) {
+      for (const method of methods) {
+        const label = `${method} ${name} Accept-Encoding: ${accept}`
+        const response = await wireRead(server.port, method, `/data/${name}`, accept === undefined ? {} : { 'Accept-Encoding': accept })
+        if (expected === 'refused') {
+          assertRefused(response, method, label)
+          continue
+        }
+        const gzip = expected === 'gzip'
+        assert.equal(response.status, 200, label)
+        assert.equal(response.headers.get('vary'), 'Accept-Encoding', label)
+        assert.equal(response.headers.get('content-encoding'), gzip ? 'gzip' : undefined, label)
+        assert.equal(response.headers.get('content-length'), gzip ? undefined : String(files[name].length), label)
+        if (method === 'HEAD') assert.equal(response.body.length, 0, label)
+        else assert.deepEqual(gzip ? gunzipSync(response.body) : response.body, files[name], label)
+      }
+    }
+    const current = await wireRead(server.port, 'GET', '/data/large.json')
+    const validators: Record<string, string>[] = [{ 'If-None-Match': current.headers.get('etag')! }, { 'If-Modified-Since': current.headers.get('last-modified')! }]
+    for (const validator of validators) {
+      for (const method of methods) {
+        for (const accept of ['gzip', 'identity']) {
+          const label = `${method} ${JSON.stringify(validator)} Accept-Encoding: ${accept}`
+          const fresh = await wireRead(server.port, method, '/data/large.json', { ...validator, 'Accept-Encoding': accept })
+          assert.equal(fresh.status, 304, label)
+          assert.equal(fresh.headers.get('etag'), current.headers.get('etag'), label)
+          assert.equal(fresh.headers.get('vary'), 'Accept-Encoding', label)
+          assert.equal(fresh.headers.get('content-encoding'), undefined, label)
+          assert.equal(fresh.headers.get('content-length'), undefined, label)
+          assert.equal(fresh.body.length, 0, label)
+        }
+        const refused = await wireRead(server.port, method, '/data/large.json', { ...validator, 'Accept-Encoding': 'gzip;q=0, identity;q=0' })
+        assertRefused(refused, method, `${method} ${JSON.stringify(validator)} without an acceptable coding`)
+      }
+    }
+    const changed = await wireRead(server.port, 'HEAD', '/data/large.json', { 'If-None-Match': '"mismatch"', 'Accept-Encoding': 'gzip' })
+    assert.equal(changed.status, 200)
+    assert.equal(changed.headers.get('content-encoding'), 'gzip')
+    assert.equal(changed.body.length, 0)
+  } finally {
+    await server.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('native revalidates logical local files and keeps canonical objects immutable', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'native-cache-'))
+  const digest = '0123456789abcdef'.repeat(4)
+  await mkdir(join(root, 'objects/sha256'), { recursive: true })
+  await mkdir(join(root, 'scopes'))
+  await writeFile(join(root, 'ranking-summary.json'), '{"source":"synthetic-test"}')
+  await writeFile(join(root, 'scopes/all.json'), '{"source":"synthetic-test"}')
+  await writeFile(join(root, 'objects/sha256', digest), 'immutable object')
+  // The configured policies belong to published bucket objects, not to local files.
+  const server = await nativeServer(root, { RANKING_DATA_CACHE_CONTROL: 'public, max-age=86400', RANKING_DATA_MANIFEST_CACHE_CONTROL: 'public, max-age=300' })
+  try {
+    for (const [target, cache] of [
+      ['/data/ranking-summary.json', 'no-cache'], ['/data/scopes/all.json', 'no-cache'], [`/data/objects/sha256/${digest}`, immutableCache],
+    ]) {
+      const current = await wireRead(server.port, 'GET', target)
+      assert.equal(current.status, 200, target)
+      assert.equal(current.headers.get('cache-control'), cache, target)
+      assert.equal((await wireRead(server.port, 'HEAD', target)).headers.get('cache-control'), cache, `HEAD ${target}`)
+      const fresh = await wireRead(server.port, 'GET', target, { 'If-None-Match': current.headers.get('etag')! })
+      assert.equal(fresh.status, 304, target)
+      assert.equal(fresh.headers.get('cache-control'), cache, `fresh ${target}`)
+    }
+  } finally {
+    await server.close()
     await rm(root, { recursive: true, force: true })
   }
 })

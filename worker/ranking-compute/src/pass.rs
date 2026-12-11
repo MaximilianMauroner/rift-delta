@@ -1,16 +1,18 @@
 mod member;
+mod prepare;
 
 use crate::engine::{
     Model, SeriesInput, SideStats, clamp, expected_score, fixed, js_max, js_min, normalize,
 };
 use crate::wire::{
-    Bits, Colour, Components, ContinuityState, DateResult, Factors, Frame, HistoryValues, Inserted,
-    League, LeagueInsertions, LeaguePoint, Ledger, Member, MemberTrail, Outcome, Role, Roster,
-    SeriesFrame, SeriesInputTrail, SeriesResult, SeriesState, SeriesTrail, Side, SideSample,
-    SideTrail, Source, TeamAfter, TeamInsertions,
+    Bits, Colour, Commit, Components, Context, ContinuityState, DateResult, Factors, Frame,
+    HistoryValues, Inserted, League, LeagueInsertions, LeaguePoint, Ledger, Member, MemberTrail,
+    Outcome, Prepared, PreparedLeague, PreparedTeam, Role, Roster, SeriesFrame, SeriesInputTrail,
+    SeriesResult, SeriesState, SeriesTrail, Side, SideSample, SideTrail, Source, Start, TeamAfter,
+    TeamInsertions,
 };
 use chrono::{Datelike, NaiveDate};
-use ranking_contracts::{Result, js_round};
+use ranking_contracts::{Result, compare_code_units, js_round};
 
 const BASE_UNAVAILABLE_CHANNELS: [&str; 4] = [
     "draft-skill:source-missing",
@@ -19,6 +21,13 @@ const BASE_UNAVAILABLE_CHANNELS: [&str; 4] = [
     "direct-region:derived-from-league-posterior",
 ];
 const TRANSFER_SHRUNK_CHANNEL: &str = "domestic-relative-strength:global-transfer-shrunk";
+const INITIAL_FACTORS: Factors = Factors {
+    context: Bits(0.0),
+    recency: Bits(0.0),
+    execution: Bits(0.0),
+    opponent: Bits(0.0),
+    league: Bits(0.5),
+};
 
 /// One JS `Map` restricted to frame entities: values by index plus the keys it gained, in order.
 struct Table<T> {
@@ -63,6 +72,34 @@ fn bits(value: Option<Bits>) -> Option<f64> {
     value.map(|bits| bits.0)
 }
 
+/// When date preparation last rated each entity. Empty for a series start, which never reads it.
+struct ContextTables {
+    rated_date: Table<String>,
+    season: Table<f64>,
+    split: Table<String>,
+}
+impl ContextTables {
+    fn new(start: Option<&[Context]>, entities: usize) -> Self {
+        let column = |value: fn(&Context) -> Option<String>| {
+            Table::new((0..entities).map(|index| start.and_then(|start| value(&start[index]))))
+        };
+        Self {
+            rated_date: column(|context| context.last_rated_date.clone()),
+            season: Table::new(
+                (0..entities).map(|index| start.and_then(|start| bits(start[index].last_season))),
+            ),
+            split: column(|context| context.last_split.clone()),
+        }
+    }
+    fn context(&self, index: usize) -> Context {
+        Context {
+            last_rated_date: self.rated_date.get(index).cloned(),
+            last_season: self.season.bits(index),
+            last_split: self.split.get(index).cloned(),
+        }
+    }
+}
+
 struct Teams<'f> {
     rating: Table<f64>,
     execution: Table<f64>,
@@ -80,6 +117,67 @@ struct Teams<'f> {
     last_patch: Table<String>,
     last_fingerprint: Table<String>,
     latest_update: Table<Source>,
+    context: ContextTables,
+}
+impl<'f> Teams<'f> {
+    fn new(frame: &'f Frame) -> Self {
+        let teams = &frame.teams;
+        Self {
+            rating: Table::new(teams.iter().map(|t| bits(t.rating))),
+            execution: Table::new(teams.iter().map(|t| bits(t.execution_rating))),
+            uncertainty: Table::new(teams.iter().map(|t| bits(t.uncertainty))),
+            momentum: Table::new(teams.iter().map(|t| bits(t.momentum))),
+            roster_prior: Table::new(teams.iter().map(|t| bits(t.roster_prior_offset))),
+            continuity: Table::new(teams.iter().map(|t| bits(t.roster_continuity))),
+            previous_display: Table::new(teams.iter().map(|t| bits(t.previous_display_rating))),
+            wins: Table::new(teams.iter().map(|t| bits(t.wins))),
+            losses: Table::new(teams.iter().map(|t| bits(t.losses))),
+            form: Table::new(teams.iter().map(|t| t.form.clone())),
+            factor_sums: Table::new(teams.iter().map(|t| t.factors)),
+            factor_count: Table::new(teams.iter().map(|t| bits(t.factor_count))),
+            last_roster: Table::new(
+                teams
+                    .iter()
+                    .map(|t| t.last_roster.as_ref().map(|roster| (Source::Prior, roster))),
+            ),
+            last_patch: Table::new(teams.iter().map(|t| t.last_patch.clone())),
+            last_fingerprint: Table::new(teams.iter().map(|t| t.last_roster_fingerprint.clone())),
+            latest_update: Table::new(
+                teams
+                    .iter()
+                    .map(|t| t.has_latest_rating_update.then_some(Source::Prior)),
+            ),
+            context: ContextTables::new(
+                match &frame.start {
+                    Start::Date { teams, .. } => Some(teams),
+                    Start::Series { .. } => None,
+                },
+                teams.len(),
+            ),
+        }
+    }
+
+    fn state(&self, frame: &Frame, team: usize) -> TeamAfter {
+        TeamAfter {
+            team: frame.teams[team].team.clone(),
+            rating: self.rating.bits(team),
+            execution_rating: self.execution.bits(team),
+            uncertainty: self.uncertainty.bits(team),
+            momentum: self.momentum.bits(team),
+            roster_prior_offset: self.roster_prior.bits(team),
+            roster_continuity: self.continuity.bits(team),
+            previous_display_rating: self.previous_display.bits(team),
+            wins: self.wins.bits(team),
+            losses: self.losses.bits(team),
+            form: self.form.get(team).cloned(),
+            factors: self.factor_sums.get(team).copied(),
+            factor_count: self.factor_count.bits(team),
+            last_roster: self.last_roster.get(team).map(|(source, _)| *source),
+            last_patch: self.last_patch.get(team).cloned(),
+            last_roster_fingerprint: self.last_fingerprint.get(team).cloned(),
+            latest_rating_update: self.latest_update.get(team).copied(),
+        }
+    }
 }
 
 struct Leagues {
@@ -93,15 +191,70 @@ struct Leagues {
     match_count: Table<f64>,
     last_event: Table<String>,
     last_updated: Table<String>,
+    context: ContextTables,
+}
+impl Leagues {
+    fn new(frame: &Frame) -> Self {
+        let leagues = &frame.leagues;
+        Self {
+            score: Table::new(leagues.iter().map(|l| bits(l.score))),
+            previous_score: Table::new(leagues.iter().map(|l| bits(l.previous_score))),
+            wins: Table::new(leagues.iter().map(|l| bits(l.wins))),
+            losses: Table::new(leagues.iter().map(|l| bits(l.losses))),
+            expected_wins: Table::new(leagues.iter().map(|l| bits(l.expected_wins))),
+            opponent_sum: Table::new(leagues.iter().map(|l| bits(l.opponent_rating_sum))),
+            form: Table::new(leagues.iter().map(|l| l.form.clone())),
+            match_count: Table::new(leagues.iter().map(|l| bits(l.match_count))),
+            last_event: Table::new(leagues.iter().map(|l| l.last_event.clone())),
+            last_updated: Table::new(leagues.iter().map(|l| l.last_updated.clone())),
+            context: ContextTables::new(
+                match &frame.start {
+                    Start::Date { leagues, .. } => Some(leagues),
+                    Start::Series { .. } => None,
+                },
+                leagues.len(),
+            ),
+        }
+    }
+
+    fn state(&self, frame: &Frame, league: usize) -> League {
+        League {
+            league: frame.leagues[league].league.clone(),
+            score: self.score.bits(league),
+            previous_score: self.previous_score.bits(league),
+            wins: self.wins.bits(league),
+            losses: self.losses.bits(league),
+            expected_wins: self.expected_wins.bits(league),
+            opponent_rating_sum: self.opponent_sum.bits(league),
+            match_count: self.match_count.bits(league),
+            form: self.form.get(league).cloned(),
+            last_event: self.last_event.get(league).cloned(),
+            last_updated: self.last_updated.get(league).cloned(),
+        }
+    }
 }
 
-/// The ordered series pass over one date. `frame` is the immutable pre-series snapshot; the tables are live state.
+/// `ratingBatchSnapshot`: the state every series of the date reads, taken before the first series.
+struct Batch {
+    rating: Vec<Option<f64>>,
+    execution: Vec<Option<f64>>,
+    momentum: Vec<Option<f64>>,
+    roster_prior: Vec<Option<f64>>,
+    uncertainty: Vec<Option<f64>>,
+    league_score: Vec<Option<f64>>,
+    league_matches: Vec<Option<f64>>,
+}
+
+/// The ordered series pass over one date. `batch` is the immutable pre-series snapshot; the tables are live state.
 struct Pass<'f> {
     model: &'f Model,
     frame: &'f Frame,
+    batch: Batch,
     result_ratings: Vec<f64>,
     teams: Teams<'f>,
     leagues: Leagues,
+    /// The blue-side edge of each sampled patch, in rating points.
+    side_edges: Vec<(String, f64)>,
     side_samples: Vec<(String, SideSample)>,
     processed: f64,
     recency: f64,
@@ -127,59 +280,64 @@ impl ByTeam<'_> {
 }
 
 pub(crate) fn date(model: &Model, frame: &Frame) -> Result<DateResult> {
-    let teams = &frame.teams;
-    let leagues = &frame.leagues;
+    let mut teams = Teams::new(frame);
+    let mut leagues = Leagues::new(frame);
+    let (prepared, side_edges) = match &frame.start {
+        Start::Series { side_adjustments } => (
+            None,
+            side_adjustments
+                .iter()
+                .map(|(key, edge)| (key.clone(), edge.0))
+                .collect(),
+        ),
+        Start::Date { .. } => {
+            prepare::entities(model, frame, &mut teams, &mut leagues)?;
+            let side_edges = prepare::side_edges(model, &frame.side_samples);
+            let prepared = Prepared {
+                teams: (0..frame.teams.len())
+                    .map(|team| PreparedTeam {
+                        state: teams.state(frame, team),
+                        context: teams.context.context(team),
+                    })
+                    .collect(),
+                leagues: (0..frame.leagues.len())
+                    .map(|league| PreparedLeague {
+                        state: leagues.state(frame, league),
+                        context: leagues.context.context(league),
+                    })
+                    .collect(),
+                side_adjustments: side_edges
+                    .iter()
+                    .map(|(key, edge)| (key.clone(), Bits(*edge)))
+                    .collect(),
+            };
+            (Some(prepared), side_edges)
+        }
+    };
+    let batch = Batch {
+        rating: teams.rating.values.clone(),
+        execution: teams.execution.values.clone(),
+        momentum: teams.momentum.values.clone(),
+        roster_prior: teams.roster_prior.values.clone(),
+        uncertainty: teams.uncertainty.values.clone(),
+        league_score: leagues.score.values.clone(),
+        league_matches: leagues.match_count.values.clone(),
+    };
     let mut pass = Pass {
         model,
         frame,
-        result_ratings: teams
+        result_ratings: batch
+            .rating
             .iter()
-            .map(|team| bits(team.rating).unwrap_or(model.initial_team_rating))
+            .map(|rating| rating.unwrap_or(model.initial_team_rating))
             .collect(),
-        teams: Teams {
-            rating: Table::new(teams.iter().map(|t| bits(t.rating))),
-            execution: Table::new(teams.iter().map(|t| bits(t.execution_rating))),
-            uncertainty: Table::new(teams.iter().map(|t| bits(t.uncertainty))),
-            momentum: Table::new(teams.iter().map(|t| bits(t.momentum))),
-            roster_prior: Table::new(teams.iter().map(|t| bits(t.roster_prior_offset))),
-            continuity: Table::new(teams.iter().map(|t| bits(t.roster_continuity))),
-            previous_display: Table::new(teams.iter().map(|t| bits(t.previous_display_rating))),
-            wins: Table::new(teams.iter().map(|t| bits(t.wins))),
-            losses: Table::new(teams.iter().map(|t| bits(t.losses))),
-            form: Table::new(teams.iter().map(|t| t.form.clone())),
-            factor_sums: Table::new(teams.iter().map(|t| t.factors)),
-            factor_count: Table::new(teams.iter().map(|t| bits(t.factor_count))),
-            last_roster: Table::new(
-                teams
-                    .iter()
-                    .map(|t| t.last_roster.as_ref().map(|roster| (Source::Prior, roster))),
-            ),
-            last_patch: Table::new(teams.iter().map(|t| t.last_patch.clone())),
-            last_fingerprint: Table::new(teams.iter().map(|t| t.last_roster_fingerprint.clone())),
-            latest_update: Table::new(
-                teams
-                    .iter()
-                    .map(|t| t.has_latest_rating_update.then_some(Source::Prior)),
-            ),
-        },
-        leagues: Leagues {
-            score: Table::new(leagues.iter().map(|l| bits(l.score))),
-            previous_score: Table::new(leagues.iter().map(|l| bits(l.previous_score))),
-            wins: Table::new(leagues.iter().map(|l| bits(l.wins))),
-            losses: Table::new(leagues.iter().map(|l| bits(l.losses))),
-            expected_wins: Table::new(leagues.iter().map(|l| bits(l.expected_wins))),
-            opponent_sum: Table::new(leagues.iter().map(|l| bits(l.opponent_rating_sum))),
-            form: Table::new(leagues.iter().map(|l| l.form.clone())),
-            match_count: Table::new(leagues.iter().map(|l| bits(l.match_count))),
-            last_event: Table::new(leagues.iter().map(|l| l.last_event.clone())),
-            last_updated: Table::new(leagues.iter().map(|l| l.last_updated.clone())),
-        },
+        batch,
+        teams,
+        leagues,
+        side_edges,
         side_samples: frame.side_samples.clone(),
         processed: frame.processed_match_count.0,
-        recency: model.recency_weight(js_max(
-            0.0,
-            (epoch_ms(&frame.last_date)? - epoch_ms(&frame.utc_date)?) / 86_400_000.0,
-        ))?,
+        recency: model.recency_weight(days_between(&frame.utc_date, &frame.last_date)?)?,
     };
     let series = frame
         .series
@@ -187,13 +345,21 @@ pub(crate) fn date(model: &Model, frame: &Frame) -> Result<DateResult> {
         .enumerate()
         .map(|(index, series)| pass.series(index, series))
         .collect::<Result<Vec<_>>>()?;
-    Ok(pass.finish(series))
+    Ok(pass.finish(prepared, series))
 }
 
 /// `Date.parse` of a UTC calendar date, in milliseconds relative to a fixed epoch.
 fn epoch_ms(date: &str) -> Result<f64> {
     let date = NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|e| e.to_string())?;
     Ok(f64::from(date.num_days_from_ce()) * 86_400_000.0)
+}
+
+/// Whole days from one UTC calendar date to a later one, and zero to an earlier one.
+fn days_between(from: &str, to: &str) -> Result<f64> {
+    Ok(js_max(
+        0.0,
+        (epoch_ms(to)? - epoch_ms(from)?) / 86_400_000.0,
+    ))
 }
 
 fn series_state(best_of: u8, wins: [u32; 2], games: usize) -> SeriesState {
@@ -300,8 +466,11 @@ impl<'f> Pass<'f> {
     }
 
     fn snapshot_league(&self, league: usize) -> f64 {
-        let before = &self.frame.leagues[league];
-        self.effective_league(league, bits(before.score), bits(before.match_count))
+        self.effective_league(
+            league,
+            self.batch.league_score[league],
+            self.batch.league_matches[league],
+        )
     }
 
     fn live_league(&self, league: usize) -> f64 {
@@ -313,19 +482,24 @@ impl<'f> Pass<'f> {
     }
 
     fn league_state(&self, league: usize) -> League {
-        let tables = &self.leagues;
-        League {
-            league: self.league_name(league).to_owned(),
-            score: tables.score.bits(league),
-            previous_score: tables.previous_score.bits(league),
-            wins: tables.wins.bits(league),
-            losses: tables.losses.bits(league),
-            expected_wins: tables.expected_wins.bits(league),
-            opponent_rating_sum: tables.opponent_sum.bits(league),
-            match_count: tables.match_count.bits(league),
-            form: tables.form.get(league).cloned(),
-            last_event: tables.last_event.get(league).cloned(),
-            last_updated: tables.last_updated.get(league).cloned(),
+        self.leagues.state(self.frame, league)
+    }
+
+    /// `sideAdjustmentFor`: half the blue-side edge of the member's patch, signed by the side's colour.
+    fn side_adjustment(&self, member: &Member, side: usize) -> f64 {
+        let Some(colour) = member.sides[side].colour else {
+            return 0.0;
+        };
+        let edge = |key: &str| {
+            self.side_edges
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, edge)| *edge)
+        };
+        let blue_edge = edge(&member.patch).or_else(|| edge("all")).unwrap_or(0.0);
+        match colour {
+            Colour::Blue => blue_edge / 2.0,
+            Colour::Red => -blue_edge / 2.0,
         }
     }
 
@@ -369,7 +543,6 @@ impl<'f> Pass<'f> {
 
     fn series(&mut self, index: usize, series: &'f SeriesFrame) -> Result<SeriesTrail> {
         let model = self.model;
-        let frame = self.frame;
         let last = series.members.len() - 1;
         let final_member = &series.members[last];
         for (side, preserve) in final_member
@@ -398,7 +571,7 @@ impl<'f> Pass<'f> {
             model.roster_prior_offset(
                 side.roster.as_ref(),
                 bits(side.player_adjustment),
-                bits(frame.teams[side.team].roster_prior_offset),
+                self.batch.roster_prior[side.team],
             )
         });
         let offsets = [
@@ -414,16 +587,15 @@ impl<'f> Pass<'f> {
             },
         ];
         let current_power_rating = [0, 1].map(|s| {
-            let before = &frame.teams[series.teams[s]];
             let power = model.power_rating(
                 self.result_ratings[series.teams[s]],
                 self.snapshot_league(series.leagues[s]),
             );
-            power + offsets[s] + bits(before.momentum).unwrap_or(0.0)
+            power + offsets[s] + self.batch.momentum[series.teams[s]].unwrap_or(0.0)
         });
         let uncertainty = series
             .teams
-            .map(|team| bits(frame.teams[team].uncertainty).unwrap_or(model.maximum_uncertainty));
+            .map(|team| self.batch.uncertainty[team].unwrap_or(model.maximum_uncertainty));
         let roster_continuity = series.teams.map(|team| self.teams.continuity.num(team));
         let input = SeriesInput {
             leagues: series.leagues.map(|league| self.league_name(league)),
@@ -443,11 +615,7 @@ impl<'f> Pass<'f> {
             observed,
             strength,
         };
-        let mut local: Vec<Option<f64>> = frame
-            .teams
-            .iter()
-            .map(|team| bits(team.execution_rating))
-            .collect();
+        let mut local = self.batch.execution.clone();
         let members = series
             .members
             .iter()
@@ -621,13 +789,7 @@ impl<'f> Pass<'f> {
             .factor_sums
             .get(team)
             .copied()
-            .unwrap_or(Factors {
-                context: Bits(0.0),
-                recency: Bits(0.0),
-                execution: Bits(0.0),
-                opponent: Bits(0.0),
-                league: Bits(0.5),
-            });
+            .unwrap_or(INITIAL_FACTORS);
         self.teams.factor_sums.set(
             team,
             Factors {
@@ -708,41 +870,32 @@ impl<'f> Pass<'f> {
         self.teams.last_fingerprint.set(team, fingerprint);
     }
 
-    fn finish(self, series: Vec<SeriesTrail>) -> DateResult {
-        let teams = (0..self.frame.teams.len())
-            .map(|t| {
-                let tables = &self.teams;
-                TeamAfter {
-                    team: self.frame.teams[t].team.clone(),
-                    rating: tables.rating.bits(t),
-                    execution_rating: tables.execution.bits(t),
-                    uncertainty: tables.uncertainty.bits(t),
-                    momentum: tables.momentum.bits(t),
-                    roster_prior_offset: tables.roster_prior.bits(t),
-                    roster_continuity: tables.continuity.bits(t),
-                    previous_display_rating: tables.previous_display.bits(t),
-                    wins: tables.wins.bits(t),
-                    losses: tables.losses.bits(t),
-                    form: tables.form.get(t).cloned(),
-                    factors: tables.factor_sums.get(t).copied(),
-                    factor_count: tables.factor_count.bits(t),
-                    last_roster: tables.last_roster.get(t).map(|(source, _)| *source),
-                    last_patch: tables.last_patch.get(t).cloned(),
-                    last_roster_fingerprint: tables.last_fingerprint.get(t).cloned(),
-                    latest_rating_update: tables.latest_update.get(t).copied(),
-                }
-            })
+    fn finish(self, prepared: Option<Prepared>, series: Vec<SeriesTrail>) -> DateResult {
+        let frame = self.frame;
+        let teams = (0..frame.teams.len())
+            .map(|team| self.teams.state(frame, team))
             .collect();
-        let leagues = (0..self.frame.leagues.len())
-            .map(|l| self.league_state(l))
+        let leagues = (0..frame.leagues.len())
+            .map(|league| self.league_state(league))
             .collect();
+        let commit = matches!(frame.start, Start::Date { .. }).then(|| {
+            let members = || frame.series.iter().flat_map(|series| &series.members);
+            let mut match_ids: Vec<_> = members().map(|member| member.match_id.clone()).collect();
+            match_ids.sort_by(|left, right| compare_code_units(left, right));
+            Commit {
+                utc_date: frame.utc_date.clone(),
+                match_ids,
+                previous_match_id: members().last().map_or_else(String::new, |m| m.id.clone()),
+            }
+        });
         let Pass {
             teams: t,
             leagues: l,
             ..
         } = self;
         DateResult {
-            utc_date: self.frame.utc_date.clone(),
+            utc_date: frame.utc_date.clone(),
+            prepared,
             series,
             teams,
             leagues,
@@ -765,6 +918,9 @@ impl<'f> Pass<'f> {
                     last_patches: t.last_patch.inserted,
                     last_roster_fingerprints: t.last_fingerprint.inserted,
                     latest_rating_updates: t.latest_update.inserted,
+                    last_rated_dates: t.context.rated_date.inserted,
+                    last_seasons: t.context.season.inserted,
+                    last_splits: t.context.split.inserted,
                 },
                 leagues: LeagueInsertions {
                     scores: l.score.inserted,
@@ -777,9 +933,13 @@ impl<'f> Pass<'f> {
                     match_counts: l.match_count.inserted,
                     last_events: l.last_event.inserted,
                     last_updated: l.last_updated.inserted,
+                    last_rated_dates: l.context.rated_date.inserted,
+                    last_seasons: l.context.season.inserted,
+                    last_splits: l.context.split.inserted,
                 },
             },
             processed_match_count: Bits(self.processed),
+            commit,
         }
     }
 }

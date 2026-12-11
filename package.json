@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "pnpm run typecheck && pnpm run bundle",
+    "build": "node tools/dev/prerequisites.mjs node && pnpm run typecheck && pnpm run bundle",
     "bundle": "vite build && node scripts/check-bundle-size.mjs",
     "start": "node scripts/railway-server.mjs",
     "fixtures:parity": "tsx tools/dev/export-parity-fixtures.ts",
@@ -33,7 +33,8 @@
     "data:build:leaguepedia": "tsx scripts/build-static-snapshot.ts --output data/derived/ranking-snapshot.full.json --public-data-dir public/data --leaguepedia-json",
     "typecheck": "node node_modules/typescript-native/bin/tsc -b",
     "lint": "node tools/dev/check-dependencies.mjs && node tools/dev/migrate-platform.mjs --check && eslint .",
-    "test": "pnpm run test:dps && pnpm run test:ranking",
+    "test": "node tools/dev/prerequisites.mjs node browser && pnpm run test:dps && pnpm run test:ranking",
+    "test:worker": "node tools/dev/prerequisites.mjs rust && cd worker && cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked",
     "test:release": "RANKING_TEST_PUBLIC_DIR=public node tools/dev/run-tests.mjs",
     "test:browser": "tsx --tsconfig tsconfig.app.json --test tests/tournamentBrowser.test.ts",
     "benchmark:riot-gpr": "tsx tools/calibration/compare-riot-gpr.ts",

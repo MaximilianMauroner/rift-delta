@@ -28,6 +28,7 @@ export {
 } from './internal/queries/defaultScope.ts'
 export {
   groupedMatchEvents,
+  leagueDisplayName,
 } from './internal/queries/matchEventGroups.ts'
 export {
   compatibleMatchEvents,

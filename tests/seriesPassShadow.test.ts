@@ -11,7 +11,9 @@ import {
   compareSeriesPassResponse, encodeSeriesPassRequest, MAX_BATCH_BYTES, numberBits, readBounded, runSeriesPassShadow,
   seriesPassDateResponseBytes, sha256,
 } from '../tools/audit/series-pass-shadow.ts'
-import { game, observe, profiles, roster, rosterContinuityDate, seedRosterContinuityContext, sparseDate, variedGames } from './seriesPassFixtures.ts'
+import {
+  game, observe, preparedDates, profiles, roster, rosterContinuityDate, seedRosterContinuityContext, sparseDate, variedGames,
+} from './seriesPassFixtures.ts'
 import { crossMidnightReviewCases, crossMidnightTeams } from './fixtures/crossMidnightReviewCases.ts'
 import { retentionHistory, supportedRetentionDate } from './supportedRosterRetentionFixtures.ts'
 
@@ -33,7 +35,7 @@ function responseFor(captures: ReturnType<typeof observe>['captures'], request: 
     return value
   }
   return {
-    schema: 'series-pass-response-v1', requestSha256: sha256(request), model: JSON.parse(request.toString()).model,
+    schema: 'series-pass-response-v2', requestSha256: sha256(request), model: JSON.parse(request.toString()).model,
     dates: captures.map((capture) => encode(capture.expected)),
   }
 }
@@ -265,6 +267,51 @@ test('a normalized series can start with an untimed source member before its tim
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+const fixtureUrl = new URL('./fixtures/rankingComputeSeriesPass.json', import.meta.url)
+
+test('the native unit fixture is the Node observation of a series start and three date starts', async () => {
+  const captures = [sparseDate(), ...preparedDates()]
+  const request = encodeSeriesPassRequest(captures.map((capture) => capture.frame))
+  const observed = {
+    source: 'synthetic Node series pass, not official LoL Esports data',
+    request: JSON.parse(request.toString()),
+    expectedDates: responseFor(captures, request).dates,
+  }
+  if (process.env.RANKING_COMPUTE_FIXTURE_WRITE === '1') await writeFile(fixtureUrl, JSON.stringify(observed) + '\n')
+  assert.deepEqual(JSON.parse(await readFile(fixtureUrl, 'utf8')), observed,
+    'The native fixture differs from Node; rerun with RANKING_COMPUTE_FIXTURE_WRITE=1')
+})
+
+test('date preparation decays, resets and creates entities before the series pass and commits the date', () => {
+  const [opening, patchChange, breakDate] = preparedDates()
+  const start = ({ frame }: typeof opening) => {
+    assert('date' in frame.start)
+    return frame.start.date
+  }
+  assert.equal(start(opening).processedThroughUtcDate, null)
+  assert.equal(start(patchChange).processedThroughUtcDate, '2026-01-02')
+  const prepared = (capture: typeof opening, team: string) => {
+    const index = capture.frame.teams.findIndex((before) => before.team === team)
+    return { before: capture.frame.teams[index], context: start(capture).teams[index], after: capture.expected.prepared!.teams[index] }
+  }
+  const alphaPatch = prepared(patchChange, 'Alpha')
+  assert.equal(alphaPatch.context.lastRatedDate, '2026-01-02')
+  assert.notEqual(alphaPatch.after.rating, alphaPatch.before.rating)
+  assert.equal(alphaPatch.after.lastRatedDate, '2026-01-03')
+  assert.equal(prepared(breakDate, 'Alpha').after.momentum, 0)
+  assert.equal(prepared(breakDate, 'Alpha').after.lastSplit, '2027:split-1')
+  assert.equal(prepared(breakDate, 'Gamma').after.lastSplit, '2026:spring')
+  const newcomer = prepared(breakDate, 'Newcomer')
+  assert.equal(newcomer.before.rating, null)
+  assert.equal(newcomer.after.latestRatingUpdate, 'initial')
+  assert.equal(newcomer.after.lastSplit, '2027:split-1')
+  assert(breakDate.expected.inserted.leagues.scores.length > 0)
+  assert.deepEqual(breakDate.expected.commit, {
+    utcDate: '2026-02-03', matchIds: ['season-start', 'split-break'], previousMatchId: breakDate.frame.series.at(-1)!.members.at(-1)!.id,
+  })
+  assert.notEqual(breakDate.expected.prepared!.sideAdjustments.length, 0)
+})
+
 test('sparse maps preserve absence and ordered insertions while local execution advances on a skipped live delta', { skip: !binary }, async () => {
   const root = await temporary()
   try {
@@ -277,11 +324,8 @@ test('sparse maps preserve absence and ordered insertions while local execution 
     assert.deepEqual(capture.expected.inserted.teams.executionRatings, [])
     assert.deepEqual(capture.expected.inserted.teams.previousDisplayRatings, [0, 1])
     assert.equal(capture.expected.leagues[0].score, null)
-    const request = encodeSeriesPassRequest([capture.frame])
-    const fixture = JSON.parse(await readFile(new URL('./fixtures/rankingComputeSeriesPass.json', import.meta.url), 'utf8'))
-    assert.deepEqual(JSON.parse(request.toString()), fixture.request, 'Synthetic native fixture input differs from its Node source')
-    assert.deepEqual(responseFor([capture], request).dates, fixture.expectedDates, 'Synthetic native fixture expectation differs from Node')
-    await runSeriesPassShadow({ captures: [capture], binaryPath: binary!, outputDir: join(root, 'sparse') })
+    assert.equal(capture.expected.prepared, null)
+    await runSeriesPassShadow({ captures: [capture, ...preparedDates()], binaryPath: binary!, outputDir: join(root, 'sparse') })
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
@@ -393,6 +437,12 @@ test('native rejects malformed frames, impossible membership and overflowing cou
       (v: typeof original) => { v.dates[0].teams[0].wins = numberBits(-1) },
       (v: typeof original) => { v.dates[0].sideSamples = [['all', { blueWins: numberBits(2), total: numberBits(1) }]] },
       (v: typeof original) => { v.dates[0].leagues[0].lastUpdated = '2026-02-30' },
+      (v: typeof original) => { v.dates[1].start.date.processedThroughUtcDate = v.dates[1].utcDate },
+      (v: typeof original) => { v.dates[1].start.date.teams.pop() },
+      (v: typeof original) => { v.dates[1].start.date.teams[0].lastRatedDate = v.dates[1].utcDate },
+      (v: typeof original) => { v.dates[1].start.date.leagues[0].lastSplit = 'x'.repeat(4097) },
+      (v: typeof original) => { v.dates[1].start = { series: { sideAdjustments: [['all', numberBits(1)], ['all', numberBits(2)]] } } },
+      (v: typeof original) => { v.dates[0].series[0].members[0].ordering.recordedGameNumber = numberBits(0.5) },
     ]
     const inputPath = join(root, 'input.json')
     for (const [index, mutate] of mutations.entries()) {
@@ -405,7 +455,7 @@ test('native rejects malformed frames, impossible membership and overflowing cou
       await assert.rejects(readFile(output), { code: 'ENOENT' })
     }
     for (const bytes of ['{', JSON.stringify(original).slice(0, -1), JSON.stringify(original) + 'null',
-      JSON.stringify(original).replace('{', '{"schema":"series-pass-batch-v1",')]) {
+      JSON.stringify(original).replace('{', '{"schema":"series-pass-batch-v2",')]) {
       await writeFile(inputPath, bytes)
       assert.equal(spawnSync(binary!, ['series-pass', inputPath, join(root, 'truncated.json')], { timeout: 10000 }).status, 1)
     }

@@ -115,13 +115,13 @@ export function createTeamHistory(data: StaticRankingData): TeamHistoryDirectory
   const defaultSnapshot = data.snapshots[data.defaultSnapshotKey]
   const minimumPointsPerSeries = 2
   const ratingScale = data.model.ratingScale ?? publishedRatingScale
-  const defaultHistory = buildTeamHistorySeries(publishedTeamStandings(defaultSnapshot?.standings ?? [], ratingScale), minimumPointsPerSeries, { asOf: data.generatedAt })
+  const defaultHistory = buildTeamHistorySeries(publishedTeamStandings(defaultSnapshot?.standings ?? [], ratingScale), minimumPointsPerSeries, { asOf: scopeResultsThrough(defaultSnapshot) })
   const scopeIndex = Object.fromEntries(
     Object.entries(data.snapshots)
       .filter(([, snapshot]) => isSeasonHistoryScope(snapshot.filter))
       .map(([key, snapshot]) => [
         key,
-        Object.keys(buildTeamHistorySeries(publishedTeamStandings(snapshot.standings, ratingScale), minimumPointsPerSeries, { includeContext: false, asOf: data.generatedAt }).series),
+        Object.keys(buildTeamHistorySeries(publishedTeamStandings(snapshot.standings, ratingScale), minimumPointsPerSeries, { includeContext: false }).series),
       ]),
   )
 
@@ -245,16 +245,22 @@ export function createTournamentMovementArtifacts(
   }
 }
 
+/**
+ * A standing is current as of the scope's last result, the date the page shows
+ * as "Results through". It is fixed once a season ends, so a completed season
+ * shard stays immutable. Without a window, use each team's last match.
+ */
+function scopeResultsThrough(snapshot: ComputedRankingSnapshot | undefined) {
+  return snapshot?.rollingWindow?.endDate ?? ''
+}
+
 function createTeamHistoryShard(
   data: StaticRankingData,
   snapshot: ComputedRankingSnapshot | undefined,
   ratingScale: PublishedRatingScale = data.model.ratingScale ?? publishedRatingScale,
 ): PublicTeamHistoryShard {
   const minimumPointsPerSeries = 2
-  // A completed season shard is immutable: its standing is as of its last
-  // resolved match, while the all-time shard continues to expose the run time.
-  const asOf = snapshot && isSeasonHistoryScope(snapshot.filter) ? '' : data.generatedAt
-  const history = buildTeamHistorySeries(publishedTeamStandings(snapshot?.standings ?? [], ratingScale), minimumPointsPerSeries, { asOf })
+  const history = buildTeamHistorySeries(publishedTeamStandings(snapshot?.standings ?? [], ratingScale), minimumPointsPerSeries, { asOf: scopeResultsThrough(snapshot) })
   return {
     artifactKind: 'team-history-scope',
     schemaVersion: PUBLIC_ARTIFACT_SCHEMA_VERSION,
@@ -444,7 +450,7 @@ function buildRegionPowerHistorySeries(
   )
   const standings = snapshot.standings ?? []
   const standingByTeam = new Map(standings.map((standing) => [standing.team, standing]))
-  const history = buildTeamHistorySeries(publishedTeamStandings(standings, ratingScale), 1, { includeContext: false })
+  const history = buildTeamHistorySeries(publishedTeamStandings(standings, ratingScale), 1, { includeContext: false, asOf: scopeResultsThrough(snapshot) })
   const updatesByDate = new Map<string, Array<{ region: string; team: string; rating: number }>>()
   const candidateTeamsByRegion = new Map<string, string[]>()
 
@@ -455,10 +461,13 @@ function buildRegionPowerHistorySeries(
       const standing = standingByTeam.get(team)
       if (!standing) continue
       const teamSeries = history.series[teamStandingKey(standing)]
-      for (const point of teamSeries?.points ?? []) {
-        const updates = updatesByDate.get(point[0]) ?? []
-        updates.push({ region: region.region, team, rating: point[1] })
-        updatesByDate.set(point[0], updates)
+      if (!teamSeries) continue
+      // The current standing comes last, so the final checkpoint averages the Power the board shows.
+      const ratings = [...teamSeries.points.map(([date, rating]) => [date, rating] as const), [teamSeries.currentStanding.asOf, teamSeries.currentStanding.rating] as const]
+      for (const [date, rating] of ratings) {
+        const updates = updatesByDate.get(date) ?? []
+        updates.push({ region: region.region, team, rating })
+        updatesByDate.set(date, updates)
       }
     }
   }

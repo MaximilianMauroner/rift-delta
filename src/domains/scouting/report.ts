@@ -1,4 +1,4 @@
-import { METRICS, SCOUTING_RULES, type Metric, type MetricKey, type PlayerReport, type ScoutingPlayer, type Tally } from './model.ts'
+import { METRICS, SCOUTING_RULES, reportKey, type Metric, type MetricKey, type PlayerReport, type ScoutingPlayer, type Tally } from './model.ts'
 import type { Role } from '../rankings/types.ts'
 
 export * from './model.ts'
@@ -46,7 +46,7 @@ export function scoutingField(players: readonly ScoutingPlayer[], role: Role): S
   for (const metric of METRICS) {
     const values = peers.flatMap(player => {
       const observed = player.observed[metric.key]
-      return observed && observed.games >= SCOUTING_RULES.minMetricGames ? [{ key: `${player.id}|${player.role}`, value: observed.mean }] : []
+      return observed && observed.games >= SCOUTING_RULES.minMetricGames ? [{ key: reportKey(player), value: observed.mean }] : []
     })
     if (!values.length) continue
     const sorted = values.map(entry => entry.value).sort((a, b) => a - b)
@@ -74,7 +74,7 @@ export function scoutingMeasures(player: Pick<PlayerReport, 'id' | 'role' | 'obs
     const observed = player.observed[metric.key]
     const entry = field.get(metric.key)
     const base = { metric, value: observed?.mean ?? null, games: observed?.games ?? 0, band: entry?.band ?? null }
-    const key = `${player.id}|${player.role}`
+    const key = reportKey(player)
     const inField = Boolean(observed && entry?.values.some(peer => peer.key === key))
     if (!observed || !entry || !inField) return { ...base, rank: null, of: entry?.values.length ?? 0 }
     const others = entry.values.filter(peer => peer.key !== key)

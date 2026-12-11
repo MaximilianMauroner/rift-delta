@@ -17,7 +17,7 @@ export type ChartModelDetail = {
 }
 
 export type ChartPointDetail = {
-  kind?: 'match' | 'tournament-start' | 'tournament-end' | 'tournament-today' | 'tournament-latest-data'
+  kind?: 'match' | 'tournament-start' | 'tournament-end' | 'tournament-today' | 'tournament-latest-data' | 'current-standing'
   event?: string
   opponent?: string
   result?: 'W' | 'L' | 'T'
@@ -55,18 +55,19 @@ export function formatChartInfluence(detail?: ChartPointDetail) {
   if (detail.dayMatchCount && detail.dayMatchCount > 1) {
     const parts = [
       `Day close · ${detail.dayMatchCount} matches`,
-      typeof detail.delta === 'number' && Number.isFinite(detail.delta) ? `match ledger ${formatSignedDelta(detail.delta)} Power points` : undefined,
+      typeof detail.delta === 'number' && Number.isFinite(detail.delta) ? `match impact ${formatSignedDelta(detail.delta)} Power` : undefined,
     ].filter((part): part is string => Boolean(part))
     return parts.join(' · ')
   }
 
   if (detail.passive) return 'Passive rank movement'
+  if (detail.kind === 'current-standing') return `Current ${detail.visibleDeltaUnit === 'rank' ? 'rank' : 'Power'}, as the rankings show it`
   if (detail.kind && isTournamentBoundaryKind(detail.kind)) return detail.event ?? tournamentBoundaryKindLabel(detail.kind)
   const result = formatResult(detail)
   const parts = [
     detail.opponent ? [result, `vs ${detail.opponent}`].filter(Boolean).join(' ') : result,
     detail.event ? formatEventName(detail.event) : undefined,
-    typeof detail.delta === 'number' && Number.isFinite(detail.delta) ? `${formatSignedDelta(detail.delta)} Power points` : undefined,
+    typeof detail.delta === 'number' && Number.isFinite(detail.delta) ? `match impact ${formatSignedDelta(detail.delta)} Power` : undefined,
   ].filter((part): part is string => Boolean(part))
 
   return parts.length > 0 ? parts.join(' · ') : undefined
@@ -112,21 +113,42 @@ export function formatChartAttribution(entry: ChartAttributionEntry) {
   return `${entry.label} ${formatPreciseSignedDelta(entry.value)}`
 }
 
-export function modelDeltaFor(detail?: ChartPointDetail) {
-  if (!detail) return undefined
-  const values = (detail.model?.componentAttribution ?? detail.model?.attribution)?.map((entry) => entry.value) ?? []
-  if (values.length === 0) return detail.delta
-  return values.reduce((total, value) => total + value, 0)
+export type PowerChange = {
+  /** Change since the previous chart point. */
+  total: number
+  /** Recorded impact of the point's series, or of all series that day. */
+  match?: number
+  /** Everything else since the previous point, such as form decay or a standing adjustment. */
+  other: number
 }
 
-export function nonMatchDeltaFor(detail?: ChartPointDetail) {
-  // Match/model attribution is Power, never rank positions.
-  if (detail?.visibleDeltaUnit === 'rank') return undefined
-  if (typeof detail?.visibleDelta !== 'number' || !Number.isFinite(detail.visibleDelta)) return undefined
-  const modelDelta = modelDeltaFor(detail)
-  if (typeof modelDelta !== 'number' || !Number.isFinite(modelDelta)) return undefined
-  const difference = detail.visibleDelta - modelDelta
-  return Math.abs(difference) >= 1 ? difference : undefined
+/**
+ * Splits a point's Power change so that `match + other === total`. The match
+ * impact is the one per-series value that match lists, region rows and charts
+ * all show; it always has the sign of the result, while the total may not.
+ */
+export function powerChangeFor(detail?: ChartPointDetail): PowerChange | undefined {
+  if (!detail || detail.visibleDeltaUnit === 'rank') return undefined
+  const total = finiteNumber(detail.visibleDelta)
+  if (typeof total !== 'number') return undefined
+  const match = matchImpactFor(detail)
+  return { total, ...(typeof match === 'number' ? { match } : {}), other: roundOne(total - (match ?? 0)) }
+}
+
+export function matchImpactFor(detail?: ChartPointDetail) {
+  if (!detail) return undefined
+  const matches = (detail.dayMatches ?? [detail]).filter(isMatchChartPointDetail)
+  const impacts = matches.map((match) => finiteNumber(match.delta)).filter((delta): delta is number => typeof delta === 'number')
+  return impacts.length > 0 ? roundOne(impacts.reduce((total, delta) => total + delta, 0)) : undefined
+}
+
+export function finiteNumber(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+export function roundOne(value: number) {
+  const rounded = Math.round(value * 10) / 10
+  return Object.is(rounded, -0) ? 0 : rounded
 }
 
 function formatResult(detail: ChartPointDetail) {

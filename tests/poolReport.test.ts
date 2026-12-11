@@ -58,6 +58,7 @@ function row(championId: number, pickShare: number, supported = true): Published
     role: 'TOP', championId, distinctGames: Math.round(pickShare * 1000), wins: Math.round(pickShare * 500), winRate: 0.5,
     wilson95: [0.45, 0.55], naiveWilson95: [0.46, 0.54], designEffect: 1.2, effectiveGames: Math.round(pickShare * 1000 / 1.2),
     pickShare, pickRate: pickShare / 5, banRate: 0.01, presence: pickShare / 5 + 0.01, supported,
+    versusHalf: supported ? { pValue: 1, qValue: 1, verdict: null } : null,
     blindPick: {
       estimand: 'lane-matchup-spread', weighting: 'faced', status: 'estimated', spread: 0.02, spread95: [0.005, 0.04],
       metaSpread: 0.021, metaSpread95: [0.005, 0.041], dataWeight: 0.3, opponents: 4, includedGames: 80, coverage: 0.8, unresolvedReason: null,
@@ -181,7 +182,8 @@ test('coverage needs positive evidence within the margin, and candidates need a 
       cell(GAREN, 300, 160, [0.02, -0.015, 0.055]),
       // Interval above −2 pp only because the role prior is narrow: the cell's games carry 10% of the estimate.
       cell(MALPHITE, 60, 25, [-0.002, -0.012, 0.008], 0.1),
-      cell(SETT, 60, 30),
+      // −0.03 pp shows as −0.0 pp: no lean.
+      cell(SETT, 60, 30, [-0.0003, -0.05, 0.05]),
     ])],
     // From Jax's side, so candidate values are mirrored.
     [JAX, detail(JAX, [
@@ -203,6 +205,12 @@ test('coverage needs positive evidence within the margin, and candidates need a 
   assert.equal(status(GAREN), 'covered')
   assert.equal(status(MALPHITE), 'unclear', 'an interval the role prior holds above −2 pp is not evidence from this pair')
   assert.equal(status(SETT), 'unclear', 'a ±5 pp interval around zero shows nothing either way')
+  const lean = (id: number) => role.commonOpponents.find((opponent) => opponent.championId === id)!.lean
+  assert.equal(lean(DARIUS), 'good', 'an unclear card leans by the sign of its best answer: +2.5 pp')
+  assert.equal(lean(MALPHITE), 'bad', 'an estimate below zero leans bad, however small')
+  assert.equal(lean(SETT), null, 'an estimate that shows as 0.0 pp has no lean')
+  assert.equal(lean(GAREN), null, 'covered and behind cards carry their verdict, not a lean')
+  assert.equal(lean(JAX), null)
   assert.deepEqual(role.gaps.map((gap) => gap.opponentChampionId), [JAX], 'only behind, thin and unknown opponents become gaps on their own')
   const gap = role.gaps[0]!
   assert.equal(gap.stated, false)
@@ -261,8 +269,8 @@ test('the pool report reads a published aggregate end to end and the parsers rej
   assert.ok(gap.candidates.every((candidate) => candidate.shrunkAssociation > 0 && candidate.championId !== POOL))
   assert.equal(top.pool[0]!.population.status, 'supported')
 
-  assert.throws(() => parsePublishedChampionsIndex({ ...indexJson, version: 4 }), /must have version 5/)
-  assert.throws(() => parsePublishedChampionDetail({ ...detailJson.get(POOL), version: 4 }, POOL), /must have version 5/)
+  assert.throws(() => parsePublishedChampionsIndex({ ...indexJson, version: 5 }), /must have version 6/)
+  assert.throws(() => parsePublishedChampionDetail({ ...detailJson.get(POOL), version: 5 }, POOL), /must have version 6/)
 })
 
 test('an account with no games gives an empty report without population calls', () => {

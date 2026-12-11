@@ -36,7 +36,7 @@ export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue
               <TableHead scope="col" className="text-right">All takes</TableHead>
               <TableHead scope="col" className="text-right">Realized</TableHead>
               <TableHead scope="col" className="text-right">Solo takes</TableHead>
-              <TableHead scope="col" className="text-right">Ended the game</TableHead>
+              <TableHead scope="col" className="text-right">Game ended before next frame</TableHead>
               {objectives.minuteBuckets.map((bucket) => <TableHead key={bucket} scope="col" className="text-right">{bucket} min</TableHead>)}
             </TableRow>
           </TableHeader>
@@ -85,7 +85,7 @@ function ObjectiveCell({ stats, allTakes, emphasis = false }: { stats: Objective
     allTakes ? `all takes ${points(allTakes.meanDelta)} (n ${count(allTakes.n)})` : 'too few takes in all',
     `${percent(stats.contestedShare, 0)} shared the minute with another objective`,
     `${percent(stats.tradedShare, 0)} were traded (the other team took the same kind that minute)`,
-    `${percent(stats.gameEndedShare, 0)} ended the game`,
+    `game ended before the next frame in ${percent(stats.gameEndedShare, 0)}`,
     stats.solo ? `solo takes ${points(stats.solo.meanDelta)} (n ${count(stats.solo.n)})` : 'too few solo takes',
   ].join('; ')
   return (

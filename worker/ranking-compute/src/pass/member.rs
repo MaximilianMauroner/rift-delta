@@ -12,14 +12,13 @@ impl<'f> Pass<'f> {
         local: &mut [Option<f64>],
     ) -> Result<MemberTrail> {
         let model = self.model;
-        let frame = self.frame;
         let result = by_team.result;
         let strength = by_team.strength;
         let initial = model.initial_team_rating;
         let sides = &member.sides;
         let team = [sides[0].team, sides[1].team];
         let league = [sides[0].league, sides[1].league];
-        let side_adjustment = [sides[0].side_adjustment.0, sides[1].side_adjustment.0];
+        let side_adjustment = [0, 1].map(|s| self.side_adjustment(member, s));
         let pick = |s: usize, values: [Bits; 2], default: f64| {
             if series_final {
                 by_team.get(team[s], values, default)
@@ -28,7 +27,7 @@ impl<'f> Pass<'f> {
             }
         };
 
-        let rating = team.map(|t| bits(frame.teams[t].rating).unwrap_or(initial));
+        let rating = team.map(|t| self.batch.rating[t].unwrap_or(initial));
         let execution = team.map(|t| local[t].unwrap_or(initial));
         let league_score = league.map(|l| self.snapshot_league(l));
         let power = [0, 1].map(|s| model.power_rating(rating[s], league_score[s]));
@@ -37,7 +36,7 @@ impl<'f> Pass<'f> {
             model.roster_prior_offset(
                 sides[s].roster.as_ref(),
                 bits(sides[s].player_adjustment),
-                bits(frame.teams[team[s]].roster_prior_offset),
+                self.batch.roster_prior[team[s]],
             )
         });
         let wins = team.map(|t| self.teams.wins.num(t).unwrap_or(0.0));
@@ -46,7 +45,7 @@ impl<'f> Pass<'f> {
             model.published_roster_prior(offset[0], wins[0], losses[0])?,
             model.published_roster_prior(offset[1], wins[1], losses[1])?,
         ];
-        let momentum = team.map(|t| bits(frame.teams[t].momentum).unwrap_or(0.0));
+        let momentum = team.map(|t| self.batch.momentum[t].unwrap_or(0.0));
         let live_rating_before = team.map(|t| self.teams.rating.num(t).unwrap_or(initial));
         let live_league_before = league.map(|l| self.live_league(l));
         let live_momentum_before = team.map(|t| self.teams.momentum.num(t).unwrap_or(0.0));

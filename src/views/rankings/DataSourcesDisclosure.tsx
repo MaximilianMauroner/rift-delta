@@ -20,11 +20,11 @@ export function DataSourcesDisclosure({ model, data }: { model?: Pick<ModelInfo,
           <b>{formatModelVersion(model?.version)}</b>
         </span>
         <span>
-          <small>Matches</small>
+          <small>Rated games in this view</small>
           <b>{formatNumber(data?.matchCount)}</b>
         </span>
         <span>
-          <small>Coverage</small>
+          <small>All published data</small>
           <b>{formatDateRange(data?.coverageStart, data?.coverageEnd)}</b>
         </span>
         <span>
@@ -32,7 +32,7 @@ export function DataSourcesDisclosure({ model, data }: { model?: Pick<ModelInfo,
           <b>{formatNumber(data?.tableTeamCount)} / {formatNumber(data?.scopeTeamCount)}</b>
         </span>
         <span>
-          <small>Latest match</small>
+          <small>Latest published match</small>
           <b>{formatDate(data?.latestMatchDate)}</b>
         </span>
         <span>
@@ -48,6 +48,9 @@ export function DataSourcesDisclosure({ model, data }: { model?: Pick<ModelInfo,
           <b>{formatNumber((data?.rosterCoverage?.missingRosterSides ?? 0) + (data?.rosterCoverage?.partialRosterSides ?? 0))}</b>
         </span>
       </div>
+      <p className="mx-3 mt-3 text-xs leading-[1.45] text-muted last:mb-3">
+        Each season and split is rated from its own results, so a team&apos;s Power on All seasons can differ from its Power in one season, even with the same results date.
+      </p>
       {viewProviders.length > 0 ? (
         <div className="mx-3 mt-3 grid gap-px bg-line last:mb-3" aria-label="Match providers">
           {viewProviders.map((provider) => (

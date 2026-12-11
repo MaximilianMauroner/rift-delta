@@ -5,6 +5,7 @@ import {
   type DamageComposition,
   type DurationResult,
   type DurationWindow,
+  type HalfTest,
   type MatchupSpread,
   type MatchupSpreadGroup,
   type Role,
@@ -27,7 +28,7 @@ export interface PublishedChampionCatalogEntry {
   ddragonId: string
 }
 
-export const PUBLISHED_CHAMPIONS_VERSION = 5
+export const PUBLISHED_CHAMPIONS_VERSION = 6
 
 export interface PublishedArchiveStats {
   filesScanned: number
@@ -117,18 +118,22 @@ export interface PublishedSpreadCheck {
 export interface PublishedSpreadSignal {
   role: Role
   otherRole: Role
+  /** Lanes and cross-role pairs are two families; each holds a 5% familywise error rate on its own. */
+  family: 'lane' | 'cross-role'
   observedTypical: number | null
   /** Largest and mean typical spread over the shuffled runs that fitted this role. */
   nullTypicalMax: number | null
   nullTypicalMean: number | null
   runs: number
-  /** Shuffled runs whose typical spread is at or above the real one; the permutation p is (this + 1) / (runs + 1). */
+  /** Shuffled runs whose typical spread is at or above the real one. */
   runsAtOrAbove: number
+  /** Exact permutation p, (runsAtOrAbove + 1) / (runs + 1). */
+  pValue: number
+  /** 5% divided by the number of tested pairs in the family (Bonferroni). */
+  threshold: number
   /**
-   * True when the real typical spread is above every shuffled run and there are at least
-   * SPREAD_SIGNAL_MIN_RUNS runs: permutation p ≤ 0.01 per role pair, so at most 1% times the number
-   * of pairs over the pairs shown (Bonferroni). Only then do pages show per-champion spreads for
-   * this pair: blind-pick values and ranks for a lane, the detail row for another enemy role.
+   * pValue ≤ threshold. For a lane, pages rank and colour champions by their blind-pick values only
+   * then. For another enemy role, a champion page shows its spread row only then.
    */
   separates: boolean
 }
@@ -152,7 +157,7 @@ export function slopeShowsSignal(s: PublishedSlope): boolean {
 }
 
 export interface PublishedValidation {
-  version: 4
+  version: 5
   seed: number
   nullSimulation: {
     permutations: number
@@ -163,6 +168,7 @@ export interface PublishedValidation {
       clearPairs: number
       priorSd: PublishedPriorSdRange
       durationVerdicts: number
+      durationHalfVerdicts: number
       laneSpread: PublishedSpreadCheck
     }
     permuted: {
@@ -176,11 +182,18 @@ export interface PublishedValidation {
       priorSd: PublishedPriorSdRange
       durationVerdictsMean: number
       durationVerdictsMax: number
+      durationHalfVerdictsMean: number
+      durationHalfVerdictsMax: number
       laneSpread: PublishedSpreadCheck
     }
   }
-  /** One entry per role and enemy role with estimated champions, in role order then enemy-role order. */
+  /**
+   * One entry per role and enemy role with estimated champions, in role order then enemy-role order.
+   * Every pair gets `permutations` shuffled runs; a cross-role pair at p ≤ extendAtP gets runs up to
+   * extendedRuns in total.
+   */
   spreadSignal: PublishedSpreadSignal[]
+  spreadSignalRule: { familywiseErrorRate: number; extendAtP: number; extendedRuns: number }
   timeSplit: {
     splitAt: string
     earlyGames: number
@@ -241,6 +254,8 @@ export interface PublishedValidation {
     medianGamesTop200Raw: number | null
     medianGamesTop200Shrunk: number | null
   }
+  /** Two or three plain lines that lead the method check; `summary` holds every number. */
+  plain: string[]
   summary: string[]
 }
 
@@ -321,11 +336,11 @@ export interface PublishedBlindPickSummary {
   estimand: 'lane-matchup-spread'
   weighting: 'faced'
   /**
-   * `role-only`: the champion has enough lane opponents, but its role fails the lane-signal rule
-   * (PublishedSpreadSignal.separates), so the per-champion values are withheld and every spread field
-   * is null. Show the role's typical spread instead.
+   * Values are published in every role. Where the role's lane fails the spread-signal rule
+   * (PublishedRoleSummary.laneSpread.separatesChampions), pages show them as not yet separable and do
+   * not rank or colour by them.
    */
-  status: SpreadStatus
+  status: MatchupSpread['status']
   /** Posterior mean of the spread; rank by it. */
   spread: number | null
   /** Central 95% posterior interval (2.5% and 97.5% points). */
@@ -371,6 +386,11 @@ export interface PublishedTierRow {
   /** Picked in any role or banned, over games with a ban list; the pick rate when there are no ban lists. */
   presence: number
   supported: boolean
+  /**
+   * The win rate against 50% under Benjamini-Hochberg control over every supported row of the
+   * aggregate. Null below minRoleGames: those rows get no verdict.
+   */
+  versusHalf: HalfTest | null
   blindPick: PublishedBlindPickSummary
   damage: PublishedDamageSummary
 }
@@ -388,7 +408,7 @@ export interface PublishedRoleSummary {
   roleInteractions: RoleInteraction[]
   /** The fitted distribution of lane spreads in this role; null when no champion is estimated. */
   laneSpread: (Omit<MatchupSpreadGroup, 'role' | 'otherRole'> & {
-    /** The lane passes the spread-signal rule; only then do rows carry per-champion values. */
+    /** The lane passes the spread-signal rule; only then do pages rank and colour by per-champion values. */
     separatesChampions: boolean
   }) | null
 }
@@ -435,13 +455,8 @@ export interface PublishedInsufficientCell {
   wilson95: [number, number] | null
 }
 
-export type SpreadStatus = MatchupSpread['status'] | 'role-only'
-
-/**
- * The lane row has status `role-only` and null estimates when its role fails the spread-signal rule.
- * Rows against another enemy role are left out when that role pair fails it.
- */
-export type PublishedMatchupSpread = Omit<MatchupSpread, 'role' | 'championId' | 'status'> & { status: SpreadStatus }
+/** The lane row is always published. Rows against another enemy role are left out when that role pair fails the spread-signal rule. */
+export type PublishedMatchupSpread = Omit<MatchupSpread, 'role' | 'championId'>
 
 export interface PublishedChampionRoleDetailRaw {
   role: Role

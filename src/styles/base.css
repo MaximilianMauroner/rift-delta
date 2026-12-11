@@ -35,15 +35,13 @@
   --live: var(--text);
   --warn: var(--text);
   --forecast: var(--muted);
-  /* Series identity in charts only. None of them is the own blue, the other
-     red or the selection gold. */
-  --league-lck: #9BE564;
+  --league-lck: #5AA9FF;
   --league-lpl: #FF9F43;
   --league-lec: #B794FF;
   --league-lcs: #2FD4CF;
-  --league-lcp: #FF8FD0;
-  --league-cblol: #D9D2C0;
-  --league-other: #8C97B3;
+  --league-lcp: #FF7EB6;
+  --league-cblol: #F5D547;
+  --league-other: #9AA0AA;
   /* Tier marks are ink plates; the letter carries the tier. */
   --tier-s: var(--text);
   --tier-a: var(--text);

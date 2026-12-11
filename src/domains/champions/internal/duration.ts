@@ -1,5 +1,6 @@
-import type { DurationWindow, Role } from '../types.ts'
+import type { DurationWindow, HalfTest, Role } from '../types.ts'
 import { clusteredRate, kishDesignEffect, normalCdf, Z95, type ClusteredRate, type MatchTable } from './inference.ts'
+import { benjaminiHochberg, halfTests } from './statistics.ts'
 import { ROLES } from '../types.ts'
 
 /**
@@ -24,20 +25,6 @@ export interface DurationContrast {
   pValue: number
 }
 
-/** Benjamini-Hochberg adjusted p-values (q-values), in input order. */
-export function benjaminiHochberg(pValues: readonly number[]): number[] {
-  const m = pValues.length
-  const order = pValues.map((p, i) => [p, i] as const).sort((a, b) => a[0] - b[0] || a[1] - b[1])
-  const q = new Array<number>(m)
-  let running = 1
-  for (let k = m - 1; k >= 0; k--) {
-    const [p, i] = order[k]!
-    running = Math.min(running, (p * m) / (k + 1))
-    q[i] = running
-  }
-  return q
-}
-
 export function differenceInterval(contrast: Pick<DurationContrast, 'difference' | 'differenceSd'>): [number, number] | null {
   if (contrast.difference === null || contrast.differenceSd === null) return null
   return [contrast.difference - Z95 * contrast.differenceSd, contrast.difference + Z95 * contrast.differenceSd]
@@ -48,16 +35,23 @@ const MAX_CHAMPION_ID = 1_000_000
 export const DURATION_FDR = 0.05
 
 /**
- * BH q-values over every contrast, and a verdict where q ≤ DURATION_FDR, the bucket has at least
- * minCellGames games and the difference is non-zero.
+ * Two verdicts per bucket, each under Benjamini-Hochberg control at DURATION_FDR over every contrast.
+ * `verdicts` compares the bucket with the champion-role's own rate; `half` compares the bucket's rate
+ * with 50% at its player-clustered effective games. Either needs at least minCellGames games and a
+ * non-zero difference.
  */
-export function durationVerdicts(contrasts: readonly DurationContrast[], minCellGames: number): { qValues: number[]; verdicts: Array<'above' | 'below' | null> } {
+export function durationVerdicts(contrasts: readonly DurationContrast[], minCellGames: number): {
+  qValues: number[]
+  verdicts: Array<'above' | 'below' | null>
+  half: HalfTest[]
+} {
   const qValues = benjaminiHochberg(contrasts.map(c => c.pValue))
   const verdicts = contrasts.map((c, i) => {
     if (qValues[i]! > DURATION_FDR || c.bucket.games < minCellGames || !c.difference) return null
     return c.difference > 0 ? 'above' as const : 'below' as const
   })
-  return { qValues, verdicts }
+  const half = halfTests(contrasts.map(c => ({ winRate: c.bucket.winRate, effectiveGames: c.bucket.effectiveGames, eligible: c.bucket.games >= minCellGames })), DURATION_FDR)
+  return { qValues, verdicts, half }
 }
 
 /** One entry per champion-role and window, ordered by (role, championId, window). Pass `winner` to use permuted outcomes. */

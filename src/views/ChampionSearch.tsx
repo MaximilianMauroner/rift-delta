@@ -1,0 +1,113 @@
+import { Search, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { readChampionsRouteState } from '../browser/champions/navigation'
+import { searchChampions } from '../browser/champions/search'
+import { useChampionsIndex } from '../browser/champions/useChampionsData'
+import { Button } from '../components/ui/button'
+import { Input } from '../components/ui/input'
+import { ROLE_LABELS } from '../domains/champions/published'
+import type { Role } from '../domains/champions/types'
+import type { Mode } from './shellConfig'
+
+export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
+  const [query, setQuery] = useState('')
+  const [started, setStarted] = useState(false)
+  const [narrowOpen, setNarrowOpen] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const resultsId = useId()
+  const { state, retry } = useChampionsIndex(started)
+  const preferredRole = mode === 'champions' ? readChampionsRouteState().role : role
+  const results = state.status === 'ready' ? searchChampions(state.data, query, preferredRole) : []
+  const publicHref = (hash: string) => window.location.pathname === '/' ? hash : `/${hash}`
+
+  useEffect(() => {
+    if (narrowOpen) inputRef.current?.focus()
+  }, [narrowOpen])
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      const target = event.target
+      if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
+      event.preventDefault()
+      if (window.innerWidth < 1024) setNarrowOpen(true)
+      else inputRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  function closeSearch(restoreFocus = false) {
+    setQuery('')
+    setNarrowOpen(false)
+    if (restoreFocus) {
+      if (window.innerWidth < 1024) triggerRef.current?.focus()
+      else inputRef.current?.focus()
+    }
+  }
+
+  return (
+    <div className="bug-find champion-find"
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget)) closeSearch()
+      }}
+      onKeyDown={event => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          closeSearch(true)
+        }
+      }}
+    >
+      <div className="champion-find-control" data-open={narrowOpen || undefined}>
+        <form className="champion-find-form" onSubmit={event => {
+          event.preventDefault()
+          const first = results[0]
+          if (first) {
+            closeSearch()
+            window.location.assign(publicHref(first.href))
+            window.scrollTo({ top: 0, behavior: 'auto' })
+          }
+        }}>
+          <label className="app-search">
+            <span className="sr-only">Find a champion</span>
+            <Search size={15} aria-hidden="true" />
+            <Input ref={inputRef} type="search" value={query} placeholder="Find a champion"
+              aria-keyshortcuts="/" aria-controls={query.trim() ? resultsId : undefined}
+              autoComplete="off" onFocus={() => setStarted(true)}
+              onChange={event => setQuery(event.target.value)} />
+          </label>
+          <Button type="button" variant="ghost" size="icon" className="bug-find-narrow" aria-label="Close search" onClick={() => closeSearch(true)}>
+            <X aria-hidden="true" />
+          </Button>
+        </form>
+        {query.trim() ? (
+          <div id={resultsId} className="champion-search-results">
+            {state.status === 'loading' ? <p role="status">Loading champions…</p>
+              : state.status === 'missing' ? <p role="status">Champion evidence is unavailable.</p>
+              : state.status === 'error' ? <p role="status">Could not load champions. <button type="button" onClick={retry}>Try again</button></p>
+              : results.length === 0 ? <p role="status">No champions found.</p>
+              : (
+                <ul aria-label="Champion search results">
+                  {results.slice(0, 10).map(result => (
+                    <li key={result.champion.id}>
+                      <a href={publicHref(result.href)} onClick={() => {
+                        closeSearch()
+                        window.scrollTo({ top: 0, behavior: 'auto' })
+                      }}>
+                        <span>{result.champion.name}</span>
+                        <small>{ROLE_LABELS[result.role]}</small>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+          </div>
+        ) : null}
+      </div>
+      <Button ref={triggerRef} variant="ghost" size="icon" className="bug-find-narrow" aria-label="Search" aria-expanded={narrowOpen} onClick={() => setNarrowOpen(true)}>
+        <Search aria-hidden="true" />
+      </Button>
+    </div>
+  )
+}

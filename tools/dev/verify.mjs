@@ -4,8 +4,10 @@ import { constants, existsSync } from 'node:fs'
 import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { chromium } from 'playwright-core'
 import { referencePublicDataDir, verifyReferencePublicData } from '../../scripts/reference-public-data.mjs'
+import { requirePrerequisites } from './prerequisites.mjs'
+
+requirePrerequisites('node')
 
 const exec = promisify(execFile)
 const environment = { ...process.env }
@@ -38,6 +40,7 @@ async function fingerprint() {
       && !publicInputs.some((dir) => path === `${dir}/`)
       && !/^data\/\.refresh-metrics-[\w-]+\.json$/.test(path))) return null
 
+    const { chromium } = await import('playwright-core')
     const { default: { registry: { registry } } } = await import('playwright-core/lib/coreBundle')
     const executables = await Promise.all([
       chromium.executablePath(),

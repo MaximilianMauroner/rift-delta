@@ -1769,6 +1769,35 @@ test('createRegionHistory publishes first-class region timelines from league-str
   assert.equal(sourcePoints.some((point) => (point[3]?.opponentRegions?.length ?? 0) > 0), true)
 })
 
+test('team and region histories end on the standing the board shows, dated through the last result', () => {
+  const data = createStaticRankingData({
+    matches: sampleMatches,
+    teams,
+    rosters,
+    generatedAt: '2026-06-26T00:00:00.000Z',
+  })
+  const teamHistory = createTeamHistoryArtifacts(data)
+  const regionHistory = createRegionHistory(data)
+  let checkedScopes = 0
+
+  for (const [key, shard] of Object.entries(teamHistory.shards)) {
+    const snapshot = data.snapshots[key]!
+    const resultsThrough = snapshot.rollingWindow?.endDate
+    if (!resultsThrough) continue
+    checkedScopes += 1
+    for (const series of Object.values(shard.series)) {
+      assert.equal(series.currentStanding.asOf, resultsThrough, `${key} ${series.team}`)
+    }
+    for (const region of snapshot.regions) {
+      const last = regionHistory.scopes[key]?.regionPowerSeries[region.region]?.points.at(-1)
+      if (!last) continue
+      assert.equal(last[0], resultsThrough, `${key} ${region.region}`)
+      assert.equal(Math.round(last[1]), Math.round(region.topThreeTeamRating), `${key} ${region.region}`)
+    }
+  }
+  assert.ok(checkedScopes > 0)
+})
+
 test('createRegionHistory context only describes leagues used for region power scores', () => {
   const filter = { season: 'All', event: 'All', region: 'All' } as const
   const key = snapshotKey(filter)

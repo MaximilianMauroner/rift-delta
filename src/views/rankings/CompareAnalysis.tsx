@@ -11,7 +11,7 @@ import {
 } from './compareAnalysisData'
 import { LineChart, type ChartSeries } from '../../components/LineChart'
 import { TeamHistoryLineChart } from './TeamHistoryLineChart'
-import { dailyChartPointsFromHistoryPoints } from './teamHistoryChart'
+import { dailyChartPointsFromHistory } from './teamHistoryChart'
 import type { RegionHistoryScopeState, TeamHistoryArtifactState } from '../../browser/rankings/usePublicArtifacts'
 import { cn } from '../../shared/utils'
 import { LoadingState } from '../../components/ui/loading'
@@ -441,7 +441,7 @@ export function TeamCompareAnalysis({
       .map((team, index): ChartSeries | null => {
         const teamSeries = history.series[teamKey(team)]
         if (!teamSeries || teamSeries.points.length < 2) return null
-        const points = dailyChartPointsFromHistoryPoints(teamSeries.points)
+        const points = dailyChartPointsFromHistory(teamSeries)
         if (points.length < 2) return null
         return {
           id: teamKey(team),

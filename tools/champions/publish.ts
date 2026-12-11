@@ -3,7 +3,7 @@ import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
-import { createChampionAccumulator, DEFAULT_PRIOR_MIN_GAMES, type MatchTable } from '../../src/domains/champions/analyze.ts'
+import { createChampionAccumulator, DEFAULT_PRIOR_MIN_GAMES, halfTests, type MatchTable } from '../../src/domains/champions/analyze.ts'
 import {
   PUBLISHED_CHAMPIONS_VERSION,
   ROLE_LABELS,
@@ -26,6 +26,7 @@ import {
   type ChampionAnalysis,
   type DamageComposition,
   type DurationResult,
+  type HalfTest,
   type MatchupSpread,
   type PairCell,
   type Role,
@@ -41,7 +42,14 @@ import {
   type NormalizedStreamMatchLine,
   type NormalizedStreamMeta,
 } from './convert-archive.ts'
-import { SPREAD_SIGNAL_MIN_RUNS, spreadPairKey, validateInference } from '../../src/domains/champions/validation.ts'
+import {
+  SPREAD_SIGNAL_EXTEND_AT,
+  SPREAD_SIGNAL_EXTENDED_RUNS,
+  SPREAD_SIGNAL_FWER,
+  SPREAD_SIGNAL_RUNS,
+  spreadPairKey,
+  validateInference,
+} from '../../src/domains/champions/validation.ts'
 import { coverageFloor } from '../../src/domains/champions/coverage.ts'
 
 export interface PublishChampionsOptions {
@@ -86,7 +94,9 @@ export interface PublishChampionsResult {
 }
 
 /** Enough shuffled runs for the spread-signal rule; the other null checks reuse them. */
-export const DEFAULT_VALIDATION_PERMUTATIONS = SPREAD_SIGNAL_MIN_RUNS
+export const DEFAULT_VALIDATION_PERMUTATIONS = SPREAD_SIGNAL_RUNS
+/** False discovery rate of the tier-table verdicts against 50%. */
+const TIER_VERDICT_FDR = 0.05
 const VALIDATION_SEED = 20_261_208
 
 const r5 = (n: number): number => Math.round(n * 100_000) / 100_000
@@ -106,6 +116,8 @@ function roundDamage(d: DamageComposition): DamageComposition {
   }
 }
 
+const roundHalf = (test: HalfTest): HalfTest => ({ pValue: r5(test.pValue), qValue: r5(test.qValue), verdict: test.verdict })
+
 function roundDuration(d: DurationResult): DurationResult {
   return {
     ...d,
@@ -117,6 +129,7 @@ function roundDuration(d: DurationResult): DurationResult {
     difference95: r5Interval(d.difference95),
     pValue: r5(d.pValue),
     qValue: r5(d.qValue),
+    versusHalf: roundHalf(d.versusHalf),
   }
 }
 
@@ -175,16 +188,13 @@ function byShrunkDescending(a: PublishedSupportedCell, b: PublishedSupportedCell
 }
 
 /**
- * Per-champion spreads show only for role pairs that pass the spread-signal rule: the page cannot
- * show or rank what the data cannot separate. In a failing role, the lane row keeps its opponent
- * counts with status `role-only` so the page can show the role's typical spread; a row against
- * another enemy role is left out.
+ * The lane row (blind-pick) is published in every role; pages read the role's spread-signal result
+ * to decide whether they may rank by it. A row against another enemy role is published only when
+ * that role pair passes the spread-signal rule.
  */
 function publishedSpread(spread: MatchupSpread, separates: ReadonlySet<string>): PublishedMatchupSpread | null {
-  const rounded = roundSpread(spread)
-  if (separates.has(spreadPairKey(spread.role, spread.otherRole))) return rounded
-  if (spread.otherRole !== spread.role) return null
-  return rounded.status === 'estimated' ? { ...rounded, status: 'role-only', faced: null, meta: null } : rounded
+  if (spread.otherRole !== spread.role && !separates.has(spreadPairKey(spread.role, spread.otherRole))) return null
+  return roundSpread(spread)
 }
 
 function blindPickSummary(lane: PublishedMatchupSpread | undefined, minCellGames: number): PublishedBlindPickSummary {
@@ -305,6 +315,11 @@ export function buildPublishedArtifacts(params: {
   const presenceById = new Map(analysis.championPresence.map(p => [p.championId, p]))
   const totalGames = analysis.coverage.distinctGames
 
+  // One Benjamini-Hochberg family: every row that can carry a verdict on the site.
+  const supportedRoles = analysis.championRoles.filter(cr => cr.distinctGames >= minRoleGames)
+  const halfByKey = new Map(halfTests(supportedRoles.map(cr => ({ winRate: cr.winRate, effectiveGames: cr.effectiveGames, eligible: true })), TIER_VERDICT_FDR)
+    .map((test, i) => [keyOf(supportedRoles[i]!.role, supportedRoles[i]!.championId), roundHalf(test)]))
+
   const enemySupportedByKey = new Map<string, PublishedSupportedCell[]>()
   const enemyInsufficientByKey = new Map<string, PublishedInsufficientCellTuple[]>()
   for (const cell of analysis.enemyMatchups) {
@@ -348,6 +363,7 @@ export function buildPublishedArtifacts(params: {
       banRate: presence?.bannedGames != null && analysis.coverage.gamesWithBans > 0 ? r5(presence.bannedGames / analysis.coverage.gamesWithBans) : null,
       presence: r5(presence?.presence ?? pickRate),
       supported: cr.distinctGames >= minRoleGames,
+      versusHalf: halfByKey.get(k) ?? null,
       blindPick: blindPickSummary(spreads.find(s => s.otherRole === cr.role), minCellGames),
       damage: {
         observedDamageGames: dmg?.observedDamageGames ?? 0,
@@ -440,13 +456,13 @@ export function buildPublishedArtifacts(params: {
       },
       methods: {
         version: 'rift-delta-champions-4',
-        winRate: `Observed win rate across distinct matches. ${analysis.methods.intervals} Each "above 50%" or "below 50%" verdict is a sign claim for that one champion, not corrected for the number of champions in the table, so a few of them can have the wrong sign.`,
+        winRate: `Observed win rate across distinct matches. ${analysis.methods.intervals} Each champion with at least ${minRoleGames} games in a role is tested against 50% at its effective games. A "wins more than half" or "wins less than half" verdict needs to pass Benjamini-Hochberg control over all ${supportedRoles.length.toLocaleString('en-US')} such rows on the site, which holds the expected share of wrong verdicts at ${Math.round(TIER_VERDICT_FDR * 100)}%. A row whose interval clears 50% but fails that control gets no verdict.`,
         pickShare: 'Share of all known-role picks in the selected role (sums to 100% over the role).',
         presence: analysis.methods.presence,
         association: `Observed win rate minus the expected rate (${analysis.methods.baseline}) The raw value includes sampling noise. Lists and sorting use the shrunken value. Pairs below ${minCellGames} games show as "Not enough data".`,
         shrinkage: analysis.methods.shrinkage,
         clustering: analysis.methods.clustering,
-        blindPick: `${analysis.methods.matchupSpread} Per-champion values and ranks show only in roles whose typical lane spread is above the same fit on every one of at least ${SPREAD_SIGNAL_MIN_RUNS} runs with shuffled match winners (p ≤ 0.01 per role). In other roles the page shows the role's typical spread only, because the data cannot yet separate champions there. A champion page shows its spread against another enemy role only when that role pair passes the same test (p ≤ 0.01 per pair).`,
+        blindPick: `${analysis.methods.matchupSpread} Every role shows each champion's value and interval. The table sorts and colours by them only in roles whose typical lane spread beats ${SPREAD_SIGNAL_RUNS} runs with shuffled match winners at p ≤ ${SPREAD_SIGNAL_FWER / 5} (exact permutation p, (k + 1)/(runs + 1); ${Math.round(SPREAD_SIGNAL_FWER * 100)}% over the five roles). In other roles the values are marked "not yet separable", and the role's typical spread leads. A champion page shows its spread against another enemy role only when that role pair passes the same kind of test at ${Math.round(SPREAD_SIGNAL_FWER * 100)}% over all ${ROLES.length * (ROLES.length - 1)} cross-role pairs: each pair gets ${SPREAD_SIGNAL_RUNS} shuffled runs, a pair at p ≤ ${SPREAD_SIGNAL_EXTEND_AT} gets ${SPREAD_SIGNAL_EXTENDED_RUNS} in total, and it passes at p ≤ ${SPREAD_SIGNAL_FWER / (ROLES.length * (ROLES.length - 1))}.`,
         poolCoverage: `A pool champion covers a lane opponent when its shrunken 95% interval against it is above −${pp(floor.margin)} and the pair's own games carry at least ${Math.round(floor.minDataWeight * 100)}% of the estimate. That share is set from this build's fitted lane priors: it is the lowest share, in steps of ${Math.round(floor.weightStep * 100)}%, from which a pair whose true result is −${pp(floor.counter)} would be called covered less than ${Math.round(floor.maxFalseCoverRate * 100)}% of the time, in every role. In this build ${deciding} sets it.`,
         damage: 'Final champion damage dealt (physical / magic / true) in games with damage telemetry. The bar is damage-volume-weighted: summed damage by type over summed total, so long, high-damage games weigh more. The per-game mean share weighs each game equally. Final totals do not measure DPS or scaling.',
         duration: `${analysis.methods.duration} Completed duration is outcome-dependent selection and is NOT evidence of champion scaling or power growth. Games under ${SHORT_GAME_SECONDS / 60} minutes (mostly surrenders) stay in the data; the validation report shows how much they move the results.`,

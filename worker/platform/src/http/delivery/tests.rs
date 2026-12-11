@@ -130,3 +130,82 @@ fn cancelled_open_jobs_keep_admission_until_the_blocking_work_finishes() {
         assert_eq!(data.readiness().await, LocalReadiness::Ready);
     });
 }
+
+#[test]
+fn coding_selection_follows_accept_encoding_weights() {
+    use Coding::{Gzip, Identity};
+    let cases: &[(&[&str], bool, Option<Coding>)] = &[
+        (&[], true, Some(Identity)),
+        (&[""], true, Some(Identity)),
+        (&["gzip"], true, Some(Gzip)),
+        (&["gzip"], false, Some(Identity)),
+        (&["X-GZIP"], true, Some(Gzip)),
+        (&["*"], true, Some(Gzip)),
+        (&["br", "gzip ; Q=0.5"], true, Some(Gzip)),
+        (&["gzip;q=0.5, identity"], true, Some(Identity)),
+        (&["gzip;q=0.5, identity;q=0.5"], true, Some(Gzip)),
+        (&["gzip;q=0.5, *"], true, Some(Identity)),
+        (&["gzip", "gzip;q=0"], true, Some(Identity)),
+        (&["gzip;q=0.0000"], true, Some(Identity)),
+        (&["gzip;q=1.001"], true, Some(Identity)),
+        (&["gzip;q=0.5;level=9"], true, Some(Identity)),
+        (&["identity;q=0.0000"], true, Some(Identity)),
+        (&["*;q=0, identity;q=0.001"], true, Some(Identity)),
+        (&["gzip, identity;q=0"], false, Some(Gzip)),
+        (&["gzip, *;q=0"], false, Some(Gzip)),
+        (&["identity;q=0"], true, None),
+        (&["*;q=0"], true, None),
+        (&["gzip;q=0, identity;q=0"], true, None),
+        (&["br, identity;q=0"], true, None),
+    ];
+    for (values, prefer_gzip, expected) in cases {
+        let mut headers = HeaderMap::new();
+        for value in *values {
+            headers.append("accept-encoding", value.parse().unwrap());
+        }
+        assert_eq!(
+            negotiate(&headers, *prefer_gzip),
+            *expected,
+            "{values:?} {prefer_gzip}"
+        );
+    }
+}
+
+#[test]
+fn logical_names_decode_once_and_object_aliases_are_refused() {
+    let (_fixture, base) = real_tempdir();
+    std::fs::write(base.join("a b.json"), b"space").unwrap();
+    std::fs::write(base.join("a%20b.json"), b"percent").unwrap();
+    std::fs::write(base.join("100%.json"), b"literal percent").unwrap();
+    let root = LocalRoot::open(&base).unwrap();
+    let parse = |raw: &str| DataPath::parse(&RequestTarget::parse_raw(raw).unwrap());
+    for (request, expected) in [
+        ("/data/a%20b.json", "space"),
+        ("/data/a%2520b.json", "percent"),
+        ("/data/100%25.json", "literal percent"),
+    ] {
+        let mut bytes = String::new();
+        let mut opened = root.open_file(&parse(request).unwrap()).unwrap();
+        opened.file.read_to_string(&mut bytes).unwrap();
+        assert_eq!(bytes, expected, "{request}");
+    }
+    assert!(parse("/data/a%00b.json").is_none());
+    let digest = "0123456789abcdef".repeat(4);
+    let canonical = parse(&format!("/data/objects/sha256/{digest}")).unwrap();
+    assert!(matches!(canonical.cache, CacheClass::ImmutableObject));
+    for alias in [
+        format!("/data/objects/sha256/%30{}", &digest[1..]),
+        format!("/data/%6fbjects/sha256/{digest}"),
+        format!("/data/%256fbjects/sha256/{digest}"),
+        format!("/data/objects/./sha256/{digest}"),
+        format!("http://local/data/objects/sha256/{digest}"),
+    ] {
+        assert!(parse(&alias).is_none(), "{alias}");
+    }
+    for logical in [
+        "/data/objects/sha256/invalid".to_owned(),
+        format!("/data/objects/sha256/{}", digest.to_uppercase()),
+    ] {
+        assert!(matches!(parse(&logical).unwrap().cache, CacheClass::Data));
+    }
+}

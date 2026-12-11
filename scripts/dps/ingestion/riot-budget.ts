@@ -26,7 +26,7 @@ export async function acquireRiotBudget(configuredMaxRequests: number, reserve: 
     return {
       maxRequests,
       recordRequest: async (kind: "ingestion" | "rank-poll", runId: string) => {
-        if (requestCount >= maxRequests) throw new Error("Riot request ceiling reached");
+        if (requestCount >= maxRequests) throw new Error(`Riot request ceiling reached (${maxRequests}).`);
         requestCount += 1;
         if (kind === "ingestion") {
           await client.query(

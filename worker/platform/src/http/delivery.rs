@@ -25,6 +25,8 @@ use tokio_util::io::ReaderStream;
 
 use super::{Body, LocalDataOptions, json_response, origin};
 
+const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable";
+
 pub(super) struct LocalData {
     root: Arc<LocalRoot>,
     metadata_slots: Arc<Semaphore>,
@@ -151,17 +153,15 @@ impl LocalData {
                 head,
             );
         };
-        let cache = match path.cache {
-            CacheClass::Summary => self.manifest_cache.clone(),
-            CacheClass::ImmutableObject => {
-                HeaderValue::from_static("public, max-age=31536000, immutable")
+        if let Some(origin) = &self.origin {
+            let cache = match path.cache {
+                CacheClass::Summary => self.manifest_cache.clone(),
+                CacheClass::ImmutableObject => HeaderValue::from_static(IMMUTABLE_CACHE),
+                CacheClass::Data => self.data_cache.clone(),
+            };
+            if let Some(response) = origin::respond(origin, target, head, headers, &cache).await {
+                return response;
             }
-            CacheClass::Data => self.data_cache.clone(),
-        };
-        if let Some(origin) = &self.origin
-            && let Some(response) = origin::respond(origin, target, head, headers, &cache).await
-        {
-            return response;
         }
         let (path, opened) = match self.open_file(path).await {
             Ok(opened) => opened,
@@ -179,11 +179,24 @@ impl LocalData {
             }
         };
         let length = opened.metadata.len();
+        // RFC 9110 section 13.2.1: preconditions apply only to a response that would be 2xx,
+        // so the coding, and a 406 when none is acceptable, comes before the validators.
+        let Some(coding) = negotiate(headers, compressible(path.media_type) && length >= 1024)
+        else {
+            return json_response(
+                StatusCode::NOT_ACCEPTABLE,
+                json!({"ok": false, "error": "No acceptable content encoding", "available": ["gzip", "identity"]}),
+                head,
+            );
+        };
         let etag = local_etag(&opened.metadata);
         let modified = opened.metadata.modified().unwrap_or(UNIX_EPOCH);
         let fresh = is_fresh(headers, &etag, Some(modified));
-        let compressible = compressible(path.media_type);
-        let gzip = !fresh && !head && compressible && length >= 1024 && accepts_gzip(headers);
+        let gzip = !fresh && coding == Coding::Gzip;
+        let cache = match path.cache {
+            CacheClass::ImmutableObject => IMMUTABLE_CACHE,
+            CacheClass::Summary | CacheClass::Data => "no-cache",
+        };
         let mut response = Response::builder()
             .status(if fresh {
                 StatusCode::NOT_MODIFIED
@@ -198,10 +211,8 @@ impl LocalData {
                 chrono::DateTime::<chrono::Utc>::from(modified)
                     .format("%a, %d %b %Y %H:%M:%S GMT")
                     .to_string(),
-            );
-        if compressible {
-            response = response.header("Vary", "Accept-Encoding");
-        }
+            )
+            .header("Vary", "Accept-Encoding");
         if gzip {
             response = response.header("Content-Encoding", "gzip");
         } else if !fresh {
@@ -299,27 +310,29 @@ impl DataPath {
         if immutable_path(&target.path) && !immutable_path(&target.raw_path) {
             return None;
         }
+        // Object paths have one spelling. Refuse encoded aliases, including ones that a
+        // proxy which decodes once more would turn into an object path.
         if target.raw_path.contains('%') {
-            let mut decoded = target.raw_path.clone();
-            for _ in 0..2 {
-                decoded = decode_segment(&decoded)?;
-                if decoded.contains("/objects/sha256/") {
-                    return None;
-                }
-            }
-        }
-        let mut segments = Vec::new();
-        for segment in relative.split('/') {
-            let decoded = decode_segment(segment)?;
-            if segment.is_empty()
-                || decoded == "."
-                || decoded == ".."
-                || decoded.contains(['/', '\\'])
-            {
+            let once = decode_segment(&target.raw_path)?;
+            let twice = decode_segment(&once).unwrap_or_default();
+            if once.contains("/objects/sha256/") || twice.contains("/objects/sha256/") {
                 return None;
             }
-            segments.push(CString::new(segment).ok()?);
         }
+        // Each logical segment is decoded exactly once; the decoded bytes name the file.
+        let mut decoded = Vec::new();
+        for segment in relative.split('/') {
+            let name = decode_segment(segment)?;
+            if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+                return None;
+            }
+            decoded.push(name);
+        }
+        let media_type = media_type(decoded.last()?);
+        let segments = decoded
+            .into_iter()
+            .map(|name| CString::new(name).ok())
+            .collect::<Option<_>>()?;
         let cache = if relative == "ranking-summary.json" {
             CacheClass::Summary
         } else if immutable_path(&target.path) {
@@ -330,7 +343,7 @@ impl DataPath {
         Some(Self {
             segments,
             cache,
-            media_type: media_type(relative),
+            media_type,
         })
     }
 }
@@ -447,6 +460,65 @@ pub(super) fn is_fresh(headers: &HeaderMap, etag: &str, modified: Option<SystemT
             };
             whole_seconds <= since
         })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Coding {
+    Identity,
+    Gzip,
+}
+
+/// Selects a content coding under RFC 9110 section 12.5.3. Weights are thousandths.
+/// An identity coding that the header does not name stays acceptable but ranks below
+/// every explicit weight. `prefer_gzip` breaks ties and is false for small or
+/// incompressible files, which use gzip only when identity is refused.
+fn negotiate(headers: &HeaderMap, prefer_gzip: bool) -> Option<Coding> {
+    let (mut gzip, mut identity, mut any) = (None::<u16>, None::<u16>, None::<u16>);
+    for value in headers.get_all("accept-encoding") {
+        for element in String::from_utf8_lossy(value.as_bytes()).split(',') {
+            let mut parts = element.split(';').map(str::trim);
+            let coding = parts.next().unwrap_or("").to_ascii_lowercase();
+            let weight = match (parts.next(), parts.next()) {
+                (None, _) => Some(1000),
+                (Some(weight), None) => weight
+                    .strip_prefix("q=")
+                    .or_else(|| weight.strip_prefix("Q="))
+                    .and_then(qvalue),
+                _ => None,
+            };
+            let Some(weight) = weight else { continue };
+            let slot = match coding.as_str() {
+                "gzip" | "x-gzip" => &mut gzip,
+                "identity" => &mut identity,
+                "*" => &mut any,
+                _ => continue,
+            };
+            *slot = Some(slot.map_or(weight, |current| current.min(weight)));
+        }
+    }
+    let gzip = gzip.or(any).unwrap_or(0);
+    let identity = identity.or(any);
+    let identity_acceptable = identity != Some(0);
+    if gzip > 0 && (!identity_acceptable || (prefer_gzip && identity.is_none_or(|q| gzip >= q))) {
+        Some(Coding::Gzip)
+    } else if identity_acceptable {
+        Some(Coding::Identity)
+    } else {
+        None
+    }
+}
+
+fn qvalue(value: &str) -> Option<u16> {
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    if fraction.len() > 3 || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let thousandths = format!("{fraction:0<3}").parse::<u16>().ok()?;
+    match whole {
+        "0" => Some(thousandths),
+        "1" if thousandths == 0 => Some(1000),
+        _ => None,
+    }
 }
 
 pub(super) fn accepts_gzip(headers: &HeaderMap) -> bool {

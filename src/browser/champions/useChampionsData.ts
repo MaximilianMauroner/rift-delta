@@ -39,24 +39,23 @@ function toFailure(error: unknown, label: string): ChampionsLoadState<never> {
   }
 }
 
-export function useChampionsIndex() {
+export function useChampionsIndex(enabled = true) {
   const [attempt, setAttempt] = useState(0)
   const [finished, setFinished] = useState<{ attempt: number; state: ChampionsLoadState<PublishedChampionsIndex> }>()
 
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     fetchJson(CHAMPIONS_INDEX_URL, controller.signal)
-      .then(
-        raw => {
-          const data = parsePublishedChampionsIndex(raw)
-          if (!controller.signal.aborted) setFinished({ attempt, state: { status: 'ready', data } })
-        },
-        error => {
-          if (!controller.signal.aborted) setFinished({ attempt, state: toFailure(error, 'Champion evidence index') })
-        },
-      )
+      .then(parsePublishedChampionsIndex)
+      .then(data => {
+        if (!controller.signal.aborted) setFinished({ attempt, state: { status: 'ready', data } })
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setFinished({ attempt, state: toFailure(error, 'Champion evidence index') })
+      })
     return () => controller.abort()
-  }, [attempt])
+  }, [attempt, enabled])
 
   const retry = useCallback(() => setAttempt(v => v + 1), [])
   const state: ChampionsLoadState<PublishedChampionsIndex> = finished && finished.attempt === attempt

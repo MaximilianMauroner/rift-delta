@@ -232,6 +232,40 @@ class Http(unittest.TestCase):
         client.get("https://na1.api.riotgames.com/a")
         self.assertAlmostEqual(sum(clock.slept), 10.0)
 
+    def test_collectors_on_one_routing_value_share_its_pace(self):
+        clock = FakeClock()
+        with tempfile.TemporaryDirectory() as tmp:
+            shared = {"americas.api.riotgames.com": pathlib.Path(tmp) / "pace.json"}
+            na1, br1 = (collector.RiotClient("k", scripted([(200, {}, {})] * 3)[0], clock, clock.sleep,
+                                             limits=((2, 10.0),), shared=shared) for _ in range(2))
+            na1.get("https://americas.api.riotgames.com/a")
+            br1.get("https://br1.api.riotgames.com/a")
+            br1.get("https://americas.api.riotgames.com/a")
+            self.assertEqual(clock.slept, [])
+            na1.get("https://americas.api.riotgames.com/a")
+            self.assertAlmostEqual(sum(clock.slept), 10.0)
+
+    def test_a_429_blocks_every_collector_on_the_shared_host(self):
+        class Waited(Exception):
+            pass
+
+        def stop(_seconds):
+            raise Waited()
+
+        clock = FakeClock()
+        url = "https://europe.api.riotgames.com/x"
+        with tempfile.TemporaryDirectory() as tmp:
+            shared = {"europe.api.riotgames.com": pathlib.Path(tmp) / "pace.json"}
+            euw1 = collector.RiotClient("k", scripted([(429, {"retry-after": "5"}, {})])[0], clock, stop,
+                                        limits=((100, 1.0),), shared=shared)
+            eun1 = collector.RiotClient("k", scripted([(200, {}, {})])[0], clock, clock.sleep,
+                                        limits=((100, 1.0),), shared=shared)
+            with self.assertRaises(Waited):  # euw1 gets the 429, then waits for the shared block
+                euw1.get(url)
+            self.assertEqual(euw1.blocked_until, {})
+            eun1.get(url)
+            self.assertAlmostEqual(sum(clock.slept), 5.25)
+
     def test_401_and_403_raise_key_expired_without_retry(self):
         for status in (401, 403):
             transport, calls = scripted([(status, {}, {})])
@@ -258,6 +292,28 @@ class Http(unittest.TestCase):
         self.assertEqual(state["status"], "paused_key_expired")
         collector.pause_for_key_expiry(config, state, collector.KeyExpiredError("HTTP 401"), "def", alert)
         self.assertEqual(len(sent), 2)
+
+    def test_only_the_first_collector_on_a_shared_key_alerts(self):
+        sent = []
+        with tempfile.TemporaryDirectory() as tmp:
+            configs = [make_config(pathlib.Path("/x"), platform=p, shared_dir=pathlib.Path(tmp)) for p in ("NA1", "KR")]
+            failing = lambda *args: sent.append(args) and False  # noqa: E731
+            collector.pause_for_key_expiry(configs[0], {}, collector.KeyExpiredError("HTTP 401"), "abc", failing)
+            alert = lambda *args: sent.append(args) or True  # noqa: E731
+            states = [{}, {}]
+            for config, state in zip(configs, states):
+                collector.pause_for_key_expiry(config, state, collector.KeyExpiredError("HTTP 401"), "abc", alert)
+        self.assertEqual(len(sent), 2)  # the failed alert, then one retry by the next collector
+        self.assertEqual([s["lastKeyExpiredAlertKeyHash"] for s in states], ["abc", "abc"])
+        self.assertIn("lastKeyExpiredAlertAt", states[0])
+        self.assertNotIn("lastKeyExpiredAlertAt", states[1])
+
+    def test_discord_alert_names_the_template_unit(self):
+        payload = collector.build_discord_alert("key_expired", make_config(pathlib.Path("/x")), {}, "detail", "123")
+        self.assertIn("rift-delta-collect@na1.service", payload["embeds"][0]["fields"][-1]["value"])
+        shared = make_config(pathlib.Path("/x"), shared_dir=pathlib.Path("/run/x"))
+        payload = collector.build_discord_alert("key_expired", shared, {}, "detail", "123")
+        self.assertIn("rift-delta-collect.target", payload["embeds"][0]["fields"][-1]["value"])
 
     def test_discord_alert_keeps_the_existing_payload_shape(self):
         payload = collector.build_discord_alert("key_expired", make_config(pathlib.Path("/x")), {}, "detail", "123")

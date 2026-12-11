@@ -120,7 +120,7 @@ export async function verifyRetainedSeriesPassShadow({ oracleCsvPath, leaguepedi
   const captureBytes = JSON.stringify(captures, (_key, value: unknown) => typeof value === 'number' ? { binary64: numberBits(value) } : value)
   await writeFile(join(outputDir, 'captures.json'), captureBytes, { flag: 'wx' })
   const proof = {
-    schema: 'retained-series-pass-proof-v1', status: 'passed',
+    schema: 'retained-series-pass-proof-v2', status: 'passed',
     sourceRevision, sourceTree, dirty: false, rawFiles, identitiesBefore, identitiesAfter,
     preparedMatchesTeamsSha256: preparedDigest,
     source: source.source, sourceMode: source.dataMode, externalSources: source.externalSources,
@@ -141,7 +141,7 @@ export async function verifyRetainedSeriesPassShadow({ oracleCsvPath, leaguepedi
     rankingOutput: { exact: true, independentNodeReferenceMatched: true, baselineSha256: sha256(stableJson(baseline.output)), observedSha256: sha256(stableJson(observed.output)) },
     captureSha256: sha256(captureBytes),
     syntheticSeries: 0,
-    scope: 'Native numeric series state pass on independent complete-date frames. Node retains date preparation, predictions, full histories and ranks, trackers, previousMatch, date commit, replay, checkpoints, materialization and publication.',
+    scope: 'Native date preparation after placement residuals, numeric series state pass and date commit on independent complete-date frames. Node retains placement residuals, predictions, full histories and ranks, trackers, replay, checkpoints, materialization and publication.',
   }
   await writeFile(join(outputDir, 'proof.json'), JSON.stringify(proof, null, 2) + '\n', { flag: 'wx' })
   return proof
