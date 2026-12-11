@@ -195,3 +195,7 @@ node --import tsx --test tests/soloqNnExport.test.ts tests/soloqMirrorProxy.test
 - An item enters as a learned embedding of its ID. The Data Dragon item statistics are not joined.
 - Time enters each token as Fourier features of the timestamp and the time since the previous token. The attention has no rotary positions.
 - The model reads the platform and the patch, but not the rank.
+
+## Champion-select prototype
+
+See [the draft prototype](../draft/README.md) for table generation, model training, recommendation, and the observational back-test.
