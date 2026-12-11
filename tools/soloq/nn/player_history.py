@@ -161,10 +161,10 @@ def match_part(path: Path) -> dict:
     return json.JSONDecoder().raw_decode(data[match.end():].decode("utf8"))[0]
 
 
-def read_archive(path: Path, performance: bool = False) -> tuple[Match | None, str | None]:
+def read_archive(path: Path, performance: bool = False, platforms: tuple[str, ...] = PLATFORMS) -> tuple[Match | None, str | None]:
     match_id = path.name.removesuffix(".json.gz")
     platform = match_id.split("_")[0]
-    if platform not in PLATFORMS:
+    if platform not in platforms:
         return None, "platform"
     info = match_part(path)["info"]
     patch = ".".join(info["gameVersion"].split(".")[:2])
@@ -221,7 +221,8 @@ def history_arrays(matches: list[Match], scales: dict[str, tuple[np.ndarray, np.
             "features": features, "names": np.asarray(names)}
 
 
-def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = False, performance_detail: bool = False) -> dict:
+def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = False, performance_detail: bool = False,
+          platforms: tuple[str, ...] = PLATFORMS) -> dict:
     if performance_detail and not performance:
         raise ValueError("--performance-detail requires --performance")
     if not 1 <= workers <= 3:
@@ -231,7 +232,7 @@ def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = Fa
         raise SystemExit("No match archives found in the archive roots")
     matches, skipped = [], Counter()
     with Pool(workers) as pool:
-        for count, (match, reason) in enumerate(pool.imap(partial(read_archive, performance=performance), paths, chunksize=64), 1):
+        for count, (match, reason) in enumerate(pool.imap(partial(read_archive, performance=performance, platforms=platforms), paths, chunksize=64), 1):
             if match is not None:
                 matches.append(match)
             else:
@@ -246,6 +247,7 @@ def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = Fa
     counts = Counter(f"{match.platform} {match.patch}" for match in matches)
     manifest = {"archives": len(paths), "matches": len(matches), "participants": len(matches) * 10,
                 "counts": dict(sorted(counts.items())), "skipped": dict(sorted(skipped.items())),
+                "platforms": list(platforms),
                 "embargoes": [{"platform": platform, "patch": patch} for platform, patch in GAME_STATE_EMBARGOES],
                 "performance": performance, "performanceDetail": performance_detail,
                 "names": arrays["names"].tolist(), "archiveRoots": [str(root.resolve()) for root in roots],
@@ -271,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="Directories containing matchId.json.gz archives")
     parser.add_argument("--out", required=True, type=Path, help="Output .npz; the manifest uses the same stem and .json")
     parser.add_argument("--workers", type=int, choices=range(1, 4), default=3)
+    parser.add_argument("--platforms", nargs="+", default=list(PLATFORMS), help="Platforms whose games the history keeps")
     parser.add_argument("--performance", action="store_true", help="Append past in-game performance relative to the role average")
     parser.add_argument("--performance-detail", action="store_true", help="Append recent form and per-champion performance; requires --performance")
     args = parser.parse_args(argv)
@@ -278,7 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--performance-detail requires --performance")
     if args.out.suffix != ".npz":
         parser.error("--out must end in .npz")
-    print(json.dumps(build(args.archives, args.out, args.workers, args.performance, args.performance_detail), indent=2))
+    print(json.dumps(build(args.archives, args.out, args.workers, args.performance, args.performance_detail, tuple(args.platforms)), indent=2))
     return 0
 
 
