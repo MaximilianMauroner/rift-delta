@@ -1,5 +1,6 @@
 import { startTransition, Suspense, useEffect, useState } from 'react'
 import { readModeFromHash, readScopeFromHash } from './browser/navigation'
+import { useTournamentReportAddress } from './browser/tournament-reports/navigation'
 import { TooltipProvider } from './components/ui/tooltip'
 import { currentSeasonScope } from './domains/rankings/read'
 import { ManifestRouteShell } from './views/AppShell'
@@ -15,12 +16,14 @@ function App() {
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
+  const query = useTournamentReportAddress()
+  const schedule = route === 'matches' && query.get('view') === 'schedule'
   const redirect = soloqPathRedirect(route, window.location)
   useEffect(() => { if (redirect) window.location.replace(redirect) }, [redirect])
   if (redirect) return null
   return <TooltipProvider>
     <Suspense fallback={<ManifestRouteShell mode={route} scope={readScopeFromHash() ?? currentSeasonScope()} />}>
-      {route === 'tournaments' ? <TournamentRoute /> : route === 'profiles' ? <StyleProfileRoute /> : route === 'scouting' ? <ScoutingRoute /> : route === 'methodology' || route === 'scaling' ? <ScalingRoute key={route} methodology={route === 'methodology'} /> : route === 'champions' ? <ChampionsRoute /> : route === 'profile' ? <PoolRoute /> : <RankingRoute />}
+      {route === 'tournaments' || schedule ? <TournamentRoute /> : route === 'profiles' ? <StyleProfileRoute /> : route === 'scouting' ? <ScoutingRoute /> : route === 'methodology' || route === 'scaling' ? <ScalingRoute key={route} methodology={route === 'methodology'} /> : route === 'champions' ? <ChampionsRoute /> : route === 'profile' ? <PoolRoute /> : <RankingRoute />}
     </Suspense>
   </TooltipProvider>
 }

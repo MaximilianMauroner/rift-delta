@@ -58,7 +58,7 @@ export function PlayerEvidence({
         </div>
         {player.scoreTeamIds.length > 1 ? (
           <Alert role="status">
-            Event averages and role ranks include games with{' '}
+            Event averages and role comparisons include games with{' '}
             {player.scoreTeamIds
               .map((id) => teams.find((team) => team.id === id)?.name ?? id)
               .join(', ')}

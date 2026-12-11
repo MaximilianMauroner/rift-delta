@@ -38,3 +38,10 @@ test('direct report links carry an edition to schedule resolution without invent
   assert.equal(schedule.get('edition'), 'worlds:2024')
   assert.equal(schedule.has('event'), false)
 })
+
+test('Matches owns upcoming fixtures and keeps the selected split', () => {
+  const address = tournamentTabAddress('schedule', 'postmortem', new URLSearchParams('event=lck:2025:spring'), {})
+  assert.match(address, /^#matches\?/)
+  assert.equal(query(address).get('edition'), 'lck:2025:spring')
+  assert.equal(query(address).get('view'), 'schedule')
+})

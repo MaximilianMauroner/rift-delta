@@ -26,11 +26,11 @@ export function PostmortemView({ onEditionChange }: { onEditionChange: (edition:
   return (
     <section
       className="grid min-w-0 gap-3 px-[var(--page-x)] pt-3 pb-5"
-      aria-label="Worlds team reports"
+      aria-label="Tournament and split reports"
     >
       {state.status !== 'ready' ? (
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <h2 className="text-2xl font-semibold">Worlds team reports</h2>
+          <h2 className="text-2xl font-semibold">Tournament and split reports</h2>
           <Button variant="outline" onClick={retry}>
             Refresh reports
           </Button>
@@ -74,7 +74,7 @@ function ReportCatalog({
   const matchingEdition = index.tournaments.find((event) => event.id === scheduleEdition)
   const entry =
     requested === null
-      ? matchingEdition ?? index.tournaments[0]
+      ? matchingEdition ?? (scheduleEdition || query.has('scheduleEvent') ? undefined : index.tournaments[0])
       : index.tournaments.find((event) => event.id === requested)
   const { state, retry } = useTournamentReport(index, entry)
   const edition = entry?.id
@@ -85,7 +85,7 @@ function ReportCatalog({
     <>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <label htmlFor="report-event" className="text-sm font-semibold">
-          Worlds report
+          Competition report
         </label>
         <Select
           id="report-event"
@@ -109,16 +109,11 @@ function ReportCatalog({
           </p>
         ) : null}
       </div>
-      {!matchingEdition && (query.has('scheduleEvent') || scheduleEdition) ? <p role="status" className="text-sm text-muted">
-        {scheduleEdition ? 'No Worlds report is available for this edition.' : 'Team reports cover Worlds editions.'}
-        {entry ? ` Showing ${entry.label}.` : ''}
-        {query.has('scheduleEvent') ? ' Your competition is saved for Bracket and Schedule.' : ''}
-      </p> : null}
       {!entry ? (
         <Alert data-first-answer="tournament-reports" role="status">
           {requested !== null
             ? 'No report matches this event link.'
-            : 'No Worlds reports have source-observed games in this generation.'}
+            : 'No report is available for this competition. Choose another competition above.'}
         </Alert>
       ) : state.status === 'loading' ? (
         <p role="status">Loading {entry.label} report…</p>
@@ -255,7 +250,7 @@ function ReportBody({ report }: { report: TournamentReport }) {
         </summary>
         <div className="mt-3 grid gap-2">
           <p>
-            Official event completion is unknown. Event averages and role ranks use each player's available games in
+            Official event completion is unknown. Event averages and role comparisons use each player's available games in
             the same role, including games across teams. The lineup, gold trend,
             and game list use the selected team's games. Missing values are
             excluded from each average. Ties use unrounded values.

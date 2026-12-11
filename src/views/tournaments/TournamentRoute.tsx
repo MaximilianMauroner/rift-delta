@@ -6,6 +6,7 @@ import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, SkipLink } from '../AppShell'
 import { useTournamentReportAddress, type TournamentTab, type TournamentTabContext } from '../../browser/tournament-reports/navigation'
 import { TournamentsView } from './routeLoading'
+import { MatchTabs } from '../matches/MatchTabs'
 import { TournamentTabs } from './TournamentTabs'
 import './tournaments.css'
 
@@ -33,9 +34,10 @@ export function TournamentRoute() {
   }, [scope])
   return <div className="tournament-route flex min-h-full flex-col">
     <SkipLink />
-    <AppNavigation mode="tournaments" scope={scope} onGoHome={goHome} />
+    <AppNavigation mode={current === 'schedule' ? 'matches' : 'tournaments'} scope={scope} onGoHome={goHome} />
     <main id="main-content" tabIndex={-1} ref={mainRef} className="app-main min-w-0 flex-1 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px+env(safe-area-inset-bottom))]">
-      <h1 className="sr-only">Tournaments</h1>
+      <h1 className="sr-only">{current === 'schedule' ? 'Upcoming matches' : 'Tournaments and splits'}</h1>
+      {current === 'schedule' ? <MatchTabs scope={scope} upcoming /> : null}
       <TournamentTabs current={current} tabs={tabs} context={{ schedule: availability.schedule, reportEdition }} className="px-[var(--page-x)] pt-2" />
       {/* Keyed by the requested tab, so a fallback while the feed loads does not remount the view. */}
       <RouteErrorBoundary key={postmortem ? 'postmortem' : view ?? 'bracket'}>

@@ -39,6 +39,7 @@ import { CompareDock, type CompareDockEntity } from './CompareDock'
 import { RegionCompareDrawer } from './CompareDrawer'
 import { ComparePage } from './ComparePage'
 import { MatchesView, PlayersView, preloadComparison, preloadView, RegionCompareAnalysis, RegionsView } from './routeLoading'
+import { MatchTabs } from '../matches/MatchTabs'
 import { playerLeague } from './playerData'
 import { ScopeBar } from './ScopeBar'
 import { TeamsView } from './TeamsView'
@@ -419,6 +420,7 @@ export function RankingRoute() {
         tabIndex={-1}
         ref={mainRef}
       >
+        {mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : null}
         {/* The board chrome steps aside when a team takes the whole screen. */}
         {comparePage ? null : <div className="board-chrome contents"><ScopeBar
           leagues={mode === 'rankings' || mode === 'players' || mode === 'matches' ? (

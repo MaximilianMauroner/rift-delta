@@ -1,3 +1,4 @@
+import { reportEditionPattern } from '../../shared/competition.ts'
 import { useSyncExternalStore } from 'react'
 import { currentHashQuery, writeNavigationHash } from '../navigation'
 
@@ -43,15 +44,15 @@ export function tournamentTabAddress(
     if (scheduleEvent) next.set('scheduleEvent', scheduleEvent)
   } else if (from === 'postmortem' && crossing) {
     const scheduleEvent = query.get('scheduleEvent')
-    const edition = query.get('event') ?? context.reportEdition
+    const edition = query.get('event') ?? query.get('edition') ?? context.reportEdition
     if (scheduleEvent) next.set('event', scheduleEvent)
-    else if (edition && /^worlds:\d{4}$/.test(edition)) next.set('edition', edition)
+    else if (edition && reportEditionPattern.test(edition)) next.set('edition', edition)
   } else if (tab !== 'postmortem' && tab !== from && !next.has('event') && !next.has('edition') && context.schedule) {
     next.set('event', context.schedule.address)
   }
   if (tab === 'bracket') next.delete('view')
   else next.set('view', tab)
-  return `#tournaments${next.size ? `?${next}` : ''}`
+  return `#${tab === 'schedule' ? 'matches' : 'tournaments'}${next.size ? `?${next}` : ''}`
 }
 
 export function selectTournamentReport(selection: {

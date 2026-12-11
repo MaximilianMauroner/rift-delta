@@ -13,6 +13,7 @@ import { Select } from '../../components/ui/select'
 import { forecastTournamentSeries, pinnedForecast, scoreConditionedSeriesOdds, type ForecastReceipt, type TournamentForecast } from '../../domains/tournaments/forecast'
 import { formatTournamentTime, groupTournamentSeries, seriesWinner, type TournamentEvent, type TournamentFeed, type TournamentSeries } from '../../domains/tournaments/read'
 import { findSwissEvent } from '../../domains/tournaments/simulation'
+import { splitEdition } from '../../shared/competition'
 import { SwissPreview } from './SwissPreview'
 import { TournamentBracket } from './TournamentBracket'
 import { WorldsTournamentPanel } from './WorldsTournamentPanel'
@@ -25,11 +26,11 @@ const STALE_MS = 15 * MINUTE_MS
 const EMPTY_EVENTS: TournamentEvent[] = []
 
 function replaceLegacyEventAlias(requested: string, address: string | undefined): void {
-  if (!address || requested === address || window.location.hash.slice(1).split('?', 2)[0] !== 'tournaments') return
+  if (!address || requested === address || !['tournaments', 'matches'].includes(window.location.hash.slice(1).split('?', 2)[0])) return
   const query = currentHashQuery()
   if (hashParam('event', query) !== requested) return
   query.set('event', address)
-  writeNavigationHash(`#tournaments?${query}`, 'replace')
+  writeNavigationHash(`#${query.get('view') === 'schedule' ? 'matches' : 'tournaments'}?${query}`, 'replace')
 }
 
 export function TournamentsView({ view, onAvailabilityChange }: {
@@ -53,7 +54,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
   const link = resolveEventLink(events, requestedEvent)
   const requestedEdition = hashParam('edition')
   const editionEvent = requestedEdition && link.kind === 'absent' ? scheduleForEdition(events, requestedEdition) : undefined
-  const selected = link.kind === 'resolved' ? link.event : link.kind === 'absent' ? editionEvent ?? nextEvent(events, now) : undefined
+  const selected = link.kind === 'resolved' ? link.event : link.kind === 'absent' ? (requestedEdition ? editionEvent : nextEvent(events, now)) : undefined
   const address = link.kind === 'resolved' ? link.address : undefined
   useEffect(() => {
     replaceLegacyEventAlias(requestedEvent, address)
@@ -65,7 +66,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
   const swissAvailable = state.status === 'ready' ? selected !== undefined && selected === findSwissEvent(events) : null
   const hasEvent = state.status !== 'ready' || selected !== undefined
   const selectedAddress = selected ? address ?? eventAddress(selected) : undefined
-  const selectedEdition = selected?.competition === 'worlds' ? `worlds:${selected.season}` : undefined
+  const selectedEdition = selected && eventEdition(selected)
   useEffect(() => {
     onAvailabilityChange(hasEvent, swissAvailable, selectedAddress ? { address: selectedAddress, edition: selectedEdition } : undefined)
   }, [hasEvent, onAvailabilityChange, selectedAddress, selectedEdition, swissAvailable])
@@ -93,7 +94,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
         {state.feed.dataMode === 'synthetic-fixture' ? <p role="status" className="min-w-[7.5rem] flex-1 text-xs leading-snug text-[var(--warn)]"><TriangleAlert aria-hidden="true" className="mr-1 inline size-4 align-text-bottom" />Test fixture data. Not official LoL Esports results.</p> : null}
       </div>
       {link.kind === 'absent' && requestedEdition && !editionEvent ? <p role="status" className="text-sm text-muted">
-        No matching Worlds competition is available in this schedule.{selected ? ` Showing ${selected.label}.` : ''}
+        No matching competition is available in this schedule.
       </p> : null}
       {stale ? <Alert variant="warning" role="status"><TriangleAlert aria-hidden="true" /><div className="min-w-0">
         Schedule may be stale. Feed changed {formatFeedAge(state.feed.fetchedAt, now)}, last checked {state.health ? formatFeedAge(state.health.checkedAt, now) : 'unknown'}.
@@ -105,7 +106,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
       ) : null}
       {link.kind === 'missing' ? <Alert role="status">This competition link is not in the current schedule. Choose a competition.</Alert>
         : link.kind === 'ambiguous' ? <Alert role="status">This competition link matches more than one event.</Alert>
-          : !selected ? <p className="text-sm text-muted">No tournaments in the schedule window.</p> : view === 'bracket' ? (
+          : !selected ? <p className="text-sm text-muted">No tournaments in the schedule window.</p> : view === 'bracket' || (view === 'swiss' && !swissAvailable) ? (
         <>
           <h2 className="sr-only">{selected.label}</h2>
           <div className={cn('grid min-w-0 items-start gap-4', selected.competition === 'worlds' && 'lg:grid-cols-[minmax(0,1fr)_20rem]')}>
@@ -115,7 +116,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
         </>
       ) : view === 'swiss' ? (
         <>
-          <h2 className="text-lg font-semibold text-text">Worlds 2026 Swiss preview</h2>
+          <h2 className="text-lg font-semibold text-text">{selected.label} Swiss preview</h2>
           <SwissPreview event={selected}
             playInEvent={events.find((event) => event.competition === 'worlds' && event.season === selected.season && /\/Play-In$/.test(event.sourceTournamentId))}
             checkedAt={state.health?.checkedAt ?? state.feed.fetchedAt} timezone={timezone} />
@@ -298,10 +299,17 @@ function selectEvent(event: TournamentEvent, update: (value: string) => void) {
   const query = currentHashQuery()
   query.delete('edition')
   query.set('event', address)
-  writeNavigationHash(`tournaments?${query}`, 'navigate')
+  writeNavigationHash(`#${query.get('view') === 'schedule' ? 'matches' : 'tournaments'}?${query}`, 'navigate')
 }
+function eventEdition(event: TournamentEvent) {
+  const { competition, season } = event
+  if (!competition) return
+  if (competition === 'worlds' || competition === 'msi' || competition === 'first-stand') return `${competition}:${season}`
+  return splitEdition(competition, season, `${event.label} ${event.sourceTournamentId}`)
+}
+
 function scheduleForEdition(events: TournamentEvent[], edition: string) {
-  const matches = events.filter((event) => event.competition === 'worlds' && `worlds:${event.season}` === edition)
+  const matches = events.filter((event) => eventEdition(event) === edition)
   if (matches.length === 1) return matches[0]
   const main = matches.filter((event) => event.sourceTournamentId.endsWith('/Main Event'))
   return main.length === 1 ? main[0] : undefined

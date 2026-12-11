@@ -214,7 +214,7 @@ function team(report: TournamentReport, name: string) {
 const hash = (page: Page) =>
   page.evaluate(() => decodeURIComponent(location.hash))
 const eventPicker = (page: Page) =>
-  page.getByRole('combobox', { name: 'Worlds report', exact: true })
+  page.getByRole('combobox', { name: 'Competition report', exact: true })
 const teamPicker = (page: Page) =>
   page.getByRole('combobox', { name: 'Report team', exact: true })
 const evidence = (page: Page, name = 'Focal') =>
@@ -462,7 +462,7 @@ test('tournament views keep the Worlds edition and explain when they switch comp
     await page.getByRole('heading', { name: 'Regional Final', exact: true }).waitFor()
     await tab('Team reports').focus()
     await page.keyboard.press('Enter')
-    await page.getByText(/Team reports cover Worlds editions. Showing Worlds 2025/).waitFor()
+    await page.getByText(/No report is available for this competition/).waitFor()
     await page.reload()
     await tab('Schedule').click()
     await page.getByRole('heading', { name: 'Regional Final', exact: true }).waitFor()
@@ -488,7 +488,7 @@ test('tournament views keep the Worlds edition and explain when they switch comp
     await eventPicker(page).selectOption('worlds:2025')
     await page.getByRole('heading', { name: 'Worlds 2025', exact: true }).waitFor()
     await tab('Schedule').click()
-    await page.getByText('No matching Worlds competition is available in this schedule. Showing Regional Final.', { exact: true }).waitFor()
+    await page.getByText('No matching competition is available in this schedule.', { exact: true }).waitFor()
     await tab('Team reports').click()
     await page.getByRole('heading', { name: 'Worlds 2025', exact: true }).waitFor()
   })
