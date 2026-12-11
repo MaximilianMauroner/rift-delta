@@ -6,7 +6,6 @@ import pickle
 from pathlib import Path
 
 import numpy as np
-from draft_model import features
 
 
 def evaluate(bundle, champions, own, order, pool, banned, samples, rng):
@@ -18,13 +17,9 @@ def evaluate(bundle, champions, own, order, pool, banned, samples, rng):
     weights = dict(zip(options, probabilities))
     rows = []
     for champion in pool:
-        for _ in range(samples):
-            filled = prefix.copy()
-            filled[own] = champion
-            for slot in order[position + 1:]:
-                available, p = policy.distribution(filled, slot, banned)
-                filled[slot] = rng.choice(available, p=p)
-            rows.append(features(filled))
+        partial = prefix.copy()
+        partial[own] = champion
+        rows.extend(policy.sample_features(partial, order[position + 1:], banned, samples, rng))
     p = value.predict_proba(vectorizer.transform(rows))[:, 1].reshape(len(pool), samples).mean(axis=1)
     p = p if own < 5 else 1 - p
     choice_weights = np.array([weights.get(champion, 0) for champion in pool])
@@ -74,9 +69,12 @@ def main():
         return float(adjusted[group].mean() - adjusted[~group].mean())
     if not matched.any() or matched.all():
         raise ValueError('Both recommendation groups must be present')
-    boot_samples = [values[rng.integers(len(values), size=len(values))] for _ in range(2000)]
-    boots = [contrast(sample) for sample in boot_samples if 0 < sample[:, 0].sum() < len(sample)]
-    rare_boots = [sample[:, 2].mean() for sample in boot_samples]
+    boots, rare_boots = [], []
+    for _ in range(2000):
+        sample = values[rng.integers(len(values), size=len(values))]
+        if 0 < sample[:, 0].sum() < len(sample):
+            boots.append(contrast(sample))
+        rare_boots.append(sample[:, 2].mean())
     result = {'matches': len(values), 'matched': int(matched.sum()), 'top_rare_below_100': float(rare.mean()),
               'rare_bootstrap_95_percent': list(map(float, np.quantile(rare_boots, [.025, .975]))),
               'adjusted_residual_difference': contrast(values),

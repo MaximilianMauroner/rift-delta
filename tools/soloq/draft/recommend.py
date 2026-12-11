@@ -55,21 +55,14 @@ def main():
     rng = np.random.default_rng(args.seed)
     results = []
     for candidate in candidates:
-        trials = []
         history = bundle['history_mean'].copy()
         games, wins = int(pool[candidate]['games']), int(pool[candidate]['wins'])
         history[order[own], :4] = [math.log1p(total_games), math.log1p(games), (wins + 2) / (games + 4), float(total_games >= 10 and games == 0)]
-        for _ in range(args.samples):
-            filled = champs.copy()
-            filled[order[own]] = candidate
-            for position in order[own + 1:]:
-                options, probabilities = policy.distribution(filled, position, banned)
-                filled[position] = rng.choice(options, p=probabilities)
-            trials.append(features(filled, history))
-        p = value.predict_proba(vectorizer.transform(trials))[:, 1]
-        expected = float(np.mean(p if side == 'blue' else 1 - p))
         partial = champs.copy()
         partial[order[own]] = candidate
+        trials = policy.sample_features(partial, order[own + 1:], banned, args.samples, rng, history)
+        p = value.predict_proba(vectorizer.transform(trials))[:, 1]
+        expected = float(np.mean(p if side == 'blue' else 1 - p))
         contributions = features(partial)
         sign = 1 if side == 'blue' else -1
         terms = []
@@ -107,15 +100,16 @@ def main():
         for enemy, support in enemy_options:
             if enemy in champs or enemy in banned:
                 continue
-            choices = []
+            matchups = []
             for candidate in candidates:
                 if candidate == enemy:
                     continue
                 partial = champs.copy()
                 partial[order[own]], partial[enemy_slot] = candidate, enemy
-                p = float(bundle['value'].predict_proba(bundle['vectorizer'].transform([features(partial)]))[0, 1])
-                choices.append(p if side == 'blue' else 1 - p)
-            if choices:
+                matchups.append(features(partial))
+            if matchups:
+                p = bundle['value'].predict_proba(bundle['vectorizer'].transform(matchups))[:, 1]
+                choices = p if side == 'blue' else 1 - p
                 gaps.append({'enemy_champion': enemy, 'best_pool_win_percent': 100 * max(choices), 'role_games_in_training': support})
         gaps.sort(key=lambda gap: gap['best_pool_win_percent'])
     print(json.dumps({'recommendations': results, 'pool_gaps': gaps[:5], 'ban_suggestions': [gap for gap in gaps if gap['enemy_champion'] not in candidates][:5], 'samples_per_candidate': args.samples,

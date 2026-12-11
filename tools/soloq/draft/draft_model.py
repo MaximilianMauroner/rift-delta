@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Draft feature extraction and a smoothed next-pick model."""
 from collections import Counter, defaultdict
+from functools import cached_property
 import math
 
 import numpy as np
@@ -51,26 +52,56 @@ class Policy:
                         # Each observed companion is present in half of random orderings.
                         self.context[role][(int(other), int(i // 5 == j // 5))][int(champion)] += 1
 
+    @cached_property
+    def _roles(self):
+        # Derive scores on demand so existing trained bundles need only counts and context.
+        return [RoleScores(counts, context) for counts, context in zip(self.counts, self.context)]
+
     def distribution(self, champs, slot, banned=()):
         role = slot % 5
+        scores = self._roles[role]
         used = set(champs) | set(banned)
-        candidates = [c for c in self.counts[role] if c not in used]
-        if not candidates:
+        eligible = [i for i, champion in enumerate(scores.champions) if champion not in used]
+        if not eligible:
             raise ValueError(f'No eligible champions for {ROLES[role]}')
-        counts = self.counts[role]
-        total = sum(counts.values())
-        contexts = []
+        logits = scores.log_prior.copy()
         for i, other in enumerate(champs):
             if other > 0:
-                context = self.context[role].get((int(other), int(i // 5 == slot // 5)))
-                if context:
-                    contexts.append((context, sum(context.values())))
-        scores = []
-        for champion in candidates:
-            prior = (counts[champion] + 1) / (total + len(counts))
-            score = math.log(prior)
-            for context, context_total in contexts:
-                score += 0.15 * math.log((context[champion] + 30 * prior) / (context_total + 30) / prior)
-            scores.append(score)
-        weights = np.exp(np.array(scores) - max(scores))
-        return np.array(candidates), weights / weights.sum()
+                logits += scores.adjustment(int(other), i // 5 == slot // 5)
+        logits = logits[eligible]
+        weights = np.exp(logits - logits.max())
+        return scores.ids[eligible], weights / weights.sum()
+
+    def sample_features(self, partial, remaining, banned, samples, rng, history=None):
+        for _ in range(samples):
+            filled = partial.copy()
+            for slot in remaining:
+                options, probabilities = self.distribution(filled, slot, banned)
+                filled[slot] = rng.choice(options, p=probabilities)
+            yield features(filled, history)
+
+
+class RoleScores:
+    """Keep training order so a fixed seed gives the same sampled drafts."""
+
+    def __init__(self, counts, context):
+        self.champions = list(counts)
+        self.ids = np.array(self.champions)
+        denominator = sum(counts.values()) + len(counts)
+        self.priors = [(count + 1) / denominator for count in counts.values()]
+        self.log_prior = np.array([math.log(p) for p in self.priors])
+        self.context = context
+        self.adjustments = {}
+
+    def adjustment(self, other, ally):
+        key = (other, ally)
+        counts = self.context.get(key)
+        if not counts:
+            return 0.0
+        if key not in self.adjustments:
+            total = sum(counts.values())
+            self.adjustments[key] = np.array([
+                0.15 * math.log((counts[champion] + 30 * prior) / (total + 30) / prior)
+                for champion, prior in zip(self.champions, self.priors)
+            ])
+        return self.adjustments[key]

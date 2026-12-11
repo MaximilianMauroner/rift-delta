@@ -40,6 +40,19 @@ class DraftTests(unittest.TestCase):
         self.assertEqual(champions.tolist(), [11, 16])
         self.assertAlmostEqual(probabilities.sum(), 1)
 
+    def test_policy_preserves_side_specific_weights_across_repeated_calls(self):
+        policy = Policy([range(1, 11), range(11, 21), [1, 2, 13, 4, 5, 16, 17, 18, 19, 20]])
+        partial = [0, 2, 0, 0, 0, 0, 17, 0, 0, 0]
+        for slot, expected in [
+            (0, [0.3858190908294839, 0.24567236366820647, 0.3685085455023096]),
+            (5, [0.36640291283677445, 0.24998254027323238, 0.38361454688999325]),
+        ]:
+            champions, weights = policy.distribution(partial, slot, [11])
+            self.assertEqual(champions.tolist(), [1, 6, 16])
+            np.testing.assert_allclose(weights, expected, rtol=1e-14)
+        with self.assertRaisesRegex(ValueError, 'No eligible champions for TOP'):
+            policy.distribution(partial, 0, [1, 6, 11, 16])
+
     def test_blue_and_red_champion_features_have_opposite_signs(self):
         row = np.array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
         result = features(row)
