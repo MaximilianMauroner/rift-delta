@@ -145,6 +145,22 @@ test('pinning waits for source-reported play and chooses the latest actual publi
   assert.equal(pinPreMatchReceipt(ledger, live, 'lolesports-persisted-site-api', after).pinned[current.id], later.receiptKey)
 })
 
+test('publication ties use the revision regardless of receipt order', () => {
+  const options = { seriesSource: 'lolesports-persisted-site-api' as const }
+  const input = { series: series(), basis: basis(), generatedAt: before, observedAt: before, publishedAt: before, options }
+  const a = createPreMatchReceipt({ ...input, forecastRevision: 'rev-a' })
+  const b = createPreMatchReceipt({ ...input, forecastRevision: 'rev-b' })
+  assert.equal(a.status, 'ready')
+  assert.equal(b.status, 'ready')
+  const live = { ...input.series, status: 'live' as const, sourceState: 'inProgress' }
+  for (const receipts of [[a, b], [b, a]]) {
+    const ledger = receipts.reduce(appendForecastReceipt, emptyForecastLedger)
+    const pinned = pinPreMatchReceipt(ledger, live, options.seriesSource, after)
+    assert.equal(pinned.pinned[live.id], b.receiptKey)
+    assert.deepEqual(ledger.pinned, {})
+  }
+})
+
 test('a stalled optional forecast ledger read times out', async () => {
   const stalledFetch: typeof fetch = async (_input, init) => new Promise<Response>((_resolve, reject) => {
     const signal = init?.signal
@@ -241,6 +257,33 @@ test('receipt parser rejects backdated, mismatched and non-upcoming persisted ar
     [['source-a', 1, null], ['source-b', 0, null]]]) })), false)
   assert.equal(createPreMatchReceipt({ options: { seriesSource: 'lolesports-persisted-site-api' }, series: series(), basis: basis(), forecastRevision: 'impossible-time',
     generatedAt: '2026-09-27T11:59:00.000Z', publishedAt: before, observedAt: before }).status, 'unavailable')
+})
+
+test('offline ledgers reject a malformed receipt and a pin for another match', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'forecast-files-'))
+  try {
+    const options = { seriesSource: 'lolesports-persisted-site-api' as const }
+    const input = { series: series(), basis: basis(), forecastRevision: 'rev-1', generatedAt: before, observedAt: before, options }
+    const saved = await publishPreMatchReceiptOffline(root, input, new Date(before))
+    assert.equal(saved.status, 'ready')
+    const second = { ...input.series, id: 'second-match' }
+    const other = await publishPreMatchReceiptOffline(root, { ...input, series: second }, new Date(before))
+    assert.equal(other.status, 'ready')
+    const live = { ...second, status: 'live' as const, sourceState: 'inProgress' }
+    const ledger = await pinPreMatchReceiptOffline(root, live, options.seriesSource, after)
+    assert.deepEqual(ledger.receipts, { [saved.receiptKey]: saved, [other.receiptKey]: other })
+    assert.deepEqual(ledger.pinned, { [second.id]: other.receiptKey })
+    const [pin] = await readdir(join(root, 'pins'))
+    await writeFile(join(root, 'pins', pin), JSON.stringify({ matchId: second.id, receiptKey: saved.receiptKey }))
+    await assert.rejects(readForecastLedgerOffline(root), /Invalid offline forecast pin/)
+    const [file] = await readdir(join(root, 'receipts'))
+    const path = join(root, 'receipts', file)
+    const original = JSON.parse(await readFile(path, 'utf8'))
+    await writeFile(path, JSON.stringify({ ...original, awayGameWinProbability: 0 }))
+    await assert.rejects(readForecastLedgerOffline(root), /Invalid offline forecast receipt/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('Bo1 score conditioning requires one integer completed-game win', () => {
