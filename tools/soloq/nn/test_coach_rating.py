@@ -13,11 +13,11 @@ class CoachRatingTest(unittest.TestCase):
             return {'timestamp': timestamp, 'events': event, 'participantFrames': {
                 str(i): {'totalGold': timestamp // 60000 * (100 + i), 'xp': 0,
                          'minionsKilled': 0, 'jungleMinionsKilled': 0} for i in range(1, 11)}}
-        kill = {'type': 'CHAMPION_KILL', 'timestamp': 90000, 'killerId': 1,
+        kill = {'type': 'CHAMPION_KILL', 'timestamp': 150000, 'killerId': 1,
                 'victimId': 6, 'assistingParticipantIds': [2]}
         archive = {'match': {'info': {'participants': players}},
-                   'timeline': {'info': {'frames': [frame(60000, []), frame(120000, [kill])]}}}
-        _, contributions, moments = rate_match(archive, np.array([1, 2]), np.array([0.5, 0.6]))
+                   'timeline': {'info': {'frames': [frame(120000, []), frame(180000, [kill]), frame(190000, [])]}}}
+        _, contributions, moments = rate_match(archive, np.array([2, 3]), np.array([0.5, 0.6]))
         self.assertAlmostEqual(contributions[:5].sum(), 0.1 * (0.5 + 0.5 * 2 / 3))
         self.assertAlmostEqual(contributions[5:].sum(), -0.1 * (0.5 + 0.5 / 3))
         self.assertLess(contributions[5, CATEGORIES.index('deaths')], 0)

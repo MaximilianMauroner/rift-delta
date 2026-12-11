@@ -64,12 +64,20 @@ def rate_match(archive, minutes, probabilities):
     players = sorted(info['participants'], key=lambda p: p['participantId'])
     if len(players) != 10 or [p['participantId'] for p in players] != list(range(1, 11)):
         raise ValueError('Expected ten players with participant IDs 1 through 10')
-    frames = archive['timeline']['info']['frames']
+    frames = sorted(archive['timeline']['info']['frames'], key=lambda frame: frame['timestamp'])
+    by_minute = {}
+    for frame in frames[:-1]:
+        minute = (frame['timestamp'] + 30000) // 60000
+        if minute >= 2 and abs(frame['timestamp'] - minute * 60000) <= 5000:
+            by_minute.setdefault(minute, frame)
+    if any(int(minute) not in by_minute for minute in minutes):
+        raise ValueError('Prediction minutes do not match archive frames')
     events = [e for f in frames for e in f['events']]
     contributions = np.zeros((10, len(CATEGORIES)))
     moments = []
     for index in range(1, len(minutes)):
-        start, end = int(minutes[index - 1]) * 60000, int(minutes[index]) * 60000
+        earlier, later = by_minute[int(minutes[index - 1])], by_minute[int(minutes[index])]
+        start, end = earlier['timestamp'], later['timestamp']
         delta = float(probabilities[index] - probabilities[index - 1])
         relevant = []
         for event in events:
@@ -83,8 +91,7 @@ def rate_match(archive, minutes, probabilities):
                 side = 1 if players[pid - 1]['teamId'] == 100 else -1
                 contributions[pid - 1, CATEGORIES.index(category)] += side * delta * event_share / len(relevant) / len(people)
         # Weight the residual by the absolute change in each role's economy lead.
-        previous = min(frames, key=lambda frame: abs(frame['timestamp'] - start))['participantFrames']
-        current = min(frames, key=lambda frame: abs(frame['timestamp'] - end))['participantFrames']
+        previous, current = earlier['participantFrames'], later['participantFrames']
         gains = np.array([[max(0, current[str(i)][k] - previous[str(i)][k]) for k in
                            ('totalGold', 'xp', 'minionsKilled', 'jungleMinionsKilled')] for i in range(1, 11)], dtype=float)
         economy = gains[:, 0] / 500 + gains[:, 1] / 600 + (gains[:, 2] + gains[:, 3]) / 10
@@ -99,7 +106,7 @@ def rate_match(archive, minutes, probabilities):
             if side_weights.sum() == 0:
                 side_weights = np.ones(len(indices))
             side_weights = side_weights / side_weights.sum()
-            category = 'laning' if end <= 14 * 60000 else 'farming'
+            category = 'laning' if minutes[index] <= 14 else 'farming'
             contributions[indices, CATEGORIES.index(category)] += (1 if side_id == 100 else -1) * delta * (1 - event_share) * side_weights
         moments.append({'minute': int(minutes[index]), 'blue_probability_change': delta,
                         'events': [{'type': e['type'], 'timestamp': e['timestamp'],
