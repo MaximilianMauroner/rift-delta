@@ -31,15 +31,6 @@ export const publicScoreFamilies = [
     scoreField: 'rating',
     target: 'context-neutral-latent-team-strength',
   },
-  {
-    id: 'deserved-standing',
-    label: 'Deserved Standing',
-    description: 'Resume check based on scoped results, opponent strength, schedule, event weight, and current-roster validity.',
-    rankField: 'deservedStanding.rank',
-    scoreField: 'deservedStanding.score',
-    target: 'current-scope-resume',
-    recordBasis: 'grouped-match-record-from-scope-history',
-  },
 ] as const satisfies readonly PublicScoreFamilyInfo[]
 
 type PublicTeamStandingInput = Omit<PublicTeamStanding, 'recentMatches' | 'teamId' | 'leagueId' | 'recordBasis' | 'scoreFamily'> & Partial<Pick<PublicTeamStanding, 'teamId' | 'leagueId' | 'recordBasis' | 'scoreFamily'>> & {

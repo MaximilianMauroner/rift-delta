@@ -255,24 +255,11 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
   border-top: 0;
 }
 
-.player-rank-table th:nth-child(1),
-.player-rank-table td:nth-child(1) {
-  width: 54px;
-}
-
+.player-rank-table th:nth-child(2),
+.player-rank-table td:nth-child(2),
 .player-rank-table th:nth-child(3),
 .player-rank-table td:nth-child(3) {
   width: 76px;
-}
-
-.player-rank-table th:nth-child(4),
-.player-rank-table td:nth-child(4) {
-  width: 74px;
-}
-
-.player-rank-table th:nth-child(5),
-.player-rank-table td:nth-child(5) {
-  width: 78px;
 }
 
 @media (max-width: 640px) {
@@ -293,7 +280,7 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
 
   .player-rank-table tr {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto auto;
     gap: 8px;
     padding: 12px 8px;
     border-bottom: 1px solid var(--line);
@@ -306,40 +293,7 @@ table.ranking-table.board-grid col.board-col-action { width: 104px; }
     border-bottom: 0;
   }
 
-  .player-rank-table td:nth-child(1) {
-    grid-column: 1;
-    grid-row: 1 / span 2;
-    align-self: start;
-    width: auto;
-  }
-
-  .player-rank-table td:nth-child(2) {
-    grid-column: 2;
-    grid-row: 1;
-  }
-
-  .player-rank-table td:nth-child(3) {
-    grid-column: 2;
-    grid-row: 2;
-  }
-
-  .player-rank-table td:nth-child(4) {
-    grid-column: 3;
-    grid-row: 1;
-    justify-self: end;
-    width: auto;
-  }
-
-  .player-rank-table td:nth-child(5) {
-    grid-column: 3;
-    grid-row: 2;
-    justify-self: end;
-    width: auto;
-    color: var(--muted);
-    font-size: var(--type-xs);
-  }
-
-  .player-rank-table td:nth-child(5)::before {
+  .player-rank-table td:nth-child(3)::before {
     content: "Games ";
     color: var(--muted);
   }

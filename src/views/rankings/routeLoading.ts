@@ -17,7 +17,6 @@ const loadProfilesView = () => import('../style/StyleProfileRoute').then((module
 
 const loadScoutingView = () => import('../scouting/ScoutingRoute').then((module) => ({ default: module.ScoutingRoute }))
 
-
 const loadScalingView = () => import('../scaling/ScalingRoute').then((module) => ({ default: module.ScalingRoute }))
 const loadChampionsView = () => import('../champions/ChampionsRoute').then((module) => ({ default: module.ChampionsRoute }))
 
@@ -34,7 +33,6 @@ export const PlayersView = lazy(loadPlayersView)
 export const StyleProfileRoute = lazy(loadProfilesView)
 
 export const ScoutingRoute = lazy(loadScoutingView)
-
 
 export const ScalingRoute = lazy(loadScalingView)
 export const ChampionsRoute = lazy(loadChampionsView)

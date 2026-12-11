@@ -80,7 +80,7 @@ function PrivacyPolicy() {
         <p className="mt-3">The server keeps failed-login counts keyed by client IP address in process memory to limit password guessing. Each attempt window lasts 15 minutes. Expired entries are removed on a later login request, and a server restart clears them. This processing secures private access under GDPR Article 6(1)(f).</p>
       </Section>
       <Section title="Private ranked match data">
-        <p>When the ranked dataset is populated, the server processes ranked match and timeline records from the Riot API. These records include player identifiers such as PUUIDs, champion choices, items, and game statistics. They support cohort analysis and damage modeling under the operator's legitimate interests in analysis and reproducibility, GDPR Article 6(1)(f).</p>
+        <p>When the ranked dataset is populated, the server processes ranked match and timeline records from the Riot API. These records include player identifiers such as PUUIDs, champion choices, items, and game statistics. They support cohort analysis, item comparisons and game-state modeling under the operator's legitimate interests in analysis and reproducibility, GDPR Article 6(1)(f).</p>
         <p className="mt-3">Private ranked data requires authentication. Original match archives and database records require server-side access. Stored records are retained while needed for historical analysis, source correction, recovery, and auditability. Fixture mode uses synthetic records and does not claim live Riot observations.</p>
       </Section>
       <Section title="Professional esports data">
