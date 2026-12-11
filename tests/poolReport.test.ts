@@ -116,6 +116,20 @@ function detail(championId: number, enemySupported: PublishedSupportedCell[], en
   }
 }
 
+test('pool coverage counts all roles while lane suggestions use only the selected role', () => {
+  const againstJax = detail(AATROX, [
+    { ...cell(JAX, 60, 35), otherRole: 'JUNGLE' },
+    cell(ORNN, 20, 12),
+  ], [[JAX, 4, 1]])
+  const [top] = buildPoolReport(history, index, new Map([[AATROX, againstJax]])).roles
+  assert.deepEqual(top!.evidence!.opponentCoverage.map(row =>
+    [row.opponentRole, row.opponentChampionId, row.supportedPoolChampions]),
+  [['JUNGLE', JAX, 1], ['TOP', JAX, 0], ['TOP', ORNN, 1]])
+  const lane = top!.commonOpponents.find(row => row.championId === JAX)!
+  assert.equal(lane.status, 'thin')
+  assert.deepEqual(lane.cells, [{ poolChampionId: AATROX, supported: false, distinctGames: 4 }])
+})
+
 test('pool report separates personal results from population evidence and asks for the shards it needs', () => {
   const first = buildPoolReport(history, index, new Map())
   assert.deepEqual(first.missingDetails, [AATROX], 'pool shards load first')

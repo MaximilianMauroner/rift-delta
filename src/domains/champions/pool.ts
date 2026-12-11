@@ -1,5 +1,5 @@
 import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
-import { poolOpponentEvidence } from './analyze.ts'
+import { championRoleKey, poolOpponentEvidence, type PoolObservation } from './internal/poolEvidence.ts'
 import { playerHistory } from './internal/preparation.ts'
 import { rate } from './internal/statistics.ts'
 import type { PersonalHistory } from './personal.ts'
@@ -158,6 +158,28 @@ export interface PoolReport {
   missingDetails: number[]
 }
 
+function poolMatchups(role: Role, details: PublishedChampionDetail[], common: PublishedTierRow[]) {
+  // Coverage includes every opposing role. Only common lane opponents need full estimates.
+  const observations: PoolObservation[] = []
+  const lanes = new Map<number, PoolMatchupCell[]>(common.map(row => [row.championId, []]))
+  for (const detail of details) {
+    const row = detail.roles.find(entry => entry.role === role)
+    if (!row) continue
+    const poolChampionId = detail.championId
+    const observe = ({ otherRole, otherChampionId, distinctGames }: Pick<PoolObservation, 'otherRole' | 'otherChampionId' | 'distinctGames'>) => {
+      observations.push({ focalRole: role, focalChampionId: poolChampionId, otherRole, otherChampionId, distinctGames })
+      return otherRole === role ? lanes.get(otherChampionId) : undefined
+    }
+    for (const cell of row.enemySupported) {
+      observe(cell)?.push({ poolChampionId, supported: true, ...matchupEstimate(cell) })
+    }
+    for (const cell of row.enemyInsufficient) {
+      observe(cell)?.push({ poolChampionId, supported: false, distinctGames: cell.distinctGames })
+    }
+  }
+  return { observations, lanes }
+}
+
 export function buildPoolReport(
   history: PersonalHistory,
   index: PublishedChampionsIndex,
@@ -171,9 +193,9 @@ export function buildPoolReport(
     return details.get(championId)
   }
   const minCellGames = index.meta.thresholds.minCellGames
-  const rows = new Map(index.tierRows.map(row => [`${row.role}:${row.championId}`, row]))
+  const rows = new Map(index.tierRows.map(row => [championRoleKey(row.role, row.championId), row]))
   const populationOf = (role: Role, championId: number): PopulationChampionEvidence => {
-    const row = rows.get(`${role}:${championId}`)
+    const row = rows.get(championRoleKey(role, championId))
     return row ? { status: row.supported ? 'supported' : 'insufficient', row } : { status: 'unobserved' }
   }
 
@@ -188,39 +210,21 @@ export function buildPoolReport(
       population: populationOf(role, championId),
     }))
     const poolIds = new Set(pool.map(entry => entry.championId))
-    const poolDetails = pool.map(entry => need(entry.championId))
+    const poolDetails = personal.poolChampionIds.map(need)
+    if (!poolDetails.every(detail => detail !== undefined)) {
+      return { role, personal, pool, evidence: null, commonOpponents: [], gaps: [] }
+    }
     // Ranked draft has no mirrors, so a pool champion is never its own lane opponent.
     const commonRows = index.tierRows
       .filter(row => row.role === role && row.supported && !poolIds.has(row.championId))
       .sort((a, b) => b.pickShare - a.pickShare || a.championId - b.championId)
       .slice(0, settings.commonOpponents)
-    if (poolDetails.some(detail => detail === undefined)) {
-      return { role, personal, pool, evidence: null, commonOpponents: [], gaps: [] }
-    }
-
-    const cells = pool.flatMap(entry => {
-      const roleDetail = details.get(entry.championId)!.roles.find(r => r.role === role)
-      if (!roleDetail) return []
-      return [
-        ...roleDetail.enemySupported.map(cell => ({ otherRole: cell.otherRole, otherChampionId: cell.otherChampionId, matchup: {
-          poolChampionId: entry.championId, supported: true as const, ...matchupEstimate(cell),
-        } })),
-        ...roleDetail.enemyInsufficient.map(cell => ({ otherRole: cell.otherRole, otherChampionId: cell.otherChampionId, matchup: {
-          poolChampionId: entry.championId, supported: false as const, distinctGames: cell.distinctGames,
-        } })),
-      ]
-    })
+    const { observations, lanes } = poolMatchups(role, poolDetails, commonRows)
     const evidence = poolOpponentEvidence(
-      { role, championIds: pool.map(entry => entry.championId) },
+      { role, championIds: personal.poolChampionIds },
       minCellGames,
-      (r, id) => rows.get(`${r}:${id}`),
-      cells.map(cell => ({
-        focalRole: role,
-        focalChampionId: cell.matchup.poolChampionId,
-        otherRole: cell.otherRole,
-        otherChampionId: cell.otherChampionId,
-        distinctGames: cell.matchup.distinctGames,
-      })),
+      (r, id) => rows.get(championRoleKey(r, id)),
+      observations,
     )
     const coverage = new Map(evidence.opponentCoverage
       .filter(entry => entry.opponentRole === role)
@@ -228,10 +232,7 @@ export function buildPoolReport(
 
     const commonOpponents = commonRows.map((row): CommonOpponent => {
       const entry = coverage.get(row.championId)
-      const opponentCells = cells
-        .filter(cell => cell.otherRole === role && cell.otherChampionId === row.championId)
-        .map(cell => cell.matchup)
-        .sort((a, b) => compareMatchupCells(a, b, coverageRule))
+      const opponentCells = lanes.get(row.championId)!.sort((a, b) => compareMatchupCells(a, b, coverageRule))
       const status = coverageStatus(opponentCells, coverageRule)
       const best = opponentCells[0]
       return {

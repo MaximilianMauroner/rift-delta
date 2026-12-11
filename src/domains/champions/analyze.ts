@@ -1,7 +1,7 @@
 import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
 import {
   ROLE_INDEX, ROLES, type ChampionAnalysis, type ChampionDataset, type ChampionMatch, type ChampionPresence, type ChampionRole, type DamageComposition, type DurationResult,
-  type MatchupSpread, type MatchupSpreadGroup, type PairCell, type PlayerHistory, type PoolEvidence, type Rate, type Role, type RoleInteraction, type SpreadEstimate,
+  type MatchupSpread, type MatchupSpreadGroup, type PairCell, type PlayerHistory, type PoolEvidence, type Role, type RoleInteraction, type SpreadEstimate,
 } from './types.ts'
 import {
   parseMatchRecord,
@@ -12,6 +12,7 @@ import {
   validateMatchInvariants,
   type ChampionDatasetHeader,
 } from './internal/validate.ts'
+import { championRoleKey, poolOpponentEvidence } from './internal/poolEvidence.ts'
 import { rate } from './internal/statistics.ts'
 import { exposureConcentration, playerHistory } from './internal/preparation.ts'
 import {
@@ -27,9 +28,8 @@ import { matchupSpreads, SPREAD_MIN_CELLS, SPREAD_MIN_COVERAGE, type SpreadEstim
 import { differenceInterval, durationContrasts, durationVerdicts, DURATION_FDR } from './internal/duration.ts'
 
 export type { MatchTable } from './internal/inference.ts'
+export { poolOpponentEvidence }
 export { halfTests } from './internal/statistics.ts'
-
-const keyOf = (role: Role, championId: number) => `${role}:${championId}`
 
 /** Canonical cells with fewer games do not inform the shrinkage prior. */
 export const DEFAULT_PRIOR_MIN_GAMES = 5
@@ -57,12 +57,10 @@ function buildPairCells(counted: CountedTable, inference: TableInference, relati
     const other = rows[cell.other]!
     const inferred = inference.cells[index]!
     const effectiveGames = cell.games / inferred.designEffect
-    const observed = rate(cell.wins, cell.games)
-    keyed.push([`${keyOf(focal.role, focal.championId)}|${keyOf(other.role, other.championId)}`, {
+    keyed.push([`${championRoleKey(focal.role, focal.championId)}|${championRoleKey(other.role, other.championId)}`, {
       focalRole: focal.role, focalChampionId: focal.championId,
       otherRole: other.role, otherChampionId: other.championId,
-      ...observed,
-      wilson95: rate(cell.wins, cell.games, effectiveGames).wilson95,
+      ...rate(cell.wins, cell.games, effectiveGames),
       expectedProbability: inferred.expectedProbability,
       association: inferred.association,
       designEffect: inferred.designEffect,
@@ -79,6 +77,47 @@ function buildPairCells(counted: CountedTable, inference: TableInference, relati
 const isCanonicalCell = (cell: PairCell) =>
   ROLE_INDEX[cell.focalRole] < ROLE_INDEX[cell.otherRole]
   || (cell.focalRole === cell.otherRole && cell.focalChampionId < cell.otherChampionId)
+
+function summarizeInteractions(
+  relation: RoleInteraction['relation'],
+  cells: PairCell[],
+  roleGames: Int32Array,
+  groups: TableInference['groups'],
+  minCellGames: number,
+): RoleInteraction[] {
+  const rolePair = (a: Role, b: Role) => ROLE_INDEX[a] * ROLES.length + ROLE_INDEX[b]
+  const totals = Array.from(roleGames, () => ({ cells: 0, supportedCells: 0, weight: 0, weightedSum: 0 }))
+  for (const cell of cells) {
+    if (!isCanonicalCell(cell)) continue
+    const total = totals[rolePair(cell.focalRole, cell.otherRole)]!
+    total.cells++
+    if (cell.distinctGames < minCellGames) continue
+    total.supportedCells++
+    total.weight += cell.distinctGames
+    total.weightedSum += Math.abs(cell.association) * cell.distinctGames
+  }
+
+  const interactions: RoleInteraction[] = []
+  for (const group of groups) {
+    if (group.relation !== relation) continue
+    const pair = rolePair(group.roleA, group.roleB)
+    const total = totals[pair]!
+    if (!total.cells) continue
+    interactions.push({
+      relation,
+      focalRole: group.roleA,
+      otherRole: group.roleB,
+      distinctGames: roleGames[pair]!,
+      cells: total.cells,
+      supportedCells: total.supportedCells,
+      meanAbsoluteAssociation: total.weight ? total.weightedSum / total.weight : null,
+      priorSd: group.priorSd,
+      priorSdUpper95: group.priorSdUpper95,
+      estimationCells: group.estimationCells,
+    })
+  }
+  return interactions
+}
 
 function spreadEstimate(fitted: FittedSpread | null): SpreadEstimate | null {
   if (!fitted) return null
@@ -121,55 +160,8 @@ function buildPoolEvidence(
 ): PoolEvidence | null {
   const pool = analysis.pool
   if (!pool) return null
-  const evidence = poolOpponentEvidence(pool, analysis.minCellGames, (role, championId) => champions.get(keyOf(role, championId)), enemies)
+  const evidence = poolOpponentEvidence(pool, analysis.minCellGames, (role, championId) => champions.get(championRoleKey(role, championId)), enemies)
   return { ...evidence, distinctGamesWithPool }
-}
-
-/**
- * Pool evidence from enemy matchup cells: the requested champions' rates and, for each
- * opponent met by any champion in the pool role, how many pool champions reach minCellGames.
- * Published aggregates call this with their stored cells.
- */
-export function poolOpponentEvidence(
-  pool: { role: Role; championIds: number[] },
-  minCellGames: number,
-  championRate: (role: Role, championId: number) => Pick<Rate, 'wins' | 'distinctGames'> | undefined,
-  enemies: ReadonlyArray<Pick<PairCell, 'focalRole' | 'focalChampionId' | 'otherRole' | 'otherChampionId' | 'distinctGames'>>,
-): Omit<PoolEvidence, 'distinctGamesWithPool'> {
-  const poolIds = new Set(pool.championIds)
-  const requested = pool.championIds.map(championId => {
-    const evidence = championRate(pool.role, championId)
-    return {
-      championId,
-      status: evidence ? 'observed' as const : 'unavailable' as const,
-      evidence: evidence ? rate(evidence.wins, evidence.distinctGames) : rate(0, 0),
-    }
-  })
-  const dimensions = new Map<string, { opponentRole: Role; opponentChampionId: number; champions: Set<number> }>()
-  for (const cell of enemies) {
-    if (cell.focalRole !== pool.role) continue
-    const key = keyOf(cell.otherRole, cell.otherChampionId)
-    let dimension = dimensions.get(key)
-    if (!dimension) {
-      dimension = { opponentRole: cell.otherRole, opponentChampionId: cell.otherChampionId, champions: new Set<number>() }
-      dimensions.set(key, dimension)
-    }
-    if (poolIds.has(cell.focalChampionId) && cell.distinctGames >= minCellGames) {
-      dimension.champions.add(cell.focalChampionId)
-    }
-  }
-  return {
-    role: pool.role,
-    requestedChampions: requested,
-    observedRequestedChampions: requested.filter(c => c.status === 'observed').length,
-    requestedChampionCount: requested.length,
-    opponentCoverage: [...dimensions].sort(([a], [b]) => compareCodeUnits(a, b)).map(([, d]) => ({
-      opponentRole: d.opponentRole,
-      opponentChampionId: d.opponentChampionId,
-      supportedPoolChampions: d.champions.size,
-      requestedPoolChampions: requested.length,
-    })),
-  }
 }
 
 export interface FinalizeOptions {
@@ -348,7 +340,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
 
     const keyedRoles = counted.rows.map((row, index): [string, ChampionRole] => {
       const clustered = inference.rows[index]!
-      return [keyOf(row.role, row.championId), {
+      return [championRoleKey(row.role, row.championId), {
         role: row.role,
         championId: row.championId,
         appearances: row.games,
@@ -362,32 +354,10 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
     const championRoles = [...champions.values()]
     const enemyMatchups = buildPairCells(counted, inference, 'enemy')
     const allySynergies = buildPairCells(counted, inference, 'ally')
-    const relationTables = [
-      { relation: 'enemy' as const, cells: enemyMatchups, roleGames: enemyRoleGames },
-      { relation: 'ally' as const, cells: allySynergies, roleGames: allyRoleGames },
+    const roleInteractions = [
+      ...summarizeInteractions('enemy', enemyMatchups, enemyRoleGames, inference.groups, analysis.minCellGames),
+      ...summarizeInteractions('ally', allySynergies, allyRoleGames, inference.groups, analysis.minCellGames),
     ]
-
-    const roleInteractions: RoleInteraction[] = relationTables.flatMap(({ relation, cells, roleGames }) => {
-      const canonical = cells.filter(isCanonicalCell)
-      return inference.groups.filter(g => g.relation === relation).flatMap(group => {
-        const selected = canonical.filter(c => c.focalRole === group.roleA && c.otherRole === group.roleB)
-        if (!selected.length) return []
-        const supported = selected.filter(c => c.distinctGames >= analysis.minCellGames)
-        const weight = supported.reduce((sum, c) => sum + c.distinctGames, 0)
-        return [{
-          relation,
-          focalRole: group.roleA,
-          otherRole: group.roleB,
-          distinctGames: roleGames[ROLE_INDEX[group.roleA] * 5 + ROLE_INDEX[group.roleB]]!,
-          cells: selected.length,
-          supportedCells: supported.length,
-          meanAbsoluteAssociation: weight ? supported.reduce((sum, c) => sum + Math.abs(c.association) * c.distinctGames, 0) / weight : null,
-          priorSd: group.priorSd,
-          priorSdUpper95: group.priorSdUpper95,
-          estimationCells: group.estimationCells,
-        }]
-      })
-    })
 
     const spreadFit = matchupSpreads(counted, inference, {
       minCellGames: analysis.minCellGames,
@@ -402,7 +372,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
         faced: spreadEstimate(faced),
         meta: spreadEstimate(meta),
       }))
-      .sort((a, b) => compareCodeUnits(keyOf(a.role, a.championId), keyOf(b.role, b.championId)) || ROLE_INDEX[a.otherRole] - ROLE_INDEX[b.otherRole])
+      .sort((a, b) => compareCodeUnits(championRoleKey(a.role, a.championId), championRoleKey(b.role, b.championId)) || ROLE_INDEX[a.otherRole] - ROLE_INDEX[b.otherRole])
     const matchupSpreadGroups: MatchupSpreadGroup[] = []
     for (const role of ROLES) {
       for (const otherRole of ROLES) {
@@ -426,7 +396,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
     const durationByKey = new Map<string, DurationResult>()
     contrasts.forEach((c, i) => {
       const window = analysis.durationWindows[c.window]!
-      durationByKey.set(`${keyOf(c.role, c.championId)}\0${c.window}`, {
+      durationByKey.set(`${championRoleKey(c.role, c.championId)}\0${c.window}`, {
         role: c.role,
         championId: c.championId,
         window: window.label,
@@ -444,7 +414,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
       })
     })
     // durationContrasts covers every champion-role of the table in every window.
-    const durationResults = championRoles.flatMap(c => analysis.durationWindows.map((_, index) => durationByKey.get(`${keyOf(c.role, c.championId)}\0${index}`)!))
+    const durationResults = championRoles.flatMap(c => analysis.durationWindows.map((_, index) => durationByKey.get(`${championRoleKey(c.role, c.championId)}\0${index}`)!))
 
     const championPresence: ChampionPresence[] = [...new Set([...pickedGames.keys(), ...bannedGames.keys()])].sort((a, b) => a - b).map(championId => ({
       championId,
