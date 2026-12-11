@@ -28,6 +28,15 @@ def features(champs, history=None):
     return result
 
 
+class AverageModel:
+    def __init__(self, models):
+        self.models = models
+        self.coef_ = np.mean([model.coef_ for model in models], axis=0)
+
+    def predict_proba(self, matrix):
+        return np.mean([model.predict_proba(matrix) for model in self.models], axis=0)
+
+
 class Policy:
     """Role counts with conditional co-occurrence, trained from randomly masked drafts."""
     def __init__(self, rows):
