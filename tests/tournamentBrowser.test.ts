@@ -101,7 +101,9 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     await waitForPendingFeed(pendingFeed)
     assert.equal(await page.getByRole('heading', { name: 'LCS 2026', exact: true }).count(), 0, 'A cache without the addressed event must not substitute another competition')
     assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('event'), worldsAddress)
+    const ledgerRequest = page.waitForRequest(request => request.url().endsWith('/tournament-data/forecasts/ledger.json'), { timeout: 3000 })
     pendingFeed.splice(0).forEach((respond) => respond())
+    await ledgerRequest
     await page.getByRole('heading', { name: 'Worlds 2026' }).waitFor()
     assert.doesNotMatch(await page.locator('body').innerText(), /Schedule may be stale/, 'Pending health is not a stale result')
     holdHealth = false

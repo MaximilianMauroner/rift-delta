@@ -1,6 +1,6 @@
 import { ratingScaleFromUnknown } from '../../domains/rankings/read'
 import type { PreviewTeam, ResolvedScenario, SwissStatsResult } from '../../domains/tournaments/simulation'
-import { loadCurrentRatingSnapshot } from './tournamentForecastArtifacts'
+import { forecastFetch, loadCurrentRatingSnapshot } from './tournamentForecastArtifacts'
 import type { SwissStatsMessage, SwissStatsRequest } from './swissStatsWorker'
 
 export type SwissStatsState =
@@ -36,22 +36,17 @@ export function startSwissStats(teams: PreviewTeam[], scenario: ResolvedScenario
       : 'Choose a named Play-In winner from the schedule before you preview stats.' })
     return stop
   }
-  const boundedFetch: typeof fetch = (input, init) => fetcher(input, { ...init,
-    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000), ...(init?.signal ? [init.signal] : [])]) })
+  const boundedFetch = forecastFetch(fetcher, controller.signal)
   void loadCurrentRatingSnapshot(boundedFetch).then(({ manifest, key, snapshot }) => {
     if (!active) return
     if (JSON.stringify(ratingScaleFromUnknown(snapshot.ratingScale)) !== JSON.stringify(ratingScaleFromUnknown(manifest.model.ratingScale))) throw new Error('The snapshot and model rating scales disagree.')
     worker = createWorker()
-    const ownedWorker = worker
     worker.onmessage = ({ data }) => {
       if (!active) return
       if (data.type === 'progress') send({ status: 'running', completed: data.completed, total: data.total })
       else {
         send(data.type === 'result' ? { status: 'ready', result: data.result } : { status: 'error', detail: data.detail })
-        ownedWorker.onmessage = null
-        ownedWorker.onerror = null
-        ownedWorker.terminate()
-        active = false
+        stop()
       }
     }
     worker.onerror = (event) => {

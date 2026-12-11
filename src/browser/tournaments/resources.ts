@@ -6,12 +6,28 @@ import { resolveEventLink } from './eventAddress'
 import { cacheTournamentFeed, readCachedTournamentFeed } from './tournamentFeedCache'
 import { loadTournamentForecastArtifacts, loadTournamentForecastLedger } from './tournamentForecastArtifacts'
 
-
 type FeedHealth = { checkedAt: string; complete: boolean; warnings: string[] }
 type FeedState = { status: 'loading' } | { status: 'ready'; feed: TournamentFeed; health: FeedHealth | null; healthPending: boolean; error?: string } | { status: 'error'; message: string }
 export const REFRESH_MS = 60_000
 export type ForecastArtifacts = { basis: ForecastBasis | null; ledger: ForecastLedger; reason?: string; ledgerWarning?: string }
 
+async function loadFeed(signal: AbortSignal) {
+  const response = await fetch('/tournament-data/feed.json', {
+    cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+  })
+  if (!response.ok) throw new Error(`Tournament feed returned HTTP ${response.status}`)
+  const feed: unknown = await response.json()
+  if (!isTournamentFeed(feed)) throw new Error('Tournament feed schema is unsupported or incomplete')
+  return feed
+}
+
+async function loadHealth(signal: AbortSignal) {
+  const response = await fetch('/tournament-data/feed.json.health.json', {
+    cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
+  })
+  const value: unknown = response.ok ? await response.json() : null
+  return isHealth(value) ? value : null
+}
 
 export function useTournamentResources(view: string | undefined) {
   const [state, setState] = useState<FeedState>(() => {
@@ -26,73 +42,65 @@ export function useTournamentResources(view: string | undefined) {
   const [forecastArtifacts, setForecastArtifacts] = useState<ForecastArtifacts>({ basis: null, ledger: emptyForecastLedger, reason: 'Forecast inputs are loading.' })
   const refreshSequence = useRef(0)
   const refreshController = useRef<AbortController | null>(null)
-  const basisLoading = useRef(false)
+  const basisRequest = useRef<AbortSignal | null>(null)
   const basisNextRefreshAt = useRef(0)
-  const basisGeneration = useRef(0)
-
-  useEffect(() => {
-    const generationRef = basisGeneration
-    return () => { ++generationRef.current }
-  }, [])
-
-  const refreshBasisIfDue = useCallback(() => {
-    if (view === 'swiss' || basisLoading.current || Date.now() < basisNextRefreshAt.current) return
-    basisLoading.current = true
-    const generation = basisGeneration.current
-    void loadTournamentForecastArtifacts().then((loaded) => {
-      basisLoading.current = false
-      if (generation !== basisGeneration.current) {
-        basisNextRefreshAt.current = 0
-        return
-      }
-      basisNextRefreshAt.current = Date.now() + (loaded.basis ? 10 * REFRESH_MS : REFRESH_MS)
-      setForecastArtifacts((previous) => ({ ...previous, ...loaded }))
-    })
-  }, [view])
 
   const refresh = useCallback(async () => {
+    const needsForecasts = view !== 'swiss'
     const sequence = ++refreshSequence.current
-    const controller = refreshController.current?.signal.aborted === false ? refreshController.current : new AbortController()
-    refreshController.current = controller
-    setNow(Date.now())
-    refreshBasisIfDue()
-    try {
-      const response = await fetch('/tournament-data/feed.json', { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) })
-      if (!response.ok) throw new Error(`Tournament feed returned HTTP ${response.status}`)
-      const body: unknown = await response.json()
-      if (!isTournamentFeed(body)) throw new Error('Tournament feed schema is unsupported or incomplete')
-      if (sequence !== refreshSequence.current) return
-      cacheTournamentFeed(body)
-      setState((previous) => ({ status: 'ready', feed: body, health: previous.status === 'ready' ? previous.health : null, healthPending: true }))
-      const healthResponse = await fetch('/tournament-data/feed.json.health.json', { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5_000)]) }).catch(() => null)
-      const healthBody: unknown = healthResponse?.ok ? await healthResponse.json().catch(() => null) : null
-      const health = isHealth(healthBody) ? healthBody : null
-      if (sequence !== refreshSequence.current) return
-      setState((previous) => previous.status === 'ready' && previous.feed === body ? { ...previous, health, healthPending: false } : previous)
-      if (view !== 'swiss') {
-        try {
-          const ledger = await loadTournamentForecastLedger()
-          if (sequence !== refreshSequence.current) return
-          setForecastArtifacts((previous) => ({ ...previous, ledger, ledgerWarning: undefined }))
-        } catch {
-          if (sequence !== refreshSequence.current) return
-          setForecastArtifacts((previous) => ({ ...previous, ledgerWarning: 'Forecast receipt check failed; showing the last valid ledger.' }))
-        }
-      }
-    } catch (error) {
-      if (sequence !== refreshSequence.current) return
-      const message = error instanceof Error ? error.message : String(error)
-      setState((previous) => previous.status === 'ready' ? { ...previous, healthPending: false, error: message } : { status: 'error', message })
+    if (!refreshController.current || refreshController.current.signal.aborted) {
+      refreshController.current = new AbortController()
     }
-  }, [refreshBasisIfDue, view])
+    const { signal } = refreshController.current
+    const isCurrent = () => !signal.aborted && sequence === refreshSequence.current
+    setNow(Date.now())
+
+    if (needsForecasts && basisRequest.current !== signal && Date.now() >= basisNextRefreshAt.current) {
+      basisRequest.current = signal
+      void loadTournamentForecastArtifacts(fetch, signal).then(({ basis, reason }) => {
+        if (signal.aborted) return
+        basisRequest.current = null
+        basisNextRefreshAt.current = Date.now() + (basis ? 10 : 1) * REFRESH_MS
+        setForecastArtifacts(previous => ({ ...previous, basis, reason }))
+      })
+    }
+
+    let feed: TournamentFeed
+    try {
+      feed = await loadFeed(signal)
+    } catch (error) {
+      if (!isCurrent()) return
+      const message = error instanceof Error ? error.message : String(error)
+      setState(previous => previous.status === 'ready'
+        ? { ...previous, healthPending: false, error: message }
+        : { status: 'error', message })
+      return
+    }
+    if (!isCurrent()) return
+    cacheTournamentFeed(feed)
+    setState(previous => ({ status: 'ready', feed, health: previous.status === 'ready' ? previous.health : null, healthPending: true }))
+
+    if (needsForecasts) {
+      void loadTournamentForecastLedger(fetch, 15_000, signal).then(
+        ledger => {
+          if (isCurrent()) setForecastArtifacts(previous => ({ ...previous, ledger, ledgerWarning: undefined }))
+        },
+        () => {
+          if (isCurrent()) setForecastArtifacts(previous => ({ ...previous, ledgerWarning: 'Forecast receipt check failed; showing the last valid ledger.' }))
+        },
+      )
+    }
+    const health = await loadHealth(signal).catch(() => null)
+    if (!isCurrent()) return
+    setState(previous => previous.status === 'ready' && previous.feed === feed ? { ...previous, health, healthPending: false } : previous)
+  }, [view])
+
   useEffect(() => {
-    const sequenceRef = refreshSequence
     const controllerRef = refreshController
     let refreshTimer: number | undefined
     function updateVisibility() {
       window.clearInterval(refreshTimer)
       if (document.visibilityState === 'hidden') {
-        ++sequenceRef.current
         controllerRef.current?.abort()
         return
       }
@@ -102,7 +110,6 @@ export function useTournamentResources(view: string | undefined) {
     const initialTimer = window.setTimeout(updateVisibility, 0)
     document.addEventListener('visibilitychange', updateVisibility)
     return () => {
-      ++sequenceRef.current
       controllerRef.current?.abort()
       window.clearTimeout(initialTimer)
       window.clearInterval(refreshTimer)

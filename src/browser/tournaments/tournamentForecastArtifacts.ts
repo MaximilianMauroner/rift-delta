@@ -1,21 +1,27 @@
+import { RANKING_MANIFEST_URL } from '../rankings/published/rankingManifest'
 import { createPublicRankingManifestLoader } from '../rankings/published/manifestLoader'
 import { fetchPublicSnapshotShard } from '../rankings/published/resolver'
 import { resolvePublicArtifactUrl } from '../rankings/published/urlResolver'
 import { isForecastLedger, isTournamentTeamIdentityMap, type ForecastBasis, type ForecastLedger } from '../../domains/tournaments/forecast'
 
-const MANIFEST_URL = import.meta.env?.VITE_RANKING_DATA_URL || '/data/ranking-summary.json'
 const IDENTITY_URL = '/tournament-data/forecasts/team-ids.json'
 const LEDGER_URL = '/tournament-data/forecasts/ledger.json'
 
-/** Optional read-only artifacts; absence leaves the schedule usable. No collector or publisher calls occur here. */
-export async function loadTournamentForecastArtifacts(fetcher: typeof fetch = fetch): Promise<{
+export function forecastFetch(fetcher: typeof fetch, signal?: AbortSignal, timeoutMs = 15_000): typeof fetch {
+  return (input, init) => {
+    const signals = [AbortSignal.timeout(timeoutMs)]
+    if (signal) signals.push(signal)
+    if (init?.signal) signals.push(init.signal)
+    return fetcher(input, { ...init, signal: AbortSignal.any(signals) })
+  }
+}
+
+/** Optional read-only artifacts. The schedule remains usable if they are missing. */
+export async function loadTournamentForecastArtifacts(fetcher: typeof fetch = fetch, signal?: AbortSignal): Promise<{
   basis: ForecastBasis | null; reason?: string
 }> {
   try {
-    const boundedFetch: typeof fetch = (input, init) => fetcher(input, {
-      ...init,
-      signal: init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
-    })
+    const boundedFetch = forecastFetch(fetcher, signal)
     const identityResponse = await boundedFetch(IDENTITY_URL, { cache: 'no-store' })
     if (!identityResponse.ok) throw new Error('No reviewed source-to-ranking team ID map is published.')
     const identityValue: unknown = await identityResponse.json()
@@ -32,16 +38,16 @@ export async function loadTournamentForecastArtifacts(fetcher: typeof fetch = fe
 }
 
 export async function loadCurrentRatingSnapshot(fetcher: typeof fetch = fetch) {
-  const manifest = await createPublicRankingManifestLoader(MANIFEST_URL, fetcher)()
+  const manifest = await createPublicRankingManifestLoader(RANKING_MANIFEST_URL, fetcher)()
   const key = manifest.defaultSnapshotKey
   const entry = manifest.snapshotIndex[key]
   if (!entry) throw new Error('The current default rating snapshot is unavailable.')
-  const snapshot = await fetchPublicSnapshotShard(resolvePublicArtifactUrl(entry.url, MANIFEST_URL), key, entry, manifest, { fetcher })
+  const snapshot = await fetchPublicSnapshotShard(resolvePublicArtifactUrl(entry.url, RANKING_MANIFEST_URL), key, entry, manifest, { fetcher })
   return { manifest, key, snapshot }
 }
 
-export async function loadTournamentForecastLedger(fetcher: typeof fetch = fetch, timeoutMs = 15_000): Promise<ForecastLedger> {
-  const response = await fetcher(LEDGER_URL, { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) })
+export async function loadTournamentForecastLedger(fetcher: typeof fetch = fetch, timeoutMs = 15_000, signal?: AbortSignal): Promise<ForecastLedger> {
+  const response = await forecastFetch(fetcher, signal, timeoutMs)(LEDGER_URL, { cache: 'no-store' })
   if (!response.ok) throw new Error(`Forecast ledger returned HTTP ${response.status}`)
   const value: unknown = await response.json()
   if (!isForecastLedger(value)) throw new Error('Forecast ledger schema is invalid')
