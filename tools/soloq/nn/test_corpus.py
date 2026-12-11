@@ -184,6 +184,7 @@ class HistoryTest(unittest.TestCase):
         # Exact .npz bytes produced by the same fixture at baseline commit 00666856d.
         self.assertEqual(manifest["sha256"], "c46281ccea3802cadddc0cc5e02768898d2a165366b5f38ec84bf123fb69d6e2")
         self.assertFalse(manifest["performance"])
+        self.assertFalse(manifest["performanceDetail"])
         self.assertEqual(manifest["names"], ["historyGames", "championGames", "championWinRate", "firstTime", "roleShare", "offRole"])
         self.assertEqual(manifest["skipped"], {"embargoed": 1, "platform": 1, "queue": 1, "remake": 1})
         self.assertEqual(manifest["counts"], {"EUW1 16.23": 13, "NA1 16.24": 1})
@@ -229,6 +230,11 @@ class HistoryTest(unittest.TestCase):
         arrays = {**arrays, "features": extended[::-1, ::-1], "names": np.array(ph.FEATURE_NAMES + ph.PERFORMANCE_NAMES)}
         np.savez(path, **arrays)
         np.testing.assert_array_equal(load_history(path, corpus), extended)
+        detailed = np.concatenate([extended, np.arange(len(corpus.match_id) * 160, dtype=np.float32).reshape(-1, 10, 16)], axis=2)
+        arrays = {**arrays, "features": detailed[::-1, ::-1],
+                  "names": np.array(ph.FEATURE_NAMES + ph.PERFORMANCE_NAMES + ph.PERFORMANCE_DETAIL_NAMES)}
+        np.savez(path, **arrays)
+        np.testing.assert_array_equal(load_history(path, corpus), detailed)
         np.savez(path, **{**arrays, "names": arrays["names"][::-1]})
         with self.assertRaisesRegex(SystemExit, "invalid history arrays or feature names"):
             load_history(path, corpus)

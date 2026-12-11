@@ -86,6 +86,8 @@ Add `--performance` to append eight values for past in-game performance relative
 
 The builder computes global per-role scaling constants over all kept games in a first pass, including games later than the current match. These constants are not fitted separately for each chronological split. The manifest records the constants and whether `--performance` was used. Only completed past games contribute to each player's sums and counts. Without the flag, the file retains the original six values.
 
+Add `--performance-detail` with `--performance` for 30 values covering past in-game performance, recent form, and per-champion performance relative to the role average. The 16 new values use the same clipped z-scores. Recent form decays each stat's sum and weight by 0.8 per completed game, then divides the sum by the weight plus 2. Per-champion performance divides each stat's sum for the current champion by its observed-game count plus 3. Missing stats add no observation, but recent form still decays. The manifest records the option and these constants.
+
 Pass the same `--history $WORK/history.npz` to training and scoring. The loader joins by match and champion ID and stops on a missing match or a different champion set.
 
 ## Score v5 on the same frames
@@ -117,7 +119,7 @@ python3 tools/soloq/nn/score_v5.py --dataset $WORK/dataset --frozen $FROZEN --ou
 
 	| Option | Effect |
 	|---|---|
-	| `--history FILE` | Adds the file's six or fourteen pre-game player-history values to each slot token. Scoring requires the history file when the saved model uses it. |
+	| `--history FILE` | Adds the file's six, fourteen, or thirty pre-game player-history values to each slot token. Scoring requires the history file when the saved model uses it. |
 	| `--inactive` | Adds whether each player's experience and position stayed unchanged, plus the consecutive inactive-frame count divided by 10. Scoring reads the option from the saved model. |
 	| `--v5-features` | Each frame token also reads the 150 values of the v5 model input row. |
 	| `--aux-weight W` | Adds three auxiliary heads on the frame states, each with loss weight `W`: the map zone of each player at the next minute frame (an 8 by 8 grid), the gold and experience each player gains until then, and which side takes the next elite monster within 180 s. |

@@ -179,11 +179,12 @@ def inactive_columns(players: np.ndarray, frame_start: np.ndarray, xp: int) -> n
 
 def load_history(path: Path, corpus: Corpus) -> np.ndarray:
     """Join pre-game inputs by match ID and raw champion ID into corpus slot order."""
-    from player_history import FEATURE_NAMES, PERFORMANCE_NAMES
+    from player_history import FEATURE_NAMES, PERFORMANCE_DETAIL_NAMES, PERFORMANCE_NAMES
 
     with np.load(path, allow_pickle=False) as stored:
         ids, champion, features, names = (stored[name] for name in ("match_id", "champion", "features", "names"))
-    if names.tolist() not in (list(FEATURE_NAMES), list(FEATURE_NAMES + PERFORMANCE_NAMES)) \
+    if names.tolist() not in (list(FEATURE_NAMES), list(FEATURE_NAMES + PERFORMANCE_NAMES),
+                            list(FEATURE_NAMES + PERFORMANCE_NAMES + PERFORMANCE_DETAIL_NAMES)) \
             or ids.ndim != 1 or champion.shape != (len(ids), SLOTS) or features.shape != (len(ids), SLOTS, len(names)) \
             or not np.isfinite(features).all():
         raise SystemExit(f"{path} has invalid history arrays or feature names")

@@ -24,8 +24,12 @@ PLATFORMS = ("EUW1", "NA1")
 GAME_STATE_EMBARGOES = (("EUW1", "16.24"),)
 FEATURE_NAMES = ("historyGames", "championGames", "championWinRate", "firstTime", "roleShare", "offRole")
 PERFORMANCE_NAMES = ("kda", "csPerMin", "goldPerMin", "damagePerMin", "visionPerMin", "laneAdvantage", "killParticipation", "csAdvantage")
+PERFORMANCE_DETAIL_NAMES = tuple(f"{prefix}:{name}" for prefix in ("recent", "champion") for name in PERFORMANCE_NAMES)
 PERFORMANCE_SHRINKAGE = 5.0
 PERFORMANCE_CLIP = 4.0
+RECENT_DECAY = 0.8
+RECENT_SHRINKAGE = 2.0
+CHAMPION_SHRINKAGE = 3.0
 DEFAULT_MIRROR = Path("/home/codex/work/rift-delta/data/derived/soloq/mirror")
 
 
@@ -51,8 +55,28 @@ class Performance:
         self.total[present] += np.clip(z[present], -PERFORMANCE_CLIP, PERFORMANCE_CLIP)
         self.count[present] += 1
 
-    def features(self) -> list[float]:
-        return (self.total / (self.count + PERFORMANCE_SHRINKAGE)).tolist()
+    def features(self, shrinkage: float = PERFORMANCE_SHRINKAGE) -> list[float]:
+        return (self.total / (self.count + shrinkage)).tolist()
+
+
+@dataclass(slots=True)
+class PerformanceDetail:
+    ew_sum: np.ndarray = field(default_factory=lambda: np.zeros(len(PERFORMANCE_NAMES)))
+    ew_weight: np.ndarray = field(default_factory=lambda: np.zeros(len(PERFORMANCE_NAMES)))
+    champions: dict[int, Performance] = field(default_factory=lambda: defaultdict(Performance))
+
+    def add(self, champion: int, z: np.ndarray) -> None:
+        present = ~np.isnan(z)
+        self.ew_sum *= RECENT_DECAY
+        self.ew_weight *= RECENT_DECAY
+        self.ew_sum[present] += np.clip(z[present], -PERFORMANCE_CLIP, PERFORMANCE_CLIP)
+        self.ew_weight[present] += 1
+        self.champions[champion].add(z)
+
+    def features(self, champion: int) -> list[float]:
+        recent = (self.ew_sum / (self.ew_weight + RECENT_SHRINKAGE)).tolist()
+        on_champion = self.champions.get(champion)
+        return recent + (on_champion.features(CHAMPION_SHRINKAGE) if on_champion is not None else [0.0] * len(PERFORMANCE_NAMES))
 
 
 @dataclass(slots=True)
@@ -63,6 +87,7 @@ class History:
     roles: Counter = field(default_factory=Counter)
     last_end: int = 0
     performance: Performance | None = None
+    performance_detail: PerformanceDetail | None = None
 
     def add(self, champion: int, role: str, win: bool, end: int, performance: np.ndarray | None = None) -> None:
         self.games += 1
@@ -73,6 +98,9 @@ class History:
         if self.performance is not None:
             assert performance is not None
             self.performance.add(performance)
+        if self.performance_detail is not None:
+            assert performance is not None
+            self.performance_detail.add(champion, performance)
 
     def features(self, champion: int, role: str, start: int) -> list[float]:
         assert self.last_end <= start, "Player history must end at or before the match starts"
@@ -80,7 +108,11 @@ class History:
         values = [math.log1p(n), math.log1p(on_champion), (self.wins[champion] + 2) / (on_champion + 4),
                   float(n >= 10 and on_champion == 0), (in_role + 1) / (n + 2),
                   float(n >= 10 and in_role / n < 0.15)]
-        return values + self.performance.features() if self.performance is not None else values
+        if self.performance is not None:
+            values += self.performance.features()
+        if self.performance_detail is not None:
+            values += self.performance_detail.features(champion)
+        return values
 
 
 def raw_performance(player: dict, minutes: float) -> list[float]:
@@ -155,14 +187,21 @@ def read_archive(path: Path, performance: bool = False) -> tuple[Match | None, s
     return Match(match_id, platform, patch, start, end, players, stats), None
 
 
-def history_arrays(matches: list[Match], scales: dict[str, tuple[np.ndarray, np.ndarray]] | None = None) -> dict[str, np.ndarray]:
+def history_arrays(matches: list[Match], scales: dict[str, tuple[np.ndarray, np.ndarray]] | None = None,
+                   performance_detail: bool = False) -> dict[str, np.ndarray]:
     """Advance histories in end-time order, before computing each match's inputs."""
+    if performance_detail and scales is None:
+        raise ValueError("Performance detail requires performance scales")
     matches = sorted(matches, key=lambda match: (match.start, match.match_id))
     if len({match.match_id for match in matches}) != len(matches):
         raise ValueError("Archive roots contain duplicate match IDs")
-    histories: dict[str, History] = defaultdict(lambda: History(performance=Performance() if scales is not None else None))
+    histories: dict[str, History] = defaultdict(lambda: History(
+        performance=Performance() if scales is not None else None,
+        performance_detail=PerformanceDetail() if performance_detail else None))
     ends: list[tuple[int, int]] = []
     names = FEATURE_NAMES + PERFORMANCE_NAMES if scales is not None else FEATURE_NAMES
+    if performance_detail:
+        names += PERFORMANCE_DETAIL_NAMES
     features = np.empty((len(matches), 10, len(names)), dtype=np.float32)
     for index, match in enumerate(matches):
         while ends and ends[0][0] <= match.start:
@@ -182,7 +221,9 @@ def history_arrays(matches: list[Match], scales: dict[str, tuple[np.ndarray, np.
             "features": features, "names": np.asarray(names)}
 
 
-def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = False) -> dict:
+def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = False, performance_detail: bool = False) -> dict:
+    if performance_detail and not performance:
+        raise ValueError("--performance-detail requires --performance")
     if not 1 <= workers <= 3:
         raise ValueError("Use between one and three worker processes")
     paths = sorted(path for root in roots for path in root.glob("*.json.gz"))
@@ -198,7 +239,7 @@ def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = Fa
             if count % 10000 == 0:
                 print(f"Read {count}/{len(paths)} archives; kept {len(matches)}", flush=True)
     scales = performance_scales(matches) if performance else None
-    arrays = history_arrays(matches, scales)
+    arrays = history_arrays(matches, scales, performance_detail)
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(out, **arrays)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, text=True).strip()
@@ -206,7 +247,8 @@ def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = Fa
     manifest = {"archives": len(paths), "matches": len(matches), "participants": len(matches) * 10,
                 "counts": dict(sorted(counts.items())), "skipped": dict(sorted(skipped.items())),
                 "embargoes": [{"platform": platform, "patch": patch} for platform, patch in GAME_STATE_EMBARGOES],
-                "performance": performance, "names": arrays["names"].tolist(), "archiveRoots": [str(root.resolve()) for root in roots],
+                "performance": performance, "performanceDetail": performance_detail,
+                "names": arrays["names"].tolist(), "archiveRoots": [str(root.resolve()) for root in roots],
                 "gitCommit": commit, "sha256": sha256_file(out)}
     if scales is not None:
         manifest["performanceScaling"] = {
@@ -214,6 +256,10 @@ def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = Fa
             "names": list(PERFORMANCE_NAMES), "stdEpsilon": 1e-9,
             "clip": [-PERFORMANCE_CLIP, PERFORMANCE_CLIP], "shrinkage": PERFORMANCE_SHRINKAGE,
             "roles": {role: {"mean": mean.tolist(), "std": std.tolist()} for role, (mean, std) in scales.items()},
+        }
+    if performance_detail:
+        manifest["performanceDetailScaling"] = {
+            "decay": RECENT_DECAY, "recentShrinkage": RECENT_SHRINKAGE, "championShrinkage": CHAMPION_SHRINKAGE,
         }
     out.with_suffix(".json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf8")
     return manifest
@@ -226,10 +272,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path, help="Output .npz; the manifest uses the same stem and .json")
     parser.add_argument("--workers", type=int, choices=range(1, 4), default=3)
     parser.add_argument("--performance", action="store_true", help="Append past in-game performance relative to the role average")
+    parser.add_argument("--performance-detail", action="store_true", help="Append recent form and per-champion performance; requires --performance")
     args = parser.parse_args(argv)
+    if args.performance_detail and not args.performance:
+        parser.error("--performance-detail requires --performance")
     if args.out.suffix != ".npz":
         parser.error("--out must end in .npz")
-    print(json.dumps(build(args.archives, args.out, args.workers, args.performance), indent=2))
+    print(json.dumps(build(args.archives, args.out, args.workers, args.performance, args.performance_detail), indent=2))
     return 0
 
 

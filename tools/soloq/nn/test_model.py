@@ -93,13 +93,13 @@ class ModelTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
             testing.synthetic_corpus(path)
-            for history, inactive in ((True, False), (False, True), (True, True)):
+            for history, inactive in ((6, False), (0, True), (6, True), (30, False), (30, True)):
                 with self.subTest(history=history, inactive=inactive):
                     corpus = load_corpus(path / "packed", inactive=inactive)
                     if history:
-                        corpus.history = np.random.default_rng(42).normal(size=(len(corpus.match_id), 10, 6)).astype(np.float32)
+                        corpus.history = np.random.default_rng(42).normal(size=(len(corpus.match_id), 10, history)).astype(np.float32)
                     config = replace(self.models["aware"].config, player_width=corpus.players.shape[2],
-                                     history_features=6 if history else 0, inactive=inactive)
+                                     history_features=history, inactive=inactive)
                     model = TimelineModel(config, fit_scales(corpus, np.arange(4)), corpus.champion_stats).eval()
                     batch = collate(corpus, np.arange(6))
                     result = checks.run_checks(model, batch)
