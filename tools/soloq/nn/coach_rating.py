@@ -10,6 +10,7 @@ import argparse
 import gzip
 import json
 import sys
+from bisect import bisect_left
 from collections import defaultdict
 from pathlib import Path
 
@@ -59,6 +60,27 @@ def event_people(event):
     return []
 
 
+def events_by_interval(frames, timestamps):
+    """Group events in archive order. Each interval includes only its right endpoint."""
+    intervals = [[] for _ in timestamps]
+    for frame in frames:
+        for event in frame['events']:
+            index = bisect_left(timestamps, event['timestamp'])
+            if index == 0 or index == len(timestamps):
+                continue
+            people = [(pid, cat) for pid, cat in event_people(event) if isinstance(pid, int) and 1 <= pid <= 10]
+            if people:
+                intervals[index].append((event, people))
+    return intervals
+
+
+def lane_opponent(player, players):
+    role = player['teamPosition']
+    opponents = [i for i, other in enumerate(players)
+                 if role and other['teamPosition'] == role and other['teamId'] != player['teamId']]
+    return opponents[0] if len(opponents) == 1 else None
+
+
 def rate_match(archive, minutes, probabilities):
     info = archive['match']['info']
     players = sorted(info['participants'], key=lambda p: p['participantId'])
@@ -72,19 +94,15 @@ def rate_match(archive, minutes, probabilities):
             by_minute.setdefault(minute, frame)
     if any(int(minute) not in by_minute for minute in minutes):
         raise ValueError('Prediction minutes do not match archive frames')
-    events = [e for f in frames for e in f['events']]
+    selected = [by_minute[int(minute)] for minute in minutes]
+    intervals = events_by_interval(frames, [frame['timestamp'] for frame in selected])
+    opponents = [lane_opponent(player, players) for player in players]
+    teams = {side: [i for i, p in enumerate(players) if p['teamId'] == side] for side in (100, 200)}
     contributions = np.zeros((10, len(CATEGORIES)))
     moments = []
-    for index in range(1, len(minutes)):
-        earlier, later = by_minute[int(minutes[index - 1])], by_minute[int(minutes[index])]
-        start, end = earlier['timestamp'], later['timestamp']
+    for index, (earlier, later) in enumerate(zip(selected, selected[1:]), start=1):
         delta = float(probabilities[index] - probabilities[index - 1])
-        relevant = []
-        for event in events:
-            if start < event['timestamp'] <= end:
-                people = [(pid, cat) for pid, cat in event_people(event) if isinstance(pid, int) and 1 <= pid <= 10]
-                if people:
-                    relevant.append((event, people))
+        relevant = intervals[index]
         event_share = 0.5 if relevant else 0.0
         for event, people in relevant:
             for pid, category in people:
@@ -95,13 +113,11 @@ def rate_match(archive, minutes, probabilities):
         gains = np.array([[max(0, current[str(i)][k] - previous[str(i)][k]) for k in
                            ('totalGold', 'xp', 'minionsKilled', 'jungleMinionsKilled')] for i in range(1, 11)], dtype=float)
         economy = gains[:, 0] / 500 + gains[:, 1] / 600 + (gains[:, 2] + gains[:, 3]) / 10
-        weights = np.zeros(10)
-        for i, player in enumerate(players):
-            opponents = [j for j, other in enumerate(players) if other['teamId'] != player['teamId']
-                         and player['teamPosition'] and other['teamPosition'] == player['teamPosition']]
-            weights[i] = abs(economy[i] - economy[opponents[0]]) if len(opponents) == 1 else economy[i]
-        for side_id in (100, 200):
-            indices = [i for i, p in enumerate(players) if p['teamId'] == side_id]
+        weights = economy.copy()
+        for i, opponent in enumerate(opponents):
+            if opponent is not None:
+                weights[i] = abs(economy[i] - economy[opponent])
+        for side_id, indices in teams.items():
             side_weights = weights[indices]
             if side_weights.sum() == 0:
                 side_weights = np.ones(len(indices))

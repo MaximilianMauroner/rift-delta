@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from coach_rating import CATEGORIES, make_references, percentile, player_reference, rate_match
+from coach_rating import CATEGORIES, events_by_interval, make_references, percentile, player_reference, rate_match
 
 
 class CoachRatingTest(unittest.TestCase):
@@ -36,6 +36,13 @@ class CoachRatingTest(unittest.TestCase):
         _, contributions, moments = rate_match(archive, np.array([2, 3]), np.array([0.5, 0.6]))
         self.assertGreater(contributions[0, CATEGORIES.index('vision')], 0)
         self.assertEqual(moments[0]['events'][0]['type'], 'WARD_PLACED')
+
+    def test_boundaries_and_out_of_order_events(self):
+        wards = [{'type': 'WARD_PLACED', 'timestamp': t, 'creatorId': 2}
+                 for t in (101, 200, 150, 100, 301, 300, 201)]
+        groups = events_by_interval([{'events': wards}], [100, 200, 300])
+        self.assertEqual([[event['timestamp'] for event, _ in group] for group in groups],
+                         [[], [101, 200, 150], [300, 201]])
 
     def test_champion_reference_requires_100_games(self):
         rows = [{'split': 'earlyStop', 'role': 'TOP', 'champion': 'A', 'total': i} for i in range(100)]

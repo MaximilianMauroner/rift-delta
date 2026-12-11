@@ -74,14 +74,15 @@ def recommend(d: pd.DataFrame, treatment: str, opponent: int | None = None, mini
     if len(supported) < 2:
         return []
     baseline = str(supported.index[0])
+    overall = d if opponent is None else d[d.opponent != opponent]
+    matchup = None if opponent is None else d[d.opponent == opponent]
     results = []
     for name in supported.index[1:]:
-        overall = d if opponent is None else d[d.opponent != opponent]
         result = contrast(overall, treatment, str(name), baseline)
         if result is None:
             continue
-        if opponent is not None:
-            local = contrast(d[d.opponent == opponent], treatment, str(name), baseline)
+        if matchup is not None:
+            local = contrast(matchup, treatment, str(name), baseline)
             if local is None:
                 continue
             result = shrink(local, result)
@@ -89,7 +90,7 @@ def recommend(d: pd.DataFrame, treatment: str, opponent: int | None = None, mini
     if not results:
         return []
     # Baseline is zero by definition, not an independently estimated effect.
-    reference_games = counts[baseline] if opponent is None else (d.loc[d.opponent == opponent, treatment] == baseline).sum()
+    reference_games = counts[baseline] if matchup is None else (matchup[treatment] == baseline).sum()
     results.append(dict(a=baseline, b=baseline, effect=0., low=None, high=None, n=int(reference_games), thin=True, reference=True))
     return sorted(results, key=lambda x: -x['effect'])
 
