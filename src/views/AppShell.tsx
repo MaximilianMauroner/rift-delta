@@ -192,7 +192,7 @@ export function AppNavigation({
       </a>
     )
   })
-  const pagesLabel = section === 'soloq' ? 'SoloQ' : 'Primary'
+  const pagesLabel = section === 'soloq' ? 'Coach' : 'Primary'
 
   const searchControl = onSearch ? (
     <label className="app-search">
@@ -209,8 +209,8 @@ export function AppNavigation({
       <header className="bug">
         <a className="bug-mark" href={publicHref(home)} onClick={onGoHome}><RiftMark /><span>Rift Delta</span></a>
         <nav className="bug-sections" aria-label="Sections">
-          <a href={publicHref(home)} aria-current={section === 'esports' ? 'true' : undefined} onClick={section === 'esports' ? onGoHome : undefined}>Esports</a>
-          <a href="/champions" aria-current={section === 'soloq' ? 'true' : undefined} onPointerEnter={() => intent('champions')} onFocus={() => intent('champions')}>SoloQ</a>
+          <a href={publicHref(home)} aria-current={section === 'esports' ? 'true' : undefined} onClick={section === 'esports' ? onGoHome : undefined}>Pro</a>
+          <a href="/champions" aria-current={section === 'soloq' ? 'true' : undefined} onPointerEnter={() => intent('champions')} onFocus={() => intent('champions')}>Coach</a>
           <a href="/lab" aria-current={section === 'lab' ? 'true' : undefined}>Lab</a>
         </nav>
         {pages.length > 0 ? <nav className="bug-pages" aria-label={pagesLabel}>{pageLinks}</nav> : null}

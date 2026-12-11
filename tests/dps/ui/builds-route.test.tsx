@@ -71,13 +71,13 @@ test("BuildsRoute renders EpistemicEvidencePanel in awaiting state with separati
   const html = renderToStaticMarkup(createElement(BuildsRoute));
 
   expect(html).toContain("<h1>Build evidence</h1>");
-  expect(html).toContain("State-adjusted SoloQ item-choice evidence, separate from pro rankings and DPS simulation.");
+  expect(html).toContain("State-adjusted ranked item-choice evidence, separate from pro rankings and DPS simulation.");
   expect(html).toContain("Awaiting retained match data &amp; offline training");
   expect(html).toContain("Lord Dominik&#x27;s Regards versus Infinity Edge on patch 16.23.");
   expect(html).toContain(DEFAULT_NON_CAUSAL_DISCLAIMER);
   expect(html).toContain('href="/lab"');
   expect(html).toContain("Open DPS lab");
-  expect(html).toContain('aria-label="SoloQ"');
+  expect(html).toContain('aria-label="Coach"');
   expect(html).toContain('href="/builds"');
   expect(html).toContain('aria-current="page"');
 });

@@ -33,7 +33,7 @@ export default function LoginPage() {
       <form data-first-answer="lab-login" className="login-card" onSubmit={submit}>
         <h1>rift-delta private pages</h1>
         <p>
-          SoloQ and the DPS lab are private test pages. Enter the access password to open them.
+          Coach and the DPS lab are private test pages. Enter the access password to open them.
         </p>
         <label>
           <span>Access password</span>

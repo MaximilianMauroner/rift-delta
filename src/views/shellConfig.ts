@@ -48,11 +48,11 @@ export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'board', playe
 export const MODE_TITLES: Record<Mode, { title: string; intro: string }> = {
   builds: {
     title: 'Build evidence',
-    intro: 'State-adjusted SoloQ item-choice evidence, separate from pro rankings and DPS simulation.',
+    intro: 'State-adjusted ranked item-choice evidence, separate from pro rankings and DPS simulation.',
   },
   scaling: {
     title: 'Game-state scaling',
-    intro: 'Minute-by-minute SoloQ win probability from a held-out-tested model. Associations in sampled games, not effects of choices.',
+    intro: 'Minute-by-minute ranked win probability from a held-out-tested model. Associations in sampled games, not effects of choices.',
   },
   pool: {
     title: 'Your champion pool',
@@ -60,7 +60,7 @@ export const MODE_TITLES: Record<Mode, { title: string; intro: string }> = {
   },
   champions: {
     title: 'Champion evidence',
-    intro: 'Observed SoloQ win rates, matchups, synergies and blind-pick spread with 95% intervals.',
+    intro: 'Observed ranked win rates, matchups, synergies and blind-pick spread with 95% intervals.',
   },
   profiles: {
     title: 'Style profiles',

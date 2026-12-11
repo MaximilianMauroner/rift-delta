@@ -212,7 +212,7 @@ export function ChampionsRoute() {
               <ModeHeader mode="champions" />
               <section className="ch-body">
                 <StatePlate title="Champion evidence has not been generated yet">
-                  Run <code>pnpm champions:build</code> locally to generate the SoloQ champion aggregate into <code>public/data/champions/</code>.
+                  Run <code>pnpm champions:build</code> locally to generate the ranked champion aggregate into <code>public/data/champions/</code>.
                 </StatePlate>
               </section>
             </>
