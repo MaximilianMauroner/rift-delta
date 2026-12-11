@@ -8,22 +8,25 @@ import { createPublicArtifactWritePlan, publicMatchHistoryShardPath } from '../s
 import { parsePublicMatchHistoryCatalog } from '../src/domains/rankings/internal/published/schema.ts'
 import type { MatchRecord } from '../src/domains/rankings/types.ts'
 
-test('prefetching an older match page retains the loaded page on screen', { timeout: 60_000 }, async () => {
+test('match history retains visible series across filters and page prefetches', { timeout: 60_000 }, async () => {
   const matches: MatchRecord[] = Array.from({ length: 450 }, (_, index) => {
     const datetimeUtc = new Date(Date.UTC(2026, 0, 1) + index * 60_000).toISOString()
+    // Gamma's 25 series span 16 stored pages and exclude the default first page.
+    const teamB = index < 400 && index % 16 === 0 ? 'Gamma' : 'Beta'
     return {
       id: `prefetch-game-${index}`, officialMatchId: `prefetch-series-${index}`, sourceProvider: 'seed',
       date: datetimeUtc.slice(0, 10), datetimeUtc, season: 2026, event: 'Synthetic page retention',
       phase: 'Regular season', region: 'LCK', league: 'LCK', patch: '',
       teamAKills: 10, teamBKills: 5, teamAGold: 60_000, teamBGold: 55_000,
       bestOf: 1, bestOfBasis: 'provider', tier: 'regional-regular',
-      teamA: 'Alpha', teamB: 'Beta', winner: index % 2 ? 'Alpha' : 'Beta',
+      teamA: 'Alpha', teamB, winner: index % 2 ? 'Alpha' : teamB,
     }
   })
   const data = createStaticRankingData({
     matches, teams: {
       Alpha: { name: 'Alpha', code: 'ALP', league: 'LCK', region: 'LCK' },
       Beta: { name: 'Beta', code: 'BET', league: 'LCK', region: 'LCK' },
+      Gamma: { name: 'Gamma', code: 'GAM', league: 'LCK', region: 'LCK' },
     }, rosters: {}, generatedAt: '2026-01-02T00:00:00.000Z', dataMode: 'seeded-sample',
     materializeSnapshotKeys: new Set(['All__All__All']), materializeTournamentIds: new Set(),
   })
@@ -136,6 +139,13 @@ test('prefetching an older match page retains the loaded page on screen', { time
       }), `Pagination reveals and focuses the ledger heading at ${width}px`)
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     }
+    await page.goto('about:blank')
+    await page.setViewportSize({ width: 1280, height: 800 })
+    requests.length = 0
+    await page.goto(`http://127.0.0.1:${address.port}/#matches?scope=all&team=Gamma`)
+    await rows.nth(24).waitFor({ timeout: 5_000 })
+    assert.equal(await rows.filter({ hasText: 'Gamma' }).count(), 25)
+    assert.equal(requests.filter(path => path.startsWith('/data/matches/pages/')).length, 16)
     assert.deepEqual(errors, [])
   } finally { await browser?.close(); await server.close() }
 })

@@ -115,6 +115,7 @@ export function RankingRoute() {
     loadRegionHistory,
     loadTournamentMovements: mode === 'rankings',
     loadMatchHistory,
+    prefetchFirstMatchPage: mode !== 'matches' && mode !== 'regions',
     tournamentId,
   })
   const [regionPicks, setRegionPicks] = useState<RegionStrength[]>([])

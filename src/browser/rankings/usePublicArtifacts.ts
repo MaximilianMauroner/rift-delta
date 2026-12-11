@@ -58,6 +58,7 @@ type PublicArtifactLoadOptions = {
   matchHistoryYear?: string
   teamHistoryTeams?: readonly string[]
   loadMatchHistory?: boolean
+  prefetchFirstMatchPage?: boolean
   tournamentId?: TournamentInstanceId
 }
 
@@ -89,6 +90,7 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
     loadRegionHistory = false,
     loadTournamentMovements = false,
     loadMatchHistory = false,
+    prefetchFirstMatchPage = false,
     matchHistoryYear,
     teamHistoryTeams,
     tournamentId,
@@ -374,12 +376,12 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
   }, [])
 
   useEffect(() => {
-    if (matchHistoryCatalogState.status !== 'ready') return
-    if (matchHistoryCatalogRef.current !== matchHistoryCatalogState.data.catalog) return
-    // The default ledger page has 25 series, which can span multiple stored pages.
-    const initialPages = [...new Set(matchHistoryCatalogState.data.catalog.series.slice(0, 25).map((series) => series.page))]
-    if (initialPages.length) requestMatchHistoryPages(initialPages)
-  }, [matchHistoryCatalogState, requestMatchHistoryPages])
+    if (!prefetchFirstMatchPage || matchHistoryCatalogState.status !== 'ready') return
+    const { catalog } = matchHistoryCatalogState.data
+    if (matchHistoryCatalogRef.current !== catalog || matchHistoryPagesRef.current.size) return
+    const firstPage = catalog.series.slice(0, 25).map(series => series.page)
+    if (firstPage.length) requestMatchHistoryPages(firstPage)
+  }, [matchHistoryCatalogState, prefetchFirstMatchPage, requestMatchHistoryPages])
 
   useEffect(() => {
     teamHistoryCacheRef.current = teamHistoryCache
