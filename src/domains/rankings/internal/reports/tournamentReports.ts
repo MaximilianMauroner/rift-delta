@@ -337,13 +337,14 @@ export function tournamentReportFamily(
     manifestUrlKey: 'tournamentReportIndexUrl',
     create: (urlForPath) => buildTournamentReports(input, urlForPath),
     validateIndex: parseTournamentReportIndex,
-    validateShard: (index) => (value) => {
-      const report = parseTournamentReport(value)
-      const entry = (index as TournamentReportIndex).tournaments.find(
-        (event) => event.id === report.id,
-      )
-      if (!entry) throw new Error('Report has no catalog entry')
-      return parseTournamentReport(value, entry)
+    validateShard: (index) => {
+      const byId = new Map((index as TournamentReportIndex).tournaments.map(entry => [entry.id, entry]))
+      return value => {
+        const id = value && typeof value === 'object' && 'id' in value ? value.id : undefined
+        const entry = typeof id === 'string' && byId.get(id)
+        if (!entry) throw new Error('Report has no catalog entry')
+        return parseTournamentReport(value, entry)
+      }
     },
   }
 }

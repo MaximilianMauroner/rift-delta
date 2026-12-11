@@ -98,7 +98,24 @@ test('source-observed teams and low-game substitutions and role changes remain v
   const report = parseTournamentReport(Object.values(shards)[0])
   const team = report.teams.find((team) => team.name === 'Alpha')!
   assert.equal(team.participants.length, 7)
+  const substitute = team.participants.find(player => player.playerId === 'substitute')!
+  assert.deepEqual(substitute.performance.metrics.goldDiffAt15, { games: 1, missing: 1, value: 100 })
+  assert.equal(report.coverage.ratedGames, 1)
+  assert.equal(report.coverage.observedGames, 3)
+})
 
+test('report publication binds each shard to its own catalog entry and validates participant data', () => {
+  const input = buildInput([reportGame(), { ...reportGame('msi'), event: 'MSI 2025' }])
+  const { index, shards } = buildTournamentReports(input, path => '/data/' + path)
+  const validate = tournamentReportFamily(input).validateShard(index)
+  for (const shard of Object.values(shards)) {
+    assert.deepEqual(validate(shard), shard)
+    assert.throws(() => validate({ ...shard, label: 'Wrong event' }), /catalog entry/)
+    assert.throws(() => validate({ ...shard, id: 'worlds:2000' }), /no catalog entry/)
+    const invalid = structuredClone(shard)
+    invalid.teams[0]!.participants[0]!.games[0]!.opponentId = 'unknown'
+    assert.throws(() => validate(invalid), /Invalid report game/)
+  }
 })
 
 test('event-role records retain team stints and validate selection', () => {

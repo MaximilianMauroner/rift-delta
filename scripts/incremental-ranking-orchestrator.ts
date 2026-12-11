@@ -1,4 +1,4 @@
-import { retainTournamentReportInput, TOURNAMENT_REPORT_INDEX_PATH, TOURNAMENT_REPORT_SHARD_DIR } from '../src/domains/rankings/build.ts'
+import { type TournamentReportInput, retainTournamentReportInput, TOURNAMENT_REPORT_INDEX_PATH, TOURNAMENT_REPORT_SHARD_DIR } from '../src/domains/rankings/build.ts'
 import { diagnosticBegin, diagnosticEnd } from './benchmark-diagnostics.mjs'
 import { mapBucketObjects } from './bucket-object-concurrency.mjs'
 import { createHash } from 'node:crypto'
@@ -302,7 +302,7 @@ export async function buildRankingIncrementally({
   const tournamentReportInput = retainTournamentReportInput(sourceData.importedMatches, sourceData.mergedTeams)
   const importedMatchCount = sourceData.importedMatches.length
   restored = restored ? { ...restored } : undefined
-  const ledger = buildCurrentCanonicalLedger(sourceData, restored)
+  const ledger = buildCurrentCanonicalLedger(sourceData, tournamentReportInput, restored)
   const auditComparison = cause === 'daily-audit'
   const comparisonMode = mode === 'shadow' || auditComparison
   const forceFull = !enabled || cause === 'manual-force'
@@ -579,13 +579,14 @@ async function emitReconciliation(
 
 function buildCurrentCanonicalLedger(
   sourceData: RankingSourceImport,
+  reports: TournamentReportInput,
   restored: RestoredIncrementalAuthority | undefined,
 ) {
   let previous: CanonicalMatchLedger | undefined
   if (restored) {
     try { previous = parseCanonicalMatchLedger(restored.canonicalLedger) } catch { /* fail closed in the guarded path below */ }
   }
-  return buildCanonicalMatchLedger(sourceData.matches, ledgerContext(sourceData, previous))
+  return buildCanonicalMatchLedger(sourceData.matches, ledgerContext(sourceData, reports, previous))
 }
 
 function replayAndBuildTerminalState(
@@ -800,9 +801,9 @@ function isNumberedPagePath(path: string, prefix: string) {
   return path.startsWith(prefix) && /^\d+\.json$/.test(path.slice(prefix.length))
 }
 
-function ledgerContext(sourceData: RankingSourceImport, previous?: CanonicalMatchLedger) {
+function ledgerContext(sourceData: RankingSourceImport, reports: TournamentReportInput, previous?: CanonicalMatchLedger) {
   const previousByKey = new Map(previous?.rows.map((row) => [row.key, row]) ?? [])
-  const reports = retainTournamentReportInput(sourceData.importedMatches, sourceData.mergedTeams)
+  const teamIdentity = stableDigest(sourceData.teams)
   const ratedById = new Map(sourceData.matches.map(match => [match.id, match]))
   const profiles = { ...sourceData.teams, ...reports.teams }
   // The rated ledger already covers these games unless the report uses different evidence.
@@ -822,9 +823,9 @@ function ledgerContext(sourceData: RankingSourceImport, previous?: CanonicalMatc
     modelVersion: transparentGprModelMetadata.version,
     modelConfigHash: transparentGprModelMetadata.configHash,
     importerVersion: RANKING_INCREMENTAL_IMPORTER_VERSION,
-    identityTaxonomyHash: stableDigest(sourceData.teams),
+    identityTaxonomyHash: teamIdentity,
     scheduleReceiptIdentity: stableDigest(scheduleCausalRows),
-    contextReceiptIdentity: stableDigest(sourceData.teams),
+    contextReceiptIdentity: teamIdentity,
     provenanceReceiptIdentity: stableDigest(sourceData.externalSources),
     teams: sourceData.teams,
     scheduleCausalRows,
