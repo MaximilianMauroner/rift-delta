@@ -15,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "collect"))
 import collector
 import sampling
 
-DEFAULT_CACHE = pathlib.Path('/home/codex/work/rift-delta/data/derived/coach/accounts')
+DEFAULT_CACHE = pathlib.Path(__file__).resolve().parents[2] / 'data/derived/coach/accounts'
 
 
 def fetch(client, url):

@@ -14,7 +14,7 @@ from player_history import match_part
 from views import load_frozen
 
 ROLES = ('TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY')
-FROZEN = Path('/home/codex/work/rift-delta/data/derived/soloq/frozen/game-state-v5')
+FROZEN = Path(__file__).resolve().parents[3] / 'data/derived/soloq/frozen/game-state-v5'
 
 
 def init_worker(frozen, after_check_only=False):

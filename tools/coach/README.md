@@ -11,6 +11,6 @@ COLLECT_ENV_FILE=/path/to/.env COLLECT_SHARED_DIR="$XDG_RUNTIME_DIR/rift-delta-c
 
 To merge accounts, use `--accounts-file` instead of `--riot-id` and `--platform`. The JSON file can contain `{"region":"EUW1","accounts":["Name#TAG"]}`. For accounts on different platforms, use `{"accounts":[{"riotId":"Name#TAG","platform":"EUW1"}]}`. Add `--output /path/to/pool.json` to write the result to a file.
 
-The default cache is `/home/codex/work/rift-delta/data/derived/coach/accounts`. Override it with `--cache-dir`. Cached match details are reused; account resolution and the match ID list are refreshed on each run. Cache files contain player identifiers and match data. Keep them private and outside Git. The reader does not fetch current rank.
+The reader caches match details in `data/derived/coach/accounts` under the repository root. Override it with `--cache-dir`. Each run reuses cached matches, resolves the account, and refreshes the match ID list. Cache files contain player identifiers and match data. Keep them private and outside Git. The reader does not fetch current rank.
 
 Run the offline tests with `python3 -B -m unittest discover -s tools/coach`.
