@@ -31,7 +31,6 @@ export async function loadTournamentForecastArtifacts(fetcher: typeof fetch = fe
   }
 }
 
-/** The published default Power snapshot and the manifest that names it. */
 export async function loadCurrentRatingSnapshot(fetcher: typeof fetch = fetch) {
   const manifest = await createPublicRankingManifestLoader(MANIFEST_URL, fetcher)()
   const key = manifest.defaultSnapshotKey

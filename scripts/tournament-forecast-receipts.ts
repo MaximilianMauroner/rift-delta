@@ -8,7 +8,6 @@ import {
 import type { TournamentSeries, TournamentFeed } from '../src/domains/tournaments/read.ts'
 import { observeForecastDelivery } from './tournament-forecast-delivery.ts'
 
-/** Offline-only receipt store. Nothing calls this from the collector or production worker. */
 export async function publishPreMatchReceiptOffline(root: string, input: {
   series: TournamentSeries; basis: ForecastBasis; options: ForecastOptions; forecastRevision: string; generatedAt: string; observedAt: string
 }, now = new Date()): Promise<ForecastReceipt | ForecastUnavailable> {
@@ -85,7 +84,6 @@ async function files(path: string) {
 }
 function digest(value: string) { return createHash('sha256').update(value).digest('hex') }
 
-/** Keep independently observed delivery hashes and times as immutable local evidence. */
 export async function recordForecastDeliveryOffline(root: string, input: Parameters<typeof observeForecastDelivery>[0]) {
   const observation = await observeForecastDelivery(input)
   const directory = join(root, 'deliveries')

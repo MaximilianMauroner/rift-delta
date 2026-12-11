@@ -52,8 +52,6 @@ export function useTournamentResources(view: string | undefined) {
 
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current
-    // Requests in this visible lifetime share cancellation; sequence guards
-    // still prevent an older manual refresh from replacing a newer result.
     const controller = refreshController.current?.signal.aborted === false ? refreshController.current : new AbortController()
     refreshController.current = controller
     setNow(Date.now())

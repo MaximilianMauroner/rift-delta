@@ -210,8 +210,6 @@ export function isForecastLedger(value: unknown): value is ForecastLedger {
     typeof key === 'string' && ledger.receipts?.[key]?.matchId === matchId)
 }
 
-/** The full source state is the version key; no lossy or collision-prone display-name hash. */
-
 export function createPreMatchReceipt(input: {
   series: TournamentSeries; basis: ForecastBasis; options: ForecastOptions; forecastRevision: string
   generatedAt: string; publishedAt: string; observedAt: string
