@@ -8,8 +8,7 @@ from pathlib import Path
 import numpy as np
 from sklearn.feature_extraction import DictVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import log_loss
-from draft_model import Policy, features
+from draft_model import AverageModel, Policy, features
 
 
 def losses(y, probability):
@@ -37,15 +36,41 @@ def main():
     history_train = train & ~np.isnan(h).any(axis=(1, 2))
     if np.any(split == 3):
         raise ValueError('Final exam rows are forbidden')
-    # The draft-only model is usable in champion select without other players' histories.
+    # Fit both seeds on different 90% training samples. Choose C using only earlyStop.
+    candidates = (0.0001, 0.001, 0.01, 0.1)
+    seeds = (17, 43)
+    tune = split == 1
+    tune_y = y[tune]
+    rng = np.random.default_rng(42)
+
+    def select(matrix, labels, tune_matrix, label):
+        results = []
+        for strength in candidates:
+            models, per_seed = [], []
+            for seed in seeds:
+                indices = np.random.default_rng(seed).choice(len(labels), size=int(len(labels) * 0.9), replace=False)
+                model = LogisticRegression(C=strength, max_iter=500, solver='lbfgs', random_state=seed)
+                model.fit(matrix[indices], labels[indices])
+                models.append(model)
+                per_seed.append(losses(tune_y, model.predict_proba(tune_matrix)[:, 1]))
+            per_match = np.mean(per_seed, axis=0)
+            results.append((float(per_match.mean()), strength, models, per_match))
+            print(f'{label} C={strength} tuning log loss {per_match.mean():.6f}', flush=True)
+        results.sort(key=lambda result: result[0])
+        best, runner_up = results[:2]
+        details = {'selected_c': best[1], 'seeds': list(seeds), 'training_fraction': 0.9,
+                   'candidates': {str(result[1]): result[0] for result in results},
+                   'difference_vs_next': interval(best[3] - runner_up[3], rng)}
+        return AverageModel(best[2]), details
+
     vec = DictVectorizer()
     x = vec.fit_transform(features(row) for row in c[train])
-    model = LogisticRegression(C=0.1, max_iter=500, solver='lbfgs', random_state=1)
-    model.fit(x, y[train])
+    tx = vec.transform(features(row) for row in c[tune])
+    model, draft_selection = select(x, y[train], tx, 'draft')
     history_vec = DictVectorizer()
     hx = history_vec.fit_transform(features(row, hist) for row, hist in zip(c[history_train], h[history_train]))
-    history_model = LogisticRegression(C=0.1, max_iter=500, solver='lbfgs', random_state=1).fit(hx, y[history_train])
-    # Main-effect baseline uses only champion and role, with the same training rows.
+    thx = history_vec.transform(features(row, hist) for row, hist in zip(c[tune], h[tune]))
+    history_model, history_selection = select(hx, y[history_train], thx, 'history')
     basevec = DictVectorizer()
     def main_effects(row):
         return {k: v for k, v in features(row).items() if k.startswith('c:')}
@@ -53,7 +78,7 @@ def main():
     baseline = LogisticRegression(C=0.1, max_iter=500, solver='lbfgs', random_state=1).fit(bx, y[train])
     policy = Policy(c[train])
     rng = np.random.default_rng(42)
-    report = {}
+    report = {'selection': {'draft': draft_selection, 'history': history_selection}}
     for code, name in ((1, 'earlyStop'), (2, 'calibrate')):
         mask = split == code
         yy = y[mask]
