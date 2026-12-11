@@ -30,7 +30,7 @@ export function BuildsRoute() {
             <Panel className="builds-separation-card">
               <PanelHeader
                 title="Separate from DPS simulation"
-                description="Mechanistic damage simulation lives in DPS lab; Build evidence publishes held-out, falsification-gated SoloQ match outcome artifacts."
+                description="Mechanistic damage simulation lives in DPS lab; Build evidence publishes held-out, falsification-gated ranked match outcome artifacts."
                 actions={
                   <a href="/lab" className="builds-lab-cta">
                     <FlaskConical size={15} aria-hidden="true" />
@@ -42,7 +42,7 @@ export function BuildsRoute() {
               <PanelBody>
                 <p className="builds-separation-copy">
                   Simulated damage curves answer how much damage two builds deal against a target profile.
-                  Build evidence evaluates whether choosing one item over another shifts held-out SoloQ
+                  Build evidence evaluates whether choosing one item over another shifts held-out ranked
                   match outcomes after adjusting for game state and passing falsification gates.
                 </p>
               </PanelBody>
