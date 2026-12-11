@@ -136,4 +136,7 @@ def main():
 
 if __name__ == '__main__':
     os.umask(0o077)
-    main()
+    try:
+        main()
+    except collector.RiotHTTPError as error:
+        raise SystemExit(f'Riot API request failed with HTTP {error.status}') from None
