@@ -232,7 +232,7 @@ export function RoleTierTable({
                   </TableCell>
                   <TableCell className="ch-wr-big ch-num-cell">{formatPct(row.winRate)}</TableCell>
                   <TableCell className="ch-col-bar">
-                    <WhiskerTrack winRate={row.winRate} wilson95={row.wilson95} insufficient={!row.supported} plain={!row.versusHalf?.verdict} />
+                    <WhiskerTrack winRate={row.winRate} wilson95={row.wilson95} insufficient={!row.supported} plain={!expanded || !row.versusHalf?.verdict} />
                   </TableCell>
                   <TableCell className="ch-num text-muted ch-bounds">{formatInterval(row.wilson95)}</TableCell>
                   <TableCell className="ch-num-cell text-muted ch-extra">

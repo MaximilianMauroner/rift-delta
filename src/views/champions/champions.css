@@ -198,10 +198,12 @@
 .ch-tier { container: tiers / inline-size; }
 .ch-tier-table .ch-mobile-games,
 .ch-tier[data-expanded=false] :is(.ch-extra, .ch-picks .ch-subline, .ch-games .ch-subline) { display: none; }
-.ch-tier[data-expanded=false] .ch-col-bar { width: 36%; }
+.ch-tier[data-expanded=false] .ch-col-bar { width: 45%; }
 .ch-tier-table .ch-sort-btn { border-radius: 8px; }
-.ch-tier[data-expanded=false] .ch-mix { border-radius: 0 12px 12px 0; }
+.ch-tier[data-expanded=false] .ch-mix { display: none; }
+.ch-tier[data-expanded=false] .ch-picks { border-radius: 0 12px 12px 0; }
 .ch-tier-table .md-haze-open { border-radius: 99px; }
+.ch-tier[data-expanded=false] .md-haze .md-haze-open { background: color-mix(in srgb,var(--curve) 55%,transparent); }
 .ch-tier-table .md-haze .md-haze-point {
   width: 9px;
   height: 9px;
@@ -608,23 +610,21 @@
   .ch-toolbar > button { margin-left: auto; }
   .ch-tier[data-expanded=false] .ch-games { display: none; }
   .ch-tier[data-expanded=false] .ch-mobile-games { display: block; font-size: 11px; }
-  .ch-tier[data-expanded=false] :is(th,td) { padding-inline: 5px; }
-  .ch-tier[data-expanded=false] .ch-col-bar { min-width: 78px; border-radius: 0 12px 12px 0; padding-right: 10px; }
-  .ch-tier[data-expanded=false] .ch-col-champ { position: static; min-width: 0; max-width: 0; width: 36%; }
-  .ch-tier[data-expanded=false] .ch-champ-btn { width: 100%; gap: 5px; }
-  .ch-tier[data-expanded=false] .ch-champ-name { font-size: 13px; white-space: normal; line-height: 1.15; }
-  .ch-tier[data-expanded=false] .ch-avatar { width: 26px; height: 26px; }
-  .ch-tier[data-expanded=false] .ch-wr-big { font-size: 14px; }
-  .ch-tier[data-expanded=false] .ch-col-bar .md-haze-axis { font-size: 10px; }
-  .ch-tier[data-expanded=false] :is(.md-haze-axis, .md-haze) { min-width: 0; }
-  .ch-tier[data-expanded=false] .ch-tier-table { table-layout: fixed; }
-  .ch-tier[data-expanded=false] .ch-tier-table th:first-child { width: 26px; }
-  .ch-tier[data-expanded=false] .ch-win { width: 74px; }
-}
-@container tiers (max-width: 360px) {
-  .ch-tier[data-expanded=false] .ch-mobile-games { font-size: 10px; }
-  .ch-tier[data-expanded=false] .ch-tier-table tr > :first-child:not([colspan]) { display: none; }
-  .ch-tier[data-expanded=false] .ch-col-champ { border-radius: 12px 0 0 12px; }
+  .ch-tier[data-expanded=false] :is(table, thead, tbody) { display: block; width: 100%; }
+  .ch-tier[data-expanded=false] tbody { display: grid; gap: 6px; }
+  .ch-tier[data-expanded=false] tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 6px 12px; border-radius: 14px; border: 0; }
+  .ch-tier[data-expanded=false] tbody tr { background: var(--raised); }
+  .ch-tier[data-expanded=false] tbody tr:hover { background: var(--active); }
+  .ch-tier[data-expanded=false] tr > :first-child:not([colspan]), .ch-tier[data-expanded=false] th.ch-col-bar { display: none; }
+  .ch-tier[data-expanded=false] tr > :is(td,th) { height: auto; padding: 0; background: none; box-shadow: none; min-width: 0; }
+  .ch-tier[data-expanded=false] .ch-col-champ { position: static; max-width: none; width: auto; }
+  .ch-tier[data-expanded=false] .ch-champ-btn { width: 100%; gap: 8px; }
+  .ch-tier[data-expanded=false] .ch-champ-name { font-size: 14px; white-space: normal; line-height: 1.15; }
+  .ch-tier[data-expanded=false] .ch-avatar { width: 32px; height: 32px; }
+  .ch-tier[data-expanded=false] .ch-wr-big { font-size: 16px; }
+  .ch-tier[data-expanded=false] td.ch-col-bar { grid-column: 1/-1; width: auto; padding: 4px 5px 0 40px; }
+  .ch-tier[data-expanded=false] .ch-row-empty td { grid-column: 1/-1; }
+  .ch-tier[data-expanded=false] .md-haze { background: linear-gradient(var(--muted),var(--muted)) center/1px 100% no-repeat, linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat; }
 }
 @media (max-width: 640px) {
   .ch-relations { margin-block: 0 6px; }
