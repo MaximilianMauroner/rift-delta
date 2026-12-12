@@ -77,25 +77,24 @@
   line-height: 1.4;
 }
 
-.matches-score {
-  min-width: 42px;
-  padding: 2px 6px;
-  background: var(--raised);
-  color: var(--text);
-  text-align: center;
-  font-size: 17px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
-.matches-series-card {
-  min-width: 0;
-  background: var(--surface);
-}
-
-.matches-series-card + .matches-series-card {
-  border-top: 3px solid var(--ground);
-}
+.matches-score { display: flex; align-items: center; gap: 5px; font-size: 15px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.matches-score b { border-radius: 9px; background: var(--ground); color: var(--text); font-size: 20px; padding: 3px 9px; }
+.matches-score b[data-leading=true] { background: color-mix(in srgb, var(--up) 20%, var(--raised)); color: var(--up); }
+.matches-cards { display: grid; gap: 7px; }
+.matches-series-card { min-width: 0; background: var(--raised); border-radius: 15px; overflow: hidden; padding-block: 9px 5px; }
+.matches-mobile-score { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 8px; position: relative; padding-inline: 32px; }
+.matches-mobile-score > button { position: absolute; right: 4px; }
+.matches-mobile-score abbr { text-decoration: none; }
+.matches-mobile-event { display: flex; justify-content: center; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 8px 0; }
+.matches-mobile-event > span, .matches-series-card .matches-date { color: var(--muted); font-size: 11px; font-weight: 450; text-align: center; }
+.matches-impact { text-align: center; color: var(--muted); font-size: 12px; }
+.matches-impact summary { cursor: pointer; line-height: 26px; }
+.matches-impact > div { padding: 6px 12px; }
+.matches-table { border-spacing: 0 6px; border-collapse: separate; }
+.matches-series-row td { background: var(--raised); border: none; }
+.matches-series-row:hover td { background: var(--active); }
+.matches-series-row td:first-child { border-radius: 14px 0 0 14px; }
+.matches-series-row td:last-child { border-radius: 0 14px 14px 0; }
 
 .matches-series-card .matches-date {
   display: flex;
@@ -128,4 +127,12 @@
     grid-column: 1 / -1;
     justify-self: start;
   }
+}
+
+@media (max-width: 1023px) {
+  .matches-ledger-heading:not(:focus-within) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .matches-mobile-score > span:not(.matches-score) { flex-direction: column; gap: 2px; }
+  .matches-mobile-score .matches-team-name { font-size: 12px; }
+  .matches-filters label > span:first-child { position: absolute; clip-path: inset(50%); }
+  .matches-filters select { font-size: 12px; }
 }

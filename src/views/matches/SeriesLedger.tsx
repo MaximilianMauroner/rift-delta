@@ -158,40 +158,31 @@ function SeriesCard({ series, expanded, onToggle, publication }: { series: Match
   const winner = seriesWinner(match)
   const change = seriesRatingChange(match)
   const expandable = series.games.length > 1
-  const teams = [
-    { side: 'A', team: match.teamA, wins: match.seriesWinsA, delta: change.kind === 'applied' ? change.teamA : undefined },
-    { side: 'B', team: match.teamB, wins: match.seriesWinsB, delta: change.kind === 'applied' ? change.teamB : undefined },
-  ] as const
   return (
     <div data-first-answer="matches" className="matches-series-card">
-      <div className="px-3.5 py-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <SeriesDate match={match} />
-            <EventLine match={match} className="mt-1" />
-          </div>
-          {expandable ? <ExpandButton expanded={expanded} onToggle={onToggle} match={match} /> : null}
-        </div>
-        <div className="mt-2.5 grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 gap-y-1.5">
-          {teams.map(({ side, team, wins, delta }) => (
-            <Fragment key={side}>
-              <TeamName team={team} result={teamResult(winner, side)} align="start" mark />
-              <b className={cn('text-sm tabular-nums', winner === side ? 'text-text' : 'font-normal text-muted')}>{wins}</b>
-              {delta === undefined ? <span /> : <RatingDelta delta={delta} />}
-            </Fragment>
-          ))}
-        </div>
-        <div className="mt-2 grid gap-1 border-t border-dotted border-line pt-2">
-          <UnresolvedTag match={match} className="w-fit" />
-          {change.kind === 'applied' ? (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <ChanceLine change={change} match={match} />
-              {change.upset ? <UpsetTag change={change} match={match} /> : null}
-            </div>
-          ) : <RatingChangeNote change={change} match={match} publication={publication} />}
+      <div className="matches-mobile-score">
+        <TeamName team={match.teamA} result={teamResult(winner, 'A')} align="end" mark useCode />
+        <Score a={match.seriesWinsA} b={match.seriesWinsB} />
+        <TeamName team={match.teamB} result={teamResult(winner, 'B')} align="start" mark useCode />
+        {expandable ? <ExpandButton expanded={expanded} onToggle={onToggle} match={match} /> : null}
+      </div>
+      <div className="matches-mobile-event">
+        <SeriesDate match={match} />
+        <EventLine match={match} />
+        <UnresolvedTag match={match} />
+      </div>
+      <details className="matches-impact">
+        <summary>Power change</summary>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {change.kind === 'applied' ? <>
+            {match.teamA.code} <RatingDelta delta={change.teamA} />
+            {match.teamB.code} <RatingDelta delta={change.teamB} />
+            <ChanceLine change={change} match={match} />
+            {change.upset ? <UpsetTag change={change} match={match} /> : null}
+          </> : <RatingChangeNote change={change} match={match} publication={publication} />}
           <span className="text-xs text-muted">{seriesContext(series)}</span>
         </div>
-      </div>
+      </details>
       {expanded ? (
         <div className="border-t border-line bg-[color-mix(in_srgb,var(--raised)_62%,transparent)] px-3.5 py-1">
           {series.games.map((game) => {
@@ -253,14 +244,14 @@ function TeamName({ team, result, align, mark = false, useCode = false }: {
           result === 'level' && 'font-normal text-text',
         )}
       >
-        {useCode ? team.code : team.name}
+        {useCode ? <abbr title={team.name}>{team.code || team.name}</abbr> : team.name}
       </span>
     </span>
   )
 }
 
 function Score({ a, b }: { a: number; b: number }) {
-  return <span className="matches-score">{a}–{b}</span>
+  return <span className="matches-score"><b data-leading={a > b}>{a}</b>–<b data-leading={b > a}>{b}</b></span>
 }
 
 function RatingDelta({ delta }: { delta: number }) {
