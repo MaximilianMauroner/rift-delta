@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { championOrder, strengthStatus, winChanceGap } from '../src/browser/game-state/strength.ts'
+import { championOrder, strengthStatus, winChange, winChanceGap } from '../src/browser/game-state/strength.ts'
 
 const fixture = [
   { championName: 'X', matches: 50, curve: [{ p: 100 }, { p: 100 }], reliability: { validated: false, status: 'uncertain-shape' } },
@@ -27,4 +27,12 @@ test('Win chance gap uses percentage points and requires both observations', () 
   assert.equal(winChanceGap(.5, .5), 0)
   assert.equal(winChanceGap(undefined, .5), null)
   assert.equal(winChanceGap(.5), null)
+})
+
+test('Win chance change uses each curve’s own 15-minute observation and requires that observation', () => {
+  const point = (minute: number, p: number) => ({ minute, p, low: p, high: p, running: 10 })
+  const values = [point(1, .25), point(15, .5), point(30, .625)]
+  assert.deepEqual(winChange(values).map(row => row.p), [-.25, 0, .125])
+  assert.deepEqual(winChange([values[0], values[2]]), [])
+  assert.equal(values[0].p, .25)
 })

@@ -48,3 +48,8 @@ export function winChanceGap(first?: number, second?: number) {
   if (first === undefined || second === undefined) return null
   return (first - second) * 100
 }
+
+export function winChange(curve: Entry['win']) {
+  const reference = curve.find(point => point.minute === 15)
+  return reference ? curve.map(point => ({ ...point, p: point.p - reference.p })) : []
+}

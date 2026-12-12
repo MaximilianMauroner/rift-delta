@@ -2,11 +2,11 @@ import { ChevronDown } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { hashParam, useHashSync } from '../../browser/navigation'
 import { ScalingContentSkeleton } from '../../components/ui/loading'
-import { championOrder, strengthStatus, winChanceGap, type StrengthData } from '../../browser/game-state/strength'
+import { championOrder, strengthStatus, winChange, winChanceGap, type StrengthData } from '../../browser/game-state/strength'
 import type { Resource } from '../../browser/useResource'
 import { championsHashFor } from '../../browser/champions/navigation'
 import { GAME_ROLES, ROLE_LABELS, type GameRole } from '../../domains/game-state/artifacts'
-import { championLabel, count, percent } from './format'
+import { championLabel, count, percent, points } from './format'
 import { Portrait, ScalingPlot } from './ScalingComparison'
 
 type Props = {
@@ -26,7 +26,10 @@ const signed = (n: number) => Math.abs(n) < .005 ? '0.00' : (n < 0 ? '−' : '+'
 
 function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Props & { data: StrengthData }) {
   const [win, setWin] = useState(() => hashParam('metric') === 'win')
+  const [change, setChange] = useState(() => win && hashParam('measure') === 'change')
+  const relative = win && change
   const [range, setRange] = useState(() => hashParam('range') === '95')
+  const showRange = range && !relative
   const [hover, setHover] = useState<number>()
   const [query, setQuery] = useState('')
   const [held, setHeld] = useState(0)
@@ -37,27 +40,27 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
   const roster = useMemo(() => data.entries.filter(entry => entry.role === role)
     .map(entry => ({
       ...entry, status: win ? null : strengthStatus(entry), championName: championLabel(entry.championName),
-      curve: win ? entry.win : entry.strength.map(p => ({ ...p, p: p.value, running: p.games })),
-    })).sort((a, b) => a.championName.localeCompare(b.championName)), [data, role, win])
+      curve: relative ? winChange(entry.win) : win ? entry.win : entry.strength.map(p => ({ ...p, p: p.value, running: p.games })),
+    })).sort((a, b) => a.championName.localeCompare(b.championName)), [data, role, win, relative])
   const defaults = role === 'BOTTOM' ? [222, 119] : []
   const pair = (ids ?? defaults).flatMap(id => roster.filter(row => row.championId === id))
   if (pair.length !== 2 || pair[0] === pair[1]) {
     pair.splice(0, pair.length, ...[...roster].sort((a, b) => b.matches - a.matches).slice(0, 2))
   }
-  useHashSync('scaling', { picks: ids ? pair.map(row => row.championId).join(',') : '', metric: win ? 'win' : '', range: range ? '95' : '' })
+  useHashSync('scaling', { picks: ids ? pair.map(row => row.championId).join(',') : '', metric: win ? 'win' : '', measure: relative ? 'change' : '', range: range ? '95' : '' })
 
   const last = Math.max(...roster.map(entry => entry.curve.at(-1)?.minute ?? 1))
   const selected = Math.min(last, Math.max(1, minute))
   const current = Math.min(hover ?? selected, last)
-  const base = win ? .5 : 0
-  const format = win ? percent : signed
+  const base = win && !relative ? .5 : 0
+  const format = relative ? (value: number) => points(value, 2) : win ? percent : signed
   const lines = pair.map(entry => {
     const sample = entry.curve[current - 1]
     return { entry, curve: entry.curve, base, sample, value: sample && sample.p - base }
   })
   const gap = win ? winChanceGap(lines[0]?.sample?.p, lines[1]?.sample?.p) : null
   const step = win ? .02 : .25
-  const max = Math.max(...lines.flatMap(({ curve }) => curve.map(p => range
+  const max = Math.max(...lines.flatMap(({ curve }) => curve.map(p => showRange
     ? Math.max(base - p.low, p.high - base) : Math.abs(p.p - base))))
   const limit = Math.max(2, Math.ceil(max / step)) * step
   const validated = roster.filter(entry => entry.reliability?.validated === true).length
@@ -89,12 +92,12 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
         <div className="scale-filters">
           <input type="search" aria-label="Filter champions" placeholder="Find a champion" value={query} onChange={e => setQuery(e.target.value)} />
           <select aria-label="Sort champions" value={order} onChange={e => (win ? setWinOrder : setStrengthOrder)(e.target.value)}>
-            {(win || validated > 0) && <option value="minute">Best at {selected}′</option>}
+            {(win || validated > 0) && <option value="minute">{relative ? 'Top change at' : 'Best at'} {selected}′</option>}
             {!win && <option value="name">A–Z</option>}
             <option value="games">Most games</option>
           </select>
         </div>
-        <div className="scale-row scale-labels"><span>Champion</span><span>Curve</span><span>{current}′ {win ? 'win' : 'pp'}</span></div>
+        <div className="scale-row scale-labels"><span>Champion</span><span>Curve</span><span>{current}′ {win && !relative ? 'win' : 'pp'}</span></div>
         <div className="scale-roster" role="group" aria-label="Champions" key={role + order + query + selected}>
           {visible.map((entry, index) => {
             const slot = pair.indexOf(entry)
@@ -144,20 +147,24 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
               <div className="scale-reading">
                 {entry.status && <small className="strength-status">{entry.status}</small>}
                 <strong>{sample ? format(sample.p) : '—'}</strong>
-                <small>{!sample ? 'No estimate' : range ? format(sample.low) + ' to ' + format(sample.high) : count(sample.running) + ' games'}</small>
+                <small>{!sample ? 'No estimate' : relative ? percent(entry.win.find(point => point.minute === 15)!.p) + ' at 15′' : showRange ? format(sample.low) + ' to ' + format(sample.high) : count(sample.running) + ' games'}</small>
               </div>
             </div>)}
           </div>
-          <div className="scale-key">{win ? 'Team win chance' : 'pp · 0 = role average'}
-            <button aria-pressed={range} onClick={() => setRange(!range)}>95% range</button>
+          <div className="scale-key">
+            {win ? <button className="change-toggle" aria-pressed={relative} onClick={() => setChange(!change)}>Change since 15′</button>
+              : 'pp · 0 = role average'}
+            {relative ? <span>pp · 15′ = 0</span>
+              : <button aria-pressed={range} onClick={() => setRange(!range)}>95% range</button>}
           </div>
           <ScalingPlot first={1} last={last} selected={selected} hover={hover} setHover={setHover} onMinute={onMinute}
-            limit={limit} lines={lines} showRange={range} axisLabel={v => win ? percent(.5 + v, 0) : v.toFixed(2)}
+            limit={limit} lines={lines} reference={relative ? 15 : undefined} showRange={showRange}
+            axisLabel={v => relative ? points(v, 0).replace(' pp', '') : win ? percent(.5 + v, 0) : v.toFixed(2)}
             valueText={`${selected} minutes, ${lines.map(({ entry, sample }) => entry.championName + ' ' + (sample ? format(sample.p) : 'unavailable')).join(', ')}`} />
           <div className="scale-caption"><b>{win ? current + ' min' : current + ' → ' + (current + 1) + ' min'}</b>
             {win ? <span className="win-gap">
               {gap === null ? 'Gap unavailable' : Math.abs(gap) < .005 ? 'Even · 0.00 pp'
-                : lines[gap > 0 ? 0 : 1].entry.championName + ' +' + Math.abs(gap).toFixed(2) + ' pp'}
+                : lines[gap > 0 ? 0 : 1].entry.championName + (relative ? ' · change gap +' : ' +') + Math.abs(gap).toFixed(2) + ' pp'}
             </span> : <span>Change vs. role average</span>}
           </div>
         </div>
