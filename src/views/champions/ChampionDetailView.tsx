@@ -1,8 +1,10 @@
+import { SetupView } from './SetupView'
+import { CohortScope } from './CohortScope'
 import { MatchupSpread } from './MatchupSpread'
 import { GameLengthChart } from './GameLengthChart'
 import { ChampionAvatar } from './ChampionAvatar'
 import { ArrowLeft, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { HazeBar, MatchdayHeader, RailStat, SectionHead, StatePlate, TagPlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -356,12 +358,14 @@ function PairTableSection({
 export function ChampionDetailView({
   index,
   detail,
+  roleTabs,
   role,
   onSelectChampion,
   onBack,
 }: {
   index: PublishedChampionsIndex
   detail: PublishedChampionDetail
+  roleTabs: ReactNode
   role: Role
   onSelectChampion: (role: Role, championId: number) => void
   onBack: () => void
@@ -375,6 +379,7 @@ export function ChampionDetailView({
   if (!roleDetail) {
     return (
       <div className="ch-body">
+        {roleTabs}
         <StatePlate title={`No ${ROLE_LABELS[role]} games for ${champ.name}`} actions={<Button type="button" onClick={onBack}>Back</Button>}>
           {champ.name} has no {ROLE_LABELS[role]} games on patch {patch}.
         </StatePlate>
@@ -387,14 +392,32 @@ export function ChampionDetailView({
   const minCellGames = index.meta.thresholds.minCellGames
   const validation = index.meta.validation
   const minRoleGames = index.meta.thresholds.minRoleGames
+  const lane = roleDetail.enemySupported.filter(cell => cell.otherRole === role)
+  const { best, worst } = clearExtremes(lane, 3)
+  const extent = Math.max(.01, ...lane.flatMap(cell => cell.shrunk95.map(Math.abs)))
   return (
     <div className="ch-detail">
-      <button type="button" className="ch-back-link" onClick={onBack}>
-        <ArrowLeft size={16} aria-hidden="true" />
-        <span>Back</span>
-      </button>
+      <div className="setup-top">
+        <button type="button" className="ch-back-link" onClick={onBack}>
+          <ArrowLeft size={16} aria-hidden="true" /><span>Back</span>
+        </button>
+        <h1>{champ.name}</h1>
+        {roleTabs}
+      </div>
+      {import.meta.env.DEV && import.meta.env.VITE_SETUP_PREVIEW &&
+        <SetupView platform={index.meta.scope.platform} patch={patch} role={role} championId={detail.championId} />}
+      <div className="setup-matchups">
+        {[best, worst].map((rows, i) => <section key={i}>
+          <h2>{i ? 'Countered by' : 'Counters'}</h2>
+          {rows.length ? <ul className="md-h2h">{rows.map(cell =>
+            <PairRow key={cell.otherChampionId} focalName={champ.name} otherRole={role} otherChampionId={cell.otherChampionId}
+              supported={cell} limit={extent} index={index} patch={patch} onNavigate={onSelectChampion} />)}</ul>
+            : <p>{lane.length ? 'No clear advantage' : 'Too few games'}</p>}
+        </section>)}
+      </div>
+      <CohortScope meta={index.meta} />
       <MatchdayHeader
-        headingLevel={1}
+        headingLevel={2}
         media={<ChampionAvatar champion={champ} patch={patch} size="lg" eager />}
         title={champ.name}
         tags={

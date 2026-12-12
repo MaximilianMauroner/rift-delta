@@ -46,6 +46,15 @@ function setupPreviewPlugin(): Plugin {
         const path = request.url?.slice(1) ?? ''
         const asset = /^(\d+\.\d+\.1)\/(setup\.json|img\/(?:item|spell|perk-images)\/[a-zA-Z0-9_/-]+\.png)$/.exec(path)
         try {
+          if (path === 'regions.json') {
+            const manifest = JSON.parse(await readFile(join(source, 'manifest.json'), 'utf8'))
+            if (manifest.version === 1 && manifest.synthetic === false) {
+              response.setHeader('content-type', 'application/json')
+              response.end(JSON.stringify(manifest.coverage.filter((c: { eligibleGames: number; patch: string }) =>
+                c.eligibleGames >= 1000 && existsSync(join(root, 'data/raw/ddragon', c.patch + '.1', 'setup.json')))))
+              return
+            }
+          }
           if (asset) {
             const body = await readFile(join(root, 'data/raw/ddragon', asset[1], asset[2]))
             response.setHeader('content-type', path.endsWith('.png') ? 'image/png' : 'application/json')

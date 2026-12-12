@@ -37,20 +37,18 @@ function ChampionsContent({
   const detail = championId !== null && detailState.status === 'ready' ? detailState.data : null
   const activeDetailRole = detail ? detail.roles.find(entry => entry.role === routeState.role)?.role : undefined
 
-  // Role tabs sit at the end of the scope strip. On the tier table they list
-  // every role; on a champion they list the roles it was observed in.
   const roleTabs = detail && championId !== null ? (
-    <div className="ch-role-tabs" role="group" aria-label="Observed roles for champion">
+    <div className="setup-roles" role="group" aria-label="Observed roles for champion">
       {detail.roles.map(entry => (
         <button
           key={entry.role}
           type="button"
-          className="plate ch-num"
+          data-low={!entry.summary.supported}
           aria-pressed={entry.role === activeDetailRole}
           onClick={() => onSelectChampion(entry.role, championId)}
         >
           <span>{ROLE_LABELS[entry.role]}</span>
-          <small>{formatInt(entry.summary.distinctGames)}</small>
+          <small>{formatInt(entry.summary.distinctGames)}{!entry.summary.supported && <sup aria-label="Low sample">*</sup>}</small>
         </button>
       ))}
     </div>
@@ -67,7 +65,7 @@ function ChampionsContent({
 
   return (
     <>
-      <CohortScope meta={index.meta} end={roleTabs} />
+      {!detail && <CohortScope meta={index.meta} end={roleTabs} />}
       {championId === null && (
         <div className="ch-view" role="group" aria-label="Champion view">
           <h1>Champion stats</h1>
@@ -89,6 +87,7 @@ function ChampionsContent({
         <ChampionDetailView
           index={index}
           detail={detailState.data}
+          roleTabs={roleTabs}
           role={routeState.role}
           onSelectChampion={onSelectChampion}
           onBack={() => onBack(routeState.role)}
