@@ -1,3 +1,4 @@
+import { MatchupSpread } from './MatchupSpread'
 import { GameLengthChart } from './GameLengthChart'
 import { ChampionAvatar } from './ChampionAvatar'
 import { ArrowLeft, Search } from 'lucide-react'
@@ -18,7 +19,7 @@ import {
 } from '../../domains/champions/published'
 import { ROLES, type Role } from '../../domains/champions/types'
 import { DamageSplitBar } from './ChampionVisuals'
-import { formatInt, formatInterval, formatPct, formatPp, formatPpRange, formatSignedPp, formatSignedPpInterval } from './format'
+import { formatInt, formatInterval, formatPct, formatSignedPp, formatSignedPpInterval } from './format'
 import { clearExtremes } from './ranking'
 import { pairVerdict } from './verdict'
 import type { Verdict } from '../../shared/verdict'
@@ -365,7 +366,7 @@ export function ChampionDetailView({
   onSelectChampion: (role: Role, championId: number) => void
   onBack: () => void
 }) {
-  const [relation, setRelation] = useState<'enemy' | 'ally'>('enemy')
+  const [relation, setRelation] = useState<'enemy' | 'ally' | 'blind'>('enemy')
   const patch = index.meta.scope.patch
   const champ = championCatalogEntry(index.champions, detail.championId)
   const roleDetail: PublishedChampionRoleDetail | undefined =
@@ -383,10 +384,6 @@ export function ChampionDetailView({
 
   const activeRole = roleDetail.role
   const summary = roleDetail.summary
-  const separable = index.roles.find(r => r.role === activeRole)?.laneSpread?.separatesChampions
-  // The lane row always shows; a row against another enemy role shows only when its role pair passes the shuffled-run test.
-  const spreadRoles = ROLES.filter(otherRole => otherRole === activeRole || roleDetail.matchupSpread.some(w => w.otherRole === otherRole))
-  const spreadMax = Math.max(.01, ...roleDetail.matchupSpread.map(row => row.faced?.spread95[1] ?? 0))
   const minCellGames = index.meta.thresholds.minCellGames
   const validation = index.meta.validation
   const minRoleGames = index.meta.thresholds.minRoleGames
@@ -422,8 +419,9 @@ export function ChampionDetailView({
         <div className="ch-subtabs ch-relations" role="group" aria-label="Champion pairings">
           <button type="button" className="ch-subtab" aria-pressed={relation === 'enemy'} onClick={() => setRelation('enemy')}>Matchups</button>
           <button type="button" className="ch-subtab" aria-pressed={relation === 'ally'} onClick={() => setRelation('ally')}>Synergies</button>
+          <button type="button" className="ch-subtab" aria-pressed={relation === 'blind'} onClick={() => setRelation('blind')}>Blind pick</button>
         </div>
-        <PairTableSection
+        {relation === 'blind' ? <MatchupSpread detail={roleDetail} index={index} /> : <PairTableSection
           key={`${relation}:${activeRole}:${detail.championId}`}
           title={relation === 'enemy' ? 'Enemy matchups' : 'Ally synergies'}
           signalNote={relation === 'enemy' ? noSignalNote(validation?.timeSplit.slopes.crossRole, 'Cross-role') : noSignalNote(validation?.timeSplit.slopes.ally, 'Ally')}
@@ -436,33 +434,10 @@ export function ChampionDetailView({
           index={index}
           patch={patch}
           onNavigate={onSelectChampion}
-        />
+        />}
 
         <div className="ch-detail-grid">
           <GameLengthChart key={detail.championId + activeRole} buckets={roleDetail.durationResults} minimum={minCellGames} />
-          <section aria-label="Matchup spread by enemy role">
-            <SectionHead level={2} title="Matchup spread" note="By enemy role" />
-            <div className="ch-spreads">
-              {spreadRoles.map(otherRole => {
-                const row = roleDetail.matchupSpread.find(w => w.otherRole === otherRole)
-                const faced = row?.status === 'estimated' ? row.faced : null
-                return <div key={otherRole} className="ch-spread">
-                  <b>{ROLE_LABELS[otherRole]}</b>
-                  {faced ? <>
-                    <span className="ch-range" role="img" aria-label={`95% range ${formatPpRange(faced.spread95)}`}>
-                      <i style={{ left: 100 * faced.spread95[0] / spreadMax + '%', right: 100 - 100 * faced.spread95[1] / spreadMax + '%' }} />
-                      <b style={{ left: 100 * faced.spread / spreadMax + '%' }} />
-                    </span>
-                    <strong>{formatPp(faced.spread)}</strong>
-                    <small>{row?.includedCells} opponents · 95% CI {formatPpRange(faced.spread95)}
-                      {otherRole === activeRole && !separable && ' · Uncertain'}
-                    </small>
-                  </> : <span>Low sample</span>}
-                </div>
-              })}
-            </div>
-          </section>
-
           <section aria-label="Observed final damage mix">
             <SectionHead level={2} title="Damage mix" />
             <div className="ch-slab">

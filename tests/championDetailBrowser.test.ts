@@ -68,6 +68,11 @@ test('champion detail caches only valid shards and blind picks render from the i
       assert.equal(await bucket.locator('b').count(), row.winRate === null ? 0 : 1)
       assert.ok((await chart.locator('[aria-live]').innerText()).includes(`${row.window} · ${rate}`))
     }
+    await page.getByRole('button', { name: 'Blind pick', exact: true }).click()
+    const spread = page.getByRole('region', { name: 'Matchup spread by enemy role' })
+    assert.equal(await spread.locator('.ch-spread').count(), role.matchupSpread.length)
+    assert.equal(await spread.getByRole('link').getAttribute('href'), '#champions?role=TOP&view=blind')
+    await page.getByRole('button', { name: 'Matchups', exact: true }).click()
     const back = page.getByRole('button', { name: 'Back', exact: true })
     await back.click()
     await page.getByRole('group', { name: 'Role filter' }).waitFor()

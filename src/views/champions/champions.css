@@ -380,7 +380,7 @@
   font-size: var(--type-sm);
   line-height: 1.45;
 }
-.ch-pairs + .ch-detail-grid {
+.ch-detail .ch-detail-grid {
   margin-top: 36px;
 }
 .ch-pair-cols {
@@ -403,7 +403,8 @@
 .ch-pair-stats[open] { grid-column: 1/-1; }
 .ch-pair-stats[open] summary { padding-top: 0; }
 .ch-pair-stats div, .ch-scale-note { color: var(--muted); font-size: 12px; }
-.ch-relations { margin-block: 10px 6px; }
+.ch-relations { margin-block: 10px 6px; border-radius: 14px; }
+.ch-relations .ch-subtab { padding-inline: clamp(6px, 2vw, 14px); }
 .ch-scale-note { margin: 10px 0; }
 .ch-pair[data-thin] .ch-champ-name {
   color: var(--muted);
