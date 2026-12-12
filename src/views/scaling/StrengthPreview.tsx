@@ -1,3 +1,4 @@
+import { Select } from '../../components/ui/select'
 import { ChevronDown } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { hashParam, useHashSync } from '../../browser/navigation'
@@ -80,9 +81,9 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
       <section className="scale-explorer">
         <div className="scale-heading">
           <h2>Scaling by role</h2>
-          <select aria-label="Keep one champion" value={held} onChange={event => setHeld(Number(event.target.value))}>
+          <Select aria-label="Keep one champion" value={held} onChange={event => setHeld(Number(event.target.value))}>
             {pair.map((entry, i) => <option key={entry.championId} value={i}>Keep {entry.championName}</option>)}
-          </select>
+          </Select>
         </div>
         <div className="scale-options" role="group" aria-label="Role">
           {GAME_ROLES.map(value => <button key={value} aria-pressed={role === value} onClick={() => {
@@ -91,11 +92,11 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
         </div>
         <div className="scale-filters">
           <input type="search" aria-label="Filter champions" placeholder="Find a champion" value={query} onChange={e => setQuery(e.target.value)} />
-          <select aria-label="Sort champions" value={order} onChange={e => (win ? setWinOrder : setStrengthOrder)(e.target.value)}>
+          <Select aria-label="Sort champions" value={order} onChange={e => (win ? setWinOrder : setStrengthOrder)(e.target.value)}>
             {(win || validated > 0) && <option value="minute">{relative ? 'Top change at' : 'Best at'} {selected}′</option>}
             {!win && <option value="name">A–Z</option>}
             <option value="games">Most games</option>
-          </select>
+          </Select>
         </div>
         <div className="scale-row scale-labels"><span>Champion</span><span>Curve</span><span>{current}′ {win && !relative ? 'win' : 'pp'}</span></div>
         <div className="scale-roster" role="group" aria-label="Champions" key={role + order + query + selected}>

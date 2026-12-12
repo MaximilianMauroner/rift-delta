@@ -13,7 +13,7 @@
   line-height: 1.45;
 }
 .style-profiles :is(p, h2, h3, h4, figure, ul) { margin: 0; }
-.style-profiles :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.style-profiles :focus-visible { outline: var(--focus-outline); outline-offset: 3px; }
 .style-muted, .style-scope { color: var(--muted); }
 .style-controls {
   display: grid;

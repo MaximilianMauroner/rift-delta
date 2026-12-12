@@ -532,7 +532,7 @@
 .players-source { max-width: 75ch; }
 .players-method { color: var(--muted); font-size: var(--type-xs); }
 .players-method > summary { width: fit-content; min-height: 36px; align-content: center; cursor: pointer; color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
-.players-method > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius); }
+.players-method > summary:focus-visible { outline: var(--focus-outline); outline-offset: 3px; border-radius: var(--radius); }
 .players-method[open] > summary { margin-bottom: 8px; }
 .players-method[open] > :is(div, p) { font-size: var(--type-sm); line-height: 1.65; }
 @media (min-width: 640px) {
@@ -725,12 +725,12 @@
 .power-field__mark:hover { z-index: 1; filter: brightness(1.15); }
 .power-field__mark.is-selected {
   z-index: 2;
-  outline: 2px solid var(--focus);
+  outline: var(--focus-outline);
   outline-offset: 1px;
 }
 .power-field__mark:focus-visible {
   z-index: 3;
-  outline: 2px solid var(--focus);
+  outline: var(--focus-outline);
   outline-offset: 2px;
 }
 .power-field__axis {

@@ -494,7 +494,7 @@ body:has(.site-rail), .login-header {
   --active: #234683;
   --line: #30496f;
   --muted: #b3c5e1;
-  --curve: #8dbeff;
+  --curve: var(--focus);
   --second: #ffda78;
   --bug-h: 0px;
   --radius: 10px;
@@ -507,7 +507,6 @@ body:has(.site-rail[data-section="esports"]) {
   --raised: #352747;
   --line: #4a365f;
   --muted: #cab9db;
-  --curve: #dcbbff;
   --active: #53417e;
 }
 div:has(> .site-rail) {

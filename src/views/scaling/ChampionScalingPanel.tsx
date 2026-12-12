@@ -1,3 +1,4 @@
+import { Select } from '../../components/ui/select'
 import { AlertTriangle, ChevronRight, ChartSpline, UsersRound } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -79,9 +80,9 @@ export function ChampionScalingPanel({ scaling, role, onRoleChange, minute = 30,
         <section className="scale-explorer">
           <div className="scale-heading">
             <h2>Scaling by role</h2>
-            {pair.length > 1 && <select aria-label="Keep one champion" value={held} onChange={event => setHeld(Number(event.target.value))}>
+            {pair.length > 1 && <Select aria-label="Keep one champion" value={held} onChange={event => setHeld(Number(event.target.value))}>
               {pair.map((entry, i) => <option key={entryKey(entry)} value={i}>Keep {entry.championName}{pair[0].championId === pair[1].championId ? ' · ' + ROLE_LABELS[entry.role] : ''}</option>)}
-            </select>}
+            </Select>}
           </div>
           <div className="scale-options scale-roles" role="group" aria-label="Role">
             {ROLE_OPTIONS.map(({ value, label }) => (
@@ -93,9 +94,9 @@ export function ChampionScalingPanel({ scaling, role, onRoleChange, minute = 30,
           </div>
           <div className="scale-filters">
             <input type="search" value={query} onChange={event => { setPair(pair.length ? pair : undefined); setQuery(event.target.value) }} placeholder="Find a champion" aria-label="Filter champions" />
-            <select value={sort} onChange={event => { setSort(event.target.value as SortKey); setPair(undefined); setHeld(0) }} aria-label="Sort champions">
+            <Select value={sort} onChange={event => { setSort(event.target.value as SortKey); setPair(undefined); setHeld(0) }} aria-label="Sort champions">
               {Object.entries(SORTS).map(([key, option]) => <option key={key} value={key}>{option.label}</option>)}
-            </select>
+            </Select>
           </div>
           <div className="scale-row scale-labels" aria-hidden="true"><span>Champion</span><span>Curve</span><span>{shapeFrom}′</span><span>{shapeTo}′</span><span>{sort === 'games' ? 'Gain' : 'Adj. gain'}</span></div>
           <div key={role + sort + query} className="scale-roster" role="group" aria-label="Champions">

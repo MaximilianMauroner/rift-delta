@@ -334,7 +334,7 @@ function SwissBracket({ scenario, team, pools, canDraw, focusRound, onFocused, e
   edits: BracketEdits
 }) {
   return (
-    <div role="region" aria-label="Swiss bracket" tabIndex={0} className="relative min-w-0 snap-x overflow-x-auto rounded-[var(--panel-radius)] pb-2 focus-visible:outline-2 focus-visible:outline-focus">
+    <div role="region" aria-label="Swiss bracket" tabIndex={0} className="relative min-w-0 snap-x overflow-x-auto rounded-[var(--panel-radius)] pb-2 focus-visible:outline-1 focus-visible:outline-focus">
       <div className="grid min-w-[66rem] grid-cols-6 grid-rows-[auto_1fr] gap-x-3 gap-y-2">
         {SWISS_BRACKET.map((boxes, index) => index < SWISS_ROUND_SIZES.length
           // A round that gets a new draw mounts again, so it starts with "Change pairings" off.
@@ -391,7 +391,7 @@ function RoundColumn({ round, boxes, scenario, team, pools, canDraw, focus, onFo
 
   return (
     <div ref={column} tabIndex={-1} role="region" aria-labelledby={titleId}
-      className="row-span-2 grid min-w-0 snap-start grid-rows-subgrid rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
+      className="row-span-2 grid min-w-0 snap-start grid-rows-subgrid rounded-md focus-visible:outline-1 focus-visible:outline-offset-4 focus-visible:outline-focus">
       <ColumnHeader ref={header} title={`Round ${round}`} titleId={titleId}
         badge={resolved ? resolved.liveDraw ? <Badge>Live draw</Badge> : <Badge variant="preview">Your draw</Badge> : null}>
         {resolved ? resolved.liveDraw ? null : <>
@@ -527,7 +527,7 @@ function TeamRow({ id, info, match, locked, onPick }: { id: string; info: TeamIn
   return (
     <Button variant="ghost" aria-pressed={won} title={info.name} data-team-name={info.name} onClick={() => onPick(won ? null : id)}
       className={cn(ROW, 'justify-start rounded-none border-0 bg-raised text-text hover:bg-line hover:text-text',
-        'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+        'focus-visible:outline-1 focus-visible:-outline-offset-2 focus-visible:outline-focus',
         won && 'bg-raised text-text outline-1 -outline-offset-1 outline-dashed outline-[var(--forecast)]',
         lost && 'text-muted')}>
       <TeamLine info={info} faded={lost} oddsId={match.winnerId ? undefined : id} />

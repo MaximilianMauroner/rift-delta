@@ -188,7 +188,7 @@ function FieldTrack({
   }
   return (
     <span
-      className="relative mx-1.5 block h-8 min-w-0 cursor-crosshair touch-pan-y rounded-md outline-offset-4 focus-visible:outline-2 focus-visible:outline-focus"
+      className="relative mx-1.5 block h-8 min-w-0 cursor-crosshair touch-pan-y rounded-md outline-offset-4 focus-visible:outline-1 focus-visible:outline-focus"
       {...(entries.length
         ? {
             role: 'slider',

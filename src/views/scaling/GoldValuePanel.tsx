@@ -1,3 +1,4 @@
+import { Select } from '../../components/ui/select'
 import { Fragment } from 'react'
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Badge } from '../../components/ui/badge'
@@ -50,9 +51,9 @@ export function GoldValuePanel({ gold, minute = 30, onMinute = () => {} }: {
         <section>
           <div className="scale-heading">
             <h2>Role comparison</h2>
-            <select aria-label="Choose gold minute" value={selected} disabled={!available.length} onChange={event => onMinute(Number(event.target.value))}>
+            <Select aria-label="Choose gold minute" value={selected} disabled={!available.length} onChange={event => onMinute(Number(event.target.value))}>
               {available.map(t => <option value={t} key={t}>{t} min</option>)}
-            </select>
+            </Select>
           </div>
           {rows.toSorted((a, b) => (b.sample?.deltaWinProbability ?? -Infinity) - (a.sample?.deltaWinProbability ?? -Infinity)).map(({ role, sample }) => (
             <div className="scale-money" key={role}>

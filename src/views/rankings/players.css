@@ -31,7 +31,7 @@
 .r8-player-profile-facts dt { color: var(--muted); font-size: 12px; }
 .r8-player-profile-facts dd { color: var(--text); font-size: 16px; font-weight: 600; }
 .r8-players a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-.r8-players :is(button, a, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: var(--radius); }
+.r8-players :is(button, a, summary):focus-visible { outline: var(--focus-outline); outline-offset: 3px; border-radius: var(--radius); }
 .r8-players .players-count { margin: 0; }
 @media (min-width: 1280px) {
   .r8-player-profile-back { display: none; }
@@ -187,7 +187,7 @@
 .player-roles svg { width: 17px; height: 17px; }
 .player-roles label:has(:checked) { color: var(--text); background: var(--active); }
 .player-roles label:hover { color: var(--text); }
-.player-roles label:has(:focus-visible) { outline: 2px solid var(--focus); }
+.player-roles label:has(:focus-visible) { outline: var(--focus-outline); }
 @media (max-width: 639px) {
   .player-roles { grid-column: 1/-1; }
   .player-roles label { flex: 1; flex-direction: column; justify-content: center; font-size: 11px; padding: 4px 0; gap: 2px; }

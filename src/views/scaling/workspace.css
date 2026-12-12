@@ -94,7 +94,7 @@
   flex: none;
 }
 .scale-pick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
-.scale-pick:has(select:focus-visible), .scale-plot:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 4px; }
+.scale-pick:has(select:focus-visible), .scale-plot:has(input:focus-visible) { outline: var(--focus-outline); outline-offset: 4px; }
 .scale-reading { text-align: right; }
 .scale-reading strong { display: block; font-size: clamp(24px, 4cqw, 35px); letter-spacing: -.05em; font-weight: 650; line-height: 1.12; white-space: nowrap; }
 .scale-reading small { color: var(--muted); font-size: 12px; white-space: nowrap; }
@@ -121,23 +121,23 @@
 .scale-caption { padding: 12px 18px; border-top: 1px solid var(--line); margin: 9px -20px 0; min-height: 67px; background: #172e52; font-size: 14px; }
 .scale-caption b { white-space: nowrap; color: #d8eaff; }
 
-.scale-heading select, .scale-filters :is(input, select) {
+.scale-heading > span:has(select) { max-width: 54%; }
+.scale-heading select, .scale-filters select { min-width: 0; width: 100%; text-overflow: ellipsis; }
+.scale-filters input {
+  flex: 1;
   min-width: 0;
-  max-width: 54%;
-  min-height: 38px;
-  padding: 5px 9px;
+  padding-inline: 12px;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius);
   background: var(--raised);
-  font-size: 13px;
-  text-overflow: ellipsis;
+  font-size: 14px;
 }
 .scale-discovery { grid-template-columns: minmax(378px, 1fr) minmax(0, 1.18fr); }
 .scale-roles { display: grid; grid-template-columns: .65fr repeat(5, 1fr); gap: 2px; }
 .scale-roles button { display: grid; place-items: center; min-height: 51px; padding: 4px 0; font-size: 12px; }
 .scale-roles svg { width: 18px; height: 18px; }
 .scale-filters { display: flex; gap: 6px; margin: 10px 0; }
-.scale-filters input { flex: 1; }
+.scale-filters > span { max-width: 58%; }
 .scale-row {
   display: grid;
   grid-template-columns: minmax(108px, 1.35fr) minmax(42px, 1fr) 44px 44px 56px;
@@ -159,14 +159,13 @@
   border: 1px solid transparent;
   border-radius: 12px;
 }
-.scale-roster button[data-slot="0"] { border-color: var(--curve); background: #193965; }
-.scale-roster button[data-slot="1"] { border-color: var(--second); background: #302e32; }
+.scale-roster button[aria-pressed="true"] { border-color: var(--curve); background: #193965; }
 .scale-roster button:not(:disabled):hover { background: var(--active); }
 .scale-roster button:focus-visible { outline-offset: -3px; }
 .scale-identity { text-align: left; gap: 7px; line-height: 1.25; overflow-wrap: anywhere; }
 .scale-identity .scale-icon { width: 32px; height: 32px; border-radius: 9px; box-shadow: none; }
 .scale-identity small { display: block; color: var(--muted); font-size: 11px; }
-.scale-identity svg { display: inline; margin-left: 4px; color: var(--second); }
+.scale-identity svg { display: inline; margin-left: 4px; color: var(--curve); }
 .mini-curve { width: 100%; height: 38px; color: var(--curve); }
 .scale-hint { color: var(--muted); font-size: 13px; margin: 12px 0; line-height: 1.5; }
 .scale-links { padding-bottom: 14px; margin: 18px 0 8px; border-bottom: 1px solid var(--line); }

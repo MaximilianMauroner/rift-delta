@@ -316,7 +316,7 @@ function RatingChangeNote({ change, match, publication }: { change: Exclude<Seri
         No rating change recorded
         <Tooltip>
           <TooltipTrigger
-            className="grid size-5 place-items-center rounded-md text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
+            className="grid size-5 place-items-center rounded-md text-muted hover:text-text focus-visible:outline-1 focus-visible:outline-focus"
             aria-label={`Why no rating change: ${MISSING_NOTE}`}
             onClick={stopRowToggle}
           >
