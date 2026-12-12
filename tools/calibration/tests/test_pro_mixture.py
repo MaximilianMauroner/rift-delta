@@ -5,6 +5,13 @@ from pathlib import Path
 
 import numpy as np
 
+try:
+    import torch
+except ModuleNotFoundError as error:
+    if error.name != "torch":
+        raise
+    raise unittest.SkipTest("Requires PyTorch") from error
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pro_mixture import combine, configs, experiment, series_probability
 

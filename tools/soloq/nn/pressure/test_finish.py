@@ -2,7 +2,12 @@ import sys
 import unittest
 from pathlib import Path
 
-import torch
+try:
+    import torch
+except ModuleNotFoundError as error:
+    if error.name != "torch":
+        raise
+    raise unittest.SkipTest("Requires PyTorch") from error
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pressure.finish import Finish, LEAD_VARIANTS, VARIANTS, RESOURCE_VARIANTS, bootstrap_target, lead_targets, objective

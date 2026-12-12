@@ -2,7 +2,6 @@
 import argparse
 import hashlib
 import json
-from math import comb
 from pathlib import Path
 
 import numpy as np
@@ -53,14 +52,11 @@ def combine(config, opening, cross, current, gaussian, neural, adjusted=None):
 
 def series_probability(opener, later, best_of):
     """Condition the majority probability on the opener, assuming independent later games."""
-    if best_of not in (1, 3, 5, 7) or not (0 <= opener <= 1 and 0 <= later <= 1):
-        raise ValueError("Expected a supported odd series length and two probabilities")
-    n = best_of - 1
-
-    def tail(wins):
-        return sum(comb(n, j) * later**j * (1 - later)**(n - j) for j in range(wins, n + 1))
-
-    return opener * tail(n // 2) + (1 - opener) * tail(n // 2 + 1)
+    if __package__:
+        from .pro_slots import series
+    else:
+        from pro_slots import series
+    return series([opener] + [later] * 6, best_of)
 
 
 def configs():
