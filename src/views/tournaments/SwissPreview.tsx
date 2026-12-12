@@ -227,7 +227,6 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
       </div>
 
       <p className="text-sm leading-[1.5] text-muted">
-        Dashed outlines and “Your draw” mark your picks. They stay in the page address and never change real results.{' '}
         {baseline.kind === 'live'
           ? <>Draws and results from Leaguepedia, checked {formatTournamentTime(checkedAt, timezone)}. {live.status === 'ready' && live.note ? live.note : ''}</>
           : <>

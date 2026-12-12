@@ -20,7 +20,7 @@ export function useTournamentReportAddress() {
   return new URLSearchParams(hash.slice(1).split('?', 2)[1] ?? '')
 }
 
-export type TournamentTab = 'bracket' | 'schedule' | 'swiss' | 'postmortem'
+export type TournamentTab = 'bracket' | 'schedule' | 'swiss' | 'postmortem' | 'checkpoints'
 
 export type TournamentTabContext = {
   schedule?: { address: string; edition?: string }
@@ -33,6 +33,12 @@ export function tournamentTabAddress(
   query: URLSearchParams,
   context: TournamentTabContext,
 ) {
+  if (tab === 'checkpoints' && from !== 'checkpoints') {
+    const next = new URLSearchParams({ view: 'checkpoints' })
+    const scope = query.get('scope')
+    if (scope) next.set('scope', scope)
+    return `#tournaments?${next}`
+  }
   const crossing = (tab === 'postmortem') !== (from === 'postmortem')
   const next = crossing ? new URLSearchParams() : new URLSearchParams(query)
   const scope = query.get('scope')
@@ -50,6 +56,7 @@ export function tournamentTabAddress(
   } else if (tab !== 'postmortem' && tab !== from && !next.has('event') && !next.has('edition') && context.schedule) {
     next.set('event', context.schedule.address)
   }
+  if (tab !== 'checkpoints') next.delete('compareScope')
   if (tab === 'bracket') next.delete('view')
   else next.set('view', tab)
   return `#${tab === 'schedule' ? 'matches' : 'tournaments'}${next.size ? `?${next}` : ''}`

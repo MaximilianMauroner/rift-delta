@@ -1,5 +1,6 @@
-import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import { PlayerSignalDetails } from './PlayerSignal'
 import { ProfileDetails } from './ProfileDetails'
 import { FieldStrip, FieldStripKey } from '../../components/FieldStrip'
 import { TeamMark } from '../../components/TeamMark'
@@ -8,7 +9,7 @@ import { Button } from '../../components/ui/button'
 import { Panel, PanelBody } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { PLAYER_FIELD_MIN_GAMES, playerRoleProfile } from '../../domains/rankings/field-statistics'
-import { playerPerformanceMetrics } from '../../domains/rankings/read'
+import { playerPerformanceMetrics, type PlayerSignal } from '../../domains/rankings/read'
 import type { CompactPlayer } from '../../domains/rankings/types'
 import { formatNumber } from '../../shared/display'
 import { formatMetric } from './playerMetricFormat'
@@ -18,34 +19,32 @@ export function PlayerRoleProfile({
   players,
   choices,
   selectedId,
-  open,
+  signal,
   onSelect,
   onClose,
 }: {
   players: readonly CompactPlayer[]
   choices: readonly CompactPlayer[]
   selectedId: string
-  open: boolean
+  signal?: PlayerSignal
   onSelect: (id: string) => void
   onClose: () => void
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
-    if (!open) return
     heading.current?.focus({ preventScroll: true })
     if (window.matchMedia('(max-width: 1279px)').matches) window.scrollTo({ top: 0, behavior: 'instant' })
-  }, [open])
+  }, [])
   useEffect(() => {
-    if (!open) return
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape' && !document.querySelector('[role="dialog"]') && window.matchMedia('(max-width: 1279px)').matches) {
+      if (event.key === 'Escape' && !document.querySelector('[role="dialog"]') && !(event.target instanceof HTMLSelectElement)) {
         event.stopPropagation()
         onClose()
       }
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [open, onClose])
+  }, [onClose])
   const profile = playerRoleProfile(players, selectedId)
   if (!profile) return null
   const { player } = profile
@@ -67,10 +66,13 @@ export function PlayerRoleProfile({
           <h2 ref={heading} tabIndex={-1} data-first-answer="players">{player.name}</h2>
           <span><RegionBadge region={league} size="sm" /> {player.role}, {player.team}</span>
         </div>
+        <Button className="r8-player-profile-close" aria-label="Close profile" variant="ghost" size="icon-sm" onClick={onClose}>
+          <X size={16} />
+        </Button>
       </header>
       <nav className="r8-player-profile-nav" aria-label="Player navigation">
         <Button className="r8-player-profile-back" variant="ghost" size="sm" onClick={onClose}>
-          <ArrowLeft size={16} />Players
+          <ArrowLeft size={16} />Back
         </Button>
         <Button
           variant="ghost"
@@ -104,6 +106,7 @@ export function PlayerRoleProfile({
           <div><dt>Games</dt><dd>{formatNumber(player.teamGames ?? player.games)}</dd></div>
           <div><dt>Stat games</dt><dd>{formatNumber(games)}</dd></div>
         </dl>
+        {signal && <PlayerSignalDetails signal={signal} />}
         <ProfileDetails key={player.id} id={player.id} role={player.role} />
         <h3 className="text-sm font-semibold text-text">Against other {peers}</h3>
         {games ? (

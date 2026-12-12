@@ -29,7 +29,7 @@ export function SwissStatsBar({ stats }: { stats: SwissStats }) {
           : <Button variant={state.status === 'idle' ? 'default' : 'outline'} size="sm" className="min-w-28" onClick={stats.start}>{state.status === 'error' || state.status === 'cancelled' ? 'Retry stats' : 'Preview stats'}</Button>}
         <div className="flex min-h-[max(2rem,2lh)] min-w-56 flex-1 items-center gap-2 text-xs text-muted">
           {stats.blocked ? null
-            : state.status === 'idle' ? <p>Shows each team’s chance to advance. Ratings load on request.</p>
+            : state.status === 'idle' ? <p>Chance to advance</p>
               : state.status === 'loading' ? <LoadingState label="Loading published Power ratings." presentation="inline" delay={false} />
                 : state.status === 'running' ? <div role="status" aria-live="polite" className="flex min-w-0 flex-1 items-center gap-2">
                   <span className="sr-only">Simulating the Swiss stage.</span>
@@ -111,9 +111,9 @@ function StatsResults({ result }: { result: SwissStatsResult }) {
       })}</TableBody>
     </Table>
     <PanelFooter className="grid gap-2 break-words text-xs text-muted [overflow-wrap:anywhere]">
-      <p>{result.trials.toLocaleString()} trials. Seed {result.seed}. Draw model {result.drawModel}. {result.fixedDraws} drawn rounds and {result.fixedResults} observed results or picks stay fixed. {result.modelledDraws} future draws use the hypothetical model.</p>
-      <p>Neutral sides. Unplayed series use independent outcomes at the current Power estimate. Ratings stay fixed. The 95% Wilson intervals measure sampling error, not model confidence. “0 sampled” and “all sampled” are not certainty. In the bracket, “&lt;” and “&gt;” give the interval bound for those cases.</p>
-      <p>Sources {result.provenance.sources.join(', ') || 'unspecified'}. Data mode {result.provenance.dataMode}. Ratings through {result.provenance.ratingDataAsOf}. Published {result.provenance.publishedAt}. Snapshot {result.provenance.snapshotId}. Model {result.provenance.modelVersion}. Config {result.provenance.modelConfigHash}.</p>
+      <p>{result.trials.toLocaleString()} trials · {result.fixedDraws} drawn rounds and {result.fixedResults} observed results or picks stay fixed.</p>
+      <p>95% intervals show sampling error, not model confidence.</p>
+      <p>Ratings through {result.provenance.ratingDataAsOf} · {result.provenance.dataMode}</p>
     </PanelFooter>
   </div>
 }

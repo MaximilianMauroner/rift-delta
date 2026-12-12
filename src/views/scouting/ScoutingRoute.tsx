@@ -1,7 +1,9 @@
 import { AlertTriangle, ArrowLeft, Users } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
-import { currentHashQuery, hashForModeAndScope, readModeFromHash, readScopeFromHash, writeNavigationHash } from '../../browser/navigation'
-import { canonicalScoutingQuery, changeScoutingQuery, scoutingSelection } from '../../browser/scouting/navigation'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { backToOpener, currentHashQuery, hashForModeAndScope, readModeFromHash, readScopeFromHash, writeNavigationHash } from '../../browser/navigation'
+import { canonicalScoutingQuery, changeScoutingQuery, scoutingHref, scoutingSelection } from '../../browser/scouting/navigation'
+import { scopeLabel, usePublicArtifacts } from '../../browser/rankings/usePublicArtifacts'
+import { PlayersView } from '../rankings/PlayersView'
 import { usePlayerGames, useScoutingIndex } from '../../browser/scouting/useScouting'
 import { DataState } from '../../components/ui'
 import { Button } from '../../components/ui/button'
@@ -9,11 +11,10 @@ import { LoadingState } from '../../components/ui/loading'
 import { Panel } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
-import { RIOT_PROJECT_NOTICE } from '../../data/legal'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { SCOUTING_RULES, reportKey, scoutingField, scoutingMeasures, scoutingReport, type ScoutingIndex, type ScoutingPlayer } from '../../domains/scouting/report'
 import type { Role } from '../../domains/rankings/types'
-import { AppNavigation, SkipLink } from '../AppShell'
+import { AppNavigation, LegalFooter, SkipLink } from '../AppShell'
 import { Facts } from './Facts'
 import { FormList } from './FormList'
 import { LanePanel } from './LanePanel'
@@ -56,7 +57,7 @@ function PlayerReportView({ index, player, role }: { index: ScoutingIndex; playe
         <Facts facts={report.facts} baseline={baseline} />
       </div>
     </div>
-    <p className="sc-source">Oracle's Elixir games with complete paired rosters. Lane numbers stop at 15 minutes and compare only with the opposing {roleWord(role)} player. Observed games, not predictions.</p>
+    <p className="sc-source">Oracle’s Elixir · Lane stats at 15 min</p>
   </>
 }
 
@@ -97,9 +98,31 @@ function Report({ index, query }: { index: ScoutingIndex; query: URLSearchParams
   </div>
 }
 
+function ScoutingDirectory({ index, scope, query, searchRef }: {
+  index?: ScoutingIndex
+  scope: string
+  query: URLSearchParams
+  searchRef: RefObject<HTMLInputElement | null>
+}) {
+  const { data, effectiveScope, filter, playersState, snapshot, manifestState, snapshotState } = usePublicArtifacts(scope, { loadPlayers: true, playerBoard: true })
+  const reports = useMemo(() => new Set(index?.players.filter(player => player.games >= SCOUTING_RULES.minGames).map(reportKey)), [index])
+  if (manifestState.status === 'error' || snapshotState.status === 'error' || snapshotState.status === 'missing') {
+    return <DataState icon={<AlertTriangle size={26} />} title="Scouting board unavailable" action={<Button onClick={() => window.location.reload()}>Retry</Button>}>The player and team data could not be loaded.</DataState>
+  }
+  if (!data || !snapshot) return <LoadingState presentation="page" layout="board" label="Loading scouting board" />
+  return <>
+    <header className="app-mode-header">
+      <h1>Scouting</h1>
+    </header>
+    <PlayersView checkpointPlayers={snapshot.checkpointPlayers} searchRef={searchRef} state={playersState} manifest={data} filter={filter} scopeLabel={scopeLabel(effectiveScope)} hashQuery={query}
+      standings={snapshot.standings} scouting={player => !filter.checkpoint && reports.has(reportKey(player)) ? scoutingHref(player) : undefined} />
+  </>
+}
+
 export function ScoutingRoute() {
   const { state, retry } = useScoutingIndex()
   const [query, setQuery] = useState(currentHashQuery)
+  const searchRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const restore = () => {
       if (readModeFromHash() === 'scouting') setQuery(currentHashQuery())
@@ -110,20 +133,23 @@ export function ScoutingRoute() {
   const scope = readScopeFromHash() ?? currentSeasonScope()
   return <div className="flex min-h-full flex-col">
     <SkipLink />
-    <AppNavigation mode="players" scope={scope} />
+    <AppNavigation mode="scouting" scope={scope} searchRef={query.has('player') ? undefined : searchRef} />
     <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-      <nav className="sc-crumb" aria-label="Breadcrumb">
-        <a href={hashForModeAndScope('players', scope)}><ArrowLeft size={15} aria-hidden="true" />Players</a>
+      {query.has('player') && <nav className="sc-crumb" aria-label="Breadcrumb">
+        <a href={hashForModeAndScope('scouting', scope)} onClick={event => {
+          if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && backToOpener()) event.preventDefault()
+        }}><ArrowLeft size={15} aria-hidden="true" />Back</a>
         <span aria-hidden="true">/</span><span aria-current="page">Scouting report</span>
-      </nav>
+      </nav>}
       <RouteErrorBoundary>
-        {state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading scouting reports" />
+        {!query.has('player') ? <ScoutingDirectory searchRef={searchRef} scope={scope} query={query} index={state.status === 'ready' ? state.data : undefined} />
+          : state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading scouting reports" />
           : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-4"><Panel><DataState icon={<Users size={26} aria-hidden="true" />} title="Scouting reports are not published">Scouting reports are not available yet. Use Players to see the available data.</DataState></Panel></section>
           : state.status === 'error' ? <section className="px-[var(--page-x)] pt-4"><Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Scouting reports could not be loaded"
             action={<Button onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
             : <Report index={state.data} query={query} />}
       </RouteErrorBoundary>
-      <footer className="px-[var(--page-x)] pt-6 text-xs text-muted">{RIOT_PROJECT_NOTICE}</footer>
+      <LegalFooter />
     </main>
   </div>
 }

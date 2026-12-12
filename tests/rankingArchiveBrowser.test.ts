@@ -71,7 +71,7 @@ test('ranking browser bootstraps without archive history, selects a year, pages,
     // Hold the off-screen chart observer so this assertion measures bootstrap.
     await page.addInitScript(() => { window.IntersectionObserver = class implements IntersectionObserver { readonly root = null; readonly rootMargin = '0px'; readonly scrollMargin = '0px'; readonly thresholds = []; observe() {} unobserve() {} disconnect() {} takeRecords() { return [] } } })
     await page.goto(base)
-    await page.getByRole('heading', { name: 'Team Power Index', exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Team rankings', exact: true }).waitFor()
     await page.getByTitle('Open Alpha', { exact: true }).waitFor()
     const bootstrap = new Set(requests)
     const historyObjects = entries.filter((entry) => /\/history\/|\/matches\//.test(entry.logicalPath) && !entry.logicalPath.endsWith('/tournament-moves/index.json')).map((entry) => `/data/objects/sha256/${entry.digest}`)
@@ -82,7 +82,7 @@ test('ranking browser bootstraps without archive history, selects a year, pages,
     const matchesLink = page.getByRole('link', { name: 'Matches', exact: true }).first()
     await matchesLink.hover()
     await warmedPage
-    assert.equal(await page.getByRole('heading', { name: 'Team Power Index', exact: true }).count(), 1)
+    assert.equal(await page.getByRole('heading', { name: 'Team rankings', exact: true }).count(), 1)
     await matchesLink.click()
     await page.locator('table').getByText('Sample 2026', { exact: true }).first().waitFor()
     assert.equal(requests.filter((path) => path === indexPath).length, 1)

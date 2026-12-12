@@ -373,7 +373,7 @@ test('Matches event choices and addressed pages survive catalog loading and real
 
       holdSnapshot = true
       const requestedCheckpoint = page.waitForRequest((request) => new URL(request.url()).pathname === checkpointPath)
-      await page.getByRole('button', { name: 'Split 1', exact: true }).click()
+      await page.getByRole('button', { name: 'First Stand', exact: true }).click()
       await requestedCheckpoint
       await page.waitForFunction(() => !document.querySelector('[aria-label="Match history results"]'))
       assert.ok(pendingSnapshot.length > 0, 'the checkpoint must also require an uncached snapshot')
@@ -384,13 +384,13 @@ test('Matches event choices and addressed pages survive catalog loading and real
       await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2026:checkpoint:split-1' && !new URLSearchParams(location.hash.split('?')[1]).has('page'))
       await page.getByRole('button', { name: 'Next page', exact: true }).click()
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
-      await page.getByRole('button', { name: 'Split 1', exact: true }).click()
+      await page.getByRole('button', { name: 'First Stand', exact: true }).click()
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
       await page.getByRole('button', { name: 'Full year', exact: true }).click()
       await pager.getByText('Page 1 of 2', { exact: true }).waitFor()
       await page.getByRole('button', { name: 'Next page', exact: true }).click()
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
-      await page.getByRole('button', { name: 'Split 1', exact: true }).click()
+      await page.getByRole('button', { name: 'First Stand', exact: true }).click()
       await pager.getByText('Page 1 of 2', { exact: true }).waitFor()
 
       await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: 'All seasons', exact: true }).click()

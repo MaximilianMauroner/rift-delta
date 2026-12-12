@@ -218,7 +218,7 @@ export function MatchesView({ hashQuery, state, onRequestPages, searchRef, archi
         </label>
         {filtersActive ? <Button className="matches-clear" variant="ghost" onClick={clearFilters}>Clear filters</Button> : null}
         {archiveYears.length > 1 && onYearChange ? (
-          <p id={`${headingId}-year-note`} className="matches-archive-note">Calendar year narrows the selected season and split.</p>
+          <p id={`${headingId}-year-note`} className="sr-only">Calendar year narrows the selected season and split.</p>
         ) : null}
       </div>
 

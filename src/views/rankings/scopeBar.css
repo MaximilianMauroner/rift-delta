@@ -1,0 +1,59 @@
+.ranking-period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 12px var(--page-x);
+}
+.ranking-period :is(.scope-group, .scope-leagues) {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  gap: 2px;
+  margin: 0;
+  padding: 3px;
+  border-radius: 14px;
+  background: var(--ground);
+}
+.ranking-period .plate {
+  padding: 0 11px;
+  border-radius: 11px;
+  font-size: 13px;
+  font-weight: 580;
+  font-stretch: normal;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.ranking-period .plate::before {
+  content: none;
+}
+.ranking-period .plate:where(:hover:enabled, a:hover, summary:hover) {
+  background: var(--raised);
+}
+.ranking-period .plate:is([aria-pressed="true"], [aria-current]) {
+  color: var(--text);
+  background: var(--active);
+}
+.ranking-period .scope-more-list {
+  left: auto;
+  right: 0;
+  border-radius: 13px;
+}
+.ranking-period p {
+  color: var(--muted);
+  font-size: var(--type-xs);
+}
+@media (max-width: 639px) {
+  .ranking-period {
+    padding-block: 8px;
+  }
+  .ranking-period .scope-group {
+    width: 100%;
+  }
+  .ranking-period .plate {
+    flex-grow: 1;
+    justify-content: center;
+    min-height: 40px;
+    padding: 0 6px;
+  }
+}

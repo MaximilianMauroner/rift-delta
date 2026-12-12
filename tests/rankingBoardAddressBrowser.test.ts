@@ -95,6 +95,8 @@ test('the Rankings board follows its address after load: typed and linked hashes
     assert.equal(dataRequests.length, 0, 'Cold Tournaments must not request ranking data')
     await page.goto(`${base}${board('region=LEC')}`)
     await expectBoard(page, 10, 'Euro', 'first load')
+    assert.deepEqual(await page.locator('[aria-label="Rows per page"] option').allTextContents(), ['10', '25', '50', '100'])
+    assert.equal(await page.locator('.power-field__mark [data-slot="team-mark"]').count(), 10)
 
 
     // Returning to Rankings must not insert the manifest shell, even for one commit.
@@ -175,23 +177,24 @@ test('the Rankings board follows its address after load: typed and linked hashes
     await expectBoard(page, 2, '', 'size changed with a tournament')
     await page.getByRole('combobox', { name: 'Rows per page', exact: true }).locator('option[value="15"]:checked').waitFor({ state: 'attached' })
 
-    // The logo opens the same clean board as the Rankings tab. It is ranked
+    // Pro opens the same clean board as the Rankings tab. It is ranked
     // only, and no fixture team is ranked, so the address and chips show it.
     const hash = () => page.evaluate(() => location.hash)
-    const home = page.getByRole('banner').getByRole('link', { name: 'Rift Delta', exact: true })
+    const rail = page.getByRole('banner')
+    const home = rail.getByRole('link', { name: 'Pro', exact: true })
     const selectedRegion = page.getByRole('navigation', { name: 'League filter' }).locator('[aria-current]')
     await setHash(board('region=LEC&size=15'))
-    await expectBoard(page, 10, 'Euro', 'filters before the logo')
+    await expectBoard(page, 10, 'Euro', 'filters before returning home')
     await home.click()
     await page.waitForFunction(() => location.hash === '#rankings?scope=all', undefined, { timeout: 5_000 }).catch(() => undefined)
     assert.equal(await hash(), '#rankings?scope=all')
     // The hash changes before React commits the region selection.
-    await selectedRegion.filter({ hasText: /^All leagues$/ }).waitFor({ state: 'visible', timeout: 5_000 })
-    assert.equal(await selectedRegion.textContent(), 'All leagues')
+    await selectedRegion.locator('span').filter({ hasText: /^World$/ }).waitFor({ state: 'visible', timeout: 5_000 })
+    assert.equal(await selectedRegion.locator('span').textContent(), 'World')
     // A second click leaves the hash unchanged, so no hashchange fires.
     await home.click()
     assert.equal(await hash(), '#rankings?scope=all')
-    assert.equal(await selectedRegion.textContent(), 'All leagues')
+    assert.equal(await selectedRegion.locator('span').textContent(), 'World')
 
     // A fresh load reads what the board wrote: the page, and a sort whose direction the address omits.
     await page.goto('about:blank')
@@ -212,7 +215,7 @@ test('the Rankings board follows its address after load: typed and linked hashes
     dataRequests.length = 0
     holdManifest = true
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await page.getByRole('heading', { name: 'Team Power Index', exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Team rankings', exact: true }).waitFor()
     assert.equal(await page.locator('table tbody tr[data-team-key]').count(), 0)
     holdManifest = false
     pendingManifest.splice(0).forEach((respond) => respond())
@@ -223,6 +226,9 @@ test('the Rankings board follows its address after load: typed and linked hashes
     const comparisonNames = await rows.locator('td:nth-child(2) b').allTextContents()
     const comparisonCodes = comparisonNames.map((name) => teams[name].code ?? name)
     assert.equal(dataRequests.some((path) => path.startsWith('/data/history/team-series/')), false)
+    assert.equal(await compare.count(), 0)
+    assert.equal(await page.locator('.compare-tray').count(), 0)
+    await page.getByRole('button', { name: 'Compare teams', exact: true }).click()
     await compare.nth(5).check()
     await compare.nth(6).check()
     await compare.nth(7).check()
@@ -272,6 +278,7 @@ test('the Rankings board follows its address after load: typed and linked hashes
     await detail.getByRole('button', { name: 'Close', exact: true }).click()
 
     // A prior single-team history selection must not leak into another comparison.
+    await page.getByRole('button', { name: 'Compare teams', exact: true }).click()
     await compare.nth(8).check()
     await compare.nth(9).check()
     await page.getByRole('button', { name: 'Open comparison', exact: true }).click()
@@ -279,30 +286,35 @@ test('the Rankings board follows its address after load: typed and linked hashes
     await comparison.getByRole('button', { name: 'Back to rankings', exact: true }).click()
     await setHash(board('region=LEC'))
     await expectBoard(page, 10, 'Euro', 'league plates start with the addressed region')
-    const topBar = page.getByRole('banner')
-    const pages = topBar.getByRole('navigation', { name: 'Primary', exact: true })
+    const pages = rail.getByRole('navigation', { name: 'Primary', exact: true })
     const leagues = page.getByRole('navigation', { name: 'League filter' })
-    assert.equal((await topBar.boundingBox())?.height, 48, 'the top bar is one row on a wide screen')
+    assert.equal((await rail.boundingBox())?.width, 218, 'the expanded sidebar leaves room for labels')
+    await rail.getByRole('button', { name: 'Collapse sidebar' }).click()
+    assert.equal((await rail.boundingBox())?.width, 68)
+    assert.ok(await pages.getByRole('link', { name: 'Rankings', exact: true }).isVisible())
     await leagues.getByRole('link', { name: 'LCS', exact: true }).click()
     await expectBoard(page, 10, 'Amer', 'league plates change the existing board filter')
     await page.reload()
     await expectBoard(page, 10, 'Amer', 'league plate filter survives reload')
+    assert.equal((await rail.boundingBox())?.width, 68, 'the sidebar stays collapsed after reload')
+    await rail.getByRole('button', { name: 'Expand sidebar' }).click()
 
     await page.setViewportSize({ width: 850, height: 900 })
-    assert.equal((await topBar.boundingBox())?.height, 88, 'the page links take a second row on a medium screen')
+    assert.equal((await rail.boundingBox())?.width, 165, 'the sidebar narrows on a medium screen')
     assert.equal(await leagues.isVisible(), false)
     assert.equal(await pages.getByRole('link', { name: 'Regions', exact: true }).isVisible(), true, 'page links keep their labels')
+    await page.getByRole('button', { name: /^Filters/ }).click()
     await page.getByRole('group', { name: 'Region' }).getByRole('button', { name: 'LEC', exact: true }).click()
     await expectBoard(page, 10, 'Euro', 'in-page filter drives the same address')
     await page.setViewportSize({ width: 1280, height: 900 })
     await leagues.locator('a[aria-current="true"]').waitFor()
     assert.equal(await leagues.getByRole('link', { name: 'LEC', exact: true }).getAttribute('aria-current'), 'true')
-    assert.ok(await page.locator('table tbody tr[data-team-key] td:nth-child(2) b').first().evaluate((name) => name.getBoundingClientRect().width > 40), 'team names stay visible under the top bar')
+    assert.ok(await page.locator('table tbody tr[data-team-key] td:nth-child(2) b').first().evaluate((name) => name.getBoundingClientRect().width > 40), 'team names stay visible beside the sidebar')
 
     await page.setViewportSize({ width: 390, height: 740 })
     assert.equal(await pages.isVisible(), false, 'the page links move to the tab bar on a phone')
     assert.equal(await page.locator('.app-tabbar').isVisible(), true)
-    assert.ok((await page.locator('.app-mode-header p').boundingBox())!.height < 22, 'the phone intro fits one line')
+    assert.ok((await page.locator('.app-mode-header p').boundingBox())!.height <= 26, 'the date fits one line')
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     const shellSearch = page.getByRole('searchbox', { name: 'Find a team', exact: true })
     await shellSearch.fill('Euro 01')
@@ -393,7 +405,7 @@ for (const seeded of [false, true]) {
         return
       }
       const sampleNotice = page.getByRole('status').filter({ hasText: 'Seeded sample data is loaded.' })
-      const modelTitle = page.locator('p[title^="Model "]')
+      const modelTitle = page.locator('b[title^="Model "]')
       const sourceDisclosure = page.locator('details').filter({ has: page.getByText('Data and sources', { exact: true }) })
       await expectBoard(page, 10, 'Euro', 'sample board')
       await sampleNotice.waitFor()

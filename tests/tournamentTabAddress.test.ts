@@ -45,3 +45,13 @@ test('Matches owns upcoming fixtures and keeps the selected split', () => {
   assert.equal(query(address).get('edition'), 'lck:2025:spring')
   assert.equal(query(address).get('view'), 'schedule')
 })
+
+test('checkpoint navigation keeps the board period separate from bracket and comparison filters', () => {
+  const scope = 'season:2026:checkpoint:split-2'
+  const bracket = new URLSearchParams({ scope, event: 'worlds:2026', scenario: 'game-1' })
+  const checkpoints = query(tournamentTabAddress('checkpoints', 'bracket', bracket, {}))
+  assert.deepEqual(Object.fromEntries(checkpoints), { view: 'checkpoints', scope })
+  checkpoints.set('compareScope', 'season:2025')
+  assert.deepEqual(query(tournamentTabAddress('checkpoints', 'checkpoints', checkpoints, {})), checkpoints)
+  assert.deepEqual(Object.fromEntries(query(tournamentTabAddress('bracket', 'checkpoints', checkpoints, {}))), { scope })
+})

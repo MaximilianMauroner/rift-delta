@@ -57,3 +57,42 @@ export function styleMeasures(entity: StyleEntity, cohorts: StyleCohorts): Style
     return { ...base, status: 'ok', percentile: Math.round(100 * (furtherIn + 0.5 * equal) / peers.length) }
   })
 }
+
+type Pair = {
+  a: StyleEntity
+  b: StyleEntity
+  gap: number
+  axes: number
+  trait: { label: string; first: number; second: number }
+}
+
+export function similarStyles(population: StyleEntity[]): Pair[] {
+  const cohorts = buildStyleCohorts(population)
+  const rows = population.map(entity => ({
+    entity,
+    group: 'role' in entity ? entity.role : 'teams',
+    axes: styleMeasures(entity, cohorts).filter(m => m.metric.axis),
+  }))
+  const pairs: Pair[] = []
+  for (const [i, left] of rows.entries()) {
+    for (let j = i + 1; j < rows.length; j++) {
+      const right = rows[j]
+      if (left.group !== right.group || left.entity.id === right.entity.id) continue
+      let squares = 0
+      let axes = 0
+      let trait: Pair['trait'] | undefined
+      for (const [k, measure] of left.axes.entries()) {
+        const first = measure.percentile
+        const second = right.axes[k].percentile
+        if (first === null || second === null) continue
+        squares += (first - second) ** 2
+        axes++
+        if (!trait || Math.min(first, second) > Math.min(trait.first, trait.second)) {
+          trait = { label: measure.metric.label, first, second }
+        }
+      }
+      if (trait && axes >= 5) pairs.push({ a: left.entity, b: right.entity, gap: Math.sqrt(squares / axes), axes, trait })
+    }
+  }
+  return pairs.sort((a, b) => a.gap - b.gap || b.axes - a.axes)
+}

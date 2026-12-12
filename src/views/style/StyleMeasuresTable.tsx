@@ -36,7 +36,7 @@ export function StyleMeasuresTable({ measures, compare, name, compareName, selec
   }, [measures, compare, name, compareName])
 
   return <Panel className="style-table-panel">
-    <PanelHeader title="All measures" description={`Per-game averages in this scope. Percentiles compare with ${peerLabel}. Each needs 20 games with the value.`} />
+    <PanelHeader title="All measures" description={`Per game · vs. ${peerLabel}`} />
     {hasOverflow ? <p className="style-table-scroll-hint" id={scrollHintId}><ScrollIcon size={14} aria-hidden="true" />Scroll horizontally to see more columns.</p> : null}
     <Table aria-label="Style profile measures" className="style-table" data-comparison={Boolean(compare)} containerRef={containerRef} containerClassName="style-table-scroll"
       containerProps={{ role: 'region', 'aria-label': 'All measures', 'aria-describedby': hasOverflow ? scrollHintId : undefined, tabIndex: hasOverflow ? 0 : undefined }}>

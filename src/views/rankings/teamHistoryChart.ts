@@ -1,7 +1,8 @@
+import { groupBy } from '../../shared/groupBy'
 import type { PublicTeamHistoryAttributionKey } from '../../domains/rankings/types'
 import type { PublicTournamentMovementIndexEntry, TeamHistorySeries } from '../../domains/rankings/types'
 import type { ChartEvent } from '../../components/LineChart'
-import { finiteNumber, isMatchChartPointDetail, roundOne, type ChartAttributionEntry, type ChartModelDetail, type ChartPoint, type ChartPointDetail } from '../../shared/chartPoints'
+import { SEGMENT_GAP_MS, finiteNumber, isMatchChartPointDetail, roundOne, type ChartAttributionEntry, type ChartModelDetail, type ChartPoint, type ChartPointDetail } from '../../shared/chartPoints'
 import { groupEntriesByDate } from '../../domains/rankings/read'
 import { POWER_COMPONENT_LABELS } from '../../domains/rankings/read'
 
@@ -72,6 +73,32 @@ export function chartPointDetailFromHistoryPoint(point: TeamHistoryPoint): Chart
 }
 
 type TeamPowerHistory = Pick<TeamHistorySeries, 'points' | 'currentStanding'>
+
+export function teamPowerPoints(series: TeamHistorySeries, tournament: boolean): ChartPoint[] {
+  return tournament ? tournamentChartPoints(series.points, 'rating') : dailyChartPointsFromHistory(series)
+}
+
+/** Summarize nearby observations for the row, preserving each run's endpoints and breaks. */
+export function powerWaveSegments(points: ChartPoint[]) {
+  const segments: ChartPoint[][] = []
+  for (const point of points) {
+    const last = segments.at(-1)?.at(-1)
+    if (!last || point.t - last.t > SEGMENT_GAP_MS) segments.push([point])
+    else segments.at(-1)!.push(point)
+  }
+  if (points.length <= 12) return segments
+  const start = points[0].t
+  const width = (points.at(-1)!.t - start) / 10
+  return segments.map(segment => {
+    if (segment.length <= 2) return segment
+    const windows = groupBy(segment.slice(1, -1), point => Math.floor((point.t - start) / width))
+    const averages = [...windows.values()].map(group => ({
+      t: group.reduce((sum, point) => sum + point.t, 0) / group.length,
+      y: group.reduce((sum, point) => sum + point.y, 0) / group.length,
+    }))
+    return [segment[0], ...averages, segment.at(-1)!]
+  })
+}
 
 /** Power at the close of each match day, ending on the published current standing that the board and team header show. */
 export function dailyChartPointsFromHistory(series: TeamPowerHistory): ChartPoint[] {

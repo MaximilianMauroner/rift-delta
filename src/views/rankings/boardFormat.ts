@@ -6,16 +6,6 @@ export function activeMovement(team: RankingSummaryStanding) {
   return team.rollingMovement?.status === 'active' ? team.rollingMovement : undefined
 }
 
-/**
- * The 30-day chip shows places moved. The exact ranks go in the tooltip with
- * their basis: the history baseline and the published board endpoint.
- */
-export function rollingMovementTitle(team: RankingSummaryStanding, period: string) {
-  const movement = activeMovement(team)
-  if (!movement) return `${team.team}: no scored series ${period}.`
-  return `${team.team}, ${period}: baseline rank #${movement.baselineRank} to published rank #${movement.currentRank}, ${formatRatingMovement(movement.ratingDelta ?? 0)} Power over ${formatNumber(movement.scoredSeries)} series.`
-}
-
 export function teamRankFor(team: RankingSummaryStanding) {
   return team.rank
 }

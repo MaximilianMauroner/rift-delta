@@ -10,6 +10,7 @@ import { MatchTabs } from '../matches/MatchTabs'
 import { TournamentTabs } from './TournamentTabs'
 import './tournaments.css'
 
+const TournamentCheckpoints = lazy(() => import('./TournamentCheckpoints'))
 const PostmortemView = lazy(() => import('./postmortem/PostmortemView').then(module => ({ default: module.PostmortemView })))
 
 export function TournamentRoute() {
@@ -22,10 +23,11 @@ export function TournamentRoute() {
     setAvailability({ hasEvent, swiss, schedule })
   }, [])
   const activeView = view === 'schedule' ? 'schedule' : view === 'swiss' && availability.swiss !== false ? 'swiss' : 'bracket'
-  const current: TournamentTab = postmortem ? 'postmortem' : activeView
+  const current: TournamentTab = view === 'checkpoints' ? 'checkpoints' : postmortem ? 'postmortem' : activeView
   const tabs: TournamentTab[] = postmortem || availability.hasEvent
     ? ['bracket', 'schedule', ...(!postmortem && availability.swiss ? ['swiss' as const] : []), 'postmortem']
     : ['postmortem']
+  tabs.push('checkpoints')
   const scope = readScopeFromHash() ?? currentSeasonScope()
   const mainRef = useRef<HTMLElement | null>(null)
   const goHome = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
@@ -42,7 +44,8 @@ export function TournamentRoute() {
       {/* Keyed by the requested tab, so a fallback while the feed loads does not remount the view. */}
       <RouteErrorBoundary key={postmortem ? 'postmortem' : view ?? 'bracket'}>
         <Suspense fallback={<LoadingState presentation="page" layout="schedule" label="Loading Tournaments" />}>
-          {postmortem ? <PostmortemView onEditionChange={setReportEdition} /> : <TournamentsView view={activeView} onAvailabilityChange={onAvailabilityChange} />}
+          {current === 'checkpoints' ? <TournamentCheckpoints scope={scope} compareScope={query.get('compareScope')} />
+            : postmortem ? <PostmortemView onEditionChange={setReportEdition} /> : <TournamentsView view={activeView} onAvailabilityChange={onAvailabilityChange} />}
         </Suspense>
       </RouteErrorBoundary>
     </main>

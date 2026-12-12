@@ -76,9 +76,9 @@ export function WorldsTournamentPanel({ event, forecast, fixtureFeed }: { event:
   return <Card className="min-w-0 border-dashed border-[var(--forecast)]" aria-label="Worlds simulation">
     <CardHeader><CardTitle role="heading" aria-level={3} className="flex flex-wrap items-center gap-2">Worlds outlook <Badge variant="preview">Forecast</Badge></CardTitle></CardHeader>
     <CardContent className="grid min-w-0 gap-3">
-      {artifact?.dataMode === 'synthetic-fixture' ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Synthetic Worlds state and model evidence. These probabilities are fixture estimates, not official forecasts.</div></Alert> : null}
+      {artifact?.dataMode === 'synthetic-fixture' ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Synthetic Worlds state and model evidence. Unofficial estimates.</div></Alert> : null}
       {display?.status === 'supported' && display.report.model && display.report.model.dataMode !== 'scheduled-public-data'
-        ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Sample model inputs. These probabilities use seeded or unavailable sample data and are not official forecasts.</div></Alert> : null}
+        ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Sample model inputs. Unofficial estimates.</div></Alert> : null}
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-sm text-muted" role="status">{mode === 'running' ? progress ? `Sampling · ${progress.toLocaleString()} / ${OPTIONS.trials.toLocaleString()} trials` : 'Computing remaining stages.' : mode === 'cancelled' ? 'Simulation cancelled. Observed state remains available.' : mode === 'loading' ? detail : mode === 'done' ? 'Computation complete.' : `Forecast unavailable: ${detail}`}</p>
         {mode === 'running' ? <Button variant="outline" size="sm" onClick={() => { stop.current?.(); stop.current = null; setMode('cancelled') }}>Cancel simulation</Button> : artifact ? <Button variant="outline" size="sm" onClick={() => setRun((value) => value + 1)}>Run simulation</Button> : null}
@@ -119,7 +119,7 @@ const WorldsReportView = memo(function WorldsReportView({ report, name }: { repo
       <summary className="cursor-pointer font-semibold">All stage probabilities</summary>
     <div role="region" aria-label="Worlds cumulative probabilities" tabIndex={0} className="min-w-0">
       <Table>
-        <TableCaption>Cumulative chances to reach each stage. Totals are 16 / 8 / 4 / 2 / 1 when all stages are supported. A dash means unavailable. The small range under a sampled chance is its 95% sampling interval.</TableCaption>
+        <TableCaption>Chance to reach each stage · 95% sampling intervals</TableCaption>
         <TableHeader><TableRow><TableHead scope="col">Team / seed</TableHead><TableHead scope="col">Observed state</TableHead>{WORLD_STAGES.map((stage) => <TableHead scope="col" key={stage}>{STAGE_LABELS[stage]}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{report.teams.map((team) => <TableRow key={team.id}>
           <TableHead scope="row">{name(team.id)} · {team.seed}</TableHead><TableCell>{team.state}</TableCell>
@@ -145,8 +145,8 @@ const WorldsReportView = memo(function WorldsReportView({ report, name }: { repo
     <details className="text-sm"><summary className="cursor-pointer font-semibold">Current draw and bracket</summary>
       <div className="mt-2 grid gap-2">{currentMatches.map((match, index) => <p className="break-words rounded-md border border-line p-2" key={index}>{match.label}: {name(match.teamIds[0])} vs {name(match.teamIds[1])}{match.winnerId ? ` · Winner: ${name(match.winnerId)}` : ' · Unresolved'}</p>)}</div>
       {!currentMatches.length ? <p className="mt-2 text-muted">No observed draw is available for this stage.</p> : null}
-      {report.pinnedState.knockout ? <p className="mt-2 text-muted">Fixed links: quarterfinals 1–2 feed semifinal 1; quarterfinals 3–4 feed semifinal 2. The semifinal winners meet in the final.</p> : null}
-      {report.currentStage === 'Knockout draw pending' || report.method === 'seeded-monte-carlo' ? <p className="mt-2 text-muted">The future knockout draw is sampled under §4.3.4. These pairings are not an observed bracket. Winners follow fixed links after each draw.</p> : null}
+      {report.pinnedState.knockout ? <p className="mt-2 text-muted">QF 1–2 → SF 1 · QF 3–4 → SF 2</p> : null}
+      {report.currentStage === 'Knockout draw pending' || report.method === 'seeded-monte-carlo' ? <p className="mt-2 text-muted">Simulated knockout draw · §4.3.4</p> : null}
     </details>
     {earlierMatches.length ? <details className="text-sm"><summary className="cursor-pointer font-semibold">Previous draws and results</summary><div className="mt-2 grid gap-2">{earlierMatches.map((match, index) => <p className="break-words rounded-md border border-line p-2" key={index}>{match.label}: {name(match.teamIds[0])} vs {name(match.teamIds[1])}{match.winnerId ? ` · Winner: ${name(match.winnerId)}` : ' · Unresolved'}</p>)}</div></details> : null}
     <details className="min-w-0 text-sm"><summary className="cursor-pointer font-semibold">Simulation basis and precision</summary>
@@ -157,16 +157,16 @@ const WorldsReportView = memo(function WorldsReportView({ report, name }: { repo
         <p>{report.model ? `Snapshot ${report.model.snapshotId} · Model ${report.model.version} / ${report.model.configHash} · Ratings through ${report.model.dataAsOf} · Published ${report.model.publishedAt} · Identity map ${report.model.identityRevision}.` : 'No historical or current model snapshot is assumed.'}</p>
         {report.assumptions.map((assumption) => <p key={assumption}>{assumption}</p>)}
         {report.hypotheticalMatchups.flatMap((match) => match.warnings).filter((warning, index, all) => all.indexOf(warning) === index).map((warning) => <p key={warning}>{warning}</p>)}
-        <p>95% marginal Wilson intervals appear on unresolved sampled stage cells. Observed outcomes have no sampling error. These intervals are finite-sample error estimates, not model confidence. Clinched/eliminated labels come from observed rules.</p>
+        <p>95% Wilson intervals measure sampling error only.</p>
         <Button variant="outline" size="sm" onClick={() => downloadReport(report)}>Download pinned run</Button>
       </div>
     </details>
   </>
 })
 function HistoricalGroupView({ result, name, asOf }: { result: GroupReplayResult; name: (id: string) => string; asOf: string }) {
-  if (result.status === 'unsupported') return <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Historical group replay unavailable: {result.detail}. Historical forecasts require as-of ratings; current ratings are not used.</div></Alert>
+  if (result.status === 'unsupported') return <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Historical group replay unavailable: {result.detail}. Historical ratings required.</div></Alert>
   return <div className="grid gap-2"><h3 className="text-sm font-semibold">Worlds 2022 · Group {result.groupId} · Observed results</h3>
-    <p className="text-sm text-muted">Information cutoff {asOf}. Top two advance to the knockout draw. Forecast unavailable: historical model inputs are unavailable. Current ratings are not used.</p>
+    <p className="text-sm text-muted">Through {asOf} · Top two advance. Current ratings are not used.</p>
     <Table><TableHeader><TableRow><TableHead scope="col">Team</TableHead><TableHead scope="col">Record</TableHead><TableHead scope="col">Advancement</TableHead></TableRow></TableHeader>
       <TableBody>{result.standings.map((team) => <TableRow key={team.id}><TableHead scope="row">{name(team.id)}</TableHead><TableCell>{team.wins}–{team.losses}</TableCell><TableCell>{result.knockoutQualifierIds.includes(team.id) ? 'Reached knockout' : 'Eliminated'}</TableCell></TableRow>)}</TableBody>
     </Table>

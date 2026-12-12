@@ -4,20 +4,20 @@ import { formatDate, formatDateRange, formatModelVersion, formatNumber } from '.
 import { type TeamDataSummary } from './types'
 
 /** Visitor-facing data freshness. Operator details stay in the manifest and refresh logs. */
-export function DataSourcesDisclosure({ model, data }: { model?: Pick<ModelInfo, 'version'>; data?: TeamDataSummary }) {
+export function DataSourcesDisclosure({ model, data }: { model?: Pick<ModelInfo, 'version' | 'configHash'>; data?: TeamDataSummary }) {
   // Rows describe the selected view. Refresh notices describe all published data.
   const providers = providerFreshness(data?.sourceBreakdown ?? [], data?.sources ?? [])
   const viewProviders = providers.filter((provider) => provider.matchCount > 0).slice(0, 3)
 
   return (
-    <details className="group w-full overflow-hidden border border-line bg-surface">
+    <details className="group w-full overflow-hidden rounded-xl border border-line bg-surface">
       <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 text-text after:ml-auto after:text-base after:leading-none after:text-muted after:content-['+'] group-open:border-b group-open:border-line group-open:after:content-['-'] [&::-webkit-details-marker]:hidden">
         <span className="text-base font-semibold">Data and sources</span>
       </summary>
       <div className="mx-3 mt-3.5 grid grid-cols-2 gap-px bg-line last:mb-3 [&>span]:grid [&>span]:min-w-0 [&>span]:gap-1 [&>span]:bg-ground [&>span]:px-3 [&>span]:py-2.5 [&_b]:overflow-hidden [&_b]:text-ellipsis [&_b]:whitespace-nowrap [&_b]:text-sm [&_b]:text-text [&_b]:tabular-nums [&_small]:text-xs [&_small]:text-muted">
         <span>
           <small>Model</small>
-          <b>{formatModelVersion(model?.version)}</b>
+          <b title={`Model ${formatModelVersion(model?.version)}${model?.configHash ? ` · config ${model.configHash}` : ''}`}>{formatModelVersion(model?.version)}</b>
         </span>
         <span>
           <small>Rated games in this view</small>

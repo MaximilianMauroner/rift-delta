@@ -19,7 +19,6 @@
 .r8-player-identity > div { display: grid; min-width: 0; gap: 3px; }
 .r8-player-identity button { width: fit-content; min-height: 20px; text-align: left; font-weight: 600; color: var(--text); overflow-wrap: anywhere; cursor: pointer; }
 .r8-player-affiliation { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; color: var(--muted); font-size: 12px; line-height: 16px; overflow-wrap: anywhere; }
-/* Gold marks the player whose profile is open. */
 .r8-player-table tr[data-selected="true"] { background: var(--raised); box-shadow: inset 0 0 0 2px var(--focus); }
 .r8-player-profile { min-width: 0; overflow: hidden; }
 .r8-player-profile-heading { display: flex; align-items: center; gap: 12px; padding: 14px; border-bottom: 2px solid var(--ground); }
@@ -36,11 +35,11 @@
 .r8-players .players-count { margin: 0; }
 @media (min-width: 1280px) {
   .r8-player-profile-back { display: none; }
-  .r8-player-layout { grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); }
+  .r8-players[data-profile-open="true"] .r8-player-layout { grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); }
   .r8-player-profile { position: sticky; top: calc(var(--bug-h) + 12px); max-height: calc(100dvh - var(--bug-h) - 24px); overflow-y: auto; scrollbar-gutter: stable; }
 }
 @media (max-width: 1279px) {
-  .r8-players:not([data-profile-open="true"]) .r8-player-profile { display: none; }
+  .r8-player-profile-close { display: none; }
   .r8-players[data-profile-open="true"] > :not(.r8-player-layout),
   .r8-players[data-profile-open="true"] .r8-player-list { display: none; }
 }
@@ -59,3 +58,46 @@
 .r8-player-profile ol > li { grid-template-columns: 44px minmax(0, 1fr); gap: 8px; }
 .r8-player-profile ol > li > span:first-child > span:first-child { font-size: 16px; }
 .r8-player-profile ol > li > span:first-child { padding-top: 2px; }
+
+.r8-player-discovery { display: flex; width: fit-content; flex-wrap: wrap; padding: 3px; border-radius: 14px; background: var(--raised); }
+.r8-player-discovery button { padding: 8px 12px; border-radius: 11px; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+.r8-player-discovery button:hover { color: var(--text); }
+.r8-player-discovery button[aria-pressed="true"] { color: var(--text); background: var(--active); }
+.r8-player-list { container-type: inline-size; }
+.r8-player-table .player-col-team { width: 138px; }
+.r8-player-table .player-col-score { width: clamp(88px, 17%, 174px); font-variant-numeric: tabular-nums; }
+.r8-player-table .player-col-stat { width: 27%; white-space: normal; }
+.r8-player-table .player-col-games { width: 64px; }
+.r8-player-table .player-col-score strong, .r8-player-signal-details strong { font-size: 18px; color: var(--curve); font-weight: 650; }
+.r8-player-meter { display: block; width: 100%; height: 4px; background: var(--line); border-radius: 5px; margin-top: 5px; }
+.r8-player-meter i { display: block; height: 100%; border-radius: inherit; background: var(--curve); }
+.r8-player-compact { display: none; }
+.r8-player-metric, .r8-player-context span { display: block; color: var(--muted); font-size: 12px; }
+.r8-player-context, .r8-player-metric strong { font-variant-numeric: tabular-nums; }
+.r8-player-metric strong { display: block; font-size: 14px; color: var(--text); }
+.r8-player-context[data-standout="true"] span { color: var(--up); }
+.r8-player-signal-details { display: grid; gap: 9px; font-size: 13px; }
+.r8-player-signal-details h3 { font-weight: 600; }
+.r8-player-signal-details :is(span, p) { color: var(--muted); font-size: 12px; font-weight: 400; }
+.r8-player-signal-details dl { display: grid; gap: 8px; }
+.r8-player-signal-details dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; font-variant-numeric: tabular-nums; }
+@container (max-width: 675px) {
+  .r8-player-table :is(.player-col-team, .player-col-stat) { display: none; }
+  .r8-player-compact { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 12px; }
+  .r8-player-compact :is(.r8-player-metric strong, .r8-player-context span) { display: inline; font-size: inherit; }
+  .r8-player-compact .r8-player-context span { margin-left: 5px; }
+}
+@container (max-width: 375px) {
+  .r8-player-table:has(.player-col-score) .player-col-games { display: none; }
+  .r8-player-table .player-col-score { width: 80px; }
+}
+.r8-player-context strong { color: var(--curve); }
+.r8-player-profile, .r8-player-board { border-radius: 14px; }
+.r8-player-table :is(td,th):first-child { padding-left: 14px; }
+.r8-player-table :is(td,th):last-child { padding-right: 14px; }
+@media (max-width: 639px) {
+  .r8-players { gap: 9px; padding-top: 6px; }
+  .r8-player-discovery button { padding: 8px; font-size: 12px; }
+  .r8-player-filters { gap: 7px; }
+  .r8-player-table :is(td,th):first-child { padding-left: 8px; }
+}

@@ -140,6 +140,7 @@ export type PublicScoreFamilyInfo = {
 }
 
 export type PublicRankingShard = {
+  checkpointPlayers?: CompactPlayer[]
   artifactKind: 'public-snapshot-shard'
   artifactMeta?: ArtifactMeta
   ratingScale: PublishedRatingScale
@@ -156,6 +157,7 @@ export type PublicRankingShard = {
 }
 
 export type PublicSnapshotIndexEntry = {
+  checkpointPlayerCount?: number
   filter: SnapshotFilter
   url: string
   matchCount: number

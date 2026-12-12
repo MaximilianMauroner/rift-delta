@@ -101,7 +101,7 @@ test('a tournament board lists every participant without changing the unranked s
     const tierChip = (name: string) => page.getByRole('group', { name: 'Tier' }).getByRole('button', { name })
 
     await page.goto(`${base}/#rankings`)
-    await page.getByRole('heading', { name: 'Team Power Index', exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Team rankings', exact: true }).waitFor()
     await filtersButton.click()
     await unrankedSetting.waitFor()
     assert.equal(await unrankedSetting.isChecked(), false)
@@ -125,7 +125,7 @@ test('a tournament board lists every participant without changing the unranked s
 
     await tierChip('All tiers').click()
     await tournamentSelect.selectOption('All')
-    await page.getByRole('heading', { name: 'Power ranking' }).waitFor()
+    await page.getByRole('region', { name: 'Power ranking' }).waitFor()
     assert.equal(await unrankedSetting.isChecked(), false)
     assert.equal(await rows.count(), 4)
     assert.equal((await hashParams()).eligibility, undefined)
@@ -138,7 +138,7 @@ test('a tournament board lists every participant without changing the unranked s
     assert.equal(await filtersButton.textContent(), 'Filters (1)')
     assert.equal((await hashParams()).eligibility, 'all')
     await tournamentSelect.selectOption('All')
-    await page.getByRole('heading', { name: 'Power ranking' }).waitFor()
+    await page.getByRole('region', { name: 'Power ranking' }).waitFor()
     assert.equal(await unrankedSetting.isChecked(), true)
     assert.equal(await rows.count(), 5)
   })
@@ -160,7 +160,7 @@ test('a comparison shows the board values when the address names a tournament ou
     const shardPath = objectPathFor(tournamentMovementShardUrlPathForId('msi:2026'))
     const shardLoaded = page.waitForResponse((response) => new URL(response.url()).pathname === shardPath && response.ok())
     await page.goto(`${base}/#rankings?scope=season:2026:checkpoint:split-1&tournament=tournament:msi:2026`)
-    await page.getByRole('heading', { name: 'Power ranking' }).waitFor()
+    await page.getByRole('region', { name: 'Power ranking' }).waitFor()
     await shardLoaded
     await page.waitForLoadState('networkidle')
 
@@ -168,6 +168,7 @@ test('a comparison shows the board values when the address names a tournament ou
     const team = (await row.getByTitle(/^Open /).getAttribute('title'))!.replace('Open ', '')
     const rank = (await row.getByRole('cell', { name: /^Rank \d+$/ }).getAttribute('aria-label'))!.replace('Rank ', '')
     const power = (await row.getByRole('cell', { name: /^Power / }).getAttribute('aria-label'))!.replace('Power ', '')
+    await page.getByRole('button', { name: 'Compare teams', exact: true }).click()
     await row.getByRole('checkbox', { name: `Compare ${team}` }).check()
 
     const dock = page.getByRole('region', { name: 'Compare teams: 1 selected' })

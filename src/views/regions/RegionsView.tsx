@@ -28,6 +28,7 @@ import { Card } from '../../components/ui/card'
 import { PageShell } from '../../components/ui/page-shell'
 import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Lane } from '../../components/ui/lane'
+import { Select } from '../../components/ui/select'
 import { Table, TableBody, TableCell, TableRow } from '../../components/ui/table'
 import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
@@ -47,6 +48,7 @@ export function RegionsView({
   onRequestMatchHistoryPages,
   pickedIds,
   onToggle,
+  onCompare,
   onRequestRegionHistory,
 }: {
   regions: RegionStrength[]
@@ -56,6 +58,7 @@ export function RegionsView({
   onRequestMatchHistoryPages: (pages: number[]) => void
   pickedIds: Set<string>
   onToggle: (region: RegionStrength) => void
+  onCompare: (pair: [RegionStrength, RegionStrength]) => void
   onRequestRegionHistory?: () => void
 }) {
   const { value: selectedRegionId, open: openRegionDetail, close: closeRegionDetail } = useHistoryDetail('regionDetail')
@@ -215,15 +218,14 @@ export function RegionsView({
         matchHistoryState={matchHistoryState}
         onRequestMatchHistoryPages={onRequestMatchHistoryPages}
         onClose={closeRegionDetail}
+        onCompare={onCompare}
       />
 
       <div className="regions-charts">
         <Panel>
           <PanelHeader
             title="Region power over time"
-            description={`Each line shows the historical mean Power of up to three highest-rated teams from each region's eligible field, day by day. ${pickedIds.size > 0
-              ? 'The chart shows only the regions that you compare.'
-              : 'Select Compare on a region above to show only the regions that you compare.'}`}
+            description="Top three teams · daily average"
           />
           <PanelBody className="px-0 pt-0 pb-1">
             <RegionPowerHistory state={regionHistoryState} lines={historyLines} standings={standings} />
@@ -233,7 +235,6 @@ export function RegionsView({
           <PanelHeader title="Region depth" />
           <PanelBody className="grid gap-3">
             <RegionDepthLegend />
-            <p className="max-w-[78ch] text-sm leading-relaxed text-muted">Each dot is a team. Dots with similar Power stack down so each team stays reachable. Only horizontal position shows Power.</p>
             <RegionDepthChart regions={regions} />
           </PanelBody>
         </Panel>
@@ -315,6 +316,7 @@ function RegionDossier({
   matchHistoryState,
   onRequestMatchHistoryPages,
   onClose,
+  onCompare,
 }: {
   region: RegionStrength | null
   regions: RegionStrength[]
@@ -323,6 +325,7 @@ function RegionDossier({
   matchHistoryState: MatchHistoryState
   onRequestMatchHistoryPages: (pages: number[]) => void
   onClose: () => void
+  onCompare: (pair: [RegionStrength, RegionStrength]) => void
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null)
   const regionId = region?.region
@@ -365,6 +368,24 @@ function RegionDossier({
           </strong>
         </section>
 
+        {regions.length > 1 ? (
+          <label className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm font-medium">
+            Compare with
+            <Select
+              aria-label={`Compare ${region.region} with`}
+              value=""
+              onChange={(event) => {
+                const other = regions.find((entry) => entry.region === event.target.value)
+                if (other) onCompare([region, other])
+              }}
+            >
+              <option value="" disabled>Choose region</option>
+              {regions.filter((other) => other !== region).map((other) => (
+                <option key={other.region} value={other.region}>{other.region} · #{other.rank}</option>
+              ))}
+            </Select>
+          </label>
+        ) : null}
         <RegionPowerTrend series={series} region={region.region} league={region.flagshipLeague ?? region.region} />
 
         <div className="border-t border-line">

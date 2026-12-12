@@ -88,10 +88,11 @@ test('match history retains visible series across filters and page prefetches', 
       await rows.nth(24).waitFor()
       const heading = page.getByRole('heading', { name: 'Series ledger' })
       assert.ok(await heading.evaluate((node) => {
-        const { top, width, height } = node.getBoundingClientRect()
-        const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0
+        const { left, top, width, height } = node.getBoundingClientRect()
+        const header = document.querySelector('header')?.getBoundingClientRect()
+        const headerBottom = header && header.right > left && header.left < left + width ? Math.max(0, header.bottom) : 0
         return node === document.activeElement && width > 1 && height > 1 && top >= headerBottom && top < innerHeight / 2
-      }), 'Explicit pagination returns to the results heading below the sticky navigation')
+      }), 'Explicit pagination returns to the results heading clear of the sticky navigation')
     }
     const prefetched = page.waitForResponse((response) => new URL(response.url()).pathname === oldestPath).catch(async (error: unknown) => {
       const eligibility = await page.evaluate(() => ({
@@ -133,8 +134,9 @@ test('match history retains visible series across filters and page prefetches', 
       await page.locator('[data-first-answer="matches"]').nth(24).waitFor()
       const heading = page.getByRole('heading', { name: 'Series ledger' })
       assert.ok(await heading.evaluate((node) => {
-        const { top, width, height } = node.getBoundingClientRect()
-        const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0
+        const { left, top, width, height } = node.getBoundingClientRect()
+        const header = document.querySelector('header')?.getBoundingClientRect()
+        const headerBottom = header && header.right > left && header.left < left + width ? Math.max(0, header.bottom) : 0
         return node === document.activeElement && width > 1 && height > 1 && top >= headerBottom && top < innerHeight / 2
       }), `Pagination reveals and focuses the ledger heading at ${width}px`)
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))

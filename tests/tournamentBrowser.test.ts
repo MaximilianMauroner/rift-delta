@@ -201,7 +201,7 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     const liveBadge = live.locator('[data-slot="badge"]').filter({ hasText: /^Live$/ })
     await liveBadge.waitFor({ state: 'visible' })
     assert.equal(await liveBadge.evaluate((element) => getComputedStyle(element).backgroundColor), 'rgb(244, 247, 253)')
-    assert.equal(await liveBadge.evaluate((element) => getComputedStyle(element).color), 'rgb(6, 11, 24)')
+    assert.equal(await liveBadge.evaluate((element) => getComputedStyle(element).color), 'rgb(32, 22, 46)')
     assert.doesNotMatch(await live.innerText(), /Winner:/, 'A live lead is not a confirmed winner')
     const results = page.locator('section[aria-label="results"]')
     await results.getByText(`Winner: ${longWinner}`, { exact: true }).waitFor()

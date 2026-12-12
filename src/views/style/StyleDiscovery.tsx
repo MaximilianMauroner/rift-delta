@@ -1,0 +1,71 @@
+import { useMemo, useState, type RefObject } from 'react'
+import { ChevronRight } from 'lucide-react'
+import { profileScope, writeNavigationHash } from '../../browser/navigation'
+import { Segmented } from '../../components/ui'
+import { Input } from '../../components/ui/input'
+import { Select } from '../../components/ui/select'
+import { ROLES, STYLE_SCOPES, similarStyles, playerKey, type StyleEntity, type StyleProfileArtifact } from '../../domains/style/profile'
+
+function identity(row: StyleEntity) {
+  return <span><strong>{row.name}</strong><small>{'role' in row ? row.team : row.league} · {row.games} games</small></span>
+}
+
+function pairHref(scope: string, a: StyleEntity, b: StyleEntity) {
+  const params: Record<string, string> = 'role' in a && 'role' in b
+    ? { scope, view: 'player', role: a.role, pa: playerKey(a), pb: playerKey(b) }
+    : { scope, view: 'team', ta: a.id, tb: b.id }
+  return `#profiles?${new URLSearchParams(params).toString()}`
+}
+
+export function StyleDiscovery({ artifact, query, searchRef }: { searchRef: RefObject<HTMLInputElement | null>; artifact: StyleProfileArtifact; query: URLSearchParams }) {
+  const scope = profileScope(query.get('scope'))
+  const teams = query.get('view') === 'team'
+  const table = artifact.scopes[scope]
+  const role = ROLES.find(value => value === query.get('role')) ?? ''
+  const search = query.get('q') ?? ''
+  const [limit, setLimit] = useState(20)
+  const population = teams ? table.teams : table.players
+  const pairs = useMemo(() => similarStyles(population), [population])
+  function filter(key: string, value: string) {
+    const next = new URLSearchParams(query)
+    if (value) next.set(key, value)
+    else next.delete(key)
+    if (key === 'view') { next.delete('role'); next.delete('q') }
+    setLimit(20)
+    writeNavigationHash(`#profiles?${next}`, 'replace')
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  }
+  const needle = search.trim().toLowerCase()
+  const matches = pairs.filter(({ a, b }) => (teams || !role || ('role' in a && a.role === role))
+    && [a, b].some(row => [row.name, 'role' in row ? row.team : row.league].some(label => label?.toLowerCase().includes(needle))))
+  return <section className="style-profiles">
+    <div className="style-discovery-filters">
+      <Segmented ariaLabel="Profile view" value={teams ? 'team' : 'player'} options={[{ value: 'player', label: 'Players' }, { value: 'team', label: 'Teams' }]} onChange={value => filter('view', value)} />
+      <Select aria-label="Scope" value={scope} onChange={e => filter('scope', e.target.value)}>
+        {STYLE_SCOPES.map(s => <option key={s} value={s}>{s === 'all' ? 'All years' : s.slice(7)}</option>)}
+      </Select>
+      {!teams && <Select aria-label="Role" value={role} onChange={e => filter('role', e.target.value)}>
+        <option value="">All roles</option>{ROLES.map(r => <option key={r}>{r}</option>)}
+      </Select>}
+      <Input ref={searchRef} type="search" value={search} aria-label="Search styles" placeholder={teams ? 'Team or league' : 'Player or team'} onChange={e => filter('q', e.target.value)} />
+    </div>
+    <div><h2 className="text-xl font-semibold">Who plays alike?</h2>
+      <p className="style-muted">Smaller gap = more similar</p>
+    </div>
+    <div className="style-pairs">
+      {matches.slice(0, limit).map(({ a, b, trait, gap, axes }) => {
+        const href = pairHref(scope, a, b)
+        return <a className="style-pair" key={href} href={href}>
+          <span className="style-muted">{'role' in a ? a.role : 'Team'}</span>
+          {identity(a)}{identity(b)}
+          <span>{trait.label}<small>Percentiles {trait.first} · {trait.second}</small></span>
+          <span><strong>{gap.toFixed(1)} gap</strong><small>{axes} traits</small></span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </a>
+      })}
+      {!matches.length && <p>No comparable pairs. Try a different season or clear the filters.</p>}
+    </div>
+    {matches.length > limit && <button className="py-2" onClick={() => setLimit(limit + 20)}>Show more pairs</button>}
+    {table.through && <p className="style-scope">Through {table.through}</p>}
+  </section>
+}

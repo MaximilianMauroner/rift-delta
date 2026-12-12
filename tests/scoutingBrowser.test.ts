@@ -72,7 +72,7 @@ test('Scouting report loads its index and one player file from the published gen
     await page.goto(`http://127.0.0.1:${address.port}/#scouting?player=${encodeURIComponent(`${FOCAL}|Mid`)}`)
     await heading('Focal')
     assert.equal(await hash(), `#scouting?role=Mid&player=${FOCAL}|Mid`, 'The hash holds exactly the selection')
-    assert.equal(await page.getByRole('link', { name: 'Players', exact: true }).first().getAttribute('aria-current'), 'page', 'Players stays the active tab')
+    assert.equal(await page.getByRole('link', { name: 'Scouting', exact: true }).first().getAttribute('aria-current'), 'page', 'Scouting stays the active tab')
     const recentChampions = page.getByRole('img', { name: 'Games by champion in the last 90 days: Riser 4, Steady 3, Fresh 2, Fader 1' })
     await recentChampions.waitFor()
     assert.equal(await page.locator('.sc-glist li').first().locator('.sc-axis i').count(), 0, 'A zero lane lead has no positive bar')
@@ -114,6 +114,17 @@ test('Scouting report loads its index and one player file from the published gen
     await page.getByRole('combobox', { name: 'Player', exact: true }).selectOption(`${FOCAL}|Mid`)
     await heading('Focal')
     await page.getByText(/Games through 10 Jun 2026\. Recent stats cover the 90 days ending then/).waitFor()
+    await page.goto(`http://127.0.0.1:${address.port}/#scouting?scope=all`)
+    await heading('Scouting')
+    const directory = page.getByRole('table', { name: 'Player statistics' })
+    await directory.waitFor()
+    assert.equal(await page.getByRole('combobox', { name: 'Player', exact: true }).count(), 0)
+    await page.getByRole('searchbox', { name: 'Find a player or team', exact: true }).fill('Focal')
+    await directory.getByRole('button', { name: 'Open profile for Focal' }).click()
+    await heading('Focal')
+    await page.getByRole('link', { name: 'Back', exact: true }).click()
+    await directory.waitFor()
+    assert.equal(await page.getByRole('searchbox', { name: 'Find a player or team', exact: true }).inputValue(), 'Focal')
     assert.deepEqual(errors, [])
   } finally {
     await browser?.close()
@@ -143,6 +154,44 @@ test('Lane bars keep small and zero shares accurate and ranked comparisons remai
     await page.getByText('Middle half').waitFor()
     assert.ok(await page.locator('.sc-ranks [role="img"]').count() > 0, 'Ranked players have visible comparisons')
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'The ranked report fits the mobile viewport')
+  } finally {
+    await browser?.close()
+    await server.close()
+  }
+})
+
+test('Scouting finds strong players on losing teams, with scores stable through filtering', { timeout: 60_000 }, async () => {
+  const games = Array.from({ length: 60 }, (_, i) => scoutingGame({
+    id: `upset${i}`, date: '2026-05-02', teams: ['c', 'd'], lead: 700, won: false,
+  }))
+  const server = await startBrowserFixture(scoutingFixture(publishedGeneration(games)))
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
+  try {
+    const address = server.httpServer?.address()
+    assert.ok(address && typeof address !== 'string')
+    browser = await chromium.launch(existsSync(chromium.executablePath()) ? { headless: true } : { headless: true, channel: 'chrome' })
+    const page = await browser.newPage({ viewport: { width: 320, height: 844 } })
+    const base = `http://127.0.0.1:${address.port}/`
+    await page.goto(`${base}#scouting?scope=season%3A2026`)
+    const losing = page.getByRole('button', { name: 'On losing teams' })
+    await losing.waitFor()
+    assert.equal(await losing.getAttribute('aria-pressed'), 'true')
+    const table = page.getByRole('table', { name: 'Player statistics' })
+    const first = table.locator('tbody tr').first()
+    assert.equal(await first.locator('[data-player-profile]').getAttribute('data-player-profile'), 'c-2')
+    const score = await first.locator('.player-col-score').innerText()
+    assert.ok(Number(score) > 50)
+    assert.ok(await table.evaluate(element => element.scrollWidth <= element.clientWidth))
+    await page.getByRole('button', { name: 'Standouts', exact: true }).click()
+    await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption('Mid')
+    assert.equal(await first.locator('.player-col-score').innerText(), score)
+    await page.goto(`${base}#players?scope=season%3A2026&view=losing`)
+    await first.locator('[data-player-profile="c-2"]').click()
+    const detail = page.getByRole('region', { name: 'Role profile' })
+    await detail.getByRole('heading', { name: /Role score/ }).waitFor()
+    await detail.getByRole('button', { name: 'Back' }).click()
+    await losing.waitFor()
+    assert.equal(await losing.getAttribute('aria-pressed'), 'true')
   } finally {
     await browser?.close()
     await server.close()

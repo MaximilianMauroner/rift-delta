@@ -47,9 +47,9 @@ function TeamHistoryDetails({ active, yFormat }: { active: ChartActiveRow; yForm
   return (
     <div className="grid min-w-0 gap-2 border-t border-line pt-3 text-sm whitespace-normal">
       <b className="mb-0.5 text-xs text-text">{formatChartTimestamp(active.t)}</b>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-x-5 gap-y-3">
+      <div className="flex min-h-[76px] gap-4 overflow-x-auto">
         {rows.map((row) => (
-            <div className="grid min-w-0 content-start gap-1" key={row.key}>
+            <div className="grid min-w-0 flex-[1_0_min(100%,225px)] content-start gap-1" key={row.key}>
               <div className="grid grid-cols-[12px_minmax(0,1fr)_minmax(70px,auto)] items-center gap-2 text-muted">
                 <i className="inline-block h-[3px] w-[11px] shrink-0 rounded-full" style={{ background: row.color }} aria-hidden="true" />
                 <em className="min-w-0 overflow-hidden text-ellipsis not-italic">{row.label}</em>
@@ -58,7 +58,7 @@ function TeamHistoryDetails({ active, yFormat }: { active: ChartActiveRow; yForm
                   <PointChange detail={row.detail} />
                 </div>
               </div>
-              {row.result ? <small className="ml-5 text-xs text-muted">{row.result}</small> : null}
+              {row.result ? <small className="ml-5 truncate text-xs text-muted" title={row.result}>{row.result}</small> : null}
             </div>
         ))}
       </div>

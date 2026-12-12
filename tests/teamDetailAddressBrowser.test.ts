@@ -8,6 +8,11 @@ import { createTeamDetailFixture, teamIds } from './fixtures/teamDetailAddress.t
 
 const board = (season = '2026', extra = '') => `#rankings?scope=season:${season}&eligibility=all${extra ? `&${extra}` : ''}`
 const invalid = board('2026', `teamDetail=${teamIds.retired}&team=Synthetic&sort=rating&keep=untouched`)
+async function openPeriod(page: Page) {
+  const button = page.getByRole('button', { name: 'Season and checkpoints' })
+  if (await button.getAttribute('aria-expanded') === 'false') await button.click()
+}
+
 const notice = (page: Page) => page.getByRole('status').filter({ hasText: 'This team is not available' })
 const drawer = (page: Page) => page.getByRole('region', { name: 'Team details', exact: true })
 /** Wide screens close the dossier beside the board; narrow ones go back from the team screen. */
@@ -62,6 +67,7 @@ for (const width of [1280, 390]) {
       await page.getByRole('heading', { name: 'Power over time', exact: true }).hover()
       await page.locator('.recharts-line-curve').first().waitFor()
       assert.ok(fixture.requests.some((path) => path.startsWith('/data/history/team-series/')))
+      await openPeriod(page)
       await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2025', exact: true }).click()
       await page.getByRole('status').filter({ hasText: 'Loading 2025 source season' }).waitFor()
       assert.equal((await query(page)).teamDetail, undefined)
@@ -95,6 +101,7 @@ for (const width of [1280, 390]) {
         }
         if (cold) await page.goto(`${base}${board()}`)
         else {
+          await openPeriod(page)
           await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2026', exact: true }).click()
           await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor({ state: 'hidden' })
         }
@@ -103,6 +110,7 @@ for (const width of [1280, 390]) {
           const before = await page.evaluate(() => ({ entries: history.length, events: Reflect.get(window, 'teamNavigationEvents').length }))
           await setHash(page, `#rankings?eligibility=all&teamDetail=${teamIds.retired}`)
           await notice(page).waitFor()
+          await openPeriod(page)
           assert.equal(await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { pressed: true }).textContent(), '2026')
           await repaired(page)
           assert.deepEqual(await query(page), { eligibility: 'all' })
@@ -116,6 +124,7 @@ for (const width of [1280, 390]) {
         await page.getByRole('heading', { name: 'Power over time', exact: true }).hover()
         await page.locator('.recharts-line-curve').first().waitFor()
         assert.ok(fixture.requests.some((path) => path.startsWith('/data/history/team-series/')))
+        await openPeriod(page)
         await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2025', exact: true }).click()
         if (cold) {
           await page.getByRole('status').filter({ hasText: 'Loading 2025 source season' }).waitFor()
@@ -172,10 +181,12 @@ test('a rejected link stays consumed through a warm scope change and repeated na
     await setHash(page, invalid)
     await notice(page).waitFor()
     await repaired(page)
+    await openPeriod(page)
     await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2025', exact: true }).click()
     await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor()
     assert.equal(await drawer(page).count(), 0)
     assert.equal(await notice(page).count(), 0)
+    await openPeriod(page)
     await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2026', exact: true }).click()
     await page.getByTitle('Open Synthetic Alpha', { exact: true }).waitFor()
     assert.equal(await notice(page).count(), 0, 'Returning does not revive the old notice')
@@ -224,6 +235,7 @@ for (const width of [1280, 390]) {
       await expectTeam(page, 'Retired')
       await page.goBack()
       await drawer(page).waitFor({ state: 'hidden' })
+      await openPeriod(page)
       await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2026', exact: true }).click()
       await page.getByTitle('Open Synthetic Alpha', { exact: true }).waitFor()
       await page.goForward()
@@ -242,7 +254,7 @@ test('normalization and pending or failed data never supply false absence eviden
       fixture.held.add('/data/ranking-summary.json')
       fixture.held.add(target)
       await page.goto(`${base}?case=${scope}${board(scope, `teamDetail=${teamIds.retired}&keep=normalized`)}`)
-      await page.getByRole('heading', { name: 'Team Power Index', exact: true }).waitFor()
+      await page.getByRole('heading', { name: 'Team rankings', exact: true }).waitFor()
       assert.equal((await query(page)).teamDetail, teamIds.retired)
       fixture.release('/data/ranking-summary.json')
       await page.getByRole('status').filter({ hasText: 'Loading 2026 source season' }).waitFor()
@@ -309,7 +321,7 @@ test('the phone team screen steps through the board with Previous and Next in on
     const before = await page.evaluate(() => history.length)
     await page.getByTitle('Open Synthetic Alpha', { exact: true }).click()
     await expectTeam(page, 'Alpha')
-    assert.equal(await page.getByRole('heading', { name: 'Team Power Index', exact: true }).isVisible(), false, 'The team takes the whole screen')
+    assert.equal(await page.getByRole('heading', { name: 'Team rankings', exact: true }).isVisible(), false, 'The team takes the whole screen')
     const pages = drawer(page).getByRole('navigation', { name: 'Team pages', exact: true })
     const order = await page.locator('[data-team-key]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-team-key')))
     const [forward, back] = order[0] === teamIds.alpha ? ['Next', 'Previous'] : ['Previous', 'Next']
@@ -344,6 +356,8 @@ test('the Power field keeps one mark in the tab order, moves with the arrow keys
     assert.ok(name)
     await expectTeam(page, name)
     assert.equal(await field.locator('button[aria-current="true"]').getAttribute('aria-label'), moved)
+    await page.getByRole('region', { name: 'Team details', exact: true }).getByRole('button', { name: 'Close', exact: true }).click()
+    await page.waitForFunction(label => document.activeElement?.getAttribute('aria-label') === label, moved, { timeout: 2_000 })
   })
 })
 
