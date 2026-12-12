@@ -266,13 +266,31 @@ class Http(unittest.TestCase):
             eun1.get(url)
             self.assertAlmostEqual(sum(clock.slept), 5.25)
 
-    def test_401_and_403_raise_key_expired_without_retry(self):
-        for status in (401, 403):
-            transport, calls = scripted([(status, {}, {})])
-            client = collector.RiotClient("k", transport, FakeClock(), lambda s: None)
-            with self.assertRaises(collector.KeyExpiredError):
+    def test_401_raises_key_expired_without_retry(self):
+        transport, calls = scripted([(401, {}, {})])
+        client = collector.RiotClient("k", transport, FakeClock(), lambda s: None)
+        with self.assertRaisesRegex(collector.KeyExpiredError, "na1.api.riotgames.com/x"):
+            client.get("https://na1.api.riotgames.com/x")
+        self.assertEqual(len(calls), 1)
+
+    def test_single_403_skips_the_request_and_names_it(self):
+        transport, calls = scripted([(403, {}, {"status": {"message": "Forbidden"}}), (200, {}, {"ok": 1})])
+        client = collector.RiotClient("k", transport, FakeClock(), lambda s: None)
+        with self.assertRaisesRegex(collector.RiotHTTPError, "HTTP 403 for na1.api.riotgames.com/x: .*Forbidden"):
+            client.get("https://na1.api.riotgames.com/x")
+        self.assertEqual(client.get("https://na1.api.riotgames.com/y")[0], {"ok": 1})
+        self.assertEqual(len(calls), 2)
+
+    def test_consecutive_403s_raise_key_expired(self):
+        limit = collector.FORBIDDEN_STREAK_LIMIT
+        transport, calls = scripted([(403, {}, {})] * limit)
+        client = collector.RiotClient("k", transport, FakeClock(), lambda s: None)
+        for _ in range(limit - 1):
+            with self.assertRaises(collector.RiotHTTPError):
                 client.get("https://na1.api.riotgames.com/x")
-            self.assertEqual(len(calls), 1)
+        with self.assertRaisesRegex(collector.KeyExpiredError, f"403 {limit} times in a row"):
+            client.get("https://na1.api.riotgames.com/x")
+        self.assertEqual(len(calls), limit)
 
     def test_404_returns_none_and_400_raises(self):
         transport, _ = scripted([(404, {}, {}), (400, {}, {})])

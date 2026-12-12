@@ -3,6 +3,11 @@
     python3 tools/soloq/status.py          # a few seconds
     python3 tools/soloq/status.py --full   # also sorts every archived game into trainable or not (about 2 minutes)
 
+After a Riot API key change, restart the collectors and check that each one is running on the new key:
+
+    systemctl --user restart rift-delta-collect.target
+    python3 tools/soloq/status.py
+
 Run it from the main checkout, which holds `data/` and `.agents/artifacts/`. Scores are log loss: lower is
 better, and a coin flip scores 0.693. The status reads the runs of the best known settings (`BEST_RUNS`) and
 the graded final exam (`EXAM`). Update both when a new configuration wins.
@@ -106,20 +111,55 @@ def quality_section(card: dict) -> None:
     print('"right" is the share of minutes where the favoured side goes on to win, for the seed-mean prediction.')
 
 
+def unit_state(platform: str) -> str:
+    """The systemd state of a platform's collector, or "" where systemd does not run it."""
+    try:
+        result = subprocess.run(["systemctl", "--user", "show", f"rift-delta-collect@{platform}.service",
+                                 "-p", "ActiveState", "--value"], capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def collector_problems(summary: dict, unit: str) -> list[str]:
+    problems = []
+    if unit and unit != "active":
+        problems.append(f"service {unit}")
+    if summary["status"] != "running":
+        problems.append(f"stopped: {summary['lastStopReason'] or summary['status']}")
+    elif unit and unit != "active":
+        problems.append("state.json still says running")
+    if summary.get("keyIsCurrent") is False:
+        problems.append("started with an older key, restart it")
+    elif "keyIsCurrent" not in summary:
+        problems.append("key unknown, restart once to record it")
+    return problems
+
+
 def collector_section() -> None:
     heading("Games collected")
-    total = 0
+    total, healthy = 0, True
     for out_root in sorted(ROOT.glob("data/raw/riot-archive-*")):
-        env = {**os.environ, "COLLECT_PLATFORM": out_root.name.removeprefix("riot-archive-"), "COLLECT_OUT_ROOT": str(out_root)}
+        platform = out_root.name.removeprefix("riot-archive-")
+        env = {**os.environ, "COLLECT_PLATFORM": platform, "COLLECT_OUT_ROOT": str(out_root),
+               "COLLECT_ENV_FILE": str(ROOT / ".env")}
         result = subprocess.run([sys.executable, "-B", str(ROOT / "tools/collect/collector.py"), "--summary"],
                                 env=env, capture_output=True, text=True, check=False)
         if result.returncode:
             print(f"{out_root.name}: summary failed: {result.stderr.strip()[-200:]}")
+            healthy = False
             continue
         summary = json.loads(result.stdout)
         total += summary["matchesArchived"]
-        print(f"{summary['platform']:6} {summary['matchesArchived']:>8,} games   collector {summary['status']}")
+        problems = collector_problems(summary, unit_state(platform))
+        healthy = healthy and not problems
+        verdict = "OK, running on the current key" if not problems else "CHECK: " + "; ".join(problems)
+        if forbidden := summary["errors"].get("http_403", 0):
+            verdict += f" ({forbidden:,} single HTTP 403s skipped so far)"
+        print(f"{summary['platform']:6} {summary['matchesArchived']:>8,} games   last write {summary['updatedAt']}   {verdict}")
     print(f"{'New':6} {total:>8,} games since the per-region collectors started")
+    if not healthy:
+        print("After a key change: systemctl --user restart rift-delta-collect.target, wait a minute, run this again.")
     mirror = sum(1 for _ in MIRROR.glob("*/matches/*.json.gz"))
     print(f"Mirror on this machine (what training reads): {mirror:,} games")
 

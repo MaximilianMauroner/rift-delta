@@ -48,6 +48,7 @@ DEV_KEY_LIMITS = ((18, 1.0), (92, 124.0))
 # 100 per 120 s key limit for the league pages the main loop fetches on the same host.
 LOBBY_RANK_LIMITS = ((12, 1.0), (80, 124.0))
 MAX_RETRIES = 6
+FORBIDDEN_STREAK_LIMIT = 3
 STATE_SAVE_INTERVAL_SEC = 15.0
 
 STOP_REQUESTED = False
@@ -62,8 +63,9 @@ class DiskCapReachedError(Exception):
 
 
 class RiotHTTPError(Exception):
-    def __init__(self, status: int, url: str) -> None:
-        super().__init__(f"HTTP {status} for {redact_url(url)}")
+    def __init__(self, status: int, url: str, body: bytes = b"") -> None:
+        detail = body.decode("utf-8", "replace").strip()[:200]
+        super().__init__(f"HTTP {status} for {redact_url(url)}" + (f": {detail}" if detail else ""))
         self.status = status
 
 
@@ -198,6 +200,11 @@ def load_api_key(config: Config) -> str:
     raise SystemExit("RIOT_API_KEY is not set and COLLECT_ENV_FILE has no RIOT_API_KEY")
 
 
+def key_fingerprint(api_key: str) -> str:
+    """Identify a key in state and alerts without storing it."""
+    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
+
+
 # ---------------------------------------------------------------- rate limits and HTTP
 
 
@@ -286,6 +293,7 @@ class RiotClient:
         self.blocked_until: dict[str, float] = {}
         self.requests: collections.Counter[str] = collections.Counter()
         self.rate_limited: collections.Counter[str] = collections.Counter()
+        self.forbidden_streak = 0
 
     def _acquire(self, host: str) -> None:
         if host in self.shared:
@@ -342,14 +350,22 @@ class RiotClient:
             status, response_headers, body = self.transport(url, headers)
             received_at = utc_iso()
             if 200 <= status < 300:
+                self.forbidden_streak = 0
                 return json.loads(body.decode("utf-8")), received_at
-            if status in (401, 403):
-                raise KeyExpiredError(f"Riot API returned HTTP {status} (API key expired or invalid)")
+            if status == 401:
+                raise KeyExpiredError(f"Riot API returned HTTP 401 (API key expired or invalid) for {redact_url(url)}")
+            if status == 403:
+                # A revoked key fails every request; one 403 on a working key is that request's problem.
+                self.forbidden_streak += 1
+                if self.forbidden_streak >= FORBIDDEN_STREAK_LIMIT:
+                    raise KeyExpiredError(f"Riot API returned HTTP 403 {self.forbidden_streak} times in a row "
+                                          f"(API key expired or invalid), last for {redact_url(url)}")
+                raise RiotHTTPError(status, url, body)
             if status == 404:
                 return None
             delay = retry_delay(status, response_headers.get("retry-after"), attempt)
             if delay is None:
-                raise RiotHTTPError(status, url)
+                raise RiotHTTPError(status, url, body)
             if status == 429:
                 self.rate_limited[host] += 1
                 self._block(host, delay)
@@ -1044,23 +1060,23 @@ def send_discord_alert(kind: str, config: Config, state: dict[str, Any], detail:
         return False
 
 
-def pause_for_key_expiry(config: Config, state: dict[str, Any], err: Exception, key_fingerprint: str,
+def pause_for_key_expiry(config: Config, state: dict[str, Any], err: Exception, fingerprint: str,
                          alert: Callable[..., bool] = send_discord_alert) -> None:
     """Record the pause and alert once per key. With a shared directory, only the first collector to pause alerts."""
     state["status"] = "paused_key_expired"
     state["lastStopReason"] = str(err)
-    if state.get("lastKeyExpiredAlertKeyHash") == key_fingerprint:
+    if state.get("lastKeyExpiredAlertKeyHash") == fingerprint:
         return
-    marker = config.shared_dir / f"key-expired-{key_fingerprint}" if config.shared_dir else None
+    marker = config.shared_dir / f"key-expired-{fingerprint}" if config.shared_dir else None
     if marker:
         marker.parent.mkdir(parents=True, exist_ok=True)
         try:
             os.close(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         except FileExistsError:
-            state["lastKeyExpiredAlertKeyHash"] = key_fingerprint
+            state["lastKeyExpiredAlertKeyHash"] = fingerprint
             return
     if alert("key_expired", config, state, f"{err}. Cursor and archived matches were saved cleanly."):
-        state["lastKeyExpiredAlertKeyHash"] = key_fingerprint
+        state["lastKeyExpiredAlertKeyHash"] = fingerprint
         state["lastKeyExpiredAlertAt"] = utc_iso()
     elif marker:
         marker.unlink()
@@ -1099,6 +1115,8 @@ def summarize(archive: Archive, state: dict[str, Any]) -> dict[str, Any]:
         "rejected": state["rejected"],
         "errors": state["errors"],
         "lastStopReason": state["lastStopReason"],
+        "updatedAt": state.get("updatedAt"),
+        "keyFingerprint": state.get("keyFingerprint"),
         "lobbyRanks": (state.get("lobbyRanks") or {}).get("stats", {}),
     }
 
@@ -1129,7 +1147,10 @@ def main(argv: list[str] | None = None) -> int:
     state = load_state(archive, config)
 
     if args.summary:
-        print(json.dumps(summarize(archive, state), indent=2))
+        summary = summarize(archive, state)
+        if summary["keyFingerprint"] is not None:
+            summary["keyIsCurrent"] = summary["keyFingerprint"] == key_fingerprint(load_api_key(config))
+        print(json.dumps(summary, indent=2))
         return 0
     if args.dry_run_discord or args.test_discord:
         kind = "key_expired" if args.dry_run_discord else "test"
@@ -1145,12 +1166,13 @@ def main(argv: list[str] | None = None) -> int:
     signal.signal(signal.SIGINT, stop)
 
     api_key = load_api_key(config)
-    key_fingerprint = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
+    fingerprint = key_fingerprint(api_key)
     client = RiotClient(api_key, shared=shared_pace_files(config))
     collector = Collector(config, client, archive, state, random.Random())
     collector.start_lobby_ranks(api_key)
     state["status"] = "running"
     state["lastStopReason"] = None
+    state["keyFingerprint"] = fingerprint
     collector.save(force=True)
     try:
         if config.sync_static:
@@ -1164,7 +1186,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyExpiredError as err:
         if config.offload_target:
             collector.offload()
-        pause_for_key_expiry(config, state, err, key_fingerprint)
+        pause_for_key_expiry(config, state, err, fingerprint)
         print(f"[PAUSED] {err}. State saved to {archive.state_path}.", flush=True)
         return 0
     except DiskCapReachedError as err:
