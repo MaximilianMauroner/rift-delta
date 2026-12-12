@@ -133,6 +133,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
       writeNavigationHash(report, 'navigate')
       return
     }
+    if (!profileOpen) returnFocus.current = profile
     writeNavigationHash(hashWithParam('profile', profile), profileOpen ? 'replace' : 'push')
     setFilters({ ...filters, profile })
   }
