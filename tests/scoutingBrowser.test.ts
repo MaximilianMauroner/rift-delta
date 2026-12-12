@@ -183,7 +183,7 @@ test('Scouting finds strong players on losing teams, with scores stable through 
     assert.ok(Number(score) > 50)
     assert.ok(await table.evaluate(element => element.scrollWidth <= element.clientWidth))
     await page.getByRole('button', { name: 'Standouts', exact: true }).click()
-    await page.getByRole('combobox', { name: 'Role', exact: true }).selectOption('Mid')
+    await page.getByRole('radio', { name: 'Mid', exact: true }).press('Space')
     assert.equal(await first.locator('.player-col-score').innerText(), score)
     await page.goto(`${base}#players?scope=season%3A2026&view=losing`)
     await first.locator('[data-player-profile="c-2"]').click()

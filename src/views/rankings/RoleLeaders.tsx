@@ -1,3 +1,4 @@
+import type { Role } from '../../domains/rankings/types'
 import { TeamMark } from '../../components/TeamMark'
 import { labels, priorities, type roleGroups } from './roleGroups'
 import { formatMetric } from './playerMetricFormat'
@@ -8,6 +9,10 @@ const icons = {
   Mid: 'M3 17 17 3h4v4L7 21H3zM4 10V4h6M14 20h6v-6',
   Bot: 'M4 20h16V4l-4 4v8H8zM4 4h6v6H4z',
   Support: 'M2 6h7l3 4 3-4h7l-4 5h-3l1 5-4 5-4-5 1-5H6zM12 3v2',
+}
+
+export function RoleIcon({ role }: { role: Role }) {
+  return <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"><path d={icons[role]} /></svg>
 }
 
 export function RoleLeaders({ groups, active, onChange, onSelect }: {
@@ -22,7 +27,7 @@ export function RoleLeaders({ groups, active, onChange, onSelect }: {
     {groups.map(({ role, cards }) => {
       const current = cards.find(card => active === role + card.stat)
       return <section className="role-leader" data-first-answer="players" key={role} aria-label={role}>
-        <h3><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"><path d={icons[role]} /></svg>{role}</h3>
+        <h3><RoleIcon role={role} />{role}</h3>
         <div className="leader-stats">{cards.map(({ stat, field, median, x }) => {
           const { player, value, games } = field[0]
           const ties = field.filter(row => row.value === value).length - 1

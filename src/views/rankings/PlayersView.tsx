@@ -16,7 +16,7 @@ import type { CompactPlayer, PublicRankingManifest, PublicTeamStanding, Snapshot
 import { formatDate, formatNumber } from '../../shared/display'
 import { PlayerContext, PlayerMetric } from './PlayerSignal'
 import { PlayerRoleProfile } from './PlayerRoleProfile'
-import { RoleLeaders } from './RoleLeaders'
+import { RoleIcon, RoleLeaders } from './RoleLeaders'
 import { roleGroups } from './roleGroups'
 import { playerLeague } from './playerData'
 import { ROLES } from '../../domains/rankings/observed-rosters'
@@ -157,14 +157,16 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
         )}
       </div>}
       <div className="r8-player-filters">
-        <label>
-          <span className="max-sm:sr-only">Role</span>
-          <Select aria-label="Role" value={filters.role} onChange={(event) => setFilters({ ...filters, role: event.target.value as typeof filters.role, profile: '' })}>
-            {ROLE_FILTERS.map((role) => <option key={role} value={role}>{role === 'All' ? 'All roles' : role}</option>)}
-          </Select>
-        </label>
+        <div className="player-roles" role="radiogroup" aria-label="Role">
+          {ROLE_FILTERS.map(role => <label key={role}>
+            <input type="radio" name="player-role" className="sr-only" checked={filters.role === role}
+              onChange={() => setFilters({ ...filters, role, profile: '' })} />
+            {role !== 'All' && <RoleIcon role={role} />}
+            {role}
+          </label>)}
+        </div>
         <label className="r8-player-search">
-          <span className="max-sm:sr-only">Find a player or team</span>
+          <span className="sr-only">Find a player or team</span>
           <span className="relative">
             <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
             <Input ref={searchRef} type="search" className="pl-9" value={filters.search} placeholder="Player or team name" aria-keyshortcuts="/" onChange={(event) => setFilters({ ...filters, search: event.target.value, profile: '' })} />

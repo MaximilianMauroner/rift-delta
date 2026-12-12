@@ -46,7 +46,7 @@
 @media (max-width: 639px) {
   .r8-players { padding-top: 12px; }
   .r8-player-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-  .r8-player-search { grid-column: 1 / -1; grid-row: 2; }
+  .r8-player-search { grid-row: 2; }
   .r8-player-identity { gap: 6px; }
   .r8-player-identity [data-slot="team-mark"] { width: 24px; height: 24px; }
   .r8-player-profile-heading { flex-wrap: wrap; padding: 12px; }
@@ -163,4 +163,18 @@
 @media (min-width: 1280px) {
   .r8-player-layout[data-expanded=true] .r8-player-profile ol { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 32px; }
   .r8-player-profile-nav[data-single=true] { display: none; }
+}
+
+.player-roles { display: flex; padding: 3px; background: var(--raised); border-radius: 14px; }
+.player-roles label { display: flex; position: relative; align-items: center; gap: 5px; padding: 8px 10px; font-size: 13px; font-weight: 600; cursor: pointer; border-radius: 11px; }
+.player-roles svg { width: 17px; height: 17px; }
+.player-roles label:has(:checked) { color: var(--text); background: var(--active); }
+.player-roles label:hover { color: var(--text); }
+.player-roles label:has(:focus-visible) { outline: 2px solid var(--focus); }
+@media (max-width: 639px) {
+  .player-roles { grid-column: 1/-1; }
+  .player-roles label { flex: 1; flex-direction: column; justify-content: center; font-size: 11px; padding: 4px 0; gap: 2px; }
+  .r8-player-filters { grid-template-columns: minmax(0,1fr) minmax(104px,37%); gap: 6px; }
+  .r8-players { gap: 8px; padding-top: 4px; }
+  .r8-player-filters > button { grid-column: 1/-1; justify-self: start; height: 24px; }
 }
