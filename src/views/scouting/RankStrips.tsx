@@ -25,7 +25,9 @@ export function RankStrips({ role, measures }: { role: Role; measures: Measure[]
     <PanelHeader title={`Against other ${peerNoun(role)}`} titleId="sc-rank-title" />
     <ul className="sc-ranks" data-has-chart={hasChart}>
       {measures.map(measure => <li key={measure.metric.key}>
-        <span className="sc-rl">{measure.metric.label}</span>
+        <span className="sc-rl">{measure.metric.label}
+          {measure.band && <small>Median {formatMeasure(measure.metric, measure.band.median)}</small>}
+        </span>
         <b className="sc-rv sc-num">{formatMeasure(measure.metric, measure.value)}</b>
         <Strip measure={measure} />
         <span className="sc-rr">{measure.rank === null ? <span className="sc-dim" aria-label="Not ranked">{'–'}</span>

@@ -20,7 +20,7 @@ import { FormList } from './FormList'
 import { LanePanel } from './LanePanel'
 import { PoolTable } from './PoolTable'
 import { RankStrips } from './RankStrips'
-import { ScoutingHero } from './ScoutingHero'
+import { PoolStrip, ScoutingHero } from './ScoutingHero'
 import { fullDate, gameCount, roleWord } from './presentation'
 import './scouting.css'
 
@@ -46,14 +46,15 @@ function PlayerReportView({ index, player, role }: { index: ScoutingIndex; playe
     action={<Button onClick={retry}>Retry</Button>}>{state.status === 'error' ? state.message : 'The published data has no games for this player.'}</DataState></Panel>
   return <>
     <ScoutingHero player={report} roles={index.roles} through={index.through} measures={measures} />
+    <RankStrips role={role} measures={measures} />
     <div className="sc-cols">
       <div className="sc-col">
+        <PoolStrip player={report} />
         <PoolTable key={reportKey(report)} pool={report.pool} />
         <FormList form={report.form} />
       </div>
       <div className="sc-col">
         <LanePanel name={report.name} role={roleWord(role)} lane={report.lane} behind={report.facts.behind} ahead={report.facts.ahead} baseline={baseline} />
-        <RankStrips role={role} measures={measures} />
         <Facts facts={report.facts} baseline={baseline} />
       </div>
     </div>

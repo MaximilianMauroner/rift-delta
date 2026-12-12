@@ -204,3 +204,10 @@ i[data-part="ahead"] { background: var(--up); }
   .sc-gv { grid-area: v; }
   .sc-facts { grid-template-columns: minmax(0, 1fr); }
 }
+.sc-rl small { display: block; color: var(--muted); font-size: 12px; font-weight: 450; margin-top: 3px; }
+.sc-col .sc-poolblock { background: var(--raised); border-radius: 16px; padding: 14px; }
+@media (max-width: 640px) {
+  .sc-hero .sc-hero-top { padding: 12px; gap: 8px; }
+  .sc-hero .sc-ribbon > div { padding: 9px; }
+}
+.sc-reading summary { cursor: pointer; color: var(--curve); padding-block: 4px; }
