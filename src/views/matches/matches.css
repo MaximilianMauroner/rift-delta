@@ -136,3 +136,12 @@
   .matches-filters label > span:first-child { position: absolute; clip-path: inset(50%); }
   .matches-filters select { font-size: 12px; }
 }
+.matches-table tbody + tbody .matches-series-row:first-child td { border-top: 6px solid var(--surface); }
+.matches-table .matches-date time { font-weight: 700; }
+@media (max-width: 1023px) {
+  .matches-view { gap: 6px; padding-top: 0; }
+}
+@media (max-width: 1023px) {
+  main:has(#compact-scope.hidden) .matches-filters[data-filtered=false] label:not(.matches-search) { display: none; }
+  main:has(#compact-scope.hidden) .matches-filters[data-filtered=false] .matches-search { grid-column: 1/-1; }
+}

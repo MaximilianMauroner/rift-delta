@@ -195,7 +195,7 @@ export function MatchesView({ hashQuery, state, onRequestPages, searchRef, archi
           Series {formatNumber(filtered.length)} · Games {formatNumber(filteredGameCount)} · Leagues {formatNumber(filteredLeagueCount)} · Events {formatNumber(filteredEventCount)}
         </p>
       </div>
-      <div className="matches-filters">
+      <div className="matches-filters" data-filtered={view.league !== 'All' || view.event !== 'All' || Boolean(archiveYear && archiveYear !== 'All')}>
         {archiveYears.length > 1 && onYearChange ? <label className="grid min-w-0 gap-1"><span className="text-xs text-muted">Calendar year played</span><Select aria-label="Calendar year played" aria-describedby={`${headingId}-year-note`} className="w-full min-w-0 max-w-none" value={archiveYear ?? 'All'} onChange={(event) => onYearChange(event.target.value)}><option value="All">All years</option>{archiveYears.map((year) => <option key={year} value={year}>{year}</option>)}</Select></label> : null}
         <label className="matches-search grid min-w-0 gap-1">
           <span className="text-xs text-muted">Find a team</span>

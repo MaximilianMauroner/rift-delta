@@ -33,6 +33,16 @@ type TeamResult = 'won' | 'lost' | 'level'
 const DELTA_BAR_WIDTH = 36
 const MISSING_NOTE = 'Power changes for this series do not reconcile.'
 
+function byDay(series: MatchSeries[]) {
+  const groups = new Map<string, MatchSeries[]>()
+  for (const entry of series) {
+    const { date, datetimeUtc } = entry.summary
+    const day = formatDate(datetimeUtc ?? date)
+    groups.set(day, [...(groups.get(day) ?? []), entry])
+  }
+  return groups
+}
+
 export function SeriesTable({ series, expanded, onToggle, publication }: SeriesListProps) {
   return (
     <Table className="matches-table table-fixed">
@@ -45,9 +55,10 @@ export function SeriesTable({ series, expanded, onToggle, publication }: SeriesL
           <TableHead className="matches-expand-column"><span className="sr-only">Games</span></TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody>
-        {series.map((entry) => (
+      {Array.from(byDay(series), ([date, entries]) => <TableBody key={date}>
+        {entries.map((entry, index) => (
           <SeriesTableRows
+            day={index === 0 ? date : undefined}
             series={entry}
             expanded={expanded.has(entry.id)}
             onToggle={() => onToggle(entry.id)}
@@ -55,12 +66,12 @@ export function SeriesTable({ series, expanded, onToggle, publication }: SeriesL
             key={entry.id}
           />
         ))}
-      </TableBody>
+      </TableBody>)}
     </Table>
   )
 }
 
-function SeriesTableRows({ series, expanded, onToggle, publication }: { series: MatchSeries; expanded: boolean; onToggle: () => void; publication: string }) {
+function SeriesTableRows({ day, series, expanded, onToggle, publication }: { day?: string; series: MatchSeries; expanded: boolean; onToggle: () => void; publication: string }) {
   const match = series.summary
   const winner = seriesWinner(match)
   const change = seriesRatingChange(match)
@@ -69,7 +80,10 @@ function SeriesTableRows({ series, expanded, onToggle, publication }: { series: 
     <Fragment>
       <TableRow league={match.league} data-first-answer="matches" className={cn('matches-series-row', expandable && 'cursor-pointer')} onClick={expandable ? onToggle : undefined}>
         <TableCell className="whitespace-normal">
-          <SeriesDate match={match} />
+          <div className="matches-date">
+            <time className={day ? undefined : 'sr-only'} dateTime={match.datetimeUtc ?? match.date}>{day ?? formatDate(match.datetimeUtc ?? match.date)}</time>
+            <RegionBadge region={match.league} size="sm" />
+          </div>
         </TableCell>
         <TableCell className="whitespace-normal">
           <EventLine match={match} />
@@ -140,15 +154,18 @@ function GameTableRow({ game }: { game: PublicMatchHistoryEntry }) {
 export function SeriesCards({ series, expanded, onToggle, publication }: SeriesListProps) {
   return (
     <div className="matches-cards">
-      {series.map((entry) => (
-        <SeriesCard
-          series={entry}
-          expanded={expanded.has(entry.id)}
-          onToggle={() => onToggle(entry.id)}
-          publication={publication}
-          key={entry.id}
-        />
-      ))}
+      {Array.from(byDay(series), ([date, entries]) => <section key={date} className="grid gap-2">
+        <h3 className="mt-1 text-sm font-semibold">{date}</h3>
+        {entries.map((entry) => (
+          <SeriesCard
+            series={entry}
+            expanded={expanded.has(entry.id)}
+            onToggle={() => onToggle(entry.id)}
+            publication={publication}
+            key={entry.id}
+          />
+        ))}
+      </section>)}
     </div>
   )
 }
@@ -167,7 +184,7 @@ function SeriesCard({ series, expanded, onToggle, publication }: { series: Match
         {expandable ? <ExpandButton expanded={expanded} onToggle={onToggle} match={match} /> : null}
       </div>
       <div className="matches-mobile-event">
-        <SeriesDate match={match} />
+        <RegionBadge region={match.league} size="sm" />
         <EventLine match={match} />
         <UnresolvedTag match={match} />
       </div>
@@ -214,15 +231,6 @@ function SeriesCard({ series, expanded, onToggle, publication }: { series: Match
 function EventLine({ match, className }: { match: PublicMatchHistoryEntry; className?: string }) {
   return (
     <span className={cn('block text-xs leading-[1.45] font-semibold text-text', className)}>{matchEventLabel(match.event)}</span>
-  )
-}
-
-function SeriesDate({ match }: { match: PublicMatchHistoryEntry }) {
-  return (
-    <span className="matches-date">
-      <time dateTime={match.datetimeUtc ?? match.date}>{formatDate(match.datetimeUtc ?? match.date)}</time>
-      <RegionBadge region={match.league} size="sm" />
-    </span>
   )
 }
 
