@@ -211,6 +211,51 @@
   background: none;
 }
 
+.pool-mobile-label { display: none; }
+.pool-block:has(.pool-table) { container: pool / inline-size; }
+
+@container pool (max-width: 640px) {
+  .pool-table { display: block; }
+  .pool-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .pool-table tbody { display: grid; gap: 6px; }
+  .pool-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 5px 8px;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--ground);
+  }
+
+  .pool-table tbody td { height: auto; min-width: 0; padding: 0; white-space: normal; }
+  .pool-table .pool-champ { max-width: 100%; gap: 6px; }
+  .pool-table .ch-champ-name { white-space: normal; overflow-wrap: anywhere; }
+  .pool-table .pool-mobile-label { display: inline; }
+  .pool-table td:nth-child(3) { grid-area: 1 / 2; }
+  .pool-personal td:first-child { grid-row: 1 / 3; }
+  .pool-personal td:last-child { grid-area: 2 / 2; }
+  .pool-table td:nth-child(2), .pool-table .pool-risk { grid-column: 1 / -1; }
+  .pool-table .ch-wr-cell { grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 10px; }
+  .pool-table .md-haze { min-width: 0; margin-inline: 3px; }
+  .pool-table .pool-risk {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    color: var(--muted);
+  }
+  .pool-risk .ch-subline { white-space: normal; }
+}
+
 .pool-champ {
   display: inline-flex;
   align-items: center;
@@ -220,7 +265,7 @@
 
 .pool-opponents {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
   gap: 3px;
   margin: 0;
   padding: 0;

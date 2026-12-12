@@ -3,7 +3,7 @@ import { HazeBar } from '../../components/matchday'
 import { RATE_AXIS, formatInterval, formatPct, formatPp, formatPpRange } from './format'
 
 /**
- * Win rate against 50% on the 35% to 65% axis. Solid blue or red only when
+ * Win rate against 50%, with a tighter default axis for population rates. Solid blue or red only when
  * the whole 95% interval clears 50% and the row carries a verdict; `plain`
  * draws the open interval for a row without one.
  */
@@ -12,11 +12,13 @@ export function WhiskerTrack({
   wilson95,
   insufficient,
   plain,
+  fullScale,
 }: {
   winRate: number | null
   wilson95: [number, number] | null
   insufficient?: boolean
   plain?: boolean
+  fullScale?: boolean
 }) {
   if (winRate === null || !wilson95) return null
   return (
@@ -25,8 +27,8 @@ export function WhiskerTrack({
       value={winRate}
       low={wilson95[0]}
       high={wilson95[1]}
-      min={RATE_AXIS.min}
-      max={RATE_AXIS.max}
+      min={fullScale ? 0 : RATE_AXIS.min}
+      max={fullScale ? 1 : RATE_AXIS.max}
       thin={insufficient}
       plain={plain}
       label={`Win rate ${formatPct(winRate)}, 95% interval ${formatInterval(wilson95)}. The line marks 50%.`}
@@ -42,11 +44,13 @@ export function WinRateWhisker({
   wilson95,
   insufficient,
   plain,
+  fullScale,
 }: {
   winRate: number | null
   wilson95: [number, number] | null
   insufficient?: boolean
   plain?: boolean
+  fullScale?: boolean
 }) {
   if (winRate === null || !wilson95) {
     return <span className="ch-not-enough">Not enough data</span>
@@ -58,7 +62,7 @@ export function WinRateWhisker({
         <span className="ch-wr-point" data-thin={insufficient || undefined}>{formatPct(winRate)}</span>
         <span className="ch-wr-ci" title="95% confidence interval">95% CI {formatInterval(wilson95)}</span>
       </div>
-      <WhiskerTrack winRate={winRate} wilson95={wilson95} insufficient={insufficient} plain={plain} />
+      <WhiskerTrack winRate={winRate} wilson95={wilson95} insufficient={insufficient} plain={plain} fullScale={fullScale} />
     </div>
   )
 }

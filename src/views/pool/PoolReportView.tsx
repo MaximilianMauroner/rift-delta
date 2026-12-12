@@ -111,7 +111,7 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
       <PanelBody className="pool-role">
         <div className="pool-block">
           <h3 className="pool-block-title"><Badge variant="event">Personal</Badge>Your {label.toLowerCase()} champions</h3>
-          <Table className="pool-table">
+          <Table className="pool-table pool-personal">
             <TableHeader>
               <TableRow>
                 <TableHead>Champion</TableHead>
@@ -202,10 +202,12 @@ function PersonalRow({ result, inPool, champion, patch, fetchedAt }: {
             <span className="ch-wr-point" data-tone="neutral">{formatPct(result.winRate)}</span>
             <span className="ch-wr-ci" title="Wilson 95% confidence interval">95% CI {formatInterval(result.wilson95)}</span>
           </div>
-          <WhiskerTrack winRate={result.winRate} wilson95={result.wilson95} insufficient />
+          <WhiskerTrack fullScale winRate={result.winRate} wilson95={result.wilson95} insufficient />
         </div>
       </TableCell>
-      <TableCell className="ch-num-cell font-semibold text-text">{formatInt(result.distinctGames)}</TableCell>
+      <TableCell className="ch-num-cell font-semibold text-text">
+        {formatInt(result.distinctGames)}<span className="pool-mobile-label" aria-hidden="true"> {result.distinctGames === 1 ? 'game' : 'games'}</span>
+      </TableCell>
       <TableCell className="ch-num-cell text-muted" title={formatDateTime(result.lastPlayedAt)}>{formatAgo(result.lastPlayedAt, fetchedAt)}</TableCell>
     </TableRow>
   )
@@ -228,12 +230,15 @@ function PopulationRow({ championId, population, laneSpread, champion, patch }: 
         <TableCell colSpan={3} className="text-muted">Unknown: no population games in this role</TableCell>
       ) : (
         <>
-          <TableCell><WinRateWhisker winRate={population.row.winRate} wilson95={population.row.wilson95} insufficient={population.status === 'insufficient'} plain={!population.row.versusHalf?.verdict} /></TableCell>
+          <TableCell><WinRateWhisker fullScale winRate={population.row.winRate} wilson95={population.row.wilson95} insufficient={population.status === 'insufficient'} plain={!population.row.versusHalf?.verdict} /></TableCell>
           <TableCell className="ch-num-cell">
-            <span className="font-semibold text-text">{formatInt(population.row.distinctGames)}</span>
+            <span className="font-semibold text-text">{formatInt(population.row.distinctGames)}<span className="pool-mobile-label" aria-hidden="true"> games</span></span>
             <span className="ch-subline">{formatPct(population.row.pickShare)} pick</span>
           </TableCell>
-          <TableCell className="ch-num-cell"><BlindPickCell row={population.row} laneSpread={laneSpread} /></TableCell>
+          <TableCell className="ch-num-cell pool-risk">
+            <span className="pool-mobile-label" aria-hidden="true">Blind-pick risk</span>
+            <BlindPickCell row={population.row} laneSpread={laneSpread} />
+          </TableCell>
         </>
       )}
     </TableRow>
