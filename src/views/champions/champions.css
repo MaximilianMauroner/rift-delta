@@ -84,33 +84,6 @@
   .ch-tier .ch-list-tools > button { font-size: 12px; }
   .ch-tier .ch-sort-note { font-size: 11px; }
 }
-.app-main:has(.ch-body) .scope-bar {
-  flex-wrap: wrap;
-  gap: 6px;
-  padding-block: 10px;
-  background: transparent;
-}
-.app-main:has(.ch-body) .scope-bar .scope {
-  flex-basis: 100%;
-  max-width: 100%;
-  background: transparent;
-}
-.app-main:has(.ch-body) .scope-bar .scope-end {
-  padding-inline: var(--page-x);
-  max-width: 100%;
-  margin: 0;
-}
-.app-main:has(.ch-body) .scope-bar .plate {
-  border-radius: 12px;
-  font-stretch: normal;
-  font-weight: 560;
-  font-size: 13px;
-  letter-spacing: normal;
-  text-transform: none;
-  padding-inline: 10px;
-}
-.app-main:has(.ch-body) .scope-bar .plate::before { content: none; }
-
 .ch-detail .md-head-media { border-radius: 22px; }
 .ch-detail .md-head-title {
   font-size: clamp(26px, 3vw, 40px);
@@ -630,23 +603,6 @@
 .ch-tier-table tbody tr:not(.ch-row-low):hover td { background: var(--active); }
 .ch-tier-table tbody td:first-child { border-radius: 12px 0 0 12px; }
 .ch-tier-table tbody td:last-child { border-radius: 0 12px 12px 0; }
-
-@media (max-width: 640px) {
-  .app-main:has(.ch-body) .scope-bar .scope {
-    flex-wrap: wrap;
-    row-gap: 0;
-    white-space: normal;
-  }
-  .app-main:has(.ch-body) .scope-bar .scope :is(.plate, .scope-note) {
-    min-height: 22px;
-    font-size: 11px;
-    white-space: normal;
-    flex-shrink: 1;
-    margin-right: 0;
-  }
-  .app-main:has(.ch-body) .scope-bar .scope-end { width: 100%; }
-
-}
 
 @container tiers (max-width: 930px) {
   .ch-tier[data-expanded=false] :is(.ch-mix, .ch-bounds) { display: none; }

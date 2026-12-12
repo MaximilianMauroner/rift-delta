@@ -3,11 +3,11 @@ import { loadInventory, loadWindow, selectWindow, type ChampionSet } from '../..
 import { loadChampionsIndex } from '../../browser/champions/championData'
 import { useTimeFilter } from '../../browser/useTimeFilter'
 import { useResource } from '../../browser/useResource'
-import { gameDates, periodLabel, shortDate } from '../../components/periodFormat'
+import { periodLabel } from '../../components/periodFormat'
 import { TimeScope } from '../../components/TimeScope'
 import { Select } from '../../components/ui/select'
-import { regionLabel, regionName } from '../../domains/champions/personal'
-import { formatInt } from './format'
+import { regionName } from '../../domains/champions/personal'
+import { CohortScope } from './CohortScope'
 
 function useWindowIndex(selected: ChampionSet | undefined, enabled: boolean) {
   const load = useCallback((signal: AbortSignal) => selected ? loadWindow(selected, signal) : loadChampionsIndex(signal), [selected])
@@ -46,13 +46,7 @@ export function useChampionPeriod() {
       <TimeScope options={options} value={active} onChange={next => setPeriod(next, region)} />
     </div>
     <div className="period-coverage">
-      {selected && selected.kind !== 'patch' && <span>To {shortDate(selected.asOf)} UTC</span>}
-      {!unavailable && meta && <>
-        <span>{formatInt(meta.coverage.distinctGames)} games · {gameDates(selected?.firstStart ?? meta.window.start, selected?.lastStart ?? meta.window.end)}</span>
-        {selected?.heldOutGames ? <span>{formatInt(selected.heldOutGames)} held out</span> : null}
-        {meta.source.samplingFrame && <span>{regionLabel(meta.source.samplingFrame.label)}</span>}
-        {meta.source.kind === 'synthetic' && <span>Synthetic data</span>}
-      </>}
+      {!unavailable && meta && <CohortScope meta={meta} selected={selected} />}
       {singleIndex && <span>Day windows are not available for this region yet.</span>}
       {!singleIndex && options.filter(option => option.reason).map(option =>
         <span key={option.value}>{periodLabel(option.value)} unavailable · {option.reason}</span>)}

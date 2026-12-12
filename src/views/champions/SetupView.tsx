@@ -243,34 +243,9 @@ function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; c
       {expanded ? 'Fewer builds' : 'All builds (' + builds.length + ')'}
     </button>}
     <div className="setup-meta"><span>Descriptive counts and pick shares</span><span>A dash means no estimate. * Too few games.</span></div>
-    <Keystones options={tables[0][1]} data={data} />
     {picks.length > 0 && <div className="setup-picks">{picks}</div>}
     <div className="setup-columns" onMouseLeave={() => setHover(undefined)}>
-      <div>
-        <h3>Runes {data.runeGames < eligibleGames && <small>{formatInt(data.runeGames)} of {formatInt(eligibleGames)} games</small>}</h3>
-        {page && <div className="setup-page-summary">
-          Most played page · {formatInt(page.games)} games · {shareText(page.games, eligibleGames)} <Delta row={page} />
-        </div>}
-        <div className="setup-runes">
-          {tree('primary')}
-          {tree('secondary')}
-        </div>
-        {!!otherRunes.length && <section><h4>Other runes</h4>
-          {choices(otherRunes.map(row => ({ row, assets: [catalog.perks[row.id]] })))}
-        </section>}
-        <div className="setup-extras">
-          <section><h4>Summoner spells</h4>{choices(spellPairs.slice(0, 4), spellPairs[0]?.row)}</section>
-          <section><h4>Shards{shards && <small>Set <Delta row={shards} /></small>}</h4>{(['offense', 'flex', 'defense'] as const).map(key => {
-            const options = runes.shardRows.filter(r => r.row === key).map(row => ({ row, assets: [catalog.statShards[row.id]] }))
-            return <div key={key}>{choices(options, options.find(o => o.row.id === shards?.[key])?.row)}</div>
-          })}</section>
-        </div>
-        <details className="setup-other" onToggle={event => setShowRunes(event.currentTarget.open)}>
-          <summary>Rune pages, trees and shards</summary>
-          {showRunes && <RuneTables data={data} catalog={catalog} />}
-        </details>
-      </div>
-      <div>
+      <div id="items">
         <h3>Items</h3>
         {unavailableItems.length > 0 && <p className="setup-context">
           No adjusted value for {new Intl.ListFormat('en').format(unavailableItems)} in this scope.
@@ -302,6 +277,31 @@ function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; c
             {adjusted.tone === 'uncertain' && (detail.row.confidence === 'unstable' ? ' · Unstable' : ' · No clear difference')}</p>}
         </section>}
       </div>
+      <div id="runes">
+        <h3>Runes {data.runeGames < eligibleGames && <small>{formatInt(data.runeGames)} of {formatInt(eligibleGames)} games</small>}</h3>
+        {page && <div className="setup-page-summary">
+          Most played page · {formatInt(page.games)} games · {shareText(page.games, eligibleGames)} <Delta row={page} />
+        </div>}
+        <Keystones options={tables[0][1]} data={data} />
+        <div className="setup-runes">
+          {tree('primary')}
+          {tree('secondary')}
+        </div>
+        {!!otherRunes.length && <section><h4>Other runes</h4>
+          {choices(otherRunes.map(row => ({ row, assets: [catalog.perks[row.id]] })))}
+        </section>}
+        <div className="setup-extras">
+          <section><h4>Summoner spells</h4>{choices(spellPairs.slice(0, 4), spellPairs[0]?.row)}</section>
+          <section><h4>Shards{shards && <small>Set <Delta row={shards} /></small>}</h4>{(['offense', 'flex', 'defense'] as const).map(key => {
+            const options = runes.shardRows.filter(r => r.row === key).map(row => ({ row, assets: [catalog.statShards[row.id]] }))
+            return <div key={key}>{choices(options, options.find(o => o.row.id === shards?.[key])?.row)}</div>
+          })}</section>
+        </div>
+        <details className="setup-other" onToggle={event => setShowRunes(event.currentTarget.open)}>
+          <summary>Rune pages, trees and shards</summary>
+          {showRunes && <RuneTables data={data} catalog={catalog} />}
+        </details>
+      </div>
     </div>
     {matchups}
     <details className="setup-overview">
@@ -319,16 +319,11 @@ function SetupContent(props: Selection & WithMatchups) {
   return <SetupBoard {...result} matchups={props.matchups} />
 }
 
-function patchIndex(patch: string) {
-  const [season, release] = patch.split('.').map(Number)
-  return season * 100 + release
-}
-
 type Scope = { platform: string; patch: string; members: string[] }
 
 export function SetupView(props: Selection & WithMatchups) {
   const [choices, setChoices] = useState<Scope[]>([])
-  const [choice, setChoice] = useState<Scope>()
+  const [allRegions, setAllRegions] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     fetch('/api/champion-setup/regions.json', { signal: controller.signal })
@@ -336,24 +331,25 @@ export function SetupView(props: Selection & WithMatchups) {
       .then(setChoices).catch(() => {})
     return () => controller.abort()
   }, [])
-  const { platform, patch } = choice ?? props
-  const unavailable = choices.length > 0 && !choices.some(c => c.platform === platform && c.patch === patch)
-  const nearest = choices.filter(c => c.platform === platform)
-    .toSorted((a, b) => Math.abs(patchIndex(a.patch) - patchIndex(patch)) - Math.abs(patchIndex(b.patch) - patchIndex(patch)))[0]
-    ?? choices.find(c => c.patch === patch)
-  const label = (scope: Scope) => (scope.platform === 'ALL' ? 'All regions' : regionName(scope.platform)) + ' · ' + scope.patch
+  const { patch } = props
+  const available = choices.filter(scope => scope.patch === patch &&
+    (scope.platform === props.platform || scope.platform === 'ALL'))
+  const pooled = available.find(scope => scope.platform === 'ALL')
+  const platform = allRegions && pooled ? pooled.platform : props.platform
+  const unavailable = choices.length > 0 && !available.some(scope => scope.platform === platform)
   return <section className="setup" aria-label="Champion setup">
-    {choices.length > 0 && <div className="setup-scope">
-      <Select aria-label="Setup region and patch" value={platform + patch}
-        onChange={event => setChoice(choices.find(c => c.platform + c.patch === event.target.value))}>
-        {!choices.some(c => c.platform === props.platform && c.patch === props.patch) &&
-          <option value={props.platform + props.patch}>{regionName(props.platform)} · {props.patch}</option>}
-        {choices.map(c => <option key={label(c)} value={c.platform + c.patch}>{label(c)}</option>)}
+    {pooled && <div className="setup-scope">
+      <Select aria-label="Setup region" value={platform} onChange={event => setAllRegions(event.target.value === 'ALL')}>
+        <option value={props.platform}>{regionName(props.platform)}</option>
+        <option value="ALL">All regions</option>
       </Select>
-      {choice?.platform === 'ALL' && <small>{choice.members.map(regionName).join(' · ')}</small>}
+      {allRegions && <small>{pooled.members.map(regionName).join(' · ')}</small>}
     </div>}
-    {unavailable ? <><p className="setup-unavailable">No setup for {regionName(platform)} · {patch}
-      {nearest && <button type="button" onClick={() => setChoice(nearest)}>View {label(nearest)}</button>}
-    </p>{props.matchups}</> : <SetupContent key={platform + patch + props.championId + props.role} {...props} platform={platform} patch={patch} />}
+    {unavailable ? <>
+      <p className="setup-unavailable">No setup for {regionName(platform)} · {patch}
+        {pooled && <button type="button" onClick={() => setAllRegions(true)}>View all regions for {patch}</button>}
+      </p>
+      {props.matchups}
+    </> : <SetupContent key={platform + patch + props.championId + props.role} {...props} platform={platform} />}
   </section>
 }

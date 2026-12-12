@@ -1,7 +1,7 @@
 import { regionLabel } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { navigateChampions, readChampionsRouteState, type ChampionsRouteState } from '../../browser/champions/navigation'
 import { useChampionPeriod } from './ChampionPeriod'
 import { CurrentChampionsIndex, useChampionDetail } from '../../browser/champions/useChampionsData'
@@ -22,6 +22,7 @@ import './champions.css'
 function ChampionsContent({
   index,
   rolling,
+  controls,
   routeState,
   onSelectRole,
   onSelectChampion,
@@ -29,6 +30,7 @@ function ChampionsContent({
 }: {
   index: PublishedChampionsIndex
   rolling?: boolean
+  controls: ReactNode
   routeState: ChampionsRouteState
   onSelectRole: (role: Role) => void
   onSelectChampion: (role: Role, championId: number) => void
@@ -80,6 +82,7 @@ function ChampionsContent({
         <ChampionDetailView
           index={index}
           rolling={rolling}
+          controls={controls}
           detail={detailState.data}
           roleTabs={roleTabs}
           role={routeState.role}
@@ -88,6 +91,7 @@ function ChampionsContent({
         />
       ) : (
         <div className="ch-body">
+          {controls}
           <StatePlate
             role="alert"
             title={detailState.status === 'missing' ? 'Champion not observed in this cohort' : 'Champion detail could not be loaded'}
@@ -195,7 +199,7 @@ export function ChampionsRoute() {
       </CurrentChampionsIndex>
       <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
         <RouteErrorBoundary>
-          {indexState.status === 'ready' || unavailable ? <header className="champion-heading">
+          {(indexState.status === 'ready' && routeState.championId === null) || unavailable ? <header className="champion-heading">
             {routeState.championId === null && (
               <div className="ch-view" role="group" aria-label="Champion view">
                 <h1>Champion stats</h1>
@@ -242,6 +246,7 @@ export function ChampionsRoute() {
           ) : (
             <ChampionsContent
               rolling={rolling}
+              controls={controls}
               index={indexState.data}
               routeState={routeState}
               onSelectRole={selectRole}

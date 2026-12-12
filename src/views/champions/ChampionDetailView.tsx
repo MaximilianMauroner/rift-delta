@@ -1,6 +1,5 @@
 import { regionName } from '../../domains/champions/personal'
 import { SetupView } from './SetupView'
-import { CohortScope } from './CohortScope'
 import { MatchupSpread } from './MatchupSpread'
 import { GameLengthChart } from './GameLengthChart'
 import { ChampionAvatar } from './ChampionAvatar'
@@ -360,6 +359,7 @@ export function ChampionDetailView({
   index,
   detail,
   rolling,
+  controls,
   roleTabs,
   role,
   onSelectChampion,
@@ -368,6 +368,7 @@ export function ChampionDetailView({
   index: PublishedChampionsIndex
   detail: PublishedChampionDetail
   rolling?: boolean
+  controls: ReactNode
   roleTabs: ReactNode
   role: Role
   onSelectChampion: (role: Role, championId: number) => void
@@ -382,6 +383,7 @@ export function ChampionDetailView({
   if (!roleDetail) {
     return (
       <div className="ch-body">
+        {controls}
         {roleTabs}
         <StatePlate title={`No ${ROLE_LABELS[role]} games for ${champ.name}`} actions={<Button type="button" onClick={onBack}>Back</Button>}>
           {champ.name} has no {ROLE_LABELS[role]} games on patch {patch}.
@@ -399,9 +401,10 @@ export function ChampionDetailView({
   const positive = lane.filter(c => c.shrunkAssociation > 0).sort((a, b) => b.shrunkAssociation - a.shrunkAssociation)
   const negative = lane.filter(c => c.shrunkAssociation < 0).sort((a, b) => a.shrunkAssociation - b.shrunkAssociation)
   const thin = roleDetail.enemyInsufficient.filter(c => c.otherRole === role).sort((a, b) => b.distinctGames - a.distinctGames)
+  const setup = import.meta.env.DEV && import.meta.env.VITE_SETUP_PREVIEW
   const matchups = <div className="setup-matchups">
     <p>{regionName(index.meta.scope.platform)} · {patch} · {ROLE_LABELS[role]} · {champ.name} win chance vs expected · 95% range</p>
-    {[positive, negative].map((rows, i) => <section key={i}>
+    {[positive, negative].map((rows, i) => <section key={i} id={i ? 'countered-by' : 'counters'}>
       <h2>{i ? 'Countered by' : 'Counters'}</h2>
       {rows.slice(0, 3).map(cell => {
         const opponent = championCatalogEntry(index.champions, cell.otherChampionId)
@@ -431,13 +434,24 @@ export function ChampionDetailView({
         <button type="button" className="ch-back-link" onClick={onBack}>
           <ArrowLeft size={16} aria-hidden="true" /><span>Back</span>
         </button>
+        <ChampionAvatar champion={champ} patch={patch} eager />
         <h1>{champ.name}</h1>
+        {controls}
         {roleTabs}
+        <nav className="setup-jumps" aria-label="Champion sections">
+          {setup && !rolling && <><a href="#items">Items</a><a href="#runes">Runes</a></>}
+          <a href="#counters">Counters</a>
+          <a href="#countered-by">Countered by</a>
+        </nav>
       </div>
-      {import.meta.env.DEV && import.meta.env.VITE_SETUP_PREVIEW
-        ? rolling ? <><p className="setup-unavailable">Select a patch to see builds and runes.</p>{matchups}</> : <SetupView platform={index.meta.scope.platform} patch={patch} role={role} championId={detail.championId} matchups={matchups} />
-        : matchups}
-      <CohortScope meta={index.meta} />
+      {setup && !rolling ? (
+        <SetupView platform={index.meta.scope.platform} patch={patch} role={role} championId={detail.championId} matchups={matchups} />
+      ) : (
+        <>
+          {setup && <p className="setup-unavailable">Select a patch to see builds and runes.</p>}
+          {matchups}
+        </>
+      )}
       <MatchdayHeader
         headingLevel={2}
         media={<ChampionAvatar champion={champ} patch={patch} size="lg" eager />}
