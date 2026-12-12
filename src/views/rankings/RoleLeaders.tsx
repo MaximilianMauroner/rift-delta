@@ -28,14 +28,14 @@ export function RoleLeaders({ groups, active, onChange, onSelect }: {
     {groups.map(({ role, cards }) => {
       const current = cards.find(card => active === role + card.stat)
       return <section className="role-leader" data-first-answer="players" key={role} aria-label={role}>
-        <h3><RoleIcon role={role} />{role}</h3>
+        <h3><RoleIcon role={role} />{role === 'Bot' ? 'Bot / ADC' : role}</h3>
         <div className="leader-stats">{cards.map(({ stat, field, median, x }) => {
           const { player, value, games } = field[0]
           const ties = field.filter(row => row.value === value).length - 1
           const expanded = current?.stat === stat
           return <button key={stat} type="button" aria-expanded={expanded} onClick={() => onChange(expanded ? '' : role + stat)}>
             <span>{labels[stat]}</span>
-            <b><TeamMark team={player.team} code={player.teamCode} className="size-5" />{player.name}{ties > 0 && ' +' + ties}</b>
+            <b><TeamMark team={player.team} code={player.teamCode} className="size-6 border-0 bg-ground" imageClassName="p-0.5" />{player.name}{ties > 0 && ' +' + ties}</b>
             <strong>{formatMetric(stat, value)}</strong>
             <small>{player.teamCode ?? player.team} · {games} games</small>
             <span className="leader-field">
