@@ -79,21 +79,27 @@
 }
 
 .pool-callout {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
   margin: 0;
-  padding: 10px 14px;
-  box-shadow: inset 0 0 0 1px var(--muted);
+  border-radius: var(--panel-radius);
+  background: var(--raised);
   color: var(--text);
   font-size: var(--type-sm);
   line-height: 1.45;
 }
 
-.pool-callout svg {
-  flex: none;
-  margin-top: 2px;
+.pool-callout[role="alert"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
 }
+
+.pool-callout summary { cursor: pointer; padding: 12px 14px; }
+.pool-callout p { padding: 0 14px 12px; max-width: 80ch; color: var(--muted); }
+.pool-callout svg { display: inline; flex: none; vertical-align: text-bottom; color: var(--warn); }
+.pool-progress, .pool-opponent, .pool-gap, .pool-candidate { border-radius: 14px; }
+.pool-status { border-radius: 999px; }
 
 /* The loaded account: its Riot ID in display type, then the numbers. */
 .pool-account .md-panel-title {
@@ -266,7 +272,7 @@
 .pool-opponents {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
-  gap: 3px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -393,7 +399,7 @@
 .pool-gaps {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
-  gap: 3px;
+  gap: 8px;
 }
 
 .pool-gap-head {

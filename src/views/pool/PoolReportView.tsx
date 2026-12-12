@@ -72,9 +72,12 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
           <strong>{report.population.label}</strong>
           <span>{formatInt(report.population.games)} games · matchup cells need ≥{report.population.minCellGames} games</span>
         </div>
-        {report.population.notes.map((note) => (
-          <p key={note} className="pool-callout" data-tone="warning"><AlertTriangle size={15} aria-hidden="true" />{note}</p>
-        ))}
+        {report.population.notes.length > 0 && (
+          <details className="pool-callout" data-tone="warning">
+            <summary><AlertTriangle size={15} aria-hidden="true" /> Sample limits</summary>
+            {report.population.notes.map(note => <p key={note}>{note}</p>)}
+          </details>
+        )}
       </section>
 
       {failure ? <p className="pool-callout" data-tone="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />{failure}</p> : null}
