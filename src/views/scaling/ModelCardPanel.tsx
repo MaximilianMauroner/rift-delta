@@ -39,35 +39,35 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
             10 pp bins · 95% intervals by match
           </p>
           <TableView summary="Reliability values">
-            <Table aria-label="Reliability bins">
+            <Table aria-label="Reliability bins" containerClassName="calibration-detail">
               <TableHeader><TableRow><TableHead>Bin</TableHead><TableHead>Model</TableHead><TableHead className="text-right">Predicted</TableHead><TableHead className="text-right">Observed</TableHead><TableHead className="text-right">95% interval</TableHead><TableHead className="text-right">Frames</TableHead></TableRow></TableHeader>
               <TableBody>
                 {[[card.selected, selected] as const, ...(baseline ? [[BASELINE, baseline] as const] : [])].flatMap(([family, candidate]) =>
                   candidate.reliability.map((bin) => (
                     <TableRow key={`${family}-${bin.bin}`}>
-                      <TableCell>{percent(bin.lower, 0)}–{percent(bin.upper, 0)}</TableCell>
-                      <TableCell>{modelLabel(family)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{percent(bin.meanPredicted)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{percent(bin.observed)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{percent(bin.observedLow)}–{percent(bin.observedHigh)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{count(bin.frames)}</TableCell>
+                      <TableCell data-label="Bin">{percent(bin.lower, 0)}–{percent(bin.upper, 0)}</TableCell>
+                      <TableCell data-label="Model">{modelLabel(family)}</TableCell>
+                      <TableCell data-label="Predicted" className="text-right tabular-nums">{percent(bin.meanPredicted)}</TableCell>
+                      <TableCell data-label="Observed" className="text-right tabular-nums">{percent(bin.observed)}</TableCell>
+                      <TableCell data-label="95% interval" className="text-right tabular-nums">{percent(bin.observedLow)}–{percent(bin.observedHigh)}</TableCell>
+                      <TableCell data-label="Frames" className="text-right tabular-nums">{count(bin.frames)}</TableCell>
                     </TableRow>
                   )))}
               </TableBody>
             </Table>
           </TableView>
           <TableView summary="Reliability by minute">
-            <Table aria-label="Reliability bins by minute bucket">
+            <Table aria-label="Reliability bins by minute bucket" containerClassName="calibration-detail">
               <TableHeader><TableRow><TableHead>Minutes</TableHead><TableHead>Bin</TableHead><TableHead className="text-right">Predicted</TableHead><TableHead className="text-right">Observed</TableHead><TableHead className="text-right">95% interval</TableHead><TableHead className="text-right">Frames</TableHead></TableRow></TableHeader>
               <TableBody>
                 {selected.reliabilityByMinute.flatMap((bucket) => bucket.bins.map((bin) => (
                   <TableRow key={`${bucket.bucket}-${bin.bin}`}>
-                    <TableCell>{bucket.bucket}</TableCell>
-                    <TableCell>{percent(bin.lower, 0)}–{percent(bin.upper, 0)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{percent(bin.meanPredicted)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{percent(bin.observed)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{percent(bin.observedLow)}–{percent(bin.observedHigh)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{count(bin.frames)}</TableCell>
+                    <TableCell data-label="Minutes">{bucket.bucket}</TableCell>
+                    <TableCell data-label="Bin">{percent(bin.lower, 0)}–{percent(bin.upper, 0)}</TableCell>
+                    <TableCell data-label="Predicted" className="text-right tabular-nums">{percent(bin.meanPredicted)}</TableCell>
+                    <TableCell data-label="Observed" className="text-right tabular-nums">{percent(bin.observed)}</TableCell>
+                    <TableCell data-label="95% interval" className="text-right tabular-nums">{percent(bin.observedLow)}–{percent(bin.observedHigh)}</TableCell>
+                    <TableCell data-label="Frames" className="text-right tabular-nums">{count(bin.frames)}</TableCell>
                   </TableRow>
                 )))}
               </TableBody>
@@ -76,7 +76,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
         </figure>
         <TableView summary="Held-out metrics and benchmarks">
           <div className="scaling-model-metrics">
-            <Table aria-label="Held-out test metrics">
+            <Table aria-label="Held-out test metrics" containerClassName="calibration-detail">
               <TableHeader>
                 <TableRow>
                   <TableHead>Model</TableHead>
@@ -96,9 +96,9 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
                           {family === card.selected ? <Badge variant="rank">Selected</Badge> : null}
                         </span>
                       </TableHead>
-                      <TableCell className="text-right tabular-nums">{decimal(metrics.logLoss)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{decimal(metrics.brier)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{decimal(metrics.ece)}</TableCell>
+                      <TableCell data-label="Log loss" className="text-right tabular-nums">{decimal(metrics.logLoss)}</TableCell>
+                      <TableCell data-label="Brier" className="text-right tabular-nums">{decimal(metrics.brier)}</TableCell>
+                      <TableCell data-label="ECE" className="text-right tabular-nums">{decimal(metrics.ece)}</TableCell>
                     </TableRow>
                   )
                 })}
@@ -210,10 +210,11 @@ function BucketTable({ title, selected, baseline, pick, label }: {
 }) {
   const baselineRows = new Map((baseline ? pick(baseline) : []).map((row) => [row.bucket, row]))
   return (
-    <Table aria-label={title} containerClassName="scaling-bucket-table">
+    <Table aria-label={title} containerClassName="calibration-errors">
+      <caption className="text-left">{title}</caption>
       <TableHeader>
         <TableRow>
-          <TableHead>{title}</TableHead>
+          <TableHead>Band</TableHead>
           <TableHead className="text-right">Model ECE</TableHead>
           {baseline ? <TableHead className="text-right">Gold-only ECE</TableHead> : null}
           <TableHead className="text-right">Model log loss</TableHead>
@@ -226,8 +227,8 @@ function BucketTable({ title, selected, baseline, pick, label }: {
             <TableHead scope="row" className="font-normal text-muted">{label(row.bucket)}</TableHead>
             <TableCell className="text-right tabular-nums">{decimal(row.ece)}</TableCell>
             {baseline ? <TableCell className="text-right tabular-nums">{baselineRows.has(row.bucket) ? decimal(baselineRows.get(row.bucket)!.ece) : '—'}</TableCell> : null}
-            <TableCell className="text-right tabular-nums">{decimal(row.logLoss)}</TableCell>
-            <TableCell className="text-right tabular-nums">{count(row.n)}</TableCell>
+            <TableCell className="text-right tabular-nums calibration-loss">{decimal(row.logLoss)}</TableCell>
+            <TableCell className="text-right tabular-nums calibration-count">{count(row.n)}</TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -239,7 +240,8 @@ function SideTable({ candidate, clamp }: { candidate: ModelCandidate; clamp: Gam
   const even = candidate.evenState
   return (
     <>
-      <Table aria-label="Calibration by side" containerClassName="scaling-bucket-table">
+      <Table aria-label="Calibration by side" containerClassName="calibration-detail">
+        <caption className="text-left">Calibration by side</caption>
         <TableHeader>
           <TableRow>
             <TableHead>Calibration by side</TableHead>
@@ -253,10 +255,10 @@ function SideTable({ candidate, clamp }: { candidate: ModelCandidate; clamp: Gam
           {candidate.sides.map((side) => (
             <TableRow key={side.side}>
               <TableHead scope="row" className="font-normal text-muted">{side.side === 'blue' ? 'Blue side' : 'Red side'}</TableHead>
-              <TableCell className="text-right tabular-nums">{percent(side.meanPredicted)}</TableCell>
-              <TableCell className="text-right tabular-nums">{percent(side.observed)}</TableCell>
-              <TableCell className="text-right tabular-nums">{interval(side.gapLow, side.gapHigh)}</TableCell>
-              <TableCell className="text-right tabular-nums">{decimal(side.ece)}</TableCell>
+              <TableCell data-label="Predicted" className="text-right tabular-nums">{percent(side.meanPredicted)}</TableCell>
+              <TableCell data-label="Observed" className="text-right tabular-nums">{percent(side.observed)}</TableCell>
+              <TableCell data-label="Observed − predicted, 95%" className="text-right tabular-nums">{interval(side.gapLow, side.gapHigh)}</TableCell>
+              <TableCell data-label="ECE" className="text-right tabular-nums">{decimal(side.ece)}</TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -273,7 +275,8 @@ function LateMinuteTable({ candidate, lateMatches }: { candidate: ModelCandidate
   if (candidate.lateMinutes.length === 0) return null
   return (
     <>
-      <Table aria-label="Calibration in long games" containerClassName="scaling-bucket-table">
+      <Table aria-label="Calibration in long games" containerClassName="calibration-detail">
+        <caption className="text-left">Calibration in long games</caption>
         <TableHeader>
           <TableRow>
             <TableHead>Calibration in long games</TableHead>
@@ -287,10 +290,10 @@ function LateMinuteTable({ candidate, lateMatches }: { candidate: ModelCandidate
           {candidate.lateMinutes.map((row) => (
             <TableRow key={row.bucket}>
               <TableHead scope="row" className="font-normal text-muted">{row.bucket} min</TableHead>
-              <TableCell className="text-right tabular-nums">{decimal(row.plattSlope, 2)} <span className="text-muted">({decimal(row.plattSlopeLow, 2)} to {decimal(row.plattSlopeHigh, 2)})</span></TableCell>
-              <TableCell className="text-right tabular-nums">{percent(row.favouredPredicted)}</TableCell>
-              <TableCell className="text-right tabular-nums">{percent(row.favouredObserved)}</TableCell>
-              <TableCell className="text-right tabular-nums">{count(row.matches)}</TableCell>
+              <TableCell data-label="Slope, 95%" className="text-right tabular-nums">{decimal(row.plattSlope, 2)} <span className="text-muted">({decimal(row.plattSlopeLow, 2)} to {decimal(row.plattSlopeHigh, 2)})</span></TableCell>
+              <TableCell data-label="Favoured side: predicted" className="text-right tabular-nums">{percent(row.favouredPredicted)}</TableCell>
+              <TableCell data-label="Observed" className="text-right tabular-nums">{percent(row.favouredObserved)}</TableCell>
+              <TableCell data-label="Matches" className="text-right tabular-nums">{count(row.matches)}</TableCell>
             </TableRow>
           ))}
         </TableBody>
