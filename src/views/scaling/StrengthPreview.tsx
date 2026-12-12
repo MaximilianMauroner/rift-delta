@@ -1,8 +1,8 @@
 import { ChevronDown } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { Fragment, useMemo, useRef, useState } from 'react'
 import { hashParam, useHashSync } from '../../browser/navigation'
 import { ScalingContentSkeleton } from '../../components/ui/loading'
-import { championOrder, strengthStatus, type StrengthData } from '../../browser/game-state/strength'
+import { championOrder, strengthStatus, winChanceGap, type StrengthData } from '../../browser/game-state/strength'
 import type { Resource } from '../../browser/useResource'
 import { championsHashFor } from '../../browser/champions/navigation'
 import { GAME_ROLES, ROLE_LABELS, type GameRole } from '../../domains/game-state/artifacts'
@@ -55,6 +55,7 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
     const sample = entry.curve[current - 1]
     return { entry, curve: entry.curve, base, sample, value: sample && sample.p - base }
   })
+  const gap = win ? winChanceGap(lines[0]?.sample?.p, lines[1]?.sample?.p) : null
   const step = win ? .02 : .25
   const max = Math.max(...lines.flatMap(({ curve }) => curve.map(p => range
     ? Math.max(base - p.low, p.high - base) : Math.abs(p.p - base))))
@@ -69,7 +70,7 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
   }
 
   return <>
-    <p className="scale-unit">{count(data.games)} games · {win ? 'Even game' : 'pp = percentage points'}
+    <p className="scale-unit">{count(data.games)} games · pp = percentage points
       {!win && <span> · {validated ? 'Shape check only' : 'No repeatable shapes yet'}</span>}
     </p>
     <div className="scale-layout scale-discovery strength-layout">
@@ -95,24 +96,28 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
         </div>
         <div className="scale-row scale-labels"><span>Champion</span><span>Curve</span><span>{current}′ {win ? 'win' : 'pp'}</span></div>
         <div className="scale-roster" role="group" aria-label="Champions" key={role + order + query + selected}>
-          {visible.map(entry => {
+          {visible.map((entry, index) => {
             const slot = pair.indexOf(entry)
             const sample = entry.curve[current - 1]
             const height = win ? .16 : 1.75
-            return <button key={entry.championId} className="scale-row" data-slot={slot} aria-pressed={slot >= 0}
-              disabled={held === slot} onClick={() => choose(1 - held, entry)}>
-              <span className="scale-identity"><Portrait entry={entry} patch={data.patch} />
-                <span><b>{entry.championName}</b><small>{count(entry.matches)} games</small>
-                  {entry.status && <small className="strength-status">{entry.status}</small>}</span>
-              </span>
-              <svg className="mini-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-                <path d="M0 50H100" stroke="var(--muted)" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
-                <polyline points={entry.curve.map(p => `${100 * (p.minute - 1) / (last - 1)},${50 - (p.p - base) * 50 / height}`).join(' ')}
-                  fill="none" stroke="currentColor" strokeDasharray={slot === 1 ? '4 3' : undefined} strokeWidth="2" vectorEffect="non-scaling-stroke" />
-                <line x1={(current-1)*100/(last-1)} x2={(current-1)*100/(last-1)} y1="0" y2="100" stroke="white" opacity=".55" vectorEffect="non-scaling-stroke" />
-              </svg>
-              <strong>{sample ? format(sample.p) : '—'}</strong>
-            </button>
+            return <Fragment key={entry.championId}>
+              {order === 'minute' && entry.status && index > 0 && !visible[index - 1].status &&
+                <div className="strength-divider">Other champions · A–Z</div>}
+              <button className="scale-row" data-slot={slot} aria-pressed={slot >= 0}
+                disabled={held === slot} onClick={() => choose(1 - held, entry)}>
+                <span className="scale-identity"><Portrait entry={entry} patch={data.patch} />
+                  <span><b>{entry.championName}</b><small>{count(entry.matches)} games</small>
+                    {entry.status && <small className="strength-status">{entry.status}</small>}</span>
+                </span>
+                <svg className="mini-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                  <path d="M0 50H100" stroke="var(--muted)" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+                  <polyline points={entry.curve.map(p => `${100 * (p.minute - 1) / (last - 1)},${50 - (p.p - base) * 50 / height}`).join(' ')}
+                    fill="none" stroke="currentColor" strokeDasharray={slot === 1 ? '4 3' : undefined} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+                  <line x1={(current-1)*100/(last-1)} x2={(current-1)*100/(last-1)} y1="0" y2="100" stroke="white" opacity=".55" vectorEffect="non-scaling-stroke" />
+                </svg>
+                <strong>{sample ? format(sample.p) : '—'}</strong>
+              </button>
+            </Fragment>
           })}
           {!visible.length && <p>No champions found in {ROLE_LABELS[role]}.</p>}
         </div>
@@ -150,7 +155,10 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
             limit={limit} lines={lines} showRange={range} axisLabel={v => win ? percent(.5 + v, 0) : v.toFixed(2)}
             valueText={`${selected} minutes, ${lines.map(({ entry, sample }) => entry.championName + ' ' + (sample ? format(sample.p) : 'unavailable')).join(', ')}`} />
           <div className="scale-caption"><b>{win ? current + ' min' : current + ' → ' + (current + 1) + ' min'}</b>
-            <span>{win ? 'Win chance from even' : 'Change vs. role average'}</span>
+            {win ? <span className="win-gap">
+              {gap === null ? 'Gap unavailable' : Math.abs(gap) < .005 ? 'Even · 0.00 pp'
+                : lines[gap > 0 ? 0 : 1].entry.championName + ' +' + Math.abs(gap).toFixed(2) + ' pp'}
+            </span> : <span>Change vs. role average</span>}
           </div>
         </div>
       </section>

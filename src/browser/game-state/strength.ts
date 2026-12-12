@@ -43,3 +43,8 @@ export function championOrder(win: boolean, order: string, minute: number) {
     return (b.curve[minute - 1]?.p ?? -Infinity) - (a.curve[minute - 1]?.p ?? -Infinity) || byName
   }
 }
+
+export function winChanceGap(first?: number, second?: number) {
+  if (first === undefined || second === undefined) return null
+  return (first - second) * 100
+}

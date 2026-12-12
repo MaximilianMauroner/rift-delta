@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { championOrder, strengthStatus } from '../src/browser/game-state/strength.ts'
+import { championOrder, strengthStatus, winChanceGap } from '../src/browser/game-state/strength.ts'
 
 const fixture = [
   { championName: 'X', matches: 50, curve: [{ p: 100 }, { p: 100 }], reliability: { validated: false, status: 'uncertain-shape' } },
@@ -19,4 +19,12 @@ test('minute order ranks only validated Strength curves and preserves Win chance
   assert.equal(names(false, 1, 'name'), 'ABCX')
   assert.deepEqual(fixture.map(strengthStatus), ['Shape uncertain', 'Shape uncertain', null, null])
   assert.equal(strengthStatus({}), 'Unvalidated')
+})
+
+test('Win chance gap uses percentage points and requires both observations', () => {
+  assert.equal(winChanceGap(.625, .5), 12.5)
+  assert.equal(winChanceGap(.5, .625), -12.5)
+  assert.equal(winChanceGap(.5, .5), 0)
+  assert.equal(winChanceGap(undefined, .5), null)
+  assert.equal(winChanceGap(.5), null)
 })
