@@ -8,3 +8,5 @@
 @container scaling (max-width: 970px) {
   .strength-layout .scale-comparison { grid-row: 1; }
 }
+.strength-layout .strength-status { display: block; font-size: 11px; color: var(--curve); }
+.strength-layout .scale-track + .scale-track .strength-status { color: var(--second); }

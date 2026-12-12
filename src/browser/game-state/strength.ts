@@ -1,7 +1,9 @@
 import type { GameRole } from '../../domains/game-state/artifacts'
 
 type Estimate = { minute: number; low: number; high: number }
+type Reliability = { status: string; validated: boolean }
 type Entry = {
+  reliability?: Reliability
   championId: number
   championName: string
   role: GameRole
@@ -19,4 +21,27 @@ export async function loadStrength(signal: AbortSignal) {
     throw new Error('Strength requires the EUW1 16.23 preview.')
   }
   return data
+}
+
+export function strengthStatus(entry: Pick<Entry, 'reliability'>) {
+  if (entry.reliability?.validated === true) return 'Validated'
+  if (entry.reliability?.status === 'insufficient-support') return 'Too few games'
+  if (entry.reliability?.status === 'unstable-group') return 'Not stable yet'
+  return 'Unvalidated'
+}
+
+type Curve = Pick<Entry, 'championName' | 'matches' | 'reliability'> & { curve: { p: number }[] }
+
+export function championOrder(win: boolean, order: string, minute: number) {
+  return (a: Curve, b: Curve) => {
+    const byName = a.championName.localeCompare(b.championName)
+    if (order === 'games') return b.matches - a.matches || byName
+    if (order === 'name') return byName
+    if (!win) {
+      const first = a.reliability?.validated === true
+      const second = b.reliability?.validated === true
+      if (!first || !second) return Number(second) - Number(first) || byName
+    }
+    return (b.curve[minute - 1]?.p ?? -Infinity) - (a.curve[minute - 1]?.p ?? -Infinity) || byName
+  }
 }

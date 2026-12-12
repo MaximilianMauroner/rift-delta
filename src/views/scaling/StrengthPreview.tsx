@@ -2,7 +2,7 @@ import { ChevronDown } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { hashParam, useHashSync } from '../../browser/navigation'
 import { ScalingContentSkeleton } from '../../components/ui/loading'
-import type { StrengthData } from '../../browser/game-state/strength'
+import { championOrder, strengthStatus, type StrengthData } from '../../browser/game-state/strength'
 import type { Resource } from '../../browser/useResource'
 import { championsHashFor } from '../../browser/champions/navigation'
 import { GAME_ROLES, ROLE_LABELS, type GameRole } from '../../domains/game-state/artifacts'
@@ -30,7 +30,8 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
   const [hover, setHover] = useState<number>()
   const [query, setQuery] = useState('')
   const [held, setHeld] = useState(0)
-  const [order, setOrder] = useState('minute')
+  const [strengthOrder, setStrengthOrder] = useState('minute')
+  const [winOrder, setWinOrder] = useState('minute')
   const [ids, setIds] = useState(() => hashParam('picks')?.split(',').map(Number))
   const chart = useRef<HTMLElement>(null)
   const roster = useMemo(() => data.entries.filter(entry => entry.role === role)
@@ -58,16 +59,19 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
   const max = Math.max(...lines.flatMap(({ curve }) => curve.map(p => range
     ? Math.max(base - p.low, p.high - base) : Math.abs(p.p - base))))
   const limit = Math.max(2, Math.ceil(max / step)) * step
+  const validated = roster.filter(entry => entry.reliability?.validated === true).length
+  const order = win ? winOrder : !validated && strengthOrder === 'minute' ? 'name' : strengthOrder
   const visible = roster.filter(row => row.championName.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a, b) => order === 'games' ? b.matches - a.matches
-      : (b.curve[selected - 1]?.p ?? -Infinity) - (a.curve[selected - 1]?.p ?? -Infinity))
+    .sort(championOrder(win, order, selected))
   const choose = (slot: number, entry: typeof roster[number]) => {
     setIds(pair.map((row, i) => (i === slot ? entry : row === entry ? pair[slot] : row).championId))
     chart.current?.scrollIntoView({ block: 'nearest' })
   }
 
   return <>
-    <p className="scale-unit">{count(data.games)} games · {win ? 'Even game' : 'pp = percentage points'}</p>
+    <p className="scale-unit">{count(data.games)} games · {win ? 'Even game' : 'pp = percentage points'}
+      {!win && <span> · {validated ? `${validated} of ${roster.length} validated` : 'No validated curves yet'}</span>}
+    </p>
     <div className="scale-layout scale-discovery strength-layout">
       <section className="scale-explorer">
         <div className="scale-heading">
@@ -83,8 +87,10 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
         </div>
         <div className="scale-filters">
           <input type="search" aria-label="Filter champions" placeholder="Find a champion" value={query} onChange={e => setQuery(e.target.value)} />
-          <select aria-label="Sort champions" value={order} onChange={e => setOrder(e.target.value)}>
-            <option value="minute">Best at {selected}′</option><option value="games">Most games</option>
+          <select aria-label="Sort champions" value={order} onChange={e => (win ? setWinOrder : setStrengthOrder)(e.target.value)}>
+            {(win || validated > 0) && <option value="minute">Best at {selected}′</option>}
+            {!win && <option value="name">A–Z</option>}
+            <option value="games">Most games</option>
           </select>
         </div>
         <div className="scale-row scale-labels"><span>Champion</span><span>Curve</span><span>{current}′ {win ? 'win' : 'pp'}</span></div>
@@ -96,7 +102,8 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
             return <button key={entry.championId} className="scale-row" data-slot={slot} aria-pressed={slot >= 0}
               disabled={held === slot} onClick={() => choose(1 - held, entry)}>
               <span className="scale-identity"><Portrait entry={entry} patch={data.patch} />
-                <span><b>{entry.championName}</b><small>{count(entry.matches)} games</small></span>
+                <span><b>{entry.championName}</b><small>{count(entry.matches)} games</small>
+                  {!win && <small className="strength-status">{strengthStatus(entry)}</small>}</span>
               </span>
               <svg className="mini-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                 <path d="M0 50H100" stroke="var(--muted)" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
@@ -126,10 +133,11 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
                 <span><b>{entry.championName}<ChevronDown size={15} /></b><small>{ROLE_LABELS[role]}</small></span>
                 <select aria-label={i ? 'Second champion' : 'First champion'} value={entry.championId}
                   onChange={e => choose(i, roster.find(row => row.championId === Number(e.target.value))!)}>
-                  {roster.map(row => <option key={row.championId} value={row.championId}>{row.championName}</option>)}
+                  {roster.map(row => <option key={row.championId} value={row.championId}>{row.championName}{!win && ' · ' + strengthStatus(row)}</option>)}
                 </select>
               </label>
               <div className="scale-reading">
+                {!win && <small className="strength-status">{strengthStatus(entry)}</small>}
                 <strong>{sample ? format(sample.p) : '—'}</strong>
                 <small>{!sample ? 'No estimate' : range ? format(sample.low) + ' to ' + format(sample.high) : count(sample.running) + ' games'}</small>
               </div>
