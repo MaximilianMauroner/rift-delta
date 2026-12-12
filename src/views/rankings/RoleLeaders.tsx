@@ -16,7 +16,7 @@ type Stat = typeof priorities[Role][number]
 const labels = {
   csDiffAt15: 'CS @15', goldDiffAt15: 'Gold @15', xpDiffAt15: 'XP @15',
   damagePerMinute: 'Damage/min', csPerMinute: 'CS/min', wardsPlacedPerMinute: 'Wards/min',
-  wardsClearedPerMinute: 'Clears/min', killParticipation: 'Kill participation',
+  wardsClearedPerMinute: 'Ward clears/min', killParticipation: 'Kill participation',
 }
 const icons = {
   Top: 'M4 20V4h16l-4 4H8v8zM14 14h6v6h-6z',
@@ -52,7 +52,7 @@ export function RoleLeaders({ players, onSelect }: { players: CompactPlayer[]; o
     <h2>Leaders by role <small>20+ games</small></h2>
     {groups.map(({ role, cards }) => {
       const current = cards.find(card => active === role + card.stat)
-      return <section className="role-leader" key={role} aria-label={role}>
+      return <section className="role-leader" data-first-answer="players" key={role} aria-label={role}>
         <h3><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"><path d={icons[role]} /></svg>{role}</h3>
         <div className="leader-stats">{cards.map(({ stat, field, median, x }) => {
           const { player, value, games } = field[0]

@@ -123,7 +123,8 @@
 .leader-ranking button { width: 100%; grid-template-columns: 32px 1fr auto minmax(62px,15%); align-items: center; gap: 8px; }
 .leader-ranking strong { text-align: right; }
 @media (max-width: 1050px) {
-  .leader-field { display: none; }
+  .leader-field { position: static; justify-items: start; }
+  .leader-field svg { display: none; }
 }
 @media (max-width: 680px) {
   .role-leader { grid-template-columns: minmax(0,1fr); padding: 9px 5px 5px; }
@@ -137,3 +138,7 @@
   .leader-stats b [data-slot=team-mark] { width: 15px; height: 15px; }
 }
 .r8-players[data-profile-open=true] .role-leaders { display: none; }
+@media (min-width: 1051px) {
+  .leader-stats > button { padding-block: 7px; gap: 3px; }
+  .role-leaders { gap: 7px; }
+}
