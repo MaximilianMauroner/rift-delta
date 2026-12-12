@@ -126,9 +126,13 @@ test('the Rankings board follows its address after load: typed and linked addres
     assert.equal(dataRequests.filter((path) => path === '/data/ranking-summary.json').length, manifestRequestsBeforeReturn)
 
     const season = '/pro/rankings?scope=season:2026&eligibility=all&region=LEC'
+    // Both periods have the same ten teams. Wait for the new board before checking its rows.
+    const period = page.locator('#board-period-label')
+    assert.match(await period.textContent() ?? '', /All seasons/)
     await setAddress(season)
-    await expectBoard(page, 10, 'Euro', 'season loaded')
     await page.waitForFunction(() => performance.getEntriesByType('resource').some(entry => entry.name.includes('/scopes/season-2026.json')))
+    await period.filter({ hasNotText: 'All seasons' }).waitFor({ timeout: 5_000 })
+    await expectBoard(page, 10, 'Euro', 'season loaded')
     await setAddress('/pro/tournaments')
     await page.getByRole('heading', { name: 'Tournaments', exact: true }).waitFor()
     await setAddress(season)
@@ -212,7 +216,8 @@ test('the Rankings board follows its address after load: typed and linked addres
         observe() {}
       }
     })
-    dataRequests.length = 0
+    // The old document can still request history from its visible board until the reload commits.
+    page.once('framenavigated', () => { dataRequests.length = 0 })
     holdManifest = true
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.getByRole('heading', { name: 'Team rankings', exact: true }).waitFor()
