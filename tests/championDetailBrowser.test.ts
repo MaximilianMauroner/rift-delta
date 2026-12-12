@@ -81,6 +81,7 @@ test('champion detail caches only valid shards and blind picks render from the i
     const list = page.locator('.ch-table-scroll')
     assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth))
     await page.getByRole('button', { name: 'More stats' }).click()
+    assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth), 'More stats fits the phone')
     await page.getByRole('button', { name: 'Blind-pick risk' }).click()
     await page.getByRole('button', { name: 'More stats' }).click()
     await page.goto(url)

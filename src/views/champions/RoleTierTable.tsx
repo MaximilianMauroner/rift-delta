@@ -232,18 +232,18 @@ export function RoleTierTable({
                       </span>
                     </button>
                   </TableCell>
-                  <TableCell className="ch-num-cell ch-extra">
+                  <TableCell className="ch-num-cell ch-extra ch-risk" data-label="Blind-pick risk">
                     <BlindPickCell row={row} laneSpread={laneSpread} />
                   </TableCell>
                   <TableCell className="ch-wr-big ch-num-cell">{formatPct(row.winRate)}</TableCell>
                   <TableCell className="ch-col-bar">
                     <WhiskerTrack winRate={row.winRate} wilson95={row.wilson95} insufficient={!row.supported} plain={!expanded || !row.versusHalf?.verdict} />
                   </TableCell>
-                  <TableCell className="ch-num text-muted ch-bounds">{formatInterval(row.wilson95)}</TableCell>
-                  <TableCell className="ch-num-cell text-muted ch-extra">
+                  <TableCell className="ch-num text-muted ch-bounds" data-label="95% CI">{formatInterval(row.wilson95)}</TableCell>
+                  <TableCell className="ch-num-cell text-muted ch-extra" data-label="Lower 95%">
                     {row.wilson95 ? formatPct(row.wilson95[0]) : '—'}
                   </TableCell>
-                  <TableCell className="ch-num-cell font-semibold text-text ch-games">
+                  <TableCell className="ch-num-cell font-semibold text-text ch-games" data-label="Games">
                     {formatInt(row.distinctGames)}
                     {row.designEffect >= 1.05 ? (
                       <span className="ch-subline font-normal">
@@ -251,19 +251,19 @@ export function RoleTierTable({
                       </span>
                     ) : null}
                   </TableCell>
-                  <TableCell className="ch-num-cell ch-picks">
+                  <TableCell className="ch-num-cell ch-picks" data-label="Pick share">
                     <span>{formatPct(row.pickShare)}</span>
                     <span className="ch-subline" title="Picked in any role or banned">{formatPct(row.presence)} presence</span>
                     {row.banRate !== null ? <span className="ch-subline">{formatPct(row.banRate)} banned</span> : null}
                   </TableCell>
-                  <TableCell className="w-24 ch-mix">
+                  <TableCell className="w-24 ch-mix" data-label="Damage mix">
                     <DamageSplitBar
                       physicalShare={row.damage.physicalShare}
                       magicShare={row.damage.magicShare}
                       trueShare={row.damage.trueShare}
                     />
                   </TableCell>
-                  <TableCell className="ch-extra">
+                  <TableCell className="ch-extra" data-label="Against 50%">
                     <VerdictPlate verdict={tierVerdict(row)} words={RATE_WORDS} />
                   </TableCell>
                 </TableRow>
