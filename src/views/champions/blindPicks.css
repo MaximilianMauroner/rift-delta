@@ -15,7 +15,6 @@
   border-radius: 18px;
   gap: 16px;
 }
-.blind-highlights button:last-child { --tone: var(--second); }
 .blind-highlights button:hover { border-color: var(--tone); }
 .blind-highlights .ch-avatar { width: clamp(64px, 7cqw, 96px); height: auto; aspect-ratio: 1; border-radius: 16px; }
 .blind-highlights :is(b, small), .blind-line small { display: block; }
