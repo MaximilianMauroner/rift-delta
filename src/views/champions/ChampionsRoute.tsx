@@ -5,7 +5,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { navigateChampions, readChampionsRouteState, type ChampionsRouteState } from '../../browser/champions/navigation'
 import { useChampionPeriod } from './ChampionPeriod'
 import { CurrentChampionsIndex, useChampionDetail } from '../../browser/champions/useChampionsData'
-import { backToOpener, readMode, readScope, subscribeToAddress } from '../../browser/navigation'
+import { backToOpener, readMode, readScope, subscribeToAddress, subscribeToVisits } from '../../browser/navigation'
 import { HeadToHeadSkeleton, SectionHead, StatePlate } from '../../components/matchday'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { Button } from '../../components/ui/button'
@@ -163,9 +163,10 @@ function ChampionsSkeleton() {
   )
 }
 
-export function ChampionsRoute({ visit }: { visit: number }) {
+export function ChampionsRoute() {
   const scope = readScope() ?? currentSeasonScope()
   const { state: indexState, retry, controls, unavailable, rolling } = useChampionPeriod()
+  const [visit, setVisit] = useState(0)
   const [routeState, setRouteState] = useState<ChampionsRouteState>(readChampionsRouteState)
 
   useEffect(() => {
@@ -174,7 +175,12 @@ export function ChampionsRoute({ visit }: { visit: number }) {
         setRouteState(readChampionsRouteState())
       }
     }
-    return subscribeToAddress(sync)
+    const unsubscribe = subscribeToAddress(sync)
+    const reset = subscribeToVisits(() => setVisit(n => n + 1))
+    return () => {
+      unsubscribe()
+      reset()
+    }
   }, [])
 
   function selectRole(role: Role) {
