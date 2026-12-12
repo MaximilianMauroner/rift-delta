@@ -62,15 +62,16 @@ test('line charts share one hover model', { timeout: 90_000 }, async (t) => {
       await page.keyboard.press('ArrowRight')
       await details.getByText('Row 2026-06-30: Alpha 1600', { exact: true }).waitFor()
     })
-    await t.test('Tab focus draws a 2px ring on the chart surface', async () => {
+    await t.test('Tab focus draws the workspace outline on the chart surface', async () => {
       await page.reload()
       await chart.locator('.recharts-xAxis-tick-labels text').last().waitFor()
       await page.keyboard.press('Tab')
       const ring = await chart.evaluate((svg) => {
         const style = getComputedStyle(svg)
-        return { focused: document.activeElement === svg, style: style.outlineStyle, width: style.outlineWidth }
+        return { focused: document.activeElement === svg, style: style.outlineStyle, width: style.outlineWidth,
+          offset: style.outlineOffset, color: style.outlineColor }
       })
-      assert.deepEqual(ring, { focused: true, style: 'solid', width: '2px' })
+      assert.deepEqual(ring, { focused: true, style: 'solid', width: '1px', offset: '2px', color: 'rgb(141, 190, 255)' })
     })
 
     await t.test('a horizontal touch scrub shows the tooltip and moves the details', async () => {

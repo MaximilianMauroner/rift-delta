@@ -2,13 +2,16 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { resolve, join } from 'node:path'
 import { once } from 'node:events'
 import { chromium, type Page } from 'playwright-core'
 import { ensureReferencePublicData, referencePublicDataDir } from '../../scripts/reference-public-data.mjs'
+import { analyzeChampions } from '../../src/domains/champions/analyze.ts'
+import { demoDataset } from '../champions/demo.ts'
+import { buildPublishedArtifacts } from '../champions/publish.ts'
 
 await ensureReferencePublicData()
 const portServer = createServer()
@@ -21,13 +24,21 @@ await new Promise<void>((done) => portServer.close(() => done()))
 const base = `http://127.0.0.1:${port}`
 const password = randomUUID()
 const scratch = await mkdtemp(join(tmpdir(), 'rift-delta-smoke-'))
+const data = join(scratch, 'data')
+await cp(referencePublicDataDir, data, { recursive: true })
+const { index } = buildPublishedArtifacts({
+  analysis: analyzeChampions(demoDataset), champions: {}, caveat: 'Synthetic example.',
+  samplingFrame: null, minRoleGames: 2, validation: null,
+})
+await mkdir(join(data, 'champions'), { recursive: true })
+await writeFile(join(data, 'champions/index.json'), JSON.stringify(index))
 await mkdir(join(scratch, 'tournament-data'))
 await writeFile(join(scratch, 'tournament-data/feed.json'), JSON.stringify({ version: 1, source: 'leaguepedia-cargo', dataMode: 'synthetic-fixture', events: [], coverage: { complete: true, warnings: [] } }))
 const child = spawn(process.execPath, ['scripts/railway-server.mjs'], {
   env: {
     PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test',
     PORT: String(port), HOST: '127.0.0.1', RAILWAY_DIST_DIR: resolve('dist'),
-    RANKING_PUBLIC_DATA_DIR: referencePublicDataDir,
+    RANKING_PUBLIC_DATA_DIR: data,
     TOURNAMENT_PUBLIC_DATA_DIR: join(scratch, 'tournament-data'),
     PROTOTYPE_ACCESS_PASSWORD: password, PROTOTYPE_SESSION_SECRET: randomUUID(),
   },
@@ -89,13 +100,14 @@ try {
   await page.getByLabel('Access password', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Enter', exact: true }).click()
   await page.waitForURL(`${base}/coach/champions`)
-  await page.getByRole('heading', { name: 'Champion evidence' }).waitFor()
+  await page.getByRole('heading', { name: 'Champion stats', exact: true }).waitFor()
   assert.equal(await page.locator('a[href="/lab"]').count(), 0)
   await mkdir('.agents/artifacts/rift-delta', { recursive: true })
   await page.screenshot({ path: '.agents/artifacts/rift-delta/champions.png', fullPage: true })
   await page.getByRole('link', { name: 'Pro', exact: true }).click()
-  await page.getByRole('heading', { name: 'Team Power Index', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Team rankings', exact: true }).waitFor()
   await page.locator('table tbody tr').first().waitFor()
+  await page.locator('[data-slot="chart"]').first().waitFor()
   const search = page.getByPlaceholder('Find a team')
   await search.fill('T1')
   await page.waitForURL(/T1/)
