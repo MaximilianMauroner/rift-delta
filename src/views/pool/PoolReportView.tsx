@@ -1,3 +1,4 @@
+import { shortDate } from '../../components/periodFormat'
 import { regionLabel } from '../../domains/champions/personal'
 import { ChampionAvatar } from '../champions/ChampionAvatar'
 import { AlertTriangle, Info } from 'lucide-react'
@@ -52,7 +53,7 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
           {queue !== 'Solo' && <>{flex} Flex · </>}
           {report.personal.distinctGames > 0 && <>{formatPct(report.personal.winRate)} win rate · </>}Details
         </summary>
-        <p className="pool-footnote">Last {history.requestedGames} ranked games · Loaded {formatDateTime(report.fetchedAt)}</p>
+        <p className="pool-footnote">Requested up to {history.requestedGames} ranked games · Loaded {formatDateTime(report.fetchedAt)}</p>
         <PanelBody className="pool-summary">
           {report.personal.distinctGames === 0 ? (
             <p className="text-sm text-muted">No eligible ranked games on {regionLabel(report.account.platform)} for this account in the requested range.</p>
@@ -75,6 +76,39 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
         </PanelBody>
       </details>
 
+      <nav className="pool-jumps" aria-label="Personal results">
+        <a href="#played">Champions played</a>
+        <a href="#recent">Recent matches</a>
+      </nav>
+      <div className="pool-history-columns">
+        <section id="played" aria-label="Champions played">
+          {report.roles.map(role => (
+            <div className="pool-block" key={role.role}>
+              <div className="pool-role-heading">
+                <h2>{ROLE_LABELS[role.role]} champions</h2>
+                <span>{role.personal.wins}W · {role.personal.distinctGames - role.personal.wins}L</span>
+              </div>
+              <Table className="pool-table pool-personal">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Champion</TableHead>
+                    <TableHead>Your win rate</TableHead>
+                    <TableHead className="text-right">Games</TableHead>
+                    <TableHead className="text-right">Last played</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {role.personal.champions.map((result) => (
+                    <PersonalRow key={result.championId} result={result} inPool={role.pool.some(pick => pick.championId === result.championId)} champion={champion} patch={patch} fetchedAt={history.fetchedAt} />
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          ))}
+          {!report.roles.length && <p>No roles recorded for these matches.</p>}
+        </section>
+        <RecentMatches history={history} champion={champion} patch={patch} />
+      </div>
       {queue !== 'Solo' && <p className="pool-footnote">Population reference · Solo only</p>}
       {failure ? <p className="pool-callout" data-tone="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />{failure}</p> : null}
       {loadingEvidence && report.roles.every((role) => role.evidence === null) ? <LoadingState presentation="page" layout="board" label="Loading population evidence" /> : null}
@@ -101,6 +135,29 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
 
 type ChampionLookup = (id: number) => ReturnType<typeof championCatalogEntry>
 
+function RecentMatches({ history, champion, patch }: { history: PersonalHistory; champion: ChampionLookup; patch: string }) {
+  const [limit, setLimit] = useState(8)
+  return <section id="recent" aria-labelledby="recent-title">
+    <div className="pool-role-heading">
+      <h2 id="recent-title">Recent matches</h2>
+      <span>{history.matches.length} {history.matches.length === 1 ? 'game' : 'games'}</span>
+    </div>
+    <ul className="pool-matches">
+      {history.matches.slice(0, limit).map(match => {
+        const self = match.participants[match.selfIndex]
+        const entry = champion(self.championId)
+        return <li key={match.matchId}>
+          <ChampionAvatar champion={entry} patch={patch} />
+          <span><b>{entry.name}</b><small>{self.role ? ROLE_LABELS[self.role] + ' · ' : ''}{match.queueId === 440 ? 'Flex' : 'Solo'}</small></span>
+          <strong data-win={self.won}>{self.won ? 'Win' : 'Loss'}</strong>
+          <span><time dateTime={match.startedAt}>{shortDate(match.startedAt)}</time><small>Patch {match.patch}</small></span>
+        </li>
+      })}
+    </ul>
+    {history.matches.length > limit && <Button variant="outline" onClick={() => setLimit(n => n + 10)}>Show more matches</Button>}
+  </section>
+}
+
 function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidence, onToggleStated }: {
   role: RolePoolReport
   report: PoolReport
@@ -116,28 +173,7 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
   return (
     <Panel>
       <PanelBody className="pool-role">
-        <div className="pool-block">
-          <div className="pool-role-heading">
-            <h2>{label} champions</h2>
-            <span>{role.personal.wins}W · {role.personal.distinctGames - role.personal.wins}L</span>
-          </div>
-          <Table className="pool-table pool-personal">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Champion</TableHead>
-                <TableHead>Your win rate</TableHead>
-                <TableHead className="text-right">Games</TableHead>
-                <TableHead className="text-right">Last played</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {role.personal.champions.map((result) => (
-                <PersonalRow key={result.championId} result={result} inPool={poolIds.has(result.championId)} champion={champion} patch={patch} fetchedAt={report.fetchedAt} />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-
+        <h2 className="pool-evidence-title">{label} · Solo queue comparison</h2>
         {role.evidence === null ? (
           loadingEvidence ? <p className="pool-footnote">Loading matchup evidence…</p> : null
         ) : (

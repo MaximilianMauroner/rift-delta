@@ -12,7 +12,7 @@ import { Select } from '../../components/ui/select'
 import { PLATFORMS, POOL_QUEUES, regionName, formatRiotId, isPlatform, parseRiotId, type Platform } from '../../domains/champions/personal'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
-import { PoolReportView } from './PoolReportView'
+import { PoolHistory } from './PoolHistory'
 import { usePoolLookup, type LookupState } from './usePoolLookup'
 import { GAME_COUNTS, readDraft, remember, type PoolDraft } from './storage'
 import '../champions/champions.css'
@@ -40,7 +40,10 @@ export function PoolRoute() {
           <div className="pool-page" data-loaded={state.status === 'ready'}>
             <details className="pool-switch" open={state.status !== 'ready'}>
               <summary hidden={state.status !== 'ready'}>
-                {state.status === 'ready' && <>{formatRiotId(state.history.account)} · {regionName(state.history.account.platform)} · {state.saved ? age(state.history.fetchedAt) : 'Not saved'}</>}
+                {state.status === 'ready' && <div>
+                  <strong>{formatRiotId(state.history.account)}</strong>
+                  <small>{regionName(state.history.account.platform)} · {state.saved ? 'Updated ' + age(state.history.fetchedAt).toLowerCase() : 'Not saved'}</small>
+                </div>}
                 <span>Switch</span>
               </summary>
               <LookupForm state={state} onSubmit={lookup} />
@@ -49,7 +52,7 @@ export function PoolRoute() {
             {import.meta.env.DEV && <LookupStatus state={state} />}
             {state.status !== 'ready' ? null
               : indexState.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading population evidence" />
-              : indexState.status === 'ready' ? <PoolReportView key={`${state.history.account.gameName}#${state.history.account.tagLine}:${state.history.fetchedAt}`} history={state.history} index={indexState.data} />
+              : indexState.status === 'ready' ? <PoolHistory key={`${state.history.account.gameName}#${state.history.account.tagLine}:${state.history.fetchedAt}`} history={state.history} index={indexState.data} />
               : (
                 <Panel>
                   <DataState
@@ -184,9 +187,9 @@ function LookupForm({ state, onSubmit }: { state: LookupState; onSubmit: (input:
             </div>
           </fieldset>
           <label className="pool-field">
-            <span>Games</span>
+            <span>Load up to</span>
             <Select value={games} onChange={(event) => update({ games: Number(event.target.value) })}>
-              {GAME_COUNTS.map((value) => <option key={value} value={value}>Last {value}</option>)}
+              {GAME_COUNTS.map((value) => <option key={value} value={value}>{value} games</option>)}
             </Select>
           </label>
           <Button type="submit" value="lookup" disabled={running}><Search aria-hidden="true" />{running ? 'Loading…' : 'Load games'}</Button></>}
