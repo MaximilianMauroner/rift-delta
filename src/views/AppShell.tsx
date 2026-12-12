@@ -202,6 +202,7 @@ export function AppNavigation({
     <>
       <header className={section === 'login' ? 'login-header' : 'site-rail'} data-section={section} data-collapsed={collapsed}>
         <nav className="rail-profiles" aria-label="Sections">
+          {import.meta.env.DEV && currentQuery().has('sheet') && <i className="hidden workspace-thumb" aria-hidden="true" />}
           <a href={home} aria-label="Pro" title="Pro" aria-current={section === 'esports' ? 'true' : undefined}>
             <Trophy aria-hidden="true" /><span>Pro</span>
           </a>

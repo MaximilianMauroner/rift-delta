@@ -74,6 +74,10 @@ export function writeAddress(href: string, method: 'navigate' | 'push' | 'replac
     window.location.assign(href)
     return
   }
+  commitAddress(href, method, mode)
+}
+
+function commitAddress(href: string, method: 'navigate' | 'push' | 'replace', mode: AppMode) {
   if (method === 'replace') {
     if (href === currentAddress()) return
     window.history.replaceState(window.history.state, '', href)
@@ -93,17 +97,52 @@ export function installNavigation() {
     const query = path === '/' ? currentSearch() : ''
     window.history.replaceState(null, '', routes.rankings + query)
   }
+  const preview = import.meta.env?.DEV && ['slide', 'lift', 'stack'].includes(currentQuery().get('sheet') ?? '')
+    ? import('./workspacePreview') : undefined
+  let intent = 0
+  const cancelPreview = () => {
+    intent++
+    void preview?.then(module => module.cancelPreview())
+  }
+  if (preview) window.addEventListener('popstate', cancelPreview)
   const onClick = (event: MouseEvent) => {
     if (event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
     const a = event.target instanceof Element ? event.target.closest('a') : null
     if (!a || a.target || a.hasAttribute('download') || a.origin !== window.location.origin || a.hash) return
-    if (!modeForPath(a.pathname) || isCoachPath(a.pathname) !== isCoachPath(currentPath())) return
+    const mode = modeForPath(a.pathname)
+    if (!mode) return
+    const crossWorkspace = isCoachPath(a.pathname) !== isCoachPath(currentPath())
+    const sheet = currentQuery().get('sheet')
+    if (preview && sheet && a.closest('.rail-profiles')) {
+      event.preventDefault()
+      const request = ++intent
+      const coach = isCoachPath(a.pathname)
+      const params = new URLSearchParams(a.search)
+      params.set('sheet', sheet)
+      const href = routeHref(mode, params)
+      void preview.then(async module => {
+        // A reversal must not expose the loading shell behind the current snapshot.
+        await document.activeViewTransition?.updateCallbackDone
+        if (request !== intent) return
+        if (coach === isCoachPath(currentPath())) return module.cancelPreview()
+        await module.showWorkspace(href, sheet, coach, () => commitAddress(href, 'navigate', mode))
+      }).catch(() => {
+        if (request === intent) window.location.assign(href)
+      })
+      return
+    }
+    if (crossWorkspace) return
+    cancelPreview()
     event.preventDefault()
     const href = a.pathname + a.search
     if (href !== currentAddress()) writeAddress(href, 'navigate')
   }
   document.addEventListener('click', onClick)
-  return () => document.removeEventListener('click', onClick)
+  return () => {
+    document.removeEventListener('click', onClick)
+    if (preview) window.removeEventListener('popstate', cancelPreview)
+    cancelPreview()
+  }
 }
 
 export function useQuerySync(route: AppMode, params: Record<string, string | undefined>) {

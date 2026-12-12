@@ -6,6 +6,7 @@ import {
 } from '../../domains/champions/published'
 
 const details = new WeakMap<PublishedChampionsIndex, Map<number, PublishedChampionDetail>>()
+let previewIndex: { url: string; until: number; index: PublishedChampionsIndex } | undefined
 
 async function fetchJson(url: string, signal: AbortSignal) {
   const response = await fetch(url, { signal, headers: { accept: 'application/json' } })
@@ -16,7 +17,11 @@ async function fetchJson(url: string, signal: AbortSignal) {
 }
 
 export async function loadChampionsIndex(signal: AbortSignal, url = '/data/champions/index.json') {
-  return parsePublishedChampionsIndex(await fetchJson(url, signal))
+  const switching = import.meta.env?.DEV && document.documentElement.dataset.sheet
+  if (switching && previewIndex?.url === url && previewIndex.until > Date.now()) return previewIndex.index
+  const index = parsePublishedChampionsIndex(await fetchJson(url, signal))
+  if (switching) previewIndex = { url, index, until: Date.now() + 60_000 }
+  return index
 }
 
 export function cachedChampionDetail(index: PublishedChampionsIndex, championId: number) {

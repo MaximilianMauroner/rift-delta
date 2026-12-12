@@ -264,14 +264,20 @@ export function TeamsView({
       return () => window.clearTimeout(handle)
     }
 
+    let active = true
     const observer = new IntersectionObserverCtor((entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return
-      setHistoryRequested(true)
       observer.disconnect()
+      const transition = document.activeViewTransition
+      if (transition) void transition.finished.then(() => { if (active) setHistoryRequested(true) })
+      else setHistoryRequested(true)
     }, { rootMargin: '420px 0px' })
 
     observer.observe(panel)
-    return () => observer.disconnect()
+    return () => {
+      active = false
+      observer.disconnect()
+    }
   }, [exactTournamentId, onRequestTeamHistory])
 
   const pickedFocusTeams = useMemo(
