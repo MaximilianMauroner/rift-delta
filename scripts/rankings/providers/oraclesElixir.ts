@@ -172,12 +172,12 @@ function normalizeGame(
     teamBKills: numberValue(red, 'kills') || numberValue(red, 'teamkills') || 0,
     teamAGold: numberValue(blue, 'totalgold') || numberValue(blue, 'earnedgold') || 0,
     teamBGold: numberValue(red, 'totalgold') || numberValue(red, 'earnedgold') || 0,
-    teamATowers: numberValue(blue, 'towers'),
-    teamBTowers: numberValue(red, 'towers'),
-    teamADragons: numberValue(blue, 'dragons'),
-    teamBDragons: numberValue(red, 'dragons'),
-    teamABarons: numberValue(blue, 'barons'),
-    teamBBarons: numberValue(red, 'barons'),
+    teamATowers: optionalNumberValue(blue, 'towers'),
+    teamBTowers: optionalNumberValue(red, 'towers'),
+    teamADragons: optionalNumberValue(blue, 'dragons'),
+    teamBDragons: optionalNumberValue(red, 'dragons'),
+    teamABarons: optionalNumberValue(blue, 'barons'),
+    teamBBarons: optionalNumberValue(red, 'barons'),
     gameLengthSeconds: duration,
   }
 }

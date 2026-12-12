@@ -6,7 +6,7 @@ import type { buildEvaluationData } from './rankingEvaluationData.ts'
 
 const horizons = [30, 120]
 const signals = ['surprise', 'gold', 'kills', 'early']
-const columns = ['current', 'eloGap', 'glickoGap', 'teamGap', 'curvature', 'uncertainty',
+export const residualColumns = ['current', 'eloGap', 'glickoGap', 'teamGap', 'curvature', 'uncertainty',
   ...horizons.flatMap(days => signals.map(name => `${name}${days}`))]
 const chronological = (a: EvaluationRow, b: EvaluationRow) => compareCodeUnits(a.date, b.date) || compareCodeUnits(a.id, b.id)
 const logit = (p: number) => Math.log(p / (1 - p))
@@ -63,7 +63,7 @@ export function residualFeatures(matches: MatchRecord[], predictions: PregamePre
       const z = logit(row.probability)
       const values = [z, ...controls.map(c => c.get(row.id)! - z), z * Math.abs(z), z * forecast.uncertaintyPenalty,
         ...a.map((value, i) => value - b[i])]
-      if (values.length !== columns.length || !values.every(Number.isFinite)) throw new Error('Invalid feature vector')
+      if (values.length !== residualColumns.length || !values.every(Number.isFinite)) throw new Error('Invalid feature vector')
       x.set(row.id, values)
     }
     for (const row of rows) {
@@ -86,7 +86,7 @@ export function residualFeatures(matches: MatchRecord[], predictions: PregamePre
 }
 
 export function developmentPayload(rows: EvaluationRow[], features: Map<string, number[]>,
-  boundaries: { fitThrough: string; validateThrough: string }[]) {
+  boundaries: { fitThrough: string; validateThrough: string }[], extraColumns: string[] = []) {
   const dev = rows.filter(r => r.date >= '2025-01-01' && r.date < '2026-01-01')
     .sort(chronological)
   const indexes = new Map(dev.map((r, i) => [r.id, i]))
@@ -95,10 +95,11 @@ export function developmentPayload(rows: EvaluationRow[], features: Map<string, 
     const { fit, validation } = chronologicalCohorts(dev, fitThrough, validateThrough)
     return { fit: fit.map(index), validation: validation.map(index) }
   })
+  const names = [...residualColumns, ...extraColumns]
   const x = dev.map(row => features.get(row.id)!)
   const y = dev.map(row => row.actual)
-  if (x.some(v => v.length !== columns.length || !v.every(Number.isFinite)) || y.some(v => v !== 0 && v !== 1)) {
+  if (x.some(v => v.length !== names.length || !v.every(Number.isFinite)) || y.some(v => v !== 0 && v !== 1)) {
     throw new Error('Expected only finite numeric development data')
   }
-  return { columns, x, y, folds }
+  return { columns: names, x, y, folds }
 }
