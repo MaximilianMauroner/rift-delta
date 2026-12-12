@@ -48,7 +48,7 @@ export function RegionPowerHistory({
         />
       ) : null}
       <p className="px-4 pb-1 text-xs text-muted min-[1000px]:pt-3 min-[1000px]:pl-0 min-[1000px]:leading-relaxed">
-        Current teams · Unadjusted Power
+        Current teams, not eligibility on each past date. Days without updates keep the last published value.
         {withoutHistory.length > 0 ? ` No rated history in this scope for ${withoutHistory.join(', ')}.` : null}
       </p>
     </div>
