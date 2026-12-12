@@ -94,6 +94,9 @@ function recordGame(match: MatchRecord, day: number, forecast: PregamePrediction
 }
 
 function completionDay(game: MatchRecord) {
+  if (!game.gameCompletedAtUtc && !(game.datetimeUtc && game.gameLengthSeconds && game.gameLengthSeconds > 0)) {
+    return undefined
+  }
   const start = Date.parse(game.datetimeUtc ?? game.date)
   const end = game.gameCompletedAtUtc ? Date.parse(game.gameCompletedAtUtc) : start + (game.gameLengthSeconds ?? 0) * 1000
   if (!Number.isFinite(end)) throw new Error(`Invalid completion for ${game.id}`)
@@ -107,8 +110,9 @@ export function neuralHistory(matches: MatchRecord[], predictions: PregamePredic
     const start = Math.min(...series.games.map(game => utcDay(game.date)))
     for (const game of series.games) starts.set(game.id, start)
     if (series.state !== 'completed') return []
-    const day = Math.max(...series.games.map(completionDay))
-    return [{ day, games: series.games }]
+    const days = series.games.map(completionDay)
+    if (!days.every((day): day is number => day !== undefined)) return []
+    return [{ day: Math.max(...days), games: series.games }]
   }).sort((a, b) => a.day - b.day)
 
   const teams = new Map<string, TeamGame[]>()

@@ -2028,3 +2028,16 @@ test('Leaguepedia imports keep five scoreboard picks and drop lists that cannot 
   assert.equal(short?.teamAPicks, undefined)
   assert.deepEqual(short?.teamBPicks, ['Rumble', 'Skarner', 'Ryze', 'Ezreal', 'Seraphine'])
 })
+
+test('Oracle team objectives distinguish missing counts from observed zeros', () => {
+  const csv = [
+    'gameid,date,year,league,position,side,teamname,result,towers,dragons,barons',
+    'game,2026-07-26,2026,LCK,team,Blue,T1,1,9,3,1',
+    'game,2026-07-26,2026,LCK,team,Red,Gen.G,0,0,,',
+  ].join('\n')
+  const [match] = importOraclesElixirCsv(csv).matches
+  assert.equal(match.teamADragons, 3)
+  assert.equal(match.teamBTowers, 0)
+  assert.equal(match.teamBDragons, undefined)
+  assert.equal(match.teamBBarons, undefined)
+})

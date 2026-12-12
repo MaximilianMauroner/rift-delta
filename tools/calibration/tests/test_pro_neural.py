@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pro_neural import experiment, predict
+from pro_neural import LINEUP, OBJECTIVES, PREFIX, experiment, predict
 from pro_residuals import fit, metrics, sigmoid
 
 
@@ -79,6 +79,30 @@ class ProNeuralTest(unittest.TestCase):
             predict(lock, x, columns[::-1])
         with self.assertRaisesRegex(ValueError, 'matrix'):
             predict(lock, x[:, :-1], columns)
+
+    def test_focused_search_preserves_the_anchor_and_rejects_reordered_features(self):
+        data = fixture()
+        with self.assertRaisesRegex(ValueError, 'enriched'):
+            experiment(self.payload, focused=True)
+        data['columns'] = PREFIX + OBJECTIVES + LINEUP
+        rng = np.random.default_rng(42)
+        data['x'] = rng.normal(size=(len(data['y']), len(data['columns']))).tolist()
+        result = experiment(json.dumps(data).encode(), focused=True)
+        self.assertEqual(len(result['trials']), 10)
+        lock = result['lock']
+        self.assertEqual(lock['config']['anchor'], 'dual')
+        self.assertTrue(all(v == 0 for v in lock['anchor'][len(PREFIX):]))
+        shrink = lock['config']['shrink']
+        lock['config']['shrink'] = 1.
+        with self.assertRaisesRegex(ValueError, 'configuration'):
+            predict(lock, data['x'], data['columns'])
+        lock['config']['shrink'] = shrink
+        lock['members'].pop()
+        with self.assertRaisesRegex(ValueError, 'seeds'):
+            predict(lock, data['x'], data['columns'])
+        data['columns'][-2:] = reversed(data['columns'][-2:])
+        with self.assertRaisesRegex(ValueError, 'enriched'):
+            experiment(json.dumps(data).encode(), focused=True)
 
     def test_every_seed_complements_reversed_rows_on_the_original_export(self):
         data = fixture()

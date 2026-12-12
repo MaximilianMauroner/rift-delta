@@ -7,7 +7,7 @@ import { buildEvaluationData } from '../tools/calibration/lib/rankingEvaluationD
 import { game, profiles, roster } from './seriesPassFixtures.ts'
 
 function played(id: string, date: string, overrides: Partial<MatchRecord> = {}) {
-  const match = game(id, { date, datetimeUtc: `${date}T12:00:00Z`, teamATowers: 9, teamBTowers: 3,
+  const match = game(id, { date, datetimeUtc: `${date}T12:00:00Z`, gameLengthSeconds: 1800, teamATowers: 9, teamBTowers: 3,
     teamADragons: 3, teamBDragons: 1, teamABarons: 1, teamBBarons: 0, ...overrides })
   for (const [players, sign] of [[match.teamARoster, 1], [match.teamBRoster, -1]] as const) {
     if (!players) continue
@@ -103,4 +103,11 @@ test('only historical forecasts with prior-day evidence can adjust objective sha
   const contaminated = predictions.map(p => ({ ...p, dataCutoff: p.date }))
   assert.throws(() => neuralHistory([prior, target], contaminated, rows), /cutoff/)
   assert.doesNotThrow(() => neuralHistory([prior], contaminated, rows.filter(row => row.id === prior.id)))
+})
+
+test('a series without a known end never contributes to neural history', () => {
+  for (const missing of [{ datetimeUtc: undefined }, { gameLengthSeconds: undefined }]) {
+    const { x } = replay([{ ...prior, ...missing }, target])
+    assert.ok(x.get(target.id)!.every(value => value === 0))
+  }
 })
