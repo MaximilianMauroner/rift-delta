@@ -114,7 +114,7 @@
 .pool-switch[open] summary:not([hidden]) { margin-bottom: 10px; }
 .pool-account summary { cursor: pointer; color: var(--muted); font-size: var(--type-sm); padding: 5px 0; }
 .pool-role-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
-.pool-role-heading h2 { font-size: var(--type-lg); font-weight: 650; }
+.pool-role-heading :is(h2,h3) { font-size: var(--type-lg); font-weight: 650; }
 .pool-role-heading span { font-size: var(--type-sm); color: var(--muted); }
 .pool-page[data-loaded="true"] .pool-role { gap: 18px; padding: 6px 0; }
 .pool-personal tbody tr { background: var(--raised); }
@@ -283,78 +283,59 @@
 }
 
 .pool-opponents {
+  container: matchups / inline-size;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.pool-opponent,
-.pool-gap {
-  display: grid;
-  align-content: start;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  padding: 12px 14px;
-  background: var(--ground);
+  font-variant-numeric: tabular-nums;
 }
-
-.pool-opponent[data-status="unknown"] {
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--line);
+.pool-columns {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) repeat(var(--picks), minmax(0, 1fr)) 242px;
+  gap: 5px;
+  align-items: stretch;
 }
-
-.pool-opponent:has(button[aria-pressed="true"]) {
-  box-shadow: inset 0 0 0 2px var(--focus);
-}
-
-.pool-opponent-actions {
+.pool-head { color: var(--muted); font-size: var(--type-sm); }
+.pool-head > span, .pool-against {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
 }
-
-/* An unclear card leads with its best answer. The lean is plain muted text, quieter than any status plate. */
-.pool-lead {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
+.pool-head > span:first-child, .pool-against { justify-content: flex-start; }
+.pool-against { font-size: var(--type-sm); font-weight: 600; }
+.pool-against small, .pool-cell small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.pool-cell {
+  min-height: 46px;
+  background: var(--raised);
+  border-radius: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  overflow-wrap: anywhere;
 }
-
-.pool-lead-line {
+.pool-cell:hover { background: var(--active); }
+.pool-cell[aria-expanded="true"] { box-shadow: inset 0 0 0 2px var(--curve); }
+.pool-opponent-actions, .pool-evidence {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-inline: 8px;
 }
-
-.pool-lead-value {
-  color: var(--text);
-  font-size: var(--type-base);
-  font-weight: 700;
-}
-
-.pool-lead-interval,
-.pool-lead-who {
-  color: var(--muted);
-  font-size: var(--type-xs);
-}
-
-.pool-lean {
-  color: var(--muted);
-  font-size: var(--type-xs);
-  font-style: italic;
-  font-weight: 400;
-}
-
-.pool-opponent-evidence {
-  display: grid;
-  gap: 2px;
-  color: var(--muted);
-  font-size: var(--type-sm);
+.pool-evidence { margin-block: 5px; background: var(--ground); padding: 12px; border-radius: 12px; font-size: var(--type-sm); }
+.pool-opponents[data-wrap="true"] .pool-head { display: none; }
+.pool-opponents[data-wrap="true"] .pool-columns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pool-opponents[data-wrap="true"] :is(.pool-against,.pool-opponent-actions) { grid-column: 1 / -1; }
+.pool-gap { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px 14px; background: var(--ground); }
+@container matchups (max-width: 740px) {
+  .pool-columns { grid-template-columns: minmax(0, 1.15fr) repeat(var(--picks), minmax(0, 1fr)); gap: 4px; }
+  .pool-head > span, .pool-against { flex-direction: column; justify-content: center; gap: 3px; font-size: 12px; text-align: center; }
+  .pool-cell { font-size: 13px; }
+  .pool-opponent-actions { grid-column: 1 / -1; padding-inline: 0; }
+  .pool-opponent-actions .pool-status { font-size: 11px; }
+  .pool-opponent { padding-bottom: 5px; }
 }
 
 .pool-status {

@@ -135,13 +135,26 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
         ) : (
           <>
             <div className="pool-block">
-              <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Common {label.toLowerCase()} opponents</h3>
-              <p className="pool-footnote">Top {role.commonOpponents.length} by pick rate</p>
-              <ul className="pool-opponents">
-                {role.commonOpponents.map((opponent) => (
-                  <OpponentCard key={opponent.championId} opponent={opponent} champion={champion} patch={patch} minCellGames={report.population.minCellGames} stated={stated.has(opponent.championId)} onToggleStated={() => onToggleStated(opponent.championId)} />
+              <div className="pool-role-heading">
+                <h3>How the picks match up</h3>
+                <span>Population · vs baseline (pp)</span>
+              </div>
+              <div className="pool-opponents" data-wrap={poolIds.size > 3} style={{ '--picks': Math.min(3, poolIds.size) } as React.CSSProperties}>
+                <div className="pool-columns pool-head">
+                  <span>Against</span>
+                  {role.pool.map(({ championId }) => (
+                    <span key={championId}>
+                      <ChampionAvatar champion={champion(championId)} patch={patch} size="sm" />
+                      {champion(championId).name}
+                    </span>
+                  ))}
+                </div>
+                {role.commonOpponents.map(opponent => (
+                  <OpponentRow key={opponent.championId} opponent={opponent} picks={role.pool} champion={champion} patch={patch}
+                    minCellGames={report.population.minCellGames} stated={stated.has(opponent.championId)}
+                    onToggleStated={() => onToggleStated(opponent.championId)} />
                 ))}
-              </ul>
+              </div>
             </div>
             <div className="pool-block">
               <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Candidates for the gaps</h3>
@@ -246,59 +259,60 @@ function PopulationRow({ championId, population, laneSpread, champion, patch }: 
   )
 }
 
-function OpponentCard({ opponent, champion, patch, minCellGames, stated, onToggleStated }: {
+function matchupPoints(value: number) {
+  return Math.abs(value) < .0005 ? '0.0 pp' : formatSignedPp(value)
+}
+
+function OpponentRow({ opponent, picks, champion, patch, minCellGames, stated, onToggleStated }: {
   opponent: CommonOpponent
+  picks: RolePoolReport['pool']
   champion: ChampionLookup
   patch: string
   minCellGames: number
   stated: boolean
   onToggleStated: () => void
 }) {
+  const [selected, setSelected] = useState<number>()
   const entry = champion(opponent.championId)
-  // Cells arrive sorted: the best answer by the coverage rule first, then thin cells by games.
-  const ranked = opponent.cells
-  // An unclear card leads with its best answer's estimate and lean, so the list starts after it.
-  const lead = opponent.status === 'unclear' && ranked[0]?.supported ? ranked[0] : null
-  const best = ranked.slice(lead ? 1 : 0, 2)
+  const cells = new Map(opponent.cells.map(cell => [cell.poolChampionId, cell]))
+  const active = selected === undefined ? undefined : cells.get(selected)
   return (
-    <li className="pool-opponent" data-status={opponent.status}>
-      <span className="pool-champ">
-        <ChampionAvatar champion={entry} patch={patch} size="sm" />
-        <span>
-          <span className="ch-champ-name">{entry.name}</span>
-          <span className="ch-subline">{formatPct(opponent.pickShare)} pick</span>
+    <div className="pool-opponent" data-status={opponent.status} data-opponent={entry.id}>
+      <div className="pool-columns">
+        <span className="pool-against">
+          <ChampionAvatar champion={entry} patch={patch} size="sm" />
+          <span>{entry.name}<small>{formatPct(opponent.pickShare)} pick</small></span>
         </span>
-      </span>
-      <span className="pool-opponent-actions">
-        <span className="pool-status" data-status={opponent.status}>{STATUS_LABEL[opponent.status]}</span>
-        <Button type="button" variant={stated ? 'default' : 'outline'} size="sm" aria-pressed={stated} onClick={onToggleStated}>
-          {stated ? 'Listed below' : 'Find answers'}
-        </Button>
-      </span>
-      {lead ? (
-        <span className="pool-lead ch-num" title={estimateTitle(lead)}>
-          <span className="pool-lead-line">
-            <span className="pool-lead-value">{formatSignedPp(lead.shrunkAssociation)}</span>
-            <span className="pool-lead-interval">95% {formatSignedPpInterval(lead.shrunk95)}</span>
-            {opponent.lean ? <span className="pool-lean">leans {opponent.lean}</span> : null}
-          </span>
-          <span className="pool-lead-who">Best answer: {champion(lead.poolChampionId).name}, {formatInt(lead.distinctGames)} games. Too wide to call covered.</span>
-        </span>
-      ) : null}
-      <span className="pool-opponent-evidence ch-num">
-        {opponent.status === 'unknown' ? 'No pool games against it: matchup unknown'
-          : best.map((cell) => {
-            const pool = champion(cell.poolChampionId)
-            return (
-              <span key={cell.poolChampionId} title={cell.supported ? estimateTitle(cell) : undefined}>
-                {pool.name}: {cell.supported
-                  ? <><EstimateValue estimate={cell} /> ({formatSignedPpInterval(cell.shrunk95)}), {formatInt(cell.distinctGames)} games</>
-                  : `${formatInt(cell.distinctGames)} games, below ${minCellGames}`}
-              </span>
-            )
-          }).concat(ranked.length > 2 ? [<span key="more">and {ranked.length - 2} more pool {ranked.length - 2 === 1 ? 'champion' : 'champions'}</span>] : [])}
-      </span>
-    </li>
+        {picks.map(({ championId }) => {
+          const cell = cells.get(championId)
+          const value = cell?.supported ? matchupPoints(cell.shrunkAssociation) : cell ? 'Thin' : 'Unknown'
+          const name = champion(championId).name
+          return (
+            <button type="button" className="pool-cell" key={championId} data-pick={championId}
+              aria-label={`${name} vs ${entry.name} · ${value}`} aria-expanded={selected === championId}
+              onClick={() => setSelected(selected === championId ? undefined : championId)}>
+              {picks.length > 3 && <small>{name}</small>}
+              {cell?.supported ? <EstimateValue estimate={cell} /> : <small>{value}</small>}
+            </button>
+          )
+        })}
+        <div className="pool-opponent-actions">
+          <span className="pool-status" data-status={opponent.status}>{STATUS_LABEL[opponent.status]}</span>
+          <Button type="button" variant={stated ? 'default' : 'outline'} size="sm" aria-pressed={stated} onClick={onToggleStated}>
+            {stated ? 'Listed below' : 'Find answers'}
+          </Button>
+        </div>
+      </div>
+      {selected !== undefined && (
+        <div className="pool-evidence" role="status">
+          <strong>{champion(selected).name} vs {entry.name}</strong>
+          {active?.supported ? <>
+            <span>{matchupPoints(active.shrunkAssociation)} · 95% {formatSignedPpInterval(active.shrunk95)}</span>
+            <span>{formatInt(active.distinctGames)} games · {formatPct(active.winRate)} wins</span>
+          </> : <span>{active ? `${formatInt(active.distinctGames)} games · ${minCellGames} needed` : 'No matchup data'}</span>}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -354,7 +368,7 @@ const EVIDENCE_LABEL = { above: 'clearly ahead', below: 'clearly behind', unclea
 /** Shrunken association against the odds baseline, toned only when its interval excludes zero. */
 function EstimateValue({ estimate }: { estimate: MatchupEstimate }) {
   const tone = estimate.evidence === 'above' ? 'up' : estimate.evidence === 'below' ? 'down' : 'neutral'
-  return <span className="pool-estimate" data-tone={tone}>{formatSignedPp(estimate.shrunkAssociation)}</span>
+  return <span className="pool-estimate" data-tone={tone}>{matchupPoints(estimate.shrunkAssociation)}</span>
 }
 
 function estimateTitle(estimate: MatchupEstimate): string {
