@@ -8,13 +8,13 @@ Evidence names identify retained reports by study and SHA-256. The reviewer must
 
 | Key | Capability | Request | Asked by | Date | Status | Refutation | Author | Reviewer | Evidence | SHA-256 |
 |---|---|---|---|---|---|---|---|---|---|---|
-| draft | Champion select | Rank picks and bans for the draft and personal pool. | Owner | 2026-12-11 | open | Rankings fail without names or assume future enemy picks. | | | | |
-| blind | Champion select | Estimate blind pick risk and the value of trading pick order. | Owner | 2026-12-11 | open | A rare counter dominates through sampling noise. | | | | |
+| draft | Champion select | Rank picks and bans for the draft and personal pool. | Owner | 2026-12-11 | active | Rankings fail without names or assume future enemy picks. | | | | |
+| blind | Champion select | Estimate blind pick risk and the value of trading pick order. | Owner | 2026-12-11 | active | Reject unsupported pairs or advice that depends on a hidden pick. Require repeatability of at least 0.70. | | | | |
 | runes | Runes | Recommend a full page and explain matchup changes. | Owner | 2026-12-11 | open | The page is illegal or the matchup change lacks support. | | | | |
 | items | Item value | Compare buying components, finishing an item and waiting at the same opportunity. | Owner | 2026-12-11 | open | The buyer's prior lead explains the gain. | | | | |
 | inventory | Item value | Measure the contribution of completed items at each minute. | Research team | 2026-12-12 | active | Removing inventory preserves held-out accuracy. | | | | |
 | builds | Item value | Compare paths from their first differing purchase. | Owner | 2026-12-11 | open | The comparison excludes games that end before completion. | | | | |
-| draft-odds | Win probability | Separate champion-only odds from estimates using partial or full player history. | Owner | 2026-12-11 | open | The baseline uses player identity or fills missing history as observed. | | | | |
+| draft-odds | Win probability | Separate champion-only odds from estimates using partial or full player history. | Owner | 2026-12-11 | active | Reject a champion-only baseline that uses identity, missing history treated as observed, or a gain within seed spread. | | | | |
 | mastery | Win probability | Distinguish experienced players from first observed picks. | Research team | 2026-12-12 | blocked | Missing earlier games make a first observed pick look like a confirmed first attempt. | | | | |
 | shared | Win probability | Pretrain on events and minute states to improve Coach log loss by 0.005. | Program lead | 2026-12-12 | active | The shared model misses the target or fails on later games. | | | | |
 | language-models | Win probability | Compare attention, masking and expert models against simpler forecasts. | Owner | 2026-12-12 | open | Gains disappear after controlling for the search across architectures. | | | | |
@@ -47,3 +47,9 @@ Evidence names identify retained reports by study and SHA-256. The reviewer must
 | continuity | Pro | Prior roster continuity beats the hybrid. | Program lead | 2026-12-12 | rejected | Loss rose in development and exploratory replay. | rd-s3-continuity | rd-s3-hill-check-r1 | s3-continuity report | 22697a8a654560c997e403c913e0ac794f3c68ba0fc5ea5b087f47acc752c388 |
 | starters | Pro | Test confirmed starters and formats available before play. | Research team | 2026-12-12 | blocked | The archive lacks publication times for those inputs. | | | | |
 | pro-limit | Pro | Estimate how much more history could improve forecasts. | Program lead | 2026-12-12 | open | Learning curves cannot distinguish gains from event variation. | | | | |
+| swap-stability | Win probability | Reproduce neural swap curves on two player groups. | Program lead | 2026-12-12 | rejected | The retrospective screen found agreement of 0.237 for levels and 0.365 for shapes, below 0.70. | Research lead | review-curve | Strength report 02 | 22109207826325da6f38949427d31eeab93d7d2d814bc4a7dfba5fb3a77739ae |
+| state-size | Win probability | Test whether quadrupling training data improves the fixed state probe. | Program lead | 2026-12-12 | rejected | The interval for the change in loss included zero. This applies only to the eight-epoch state probe. | Research lead | review-learning | Strength report 02 | 22109207826325da6f38949427d31eeab93d7d2d814bc4a7dfba5fb3a77739ae |
+| player-encoder | Win probability | Predict next-game performance from the last 32 games and test the learned history in Coach. | Program lead | 2026-12-12 | active | Stop if the gain falls within seed variation or fails overall or below 20 prior games. | | | | |
+| player-rating | Win probability | Test whether opponent-adjusted ratings add more than history depth. | Program lead | 2026-12-12 | active | Reject if the adjusted interval includes zero or the advantage disappears with sparse history. | | | | |
+| history-supply | Win probability | Count eligible earlier games outside the retained training set. | Program lead | 2026-12-12 | active | Exclude later games and games without a matching player. | | | | |
+| lobby-ranks | Win probability | Add rank observations recorded before game start. | Program lead | 2026-12-12 | blocked | The first archived ladder snapshot on December 5 followed the last tuning game on December 3. | | | | |
