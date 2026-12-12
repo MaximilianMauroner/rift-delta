@@ -18,6 +18,13 @@ for (const mode of ['development', 'production']) {
       await mkdir(dirname(file), { recursive: true })
       await writeFile(file, '{"fixture":true}')
     }
+    const windows = join(root, '.agents/artifacts/models/champion-windows')
+    const windowFiles = ['inventory.json', 'EUW1/7d/index.json', 'EUW1/7d/champions/799.json', 'NA1/16.24/index.json']
+    for (const path of windowFiles) {
+      await mkdir(dirname(join(windows, path)), { recursive: true })
+      await writeFile(join(windows, path), JSON.stringify({ path }))
+    }
+    await writeFile(join(windows, 'EUW1/7d/champions/5.json'), '{"synthetic":true}')
     const strength = join(root, '.agents/artifacts/models/coach-strength/current.json')
     await mkdir(dirname(strength), { recursive: true })
     await writeFile(strength, '{"version":"strength-2","status":"exploratory"}')
@@ -46,6 +53,16 @@ for (const mode of ['development', 'production']) {
       assert.equal(response.status, mode === 'development' ? 200 : 401)
       if (mode === 'development') assert.deepEqual(await response.json(), { fixture: true })
     }
+    for (const path of windowFiles) {
+      const response = await get('/data/champions/' + path)
+      assert.equal(response.status, mode === 'development' ? 200 : 401)
+      if (mode === 'development') {
+        assert.match(response.headers.get('cache-control') ?? '', /no-store/)
+        assert.deepEqual(await response.json(), { path })
+      }
+    }
+    const synthetic = await get('/data/champions/EUW1/7d/champions/5.json')
+    assert.equal(synthetic.status, mode === 'development' ? 404 : 401)
     const previewPath = '/data/game-state/euw1-16.23/preview-strength.json'
     const preview = await get(previewPath)
     assert.equal(preview.status, mode === 'development' ? 200 : 401)

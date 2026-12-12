@@ -163,7 +163,7 @@ function ChampionsSkeleton() {
   )
 }
 
-export function ChampionsRoute() {
+export function ChampionsRoute({ visit }: { visit: number }) {
   const scope = readScope() ?? currentSeasonScope()
   const { state: indexState, retry, controls, unavailable, rolling } = useChampionPeriod()
   const [routeState, setRouteState] = useState<ChampionsRouteState>(readChampionsRouteState)
@@ -245,6 +245,7 @@ export function ChampionsRoute() {
             </>
           ) : (
             <ChampionsContent
+              key={visit}
               rolling={rolling}
               controls={controls}
               index={indexState.data}

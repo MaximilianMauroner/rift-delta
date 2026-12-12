@@ -20,7 +20,7 @@ function App() {
   const schedule = route === 'matches' && query.get('view') === 'schedule'
   return (
     <Suspense fallback={<ManifestRouteShell mode={route} scope={readScope() ?? currentSeasonScope()} />}>
-      {route === 'tournaments' || schedule ? <TournamentRoute /> : route === 'profiles' ? <StyleProfileRoute /> : route === 'scouting' ? <ScoutingRoute /> : route === 'methodology' || route === 'scaling' ? <ScalingRoute key={visit} methodology={route === 'methodology'} /> : route === 'champions' ? <ChampionsRoute key={visit} /> : route === 'profile' ? <PoolRoute /> : <RankingRoute />}
+      {route === 'tournaments' || schedule ? <TournamentRoute /> : route === 'profiles' ? <StyleProfileRoute /> : route === 'scouting' ? <ScoutingRoute /> : route === 'methodology' || route === 'scaling' ? <ScalingRoute key={visit} methodology={route === 'methodology'} /> : route === 'champions' ? <ChampionsRoute visit={visit} /> : route === 'profile' ? <PoolRoute /> : <RankingRoute />}
     </Suspense>
   )
 }

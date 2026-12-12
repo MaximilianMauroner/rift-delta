@@ -36,7 +36,7 @@ export default defineConfig({
 function championWindowsPlugin(): Plugin {
   return {
     name: 'champion-windows-preview',
-    apply: (_, env) => env.command === 'serve' && env.mode === 'development',
+    apply: (config, env) => env.command === 'serve' && env.mode === 'development' && config.publicDir !== false,
     configureServer(server) {
       const root = join(server.config.root, '.agents/artifacts/models/champion-windows')
       server.middlewares.use('/data/champions', async (request, response, next) => {
