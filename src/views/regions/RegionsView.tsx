@@ -34,6 +34,7 @@ import { cn } from '../../shared/utils'
 import { TeamMark } from '../../components/TeamMark'
 import { LineChart, type ChartSeries } from '../../components/LineChart'
 import { RegionDepthChart } from '../../components/RegionDepthChart'
+import { International } from './International'
 import { RegionPowerHistory } from './RegionPowerHistory'
 import { CompareToggle } from '../rankings/CompareToggle'
 import { seriesWinner } from '../matches/seriesOutcome'
@@ -61,6 +62,7 @@ export function RegionsView({
   onRequestRegionHistory?: () => void
 }) {
   const { value: selectedRegionId, open: openRegionDetail, close: closeRegionDetail } = useHistoryDetail('regionDetail')
+  const [section, setSection] = useState('Depth')
   const boardRef = useRef<HTMLDivElement>(null)
   const previousRegionId = useRef<string | null>(null)
   const boardScroll = useRef(0)
@@ -114,7 +116,13 @@ export function RegionsView({
   return (
     <PageShell className={cn('regions-view', selectedRegion && 'regions-view--selected')}>
       <div ref={boardRef} className="regions-board">
-        <RegionDuel regions={regions} standings={standings} />
+        <div className="region-tabs" role="group" aria-label="Regional comparison">
+          {['Depth', 'International'].map(name => <button key={name} type="button" aria-pressed={section === name}
+            onClick={() => setSection(name)}>{name}</button>)}
+        </div>
+        {section === 'International'
+          ? <International regions={regions} standings={standings} state={matchHistoryState} request={onRequestMatchHistoryPages} />
+          : <RegionDuel regions={regions} standings={standings} />}
         <details className="regions-scope-summary">
           <summary>{regions.length} regions in this scope</summary>
           <p>{regions.map((region) => region.region).join(', ')}.</p>
