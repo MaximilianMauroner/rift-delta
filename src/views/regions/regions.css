@@ -295,3 +295,14 @@
   .region-tabs button { font-size: 12px; }
 }
 .region-movement { display: grid; min-width: 0; gap: 12px; }
+@media (max-width: 639px) {
+  .region-movement { grid-template-columns: minmax(0, 1fr) 36%; gap: 7px; }
+  .region-movement > *, .region-movement h2 { grid-column: 1/-1; }
+  .region-movement .region-sides { grid-column: 1; grid-row: 1; gap: 5px; margin: 0; }
+  .region-movement .region-sides :is(label,span,select) { width: 100%; min-width: 0; }
+  .region-movement select { padding-left: 7px; padding-right: 22px; font-size: 13px; }
+  .region-movement header { display: contents; }
+  .region-movement header > span { grid-column: 2; grid-row: 1; }
+  .region-movement h2 { font-size: 17px; }
+  .region-movement .chart-shell > :first-child { display: none; }
+}

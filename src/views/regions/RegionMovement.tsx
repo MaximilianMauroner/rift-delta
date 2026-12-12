@@ -31,8 +31,8 @@ export function RegionMovement({ state, standings, left, right }: {
   return <>
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="text-xl font-semibold">{diff === 0 ? 'Same Power change' : (diff > 0 ? left : right) + ' gained ' + Math.abs(diff) + ' Power on ' + (diff > 0 ? right : left)}</h2>
-      <Select aria-label="Start month" value={selected} onChange={event => setMonth(event.target.value)}>
-        {months.map(value => <option key={value} value={value}>{new Date(value + '-01').toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</option>)}
+      <Select className="max-sm:min-w-0 max-sm:w-full" aria-label="Start month" value={selected} onChange={event => setMonth(event.target.value)}>
+        {months.map(value => <option key={value} value={value}>{new Date(value + '-01').toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })}</option>)}
       </Select>
     </header>
     <p className="text-xs text-muted">Top three · {formatDate(from)} – {formatDate(days.at(-1)!.date)}</p>
