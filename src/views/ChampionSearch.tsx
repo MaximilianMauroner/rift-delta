@@ -1,3 +1,4 @@
+import { ChampionAvatar } from './champions/ChampionAvatar'
 import { Search, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { readChampionsRouteState } from '../browser/champions/navigation'
@@ -19,7 +20,7 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
   const { state, retry } = useChampionsIndex(started)
   const preferredRole = mode === 'champions' ? readChampionsRouteState().role : role
   const results = state.status === 'ready' ? searchChampions(state.data, query, preferredRole) : []
-  const publicHref = (hash: string) => window.location.pathname === '/' ? hash : `/${hash}`
+  const publicHref = (hash: string) => `/champions${hash}`
 
   useEffect(() => {
     if (narrowOpen) inputRef.current?.focus()
@@ -53,6 +54,15 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
         if (!event.currentTarget.contains(event.relatedTarget)) closeSearch()
       }}
       onKeyDown={event => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          const links = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>('.champion-search-results a'))
+          if (!links.length) return
+          event.preventDefault()
+          const selected = links.findIndex(link => link === event.target)
+          const next = event.key === 'ArrowDown' ? selected + 1 : selected - 1
+          if (selected === -1 && next < 0) links.at(-1)?.focus()
+          else (links[next] ?? inputRef.current)?.focus()
+        }
         if (event.key === 'Escape') {
           event.preventDefault()
           closeSearch(true)
@@ -95,6 +105,7 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
                         closeSearch()
                         window.scrollTo({ top: 0, behavior: 'auto' })
                       }}>
+                        <ChampionAvatar champion={result.champion} patch={state.data.meta.scope.patch} size="sm" />
                         <span>{result.champion.name}</span>
                         <small>{ROLE_LABELS[result.role]}</small>
                       </a>

@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { initialModeFromLocation } from './browser/bootstrap'
 import { recoverRouteLoad, trackPreloadFailures } from './browser/routeRecovery'
 import { RouteErrorBoundary, RouteLoadFailure } from './components/RouteErrorBoundary'
 import { LoadingState } from './components/ui/loading'
@@ -29,7 +30,8 @@ async function loadPage() {
 }
 
 const root = createRoot(rootElement)
-root.render(<LoadingState presentation="page" layout="board" label="Loading page" />)
+const initialMode = initialModeFromLocation(window.location.hash, window.location.pathname)
+root.render(<LoadingState presentation="page" layout={initialMode === 'scaling' ? 'scaling' : 'board'} label="Loading page" />)
 void loadPage().then(
   page => root.render(<StrictMode><RouteErrorBoundary>{page}</RouteErrorBoundary></StrictMode>),
   error => {

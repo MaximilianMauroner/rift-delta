@@ -71,7 +71,7 @@
   --cap-stretch: 74%;
   --num-stretch: 90%;
 
-  /* Plates are square. */
+  --active: #234683;
   --radius: 0px;
   --panel-radius: 0px;
 
@@ -247,7 +247,16 @@ body {
 .detail-skeleton,
 .loading-dot {
   background-color: var(--raised);
+}
 
+.loading-skeleton,
+.detail-skeleton,
+.md-sk {
+  border-radius: 10px;
+}
+
+.loading-reveal .md-head-media {
+  border-radius: 20px;
 }
 
 /* Placeholders hold their space at once and show after 180ms, so a fast
@@ -322,7 +331,7 @@ body {
   color: var(--ground);
   font-stretch: 110%;
   font-weight: 800;
-  clip-path: polygon(18% 0, 100% 0, 82% 100%, 0 100%);
+  border-radius: 99px;
 }
 .power-lane {
   position: relative;

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import {
   CartesianGrid,
   Line,
@@ -14,6 +14,7 @@ import {
 } from 'recharts'
 import { Button } from './ui/button'
 import { ChartContainer, ChartTooltipContent, type ChartConfig } from './ui/chart'
+import { chartDomain, isValidChartPoint, SEGMENT_GAP_MS } from '../shared/chartPoints'
 import { formatChartTimestamp, monthTicks } from '../shared/chartTime'
 import { formatNumber } from '../shared/display'
 
@@ -63,7 +64,7 @@ export type LineChartProps = {
   yDomain?: { min: number; max: number }
   yTicks?: number[]
   yReverse?: boolean
-  curve?: 'linear' | 'step'
+  curve?: 'linear' | 'step' | 'monotoneX'
   interactiveLegend?: boolean
   /** Shown below the chart for the hovered row, or the latest row. */
   details?: (active: ChartActiveRow) => ReactNode
@@ -71,8 +72,6 @@ export type LineChartProps = {
   events?: ChartEvent[]
 }
 
-/** Longer than a normal break between matches; shorter than an off-season. */
-const SEGMENT_GAP_MS = 21 * 86_400_000
 /** Direct labels help from two lines; past six the right edge gets crowded. */
 const MAX_DIRECT_LABELS = 6
 const DIRECT_LABEL_WIDTH = 52
@@ -97,11 +96,10 @@ export function LineChart({
   events = [],
 }: LineChartProps) {
   const [focusedSeriesId, setFocusedSeriesId] = useState<string>()
-  const [hoveredT, setHoveredT] = useState<number>()
   const focusedId = interactiveLegend && series.some((entry) => entry.id === focusedSeriesId) ? focusedSeriesId : undefined
   const chartId = useId().replace(/:/g, '')
   const summaryId = `${chartId}-summary`
-  const domain = useMemo(() => computeDomain(series, yDomain), [series, yDomain])
+  const domain = useMemo(() => chartDomain(series, yDomain), [series, yDomain])
   const { data, meta, gaps } = useMemo(() => buildChartData(series), [series])
 
   if (series.length === 0 || domain === null || data.length === 0) {
@@ -120,10 +118,7 @@ export function LineChart({
   const shownEvents = events.flatMap((event) =>
     event.end < minT || event.start > maxT ? [] : [{ ...event, start: Math.max(event.start, minT), end: Math.min(event.end, maxT) }],
   )
-  const lineType = curve === 'step' ? 'stepAfter' : 'linear'
-  const detailT = hoveredT !== undefined && data.some((row) => row.t === hoveredT) ? hoveredT : data[data.length - 1].t
-  const selectedRow = activeRow(series, detailT)
-  const pointReadout = series.length === 1 && details !== undefined
+  const lineType = curve === 'step' ? 'stepAfter' : curve
   const summaries = series.flatMap((entry) => {
     const summary = summarizeSeries(entry)
     return summary ? [summary] : []
@@ -140,34 +135,15 @@ export function LineChart({
     )) : []
     // The live region stays mounted so screen readers hear each new row, as with the Recharts default tooltip.
     return (
-      <div role="status" aria-live="polite" className={pointReadout ? 'sr-only' : undefined}>
+      <div role="status" aria-live="polite" className={details ? 'sr-only' : undefined}>
         {row ? <ChartTooltipContent active={active} label={formatChartTimestamp(row.t)} payload={payload} /> : null}
       </div>
     )
   }
 
   return (
-    <div className="chart-shell">
-      <div className={`flex flex-wrap items-center gap-x-3.5 gap-y-1 px-4 pt-3${pointReadout ? ' min-h-[58px]' : ''}`} role={interactiveLegend ? 'group' : undefined} aria-label={interactiveLegend ? 'Highlight a team' : undefined}>
-        {interactiveLegend ? <Button variant="ghost" size="tab" aria-pressed={!focusedId} onClick={() => setFocusedSeriesId(undefined)}>All teams</Button> : null}
-        {series.map((entry) => interactiveLegend ? (
-          <Button key={entry.id} variant="ghost" size="tab" aria-pressed={focusedId === entry.id} onClick={() => setFocusedSeriesId(entry.id)} className={focusedId && focusedId !== entry.id ? 'opacity-45' : undefined}>
-            <i className="inline-block h-[3px] w-[11px] shrink-0 rounded-full" style={{ background: entry.color }} aria-hidden="true" />
-            {entry.label}
-          </Button>
-        ) : (
-          <span className="inline-flex items-center gap-2 text-sm text-muted" key={entry.id}>
-            <i className="inline-block h-[3px] w-[11px] shrink-0 rounded-full" style={{ background: entry.color }} aria-hidden="true" />
-            {entry.label}
-          </span>
-        ))}
-        {pointReadout && selectedRow.points[0] ? (
-          <div className="chart-point-readout ml-auto grid justify-items-end gap-1 text-xs tabular-nums">
-            <time dateTime={new Date(selectedRow.t).toISOString()} className="text-muted">{formatChartTimestamp(selectedRow.t)}</time>
-            <strong className="text-sm text-text">{yFormat(selectedRow.points[0].point.y)}</strong>
-          </div>
-        ) : null}
-      </div>
+    <ChartFrame series={series} data={data} details={details} yFormat={yFormat}
+      interactiveLegend={interactiveLegend} focusedId={focusedId} onFocusSeries={setFocusedSeriesId}>
       <ChartContainer
         id={chartId}
         config={CHART_CONFIG}
@@ -218,8 +194,8 @@ export function LineChart({
             />
           ))}
           {shownEvents.length ? <EventLabels events={shownEvents} /> : null}
-          <RechartsTooltip trigger="hover" cursor={{ stroke: 'var(--line)' }} content={renderTooltip} />
-          {details ? <ActiveRowListener onActive={setHoveredT} /> : null}
+          <RechartsTooltip isAnimationActive={false} trigger="hover" cursor={{ stroke: 'var(--line)' }} content={renderTooltip} />
+          {details ? <ActiveRowListener /> : null}
           {gaps.map(({ key, series: entry }) => (
             <Line key={key} dataKey={key} opacity={focusedId && focusedId !== entry.id ? 0.18 : 1} stroke={entry.color} strokeWidth={1.5} strokeDasharray="4 4" connectNulls dot={false} activeDot={false} tooltipType="none" isAnimationActive={false} />
           ))}
@@ -232,6 +208,8 @@ export function LineChart({
               stroke={entry.color}
               opacity={focusedId && focusedId !== entry.id ? 0.18 : 1}
               strokeWidth={2}
+              strokeLinejoin="round"
+              strokeLinecap="round"
               connectNulls
               dot={entry.points.length <= 36 && series.length <= 2 ? { r: 3.2, strokeWidth: 2 } : false}
               activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }}
@@ -252,15 +230,53 @@ export function LineChart({
         </RechartsLineChart>
       </ChartContainer>
       {gaps.length > 0 ? <p className="px-4 pb-2 text-xs text-muted">Dashed lines span gaps of more than 21 days.</p> : null}
-      {details ? (
-        <div className="min-w-0 px-4 pb-3" role="region" aria-label="Selected chart point details">
-          {details(selectedRow)}
-        </div>
-      ) : null}
       <div id={summaryId} className="sr-only">
         {summaryText}
         {shownEvents.length ? ` Marked events: ${shownEvents.map((event) => `${event.label} from ${formatChartTimestamp(event.start)} to ${formatChartTimestamp(event.end)}`).join(', ')}.` : ''}
       </div>
+    </ChartFrame>
+  )
+}
+
+const OnActiveRow = createContext<((t: number) => void) | null>(null)
+
+// Keep the plot as a stable child while scrubbing updates the readout.
+function ChartFrame({ children, series, data, details, yFormat, interactiveLegend, focusedId, onFocusSeries }:
+  Pick<LineChartProps, 'series' | 'details' | 'interactiveLegend'> & {
+    children: ReactNode
+    data: ChartDatum[]
+    yFormat: (value: number) => string
+    focusedId?: string
+    onFocusSeries: (id?: string) => void
+  }) {
+  const [hoveredT, setHoveredT] = useState<number>()
+  const t = hoveredT !== undefined && data.some(row => row.t === hoveredT) ? hoveredT : data[data.length - 1].t
+  const selected = activeRow(series, t)
+  return (
+    <div className="chart-shell">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 px-4 pt-3" role={interactiveLegend ? 'group' : undefined} aria-label={interactiveLegend ? 'Highlight a team' : undefined}>
+        {interactiveLegend && <Button variant="ghost" size="tab" aria-pressed={!focusedId} onClick={() => onFocusSeries()}>All teams</Button>}
+        {series.map(entry => {
+          const point = selected.points.find(item => item.series === entry)?.point
+          const label = <>
+            <i className="inline-block h-[3px] w-[11px] shrink-0 rounded-full" style={{ background: entry.color }} aria-hidden="true" />
+            {entry.label}
+            {details && <strong className="inline-block w-[5ch] text-right text-text tabular-nums">{point ? yFormat(point.y) : '—'}</strong>}
+          </>
+          return interactiveLegend ? (
+            <Button key={entry.id} variant="ghost" size="tab" aria-label={entry.label} aria-pressed={focusedId === entry.id} onClick={() => onFocusSeries(entry.id)} className={focusedId && focusedId !== entry.id ? 'opacity-45' : undefined}>
+              {label}
+            </Button>
+          ) : <span className="inline-flex items-center gap-2 text-sm text-muted" key={entry.id}>{label}</span>
+        })}
+        {details && <time className="ml-auto w-28 text-right text-sm text-muted tabular-nums" dateTime={new Date(t).toISOString()}>{formatChartTimestamp(t)}</time>}
+      </div>
+      <OnActiveRow.Provider value={setHoveredT}>{children}</OnActiveRow.Provider>
+      {details && (
+        <div className="min-w-0 px-4 pb-3" role="region" aria-label="Selected chart point details">
+          {details(selected)}
+        </div>
+      )}
     </div>
   )
 }
@@ -303,10 +319,11 @@ function placeEventLabels(events: ChartEvent[], scale: (value: number) => number
 }
 
 /** Keeps the last row that hover, touch, or the arrow keys made active. */
-function ActiveRowListener({ onActive }: { onActive: (t: number) => void }) {
+function ActiveRowListener() {
+  const onActive = useContext(OnActiveRow)
   const label = useActiveTooltipLabel()
   useEffect(() => {
-    if (typeof label === 'number') onActive(label)
+    if (typeof label === 'number') onActive?.(label)
   }, [label, onActive])
   return null
 }
@@ -315,14 +332,14 @@ function activeRow(series: ChartSeries[], t: number): ChartActiveRow {
   return {
     t,
     points: series.flatMap((entry) => {
-      const point = entry.points.findLast((candidate) => candidate.t === t && isValidPoint(candidate))
+      const point = entry.points.findLast((candidate) => candidate.t === t && isValidChartPoint(candidate))
       return point ? [{ series: entry, point }] : []
     }),
   }
 }
 
 function summarizeSeries(series: ChartSeries) {
-  const points = series.points.filter(isValidPoint)
+  const points = series.points.filter(isValidChartPoint)
   if (points.length === 0) return null
   const latest = points[points.length - 1]
   const min = points.reduce((best, point) => point.y < best.y ? point : best, points[0])
@@ -347,7 +364,7 @@ function buildChartData(series: ChartSeries[]) {
     let segment = 0
     let previousPoint: ChartPoint | undefined
     for (const point of entry.points) {
-      if (!isValidPoint(point)) continue
+      if (!isValidChartPoint(point)) continue
       if (previousPoint && point.t - previousPoint.t > SEGMENT_GAP_MS) {
         const gapKey = `gap${index}_${segment}`
         gaps.push({ key: gapKey, series: entry })
@@ -387,7 +404,7 @@ function directLabelPositions(
 ) {
   const pxPerUnit = plotHeight / Math.max(1, maxY - minY)
   const ends = series.flatMap((entry) => {
-    const last = entry.points.filter(isValidPoint).at(-1)
+    const last = entry.points.filter(isValidChartPoint).at(-1)
     if (!last) return []
     const naturalPx = (reversed ? last.y - minY : maxY - last.y) * pxPerUnit
     return [{ id: entry.id, index: times.indexOf(last.t), naturalPx, labelPx: naturalPx }]
@@ -402,28 +419,6 @@ function directLabelPositions(
     index: end.index,
     y: (lineEndY: number) => lineEndY + (end.labelPx - end.naturalPx),
   }]))
-}
-
-function computeDomain(series: ChartSeries[], yDomain?: { min: number; max: number }) {
-  let minT = Infinity
-  let maxT = -Infinity
-  let minY = Infinity
-  let maxY = -Infinity
-  for (const entry of series) {
-    for (const point of entry.points) {
-      if (!isValidPoint(point)) continue
-      if (point.t < minT) minT = point.t
-      if (point.t > maxT) maxT = point.t
-      if (point.y < minY) minY = point.y
-      if (point.y > maxY) maxY = point.y
-    }
-  }
-  if (!Number.isFinite(minT) || !Number.isFinite(minY)) return null
-  if (yDomain && Number.isFinite(yDomain.min) && Number.isFinite(yDomain.max)) {
-    return { minT, maxT, minY: yDomain.min, maxY: yDomain.max }
-  }
-  const padY = Math.max(8, (maxY - minY) * 0.08)
-  return { minT, maxT, minY: minY - padY, maxY: maxY + padY }
 }
 
 function niceTicks(min: number, max: number, count: number) {
@@ -447,8 +442,4 @@ function timeTicks(min: number, max: number, count: number) {
   if (max <= min) return [min]
   const step = (max - min) / (count - 1)
   return Array.from({ length: count }, (_, index) => min + step * index)
-}
-
-function isValidPoint(point: ChartSeries['points'][number]) {
-  return Number.isFinite(point.t) && Number.isFinite(point.y)
 }

@@ -12,14 +12,10 @@ export const MODES: { id: Mode; label: string; icon: typeof BarChart3 }[] = [
   { id: 'tournaments', label: 'Tournaments', icon: CalendarDays },
 ]
 
-/**
- * The SoloQ pages, in the order a player uses them. `devOnly` pages stay out of the production navigation:
- * Pool's Riot ID lookup runs only on the development server.
- */
-export const SOLOQ_PAGES: { id: Mode; label: string; icon: typeof BarChart3; devOnly?: true }[] = [
-  { id: 'champions', label: 'Champions', icon: Swords },
+export const SOLOQ_PAGES: { id: Mode; label: string; icon: typeof BarChart3 }[] = [
+  { id: 'champions', label: 'Champion stats', icon: Swords },
   { id: 'methodology', label: 'Methodology', icon: ChartSpline },
-  { id: 'profile', label: 'Profile', icon: UserRound, devOnly: true },
+  { id: 'profile', label: 'My pool', icon: UserRound },
 ]
 
 /**
@@ -41,53 +37,41 @@ export function sectionOf(mode: Mode | 'login'): Section {
   return mode === 'scaling' || SOLOQ_PAGES.some((page) => page.id === mode) ? 'soloq' : 'esports'
 }
 
-/** One title per view and one short line that says what the numbers are. */
 /** The skeleton each view shows while its data loads. */
-export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'board', players: 'board', profiles: 'board', scouting: 'board', methodology: 'board', scaling: 'board', champions: 'board', profile: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
+export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'board', players: 'board', profiles: 'board', scouting: 'board', methodology: 'board', scaling: 'scaling', champions: 'board', profile: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
 
-export const MODE_TITLES: Record<Mode, { title: string; intro: string }> = {
+export const MODE_TITLES: Record<Mode, { title: string }> = {
   methodology: {
     title: 'Model accuracy',
-    intro: 'See how the game-state model performed on held-out matches.',
   },
   scaling: {
     title: 'Game-state scaling',
-    intro: 'Minute-by-minute ranked win probability from a held-out-tested model. Associations in sampled games, not effects of choices.',
   },
   profile: {
-    title: 'Your ranked profile',
-    intro: 'Your recent ranked games next to population matchup evidence. Personal results and population estimates stay separate.',
+    title: 'My pool',
   },
   champions: {
     title: 'Champion evidence',
-    intro: 'Observed ranked win rates, matchups, synergies and blind-pick spread with 95% intervals.',
   },
   profiles: {
     title: 'Style profiles',
-    intro: 'Observed measures, not strength scores.',
   },
   scouting: {
     title: 'Scouting report',
-    intro: 'Observed games, not predictions.',
   },
   rankings: {
-    title: 'Team Power Index',
-    intro: 'Opponent- and event-weighted results.',
+    title: 'Team rankings',
   },
   players: {
     title: 'Player statistics',
-    intro: 'Browse recorded games and compare players in the same role.',
   },
   regions: {
     title: 'Region power',
-    intro: 'Mean Power of the top three per league.',
   },
   matches: {
     title: 'Matches',
-    intro: 'Every rated series, newest first.',
   },
   tournaments: {
     title: 'Tournaments',
-    intro: 'Schedules, forecasts and team reports.',
   },
 }

@@ -109,9 +109,26 @@ export function isKnownScope(value: string | null): value is string {
 
 export function writeNavigationHash(hash: string, method: 'navigate' | 'push' | 'replace') {
   if (method === 'navigate') window.location.hash = hash
-  else if (method === 'push') window.history.pushState(null, '', hash)
-  else window.history.replaceState(null, '', hash)
+  else if (method === 'push') window.history.pushState({ riftOpener: true }, '', hash)
+  else window.history.replaceState(window.history.state, '', hash)
   if (method !== 'navigate') window.dispatchEvent(new Event('navigationchange'))
+}
+
+/** Native links (including the Coach search) also open details, without calling pushState. */
+export function backToOpener({ preserveBoardFilters = false } = {}): boolean {
+  if (!window.history.state?.riftOpener) {
+    const navigation = window.navigation
+    const index = navigation?.currentEntry?.index ?? 0
+    if (index < 1) return false
+    const previous = navigation.entries()[index - 1]?.url
+    if (!previous) return false
+    const url = new URL(previous)
+    if (url.origin !== window.location.origin || !/^\/(?:champions|methodology|profile)?\/?$/.test(url.pathname)) return false
+    // A linked rankings board owns the filters in its URL, even if another board preceded it.
+    if (preserveBoardFilters && initialModeFromLocation(url.hash, url.pathname) === readModeFromHash()) return false
+  }
+  window.history.back()
+  return true
 }
 
 export function hashWithParam(key: string, value: string | null) {

@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { currentHashQuery, writeNavigationHash } from '../browser/navigation'
+import { backToOpener, currentHashQuery, writeNavigationHash } from '../browser/navigation'
 
 const PARAM = 'compare'
 const PAIR_PARAM = 'pair'
 
-type Comparison = { keys: readonly string[]; pair?: readonly [string, string]; origin: 'pushed' | 'arrived' } | undefined
+type Comparison = { keys: readonly string[]; pair?: readonly [string, string] } | undefined
 
 function pairWithin(keys: readonly string[], pair: readonly string[] | undefined): readonly [string, string] | undefined {
   if (!pair || pair.length !== 2 || pair[0] === pair[1] || !pair.every((key) => keys.includes(key))) return undefined
@@ -13,7 +13,7 @@ function pairWithin(keys: readonly string[], pair: readonly string[] | undefined
 
 function fromAddress(address: URLSearchParams): Comparison {
   const keys = address.getAll(PARAM)
-  return keys.length > 0 ? { keys, pair: pairWithin(keys, address.getAll(PAIR_PARAM)), origin: 'arrived' } : undefined
+  return keys.length > 0 ? { keys, pair: pairWithin(keys, address.getAll(PAIR_PARAM)) } : undefined
 }
 
 function hashWithKeys(keys: readonly string[], pair?: readonly [string, string]) {
@@ -41,7 +41,7 @@ export function useCompareAddress(address: URLSearchParams) {
 
   function open(keys: readonly string[]) {
     writeNavigationHash(hashWithKeys(keys), 'push')
-    setModel((current) => ({ ...current, comparison: { keys, origin: 'pushed' } }))
+    setModel((current) => ({ ...current, comparison: { keys } }))
   }
 
   function dismiss() {
@@ -51,8 +51,7 @@ export function useCompareAddress(address: URLSearchParams) {
 
   function close() {
     if (!comparison) return
-    if (comparison.origin === 'pushed') window.history.back()
-    else dismiss()
+    if (!backToOpener({ preserveBoardFilters: true })) dismiss()
   }
 
   function update(keys: readonly string[]) {
@@ -63,7 +62,7 @@ export function useCompareAddress(address: URLSearchParams) {
     }
     const pair = pairWithin(keys, comparison.pair)
     writeNavigationHash(hashWithKeys(keys, pair), 'replace')
-    setModel((current) => ({ ...current, comparison: { keys, pair, origin: comparison.origin } }))
+    setModel((current) => ({ ...current, comparison: { keys, pair } }))
   }
 
   function choosePair(home: string, away: string) {

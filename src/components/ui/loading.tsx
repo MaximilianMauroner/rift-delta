@@ -6,7 +6,7 @@ import { Panel } from './panel'
 import { Skeleton } from './skeleton'
 
 /** The page each skeleton imitates. Each layout copies its view's grid, panels and row heights, so nothing moves when data arrives. */
-export type PageLayout = 'board' | 'ledger' | 'regions' | 'schedule'
+export type PageLayout = 'board' | 'ledger' | 'regions' | 'schedule' | 'scaling'
 
 type LoadingStateProps = {
   label: string
@@ -59,9 +59,9 @@ export function LoadingState(props: LoadingStateProps) {
         <p className="text-sm font-bold text-text">{label}</p>
       </div>
       {presentation === 'rows' ? (
-        <div className="mt-4 grid gap-1 overflow-hidden bg-ground" aria-hidden="true">
+        <div className="mt-4 grid gap-1 overflow-hidden rounded-[14px]" aria-hidden="true">
           {Array.from({ length: rowCount }, (_, index) => (
-            <div className="grid min-h-14 grid-cols-[32px_minmax(0,1fr)_64px] items-center gap-3 bg-raised px-3 py-2.5" key={index}>
+            <div className="grid min-h-14 grid-cols-[32px_minmax(0,1fr)_64px] items-center gap-3 rounded-[12px] bg-raised px-3 py-2.5" key={index}>
               <Skeleton className="size-7" />
               <span className="grid gap-2"><Skeleton className="h-2.5 w-[min(260px,78%)]" /><Skeleton className="h-2 w-[min(180px,54%)]" /></span>
               <Skeleton className="h-3 w-full" />
@@ -69,7 +69,7 @@ export function LoadingState(props: LoadingStateProps) {
           ))}
         </div>
       ) : presentation === 'chart' ? (
-        <div className="relative mt-4 min-h-[210px] overflow-hidden bg-raised" aria-hidden="true">
+        <div className="relative mt-4 min-h-[210px] overflow-hidden rounded-[14px] bg-raised" aria-hidden="true">
           <div className="absolute inset-0 grid grid-rows-4 [&>span]:border-b [&>span]:border-dashed [&>span]:border-line"><span /><span /><span /><span /></div>
           <svg className="absolute inset-[12%_5%] h-[76%] w-[90%] text-line" viewBox="0 0 100 60" preserveAspectRatio="none">
             <polyline points="0,48 14,43 28,46 43,27 57,32 72,16 86,22 100,8" fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
@@ -95,9 +95,9 @@ function Line({ size, className }: { size: 'xs' | 'sm' | 'base' | 'lg'; classNam
 /** Same box as `StatRibbon` and `StatCell`. */
 function RibbonSkeleton({ details }: { details: boolean[] }) {
   return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-1 overflow-hidden bg-ground">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2 overflow-hidden">
       {details.map((detail, index) => (
-        <div className="grid min-w-0 gap-0.5 bg-surface px-4 py-3" key={index}>
+        <div className="grid min-w-0 gap-0.5 rounded-[14px] bg-surface px-4 py-3" key={index}>
           <Line size="xs" className="w-24" />
           <Line size="lg" className="w-16" />
           {detail ? <Line size="xs" className="w-28" /> : null}
@@ -122,7 +122,7 @@ function HeadSkeleton({ media = true }: { media?: boolean }) {
 function PanelSkeleton({ titleWidth, children }: { titleWidth: string; children: ReactNode }) {
   return (
     <Panel>
-      <div className="bg-ground pb-2.5"><Line size="lg" className={titleWidth} /></div>
+      <div className="px-4 pb-2.5"><Line size="lg" className={titleWidth} /></div>
       {children}
     </Panel>
   )
@@ -130,9 +130,9 @@ function PanelSkeleton({ titleWidth, children }: { titleWidth: string; children:
 
 function Rows({ count, height }: { count: number; height: string }) {
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col gap-1.5">
       {Array.from({ length: count }, (_, index) => (
-        <div className={cn('flex items-center gap-3 border-t-[3px] border-ground px-4 first:border-t-0', height)} key={index}>
+        <div className={cn('flex items-center gap-3 rounded-[14px] bg-[color-mix(in_srgb,var(--raised)_32%,transparent)] px-4', height)} key={index}>
           <Skeleton className="size-7 shrink-0" />
           <span className="grid min-w-0 flex-1 gap-2"><Skeleton className="h-3 w-[min(220px,70%)]" /><Skeleton className="h-2.5 w-[min(140px,45%)]" /></span>
           <Skeleton className="h-3 w-16 shrink-0" />
@@ -146,7 +146,47 @@ function Control({ className }: { className?: string }) {
   return <Skeleton className={cn('h-[var(--control-h)]', className)} />
 }
 
+export function ScalingContentSkeleton() {
+  return (
+    <div className="@container grid min-w-0 gap-6" aria-hidden="true">
+      <Skeleton className="h-3 w-[min(740px,86%)]" />
+      <div className="grid min-w-0 gap-6 @[930px]:grid-cols-[1fr_1.18fr]">
+        <div className="grid min-w-0 content-start gap-3">
+          <Line size="lg" className="w-40" />
+          <Control className="w-full" />
+          <Control className="w-3/4" />
+          <Rows count={6} height="h-14" />
+        </div>
+        <div className="row-start-1 grid min-w-0 content-start gap-5 @[930px]:row-auto">
+          <Line size="lg" className="w-48" />
+          <div className="grid grid-cols-2 gap-4 rounded-[20px] border border-line p-4">
+            {[0, 1].map(i => <div key={i} className="flex items-center gap-3">
+              <Skeleton className="size-11 shrink-0" />
+              <Skeleton className="h-4 w-1/2" />
+            </div>)}
+            <div className="col-span-2 grid h-[clamp(190px,32cqw,320px)] content-evenly">
+              {[0, 1, 2, 3, 4].map(i => <Skeleton key={i} className="h-0.5" />)}
+            </div>
+            <Control className="col-span-2" />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function PageSkeleton({ layout }: { layout: PageLayout }) {
+  if (layout === 'scaling') {
+    return (
+      <div className="grid gap-6 px-[var(--page-x)] pt-6" aria-hidden="true">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="grid gap-2"><Skeleton className="h-7 w-28" /><Skeleton className="h-3 w-44" /></div>
+          <Skeleton className="h-11 w-[min(360px,100%)]" />
+        </div>
+        <ScalingContentSkeleton />
+      </div>
+    )
+  }
   if (layout === 'schedule') {
     // TournamentsView: competition picker and view tabs, meta line, event title, bracket.
     return (

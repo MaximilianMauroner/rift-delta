@@ -1,7 +1,3 @@
-/* The scorebug shell: brand plate, sections, pages, search, and the scope
-   strip under it. Labels are condensed capitals; the current section and page
-   carry an ink underline, never the selection gold. */
-
 .skip-link {
   position: fixed;
   top: -64px;
@@ -17,80 +13,6 @@
   top: 12px;
 }
 
-.bug {
-  position: sticky;
-  top: 0;
-  z-index: 50;
-  display: flex;
-  align-items: stretch;
-  min-height: var(--bug-h);
-  background: var(--surface);
-}
-.bug-mark {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  padding: 0 28px 0 var(--page-x);
-  background: var(--text);
-  color: var(--ground);
-  font-size: 15px;
-  font-stretch: 114%;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-  text-decoration: none;
-  white-space: nowrap;
-  clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
-}
-.bug-mark svg {
-  width: 18px;
-  height: 18px;
-}
-/* The plate is clipped, so its focus ring is drawn inside it. */
-.bug-mark:focus-visible {
-  outline: none;
-  box-shadow: inset 0 0 0 3px var(--ground), inset 0 0 0 5px var(--focus);
-}
-.bug-sections,
-.bug-pages {
-  display: flex;
-  min-width: 0;
-}
-.bug-sections a,
-.bug-pages a {
-  display: flex;
-  align-items: center;
-  padding: 0 14px;
-  color: var(--muted);
-  font-size: 16px;
-  font-stretch: 70%;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-decoration: none;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-.bug-pages a {
-  font-size: 15px;
-}
-.bug-pages a svg {
-  display: none;
-}
-.bug :is(.bug-sections, .bug-pages) a:hover {
-  color: var(--text);
-}
-.bug :is(.bug-sections, .bug-pages) a[aria-current] {
-  color: var(--text);
-  box-shadow: inset 0 -4px 0 var(--text);
-}
-.bug :is(.bug-sections, .bug-pages) a:focus-visible {
-  outline-offset: -3px;
-}
-.bug-pages {
-  margin-left: 14px;
-  padding-left: 6px;
-  border-left: 2px solid var(--ground);
-}
 .bug-find {
   display: flex;
   align-items: center;
@@ -167,6 +89,43 @@
   background: var(--surface);
   box-shadow: var(--overlay-shadow);
 }
+/* Portraits are square crops. */
+.ch-avatar {
+  position: relative;
+  border-radius: 24%;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  background: var(--raised);
+  color: var(--muted);
+  font-weight: 700;
+  line-height: 1;
+}
+.ch-avatar-sm {
+  width: 28px;
+  height: 28px;
+  font-size: 10px;
+}
+.ch-avatar-md {
+  width: 34px;
+  height: 34px;
+  font-size: 11px;
+}
+.ch-avatar-lg {
+  width: 100%;
+  height: 100%;
+  font-size: var(--type-xl);
+}
+.ch-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.14);
+}
+
 .champion-search-results ul {
   list-style: none;
   margin: 0;
@@ -186,6 +145,7 @@
 .champion-search-results a:focus-visible {
   background: var(--raised);
 }
+.champion-search-results small { margin-left: auto; }
 .champion-search-results small,
 .champion-search-results p {
   color: var(--muted);
@@ -260,15 +220,13 @@
   text-transform: uppercase;
   white-space: nowrap;
 }
-/* The slanted fill is a pseudo-element, so the plate keeps a square focus
-   ring that nothing clips. */
 .plate::before {
   position: absolute;
   inset: 0 2px;
   z-index: -1;
   background: var(--raised);
   content: "";
-  transform: skewX(-14deg);
+  border-radius: 12px;
 }
 .plate:nth-child(even)::before {
   background: var(--surface);
@@ -397,25 +355,6 @@
   :root {
     --bug-h: 88px;
   }
-  .bug {
-    flex-wrap: wrap;
-  }
-  .bug-mark,
-  .bug-sections,
-  .bug-find {
-    height: 48px;
-  }
-  .bug-pages {
-    order: 5;
-    flex-basis: 100%;
-    height: 40px;
-    margin: 0;
-    padding: 0 calc(var(--page-x) - 14px);
-    border-top: 2px solid var(--ground);
-    border-left: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
   .bug-find-wide,
   .scope-leagues {
     display: none;
@@ -455,31 +394,6 @@
   :root {
     --bug-h: 48px;
     --page-x: 14px;
-  }
-  .bug-mark {
-    padding: 0 20px 0 12px;
-  }
-  .bug-mark span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .bug-mark svg {
-    width: 22px;
-    height: 22px;
-  }
-  .bug-sections {
-    flex: 1;
-  }
-  .bug-sections a {
-    min-width: 44px;
-    padding: 0 12px;
-  }
-  .bug-pages {
-    display: none;
   }
   .bug-find {
     padding: 0 2px;
@@ -558,8 +472,7 @@
     padding: 0;
     background: var(--surface);
   }
-  .app-main,
-  .bug ~ .dps-surface {
+  .app-main {
     padding-bottom: calc(var(--tabbar-h) + 24px + env(safe-area-inset-bottom));
   }
 }
@@ -570,4 +483,186 @@
     font-size: 10px;
     letter-spacing: 0;
   }
+}
+
+/* Both workspaces share their frame. The section controls the palette. */
+body:has(.site-rail), .login-header {
+  --surface: #101c35;
+  --rail: #091325;
+  --ground: var(--rail);
+  --raised: #192b4d;
+  --active: #234683;
+  --line: #30496f;
+  --muted: #b3c5e1;
+  --curve: #8dbeff;
+  --second: #ffda78;
+  --bug-h: 0px;
+  --radius: 10px;
+  --panel-radius: 15px;
+  background: var(--rail);
+}
+body:has(.site-rail[data-section="esports"]) {
+  --rail: #20162e;
+  --surface: var(--rail);
+  --raised: #352747;
+  --line: #4a365f;
+  --muted: #cab9db;
+  --curve: #dcbbff;
+  --active: #53417e;
+}
+div:has(> .site-rail) {
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
+  --rail-width: 218px;
+  background: var(--rail);
+  align-items: start;
+  padding: 8px;
+}
+.site-rail ~ .app-main {
+  background: var(--surface);
+  min-height: calc(100dvh - 16px);
+  border-radius: 18px;
+  min-width: 0;
+}
+.site-rail {
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: calc(100dvh - 16px);
+  padding: 10px;
+  color: var(--muted);
+  gap: 14px;
+  z-index: 51;
+}
+.rail-profiles, .rail-profiles a, .rail-pages a, .rail-toggle, .mobile-player-views a {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  gap: 10px;
+  text-decoration: none;
+  border-radius: 12px;
+}
+.rail-profiles {
+  background: color-mix(in srgb, var(--rail), black 20%);
+  border: 1px solid var(--line);
+  padding: 4px;
+  gap: 2px;
+  border-radius: 32px;
+  color: var(--text);
+}
+.rail-profiles a { flex: 1; justify-content: center; gap: 6px; min-height: 36px; border-radius: 24px; font-weight: 610; }
+.rail-profiles svg { width: 16px; }
+.rail-profiles a[aria-current] { background: var(--curve); color: var(--rail); }
+.rail-links { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.rail-pages a, .rail-toggle { min-height: 39px; padding: 0 12px; }
+.rail-pages a { margin-block: 3px; font-weight: 570; }
+.rail-toggle { flex-shrink: 0; margin-top: auto; cursor: pointer; }
+.rail-toggle svg { width: 18px; }
+.rail-pages a:hover, .rail-toggle:hover, .rail-profiles a:not([aria-current]):hover { background: var(--raised); }
+.rail-pages a[aria-current], .mobile-player-views a[aria-current] { background: var(--active); font-weight: 600; color: var(--text); }
+.site-rail .bug-find { margin: 0; border: 0; padding: 0; }
+.site-rail :is(.bug-find-wide,.app-search,.app-search input) { min-width: 0; width: 100%; }
+.site-rail .app-search input, .site-rail .app-search-button {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-height: 39px;
+  width: 100%;
+}
+@media (min-width: 1024px) {
+  .site-rail .champion-find-control { width: 100%; }
+  .site-rail[data-collapsed="true"] .bug-find:focus-within { width: 240px; }
+}
+.site-rail .champion-search-results { left: 0; right: auto; border-radius: 12px; }
+.site-rail ~ .app-main :is(.ranking-board, .pool-lookup) > [data-slot="panel-header"] {
+  border-radius: 14px;
+  padding: 12px 16px;
+  background: var(--raised);
+}
+.site-rail ~ .app-main :is(.style-discovery-filters, #board-filters) button[aria-pressed] {
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 580;
+  font-stretch: normal;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.site-rail ~ .app-main :is(.style-discovery-filters, #board-filters) button[aria-pressed="true"] {
+  background: var(--active);
+  color: var(--text);
+}
+.login-header { padding: 12px; }
+.login-header .rail-profiles { max-width: 202px; }
+.mobile-player-views { display: none; }
+.site-rail ~ .app-main :is(.md-panel-title, .md-section-head h2, .md-section-head h3, .md-section-head h4),
+.site-rail ~ .app-main .app-mode-header h1 { font-stretch: 108%; font-weight: 660; letter-spacing: -.035em; text-transform: none; }
+@media (min-width: 640px) {
+  div:has(> .site-rail[data-collapsed="true"]) { --rail-width: 68px; }
+  .site-rail[data-collapsed="true"] .rail-profiles { flex-direction: column; }
+  .site-rail[data-collapsed="true"] :is(.rail-profiles a, .rail-pages a, .rail-toggle, .app-search-button) span { display: none; }
+  .site-rail[data-collapsed="true"] :is(.rail-profiles a, .rail-pages a, .rail-toggle, .app-search-button, .bug-find) { justify-content: center; padding: 0; }
+  .site-rail[data-collapsed="true"] .rail-profiles a { width: 100%; }
+  .site-rail[data-collapsed="true"] .app-search:not(:focus-within) input { cursor: pointer; color: transparent; padding: 0; }
+  .site-rail[data-collapsed="true"] .app-search input::placeholder { color: transparent; }
+  .site-rail[data-collapsed="true"] .app-search > svg { left: 16px; }
+  .site-rail[data-collapsed="true"] .app-search:focus-within input { padding-left: 38px; }
+  .site-rail ~ .app-main .compare-tray {
+    left: calc(var(--rail-width) + 8px);
+    right: 8px;
+  }
+}
+@media (min-width: 640px) and (max-width: 1023px) {
+  div:has(> .site-rail) { --rail-width: 165px; }
+  .site-rail .rail-pages a, .rail-toggle { font-size: 13px; gap: 6px; padding-inline: 5px; }
+  .site-rail .bug-find { justify-content: center; }
+  .site-rail .rail-profiles a { font-size: 12px; gap: 4px; }
+}
+@media (max-width: 639px) {
+  div:has(> .site-rail) { display: block; padding: 5px; }
+  .site-rail { flex-direction: row; align-items: center; justify-content: space-between; position: static; height: auto; padding: 7px 8px 12px; }
+  .rail-profiles { width: 168px; }
+  .rail-links, .rail-toggle { display: none; }
+  .mobile-player-views { display: flex; padding-bottom: 8px; }
+  .mobile-player-views a { padding: 6px; font-size: 12px; justify-content: center; flex: auto; }
+  .mobile-player-views svg { display: none; }
+  .app-tabbar .app-view-link { font-stretch: 83%; text-transform: none; font-weight: 580; }
+  .app-tabbar .app-view-link[aria-current="page"] { color: var(--curve); box-shadow: inset 0 3px 0 var(--curve); }
+  .site-rail ~ .app-main { padding-bottom: calc(var(--tabbar-h) + 28px); }
+}
+
+.rail-leagues { display: none; }
+@media (min-width: 1024px) {
+  .site-rail .board-mobile-search { display: none; }
+  .rail-leagues {
+    display: grid;
+    margin-top: 14px;
+    gap: 3px;
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+  }
+  .rail-leagues h2 { margin: 0 9px 5px; font-size: 13px; font-weight: 580; }
+  .rail-leagues a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 34px;
+    padding: 5px 10px;
+    font-size: 13px;
+    font-weight: 570;
+    text-decoration: none;
+    border-radius: 11px;
+  }
+  .rail-leagues img { height: 19px; object-fit: contain; }
+  .rail-leagues small { margin-left: auto; font-size: 12px; color: var(--muted); }
+  .rail-leagues a:hover { background: var(--raised); }
+  .rail-leagues a[aria-current] { color: var(--text); background: var(--active); }
+  .site-rail[data-collapsed=true] .rail-leagues :is(h2, span, small) { display: none; }
+  .site-rail[data-collapsed=true] .rail-leagues a { justify-content: center; }
+}
+.site-rail ~ .app-main:focus-visible { outline: none; }
+.site-rail ~ .app-main:focus-visible h1:first-of-type { text-decoration: underline var(--curve); text-underline-offset: 5px; }
+.site-rail ~ .app-main { --page-x: 18px; }
+@media (max-width: 639px) {
+  .site-rail ~ .app-main { --page-x: 7px; }
 }

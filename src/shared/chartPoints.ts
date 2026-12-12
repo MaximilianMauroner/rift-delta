@@ -41,7 +41,32 @@ export type ChartPoint = {
   detail?: ChartPointDetail
 }
 
-export function isValidChartPoint(point: ChartPoint) {
+type Coordinates = Pick<ChartPoint, 't' | 'y'>
+export const SEGMENT_GAP_MS = 21 * 86_400_000
+
+export function chartDomain(series: readonly { points: readonly Coordinates[] }[], yDomain?: { min: number; max: number }) {
+  let minT = Infinity
+  let maxT = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const entry of series) {
+    for (const point of entry.points) {
+      if (!isValidChartPoint(point)) continue
+      if (point.t < minT) minT = point.t
+      if (point.t > maxT) maxT = point.t
+      if (point.y < minY) minY = point.y
+      if (point.y > maxY) maxY = point.y
+    }
+  }
+  if (!Number.isFinite(minT) || !Number.isFinite(minY)) return null
+  if (yDomain && Number.isFinite(yDomain.min) && Number.isFinite(yDomain.max)) {
+    return { minT, maxT, minY: yDomain.min, maxY: yDomain.max }
+  }
+  const padY = Math.max(8, (maxY - minY) * 0.08)
+  return { minT, maxT, minY: minY - padY, maxY: maxY + padY }
+}
+
+export function isValidChartPoint(point: Coordinates) {
   return Number.isFinite(point.t) && Number.isFinite(point.y)
 }
 
