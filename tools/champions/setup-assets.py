@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import re
+from shutil import copyfile
 from urllib.request import Request, urlopen
 
 
@@ -19,6 +20,12 @@ def sync(version: str, manifest: Path | None):
         if not local.resolve().is_relative_to(root.resolve()):
             raise ValueError(path)
         if not local.exists():
+            if path.startswith('img/perk-images/'):
+                cached = next(root.parent.glob('*/' + path), None)
+                if cached:
+                    local.parent.mkdir(exist_ok=True, parents=True)
+                    copyfile(cached, local)
+                    return local
             remote = ('img/' + path[4:] if path.startswith('img/perk-images/') else
                       version + '/' + (path if path.startswith('img/') else 'data/en_US/' + path))
             req = Request('https://ddragon.leagueoflegends.com/cdn/' + remote,
@@ -37,7 +44,12 @@ def sync(version: str, manifest: Path | None):
     trees = json.loads(retain('runesReforged.json').read_text())
     spells = json.loads(retain('summoner.json').read_text())['data']
     items = json.loads(retain('item.json').read_text())['data']
+    champions = json.loads((root / 'championFull.json').read_text())['data']
+    shard_icons = {5001: 'HealthScaling', 5005: 'AttackSpeed', 5007: 'CDRScaling',
+                   5008: 'AdaptiveForce', 5011: 'HealthPlus', 5013: 'Tenacity'}
     paths = {'img/' + tree['icon'] for tree in trees}
+    paths.update('img/champion/' + c['image']['full'] for c in champions.values())
+    paths.update(f'img/perk-images/StatMods/StatMods{icon}Icon.png' for icon in shard_icons.values())
     paths.update('img/' + rune['icon'] for tree in trees for slot in tree['slots'] for rune in slot['runes'])
     for key, item in items.items():
         if int(key) in ids['items'] if ids else item['maps'].get('11'):
@@ -75,6 +87,10 @@ def sync(version: str, manifest: Path | None):
     shards = {5001: 'Scaling health', 5005: 'Attack speed', 5007: 'Ability haste',
               5008: 'Adaptive force', 5010: 'Move speed', 5011: 'Health', 5013: 'Tenacity'}
     catalog['statShards'] = {key: {'name': name} for key, name in shards.items()}
+    for key, icon in shard_icons.items():
+        path = f'perk-images/StatMods/StatMods{icon}Icon.png'
+        if (root / 'img' / path).exists():
+            catalog['statShards'][key]['icon'] = path
     for kind, keys in (ids or {}).items():
         missing = set(keys) - catalog[kind].keys()
         if missing:
@@ -86,7 +102,7 @@ def sync(version: str, manifest: Path | None):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('version')
+    parser.add_argument('version', help='Patch with retained championFull.json and item.json')
     parser.add_argument('--manifest', type=Path)
     args = parser.parse_args()
     sync(args.version, args.manifest)

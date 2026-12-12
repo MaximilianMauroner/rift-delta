@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { regionName } from '../../domains/champions/personal'
 import { ROLE_LABELS } from '../../domains/champions/published'
 import { Select } from '../../components/ui/select'
@@ -7,7 +7,7 @@ import { adjustment, patchPath, popular, useSetup, type Asset, type Catalog, typ
 import './setup.css'
 
 type Option = { assets: Asset[]; row: Entry; item?: number }
-type Loaded = { data: Setup; catalog: Catalog }
+type WithMatchups = { matchups: ReactNode }
 const shareText = (games: number, total: number) => games > 0 && games / total < .001 ? '<0.1%' : formatPct(games / total)
 const points = (v: number) => (v > 0 ? '+' : '') + v.toFixed(Math.abs(v) < .1 && v !== 0 ? 2 : 1).replace('-', '−')
 const interval = (range: [number, number]) => range.map(points).join(' to ') + ' pp'
@@ -38,7 +38,7 @@ function Keystones({ options, data }: { options: Option[]; data: Setup }) {
     if (!estimate) return []
     const { tone, value, range } = estimate
     const status = row.confidence === 'unstable' ? 'Unstable' : tone === 'uncertain' ? 'Unclear' : 'Supported'
-    return [{ tone, content: <li key={assets[0].name} data-tone={tone}>
+    return [{ tone, value, asset: assets[0], content: <li key={assets[0].name} data-tone={tone}>
       <Icon asset={assets[0]} patch={data.patch} />
       <span>{assets[0].name}<small>{formatInt(row.games)} games · {shareText(row.games, data.eligibleGames)}</small></span>
       <span>{status}</span>
@@ -46,10 +46,14 @@ function Keystones({ options, data }: { options: Option[]; data: Setup }) {
     </li> }]
   })
   if (!estimates.length) return null
+  const ahead = estimates.find(e => e.tone === 'up')
+  const behind = estimates.find(e => e.tone === 'down')
+  const mirrored = estimates.length === 2 && ahead && behind && points(ahead.value) === points(-behind.value)
   return <section className="setup-keystones">
     <h3>Keystones</h3>
     <p>Adjusted win chance in percentage points · 95% range</p>
     <ul>{estimates.map(e => e.content)}</ul>
+    {mirrored && <p>Both estimates use the same baseline. {ahead.asset.name} is ahead of {behind.asset.name} by about {Math.abs(ahead.value - behind.value).toFixed(1)} points{options[0].assets[0] === ahead.asset && ' and is the most played'}.</p>}
     {estimates.every(e => e.tone === 'uncertain') && <p>No clear difference between keystones.</p>}
   </section>
 }
@@ -104,9 +108,37 @@ function OverviewTable({ options, title, data }: { options: Option[]; title: str
   </div>
 }
 
-function SetupBoard({ data, catalog }: Loaded) {
+function RuneTables({ data, catalog }: { data: Setup; catalog: Catalog }) {
+  const { runes } = data
+  const [group, setGroup] = useState('Rune pages')
+  const groups = ['Rune pages', 'Primary trees', 'Secondary trees', 'Primary runes', 'Secondary runes', 'Shard sets']
+  const rows = (): Option[] => {
+    switch (group) {
+      case 'Rune pages':
+        return runes.pages.map(row => ({ row, assets: row.perks.map(id => catalog.perks[id]) }))
+      case 'Shard sets':
+        return runes.shards.map(row => ({ row, assets: [row.offense, row.flex, row.defense].map(id => catalog.statShards[id]) }))
+      case 'Primary trees':
+      case 'Secondary trees':
+        return (group === 'Primary trees' ? runes.primaryTrees : runes.secondaryTrees)
+          .map(row => ({ row, assets: [catalog.trees[row.id]] }))
+      default:
+        return runes.perks.filter(r => r.slot !== 0 && r.position === (group === 'Primary runes' ? 'primary' : 'secondary'))
+          .map(row => ({ row, assets: [catalog.perks[row.id]] }))
+    }
+  }
+  return <div className="setup-rune-tables">
+    <Select aria-label="Rune breakdown" value={group} onChange={event => setGroup(event.target.value)}>
+      {groups.map(key => <option key={key}>{key}</option>)}
+    </Select>
+    <OverviewTable key={group} options={rows()} title={group} data={data} />
+  </div>
+}
+
+function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; catalog: Catalog }) {
   const { items, runes, patch, eligibleGames } = data
   const builds = popular(data.builds.filter(b => b.ids.length === 2 && b.keystone == null))
+  const [showRunes, setShowRunes] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [buildIndex, setBuildIndex] = useState(0)
   const build = builds[buildIndex]
@@ -145,9 +177,10 @@ function SetupBoard({ data, catalog }: Loaded) {
   function tree(position: 'primary' | 'secondary') {
     const treeId = page?.[position] ?? popular(position === 'primary' ? runes.primaryTrees : runes.secondaryTrees)[0]?.id
     const tree = catalog.trees[treeId]
+    const treeRow = (position === 'primary' ? runes.primaryTrees : runes.secondaryTrees).find(row => row.id === treeId)
     if (!tree) return null
     return <section className="setup-tree">
-      <h4><Icon asset={tree} patch={patch} />{tree.name}</h4>
+      <h4><Icon asset={tree} patch={patch} />{tree.name}{treeRow && <small><Delta row={treeRow} /></small>}</h4>
       {tree.slots.map((ids, i) => {
         if (position === 'secondary' && i === 0) return null
         return <div key={i} className="setup-choices">{ids.map(id => {
@@ -201,6 +234,9 @@ function SetupBoard({ data, catalog }: Loaded) {
     <div className="setup-columns" onMouseLeave={() => setHover(undefined)}>
       <div>
         <h3>Runes {data.runeGames < eligibleGames && <small>{formatInt(data.runeGames)} of {formatInt(eligibleGames)} games</small>}</h3>
+        {page && <div className="setup-page-summary">
+          Most played page · {formatInt(page.games)} games · {shareText(page.games, eligibleGames)} <Delta row={page} />
+        </div>}
         <div className="setup-runes">
           {tree('primary')}
           {tree('secondary')}
@@ -210,11 +246,15 @@ function SetupBoard({ data, catalog }: Loaded) {
         </section>}
         <div className="setup-extras">
           <section><h4>Summoner spells</h4>{choices(spellPairs.slice(0, 4), spellPairs[0]?.row)}</section>
-          <section><h4>Shards</h4>{(['offense', 'flex', 'defense'] as const).map(key => {
+          <section><h4>Shards{shards && <small>Set <Delta row={shards} /></small>}</h4>{(['offense', 'flex', 'defense'] as const).map(key => {
             const options = runes.shardRows.filter(r => r.row === key).map(row => ({ row, assets: [catalog.statShards[row.id]] }))
             return <div key={key}>{choices(options, options.find(o => o.row.id === shards?.[key])?.row)}</div>
           })}</section>
         </div>
+        <details className="setup-other" onToggle={event => setShowRunes(event.currentTarget.open)}>
+          <summary>Rune pages, trees and shards</summary>
+          {showRunes && <RuneTables data={data} catalog={catalog} />}
+        </details>
       </div>
       <div>
         <h3>Items</h3>
@@ -238,25 +278,28 @@ function SetupBoard({ data, catalog }: Loaded) {
           {item && <div className="setup-recipe"><span>{item.stats}</span>
             {item.from.map((id, i) => <span key={i} title={catalog.items[id].name}><Icon asset={catalog.items[id]} patch={patch} />{formatInt(catalog.items[id].gold)}</span>)}
           </div>}
-          <small>{formatInt(detail.row.games)} games · {shareText(detail.row.games, eligibleGames)} picked · {formatPct(detail.row.wins / detail.row.games)} observed wins</small>
+          <small>{formatInt(detail.row.games)} games · {shareText(detail.row.games, eligibleGames)} picked</small>
+          <p>Won {formatPct(detail.row.wins / detail.row.games)} of games{adjusted && detail.row.preBuyWinChance != null &&
+            <> · Expected {formatPct(detail.row.preBuyWinChance)} {detail.row.reference === 'coach' ? 'before buying' : 'before the game'}</>}</p>
           {adjusted && <p data-tone={adjusted.tone}>Adjusted {points(adjusted.value)} pp · 95% {interval(adjusted.range)}
             {adjusted.tone === 'uncertain' && (detail.row.confidence === 'unstable' ? ' · Unstable' : ' · No clear difference')}</p>}
         </section>}
       </div>
     </div>
+    {matchups}
     <details className="setup-overview">
       <summary>Overview</summary>
-      <p>Adjustments account for the expected win chance before a choice. Muted estimates are uncertain.</p>
+      <p>Adjusted values compare wins with expectations before the choice, relative to the average for that slot. Muted estimates are uncertain.</p>
       <div>{tables.map(([title, options]) => <OverviewTable key={title} options={options} title={title} data={data} />)}</div>
     </details>
   </>
 }
 
-function SetupContent(props: Selection) {
+function SetupContent(props: Selection & WithMatchups) {
   const result = useSetup(props)
   if (result === undefined) return <div className="setup-loading loading-skeleton" role="status" aria-label="Loading setup" />
-  if (!result) return <p role="status">No setup for {regionName(props.platform)} · {props.patch} · {ROLE_LABELS[props.role]}</p>
-  return <SetupBoard {...result} />
+  if (!result) return <><p role="status">No setup for {regionName(props.platform)} · {props.patch} · {ROLE_LABELS[props.role]}</p>{props.matchups}</>
+  return <SetupBoard {...result} matchups={props.matchups} />
 }
 
 function patchIndex(patch: string) {
@@ -266,7 +309,7 @@ function patchIndex(patch: string) {
 
 type Scope = { platform: string; patch: string; members: string[] }
 
-export function SetupView(props: Selection) {
+export function SetupView(props: Selection & WithMatchups) {
   const [choices, setChoices] = useState<Scope[]>([])
   const [choice, setChoice] = useState<Scope>()
   useEffect(() => {
@@ -292,8 +335,8 @@ export function SetupView(props: Selection) {
       </Select>
       {choice?.platform === 'ALL' && <small>{choice.members.map(regionName).join(' · ')}</small>}
     </div>}
-    {unavailable ? <p className="setup-unavailable">No setup for {regionName(platform)} · {patch}
+    {unavailable ? <><p className="setup-unavailable">No setup for {regionName(platform)} · {patch}
       {nearest && <button type="button" onClick={() => setChoice(nearest)}>View {label(nearest)}</button>}
-    </p> : <SetupContent key={platform + patch + props.championId + props.role} {...props} platform={platform} patch={patch} />}
+    </p>{props.matchups}</> : <SetupContent key={platform + patch + props.championId + props.role} {...props} platform={platform} patch={patch} />}
   </section>
 }

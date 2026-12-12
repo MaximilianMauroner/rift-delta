@@ -19,7 +19,7 @@
 .setup-roles small { color: var(--muted); font-size: 12px; }
 .setup-roles [data-low=true] { color: var(--muted); }
 .setup-roles [data-low=true] small { font-weight: 400; }
-.setup-roles button:hover { background: var(--raised); }
+.setup-roles button:not([aria-pressed=true]):hover { background: var(--raised); }
 .setup-roles [aria-pressed=true] { background: var(--curve); color: var(--rail); }
 .setup-roles [aria-pressed=true] small { color: inherit; }
 .setup { padding-bottom: 12px; }
@@ -206,3 +206,28 @@
   .setup-keystones li > span:last-child { min-width: 94px; }
   .setup-keystones li + li { border-top: 1px solid var(--line); border-radius: 0; }
 }
+.setup-table th + th, .setup-table td + td { padding-left: 12px; }
+.setup .setup-matchups { margin-inline: 0; clear: both; }
+.setup-matchups > p, .setup-thin { grid-column: 1 / -1; }
+.setup-matchups section { margin: 0; }
+.setup-opponent, .setup-thin button { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 10px; text-align: left; }
+.setup-opponent { width: 100%; font-size: 14px; }
+.setup-opponent:hover, .setup-thin button:hover { background: var(--active); }
+.setup-opponent > span:last-child { margin-left: auto; text-align: right; color: var(--muted); }
+.setup-opponent[data-verdict=edge] > span:last-child { color: var(--up); }
+.setup-opponent[data-verdict=loss] > span:last-child { color: var(--down); }
+.setup-opponent small { display: block; color: var(--muted); font-size: 12px; }
+.setup-thin button { display: inline-flex; color: var(--muted); font-size: 13px; }
+@media (max-width: 800px) {
+  .setup-matchups { gap: 8px; }
+  .setup-opponent { font-size: 13px; }
+  .setup-opponent small { font-size: 11px; }
+}
+.setup-page-summary, .setup-inspect p { font-size: 13px; margin-block: 4px; }
+.setup-page-summary > span { margin-left: 6px; }
+.setup-rune-tables { display: grid; gap: 8px; }
+.setup-rune-tables > span { justify-self: start; }
+.setup-rune-tables .setup-table { background: var(--raised); }
+.setup-rune-tables th { background: var(--raised); }
+.setup-rune-tables th:first-child { white-space: normal; }
+.setup-rune-tables td:first-child span { align-items: flex-start; }

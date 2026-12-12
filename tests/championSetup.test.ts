@@ -10,6 +10,7 @@ test('a descriptive choice never borrows a raw win rate for an adjusted result',
   }
   assert.equal(adjustment({ ...row, display: false }), null)
   assert.equal(adjustment({ ...row, games: 19 }), null)
+  assert.equal(adjustment({ ...row, forecastGames: 19 }), null)
   assert.equal(adjustment({ ...row, interval95Pp: null }), null)
   assert.equal(adjustment({ ...row, interval95Pp: [NaN, 30] }), null)
   assert.equal(adjustment({ ...row, adjustedPp: null }), null)

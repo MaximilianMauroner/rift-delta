@@ -1,3 +1,4 @@
+import { regionName } from '../../domains/champions/personal'
 import { SetupView } from './SetupView'
 import { CohortScope } from './CohortScope'
 import { MatchupSpread } from './MatchupSpread'
@@ -393,8 +394,35 @@ export function ChampionDetailView({
   const validation = index.meta.validation
   const minRoleGames = index.meta.thresholds.minRoleGames
   const lane = roleDetail.enemySupported.filter(cell => cell.otherRole === role)
-  const { best, worst } = clearExtremes(lane, 3)
-  const extent = Math.max(.01, ...lane.flatMap(cell => cell.shrunk95.map(Math.abs)))
+  const positive = lane.filter(c => c.shrunkAssociation > 0).sort((a, b) => b.shrunkAssociation - a.shrunkAssociation)
+  const negative = lane.filter(c => c.shrunkAssociation < 0).sort((a, b) => a.shrunkAssociation - b.shrunkAssociation)
+  const thin = roleDetail.enemyInsufficient.filter(c => c.otherRole === role).sort((a, b) => b.distinctGames - a.distinctGames)
+  const matchups = <div className="setup-matchups">
+    <p>{regionName(index.meta.scope.platform)} · {patch} · {ROLE_LABELS[role]} · {champ.name} win chance vs expected · 95% range</p>
+    {[positive, negative].map((rows, i) => <section key={i}>
+      <h2>{i ? 'Countered by' : 'Counters'}</h2>
+      {rows.slice(0, 3).map(cell => {
+        const opponent = championCatalogEntry(index.champions, cell.otherChampionId)
+        return <button type="button" className="setup-opponent" key={opponent.id}
+          data-verdict={pairVerdict(cell)} onClick={() => onSelectChampion(role, opponent.id)}>
+          <ChampionAvatar champion={opponent} patch={patch} />
+          <span>{opponent.name}<small>{formatInt(cell.distinctGames)} games</small></span>
+          <span>{formatSignedPp(cell.shrunkAssociation)}<small>{formatSignedPpInterval(cell.shrunk95)}</small></span>
+        </button>
+      })}
+      {!rows.length && <p>{lane.length ? 'No estimates in this direction.' : 'Too few games for an estimate.'}</p>}
+    </section>)}
+    {lane.length > 0 && lane.every(cell => cell.evidence === 'unclear') && <p>No matchup shows a clear advantage.</p>}
+    {lane.length < 3 && thin.length > 0 && <section className="setup-thin">
+      <h3>Other opponents · low sample</h3>
+      {thin.slice(0, 4).map(cell => {
+        const opponent = championCatalogEntry(index.champions, cell.otherChampionId)
+        return <button type="button" key={opponent.id} onClick={() => onSelectChampion(role, opponent.id)}>
+          <ChampionAvatar champion={opponent} patch={patch} />{opponent.name} · {cell.distinctGames} {cell.distinctGames === 1 ? 'game' : 'games'}
+        </button>
+      })}
+    </section>}
+  </div>
   return (
     <div className="ch-detail">
       <div className="setup-top">
@@ -404,17 +432,9 @@ export function ChampionDetailView({
         <h1>{champ.name}</h1>
         {roleTabs}
       </div>
-      {import.meta.env.DEV && import.meta.env.VITE_SETUP_PREVIEW &&
-        <SetupView platform={index.meta.scope.platform} patch={patch} role={role} championId={detail.championId} />}
-      <div className="setup-matchups">
-        {[best, worst].map((rows, i) => <section key={i}>
-          <h2>{i ? 'Countered by' : 'Counters'}</h2>
-          {rows.length ? <ul className="md-h2h">{rows.map(cell =>
-            <PairRow key={cell.otherChampionId} focalName={champ.name} otherRole={role} otherChampionId={cell.otherChampionId}
-              supported={cell} limit={extent} index={index} patch={patch} onNavigate={onSelectChampion} />)}</ul>
-            : <p>{lane.length ? 'No clear advantage' : 'Too few games'}</p>}
-        </section>)}
-      </div>
+      {import.meta.env.DEV && import.meta.env.VITE_SETUP_PREVIEW
+        ? <SetupView platform={index.meta.scope.platform} patch={patch} role={role} championId={detail.championId} matchups={matchups} />
+        : matchups}
       <CohortScope meta={index.meta} />
       <MatchdayHeader
         headingLevel={2}

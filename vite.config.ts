@@ -44,7 +44,7 @@ function setupPreviewPlugin(): Plugin {
       server.middlewares.use('/api/champion-setup', async (request, response) => {
         response.setHeader('cache-control', 'private, no-store')
         const path = request.url?.slice(1) ?? ''
-        const asset = /^(\d+\.\d+\.1)\/(setup\.json|img\/(?:item|spell|perk-images)\/[a-zA-Z0-9_/-]+\.png)$/.exec(path)
+        const asset = /^(\d+\.\d+\.1)\/(setup\.json|img\/(?:item|spell|champion|perk-images)\/[a-zA-Z0-9_/-]+\.png)$/.exec(path)
         try {
           if (path === 'regions.json') {
             const manifest = JSON.parse(await readFile(join(source, 'manifest.json'), 'utf8'))

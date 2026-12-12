@@ -5,6 +5,9 @@ export type Entry = {
   games: number
   wins: number
   buys?: number
+  reference?: string
+  preBuyWinChance?: number | null
+  forecastGames?: number
   display: boolean
   confidence: 'pending' | 'reference-failed' | 'insufficient-games' | 'unclear' | 'unstable' | 'supported' | 'descriptive'
   adjustedPp: number | null
@@ -64,7 +67,7 @@ export type Catalog = {
 
 export function adjustment(row: Entry) {
   const { adjustedPp, interval95Pp: range, confidence } = row
-  if (!row.display || row.games < 20 || adjustedPp === null || !Number.isFinite(adjustedPp)
+  if (!row.display || (row.forecastGames ?? row.games) < 20 || row.games < 20 || adjustedPp === null || !Number.isFinite(adjustedPp)
     || !range || range.length !== 2 || !range.every(Number.isFinite) || range[0] > range[1]
     || !['supported', 'unclear', 'unstable'].includes(confidence)) return null
   const clear = confidence === 'supported' && (range[0] > 0 && adjustedPp > 0 || range[1] < 0 && adjustedPp < 0)
