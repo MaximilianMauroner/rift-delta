@@ -52,6 +52,7 @@ export function PlayerRoleProfile({
   const names = new Map(players.map((entry) => [entry.id, `${entry.name} (${entry.teamCode ?? entry.team})`]))
   const games = player.diagnostics?.sampleGames ?? 0
   const peers = `${profile.league ? `${profile.league} ` : ''}${player.role.toLowerCase()} players`
+  const single = choices.length === 1
   const index = choices.findIndex((entry) => entry.id === player.id)
   return (
     <Panel
@@ -70,10 +71,11 @@ export function PlayerRoleProfile({
           <X size={16} />
         </Button>
       </header>
-      <nav className="r8-player-profile-nav" aria-label="Player navigation">
+      <nav className="r8-player-profile-nav" data-single={single} aria-label="Player navigation">
         <Button className="r8-player-profile-back" variant="ghost" size="sm" onClick={onClose}>
           <ArrowLeft size={16} />Back
         </Button>
+        {!single && <>
         <Button
           variant="ghost"
           size="icon-sm"
@@ -93,29 +95,29 @@ export function PlayerRoleProfile({
         >
           <ChevronRight size={16} />
         </Button>
+        </>}
       </nav>
       <PanelBody className="grid gap-3">
-        <label className="r8-player-profile-picker">
+        {!single && <label className="r8-player-profile-picker">
           Profile player
           <Select aria-label="Profile player" value={player.id} onChange={(event) => onSelect(event.target.value)}>
             {choices.some((entry) => entry.id === player.id) ? null : <option value={player.id}>{player.name}</option>}
             {choices.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · {entry.role} · {entry.teamCode ?? entry.team}</option>)}
           </Select>
-        </label>
+        </label>}
         <dl className="r8-player-profile-facts">
           <div><dt>Games</dt><dd>{formatNumber(player.teamGames ?? player.games)}</dd></div>
           <div><dt>Stat games</dt><dd>{formatNumber(games)}</dd></div>
         </dl>
-        {signal && <PlayerSignalDetails signal={signal} />}
-        <ProfileDetails key={player.id} id={player.id} role={player.role} />
         <h3 className="text-sm font-semibold text-text">Against other {peers}</h3>
         {games ? (
           <ol className="grid min-w-0 divide-y divide-line">
             {profile.positions.map((position) => (
               <FieldStrip
+                midpoint="Median"
                 key={position.metric}
                 label={playerPerformanceMetrics[position.metric].label}
-                hint={playerPerformanceMetrics[position.metric].hint}
+                note={`${position.n} games`}
                 within={profile.league ? `in ${profile.league}` : 'in the field'}
                 subject={player.name}
                 subjectId={player.id}
@@ -127,9 +129,11 @@ export function PlayerRoleProfile({
             ))}
           </ol>
         ) : <p className="text-sm text-muted">No stat games for {player.name} in this scope.</p>}
-        <FieldStripKey subject={player.name} others={`Other ${peers}`}>
+        <FieldStripKey midpoint="Median" subject={player.name} others={`Other ${peers}`}>
           <span>Players need {PLAYER_FIELD_MIN_GAMES} games to count. Not adjusted for champion or team.</span>
         </FieldStripKey>
+        {signal && <PlayerSignalDetails signal={signal} />}
+        <ProfileDetails key={player.id} id={player.id} role={player.role} />
       </PanelBody>
     </Panel>
   )

@@ -203,7 +203,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
             <span>{formatNumber(visible.length)} of {formatNumber(selectedPlayers.length)} {filters.role === 'All' ? 'players' : `${filters.role} players`} in {scopeLabel}.</span>
             <span>{view === 'directory' ? 'Alphabetical by player name' : sortByDifference ? 'Most points above expected first' : 'Highest role scores first · 50 is typical'}</span>
           </p>}
-          <div className="r8-player-layout" data-measure={byMeasure}>
+          <div className="r8-player-layout" data-expanded={byMeasure || (profileOpen && visible.length === 1)}>
             {!byMeasure && <div ref={list} tabIndex={-1} className="r8-player-list">
               {visible.length === 0 ? (
                 <Card role="status" className="players-empty-result">

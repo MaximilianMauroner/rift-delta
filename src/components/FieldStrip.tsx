@@ -21,6 +21,7 @@ export function FieldStrip({
   minSamples,
   sampleUnit = 'games',
   note,
+  midpoint = 'Average',
 }: {
   label: string
   hint?: string
@@ -36,10 +37,15 @@ export function FieldStrip({
   sampleUnit?: string
   /** A caveat next to the value, such as games the average skips. */
   note?: string
+  midpoint?: 'Average' | 'Median'
 }) {
   const hintId = useId()
   const { value, field, mean, place, better, standing } = position
   const values = field.map((entry) => entry.value)
+  const ordered = midpoint === 'Median' ? values.toSorted((a, b) => a - b) : []
+  const center = ordered.length
+    ? (ordered[Math.floor((ordered.length - 1) / 2)] + ordered[Math.floor(ordered.length / 2)]) / 2
+    : mean
   const low = Math.min(...values, value ?? Infinity)
   const high = Math.max(...values, value ?? -Infinity)
   const spread = Number.isFinite(low) && high > low
@@ -65,13 +71,14 @@ export function FieldStrip({
     value === null ? `No data for ${subject}`
     : tooFew ? `${position.n} ${sampleUnit}, needs ${minSamples} to count`
     : !ranked ? 'A style, not better or worse'
+    : midpoint === 'Median' ? ''
     : standing ? standingLabel(standing, better, within)
     : ''
   const summary =
     value === null
       ? `${label}: no data for ${subject}.`
       : `${label}: ${subject} ${show(value)}${shown ? `, ${ordinal(shown)} of ${field.length}` : ''}${
-          mean !== null ? `. Average ${show(mean)}` : ''
+          center !== null ? `. ${midpoint} ${show(center)}` : ''
         }${spread ? `. Range ${show(low)} to ${show(high)}` : ''}. ${verdict}.`
   return (
     <li className="grid min-w-0 grid-cols-[4rem_minmax(0,1fr)] gap-x-3 py-3">
@@ -91,6 +98,7 @@ export function FieldStrip({
             <span className="text-base leading-none font-bold text-text tabular-nums">
               {value === null ? '—' : show(value)}
             </span>
+            {midpoint === 'Median' && center !== null && <span className="text-xs text-muted">Median {show(center)}</span>}
             {note ? <span className="text-xs text-muted">{note}</span> : null}
           </span>
         </span>
@@ -104,7 +112,7 @@ export function FieldStrip({
           describedBy={hint ? hintId : undefined}
           entries={entries}
           subjectId={subjectId}
-          mean={spread ? mean : null}
+          center={spread ? center : null}
           ends={spread ? [show(left), show(right)] : null}
           at={at}
           format={show}
@@ -129,7 +137,7 @@ function FieldTrack({
   describedBy,
   entries,
   subjectId,
-  mean,
+  center,
   ends,
   at,
   format,
@@ -139,7 +147,7 @@ function FieldTrack({
   describedBy?: string
   entries: TrackEntry[]
   subjectId: string
-  mean: number | null
+  center: number | null
   ends: [string, string] | null
   at: (value: number) => number
   format: (value: number) => string
@@ -204,10 +212,10 @@ function FieldTrack({
       onBlur={() => setActive(null)}
     >
       <span className="absolute inset-x-0 top-3 border-t border-line" />
-      {mean !== null ? (
+      {center !== null ? (
         <span
           className="absolute top-1 h-4 w-0.5 -translate-x-1/2 rounded-full bg-muted"
-          style={{ left: `${at(mean)}%` }}
+          style={{ left: `${at(center)}%` }}
         />
       ) : null}
       {current ? (
@@ -262,7 +270,7 @@ function FieldTrack({
 }
 
 /** The legend under a list of field strips, so each row does not repeat it. */
-export function FieldStripKey({ subject, others, children }: { subject: string; others: string; children?: ReactNode }) {
+export function FieldStripKey({ subject, others, children, midpoint = 'Average' }: { subject: string; others: string; children?: ReactNode; midpoint?: 'Average' | 'Median' }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
       <span className="inline-flex items-center gap-1.5">
@@ -275,7 +283,7 @@ export function FieldStripKey({ subject, others, children }: { subject: string; 
       </span>
       <span className="inline-flex items-center gap-1.5">
         <i className="h-3 w-0.5 rounded-full bg-muted" aria-hidden="true" />
-        Average
+        {midpoint}
       </span>
       <span>Right is better</span>
       {children}

@@ -132,7 +132,7 @@
 .leader-columns { color: var(--muted); font-size: 13px; }
 .leader-ranking span:nth-child(n+3) { text-align: right; }
 .leader-ranking small { display: block; }
-.r8-players[data-profile-open=true] .r8-player-layout[data-measure=true] { grid-template-columns: 1fr; }
+.r8-players[data-profile-open=true] .r8-player-layout[data-expanded=true] { grid-template-columns: 1fr; }
 @media (max-width: 540px) {
   .leader-ranking button, .leader-columns { grid-template-columns: 24px minmax(0,1.3fr) repeat(3,minmax(0,1fr)); gap: 4px; padding: 7px 2px; font-size: 13px; }
   .leader-ranking small, .leader-columns { font-size: 11px; }
@@ -156,4 +156,11 @@
 @media (min-width: 1051px) {
   .leader-stats > button { padding-block: 7px; gap: 3px; }
   .role-leaders { gap: 7px; }
+}
+
+.r8-player-layout[data-expanded=true] .r8-player-list { display: none; }
+.r8-player-layout[data-expanded=true] .r8-player-profile { position: static; max-height: none; overflow: visible; }
+@media (min-width: 1280px) {
+  .r8-player-layout[data-expanded=true] .r8-player-profile ol { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 32px; }
+  .r8-player-profile-nav[data-single=true] { display: none; }
 }
