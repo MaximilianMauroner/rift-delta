@@ -101,15 +101,27 @@
 .pool-progress, .pool-opponent, .pool-gap, .pool-candidate { border-radius: 14px; }
 .pool-status { border-radius: 999px; }
 
-/* The loaded account: its Riot ID in display type, then the numbers. */
-.pool-account .md-panel-title {
-  font-size: clamp(1.75rem, 3.6vw, 2.75rem);
-  font-stretch: 118%;
-  letter-spacing: 0;
-  line-height: 1;
+.pool-page[data-loaded="true"] { gap: 10px; }
+.pool-switch summary {
+  padding: 11px 14px;
+  background: var(--raised);
+  border-radius: var(--panel-radius);
+  cursor: pointer;
+  font-weight: 600;
   overflow-wrap: anywhere;
-  text-transform: none;
 }
+.pool-switch summary span { float: right; color: var(--curve); }
+.pool-switch[open] summary:not([hidden]) { margin-bottom: 10px; }
+.pool-account summary { cursor: pointer; color: var(--muted); font-size: var(--type-sm); padding: 5px 0; }
+.pool-role-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+.pool-role-heading h2 { font-size: var(--type-lg); font-weight: 650; }
+.pool-role-heading span { font-size: var(--type-sm); color: var(--muted); }
+.pool-page[data-loaded="true"] .pool-role { gap: 18px; padding: 6px 0; }
+.pool-personal tbody tr { background: var(--raised); }
+.pool-personal { border-collapse: separate; border-spacing: 0 4px; }
+.pool-personal tbody td:first-child { border-radius: 12px 0 0 12px; }
+.pool-personal tbody td:last-child { border-radius: 0 12px 12px 0; }
+.pool-personal tbody tr td { background: transparent; }
 
 .pool-summary {
   display: grid;
@@ -247,6 +259,7 @@
   .pool-table .ch-champ-name { white-space: normal; overflow-wrap: anywhere; }
   .pool-table .pool-mobile-label { display: inline; }
   .pool-table td:nth-child(3) { grid-area: 1 / 2; }
+  .pool-personal tbody tr { padding: 8px 12px; row-gap: 1px; }
   .pool-personal td:first-child { grid-row: 1 / 3; }
   .pool-personal td:last-child { grid-area: 2 / 2; }
   .pool-table td:nth-child(2), .pool-table .pool-risk { grid-column: 1 / -1; }

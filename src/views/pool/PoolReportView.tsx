@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { Button } from '../../components/ui/button'
 import { Badge } from '../../components/ui/badge'
 import { LoadingState } from '../../components/ui/loading'
-import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
+import { Panel, PanelBody } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { PersonalHistory } from '../../domains/champions/personal'
 import type {
@@ -43,12 +43,9 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
 
   return (
     <>
-      <Panel className="pool-account">
-        <PanelHeader
-          title={`${report.account.gameName}#${report.account.tagLine}`}
-          description={`${report.account.platform} · ranked solo queue · loaded ${formatDateTime(report.fetchedAt)}`}
-          actions={<Badge variant="event">Personal results</Badge>}
-        />
+      <details className="pool-account" open={!report.personal.distinctGames}>
+        <summary>{report.personal.distinctGames > 0 && <>{formatInt(report.personal.distinctGames)} games · {formatPct(report.personal.winRate)} win rate · </>}Details</summary>
+        <p className="pool-footnote">Ranked solo · Loaded {formatDateTime(report.fetchedAt)}</p>
         <PanelBody className="pool-summary">
           {report.personal.distinctGames === 0 ? (
             <p className="text-sm text-muted">Riot lists no ranked solo-queue games on {report.account.platform} for this account in the requested range.</p>
@@ -60,12 +57,23 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
               <Stat label="Patches" value={report.personal.patches.join(', ') || '—'} note={report.personal.unknownRoleGames ? `${report.personal.unknownRoleGames} games without a role` : undefined} />
             </dl>
           )}
+          {report.roles.map(({ role, personal }) => (
+            <p className="pool-footnote" key={role}>
+              {ROLE_LABELS[role]} · {formatInt(personal.distinctGames)} games · {formatPct(personal.winRate)} · 95% CI {formatInterval(personal.wilson95)}
+            </p>
+          ))}
           {excluded > 0 ? (
             <p className="pool-footnote">Excluded: {exclusionText(history.excluded)}.</p>
           ) : null}
         </PanelBody>
-      </Panel>
+      </details>
 
+      {failure ? <p className="pool-callout" data-tone="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />{failure}</p> : null}
+      {loadingEvidence && report.roles.every((role) => role.evidence === null) ? <LoadingState presentation="page" layout="board" label="Loading population evidence" /> : null}
+
+      {report.roles.map((role) => (
+        <RoleSection key={role.role} role={role} report={report} laneSpread={index.roles.find((summary) => summary.role === role.role)?.laneSpread ?? null} champion={champion} patch={patch} loadingEvidence={loadingEvidence} onToggleStated={(championId) => toggleStated(role.role, championId)} />
+      ))}
       <section className="pool-population" aria-label="Population">
         <div className="pool-population-head">
           <Badge variant="event">Population estimates</Badge>
@@ -79,13 +87,6 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
           </details>
         )}
       </section>
-
-      {failure ? <p className="pool-callout" data-tone="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />{failure}</p> : null}
-      {loadingEvidence && report.roles.every((role) => role.evidence === null) ? <LoadingState presentation="page" layout="board" label="Loading population evidence" /> : null}
-
-      {report.roles.map((role) => (
-        <RoleSection key={role.role} role={role} report={report} laneSpread={index.roles.find((summary) => summary.role === role.role)?.laneSpread ?? null} champion={champion} patch={patch} loadingEvidence={loadingEvidence} onToggleStated={(championId) => toggleStated(role.role, championId)} />
-      ))}
     </>
   )
 }
@@ -106,14 +107,12 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
   const poolIds = new Set(role.pool.map((entry) => entry.championId))
   return (
     <Panel>
-      <PanelHeader
-        title={`${label}: ${formatInt(role.personal.distinctGames)} games`}
-        description={`${role.pool.length} in pool · 2+ games each`}
-        actions={<span className="ch-num text-sm text-muted">Win rate {formatPct(role.personal.winRate)} · 95% CI {formatInterval(role.personal.wilson95)}</span>}
-      />
       <PanelBody className="pool-role">
         <div className="pool-block">
-          <h3 className="pool-block-title"><Badge variant="event">Personal</Badge>Your {label.toLowerCase()} champions</h3>
+          <div className="pool-role-heading">
+            <h2>{label} champions</h2>
+            <span>{role.personal.wins}W · {role.personal.distinctGames - role.personal.wins}L</span>
+          </div>
           <Table className="pool-table pool-personal">
             <TableHeader>
               <TableRow>
@@ -126,25 +125,6 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
             <TableBody>
               {role.personal.champions.map((result) => (
                 <PersonalRow key={result.championId} result={result} inPool={poolIds.has(result.championId)} champion={champion} patch={patch} fetchedAt={report.fetchedAt} />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-
-        <div className="pool-block">
-          <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Your pool in {report.population.label}</h3>
-          <Table className="pool-table">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Champion</TableHead>
-                <TableHead>Population win rate</TableHead>
-                <TableHead className="text-right">Games · pick</TableHead>
-                <TableHead className="text-right">Blind-pick risk</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {role.pool.map((entry) => (
-                <PopulationRow key={entry.championId} championId={entry.championId} population={entry.population} laneSpread={laneSpread} champion={champion} patch={patch} />
               ))}
             </TableBody>
           </Table>
@@ -177,6 +157,24 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
             </div>
           </>
         )}
+        <div className="pool-block">
+          <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Your pool in {report.population.label}</h3>
+          <Table className="pool-table">
+            <TableHeader>
+              <TableRow>
+                <TableHead>Champion</TableHead>
+                <TableHead>Population win rate</TableHead>
+                <TableHead className="text-right">Games · pick</TableHead>
+                <TableHead className="text-right">Blind-pick risk</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {role.pool.map((entry) => (
+                <PopulationRow key={entry.championId} championId={entry.championId} population={entry.population} laneSpread={laneSpread} champion={champion} patch={patch} />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
       </PanelBody>
     </Panel>
   )

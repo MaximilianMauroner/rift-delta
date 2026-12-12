@@ -31,8 +31,14 @@ export function PoolRoute() {
       <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
         <ModeHeader mode="profile" />
         <RouteErrorBoundary>
-          <div className="pool-page">
-            <LookupForm running={state.status === 'running'} onSubmit={lookup} />
+          <div className="pool-page" data-loaded={state.status === 'ready'}>
+            <details className="pool-switch" open={state.status !== 'ready'}>
+              <summary hidden={state.status !== 'ready'}>
+                {state.status === 'ready' && <>{formatRiotId(state.history.account)} · {state.history.account.platform}</>}
+                <span>Switch</span>
+              </summary>
+              <LookupForm running={state.status === 'running'} onSubmit={lookup} />
+            </details>
             {import.meta.env.DEV && <LookupStatus state={state} />}
             {state.status !== 'ready' ? null
               : indexState.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading population evidence" />
