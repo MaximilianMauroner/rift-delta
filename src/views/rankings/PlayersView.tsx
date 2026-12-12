@@ -16,7 +16,7 @@ import type { CompactPlayer, PublicRankingManifest, PublicTeamStanding, Snapshot
 import { formatDate, formatNumber } from '../../shared/display'
 import { PlayerContext, PlayerMetric } from './PlayerSignal'
 import { PlayerRoleProfile } from './PlayerRoleProfile'
-import { RoleLeaders } from './RoleLeaders'
+import { RoleLeaders, roleGroups } from './RoleLeaders'
 import { playerLeague } from './playerData'
 import { ROLES } from '../../domains/rankings/observed-rosters'
 import './players.css'
@@ -98,6 +98,11 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   }
   const sortLabel = view === 'directory' ? 'name' : sortByDifference ? 'points above expectation' : 'role score'
   const filterKey = JSON.stringify([filter, view, filters.search, filters.role, filters.region])
+  const groups = !scouting && view === 'standouts' && !search ? roleGroups(visible) : []
+  const [measure, setMeasure] = useState({ filterKey: '', selection: '' })
+  const defaultMeasure = filters.role !== 'All' && groups.length ? filters.role + groups[0].cards[0].stat : ''
+  const active = measure.filterKey === filterKey ? measure.selection : defaultMeasure
+  const byMeasure = groups.some(group => group.cards.some(card => group.role + card.stat === active))
   const visibleCount = batch.filterKey === filterKey ? batch.count : PLAYER_BATCH_SIZE
 
   const profilePlayer = visible.find((player) => player.id === filters.profile)
@@ -190,16 +195,16 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
         </Card>
       ) : (
         <>
-          {!scouting && view === 'standouts' && !search && <RoleLeaders key={filterKey} players={visible} onSelect={(id, opener) => {
+          <RoleLeaders groups={groups} active={active} onChange={selection => setMeasure({ filterKey, selection })} onSelect={(id, opener) => {
             leaderOpener.current = opener
             selectProfile(id)
-          }} />}
-          <p className="players-count flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted" role="status">
+          }} />
+          {!byMeasure && <p className="players-count flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted" role="status">
             <span>{formatNumber(visible.length)} of {formatNumber(selectedPlayers.length)} {filters.role === 'All' ? 'players' : `${filters.role} players`} in {scopeLabel}.</span>
             <span>{view === 'directory' ? 'Alphabetical by player name' : sortByDifference ? 'Most points above expected first' : 'Highest role scores first · 50 is typical'}</span>
-          </p>
-          <div className="r8-player-layout">
-            <div ref={list} tabIndex={-1} className="r8-player-list">
+          </p>}
+          <div className="r8-player-layout" data-measure={byMeasure}>
+            {!byMeasure && <div ref={list} tabIndex={-1} className="r8-player-list">
               {visible.length === 0 ? (
                 <Card role="status" className="players-empty-result">
                   <DataState icon={<Search size={26} aria-hidden="true" />} title="No players match these filters" action={<Button variant="outline" onClick={clearFilters}>Clear filters</Button>}>
@@ -280,7 +285,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
                   ) : null}
                 </Card>
               )}
-            </div>
+            </div>}
             {profilePlayer ? <PlayerRoleProfile
               players={players}
               choices={visible}

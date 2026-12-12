@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { TeamMark } from '../../components/TeamMark'
 import { ROLES } from '../../domains/rankings/observed-rosters'
 import type { CompactPlayer, PlayerPerformanceMetric, Role } from '../../domains/rankings/types'
@@ -40,13 +39,20 @@ function leaders(players: CompactPlayer[], stat: Stat) {
   return { stat, field, median, x }
 }
 
-export function RoleLeaders({ players, onSelect }: { players: CompactPlayer[]; onSelect: (id: string, opener: HTMLButtonElement) => void }) {
-  const [active, setActive] = useState('')
-  const groups = ROLES.flatMap(role => {
+export function roleGroups(players: CompactPlayer[]) {
+  return ROLES.flatMap(role => {
     const pool = players.filter(p => p.role === role)
     const cards = priorities[role].map(stat => leaders(pool, stat)).filter(card => card !== null)
     return cards.length ? [{ role, cards }] : []
   })
+}
+
+export function RoleLeaders({ groups, active, onChange, onSelect }: {
+  groups: ReturnType<typeof roleGroups>
+  active: string
+  onChange: (selection: string) => void
+  onSelect: (id: string, opener: HTMLButtonElement) => void
+}) {
   if (!groups.length) return null
   return <section className="role-leaders" aria-label="Leaders by role">
     <h2>Leaders by role <small>20+ games</small></h2>
@@ -58,7 +64,7 @@ export function RoleLeaders({ players, onSelect }: { players: CompactPlayer[]; o
           const { player, value, games } = field[0]
           const ties = field.filter(row => row.value === value).length - 1
           const expanded = current?.stat === stat
-          return <button key={stat} type="button" aria-expanded={expanded} onClick={() => setActive(expanded ? '' : role + stat)}>
+          return <button key={stat} type="button" aria-expanded={expanded} onClick={() => onChange(expanded ? '' : role + stat)}>
             <span>{labels[stat]}</span>
             <b><TeamMark team={player.team} code={player.teamCode} className="size-5" />{player.name}{ties > 0 && ' +' + ties}</b>
             <strong>{formatMetric(stat, value)}</strong>
@@ -73,13 +79,27 @@ export function RoleLeaders({ players, onSelect }: { players: CompactPlayer[]; o
             </span>
           </button>
         })}</div>
-        {current && <ol className="leader-ranking" aria-label={role + ' ' + labels[current.stat]}>
-          {current.field.map(({ player, games, value }, _, rows) =>
-            <li key={player.id}><button type="button" onClick={event => onSelect(player.id, event.currentTarget)}>
-              <span>#{rows.findIndex(row => row.value === value) + 1}</span>
-              <b>{player.name}</b><small>{games} games</small><strong>{formatMetric(current.stat, value)}</strong>
-            </button></li>)}
-        </ol>}
+        {current && <div className="leader-ranking">
+          <div className="leader-columns">
+            <span>#</span><span>Player</span>
+            <span>{labels[current.stat]}</span>
+            {priorities[role].filter(key => key !== current.stat).map(key => <span key={key}>{labels[key]}</span>)}
+          </div>
+          <ol aria-label={role + ' ' + labels[current.stat]}>
+            {current.field.map(({ player, games, value }, _, rows) =>
+              <li key={player.id}><button type="button" onClick={event => onSelect(player.id, event.currentTarget)}>
+                <span>#{rows.findIndex(row => row.value === value) + 1}</span>
+                <b>{player.name}</b>
+                <span><strong>{formatMetric(current.stat, value)}</strong><small>{games} games</small></span>
+                {priorities[role].filter(key => key !== current.stat).map(key => {
+                  const metric = player.diagnostics?.performance?.metrics[key]
+                  return <span key={key}>{metric?.value != null ? formatMetric(key, metric.value) : '—'}
+                    <small>{metric?.games ?? 0} games</small>
+                  </span>
+                })}
+              </button></li>)}
+          </ol>
+        </div>}
       </section>
     })}
   </section>
