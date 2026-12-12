@@ -82,13 +82,14 @@
 .r8-player-signal-details dl { display: grid; gap: 8px; }
 .r8-player-signal-details dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; font-variant-numeric: tabular-nums; }
 @container (max-width: 675px) {
+  .r8-player-table[data-view="directory"] :is(.player-col-score, .r8-player-compact) { display: none; }
   .r8-player-table :is(.player-col-team, .player-col-stat) { display: none; }
   .r8-player-compact { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 12px; }
   .r8-player-compact :is(.r8-player-metric strong, .r8-player-context span) { display: inline; font-size: inherit; }
   .r8-player-compact .r8-player-context span { margin-left: 5px; }
 }
 @container (max-width: 375px) {
-  .r8-player-table:has(.player-col-score) .player-col-games { display: none; }
+  .r8-player-table:not([data-view="directory"]):has(.player-col-score) .player-col-games { display: none; }
   .r8-player-table .player-col-score { width: 80px; }
 }
 .r8-player-context strong { color: var(--curve); }

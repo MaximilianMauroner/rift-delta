@@ -216,7 +216,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
                 </Card>
               ) : (
                 <Card className="r8-player-board min-w-0 overflow-hidden p-0">
-                  <Table role="table" aria-label="Player statistics" className="r8-player-table">
+                  <Table role="table" aria-label="Player statistics" className="r8-player-table" data-view={view}>
                     <caption className="sr-only">Player statistics for {scopeLabel}, {filters.role === 'All' ? 'all roles' : `${filters.role} players`}, sorted by {sortLabel}.</caption>
                     <TableHeader role="rowgroup">
                       <TableRow role="row">
