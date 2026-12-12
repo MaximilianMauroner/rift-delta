@@ -284,6 +284,14 @@
   white-space: normal;
 }
 
+.ch-row-empty .md-state {
+  box-shadow: none;
+  padding: 14px;
+  overflow-wrap: anywhere;
+}
+.ch-row-empty .md-state > b { font-size: 16px; }
+.ch-tier-table tbody tr.ch-row-empty td:only-child { border-radius: var(--panel-radius); }
+
 /* Win rate with its interval and bar, shared with the pool report. */
 .ch-wr-cell {
   display: grid;
@@ -623,6 +631,7 @@
   .ch-tier[data-expanded=false] .ch-avatar { width: 32px; height: 32px; }
   .ch-tier[data-expanded=false] .ch-wr-big { font-size: 16px; }
   .ch-tier[data-expanded=false] td.ch-col-bar { grid-column: 1/-1; width: auto; padding: 4px 5px 0 40px; }
+  .ch-tier[data-expanded=false] tr.ch-row-empty { padding: 0; }
   .ch-tier[data-expanded=false] .ch-row-empty td { grid-column: 1/-1; }
   .ch-tier[data-expanded=false] .md-haze { background: linear-gradient(var(--muted),var(--muted)) center/1px 100% no-repeat, linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat; }
 }
