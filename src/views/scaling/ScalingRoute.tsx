@@ -85,7 +85,10 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
                       {views.map(name => <button key={name} type="button" aria-pressed={name === view} onClick={() => setView(name)}>{name}</button>)}
                     </div>
                   </header>
-                  {(!strength || view !== 'Champions') && <p className="scale-unit"><b>pp</b> = percentage points</p>}
+                  {(!strength || view !== 'Champions') && <p className="scale-unit flex flex-wrap items-center justify-between gap-2">
+                    <span><b>pp</b> = percentage points</span>
+                    {view !== 'Champions' && <a className="hover:text-text underline underline-offset-4" href={`/methodology#methodology?dataset=${encodeURIComponent(state.datasetId)}`}>Model accuracy</a>}
+                  </p>}
                   <Activity mode={view === 'Champions' ? 'visible' : 'hidden'}>
                     {import.meta.env.DEV && strength
                       ? <StrengthPreview {...preview} role={role === 'ALL' ? 'BOTTOM' : role} onRoleChange={setRole} minute={minute ?? 1} onMinute={setMinute} />
