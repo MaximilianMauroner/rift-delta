@@ -15,7 +15,9 @@ if __package__:
 else:
     from train import Data, predict
 
-VARIANTS = ("baseline", "ordinal", "race", "duration", "cooldown", "spread")
+LEAD_HORIZONS = (3, 6)
+LEAD_VARIANTS = ("swing", "joint", "resources")
+VARIANTS = ("baseline", "ordinal", "race", "duration", "cooldown", "spread", "modulate", *LEAD_VARIANTS)
 CUTS = (0, 1, 3, 6, 10, 15, 22)
 PINS = {
     "inputs": "761b670b248badf9755099ebfc6e86ad51da7345387e4335df4352b0422724de",
@@ -71,19 +73,28 @@ def changes(x, columns):
 class Finish(nn.Module):
     """Compatible with the retained finstrong weights. Each side shares the same encoder."""
 
-    def __init__(self, spread=False):
+    @classmethod
+    def from_variant(cls, variant):
+        if variant not in VARIANTS:
+            raise ValueError(variant)
+        targets = 2 if variant == "resources" else int(variant in LEAD_VARIANTS)
+        return cls(spread=variant == "spread", modulate=variant in ("modulate", "joint"), resources=targets)
+
+    def __init__(self, spread=False, *, modulate=False, resources=0):
         super().__init__()
         self.spread = spread
         self.champion = nn.Embedding(2048, 14)
         self.profile = nn.Sequential(nn.Dropout(.08), nn.Linear(80, 16))
         self.live = nn.Sequential(nn.Linear(88, 64), nn.SiLU(), nn.Dropout(.1), nn.Linear(64, 32), nn.SiLU())
         self.draft = nn.Linear(16, 1, bias=False)
-        self.frame = nn.Sequential(nn.Linear(372 if spread else 308, 192), nn.SiLU(), nn.Dropout(.12), nn.Linear(192, 128), nn.SiLU())
+        self.frame = nn.Sequential(nn.Linear(372 if self.spread else 308, 192), nn.SiLU(), nn.Dropout(.12), nn.Linear(192, 128), nn.SiLU())
         self.temporal = CausalAttention()
         self.score = nn.Sequential(nn.Linear(128, 64), nn.SiLU(), nn.Linear(64, 1, bias=False))
         self.finish = nn.Linear(128, len(CUTS) + 1)
         nn.init.zeros_(self.finish.weight)
         nn.init.zeros_(self.finish.bias)
+        self.modulate = nn.Linear(16, 32) if modulate else None
+        self.lead = nn.Linear(128, len(LEAD_HORIZONS) * resources, bias=False) if resources else None
 
     def forward(self, x, minute, h, champ, player):
         b, t = minute.shape
@@ -93,6 +104,8 @@ class Finish(nn.Module):
         lineup = profile.sum(2) / 2
         live = torch.cat([player, profile[:, None].expand(-1, t, -1, -1, -1)], -1)
         tokens = self.live(live)
+        if self.modulate is not None:
+            tokens = tokens * (1 + self.modulate(profile).tanh()[:, None])
         team = tokens.sum(3) / 2
         if self.spread:
             dispersion = (tokens - tokens.mean(3, keepdim=True)).abs().mean(3)
@@ -105,11 +118,32 @@ class Finish(nn.Module):
         score = self.score(state).reshape(b, 2, t)
         prior = self.draft(lineup[:, 0] - lineup[:, 1]).squeeze(-1)
         logit = (score[:, 0] - score[:, 1]) / 2 + prior[:, None] * torch.exp(-minute.float() / 16)
-        return logit, prior, self.finish(state).reshape(b, 2, t, -1).float()
+        output = logit, prior, self.finish(state).reshape(b, 2, t, -1).float()
+        if self.lead is None:
+            return output
+        side = self.lead(state).reshape(b, 2, t, -1)
+        return (*output, (side[:, 0] - side[:, 1]).float())
 
 
-def objective(outputs, minute, mask, winner, variant):
-    logit, prior, finish = outputs
+def lead_targets(x, minute, mask, winner, separate):
+    """Match exact future minutes. Only the composite task substitutes terminal outcomes."""
+    # The pressure export puts signed gold and XP differences in channels 49 and 50.
+    lead = (x[:, :, 0, 49:51] - x[:, :, 1, 49:51]) / 2
+    clock = minute.masked_fill(~mask, torch.iinfo(minute.dtype).max)
+    wanted = minute[:, :, None] + minute.new_tensor(LEAD_HORIZONS)
+    index = torch.searchsorted(clock, wanted.flatten(1)).clamp_max(minute.size(1) - 1)
+    observed = clock.gather(1, index).view_as(wanted) == wanted
+    future = lead.gather(1, index[:, :, None].expand(-1, -1, 2)).view(*wanted.shape, 2)
+    change = future - lead[:, :, None]
+    if separate:
+        return torch.sigmoid(4 * change.flatten(2)), observed.repeat_interleave(2, dim=2)
+    terminal = wanted > minute.gather(1, mask.sum(1, keepdim=True) - 1)[:, :, None]
+    target = torch.where(terminal, winner[:, None, None], torch.sigmoid(4 * change.mean(-1)))
+    return target, observed | terminal
+
+
+def objective(outputs, minute, mask, winner, variant, x=None):
+    logit, prior, finish = outputs[:3]
     win = F.binary_cross_entropy_with_logits(logit, winner[:, None].expand_as(logit), reduction="none")
     last = minute.gather(1, mask.sum(1, keepdim=True) - 1)
     cuts = minute.new_tensor(CUTS)
@@ -132,8 +166,12 @@ def objective(outputs, minute, mask, winner, variant):
         forecast = torch.cat([by_side, ongoing], 1)
         result = torch.where(remaining[:, None, :, None] <= cuts, side, 2)
         loss = loss - forecast.gather(1, result).squeeze(1).clamp_min(1e-7).log().mean(-1)
-    elif variant == "duration":
+    elif variant in ("duration", "modulate", *LEAD_VARIANTS):
         loss = win + duration
+        if variant in LEAD_VARIANTS:
+            target, observed = lead_targets(x, minute, mask, winner, variant == "resources")
+            swing = F.binary_cross_entropy_with_logits(outputs[3], target, reduction="none")
+            loss = loss + .4 * (swing * observed).mean(-1)
     elif variant not in VARIANTS:
         raise ValueError(variant)
     return (loss * mask).sum() / (len(winner) * 26) + .35 * F.binary_cross_entropy_with_logits(prior, winner)
@@ -142,7 +180,7 @@ def objective(outputs, minute, mask, winner, variant):
 def run(data, variant, seed, epochs, out):
     torch.manual_seed(seed)
     device = data.x.device
-    model = Finish(spread=variant == "spread").to(device)
+    model = Finish.from_variant(variant).to(device)
     ema = copy.deepcopy(model).requires_grad_(False)
     optimizer = torch.optim.AdamW(model.parameters(), lr=.0025, weight_decay=.03, fused=data.x.is_cuda)
     y = data.y[data.tune].repeat_interleave(data.length[data.tune])
@@ -156,7 +194,7 @@ def run(data, variant, seed, epochs, out):
             args, mask = data.batch(rows)
             optimizer.zero_grad(set_to_none=True)
             with torch.autocast(device.type, dtype=torch.bfloat16, enabled=data.x.is_cuda):
-                loss = objective(model(*args), args[1], mask, data.y[rows], variant)
+                loss = objective(model(*args), args[1], mask, data.y[rows], variant, args[0])
             loss.backward()
             optimizer.step()
             with torch.no_grad():
