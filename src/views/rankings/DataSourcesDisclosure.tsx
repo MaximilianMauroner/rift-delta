@@ -10,11 +10,11 @@ export function DataSourcesDisclosure({ model, data }: { model?: Pick<ModelInfo,
   const viewProviders = providers.filter((provider) => provider.matchCount > 0).slice(0, 3)
 
   return (
-    <details className="group w-full overflow-hidden rounded-xl border border-line bg-surface">
-      <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 text-text after:ml-auto after:text-base after:leading-none after:text-muted after:content-['+'] group-open:border-b group-open:border-line group-open:after:content-['-'] [&::-webkit-details-marker]:hidden">
+    <details className="board-disclosure w-full rounded-[var(--panel-radius)]">
+      <summary>
         <span className="text-base font-semibold">Data and sources</span>
       </summary>
-      <div className="mx-3 mt-3.5 grid grid-cols-2 gap-px bg-line last:mb-3 [&>span]:grid [&>span]:min-w-0 [&>span]:gap-1 [&>span]:bg-ground [&>span]:px-3 [&>span]:py-2.5 [&_b]:overflow-hidden [&_b]:text-ellipsis [&_b]:whitespace-nowrap [&_b]:text-sm [&_b]:text-text [&_b]:tabular-nums [&_small]:text-xs [&_small]:text-muted">
+      <div className="mx-3 mt-3.5 grid grid-cols-2 gap-px bg-line last:mb-3 [&>span]:grid [&>span]:min-w-0 [&>span]:gap-1 [&>span]:bg-ground [&>span]:px-3 [&>span]:py-2.5 [&_b]:wrap-anywhere [&_b]:text-sm [&_b]:text-text [&_b]:tabular-nums [&_small]:text-xs [&_small]:text-muted">
         <span>
           <small>Model</small>
           <b title={`Model ${formatModelVersion(model?.version)}${model?.configHash ? ` · config ${model.configHash}` : ''}`}>{formatModelVersion(model?.version)}</b>
@@ -49,7 +49,7 @@ export function DataSourcesDisclosure({ model, data }: { model?: Pick<ModelInfo,
         </span>
       </div>
       <p className="mx-3 mt-3 text-xs leading-[1.45] text-muted last:mb-3">
-        Each season and split is rated from its own results, so a team&apos;s Power on All seasons can differ from its Power in one season, even with the same results date.
+        Power uses the selected results. Choose All seasons to include every season.
       </p>
       {viewProviders.length > 0 ? (
         <div className="mx-3 mt-3 grid gap-px bg-line last:mb-3" aria-label="Match providers">
