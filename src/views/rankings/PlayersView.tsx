@@ -16,6 +16,7 @@ import type { CompactPlayer, PublicRankingManifest, PublicTeamStanding, Snapshot
 import { formatDate, formatNumber } from '../../shared/display'
 import { PlayerContext, PlayerMetric } from './PlayerSignal'
 import { PlayerRoleProfile } from './PlayerRoleProfile'
+import { RoleLeaders } from './RoleLeaders'
 import { playerLeague } from './playerData'
 import { ROLES } from '../../domains/rankings/observed-rosters'
 import './players.css'
@@ -52,6 +53,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   const [filters, setFilters] = useState(() => readFilters(currentHashQuery(), searchKey, defaultView))
   const [batch, setBatch] = useState({ filterKey: '', count: PLAYER_BATCH_SIZE })
   const list = useRef<HTMLDivElement>(null)
+  const leaderOpener = useRef<HTMLButtonElement | null>(null)
   const returnFocus = useRef<string | null>(null)
   const firstNewPlayer = useRef<string | null>(null)
   const [appliedQuery, setAppliedQuery] = useState(hashQuery)
@@ -104,7 +106,8 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   useEffect(() => {
     if (profileOpen || returnFocus.current === null) return
     const row = list.current?.querySelector<HTMLButtonElement>(`[data-player-profile="${CSS.escape(returnFocus.current)}"]`)
-    const target = row ?? searchRef?.current ?? list.current
+    const target = leaderOpener.current?.isConnected ? leaderOpener.current : row ?? searchRef?.current ?? list.current
+    leaderOpener.current = null
     returnFocus.current = null
     target?.focus({ preventScroll: true })
     target?.scrollIntoView({ block: 'nearest' })
@@ -187,6 +190,10 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
         </Card>
       ) : (
         <>
+          {!scouting && view === 'standouts' && !search && <RoleLeaders key={filterKey} players={visible} onSelect={(id, opener) => {
+            leaderOpener.current = opener
+            selectProfile(id)
+          }} />}
           <p className="players-count flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted" role="status">
             <span>{formatNumber(visible.length)} of {formatNumber(selectedPlayers.length)} {filters.role === 'All' ? 'players' : `${filters.role} players`} in {scopeLabel}.</span>
             <span>{view === 'directory' ? 'Alphabetical by player name' : sortByDifference ? 'Most points above expected first' : 'Highest role scores first · 50 is typical'}</span>
