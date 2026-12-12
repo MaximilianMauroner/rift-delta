@@ -2,7 +2,7 @@ import { GameLengthChart } from './GameLengthChart'
 import { ChampionAvatar } from './ChampionAvatar'
 import { ArrowLeft, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { KeyNote, MatchdayHeader, RailStat, SectionHead, SplitBar, StatePlate, TagPlate } from '../../components/matchday'
+import { HazeBar, MatchdayHeader, RailStat, SectionHead, StatePlate, TagPlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import {
@@ -55,8 +55,8 @@ type ThinRow =
   | { kind: 'insufficient'; cell: PublishedInsufficientCell }
   | { kind: 'unobserved'; otherRole: Role; otherChampionId: number }
 
-/** One head-to-head row: the split with its interval, who it is against, and a plain verdict. */
 function PairRow({
+  limit,
   focalName,
   otherRole,
   otherChampionId,
@@ -69,6 +69,7 @@ function PairRow({
   focalName: string
   otherRole: Role
   otherChampionId: number
+  limit?: number
   supported?: PublishedSupportedCell
   thin?: PublishedInsufficientCell
   index: PublishedChampionsIndex
@@ -78,30 +79,9 @@ function PairRow({
   const champ = championCatalogEntry(index.champions, otherChampionId)
   const cell = supported ?? thin
   const games = cell?.distinctGames ?? 0
-  // A supported row draws the shrunken estimate: the expected split plus the
-  // shrunken association and its 95% interval, so the bar is clear of the
-  // marker exactly when the verdict is. A thin row draws its observed rate.
-  const winRate = supported ? supported.expectedProbability + supported.shrunkAssociation : thin?.winRate ?? null
-  const interval: [number, number] | null = supported
-    ? [supported.expectedProbability + supported.shrunk95[0], supported.expectedProbability + supported.shrunk95[1]]
-    : thin?.wilson95 ?? null
   const verdict: Verdict = supported ? pairVerdict(supported) : 'thin'
-  const own = winRate === null ? null : Math.round(winRate * 100)
   return (
     <li className="md-h2h-row ch-pair" data-verdict={verdict} data-thin={supported ? undefined : true}>
-      <span className="md-h2h-own ch-num" aria-hidden="true">{own ?? '–'}</span>
-      {winRate !== null && interval ? (
-        <SplitBar
-          low={interval[0]}
-          high={interval[1]}
-          expected={supported?.expectedProbability}
-          thin={!supported}
-          label={supported
-            ? `${focalName} shrunken estimate ${formatPct(winRate)} against ${formatPct(supported.expectedProbability)} expected, 95% interval ${formatInterval(interval)}; observed ${formatPct(supported.winRate)} in ${formatInt(games)} games`
-            : `${focalName} won ${formatPct(winRate)} of ${formatInt(games)} games, 95% interval ${formatInterval(interval)}`}
-        />
-      ) : <span className="md-split" data-thin aria-hidden="true" />}
-      <span className="md-h2h-other ch-num" aria-hidden="true">{own === null ? '–' : 100 - own}</span>
       <button type="button" className="ch-champ-btn ch-pair-id" onClick={() => onNavigate(otherRole, otherChampionId)}>
         <ChampionAvatar champion={champ} patch={patch} size="md" eager />
         <span>
@@ -109,13 +89,15 @@ function PairRow({
           <span className="ch-subline ch-num">{ROLE_LABELS[otherRole]}, {formatInt(games)} {games === 1 ? 'game' : 'games'}</span>
         </span>
       </button>
-      <span className="ch-pair-stats ch-num">
-        {supported ? (
-          <span title={`95% CI ${formatSignedPpInterval(supported.shrunk95)} · Observed ${formatPct(supported.winRate)}`}>
-            {formatSignedPp(supported.shrunkAssociation)}
-          </span>
-        ) : <span>Low sample</span>}
-      </span>
+      {supported && limit ? <>
+        <HazeBar value={supported.shrunkAssociation} low={supported.shrunk95[0]} high={supported.shrunk95[1]}
+          min={-limit} max={limit} reference={0} plain
+          label={`${focalName} vs expected ${formatSignedPp(supported.shrunkAssociation)}, 95% interval ${formatSignedPpInterval(supported.shrunk95)}`} />
+        <details className="ch-pair-stats ch-num">
+          <summary>{formatSignedPp(supported.shrunkAssociation)}</summary>
+          <div>95% CI {formatSignedPpInterval(supported.shrunk95)} · Observed {formatPct(supported.winRate)} · Expected {formatPct(supported.expectedProbability)}</div>
+        </details>
+      </> : <span className="ch-subline">{thin ? formatPct(thin.winRate) + ' · Low sample' : 'No games'}</span>}
     </li>
   )
 }
@@ -220,6 +202,7 @@ function PairTableSection({
   const total = scopedSupported.length
   const nothingShown = groups.edge.length + groups.loss.length + groups.open.length + thinRows.length === 0
 
+  const limit = Math.max(.01, ...supported.flatMap(cell => cell.shrunk95.map(Math.abs)))
   const row = (cell: PublishedSupportedCell) => (
     <PairRow
       key={`sup:${cell.otherRole}:${cell.otherChampionId}`}
@@ -227,6 +210,7 @@ function PairTableSection({
       otherRole={cell.otherRole}
       otherChampionId={cell.otherChampionId}
       supported={cell}
+      limit={limit}
       index={index}
       patch={patch}
       onNavigate={onNavigate}
@@ -291,6 +275,7 @@ function PairTableSection({
         </label>
       </div>
 
+      {total > 0 && <p className="ch-scale-note">vs expected · 0 at center · 95% range</p>}
       {nothingShown ? (
         <StatePlate
           title={q ? `No ${relation === 'enemy' ? 'opponent' : 'ally'} matches “${search}” in this filter` : `No ${relation === 'enemy' ? 'opponent' : 'ally'} has ${minCellGames} games with ${focalName} in this filter yet`}
@@ -362,7 +347,7 @@ function PairTableSection({
         </>
       )}
 
-      <KeyNote>Blue = win rate · White = expected</KeyNote>
+
     </section>
   )
 }
@@ -380,6 +365,7 @@ export function ChampionDetailView({
   onSelectChampion: (role: Role, championId: number) => void
   onBack: () => void
 }) {
+  const [relation, setRelation] = useState<'enemy' | 'ally'>('enemy')
   const patch = index.meta.scope.patch
   const champ = championCatalogEntry(index.champions, detail.championId)
   const roleDetail: PublishedChampionRoleDetail | undefined =
@@ -433,31 +419,20 @@ export function ChampionDetailView({
       </MatchdayHeader>
 
       <div className="ch-body">
+        <div className="ch-subtabs ch-relations" role="group" aria-label="Champion pairings">
+          <button type="button" className="ch-subtab" aria-pressed={relation === 'enemy'} onClick={() => setRelation('enemy')}>Matchups</button>
+          <button type="button" className="ch-subtab" aria-pressed={relation === 'ally'} onClick={() => setRelation('ally')}>Synergies</button>
+        </div>
         <PairTableSection
-          key={`enemy:${activeRole}:${detail.championId}`}
-          title="Enemy matchups"
-          signalNote={noSignalNote(validation?.timeSplit.slopes.crossRole, 'Cross-role')}
-          relation="enemy"
+          key={`${relation}:${activeRole}:${detail.championId}`}
+          title={relation === 'enemy' ? 'Enemy matchups' : 'Ally synergies'}
+          signalNote={relation === 'enemy' ? noSignalNote(validation?.timeSplit.slopes.crossRole, 'Cross-role') : noSignalNote(validation?.timeSplit.slopes.ally, 'Ally')}
+          relation={relation}
           focalRole={activeRole}
           focalChampionId={detail.championId}
           focalName={champ.name}
-          supported={roleDetail.enemySupported}
-          insufficient={roleDetail.enemyInsufficient}
-          index={index}
-          patch={patch}
-          onNavigate={onSelectChampion}
-        />
-
-        <PairTableSection
-          key={`ally:${activeRole}:${detail.championId}`}
-          title="Ally synergies"
-          signalNote={noSignalNote(validation?.timeSplit.slopes.ally, 'Ally')}
-          relation="ally"
-          focalRole={activeRole}
-          focalChampionId={detail.championId}
-          focalName={champ.name}
-          supported={roleDetail.allySupported}
-          insufficient={roleDetail.allyInsufficient}
+          supported={relation === 'enemy' ? roleDetail.enemySupported : roleDetail.allySupported}
+          insufficient={relation === 'enemy' ? roleDetail.enemyInsufficient : roleDetail.allyInsufficient}
           index={index}
           patch={patch}
           onNavigate={onSelectChampion}
