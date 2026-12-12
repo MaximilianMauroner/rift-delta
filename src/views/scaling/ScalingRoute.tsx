@@ -116,19 +116,17 @@ function ScopeLine({ datasets, datasetId, meta, scope, onChoose }: {
   onChoose: (datasetId: string) => void
 }) {
   return (
-    <>
-      <div className="scope scaling-scope">
-        <span className="plate">{meta.platform}</span>
-        <span className="plate">{meta.population}</span>
-        <span className="plate">Patch {meta.patch}</span>
-        <p className="scope-note tabular-nums"><b>{count(meta.matches)} matches</b>, {count(meta.frames)} minute frames, {dateSpan(scope.firstGameCreation, scope.lastGameCreation)}</p>
-        <span className="plate">Observed association</span>
-        {datasets.length > 1 ? (
-          <Select value={datasetId} onChange={(event) => onChoose(event.target.value)} aria-label="Dataset">
-            {datasets.map((dataset) => <option key={dataset.datasetId} value={dataset.datasetId}>{dataset.platform}, patch {dataset.patch}</option>)}
-          </Select>
-        ) : null}
-      </div>
-    </>
+    <div className="scope scaling-scope">
+      <details>
+        <summary className="cursor-pointer text-xs">{meta.platform} · Patch {meta.patch} · {count(meta.matches)} matches</summary>
+        <p className="mt-1 text-xs text-muted">{meta.population} · Observed association</p>
+        <p className="text-xs text-muted tabular-nums">{count(meta.frames)} minute frames · {dateSpan(scope.firstGameCreation, scope.lastGameCreation)}</p>
+      </details>
+      {datasets.length > 1 ? (
+        <Select value={datasetId} onChange={(event) => onChoose(event.target.value)} aria-label="Dataset">
+          {datasets.map((dataset) => <option key={dataset.datasetId} value={dataset.datasetId}>{dataset.platform}, patch {dataset.patch}</option>)}
+        </Select>
+      ) : null}
+    </div>
   )
 }

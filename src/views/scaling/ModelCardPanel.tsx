@@ -74,63 +74,65 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
             </Table>
           </TableView>
         </figure>
-        <div className="scaling-model-metrics">
-          <Table aria-label="Held-out test metrics">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Model</TableHead>
-                <TableHead className="text-right">Log loss</TableHead>
-                <TableHead className="text-right">Brier</TableHead>
-                <TableHead className="text-right">ECE</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {order.map((family) => {
-                const metrics = card.candidates[family]!.test.overall
-                return (
-                  <TableRow key={family} aria-current={family === card.selected ? 'true' : undefined}>
-                    <TableHead scope="row" className="font-medium text-text">
-                      <span className="inline-flex items-center gap-2">
-                        {modelLabel(family)}
-                        {family === card.selected ? <Badge variant="rank">Selected</Badge> : null}
-                      </span>
-                    </TableHead>
-                    <TableCell className="text-right tabular-nums">{decimal(metrics.logLoss)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{decimal(metrics.brier)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{decimal(metrics.ece)}</TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-          {comparison ? (
-            <p className="scaling-comparison">
-              Against gold difference alone, log loss is{' '}
-              <strong className="tabular-nums">{decimal(comparison.logLossReduction)} lower</strong>
-              {comparison.relativeReduction !== null ? <> ({percent(comparison.relativeReduction)})</> : null}, 95% interval{' '}
-              <span className="tabular-nums">{decimal(comparison.logLossReductionLow)} to {decimal(comparison.logLossReductionHigh)}</span>.
-              Lower is better for all three measures.
-            </p>
-          ) : null}
-          {card.benchmark && <TableView summary="Benchmark results"><BenchmarkLine benchmark={card.benchmark} /></TableView>}
-          <BucketTable title="Calibration error by minute" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byMinute} label={(bucket) => `${bucket} min`} />
-          <BucketTable title="Calibration error by team gold difference" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byGoldDiff} label={goldBucketLabel} />
-          <SideTable candidate={selected} clamp={card.calibratorClamp} />
-          <LateMinuteTable candidate={selected} lateMatches={card.calibratorClamp.lateMatches} />
-        </div>
+        <TableView summary="Held-out metrics and benchmarks">
+          <div className="scaling-model-metrics">
+            <Table aria-label="Held-out test metrics">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Model</TableHead>
+                  <TableHead className="text-right">Log loss</TableHead>
+                  <TableHead className="text-right">Brier</TableHead>
+                  <TableHead className="text-right">ECE</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {order.map((family) => {
+                  const metrics = card.candidates[family]!.test.overall
+                  return (
+                    <TableRow key={family} aria-current={family === card.selected ? 'true' : undefined}>
+                      <TableHead scope="row" className="font-medium text-text">
+                        <span className="inline-flex items-center gap-2">
+                          {modelLabel(family)}
+                          {family === card.selected ? <Badge variant="rank">Selected</Badge> : null}
+                        </span>
+                      </TableHead>
+                      <TableCell className="text-right tabular-nums">{decimal(metrics.logLoss)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{decimal(metrics.brier)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{decimal(metrics.ece)}</TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+            {comparison ? (
+              <p className="scaling-comparison">
+                Against gold difference alone, log loss is{' '}
+                <strong className="tabular-nums">{decimal(comparison.logLossReduction)} lower</strong>
+                {comparison.relativeReduction !== null ? <> ({percent(comparison.relativeReduction)})</> : null}, 95% interval{' '}
+                <span className="tabular-nums">{decimal(comparison.logLossReductionLow)} to {decimal(comparison.logLossReductionHigh)}</span>.
+                Lower is better for all three measures.
+              </p>
+            ) : null}
+            {card.benchmark && <TableView summary="Benchmark results"><BenchmarkLine benchmark={card.benchmark} /></TableView>}
+            <BucketTable title="Calibration error by minute" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byMinute} label={(bucket) => `${bucket} min`} />
+            <BucketTable title="Calibration error by team gold difference" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byGoldDiff} label={goldBucketLabel} />
+            <SideTable candidate={selected} clamp={card.calibratorClamp} />
+            <LateMinuteTable candidate={selected} lateMatches={card.calibratorClamp.lateMatches} />
+          </div>
+        </TableView>
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
         <details><summary>Training and calibration</summary>
         <p>
-          Splits run forward in time and keep each match whole: {count(card.splits.train.matches)} matches train the model, the next {count(card.splits.earlyStop.matches)} stop training and pick the model, the next {count(card.splits.calibrate.matches)} calibrate the comparison methods, and the newest {count(test.matches)} test everything. This model's calibrator is fit on out-of-fold predictions for all {count(card.splits.train.matches + card.splits.earlyStop.matches + card.splits.calibrate.matches)} matches before the test split: each fifth of them is scored by a copy of the model trained without it. Every minute frame counts once, so longer games contribute more frames.
+          Whole matches, oldest first · {count(card.splits.train.matches)} training · {count(card.splits.earlyStop.matches)} selection · {count(card.splits.calibrate.matches)} baseline calibration · {count(test.matches)} test
         </p>
-        <p>
-          Lobby rank is missing and not a model input: {card.lobbyRank.pollsFrom ? <>rank polls began on {formatDate(card.lobbyRank.pollsFrom)}, and </> : <>no rank polls were read, and </>}only {count(card.lobbyRank.matchesWithAnyObservedRank)} of {count(card.lobbyRank.inPatchMatches)} matches have any observed rank.
+        <p>Five-fold calibration on all pre-test matches. Each minute counts once, so longer matches weigh more.</p>
+        <p>Lobby rank excluded · {count(card.lobbyRank.matchesWithAnyObservedRank)} of {count(card.lobbyRank.inPatchMatches)} matches with ranks
+          {card.lobbyRank.pollsFrom && <> · Polls since {formatDate(card.lobbyRank.pollsFrom)}</>}
         </p>
         <p>{card.sideTerm}</p>
-        <p>
-          Blue and red predictions always add up to 100% (largest deviation {selected.maxAntisymmetryError.toExponential(1)}), but the model keeps a side term, so an even game is not forced to 50%. The {modelCard.crossFit.folds}-fold cross-fitted version used by the sections below has log loss {decimal(modelCard.crossFit.overall.logLoss)} and ECE {decimal(modelCard.crossFit.overall.ece)}.
-        </p>
+        <p>Blue and red sum to 100% within {selected.maxAntisymmetryError.toExponential(1)}. An even game can still favour one side.</p>
+        <p>{modelCard.crossFit.folds}-fold cross-fit · Log loss {decimal(modelCard.crossFit.overall.logLoss)} · ECE {decimal(modelCard.crossFit.overall.ece)}</p>
         </details>
       </PanelFooter>
     </Panel>
@@ -141,7 +143,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
 function BenchmarkLine({ benchmark }: { benchmark: NonNullable<GameStateModelCard['card']['benchmark']> }) {
   return (
     <p className="scaling-comparison">
-      These test matches were also used to check earlier versions, so this comparison is after the fact. Test log loss of other methods, each trained on the same minute frames as this model plus their team-swapped copies, so that blue and red add up to 100%, against this model's{' '}
+      Post hoc on reused matches · Same frames with sides swapped · Selected log loss{' '}
       <span className="tabular-nums">{decimal(benchmark.selectedLogLoss, 4)}</span>:{' '}
       {benchmark.versus.map((row, index) => {
         // row.difference is this model minus the other method; the sentence reads from the other method's side.
@@ -186,11 +188,11 @@ function ReliabilityChart({ selected, baseline, selectedLabel }: { selected: Mod
             ) : null
           }} />
           {baseline ? (
-            <Scatter name="Gold difference only" data={toPoints(baseline.reliability)} fill={VIZ.secondary} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
+            <Scatter name="Gold difference only" data={toPoints(baseline.reliability)} line={{ stroke: VIZ.secondary, strokeDasharray: '5 4' }} fill={VIZ.secondary} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
               <ErrorBar dataKey="error" direction="y" width={0} stroke={VIZ.secondary} strokeWidth={1.5} isAnimationActive={false} />
             </Scatter>
           ) : null}
-          <Scatter name={selectedLabel} data={toPoints(selected.reliability)} fill={VIZ.primary} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
+          <Scatter name={selectedLabel} data={toPoints(selected.reliability)} line={{ stroke: VIZ.primary }} fill={VIZ.primary} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
             <ErrorBar dataKey="error" direction="y" width={0} stroke={VIZ.primary} strokeWidth={1.5} isAnimationActive={false} />
           </Scatter>
         </ComposedChart>
@@ -294,8 +296,9 @@ function LateMinuteTable({ candidate, lateMatches }: { candidate: ModelCandidate
         </TableBody>
       </Table>
       <TableView summary="Slope and sample limits">
-        <p className="scaling-note">Slope is a logistic fit of the result on the predicted log-odds in held-out matches: 1 means calibrated, below 1 means the predictions are too sure of the favoured side, and above 1 means they are not sure enough. The interval refits the slope on matches drawn again with replacement.
-        {' '}{count(lateMatches)} matches that reached minute 40 set the late part of the calibrator. Earlier versions were tuned after these test numbers had been seen, so the 40+ row is not a clean check; a check on new matches is planned.</p>
+        <p className="scaling-note">Logistic slope of outcome on predicted log-odds. Intervals use match resampling.</p>
+        <p className="scaling-note">1 calibrated · Below 1 overconfident · Above 1 underconfident</p>
+        <p className="scaling-note">{count(lateMatches)} calibration matches reached 40 minutes. Earlier tuning reused these test results.</p>
       </TableView>
     </>
   )
