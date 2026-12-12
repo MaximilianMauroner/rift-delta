@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { backToOpener, replaceScope, writeAddress } from '../src/browser/navigation'
+import { backToOpener, installNavigation, replaceScope, writeAddress } from '../src/browser/navigation'
 
 test('Back returns to an app opener and never follows an external or missing entry', () => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
@@ -63,4 +63,28 @@ test('scope normalization belongs to the active shell route', () => {
     if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow)
     else Reflect.deleteProperty(globalThis, 'window')
   }
+})
+
+test('startup replaces unknown SPA paths before data loads and only keeps a root query', t => {
+  const location = new URL('https://example.test/')
+  const writes: string[] = []
+  const history = {
+    replaceState(_state: unknown, _title: string, href: string) {
+      writes.push(href)
+      location.href = new URL(href, location).href
+    },
+  }
+  for (const [key, value] of Object.entries({ window: { location, history }, document: new EventTarget() })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original)
+      else Reflect.deleteProperty(globalThis, key)
+    })
+  }
+  for (const path of ['/champions?find=Jinx#champions', '/unknown', '/?scope=all', '/coach/champions?role=TOP']) {
+    location.href = new URL(path, location).href
+    installNavigation()()
+  }
+  assert.deepEqual(writes, ['/pro/rankings', '/pro/rankings', '/pro/rankings?scope=all'])
 })

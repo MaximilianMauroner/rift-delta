@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
+import { isCoachPath, routes } from '../src/shared/routes.ts'
 
 for (const mode of ['development', 'production']) {
   test(`Coach pages and data use the correct access policy in Vite ${mode} mode`, async (t) => {
@@ -30,14 +31,14 @@ for (const mode of ['development', 'production']) {
     assert.ok(address && typeof address !== 'string')
     const get = (path: string) => fetch(`http://127.0.0.1:${address.port}${path}`, { redirect: 'manual' })
 
-    for (const path of ['/champions', '/methodology', '/profile/']) {
+    for (const path of [...Object.values(routes).filter(isCoachPath), '/coach/pool/', '/coach/champions?role=TOP&champion=799']) {
       const response = await get(path)
       if (mode === 'development') {
         assert.equal(response.status, 200)
         assert.match(await response.text(), /Coach fixture/)
       } else {
         assert.equal(response.status, 302)
-        assert.equal(response.headers.get('location'), '/login?next=' + path.replace(/\/$/, ''))
+        assert.equal(response.headers.get('location'), '/login?' + new URLSearchParams({ next: path.replace(/\/$/, '') }))
       }
     }
     for (const path of files) {
@@ -53,8 +54,12 @@ for (const mode of ['development', 'production']) {
       assert.deepEqual(await preview.json(), { version: 'strength-2', status: 'exploratory' })
       await writeFile(strength, '{"revision":2}')
       assert.deepEqual(await (await get(previewPath)).json(), { revision: 2 })
-      assert.equal((await get('/login?next=/profile')).headers.get('location'), '/profile')
-      assert.equal((await get('/login?next=//example.org')).headers.get('location'), '/champions')
+      for (const target of [routes.profile, routes.scaling + '?view=Gold&minute=29']) {
+        assert.equal((await get('/login?' + new URLSearchParams({ next: target }))).headers.get('location'), target)
+      }
+      for (const next of ['//example.org', '/profile', '/coach/unknown']) {
+        assert.equal((await get('/login?' + new URLSearchParams({ next }))).headers.get('location'), routes.champions)
+      }
     }
     assert.equal((await get('/api/dps/auth/login')).status, 405)
   })

@@ -84,11 +84,15 @@ export function writeAddress(href: string, method: 'navigate' | 'push' | 'replac
 }
 
 export function finishLogin() {
-  window.location.replace(loginDestination(window.location.search))
+  window.location.replace(loginDestination(currentSearch()))
 }
 
 export function installNavigation() {
-  if (window.location.pathname === '/') writeAddress(routes.rankings + window.location.search, 'replace')
+  const path = currentPath()
+  if (!modeForPath(path)) {
+    const query = path === '/' ? currentSearch() : ''
+    window.history.replaceState(null, '', routes.rankings + query)
+  }
   const onClick = (event: MouseEvent) => {
     if (event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
     const a = event.target instanceof Element ? event.target.closest('a') : null
