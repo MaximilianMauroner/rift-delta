@@ -23,11 +23,13 @@ import subprocess
 import sys
 import zlib
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
 
+ARCHIVE_STALL = timedelta(minutes=30)
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS = ROOT / ".agents/artifacts/soloq-nn-tier1"
 MIRROR = ROOT / "data/derived/soloq/mirror"
@@ -129,6 +131,11 @@ def collector_problems(summary: dict, unit: str) -> list[str]:
         problems.append(f"stopped: {summary['lastStopReason'] or summary['status']}")
     elif unit and unit != "active":
         problems.append("state.json still says running")
+    elif summary["pendingMatches"]:
+        since = datetime.fromisoformat(summary["lastArchivedAt"] or summary["startedAt"])
+        elapsed = datetime.now(timezone.utc) - since
+        if elapsed >= ARCHIVE_STALL:
+            problems.append(f"no archive for {elapsed // timedelta(minutes=1)} min with {summary['pendingMatches']:,} pending")
     if summary.get("keyIsCurrent") is False:
         problems.append("started with an older key, restart it")
     elif "keyIsCurrent" not in summary:
@@ -138,7 +145,7 @@ def collector_problems(summary: dict, unit: str) -> list[str]:
 
 def collector_section() -> None:
     heading("Games collected")
-    total, healthy = 0, True
+    total, key_problem = 0, False
     for out_root in sorted(ROOT.glob("data/raw/riot-archive-*")):
         platform = out_root.name.removeprefix("riot-archive-")
         env = {**os.environ, "COLLECT_PLATFORM": platform, "COLLECT_OUT_ROOT": str(out_root),
@@ -147,18 +154,18 @@ def collector_section() -> None:
                                 env=env, capture_output=True, text=True, check=False)
         if result.returncode:
             print(f"{out_root.name}: summary failed: {result.stderr.strip()[-200:]}")
-            healthy = False
             continue
         summary = json.loads(result.stdout)
         total += summary["matchesArchived"]
         problems = collector_problems(summary, unit_state(platform))
-        healthy = healthy and not problems
+        key_problem |= not summary.get("keyIsCurrent") or summary["status"] == "paused_key_expired"
         verdict = "OK, running on the current key" if not problems else "CHECK: " + "; ".join(problems)
         if forbidden := summary["errors"].get("http_403", 0):
             verdict += f" ({forbidden:,} single HTTP 403s skipped so far)"
-        print(f"{summary['platform']:6} {summary['matchesArchived']:>8,} games   last write {summary['updatedAt']}   {verdict}")
+        print(f"{summary['platform']:6} {summary['matchesArchived']:>8,} games   last game {summary['lastArchivedAt'] or 'never'} "
+              f"  last write {summary['updatedAt']}   {verdict}")
     print(f"{'New':6} {total:>8,} games since the per-region collectors started")
-    if not healthy:
+    if key_problem:
         print("After a key change: systemctl --user restart rift-delta-collect.target, wait a minute, run this again.")
     mirror = sum(1 for _ in MIRROR.glob("*/matches/*.json.gz"))
     print(f"Mirror on this machine (what training reads): {mirror:,} games")
