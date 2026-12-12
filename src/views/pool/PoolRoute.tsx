@@ -9,20 +9,26 @@ import { Input } from '../../components/ui/input'
 import { LoadingState } from '../../components/ui/loading'
 import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
-import { PLATFORMS, formatRiotId, isPlatform, parseRiotId, type Platform } from '../../domains/champions/personal'
+import { PLATFORMS, regionName, formatRiotId, isPlatform, parseRiotId, type Platform } from '../../domains/champions/personal'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
 import { PoolReportView } from './PoolReportView'
 import { usePoolLookup, type LookupState } from './usePoolLookup'
+import { GAME_COUNTS, readDraft, remember, type PoolDraft } from './storage'
 import '../champions/champions.css'
 import './pool.css'
 
-const GAME_COUNTS = [20, 50, 100]
+function age(timestamp: string) {
+  const minutes = Math.floor((Date.now() - Date.parse(timestamp)) / 60000)
+  if (minutes < 1) return 'Just now'
+  if (minutes < 60) return minutes + 'm ago'
+  return minutes < 1440 ? Math.floor(minutes / 60) + 'h ago' : Math.floor(minutes / 1440) + 'd ago'
+}
 
 export function PoolRoute() {
   const scope = readScopeFromHash() ?? currentSeasonScope()
   const { state: indexState, retry } = useChampionsIndex()
-  const { state, lookup } = usePoolLookup()
+  const { state, lookup, forget } = usePoolLookup()
 
   return (
     <div className="flex min-h-full flex-col">
@@ -34,10 +40,11 @@ export function PoolRoute() {
           <div className="pool-page" data-loaded={state.status === 'ready'}>
             <details className="pool-switch" open={state.status !== 'ready'}>
               <summary hidden={state.status !== 'ready'}>
-                {state.status === 'ready' && <>{formatRiotId(state.history.account)} · {state.history.account.platform}</>}
+                {state.status === 'ready' && <>{formatRiotId(state.history.account)} · {regionName(state.history.account.platform)} · {state.saved ? age(state.history.fetchedAt) : 'Not saved'}</>}
                 <span>Switch</span>
               </summary>
-              <LookupForm running={state.status === 'running'} onSubmit={lookup} />
+              <LookupForm state={state} onSubmit={lookup} />
+              {state.status === 'ready' && <Button variant="ghost" onClick={forget}>Clear saved games</Button>}
             </details>
             {import.meta.env.DEV && <LookupStatus state={state} />}
             {state.status !== 'ready' ? null
@@ -65,12 +72,12 @@ export function PoolRoute() {
 }
 
 const POOL_KEY = 'pool.summoners'
-type Summoner = { riotId: string; platform: Platform }
+type Summoner = Pick<PoolDraft, 'riotId' | 'platform'>
 
 function savedSummoners(): Summoner[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(POOL_KEY) ?? '[]')
-    return Array.isArray(saved) ? saved.filter(row => isPlatform(row?.platform)
+    return Array.isArray(saved) ? saved.filter(row => row && (row.platform === undefined || isPlatform(row.platform))
       && typeof row.riotId === 'string' && parseRiotId(row.riotId).ok) : []
   } catch {
     return []
@@ -92,15 +99,24 @@ function linkedSummoners() {
   return rows
 }
 
-function LookupForm({ running, onSubmit }: { running: boolean; onSubmit: (input: { riotId: string; platform: Platform; games: number }) => void }) {
+function LookupForm({ state, onSubmit }: { state: LookupState; onSubmit: (input: PoolDraft) => void }) {
+  const running = state.status === 'running'
+  const needsRegion = state.status === 'error' && state.needsRegion
   const [summoners, setSummoners] = useState(savedSummoners)
   const [linked, setLinked] = useState(() => import.meta.env.DEV ? linkedSummoners() : [])
   const additions = linked.filter(item => !summoners.some(row =>
     row.platform === item.platform && row.riotId.toLowerCase() === item.riotId.toLowerCase()))
-  const [riotId, setRiotId] = useState('')
-  const [platform, setPlatform] = useState<Platform>('EUW1')
-  const [games, setGames] = useState(100)
+  const [draft, setDraft] = useState<PoolDraft>(() => readDraft() ?? {
+    riotId: summoners[0]?.riotId ?? '', platform: summoners[0]?.platform, games: 100,
+  })
+  const { riotId, platform, games } = draft
   const [error, setError] = useState<string | null>(null)
+
+  function update(patch: Partial<PoolDraft>) {
+    const next = { ...draft, ...patch }
+    setDraft(next)
+    setError(remember('pool.draft', next) ? null : 'Could not save this entry on this browser.')
+  }
 
   function save(next: Summoner[]) {
     try {
@@ -124,12 +140,13 @@ function LookupForm({ running, onSubmit }: { running: boolean; onSubmit: (input:
     setError(null)
     const name = formatRiotId(parsed.riotId)
     if (import.meta.env.DEV && (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'lookup') {
-      onSubmit({ riotId: name, platform, games })
+      const input = { riotId: name, platform: needsRegion ? platform ?? 'EUW1' : undefined, games }
+      update({ riotId: name, platform: input.platform ?? platform })
+      onSubmit(input)
       return
     }
-    const others = summoners.filter(row => row.platform !== platform || row.riotId.toLowerCase() !== name.toLowerCase())
-    save([{ riotId: name, platform }, ...others])
-    setRiotId(name)
+    const others = summoners.filter(row => row.riotId.toLowerCase() !== name.toLowerCase())
+    if (save([{ riotId: name, platform }, ...others])) update({ riotId: name })
   }
 
   return (
@@ -144,7 +161,7 @@ function LookupForm({ running, onSubmit }: { running: boolean; onSubmit: (input:
             <span>Riot ID</span>
             <Input
               value={riotId}
-              onChange={(event) => setRiotId(event.target.value)}
+              onChange={(event) => update({ riotId: event.target.value, platform: undefined })}
               placeholder="gameName#tagLine"
               autoComplete="off"
               spellCheck={false}
@@ -152,16 +169,16 @@ function LookupForm({ running, onSubmit }: { running: boolean; onSubmit: (input:
               aria-describedby={error ? 'pool-riot-id-error' : undefined}
             />
           </label>
-          <label className="pool-field">
-            <span>Platform</span>
-            <Select value={platform} onChange={(event) => setPlatform(event.target.value as Platform)}>
-              {PLATFORMS.map((value) => <option key={value} value={value}>{value}</option>)}
+          {needsRegion && <label className="pool-field">
+            <span>Region</span>
+            <Select value={platform ?? 'EUW1'} onChange={(event) => update({ platform: event.target.value as Platform })}>
+              {PLATFORMS.map((value) => <option key={value} value={value}>{regionName(value)}</option>)}
             </Select>
-          </label>
+          </label>}
           <Button type="submit"><UserPlus aria-hidden="true" />Add summoner</Button>
           {import.meta.env.DEV && <><label className="pool-field">
             <span>Games</span>
-            <Select value={games} onChange={(event) => setGames(Number(event.target.value))}>
+            <Select value={games} onChange={(event) => update({ games: Number(event.target.value) })}>
               {GAME_COUNTS.map((value) => <option key={value} value={value}>Last {value}</option>)}
             </Select>
           </label>
@@ -170,9 +187,10 @@ function LookupForm({ running, onSubmit }: { running: boolean; onSubmit: (input:
         {error ? <p id="pool-riot-id-error" className="pool-form-error" role="alert">{error}</p> : null}
         {import.meta.env.DEV && additions.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
-            <span>{additions.map(row => row.riotId + ' · ' + row.platform).join('  /  ')}</span>
+            <span>{additions.map(row => row.riotId + (row.platform ? ' · ' + regionName(row.platform) : '')).join('  /  ')}</span>
             <Button type="button" onClick={() => {
               if (!save([...additions, ...summoners])) return
+              update(additions[0])
               setLinked([])
               window.history.replaceState(window.history.state, '', window.location.pathname)
             }}>Save to my pool</Button>
@@ -180,11 +198,13 @@ function LookupForm({ running, onSubmit }: { running: boolean; onSubmit: (input:
         )}
         <ul className="pool-saved" aria-label="Saved summoners" aria-live="polite">
           {summoners.map(row => <li key={row.platform + ':' + row.riotId}>
-            <button type="button" onClick={() => { setRiotId(row.riotId); setPlatform(row.platform); setError(null) }}>
-              {row.riotId} <small>{row.platform}</small>
+            <button type="button" onClick={() => update(row)}>
+              {row.riotId} {row.platform && <small>{regionName(row.platform)}</small>}
             </button>
-            <Button type="button" size="icon" variant="ghost" aria-label={`Remove ${row.riotId} on ${row.platform}`}
-              onClick={() => save(summoners.filter(item => item !== row))}><X aria-hidden="true" /></Button>
+            <Button type="button" size="icon" variant="ghost" aria-label={`Remove ${row.riotId}`}
+              onClick={() => {
+                if (save(summoners.filter(item => item !== row)) && riotId === row.riotId) update({ riotId: '', platform: undefined })
+              }}><X aria-hidden="true" /></Button>
           </li>)}
         </ul>
       </PanelBody>

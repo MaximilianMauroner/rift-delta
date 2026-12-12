@@ -1,3 +1,4 @@
+import { regionLabel } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -113,7 +114,7 @@ function ChampionsContent({
           >
             {detailState.status === 'error'
               ? detailState.message
-              : `No matches were recorded for champion #${championId} in ${index.meta.scope.platform} patch ${index.meta.scope.patch}.`}
+              : `No matches were recorded for champion #${championId} in ${regionLabel(index.meta.scope.platform)} patch ${index.meta.scope.patch}.`}
           </StatePlate>
         </div>
       )}

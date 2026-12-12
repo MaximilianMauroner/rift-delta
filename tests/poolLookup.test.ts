@@ -164,3 +164,27 @@ test('a 429 blocks the host for Retry-After before the retry', async (t) => {
   assert.deepEqual(await client.get('europe', '/riot/account/v1/accounts/by-riot-id/a/b'), { puuid: SELF })
   assert.ok(clock.slept.includes(3_000), `slept ${clock.slept.join(', ')}`)
 })
+
+test('auto-detect League region before match history, with manual fallback for unavailable regions', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pool-region-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const request = { riotId: { gameName: 'Sample', tagLine: 'TST' }, games: 20 }
+  for (const [region, platform, host] of [['sg2', 'SG2', 'sea'], ['KR', 'KR', 'asia'], ['na1', 'NA1', 'americas'], ['EUW', 'EUW1', 'europe']]) {
+    const urls: URL[] = []
+    const client = new RiotClient('fixture', async url => {
+      urls.push(new URL(url))
+      return Response.json(url.includes('by-riot-id') ? { puuid: SELF } : url.includes('/region/') ? { region } : [])
+    }, fakeClock())
+    const history = await lookupPersonalHistory(request, { client, cache: new LookupCache(dir) })
+    assert.equal(history.account.platform, platform)
+    assert.equal(urls.at(-2)?.pathname, '/riot/account/v1/region/by-game/lol/by-puuid/' + SELF)
+    assert.equal(urls.at(-1)?.hostname, host + '.api.riotgames.com')
+  }
+  for (const status of [403, 404]) {
+    const client = new RiotClient('fixture', async url =>
+      url.includes('/region/') ? new Response(null, { status }) : Response.json(url.includes('by-riot-id') ? { puuid: SELF } : []), fakeClock())
+    const deps = { client, cache: new LookupCache(dir) }
+    await assert.rejects(lookupPersonalHistory(request, deps), { status: 422 })
+    assert.equal((await lookupPersonalHistory({ ...request, platform: 'KR' }, deps)).account.platform, 'KR')
+  }
+})

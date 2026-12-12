@@ -1,3 +1,4 @@
+import { regionLabel } from '../../domains/champions/personal'
 import { AlertTriangle, Database, RefreshCw } from 'lucide-react'
 import { Activity, useState } from 'react'
 import { hashEnum, hashInt, hashParam, readScopeFromHash, useHashSync, writeNavigationHash } from '../../browser/navigation'
@@ -76,10 +77,10 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
                 <div className="scaling-sheet" key={state.datasetId}>
                   <header className="scale-header">
                     <div><h1>Scaling</h1>
-                      <p>{state.products.champions.platform} · Patch {state.products.champions.patch} · {strength && view === 'Champions' ? source : count(state.products[view === 'Gold' ? 'gold' : view === 'Objectives' ? 'objectives' : 'champions'].matches) + ' games'}</p>
+                      <p>{regionLabel(state.products.champions.platform)} · Patch {state.products.champions.patch} · {strength && view === 'Champions' ? source : count(state.products[view === 'Gold' ? 'gold' : view === 'Objectives' ? 'objectives' : 'champions'].matches) + ' games'}</p>
                     </div>
                     {state.datasets.length > 1 ? <Select value={state.datasetId} onChange={event => chooseDataset(event.target.value)} aria-label="Dataset">
-                      {state.datasets.map(dataset => <option key={dataset.datasetId} value={dataset.datasetId}>{dataset.platform}, patch {dataset.patch}</option>)}
+                      {state.datasets.map(dataset => <option key={dataset.datasetId} value={dataset.datasetId}>{regionLabel(dataset.platform)}, patch {dataset.patch}</option>)}
                     </Select> : null}
                     <div role="group" aria-label="Scaling view" className="scale-options">
                       {views.map(name => <button key={name} type="button" aria-pressed={name === view} onClick={() => setView(name)}>{name}</button>)}
@@ -121,13 +122,13 @@ function ScopeLine({ datasets, datasetId, meta, scope, onChoose }: {
   return (
     <div className="scope scaling-scope">
       <details>
-        <summary className="cursor-pointer text-xs">{meta.platform} · Patch {meta.patch} · {count(meta.matches)} matches</summary>
+        <summary className="cursor-pointer text-xs">{regionLabel(meta.platform)} · Patch {meta.patch} · {count(meta.matches)} matches</summary>
         <p className="mt-1 text-xs text-muted">{meta.population} · Observed association</p>
         <p className="text-xs text-muted tabular-nums">{count(meta.frames)} minute frames · {dateSpan(scope.firstGameCreation, scope.lastGameCreation)}</p>
       </details>
       {datasets.length > 1 ? (
         <Select value={datasetId} onChange={(event) => onChoose(event.target.value)} aria-label="Dataset">
-          {datasets.map((dataset) => <option key={dataset.datasetId} value={dataset.datasetId}>{dataset.platform}, patch {dataset.patch}</option>)}
+          {datasets.map((dataset) => <option key={dataset.datasetId} value={dataset.datasetId}>{regionLabel(dataset.platform)}, patch {dataset.patch}</option>)}
         </Select>
       ) : null}
     </div>

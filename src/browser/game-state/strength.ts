@@ -18,7 +18,7 @@ export async function loadStrength(signal: AbortSignal) {
   if (!response.ok) throw new Error('Strength data is unavailable.')
   const data: StrengthData = await response.json()
   if (data.version !== 'strength-2' || data.status !== 'exploratory' || data.platform !== 'EUW1' || data.patch !== '16.23' || !data.entries.length) {
-    throw new Error('Strength requires the EUW1 16.23 preview.')
+    throw new Error('Strength requires the EUW 16.23 preview.')
   }
   return data
 }

@@ -1,3 +1,4 @@
+import { regionLabel } from '../../domains/champions/personal'
 import { ChampionAvatar } from '../champions/ChampionAvatar'
 import { AlertTriangle, Info } from 'lucide-react'
 import { useState } from 'react'
@@ -48,7 +49,7 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
         <p className="pool-footnote">Ranked solo · Loaded {formatDateTime(report.fetchedAt)}</p>
         <PanelBody className="pool-summary">
           {report.personal.distinctGames === 0 ? (
-            <p className="text-sm text-muted">Riot lists no ranked solo-queue games on {report.account.platform} for this account in the requested range.</p>
+            <p className="text-sm text-muted">Riot lists no ranked solo-queue games on {regionLabel(report.account.platform)} for this account in the requested range.</p>
           ) : (
             <dl className="pool-stats ch-num">
               <Stat label="Games" value={formatInt(report.personal.distinctGames)} note={`${formatInt(history.listedGames)} listed, ${formatInt(excluded)} excluded`} />
@@ -77,13 +78,13 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
       <section className="pool-population" aria-label="Population">
         <div className="pool-population-head">
           <Badge variant="event">Population estimates</Badge>
-          <strong>{report.population.label}</strong>
+          <strong>{regionLabel(report.population.label)}</strong>
           <span>{formatInt(report.population.games)} games · matchup cells need ≥{report.population.minCellGames} games</span>
         </div>
         {report.population.notes.length > 0 && (
           <details className="pool-callout" data-tone="warning">
             <summary><AlertTriangle size={15} aria-hidden="true" /> Sample limits</summary>
-            {report.population.notes.map(note => <p key={note}>{note}</p>)}
+            {report.population.notes.map(note => <p key={note}>{regionLabel(note)}</p>)}
           </details>
         )}
       </section>
@@ -171,7 +172,7 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
           </>
         )}
         <div className="pool-block">
-          <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Your pool in {report.population.label}</h3>
+          <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Your pool in {regionLabel(report.population.label)}</h3>
           <Table className="pool-table">
             <TableHeader>
               <TableRow>

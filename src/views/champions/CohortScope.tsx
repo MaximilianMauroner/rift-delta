@@ -1,3 +1,4 @@
+import { regionLabel } from '../../domains/champions/personal'
 import type { ReactNode } from 'react'
 import type { PublishedCohortMeta } from '../../domains/champions/published'
 import { formatDateRange, formatInt } from './format'
@@ -13,10 +14,10 @@ export function CohortScope({ meta, end }: { meta: PublishedCohortMeta; end?: Re
     <div className="scope-bar">
       <div className="scope" role="group" aria-label="Dataset scope">
         {frame ? (
-          <span className="plate">{frame.label}</span>
+          <span className="plate">{regionLabel(frame.label)}</span>
         ) : (
           <>
-            <span className="plate">{meta.scope.platform}</span>
+            <span className="plate">{regionLabel(meta.scope.platform)}</span>
             {meta.scope.rankSnapshotLabel ? <span className="plate">{meta.scope.rankSnapshotLabel}</span> : null}
           </>
         )}

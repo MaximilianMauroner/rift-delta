@@ -3,6 +3,8 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   platformRouting,
+  PLATFORMS,
+  regionName,
   type PersonalHistory,
   type PersonalHistoryExclusions,
   type PersonalMatch,
@@ -147,7 +149,7 @@ function accountKey(routing: string, riotId: RiotId): string {
 
 export interface LookupRequest {
   riotId: RiotId
-  platform: Platform
+  platform?: Platform
   games: number
 }
 
@@ -155,16 +157,16 @@ export async function lookupPersonalHistory(
   request: LookupRequest,
   deps: { client: RiotClient; cache: LookupCache; now?: () => Date; onProgress?: (event: Extract<PoolLookupEvent, { type: 'progress' }>) => void },
 ): Promise<PersonalHistory> {
-  const routing = platformRouting(request.platform)
+  const accountHost = request.platform ? platformRouting(request.platform).account : 'europe'
   const progress = deps.onProgress ?? (() => undefined)
   let waitingMs = 0
   const onWait = (ms: number) => { waitingMs = ms }
 
   progress({ type: 'progress', stage: 'account', done: 0, total: 1, waitingMs })
-  let account = await deps.cache.account(routing.account, request.riotId)
+  let account = await deps.cache.account(accountHost, request.riotId)
   if (!account) {
     const found = await deps.client.get<{ puuid: string; gameName?: string; tagLine?: string }>(
-      routing.account,
+      accountHost,
       `/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(request.riotId.gameName)}/${encodeURIComponent(request.riotId.tagLine)}`,
       onWait,
     )
@@ -175,9 +177,19 @@ export async function lookupPersonalHistory(
       tagLine: found.tagLine ?? request.riotId.tagLine,
       resolvedAt: (deps.now?.() ?? new Date()).toISOString(),
     }
-    await deps.cache.saveAccount(routing.account, request.riotId, account)
+    await deps.cache.saveAccount(accountHost, request.riotId, account)
   }
 
+  let platform = request.platform
+  if (!platform) {
+    const active = await deps.client.get<{ region?: string }>(
+      accountHost, `/riot/account/v1/region/by-game/lol/by-puuid/${encodeURIComponent(account.puuid)}`, onWait,
+    ).catch(() => null)
+    const region = active?.region?.toUpperCase()
+    platform = PLATFORMS.find(id => id === region || regionName(id) === region)
+    if (!platform) throw new LookupError(422, 'Could not find the League region. Choose one and try again.')
+  }
+  const routing = platformRouting(platform)
   progress({ type: 'progress', stage: 'match-ids', done: 0, total: 1, waitingMs })
   const games = Math.max(1, Math.min(MAX_LOOKUP_GAMES, Math.floor(request.games)))
   const ids = await deps.client.get<string[]>(
@@ -188,14 +200,14 @@ export async function lookupPersonalHistory(
 
   const excluded: PersonalHistoryExclusions = { otherPlatform: 0, otherQueue: 0, remakeOrShort: 0, earlySurrender: 0, malformed: 0 }
   const matches: PersonalMatch[] = []
-  const prefix = `${request.platform}_`
+  const prefix = `${platform}_`
   let done = 0
   progress({ type: 'progress', stage: 'matches', done, total: ids.length, waitingMs })
   for (const matchId of ids) {
     let entry: CachedMatch | null = matchId.startsWith(prefix) ? await deps.cache.match(account.puuid, matchId) : { kind: 'excluded', reason: 'otherPlatform' }
     if (!entry) {
       const raw = await deps.client.get<unknown>(routing.match, `/lol/match/v5/matches/${encodeURIComponent(matchId)}`, onWait)
-      entry = raw === null ? { kind: 'excluded', reason: 'malformed' } : stripMatch(raw, account.puuid, request.platform)
+      entry = raw === null ? { kind: 'excluded', reason: 'malformed' } : stripMatch(raw, account.puuid, platform)
       await deps.cache.saveMatch(account.puuid, matchId, entry)
     }
     if (entry.kind === 'match') matches.push(entry.match)
@@ -207,7 +219,7 @@ export async function lookupPersonalHistory(
 
   return {
     version: 1,
-    account: { gameName: account.gameName, tagLine: account.tagLine, platform: request.platform },
+    account: { gameName: account.gameName, tagLine: account.tagLine, platform },
     fetchedAt: (deps.now?.() ?? new Date()).toISOString(),
     requestedGames: games,
     listedGames: ids.length,

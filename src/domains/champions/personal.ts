@@ -9,6 +9,19 @@ import type { Role } from './types.ts'
 export const PLATFORMS = ['BR1', 'EUN1', 'EUW1', 'JP1', 'KR', 'LA1', 'LA2', 'ME1', 'NA1', 'OC1', 'RU', 'SG2', 'TR1', 'TW2', 'VN2'] as const
 export type Platform = typeof PLATFORMS[number]
 
+const REGIONS: Record<Platform, string> = {
+  BR1: 'BR', EUN1: 'EUNE', EUW1: 'EUW', JP1: 'JP', KR: 'KR', LA1: 'LAN', LA2: 'LAS', ME1: 'ME',
+  NA1: 'NA', OC1: 'OCE', RU: 'RU', SG2: 'SG', TR1: 'TR', TW2: 'TW', VN2: 'VN',
+}
+
+export function regionName(platform: string): string {
+  return isPlatform(platform) ? REGIONS[platform] : platform
+}
+
+export function regionLabel(label: string) {
+  return label.replace(/\b[A-Z]{2,3}[12]\b/g, regionName)
+}
+
 type Regional = 'americas' | 'asia' | 'europe' | 'sea'
 
 /** account-v1 serves americas, asia and europe; match-v5 also serves sea. */
