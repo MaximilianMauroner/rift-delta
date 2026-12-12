@@ -1,3 +1,4 @@
+import { artifactReferences } from '../src/domains/rankings/internal/published/logicalReferences.mjs'
 import { referencePublicDataDir, referencePublicDir } from '../scripts/reference-public-data.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -1050,7 +1051,7 @@ async function contentAddressedReaderFixture() {
   const shardSource: unknown = JSON.parse(await readFile(join(referencePublicDir, snapshotPath.replace(/^\//, '')), 'utf8'))
   const rootArtifact = prepareSemanticArtifact(rootSource)
   const shardArtifact = prepareSemanticArtifact(shardSource)
-  const logicalPaths = rankingManifestLogicalPaths(rankingManifest)
+  const logicalPaths = ['/data/ranking-summary.json', ...artifactReferences(rankingManifest)]
   const entries = logicalPaths.map((logicalPath, index) => {
     const artifact = logicalPath === '/data/ranking-summary.json'
       ? rootArtifact
@@ -1162,21 +1163,6 @@ async function contentAddressedReaderFixture() {
       [`/test-bucket/rankings/objects/sha256/${shardArtifact.digest}`, shardArtifact],
     ]),
   }
-}
-
-function rankingManifestLogicalPaths(manifest: ReturnType<typeof parsePublicRankingManifest>) {
-  const urls = [
-    '/data/ranking-summary.json',
-    manifest.playerDirectoryUrl,
-    manifest.fullSnapshotUrl,
-    manifest.teamDirectoryUrl,
-    manifest.teamHistoryIndexUrl,
-    manifest.regionHistoryUrl,
-    manifest.tournamentMovementIndexUrl,
-    manifest.matchHistoryIndexUrl,
-    ...Object.values(manifest.snapshotIndex).map((entry) => entry.url),
-  ].filter((value): value is string => Boolean(value))
-  return [...new Set(urls.map(canonicalPublicLogicalPath))]
 }
 
 type HttpResponse = {
