@@ -72,7 +72,7 @@ test('match history retains visible series across filters and page prefetches', 
     })
     const next = page.getByRole('button', { name: 'Next page', exact: true })
     const rows = page.locator('table tbody tr')
-    await page.goto(`http://127.0.0.1:${address.port}/#matches?scope=all`)
+    await page.goto(`http://127.0.0.1:${address.port}/pro/matches?scope=all`)
     assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
     assert.deepEqual(await page.evaluate(() => Object.getOwnPropertyDescriptor(navigator, 'connection')?.value), connection)
     await rows.nth(24).waitFor()
@@ -144,7 +144,7 @@ test('match history retains visible series across filters and page prefetches', 
     await page.goto('about:blank')
     await page.setViewportSize({ width: 1280, height: 800 })
     requests.length = 0
-    await page.goto(`http://127.0.0.1:${address.port}/#matches?scope=all&team=Gamma`)
+    await page.goto(`http://127.0.0.1:${address.port}/pro/matches?scope=all&team=Gamma`)
     await rows.nth(24).waitFor({ timeout: 5_000 })
     assert.equal(await rows.filter({ hasText: 'Gamma' }).count(), 25)
     assert.equal(requests.filter(path => path.startsWith('/data/matches/pages/')).length, 16)

@@ -68,12 +68,12 @@ test('Match year controls publish reloadable addresses before archive nodes arri
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     const filters = 'scope=all&team=Alpha&league=LCK&event=Sample+season&size=50'
-    const hash2026 = `#matches?${filters}&matchesYear=2026&page=2`
-    const hash2025 = `#matches?${filters}&matchesYear=2025&page=2`
+    const addressText2026 = `/pro/matches?${filters}&matchesYear=2026&page=2`
+    const addressText2025 = `/pro/matches?${filters}&matchesYear=2025&page=2`
     const rows = page.locator('table tbody tr')
     const pager = page.getByLabel('Match history pagination', { exact: true })
     const year = page.getByLabel('Calendar year played')
-    const query = () => new URLSearchParams(new URL(page.url()).hash.split('?')[1])
+    const query = () => new URLSearchParams(new URL(page.url()).search)
     const request2025 = () => page.waitForRequest((request) => nodes2025.has(new URL(request.url()).pathname))
     async function expectHeld(expected: string) {
       await page.getByText('Loading match history', { exact: true }).waitFor()
@@ -83,7 +83,7 @@ test('Match year controls publish reloadable addresses before archive nodes arri
     }
 
     await t.test('a year control resets page two before loading and reload keeps the requested filters', async () => {
-      await page.goto(`${base}/${hash2026}`)
+      await page.goto(`${base}${addressText2026}`)
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor({ timeout: 10_000 })
       await rows.nth(9).waitFor()
       await year.selectOption('2026')
@@ -108,24 +108,24 @@ test('Match year controls publish reloadable addresses before archive nodes arri
 
     await t.test('All clears the year and page while preserving the other filters', async () => {
       release()
-      await page.goto(`${base}/${hash2025}`)
+      await page.goto(`${base}${addressText2025}`)
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
       await rows.nth(9).waitFor()
       await year.selectOption('All')
       await pager.getByText('Page 1 of 3', { exact: true }).waitFor()
       await rows.nth(49).waitFor()
-      await page.waitForFunction(() => !new URLSearchParams(location.hash.split('?')[1]).has('matchesYear'))
+      await page.waitForFunction(() => !new URLSearchParams(location.search).has('matchesYear'))
       assert.deepEqual([...query()].sort(), [...new URLSearchParams(filters)].sort())
     })
 
     await t.test('back and forward retain the addressed year and page while its catalog is held', async () => {
       release()
-      await page.goto(`${base}/?freshHistory${hash2026}`)
+      await page.goto(`${base}${addressText2026}&freshHistory`)
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
       await rows.nth(9).waitFor()
       hold2025 = true
       const requested = request2025()
-      await page.evaluate((hash) => { location.hash = hash }, hash2025)
+      await page.evaluate((addressText) => { history.pushState(null, '', addressText); window.dispatchEvent(new Event('routevisit')) }, addressText2025)
       await requested
       await expectHeld(`${filters}&matchesYear=2025&page=2`)
       await page.goBack()
@@ -222,15 +222,15 @@ test('Matches event choices and addressed pages survive catalog loading and real
     page.on('pageerror', (error) => errors.push(error.message))
     const rows = page.locator('table tbody tr')
     const pager = page.getByLabel('Match history pagination', { exact: true })
-    const pageTwo = '#matches?scope=all&matchesYear=2025&event=DCup+2025&page=2'
+    const pageTwo = '/pro/matches?scope=all&matchesYear=2025&event=DCup+2025&page=2'
     let documentId = 0
-    async function navigate(hash: string) {
+    async function navigate(addressText: string) {
       await page.setViewportSize({ width: 1280, height: 800 })
-      await page.goto(`${base}/?matchesCase=${++documentId}${hash}`)
+      await page.goto(`${base}${addressText}&matchesCase=${++documentId}`)
     }
 
     await t.test('distinct Event labels retain raw filtering and fit narrow layouts', async () => {
-      await navigate('#matches?scope=all&matchesYear=2025')
+      await navigate('/pro/matches?scope=all&matchesYear=2025')
       const event = page.getByRole('combobox', { name: 'Event', exact: true })
       await event.waitFor()
       const options = await event.locator('option').evaluateAll((options) => options.map((option) => ({ value: option.getAttribute('value'), label: option.textContent })))
@@ -242,7 +242,7 @@ test('Matches event choices and addressed pages survive catalog loading and real
       await rows.first().getByText('Demacia Cup 2025', { exact: true }).waitFor()
       assert.equal(await rows.count(), 1)
       await pager.getByText('1–1 of 1', { exact: true }).waitFor()
-      await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('event') === 'Demacia Cup 2025')
+      await page.waitForFunction(() => new URLSearchParams(location.search).get('event') === 'Demacia Cup 2025')
       await event.selectOption('DCup 2025')
       await rows.nth(24).getByText('Demacia Cup 2025', { exact: true }).waitFor()
       await pager.getByText('1–25 of 27', { exact: true }).waitFor()
@@ -261,13 +261,13 @@ test('Matches event choices and addressed pages survive catalog loading and real
     })
 
     await t.test('pager links, actual reload and fresh documents retain the two-row final page', async () => {
-      await navigate('#matches?scope=all&matchesYear=2025&event=DCup+2025')
+      await navigate('/pro/matches?scope=all&matchesYear=2025&event=DCup+2025')
       await rows.nth(24).waitFor()
       await page.getByRole('button', { name: 'Next page', exact: true }).click()
       await pager.getByText('26–27 of 27', { exact: true }).waitFor()
       await rows.nth(1).waitFor()
       assert.equal(await rows.count(), 2)
-      await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('page') === '2')
+      await page.waitForFunction(() => new URLSearchParams(location.search).get('page') === '2')
       const firstRows = await rows.allTextContents()
       const before = await page.evaluate(() => performance.timeOrigin)
       await page.reload()
@@ -276,14 +276,14 @@ test('Matches event choices and addressed pages survive catalog loading and real
       assert.equal(await rows.count(), 2)
       assert.notEqual(await page.evaluate(() => performance.timeOrigin), before)
       assert.deepEqual(await rows.allTextContents(), firstRows)
-      assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('page'), '2')
+      assert.equal(new URLSearchParams(new URL(page.url()).search).get('page'), '2')
       const fresh = await browser!.newPage()
       try {
-        await fresh.goto(`${base}/${pageTwo}`)
+        await fresh.goto(`${base}${pageTwo}`)
         await fresh.getByText('Page 2 of 2', { exact: true }).waitFor({ timeout: 5_000 })
         await fresh.locator('table tbody tr').nth(1).waitFor()
         assert.equal(await fresh.locator('table tbody tr').count(), 2)
-        assert.equal(new URLSearchParams(new URL(fresh.url()).hash.split('?')[1]).get('page'), '2')
+        assert.equal(new URLSearchParams(new URL(fresh.url()).search).get('page'), '2')
       } finally { await fresh.close() }
     })
 
@@ -295,18 +295,18 @@ test('Matches event choices and addressed pages survive catalog loading and real
         await requestedCatalog
         await page.getByText('Loading match history', { exact: true }).waitFor()
         await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-        assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('page'), String(requested), 'loading must not erase or clamp the addressed page')
+        assert.equal(new URLSearchParams(new URL(page.url()).search).get('page'), String(requested), 'loading must not erase or clamp the addressed page')
         holdCatalog = false
         pendingCatalog.splice(0).forEach((respond) => respond())
         await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
         await rows.nth(1).waitFor()
         assert.equal(await rows.count(), 2)
-        await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('page') === '2')
+        await page.waitForFunction(() => new URLSearchParams(location.search).get('page') === '2')
       }
-      await navigate('#matches?scope=all&matchesYear=2025&team=Nobody&page=7')
+      await navigate('/pro/matches?scope=all&matchesYear=2025&team=Nobody&page=7')
       await page.getByText('No series match these filters', { exact: true }).waitFor()
       assert.equal(await pager.count(), 0, 'an empty result shows no pager')
-      await page.waitForFunction(() => !new URLSearchParams(location.hash.split('?')[1]).has('page'))
+      await page.waitForFunction(() => !new URLSearchParams(location.search).has('page'))
     })
 
     await t.test('compatible league changes retain events while filters, years and scopes reset pages', async () => {
@@ -331,12 +331,12 @@ test('Matches event choices and addressed pages survive catalog loading and real
       await page.getByRole('button', { name: 'Next page', exact: true }).click()
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
       await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2025', exact: true }).click()
-      await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2025')
+      await page.waitForFunction(() => new URLSearchParams(location.search).get('scope') === 'season:2025')
       await pager.getByText('Page 1 of 2', { exact: true }).waitFor()
       await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: 'All seasons', exact: true }).click()
-      await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'all')
+      await page.waitForFunction(() => new URLSearchParams(location.search).get('scope') === 'all')
       await pager.getByText('Page 1 of 2', { exact: true }).waitFor()
-      await page.waitForFunction(() => !new URLSearchParams(location.hash.split('?')[1]).has('page'))
+      await page.waitForFunction(() => !new URLSearchParams(location.search).has('page'))
     })
 
     await t.test('user scope changes reset pages across cold snapshot remounts without changing addressed navigation', async () => {
@@ -344,11 +344,11 @@ test('Matches event choices and addressed pages survive catalog loading and real
         Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } })
       })
       holdSnapshot = true
-      await navigate('#matches?scope=all')
+      await navigate('/pro/matches?scope=all')
       await rows.nth(24).waitFor()
       await page.getByRole('button', { name: 'Next page', exact: true }).click()
       await pager.getByText('Page 2 of 3', { exact: true }).waitFor()
-      await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('page') === '2')
+      await page.waitForFunction(() => new URLSearchParams(location.search).get('page') === '2')
       const requestedSnapshot = page.waitForRequest((request) => new URL(request.url()).pathname === snapshotPath)
       await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2026', exact: true }).click()
       await requestedSnapshot
@@ -359,17 +359,17 @@ test('Matches event choices and addressed pages survive catalog loading and real
       pendingSnapshot.splice(0).forEach((respond) => respond())
       await pager.getByText(/Page [12] of 2/).waitFor()
       await rows.nth(9).waitFor()
-      console.log('Cold scope control receipt:', JSON.stringify({ hash: new URL(page.url()).hash, pager: await pager.innerText(), rows: await rows.count(), errors }))
+      console.log('Cold scope control receipt:', JSON.stringify({ addressText: (new URL(page.url()).pathname + new URL(page.url()).search), pager: await pager.innerText(), rows: await rows.count(), errors }))
       await pager.getByText('Page 1 of 2', { exact: true }).waitFor()
       await pager.getByText('1–25 of 35', { exact: true }).waitFor()
       assert.equal(await rows.count(), 25)
-      await page.waitForFunction(() => !new URLSearchParams(location.hash.split('?')[1]).has('page'))
+      await page.waitForFunction(() => !new URLSearchParams(location.search).has('page'))
 
       await page.getByRole('button', { name: 'Next page', exact: true }).click()
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
       await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2026', exact: true }).click()
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
-      assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('page'), '2', 'selecting the current scope is a no-op')
+      assert.equal(new URLSearchParams(new URL(page.url()).search).get('page'), '2', 'selecting the current scope is a no-op')
 
       holdSnapshot = true
       const requestedCheckpoint = page.waitForRequest((request) => new URL(request.url()).pathname === checkpointPath)
@@ -381,7 +381,7 @@ test('Matches event choices and addressed pages survive catalog loading and real
       pendingSnapshot.splice(0).forEach((respond) => respond())
       await pager.getByText('Page 1 of 2', { exact: true }).waitFor()
       await rows.nth(24).waitFor()
-      await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2026:checkpoint:split-1' && !new URLSearchParams(location.hash.split('?')[1]).has('page'))
+      await page.waitForFunction(() => new URLSearchParams(location.search).get('scope') === 'season:2026:checkpoint:split-1' && !new URLSearchParams(location.search).has('page'))
       await page.getByRole('button', { name: 'Next page', exact: true }).click()
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
       await page.getByRole('button', { name: 'First Stand', exact: true }).click()
@@ -401,16 +401,16 @@ test('Matches event choices and addressed pages survive catalog loading and real
       await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2026', exact: true }).click()
       await pager.getByText('Page 1 of 2', { exact: true }).waitFor()
 
-      await navigate('#matches?scope=all')
+      await navigate('/pro/matches?scope=all')
       await pager.getByText('Page 1 of 3', { exact: true }).waitFor()
-      await page.evaluate(() => { location.hash = '#matches?scope=season:2026&page=2' })
+      await page.evaluate(() => { history.pushState(null, '', '/pro/matches?scope=season:2026&page=2'); window.dispatchEvent(new Event('routevisit')) })
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
       await rows.nth(9).waitFor()
       assert.equal(await rows.count(), 10)
-      assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('page'), '2', 'address restoration must keep its explicitly requested page')
+      assert.equal(new URLSearchParams(new URL(page.url()).search).get('page'), '2', 'address restoration must keep its explicitly requested page')
     })
-    await t.test('a hash change keeps page two when both scope snapshots are cached', async () => {
-      await navigate('#matches?scope=all')
+    await t.test('an address change keeps page two when both scope snapshots are cached', async () => {
+      await navigate('/pro/matches?scope=all')
       await pager.getByText('Page 1 of 3', { exact: true }).waitFor()
       await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { name: '2026', exact: true }).click()
       await pager.getByText('Page 1 of 2', { exact: true }).waitFor()
@@ -419,22 +419,22 @@ test('Matches event choices and addressed pages survive catalog loading and real
       await pager.getByText('Page 1 of 3', { exact: true }).waitFor()
       await rows.nth(24).waitFor()
       const documentTime = await page.evaluate(() => performance.timeOrigin)
-      await page.evaluate(() => { location.hash = '#matches?scope=season:2026&page=2' })
+      await page.evaluate(() => { history.pushState(null, '', '/pro/matches?scope=season:2026&page=2'); window.dispatchEvent(new Event('routevisit')) })
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
       await rows.nth(9).waitFor()
       assert.equal(await rows.count(), 10)
-      assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('page'), '2')
+      assert.equal(new URLSearchParams(new URL(page.url()).search).get('page'), '2')
       assert.equal(await page.evaluate(() => performance.timeOrigin), documentTime)
     })
-    await t.test('a hash change waits for the addressed year before clamping its page', async () => {
-      await navigate('#matches?scope=all&matchesYear=2025&event=Unknown+Invitational+2025')
+    await t.test('an address change waits for the addressed year before clamping its page', async () => {
+      await navigate('/pro/matches?scope=all&matchesYear=2025&event=Unknown+Invitational+2025')
       await pager.getByText('1–3 of 3', { exact: true }).waitFor()
-      await page.evaluate(() => { location.hash = '#matches?scope=all&matchesYear=2026&event=LCK+2026+Spring&page=2' })
+      await page.evaluate(() => { history.pushState(null, '', '/pro/matches?scope=all&matchesYear=2026&event=LCK+2026+Spring&page=2'); window.dispatchEvent(new Event('routevisit')) })
       await pager.getByText('Page 2 of 2', { exact: true }).waitFor()
       await rows.nth(8).waitFor()
       assert.equal(await rows.count(), 9)
       assert.equal(await page.getByLabel('Calendar year played').inputValue(), '2026')
-      assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('page'), '2')
+      assert.equal(new URLSearchParams(new URL(page.url()).search).get('page'), '2')
     })
     assert.deepEqual(errors, [])
   } finally {

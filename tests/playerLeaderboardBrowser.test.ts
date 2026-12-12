@@ -11,7 +11,7 @@ import type { CompactPlayer, MatchRecord, PublicPlayerDirectory, PublicRankingMa
 
 const playerPath = '/data/entities/players.json'
 const manifestPath = '/data/ranking-summary.json'
-const playersAddress = '#players?scope=season%3A2026'
+const playersAddress = '/pro/players?scope=season%3A2026'
 
 function player(name: string, team: string, role: CompactPlayer['role'], rating: number, rank: number): CompactPlayer {
   return {
@@ -109,7 +109,7 @@ async function withMobileRankings(name: string, bodies: ReturnType<typeof fixtur
     assert.ok(address && typeof address !== 'string')
     browser = await chromium.launch(existsSync(chromium.executablePath()) ? { headless: true } : { headless: true, channel: 'chrome' })
     const page = await browser.newPage({ viewport: { width: 375, height: 900 } })
-    await check(page, `http://127.0.0.1:${address.port}/`)
+    await check(page, `http://127.0.0.1:${address.port}`)
   } finally {
     await browser?.close()
     await server.close()
@@ -171,7 +171,7 @@ test('Players supports navigation, exact seasons, alphabetical order, addressed 
   try {
     const address = server.httpServer?.address()
     assert.ok(address && typeof address !== 'string')
-    const base = `http://127.0.0.1:${address.port}/`
+    const base = `http://127.0.0.1:${address.port}`
     const executablePath = chromium.executablePath()
     browser = await chromium.launch(existsSync(executablePath) ? { headless: true } : { headless: true, channel: 'chrome' })
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
@@ -180,18 +180,18 @@ test('Players supports navigation, exact seasons, alphabetical order, addressed 
     })
     const navigation = page.getByRole('navigation', { name: 'Primary', exact: true }).filter({ visible: true })
     const rows = page.getByRole('table', { name: 'Player statistics' }).locator('tbody tr')
-    const setHash = (hash: string) => page.evaluate((next) => { location.hash = next }, hash)
+    const setAddress = (addressText: string) => page.evaluate((next) => { history.pushState(null, '', next); window.dispatchEvent(new Event('routevisit')) }, addressText)
 
-    await page.goto(`${base}#rankings?scope=season%3A2026&eligibility=all`)
+    await page.goto(`${base}/pro/rankings?scope=season%3A2026&eligibility=all`)
     await page.locator('table tbody tr').first().waitFor()
     await page.getByRole('button', { name: 'Season and checkpoints' }).click()
     await page.getByRole('group', { name: '2026 period', exact: true }).waitFor()
     await page.getByRole('group', { name: '2026 period', exact: true }).getByRole('button', { name: 'MSI', exact: true }).click()
-    await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2026:checkpoint:split-2')
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('scope') === 'season:2026:checkpoint:split-2')
     assert.equal(requests.includes(playerPath), false, 'The team board must keep player artifacts lazy')
     await navigation.getByRole('link', { name: 'Players', exact: true }).click()
     await page.getByRole('heading', { name: 'Player statistics', exact: true }).waitFor()
-    await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2026', null, { timeout: 5_000 })
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('scope') === 'season:2026', null, { timeout: 5_000 })
     await page.getByRole('status').filter({ hasText: 'Loading player statistics' }).waitFor()
     assert.equal(await page.getByRole('group', { name: '2026 period', exact: true }).count(), 0, 'Players must not offer unpublished checkpoint scopes')
     assert.equal(await rows.count(), 0, 'Pending player data must not show another scope')
@@ -207,7 +207,7 @@ test('Players supports navigation, exact seasons, alphabetical order, addressed 
     assert.equal(requests.filter((path) => path === playerPath).length, 1, 'Leaving Players must keep its pending directory load')
     const leagueFilter = page.getByRole('navigation', { name: 'League filter' })
     await leagueFilter.getByRole('link', { name: 'LEC', exact: true }).click()
-    await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('region') === 'LEC')
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('region') === 'LEC')
     await page.waitForFunction(() => document.querySelectorAll('table[aria-label="Player statistics"] tbody tr').length === 0)
     await leagueFilter.getByRole('link', { name: 'LCK', exact: true }).click()
     await expectPlayers(page, ['Aster', 'Beacon'])
@@ -224,15 +224,15 @@ test('Players supports navigation, exact seasons, alphabetical order, addressed 
     await expectPlayers(page, ['Cedar'])
     await leagueFilter.getByRole('link', { name: 'All leagues', exact: true }).click()
     await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-    await setHash(playersAddress)
+    await setAddress(playersAddress)
     await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
 
-    await setHash('#players?scope=season%3A2025')
+    await setAddress('/pro/players?scope=season%3A2025')
     await expectPlayers(page, ['Delta', 'Echo', 'Foxtrot'])
     assert.doesNotMatch(await page.locator('main').innerText(), /Stats Power|Role Power|Unranked|Rank 1/)
-    await setHash('#players?scope=season%3A2024')
+    await setAddress('/pro/players?scope=season%3A2024')
     await page.getByText('No players in this scope').waitFor()
-    await setHash(playersAddress)
+    await setAddress(playersAddress)
     await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
     playerStatus = 503
     await page.reload()
@@ -316,7 +316,7 @@ test('Players profile navigation keeps focus, addressed history and responsive l
   try {
     const address = server.httpServer?.address()
     assert.ok(address && typeof address !== 'string')
-    const base = `http://127.0.0.1:${address.port}/`
+    const base = `http://127.0.0.1:${address.port}`
     const executablePath = chromium.executablePath()
     browser = await chromium.launch(existsSync(executablePath) ? { headless: true } : { headless: true, channel: 'chrome' })
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
@@ -362,7 +362,7 @@ test('Players profile navigation keeps focus, addressed history and responsive l
     await playerProfile.getByRole('heading', { name: 'Cedar', exact: true }).waitFor()
     assert.equal(await playerProfile.getByRole('heading', { name: 'Cedar', exact: true }).evaluate(heading => heading === document.activeElement), false, 'Next does not focus the heading')
     await playerProfile.getByText('2 of 2', { exact: true }).waitFor()
-    await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('profile') === 'synthetic-Cedar')
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('profile') === 'synthetic-Cedar')
     await page.goBack()
     await expectPlayers(page, ['Aster', 'Cedar'])
     assert.equal(await playerProfile.isVisible(), false)
@@ -377,7 +377,7 @@ test('Players profile navigation keeps focus, addressed history and responsive l
     await page.keyboard.press('Escape')
     await expectPlayers(page, ['Aster', 'Cedar'])
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Open profile for Cedar')
-    await page.goto(`${base}#rankings?scope=season%3A2026&eligibility=all`)
+    await page.goto(`${base}/pro/rankings?scope=season%3A2026&eligibility=all`)
     await page.getByRole('heading', { name: 'Team rankings', exact: true }).waitFor()
     await navigation.getByRole('link', { name: 'Players', exact: true }).click()
     await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
@@ -395,7 +395,7 @@ test('Players profile navigation keeps focus, addressed history and responsive l
     await playerProfile.getByRole('heading', { name: 'Cedar', exact: true }).waitFor()
     await playerProfile.getByRole('button', { name: 'Back', exact: true }).click()
     await expectPlayers(page, ['Aster', 'Beacon', 'Cedar'])
-    await page.waitForFunction(() => !new URLSearchParams(location.hash.split('?')[1]).has('profile'))
+    await page.waitForFunction(() => !new URLSearchParams(location.search).has('profile'))
     await page.setViewportSize({ width: 800, height: 900 })
     await page.getByRole('combobox', { name: 'League', exact: true }).selectOption('LPL')
     await expectPlayers(page, ['Cedar'])
@@ -426,8 +426,8 @@ test('Players profile navigation keeps focus, addressed history and responsive l
     await picker.focus()
     await page.keyboard.press('Escape')
     assert.equal(await picker.inputValue(), 'synthetic-Aster')
-    assert.equal(await page.evaluate(() => new URLSearchParams(location.hash.split('?')[1]).get('profile')), 'synthetic-Aster', 'Desktop Escape keeps the selected profile')
-    await page.goto(`${base}#players?scope=season%3A2025&profile=synthetic-Echo`)
+    assert.equal(await page.evaluate(() => new URLSearchParams(location.search).get('profile')), 'synthetic-Aster', 'Desktop Escape keeps the selected profile')
+    await page.goto(`${base}/pro/players?scope=season%3A2025&profile=synthetic-Echo`)
     await playerProfile.getByRole('heading', { name: 'Echo', exact: true }).waitFor()
     assert.equal(await playerProfile.getByText('Games', { exact: true }).count(), 1)
   } finally {
@@ -451,7 +451,7 @@ test('Checkpoint comparison keeps tournament boundaries and the season-only play
     bodies.set(path, JSON.stringify(shard))
   }
   await withMobileRankings('checkpoint-comparison', bodies, async (page, base) => {
-    await page.goto(`${base}#tournaments?view=checkpoints&scope=season:2026:checkpoint:split-2`)
+    await page.goto(`${base}/pro/tournaments?view=checkpoints&scope=season:2026:checkpoint:split-2`)
     const to = page.getByRole('combobox', { name: 'To', exact: true })
     const from = page.getByRole('combobox', { name: 'From', exact: true })
     const table = page.getByRole('table', { name: 'Checkpoint ranking changes' })
@@ -459,7 +459,7 @@ test('Checkpoint comparison keeps tournament boundaries and the season-only play
     assert.equal(await from.inputValue(), 'season:2025')
     assert.equal(await to.inputValue(), 'season:2026:checkpoint:split-2')
     assert.equal(await table.getByText('+19', { exact: true }).count(), 2)
-    assert.equal(await page.getByRole('link', { name: 'Players · 2026' }).getAttribute('href'), '#players?scope=season%3A2026')
+    assert.equal(await page.getByRole('link', { name: 'Players · 2026' }).getAttribute('href'), '/pro/players?scope=season%3A2026')
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
     await from.selectOption('season:2024')
     await page.waitForURL(/compareScope=season%3A2024/)
@@ -482,7 +482,7 @@ test('Published checkpoint players stay separate from the season on entry and re
   const manifest = JSON.parse(bodies.get(manifestPath)!) as PublicRankingManifest
   assert.equal(manifest.snapshotIndex['2026__All__All__split-2'].checkpointPlayerCount, 1)
   await withMobileRankings('checkpoint-players', bodies, async (page, base) => {
-    await page.goto(`${base}#tournaments?view=checkpoints&scope=season:2026:checkpoint:split-2`)
+    await page.goto(`${base}/pro/tournaments?view=checkpoints&scope=season:2026:checkpoint:split-2`)
     await page.getByRole('link', { name: 'Players · 2026 · MSI' }).click()
     await expectPlayers(page, ['Window only'])
     await page.reload()

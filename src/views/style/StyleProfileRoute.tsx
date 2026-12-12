@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { backToOpener, currentHashQuery, profileScope, readModeFromHash, writeNavigationHash } from '../../browser/navigation'
+import { backToOpener, currentQuery, profileScope, readMode, routeHref, subscribeToAddress, writeAddress } from '../../browser/navigation'
 import { canonicalProfileQuery, changeProfileQuery, profileSelection } from '../../browser/style/navigation'
 import { useStyleProfiles } from '../../browser/style/useStyleProfiles'
 import { Button } from '../../components/ui/button'
@@ -64,16 +64,16 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
   const peerLabel = view === 'player' ? `${role?.toLowerCase()} players` : league ? `${league} teams` : 'teams from all leagues'
 
   useEffect(() => {
-    if (readModeFromHash() !== 'profiles') return
-    const canonical = `#profiles?${canonicalProfileQuery(artifact, query).toString()}`
-    if (window.location.hash !== canonical) writeNavigationHash(canonical, 'replace')
+    if (readMode() !== 'profiles') return
+    const canonical = routeHref('profiles', canonicalProfileQuery(artifact, query))
+    writeAddress(canonical, 'replace')
   }, [artifact, query])
 
   if (onChange && (!entity || entityKey(entity) !== query.get(view === 'player' ? 'pa' : 'ta'))) {
     return <p className="px-5">No style data for this profile in the selected period.</p>
   }
   return <div className="style-profiles">
-    {!onChange && <a className="justify-self-start" href={`#profiles?scope=${scope}&view=${view}`} onClick={event => {
+    {!onChange && <a className="justify-self-start" href={routeHref('profiles', { scope, view })} onClick={event => {
       if (!event.metaKey && !event.ctrlKey && !event.shiftKey && backToOpener()) event.preventDefault()
     }}>← Back</a>}
     <div className="style-controls" data-scope={scope}>
@@ -149,16 +149,14 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
 
 export function StyleProfileRoute() {
   const { state, retry } = useStyleProfiles()
-  const [query, setQuery] = useState(currentHashQuery)
+  const [query, setQuery] = useState(currentQuery)
   const searchRef = useRef<HTMLInputElement>(null)
   const comparing = Boolean(query.get(query.get('view') === 'team' ? 'ta' : 'pa'))
   useEffect(() => {
     const restore = () => {
-      if (readModeFromHash() === 'profiles') setQuery(currentHashQuery())
+      if (readMode() === 'profiles') setQuery(currentQuery())
     }
-    window.addEventListener('hashchange', restore)
-    window.addEventListener('popstate', restore)
-    return () => { window.removeEventListener('hashchange', restore); window.removeEventListener('popstate', restore) }
+    return subscribeToAddress(restore)
   }, [])
   const scope = profileScope(query.get('scope'))
   return <div className="flex min-h-full flex-col">

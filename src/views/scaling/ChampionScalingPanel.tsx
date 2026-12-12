@@ -4,8 +4,8 @@ import { useMemo, useRef, useState } from 'react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { DataState } from '../../components/ui'
 import { Badge } from '../../components/ui/badge'
-import { hashEnum, hashParam, useHashSync } from '../../browser/navigation'
-import { championsHashFor } from '../../browser/champions/navigation'
+import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
+import { championsHref } from '../../browser/champions/navigation'
 import { MiniCurve, Portrait, ScalingComparison } from './ScalingComparison'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { GAME_ROLES, ROLE_LABELS, type ChampionScaling, type ChampionScalingEntry, type GameRole } from '../../domains/game-state/artifacts'
@@ -44,16 +44,16 @@ interface ChampionProps {
 
 export function ChampionScalingPanel({ scaling, role, onRoleChange, minute = 30, onMinute = () => {} }: ChampionProps) {
   const [query, setQuery] = useState('')
-  const [sort, setSort] = useState<SortKey>(() => hashEnum('sort', ['later', 'earlier', 'games'] as const, scaling.entries.some(entry => entry.ranked) ? 'later' : 'games'))
+  const [sort, setSort] = useState<SortKey>(() => queryEnum('sort', ['later', 'earlier', 'games'] as const, scaling.entries.some(entry => entry.ranked) ? 'later' : 'games'))
   const entries = useMemo(() => scaling.entries.map(entry => ({ ...entry, championName: championLabel(entry.championName) }))
     .sort((a, b) => a.championName.localeCompare(b.championName)), [scaling.entries])
   const [selection, setPair] = useState<ChampionScalingEntry[] | undefined>(() => {
-    const keys = hashParam('pair')?.split(',')
+    const keys = queryParam('pair')?.split(',')
     if (!keys || keys.length !== 2 || keys[0] === keys[1]) return
     const saved = keys.flatMap(key => entries.filter(entry => entryKey(entry) === key))
     return saved.length === 2 ? saved : undefined
   })
-  useHashSync('scaling', {
+  useQuerySync('scaling', {
     sort: sort === 'later' ? '' : sort,
     pair: selection?.map(entryKey).join(','),
   })
@@ -139,7 +139,7 @@ export function ChampionScalingPanel({ scaling, role, onRoleChange, minute = 30,
         </div>
       </div>
       <div className="scale-links"><span>Observed association</span>
-        {pair.map(entry => <a key={entryKey(entry)} href={'/champions' + championsHashFor({ role: entry.role, championId: entry.championId })}>{entry.championName} stats <ChevronRight size={14} /></a>)}
+        {pair.map(entry => <a key={entryKey(entry)} href={championsHref({ role: entry.role, championId: entry.championId })}>{entry.championName} stats <ChevronRight size={14} /></a>)}
       </div>
       {pair.map(entry => (
         <details key={entryKey(entry)} className="scale-more">

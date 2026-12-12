@@ -4,7 +4,7 @@ import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { navigateChampions, readChampionsRouteState, type ChampionsRouteState } from '../../browser/champions/navigation'
 import { useChampionDetail, useChampionsIndex } from '../../browser/champions/useChampionsData'
-import { backToOpener, readModeFromHash, readScopeFromHash } from '../../browser/navigation'
+import { backToOpener, readMode, readScope, subscribeToAddress } from '../../browser/navigation'
 import { HeadToHeadSkeleton, SectionHead, StatePlate } from '../../components/matchday'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { Button } from '../../components/ui/button'
@@ -166,24 +166,17 @@ function ChampionsSkeleton() {
 }
 
 export function ChampionsRoute() {
-  const scope = readScopeFromHash() ?? currentSeasonScope()
+  const scope = readScope() ?? currentSeasonScope()
   const { state: indexState, retry } = useChampionsIndex()
   const [routeState, setRouteState] = useState<ChampionsRouteState>(readChampionsRouteState)
 
   useEffect(() => {
     const sync = () => {
-      if (readModeFromHash() === 'champions') {
+      if (readMode() === 'champions') {
         setRouteState(readChampionsRouteState())
       }
     }
-    window.addEventListener('hashchange', sync)
-    window.addEventListener('navigationchange', sync)
-    window.addEventListener('popstate', sync)
-    return () => {
-      window.removeEventListener('hashchange', sync)
-      window.removeEventListener('navigationchange', sync)
-      window.removeEventListener('popstate', sync)
-    }
+    return subscribeToAddress(sync)
   }, [])
 
   function selectRole(role: Role) {

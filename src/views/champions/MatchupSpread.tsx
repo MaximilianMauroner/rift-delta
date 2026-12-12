@@ -1,4 +1,4 @@
-import { championsHashFor } from '../../browser/champions/navigation'
+import { championsHref } from '../../browser/champions/navigation'
 import { SectionHead } from '../../components/matchday'
 import { ROLE_LABELS, type PublishedChampionRoleDetail, type PublishedChampionsIndex } from '../../domains/champions/published'
 import { ROLES } from '../../domains/champions/types'
@@ -29,7 +29,7 @@ export function MatchupSpread({ detail, index }: { detail: PublishedChampionRole
         </div>
       })}
       {missing.length > 0 && <p className="text-xs text-muted">No estimate · {missing.map(other => ROLE_LABELS[other]).join(', ')}</p>}
-      <a className="text-sm underline underline-offset-4" href={championsHashFor({ role, blind: true })}>Compare {ROLE_LABELS[role]} blind picks</a>
+      <a className="text-sm underline underline-offset-4" href={championsHref({ role, blind: true })}>Compare {ROLE_LABELS[role]} blind picks</a>
     </div>
   </section>
 }

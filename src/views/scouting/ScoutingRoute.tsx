@@ -1,6 +1,6 @@
 import { AlertTriangle, ArrowLeft, Users } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { backToOpener, currentHashQuery, hashForModeAndScope, readModeFromHash, readScopeFromHash, writeNavigationHash } from '../../browser/navigation'
+import { backToOpener, currentQuery, readMode, readScope, routeHref, scopedHref, subscribeToVisits, writeAddress } from '../../browser/navigation'
 import { canonicalScoutingQuery, changeScoutingQuery, scoutingHref, scoutingSelection } from '../../browser/scouting/navigation'
 import { scopeLabel, usePublicArtifacts } from '../../browser/rankings/usePublicArtifacts'
 import { PlayersView } from '../rankings/PlayersView'
@@ -68,9 +68,9 @@ function Report({ index, query }: { index: ScoutingIndex; query: URLSearchParams
   const change = (params: Record<string, string>) => changeScoutingQuery(params, index)
 
   useEffect(() => {
-    if (readModeFromHash() !== 'scouting' || !selection.found) return
-    const canonical = `#scouting?${canonicalScoutingQuery(selection).toString()}`
-    if (window.location.hash !== canonical) writeNavigationHash(canonical, 'replace')
+    if (readMode() !== 'scouting' || !selection.found) return
+    const canonical = routeHref('scouting', canonicalScoutingQuery(selection))
+    writeAddress(canonical, 'replace')
   }, [selection])
 
   return <div className="sc-page">
@@ -115,29 +115,28 @@ function ScoutingDirectory({ index, scope, query, searchRef }: {
     <header className="app-mode-header">
       <h1>Scouting</h1>
     </header>
-    <PlayersView checkpointPlayers={snapshot.checkpointPlayers} searchRef={searchRef} state={playersState} manifest={data} filter={filter} scopeLabel={scopeLabel(effectiveScope)} hashQuery={query}
+    <PlayersView checkpointPlayers={snapshot.checkpointPlayers} searchRef={searchRef} state={playersState} manifest={data} filter={filter} scopeLabel={scopeLabel(effectiveScope)} addressQuery={query}
       standings={snapshot.standings} scouting={player => !filter.checkpoint && reports.has(reportKey(player)) ? scoutingHref(player) : undefined} />
   </>
 }
 
 export function ScoutingRoute() {
   const { state, retry } = useScoutingIndex()
-  const [query, setQuery] = useState(currentHashQuery)
+  const [query, setQuery] = useState(currentQuery)
   const searchRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
     const restore = () => {
-      if (readModeFromHash() === 'scouting') setQuery(currentHashQuery())
+      if (readMode() === 'scouting') setQuery(currentQuery())
     }
-    window.addEventListener('hashchange', restore)
-    return () => window.removeEventListener('hashchange', restore)
+    return subscribeToVisits(restore)
   }, [])
-  const scope = readScopeFromHash() ?? currentSeasonScope()
+  const scope = readScope() ?? currentSeasonScope()
   return <div className="flex min-h-full flex-col">
     <SkipLink />
     <AppNavigation mode="scouting" scope={scope} searchRef={query.has('player') ? undefined : searchRef} />
     <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
       {query.has('player') && <nav className="sc-crumb" aria-label="Breadcrumb">
-        <a href={hashForModeAndScope('scouting', scope)} onClick={event => {
+        <a href={scopedHref('scouting', scope)} onClick={event => {
           if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && backToOpener()) event.preventDefault()
         }}><ArrowLeft size={15} aria-hidden="true" />Back</a>
         <span aria-hidden="true">/</span><span aria-current="page">Scouting report</span>

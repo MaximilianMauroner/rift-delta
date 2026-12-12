@@ -1,6 +1,6 @@
 import { ChevronDown } from 'lucide-react'
 import { memo, useId, useState } from 'react'
-import { hashParam, useHashSync } from '../../browser/navigation'
+import { queryParam, useQuerySync } from '../../browser/navigation'
 import { championIconUrl, championInitials } from '../../browser/branding/championIcons'
 import { GAME_ROLES, ROLE_LABELS, type ChampionScalingEntry as Entry } from '../../domains/game-state/artifacts'
 import { count, percent, points } from './format'
@@ -56,9 +56,9 @@ function comparisonText(names: string[], values: (number | undefined)[], relativ
 }
 
 export function ScalingComparison({ first, pair, entries, patch, reference, minute, onMinute, onPick }: ComparisonProps) {
-  const [relative, setRelative] = useState(() => hashParam('measure') === 'change')
-  const [bands, setBands] = useState(() => hashParam('range') === '95')
-  useHashSync('scaling', { measure: relative ? 'change' : '', range: bands ? '95' : '' })
+  const [relative, setRelative] = useState(() => queryParam('measure') === 'change')
+  const [bands, setBands] = useState(() => queryParam('range') === '95')
+  useQuerySync('scaling', { measure: relative ? 'change' : '', range: bands ? '95' : '' })
   const [hover, setHover] = useState<number>()
   const last = 35
   const selected = Math.max(first, Math.min(last, minute))

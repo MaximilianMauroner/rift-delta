@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { backToOpener, currentHashQuery, hashWithParam, writeNavigationHash } from '../browser/navigation'
+import { addressWithParam, backToOpener, currentQuery, readMode, routeHref, writeAddress } from '../browser/navigation'
 import type { RankingSummaryStanding } from '../domains/rankings/types'
 
 type DetailState =
@@ -18,7 +18,7 @@ export function useTeamDetailAddress(
   requestedScope: string,
   effectiveScope: string,
 ) {
-  const [model, setModel] = useState(() => ({ address, detail: fromAddress(currentHashQuery()) }))
+  const [model, setModel] = useState(() => ({ address, detail: fromAddress(currentQuery()) }))
   let detail = model.address === address ? model.detail : fromAddress(address)
   if (detail.kind === 'open' && !scope.has(detail.value)) {
     detail = { kind: 'missing', value: detail.value, scope }
@@ -31,38 +31,38 @@ export function useTeamDetailAddress(
 
   useEffect(() => {
     if (detail.kind !== 'missing') return
-    const [route] = window.location.hash.slice(1).split('?', 2)
-    const live = currentHashQuery()
+    const route = readMode()
+    const live = currentQuery()
     if (route !== 'rankings' || live.get('teamDetail') !== detail.value) return
     const liveScope = live.get('scope')
     if (liveScope !== null && liveScope !== requestedScope && liveScope !== effectiveScope) return
     live.delete('teamDetail')
-    writeNavigationHash(`#rankings?${live.toString()}`, 'replace')
+    writeAddress(routeHref('rankings', live), 'replace')
   }, [detail, effectiveScope, requestedScope])
 
   function open(value: string) {
-    writeNavigationHash(hashWithParam('teamDetail', value), 'push')
+    writeAddress(addressWithParam('teamDetail', value), 'push')
     setModel((current) => ({ ...current, detail: { kind: 'open', value } }))
   }
 
   function close() {
     if (detail.kind !== 'open') return
     if (backToOpener({ preserveBoardFilters: true })) return
-    writeNavigationHash(hashWithParam('teamDetail', null), 'replace')
+    writeAddress(addressWithParam('teamDetail', null), 'replace')
     setModel((current) => ({ ...current, detail: { kind: 'closed' } }))
   }
 
   /** Shows another team in the same history entry, as Previous and Next do. */
   function replace(value: string) {
     if (detail.kind !== 'open') return
-    writeNavigationHash(hashWithParam('teamDetail', value), 'replace')
+    writeAddress(addressWithParam('teamDetail', value), 'replace')
     setModel((current) => ({ ...current, detail: { kind: 'open', value } }))
   }
 
   /** Closes the team in the same history entry, for a search that must show the board. */
   function dismiss() {
     if (detail.kind !== 'open') return
-    writeNavigationHash(hashWithParam('teamDetail', null), 'replace')
+    writeAddress(addressWithParam('teamDetail', null), 'replace')
     setModel((current) => ({ ...current, detail: { kind: 'closed' } }))
   }
 

@@ -49,7 +49,7 @@ test('the Regions page charts region power over time for the compared regions', 
     const executablePath = chromium.executablePath()
     browser = await chromium.launch(existsSync(executablePath) ? { headless: true } : { headless: true, channel: 'chrome' })
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
-    await page.goto(`http://127.0.0.1:${address.port}/#regions?scope=all`)
+    await page.goto(`http://127.0.0.1:${address.port}/pro/regions?scope=all`)
     const details = page.getByRole('region', { name: 'Selected chart point details' })
 
     await t.test('every region has a line while no region is compared', async () => {

@@ -1,6 +1,6 @@
 import { Bookmark, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { currentHashQuery, hashParam, writeNavigationHash } from '../../browser/navigation'
+import { currentQuery, queryParam, readMode, routeHref, routes, subscribeToVisits, writeAddress } from '../../browser/navigation'
 import { eventAddress, resolveEventLink } from '../../browser/tournaments/eventAddress'
 import { useTournamentResources, type ForecastArtifacts } from '../../browser/tournaments/resources'
 import { worldsFeedEventKey } from '../../browser/tournaments/worldsArtifacts'
@@ -34,33 +34,32 @@ function readSaved(): string[] {
 }
 
 function replaceLegacyEventAlias(requested: string, address: string | undefined): void {
-  if (!address || requested === address || !['tournaments', 'matches'].includes(window.location.hash.slice(1).split('?', 2)[0])) return
-  const query = currentHashQuery()
-  if (hashParam('event', query) !== requested) return
+  if (!address || requested === address || !['tournaments', 'matches'].includes(readMode())) return
+  const query = currentQuery()
+  if (queryParam('event', query) !== requested) return
   query.set('event', address)
-  writeNavigationHash(`#${query.get('view') === 'schedule' ? 'matches' : 'tournaments'}?${query}`, 'replace')
+  writeAddress(routeHref(query.get('view') === 'schedule' ? 'matches' : 'tournaments', query), 'replace')
 }
 
 export function TournamentsView({ view, onAvailabilityChange }: {
   view: TournamentPanel
   onAvailabilityChange: (hasEvent: boolean, swiss: boolean | null, schedule?: TournamentTabContext['schedule']) => void
 }) {
-  const [requestedEvent, setRequestedEvent] = useState(() => hashParam('event') ?? '')
+  const [requestedEvent, setRequestedEvent] = useState(() => queryParam('event') ?? '')
   const { state, now, forecastArtifacts, refresh } = useTournamentResources(view)
   const events = state.status === 'ready' ? state.feed.events : EMPTY_EVENTS
   useEffect(() => {
-    const onHashChange = () => {
-      const query = currentHashQuery()
-      const requested = hashParam('event', query) ?? ''
+    const onVisit = () => {
+      const query = currentQuery()
+      const requested = queryParam('event', query) ?? ''
       const link = resolveEventLink(events, requested)
       replaceLegacyEventAlias(requested, link.kind === 'resolved' ? link.address : undefined)
       setRequestedEvent(requested)
     }
-    window.addEventListener('hashchange', onHashChange)
-    return () => window.removeEventListener('hashchange', onHashChange)
+    return subscribeToVisits(onVisit)
   }, [events])
   const link = resolveEventLink(events, requestedEvent)
-  const requestedEdition = hashParam('edition')
+  const requestedEdition = queryParam('edition')
   const editionEvent = requestedEdition && link.kind === 'absent' ? scheduleForEdition(events, requestedEdition) : undefined
   const selected = link.kind === 'resolved' ? link.event : link.kind === 'absent' ? (requestedEdition ? editionEvent : nextEvent(events, now)) : undefined
   const address = link.kind === 'resolved' ? link.address : undefined
@@ -289,7 +288,7 @@ function SeriesForecast({ series, forecast, timezone, seriesSource }: { series: 
     <span className="text-xs">Power data through {forecast.ratingDataAsOf.slice(0, 10)} · Published {formatTournamentTime(forecast.ratingPublishedAt, timezone)} · Model {forecast.modelVersion} / {forecast.modelConfigHash} · Snapshot {forecast.snapshotId}</span>
     <span className="text-xs">{forecast.sideBasis} {receipt ? `Receipt published ${formatTournamentTime(receipt.publishedAt, timezone)} before the scheduled start, while source state was upcoming. Not certified for out-of-sample evaluation.` : ''}</span>
     {forecast.warnings.map((warning) => <span key={warning} className="text-xs">{warning}</span>)}
-    <a href="#matches" className="text-xs underline">Rating evidence ledger</a>
+    <a href={routes.matches} className="text-xs underline">Rating evidence ledger</a>
   </div>
 }
 const STATUS_LABELS = { upcoming: 'Upcoming', live: 'Live', completed: 'Completed', postponed: 'Postponed', cancelled: 'Cancelled', unknown: 'Unknown' } as const
@@ -332,10 +331,10 @@ function liveOrNext(events: TournamentEvent[], now: number) {
 function selectEvent(event: TournamentEvent, update: (value: string) => void) {
   const address = eventAddress(event)
   update(address)
-  const query = currentHashQuery()
+  const query = currentQuery()
   query.delete('edition')
   query.set('event', address)
-  writeNavigationHash(`#${query.get('view') === 'schedule' ? 'matches' : 'tournaments'}?${query}`, 'navigate')
+  writeAddress(routeHref(query.get('view') === 'schedule' ? 'matches' : 'tournaments', query), 'navigate')
 }
 function eventEdition(event: TournamentEvent) {
   const { competition, season } = event

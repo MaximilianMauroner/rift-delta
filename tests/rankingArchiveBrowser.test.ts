@@ -87,7 +87,7 @@ test('ranking browser bootstraps without archive history, selects a year, pages,
     await page.locator('table').getByText('Sample 2026', { exact: true }).first().waitFor()
     assert.equal(requests.filter((path) => path === indexPath).length, 1)
     requests.length = 0
-    await page.goto(`${base}/#matches?scope=all&matchesYear=2026`)
+    await page.goto(`${base}/pro/matches?scope=all&matchesYear=2026`)
     await page.getByLabel('Calendar year played').waitFor()
     assert.equal(await page.getByLabel('Calendar year played').inputValue(), '2026')
     await page.locator('table').getByText('Sample 2026', { exact: true }).first().waitFor()
@@ -98,7 +98,7 @@ test('ranking browser bootstraps without archive history, selects a year, pages,
     const pendingRequest = page.waitForRequest((request) => Boolean(nodesByYear.get('2025')?.has(new URL(request.url()).pathname)))
     await page.getByLabel('Calendar year played').selectOption('2025')
     await pendingRequest
-    await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('matchesYear') === '2025')
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('matchesYear') === '2025')
     holdIndex = false
     pendingIndex.splice(0).forEach((respond) => respond())
     await page.locator('table').getByText('Sample 2025', { exact: true }).first().waitFor()
@@ -123,6 +123,7 @@ test('ranking browser bootstraps without archive history, selects a year, pages,
     assert.equal(await page.locator('table').count(), 0, 'Loaded match cards remain visible below the rem breakpoint')
     await page.setViewportSize({ width: 390, height: 844 })
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+    await page.locator('[aria-controls="compact-scope"]').click()
     const requestsBeforeReturn = requests.length
     failObjects = true
     await page.getByLabel('Calendar year played').selectOption('2025')
@@ -228,7 +229,7 @@ test('Regions drawer distinguishes unavailable series contributions from zero an
     const executablePath = chromium.executablePath()
     browser = await chromium.launch({ headless: true, ...(existsSync(executablePath) ? {} : { channel: 'chrome' }) })
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
-    await page.goto(`http://127.0.0.1:${address.port}/#regions?scope=all`)
+    await page.goto(`http://127.0.0.1:${address.port}/pro/regions?scope=all`)
     await page.getByTitle('Open LCK region detail', { exact: true }).click()
     await page.getByText('Matches and score history', { exact: true }).click()
     const history = page.getByRole('region', { name: 'LCK match and score history', exact: true })

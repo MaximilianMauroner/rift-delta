@@ -37,8 +37,8 @@ describe("game-state panels", () => {
     expect(html).toContain("Gradient-boosted trees");
     expect(html).toContain("Gold difference only");
     expect(html).toContain("0.031 lower");
-    expect(html).toContain("Lobby rank is missing and not a model input");
-    expect(html).toContain("rank polls began on Dec 5, 2026");
+    expect(html).toContain("Lobby rank excluded · 12 of 1,000 matches with ranks");
+    expect(html).toContain("Polls since Dec 5, 2026");
     expect(html).toContain("Calibration error by minute");
     expect(html).toContain("Calibration by side");
     expect(html).toContain("47.0% at 10 min");
@@ -48,15 +48,15 @@ describe("game-state panels", () => {
     expect(html).toContain("stays at its minute-36 value");
     expect(html).toContain("Past minute 36 the side term");
     expect(html).toContain("150 features");
-    expect(html).toContain("trained on the same minute frames as this model plus their team-swapped copies");
-    expect(html).toContain("out-of-fold predictions for all 800 matches before the test split");
+    expect(html).toContain("Same frames with sides swapped");
+    expect(html).toContain("Five-fold calibration on all pre-test matches");
     expect(html).toContain("0.86 <span class=\"text-muted\">(0.70 to 1.04)</span>");
-    expect(html).toContain("1,011 matches that reached minute 40 set the late part of the calibrator");
-    expect(html).toContain("against this model&#x27;s <span class=\"tabular-nums\">0.4800</span>");
+    expect(html).toContain("1,011 calibration matches reached 40 minutes");
+    expect(html).toContain("Selected log loss <span class=\"tabular-nums\">0.4800</span>");
     expect(html).toContain("previous model <span class=\"tabular-nums\">0.4835</span>");
     expect(html).toContain("0.0035</span> higher (95% interval <span class=\"tabular-nums\">0.0029 to 0.0040</span>)");
     expect(html).toContain("but lower in 1 of 11 4-minute periods");
-    expect(html).toContain("above 1 means they are not sure enough");
+    expect(html).toContain("Above 1 underconfident");
   });
 
   test("champion scaling shows the most-played champion with players, shape interval and survival context", () => {

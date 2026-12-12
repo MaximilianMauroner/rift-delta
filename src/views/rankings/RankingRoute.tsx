@@ -1,7 +1,7 @@
 import { AlertTriangle } from 'lucide-react'
-import { startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { showsManifestErrorInAppShell } from '../../browser/bootstrap'
-import { currentHashQuery, hashForModeAndScope, hashParam, readModeFromHash, readScopeFromHash, readTournamentFilterFromHash, replaceHashForModeAndScope, writeNavigationHash } from '../../browser/navigation'
+import { currentQuery, queryParam, readMode, readScope, readTournamentFilter, replaceScope, routeHref, scopedHref, subscribeToVisits, writeAddress } from '../../browser/navigation'
 import { canUseBackgroundPrefetch, scheduleIdleWork } from '../../browser/rankings/prefetch'
 import {
   checkpointFromScope,
@@ -66,22 +66,22 @@ function reserveTrayHeight(tray: HTMLDivElement | null) {
 }
 
 export function RankingRoute() {
-  const [mode, setMode] = useState<Mode>(readModeFromHash)
-  const [scope, setScope] = useState(() => readScopeFromHash() ?? currentSeasonScope())
-  const [loadPlayers, setLoadPlayers] = useState(() => readModeFromHash() === 'players')
+  const [mode, setMode] = useState<Mode>(readMode)
+  const [scope, setScope] = useState(() => readScope() ?? currentSeasonScope())
+  const [loadPlayers, setLoadPlayers] = useState(() => readMode() === 'players')
   const [loadTeamHistory, setLoadTeamHistory] = useState(false)
   const [historyTeams, setHistoryTeams] = useState<readonly string[]>([])
   const [teamPicks, setTeamPicks] = useState<RankingSummaryStanding[]>([])
   const regionComparison = useHistoryDetail('regionCompare')
   const regionDrawerOpen = mode === 'regions' && regionComparison.value !== null
-  const [boardHashQuery, setBoardHashQuery] = useState(currentHashQuery)
-  const compare = useCompareAddress(boardHashQuery)
-  const [matchYear, setMatchYear] = useState(() => hashParam('matchesYear'))
-  const [loadRegionHistory, setLoadRegionHistory] = useState(() => readModeFromHash() === 'regions')
-  const [loadMatchHistory, setLoadMatchHistory] = useState(() => ['matches', 'regions'].includes(readModeFromHash()))
-  // Board filters that App owns are seeded from the hash for the same reason
+  const [boardQuery, setBoardQuery] = useState(currentQuery)
+  const compare = useCompareAddress(boardQuery)
+  const [matchYear, setMatchYear] = useState(() => queryParam('matchesYear'))
+  const [loadRegionHistory, setLoadRegionHistory] = useState(() => readMode() === 'regions')
+  const [loadMatchHistory, setLoadMatchHistory] = useState(() => ['matches', 'regions'].includes(readMode()))
+  // Board filters that App owns are seeded from the address for the same reason
   // the ones TeamsView owns are: a shared or reloaded board must come back.
-  const [tournamentFilter, setTournamentFilter] = useState<TournamentFilterValue>(() => readTournamentFilterFromHash())
+  const [tournamentFilter, setTournamentFilter] = useState<TournamentFilterValue>(() => readTournamentFilter())
   const tournamentId = tournamentIdFromFilter(tournamentFilter)
   const compareKeys = mode === 'rankings' ? compare.keys : undefined
   const {
@@ -117,9 +117,9 @@ export function RankingRoute() {
     tournamentId,
   })
   const [regionPicks, setRegionPicks] = useState<RegionStrength[]>([])
-  const [teamSearch, setTeamSearch] = useState(() => hashParam('team') ?? '')
-  const [matchesHashQuery, setMatchesHashQuery] = useState(currentHashQuery)
-  const [playersHashQuery, setPlayersHashQuery] = useState(currentHashQuery)
+  const [teamSearch, setTeamSearch] = useState(() => queryParam('team') ?? '')
+  const [matchesQuery, setMatchesQuery] = useState(currentQuery)
+  const [playersQuery, setPlayersQuery] = useState(currentQuery)
   const mainRef = useRef<HTMLElement | null>(null)
   const didMountModeRef = useRef(false)
   const selectScope = useCallback((nextScope: string) => {
@@ -131,20 +131,20 @@ export function RankingRoute() {
     if (mode === 'matches' && nextScope !== effectiveScope) {
       // A cold scope unmounts Matches before it can reset its page. Clear the
       // old page before loading, while address restoration keeps its own page.
-      const query = currentHashQuery()
+      const query = currentQuery()
       query.delete('page')
-      writeNavigationHash(`#matches?${query.toString()}`, 'replace')
+      writeAddress(routeHref('matches', query), 'replace')
     }
     selectScope(nextScope)
   }
 
   function selectMatchYearFromControl(nextYear: string) {
     if (nextYear === (selectedMatchYear ?? 'All')) return
-    const query = currentHashQuery()
+    const query = currentQuery()
     if (nextYear === 'All') query.delete('matchesYear')
     else query.set('matchesYear', nextYear)
     query.delete('page')
-    writeNavigationHash(`#matches?${query.toString()}`, 'replace')
+    writeAddress(routeHref('matches', query), 'replace')
     setMatchYear(nextYear)
   }
 
@@ -172,34 +172,33 @@ export function RankingRoute() {
   }, [])
 
   useEffect(() => {
-    function onHashChange() {
-      const nextMode = readModeFromHash()
+    function onVisit() {
+      const nextMode = readMode()
       setMode(nextMode)
-      setMatchYear(hashParam('matchesYear'))
+      setMatchYear(queryParam('matchesYear'))
       if (nextMode === 'regions') setLoadRegionHistory(true)
       if (nextMode === 'players') setLoadPlayers(true)
       if (nextMode === 'matches' || nextMode === 'regions') setLoadMatchHistory(true)
-      if (nextMode === 'matches') setMatchesHashQuery(currentHashQuery())
-      const nextScope = readScopeFromHash()
+      if (nextMode === 'matches') setMatchesQuery(currentQuery())
+      const nextScope = readScope()
       if (nextScope) selectScope(nextScope)
-      if (nextMode === 'players') setPlayersHashQuery(currentHashQuery())
+      if (nextMode === 'players') setPlayersQuery(currentQuery())
       // Every board filter is read in this one listener. React renders after
-      // each hashchange listener, and that render would write the old board
-      // filters back to the hash before a second listener could read them.
+      // each navigation listener, and that render would write the old board
+      // filters back to the address before a second listener could read them.
       if (nextMode === 'rankings') {
-        const query = currentHashQuery()
-        setTournamentFilter(readTournamentFilterFromHash(query))
-        setTeamSearch(hashParam('team', query) ?? '')
-        setBoardHashQuery(query)
+        const query = currentQuery()
+        setTournamentFilter(readTournamentFilter(query))
+        setTeamSearch(queryParam('team', query) ?? '')
+        setBoardQuery(query)
       }
     }
-    const transition = () => startTransition(onHashChange)
-    window.addEventListener('hashchange', transition)
-    return () => window.removeEventListener('hashchange', transition)
+    const transition = () => startTransition(onVisit)
+    return subscribeToVisits(transition)
   }, [selectScope])
 
   useEffect(() => {
-    replaceHashForModeAndScope(mode, effectiveScope)
+    replaceScope(mode, effectiveScope)
   }, [effectiveScope, mode, scope])
 
   useLayoutEffect(() => {
@@ -261,13 +260,6 @@ export function RankingRoute() {
     if (nextMode === 'regions') setLoadRegionHistory(true)
     if (nextMode === 'matches' || nextMode === 'regions') setLoadMatchHistory(true)
   }, [])
-  // The logo opens the same clean board as the Rankings tab, and the
-  // hashchange listener applies it. Keeping the current query would carry
-  // board filters, or another view's page, into the board.
-  const goHome = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault()
-    writeNavigationHash(hashForModeAndScope('rankings', effectiveScope), 'navigate')
-  }, [effectiveScope])
 
   const activePlayerScope = useMemo(
     () => playersState.status === 'ready' ? resolvePlayerScope(playersState.data, filter) : emptyPlayerScope(filter),
@@ -349,11 +341,11 @@ export function RankingRoute() {
   }, [prefetchScope, preloadScopes, preloadScopesKey, snapshotState.status])
 
   if (manifestState.status === 'loading') {
-    return <ManifestRouteShell mode={mode} scope={effectiveScope} onGoHome={goHome} />
+    return <ManifestRouteShell mode={mode} scope={effectiveScope} />
   }
   if (manifestState.status !== 'ready') {
     const message = manifestState.status === 'idle' ? 'Ranking manifest has not been requested yet.' : manifestState.message
-    if (showsManifestErrorInAppShell(mode)) return <ManifestRouteShell mode={mode} scope={effectiveScope} onGoHome={goHome} error={message} />
+    if (showsManifestErrorInAppShell(mode)) return <ManifestRouteShell mode={mode} scope={effectiveScope} error={message} />
     return (
       <ErrorScreen message={message} />
     )
@@ -455,7 +447,6 @@ export function RankingRoute() {
       <AppNavigation
         mode={mode}
         scope={effectiveScope}
-        onGoHome={goHome}
         search={teamSearch}
         onSearch={mode === 'matches' || mode === 'players' ? undefined : searchTeams}
         searchRef={searchRef}
@@ -529,7 +520,7 @@ export function RankingRoute() {
           <RouteErrorBoundary key={mode}>
             <Suspense fallback={<LoadingState presentation="page" layout={PAGE_LAYOUTS[mode]} label={`Loading ${MODE_TITLES[mode].title}`} />}>
               {mode === 'players' ? (
-                <PlayersView checkpointPlayers={snapshot?.checkpointPlayers} state={playersState} standings={standings} manifest={loadedData} filter={filter} scopeLabel={scopeLabel(effectiveScope)} hashQuery={playersHashQuery} searchRef={searchRef} />
+                <PlayersView checkpointPlayers={snapshot?.checkpointPlayers} state={playersState} standings={standings} manifest={loadedData} filter={filter} scopeLabel={scopeLabel(effectiveScope)} addressQuery={playersQuery} searchRef={searchRef} />
               ) : null}
               {mode === 'regions' ? (
                 <RegionsView
@@ -580,8 +571,8 @@ export function RankingRoute() {
                     tournamentMovementIndexState={tournamentMovementIndexState}
                     tournamentMovementState={tournamentMovementState}
                     onRetryTournamentMovements={retryTournamentMovements}
-                    regionsHref={hashForModeAndScope('regions', effectiveScope)}
-                    hashQuery={boardHashQuery}
+                    regionsHref={scopedHref('regions', effectiveScope)}
+                    addressQuery={boardQuery}
                     requestedScope={scope}
                     effectiveScope={effectiveScope}
                     dataSummary={{
@@ -607,7 +598,7 @@ export function RankingRoute() {
                 </>
               ) : null}
               {mode === 'matches' ? (
-                <MatchesView hashQuery={matchesHashQuery} archiveYears={matchHistoryYears} archiveYear={selectedMatchYear} onYearChange={selectMatchYearFromControl} searchRef={searchRef} state={matchHistoryState} onRequestPages={requestMatchHistoryPages} />
+                <MatchesView addressQuery={matchesQuery} archiveYears={matchHistoryYears} archiveYear={selectedMatchYear} onYearChange={selectMatchYearFromControl} searchRef={searchRef} state={matchHistoryState} onRequestPages={requestMatchHistoryPages} />
               ) : null}
             </Suspense>
           </RouteErrorBoundary>

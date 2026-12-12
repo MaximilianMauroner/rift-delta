@@ -10,7 +10,7 @@ import { TeamMark } from '../../components/TeamMark'
 import { teamBrandingFor } from '../../data/teamBranding'
 import { canonicalTeamNameFor, teamCodeFor, teamIdentityFor } from '../../domains/rankings/evidence'
 import { cn } from '../../shared/utils'
-import { hashEnum, hashParam, useHashSync } from '../../browser/navigation'
+import { queryEnum, queryParam, subscribeToVisits, useQuerySync } from '../../browser/navigation'
 import { formatTournamentTime, type TournamentEvent } from '../../domains/tournaments/read'
 import {
   PLAY_IN_REGIONS, SWISS_BRACKET, SWISS_ROUND_SIZES, SWISS_TEAM_SOURCES, decodeChoices, drawExists, encodeChoices, fillDraw, knockoutEntry,
@@ -70,10 +70,10 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
   const focusDone = useCallback(() => setFocusRound(null), [])
   /** Earlier versions of changed scenarios, newest last, for Undo. */
   const [history, setHistory] = useState<Array<{ slot: Slot; text: string }>>([])
-  // Back, Forward and edited links change the address without a reload. useHashSync writes with
-  // replaceState, which fires no hashchange, so the preview's own writes do not come back here.
+  // Back, Forward and edited links change the address without a reload. useQuerySync writes with
+  // replaceState, which does not signal a visit, so the preview's own writes do not come back here.
   useEffect(() => {
-    const onHashChange = () => {
+    const onVisit = () => {
       const next = readAddress(liveReady)
       setStart(next.start)
       setPlayIn(next.playIn)
@@ -83,8 +83,7 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
       setFocusRound(null)
       setHistory([])
     }
-    window.addEventListener('hashchange', onHashChange)
-    return () => window.removeEventListener('hashchange', onHashChange)
+    return subscribeToVisits(onVisit)
   }, [liveReady])
   // Saved picks name teams by their index in one starting point. They are never read against another one, so
   // while live draws are missing the live scenarios stay in the address as written and no scenario is shown.
@@ -104,7 +103,7 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
   const canDraw = useMemo(() => current.next.kind === 'draw' && drawExists(current.next.context), [current])
   const stats = useSwissStats(baseline.teams, current, event, slot.toUpperCase(), !liveMissing)
 
-  useHashSync('tournaments', {
+  useQuerySync('tournaments', {
     start,
     playin: start === 'seeds' ? playIn ?? undefined : undefined,
     scenario: slot === 'b' ? slot : undefined,
@@ -267,10 +266,10 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
 /** The preview's own values in the page address. */
 function readAddress(liveReady: boolean) {
   return {
-    start: hashEnum('start', STARTS, liveReady ? 'live' : 'seeds'),
-    playIn: PLAY_IN_REGIONS.find((region) => region === hashParam('playin')) ?? null,
-    slot: hashEnum('scenario', SLOTS, 'a'),
-    texts: { a: hashParam('a') ?? '', b: hashParam('b') ?? '' },
+    start: queryEnum('start', STARTS, liveReady ? 'live' : 'seeds'),
+    playIn: PLAY_IN_REGIONS.find((region) => region === queryParam('playin')) ?? null,
+    slot: queryEnum('scenario', SLOTS, 'a'),
+    texts: { a: queryParam('a') ?? '', b: queryParam('b') ?? '' },
   }
 }
 

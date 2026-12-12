@@ -48,7 +48,7 @@ test('champion detail caches only valid shards and blind picks render from the i
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
-    const url = 'http://127.0.0.1:' + address.port + '/champions#champions?role=TOP&champion=1'
+    const url = 'http://127.0.0.1:' + address.port + '/coach/champions?role=TOP&champion=1'
     const mismatch = page.getByText(/mismatch: expected 1, got 6/)
     await page.goto(url)
     await mismatch.waitFor()
@@ -71,7 +71,7 @@ test('champion detail caches only valid shards and blind picks render from the i
     await page.getByRole('button', { name: 'Blind pick', exact: true }).click()
     const spread = page.getByRole('region', { name: 'Matchup spread by enemy role' })
     assert.equal(await spread.locator('.ch-spread').count(), role.matchupSpread.length)
-    assert.equal(await spread.getByRole('link').getAttribute('href'), '#champions?role=TOP&view=blind')
+    assert.equal(await spread.getByRole('link').getAttribute('href'), '/coach/champions?role=TOP&view=blind')
     await page.getByRole('button', { name: 'Matchups', exact: true }).click()
     const back = page.getByRole('button', { name: 'Back', exact: true })
     await back.click()
@@ -84,21 +84,28 @@ test('champion detail caches only valid shards and blind picks render from the i
     assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth), 'More stats fits the phone')
     await page.getByRole('button', { name: 'Blind-pick risk' }).click()
     await page.getByRole('button', { name: 'More stats' }).click()
-    await page.goto(url)
+    const visit = (target: string) => page.evaluate(href => {
+      const link = document.createElement('a')
+      link.href = href
+      document.body.append(link)
+      link.click()
+      link.remove()
+    }, target)
+    await visit(url)
     await detail.waitFor()
     assert.equal(requests, 2)
     const beforeBlind = detailRequests
-    await page.goto(url.split('&')[0] + '&view=blind')
+    await visit(url.split('&')[0] + '&view=blind')
     await page.locator('button.blind-line').first().waitFor()
     assert.equal(await page.locator('button.blind-line').count(), top.length)
     assert.equal(detailRequests, beforeBlind)
-    const opener = url.split('#')[0] + '#scaling?role=JUNGLE'
+    const opener = new URL(url).origin + '/coach/scaling?role=JUNGLE'
     await page.goto(opener)
     await page.goto(url)
     await detail.waitFor()
     await back.click()
     await page.waitForURL(opener)
-    await page.goto('http://127.0.0.1:' + address.port + '/profile')
+    await page.goto('http://127.0.0.1:' + address.port + '/coach/pool')
     const id = page.getByLabel('Riot ID', { exact: true })
     const save = page.getByRole('button', { name: 'Add summoner' })
     let lookups = 0
@@ -121,6 +128,27 @@ test('champion detail caches only valid shards and blind picks render from the i
     assert.equal(await saved.getByRole('listitem').count(), 1)
     await saved.getByRole('button', { name: 'Remove Sample#EUW' }).click()
     assert.equal(await saved.getByRole('listitem').count(), 0)
+    const pro = page.getByRole('link', { name: 'Pro', exact: true })
+    const poolUrl = page.url()
+    const [newTab] = await Promise.all([
+      page.context().waitForEvent('page'),
+      pro.click({ modifiers: ['ControlOrMeta'] }),
+    ])
+    await newTab.waitForURL(/\/pro\/rankings/)
+    await newTab.close()
+    assert.equal(page.url(), poolUrl)
+    const playersUrl = new URL(url).origin + '/pro/players?scope=all&role=Mid'
+    await page.goto(playersUrl)
+    const [request] = await Promise.all([
+      page.waitForRequest(req => req.isNavigationRequest() && new URL(req.url()).pathname === '/coach/champions'),
+      page.getByRole('link', { name: 'Coach', exact: true }).click(),
+    ])
+    assert.equal(request.resourceType(), 'document')
+    await page.getByRole('group', { name: 'Role filter' }).waitFor()
+    await page.goBack()
+    await page.waitForURL(playersUrl)
+    await page.goForward()
+    await page.getByRole('group', { name: 'Role filter' }).waitFor()
     assert.equal(lookups, 0)
     assert.deepEqual(errors, [])
   } finally {

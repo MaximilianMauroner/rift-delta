@@ -1,3 +1,4 @@
+import { modeForPath } from '../src/shared/routes.ts'
 import { handleDpsRequest, isPrivateDataPath, PRIVATE_DATA_CACHE_CONTROL } from './dps/http.ts'
 import { createReadStream } from 'node:fs'
 import { access, readFile, stat } from 'node:fs/promises'
@@ -212,7 +213,7 @@ async function serveAppShell(response, pathname, headOnly, requestHeaders) {
     return
   }
 
-  const rankingRoute = ['/', '/rankings', '/teams', '/regions', '/matches'].includes(pathname === '/' ? pathname : pathname.replace(/\/$/, ''))
+  const rankingRoute = pathname === '/' || ['rankings', 'regions', 'matches'].includes(modeForPath(pathname))
   if (rankingRoute) {
     try {
       const prerendered = renderHomepagePrerenderSnapshot(await loadCrawlerSnapshot())
@@ -669,14 +670,7 @@ function isKnownAppRoute(pathname) {
     ? pathname.slice(0, -1)
     : pathname
   return normalizedPathname === '/'
-    || normalizedPathname === '/rankings'
-    || normalizedPathname === '/teams'
-    || normalizedPathname === '/regions'
-    || normalizedPathname === '/matches'
-    || normalizedPathname === '/tournaments'
-    || normalizedPathname === '/methodology'
-    || normalizedPathname === '/champions'
-    || normalizedPathname === '/profile'
+    || Boolean(modeForPath(pathname))
     || normalizedPathname === '/login'
     || normalizedPathname === '/legal'
     || normalizedPathname === '/privacy'

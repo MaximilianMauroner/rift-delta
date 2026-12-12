@@ -1,11 +1,11 @@
 import { Select } from '../../components/ui/select'
 import { ChevronDown } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
-import { hashParam, useHashSync } from '../../browser/navigation'
+import { queryParam, useQuerySync } from '../../browser/navigation'
 import { ScalingContentSkeleton } from '../../components/ui/loading'
 import { championOrder, strengthStatus, winChange, winChanceGap, type StrengthData } from '../../browser/game-state/strength'
 import type { Resource } from '../../browser/useResource'
-import { championsHashFor } from '../../browser/champions/navigation'
+import { championsHref } from '../../browser/champions/navigation'
 import { GAME_ROLES, ROLE_LABELS, type GameRole } from '../../domains/game-state/artifacts'
 import { championLabel, count, percent, points } from './format'
 import { Portrait, ScalingPlot } from './ScalingComparison'
@@ -26,17 +26,17 @@ export function StrengthPreview({ state, retry, ...props }: Props & { state: Res
 const signed = (n: number) => Math.abs(n) < .005 ? '0.00' : (n < 0 ? '−' : '+') + Math.abs(n).toFixed(2)
 
 function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Props & { data: StrengthData }) {
-  const [win, setWin] = useState(() => hashParam('metric') === 'win')
-  const [change, setChange] = useState(() => win && hashParam('measure') === 'change')
+  const [win, setWin] = useState(() => queryParam('metric') === 'win')
+  const [change, setChange] = useState(() => win && queryParam('measure') === 'change')
   const relative = win && change
-  const [range, setRange] = useState(() => hashParam('range') === '95')
+  const [range, setRange] = useState(() => queryParam('range') === '95')
   const showRange = range && !relative
   const [hover, setHover] = useState<number>()
   const [query, setQuery] = useState('')
   const [held, setHeld] = useState(0)
   const [strengthOrder, setStrengthOrder] = useState('minute')
   const [winOrder, setWinOrder] = useState('minute')
-  const [ids, setIds] = useState(() => hashParam('picks')?.split(',').map(Number))
+  const [ids, setIds] = useState(() => queryParam('picks')?.split(',').map(Number))
   const chart = useRef<HTMLElement>(null)
   const roster = useMemo(() => data.entries.filter(entry => entry.role === role)
     .map(entry => ({
@@ -48,7 +48,7 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
   if (pair.length !== 2 || pair[0] === pair[1]) {
     pair.splice(0, pair.length, ...[...roster].sort((a, b) => b.matches - a.matches).slice(0, 2))
   }
-  useHashSync('scaling', { picks: ids ? pair.map(row => row.championId).join(',') : '', metric: win ? 'win' : '', measure: relative ? 'change' : '', range: range ? '95' : '' })
+  useQuerySync('scaling', { picks: ids ? pair.map(row => row.championId).join(',') : '', metric: win ? 'win' : '', measure: relative ? 'change' : '', range: range ? '95' : '' })
 
   const last = Math.max(...roster.map(entry => entry.curve.at(-1)?.minute ?? 1))
   const selected = Math.min(last, Math.max(1, minute))
@@ -172,7 +172,7 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
       </section>
     </div>
     <div className="scale-links"><span>Across all matchups</span>
-      {pair.map(entry => <a key={entry.championId} href={'/champions' + championsHashFor({ role, championId: entry.championId })}>{entry.championName} stats</a>)}
+      {pair.map(entry => <a key={entry.championId} href={championsHref({ role, championId: entry.championId })}>{entry.championName} stats</a>)}
     </div>
   </>
 }

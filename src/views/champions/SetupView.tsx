@@ -22,8 +22,11 @@ function Icon({ asset, patch }: { asset: Asset; patch: string }) {
   </span>
 }
 
-function Delta({ row, expanded }: { row: Entry; expanded?: boolean }) {
+function Delta({ row, expanded, tile }: { row: Entry; expanded?: boolean; tile?: boolean }) {
   const adjusted = adjustment(row)
+  if (tile && adjusted && row.games < 30 && adjusted.range[1] - adjusted.range[0] > 30) {
+    return <span aria-label="Wide range. Open details for the estimate.">—</span>
+  }
   return adjusted
     ? <span data-tone={adjusted.tone} title={'95% interval ' + interval(adjusted.range)}>
         {points(adjusted.value)}
@@ -69,15 +72,20 @@ function Choice({ option, data, selected, inspect }: {
     onMouseEnter={() => inspect(option, false)} onFocus={() => inspect(option, false)} onClick={() => inspect(option, true)}>
     <span className="sr-only">{name(option)}{selected ? ' · Selected' : ''}</span>
     <span className="setup-icons">{assets.map((asset, i) => <Icon key={i} asset={asset} patch={data.patch} />)}</span>
-    <Delta row={row} />
+    <Delta row={row} tile />
     <span>{formatInt(row.games)}{low && <sup aria-label="Low sample">*</sup>}</span>
     <i><i style={{ width: formatPct(share, 3) }} /></i>
     <small>{shareText(row.games, data.eligibleGames)}</small>
   </button>
 }
 
+function referenceFailed(options: Option[]) {
+  return options.length > 0 && options.every(option => option.row.confidence === 'reference-failed')
+}
+
 function OverviewTable({ options, title, data }: { options: Option[]; title: string; data: Setup }) {
   const [sort, setSort] = useState({ by: 'games', direction: -1 })
+  const unavailable = referenceFailed(options)
   function heading(by: string, label: string) {
     const active = sort.by === by
     return <th aria-sort={active ? sort.direction > 0 ? 'ascending' : 'descending' : 'none'}>
@@ -97,10 +105,12 @@ function OverviewTable({ options, title, data }: { options: Option[]; title: str
     return sort.direction * (x - y)
   })
   return <div className="setup-table">
-    <table aria-label={title}><thead><tr><th>{title}</th>{heading('pp', 'Adj. pp')}{heading('games', 'Games')}</tr></thead>
+    <table aria-label={title}>
+      {unavailable && <caption className="setup-context">No adjusted value for this scope.</caption>}
+      <thead><tr><th>{title}</th>{!unavailable && heading('pp', 'Adj. pp')}{heading('games', 'Games')}</tr></thead>
       <tbody>{sorted.map((option, i) => <tr key={name(option) + i}>
         <td><span><Icon asset={option.assets[0]} patch={data.patch} />{name(option)}</span></td>
-        <td><Delta row={option.row} expanded /></td>
+        {!unavailable && <td><Delta row={option.row} expanded /></td>}
         <td>{formatInt(option.row.games)}{option.row.games < 20 && '*'}<small>{shareText(option.row.games, data.eligibleGames)}</small></td>
       </tr>)}</tbody>
     </table>
@@ -168,6 +178,10 @@ function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; c
     ['Starter', equipment(items.starters)], ['Boots', boots], ['1st item', first], ['2nd item', second],
     ['3rd item', equipment(slot(3))], ['4th+ item', equipment(slot(4))],
   ]
+  const unavailableItems = [...tables.slice(2), ['Components', equipment(items.components)] as const,
+    ['Early components', equipment(items.earlyComponents)] as const]
+    .filter(([, options]) => referenceFailed(options))
+    .map(([title]) => title.toLowerCase())
   function choices(options: Option[], active?: Entry) {
     return <div className="setup-choices">
       {options.map((option, i) => <Choice key={i} option={option} data={data} selected={option.row === active} inspect={inspect} />)}
@@ -258,6 +272,9 @@ function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; c
       </div>
       <div>
         <h3>Items</h3>
+        {unavailableItems.length > 0 && <p className="setup-context">
+          No adjusted value for {new Intl.ListFormat('en').format(unavailableItems)} in this scope.
+        </p>}
         <section className="setup-starter"><h4>Starter</h4>{choices(sets.slice(0, 4), sets[0]?.row)}</section>
         <section><h4>Core build {total !== null && <small>{formatInt(total)} gold</small>}</h4>
           <div className="setup-core">

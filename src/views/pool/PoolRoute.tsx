@@ -1,6 +1,6 @@
 import { AlertTriangle, RefreshCw, Search, Swords, UserPlus, X } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
-import { currentHashQuery, readScopeFromHash } from '../../browser/navigation'
+import { currentQuery, readScope, routes, writeAddress } from '../../browser/navigation'
 import { useChampionsIndex } from '../../browser/champions/useChampionsData'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { DataState } from '../../components/ui'
@@ -26,7 +26,7 @@ function age(timestamp: string) {
 }
 
 export function PoolRoute() {
-  const scope = readScopeFromHash() ?? currentSeasonScope()
+  const scope = readScope() ?? currentSeasonScope()
   const { state: indexState, retry } = useChampionsIndex()
   const { state, lookup, forget } = usePoolLookup()
 
@@ -86,7 +86,7 @@ function savedSummoners(): Summoner[] {
 
 function linkedSummoners() {
   const rows: Summoner[] = []
-  for (const [platform, input] of currentHashQuery()) {
+  for (const [platform, input] of currentQuery()) {
     if (!isPlatform(platform)) continue
     const parsed = parseRiotId(input)
     if (!parsed.ok) continue
@@ -200,7 +200,7 @@ function LookupForm({ state, onSubmit }: { state: LookupState; onSubmit: (input:
               if (!save([...additions, ...summoners])) return
               update(additions[0])
               setLinked([])
-              window.history.replaceState(window.history.state, '', window.location.pathname)
+              writeAddress(routes.profile, 'replace')
             }}>Save to my pool</Button>
           </div>
         )}

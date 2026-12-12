@@ -1,4 +1,5 @@
-import { handleDpsRequest, isPrivateDataPath, SOLOQ_PAGE_PATHS } from './scripts/dps/http'
+import { isCoachPath, loginDestination } from './src/shared/routes'
+import { handleDpsRequest, isPrivateDataPath } from './scripts/dps/http'
 import { createPoolLookupHandler } from './scripts/pool/http'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -196,12 +197,11 @@ function dpsApiPlugin(): Plugin {
           const url = new URL(request.url ?? '/', 'http://localhost')
           const page = url.pathname.replace(/\/$/, '')
           if (page === '/login') {
-            const target = url.searchParams.get('next') ?? ''
-            response.writeHead(302, { location: SOLOQ_PAGE_PATHS.has(target) ? target : '/champions' })
+            response.writeHead(302, { location: loginDestination(url.search) })
             response.end()
             return
           }
-          if (SOLOQ_PAGE_PATHS.has(page) || isPrivateDataPath(url.pathname)) {
+          if (isCoachPath(page) || isPrivateDataPath(url.pathname)) {
             response.setHeader('cache-control', 'private, no-store')
             return next()
           }

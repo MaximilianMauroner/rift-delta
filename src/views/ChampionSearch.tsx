@@ -1,3 +1,4 @@
+import { writeAddress } from '../browser/navigation'
 import { ChampionAvatar } from './champions/ChampionAvatar'
 import { Search, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -20,8 +21,6 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
   const { state, retry } = useChampionsIndex(started)
   const preferredRole = mode === 'champions' ? readChampionsRouteState().role : role
   const results = state.status === 'ready' ? searchChampions(state.data, query, preferredRole) : []
-  const publicHref = (hash: string) => `/champions${hash}`
-
   useEffect(() => {
     if (narrowOpen) inputRef.current?.focus()
   }, [narrowOpen])
@@ -75,7 +74,7 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
           const first = results[0]
           if (first) {
             closeSearch()
-            window.location.assign(publicHref(first.href))
+            writeAddress(first.href, 'navigate')
             window.scrollTo({ top: 0, behavior: 'auto' })
           }
         }}>
@@ -101,7 +100,7 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
                 <ul aria-label="Champion search results">
                   {results.slice(0, 10).map(result => (
                     <li key={result.champion.id}>
-                      <a href={publicHref(result.href)} onClick={() => {
+                      <a href={result.href} onClick={() => {
                         closeSearch()
                         window.scrollTo({ top: 0, behavior: 'auto' })
                       }}>

@@ -3,7 +3,7 @@ import { AppNavigation } from "../AppShell";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import { type FormEvent, useState } from "react";
-import { loginDestination } from "./loginDestination.ts";
+import { finishLogin } from "../../browser/navigation";
 
 export default function LoginPage() {
   const [password, setPassword] = useState("");
@@ -22,7 +22,7 @@ export default function LoginPage() {
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error ?? "Login failed");
-      window.location.assign(loginDestination(window.location.search));
+      finishLogin();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Login failed");
     } finally {

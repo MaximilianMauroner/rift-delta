@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { emptyForecastLedger, type ForecastBasis, type ForecastLedger } from '../../domains/tournaments/forecast'
 import { isTournamentFeed, type TournamentFeed } from '../../domains/tournaments/read'
-import { hashParam } from '../navigation'
+import { queryParam } from '../navigation'
 import { resolveEventLink } from './eventAddress'
 import { cacheTournamentFeed, readCachedTournamentFeed } from './tournamentFeedCache'
 import { loadTournamentForecastArtifacts, loadTournamentForecastLedger } from './tournamentForecastArtifacts'
@@ -32,7 +32,7 @@ async function loadHealth(signal: AbortSignal) {
 export function useTournamentResources(view: string | undefined) {
   const [state, setState] = useState<FeedState>(() => {
     const cached = readCachedTournamentFeed()
-    const requestedEvent = hashParam('event')
+    const requestedEvent = queryParam('event')
     const link = resolveEventLink(cached?.events ?? [], requestedEvent)
     return cached && (link.kind === 'absent' || link.kind === 'resolved')
       ? { status: 'ready', feed: cached, health: null, healthPending: true }

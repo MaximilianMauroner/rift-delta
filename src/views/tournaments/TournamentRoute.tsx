@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useRef, useState, type MouseEvent } from 'react'
-import { hashForModeAndScope, readScopeFromHash, writeNavigationHash } from '../../browser/navigation'
+import { lazy, Suspense, useCallback, useRef, useState } from 'react'
+import { readScope } from '../../browser/navigation'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { LoadingState } from '../../components/ui/loading'
 import { currentSeasonScope } from '../../domains/rankings/read'
@@ -28,15 +28,11 @@ export function TournamentRoute() {
     ? ['bracket', ...(current === 'schedule' ? [] : ['schedule' as const]), ...(!postmortem && availability.swiss ? ['swiss' as const] : []), 'postmortem']
     : ['postmortem']
   tabs.push('checkpoints')
-  const scope = readScopeFromHash() ?? currentSeasonScope()
+  const scope = readScope() ?? currentSeasonScope()
   const mainRef = useRef<HTMLElement | null>(null)
-  const goHome = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault()
-    writeNavigationHash(hashForModeAndScope('rankings', scope), 'navigate')
-  }, [scope])
   return <div className="tournament-route flex min-h-full flex-col">
     <SkipLink />
-    <AppNavigation mode={current === 'schedule' ? 'matches' : 'tournaments'} scope={scope} onGoHome={goHome} />
+    <AppNavigation mode={current === 'schedule' ? 'matches' : 'tournaments'} scope={scope} />
     <main id="main-content" tabIndex={-1} ref={mainRef} className="app-main min-w-0 flex-1 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px+env(safe-area-inset-bottom))]">
       <h1 className="sr-only">{current === 'schedule' ? 'Upcoming matches' : 'Tournaments'}</h1>
       {current === 'schedule' ? <MatchTabs scope={scope} upcoming /> : null}

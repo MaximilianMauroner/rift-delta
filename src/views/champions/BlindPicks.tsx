@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { hashParam, useHashSync } from '../../browser/navigation'
+import { queryParam, useQuerySync } from '../../browser/navigation'
 import { useResource } from '../../browser/useResource'
 import { loadChampionDetail } from '../../browser/champions/championData'
 import { Button } from '../../components/ui/button'
@@ -41,9 +41,9 @@ type Props = { index: PublishedChampionsIndex; role: Role; onSelectChampion: (ro
 export function BlindPicks({ index, role, onSelectChampion }: Props) {
   const load = useCallback((signal: AbortSignal) => loadBoard(index, role, signal), [index, role])
   const { state, retry } = useResource(load, 'Could not load matchup estimates.')
-  const [query, setQuery] = useState(() => hashParam('find') ?? '')
-  const [reverse, setReverse] = useState(() => hashParam('order') === 'worst')
-  useHashSync('champions', { find: query, order: reverse ? 'worst' : '' })
+  const [query, setQuery] = useState(() => queryParam('find') ?? '')
+  const [reverse, setReverse] = useState(() => queryParam('order') === 'worst')
+  useQuerySync('champions', { find: query, order: reverse ? 'worst' : '' })
   const champ = (id: number) => championCatalogEntry(index.champions, id)
   const patch = index.meta.scope.patch
   if (state.status === 'loading') return <p className="ch-body" role="status">Comparing {ROLE_LABELS[role]} matchups…</p>

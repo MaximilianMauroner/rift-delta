@@ -1,6 +1,6 @@
 import { ArrowLeftRight, ChevronDown, SlidersHorizontal, Users, X } from 'lucide-react'
 import { type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { currentHashQuery, hashEnum, hashInt, hashParam, useHashSync } from '../../browser/navigation'
+import { currentQuery, queryEnum, queryInt, queryParam, routeHref, useQuerySync } from '../../browser/navigation'
 import type {
   TeamHistoryArtifactState,
   TournamentMovementIndexState,
@@ -63,22 +63,22 @@ const isTeamPageWidth = () => window.matchMedia(TEAM_PAGE_QUERY).matches
 
 
 /**
- * The board filters this view keeps in the hash, read on mount and on every
- * hash change. Search and tournament are App state, and App reads them from
+ * The board filters this view keeps in the address, read on mount and on every
+ * visit. Search and tournament are App state, and App reads them from
  * the same query.
  */
 function readBoardAddress(query: URLSearchParams) {
-  const sortKey = hashEnum('sort', SORT_KEYS, 'rank', query)
-  const pageSize = hashInt('size', DEFAULT_TEAM_PAGE_SIZE, query)
+  const sortKey = queryEnum('sort', SORT_KEYS, 'rank', query)
+  const pageSize = queryInt('size', DEFAULT_TEAM_PAGE_SIZE, query)
   return {
-    region: hashParam('region', query) ?? 'All',
-    tierFilter: hashEnum('tier', TIER_FILTERS, 'All', query),
-    eligibilityFilter: hashEnum('eligibility', ELIGIBILITY_FILTERS, 'ranked', query),
+    region: queryParam('region', query) ?? 'All',
+    tierFilter: queryEnum('tier', TIER_FILTERS, 'All', query),
+    eligibilityFilter: queryEnum('eligibility', ELIGIBILITY_FILTERS, 'ranked', query),
     sortKey,
     // The address omits the direction when it is the sort's default.
-    sortDirection: hashEnum('dir', SORT_DIRECTIONS, defaultSortDirection(sortKey), query),
+    sortDirection: queryEnum('dir', SORT_DIRECTIONS, defaultSortDirection(sortKey), query),
     pageSize: [...TEAM_PAGE_SIZES, ...LEGACY_PAGE_SIZES].includes(pageSize) ? pageSize : DEFAULT_TEAM_PAGE_SIZE,
-    page: hashInt('page', 1, query),
+    page: queryInt('page', 1, query),
   }
 }
 
@@ -108,7 +108,7 @@ export function TeamsView({
   tournamentMovementState,
   regionsHref,
   dataSummary,
-  hashQuery,
+  addressQuery,
   requestedScope,
   effectiveScope,
   onToggle,
@@ -138,8 +138,8 @@ export function TeamsView({
   tournamentMovementState: TournamentMovementState
   regionsHref?: string
   dataSummary?: TeamDataSummary
-  /** The hash query App read on the last hash change. A new object means a new address. */
-  hashQuery: URLSearchParams
+  /** The query read on the last visit. A new object means a new address. */
+  addressQuery: URLSearchParams
   requestedScope: string
   effectiveScope: string
   onToggle: (team: RankingSummaryStanding) => void
@@ -149,8 +149,8 @@ export function TeamsView({
   onPrefetchTournament?: (id: TournamentInstanceId) => void
   onRetryTournamentMovements?: () => void
 }) {
-  // Seeded from the hash so a shared or reloaded board comes back as it was.
-  const [address] = useState(() => readBoardAddress(currentHashQuery()))
+  // Seeded from the address so a shared or reloaded board comes back as it was.
+  const [address] = useState(() => readBoardAddress(currentQuery()))
   const [region, setRegion] = useState(address.region)
   const [tierFilter, setTierFilter] = useState<TierFilter>(address.tierFilter)
   const [eligibilityFilter, setEligibilityFilter] = useState<EligibilityFilter>(address.eligibilityFilter)
@@ -160,13 +160,13 @@ export function TeamsView({
   // A page read from the address has no filter key yet. It belongs to the
   // filters read with it, so the first render binds it to their key.
   const [pageState, setPageState] = useState<{ scopeKey?: string; page: number }>({ page: address.page })
-  // A typed or linked address, Back or Forward changes the hash without a
+  // A typed or linked address, Back or Forward changes the address without a
   // reload. App then passes a new query, and the board shows what a reload
   // of that address would show.
-  const [appliedQuery, setAppliedQuery] = useState(hashQuery)
-  if (hashQuery !== appliedQuery) {
-    const next = readBoardAddress(hashQuery)
-    setAppliedQuery(hashQuery)
+  const [appliedQuery, setAppliedQuery] = useState(addressQuery)
+  if (addressQuery !== appliedQuery) {
+    const next = readBoardAddress(addressQuery)
+    setAppliedQuery(addressQuery)
     setRegion(next.region)
     setTierFilter(next.tierFilter)
     setEligibilityFilter(next.eligibilityFilter)
@@ -176,7 +176,7 @@ export function TeamsView({
     setPageState({ page: next.page })
   }
   const scopeTeams = useMemo(() => new Map(universe.scopeStandings.map((team) => [teamKey(team), team])), [universe.scopeStandings])
-  const detail = useTeamDetailAddress(hashQuery, scopeTeams, requestedScope, effectiveScope)
+  const detail = useTeamDetailAddress(addressQuery, scopeTeams, requestedScope, effectiveScope)
   const [metric, setMetric] = useState<TrajectoryMetric>('rating')
   const [colorSlots, setColorSlots] = useState<ReadonlyMap<string, number>>(() => new Map())
   const [comparing, setComparing] = useState(false)
@@ -409,7 +409,7 @@ export function TeamsView({
   }
 
   // Same param names and same "omit the default" rule as the other views.
-  useHashSync('rankings', {
+  useQuerySync('rankings', {
     team: search.trim(),
     region: region === 'All' ? '' : region,
     tier: tierFilter === 'All' ? '' : tierFilter,
@@ -754,7 +754,7 @@ export function TeamsView({
             seeded={Boolean(panelData?.seeded)}
             events={seasonEvents}
             neighbours={neighbours}
-            matchesHref={`#matches?${new URLSearchParams({ scope: effectiveScope, team: detailTeam.team })}`}
+            matchesHref={routeHref('matches', new URLSearchParams({ scope: effectiveScope, team: detailTeam.team }))}
             onClose={detail.close}
             onShow={(team) => detail.replace(teamKey(team))}
           />

@@ -53,7 +53,7 @@ test('on-demand hypothetical stats load, cancel, retry, and replace changed scen
         if (current?.textContent?.trim() === 'Bracket') Object.assign(window, { sawBracketTab: true })
       }).observe(document, { subtree: true, childList: true, attributes: true })
     })
-    await page.goto(`${base}/#tournaments?event=${encodeURIComponent(mainId)}&view=swiss`)
+    await page.goto(`${base}/pro/tournaments?event=${encodeURIComponent(mainId)}&view=swiss`)
     const panel = page.getByRole('region', { name: 'Swiss stats', exact: true })
     const details = page.getByRole('region', { name: 'Advancement estimates', exact: true })
     const bracket = page.getByRole('region', { name: 'Swiss bracket', exact: true })

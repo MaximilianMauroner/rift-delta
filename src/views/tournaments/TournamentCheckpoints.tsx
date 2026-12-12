@@ -1,4 +1,4 @@
-import { hashForModeAndScope, writeNavigationHash } from '../../browser/navigation'
+import { routeHref, scopedHref, writeAddress } from '../../browser/navigation'
 import {
   checkpointOptionsForSeason, checkpointScope, hasRankingSnapshot, orderedSeasonYears, publishedPlayerScope, scopeToFilter, useRankingManifest,
   usePlayerDirectory, useRankingSnapshot, type PublicSnapshotState,
@@ -46,7 +46,7 @@ export default function TournamentCheckpoints({ scope, compareScope }: { scope: 
 
   function compare(start: Period, finish: Period) {
     const query = new URLSearchParams({ view: 'checkpoints', scope: finish.scope, compareScope: start.scope })
-    writeNavigationHash(`#tournaments?${query}`, 'navigate')
+    writeAddress(routeHref('tournaments', query), 'navigate')
   }
 
   return <section className="mx-auto max-w-5xl space-y-4 px-[var(--page-x)] py-5">
@@ -58,8 +58,8 @@ export default function TournamentCheckpoints({ scope, compareScope }: { scope: 
       </div>
     ) : <p>A second published ranking is needed to compare checkpoints.</p>}
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-sm">
-      <a className="font-semibold underline underline-offset-4" href={hashForModeAndScope('rankings', to.scope)}>Team rankings · {to.label}</a>
-      <a className="font-semibold underline underline-offset-4" href={hashForModeAndScope('players', players)}>Players · {players === to.scope ? to.label : to.year}</a>
+      <a className="font-semibold underline underline-offset-4" href={scopedHref('rankings', to.scope)}>Team rankings · {to.label}</a>
+      <a className="font-semibold underline underline-offset-4" href={scopedHref('players', players)}>Players · {players === to.scope ? to.label : to.year}</a>
       {players !== to.scope && <span className="text-muted">No player snapshot for this checkpoint. The link opens the season.</span>}
     </div>
     {from ? <CheckpointChanges data={manifest.data} from={from} to={to} /> : null}
@@ -150,7 +150,7 @@ function RoleLeaders({ from, to, before, after }: { from: Period; to: Period; be
 
 function Leader({ player, period }: { player?: CompactPlayer; period: Period }) {
   return <td>{player ? <a className="flex min-h-11 flex-wrap items-center gap-x-2 py-1 pr-1 wrap-anywhere hover:underline"
-    href={`${hashForModeAndScope('players', period.scope)}&profile=${encodeURIComponent(player.id)}`}>
+    href={`${scopedHref('players', period.scope)}&profile=${encodeURIComponent(player.id)}`}>
     <strong>{player.name}</strong><span className="text-xs text-muted">{player.teamCode ?? player.team}</span>
   </a> : '—'}</td>
 }

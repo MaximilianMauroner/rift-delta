@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { profileScope, writeNavigationHash } from '../../browser/navigation'
+import { profileScope, routeHref, writeAddress } from '../../browser/navigation'
 import { Segmented } from '../../components/ui'
 import { Input } from '../../components/ui/input'
 import { Select } from '../../components/ui/select'
@@ -14,7 +14,7 @@ function pairHref(scope: string, a: StyleEntity, b: StyleEntity) {
   const params: Record<string, string> = 'role' in a && 'role' in b
     ? { scope, view: 'player', role: a.role, pa: playerKey(a), pb: playerKey(b) }
     : { scope, view: 'team', ta: a.id, tb: b.id }
-  return `#profiles?${new URLSearchParams(params).toString()}`
+  return routeHref('profiles', new URLSearchParams(params))
 }
 
 export function StyleDiscovery({ artifact, query, searchRef }: { searchRef: RefObject<HTMLInputElement | null>; artifact: StyleProfileArtifact; query: URLSearchParams }) {
@@ -32,8 +32,7 @@ export function StyleDiscovery({ artifact, query, searchRef }: { searchRef: RefO
     else next.delete(key)
     if (key === 'view') { next.delete('role'); next.delete('q') }
     setLimit(20)
-    writeNavigationHash(`#profiles?${next}`, 'replace')
-    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    writeAddress(routeHref('profiles', next), 'replace')
   }
   const needle = search.trim().toLowerCase()
   const matches = pairs.filter(({ a, b }) => (teams || !role || ('role' in a && a.role === role))

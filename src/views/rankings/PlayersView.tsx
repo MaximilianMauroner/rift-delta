@@ -1,6 +1,6 @@
 import { AlertTriangle, Search, Users } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { backToOpener, currentHashQuery, hashEnum, hashParam, hashWithParam, useHashSync, writeNavigationHash } from '../../browser/navigation'
+import { addressWithParam, backToOpener, currentQuery, queryEnum, queryParam, useQuerySync, writeAddress } from '../../browser/navigation'
 import type { PlayerDirectoryState } from '../../browser/rankings/usePublicArtifacts'
 import { TeamMark } from '../../components/TeamMark'
 import { DataState, RegionBadge } from '../../components/ui'
@@ -30,15 +30,15 @@ const viewKeys = Object.keys(VIEWS) as View[]
 
 function readFilters(query: URLSearchParams, searchKey: string, defaultView: View) {
   return {
-    view: hashEnum('view', viewKeys, defaultView, query),
-    search: hashParam(searchKey, query) ?? '',
-    role: hashEnum('role', ROLE_FILTERS, 'All', query),
-    region: hashParam('region', query) ?? 'All',
-    profile: hashParam('profile', query) ?? '',
+    view: queryEnum('view', viewKeys, defaultView, query),
+    search: queryParam(searchKey, query) ?? '',
+    role: queryEnum('role', ROLE_FILTERS, 'All', query),
+    region: queryParam('region', query) ?? 'All',
+    profile: queryParam('profile', query) ?? '',
   }
 }
 
-export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeLabel, hashQuery, searchRef, standings, scouting }: {
+export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeLabel, addressQuery, searchRef, standings, scouting }: {
   state: PlayerDirectoryState
   checkpointPlayers?: CompactPlayer[]
   standings: readonly PublicTeamStanding[]
@@ -46,23 +46,23 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   manifest: PublicRankingManifest
   filter: SnapshotFilter
   scopeLabel: string
-  hashQuery: URLSearchParams
+  addressQuery: URLSearchParams
   searchRef?: RefObject<HTMLInputElement | null>
 }) {
   const searchKey = scouting ? 'search' : 'player'
   const defaultView = scouting ? 'losing' : 'standouts'
-  const [filters, setFilters] = useState(() => readFilters(currentHashQuery(), searchKey, defaultView))
+  const [filters, setFilters] = useState(() => readFilters(currentQuery(), searchKey, defaultView))
   const [batch, setBatch] = useState({ filterKey: '', count: PLAYER_BATCH_SIZE })
   const list = useRef<HTMLDivElement>(null)
   const leaderOpener = useRef<HTMLButtonElement | null>(null)
   const returnFocus = useRef<string | null>(null)
   const firstNewPlayer = useRef<string | null>(null)
-  const [appliedQuery, setAppliedQuery] = useState(hashQuery)
-  if (hashQuery !== appliedQuery) {
-    setAppliedQuery(hashQuery)
-    setFilters(readFilters(hashQuery, searchKey, defaultView))
+  const [appliedQuery, setAppliedQuery] = useState(addressQuery)
+  if (addressQuery !== appliedQuery) {
+    setAppliedQuery(addressQuery)
+    setFilters(readFilters(addressQuery, searchKey, defaultView))
   }
-  useHashSync(scouting ? 'scouting' : 'players', {
+  useQuerySync(scouting ? 'scouting' : 'players', {
     view: filters.view === defaultView ? '' : filters.view,
     region: filters.region === 'All' ? '' : filters.region,
     [searchKey]: filters.search,
@@ -130,11 +130,11 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
     const player = visible.find(entry => entry.id === profile)
     const report = player && scouting?.(player)
     if (report) {
-      writeNavigationHash(report, 'navigate')
+      writeAddress(report, 'navigate')
       return
     }
     if (!profileOpen) returnFocus.current = profile
-    writeNavigationHash(hashWithParam('profile', profile), profileOpen ? 'replace' : 'push')
+    writeAddress(addressWithParam('profile', profile), profileOpen ? 'replace' : 'push')
     setFilters({ ...filters, profile })
   }
 
@@ -145,7 +145,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
       setBatch({ filterKey, count: Math.ceil((index + 1) / PLAYER_BATCH_SIZE) * PLAYER_BATCH_SIZE })
     }
     if (!backToOpener({ preserveBoardFilters: true })) {
-      writeNavigationHash(hashWithParam('profile', null), 'replace')
+      writeAddress(addressWithParam('profile', null), 'replace')
       setFilters({ ...filters, profile: '' })
     }
   }

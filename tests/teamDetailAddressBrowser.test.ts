@@ -6,7 +6,7 @@ import { startBrowserFixture } from './fixtures/browserFixture'
 import { tournamentMovementShardUrlPathForId } from '../src/domains/rankings/internal/published/schema.ts'
 import { createTeamDetailFixture, teamIds } from './fixtures/teamDetailAddress.ts'
 
-const board = (season = '2026', extra = '') => `#rankings?scope=season:${season}&eligibility=all${extra ? `&${extra}` : ''}`
+const board = (season = '2026', extra = '') => `/pro/rankings?scope=season:${season}&eligibility=all${extra ? `&${extra}` : ''}`
 const invalid = board('2026', `teamDetail=${teamIds.retired}&team=Synthetic&sort=rating&keep=untouched`)
 async function openPeriod(page: Page) {
   const button = page.getByRole('button', { name: 'Season and checkpoints' })
@@ -17,7 +17,7 @@ const notice = (page: Page) => page.getByRole('status').filter({ hasText: 'This 
 const drawer = (page: Page) => page.getByRole('region', { name: 'Team details', exact: true })
 /** Wide screens close the dossier beside the board; narrow ones go back from the team screen. */
 const closeTeam = (page: Page) => drawer(page).getByRole('button', { name: /^(Close|Back to rankings)$/ }).click()
-const query = (page: Page) => page.evaluate(() => Object.fromEntries(new URLSearchParams(location.hash.split('?')[1])))
+const query = (page: Page) => page.evaluate(() => Object.fromEntries(new URLSearchParams(location.search)))
 
 async function withFixture(run: (page: Page, base: string, fixture: ReturnType<typeof createTeamDetailFixture>) => Promise<void>, width = 1280) {
   const fixture = createTeamDetailFixture()
@@ -42,10 +42,10 @@ async function withFixture(run: (page: Page, base: string, fixture: ReturnType<t
       const events: Array<{ type: string; trusted: boolean }> = []
       Reflect.set(window, 'teamNavigationEvents', events)
       Reflect.set(window, 'initialHistoryLength', history.length)
-      for (const name of ['hashchange', 'popstate']) window.addEventListener(name, (event) => events.push({ type: event.type, trusted: event.isTrusted }))
+      for (const name of ['routevisit', 'popstate']) window.addEventListener(name, (event) => events.push({ type: event.type, trusted: event.isTrusted }))
     })
     await page.route('**/*', (route) => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
-    await run(page, `http://127.0.0.1:${address.port}/`, fixture)
+    await run(page, `http://127.0.0.1:${address.port}`, fixture)
   } finally {
     for (const path of fixture.held) fixture.release(path)
     await browser?.close()
@@ -83,8 +83,8 @@ for (const width of [1280, 390]) {
   })
 }
 
-const setHash = (page: Page, hash: string) => page.evaluate((next) => { location.hash = next }, hash)
-const repaired = (page: Page) => page.waitForFunction(() => !new URLSearchParams(location.hash.split('?')[1]).has('teamDetail'))
+const setAddress = (page: Page, addressText: string) => page.evaluate((next) => { history.pushState(null, '', next); window.dispatchEvent(new Event('routevisit')) }, addressText)
+const repaired = (page: Page) => page.waitForFunction(() => !new URLSearchParams(location.search).has('teamDetail'))
 
 async function expectTeam(page: Page, name: string) {
   await drawer(page).getByRole('heading', { name: `Synthetic ${name}`, exact: true }).waitFor()
@@ -108,7 +108,7 @@ for (const width of [1280, 390]) {
         await page.getByTitle('Open Synthetic Alpha', { exact: true }).waitFor()
         for (let repeat = 0; repeat < 2; repeat++) {
           const before = await page.evaluate(() => ({ entries: history.length, events: Reflect.get(window, 'teamNavigationEvents').length }))
-          await setHash(page, `#rankings?eligibility=all&teamDetail=${teamIds.retired}`)
+          await setAddress(page, `/pro/rankings?eligibility=all&teamDetail=${teamIds.retired}`)
           await notice(page).waitFor()
           await openPeriod(page)
           assert.equal(await page.getByRole('group', { name: 'Season', exact: true }).getByRole('button', { pressed: true }).textContent(), '2026')
@@ -118,8 +118,8 @@ for (const width of [1280, 390]) {
           assert.equal(await page.evaluate(() => history.length), before.entries + 1, 'Only the native navigation adds an entry')
           const events = await page.evaluate(() => Reflect.get(window, 'teamNavigationEvents') as Array<{ type: string; trusted: boolean }>)
           const received = events.slice(before.events)
-          assert.equal(received.filter((event) => event.type === 'hashchange').length, 1)
-          assert.ok(received.every((event) => event.trusted), 'Repair emits no synthetic global event')
+          assert.equal(received.filter((event) => event.type === 'routevisit').length, 1)
+          assert.ok(received.every((event) => event.type === 'routevisit' || event.trusted), 'Repair emits no synthetic global event')
         }
         await page.getByRole('heading', { name: 'Power over time', exact: true }).hover()
         await page.locator('.recharts-line-curve').first().waitFor()
@@ -148,7 +148,7 @@ test('valid omitted-scope native links retain the selected season, filters and u
     for (const [season, name, id] of [['2025', 'Retired', teamIds.retired], ['2026', 'Alpha', teamIds.alpha]]) {
       await page.goto(`${base}${board(season)}`)
       await page.getByTitle(`Open Synthetic ${name}`, { exact: true }).waitFor()
-      await setHash(page, `#rankings?eligibility=all&teamDetail=${id}&team=Hidden&region=LEC&sort=wins&size=15&keep=omitted`)
+      await setAddress(page, `/pro/rankings?eligibility=all&teamDetail=${id}&team=Hidden&region=LEC&sort=wins&size=15&keep=omitted`)
       await expectTeam(page, name)
       assert.equal(await page.getByRole('group', { name: 'Season', exact: true, includeHidden: true }).getByRole('button', { pressed: true, includeHidden: true }).textContent(), season)
       assert.equal(await notice(page).count(), 0)
@@ -168,17 +168,17 @@ test('a rejected link stays consumed through a warm scope change and repeated na
     await page.goto(`${base}${board('2025')}`)
     await page.getByTitle('Open Synthetic Retired', { exact: true }).waitFor()
     for (let repeat = 0; repeat < 2; repeat++) {
-      const before = await page.evaluate(() => Reflect.get(window, 'teamNavigationEvents').filter((event: { type: string }) => event.type === 'hashchange').length)
-      await setHash(page, invalid)
+      const before = await page.evaluate(() => Reflect.get(window, 'teamNavigationEvents').filter((event: { type: string }) => event.type === 'routevisit').length)
+      await setAddress(page, invalid)
       await notice(page).waitFor()
       await repaired(page)
       const events = await page.evaluate(() => Reflect.get(window, 'teamNavigationEvents') as Array<{ type: string; trusted: boolean }>)
-      assert.equal(events.filter((event) => event.type === 'hashchange').length, before + 1)
-      assert.ok(events.every((event) => event.trusted), 'Repair emits no synthetic global event')
+      assert.equal(events.filter((event) => event.type === 'routevisit').length, before + 1)
+      assert.ok(events.every((event) => event.type === 'routevisit' || event.trusted), 'Repair emits no synthetic global event')
       await notice(page).getByRole('button', { name: 'Dismiss', exact: true }).click()
       assert.equal(await notice(page).count(), 0)
     }
-    await setHash(page, invalid)
+    await setAddress(page, invalid)
     await notice(page).waitFor()
     await repaired(page)
     await openPeriod(page)
@@ -219,7 +219,7 @@ test('valid cold and native links retain filters and use replace-close or push/B
     await drawer(page).waitFor({ state: 'hidden' })
     assert.equal(await page.evaluate(() => history.length), forwarded)
     for (const [name, id] of [['Alpha', teamIds.alpha], ['Beta', teamIds.beta]]) {
-      await setHash(page, board('2026', `teamDetail=${id}&team=Hidden&region=LEC&tier=S&sort=wins&size=15&keep=safe`))
+      await setAddress(page, board('2026', `teamDetail=${id}&team=Hidden&region=LEC&tier=S&sort=wins&size=15&keep=safe`))
       await expectTeam(page, name)
       assert.equal((await query(page)).teamDetail, id, 'Board filters cannot prove absence')
       assert.equal(await notice(page).count(), 0)
@@ -253,7 +253,7 @@ test('normalization and pending or failed data never supply false absence eviden
     for (const scope of ['2019', '2026:checkpoint:missing']) {
       fixture.held.add('/data/ranking-summary.json')
       fixture.held.add(target)
-      await page.goto(`${base}?case=${scope}${board(scope, `teamDetail=${teamIds.retired}&keep=normalized`)}`)
+      await page.goto(`${base}${board(scope, `teamDetail=${teamIds.retired}&keep=normalized`)}&case=${scope}`)
       await page.getByRole('heading', { name: 'Team rankings', exact: true }).waitFor()
       assert.equal((await query(page)).teamDetail, teamIds.retired)
       fixture.release('/data/ranking-summary.json')
@@ -267,28 +267,28 @@ test('normalization and pending or failed data never supply false absence eviden
     }
     const oldScope = '/data/scopes/season-2025.json'
     fixture.held.add(oldScope)
-    await page.goto(`${base}?case=valid-pending${board('2025', `teamDetail=${teamIds.retired}`)}`)
+    await page.goto(`${base}${board('2025', `teamDetail=${teamIds.retired}`)}&case=valid-pending`)
     await page.getByRole('status').filter({ hasText: 'Loading 2025 source season' }).waitFor()
     assert.equal((await query(page)).teamDetail, teamIds.retired)
-    await setHash(page, board('2026', `teamDetail=${teamIds.alpha}`))
+    await setAddress(page, board('2026', `teamDetail=${teamIds.alpha}`))
     await expectTeam(page, 'Alpha')
     fixture.release(oldScope)
     await drawer(page).locator('.recharts-line-curve').first().waitFor()
     assert.equal((await query(page)).teamDetail, teamIds.alpha)
     assert.equal((await query(page)).scope, 'season:2026')
     fixture.failed.add(target)
-    await page.goto(`${base}?case=failed${board('2026', `teamDetail=${teamIds.alpha}`)}`)
+    await page.goto(`${base}${board('2026', `teamDetail=${teamIds.alpha}`)}&case=failed`)
     await page.getByText('Snapshot unavailable for 2026 source season', { exact: true }).waitFor()
     assert.equal((await query(page)).teamDetail, teamIds.alpha)
     assert.equal(await notice(page).count(), 0)
     fixture.failed.delete(target)
     fixture.held.add(target)
-    await page.goto(`${base}?case=depart${board('2026', `teamDetail=${teamIds.retired}`)}`)
+    await page.goto(`${base}${board('2026', `teamDetail=${teamIds.retired}`)}&case=depart`)
     await page.getByRole('status').filter({ hasText: 'Loading 2026 source season' }).waitFor()
-    await setHash(page, '#tournaments?scope=season:2026&keep=departed&teamDetail=external')
+    await setAddress(page, '/pro/tournaments?scope=season:2026&keep=departed&teamDetail=external')
     await page.getByRole('heading', { name: 'Tournaments', exact: true }).first().waitFor()
     fixture.release(target)
-    assert.equal(await page.evaluate(() => location.hash), '#tournaments?scope=season:2026&keep=departed&teamDetail=external')
+    assert.equal(await page.evaluate(() => (location.pathname + location.search)), '/pro/tournaments?scope=season:2026&keep=departed&teamDetail=external')
   })
 })
 
@@ -308,7 +308,7 @@ test('a valid team key survives delayed exact tournament projection without a sc
     assert.equal((await query(page)).teamDetail, teamIds.retired)
     assert.equal(await notice(page).count(), 0)
     assert.equal(await page.getByTitle('Open Synthetic Retired', { exact: true }).count(), 0)
-    await setHash(page, board('2025', `tournament=tournament:msi:2025&teamDetail=${teamIds.alpha}`))
+    await setAddress(page, board('2025', `tournament=tournament:msi:2025&teamDetail=${teamIds.alpha}`))
     await expectTeam(page, 'Alpha')
     await drawer(page).locator('.recharts-line-curve').first().waitFor()
     assert.equal((await query(page)).tournament, 'tournament:msi:2025')

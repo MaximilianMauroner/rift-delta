@@ -1,4 +1,4 @@
-import { hashEnum, hashParam, useHashSync } from '../../browser/navigation'
+import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
 import { ChampionAvatar } from './ChampionAvatar'
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -27,12 +27,12 @@ export function RoleTierTable({
   role: Role
   onSelectChampion: (role: Role, championId: number) => void
 }) {
-  const [search, setSearch] = useState(() => hashParam('find') ?? '')
-  const [showLowSample, setShowLowSample] = useState(() => hashParam('low') === '1')
-  const [expanded, setExpanded] = useState(() => hashParam('more') === '1')
-  const [sortKey, setSortKey] = useState<TierSortKey>(() => hashEnum('sort', ['games', 'winRate', 'lowerCi', 'pickShare', 'blindRisk', 'name'] as const, 'games'))
-  const [sortDir, setSortDir] = useState(() => hashEnum('dir', ['asc', 'desc'] as const, 'desc'))
-  useHashSync('champions', {
+  const [search, setSearch] = useState(() => queryParam('find') ?? '')
+  const [showLowSample, setShowLowSample] = useState(() => queryParam('low') === '1')
+  const [expanded, setExpanded] = useState(() => queryParam('more') === '1')
+  const [sortKey, setSortKey] = useState<TierSortKey>(() => queryEnum('sort', ['games', 'winRate', 'lowerCi', 'pickShare', 'blindRisk', 'name'] as const, 'games'))
+  const [sortDir, setSortDir] = useState(() => queryEnum('dir', ['asc', 'desc'] as const, 'desc'))
+  useQuerySync('champions', {
     find: search, low: showLowSample ? '1' : '', more: expanded ? '1' : '',
     sort: sortKey === 'games' ? '' : sortKey, dir: sortDir === 'asc' ? 'asc' : '',
   })

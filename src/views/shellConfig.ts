@@ -1,5 +1,5 @@
 import { BarChart3, CalendarDays, ChartSpline, Globe2, History, Swords, UserRound, Users } from 'lucide-react'
-import { type AppMode } from '../browser/bootstrap'
+import { type AppMode } from '../shared/routes'
 import { type PageLayout } from '../components/ui/loading'
 
 export type Mode = AppMode
@@ -17,18 +17,6 @@ export const SOLOQ_PAGES: { id: Mode; label: string; icon: typeof BarChart3 }[] 
   { id: 'methodology', label: 'Methodology', icon: ChartSpline },
   { id: 'profile', label: 'My pool', icon: UserRound },
 ]
-
-/**
- * Where a SoloQ view must load from. The server checks the access password only on the SoloQ page paths,
- * so a SoloQ hash on any other path (for example `/#champions`) moves to `/champions`. Null: stay.
- */
-export function soloqPathRedirect(mode: Mode, location: Pick<Location, 'pathname' | 'search' | 'hash'>): string | null {
-  const pageMode = mode === 'scaling' ? 'champions' : mode
-  if (!SOLOQ_PAGES.some((page) => page.id === pageMode)) return null
-  const path = location.pathname !== '/' && location.pathname.endsWith('/') ? location.pathname.slice(0, -1) : location.pathname
-  if (SOLOQ_PAGES.some((page) => `/${page.id}` === path)) return null
-  return `/${pageMode}${location.search}${location.hash}`
-}
 
 export type Section = 'esports' | 'soloq' | 'login'
 

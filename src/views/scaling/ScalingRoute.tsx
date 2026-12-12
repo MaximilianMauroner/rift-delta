@@ -1,7 +1,7 @@
 import { regionLabel } from '../../domains/champions/personal'
 import { AlertTriangle, Database, RefreshCw } from 'lucide-react'
 import { Activity, useState } from 'react'
-import { hashEnum, hashInt, hashParam, readScopeFromHash, useHashSync, writeNavigationHash } from '../../browser/navigation'
+import { queryEnum, queryInt, queryParam, readScope, routeHref, useQuerySync, writeAddress } from '../../browser/navigation'
 import { loadStrength } from '../../browser/game-state/strength'
 import { useResource } from '../../browser/useResource'
 import { useGameStateProducts } from '../../browser/game-state/useGameStateProducts'
@@ -29,12 +29,12 @@ const views = ['Champions', 'Gold', 'Objectives'] as const
 
 export function ScalingRoute({ methodology = false }: { methodology?: boolean }) {
   const mode = methodology ? 'methodology' : 'scaling'
-  const scope = readScopeFromHash() ?? currentSeasonScope()
-  const [datasetId, setDatasetId] = useState(() => hashParam('dataset'))
-  const [role, setRole] = useState<RoleFilter>(() => hashEnum('role', ['ALL', ...GAME_ROLES] as const, 'ALL'))
-  const [view, setView] = useState(() => hashEnum('view', views, 'Champions'))
-  const [minute, setMinute] = useState(() => hashParam('minute') ? Math.min(hashInt('minute', 30), 60) : undefined)
-  useHashSync('scaling', {
+  const scope = readScope() ?? currentSeasonScope()
+  const [datasetId, setDatasetId] = useState(() => queryParam('dataset'))
+  const [role, setRole] = useState<RoleFilter>(() => queryEnum('role', ['ALL', ...GAME_ROLES] as const, 'ALL'))
+  const [view, setView] = useState(() => queryEnum('view', views, 'Champions'))
+  const [minute, setMinute] = useState(() => queryParam('minute') ? Math.min(queryInt('minute', 30), 60) : undefined)
+  useQuerySync('scaling', {
     preview: undefined,
     role: role === 'ALL' ? '' : role,
     view: view === 'Champions' ? '' : view,
@@ -51,7 +51,7 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
     setRole('ALL')
     setMinute(undefined)
     setView('Champions')
-    writeNavigationHash(`#${mode}?dataset=${encodeURIComponent(next)}`, 'replace')
+    writeAddress(routeHref(mode, { dataset: next }), 'replace')
   }
   return (
     <div className="flex min-h-full flex-col">
@@ -88,7 +88,7 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
                   </header>
                   {(!strength || view !== 'Champions') && <p className="scale-unit flex flex-wrap items-center justify-between gap-2">
                     <span><b>pp</b> = percentage points</span>
-                    {view !== 'Champions' && <a className="hover:text-text underline underline-offset-4" href={`/methodology#methodology?dataset=${encodeURIComponent(state.datasetId)}`}>Model accuracy</a>}
+                    {view !== 'Champions' && <a className="hover:text-text underline underline-offset-4" href={routeHref('methodology', { dataset: state.datasetId })}>Model accuracy</a>}
                   </p>}
                   <Activity mode={view === 'Champions' ? 'visible' : 'hidden'}>
                     {import.meta.env.DEV && strength

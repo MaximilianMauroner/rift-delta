@@ -1,100 +1,135 @@
-import { initialModeFromLocation, type AppMode } from './bootstrap'
+import { useEffect } from 'react'
+import { loginDestination, isCoachPath, modeForPath, routeHref, routes, type AppMode } from '../shared/routes'
 import type { TournamentFilterValue } from '../domains/rankings/evidence'
 import { STYLE_SCOPES, type StyleScope } from '../domains/style/profile'
-import { useEffect } from 'react'
 
-/**
- * Shared hash-query state for every view.
- *
- * Scope lived in the hash and Match history wrote its own params, but the team
- * board's search, region, tournament, eligibility, sort and page state lived
- * only in React state. A user who filtered to LCK, sorted by Power score and
- * reloaded lost all of it, and could not share the view they were looking at.
- *
- * Every view now reads and writes through this module, so param naming and
- * reset behaviour are the same everywhere.
- */
-export function currentHashQuery(): URLSearchParams {
-  if (typeof window === 'undefined') return new URLSearchParams()
-  return new URLSearchParams(window.location.hash.slice(1).split('?', 2)[1] ?? '')
+export { routeHref, routes }
+
+export function currentPath() {
+  return window.location.pathname
 }
 
-/** Read a hash param from `query`, by default the current hash query. */
-export function hashParam(key: string, query = currentHashQuery()): string | undefined {
+export function currentAddress() {
+  return currentPath() + currentSearch()
+}
+
+export function currentSearch() {
+  return typeof window === 'undefined' ? '' : window.location.search
+}
+
+export function currentQuery() {
+  return new URLSearchParams(currentSearch())
+}
+
+export function readMode(): AppMode {
+  return typeof window === 'undefined' ? 'rankings' : modeForPath(currentPath()) ?? 'rankings'
+}
+
+export function readScope() {
+  const scope = currentQuery().get('scope')
+  return isKnownScope(scope) ? scope : undefined
+}
+
+export function queryParam(key: string, query = currentQuery()): string | undefined {
   return query.get(key) ?? undefined
 }
 
-/** Read a hash param, falling back when it is absent or not one of `allowed`. */
-export function hashEnum<T extends string>(key: string, allowed: readonly T[], fallback: T, query = currentHashQuery()): T {
-  const value = hashParam(key, query)
+export function queryEnum<T extends string>(key: string, allowed: readonly T[], fallback: T, query = currentQuery()): T {
+  const value = queryParam(key, query)
   return allowed.includes(value as T) ? (value as T) : fallback
 }
 
-/** Read a positive integer hash param, falling back when absent or invalid. */
-export function hashInt(key: string, fallback: number, query = currentHashQuery()): number {
-  const value = Number(hashParam(key, query))
+export function queryInt(key: string, fallback: number, query = currentQuery()): number {
+  const value = Number(queryParam(key, query))
   return Number.isInteger(value) && value > 0 ? value : fallback
 }
 
-/**
- * Write a view's own params into the hash query while it is the active route.
- *
- * Keys mapping to `undefined` or the empty string are removed, so a default
- * value never shows up in the URL. Every key the view does not own is
- * preserved, which is what keeps `scope` intact while a view writes its
- * filters.
- */
-export function useHashSync(route: string, params: Record<string, string | undefined>) {
-  // JSON.stringify drops keys that map to undefined, so map them to '' first to keep them for removal.
+export function readTournamentFilter(query = currentQuery()) {
+  return (queryParam('tournament', query) as TournamentFilterValue | undefined) ?? 'All'
+}
+
+export function subscribeToVisits(listener: () => void) {
+  window.addEventListener('routevisit', listener)
+  window.addEventListener('popstate', listener)
+  return () => {
+    window.removeEventListener('routevisit', listener)
+    window.removeEventListener('popstate', listener)
+  }
+}
+
+export function subscribeToAddress(listener: () => void) {
+  const unsubscribe = subscribeToVisits(listener)
+  window.addEventListener('addresschange', listener)
+  return () => {
+    unsubscribe()
+    window.removeEventListener('addresschange', listener)
+  }
+}
+
+/** Filter updates notify address displays without reinitializing the form that wrote them. */
+export function writeAddress(href: string, method: 'navigate' | 'push' | 'replace') {
+  const mode = modeForPath(href.split('?', 1)[0])
+  if (!mode) throw new Error('Unknown page')
+  if (isCoachPath(href) !== isCoachPath(currentPath())) {
+    window.location.assign(href)
+    return
+  }
+  if (method === 'replace') {
+    if (href === currentAddress()) return
+    window.history.replaceState(window.history.state, '', href)
+  } else {
+    window.history.pushState(method === 'push' || mode !== readMode() ? { riftOpener: true } : null, '', href)
+  }
+  window.dispatchEvent(new Event(method === 'navigate' ? 'routevisit' : 'addresschange'))
+}
+
+export function finishLogin() {
+  window.location.replace(loginDestination(window.location.search))
+}
+
+export function installNavigation() {
+  if (window.location.pathname === '/') writeAddress(routes.rankings + window.location.search, 'replace')
+  const onClick = (event: MouseEvent) => {
+    if (event.defaultPrevented || event.button || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return
+    const a = event.target instanceof Element ? event.target.closest('a') : null
+    if (!a || a.target || a.hasAttribute('download') || a.origin !== window.location.origin || a.hash) return
+    if (!modeForPath(a.pathname) || isCoachPath(a.pathname) !== isCoachPath(currentPath())) return
+    event.preventDefault()
+    const href = a.pathname + a.search
+    if (href !== currentAddress()) writeAddress(href, 'navigate')
+  }
+  document.addEventListener('click', onClick)
+  return () => document.removeEventListener('click', onClick)
+}
+
+export function useQuerySync(route: AppMode, params: Record<string, string | undefined>) {
   const serialized = JSON.stringify(Object.entries(params).map(([key, value]) => [key, value ?? '']))
-
   useEffect(() => {
-    if (typeof window === 'undefined') return
-    const [currentRoute] = window.location.hash.slice(1).split('?', 2)
-    if (currentRoute !== route) return
-
-    const query = currentHashQuery()
+    if (readMode() !== route) return
+    const query = currentQuery()
     for (const [key, value] of JSON.parse(serialized) as Array<[string, string]>) {
       if (value) query.set(key, value)
       else query.delete(key)
     }
-
-    const queryString = query.toString()
-    const next = queryString ? `#${route}?${queryString}` : `#${route}`
-    if (window.location.hash !== next) writeNavigationHash(next, 'replace')
+    writeAddress(routeHref(route, query), 'replace')
   }, [route, serialized])
 }
 
-export function readModeFromHash(): AppMode {
-  return typeof window === 'undefined'
-    ? 'rankings'
-    : initialModeFromLocation(window.location.hash, window.location.pathname)
+export function replaceScope(mode: AppMode, scope: string) {
+  if (typeof window !== 'undefined' && readMode() === mode) writeAddress(scopedHref(mode, scope, currentQuery()), 'replace')
 }
 
-export function readScopeFromHash() {
-  if (typeof window === 'undefined') return undefined
-  const query = window.location.hash.slice(1).split('?', 2)[1] ?? window.location.search.slice(1)
-  if (!query) return undefined
-  const scope = new URLSearchParams(query).get('scope')
-  return isKnownScope(scope) ? scope : undefined
+export function scopedHref(mode: AppMode, scope: string, query = new URLSearchParams()) {
+  const next = new URLSearchParams(query)
+  next.set('scope', mode === 'profiles' ? profileScope(scope) : scope)
+  return routeHref(mode, next)
 }
 
-export function readTournamentFilterFromHash(query = currentHashQuery()) {
-  return (hashParam('tournament', query) as TournamentFilterValue | undefined) ?? 'All'
-}
-
-export function replaceHashForModeAndScope(mode: AppMode, scope: string) {
-  if (typeof window === 'undefined' || readModeFromHash() !== mode) return
-  const nextHash = hashForModeAndScope(mode, scope, window.location.hash.slice(1))
-  if (window.location.hash === nextHash) return
-  writeNavigationHash(nextHash, 'replace')
-}
-
-export function hashForModeAndScope(mode: AppMode, scope: string, currentHash = '') {
-  const query = new URLSearchParams(currentHash.split('?', 2)[1] ?? '')
-  query.set('scope', mode === 'profiles' ? profileScope(scope) : scope)
-  const queryString = query.toString()
-  return `#${mode}${queryString ? `?${queryString}` : ''}`
+export function addressWithParam(key: string, value: string | null) {
+  const query = currentQuery()
+  if (value === null) query.delete(key)
+  else query.set(key, value)
+  return routeHref(readMode(), query)
 }
 
 export function profileScope(value: string | null | undefined): StyleScope {
@@ -106,15 +141,6 @@ export function isKnownScope(value: string | null): value is string {
   return value === 'all' || Boolean(value?.startsWith('event:')) || /^season:\d{4}(?::(?:checkpoint:)?[A-Za-z0-9_-]+)?$/.test(value ?? '')
 }
 
-
-export function writeNavigationHash(hash: string, method: 'navigate' | 'push' | 'replace') {
-  if (method === 'navigate') window.location.hash = hash
-  else if (method === 'push') window.history.pushState({ riftOpener: true }, '', hash)
-  else window.history.replaceState(window.history.state, '', hash)
-  if (method !== 'navigate') window.dispatchEvent(new Event('navigationchange'))
-}
-
-/** Native links (including the Coach search) also open details, without calling pushState. */
 export function backToOpener({ preserveBoardFilters = false } = {}): boolean {
   if (!window.history.state?.riftOpener) {
     const navigation = window.navigation
@@ -123,19 +149,10 @@ export function backToOpener({ preserveBoardFilters = false } = {}): boolean {
     const previous = navigation.entries()[index - 1]?.url
     if (!previous) return false
     const url = new URL(previous)
-    if (url.origin !== window.location.origin || !/^\/(?:champions|methodology|profile)?\/?$/.test(url.pathname)) return false
+    if (url.origin !== window.location.origin || !modeForPath(url.pathname)) return false
     // A linked rankings board owns the filters in its URL, even if another board preceded it.
-    if (preserveBoardFilters && initialModeFromLocation(url.hash, url.pathname) === readModeFromHash()) return false
+    if (preserveBoardFilters && modeForPath(url.pathname) === readMode()) return false
   }
   window.history.back()
   return true
-}
-
-export function hashWithParam(key: string, value: string | null) {
-  const [route] = window.location.hash.slice(1).split('?', 2)
-  const query = currentHashQuery()
-  if (value === null) query.delete(key)
-  else query.set(key, value)
-  const queryString = query.toString()
-  return `#${route}${queryString ? `?${queryString}` : ''}`
 }

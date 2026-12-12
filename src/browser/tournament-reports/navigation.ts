@@ -1,23 +1,10 @@
 import { reportEditionPattern } from '../../shared/competition.ts'
 import { useSyncExternalStore } from 'react'
-import { currentHashQuery, writeNavigationHash } from '../navigation'
-
-function subscribe(listener: () => void) {
-  window.addEventListener('hashchange', listener)
-  window.addEventListener('popstate', listener)
-  return () => {
-    window.removeEventListener('hashchange', listener)
-    window.removeEventListener('popstate', listener)
-  }
-}
+import { currentQuery, currentSearch, routeHref, subscribeToVisits, writeAddress } from '../navigation'
 
 export function useTournamentReportAddress() {
-  const hash = useSyncExternalStore(
-    subscribe,
-    () => window.location.hash,
-    () => '',
-  )
-  return new URLSearchParams(hash.slice(1).split('?', 2)[1] ?? '')
+  const search = useSyncExternalStore(subscribeToVisits, currentSearch, () => '')
+  return new URLSearchParams(search)
 }
 
 export type TournamentTab = 'bracket' | 'schedule' | 'swiss' | 'postmortem' | 'checkpoints'
@@ -37,7 +24,7 @@ export function tournamentTabAddress(
     const next = new URLSearchParams({ view: 'checkpoints' })
     const scope = query.get('scope')
     if (scope) next.set('scope', scope)
-    return `#tournaments?${next}`
+    return routeHref('tournaments', next)
   }
   const crossing = (tab === 'postmortem') !== (from === 'postmortem')
   const next = crossing ? new URLSearchParams() : new URLSearchParams(query)
@@ -59,7 +46,7 @@ export function tournamentTabAddress(
   if (tab !== 'checkpoints') next.delete('compareScope')
   if (tab === 'bracket') next.delete('view')
   else next.set('view', tab)
-  return `#${tab === 'schedule' ? 'matches' : 'tournaments'}${next.size ? `?${next}` : ''}`
+  return routeHref(tab === 'schedule' ? 'matches' : 'tournaments', next)
 }
 
 export function selectTournamentReport(selection: {
@@ -68,7 +55,7 @@ export function selectTournamentReport(selection: {
   player?: string
   changeEdition?: boolean
 }) {
-  const query = currentHashQuery()
+  const query = currentQuery()
   if (selection.changeEdition) {
     query.delete('edition')
     query.delete('scheduleEvent')
@@ -79,6 +66,5 @@ export function selectTournamentReport(selection: {
     if (selection[key]) query.set(key, selection[key])
     else query.delete(key)
   }
-  writeNavigationHash(`#tournaments?${query}`, 'push')
-  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  writeAddress(routeHref('tournaments', query), 'navigate')
 }

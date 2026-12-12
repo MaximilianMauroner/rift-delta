@@ -27,7 +27,7 @@ test('a missing Players stylesheet reloads the addressed page once and falls bac
   try {
     const address = server.httpServer?.address()
     assert.ok(address && typeof address !== 'string')
-    const base = `http://127.0.0.1:${address.port}/`
+    const base = `http://127.0.0.1:${address.port}`
     browser = await chromium.launch(existsSync(chromium.executablePath()) ? { headless: true } : { headless: true, channel: 'chrome' })
     for (const persistent of [false, true]) {
       const page = await browser.newPage()
@@ -45,7 +45,7 @@ test('a missing Players stylesheet reloads the addressed page once and falls bac
         }
       })
       if (persistent) {
-        const url = `${base}#players?scope=all&player=Chovy`
+        const url = `${base}/pro/players?scope=all&player=Chovy`
         const retryCss = page.waitForResponse((response) => failures === 2 && /PlayersView-.*\.css$/.test(response.url()) && response.status() === 404)
         await page.goto(url, { waitUntil: 'commit' })
         await retryCss
@@ -53,7 +53,7 @@ test('a missing Players stylesheet reloads the addressed page once and falls bac
         assert.equal(failures, 2)
         assert.equal(page.url(), url)
       } else {
-        await page.goto(`${base}#rankings?scope=all`)
+        await page.goto(`${base}/pro/rankings?scope=all`)
         const players = page.getByRole('navigation', { name: 'Primary', exact: true }).getByRole('link', { name: 'Players', exact: true })
         const href = await players.getAttribute('href')
         const failedCss = page.waitForResponse((response) => /PlayersView-.*\.css$/.test(response.url()) && response.status() === 404)
