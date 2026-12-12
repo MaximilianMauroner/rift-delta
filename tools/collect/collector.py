@@ -621,6 +621,7 @@ class Collector:
         self.state["matchesArchived"] = len(self.known)
         self.apex: dict[str, dict[str, Any]] = {}
         self.exhausted: dict[str, float] = {}
+        self.forward_turn = False
         self.archived_this_run = 0
         self.since_offload = 0
         self.last_save = 0.0
@@ -858,11 +859,14 @@ class Collector:
         """Do one unit of work in priority order. Returns False when there is nothing to do now."""
         now_ms = int(time.time() * 1000)
         due = self.due_seed_index(now_ms)
-        if due is not None:
+        forward = next_pending_index(self.state["pending"], self.strata_stats(), sampling.FORWARD)
+        # Alternate when both queues have work, even if a request fails.
+        if due is not None and (forward is None or not self.forward_turn):
+            self.forward_turn = True
             self.check_seed(due)
             return True
-        forward = next_pending_index(self.state["pending"], self.strata_stats(), sampling.FORWARD)
         if forward is not None:
+            self.forward_turn = False
             self.fetch_pending(forward)
             return True
         retro_queued = sum(1 for item in self.state["pending"] if item_regime(item) == sampling.RETROSPECTIVE)
@@ -1094,10 +1098,12 @@ def pause_for_key_expiry(config: Config, state: dict[str, Any], err: Exception, 
 
 def summarize(archive: Archive, state: dict[str, Any]) -> dict[str, Any]:
     by_tier: dict[str, dict[str, int]] = {tier: {} for tier in sampling.TIERS}
+    last_archived_at = None
     for path in sorted(archive.samples.glob("*.jsonl")):
         for line in path.read_text(encoding="utf-8").splitlines():
             row = json.loads(line)
             if row.get("kind") == "archive":
+                last_archived_at = row["archivedAt"]
                 bump(by_tier[row["tier"]], row["regime"])
     seeds = collections.Counter(seed["tier"] for seed in state["seeds"])
     return {
@@ -1105,6 +1111,8 @@ def summarize(archive: Archive, state: dict[str, Any]) -> dict[str, Any]:
         "status": state["status"],
         "matchesArchived": state["matchesArchived"],
         "matchesByTier": by_tier,
+        "lastArchivedAt": last_archived_at,
+        "startedAt": state["startedAt"],
         "pagesFetchedByTier": {
             tier: sum(int(v["pagesFetched"]) for k, v in state["strata"].items() if STRATA_BY_KEY[k].tier == tier)
             for tier in sampling.TIERS

@@ -11,6 +11,7 @@ import tempfile
 import time
 import unittest
 import urllib.parse
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -443,6 +444,27 @@ class CollectorFlow(unittest.TestCase):
                                         run.known, state["pending"], "t")
             self.assertEqual(state["pending"], [])
             self.assertEqual(fetched, 4)
+
+    def test_due_checks_and_forward_downloads_take_turns(self):
+        riot = FakeRiot({"NA1_one": 2000, "NA1_two": 3000})
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(pathlib.Path(tmp), forward_checks_ms=(HOUR, 4 * HOUR, 25 * HOUR), retro_per_seed=0)
+            state = collector.new_state(config)
+            client = collector.RiotClient("k", riot, limits=((1000, 1.0),))
+            archive = collector.Archive(config)
+            run = collector.Collector(config, client, archive, state, random.Random(0))
+            run.enroll()
+            with patch("time.time", return_value=time.time() + 26 * 3600):
+                run.step()
+                self.assertEqual(len(state["pending"]), 2)
+                run.step()
+                self.assertEqual(state["matchesArchived"], 1)
+                run.step()
+            self.assertEqual(len(state["seeds"][0]["checksAtMs"]), 1)
+            self.assertEqual(state["matchesArchived"], 1)
+            self.assertEqual(state["rediscoveries"], 1)
+            rows = [json.loads(line) for path in archive.samples.glob("*.jsonl") for line in path.read_text().splitlines()]
+            self.assertEqual(collector.summarize(archive, state)["lastArchivedAt"], rows[0]["archivedAt"])
 
     def test_a_403_on_a_due_seed_drops_that_check(self):
         riot = FakeRiot({})
