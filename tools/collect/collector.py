@@ -293,7 +293,7 @@ class RiotClient:
         self.blocked_until: dict[str, float] = {}
         self.requests: collections.Counter[str] = collections.Counter()
         self.rate_limited: collections.Counter[str] = collections.Counter()
-        self.forbidden_streak = 0
+        self.forbidden: set[str] = set()
 
     def _acquire(self, host: str) -> None:
         if host in self.shared:
@@ -350,15 +350,15 @@ class RiotClient:
             status, response_headers, body = self.transport(url, headers)
             received_at = utc_iso()
             if 200 <= status < 300:
-                self.forbidden_streak = 0
+                self.forbidden.clear()
                 return json.loads(body.decode("utf-8")), received_at
             if status == 401:
                 raise KeyExpiredError(f"Riot API returned HTTP 401 (API key expired or invalid) for {redact_url(url)}")
             if status == 403:
-                # A revoked key fails every request; one 403 on a working key is that request's problem.
-                self.forbidden_streak += 1
-                if self.forbidden_streak >= FORBIDDEN_STREAK_LIMIT:
-                    raise KeyExpiredError(f"Riot API returned HTTP 403 {self.forbidden_streak} times in a row "
+                # A revoked key fails every resource; repeated 403s on one resource are that resource's problem.
+                self.forbidden.add(redact_url(url))
+                if len(self.forbidden) >= FORBIDDEN_STREAK_LIMIT:
+                    raise KeyExpiredError(f"Riot API returned HTTP 403 for {len(self.forbidden)} resources in a row "
                                           f"(API key expired or invalid), last for {redact_url(url)}")
                 raise RiotHTTPError(status, url, body)
             if status == 404:
@@ -799,12 +799,19 @@ class Collector:
 
     def check_seed(self, index: int) -> None:
         seed = self.state["seeds"][index]
-        found = self.poll_seed(seed, Window.from_json(seed["forward"]), 100)
-        seed["forwardFound"] += found
+        forbidden = None
+        try:
+            seed["forwardFound"] += self.poll_seed(seed, Window.from_json(seed["forward"]), 100)
+        except RiotHTTPError as err:
+            if err.status != 403:
+                raise
+            forbidden = err  # Riot refuses this player's match list. Drop the check, or it stays due and repeats.
         seed["checksAtMs"].pop(0)
         if not seed["checksAtMs"]:
             self.state["seeds"].pop(index)
             bump(self.strata_stats()[seed["stratum"]], "seedsPolled")
+        if forbidden is not None:
+            raise forbidden
 
     # -- matches
 

@@ -285,12 +285,22 @@ class Http(unittest.TestCase):
         limit = collector.FORBIDDEN_STREAK_LIMIT
         transport, calls = scripted([(403, {}, {})] * limit)
         client = collector.RiotClient("k", transport, FakeClock(), lambda s: None)
-        for _ in range(limit - 1):
+        for index in range(limit - 1):
             with self.assertRaises(collector.RiotHTTPError):
-                client.get("https://na1.api.riotgames.com/x")
-        with self.assertRaisesRegex(collector.KeyExpiredError, f"403 {limit} times in a row"):
-            client.get("https://na1.api.riotgames.com/x")
+                client.get(f"https://na1.api.riotgames.com/x{index}")
+        with self.assertRaisesRegex(collector.KeyExpiredError, f"403 for {limit} resources in a row"):
+            client.get("https://na1.api.riotgames.com/last")
         self.assertEqual(len(calls), limit)
+
+    def test_repeated_403s_on_one_resource_never_raise_key_expired(self):
+        attempts = collector.FORBIDDEN_STREAK_LIMIT + 2
+        transport, calls = scripted([(403, {}, {})] * attempts)
+        client = collector.RiotClient("k", transport, FakeClock(), lambda s: None)
+        for start in range(attempts):
+            with self.assertRaises(collector.RiotHTTPError) as raised:
+                client.get(f"https://americas.api.riotgames.com/ids?start={start}")
+            self.assertNotIsInstance(raised.exception, collector.KeyExpiredError)
+        self.assertEqual(len(calls), attempts)
 
     def test_404_returns_none_and_400_raises(self):
         transport, _ = scripted([(404, {}, {}), (400, {}, {})])
@@ -433,6 +443,28 @@ class CollectorFlow(unittest.TestCase):
                                         run.known, state["pending"], "t")
             self.assertEqual(state["pending"], [])
             self.assertEqual(fetched, 4)
+
+    def test_a_403_on_a_due_seed_drops_that_check(self):
+        riot = FakeRiot({})
+        forbid: list[bool] = []
+
+        def transport(url, headers):
+            if forbid and urllib.parse.urlsplit(url).path.endswith("/ids"):
+                return 403, {}, b"<html>blocked</html>"
+            return riot(url, headers)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(pathlib.Path(tmp))
+            state = collector.new_state(config)
+            client = collector.RiotClient("k", transport, limits=((1000, 1.0),))
+            run = collector.Collector(config, client, collector.Archive(config), state, random.Random(0))
+            run.enroll()
+            stratum = state["seeds"][0]["stratum"]
+            forbid.append(True)
+            with self.assertRaisesRegex(collector.RiotHTTPError, "HTTP 403"):
+                run.check_seed(0)
+            self.assertEqual(state["seeds"], [])
+            self.assertEqual(state["strata"][stratum]["seedsPolled"], 1)
 
 
 if __name__ == "__main__":
