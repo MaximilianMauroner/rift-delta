@@ -1,3 +1,4 @@
+import { ChampionAvatar } from '../champions/ChampionAvatar'
 import { AlertTriangle, Info } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '../../components/ui/button'
@@ -24,7 +25,7 @@ import {
   type PublishedTierRow,
 } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
-import { BlindPickCell, ChampionAvatar, WhiskerTrack, WinRateWhisker } from '../champions/ChampionVisuals'
+import { BlindPickCell, WhiskerTrack, WinRateWhisker } from '../champions/ChampionVisuals'
 import { formatInt, formatInterval, formatPct, formatPp, formatSignedPp, formatSignedPpInterval } from '../champions/format'
 import { usePoolReport } from './usePoolLookup'
 
@@ -104,7 +105,7 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
     <Panel>
       <PanelHeader
         title={`${label}: ${formatInt(role.personal.distinctGames)} games`}
-        description={`Pool: ${role.pool.length === 1 ? 'the champion' : `the ${role.pool.length} champions`} with 2 or more of your ${label.toLowerCase()} games, among those that make up 80% of them.`}
+        description={`${role.pool.length} in pool · 2+ games each`}
         actions={<span className="ch-num text-sm text-muted">Win rate {formatPct(role.personal.winRate)} · 95% CI {formatInterval(role.personal.wilson95)}</span>}
       />
       <PanelBody className="pool-role">
@@ -125,7 +126,6 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
               ))}
             </TableBody>
           </Table>
-          <p className="pool-footnote">Intervals over this few games are wide. A personal win rate says what happened in these games, not how strong a champion is for you.</p>
         </div>
 
         <div className="pool-block">
@@ -145,7 +145,6 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
               ))}
             </TableBody>
           </Table>
-          <p className="pool-footnote">Win-rate intervals allow for players who appear in many games. Blind-pick risk is how much a champion&rsquo;s lane results depend on the opponent: the spread of its true lane-matchup results over the opponents it faced, shrunk toward its role&rsquo;s typical spread, with the 95% interval. Unresolved means too few opponents have enough games.{laneSpread && !laneSpread.separatesChampions ? ` In ${label} the data cannot yet separate champions (typical spread ${formatPp(laneSpread.faced.typical)}), so each value is marked not yet separable.` : ''}</p>
         </div>
 
         {role.evidence === null ? (
@@ -154,7 +153,7 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
           <>
             <div className="pool-block">
               <h3 className="pool-block-title"><Badge variant="event">Population</Badge>Common {label.toLowerCase()} opponents</h3>
-              <p className="pool-footnote">The {role.commonOpponents.length} most-picked {label.toLowerCase()} champions in the population. Each result is the win rate against the expected rate, shrunk toward zero for small samples, with its 95% interval. Covered means the data show that a pool champion is at most {formatPp(report.population.coverage.margin, 0)} behind against this opponent: its whole 95% interval sits above −{formatPp(report.population.coverage.margin, 0)}, and that pair&rsquo;s own games carry at least {formatPct(report.population.coverage.minDataWeight, 0)} of the estimate, so the verdict does not rest on the role average. This build sets that share so that a pair that is really {formatPp(report.population.coverage.counter, 0)} behind is called covered less than {formatPct(report.population.coverage.maxFalseCoverRate, 0)} of the time. Unclear means the pool has ≥{report.population.minCellGames} population games against it, but they are too few or too spread to show that. An unclear card leads with the best pool answer&rsquo;s estimate and interval; &ldquo;leans good&rdquo; or &ldquo;leans bad&rdquo; only says which side of zero that estimate is on, and is not a verdict. Behind means every such pool champion is clearly below the expected rate. Choose Find answers on an opponent you struggle against to list candidates for it.</p>
+              <p className="pool-footnote">Top {role.commonOpponents.length} by pick rate</p>
               <ul className="pool-opponents">
                 {role.commonOpponents.map((opponent) => (
                   <OpponentCard key={opponent.championId} opponent={opponent} champion={champion} patch={patch} minCellGames={report.population.minCellGames} stated={stated.has(opponent.championId)} onToggleStated={() => onToggleStated(opponent.championId)} />
@@ -167,7 +166,6 @@ function RoleSection({ role, report, laneSpread, champion, patch, loadingEvidenc
                 <p className="text-sm text-muted">{noGapText(role, label.toLowerCase())}</p>
               ) : (
                 <>
-                  <p className="pool-footnote">For each opponent you chose, or that your pool is behind against or has too few games against, the {label.toLowerCase()} champions outside your pool whose shrunken result against it is above zero, with ≥{report.population.minCellGames} population games. They are sorted by that shrunken result, highest first. A positive estimate is not proof: most of these intervals still include zero. These are associations in sampled games, not effects of picking the champion.</p>
                   <div className="pool-gaps">
                     {role.gaps.map((gap) => <GapCard key={gap.opponentChampionId} gap={gap} champion={champion} patch={patch} separable={laneSpread?.separatesChampions ?? false} />)}
                   </div>
@@ -341,8 +339,8 @@ const STATUS_LABEL = { covered: 'Covered', unclear: 'Unclear', behind: 'Pool beh
 function noGapText(role: RolePoolReport, label: string): string {
   const covered = role.commonOpponents.filter((opponent) => opponent.status === 'covered').length
   const unclear = role.commonOpponents.length - covered
-  if (unclear === 0) return `The data show that your pool holds up against every common ${label} opponent listed above. Choose Find answers on an opponent to list candidates for it.`
-  return `No opponent above is a clear gap: your pool is covered against ${covered} of ${role.commonOpponents.length}, and against the other ${unclear} the data cannot yet tell. Choose Find answers on an opponent to list candidates for it.`
+  if (unclear === 0) return `All common ${label} opponents covered.`
+  return `${covered} covered · ${unclear} uncertain`
 }
 
 const EVIDENCE_LABEL = { above: 'clearly ahead', below: 'clearly behind', unclear: 'interval spans zero' } as const

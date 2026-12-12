@@ -1,6 +1,7 @@
-import { handleDpsRequest } from './scripts/dps/http'
+import { handleDpsRequest, isPrivateDataPath, SOLOQ_PAGE_PATHS } from './scripts/dps/http'
 import { createPoolLookupHandler } from './scripts/pool/http'
 import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
@@ -16,7 +17,7 @@ import { createTournamentFeedService } from './scripts/leaguepedia-tournament-fe
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [dpsApiPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
+  plugins: [dpsApiPlugin(), scalingPreviewPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
   // Each browser journey adds its own fixture plugin, and plugin names change the dependency
   // optimizer hash. Journeys run in parallel, so each test process needs its own optimizer cache.
   cacheDir: process.env.RIFT_TEST_VITE_CACHE_ROOT ? join(process.env.RIFT_TEST_VITE_CACHE_ROOT, String(process.pid)) : undefined,
@@ -30,6 +31,26 @@ export default defineConfig({
     },
   },
 })
+
+// Keep aggregate previews outside the public directory and production build.
+function scalingPreviewPlugin(): Plugin {
+  const strengthPath = (root: string) => join(root, '.agents/artifacts/models/coach-strength/current.json')
+  return {
+    name: 'scaling-preview',
+    apply: (config, env) => env.command === 'serve' && env.mode === 'development' && existsSync(strengthPath(config.root ?? process.cwd())),
+    config: () => ({ define: { 'import.meta.env.VITE_STRENGTH_PREVIEW': 'true' } }),
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        if (request.url !== '/data/game-state/euw1-16.23/preview-strength.json') return next()
+        void readFile(strengthPath(server.config.root)).then(body => {
+          response.setHeader('content-type', 'application/json')
+          response.setHeader('cache-control', 'private, no-store')
+          response.end(body)
+        }, next)
+      })
+    },
+  }
+}
 
 function rankingManifestPreloadPlugin(): Plugin {
   let dataUrl = '/data/ranking-summary.json'
@@ -119,7 +140,22 @@ function dpsApiPlugin(): Plugin {
   return {
     name: 'dps-api',
     configureServer(server) {
+      const development = server.config.mode === 'development' && !server.config.isProduction
       server.middlewares.use((request, response, next) => {
+        if (development) {
+          const url = new URL(request.url ?? '/', 'http://localhost')
+          const page = url.pathname.replace(/\/$/, '')
+          if (page === '/login') {
+            const target = url.searchParams.get('next') ?? ''
+            response.writeHead(302, { location: SOLOQ_PAGE_PATHS.has(target) ? target : '/champions' })
+            response.end()
+            return
+          }
+          if (SOLOQ_PAGE_PATHS.has(page) || isPrivateDataPath(url.pathname)) {
+            response.setHeader('cache-control', 'private, no-store')
+            return next()
+          }
+        }
         void handleDpsRequest(request, response).then((handled) => { if (!handled) next() }, next)
       })
     },

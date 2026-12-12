@@ -70,7 +70,6 @@
   background: var(--text);
 }
 
-.pool-progress-note,
 .pool-footnote {
   max-width: 96ch;
   margin: 0;
@@ -444,3 +443,10 @@
     white-space: normal;
   }
 }
+
+.pool-saved { display: grid; gap: 6px; margin: 0; padding: 0; }
+.pool-saved:not(:empty) { margin-top: 20px; }
+.pool-saved li { display: flex; padding: 4px 8px; border-radius: 12px; background: var(--raised); align-items: center; }
+.pool-saved li > button:first-child { flex: 1; text-align: left; padding: 8px; overflow-wrap: anywhere; }
+.pool-saved li > button:first-child:hover { color: var(--curve); }
+.pool-saved small { margin-left: 8px; color: var(--muted); }

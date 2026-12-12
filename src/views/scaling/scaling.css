@@ -7,6 +7,18 @@
   padding: 8px var(--page-x);
 }
 
+.scaling-scope {
+  flex-wrap: wrap;
+  white-space: normal;
+  row-gap: 4px;
+}
+.scaling-scope :is(.plate, .scope-note) {
+  font-size: 12px;
+  min-height: 28px;
+  text-transform: none;
+  white-space: normal;
+  flex-shrink: 1;
+}
 .scaling-scope select {
   width: auto;
   margin-left: auto;
@@ -209,121 +221,6 @@
   margin-bottom: 8px;
 }
 
-.scaling-champion-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-}
-
-@media (min-width: 960px) {
-  .scaling-champion-grid {
-    grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
-    gap: 28px;
-  }
-}
-
-.scaling-champion-picker {
-  display: grid;
-  align-content: start;
-  gap: 8px;
-  min-width: 0;
-}
-
-/* Six role tabs share the picker's width. */
-.scaling-champion-picker [role="group"] button {
-  flex: 1 1 auto;
-  padding-inline: 6px;
-}
-
-.scaling-picker-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-}
-
-.scaling-picker-row select {
-  min-width: 0;
-}
-
-.scaling-list-head,
-.scaling-champion-list button {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 56px 76px;
-  align-items: center;
-  gap: 8px;
-}
-
-.scaling-list-head {
-  margin: 4px 0 0;
-  padding: 0 10px;
-  color: var(--muted);
-  font-size: var(--type-xs);
-}
-
-.scaling-list-head span:not(:first-child),
-.scaling-champion-list button span:not(:first-child) {
-  text-align: right;
-}
-
-.scaling-champion-list {
-  /* Positioned, so screen-reader-only text scrolls with its row. */
-  position: relative;
-  max-height: 520px;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-  overscroll-behavior: contain;
-  scrollbar-color: var(--line) transparent;
-  scrollbar-width: thin;
-}
-
-.scaling-champion-list li + li {
-  border-top: 2px solid var(--surface);
-}
-
-.scaling-champion-list button {
-  width: 100%;
-  min-height: 36px;
-  padding: 6px 10px;
-  border: 0;
-  background: var(--ground);
-  color: var(--text);
-  cursor: pointer;
-  font-size: var(--type-sm);
-  text-align: left;
-}
-
-.scaling-champion-list button:hover {
-  background: var(--raised);
-}
-
-.scaling-champion-list button:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-
-/* Gold marks the champion the reader selected. */
-.scaling-champion-list button[aria-pressed="true"] {
-  background: var(--raised);
-  box-shadow: inset 0 0 0 2px var(--focus);
-  font-weight: 700;
-}
-
-.scaling-count-low {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  color: var(--muted);
-}
-
-.scaling-champion-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .scaling-champion-detail {
   display: grid;
   align-content: start;
@@ -363,10 +260,9 @@
   font-weight: 700;
   letter-spacing: 0.05em;
   line-height: 1.2;
-  transform: skewX(-14deg);
+  border-radius: 99px;
 }
 
-/* The verdict names a direction only when the shrunk interval excludes the no-scaling reference. */
 .scaling-verdict {
   flex-basis: 100%;
   max-width: 68ch;
@@ -381,16 +277,16 @@
 }
 
 .scaling-verdict[data-clear="up"] b,
-.scaling-list-shape[data-clear="up"] {
+.scale-row strong[data-clear="up"] {
   color: var(--own);
 }
 
 .scaling-verdict[data-clear="down"] b,
-.scaling-list-shape[data-clear="down"] {
+.scale-row strong[data-clear="down"] {
   color: var(--other);
 }
 
-.scaling-list-shape[data-clear] {
+.scale-row strong[data-clear] {
   font-weight: 700;
 }
 
@@ -502,14 +398,6 @@
 @media (max-width: 639px) {
   .scaling-page {
     gap: 32px;
-  }
-
-  .scaling-champion-list {
-    max-height: 264px;
-  }
-
-  .scaling-champion-list button {
-    min-height: 44px;
   }
 
   .scaling-scope select {

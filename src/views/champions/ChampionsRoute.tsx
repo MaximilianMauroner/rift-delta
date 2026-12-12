@@ -3,19 +3,18 @@ import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { navigateChampions, readChampionsRouteState, type ChampionsRouteState } from '../../browser/champions/navigation'
 import { useChampionDetail, useChampionsIndex } from '../../browser/champions/useChampionsData'
-import { readModeFromHash, readScopeFromHash } from '../../browser/navigation'
+import { backToOpener, readModeFromHash, readScopeFromHash } from '../../browser/navigation'
 import { HeadToHeadSkeleton, SectionHead, StatePlate } from '../../components/matchday'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { Button } from '../../components/ui/button'
-import { RIOT_PROJECT_NOTICE } from '../../data/legal'
 import { ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
 import { ROLES, type Role } from '../../domains/champions/types'
 import { currentSeasonScope } from '../../domains/rankings/read'
-import { ChampionTabs } from '../champions/ChampionTabs'
-import { AppNavigation, ModeHeader, SkipLink } from '../AppShell'
+import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
 import { ChampionDetailView } from './ChampionDetailView'
-import { CohortBanner, CohortScope } from './CohortBanner'
+import { CohortScope } from './CohortScope'
 import { formatInt } from './format'
+import { BlindPicks } from './BlindPicks'
 import { RoleTierTable } from './RoleTierTable'
 import './champions.css'
 
@@ -24,13 +23,13 @@ function ChampionsContent({
   routeState,
   onSelectRole,
   onSelectChampion,
-  onBackToTable,
+  onBack,
 }: {
   index: PublishedChampionsIndex
   routeState: ChampionsRouteState
   onSelectRole: (role: Role) => void
   onSelectChampion: (role: Role, championId: number) => void
-  onBackToTable: (role: Role) => void
+  onBack: (role: Role) => void
 }) {
   const { state: detailState, retry } = useChampionDetail(index, routeState.championId)
   const championId = routeState.championId
@@ -68,8 +67,18 @@ function ChampionsContent({
   return (
     <>
       <CohortScope meta={index.meta} end={roleTabs} />
-      <ModeHeader mode="champions" />
-      {championId === null ? (
+      {championId === null && (
+        <div className="ch-view" role="group" aria-label="Champion view">
+          <h1>Champion stats</h1>
+          <div>
+            <Button variant="tab" aria-pressed={!routeState.blind} onClick={() => navigateChampions({ role: routeState.role })}>All stats</Button>
+            <Button variant="tab" aria-pressed={Boolean(routeState.blind)} onClick={() => navigateChampions({ role: routeState.role, blind: true })}>Blind picks</Button>
+          </div>
+        </div>
+      )}
+      {championId === null && routeState.blind ? (
+        <BlindPicks key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+      ) : championId === null ? (
         <TooltipProvider>
           <RoleTierTable index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
         </TooltipProvider>
@@ -81,7 +90,7 @@ function ChampionsContent({
           detail={detailState.data}
           role={routeState.role}
           onSelectChampion={onSelectChampion}
-          onBack={() => onBackToTable(routeState.role)}
+          onBack={() => onBack(routeState.role)}
         />
       ) : (
         <div className="ch-body">
@@ -96,8 +105,8 @@ function ChampionsContent({
                     Retry
                   </Button>
                 ) : null}
-                <Button type="button" variant={detailState.status === 'error' ? 'outline' : 'default'} onClick={() => onBackToTable(routeState.role)}>
-                  Back to tier table
+                <Button type="button" variant={detailState.status === 'error' ? 'outline' : 'default'} onClick={() => onBack(routeState.role)}>
+                  Back
                 </Button>
               </>
             }
@@ -108,9 +117,6 @@ function ChampionsContent({
           </StatePlate>
         </div>
       )}
-      <div className="ch-body">
-        <CohortBanner meta={index.meta} />
-      </div>
     </>
   )
 }
@@ -181,19 +187,17 @@ export function ChampionsRoute() {
   }, [])
 
   function selectRole(role: Role) {
-    setRouteState({ role, championId: null })
-    navigateChampions({ role, championId: null }, 'push')
+    navigateChampions({ role, championId: null, blind: routeState.blind }, 'push')
   }
 
   function selectChampion(role: Role, championId: number) {
     setRouteState({ role, championId })
-    navigateChampions({ role, championId }, 'push')
+    navigateChampions({ role, championId }, championId === routeState.championId ? 'replace' : 'push')
     window.scrollTo({ top: 0, behavior: 'auto' })
   }
 
-  function backToTable(role: Role) {
-    setRouteState({ role, championId: null })
-    navigateChampions({ role, championId: null }, 'push')
+  function goBack(role: Role) {
+    if (!backToOpener()) navigateChampions({ role, championId: null }, 'replace')
   }
 
   return (
@@ -201,7 +205,6 @@ export function ChampionsRoute() {
       <SkipLink />
       <AppNavigation mode="champions" scope={scope} />
       <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-        <ChampionTabs />
         <RouteErrorBoundary>
           {indexState.status === 'loading' ? (
             <>
@@ -241,11 +244,11 @@ export function ChampionsRoute() {
               routeState={routeState}
               onSelectRole={selectRole}
               onSelectChampion={selectChampion}
-              onBackToTable={backToTable}
+              onBack={goBack}
             />
           )}
         </RouteErrorBoundary>
-        <footer className="px-[var(--page-x)] pt-6 text-xs text-muted">{RIOT_PROJECT_NOTICE}</footer>
+        <LegalFooter />
       </main>
     </div>
   )

@@ -22,7 +22,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
       <PanelHeader
         titleId="scaling-model-title"
         title="Win-probability model"
-        description={`${modelLabel(card.selected)} on ${card.featureCount} game-state features at each minute, including who is dead and who holds the Baron or Elder buff. Scored on the newest ${count(test.matches)} matches (${dateSpan(test.firstGameCreation, test.lastGameCreation)}), which it never trained on.`}
+        description={`${modelLabel(card.selected)} · ${card.featureCount} features · ${count(test.matches)} matches · ${dateSpan(test.firstGameCreation, test.lastGameCreation)}`}
         actions={<Badge variant="secondary">Held-out test, reused</Badge>}
       />
       <PanelBody className="scaling-model-grid">
@@ -36,9 +36,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
           </figcaption>
           <ReliabilityChart selected={selected} baseline={baseline} selectedLabel={modelLabel(card.selected)} />
           <p className="scaling-note">
-            Each dot groups test frames by predicted blue win probability (10-point bins); every minute frame counts
-            once. Whiskers are 95% match-clustered bootstrap intervals. Dots on the diagonal mean the predictions are
-            calibrated.
+            10 pp bins · 95% intervals by match
           </p>
           <TableView summary="Reliability values">
             <Table aria-label="Reliability bins">
@@ -114,7 +112,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
               Lower is better for all three measures.
             </p>
           ) : null}
-          {card.benchmark ? <BenchmarkLine benchmark={card.benchmark} /> : null}
+          {card.benchmark && <TableView summary="Benchmark results"><BenchmarkLine benchmark={card.benchmark} /></TableView>}
           <BucketTable title="Calibration error by minute" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byMinute} label={(bucket) => `${bucket} min`} />
           <BucketTable title="Calibration error by team gold difference" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byGoldDiff} label={goldBucketLabel} />
           <SideTable candidate={selected} clamp={card.calibratorClamp} />
@@ -122,6 +120,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
         </div>
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
+        <details><summary>Training and calibration</summary>
         <p>
           Splits run forward in time and keep each match whole: {count(card.splits.train.matches)} matches train the model, the next {count(card.splits.earlyStop.matches)} stop training and pick the model, the next {count(card.splits.calibrate.matches)} calibrate the comparison methods, and the newest {count(test.matches)} test everything. This model's calibrator is fit on out-of-fold predictions for all {count(card.splits.train.matches + card.splits.earlyStop.matches + card.splits.calibrate.matches)} matches before the test split: each fifth of them is scored by a copy of the model trained without it. Every minute frame counts once, so longer games contribute more frames.
         </p>
@@ -132,6 +131,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
         <p>
           Blue and red predictions always add up to 100% (largest deviation {selected.maxAntisymmetryError.toExponential(1)}), but the model keeps a side term, so an even game is not forced to 50%. The {modelCard.crossFit.folds}-fold cross-fitted version used by the sections below has log loss {decimal(modelCard.crossFit.overall.logLoss)} and ECE {decimal(modelCard.crossFit.overall.ece)}.
         </p>
+        </details>
       </PanelFooter>
     </Panel>
   )
@@ -259,10 +259,10 @@ function SideTable({ candidate, clamp }: { candidate: ModelCandidate; clamp: Gam
           ))}
         </TableBody>
       </Table>
-      <p className="scaling-note">
-        Blue's win probability in an otherwise even game: {even.map((point) => `${percent(point.blue)} at ${point.minute} min`).join(', ')}.
-        {' '}The side term stays at its minute-{clamp.sideMinuteMax} value after that minute, the last with {count(clamp.sideSupportMatches)} calibration matches still running.
-      </p>
+      <TableView summary="Blue side in even games">
+        <p className="scaling-note">{even.map((point) => `${percent(point.blue)} at ${point.minute} min`).join(', ')}.
+        {' '}The side term stays at its minute-{clamp.sideMinuteMax} value after that minute, the last with {count(clamp.sideSupportMatches)} calibration matches still running.</p>
+      </TableView>
     </>
   )
 }
@@ -293,10 +293,10 @@ function LateMinuteTable({ candidate, lateMatches }: { candidate: ModelCandidate
           ))}
         </TableBody>
       </Table>
-      <p className="scaling-note">
-        Slope is a logistic fit of the result on the predicted log-odds in held-out matches: 1 means calibrated, below 1 means the predictions are too sure of the favoured side, and above 1 means they are not sure enough. The interval refits the slope on matches drawn again with replacement.
-        {' '}{count(lateMatches)} matches that reached minute 40 set the late part of the calibrator. Earlier versions were tuned after these test numbers had been seen, so the 40+ row is not a clean check; a check on new matches is planned.
-      </p>
+      <TableView summary="Slope and sample limits">
+        <p className="scaling-note">Slope is a logistic fit of the result on the predicted log-odds in held-out matches: 1 means calibrated, below 1 means the predictions are too sure of the favoured side, and above 1 means they are not sure enough. The interval refits the slope on matches drawn again with replacement.
+        {' '}{count(lateMatches)} matches that reached minute 40 set the late part of the calibrator. Earlier versions were tuned after these test numbers had been seen, so the 40+ row is not a clean check; a check on new matches is planned.</p>
+      </TableView>
     </>
   )
 }

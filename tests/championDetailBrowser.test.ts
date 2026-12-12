@@ -7,17 +7,26 @@ import { demoDataset } from '../tools/champions/demo.ts'
 import { buildPublishedArtifacts } from '../tools/champions/publish.ts'
 import { startBrowserFixture } from './fixtures/browserFixture'
 
-test('champion detail rejects a mismatched shard, retries and caches only valid data', async () => {
+test('champion detail caches only valid shards and blind picks render from the index alone', async () => {
   const { index, details } = buildPublishedArtifacts({
     analysis: analyzeChampions(demoDataset), champions: {}, caveat: 'Synthetic example.',
     samplingFrame: null, minRoleGames: 2, validation: null,
   })
+  const top = index.tierRows.filter(row => row.role === 'TOP')
+  for (const [i, row] of top.entries()) {
+    row.blindPick = {
+      ...row.blindPick, status: 'estimated', includedGames: 100,
+      matchups: { typical: .5, tough: .45 + i * .01, hardestId: top[(i + 1) % top.length].championId },
+    }
+  }
   let requests = 0
+  let detailRequests = 0
   const server = await startBrowserFixture({
     name: 'champion-detail',
     configureServer({ middlewares }) {
       middlewares.use((request, response, next) => {
         const path = request.url
+        if (path?.startsWith(index.detailBaseUrl + '/')) detailRequests++
         if (path === '/data/champions/index.json') response.end(JSON.stringify(index))
         else if (path === index.detailBaseUrl + '/1.json') {
           requests++
@@ -46,11 +55,62 @@ test('champion detail rejects a mismatched shard, retries and caches only valid 
     await page.getByRole('button', { name: 'Retry', exact: true }).click()
     const detail = page.getByRole('group', { name: 'Observed roles for champion' })
     await detail.waitFor()
-    await page.goto(url.split('&')[0]!)
+    const role = details.get(1)!.roles.find(row => row.role === 'TOP')!
+    const chart = page.getByRole('region', { name: 'Results by completed game length' })
+    const buckets = chart.getByRole('button')
+    assert.equal(await buckets.count(), role.durationResults.length)
+    for (const [i, row] of role.durationResults.entries()) {
+      const bucket = buckets.nth(i)
+      await bucket.focus()
+      const rate = row.winRate === null ? '—' : (row.winRate * 100).toFixed(1) + '%'
+      assert.equal(await bucket.getAttribute('aria-pressed'), 'true')
+      assert.equal(await bucket.getAttribute('aria-label'), `${row.window}, ${rate}, ${row.distinctGames} games`)
+      assert.equal(await bucket.locator('b').count(), row.winRate === null ? 0 : 1)
+      assert.ok((await chart.locator('[aria-live]').innerText()).includes(`${row.window} · ${rate}`))
+    }
+    const back = page.getByRole('button', { name: 'Back', exact: true })
+    await back.click()
     await page.getByRole('group', { name: 'Role filter' }).waitFor()
+    assert.equal(page.url(), url.split('&')[0])
+    await page.setViewportSize({ width: 360, height: 800 })
+    const list = page.locator('.ch-table-scroll')
+    assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth))
+    await page.getByRole('button', { name: 'More stats' }).click()
+    await page.getByRole('button', { name: 'Blind-pick risk' }).click()
+    await page.getByRole('button', { name: 'More stats' }).click()
     await page.goto(url)
     await detail.waitFor()
     assert.equal(requests, 2)
+    const beforeBlind = detailRequests
+    await page.goto(url.split('&')[0] + '&view=blind')
+    await page.locator('button.blind-line').first().waitFor()
+    assert.equal(await page.locator('button.blind-line').count(), top.length)
+    assert.equal(detailRequests, beforeBlind)
+    const opener = url.split('#')[0] + '#scaling?role=JUNGLE'
+    await page.goto(opener)
+    await page.goto(url)
+    await detail.waitFor()
+    await back.click()
+    await page.waitForURL(opener)
+    await page.goto('http://127.0.0.1:' + address.port + '/profile')
+    const id = page.getByLabel('Riot ID', { exact: true })
+    const save = page.getByRole('button', { name: 'Add summoner' })
+    let lookups = 0
+    page.on('request', request => { if (request.url().includes('/api/pool/lookup')) lookups++ })
+    await id.fill('Sample')
+    await save.click()
+    await page.getByRole('alert').filter({ hasText: 'name#tag' }).waitFor()
+    await id.fill('Sample#EUW')
+    await save.click()
+    await save.click()
+    await page.reload()
+    const saved = page.getByRole('list', { name: 'Saved summoners' })
+    await saved.getByText('Sample#EUW').click()
+    assert.equal(await id.inputValue(), 'Sample#EUW')
+    assert.equal(await saved.getByRole('listitem').count(), 1)
+    await saved.getByRole('button', { name: 'Remove Sample#EUW on EUW1' }).click()
+    assert.equal(await saved.getByRole('listitem').count(), 0)
+    assert.equal(lookups, 0)
     assert.deepEqual(errors, [])
   } finally {
     await browser?.close()

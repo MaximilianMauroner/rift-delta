@@ -1,0 +1,154 @@
+import { ChevronDown } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { hashParam, useHashSync } from '../../browser/navigation'
+import { ScalingContentSkeleton } from '../../components/ui/loading'
+import type { StrengthData } from '../../browser/game-state/strength'
+import type { Resource } from '../../browser/useResource'
+import { championsHashFor } from '../../browser/champions/navigation'
+import { GAME_ROLES, ROLE_LABELS, type GameRole } from '../../domains/game-state/artifacts'
+import { championLabel, count, percent } from './format'
+import { Portrait, ScalingPlot } from './ScalingComparison'
+
+type Props = {
+  role: GameRole
+  onRoleChange: (role: GameRole) => void
+  minute: number
+  onMinute: (minute: number) => void
+}
+
+export function StrengthPreview({ state, retry, ...props }: Props & { state: Resource<StrengthData>; retry: () => void }) {
+  if (state.status === 'loading') return <div role="status" aria-busy="true"><span className="sr-only">Loading Strength</span><ScalingContentSkeleton /></div>
+  if (state.status !== 'ready') return <p role="alert">Strength is unavailable. <button onClick={retry}>Try again</button></p>
+  return <StrengthComparison {...props} data={state.data} />
+}
+
+const signed = (n: number) => Math.abs(n) < .005 ? '0.00' : (n < 0 ? '−' : '+') + Math.abs(n).toFixed(2)
+
+function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Props & { data: StrengthData }) {
+  const [win, setWin] = useState(() => hashParam('metric') === 'win')
+  const [range, setRange] = useState(() => hashParam('range') === '95')
+  const [hover, setHover] = useState<number>()
+  const [query, setQuery] = useState('')
+  const [held, setHeld] = useState(0)
+  const [order, setOrder] = useState('minute')
+  const [ids, setIds] = useState(() => hashParam('picks')?.split(',').map(Number))
+  const chart = useRef<HTMLElement>(null)
+  const roster = useMemo(() => data.entries.filter(entry => entry.role === role)
+    .map(entry => ({
+      ...entry, championName: championLabel(entry.championName),
+      curve: win ? entry.win : entry.strength.map(p => ({ ...p, p: p.value, running: p.games })),
+    })).sort((a, b) => a.championName.localeCompare(b.championName)), [data, role, win])
+  const defaults = role === 'BOTTOM' ? [222, 119] : []
+  const pair = (ids ?? defaults).flatMap(id => roster.filter(row => row.championId === id))
+  if (pair.length !== 2 || pair[0] === pair[1]) {
+    pair.splice(0, pair.length, ...[...roster].sort((a, b) => b.matches - a.matches).slice(0, 2))
+  }
+  useHashSync('scaling', { picks: ids ? pair.map(row => row.championId).join(',') : '', metric: win ? 'win' : '', range: range ? '95' : '' })
+
+  const last = Math.max(...roster.map(entry => entry.curve.at(-1)?.minute ?? 1))
+  const selected = Math.min(last, Math.max(1, minute))
+  const current = Math.min(hover ?? selected, last)
+  const base = win ? .5 : 0
+  const format = win ? percent : signed
+  const lines = pair.map(entry => {
+    const sample = entry.curve[current - 1]
+    return { entry, curve: entry.curve, base, sample, value: sample && sample.p - base }
+  })
+  const step = win ? .02 : .25
+  const max = Math.max(...lines.flatMap(({ curve }) => curve.map(p => range
+    ? Math.max(base - p.low, p.high - base) : Math.abs(p.p - base))))
+  const limit = Math.max(2, Math.ceil(max / step)) * step
+  const visible = roster.filter(row => row.championName.toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => order === 'games' ? b.matches - a.matches
+      : (b.curve[selected - 1]?.p ?? -Infinity) - (a.curve[selected - 1]?.p ?? -Infinity))
+  const choose = (slot: number, entry: typeof roster[number]) => {
+    setIds(pair.map((row, i) => (i === slot ? entry : row === entry ? pair[slot] : row).championId))
+    chart.current?.scrollIntoView({ block: 'nearest' })
+  }
+
+  return <>
+    <p className="scale-unit">{count(data.games)} games · {win ? 'Even game' : 'pp = percentage points'}</p>
+    <div className="scale-layout scale-discovery strength-layout">
+      <section className="scale-explorer">
+        <div className="scale-heading">
+          <h2>Scaling by role</h2>
+          <select aria-label="Keep one champion" value={held} onChange={event => setHeld(Number(event.target.value))}>
+            {pair.map((entry, i) => <option key={entry.championId} value={i}>Keep {entry.championName}</option>)}
+          </select>
+        </div>
+        <div className="scale-options" role="group" aria-label="Role">
+          {GAME_ROLES.map(value => <button key={value} aria-pressed={role === value} onClick={() => {
+            onRoleChange(value); setIds(undefined); setHeld(0); setQuery('')
+          }}>{ROLE_LABELS[value]}</button>)}
+        </div>
+        <div className="scale-filters">
+          <input type="search" aria-label="Filter champions" placeholder="Find a champion" value={query} onChange={e => setQuery(e.target.value)} />
+          <select aria-label="Sort champions" value={order} onChange={e => setOrder(e.target.value)}>
+            <option value="minute">Best at {selected}′</option><option value="games">Most games</option>
+          </select>
+        </div>
+        <div className="scale-row scale-labels"><span>Champion</span><span>Curve</span><span>{current}′ {win ? 'win' : 'pp'}</span></div>
+        <div className="scale-roster" role="group" aria-label="Champions" key={role + order + query + selected}>
+          {visible.map(entry => {
+            const slot = pair.indexOf(entry)
+            const sample = entry.curve[current - 1]
+            const height = win ? .16 : 1.75
+            return <button key={entry.championId} className="scale-row" data-slot={slot} aria-pressed={slot >= 0}
+              disabled={held === slot} onClick={() => choose(1 - held, entry)}>
+              <span className="scale-identity"><Portrait entry={entry} patch={data.patch} />
+                <span><b>{entry.championName}</b><small>{count(entry.matches)} games</small></span>
+              </span>
+              <svg className="mini-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0 50H100" stroke="var(--muted)" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+                <polyline points={entry.curve.map(p => `${100 * (p.minute - 1) / (last - 1)},${50 - (p.p - base) * 50 / height}`).join(' ')}
+                  fill="none" stroke="currentColor" strokeDasharray={slot === 1 ? '4 3' : undefined} strokeWidth="2" vectorEffect="non-scaling-stroke" />
+                <line x1={(current-1)*100/(last-1)} x2={(current-1)*100/(last-1)} y1="0" y2="100" stroke="white" opacity=".55" vectorEffect="non-scaling-stroke" />
+              </svg>
+              <strong>{sample ? format(sample.p) : '—'}</strong>
+            </button>
+          })}
+          {!visible.length && <p>No champions found in {ROLE_LABELS[role]}.</p>}
+        </div>
+      </section>
+      <section className="scale-comparison" ref={chart}>
+        <div className="scale-heading">
+          <h2>{win ? 'When the game is even' : 'Next-minute advantage'}</h2>
+          <div className="scale-options" role="group" aria-label="Chart measure">
+            <button aria-pressed={!win} onClick={() => setWin(false)}>Strength</button>
+            <button aria-pressed={win} onClick={() => setWin(true)}>Win chance</button>
+          </div>
+        </div>
+        <div className="scale-board">
+          <div className="scale-pair">
+            {lines.map(({ entry, sample }, i) => <div className="scale-track" key={i}>
+              <label className="scale-pick">
+                <Portrait entry={entry} patch={data.patch} />
+                <span><b>{entry.championName}<ChevronDown size={15} /></b><small>{ROLE_LABELS[role]}</small></span>
+                <select aria-label={i ? 'Second champion' : 'First champion'} value={entry.championId}
+                  onChange={e => choose(i, roster.find(row => row.championId === Number(e.target.value))!)}>
+                  {roster.map(row => <option key={row.championId} value={row.championId}>{row.championName}</option>)}
+                </select>
+              </label>
+              <div className="scale-reading">
+                <strong>{sample ? format(sample.p) : '—'}</strong>
+                <small>{!sample ? 'No estimate' : range ? format(sample.low) + ' to ' + format(sample.high) : count(sample.running) + ' games'}</small>
+              </div>
+            </div>)}
+          </div>
+          <div className="scale-key">{win ? 'Team win chance' : 'pp · 0 = role average'}
+            <button aria-pressed={range} onClick={() => setRange(!range)}>95% range</button>
+          </div>
+          <ScalingPlot first={1} last={last} selected={selected} hover={hover} setHover={setHover} onMinute={onMinute}
+            limit={limit} lines={lines} showRange={range} axisLabel={v => win ? percent(.5 + v, 0) : v.toFixed(2)}
+            valueText={`${selected} minutes, ${lines.map(({ entry, sample }) => entry.championName + ' ' + (sample ? format(sample.p) : 'unavailable')).join(', ')}`} />
+          <div className="scale-caption"><b>{win ? current + ' min' : current + ' → ' + (current + 1) + ' min'}</b>
+            <span>{win ? 'Win chance from even' : 'Change vs. role average'}</span>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div className="scale-links"><span>Across all matchups</span>
+      {pair.map(entry => <a key={entry.championId} href={'/champions' + championsHashFor({ role, championId: entry.championId })}>{entry.championName} stats</a>)}
+    </div>
+  </>
+}
