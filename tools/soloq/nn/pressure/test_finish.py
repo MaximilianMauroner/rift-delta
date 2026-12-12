@@ -5,7 +5,7 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from pressure.finish import Finish, LEAD_VARIANTS, VARIANTS, lead_targets, objective
+from pressure.finish import Finish, LEAD_VARIANTS, VARIANTS, RESOURCE_VARIANTS, bootstrap_target, lead_targets, objective
 
 
 class FinishTest(unittest.TestCase):
@@ -82,6 +82,14 @@ class FinishTest(unittest.TestCase):
         self.assertEqual(used[0, 0].tolist(), [False, True])
         self.assertTrue(used[:, -1].all())
 
+    def test_bootstrap_skips_gaps_padding_and_detaches(self):
+        minute = torch.tensor([[2, 3, 5, 7, 8]])
+        mask = torch.tensor([[True, True, True, True, False]])
+        scores = torch.tensor([[1., 1., 0., 1., 1.]], requires_grad=True)
+        target = bootstrap_target(scores, minute, mask, torch.ones(1))
+        self.assertFalse(target.requires_grad)
+        torch.testing.assert_close(target, torch.tensor([[.825, 1., 1., 1., 1.]]))
+
     def test_padding_and_swaps_leave_training_loss_unchanged(self):
         mask = torch.arange(10) < torch.tensor([2, 6, 10])[:, None]
         y = torch.tensor([1., 0., 1.])
@@ -90,7 +98,7 @@ class FinishTest(unittest.TestCase):
                 scores = torch.randn(3, 10, requires_grad=True)
                 timing = torch.randn(3, 2, 10, 8, requires_grad=True)
                 prior = torch.randn(3, requires_grad=True)
-                lead = torch.randn(3, 10, 4 if variant == "resources" else 2, requires_grad=True)
+                lead = torch.randn(3, 10, 4 if variant in RESOURCE_VARIANTS else 2, requires_grad=True)
                 loss = objective((scores, prior, timing, lead), self.minute, mask, y, variant, self.x)
                 flipped = objective((-scores, -prior, timing.flip(1), -lead), self.minute.masked_fill(~mask, 99),
                                     mask, 1 - y, variant, self.x.flip(2))

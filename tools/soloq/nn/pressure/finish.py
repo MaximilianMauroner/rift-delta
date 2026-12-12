@@ -16,7 +16,8 @@ else:
     from train import Data, predict
 
 LEAD_HORIZONS = (3, 6)
-LEAD_VARIANTS = ("swing", "joint", "resources")
+RESOURCE_VARIANTS = ("resources", "bootstrap", "relative", "combined")
+LEAD_VARIANTS = ("swing", "joint", *RESOURCE_VARIANTS)
 VARIANTS = ("baseline", "ordinal", "race", "duration", "cooldown", "spread", "modulate", *LEAD_VARIANTS)
 CUTS = (0, 1, 3, 6, 10, 15, 22)
 PINS = {
@@ -77,15 +78,17 @@ class Finish(nn.Module):
     def from_variant(cls, variant):
         if variant not in VARIANTS:
             raise ValueError(variant)
-        targets = 2 if variant == "resources" else int(variant in LEAD_VARIANTS)
-        return cls(spread=variant == "spread", modulate=variant in ("modulate", "joint"), resources=targets)
+        targets = 2 if variant in RESOURCE_VARIANTS else int(variant in LEAD_VARIANTS)
+        return cls(spread=variant == "spread", modulate=variant in ("modulate", "joint"), resources=targets,
+                   relative=variant in ("relative", "combined"))
 
-    def __init__(self, spread=False, *, modulate=False, resources=0):
+    def __init__(self, spread=False, *, modulate=False, resources=0, relative=False):
         super().__init__()
         self.spread = spread
         self.champion = nn.Embedding(2048, 14)
         self.profile = nn.Sequential(nn.Dropout(.08), nn.Linear(80, 16))
-        self.live = nn.Sequential(nn.Linear(88, 64), nn.SiLU(), nn.Dropout(.1), nn.Linear(64, 32), nn.SiLU())
+        self.relative = relative
+        self.live = nn.Sequential(nn.Linear(160 if relative else 88, 64), nn.SiLU(), nn.Dropout(.1), nn.Linear(64, 32), nn.SiLU())
         self.draft = nn.Linear(16, 1, bias=False)
         self.frame = nn.Sequential(nn.Linear(372 if self.spread else 308, 192), nn.SiLU(), nn.Dropout(.12), nn.Linear(192, 128), nn.SiLU())
         self.temporal = CausalAttention()
@@ -103,6 +106,8 @@ class Finish(nn.Module):
         profile = self.profile(torch.cat([h, self.champion(champ)], -1)).reshape(b, 2, 5, 16)
         lineup = profile.sum(2) / 2
         live = torch.cat([player, profile[:, None].expand(-1, t, -1, -1, -1)], -1)
+        if self.relative:
+            live = torch.cat([live, player - player.mean(3, keepdim=True)], -1)
         tokens = self.live(live)
         if self.modulate is not None:
             tokens = tokens * (1 + self.modulate(profile).tanh()[:, None])
@@ -125,14 +130,19 @@ class Finish(nn.Module):
         return (*output, (side[:, 0] - side[:, 1]).float())
 
 
+def future_minutes(minute, mask, horizons):
+    clock = minute.masked_fill(~mask, torch.iinfo(minute.dtype).max)
+    wanted = minute[:, :, None] + minute.new_tensor(horizons)
+    index = torch.searchsorted(clock, wanted.flatten(1)).clamp_max(minute.size(1) - 1)
+    observed = clock.gather(1, index).view_as(wanted) == wanted
+    return index, observed, wanted
+
+
 def lead_targets(x, minute, mask, winner, separate):
     """Match exact future minutes. Only the composite task substitutes terminal outcomes."""
     # The pressure export puts signed gold and XP differences in channels 49 and 50.
     lead = (x[:, :, 0, 49:51] - x[:, :, 1, 49:51]) / 2
-    clock = minute.masked_fill(~mask, torch.iinfo(minute.dtype).max)
-    wanted = minute[:, :, None] + minute.new_tensor(LEAD_HORIZONS)
-    index = torch.searchsorted(clock, wanted.flatten(1)).clamp_max(minute.size(1) - 1)
-    observed = clock.gather(1, index).view_as(wanted) == wanted
+    index, observed, wanted = future_minutes(minute, mask, LEAD_HORIZONS)
     future = lead.gather(1, index[:, :, None].expand(-1, -1, 2)).view(*wanted.shape, 2)
     change = future - lead[:, :, None]
     if separate:
@@ -142,9 +152,20 @@ def lead_targets(x, minute, mask, winner, separate):
     return target, observed | terminal
 
 
+def bootstrap_target(logit, minute, mask, winner):
+    """Blend in the detached forecast only where the exact future minute exists."""
+    index, observed, _ = future_minutes(minute, mask, (3,))
+    future = logit.detach().float().gather(1, index).sigmoid()
+    hard = winner[:, None]
+    return torch.where(observed.squeeze(-1), torch.lerp(hard, future, .35), hard)
+
+
 def objective(outputs, minute, mask, winner, variant, x=None):
     logit, prior, finish = outputs[:3]
-    win = F.binary_cross_entropy_with_logits(logit, winner[:, None].expand_as(logit), reduction="none")
+    labels = winner[:, None].expand_as(logit)
+    if variant in ("bootstrap", "combined"):
+        labels = bootstrap_target(logit, minute, mask, winner)
+    win = F.binary_cross_entropy_with_logits(logit, labels, reduction="none")
     last = minute.gather(1, mask.sum(1, keepdim=True) - 1)
     cuts = minute.new_tensor(CUTS)
     remaining = last - minute
@@ -169,7 +190,7 @@ def objective(outputs, minute, mask, winner, variant, x=None):
     elif variant in ("duration", "modulate", *LEAD_VARIANTS):
         loss = win + duration
         if variant in LEAD_VARIANTS:
-            target, observed = lead_targets(x, minute, mask, winner, variant == "resources")
+            target, observed = lead_targets(x, minute, mask, winner, variant in RESOURCE_VARIANTS)
             swing = F.binary_cross_entropy_with_logits(outputs[3], target, reduction="none")
             loss = loss + .4 * (swing * observed).mean(-1)
     elif variant not in VARIANTS:
