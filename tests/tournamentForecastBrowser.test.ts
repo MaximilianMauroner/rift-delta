@@ -89,7 +89,8 @@ test('tournament forecasts are available by default and keep published odds thro
   await page.clock.install({ time: new Date(at) })
   feed = { ...feed, source: 'leaguepedia-cargo', unsupportedApi: false }
   await page.goto(`${base}/#tournaments?event=worlds%3A2026&view=schedule`)
-  await page.getByText(/Forecast unavailable: Forecasts are unavailable for this schedule source/).first().waitFor()
+  await page.locator('main summary').filter({ hasText: 'Forecast unavailable' }).click()
+  await page.getByText(/Forecasts are unavailable for this schedule source/).first().waitFor()
   assert.match(await page.locator('body').innerText(), /T1 vs Gen.G/)
   assert.equal(await page.getByText(/Game win:/).count(), 0)
   assert.equal(await page.getByText(/Current ratings are unavailable/).count(), 0)
@@ -149,10 +150,11 @@ test('tournament forecasts are available by default and keep published odds thro
   ] }] }
   identityStatus = 503
   await page.clock.fastForward(65_000)
-  await page.getByText(/Forecast unavailable: Forecasts are unavailable for this schedule source/).first().waitFor()
+  await page.locator('main summary').filter({ hasText: 'Forecast unavailable' }).click()
+  await page.getByText(/Forecasts are unavailable for this schedule source/).first().waitFor()
   const results = page.getByRole('region', { name: 'results', exact: true })
-  await results.getByText('Historical forecasts are unavailable for this schedule source.', { exact: true }).waitFor()
-  assert.equal(await results.getByText(/^Historical forecasts/).count(), 1)
+  assert.equal(await page.getByText('Forecast unavailable', { exact: true }).count(), 1)
+  assert.equal(await results.getByText(/^Historical forecasts/).count(), 0)
   assert.equal(await results.getByText(/^Forecast unavailable:/).count(), 0)
   assert.equal(await results.getByText('Conditional Power preview', { exact: true }).count(), 0)
   assert.equal(await results.getByText('T1 3–1 Gen.G').count(), 2)

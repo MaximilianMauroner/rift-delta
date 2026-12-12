@@ -10,7 +10,7 @@ import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
 import { Select } from '../../components/ui/select'
-import { forecastTournamentSeries, pinnedForecast, scoreConditionedSeriesOdds, type ForecastReceipt, type TournamentForecast } from '../../domains/tournaments/forecast'
+import { forecastSourceUnavailable, forecastTournamentSeries, pinnedForecast, scoreConditionedSeriesOdds, type ForecastReceipt, type TournamentForecast } from '../../domains/tournaments/forecast'
 import { formatTournamentTime, groupTournamentSeries, seriesWinner, type TournamentEvent, type TournamentFeed, type TournamentSeries } from '../../domains/tournaments/read'
 import { findSwissEvent } from '../../domains/tournaments/simulation'
 import { splitEdition } from '../../shared/competition'
@@ -93,6 +93,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
   const stale = Boolean(state.error) || (state.health
     ? !state.health.complete || !Number.isFinite(sourceAge) || sourceAge > STALE_MS
     : !state.healthPending)
+  const sourceNotice = forecastSourceUnavailable(state.feed.source)
   const worldsPanel = selected?.competition === 'worlds' ? <WorldsTournamentPanel
     key={JSON.stringify([state.feed.source, worldsFeedEventKey(selected), forecastArtifacts.basis?.snapshotId, forecastArtifacts.basis?.model.version,
       forecastArtifacts.basis?.model.configHash, forecastArtifacts.basis?.ratingDataAsOf, forecastArtifacts.basis?.ratingPublishedAt, forecastArtifacts.basis?.identityMap.revision])}
@@ -156,6 +157,10 @@ export function TournamentsView({ view, onAvailabilityChange }: {
             </Select>
           </div>
           {SECTION_ORDER.some((group) => grouped[group].length > 0) ? null : <p className="text-sm text-muted">{savedOnly ? 'No saved series in this competition.' : 'No series in the schedule window.'}</p>}
+          {sourceNotice && SECTION_ORDER.some(group => grouped[group].length) ? <details className="text-xs text-muted">
+            <summary className="cursor-pointer">Forecast unavailable</summary>
+            <p>{sourceNotice.detail}</p>
+          </details> : null}
           {(['live', 'upcoming'] as const).map((group) => <ScheduleSection saved={saved} toggleSaved={toggleSaved} key={group} group={group} series={grouped[group]} timezone={timezone} now={now} seriesSource={state.feed.source} forecasts={forecastArtifacts} />)}
           {worldsPanel}
           {(['results', 'unresolved'] as const).map((group) => <ScheduleSection saved={saved} toggleSaved={toggleSaved} key={group} group={group} series={group === 'results' ? [...grouped.results].reverse() : grouped[group]} timezone={timezone} now={now} seriesSource={state.feed.source} forecasts={forecastArtifacts} />)}
@@ -194,14 +199,12 @@ type ScheduleProps = { saved: string[]; toggleSaved: (id: string) => void; timez
 /** Live first, then what is next, then the newest results. */
 function ScheduleSection({ group, series, ...props }: ScheduleProps & { group: typeof SECTION_ORDER[number]; series: TournamentSeries[] }) {
   if (!series.length) return null
-  const missingForecast = group === 'results'
+  const missingForecast = group === 'results' && !forecastSourceUnavailable(props.seriesSource)
     ? series.map((entry) => pinnedForecast(props.forecasts.ledger, entry, props.seriesSource)).find((forecast) => forecast.status === 'unavailable')
     : undefined
   return <section aria-label={group} className="grid gap-2">
     <h3 className={cn('flex items-baseline gap-2 text-base font-semibold', group === 'live' ? 'text-[var(--live)]' : 'text-text')}>{SECTION_TITLES[group]}{' '}<span className="text-xs font-normal text-muted tabular-nums">{series.length}</span></h3>
-    {missingForecast ? <p className="text-xs text-muted">{missingForecast.reason === 'unsupported-source'
-      ? 'Historical forecasts are unavailable for this schedule source.'
-      : 'Historical forecasts appear when a verified pre-match forecast is available.'}</p> : null}
+    {missingForecast ? <p className="text-xs text-muted">Historical forecasts appear when a verified pre-match forecast is available.</p> : null}
     <SeriesList series={series} {...props} />
   </section>
 }
@@ -230,9 +233,9 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
   const winningTeam = winner !== null ? series.teams[winner] : undefined
   const scheduledStartPassed = !series.startTime || now >= Date.parse(series.startTime)
   const forecast = useMemo<TournamentForecast | ForecastReceipt | null>(() => {
+    if (forecastSourceUnavailable(seriesSource)) return null
     if (series.status === 'upcoming') {
       const estimate = forecastTournamentSeries(series, forecasts.basis, { seriesSource })
-      if (estimate.status === 'unavailable' && estimate.reason === 'unsupported-source') return estimate
       if (scheduledStartPassed) return { status: 'unavailable', reason: 'already-started', detail: 'Scheduled start has passed; a new pre-match estimate is withheld.' }
       return !forecasts.basis && estimate.status === 'unavailable' ? { ...estimate, detail: forecasts.reason ?? estimate.detail } : estimate
     }
@@ -265,8 +268,8 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
       </Button>
       {series.vodUrls.map((url) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="underline">Watch VOD</a>)}
     </p>
-    {!historical || forecast?.status === 'ready' ? <div className="grid min-w-0 gap-2 sm:col-start-2 xl:col-span-2">
-      {forecast ? <SeriesForecast series={series} forecast={forecast} timezone={timezone} seriesSource={seriesSource} /> : null}
+    {forecast && (!historical || forecast.status === 'ready') ? <div className="grid min-w-0 gap-2 sm:col-start-2 xl:col-span-2">
+      <SeriesForecast series={series} forecast={forecast} timezone={timezone} seriesSource={seriesSource} />
     </div> : null}
   </li>
 }

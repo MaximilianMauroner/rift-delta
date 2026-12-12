@@ -226,7 +226,7 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     const tbdRow = page.locator('li').filter({ hasText: 'Island Otters vs TBD' })
     assert.equal(await tbdRow.locator('[data-slot="team-mark"]').count(), 1, 'TBD does not gain a team identity')
     assert.equal(await tbdRow.locator('[data-slot="team-mark"][title]').count(), 0, 'decorative marks have no hover-only title')
-    await page.locator('li').filter({ hasText: 'Island Otters vs TBD' }).getByText(/^Forecast unavailable:/).waitFor()
+    await page.locator('main summary').filter({ hasText: 'Forecast unavailable' }).waitFor()
     assert.doesNotMatch(await page.locator('#main-content').innerText(), /Game win:|Series win \(Bo/)
     assert.match(await page.locator('#main-content p').last().innerText(), /Live means the start time has passed and no result is in yet/)
     await page.goBack()
@@ -353,7 +353,7 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     await page.getByRole('link', { name: 'Schedule', exact: true }).focus()
     await page.keyboard.press('Enter')
     await page.getByText(`Winner: ${longWinner}`, { exact: true }).waitFor()
-    await page.locator('li').filter({ hasText: 'Island Otters vs TBD' }).getByText(/^Forecast unavailable:/).waitFor()
+    await page.locator('main summary').filter({ hasText: 'Forecast unavailable' }).waitFor()
 
     await page.locator('a[href="#main-content"]').focus()
     await page.keyboard.press('Enter')
