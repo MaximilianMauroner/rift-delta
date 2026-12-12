@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { TeamMark } from '../../components/TeamMark'
@@ -111,10 +111,36 @@ function layoutElimination(section: EliminationSection) {
   }
 }
 
+const PHONE = '(max-width: 640px)'
+
+function subscribeToWidth(notify: () => void) {
+  const media = window.matchMedia(PHONE)
+  media.addEventListener('change', notify)
+  return () => media.removeEventListener('change', notify)
+}
+
+function useStackedRounds() {
+  return useSyncExternalStore(subscribeToWidth, () => window.matchMedia(PHONE).matches, () => false)
+}
+
 function EliminationView({ section, trace, timezone }: { section: EliminationSection; trace: Trace; timezone: string }) {
   const layout = useMemo(() => layoutElimination(section), [section])
   const byId = new Map(layout.placed.map((entry) => [entry.match.series.id, entry]))
   const focusColumn = currentColumn(section.columns.map((_, column) => section.matches.filter((match) => match.column === column).map((match) => match.series)))
+  const stacked = useStackedRounds()
+  if (stacked) return <div className="grid min-w-0 gap-4">
+    {section.columns.map((title, column) => {
+      const matches = section.matches.filter(match => match.column === column)
+      return <section key={column} className="grid min-w-0 gap-2">
+        <ColumnHeader title={title} current={column === focusColumn} series={matches.map(match => match.series)} timezone={timezone} />
+        {matches.map(({ series, side }) => <div key={series.id} className="grid min-w-0 gap-1">
+          {side === 'third' || side === 'lower' ? <span className="text-xs text-muted">{side === 'third' ? 'Third place' : 'Lower bracket'}</span> : null}
+          <SeriesCard series={series} trace={trace} timezone={timezone} />
+        </div>)}
+      </section>
+    })}
+    {layout.champion && <ChampionCard team={layout.champion.team} trace={trace} />}
+  </div>
   return <BracketScroller columns={layout.champion ? [...section.columns, 'Winner'] : section.columns}
     focusColumn={focusColumn} columnWidth={COLUMN_W}>
     <div className="relative" style={{ width: rem(layout.width), height: rem(layout.height) }}>
@@ -151,11 +177,11 @@ function Connector({ from, toX, toY, lit }: { from: Placed; toX: number; toY: nu
     className={cn('motion-safe:transition-[stroke]', lit ? 'stroke-focus' : 'stroke-line')} />
 }
 
-function ChampionCard({ team, trace, x, y }: { team: TournamentSeries['teams'][number]; trace: Trace; x: number; y: number }) {
+function ChampionCard({ team, trace, x, y }: { team: TournamentSeries['teams'][number]; trace: Trace; x?: number; y?: number }) {
   const key = teamKey(team)
   const dimmed = trace.active !== null && key !== trace.active
-  return <div className={cn('absolute flex items-center gap-2.5 border border-[color-mix(in_srgb,var(--text),var(--line)_50%)] bg-[color-mix(in_srgb,var(--text)_9%,var(--surface))] px-3 py-2.5 motion-safe:transition-opacity', dimmed && 'opacity-40')}
-    style={{ left: rem(x), top: rem(y - 1.5), width: rem(CARD_W) }}>
+  return <div className={cn('flex items-center gap-2.5 rounded-[var(--panel-radius)] border border-[color-mix(in_srgb,var(--text),var(--line)_50%)] bg-[color-mix(in_srgb,var(--text)_9%,var(--surface))] px-3 py-2.5 motion-safe:transition-opacity', dimmed && 'opacity-40')}
+    style={x === undefined || y === undefined ? undefined : { position: 'absolute', left: rem(x), top: rem(y - 1.5), width: rem(CARD_W) }}>
     {team.name ? <TeamMark team={team.name} className="size-7" /> : null}
     <div className="grid min-w-0">
       <span className="text-xs font-semibold text-text">Event winner</span>
@@ -164,8 +190,8 @@ function ChampionCard({ team, trace, x, y }: { team: TournamentSeries['teams'][n
   </div>
 }
 
-function ColumnHeader({ x, title, series, timezone, current = false }: { x: number; title: string; series: TournamentSeries[]; timezone: string; current?: boolean }) {
-  return <div className={cn('absolute top-0 flex items-baseline justify-between gap-2 border-b pb-1.5', current ? 'border-text' : 'border-line')} style={{ left: rem(x), width: rem(CARD_W) }}
+function ColumnHeader({ x, title, series, timezone, current = false }: { x?: number; title: string; series: TournamentSeries[]; timezone: string; current?: boolean }) {
+  return <div className={cn('flex items-baseline justify-between gap-2 border-b pb-1.5', current ? 'border-text' : 'border-line')} style={x === undefined ? undefined : { position: 'absolute', top: 0, left: rem(x), width: rem(CARD_W) }}
     aria-current={current ? 'step' : undefined}>
     <span className={cn('truncate text-xs font-semibold', current ? 'text-text' : 'text-muted')}>{title}{current ? <span className="sr-only"> (current round)</span> : null}</span>
     <span className="shrink-0 text-xs text-muted tabular-nums">{dateRange(series, timezone)}</span>
@@ -225,7 +251,7 @@ function SeriesCard({ series, trace, timezone, compact = false }: { series: Tour
   // Compact Swiss cards skip dates to stay dense, but still say when a series is live, postponed, cancelled or missing its result.
   const flagged = live || unresolved || series.status === 'postponed' || series.status === 'cancelled'
   return <article aria-label={seriesLabel(series)} data-first-answer="tournaments"
-    className={cn('grid overflow-hidden rounded-lg border bg-surface motion-safe:transition-[opacity,border-color]',
+    className={cn('grid overflow-hidden rounded-[var(--panel-radius)] border bg-surface motion-safe:transition-[opacity,border-color]',
       live ? 'border-[var(--live)]' : 'border-line',
       traced && 'border-focus', dimmed && 'opacity-40', compact ? 'py-1' : 'pb-1')}
     style={compact ? undefined : { height: rem(CARD_H) }}>
@@ -264,15 +290,16 @@ function SwissView({ section, trace, timezone }: { section: SwissSection; trace:
   const focusColumn = currentColumn(section.rounds.map((round) => round.series))
   const columns = section.rounds.map((round) => round.title)
   if (advanced.length || eliminated.length) columns.push('Outcome')
-  return <BracketScroller columns={columns} focusColumn={focusColumn} columnWidth={CARD_W + 1}>
-    <div className="flex items-start gap-4">
-      {section.rounds.map((round, index) => <div key={round.title} className="grid shrink-0 content-start gap-2.5" style={{ width: rem(CARD_W) }}>
+  const stacked = useStackedRounds()
+  const content = <>
+    <div className={stacked ? 'grid min-w-0 gap-4' : 'flex items-start gap-4'}>
+      {section.rounds.map((round, index) => <div key={round.title} className="grid shrink-0 content-start gap-2.5" style={stacked ? undefined : { width: rem(CARD_W) }}>
           <div className={cn('flex items-baseline justify-between gap-2 border-b pb-1.5', index === focusColumn ? 'border-text' : 'border-line')} aria-current={index === focusColumn ? 'step' : undefined}>
             <span className={cn('truncate text-xs font-semibold', index === focusColumn ? 'text-text' : 'text-muted')}>{round.title}{index === focusColumn ? <span className="sr-only"> (current round)</span> : null}</span>
             <span className="shrink-0 text-xs text-muted tabular-nums">{dateRange(round.series, timezone)}</span>
           </div>
           {round.pools.some((pool) => pool.pending) ? <p className="px-1 text-xs text-muted">{index === 0 ? 'Waiting for the opening draw' : `Drawn after ${section.rounds[index - 1]!.title}`}</p> : null}
-          {round.pools.map((pool) => <div key={pool.label} className="grid gap-1.5 border border-line bg-[color-mix(in_srgb,var(--raised)_40%,transparent)] p-1.5">
+          {round.pools.map((pool) => <div key={pool.label} className="grid gap-1.5 rounded-[var(--panel-radius)] border border-line bg-[color-mix(in_srgb,var(--raised)_40%,transparent)] p-1.5">
             <p className="flex items-baseline justify-between px-1 text-xs"><span className="font-semibold tabular-nums text-text">{pool.label}</span>
               <span className="text-xs text-muted">{poolNote(pool.label, section.winsToAdvance)}</span></p>
             {pool.series.map((entry) => <SeriesCard key={entry.id} series={entry} trace={trace} timezone={timezone} compact />)}
@@ -283,14 +310,15 @@ function SwissView({ section, trace, timezone }: { section: SwissSection; trace:
             {round.unpaired.map((entry) => <SeriesCard key={entry.id} series={entry} trace={trace} timezone={timezone} />)}
           </div> : null}
         </div>)}
-      {advanced.length || eliminated.length ? <div className="grid shrink-0 content-start gap-2.5" style={{ width: rem(CARD_W) }}>
+      {advanced.length || eliminated.length ? <div className="grid shrink-0 content-start gap-2.5" style={stacked ? undefined : { width: rem(CARD_W) }}>
         <div className="border-b border-line pb-1.5 text-xs font-semibold text-text">Outcome</div>
         <StandingList title="Advanced" standings={advanced} trace={trace} />
         <StandingList title="Eliminated" standings={eliminated} trace={trace} />
       </div> : null}
     </div>
     {!section.standings.length ? <p className="mt-3 text-xs text-muted">Awaiting the opening draw.</p> : null}
-  </BracketScroller>
+  </>
+  return stacked ? content : <BracketScroller columns={columns} focusColumn={focusColumn} columnWidth={CARD_W + 1}>{content}</BracketScroller>
 }
 
 function poolNote(label: string, winsToAdvance: number | null) {
