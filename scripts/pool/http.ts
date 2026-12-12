@@ -14,7 +14,7 @@ export interface PoolLookupServer {
 }
 
 /**
- * Local-only personal lookup. POST {riotId, platform?, games?} answers NDJSON: progress lines,
+ * Local-only personal lookup. POST {riotId, platform?, queue?, games?} answers NDJSON: progress lines,
  * then one result or error line. Only the development server mounts this route.
  */
 export function createPoolLookupHandler(server: PoolLookupServer) {
@@ -39,9 +39,13 @@ export function createPoolLookupHandler(server: PoolLookupServer) {
     } catch (error) {
       return sendJson(response, 400, { error: error instanceof Error ? error.message : 'Invalid request.' })
     }
-    const fields = body as { riotId?: unknown; platform?: unknown; games?: unknown }
+    const fields = body as { riotId?: unknown; platform?: unknown; queue?: unknown; games?: unknown }
     const parsed = typeof fields.riotId === 'string' ? parseRiotId(fields.riotId) : { ok: false as const, error: 'Enter a Riot ID.' }
     if (!parsed.ok) return sendJson(response, 400, { error: parsed.error })
+    const queue = fields.queue
+    if (queue !== undefined && queue !== 'Solo' && queue !== 'Flex' && queue !== 'Both') {
+      return sendJson(response, 400, { error: 'Choose Solo, Flex or Both.' })
+    }
     const platform = fields.platform
     if (platform !== undefined && !isPlatform(platform)) return sendJson(response, 400, { error: 'Choose a platform.' })
     const games = fields.games === undefined ? MAX_LOOKUP_GAMES : Number(fields.games)
@@ -55,7 +59,7 @@ export function createPoolLookupHandler(server: PoolLookupServer) {
     }
     // One lookup at a time keeps the shared key's request order predictable.
     const run = inFlight.then(() => lookupPersonalHistory(
-      { riotId: parsed.riotId, platform, games },
+      { riotId: parsed.riotId, platform, games, queue },
       { client, cache, onProgress: write },
     ))
     inFlight = run.catch(() => undefined)

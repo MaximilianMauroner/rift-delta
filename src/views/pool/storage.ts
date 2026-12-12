@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import { PLATFORMS, type PersonalHistory } from '../../domains/champions/personal'
+import { PLATFORMS, POOL_QUEUES, type PersonalHistory } from '../../domains/champions/personal'
 import { ROLES } from '../../domains/champions/types'
 
 const team = z.union([z.literal(100), z.literal(200)])
 const historySchema = z.object({
-  version: z.literal(1),
+  version: z.literal(1), queue: z.enum(POOL_QUEUES).default('Solo'),
   fetchedAt: z.iso.datetime(),
   account: z.object({ gameName: z.string(), tagLine: z.string(), platform: z.enum(PLATFORMS) }),
   requestedGames: z.int().positive(),
@@ -13,6 +13,7 @@ const historySchema = z.object({
     otherPlatform: z.int(), otherQueue: z.int(), remakeOrShort: z.int(), earlySurrender: z.int(), malformed: z.int(),
   }),
   matches: z.array(z.object({
+    queueId: z.union([z.literal(420), z.literal(440)]).default(420),
     matchId: z.string(), patch: z.string(), startedAt: z.iso.datetime(), durationSeconds: z.number(),
     winnerTeamId: team, selfIndex: z.int().min(0).max(9),
     participants: z.array(z.object({
@@ -23,6 +24,7 @@ const historySchema = z.object({
 
 export const GAME_COUNTS = [20, 50, 100]
 const draftSchema = z.object({
+  queue: z.enum(POOL_QUEUES).default('Solo'),
   riotId: z.string(), platform: z.enum(PLATFORMS).optional(),
   games: z.number().refine(value => GAME_COUNTS.includes(value)),
 })

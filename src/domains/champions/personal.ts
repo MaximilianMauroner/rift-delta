@@ -2,7 +2,7 @@ import type { Role } from './types.ts'
 
 /**
  * The personal lookup contract shared by the local lookup server and the /pool view.
- * A history holds one account's own ranked solo-queue games. Other participants carry
+ * A history holds one account's own ranked games. Other participants carry
  * only team, champion, role and result: no PUUIDs, Riot IDs or summoner names.
  */
 
@@ -87,7 +87,12 @@ export interface PersonalParticipant {
   won: boolean
 }
 
+export const POOL_QUEUES = ['Solo', 'Flex', 'Both'] as const
+export type PoolQueue = typeof POOL_QUEUES[number]
+
 export interface PersonalMatch {
+  /** Before Flex support all saved matches were Solo. */
+  queueId?: 420 | 440
   matchId: string
   /** Major.minor game version, e.g. 16.23. */
   patch: string
@@ -111,7 +116,8 @@ export interface PersonalHistory {
   version: 1
   account: RiotId & { platform: Platform }
   fetchedAt: string
-  /** Most recent ranked solo-queue match IDs asked for. */
+  queue?: PoolQueue
+  /** Most recent ranked match IDs requested across the selected queues. */
   requestedGames: number
   /** Match IDs Riot listed, before exclusions. */
   listedGames: number

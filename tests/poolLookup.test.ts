@@ -188,3 +188,29 @@ test('auto-detect League region before match history, with manual fallback for u
     assert.equal((await lookupPersonalHistory({ ...request, platform: 'KR' }, deps)).account.platform, 'KR')
   }
 })
+
+test('Both uses one ranked window and cached matches respect the chosen queue', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'pool-queues-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const cache = new LookupCache(dir)
+  const filters: string[] = []
+  const client = new RiotClient('fixture', async url => {
+    if (url.includes('by-riot-id')) return Response.json({ puuid: SELF })
+    if (url.includes('/ids?')) {
+      filters.push(new URL(url).search)
+      return Response.json(['EUW1_1', 'EUW1_2', 'EUW1_3'])
+    }
+    const match = riotMatch(url.split('/').at(-1)!)
+    match.info.queueId = url.endsWith('_1') ? 420 : url.endsWith('_2') ? 440 : 450
+    return Response.json(match)
+  }, fakeClock())
+  const request = { riotId: { gameName: 'Sample', tagLine: 'TST' }, platform: 'EUW1' as const, games: 20 }
+  const lookup = (queue?: 'Both' | 'Flex') => lookupPersonalHistory({ ...request, queue }, { client, cache })
+  const both = await lookup('Both')
+  assert.deepEqual(both.matches.map(m => m.queueId), [420, 440])
+  const legacy = { ...both.matches[0]!, queueId: undefined }
+  await cache.saveMatch(SELF, legacy.matchId, { kind: 'match', match: legacy })
+  assert.deepEqual((await lookup('Flex')).matches.map(m => m.matchId), ['EUW1_2'])
+  assert.deepEqual((await lookup()).matches.map(m => m.matchId), ['EUW1_1'])
+  assert.deepEqual(filters, ['', 'queue=440&', 'queue=420&'].map(q => '?' + q + 'type=ranked&start=0&count=20'))
+})

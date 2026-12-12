@@ -497,3 +497,16 @@
 .pool-saved li > button:first-child { flex: 1; text-align: left; padding: 8px; overflow-wrap: anywhere; }
 .pool-saved li > button:first-child:hover { color: var(--curve); }
 .pool-saved small { margin-left: 8px; color: var(--muted); }
+
+.pool-queues {
+  display: flex;
+  padding: 3px;
+  background: var(--ground);
+  border-radius: var(--radius);
+}
+.pool-queues button { flex: 1; padding-inline: 12px; min-height: 30px; border-radius: 8px; }
+.pool-queues button:hover { color: var(--text); }
+.pool-queues button[aria-pressed=true] { color: var(--text); background: var(--active); }
+@media (max-width: 639px) {
+  .pool-queues button { min-height: 44px; }
+}

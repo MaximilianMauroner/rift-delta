@@ -40,16 +40,22 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
   if (!report) return null
   const champion = (id: number) => championCatalogEntry(index.champions, id)
   const patch = index.meta.scope.patch
+  const flex = history.matches.filter(match => match.queueId === 440).length
+  const queue = history.queue ?? 'Solo'
   const excluded = Object.values(history.excluded).reduce((sum, n) => sum + n, 0)
 
   return (
     <>
       <details className="pool-account" open={!report.personal.distinctGames}>
-        <summary>{report.personal.distinctGames > 0 && <>{formatInt(report.personal.distinctGames)} games · {formatPct(report.personal.winRate)} win rate · </>}Details</summary>
-        <p className="pool-footnote">Ranked solo · Loaded {formatDateTime(report.fetchedAt)}</p>
+        <summary>
+          {queue !== 'Flex' && <>{history.matches.length - flex} Solo · </>}
+          {queue !== 'Solo' && <>{flex} Flex · </>}
+          {report.personal.distinctGames > 0 && <>{formatPct(report.personal.winRate)} win rate · </>}Details
+        </summary>
+        <p className="pool-footnote">Last {history.requestedGames} ranked games · Loaded {formatDateTime(report.fetchedAt)}</p>
         <PanelBody className="pool-summary">
           {report.personal.distinctGames === 0 ? (
-            <p className="text-sm text-muted">Riot lists no ranked solo-queue games on {regionLabel(report.account.platform)} for this account in the requested range.</p>
+            <p className="text-sm text-muted">No eligible ranked games on {regionLabel(report.account.platform)} for this account in the requested range.</p>
           ) : (
             <dl className="pool-stats ch-num">
               <Stat label="Games" value={formatInt(report.personal.distinctGames)} note={`${formatInt(history.listedGames)} listed, ${formatInt(excluded)} excluded`} />
@@ -69,6 +75,7 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
         </PanelBody>
       </details>
 
+      {queue !== 'Solo' && <p className="pool-footnote">Population reference · Solo only</p>}
       {failure ? <p className="pool-callout" data-tone="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />{failure}</p> : null}
       {loadingEvidence && report.roles.every((role) => role.evidence === null) ? <LoadingState presentation="page" layout="board" label="Loading population evidence" /> : null}
 

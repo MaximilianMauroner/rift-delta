@@ -11,6 +11,7 @@ import {
   type PersonalParticipant,
   type Platform,
   type PoolLookupEvent,
+  type PoolQueue,
   type RiotId,
 } from '../../src/domains/champions/personal.ts'
 import type { Role } from '../../src/domains/champions/types.ts'
@@ -18,7 +19,7 @@ import { compareCodeUnits } from '../../src/shared/codeUnitOrder.mjs'
 import { HostRateLimiter, systemClock, type Clock } from './rate-limit.ts'
 
 export const MAX_LOOKUP_GAMES = 100
-const SOLO_QUEUE = 420
+const QUEUE_IDS = { Solo: 420, Flex: 440 } as const
 const MIN_DURATION_SECONDS = 300
 const ACCOUNT_TTL_MS = 24 * 3_600_000
 const ROLES = new Set<Role>(['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'])
@@ -150,6 +151,7 @@ function accountKey(routing: string, riotId: RiotId): string {
 export interface LookupRequest {
   riotId: RiotId
   platform?: Platform
+  queue?: PoolQueue
   games: number
 }
 
@@ -192,9 +194,12 @@ export async function lookupPersonalHistory(
   const routing = platformRouting(platform)
   progress({ type: 'progress', stage: 'match-ids', done: 0, total: 1, waitingMs })
   const games = Math.max(1, Math.min(MAX_LOOKUP_GAMES, Math.floor(request.games)))
+  const queue = request.queue ?? 'Solo'
+  const queueId = queue === 'Both' ? undefined : QUEUE_IDS[queue]
+  const filter = queueId ? `queue=${queueId}&` : ''
   const ids = await deps.client.get<string[]>(
     routing.match,
-    `/lol/match/v5/matches/by-puuid/${encodeURIComponent(account.puuid)}/ids?queue=${SOLO_QUEUE}&type=ranked&start=0&count=${games}`,
+    `/lol/match/v5/matches/by-puuid/${encodeURIComponent(account.puuid)}/ids?${filter}type=ranked&start=0&count=${games}`,
     onWait,
   ) ?? []
 
@@ -210,8 +215,9 @@ export async function lookupPersonalHistory(
       entry = raw === null ? { kind: 'excluded', reason: 'malformed' } : stripMatch(raw, account.puuid, platform)
       await deps.cache.saveMatch(account.puuid, matchId, entry)
     }
-    if (entry.kind === 'match') matches.push(entry.match)
-    else excluded[entry.reason] += 1
+    if (entry.kind === 'excluded') excluded[entry.reason] += 1
+    else if (queueId && (entry.match.queueId ?? QUEUE_IDS.Solo) !== queueId) excluded.otherQueue += 1
+    else matches.push(entry.match)
     done += 1
     progress({ type: 'progress', stage: 'matches', done, total: ids.length, waitingMs })
     waitingMs = 0
@@ -222,6 +228,7 @@ export async function lookupPersonalHistory(
     account: { gameName: account.gameName, tagLine: account.tagLine, platform },
     fetchedAt: (deps.now?.() ?? new Date()).toISOString(),
     requestedGames: games,
+    queue,
     listedGames: ids.length,
     matches: matches.sort((a, b) => compareCodeUnits(a.startedAt, b.startedAt) || compareCodeUnits(a.matchId, b.matchId)),
     excluded,
@@ -245,7 +252,7 @@ export function stripMatch(raw: unknown, puuid: string, platform: Platform): Cac
   const info = (raw as { info?: Record<string, unknown> } | null)?.info
   const matchId = (raw as { metadata?: { matchId?: unknown } } | null)?.metadata?.matchId
   if (!info || typeof matchId !== 'string' || !Array.isArray(info.participants)) return { kind: 'excluded', reason: 'malformed' }
-  if (info.queueId !== SOLO_QUEUE) return { kind: 'excluded', reason: 'otherQueue' }
+  if (info.queueId !== QUEUE_IDS.Solo && info.queueId !== QUEUE_IDS.Flex) return { kind: 'excluded', reason: 'otherQueue' }
   if (info.platformId !== platform) return { kind: 'excluded', reason: 'otherPlatform' }
   const raws = info.participants as RawParticipant[]
   if (raws.some((p) => p.gameEndedInEarlySurrender === true)) return { kind: 'excluded', reason: 'earlySurrender' }
@@ -280,6 +287,7 @@ export function stripMatch(raw: unknown, puuid: string, platform: Platform): Cac
     kind: 'match',
     match: {
       matchId,
+      queueId: info.queueId,
       patch: `${patch[1]}.${patch[2]}`,
       startedAt: new Date(start).toISOString(),
       durationSeconds: duration,

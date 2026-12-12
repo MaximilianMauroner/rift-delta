@@ -9,7 +9,7 @@ import { Input } from '../../components/ui/input'
 import { LoadingState } from '../../components/ui/loading'
 import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
-import { PLATFORMS, regionName, formatRiotId, isPlatform, parseRiotId, type Platform } from '../../domains/champions/personal'
+import { PLATFORMS, POOL_QUEUES, regionName, formatRiotId, isPlatform, parseRiotId, type Platform } from '../../domains/champions/personal'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
 import { PoolReportView } from './PoolReportView'
@@ -107,9 +107,9 @@ function LookupForm({ state, onSubmit }: { state: LookupState; onSubmit: (input:
   const additions = linked.filter(item => !summoners.some(row =>
     row.platform === item.platform && row.riotId.toLowerCase() === item.riotId.toLowerCase()))
   const [draft, setDraft] = useState<PoolDraft>(() => readDraft() ?? {
-    riotId: summoners[0]?.riotId ?? '', platform: summoners[0]?.platform, games: 100,
+    riotId: summoners[0]?.riotId ?? '', platform: summoners[0]?.platform, games: 100, queue: 'Solo',
   })
-  const { riotId, platform, games } = draft
+  const { riotId, platform, games, queue } = draft
   const [error, setError] = useState<string | null>(null)
 
   function update(patch: Partial<PoolDraft>) {
@@ -140,7 +140,7 @@ function LookupForm({ state, onSubmit }: { state: LookupState; onSubmit: (input:
     setError(null)
     const name = formatRiotId(parsed.riotId)
     if (import.meta.env.DEV && (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'lookup') {
-      const input = { riotId: name, platform: needsRegion ? platform ?? 'EUW1' : undefined, games }
+      const input = { riotId: name, queue, platform: needsRegion ? platform ?? 'EUW1' : undefined, games }
       update({ riotId: name, platform: input.platform ?? platform })
       onSubmit(input)
       return
@@ -175,14 +175,22 @@ function LookupForm({ state, onSubmit }: { state: LookupState; onSubmit: (input:
               {PLATFORMS.map((value) => <option key={value} value={value}>{regionName(value)}</option>)}
             </Select>
           </label>}
-          <Button type="submit"><UserPlus aria-hidden="true" />Add summoner</Button>
-          {import.meta.env.DEV && <><label className="pool-field">
+          {import.meta.env.DEV && <>
+          <fieldset className="pool-field">
+            <legend>Queue</legend>
+            <div className="pool-queues">
+              {POOL_QUEUES.map(value => <button key={value} type="button" aria-pressed={queue === value}
+                onClick={() => update({ queue: value })}>{value}</button>)}
+            </div>
+          </fieldset>
+          <label className="pool-field">
             <span>Games</span>
             <Select value={games} onChange={(event) => update({ games: Number(event.target.value) })}>
               {GAME_COUNTS.map((value) => <option key={value} value={value}>Last {value}</option>)}
             </Select>
           </label>
           <Button type="submit" value="lookup" disabled={running}><Search aria-hidden="true" />{running ? 'Loading…' : 'Load games'}</Button></>}
+          <Button type="submit" variant="outline"><UserPlus aria-hidden="true" />Add summoner</Button>
         </form>
         {error ? <p id="pool-riot-id-error" className="pool-form-error" role="alert">{error}</p> : null}
         {import.meta.env.DEV && additions.length > 0 && (
