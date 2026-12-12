@@ -34,7 +34,7 @@ function ChampionsContent({
   const { state: detailState, retry } = useChampionDetail(index, routeState.championId)
   const championId = routeState.championId
   const detail = championId !== null && detailState.status === 'ready' ? detailState.data : null
-  const activeDetailRole = detail ? (detail.roles.find(entry => entry.role === routeState.role) ?? detail.roles[0])?.role : undefined
+  const activeDetailRole = detail ? detail.roles.find(entry => entry.role === routeState.role)?.role : undefined
 
   // Role tabs sit at the end of the scope strip. On the tier table they list
   // every role; on a champion they list the roles it was observed in.
@@ -80,7 +80,7 @@ function ChampionsContent({
         <BlindPicks key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
       ) : championId === null ? (
         <TooltipProvider>
-          <RoleTierTable index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+          <RoleTierTable key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
         </TooltipProvider>
       ) : detailState.status === 'loading' ? (
         <ChampionDetailSkeleton />

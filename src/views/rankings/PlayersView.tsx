@@ -293,6 +293,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
               players={players}
               choices={visible}
               selectedId={profilePlayer.id}
+              selectedLeague={filters.region}
               signal={signals.get(profilePlayer.id)}
               onSelect={selectProfile}
               onClose={closeProfile}

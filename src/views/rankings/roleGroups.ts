@@ -1,3 +1,4 @@
+import { ROLE_LEADER_MIN_GAMES } from '../../domains/rankings/field-statistics'
 import { ROLES } from '../../domains/rankings/observed-rosters'
 import type { CompactPlayer, PlayerPerformanceMetric, Role } from '../../domains/rankings/types'
 
@@ -18,7 +19,7 @@ export const labels = {
 function leaders(players: CompactPlayer[], stat: Stat) {
   const field = players.flatMap(player => {
     const metric = player.diagnostics?.performance?.metrics[stat]
-    return metric && metric.games >= 20 && metric.value !== null && Number.isFinite(metric.value)
+    return metric && metric.games >= ROLE_LEADER_MIN_GAMES && metric.value !== null && Number.isFinite(metric.value)
       ? [{ player, games: metric.games, value: metric.value }] : []
   }).sort((a, b) => b.value - a.value || a.player.name.localeCompare(b.player.name))
   if (!field.length) return null

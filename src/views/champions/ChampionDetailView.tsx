@@ -370,13 +370,13 @@ export function ChampionDetailView({
   const patch = index.meta.scope.patch
   const champ = championCatalogEntry(index.champions, detail.championId)
   const roleDetail: PublishedChampionRoleDetail | undefined =
-    detail.roles.find(r => r.role === role) ?? detail.roles[0]
+    detail.roles.find(r => r.role === role)
 
   if (!roleDetail) {
     return (
       <div className="ch-body">
-        <StatePlate title={`No observed role data for ${champ.name} in this cohort`} actions={<Button type="button" onClick={onBack}>Back</Button>}>
-          {champ.name} has no games with a known role on patch {patch}.
+        <StatePlate title={`No ${ROLE_LABELS[role]} games for ${champ.name}`} actions={<Button type="button" onClick={onBack}>Back</Button>}>
+          {champ.name} has no {ROLE_LABELS[role]} games on patch {patch}.
         </StatePlate>
       </div>
     )

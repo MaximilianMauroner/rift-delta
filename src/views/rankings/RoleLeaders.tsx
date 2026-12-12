@@ -1,3 +1,4 @@
+import { ROLE_LEADER_MIN_GAMES } from '../../domains/rankings/field-statistics'
 import type { Role } from '../../domains/rankings/types'
 import { TeamMark } from '../../components/TeamMark'
 import { labels, priorities, type roleGroups } from './roleGroups'
@@ -23,7 +24,7 @@ export function RoleLeaders({ groups, active, onChange, onSelect }: {
 }) {
   if (!groups.length) return null
   return <section className="role-leaders" aria-label="Leaders by role">
-    <h2>Leaders by role <small>20+ games</small></h2>
+    <h2>Leaders by role <small>{ROLE_LEADER_MIN_GAMES}+ games</small></h2>
     {groups.map(({ role, cards }) => {
       const current = cards.find(card => active === role + card.stat)
       return <section className="role-leader" data-first-answer="players" key={role} aria-label={role}>

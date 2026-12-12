@@ -1,3 +1,4 @@
+import { hashEnum, hashParam, useHashSync } from '../../browser/navigation'
 import { ChampionAvatar } from './ChampionAvatar'
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -26,11 +27,15 @@ export function RoleTierTable({
   role: Role
   onSelectChampion: (role: Role, championId: number) => void
 }) {
-  const [search, setSearch] = useState('')
-  const [showLowSample, setShowLowSample] = useState(false)
-  const [expanded, setExpanded] = useState(false)
-  const [sortKey, setSortKey] = useState<TierSortKey>('games')
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
+  const [search, setSearch] = useState(() => hashParam('find') ?? '')
+  const [showLowSample, setShowLowSample] = useState(() => hashParam('low') === '1')
+  const [expanded, setExpanded] = useState(() => hashParam('more') === '1')
+  const [sortKey, setSortKey] = useState<TierSortKey>(() => hashEnum('sort', ['games', 'winRate', 'lowerCi', 'pickShare', 'blindRisk', 'name'] as const, 'games'))
+  const [sortDir, setSortDir] = useState(() => hashEnum('dir', ['asc', 'desc'] as const, 'desc'))
+  useHashSync('champions', {
+    find: search, low: showLowSample ? '1' : '', more: expanded ? '1' : '',
+    sort: sortKey === 'games' ? '' : sortKey, dir: sortDir === 'asc' ? 'asc' : '',
+  })
 
   const roleSummary = index.roles.find(r => r.role === role)
   const laneSpread = roleSummary?.laneSpread ?? null

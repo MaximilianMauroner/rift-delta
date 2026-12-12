@@ -71,16 +71,20 @@ const player = (id: string, role: CompactPlayer['role'], league: string, kp: num
     },
   }) as unknown as CompactPlayer
 
-test('a role profile compares a player only with the same role in the same league', () => {
+test('a role profile keeps all leagues until a league is selected and shares the leader cutoff', () => {
   const players = [
     player('focal', 'Mid', 'LCK', 0.6),
     player('peer', 'Mid', 'LCK', 0.7),
     player('peer2', 'Mid', 'LCK', 0.8),
     player('other-league', 'Mid', 'LPL', 0.1),
     player('other-role', 'Top', 'LCK', 0.1),
-    player('few-games', 'Mid', 'LCK', 0.1, 4),
+    player('few-games', 'Mid', 'LCK', 0.1, 19),
   ]
-  const profile = playerRoleProfile(players, 'focal')!
+  const all = playerRoleProfile(players, 'focal')!
+  assert.equal(all.league, null)
+  const field = all.positions.find(position => position.metric === 'killParticipation')!.field
+  assert.deepEqual(field.map(entry => entry.id).sort(), ['focal', 'other-league', 'peer', 'peer2'])
+  const profile = playerRoleProfile(players, 'focal', 'LCK')!
   const kp = profile.positions.find((position) => position.metric === 'killParticipation')!
   assert.equal(profile.league, 'LCK')
   assert.deepEqual(kp.field.map((entry) => entry.id).sort(), ['focal', 'peer', 'peer2'])
