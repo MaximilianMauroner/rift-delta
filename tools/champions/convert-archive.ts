@@ -111,6 +111,7 @@ export const DEFAULT_PLAYER_KEY_SECRET = 'data/secrets/champions-player-key'
 
 export interface ConvertArchiveOptions {
   archiveDir: string
+  selection?: { files: string[]; patches: string[]; window?: NormalizedStreamMeta['window'] }
   outputPath: string
   platform: string
   patch: string
@@ -404,13 +405,14 @@ interface RawParticipant {
   trueDamageDealtToChampions?: unknown
 }
 
-interface RawMatch {
+export interface RawMatch {
   metadata?: { matchId?: unknown }
   info?: {
     gameVersion?: unknown
     queueId?: unknown
     mapId?: unknown
     platformId?: unknown
+    gameCreation?: unknown
     gameStartTimestamp?: unknown
     gameEndTimestamp?: unknown
     gameDuration?: unknown
@@ -438,7 +440,7 @@ function isFiniteNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER
 }
 
-function parsePatchMajorMinor(gameVersion: string): string | null {
+export function parsePatchMajorMinor(gameVersion: string): string | null {
   const match = /^(\d+)\.(\d+)\./.exec(gameVersion.trim())
   return match ? `${match[1]}.${match[2]}` : null
 }
@@ -447,6 +449,7 @@ export function normalizeArchiveMatch(
   raw: unknown,
   options: {
     scope: Scope
+    patches?: string[]
     minDurationSeconds: number
     seenMatchIds: Set<string>
     /** Maps a provider account id to an opaque key. Omit to drop player identity. */
@@ -470,7 +473,7 @@ export function normalizeArchiveMatch(
   if (typeof info.gameVersion !== 'string') return { status: 'excluded', reason: 'malformed' }
   const patch = parsePatchMajorMinor(info.gameVersion)
   if (!patch) return { status: 'excluded', reason: 'malformed' }
-  if (patch !== options.scope.patch) return { status: 'excluded', reason: 'wrongPatch' }
+  if (!(options.patches ?? [options.scope.patch]).includes(patch)) return { status: 'excluded', reason: 'wrongPatch' }
 
   // Queue & map filter
   if (info.queueId !== options.scope.queueId) return { status: 'excluded', reason: 'wrongQueue' }
@@ -721,7 +724,7 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
     sourceDir = archiveDir
   }
 
-  const files = (await readdir(sourceDir))
+  const files = options.selection?.files ?? (await readdir(sourceDir))
     .filter(name => name.endsWith('.json.gz') || name.endsWith('.json'))
     .sort(compareCodeUnits)
 
@@ -773,7 +776,7 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
       const parsedBatch = await Promise.all(
         batch.map(async filename => {
           try {
-            return { ok: true as const, raw: await extractMatchFromArchiveFile(join(sourceDir, filename)) }
+            return { ok: true as const, raw: await extractMatchFromArchiveFile(resolve(sourceDir, filename)) }
           } catch {
             return { ok: false as const, raw: null }
           }
@@ -785,7 +788,7 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
           stats.excluded.malformed++
           continue
         }
-        const normalized = normalizeArchiveMatch(entry.raw, { scope, minDurationSeconds, seenMatchIds, playerKey })
+        const normalized = normalizeArchiveMatch(entry.raw, { scope, patches: options.selection?.patches, minDurationSeconds, seenMatchIds, playerKey })
         if (normalized.status === 'excluded') {
           stats.excluded[normalized.reason]++
           continue
@@ -875,7 +878,7 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
         selectionDescription,
       },
       scope,
-      window: {
+      window: options.selection?.window ?? {
         start: new Date(windowStartMs).toISOString(),
         end: new Date(windowEndMs).toISOString(),
       },

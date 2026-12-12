@@ -20,6 +20,7 @@ import {
 } from '../tools/champions/publish.ts'
 import { loadStaticChampionCatalog } from '../tools/champions/catalog.ts'
 import { loadSamplingFrame } from '../tools/champions/sampling-frame.ts'
+import { buildSet, scanGames, scopes, writeInventory } from '../tools/champions/windows.ts'
 
 const ROLES = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
 const CHAMP_NAMES: Record<number, string> = {
@@ -382,4 +383,63 @@ test('corrupt archive metadata and header-less streams fail instead of falling b
   const match = demoDataset.matches[0]!
   await writeFile(headerless, `${JSON.stringify({ kind: 'match', match })}\n`)
   await assert.rejects(analyzeNormalizedStream(headerless), /has a match record before its header/)
+})
+
+test('UTC windows pool distinct eligible matches across patches and publish scoped v6 details', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'champions-windows-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const asOf = '2026-12-12T10:12:09Z'
+  const end = Date.parse(asOf)
+  const day = 86_400_000
+  const input = { platform: 'NA1' as const, archives: [dir, dir] }
+  const options = { asOf, outputDir: join(dir, 'output'), minGames: 2, playerKeySecretPath: join(dir, 'key') }
+  await mkdir(join(dir, 'matches'))
+  const starts = [end - 30 * day - 1, end - 30 * day, end - 7 * day - 1, end - 7 * day,
+    end - day, Date.UTC(2026, 11, 12), end, end + 46]
+  for (const [i, startMs] of starts.entries()) {
+    const raw = makeRawMatch({ matchId: `NA1_${i}`, startMs, patch: i < 4 ? '16.23' : '16.24', winnerTeamId: i === 4 ? 200 : 100 })
+    Object.assign(raw.info, { gameCreation: startMs })
+    await writeFile(join(dir, 'matches', `${i}.json`), JSON.stringify(raw))
+  }
+  const games = await scanGames(input, end)
+  const sets = scopes(games, end)
+  assert.deepEqual(sets.map(s => s.games.length), [3, 5, 4, 4])
+  const week = await buildSet(options, input, sets[0]!)
+  assert.equal(week.heldOutReasons.december12, 1)
+  assert.equal(week.eligibleGames, 2)
+  assert.deepEqual(week.patches, ['16.23', '16.24'])
+  assert.equal(week.firstStart, new Date(end - 7 * day).toISOString())
+  assert.equal(week.indexUrl, '/data/champions/NA1/7d/index.json')
+  const root = join(options.outputDir, 'NA1/7d')
+  const index = parsePublishedChampionsIndex(JSON.parse(await readFile(join(root, 'index.json'), 'utf8')))
+  assert.equal(index.meta.coverage.distinctGames, 2)
+  const top = index.tierRows.find(row => row.championId === 266)
+  assert.equal(top?.wins, 1)
+  assert.equal(top?.winRate, 0.5)
+  assert.equal(index.meta.window.end, new Date(end).toISOString())
+  assert.ok(index.meta.validation)
+  assert.equal(index.detailBaseUrl, '/data/champions/NA1/7d/champions')
+  const detail = parsePublishedChampionDetail(JSON.parse(await readFile(join(root, 'champions/266.json'), 'utf8')), 266)
+  assert.deepEqual(detail.scope, index.meta.scope)
+  const thin = await buildSet(options, input, sets[3]!)
+  assert.equal(thin.heldOutReasons.afterCutoff, 1)
+  assert.equal(thin.heldOutGames, 3)
+  assert.equal(thin.available, false)
+  assert.ok(thin.reason)
+  assert.equal(thin.indexUrl, null)
+  await writeInventory(options, [week, thin])
+  assert.match(await readFile(join(options.outputDir, 'SHA256SUMS'), 'utf8'), /[a-f0-9]{64} {2}NA1\/7d\/index.json/)
+})
+
+test('EUW 16.24 stays held even before the cutoff and a missing creation time fails closed', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'champions-holdout-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await mkdir(join(dir, 'matches'))
+  for (const patch of ['16.23', '16.24']) {
+    const raw = makeRawMatch({ matchId: `EUW1_${patch}`, patch })
+    if (patch === '16.24') Object.assign(raw.info, { gameCreation: raw.info.gameStartTimestamp })
+    await writeFile(join(dir, 'matches', `${patch}.json`), JSON.stringify(raw))
+  }
+  const games = await scanGames({ platform: 'EUW1', archives: [dir] }, Date.parse('2026-12-12T10:12:09Z'))
+  assert.deepEqual(games.map(game => game.held), ['invalidCreation', 'euw1624'])
 })

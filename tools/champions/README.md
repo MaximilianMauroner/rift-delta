@@ -37,6 +37,32 @@ The converter groups repeated players with an opaque key: an HMAC-SHA256 of the 
 
 Each build also runs the validation in `src/domains/champions/validation.ts` and writes the result to `meta.validation` in `index.json`. The page shows it under **Method check**. `--permutations` sets the number of permuted-outcome runs (default 99). A cross-role spread pair at p ≤ 0.05 after those runs gets more runs, up to 399 in total, before the spread-signal rule decides it. `--rank-label` adds a rank label to the scope. Set it only when the collector recorded the rank at game time. The headline comes from the sampling frame in the archive metadata, not from the platform.
 
+## Build the December 12 Coach snapshot
+
+Run `pnpm exec tsx tools/champions/windows.ts config.json` with a fresh output directory and offline archive copies. Each archive needs a `matches/` directory. Group all copies for one platform in one input so the tool counts each match ID once. Add inputs for EUW1, KR, and SG2 as needed.
+
+```json
+{
+  "asOf": "2026-12-12T10:12:09Z",
+  "minGames": 1000,
+  "playerKeySecretPath": "data/secrets/champions-player-key",
+  "outputDir": ".agents/artifacts/champion-windows",
+  "inputs": [{ "platform": "NA1", "archives": ["/path/to/na1"] }]
+}
+```
+
+The tool writes `inventory.json`, one version 6 index and detail directory per available set, and `SHA256SUMS`. Mount the output at `/data/champions`. The 1,000-game threshold is provisional.
+
+Rolling windows include starts from seven or thirty days before `asOf` up to but excluding `asOf`. The inventory reports the first and last eligible starts. A patch row counts all held games on that patch. A rolling row counts only held games whose starts fall inside the window.
+
+The December 12 hold-out rules stay fixed if you change `asOf`. Each otherwise eligible game gets the first applicable reason in this order.
+
+1. EUW1 patch 16.24.
+2. Missing or invalid creation time.
+3. Creation after 1797070329045 milliseconds since the Unix epoch.
+4. Creation or start on December 12, 2026 UTC for NA1, KR, or SG2.
+5. Start at or after `asOf`.
+
 ## Interpret results
 
 Use one exact cohort scope per invocation. The source declaration and historical rank snapshot label are caller claims. The tool cannot detect false provenance, identity mappings, role misassignment or incomplete collection. For records extracted from authorized DPS archives, disclose Yunara enrichment and ladder-seed selection. A valid import does not establish representativeness.
