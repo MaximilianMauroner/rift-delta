@@ -1,3 +1,4 @@
+import { PeerDensity } from '../../components/PeerDensity'
 import { Panel } from '../../components/ui/panel'
 import type { StyleEntity, StyleMeasure, StylePeer } from '../../domains/style/profile'
 import { formatStyleValue, measureStatus } from './presentation'
@@ -17,14 +18,13 @@ function CohortStrip({ peers, measure, compare, name, compareName }: {
   const anchor = (value: number) => fraction(value) < 0.15 ? 'start' : fraction(value) > 0.85 ? 'end' : 'center'
   return <figure className="style-strip-wrap">
     <div className="style-strip" data-compare={compare?.value != null || undefined} aria-hidden="true">
-      {peers.map((peer, i) => <span key={peer.key} className="style-dot" style={{ left: position(peer.value), top: 6 + (i % 5) * 8 }} title={`${peer.name}, ${formatStyleValue(measure.metric, peer.value)}`} />)}
-      <span className="style-median" style={{ left: position(median) }} />
+      <PeerDensity positions={values.map(value => 100 * fraction(value))} center={100 * fraction(median)} subject={null} />
       {measure.value !== null ? <span className={`style-mark style-mark-a style-anchor-${anchor(measure.value)}`} style={{ left: position(measure.value) }}><span>{name}</span></span> : null}
       {compare?.value != null ? <span className={`style-mark style-mark-b style-anchor-${anchor(compare.value)}`} style={{ left: position(compare.value) }}><span>{compareName}</span></span> : null}
     </div>
     <div className="style-strip-ends"><span>{formatStyleValue(measure.metric, measure.metric.direction === 1 ? low : high)}</span>
       <span>Median {formatStyleValue(measure.metric, median)}</span><span>{formatStyleValue(measure.metric, measure.metric.direction === 1 ? high : low)}</span></div>
-    <figcaption>Each dot is one of {peers.length} eligible peers. Right is further out on the radar.</figcaption>
+    <figcaption>Distribution of {peers.length} eligible peers. Right is further out on the radar.</figcaption>
   </figure>
 }
 

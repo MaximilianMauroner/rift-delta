@@ -1,5 +1,5 @@
 import { ordinal } from '../../components/fieldFormat'
-import type { CSSProperties } from 'react'
+import { PeerDensity } from '../../components/PeerDensity'
 import { Badge } from '../../components/ui/badge'
 import { Panel, PanelFooter, PanelHeader } from '../../components/ui/panel'
 import { SCOUTING_RULES, type Measure } from '../../domains/scouting/report'
@@ -10,10 +10,10 @@ function Strip({ measure }: { measure: Measure }) {
   const { metric, band, value } = measure
   if (!band || value === null) return <span className="sc-track sc-track-empty" aria-hidden="true" />
   const half = middleHalf(metric, band)
+  const at = (point: number) => trackPosition(metric, band, point)
   return <div className="sc-track" role="img" aria-label={measureLabel(measure)}>
     <i className="sc-band" style={{ left: `${half.left}%`, width: `${half.width}%` }} />
-    <i className="sc-med" style={{ left: `${trackPosition(metric, band, band.median)}%` }} />
-    <i className="sc-dot" style={{ left: `${trackPosition(metric, band, value)}%` } as CSSProperties} />
+    <PeerDensity positions={measure.values.map(at)} center={at(band.median)} subject={at(value)} />
   </div>
 }
 

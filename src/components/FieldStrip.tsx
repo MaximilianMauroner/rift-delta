@@ -1,3 +1,4 @@
+import { PeerDensity } from './PeerDensity'
 import { useId, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { fieldPlace, type FieldPosition } from '../domains/rankings/field-statistics'
 import { cn } from '../shared/utils'
@@ -5,8 +6,8 @@ import { ordinal, standingLabel } from './fieldFormat'
 
 /**
  * One measure of one subject against its field. The place leads, coloured by how
- * good it is; the name and value follow, and the strip shows where every entry
- * sits. Better is always to the right, so a measure where lower is better runs
+ * good it is; the name and value follow, and the strip shows the distribution.
+ * Better is always to the right, so a measure where lower is better runs
  * backwards. A style measure (`better` is null) has no place.
  */
 export function FieldStrip({
@@ -111,6 +112,7 @@ export function FieldStrip({
           summary={summary}
           describedBy={hint ? hintId : undefined}
           entries={entries}
+          positions={values.map(at)}
           subjectId={subjectId}
           center={spread ? center : null}
           ends={spread ? [show(left), show(right)] : null}
@@ -125,17 +127,18 @@ export function FieldStrip({
 
 type TrackEntry = { id: string; value: number; n: number; name: string; place: number | null }
 
-/** Entries closer than this, in percent of the strip, read as one stack of dots. */
+/** Group nearby peers in the same tooltip. */
 const STACK_DISTANCE = 3
 
 /**
  * The strip itself. Pointer, finger or arrow keys move along it and snap to the
- * nearest dot, and a card names that entry and every entry stacked with it.
+ * nearest value, and a card names that entry and every entry stacked with it.
  */
 function FieldTrack({
   summary,
   describedBy,
   entries,
+  positions,
   subjectId,
   center,
   ends,
@@ -146,6 +149,7 @@ function FieldTrack({
   summary: string
   describedBy?: string
   entries: TrackEntry[]
+  positions: number[]
   subjectId: string
   center: number | null
   ends: [string, string] | null
@@ -211,37 +215,9 @@ function FieldTrack({
       onKeyDown={step}
       onBlur={() => setActive(null)}
     >
-      <span className="absolute inset-x-0 top-3 border-t border-line" />
-      {center !== null ? (
-        <span
-          className="absolute top-1 h-4 w-0.5 -translate-x-1/2 rounded-full bg-muted"
-          style={{ left: `${at(center)}%` }}
-        />
-      ) : null}
-      {current ? (
-        <span className="absolute inset-y-0 w-px -translate-x-1/2 bg-focus opacity-60" style={{ left: `${at(current.value)}%` }} />
-      ) : null}
-      {entries.map((entry) =>
-        entry.id === subjectId ? null : (
-          <span
-            key={entry.id}
-            className={cn(
-              'absolute top-3 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-muted opacity-55',
-              stack.includes(entry) && 'size-2.5 bg-text opacity-100',
-            )}
-            style={{ left: `${at(entry.value)}%` }}
-          />
-        ),
-      )}
-      {entries
-        .filter((entry) => entry.id === subjectId)
-        .map((entry) => (
-          <span
-            key={entry.id}
-            className="absolute top-3 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface bg-focus"
-            style={{ left: `${at(entry.value)}%` }}
-          />
-        ))}
+      <PeerDensity positions={positions} center={center === null ? null : at(center)}
+        subject={entries[subjectIndex]?.id === subjectId ? at(entries[subjectIndex].value) : null} />
+      {current && <span className="absolute inset-y-0 w-px -translate-x-1/2 bg-focus opacity-60" style={{ left: `${at(current.value)}%` }} />}
       {ends ? (
         <span className="absolute inset-x-0 top-5 flex justify-between text-xs text-muted tabular-nums" aria-hidden="true">
           <span className="-translate-x-2">{ends[0]}</span>
@@ -274,11 +250,11 @@ export function FieldStripKey({ subject, others, children, midpoint = 'Average' 
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
       <span className="inline-flex items-center gap-1.5">
-        <i className="size-2.5 rounded-full bg-focus" aria-hidden="true" />
+        <i className="size-2.5 rounded-full bg-[var(--curve)]" aria-hidden="true" />
         {subject}
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <i className="size-2 rounded-full bg-muted opacity-55" aria-hidden="true" />
+        <i className="h-2 w-4 rounded-t-full bg-[var(--curve)] opacity-55" aria-hidden="true" />
         {others}
       </span>
       <span className="inline-flex items-center gap-1.5">

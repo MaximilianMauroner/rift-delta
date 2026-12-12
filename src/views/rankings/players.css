@@ -131,13 +131,11 @@
 .leader-stats button > span:first-child { font-size: 13px; font-weight: 500; color: var(--muted); }
 .leader-stats b { display: flex; align-items: center; gap: 7px; font-size: 16px; letter-spacing: -.02em; }
 .leader-stats strong { font-size: 23px; letter-spacing: -.045em; line-height: 1; }
-@container leader (width < 190px) {
-  .leader-field svg, button[aria-expanded=false] .leader-field { display: none; }
-}
+.leader-field { display: grid; gap: 4px; min-width: 0; }
+.leader-field small { font-size: 11px; white-space: nowrap; }
 @container leader (min-width: 190px) {
-  .leader-field { position: absolute; right: 9px; bottom: 10px; width: 44%; display: grid; gap: 4px; justify-items: end; }
-  .leader-field svg { width: 100%; max-width: 82px; }
-  .leader-field small { font-size: 11px; white-space: nowrap; }
+  .leader-field { position: absolute; right: 10px; bottom: 10px; width: 40%; justify-items: end; }
+  .leader-field .peer-density { max-width: 102px; }
 }
 .leader-ranking { grid-column: 1/-1; margin: 4px; min-width: 0; }
 .leader-ranking button, .leader-columns {

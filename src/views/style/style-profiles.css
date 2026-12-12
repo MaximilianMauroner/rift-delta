@@ -112,8 +112,7 @@
 .style-strip-wrap { display: grid; gap: 6px; min-width: 0; }
 .style-strip { height: 52px; position: relative; margin: 26px 24px 0; border-bottom: 1px solid var(--line); }
 .style-strip[data-compare] { margin-bottom: 24px; }
-.style-dot { position: absolute; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: var(--muted); opacity: 0.45; }
-.style-median { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--muted); }
+.style-strip .peer-density { height: 100%; }
 .style-mark { position: absolute; top: -6px; bottom: 0; width: 3px; margin-left: -1.5px; }
 .style-mark-a { color: var(--style-text-a); background: var(--style-a); }
 .style-mark-b { color: var(--style-text-b); background: var(--style-b); top: 0; bottom: -6px; }

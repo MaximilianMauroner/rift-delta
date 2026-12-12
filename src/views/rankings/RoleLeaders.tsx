@@ -1,3 +1,4 @@
+import { PeerDensity } from '../../components/PeerDensity'
 import { ROLE_LEADER_MIN_GAMES } from '../../domains/rankings/field-statistics'
 import type { Role } from '../../domains/rankings/types'
 import { TeamMark } from '../../components/TeamMark'
@@ -39,11 +40,7 @@ export function RoleLeaders({ groups, active, onChange, onSelect }: {
             <strong>{formatMetric(stat, value)}</strong>
             <small>{player.teamCode ?? player.team} · {games} games</small>
             <span className="leader-field">
-              <svg viewBox="0 0 100 20" aria-hidden="true">
-                <path d={field.map(row => 'M' + x(row.value) + ' 5v10').join('')} stroke="currentColor" opacity=".65" />
-                <path d={'M' + x(median) + ' 1v18'} stroke="var(--text)" strokeWidth="1.8" />
-                <circle cx={x(value)} cy="10" r="3" fill="currentColor" />
-              </svg>
+              <PeerDensity positions={field.map(row => x(row.value))} center={x(median)} subject={x(value)} />
               <small>Median {formatMetric(stat, median)}</small>
             </span>
           </button>
