@@ -109,6 +109,7 @@ test('on-demand hypothetical stats load, cancel, retry, and replace changed scen
     await details.getByText(/The ratings are sample data/).waitFor()
     assert.equal(await tables.getByRole('row').count(), 17)
     assert.match(await details.innerText(), /sampling error, not model confidence/)
+    await details.locator('summary').filter({ hasText: 'Ratings through' }).click()
     assert.match(await details.innerText(), /uniform-legal-v1/)
     assert.match(await details.innerText(), /Snapshot .*Model .*Config /)
     const odds = bracket.locator('[data-advance-odds]')

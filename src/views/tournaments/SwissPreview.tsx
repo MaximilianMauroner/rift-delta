@@ -169,6 +169,9 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
       current.droppedRounds ? `${current.droppedRounds === 1 ? 'One preview round no longer fits' : `${current.droppedRounds} preview rounds no longer fit`} and ${current.droppedRounds === 1 ? 'was' : 'were'} removed.` : ''].join(' ').trim()
     : null
 
+  const [setupOpen, setSetupOpen] = useState(false)
+  const statsPanel = useRef<HTMLDivElement>(null)
+  const controls = useRef<HTMLDivElement>(null)
   const startControl = (
     <div className="grid gap-1">
       <label htmlFor="swiss-start" className="text-sm font-semibold">Start from</label>
@@ -191,8 +194,7 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
 
   return (
     <div className="grid min-w-0 gap-4">
-      <div className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-3">
-        {startControl}
+      <div ref={controls} className="flex min-w-0 flex-wrap items-end gap-2 sm:gap-4">
         {baseline.kind === 'seeds' ? (
           <div className="grid gap-1">
             <label htmlFor="swiss-playin" className="text-sm font-semibold">Play-In winner</label>
@@ -212,7 +214,10 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
             ))}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <Button className="px-2 lg:hidden" size="sm" variant="outline" onClick={() => statsPanel.current?.focus()}>Stats</Button>
+        <Button className="px-2 sm:hidden" size="sm" variant="outline" aria-expanded={setupOpen} onClick={() => setSetupOpen(!setupOpen)}>Setup</Button>
+        <div className={cn('flex-wrap items-end gap-2 sm:flex', setupOpen ? 'flex' : 'hidden')}>
+          {startControl}
           <Button variant="outline" size="tab" onClick={() => { replace(slot, encodeChoices(baseline, scenarios[otherSlot].choices)); setNotice(`Scenario ${slot.toUpperCase()} now matches scenario ${otherSlot.toUpperCase()}.`) }}>
             Copy {otherSlot.toUpperCase()} into {slot.toUpperCase()}
           </Button>
@@ -226,21 +231,10 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
         </div>
       </div>
 
-      <p className="text-sm leading-[1.5] text-muted">
-        {baseline.kind === 'live'
-          ? <>Draws and results from Leaguepedia, checked {formatTournamentTime(checkedAt, timezone)}. {live.status === 'ready' && live.note ? live.note : ''}</>
-          : <>
-            Teams from <a className="underline" href={SWISS_TEAM_SOURCES.primer} target="_blank" rel="noreferrer">Riot’s Worlds 2026 primer</a> and
-            the <a className="underline" href={SWISS_TEAM_SOURCES.cblolFinal} target="_blank" rel="noreferrer">CBLOL final</a>, checked {SWISS_TEAM_SOURCES.checkedAt}.
-            {live.status === 'unavailable' ? ` Live draws are not available: ${live.detail}` : ''}
-          </>}
-      </p>
       <div role="status" className="empty:hidden grid gap-1 text-sm">
         {notice ? <p>{notice}</p> : null}
         {liveNotice ? <p className="text-text">{liveNotice}</p> : null}
       </div>
-
-      <SwissStatsBar stats={stats} />
 
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="grid min-w-0 gap-2">
@@ -250,11 +244,22 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
               canDraw={canDraw} focusRound={focusRound} onFocused={focusDone} edits={edits} />
           </SwissOddsProvider>
         </div>
-        <div className="grid min-w-0 content-start gap-4">
+        <div ref={statsPanel} tabIndex={-1} className="grid min-w-0 scroll-mt-20 content-start gap-4">
+          <Button size="sm" variant="outline" className="justify-self-start lg:hidden" onClick={() => controls.current?.querySelector('button')?.focus()}>Back to draw</Button>
+          <SwissStatsBar stats={stats} />
           <StandingsPanel scenarios={scenarios} slot={slot} team={team} />
           <SwissStatsDetails stats={stats} />
         </div>
       </div>
+      <p className="text-xs text-muted">
+        {baseline.kind === 'live'
+          ? <>Draws and results from Leaguepedia, checked {formatTournamentTime(checkedAt, timezone)}. {live.status === 'ready' && live.note ? live.note : ''}</>
+          : <>
+            Teams from <a className="underline" href={SWISS_TEAM_SOURCES.primer} target="_blank" rel="noreferrer">Riot’s Worlds 2026 primer</a> and
+            the <a className="underline" href={SWISS_TEAM_SOURCES.cblolFinal} target="_blank" rel="noreferrer">CBLOL final</a>, checked {SWISS_TEAM_SOURCES.checkedAt}.
+            {live.status === 'unavailable' ? ` Live draws are not available: ${live.detail}` : ''}
+          </>}
+      </p>
     </div>
   )
 }
@@ -304,11 +309,10 @@ function NextStep({ scenario, canDraw, team, playInOpen }: { scenario: ResolvedS
       <p className="text-muted">
         Round {next.round} is not drawn yet.{' '}
         {next.round === 1
-          ? 'Pool 1 meets Pool 4, Pool 2 meets Pool 3, and teams from one region cannot meet.'
-          : 'Teams meet a new opponent with the same record.'}
-        {' '}“Fill a valid draw” is not the official draw.
+          ? 'Simulated draw · Different regions only.'
+          : 'Simulated draw · Same record, new opponent.'}
       </p>
-      {playInOpen && next.round === 1 ? <p className="text-muted">The Play-In winner’s region is not chosen, so it meets only {team('LCK1').name} or {team('LPL1').name}.</p> : null}
+      {playInOpen && next.round === 1 ? <p className="text-muted">Play-In slot · Only {team('LCK1').name} or {team('LPL1').name}.</p> : null}
       {waived.length ? <p className="text-text">No draw for {waived.map((bucket) => bucket.record.replace('-', '–')).join(' or ')} avoids a rematch, so rematches are allowed there (rule 4.3.3.2).</p> : null}
       {!canDraw ? <p className="text-text">No valid draw exists for these records.</p> : null}
     </div>
@@ -330,14 +334,14 @@ function SwissBracket({ scenario, team, pools, canDraw, focusRound, onFocused, e
   edits: BracketEdits
 }) {
   return (
-    <div role="region" aria-label="Swiss bracket" tabIndex={0} className="relative min-w-0 overflow-x-auto rounded-md pb-2 focus-visible:outline-2 focus-visible:outline-focus">
+    <div role="region" aria-label="Swiss bracket" tabIndex={0} className="relative min-w-0 snap-x overflow-x-auto rounded-[var(--panel-radius)] pb-2 focus-visible:outline-2 focus-visible:outline-focus">
       <div className="grid min-w-[66rem] grid-cols-6 grid-rows-[auto_1fr] gap-x-3 gap-y-2">
         {SWISS_BRACKET.map((boxes, index) => index < SWISS_ROUND_SIZES.length
           // A round that gets a new draw mounts again, so it starts with "Change pairings" off.
           ? <RoundColumn key={`${index}:${scenario.rounds[index] ? 'drawn' : 'open'}`} round={index + 1} boxes={boxes} scenario={scenario} team={team} pools={index === 0 ? pools : null}
             canDraw={canDraw} focus={focusRound === index + 1} onFocused={onFocused} edits={edits} />
           : (
-            <div key="final" className="row-span-2 grid min-w-0 grid-rows-subgrid">
+            <div key="final" className="row-span-2 grid min-w-0 snap-start grid-rows-subgrid">
               <ColumnHeader title="After Round 5" />
               <div className="flex min-w-0 flex-col justify-between gap-3">
                 {boxes.map((box) => <RecordBox key={box.record.join('-')} box={box}><TeamSlots ids={withRecord(scenario.standings, box)} size={box.size} team={team} /></RecordBox>)}
@@ -387,7 +391,7 @@ function RoundColumn({ round, boxes, scenario, team, pools, canDraw, focus, onFo
 
   return (
     <div ref={column} tabIndex={-1} role="region" aria-labelledby={titleId}
-      className="row-span-2 grid min-w-0 grid-rows-subgrid rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
+      className="row-span-2 grid min-w-0 snap-start grid-rows-subgrid rounded-md focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">
       <ColumnHeader ref={header} title={`Round ${round}`} titleId={titleId}
         badge={resolved ? resolved.liveDraw ? <Badge>Live draw</Badge> : <Badge variant="preview">Your draw</Badge> : null}>
         {resolved ? resolved.liveDraw ? null : <>
@@ -433,7 +437,7 @@ function RecordBox({ box, children }: { box: BracketBox; children: ReactNode }) 
   const [wins, losses] = box.record
   const outcome = teamOutcome({ wins, losses, status: box.kind === 'play' ? 'active' : box.kind })
   return (
-    <div className={cn('grid min-w-0 gap-1.5 rounded-md border p-1.5',
+    <div className={cn('grid min-w-0 gap-1.5 rounded-[var(--panel-radius)] border p-1.5',
       box.kind === 'advanced' ? 'border-[color-mix(in_srgb,var(--up)_45%,var(--line))] bg-[color-mix(in_srgb,var(--up)_6%,var(--surface))]'
         : box.kind === 'eliminated' ? 'border-[color-mix(in_srgb,var(--down)_45%,var(--line))] bg-[color-mix(in_srgb,var(--down)_6%,var(--surface))]'
           : 'border-line bg-surface')}>

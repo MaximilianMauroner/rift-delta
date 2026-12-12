@@ -17,7 +17,7 @@ export function SwissStatsBar({ stats }: { stats: SwissStats }) {
   const { state } = stats
   const result = ready(stats)
   return (
-    <section role="region" aria-labelledby={titleId} className="grid min-w-0 max-w-4xl gap-2 border-l-2 border-dashed border-[var(--forecast)] px-3 py-2">
+    <section role="region" aria-labelledby={titleId} className="grid min-w-0 max-w-4xl gap-2 rounded-[var(--panel-radius)] bg-raised px-3 py-2">
       <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <div className="grid shrink-0 gap-0.5">
           <h3 id={titleId} className="text-sm font-semibold text-text">Swiss stats</h3>
@@ -89,7 +89,7 @@ export function SwissStatsDetails({ stats }: { stats: SwissStats }) {
 function StatsResults({ result }: { result: SwissStatsResult }) {
   const teams = [...result.teams].sort((a, b) => b.advanceCount - a.advanceCount || a.label.localeCompare(b.label))
   return <div className="min-w-0 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-300 motion-reduce:animate-none">
-    {result.provenance.dataMode !== 'scheduled-public-data' ? <PanelBody><Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">The ratings are sample data, not the published Power Index. These estimates are not official LoL Esports data.</div></Alert></PanelBody> : null}
+    {result.provenance.dataMode !== 'scheduled-public-data' ? <PanelBody><Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">The ratings are sample data. Unofficial estimates without published Power ratings.</div></Alert></PanelBody> : null}
     <Table aria-label="Team advancement" className="table-fixed [&_th]:[overflow-wrap:anywhere]" containerClassName="max-h-none">
       <TableHeader><TableRow><TableHead className="w-2/5 whitespace-normal">Team</TableHead><TableHead className="whitespace-normal">Advance</TableHead><TableHead className="whitespace-normal">95% interval</TableHead></TableRow></TableHeader>
       <TableBody>{teams.map((team) => <TableRow key={team.id}>
@@ -113,7 +113,11 @@ function StatsResults({ result }: { result: SwissStatsResult }) {
     <PanelFooter className="grid gap-2 break-words text-xs text-muted [overflow-wrap:anywhere]">
       <p>{result.trials.toLocaleString()} trials · {result.fixedDraws} drawn rounds and {result.fixedResults} observed results or picks stay fixed.</p>
       <p>95% intervals show sampling error, not model confidence.</p>
-      <p>Ratings through {result.provenance.ratingDataAsOf} · {result.provenance.dataMode}</p>
+      <details>
+        <summary className="cursor-pointer">Ratings through {result.provenance.ratingDataAsOf} · {result.provenance.dataMode}</summary>
+        <p>{result.drawModel} · Seed {result.seed} · {result.modelledDraws} simulated draws</p>
+        <p>Snapshot {result.provenance.snapshotId} · Model {result.provenance.modelVersion} · Config {result.provenance.modelConfigHash}</p>
+      </details>
     </PanelFooter>
   </div>
 }
