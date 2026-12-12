@@ -13,7 +13,9 @@ export function RegionPowerHistory({
   state,
   lines,
   standings,
+  from,
 }: {
+  from?: string
   state: RegionHistoryScopeState
   lines: RegionPowerHistoryLine[]
   standings: Pick<PublicTeamStanding, 'team' | 'code'>[]
@@ -25,9 +27,9 @@ export function RegionPowerHistory({
       id: region,
       label: region,
       color: lines[index].color,
-      points: points.map((point) => ({ t: Date.parse(point.date), y: point.meanTop3, detail: point.teams })),
+      points: points.filter(point => !from || point.date >= from).map((point) => ({ t: Date.parse(point.date), y: point.meanTop3, detail: point.teams })),
     }] : [])
-  }, [history, lines])
+  }, [from, history, lines])
   const codes = useMemo(() => new Map(standings.flatMap((team) => team.code ? [[team.team, team.code] as const] : [])), [standings])
 
   if (state.status === 'missing' || state.status === 'error') return <p className="px-4 py-3 text-sm text-muted">{state.message}</p>

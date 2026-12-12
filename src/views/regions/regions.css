@@ -294,3 +294,4 @@
   .intl-grid td button { min-height: 42px; border-radius: 8px; }
   .region-tabs button { font-size: 12px; }
 }
+.region-movement { display: grid; min-width: 0; gap: 12px; }

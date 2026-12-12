@@ -34,6 +34,7 @@ import { cn } from '../../shared/utils'
 import { TeamMark } from '../../components/TeamMark'
 import { LineChart, type ChartSeries } from '../../components/LineChart'
 import { RegionDepthChart } from '../../components/RegionDepthChart'
+import { RegionMovement } from './RegionMovement'
 import { International } from './International'
 import { RegionPowerHistory } from './RegionPowerHistory'
 import { CompareToggle } from '../rankings/CompareToggle'
@@ -62,6 +63,7 @@ export function RegionsView({
   onRequestRegionHistory?: () => void
 }) {
   const { value: selectedRegionId, open: openRegionDetail, close: closeRegionDetail } = useHistoryDetail('regionDetail')
+  const [pair, setPair] = useState<string[]>([])
   const [section, setSection] = useState('Depth')
   const boardRef = useRef<HTMLDivElement>(null)
   const previousRegionId = useRef<string | null>(null)
@@ -117,12 +119,12 @@ export function RegionsView({
     <PageShell className={cn('regions-view', selectedRegion && 'regions-view--selected')}>
       <div ref={boardRef} className="regions-board">
         <div className="region-tabs" role="group" aria-label="Regional comparison">
-          {['Depth', 'International'].map(name => <button key={name} type="button" aria-pressed={section === name}
+          {['Depth', 'Movement', 'International'].map(name => <button key={name} type="button" aria-pressed={section === name}
             onClick={() => setSection(name)}>{name}</button>)}
         </div>
         {section === 'International'
           ? <International regions={regions} standings={standings} state={matchHistoryState} request={onRequestMatchHistoryPages} />
-          : <RegionDuel regions={regions} standings={standings} />}
+          : <RegionDuel regions={regions} standings={standings} pair={pair} setPair={setPair} movement={section === 'Movement' ? regionHistoryState : undefined} />}
         <details className="regions-scope-summary">
           <summary>{regions.length} regions in this scope</summary>
           <p>{regions.map((region) => region.region).join(', ')}.</p>
@@ -212,7 +214,7 @@ export function RegionsView({
       />
 
       <div className="regions-charts">
-        <Panel>
+        {section !== 'Movement' && <Panel>
           <PanelHeader
             title="Region power over time"
             description="Top three teams · daily average"
@@ -220,7 +222,7 @@ export function RegionsView({
           <PanelBody className="px-0 pt-0 pb-1">
             <RegionPowerHistory state={regionHistoryState} lines={historyLines} standings={standings} />
           </PanelBody>
-        </Panel>
+        </Panel>}
         <Panel>
           <PanelHeader title="Region depth" />
           <PanelBody className="grid gap-3">
@@ -242,9 +244,10 @@ type RegionTeam = {
   rank?: number
 }
 
-function RegionDuel({ regions, standings }: { regions: RegionStrength[]; standings: RegionStanding[] }) {
+function RegionDuel({ regions, standings, pair, setPair, movement }: {
+  regions: RegionStrength[]; standings: RegionStanding[]; pair: string[]; setPair: (pair: string[]) => void; movement?: RegionHistoryScopeState
+}) {
   const [depth, setDepth] = useState(3)
-  const [pair, setPair] = useState<string[]>([])
   const leagues = regions.flatMap(region => {
     const teams = flagshipTeamsForRegion(region, standings)
     const field = (teams.length ? teams : region.topTeams).slice(0, depth || undefined)
@@ -256,6 +259,27 @@ function RegionDuel({ regions, standings }: { regions: RegionStrength[]; standin
   const left = leagues.find(l => l.name === pair[0]) ?? leagues[0]
   const right = leagues.find(l => l.name === pair[1] && l !== left) ?? leagues.find(l => l !== left)
   if (!right) return <h2 data-first-answer="regions">{left.name} · {formatRating(left.score)} Power</h2>
+
+  const selectors = (
+    <div className="region-sides">
+      {[left, right].map((league, i) => <label key={i}>
+        <Select aria-label={i ? 'Right league' : 'Left league'} value={league.name}
+          onChange={event => {
+            const next = event.target.value
+            const other = i ? left.name : right.name
+            const remaining = next === other ? league.name : other
+            setPair(i ? [remaining, next] : [next, remaining])
+          }}>
+          {leagues.map(l => <option key={l.name}>{l.name}</option>)}
+        </Select>
+        {!movement && <strong>{formatRating(league.score)}</strong>}
+      </label>)}
+    </div>
+  )
+  if (movement) return <section className="region-movement" data-first-answer="regions">
+    {selectors}
+    <RegionMovement left={left.name} right={right.name} state={movement} standings={standings} />
+  </section>
 
   const gap = left.score - right.score
   const rows = Array.from({ length: Math.max(left.field.length, right.field.length) }, (_, i) => {
@@ -277,20 +301,7 @@ function RegionDuel({ regions, standings }: { regions: RegionStrength[]; standin
     </div>
     <h2>{gap ? (gap > 0 ? left : right).name + ' leads by ' + formatRating(Math.abs(gap)) + ' Power' : 'Equal Power'}</h2>
     <div className="region-pair">
-      <div className="region-sides">
-        {[left, right].map((league, i) => <label key={i}>
-          <Select aria-label={i ? 'Right league' : 'Left league'} value={league.name}
-            onChange={event => {
-              const next = event.target.value
-              const other = i ? left.name : right.name
-              const remaining = next === other ? league.name : other
-              setPair(i ? [remaining, next] : [next, remaining])
-            }}>
-            {leagues.map(l => <option key={l.name}>{l.name}</option>)}
-          </Select>
-          <strong>{formatRating(league.score)}</strong>
-        </label>)}
-      </div>
+      {selectors}
       {rows.map(({ a, b, delta }, i) => <div key={i} className="region-seed">
         {club(a)}
         <span className="seed-gap" title={a && b ? Math.abs(delta) + ' Power' : undefined}>
