@@ -25,7 +25,7 @@ export function TournamentRoute() {
   const activeView = view === 'schedule' ? 'schedule' : view === 'swiss' && availability.swiss !== false ? 'swiss' : 'bracket'
   const current: TournamentTab = view === 'checkpoints' ? 'checkpoints' : postmortem ? 'postmortem' : activeView
   const tabs: TournamentTab[] = postmortem || availability.hasEvent
-    ? ['bracket', 'schedule', ...(!postmortem && availability.swiss ? ['swiss' as const] : []), 'postmortem']
+    ? ['bracket', ...(current === 'schedule' ? [] : ['schedule' as const]), ...(!postmortem && availability.swiss ? ['swiss' as const] : []), 'postmortem']
     : ['postmortem']
   tabs.push('checkpoints')
   const scope = readScopeFromHash() ?? currentSeasonScope()

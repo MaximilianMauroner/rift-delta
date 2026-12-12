@@ -1,4 +1,4 @@
-import { TriangleAlert } from 'lucide-react'
+import { Bookmark, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { currentHashQuery, hashParam, writeNavigationHash } from '../../browser/navigation'
 import { eventAddress, resolveEventLink } from '../../browser/tournaments/eventAddress'
@@ -24,6 +24,14 @@ const MINUTE_MS = 60_000
 /** The server rechecks Leaguepedia every five minutes while the hub is viewed. */
 const STALE_MS = 15 * MINUTE_MS
 const EMPTY_EVENTS: TournamentEvent[] = []
+
+const SAVED_KEY = 'rift.saved-series'
+function readSaved(): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(SAVED_KEY) ?? '[]')
+    return Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : []
+  } catch { return [] }
+}
 
 function replaceLegacyEventAlias(requested: string, address: string | undefined): void {
   if (!address || requested === address || !['tournaments', 'matches'].includes(window.location.hash.slice(1).split('?', 2)[0])) return
@@ -59,8 +67,17 @@ export function TournamentsView({ view, onAvailabilityChange }: {
   useEffect(() => {
     replaceLegacyEventAlias(requestedEvent, address)
   }, [address, requestedEvent])
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'local time'
-  const grouped = useMemo(() => groupTournamentSeries(selected?.series ?? []), [selected])
+  const [zone, setZone] = useState('')
+  const [saved, setSaved] = useState(readSaved)
+  const [savedOnly, setSavedOnly] = useState(false)
+  const timezone = (view === 'schedule' && zone) || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  const grouped = useMemo(() => groupTournamentSeries((selected?.series ?? []).filter(entry =>
+    !savedOnly || saved.includes(entry.id))), [selected, savedOnly, saved])
+  function toggleSaved(id: string) {
+    const next = saved.includes(id) ? saved.filter(key => key !== id) : [...saved, id]
+    setSaved(next)
+    try { localStorage.setItem(SAVED_KEY, JSON.stringify(next)) } catch { /* Session only when storage is disabled. */ }
+  }
 
   // Unknown until the feed is ready, so a direct Swiss link does not fall back to Bracket while it loads.
   const swissAvailable = state.status === 'ready' ? selected !== undefined && selected === findSwissEvent(events) : null
@@ -83,8 +100,8 @@ export function TournamentsView({ view, onAvailabilityChange }: {
   return (
     <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2 pb-5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-        <label htmlFor="tournament-event" className="text-sm font-semibold">Competition</label>
-        <Select id="tournament-event" className="h-auto max-w-full border-transparent bg-transparent py-1 pl-0 text-xl font-semibold text-text sm:text-2xl" value={selected?.id ?? ''} onChange={(event) => {
+        <label htmlFor="tournament-event" className="sr-only">Competition</label>
+        <Select id="tournament-event" className="h-auto max-w-full border-transparent max-sm:text-base bg-transparent py-1 pl-0 text-xl font-semibold text-text sm:text-2xl" value={selected?.id ?? ''} onChange={(event) => {
           const picked = events.find((candidate) => candidate.id === event.target.value)
           if (picked) selectEvent(picked, setRequestedEvent)
         }}>
@@ -102,7 +119,10 @@ export function TournamentsView({ view, onAvailabilityChange }: {
         <Button variant="outline" size="sm" className="ml-2" onClick={() => void refresh()}>Retry</Button>
       </div></Alert> : null}
       {!state.feed.coverage.complete || state.feed.coverage.warnings.length ? (
-        <Alert variant="warning" role="status"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Coverage {state.feed.coverage.complete ? 'has warnings' : 'is incomplete'} for {state.feed.coverage.start.slice(0, 10)} to {state.feed.coverage.end.slice(0, 10)}. {state.feed.coverage.warnings.join(' ')}</div></Alert>
+        <details className="text-xs text-[var(--warn)]">
+          <summary className="cursor-pointer">Coverage {state.feed.coverage.complete ? 'warnings' : 'incomplete'} · {state.feed.coverage.start.slice(0, 10)} to {state.feed.coverage.end.slice(0, 10)}</summary>
+          {state.feed.coverage.warnings.join(' ')}
+        </details>
       ) : null}
       {link.kind === 'missing' ? <Alert role="status">This competition link is not in the current schedule. Choose a competition.</Alert>
         : link.kind === 'ambiguous' ? <Alert role="status">This competition link matches more than one event.</Alert>
@@ -125,10 +145,20 @@ export function TournamentsView({ view, onAvailabilityChange }: {
         <>
           <h2 className="sr-only">{selected.label}</h2>
           {forecastArtifacts.ledgerWarning ? <p role="status" className="text-xs text-[var(--warn)]"><TriangleAlert aria-hidden="true" className="mr-1 inline size-4 align-text-bottom" />{forecastArtifacts.ledgerWarning}</p> : null}
-          {SECTION_ORDER.some((group) => grouped[group].length > 0) ? null : <p className="text-sm text-muted">No series in the schedule window.</p>}
-          {(['live', 'upcoming'] as const).map((group) => <ScheduleSection key={group} group={group} series={grouped[group]} timezone={timezone} now={now} seriesSource={state.feed.source} forecasts={forecastArtifacts} />)}
+          <div className="flex flex-wrap items-center gap-1">
+            <Button variant="tab" aria-pressed={!savedOnly} onClick={() => setSavedOnly(false)}>All</Button>
+            <Button variant="tab" aria-pressed={savedOnly} onClick={() => setSavedOnly(true)}>Saved</Button>
+            <Select className="ml-auto w-auto max-w-full" aria-label="Time zone" value={zone} onChange={event => setZone(event.target.value)}>
+              <option value="">Local time</option>
+              <option value="UTC">UTC</option>
+              <option value="Europe/Vienna">Vienna</option>
+              <option value="Asia/Seoul">Seoul</option>
+            </Select>
+          </div>
+          {SECTION_ORDER.some((group) => grouped[group].length > 0) ? null : <p className="text-sm text-muted">{savedOnly ? 'No saved series in this competition.' : 'No series in the schedule window.'}</p>}
+          {(['live', 'upcoming'] as const).map((group) => <ScheduleSection saved={saved} toggleSaved={toggleSaved} key={group} group={group} series={grouped[group]} timezone={timezone} now={now} seriesSource={state.feed.source} forecasts={forecastArtifacts} />)}
           {worldsPanel}
-          {(['results', 'unresolved'] as const).map((group) => <ScheduleSection key={group} group={group} series={group === 'results' ? [...grouped.results].reverse() : grouped[group]} timezone={timezone} now={now} seriesSource={state.feed.source} forecasts={forecastArtifacts} />)}
+          {(['results', 'unresolved'] as const).map((group) => <ScheduleSection saved={saved} toggleSaved={toggleSaved} key={group} group={group} series={group === 'results' ? [...grouped.results].reverse() : grouped[group]} timezone={timezone} now={now} seriesSource={state.feed.source} forecasts={forecastArtifacts} />)}
         </>
       )}
       <footer className="mt-2 grid gap-1.5 border-t border-line pt-3 text-xs leading-[1.6] text-muted">
@@ -159,7 +189,7 @@ function formatFeedAge(timestamp: string, now: number) {
   return `${days} ${days === 1 ? 'day' : 'days'} ago`
 }
 
-type ScheduleProps = { timezone: string; now: number; seriesSource: TournamentFeed['source']; forecasts: ForecastArtifacts }
+type ScheduleProps = { saved: string[]; toggleSaved: (id: string) => void; timezone: string; now: number; seriesSource: TournamentFeed['source']; forecasts: ForecastArtifacts }
 
 /** Live first, then what is next, then the newest results. */
 function ScheduleSection({ group, series, ...props }: ScheduleProps & { group: typeof SECTION_ORDER[number]; series: TournamentSeries[] }) {
@@ -187,14 +217,14 @@ function SeriesList({ series, ...props }: ScheduleProps & { series: TournamentSe
   return <div className="grid gap-3">
     {days.map((day) => <div key={day.label} className="grid gap-1">
       <h4 className="text-xs font-semibold text-muted">{day.label}</h4>
-      <ol className="divide-y divide-line border-y border-line bg-surface">
+      <ol className="divide-y divide-line rounded-[var(--panel-radius)] bg-raised">
         {day.series.map((entry) => <SeriesRow key={entry.id} series={entry} {...props} />)}
       </ol>
     </div>)}
   </div>
 }
 
-function SeriesRow({ series, timezone, now, seriesSource, forecasts }: ScheduleProps & { series: TournamentSeries }) {
+function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, forecasts }: ScheduleProps & { series: TournamentSeries }) {
   const [first, second] = series.teams
   const winner = seriesWinner(series)
   const winningTeam = winner !== null ? series.teams[winner] : undefined
@@ -211,7 +241,7 @@ function SeriesRow({ series, timezone, now, seriesSource, forecasts }: ScheduleP
   const scored = first?.gameWins != null || second?.gameWins != null
   const live = series.status === 'live'
   const historical = series.status === 'completed' || series.status === 'cancelled'
-  return <li className={cn('grid gap-x-4 gap-y-1.5 px-3 py-2.5 sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-baseline lg:grid-cols-[8rem_minmax(0,1fr)_minmax(0,auto)]', live && 'shadow-[inset_2px_0_0_var(--live)]')}>
+  return <li className={cn('grid rounded-[var(--panel-radius)] gap-x-4 gap-y-1.5 px-3 py-2.5 sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-baseline xl:grid-cols-[8rem_minmax(0,1fr)_minmax(0,auto)]', live && 'shadow-[inset_2px_0_0_var(--live)]')}>
     <div className="flex flex-wrap gap-x-2 text-xs text-muted sm:grid sm:gap-0.5">
       <span className="text-text tabular-nums">{series.startTime ? formatClock(series.startTime, timezone) : 'Time not supplied'}</span>
       <span>{series.stage ?? 'Stage not supplied'}</span>
@@ -227,12 +257,15 @@ function SeriesRow({ series, timezone, now, seriesSource, forecasts }: ScheduleP
         <span className={winner === 0 && winningTeam?.name ? 'font-bold' : undefined}>{first?.name ?? 'TBD'}</span> {scored ? <span className="whitespace-nowrap font-semibold tabular-nums">{score(first?.gameWins)}–{score(second?.gameWins)}</span> : <span className="text-muted">vs</span>} <span className={winner === 1 && winningTeam?.name ? 'font-bold' : undefined}>{second?.name ?? 'TBD'}</span>
       </p>
     </div>
-    <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted sm:col-start-2 lg:col-start-auto lg:justify-end">
+    <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted sm:col-start-2 xl:col-start-auto xl:justify-end">
       {live ? <Badge variant="live">Live</Badge> : <span>{series.status === 'unknown' ? `Source state: ${series.sourceState || 'unknown'}` : STATUS_LABELS[series.status]}</span>}
       {winningTeam?.name ? <span className="min-w-0 font-semibold text-text">Winner: {winningTeam.name}</span> : null}
+      <Button variant="tab" size="icon" className="ml-auto" aria-pressed={saved.includes(series.id)} aria-label={`Save ${first?.name ?? 'TBD'} vs ${second?.name ?? 'TBD'} · ${series.stage ?? series.startTime ?? series.id}`} onClick={() => toggleSaved(series.id)}>
+        <Bookmark aria-hidden="true" fill={saved.includes(series.id) ? 'currentColor' : 'none'} />
+      </Button>
       {series.vodUrls.map((url) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="underline">Watch VOD</a>)}
     </p>
-    {!historical || forecast?.status === 'ready' ? <div className="grid min-w-0 gap-2 sm:col-start-2 lg:col-span-2">
+    {!historical || forecast?.status === 'ready' ? <div className="grid min-w-0 gap-2 sm:col-start-2 xl:col-span-2">
       {forecast ? <SeriesForecast series={series} forecast={forecast} timezone={timezone} seriesSource={seriesSource} /> : null}
     </div> : null}
   </li>
