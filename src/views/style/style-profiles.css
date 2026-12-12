@@ -262,3 +262,20 @@
   .style-pair span:first-child { font-size: var(--type-xs); }
   .style-pair span:nth-child(4) { font-size: var(--type-xs); }
 }
+
+.style-lines { display: grid; gap: 8px; min-width: 0; font-variant-numeric: tabular-nums; }
+.style-meter { display: grid; gap: 7px; padding: 14px 18px; border-radius: 16px; background: var(--raised); }
+.style-meter h3 { display: flex; justify-content: space-between; font-weight: 650; gap: 6px; }
+.style-meter small { font-size: 12px; color: var(--muted); font-weight: 450; text-align: right; }
+.style-meter > div { display: grid; grid-template-columns: minmax(100px,18%) 1fr 100px 85px; align-items: center; gap: 12px; }
+.style-meter b { overflow-wrap: anywhere; }
+.style-meter strong { text-align: right; }
+.style-scale { position: relative; height: 7px; background: var(--line); border-radius: 9px; }
+.style-scale::after { content: ''; position: absolute; top: -4px; bottom: -4px; left: 50%; width: 1px; background: var(--text); }
+.style-scale i { display: block; height: 100%; background: var(--curve); border-radius: inherit; }
+.style-meter > div:last-child i { background: #ffce91; }
+@media (max-width: 680px) {
+  .style-meter { padding: 12px; font-size: 13px; }
+  .style-meter > div { grid-template-columns: minmax(50px,22%) 1fr 65px; gap: 6px; }
+  .style-meter div small { display: none; }
+}

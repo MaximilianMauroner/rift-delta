@@ -18,7 +18,7 @@ import { StyleMeasuresTable } from './StyleMeasuresTable'
 import { StyleDiscovery } from './StyleDiscovery'
 import { StyleRadar } from './StyleRadar'
 import { StyleTeamPhases } from './StyleTeamPhases'
-import { profileReading } from './presentation'
+import { formatStyleValue, profileReading } from './presentation'
 import './style-profiles.css'
 
 const VIEW_OPTIONS: SegmentedOption<'player' | 'team'>[] = [{ value: 'player', label: 'Players' }, { value: 'team', label: 'Teams' }]
@@ -103,6 +103,25 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
       </div>
     </div>
     {entity && selected ? <>
+      {compare && comparison && hasRadarPercentiles && <section className="style-lines" aria-label="Style percentiles">
+        {measures.map((measure, index) => {
+          const other = compare[index]
+          if (!measure.metric.axis || !other || (measure.percentile === null && other.percentile === null)) return null
+          const values = stylePeers(entity, measure.metric.key, cohorts).map(peer => peer.value).sort((a, b) => a - b)
+          const median = (values[Math.floor(values.length / 2)] + values[Math.floor((values.length - 1) / 2)]) / 2
+          return <div key={measure.metric.key} className="style-meter">
+            <h3>{measure.metric.label} <small>Median {formatStyleValue(measure.metric, median)}</small></h3>
+            {[measure, other].map((row, i) => <div key={i}>
+              <b>{i ? comparison.name : entity.name}</b>
+              <span className="style-scale" role="img" aria-label={row.percentile === null ? 'No percentile' : 'Percentile ' + row.percentile}>
+                {row.percentile !== null && <i style={{ width: row.percentile + '%' }} />}
+              </span>
+              <strong>{formatStyleValue(row.metric, row.value)}</strong>
+              <small>{row.games} games</small>
+            </div>)}
+          </div>
+        })}
+      </section>}
       <div className="style-stage">
         <Panel className="style-radar-panel" aria-labelledby="style-entity-title">
           <header className="style-entity-head"><div className="style-series-a"><h2 id="style-entity-title"><span className="style-swatch" aria-hidden="true" />{entity.name}</h2>
@@ -112,7 +131,7 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
               <p className="style-muted">{'role' in comparison ? `${comparison.team}. ` : ''}{comparison.games} games.</p>
               {comparison.games < MIN_GAMES ? <p className="style-sample-note">Under 20 games. No percentiles.</p> : null}</div> : null}
           </header>
-          <p className="style-reading">{profileReading(measures, compare, comparison?.name)}</p>
+          {!comparison && <p className="style-reading">{profileReading(measures)}</p>}
           <StyleRadar measures={measures} compare={compare} selected={selected.metric.key} onSelect={onSelect} name={entity.name} compareName={comparison?.name} />
           <div className="style-legend"><span className="style-series-a"><span className="style-swatch" aria-hidden="true" />{entity.name}</span>
             {comparison ? <span className="style-series-b"><span className="style-swatch" aria-hidden="true" />{comparison.name}</span> : null}
