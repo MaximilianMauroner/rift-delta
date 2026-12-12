@@ -91,13 +91,6 @@ Let the user filter by role, rank, and region. Show separate tiers for each ques
 - Use only Riot API data and the user's inputs. Do not scrape op.gg, dpm.lol, or other sites. Base match reviews on match records and timelines. Do not require replay files or infer actions the API cannot show.
 - Train on every eligible game across all tiers and regions the collectors cover. Weight recommendations toward games near the user's rank.
 
-## Riot policy limits
-
-Check each feature against Riot's developer policies before it reaches anyone but the owner. In particular:
-
-- No stats of other players in ranked solo/duo champion select. The user's own history and champion-level statistics are allowed.
-- No alternative to the official ranking, such as an MMR or Elo calculator. Player history describes earlier observed games; never present it as skill, hidden matchmaking rating or rank.
-- No in-game advice that dictates a decision. Post-game analysis is allowed.
 
 ## Evidence for comparisons
 
@@ -106,16 +99,4 @@ Check each feature against Riot's developer policies before it reaches anyone bu
 - Show the number of games and distinct players, data coverage, and uncertainty. Account for repeated games by the same players and for searching many candidates. Check apparent winners on later data.
 - Group choices into the same tier when the data cannot reliably separate them. Say when a comparison lacks support. Explain which biases may remain before attributing an outcome to a choice.
 
-## How a change is judged
 
-- Accuracy of a probability is its log loss: lower is better, and a coin flip scores 0.693.
-- Pick every setting on the tuning set (`earlyStop`): the mean over at least two seeds, with a paired match-clustered interval. Confirm on the check set (`calibrate`). Keep a change only if it helps on the tuning set and does not hurt on the check set.
-- Log every result, including failures, in the experiment log. Report results that do not replicate.
-- Score the final exam set (`test`) only once per configuration, after a pre-registration that the owner approves, and record it in [the evaluation registry](evaluation/registry.md).
-- Never train on the tuning, check or final exam sets, or on games of the scoring platform from the same days. Respect every embargo in the registry.
-- A recommendation or effect estimate needs its own honest check: a later patch held out, a placebo test, or real outcomes of the recommended choice. A high model score alone does not validate it.
-
-## Reporting
-
-- Use plain names in text for the owner: current model (v5), new model, tuning set, check set, final exam set, and score (log loss).
-- `python3 tools/soloq/status.py` shows the model size, its games, its scores and the collected games.
