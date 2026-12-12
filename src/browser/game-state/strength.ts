@@ -24,10 +24,8 @@ export async function loadStrength(signal: AbortSignal) {
 }
 
 export function strengthStatus(entry: Pick<Entry, 'reliability'>) {
-  if (entry.reliability?.validated === true) return 'Validated'
-  if (entry.reliability?.status === 'insufficient-support') return 'Too few games'
-  if (entry.reliability?.status === 'unstable-group') return 'Not stable yet'
-  return 'Unvalidated'
+  if (entry.reliability?.validated === true) return null
+  return entry.reliability?.status === 'uncertain-shape' ? 'Shape uncertain' : 'Unvalidated'
 }
 
 type Curve = Pick<Entry, 'championName' | 'matches' | 'reliability'> & { curve: { p: number }[] }

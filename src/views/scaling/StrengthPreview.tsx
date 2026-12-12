@@ -36,7 +36,7 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
   const chart = useRef<HTMLElement>(null)
   const roster = useMemo(() => data.entries.filter(entry => entry.role === role)
     .map(entry => ({
-      ...entry, championName: championLabel(entry.championName),
+      ...entry, status: win ? null : strengthStatus(entry), championName: championLabel(entry.championName),
       curve: win ? entry.win : entry.strength.map(p => ({ ...p, p: p.value, running: p.games })),
     })).sort((a, b) => a.championName.localeCompare(b.championName)), [data, role, win])
   const defaults = role === 'BOTTOM' ? [222, 119] : []
@@ -70,7 +70,7 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
 
   return <>
     <p className="scale-unit">{count(data.games)} games · {win ? 'Even game' : 'pp = percentage points'}
-      {!win && <span> · {validated ? `${validated} of ${roster.length} validated` : 'No validated curves yet'}</span>}
+      {!win && <span> · {validated ? 'Shape check only' : 'No repeatable shapes yet'}</span>}
     </p>
     <div className="scale-layout scale-discovery strength-layout">
       <section className="scale-explorer">
@@ -103,7 +103,7 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
               disabled={held === slot} onClick={() => choose(1 - held, entry)}>
               <span className="scale-identity"><Portrait entry={entry} patch={data.patch} />
                 <span><b>{entry.championName}</b><small>{count(entry.matches)} games</small>
-                  {!win && <small className="strength-status">{strengthStatus(entry)}</small>}</span>
+                  {entry.status && <small className="strength-status">{entry.status}</small>}</span>
               </span>
               <svg className="mini-curve" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
                 <path d="M0 50H100" stroke="var(--muted)" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
@@ -133,11 +133,11 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
                 <span><b>{entry.championName}<ChevronDown size={15} /></b><small>{ROLE_LABELS[role]}</small></span>
                 <select aria-label={i ? 'Second champion' : 'First champion'} value={entry.championId}
                   onChange={e => choose(i, roster.find(row => row.championId === Number(e.target.value))!)}>
-                  {roster.map(row => <option key={row.championId} value={row.championId}>{row.championName}{!win && ' · ' + strengthStatus(row)}</option>)}
+                  {roster.map(row => <option key={row.championId} value={row.championId}>{row.championName}{row.status && ' · ' + row.status}</option>)}
                 </select>
               </label>
               <div className="scale-reading">
-                {!win && <small className="strength-status">{strengthStatus(entry)}</small>}
+                {entry.status && <small className="strength-status">{entry.status}</small>}
                 <strong>{sample ? format(sample.p) : '—'}</strong>
                 <small>{!sample ? 'No estimate' : range ? format(sample.low) + ' to ' + format(sample.high) : count(sample.running) + ' games'}</small>
               </div>
