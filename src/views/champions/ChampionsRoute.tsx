@@ -3,7 +3,8 @@ import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { navigateChampions, readChampionsRouteState, type ChampionsRouteState } from '../../browser/champions/navigation'
-import { useChampionDetail, useChampionsIndex } from '../../browser/champions/useChampionsData'
+import { useChampionPeriod } from './ChampionPeriod'
+import { CurrentChampionsIndex, useChampionDetail } from '../../browser/champions/useChampionsData'
 import { backToOpener, readMode, readScope, subscribeToAddress } from '../../browser/navigation'
 import { HeadToHeadSkeleton, SectionHead, StatePlate } from '../../components/matchday'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
@@ -13,7 +14,6 @@ import { ROLES, type Role } from '../../domains/champions/types'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
 import { ChampionDetailView } from './ChampionDetailView'
-import { CohortScope } from './CohortScope'
 import { formatInt } from './format'
 import { BlindPicks } from './BlindPicks'
 import { RoleTierTable } from './RoleTierTable'
@@ -21,12 +21,14 @@ import './champions.css'
 
 function ChampionsContent({
   index,
+  rolling,
   routeState,
   onSelectRole,
   onSelectChampion,
   onBack,
 }: {
   index: PublishedChampionsIndex
+  rolling?: boolean
   routeState: ChampionsRouteState
   onSelectRole: (role: Role) => void
   onSelectChampion: (role: Role, championId: number) => void
@@ -55,7 +57,7 @@ function ChampionsContent({
   ) : championId === null ? (
     <div className="ch-role-tabs" role="group" aria-label="Role filter">
       {ROLES.map(role => (
-        <button key={role} type="button" className="plate ch-num" aria-pressed={routeState.role === role} onClick={() => onSelectRole(role)}>
+        <button key={role} type="button" className="ch-num" aria-pressed={routeState.role === role} onClick={() => onSelectRole(role)}>
           <span>{ROLE_LABELS[role]}</span>
           <small>{index.roles.find(entry => entry.role === role)?.supportedChampions ?? 0}</small>
         </button>
@@ -65,27 +67,19 @@ function ChampionsContent({
 
   return (
     <>
-      {!detail && <CohortScope meta={index.meta} end={roleTabs} />}
-      {championId === null && (
-        <div className="ch-view" role="group" aria-label="Champion view">
-          <h1>Champion stats</h1>
-          <div>
-            <Button variant="tab" aria-pressed={!routeState.blind} onClick={() => navigateChampions({ role: routeState.role })}>All stats</Button>
-            <Button variant="tab" aria-pressed={Boolean(routeState.blind)} onClick={() => navigateChampions({ role: routeState.role, blind: true })}>Blind picks</Button>
-          </div>
-        </div>
-      )}
+      {championId === null && routeState.blind && roleTabs}
       {championId === null && routeState.blind ? (
         <BlindPicks key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
       ) : championId === null ? (
         <TooltipProvider>
-          <RoleTierTable key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+          <RoleTierTable roleTabs={roleTabs} key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
         </TooltipProvider>
       ) : detailState.status === 'loading' ? (
         <ChampionDetailSkeleton />
       ) : detailState.status === 'ready' ? (
         <ChampionDetailView
           index={index}
+          rolling={rolling}
           detail={detailState.data}
           roleTabs={roleTabs}
           role={routeState.role}
@@ -167,7 +161,7 @@ function ChampionsSkeleton() {
 
 export function ChampionsRoute() {
   const scope = readScope() ?? currentSeasonScope()
-  const { state: indexState, retry } = useChampionsIndex()
+  const { state: indexState, retry, controls, unavailable, rolling } = useChampionPeriod()
   const [routeState, setRouteState] = useState<ChampionsRouteState>(readChampionsRouteState)
 
   useEffect(() => {
@@ -196,10 +190,24 @@ export function ChampionsRoute() {
   return (
     <div className="flex min-h-full flex-col">
       <SkipLink />
-      <AppNavigation mode="champions" scope={scope} />
+      <CurrentChampionsIndex value={indexState.status === 'ready' && !unavailable ? indexState.data : undefined}>
+        <AppNavigation mode="champions" scope={scope} />
+      </CurrentChampionsIndex>
       <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
         <RouteErrorBoundary>
-          {indexState.status === 'loading' ? (
+          {indexState.status === 'ready' || unavailable ? <header className="champion-heading">
+            {routeState.championId === null && (
+              <div className="ch-view" role="group" aria-label="Champion view">
+                <h1>Champion stats</h1>
+                <div>
+                  <Button variant="tab" aria-pressed={!routeState.blind} onClick={() => navigateChampions({ role: routeState.role })}>All stats</Button>
+                  <Button variant="tab" aria-pressed={Boolean(routeState.blind)} onClick={() => navigateChampions({ role: routeState.role, blind: true })}>Blind picks</Button>
+                </div>
+              </div>
+            )}
+            {controls}
+          </header> : null}
+          {unavailable || (indexState.status === 'loading' ? (
             <>
               <ModeHeader mode="champions" />
               <ChampionsSkeleton />
@@ -233,13 +241,14 @@ export function ChampionsRoute() {
             </>
           ) : (
             <ChampionsContent
+              rolling={rolling}
               index={indexState.data}
               routeState={routeState}
               onSelectRole={selectRole}
               onSelectChampion={selectChampion}
               onBack={goBack}
             />
-          )}
+          ))}
         </RouteErrorBoundary>
         <LegalFooter />
       </main>

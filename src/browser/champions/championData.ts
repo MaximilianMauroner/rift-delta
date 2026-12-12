@@ -15,8 +15,8 @@ async function fetchJson(url: string, signal: AbortSignal) {
   return response.json() as Promise<unknown>
 }
 
-export async function loadChampionsIndex(signal: AbortSignal) {
-  return parsePublishedChampionsIndex(await fetchJson('/data/champions/index.json', signal))
+export async function loadChampionsIndex(signal: AbortSignal, url = '/data/champions/index.json') {
+  return parsePublishedChampionsIndex(await fetchJson(url, signal))
 }
 
 export function cachedChampionDetail(index: PublishedChampionsIndex, championId: number) {
@@ -30,6 +30,9 @@ export async function loadChampionDetail(index: PublishedChampionsIndex, champio
   const raw = await fetchJson(`${base}/${championId}.json`, signal)
   signal.throwIfAborted()
   const detail = parsePublishedChampionDetail(raw, championId)
+  if (detail.scope.platform !== index.meta.scope.platform || detail.scope.patch !== index.meta.scope.patch) {
+    throw new Error('Champion detail belongs to a different region or patch.')
+  }
   let cache = details.get(index)
   if (!cache) {
     cache = new Map()

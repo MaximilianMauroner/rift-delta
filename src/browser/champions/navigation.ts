@@ -1,6 +1,6 @@
 import { isRole } from '../../domains/champions/published'
 import { ROLES, type Role } from '../../domains/champions/types'
-import { currentAddress, currentQuery, routeHref, writeAddress } from '../navigation'
+import { currentAddress, currentQuery, readMode, routeHref, writeAddress } from '../navigation'
 
 export interface ChampionsRouteState {
   role: Role
@@ -23,6 +23,13 @@ export function championsHref(state: Partial<ChampionsRouteState> & { role: Role
   if (state.blind) params.set('view', 'blind')
   if (state.championId && Number.isInteger(state.championId) && state.championId > 0) {
     params.set('champion', String(state.championId))
+  }
+  if (readMode() === 'champions') {
+    const query = currentQuery()
+    for (const key of ['period', 'region']) {
+      const value = query.get(key)
+      if (value) params.set(key, value)
+    }
   }
   return routeHref('champions', params)
 }

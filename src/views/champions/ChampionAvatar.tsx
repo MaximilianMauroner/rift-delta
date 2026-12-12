@@ -13,9 +13,10 @@ export function ChampionAvatar({
   size?: 'sm' | 'md' | 'lg'
   eager?: boolean
 }) {
+  const iconPatch = patch.split(', ').at(-1) ?? patch
   const url = champion.ddragonId
-    ? championIconUrlById(champion.ddragonId, patch)
-    : championIconUrl(champion.name, patch)
+    ? championIconUrlById(champion.ddragonId, iconPatch)
+    : championIconUrl(champion.name, iconPatch)
   const [failedUrl, setFailedUrl] = useState<string>()
   const [loadedUrl, setLoadedUrl] = useState<string>()
   const showImage = url !== undefined && failedUrl !== url

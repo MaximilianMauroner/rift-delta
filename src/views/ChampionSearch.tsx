@@ -1,10 +1,10 @@
 import { writeAddress } from '../browser/navigation'
 import { ChampionAvatar } from './champions/ChampionAvatar'
 import { Search, X } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useRef, useState } from 'react'
 import { readChampionsRouteState } from '../browser/champions/navigation'
 import { searchChampions } from '../browser/champions/search'
-import { useChampionsIndex } from '../browser/champions/useChampionsData'
+import { CurrentChampionsIndex, useChampionsIndex } from '../browser/champions/useChampionsData'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { ROLE_LABELS } from '../domains/champions/published'
@@ -18,7 +18,9 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const resultsId = useId()
-  const { state, retry } = useChampionsIndex(started)
+  const current = useContext(CurrentChampionsIndex)
+  const { state: fallback, retry } = useChampionsIndex(started && !current)
+  const state = current ? { status: 'ready' as const, data: current } : fallback
   const preferredRole = mode === 'champions' ? readChampionsRouteState().role : role
   const results = state.status === 'ready' ? searchChampions(state.data, query, preferredRole) : []
   useEffect(() => {

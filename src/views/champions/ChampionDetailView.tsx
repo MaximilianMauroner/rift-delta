@@ -359,6 +359,7 @@ function PairTableSection({
 export function ChampionDetailView({
   index,
   detail,
+  rolling,
   roleTabs,
   role,
   onSelectChampion,
@@ -366,6 +367,7 @@ export function ChampionDetailView({
 }: {
   index: PublishedChampionsIndex
   detail: PublishedChampionDetail
+  rolling?: boolean
   roleTabs: ReactNode
   role: Role
   onSelectChampion: (role: Role, championId: number) => void
@@ -433,7 +435,7 @@ export function ChampionDetailView({
         {roleTabs}
       </div>
       {import.meta.env.DEV && import.meta.env.VITE_SETUP_PREVIEW
-        ? <SetupView platform={index.meta.scope.platform} patch={patch} role={role} championId={detail.championId} matchups={matchups} />
+        ? rolling ? <><p className="setup-unavailable">Select a patch to see builds and runes.</p>{matchups}</> : <SetupView platform={index.meta.scope.platform} patch={patch} role={role} championId={detail.championId} matchups={matchups} />
         : matchups}
       <CohortScope meta={index.meta} />
       <MatchdayHeader

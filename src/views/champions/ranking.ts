@@ -1,6 +1,6 @@
 import type { PublishedSupportedCell, PublishedTierRow } from '../../domains/champions/published'
 
-export type TierSortKey = 'winRate' | 'lowerCi' | 'games' | 'pickShare' | 'blindRisk' | 'name'
+export type TierSortKey = 'winRate' | 'lowerCi' | 'games' | 'pickShare' | 'banRate' | 'blindRisk' | 'name'
 
 /**
  * Blind-pick risk ranks by the shrunken estimate of the lane matchup spread. An interval bound
@@ -31,6 +31,9 @@ export function sortTierRows(
       cmp = (a.wilson95?.[0] ?? -1) - (b.wilson95?.[0] ?? -1)
     } else if (sortKey === 'games') {
       cmp = a.distinctGames - b.distinctGames
+    } else if (sortKey === 'banRate') {
+      if (a.banRate === null || b.banRate === null) return Number(a.banRate === null) - Number(b.banRate === null)
+      cmp = a.banRate - b.banRate
     } else if (sortKey === 'pickShare') {
       cmp = a.pickShare - b.pickShare
     } else {

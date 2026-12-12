@@ -1,7 +1,7 @@
 import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
 import { ChampionAvatar } from './ChampionAvatar'
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { HazeAxis, StatePlate, VerdictPlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -19,10 +19,12 @@ import { sortTierRows, type TierSortKey } from './ranking'
 import { RATE_WORDS, tierVerdict } from './verdict'
 
 export function RoleTierTable({
+  roleTabs,
   index,
   role,
   onSelectChampion,
 }: {
+  roleTabs: ReactNode
   index: PublishedChampionsIndex
   role: Role
   onSelectChampion: (role: Role, championId: number) => void
@@ -30,11 +32,11 @@ export function RoleTierTable({
   const [search, setSearch] = useState(() => queryParam('find') ?? '')
   const [showLowSample, setShowLowSample] = useState(() => queryParam('low') === '1')
   const [expanded, setExpanded] = useState(() => queryParam('more') === '1')
-  const [sortKey, setSortKey] = useState<TierSortKey>(() => queryEnum('sort', ['games', 'winRate', 'lowerCi', 'pickShare', 'blindRisk', 'name'] as const, 'games'))
+  const [sortKey, setSortKey] = useState<TierSortKey>(() => queryEnum('sort', ['games', 'winRate', 'lowerCi', 'pickShare', 'banRate', 'blindRisk', 'name'] as const, 'lowerCi'))
   const [sortDir, setSortDir] = useState(() => queryEnum('dir', ['asc', 'desc'] as const, 'desc'))
   useQuerySync('champions', {
     find: search, low: showLowSample ? '1' : '', more: expanded ? '1' : '',
-    sort: sortKey === 'games' ? '' : sortKey, dir: sortDir === 'asc' ? 'asc' : '',
+    sort: sortKey === 'lowerCi' ? '' : sortKey, dir: sortDir === 'asc' ? 'asc' : '',
   })
 
   const roleSummary = index.roles.find(r => r.role === role)
@@ -76,7 +78,8 @@ export function RoleTierTable({
   const sortLabel = sortKey === 'games'
     ? 'Sorted by games played'
     : sortKey === 'lowerCi'
-      ? 'Sorted by lower 95% CI'
+      ? 'Sorted by the low end of the 95% win-rate range'
+        : sortKey === 'banRate' ? 'Sorted by ban rate'
       : sortKey === 'winRate'
         ? 'Sorted by observed win rate'
         : sortKey === 'pickShare'
@@ -87,13 +90,9 @@ export function RoleTierTable({
 
   return (
     <div className="ch-tier" data-expanded={expanded}>
-      <header className="ch-list-head">
-        <h2>{ROLE_LABELS[role]} champions</h2>
-        <span>{formatInt(roleSummary?.supportedChampions ?? 0)} with {minRoleGames}+ games</span>
-      </header>
-
       <div className="ch-body">
         <div className="ch-toolbar">
+          {roleTabs}
           <label className="ch-search-box">
             <span className="sr-only">Filter champions</span>
             <Search size={14} aria-hidden="true" />
@@ -104,6 +103,8 @@ export function RoleTierTable({
               onChange={event => setSearch(event.target.value)}
             />
           </label>
+        </div>
+        <div className="ch-list-tools">
           <label className="ch-check">
             <input
               type="checkbox"
@@ -144,26 +145,19 @@ export function RoleTierTable({
                 <Tooltip>
                   <TooltipTrigger render={
                     <button type="button" className="ch-sort-btn" data-active={sortKey === 'winRate'} onClick={() => toggleSort('winRate')}>
-                      Win rate {renderSortIcon('winRate')}
+                      <span>Win<span className="ch-rate-label"> rate</span></span> {renderSortIcon('winRate')}
                     </button>
                   } />
                   <TooltipContent>Win rate in this role</TooltipContent>
                 </Tooltip>
               </TableHead>
-              <TableHead className="ch-col-bar">
+              <TableHead className="ch-col-bar" aria-sort={sortKey === 'lowerCi' ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
+                <button type="button" className="ch-sort-btn" data-active={sortKey === 'lowerCi'} onClick={() => toggleSort('lowerCi')}>
+                  Lower 95% {renderSortIcon('lowerCi')}
+                </button>
                 <HazeAxis ticks={[0.4, 0.5, 0.6]} min={RATE_AXIS.min} max={RATE_AXIS.max} format={tick => `${Math.round(tick * 100)}%`} />
               </TableHead>
               <TableHead className="ch-bounds">95% CI</TableHead>
-              <TableHead className="text-right ch-extra">
-                <Tooltip>
-                  <TooltipTrigger render={
-                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'lowerCi'} onClick={() => toggleSort('lowerCi')}>
-                      Lower 95% {renderSortIcon('lowerCi')}
-                    </button>
-                  } />
-                  <TooltipContent>Lower confidence bound</TooltipContent>
-                </Tooltip>
-              </TableHead>
               <TableHead className="text-right ch-games">
                 <Tooltip>
                   <TooltipTrigger render={
@@ -178,11 +172,16 @@ export function RoleTierTable({
                 <Tooltip>
                   <TooltipTrigger render={
                     <button type="button" className="ch-sort-btn" data-active={sortKey === 'pickShare'} onClick={() => toggleSort('pickShare')}>
-                      Pick share {renderSortIcon('pickShare')}
+                      Pick {renderSortIcon('pickShare')}
                     </button>
                   } />
                   <TooltipContent>Share of role picks</TooltipContent>
                 </Tooltip>
+              </TableHead>
+              <TableHead className="text-right ch-bans">
+                <button type="button" className="ch-sort-btn" data-active={sortKey === 'banRate'} onClick={() => toggleSort('banRate')}>
+                  Ban {renderSortIcon('banRate')}
+                </button>
               </TableHead>
               <TableHead className="ch-mix">
                 <Tooltip>
@@ -196,7 +195,7 @@ export function RoleTierTable({
           <TableBody>
             {filteredRows.length === 0 ? (
               <TableRow className="ch-row-empty">
-                <TableCell colSpan={11}>
+                <TableCell colSpan={12}>
                   <StatePlate
                     title={search.trim() ? `No ${ROLE_LABELS[role]} champion matches “${search}”` : `No ${ROLE_LABELS[role]} champion has ${minRoleGames} games yet`}
                     actions={
@@ -254,8 +253,8 @@ export function RoleTierTable({
                   <TableCell className="ch-num-cell ch-picks" data-label="Pick share">
                     <span>{formatPct(row.pickShare)}</span>
                     <span className="ch-subline" title="Picked in any role or banned">{formatPct(row.presence)} presence</span>
-                    {row.banRate !== null ? <span className="ch-subline">{formatPct(row.banRate)} banned</span> : null}
                   </TableCell>
+                  <TableCell className="ch-num-cell ch-bans" data-label="Ban rate">{formatPct(row.banRate)}</TableCell>
                   <TableCell className="w-24 ch-mix" data-label="Damage mix">
                     <DamageSplitBar
                       physicalShare={row.damage.physicalShare}

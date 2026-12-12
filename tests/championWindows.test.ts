@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { parseInventory, selectWindow } from '../src/browser/champions/windows.ts'
+import { sortTierRows } from '../src/views/champions/ranking.ts'
+import type { PublishedTierRow } from '../src/domains/champions/published.ts'
+
+const asOf = '2026-12-12T10:12:09Z'
+const base = {
+  platform: 'EUW1', kind: '7d', patch: null, asOf, patches: ['16.23'],
+  firstStart: '2026-12-05T11:00:00Z', lastStart: '2026-12-09T12:00:00Z', eligibleGames: 2000, heldOutGames: 500,
+  available: true, reason: null, indexUrl: '/data/champions/EUW1/7d/index.json',
+}
+const inventory = { asOf, minGames: 1000, sets: [base,
+  { ...base, kind: 'patch', patch: '16.23', indexUrl: '/data/champions/EUW1/16.23/index.json' },
+  { ...base, kind: 'patch', patch: '16.24', patches: [], eligibleGames: 0, firstStart: null, lastStart: null,
+    indexUrl: null, available: false, reason: 'Too few games' },
+] }
+
+test('champions keep withheld periods visible without selecting them by default', () => {
+  const sets = parseInventory(inventory)
+  assert.equal(selectWindow(sets, null, null).value, '16.23')
+  assert.equal(selectWindow(sets, 'EUW', '7d').selected?.lastStart, base.lastStart)
+  assert.equal(selectWindow(sets, 'EUW', '16.24').selected?.available, false)
+  assert.equal(selectWindow(sets, 'NA', '7d').selected, undefined)
+  assert.equal(selectWindow(sets, 'EUW', '30d').selected, undefined)
+})
+
+test('inventory rejects an unrelated URL, a future game and insufficient coverage', () => {
+  for (const patch of [{ indexUrl: '/other.json' }, { lastStart: '2026-12-15T12:00:00Z' }, { eligibleGames: 1 }]) {
+    assert.throws(() => parseInventory({ ...inventory, sets: [{ ...base, ...patch }] }))
+  }
+})
+
+test('lower bounds put supported samples first and ban rates keep missing observations last', () => {
+  const rows = [
+    { championId: 1, supported: true, wilson95: [.4, .6], banRate: .05 },
+    { championId: 2, supported: true, wilson95: [.5, .6], banRate: .1 },
+    { championId: 3, supported: false, wilson95: [.6, 1], banRate: null },
+  ] as PublishedTierRow[]
+  assert.deepEqual(sortTierRows(rows, 'lowerCi', 'desc', String, true).map(r => r.championId), [2, 1, 3])
+  assert.deepEqual(sortTierRows(rows, 'banRate', 'asc', String, false).map(r => r.championId), [1, 2, 3])
+  assert.deepEqual(sortTierRows(rows, 'banRate', 'desc', String, false).map(r => r.championId), [2, 1, 3])
+})

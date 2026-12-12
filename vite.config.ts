@@ -18,7 +18,7 @@ import { createTournamentFeedService } from './scripts/leaguepedia-tournament-fe
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [dpsApiPlugin(), setupPreviewPlugin(), scalingPreviewPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
+  plugins: [dpsApiPlugin(), setupPreviewPlugin(), championWindowsPlugin(), scalingPreviewPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
   // Each browser journey adds its own fixture plugin, and plugin names change the dependency
   // optimizer hash. Journeys run in parallel, so each test process needs its own optimizer cache.
   cacheDir: process.env.RIFT_TEST_VITE_CACHE_ROOT ? join(process.env.RIFT_TEST_VITE_CACHE_ROOT, String(process.pid)) : undefined,
@@ -32,6 +32,31 @@ export default defineConfig({
     },
   },
 })
+
+function championWindowsPlugin(): Plugin {
+  return {
+    name: 'champion-windows-preview',
+    apply: (_, env) => env.command === 'serve' && env.mode === 'development',
+    configureServer(server) {
+      const root = join(server.config.root, '.agents/artifacts/models/champion-windows')
+      server.middlewares.use('/data/champions', async (request, response, next) => {
+        const path = request.url?.slice(1) ?? ''
+        if (path !== 'inventory.json' && !/^[A-Z0-9]+\/(?:7d|30d|\d+\.\d+)\/(?:index|champions\/\d+)\.json$/.test(path)) return next()
+        response.setHeader('cache-control', 'private, no-store')
+        try {
+          const content = await readFile(join(root, path), 'utf8')
+          const data = JSON.parse(content)
+          if (data.synthetic || data.meta?.source?.kind === 'synthetic') throw new Error('Unpublished set')
+          response.setHeader('content-type', 'application/json')
+          response.end(content)
+        } catch {
+          response.statusCode = path === 'inventory.json' && !existsSync(join(root, path)) ? 204 : 404
+          response.end()
+        }
+      })
+    },
+  }
+}
 
 function setupPreviewPlugin(): Plugin {
   return {
