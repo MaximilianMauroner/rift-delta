@@ -17,7 +17,7 @@ import { createTournamentFeedService } from './scripts/leaguepedia-tournament-fe
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [dpsApiPlugin(), scalingPreviewPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
+  plugins: [dpsApiPlugin(), setupPreviewPlugin(), scalingPreviewPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
   // Each browser journey adds its own fixture plugin, and plugin names change the dependency
   // optimizer hash. Journeys run in parallel, so each test process needs its own optimizer cache.
   cacheDir: process.env.RIFT_TEST_VITE_CACHE_ROOT ? join(process.env.RIFT_TEST_VITE_CACHE_ROOT, String(process.pid)) : undefined,
@@ -31,6 +31,47 @@ export default defineConfig({
     },
   },
 })
+
+function setupPreviewPlugin(): Plugin {
+  return {
+    name: 'champion-setup-preview',
+    apply: (config, env) => env.command === 'serve' && env.mode === 'development'
+      && existsSync(join(config.root ?? process.cwd(), '.agents/artifacts/models/champion-detail/manifest.json')),
+    config: () => ({ define: { 'import.meta.env.VITE_SETUP_PREVIEW': 'true' } }),
+    configureServer(server) {
+      const root = server.config.root
+      const source = join(root, '.agents/artifacts/models/champion-detail')
+      server.middlewares.use('/api/champion-setup', async (request, response) => {
+        response.setHeader('cache-control', 'private, no-store')
+        const path = request.url?.slice(1) ?? ''
+        const asset = /^(\d+\.\d+\.1)\/(setup\.json|img\/(?:item|spell|perk-images)\/[a-zA-Z0-9_/-]+\.png)$/.exec(path)
+        try {
+          if (asset) {
+            const body = await readFile(join(root, 'data/raw/ddragon', asset[1], asset[2]))
+            response.setHeader('content-type', path.endsWith('.png') ? 'image/png' : 'application/json')
+            response.end(body)
+            return
+          }
+          if (/^[A-Z0-9]+\/\d+\.\d+\/\d+\/[A-Z]+\.json$/.test(path)) {
+            const manifest = JSON.parse(await readFile(join(source, 'manifest.json'), 'utf8'))
+            if (manifest.version === 1 && manifest.synthetic === false && manifest.files.includes(path)) {
+              const body = await readFile(join(source, path), 'utf8')
+              if (!JSON.parse(body).synthetic) {
+                response.setHeader('content-type', 'application/json')
+                response.end(body)
+                return
+              }
+            }
+          }
+        } catch {
+          // A new local export can replace the catalog and role files independently.
+        }
+        response.statusCode = 404
+        response.end()
+      })
+    },
+  }
+}
 
 // Keep aggregate previews outside the public directory and production build.
 function scalingPreviewPlugin(): Plugin {
