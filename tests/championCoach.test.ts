@@ -32,6 +32,10 @@ test('setup covers all slots and preserves the estimate, analogs and confidence 
   const request = buildRequest({ platform: 'KR', championId: 98, role: 'TOP', patch: '16.23' }, context, { spells: 'Flash + Ignite' })
   assert.equal(request.champion, 98)
   assert.deepEqual(request.pinnedChoices.summonerSpells, ['Flash', 'Ignite'])
+  const pinned = buildRequest({ platform: 'KR', championId: 98, role: 'TOP', patch: '16.24' }, context,
+    { builds: 'Plated Steelcaps → Thornmail', starters: "Doran's Shield" })
+  assert.deepEqual(pinned.pinnedChoices.buildPath, [3047, 3075])
+  assert.deepEqual(pinned.pinnedChoices.startingItems, [1054])
   const local = localAlternative('boots', ['Plated Steelcaps', "Mercury's Treads"], 'Fed AP mage')
   assert.equal(local?.option, "Mercury's Treads")
   assert.equal(local?.confidence, 'Descriptive')

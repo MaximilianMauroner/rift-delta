@@ -118,7 +118,7 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
   const running = state.status === 'running'
   const needsRegion = state.status === 'error' && state.needsRegion
   const [summoners, setSummoners] = useState(savedSummoners)
-  const [linked, setLinked] = useState(() => import.meta.env.DEV ? linkedSummoners() : [])
+  const [linked, setLinked] = useState(() => linkedSummoners())
   const additions = linked.filter(item => !summoners.some(row =>
     row.platform === item.platform && row.riotId.toLowerCase() === item.riotId.toLowerCase()))
   const [draft, setDraft] = useState<PoolDraft>(() => readDraft() ?? {
@@ -208,7 +208,7 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
           <Button type="submit" variant="outline"><UserPlus aria-hidden="true" />Add summoner</Button>
         </form>
         {error ? <p id="pool-riot-id-error" className="pool-form-error" role="alert">{error}</p> : null}
-        {import.meta.env.DEV && additions.length > 0 && (
+        {additions.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
             <span>{additions.map(row => row.riotId + (row.platform ? ' · ' + regionName(row.platform) : '')).join('  /  ')}</span>
             <Button type="button" onClick={() => {

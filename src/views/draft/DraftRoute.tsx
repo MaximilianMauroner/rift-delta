@@ -84,7 +84,8 @@ function Advice({ data, board, lock }: AdviceProps & { lock: (id: number) => voi
       {data.sparseHistory && <p className="text-xs text-muted">Sparse history. Pool experience has limited weight.</p>}
       <div className="my-3 grid grid-cols-2 gap-3">
         <p>Pick-order swap value<strong className="block text-base">{swap
-          ? `${signed(swap.deltaPp)} pp · Turn ${pickTurn(board.side, board.pickOrder, swap.slot)}` : 'No later swap'}</strong></p>
+          ? `${signed(swap.deltaPp)} pp · Turn ${pickTurn(board.side, board.pickOrder, swap.slot)}` : 'No later swap'}</strong>
+          {swap?.isSimulatedOrder && <span className="text-xs text-muted">Simulated order</span>}</p>
         <p>Blind-pick risk<strong className="block text-base">{best ? signed(best.blindCvarPp) + ' pp' : 'Unavailable'}</strong></p>
       </div>
       <p className="text-xs text-muted">For the overall pick, risk is the average change in the worst 20% of replies (CVaR). Swap value estimates the gain from picking later.</p>

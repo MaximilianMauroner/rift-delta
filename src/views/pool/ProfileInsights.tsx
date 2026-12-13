@@ -35,7 +35,13 @@ export function ProfileInsights({ history, index, pool }: {
   const { matches, account: { platform } } = history
   const championIds = pool.map(row => row.championId)
   const report = analyzeProfile(matches, championIds, platform, index)
-  const state = useProfileAnalysis(JSON.stringify({ matches: report.observations }))
+  const games = new Map(matches.map(match => [Date.parse(match.startedAt), {
+    matchId: match.matchId, teamId: match.participants[match.selfIndex].teamId,
+    gameEndTimestamp: Date.parse(match.startedAt) + match.durationSeconds * 1000,
+  }]))
+  const state = useProfileAnalysis(JSON.stringify({ matches: report.observations.map(row => ({
+    ...row, ...games.get(row.gameCreation),
+  })) }))
   const remote = state.status === 'ready' ? state.data : {}
   const allInPool = report.observations.every(row => championIds.includes(row.champion))
   const remoteBans = allInPool ? remote.recommendedPoolBans?.map(Number).filter(id => id > 0 && !championIds.includes(id)) : undefined

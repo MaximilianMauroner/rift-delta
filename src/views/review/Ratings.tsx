@@ -35,7 +35,7 @@ export function Ratings({ review }: { review: MatchReviewResponse }) {
   return <>
     <section>
       <h2 className="md-panel-title">Player ratings</h2>
-      <p className="my-2 max-w-[80ch] text-muted">Performance compares play with peers on the same champion and role at similar rank and resources. Impact measures individual changes in team win probability. Both scores run from 0 to 100. Select a player for evidence.</p>
+      <p className="my-2 max-w-[80ch] text-muted">Performance compares play with peers on the same champion and role at similar rank, matchup and duration. Impact measures individual changes in team win probability. Both scores run from 0 to 100. Select a player for evidence.</p>
       <div className="coach-pair">{sides.map(side => <Panel key={side} className="coach-block">
         <PanelHeader title={side + ' team'} />
         <div className="overflow-auto"><table aria-label={side + ' player ratings'}>
@@ -52,11 +52,14 @@ export function Ratings({ review }: { review: MatchReviewResponse }) {
       {!review.sharedTeamImpact.length && 'No shared events recorded.'}
     </Panel>
     <Panel className="coach-block">
-      <PanelHeader title="Blue team conversion" />
+      <PanelHeader title={c.bySide ? 'Team conversion' : 'Blue team conversion'} />
       <div className="coach-pair">
-        <div><p>Gold leads converted into objectives</p>
-          <strong className="coach-value">{c.leads ? percent(c.objectives / c.leads) : 'No leads'}</strong> · {c.objectives} of {c.leads} leads</div>
-        <div><p>Team gold gained after duo kills</p>
+        {(c.bySide ? sides : ['Blue'] as const).map(side => {
+          const team = c.bySide?.[side] ?? c
+          return <div key={side}><p>{side} gold leads converted into objectives</p>
+            <strong className="coach-value">{team.leads ? percent(team.objectives / team.leads) : 'No leads'}</strong> · {team.objectives} of {team.leads} leads</div>
+        })}
+        <div><p>Average change in gold lead after duo kills</p>
           <strong className="coach-value">{c.followUpGold === null ? 'No duo kills' : signed(c.followUpGold) + ' gold'}</strong> · {c.duoKills} duo kills</div>
       </div>
     </Panel>

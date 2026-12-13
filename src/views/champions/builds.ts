@@ -1,3 +1,5 @@
+import { itemNames } from '../../domains/coach/catalog.ts'
+import { analogsSchema, personalizationSchema } from '../../domains/coach/types.ts'
 import { z } from 'zod'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
 import { popular, type Asset, type Catalog, type Selection, type Setup } from './setup'
@@ -131,7 +133,8 @@ const choiceStudy = z.object({
     confidenceTier: tier, effectiveN: z.number().nonnegative(),
   })),
 })
-const evaluation = z.object({
+export const evaluation = z.object({
+  personalization: personalizationSchema.optional(), loadoutAnalogs: analogsSchema.optional(),
   choiceEvidence: z.record(z.string(), z.unknown()).optional(),
   mostPlayed: pageSchema.nullish(), modelBest: pageSchema, decisions: z.array(decision).optional(),
   changedChoices: z.array(z.object({ choice: z.string(), reason: z.string() })).optional(),
@@ -213,10 +216,20 @@ export function readRecommendations(raw: unknown, catalog?: Catalog): Recommenda
   return picks
 }
 
-export function buildRequest(selection: Selection, context: Context, pins: Partial<Record<Slot, string>>) {
+export function buildRequest(selection: Selection, context: Context, pins: Partial<Record<Slot, string>>, catalog?: Catalog) {
+  function itemIds(label?: string, separator = ' + ') {
+    if (!label) return
+    const values = label.split(separator).map(name => Number(
+      Object.entries(catalog?.items ?? {}).find(([, item]) => item.name === name)?.[0]
+      ?? Object.entries(itemNames).find(([, item]) => item === name)?.[0] ?? name.replace(/^#/, ''),
+    ))
+    return values.every(value => Number.isInteger(value) && value > 0) ? values : undefined
+  }
+  const items = [pins.core1, pins.boots, pins.core2, pins.core3].flatMap(pin => itemIds(pin) ?? [])
   const pinnedChoices = {
-    startingItems: pins.starters?.split(' + '), runes: pins.runes?.split(' + '), statShards: pins.shards?.split(' + '),
-    summonerSpells: pins.spells?.split(' + '), buildPath: pins.builds?.split(' → '),
+    startingItems: itemIds(pins.starters), runes: pins.runes?.split(' + '), statShards: pins.shards?.split(' + '),
+    summonerSpells: pins.spells?.split(' + '), buildPath: itemIds(pins.builds, ' → '),
+    items: items.length ? items : undefined,
   }
   return { ...context, champion: selection.championId, region: selection.platform, patch: selection.patch,
     role: selection.role, pinnedChoices, pins }

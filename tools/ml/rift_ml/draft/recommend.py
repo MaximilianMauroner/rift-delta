@@ -1,0 +1,269 @@
+"""All probabilities and values below are oriented towards the requesting side."""
+
+from itertools import permutations, product
+
+import numpy as np
+from scipy.special import softmax
+
+from ..contracts.soloq_schema import ROLES
+
+ORDER = ("blue", "red", "red", "blue", "blue", "red", "red", "blue", "blue", "red")
+PERMS = np.array(list(permutations(range(5))))
+
+
+def policy_counts(games):
+    ids = np.unique(games)
+    counts = np.zeros((len(ids), 5), int)
+    replies = np.zeros((len(ids), len(ids)), int)
+    for game in np.searchsorted(ids, games):
+        np.add.at(counts, (game, np.arange(10) % 5), 1)
+        replies[np.ix_(game[:5], game[5:])] += 1
+        replies[np.ix_(game[5:], game[:5])] += 1
+    return dict(ids=ids.tolist(), counts=counts.tolist(), replies=replies.tolist())
+
+
+class RolePrior:
+    def __init__(self, policy):
+        self.ids = np.array(policy["ids"])
+        self.index = {int(c): i for i, c in enumerate(self.ids)}
+        self.counts = np.asarray(policy["counts"])
+        self.replies = np.asarray(policy["replies"])
+
+    def posterior(self, team):
+        ids = np.array([p.get("championId") or 0 for p in team])
+        scores = np.zeros(120)
+        for i, p in enumerate(team):
+            if role := p.get("roleOverride"):
+                scores[PERMS[:, i] != ROLES.index(role)] = -np.inf
+            if ids[i] in self.index:
+                scores += np.log(self.counts[self.index[ids[i]], PERMS[:, i]] + 0.5)
+        if not np.isfinite(scores).any():
+            raise ValueError("Conflicting role overrides")
+        return PERMS, softmax(scores)
+
+    def policy(self, boards, slots, banned):
+        side = slots >= 5
+        weights = self.counts[:, slots % 5].T + 0.1
+        for j in range(5):
+            opponent = boards[np.arange(len(slots)), np.where(side, j, j + 5)]
+            idx = np.searchsorted(self.ids, opponent).clip(max=len(self.ids) - 1)
+            weights += np.where((self.ids[idx] == opponent)[:, None], self.replies[idx], 0) * 0.2
+        weights[:, np.isin(self.ids, list(banned))] = 0
+        for col in boards.T:
+            idx = np.searchsorted(self.ids, col).clip(max=len(self.ids) - 1)
+            valid = self.ids[idx] == col
+            weights[np.flatnonzero(valid), idx[valid]] = 0
+        if (weights.sum(1) == 0).any():
+            raise ValueError("No legal replies")
+        return weights / weights.sum(1, keepdims=True)
+
+
+def hover_scenarios(picks):
+    hovers = [i for i, p in enumerate(picks) if p.get("hover")]
+    for flags in product((False, True), repeat=len(hovers)):
+        ids = np.array([p.get("championId") or 0 for p in picks])
+        for i, held in zip(hovers, flags):
+            if not held:
+                ids[i] = 0
+        yield ids, 0.5 ** len(hovers)
+
+
+def ban_ev(prob, values):
+    """Condition the replacement on exclusion of the banned champion."""
+    return prob * np.divide(
+        prob @ values - values, 1 - prob, out=np.zeros_like(values), where=prob < 1
+    )
+
+
+def draw(prob, u):
+    return (prob.cumsum(1) < np.asarray(u).reshape(-1, 1)).sum(1)
+
+
+def recommend(model, request, samples=32, seed=18):
+    prior = RolePrior(model.policy)
+    side = request["userSide"].lower()
+    other = "red" if side == "blue" else "blue"
+    own = request["userPickSlot"] - 1
+    role = ROLES.index(request["userRole"])
+    picks = [dict(p) for p in request[side] + request[other]]
+    picks[own]["roleOverride"] = ROLES[role]
+    locked = picks[own].get("championId") and not picks[own].get("hover")
+    if not locked:
+        picks[own]["championId"] = None
+        picks[own]["hover"] = False
+    bans = set(request.get("bans", [])) - {None}
+    pool = {p["championId"]: p["games"] + 1 for p in request.get("pool", [])}
+    unavailable = bans | {p.get("championId") for p in picks}
+    candidates = [
+        int(c)
+        for c in prior.ids
+        if c not in unavailable and (prior.counts[prior.index[c], role] or c in pool)
+    ]
+    if locked:
+        candidates = [locked]
+    if not candidates:
+        raise ValueError("No supported picks")
+    if any(c and (c < 1 or c >= len(model.kits)) for c in unavailable):
+        raise ValueError("Unknown champion")
+    rng = np.random.default_rng(seed)
+    scenarios = list(hover_scenarios(picks))
+    boards = np.zeros((samples, 10), int)
+    turns = np.zeros_like(boards)
+    marginals = np.zeros((10, 5))
+    # Stratification integrates the exact assignment posterior without a MAP collapse.
+    scenario_ids = rng.choice(len(scenarios), samples, p=[p for _, p in scenarios])
+    for index, (ids, mass) in enumerate(scenarios):
+        rows = np.flatnonzero(scenario_ids == index)
+        for offset in (0, 5):
+            team = [dict(picks[j], championId=int(ids[j])) for j in range(offset, offset + 5)]
+            perms, prob = prior.posterior(team)
+            for j in range(5):
+                marginals[offset + j] += mass * np.bincount(perms[:, j], weights=prob, minlength=5)
+            if not len(rows):
+                continue
+            u = (rng.permutation(len(rows)) + rng.random(len(rows))) / len(rows)
+            assigned = perms[np.searchsorted(prob.cumsum(), u)]
+            turns[rows, offset : offset + 5] = assigned + offset
+            boards[rows[:, None], assigned + offset] = ids[offset : offset + 5]
+    inference = []
+    for j in range(10):
+        inference.append(
+            dict(
+                side=(side if j < 5 else other),
+                slot=j % 5 + 1,
+                probabilities=dict(zip(ROLES, marginals[j].clip(0, 1).tolist())),
+            )
+        )
+
+    weights = np.array([pool.get(c, 0) for c in candidates], float)
+    if not weights.any():
+        weights = np.array([prior.counts[prior.index[c], role] for c in candidates], float) + 0.1
+    for k, c in enumerate(candidates):
+        if c in request.get("mastery", {}):
+            weights[k] *= max(0.01, 2 * request["mastery"][c])
+    weights /= weights.sum()
+    # Sequential role draws without replacement give disjoint enemy pick events.
+    ev, rate = np.zeros((2, len(prior.ids))), np.zeros((2, len(prior.ids)))
+    for i, board in enumerate(boards.copy()):
+        board[role] = rng.choice(candidates, p=weights)
+        for slot in turns[i, 5:]:
+            if board[slot]:
+                continue
+            prob = prior.policy(board[None], np.array([slot]), bans)[0]
+            alternatives = np.tile(board, (len(prob), 1))
+            alternatives[:, slot] = prior.ids
+            delta = ban_ev(prob, model.predict(alternatives))
+            for group in range(1 + int(slot == role + 5)):
+                ev[group] += delta / samples
+                rate[group] += prob / samples
+            board[slot] = rng.choice(prior.ids, p=prob)
+
+    def best(group):
+        legal = [
+            i
+            for i, c in enumerate(prior.ids)
+            if c not in pool and c not in unavailable and ev[group, i] > 0
+        ]
+        if not legal:
+            return None
+        i = max(legal, key=lambda k: ev[group, k])
+        return dict(
+            championId=int(prior.ids[i]),
+            threat=f"Replacement gain {100 * ev[group, i]:+.3f} pp",
+            pickRate=float(min(1, rate[group, i])),
+            games=int(prior.counts[i].sum()),
+            confidence="Low",
+        )
+
+    order = request.get("pickOrder") or [
+        dict(side=s, slot=sum(t == s for t in ORDER[:i]) + 1) for i, s in enumerate(ORDER)
+    ]
+    sequence = [p["slot"] - 1 + 5 * int(p["side"].lower() != side) for p in order]
+    if sorted(sequence) != list(range(10)):
+        raise ValueError("Each slot must pick once")
+    randoms = rng.random((10, samples))
+
+    def rollout(sequence):
+        n = len(candidates)
+        state = np.repeat(boards, n, axis=0)
+        valid = np.ones(len(state), bool)
+        at_pick = np.zeros((samples, n))
+        for j in sequence:
+            if j == own:
+                choices = np.tile(candidates, samples)
+                if not locked:
+                    valid = ~(state == choices[:, None]).any(1)
+                    state[:, role] = choices
+                    # Adapt to visible picks only, before drawing any later responses.
+                    at_pick = model.predict(state).reshape(samples, n)
+                continue
+            slots = turns[:, j].repeat(n)
+            rows = np.flatnonzero(state[np.arange(len(state)), slots] == 0)
+            if len(rows):
+                prob = prior.policy(state[rows], slots[rows], bans)
+                state[rows, slots[rows]] = prior.ids[draw(prob, randoms[j, rows // n])]
+        return model.predict(state).reshape(samples, n), valid.reshape(samples, n), at_pick
+
+    values, valid, at_pick = rollout(sequence)
+
+    def expected(values, valid, observed):
+        # If a pick was taken, redistribute its mass across remaining legal choices.
+        mass = valid * weights
+        empty = mass.sum(1) == 0
+        mass[empty] = valid[empty]
+        if (mass.sum(1) == 0).any():
+            raise ValueError("No legal remaining pick")
+        mass *= np.exp(observed - observed.max(1, keepdims=True))
+        return ((mass * values).sum(1) / mass.sum(1)).mean()
+
+    swap = None
+    if not locked:
+        for j in sequence[sequence.index(own) + 1 :]:
+            if j >= 5 or (picks[j].get("championId") and not picks[j].get("hover")):
+                continue
+            changed = [j if t == own else own if t == j else t for t in sequence]
+            delta = float(100 * (expected(*rollout(changed)) - expected(values, valid, at_pick)))
+            if swap is None or delta > swap["deltaPp"]:
+                swap = dict(slot=j + 1, deltaPp=delta, recommended=delta > 0, isSimulatedOrder=True)
+    ranking = []
+    for k, c in enumerate(candidates):
+        v = values[valid[:, k], k]
+        if locked or not len(v):
+            continue
+        partial = boards.copy()
+        partial[:, role] = c
+        solo = partial.copy()
+        solo[:, 5:] = 0
+        alone = np.zeros_like(solo)
+        alone[:, role] = c
+        allies = solo.copy()
+        allies[:, role] = 0
+        synergy = (model.predict(solo) - model.predict(alone) - model.predict(allies) + 0.5).mean()
+        counter = (model.predict(partial) - model.predict(solo)).mean()
+        mix = model.kits[partial[:, :5], :2].sum(1).numpy()
+        ranking.append(
+            dict(
+                championId=c,
+                score=float(v.mean() * 100),
+                synergy=float(100 * synergy),
+                counter=float(100 * counter),
+                damageMix=float(np.mean(np.abs(mix[:, 0] - mix[:, 1]))),
+                reason=f"{len(v)} legal simulated drafts including uncertain roles and hovers",
+                blindCvarPp=float(100 * (v.mean() - np.sort(v)[: max(1, len(v) // 5)].mean())),
+                games=int(prior.counts[prior.index[c], role]),
+                confidence="Low",
+            )
+        )
+    ranking.sort(key=lambda r: -r["score"])
+    return dict(
+        scope="C4 · simulated responses",
+        roleInference=inference,
+        ranking=ranking,
+        swap=swap,
+        bestOverallBan=best(0),
+        bestLaneBan=best(1),
+        postLock=None,
+        bestOverallPick=ranking[0]["championId"] if ranking else None,
+        bestPoolPick=next((r["championId"] for r in ranking if r["championId"] in pool), None),
+        sparseHistory=sum(pool.values()) - len(pool) < 10,
+    )

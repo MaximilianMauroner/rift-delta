@@ -97,7 +97,7 @@ test('profile settings and history remain intact across manual pool edits and ac
     remember('pool.history', history)
     const pool = profilePool(history)
     assert.deepEqual(pool.personalMatches, [{
-      championId: champions[2].id, win: true, role: ROLES[2], patch: '16.24',
+      matchId: 'EUW1_123', teamId: 100, championId: champions[2].id, win: true, role: ROLES[2], patch: '16.24',
       laneOpponent: String(champions[7].id), gameCreation: Date.parse('2026-12-09T00:00:00Z'),
       gameEndTimestamp: Date.parse('2026-12-09T00:30:00Z'),
     }])
