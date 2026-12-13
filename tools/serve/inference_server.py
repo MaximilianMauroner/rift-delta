@@ -1,0 +1,766 @@
+"""Private, local inference. Run with python3 tools/serve/inference_server.py."""
+import argparse
+from collections import Counter, defaultdict, deque
+from hashlib import sha256
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import importlib
+import inspect
+from dataclasses import asdict
+from types import SimpleNamespace
+import pickle
+import io
+import json
+import math
+from pathlib import Path
+import sys
+import threading
+import time
+
+import numpy as np
+
+if __package__:
+    from . import schemas as schema
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from tools.serve import schemas as schema
+
+
+# Riot champion IDs, with a small offline roster for installations without a publication.
+ROSTER = {
+    "TOP": {98: "Shen", 86: "Garen", 122: "Darius", 24: "Jax", 54: "Malphite", 266: "Aatrox", 114: "Fiora"},
+    "JUNGLE": {64: "Lee Sin", 11: "Master Yi", 254: "Vi", 113: "Sejuani", 32: "Amumu", 121: "Kha'Zix"},
+    "MIDDLE": {103: "Ahri", 99: "Lux", 134: "Syndra", 238: "Zed", 157: "Yasuo", 61: "Orianna"},
+    "BOTTOM": {222: "Jinx", 51: "Caitlyn", 22: "Ashe", 145: "Kai'Sa", 81: "Ezreal", 236: "Lucian"},
+    "UTILITY": {89: "Leona", 412: "Thresh", 117: "Lulu", 40: "Janna", 555: "Pyke", 267: "Nami"},
+}
+NAMES = {str(k): v for group in ROSTER.values() for k, v in group.items()}
+TANKS = {"shen", "malphite", "sejuani", "amumu", "leona", "thresh", "ornn", "sion", "nautilus"}
+MAGIC = {"ahri", "lux", "syndra", "orianna", "amumu", "malphite", "lulu", "janna", "nami", "viktor"}
+# Boots, core items, primary and secondary rune selections.
+KITS = {
+    "tank": ([3047, 3068, 3075, 3065], [8437, 8446, 8473, 8451, 9104, 8299]),
+    "mage": ([3020, 6655, 4645, 3089], [8214, 8226, 8210, 8237, 8345, 8347]),
+    "fighter": ([3047, 3078, 3053, 6333], [8010, 9111, 9104, 8299, 8473, 8451]),
+    "marksman": ([3006, 6672, 3031, 3036], [8005, 8009, 9104, 8014, 8233, 8236]),
+    "enchanter": ([3158, 6617, 3504, 3107], [8214, 8226, 8210, 8237, 8463, 8453]),
+    "engage": ([3047, 3190, 3109, 3050], [8439, 8463, 8473, 8242, 8345, 8347]),
+}
+
+
+def key(c):
+    return NAMES.get(str(c), str(c)).casefold()
+
+
+def kit(c, role):
+    if role == "UTILITY":
+        return "engage" if key(c) in TANKS or key(c) == "pyke" else "enchanter"
+    if key(c) in TANKS:
+        return "tank"
+    if key(c) in MAGIC or (role == "MIDDLE" and key(c) not in {"zed", "yasuo", "yone", "talon"}):
+        return "mage"
+    return "marksman" if role == "BOTTOM" else "fighter"
+
+
+def evaluate(d, rows=()):
+    c, role = d["champion"], d["role"]
+    family = kit(c, role)
+    items, runes = KITS[family]
+    spells = {"JUNGLE": 11, "UTILITY": 14, "BOTTOM": 21}.get(role, 12)
+    template = {"items": items, "runes": runes, "statShards": [5008 if family == "mage" else 5005, 5008, 5011],
+                "summonerSpells": [4, spells], "buildPath": items}
+    observed = next((r for r in rows if r["role"] == role and key(c) in (key(r["champion"]), key(r["championId"]))
+                     and (not d.get("patch") or r["patch"] == d["patch"])
+                     and (not d.get("region") or r["region"] == d["region"].upper())), None)
+    popular = observed["mostPlayed"] if observed else None
+    original = {k: (popular or {}).get(k) or v for k, v in template.items()}
+    best = dict(original)
+    reasons = {}
+    enemy = d.get("aheadEnemy") or d.get("laneOpponent")
+    if family in ("tank", "fighter", "engage") and (key(enemy) in MAGIC or sum(key(x) in MAGIC for x in d.get("enemyTeam", [])) >= 3):
+        for field in ("items", "buildPath"):
+            best[field] = [3111 if i == 3047 else i for i in original[field]]
+            reasons[field] = "Mercury's Treads add magic resistance against the identified magic threat."
+    for field, value in d.get("pinnedChoices", {}).items():
+        best[field] = value
+        reasons[field] = "Pinned by the player."
+    if "items" in d.get("pinnedChoices", {}) and "buildPath" not in d["pinnedChoices"]:
+        best["buildPath"] = best["items"]
+        reasons["buildPath"] = "Follows the pinned items."
+    analogs = [x for x in ROSTER[role].values() if kit(x, role) == family and key(x) != key(c)]
+    return {"champion": c, "role": role, "mostPlayed": popular, "modelBest": best,
+            "source": "kit-preview", "recommendationSupported": False,
+            "games": observed["games"] if observed else 0, "effectiveN": 0, "ci90": None, "adjustedPp": None,
+            "confidenceTier": "descriptive", "analogChampions": analogs, "transfer": {"validated": False, "kit": family},
+            "changedChoices": [{"choice": k, "from": original[k], "to": v, "reason": reasons[k]}
+                               for k, v in best.items() if v != original[k]]}
+
+
+def recommend(d, rows, preview):
+    role, side = d["role"], d["side"]
+    pool = {key(schema.champion(x)): x for x in d["pool"]}
+    unavailable = {key(x["champion"]) for x in d["bans"] + d["picks"]}
+    candidates = {key(c): c for c in ROSTER[role].values()}
+    field = [r for r in rows if (not d.get("patch") or r["patch"] == d["patch"])
+             and (not d.get("region") or r["region"] == d["region"].upper())]
+    counts = defaultdict(Counter)
+    for row in field:
+        c = row["champion"]
+        if row["role"] == role:
+            candidates[key(c)] = row["championId"] if "userRole" in d else c
+            counts[key(c)].update(games=row["games"], wins=row["wins"])
+    candidates.update({k: schema.champion(x) for k, x in pool.items()})
+    allies, enemies = [], []
+    lane = locked = None
+    for p in d["picks"]:
+        own = p["side"] == side
+        c = p["champion"]
+        (allies if own else enemies).append(c)
+        position = d["overrides"].get(str(c), p.get("role"))
+        if position == role:
+            if own:
+                locked = c
+            else:
+                lane = c
+    hovers = {key(x["champion"]) for x in d["hovers"] if x["side"] == side}
+    remaining = d["pickOrder"][d.get("pickSlot", 1):]
+    risk = 0 if lane else sum(x["side"] != side for x in remaining) / 5
+    later = max((i for i, x in enumerate(remaining) if x["side"] == side), default=0)
+    ranking = []
+    for k, c in candidates.items():
+        if k in unavailable:
+            continue
+        history = pool.get(k)
+        stats = history if isinstance(history, dict) else {}
+        games, wins = stats.get("games", 0), stats.get("wins", 0)
+        record = counts[k]
+        baseline = (record["wins"] + 25) / (record["games"] + 50)
+        comfort = (wins - games / 2) / (games + 30) * 0.2
+        frontline = k in TANKS and not any(key(x) in TANKS for x in allies)
+        physical = sum(key(x) not in MAGIC for x in enemies)
+        drivers = {"baseline": 100 * (baseline - .5), "comfort": comfort * 100,
+                   "synergy": int(frontline) - int(k in hovers),
+                   "counter": .6 * (k == "malphite" and physical >= 2) - .6 * risk * (k not in TANKS),
+                   "damageMix": .5 * (bool(allies) and k in MAGIC and not any(key(x) in MAGIC for x in allies))}
+        score = .5 + sum(drivers.values()) / 100
+        ranking.append({"champion": c, "score": round(score, 5), "inPool": k in pool, "poolGames": games,
+                        "drivers": drivers, "games": record["games"],
+                        "reason": "Adds a frontline." if frontline else "Role results and available pool history."})
+    ranking.sort(key=lambda r: (-r["score"], str(r["champion"])))
+    threats, popularity = {}, Counter()
+    for r in field:
+        popularity[r["role"]] += r["games"]
+        strength = (r["wins"] + 25) / (r["games"] + 50)
+        c = r["championId"] if "userRole" in d else r["champion"]
+        threats[c, r["role"]] = (r["games"], max(.005, strength - .48))
+    for position, roster in ROSTER.items():
+        for c in roster.values():
+            if (c, position) not in threats and not field:
+                threats[c, position] = (1, .01)
+                popularity[position] += 1
+    bans = []
+    for (c, position), (games, threat) in threats.items():
+        if key(c) in unavailable | pool.keys() | hovers:
+            continue
+        prob = games / popularity[position]
+        bans.append({"champion": c, "role": position, "enemy_pick_prob": prob, "threat_delta_v": threat,
+                     "ban_ev_pct": 100 * prob * threat, "reason": "Pick share and smoothed outcomes." if field else
+                     "Role prior only. No observed picks in this patch and region."})
+    bans.sort(key=lambda x: -x["ban_ev_pct"])
+    lane_ban = next((x for x in bans if x["role"] == role), None)
+    best = ranking[0] if ranking else None
+    pick = locked or (best and best["champion"])
+    return {"bestOverallBan": bans[0] if bans else None, "bestLaneBan": lane_ban,
+            "bestPoolPick": next((x for x in ranking if x["inPool"]), None), "bestOverallPick": best,
+            "ranking": ranking, "blindPickRisk": risk, "pickOrderSwapEv": round(0.6 * min(risk, sum(
+                x["side"] != side for x in remaining[:later]) / 5), 3),
+            "isSimulatedOrder": d["simulatedOrder"], "postLockPreview": preview({**d, "champion": pick, "laneOpponent": lane,
+                "enemyTeam": enemies, "allyTeam": allies}) if pick else None}
+
+
+def logistic(value):
+    return round(1 / (1 + math.exp(-max(-30, min(30, value)))), 6)
+
+
+def composition(champs):
+    # Diminishing returns to additional frontline and a single damage type.
+    names = [key(x) for x in champs]
+    return 0.06 * math.sqrt(len(TANKS.intersection(names))) + 0.04 * (0 < sum(c in MAGIC for c in names) < len(names))
+
+
+def grade(d):
+    def rating(team):
+        return team.get("rating", 1500) if isinstance(team, dict) else 1500
+
+    prior = (rating(d["blueTeam"]) - rating(d["redTeam"])) * math.log(10) / 400
+    teams = {"blue": [], "red": []}
+    unavailable = set(map(key, d["fearlessRestricted"]))
+    turns = [(kind, p) for kind in ("bans", "picks") for p in d[kind]]
+    turns.sort(key=lambda pair: pair[1].get("turn", 100))
+    grades = []
+    effect = 0
+    for kind, p in turns:
+        c, own = p["champion"], p["side"]
+        sign = 1 if own == "blue" else -1
+        team = teams[own if kind == "picks" else schema.SIDES[own == "blue"]]
+        choices = ROSTER[p["role"]].values() if p.get("role") else NAMES.values()
+        legal = [x for x in choices if key(x) not in unavailable]
+        def gain(x):
+            return composition(team + [x]) - composition(team)
+        alternative = max((x for x in legal if key(x) != key(c)), key=gain, default=None)
+        best_gain = gain(alternative) if alternative else 0
+        grade = "A" if gain(c) >= best_gain else "B"
+        delta = gain(c) * (1 if kind == "picks" else 0.25)
+        before = logistic(prior + effect)
+        effect += sign * delta
+        if kind == "picks":
+            team.append(c)
+        unavailable.add(key(c))
+        grades.append({"turn": len(grades) + 1, "side": own, "action": kind[:-1], "champion": c,
+                       "grade": grade,
+                       "alternative": alternative, "deltaPp": round(100 * (logistic(prior + effect) - before), 4),
+                       "blueWinProbability": logistic(prior + effect)})
+    return {"preDraftWinProbability": logistic(prior), "postDraftWinProbability": logistic(prior + effect),
+            "draftGrades": grades}
+
+
+def profile(d):
+    matches = sorted(d["matches"], key=lambda x: x.get("gameCreation", 0))
+    groups = {field: defaultdict(list) for field in ("champion", "laneOpponent", "duo", "patch")}
+    curve, mistakes = [], Counter()
+    session = []
+    last = 0
+    for m in matches:
+        for field, group in groups.items():
+            value = schema.champion(m) if field == "champion" else m.get(field)
+            if value:
+                group[value].append(m)
+        if m.get("gameCreation", 0) - last > 90 * 60000:
+            session = []
+        last = m.get("gameCreation", 0)
+        session.append(m.get("performance", 100 * int(m["win"])))
+        recent = session[-5:]
+        curve.append({"game": len(curve) + 1, "sessionGame": len(session), "performance": float(np.mean(recent)),
+                      "consistency": round(100 - 2 * float(np.std(recent)), 2),
+                      "tilt": round(float(np.mean(session[:3]) - np.mean(recent)), 2) if len(session) >= 5 else None})
+        if m.get("deaths", 0) >= 8:
+            mistakes["Eight or more deaths"] += 1
+
+    def summary(field):
+        result = []
+        for value, rows in groups[field].items():
+            residual = sum(r["win"] + r.get("opponentWinRate", 0.5) - 1 for r in rows)
+            result.append({field: value, "games": len(rows), "wins": sum(r["win"] for r in rows),
+                           "adjustedStrength": round(0.5 + residual / (2 * (len(rows) + 4)), 4)})
+        return sorted(result, key=lambda x: x["adjustedStrength"], reverse=True)
+
+    strengths = summary("champion")
+    recent = Counter(schema.champion(x) for x in matches[-10:])
+    pool = sorted(strengths, key=lambda r: r["games"] + recent[r["champion"]] + r["adjustedStrength"], reverse=True)
+    hard = summary("laneOpponent")[::-1]
+    patches = sorted(summary("patch"), key=lambda row: list(groups["patch"]).index(row["patch"]))
+    for i, p in enumerate(patches):
+        p["deltaPp"] = round(100 * (p["adjustedStrength"] - patches[i - 1]["adjustedStrength"]), 2) if i else None
+    return {"suggestedPool": pool[:5], "championStrength": strengths, "hardestMatchups": hard[:10],
+            "recommendedPoolBans": [x["laneOpponent"] for x in hard if x["adjustedStrength"] < .5][:3],
+            "recurringMistakes": [{"pattern": k, "games": n} for k, n in mistakes.items() if n > 1],
+            "sessionCurve": curve, "duoSynergy": summary("duo"), "patchImpact": patches}
+
+
+def review(d, predictions=None):
+    match, timeline = d["match"], d["timeline"]
+    players = match.get("info", match)["participants"]
+    frames = timeline.get("info", timeline)["frames"]
+    teams = {p["participantId"]: p["teamId"] for p in players}
+    lineup = {team: [schema.champion(p) for p in players if p["teamId"] == team] for team in (100, 200)}
+    pre = composition(lineup[100]) - composition(lineup[200])
+    prior = pre
+    missing = []
+    for p in players:
+        history = p.get("history", {})
+        games = history.get("games", 0)
+        if games:
+            prior += (1 if p["teamId"] == 100 else -1) * (history["wins"] - games / 2) / (games + 20) * 0.4
+        else:
+            missing.append(p["participantId"])
+    curves = {"championOnly": [], "pregameWithHistory": [], "timeline": []}
+    predictions = predictions or {}
+    world = predictions.get("timeline")
+    if world and len(world) != len(frames):
+        raise ValueError("Timeline predictions and observed frames differ in length")
+    moments, opportunities, conversions = [], Counter(), Counter()
+    purchases = []
+    swing = Counter()
+    previous = predictions["pregameWithHistory"][0]["winProbability"] if world else logistic(prior)
+    last_gold, objectives = 0, 0
+    for i, frame in enumerate(frames):
+        minute = round(frame.get("timestamp", i * 60000) / 60000, 3)
+        gold = sum((1 if teams[int(pid)] == 100 else -1) * row.get("totalGold", 0)
+                   for pid, row in frame.get("participantFrames", {}).items())
+        gains = {"blue": [], "red": []}
+        captured = set()
+        for event in frame.get("events", []):
+            kind = event["type"]
+            if kind == "ITEM_PURCHASED" and event.get("participantId") in teams and event.get("itemId"):
+                purchases.append({"participantId": event["participantId"], "itemId": event["itemId"],
+                                  "minute": event.get("timestamp", minute * 60000) / 60000})
+            if kind not in ("CHAMPION_KILL", "BUILDING_KILL", "ELITE_MONSTER_KILL"):
+                continue
+            team = teams.get(event.get("killerId")) or event.get("killerTeamId")
+            if not team and kind == "BUILDING_KILL" and event.get("teamId") in (100, 200):
+                team = 300 - event["teamId"]
+            if team not in (100, 200):
+                continue
+            gains["blue" if team == 100 else "red"].append({"type": kind, "victimId": event.get("victimId"),
+                "objective": event.get("monsterType") or event.get("buildingType"), "lane": event.get("laneType")})
+            if kind != "CHAMPION_KILL":
+                captured.add(team)
+                objectives += 1 if team == 100 else -1
+        if last_gold:
+            leader = 100 if last_gold > 0 else 200
+            opportunities[leader] += 1
+            if leader in captured or (gold - last_gold) * last_gold > 0:
+                conversions[leader] += 1
+        current = world[i]["winProbability"] if world else logistic(prior + gold / 4300 + objectives * 0.12)
+        for label, probability in zip(curves, (logistic(pre), logistic(prior), current)):
+            curves[label].append({"minute": minute, "winProbability": probability})
+        delta = round(100 * (current - previous), 4)
+        moments.append({"minute": minute, "swingPp": delta, "goldChange": gold - last_gold, "crossMapTrades": gains,
+                        "before": previous, "after": current})
+        swing[100] += delta
+        swing[200] -= delta
+        previous, last_gold = current, gold
+
+    ratings = []
+    for p in players:
+        team = p["teamId"]
+        combat = p.get("kills", 0) + p.get("assists", 0) / 2 - p.get("deaths", 0)
+        efficiency = p.get("totalDamageDealtToChampions", 0) / max(1, p.get("goldEarned", 0))
+        score = 100 * logistic(combat / 8 + efficiency / 10 + p.get("visionScore", 0) / 200)
+        ratings.append({"participantId": p["participantId"], "champion": schema.champion(p), "teamId": team,
+                        "performance": round(score, 2), "impact": round(50 + swing[team] / 2, 2),
+                        "sharedTeamImpact": round(swing[team], 4), "impactScope": "team",
+                        "combatBalance": combat, "damagePerGold": round(efficiency, 3)})
+    decisive = sorted(moments, key=lambda x: -abs(x["swingPp"]))[:3]
+    for rank, moment in enumerate(decisive, 1):
+        gains = moment["crossMapTrades"]
+        def labels(side):
+            return [x["objective"] or x["type"] for x in gains[side]]
+        moment.update(rank=rank, timestampMs=round(moment["minute"] * 60000), title="Gold and objective swing",
+                      deltaBlue=moment["swingPp"],
+                      deathCost=[], eventIds=[], crossMap={"blueGained": labels("blue"), "redGained": labels("red"),
+                                                        "netBluePp": moment["swingPp"]})
+    return {**curves, **predictions, "players": ratings, "purchases": purchases, "missingHistory": missing, "sharedTeamImpact": dict(swing),
+            "decisiveMoments": decisive,
+            "conversionMetrics": [{"teamId": team, "leadWindows": opportunities[team], "converted": conversions[team]}
+                                  for team in (100, 200)]}
+
+
+def simulate(d):
+    change = d["whatIf"]
+    match = d["match"]
+    info = match.get("info", match)
+    players = [dict(p) for p in info["participants"]]
+    player = next(p for p in players if p["participantId"] == change["participantId"])
+    if "itemId" in change:
+        timeline = d["timeline"].get("info", d["timeline"])
+        frames = [dict(f) for f in timeline["frames"]]
+        found = False
+        for i, frame in enumerate(frames):
+            events = [dict(e) for e in frame.get("events", [])]
+            for event in events:
+                minute = event.get("timestamp", frame.get("timestamp", i * 60000)) / 60000
+                if (event["type"] == "ITEM_PURCHASED" and event.get("participantId") == change["participantId"]
+                        and int(minute) == int(change["minute"]) and not found
+                        and event["itemId"] == change.get("from", event["itemId"])):
+                    event["itemId"] = change["itemId"]
+                    found = True
+                    break
+            frame["events"] = events
+        schema.check(found, "No purchase at this minute")
+        return {**d, "timeline": {**d["timeline"], "info": {**timeline, "frames": frames}}}
+    replacement = schema.champion(change)
+    schema.check(all(key(schema.champion(p)) != key(replacement) for p in players), "Champion already in match")
+    player.update(champion=replacement, championName=NAMES.get(str(replacement), str(replacement)))
+    player.pop("championId", None)
+    if champion_id(replacement):
+        player["championId"] = champion_id(replacement)
+    return {**d, "match": {**match, "info": {**info, "participants": players}}}
+
+
+# Optional adapters accept a validated request dict and, if declared, models_dir and data_dir.
+ADAPTERS = {
+    "draft": ("tools.soloq.draft", "recommend"),
+    "choices": ("tools.soloq.choices", "evaluate"),
+    "world_model": ("tools.soloq.world_model", "predict"),
+    "rating": ("tools.soloq.rating", "rate"),
+    "pro_draft_grader": ("tools.calibration.pro_draft_grader", "grade"),
+}
+
+
+def champion_id(c):
+    if type(c) is int or str(c).isdigit():
+        return int(c)
+    return next((int(i) for i, name in NAMES.items() if key(c) == name.casefold()), None)
+
+
+class CheckpointReader(pickle.Unpickler):
+    def find_class(self, module, name):
+        # The draft CLI defines its ensemble in the executable module.
+        if (module, name) == ("__main__", "EnsembleFactorizedDraftModel"):
+            module = "tools.soloq.draft.train"
+        return super().find_class(module, name)
+
+
+def trained_draft(module, bundle, d):
+    own = d.get("pickSlot", 1) - 1
+    roles = {side: list(schema.ROLES) for side in schema.SIDES}
+    roles[d["side"]].remove(d["role"])
+    positions = []
+    for i, turn in enumerate(d["pickOrder"]):
+        side = turn["side"]
+        if i == own:
+            if side != d["side"]:
+                return None
+            role = d["role"]
+        else:
+            role = turn["role"] if turn["role"] in roles[side] else roles[side][0]
+            roles[side].remove(role)
+        positions.append((5 if side == "red" else 0) + schema.ROLES.index(role))
+    pool = {champion_id(schema.champion(x)): x if isinstance(x, dict) else {} for x in d["pool"]}
+    bans = [champion_id(x["champion"]) for x in d["bans"]]
+    teams = {side: [row for row in d["picks"] + d["hovers"] if row["side"] == side] for side in schema.SIDES}
+    ids = {side: [champion_id(x["champion"]) for x in team] for side, team in teams.items()}
+    if None in [*pool, *bans, *ids["blue"], *ids["red"]]:
+        return None
+    options = {}
+    for side, team in teams.items():
+        options["unordered_" + side] = ids[side]
+        options[side + "_hovers"] = {cid: .5 for cid, row in zip(ids[side], team) if row in d["hovers"]}
+        options[side + "_overrides"] = {cid: schema.ROLES.index(row["role"]) for cid, row in zip(ids[side], team)
+                                        if row.get("role")}
+    result = module.recommend_draft(bundle["value"], bundle["policy"], side=d["side"], own_role=d["role"],
+        pick_order=positions, own_pos=own, picks=[champion_id(x["champion"]) for x in d["picks"]],
+        pool=pool, banned=bans, role_prior=bundle.get("role_prior"), **options)
+    ranking = [{"champion": r["champion"], "score": r["personalized_win_percent"] / 100,
+                "inPool": r["in_pool"], "poolGames": r["pool_games"], "reason": r["reason"],
+                "blindCvar": r["blind_pick_risk"]["cvar_20"] * 100 - 50} for r in result["recommendations"]]
+    best_pool = max((x for x in ranking if x["inPool"]), key=lambda x: x["score"], default=None)
+    return {"bestOverallPick": ranking[0], "bestPoolPick": best_pool, "ranking": ranking,
+            "bestOverallBan": next(iter(result["best_overall_bans"]), None),
+            "bestLaneBan": next(iter(result["best_lane_bans"]), None),
+            "blindPickRisk": result["best_overall_pick"]["blind_pick_risk"]["downside_risk"],
+            "pickOrderSwapEv": max((x["swap_ev_pct"] for x in result["pick_order_swaps"]), default=0),
+            "isSimulatedOrder": d["simulatedOrder"], "source": "live-model"}
+
+
+def trained_choices(module, model, data, rows):
+    cid = champion_id(data["champion"])
+    if cid not in model.catalog.champions:
+        return None
+    enemies = data.get("enemyTeam", [])
+    ahead = data.get("aheadEnemy")
+    magic = sum(key(c) in MAGIC for c in enemies) / len(enemies) if enemies else .5
+    context = module.ChoiceContext(lane_opponent_id=champion_id(data.get("laneOpponent")),
+        enemy_magic_share=magic, enemy_physical_share=1 - magic, ahead_enemy_ap=float(key(ahead) in MAGIC),
+        ahead_enemy_ad=float(bool(ahead) and key(ahead) not in MAGIC), ahead_enemy_tank=float(key(ahead) in TANKS))
+    result = evaluate(data, rows)
+    decisions = [model.recommend(cid, data["role"], slot=slot, context=context) for slot in (1, 2, 3)]
+    choice = decisions[0]["modelBest"]
+    if not choice:
+        return None
+    result.update({k: choice[k] for k in ("adjustedPp", "ci90", "effectiveN")}, source="live-model",
+                  confidenceTier=choice["confidenceTier"].lower(), analogChampions=decisions[0]["analogs"],
+                  decisions=decisions)
+    pins = data.get("pinnedChoices", {})
+    for label in ("mostPlayed", "modelBest"):
+        items = [r[label]["optionId"] for r in decisions if r[label]]
+        if label == "mostPlayed" and decisions[0]["coldStart"]:
+            continue
+        page = result[label] or {}
+        for field in ("items", "buildPath"):
+            if label == "modelBest" and (field in pins or "items" in pins):
+                continue
+            page[field] = items
+        result[label] = page
+    return result
+
+
+def trained_grade(module, model, d):
+    lake = importlib.import_module("pro_lake")
+    args = {"first_pick_side": "blue"}
+    for side in schema.SIDES:
+        picks = [x for x in d["picks"] if x["side"] == side]
+        if len(picks) != 5:
+            return None
+        args[side + "_bans"] = tuple(str(x["champion"]) for x in d["bans"] if x["side"] == side)
+        args[side + "_pick_order"] = tuple(str(x["champion"]) for x in picks)
+        args[side + "_role_picks"] = tuple(str(x["champion"]) for x in sorted(picks,
+            key=lambda row: schema.ROLES.index(row["role"]) if row.get("role") else 5))
+    game = SimpleNamespace(game_id=str(d.get("gameId", "draft")), draft=lake.DraftRecord(**args), patch=d["patch"],
+        blue_players=(), red_players=(), prior_series_champions=frozenset(map(str, d["fearlessRestricted"])))
+    result = model.grade_draft(game, grade(d)["preDraftWinProbability"])
+    return {"preDraftWinProbability": result.pre_draft_prob_blue, "postDraftWinProbability": result.post_draft_prob_blue,
+            "draftGrades": [asdict(turn) for turn in result.turns], "source": "live-model"}
+
+
+def trained_review(module, model, d):
+    if "info" not in d["match"] or "info" not in d["timeline"]:
+        return None
+    players = sorted(d["match"]["info"]["participants"], key=lambda p: p["participantId"])
+    ids = [champion_id(schema.champion(p)) for p in players]
+    if None in ids:
+        return None
+    frames = d["timeline"]["info"]["frames"]
+    if any(len(frame.get("participantFrames", {})) != 10 or "timestamp" not in frame for frame in frames):
+        return None
+    if hasattr(model, "rate_match"):
+        points = d["timelineProbabilities"]
+        rated = model.rate_match(d, minutes=[int(x["minute"]) for x in points],
+                                 probabilities=[x["winProbability"] for x in points])
+        return {"players": [{"participantId": p["participant_id"], "champion": p["champion"],
+                "performance": p["performance_score"], "impact": p["impact_score"],
+                "sharedTeamImpact": p["impact"]["shared_team_impact"] * 100} for p in rated["players"]],
+                "conversionMetrics": rated["conversions"], "modelMoments": rated["decisive_moments"],
+                "sharedImpactConservation": rated["shared_impact_conservation"]}
+    history = [p.get("history", {}) for p in players]
+    seen = np.array([h.get("games", 0) > 0 for h in history])
+    features = np.array([[(h.get("wins", 0) - .5 * h.get("games", 0)) / (h.get("games", 0) + 10)] for h in history])
+    champion = model.predict_champions_only(ids).blue_win_prob
+    pre = model.predict_with_history(ids, features, seen).blue_win_prob
+    points = []
+    for frame in frames:
+        states = []
+        for p, cid in zip(players, ids):
+            pf = frame["participantFrames"][str(p["participantId"])]
+            states.append(module.PlayerState(champion_id=cid, role=p.get("teamPosition", "TOP"),
+                total_gold=pf["totalGold"], current_gold=pf.get("currentGold", 0), xp=pf.get("xp", 0),
+                level=pf.get("level", 1), cs=pf.get("minionsKilled", 0) + pf.get("jungleMinionsKilled", 0)))
+        minute = frame["timestamp"] / 60000
+        state = module.TimelineState(minute, frame["timestamp"], states[:5], states[5:],
+                                     player_history=features, history_observed=seen)
+        points.append({"minute": minute, "winProbability": model.predict_timeline(state).blue_win_prob})
+    return {"timeline": points, "championOnly": [dict(p, winProbability=champion) for p in points],
+            "pregameWithHistory": [dict(p, winProbability=pre) for p in points], "source": "live-model"}
+
+
+class Service:
+    def __init__(self, data_dir, models_dir):
+        self.data_dir = Path(data_dir)
+        self.models_dir = Path(models_dir)
+        self.lock = threading.Lock()
+        self.latencies = deque(maxlen=1024)
+        self.adapters = {}
+        self.models = {}
+        self.rows = []
+        self.generated = datetime.fromtimestamp(Path(__file__).stat().st_mtime, timezone.utc).isoformat().replace("+00:00", "Z")
+        detail = self.data_dir / "champions/detail.json"
+        if detail.is_file():
+            self.rows = schema.read_json(detail)["champions"]
+        # Only operator-installed, digest-pinned checkpoints may be unpickled. Never accept paths over HTTP.
+        manifest = self.models_dir / "inference.json"
+        self.checkpoints = schema.read_json(manifest) if manifest.is_file() else {}
+        for label, (package, method) in ADAPTERS.items():
+            self.load(label, package, method)
+            self.models[label]["generatedAt"] = self.generated
+
+    def load(self, label, package, method):
+        self.models[label] = {"version": "descriptive-v1", "sha256": sha256(Path(__file__).read_bytes()).hexdigest()}
+        if label in self.checkpoints:
+            path = self.models_dir / (label + ".pkl")
+            if path.is_file():
+                self.load_checkpoint(label, package, path)
+                return
+        for name in (package, package + ".inference"):
+            try:
+                module = importlib.import_module(name)
+            except ImportError:
+                continue
+            predict = getattr(module, method, None)
+            if not callable(predict):
+                continue
+            signature = inspect.signature(predict)
+            kwargs = {k: v for k, v in (("models_dir", self.models_dir), ("data_dir", self.data_dir))
+                      if k in signature.parameters}
+            try:
+                signature.bind({}, **kwargs)
+            except TypeError:
+                continue
+            self.adapters[label] = (predict, kwargs, threading.Lock())
+            self.models[label] = {"version": str(getattr(module, "MODEL_VERSION", name)),
+                                  "sha256": sha256(Path(inspect.getfile(predict)).read_bytes()).hexdigest()}
+            break
+
+    def load_checkpoint(self, label, package, path):
+        meta = self.checkpoints[label]
+        body = path.read_bytes()
+        digest = sha256(body).hexdigest()
+        if digest != meta["sha256"]:
+            raise ValueError(f"Checksum mismatch for {label}")
+        root = Path(__file__).resolve().parents[1]
+        for folder in (root / "soloq/draft", root / "calibration", root / "soloq"):
+            if str(folder) not in sys.path:
+                sys.path.append(str(folder))
+        module = importlib.import_module(package + ".recommend" if label == "draft" else package)
+        model = CheckpointReader(io.BytesIO(body)).load()
+        def predict(data):
+            if label == "choices":
+                return trained_choices(module, model, data, self.rows)
+            if label == "draft":
+                return trained_draft(module, model, data)
+            if label == "pro_draft_grader":
+                return trained_grade(module, model, data)
+            return trained_review(module, model, data)
+        self.adapters[label] = (predict, {}, threading.Lock())
+        self.models[label] = {"version": meta["version"], "sha256": digest}
+
+    def infer(self, label, data):
+        if label not in self.adapters:
+            return None
+        predict, kwargs, lock = self.adapters[label]
+        try:
+            with lock:
+                return predict(data, **kwargs)
+        except (FileNotFoundError, ImportError):
+            return None
+
+    def builds(self, data):
+        return self.infer("choices", data) or evaluate(data, self.rows)
+
+    def review(self, data):
+        world = self.infer("world_model", data)
+        result = review(data, world)
+        ratings = self.infer("rating", {**data, "timelineProbabilities": result["timeline"]})
+        if ratings:
+            result.update(ratings)
+        return result
+
+    def run(self, path, data):
+        d = schema.validate(path, data, self.data_dir)
+        if path == schema.DRAFT:
+            result = self.infer("draft", d) or recommend(d, self.rows, self.builds)
+            if "postLockPreview" not in result and result["bestOverallPick"]:
+                result["postLockPreview"] = self.builds({**d, "champion": result["bestOverallPick"]["champion"]})
+            if "userRole" in d:
+                return schema.board_response(d, result, self.models["draft"], champion_id)
+            return result
+        if path == schema.BUILD:
+            return self.builds(d)
+        if path == schema.PRO:
+            return self.infer("pro_draft_grader", d) or grade(d)
+        if path == schema.PROFILE:
+            return profile(d)
+        change = d.get("whatIf")
+        observed = {k: v for k, v in d.items() if k != "whatIf"}
+        result = self.review(observed)
+        if change:
+            alternate = simulate(d)
+            alternate.pop("whatIf")
+            alternative = self.review(alternate)
+            result["simulation"] = {**alternative, "isSimulation": True, "whatIf": change,
+                                    "purchaseEffectsSupported": False}
+        result["isSimulation"] = bool(change)
+        return schema.review_response(observed, result, self.models["world_model"])
+
+    def health(self):
+        with self.lock:
+            times = list(self.latencies)
+        return {"models": self.models, "capabilities": list(schema.ROUTES),
+                "datasetCoverage": {"championRoles": len(self.rows), "patches": sorted({r["patch"] for r in self.rows}),
+                                    "regions": sorted({r["region"] for r in self.rows})},
+                "latencyMs": {"samples": len(times), "p50": float(np.median(times)) if times else None,
+                              "p95": float(np.percentile(times, 95)) if times else None}}
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 15
+
+    def log_message(self, *args):
+        # Keep match IDs and query strings out of access logs.
+        pass
+
+    def send_json(self, status, value):
+        def encode_scalar(x):
+            if isinstance(x, np.generic):
+                return x.item()
+            if isinstance(x, np.ndarray):
+                return x.tolist()
+            raise TypeError("Expected JSON-compatible model output")
+        body = json.dumps(value, allow_nan=False, separators=(",", ":"), default=encode_scalar).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "private, no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def payload(self):
+        if self.headers.get_content_type() != "application/json":
+            raise schema.Invalid("Expected application/json", 415, "unsupported_media_type")
+        lengths = self.headers.get_all("Content-Length", [])
+        schema.check(len(lengths) == 1 and len(lengths[0]) <= 12 and lengths[0].isascii() and lengths[0].isdigit() and not self.headers.get("Transfer-Encoding"),
+                     "Expected a single Content-Length")
+        size = int(lengths[0])
+        if size > schema.MAX_BODY:
+            raise schema.Invalid("Request is too large", 413, "too_large")
+        def invalid_number(_):
+            raise schema.Invalid("Non-finite JSON number")
+        try:
+            raw = self.rfile.read(size)
+            schema.check(len(raw) == size, "Incomplete request")
+            return json.loads(raw.decode("utf-8"), parse_constant=invalid_number)
+        except (ValueError, RecursionError) as error:
+            raise schema.Invalid("Invalid JSON") from error
+
+    def handle_api(self):
+        service = self.server.service
+        start = time.perf_counter()
+        try:
+            origin = self.headers.get("Origin")
+            if origin and origin != "http://" + self.headers.get("Host", ""):
+                raise schema.Invalid("Cross-origin request denied", 403, "forbidden")
+            path = self.path.partition("?")[0]
+            if path not in (*schema.ROUTES, schema.HEALTH):
+                raise schema.Invalid("Unknown endpoint", 404, "not_found")
+            if self.command == "OPTIONS":
+                result = {}
+            elif path == schema.HEALTH and self.command in ("GET", "HEAD"):
+                result = service.health()
+            elif path in schema.ROUTES and self.command == "POST":
+                result = service.run(path, self.payload())
+            else:
+                raise schema.Invalid("Method not allowed", 405, "method_not_allowed")
+            if path in schema.ROUTES and self.command == "POST":
+                result.setdefault("confidenceTier", "descriptive")
+            self.send_json(200, {"ok": True, **result})
+        except schema.Invalid as error:
+            self.send_json(error.status, {"ok": False, "error": {"code": error.code, "message": str(error)}})
+        except (TimeoutError, ConnectionError):
+            self.close_connection = True
+        except Exception:
+            self.send_json(500, {"ok": False, "error": {"code": "internal", "message": "Inference failed"}})
+        finally:
+            with service.lock:
+                service.latencies.append(round((time.perf_counter() - start) * 1000, 3))
+
+    do_HEAD = do_GET = do_POST = do_OPTIONS = do_DELETE = do_PUT = do_PATCH = handle_api
+
+
+def create_server(host="127.0.0.1", port=4175, data_dir="data", models_dir=".agents/artifacts/models"):
+    service = Service(data_dir, models_dir)
+    server = ThreadingHTTPServer((host, port), Handler)
+    server.service = service
+    return server
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=4175)
+    parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    parser.add_argument("--models-dir", type=Path, default=Path(".agents/artifacts/models"))
+    with create_server(**vars(parser.parse_args())) as httpd:
+        print(f"Inference listening on {httpd.server_address}", flush=True)
+        httpd.serve_forever()
