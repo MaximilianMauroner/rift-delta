@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer as createHttpServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -28,6 +29,14 @@ for (const mode of ['development', 'production']) {
     const strength = join(root, '.agents/artifacts/models/coach-strength/current.json')
     await mkdir(dirname(strength), { recursive: true })
     await writeFile(strength, '{"version":"strength-2","status":"exploratory"}')
+    const upstream = createHttpServer((request, response) => {
+      response.end(JSON.stringify({ path: request.url }))
+    })
+    await new Promise<void>(resolve => upstream.listen(0, '127.0.0.1', resolve))
+    t.after(() => { upstream.close() })
+    const api = upstream.address()
+    assert.ok(api && typeof api !== 'string')
+    await writeFile(join(root, '.env'), `MODEL_INFERENCE_ORIGIN=http://127.0.0.1:${api.port}`)
     const server = await createServer({
       mode, root, configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
       logLevel: 'silent', server: { host: '127.0.0.1', port: 0 },
@@ -82,7 +91,12 @@ for (const mode of ['development', 'production']) {
     const unauthCoachApi = await fetch(`http://127.0.0.1:${address.port}/api/coach/profile/analyze`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"matches":[]}',
     })
-    assert.equal(unauthCoachApi.status, 401)
-    assert.equal((await unauthCoachApi.json()).error.code, 'unauthorized')
+    if (mode === 'development') {
+      assert.equal(unauthCoachApi.status, 200)
+      assert.deepEqual(await unauthCoachApi.json(), { path: '/api/coach/profile/analyze' })
+    } else {
+      assert.equal(unauthCoachApi.status, 401)
+      assert.equal((await unauthCoachApi.json()).error.code, 'unauthorized')
+    }
   })
 }

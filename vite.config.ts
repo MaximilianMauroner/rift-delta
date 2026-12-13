@@ -79,8 +79,8 @@ function modelApiPlugin(): Plugin {
           return
         }
         const privateAuth = isPrivateAuthRequired(server.config.mode, server.config.isProduction)
-        if (url.pathname.startsWith('/api/coach/')
-          || (privateAuth && url.pathname.startsWith('/api/champion-setup/'))) {
+        if (privateAuth && (url.pathname.startsWith('/api/coach/')
+          || url.pathname.startsWith('/api/champion-setup/'))) {
           if (!await requestHasSession(request)) {
             response.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'private, no-store' })
             response.end(JSON.stringify({ ok: false, error: { code: 'unauthorized', message: 'Coach sign-in required.' } }))

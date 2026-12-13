@@ -35,3 +35,8 @@ logs/
 .env
 /.agents/*
 !/.agents/skills/
+
+.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
