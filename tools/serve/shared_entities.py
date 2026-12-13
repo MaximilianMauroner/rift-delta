@@ -11,12 +11,16 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+import json
 from pathlib import Path
+import re
 from typing import Any
 
 import numpy as np
+from scipy.optimize import minimize
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
+from scipy.special import log_softmax
 
 from tools.soloq.choices.kit_features import (
     CHAMPION_KIT_FEATURE_NAMES,
@@ -34,11 +38,18 @@ EMBED_DIM = 12
 ENTITY_KINDS = ("champion", "item", "rune", "spell")
 
 _COL_CHAMPION = 0
+_SLICE_KEYSTONE = slice(1, 2)
 _SLICE_PERKS = slice(1, 10)  # 6 runes + 3 stat shards
 _SLICE_SPELLS = slice(10, 12)
 _SLICE_ITEMS = slice(12, 18)
 _NUM_ROLES = 5
 _FAST_MAP_MAX_ID = 200_000
+_SPPMI_BASE_SHIFT = 0.10
+_CHAMP_COS_PRIOR_REG = 0.01
+_CHAMP_COS_RKHS_REG = 0.02
+_CHAMP_COS_LIN_WEIGHT = 0.05
+_CHAMP_COS_GLOBAL_WEIGHT = 0.05
+_CHAMP_COS_ANCHOR_WEIGHT = 0.01
 _RIDGE_ALPHAS = (0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0, 300.0, 1000.0)
 _KRR_ALPHAS = (0.05, 0.15, 0.5, 1.5, 5.0, 15.0, 50.0, 150.0)
 _KRR_GAMMAS = (None, 0.3, 0.7, 1.5, 3.0)
@@ -81,6 +92,7 @@ class _PatchKitData:
     champion_profiles: dict[int, ChampionKitProfile]
     item_profiles: dict[int, ItemStatProfile]
     champion_vectors: dict[int, np.ndarray]
+    champion_extra_vectors: dict[int, np.ndarray]
     item_vectors: dict[int, np.ndarray]
     recipe_sets: dict[int, frozenset[int]]
     recipe_idf: dict[int, float]
@@ -166,7 +178,6 @@ def _accumulate_cooccurrence(
     loadouts: np.ndarray,
     game_indices: np.ndarray,
     mappers: dict[str, _IdMapper],
-    role_offset: int,
     vocab_size: int,
     chunk_games: int,
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -186,12 +197,11 @@ def _accumulate_cooccurrence(
         idx_chunk = game_indices[start : start + chunk_games]
         blk = loadouts[idx_chunk].reshape(-1, 18)
         m = blk.shape[0]
-        toks = np.empty((m, 19), dtype=np.int32)
+        toks = np.empty((m, 18), dtype=np.int32)
         toks[:, 0] = champ_map.map_array(blk[:, _COL_CHAMPION])
         toks[:, 1:10] = rune_map.map_array(blk[:, _SLICE_PERKS])
         toks[:, 10:12] = spell_map.map_array(blk[:, _SLICE_SPELLS])
         toks[:, 12:18] = item_map.map_array(blk[:, _SLICE_ITEMS])
-        toks[:, 18] = role_offset + (np.arange(m, dtype=np.int32) % _NUM_ROLES)
 
         valid = toks >= 0
         row_nnz = valid.sum(axis=1, dtype=np.int32)
@@ -217,7 +227,7 @@ def _shifted_ppmi(
     counts: np.ndarray,
     total_players: float,
     *,
-    base_shift: float = 0.5,
+    base_shift: float = _SPPMI_BASE_SHIFT,
     count_shrink: float = 3.0,
 ) -> np.ndarray:
     """Compute symmetric adaptive shifted PPMI with low-count reliability shrinkage."""
@@ -604,6 +614,245 @@ def _batch_compatibility(
     return phi
 
 
+_RE_ONHIT_DIRECT = re.compile(
+    r"<onhit>|on-hit|on hit|onhitdamage|apply on-hit|applies on-hit|triggers? on-hit"
+)
+_RE_ATTACK_PROC = re.compile(
+    r"every (?:third|3rd|second|2nd|fourth|4th)|consecutive attack|attacks? deal|"
+    r"basic attacks? (?:deal|apply|stack|grant|mark|linger|fire)|"
+    r"spears? linger|linger in their target|stacking .* attack|"
+    r"attacks? .* max health|hits? .* stack"
+)
+_RE_PASSIVE_ATK = re.compile(r"attack|on-hit|stack|mark|magic damage|true damage")
+_RE_AS_BUFF = re.compile(r"<attackspeed>|attack speed")
+_RE_NEXT_ATK = re.compile(
+    r"next (?:basic )?attack|empowers? .* attack|after casting|triggers? on-hit|applies? on-hit"
+)
+_RE_Q_SHEEN = re.compile(
+    r"<onhit>|on-hit|on hit|next (?:basic )?attack|empowers? .* attack"
+)
+_RE_CD_REFUND = re.compile(
+    r"cooldown.{0,25}(?:reduced|refreshed|reset)|reduce.{0,25}cooldown|"
+    r"refund.{0,20}mana|manarefund|manarestore"
+)
+_RE_CRIT_EXPLICIT = re.compile(
+    r"critical(?:ly)? strike|crit chance|critchance|critical strike chance"
+)
+_RE_MS_ROAM = re.compile(r"<speed>|move speed|movespeed")
+_RE_DOT_BURN = re.compile(
+    r"damagepersecond|over .{1,15}seconds?|per second|burn|poison|bleed"
+)
+_RE_MANA_SCALE = re.compile(r"<scalemana>|maximum mana|max mana|bonus mana")
+_RE_ARMOR_MR_SCALE = re.compile(r"<scalearmor>|<scalemr>")
+_RE_HP_PCT = re.compile(r"max(?:imum)? health|missing health|current health")
+
+
+def _extract_extra_champ_features(patch_dir: Path) -> dict[int, np.ndarray]:
+    """Extract patch-exact mechanical spell/stat features directly from championFull.json."""
+    champ_path = patch_dir / "championFull.json"
+    if not champ_path.exists():
+        return {}
+    raw = json.loads(champ_path.read_text(encoding="utf8")).get("data") or {}
+    out: dict[int, np.ndarray] = {}
+    for entry in raw.values():
+        cid = int(entry["key"])
+        stats = entry.get("stats") or {}
+        info = entry.get("info") or {}
+        tags = tuple(entry.get("tags") or ())
+        p_tag = tags[0] if tags else ""
+        partype = str(entry.get("partype") or "").lower()
+        spells = entry.get("spells") or []
+        passive = entry.get("passive") or {}
+        p_txt = (
+            f"{passive.get('name', '')} {passive.get('description', '')}"
+        ).lower()
+        sp_txts = [
+            f"{sp.get('name', '')} {sp.get('tooltip', '')} {sp.get('description', '')}".lower()
+            for sp in spells
+        ]
+        all_txt = p_txt + " " + " ".join(sp_txts)
+
+        atk_range = float(stats.get("attackrange", 175.0))
+        is_ranged = 1.0 if atk_range >= 300.0 else 0.0
+        uses_mana = 1.0 if "mana" in partype else 0.0
+        info_atk = float(info.get("attack", 5.0)) / 10.0
+        info_mag = float(info.get("magic", 5.0)) / 10.0
+        info_def = float(info.get("defense", 5.0)) / 10.0
+
+        active_cds: list[float] = []
+        active_costs: list[float] = []
+        active_ranges: list[float] = []
+        n_passive_spells = 0
+        n_toggle_or_ammo = 0
+        n_high_maxrank = 0
+        for sp, txt in zip(spells[:3], sp_txts[:3]):
+            cds = [float(x) for x in (sp.get("cooldown") or []) if float(x) > 0.0]
+            costs = [float(x) for x in (sp.get("cost") or []) if float(x) >= 0.0]
+            rngs = [float(x) for x in (sp.get("range") or []) if float(x) > 0.0]
+            maxammo = str(sp.get("maxammo", "-1"))
+            is_toggle = ("<toggle>" in txt) or ("toggle" in txt)
+            is_ammo = maxammo not in ("-1", "0", "1", "")
+            if int(sp.get("maxrank", 5)) >= 6:
+                n_high_maxrank += 1
+            if not cds:
+                n_passive_spells += 1
+                continue
+            if is_toggle or is_ammo or cds[-1] <= 1.2:
+                n_toggle_or_ammo += 1
+                continue
+            active_cds.append(cds[-1])
+            active_costs.append(costs[-1] if costs else 0.0)
+            if rngs:
+                active_ranges.append(min(2500.0, rngs[0]))
+
+        min_act_cd = min(active_cds) if active_cds else 10.0
+        med_act_cd = float(np.median(active_cds)) if active_cds else 10.0
+        q_cd_last = 10.0
+        q_cost_last = 0.0
+        q_range = atk_range
+        q_txt = sp_txts[0] if sp_txts else ""
+        if spells:
+            q_cds = [
+                float(x) for x in (spells[0].get("cooldown") or []) if float(x) > 0.0
+            ]
+            q_costs = [
+                float(x) for x in (spells[0].get("cost") or []) if float(x) >= 0.0
+            ]
+            q_rngs = [
+                float(x) for x in (spells[0].get("range") or []) if float(x) > 0.0
+            ]
+            if q_cds and ("<toggle>" not in q_txt) and q_cds[-1] > 1.2:
+                q_cd_last = q_cds[-1]
+            if q_costs:
+                q_cost_last = q_costs[-1]
+            if q_rngs:
+                q_range = min(2500.0, q_rngs[0])
+
+        active_mana_rate = (
+            sum(c / max(cd, 1.5) for c, cd in zip(active_costs, active_cds))
+            if uses_mana
+            else 0.0
+        )
+        q_mana_rate = (q_cost_last / max(q_cd_last, 1.5)) if uses_mana else 0.0
+        long_range_frac = (
+            sum(1 for r in active_ranges if r >= atk_range + 250.0)
+            / max(len(active_ranges), 1)
+            if active_ranges
+            else 0.0
+        )
+
+        onhit_direct = len(_RE_ONHIT_DIRECT.findall(all_txt))
+        attack_proc = len(_RE_ATTACK_PROC.findall(all_txt))
+        passive_atk_proc = (
+            1.0
+            if ("attack" in p_txt and _RE_PASSIVE_ATK.search(p_txt) is not None)
+            else 0.0
+        )
+        as_buff = len(_RE_AS_BUFF.findall(all_txt))
+        next_atk_empower = len(_RE_NEXT_ATK.findall(all_txt))
+        q_onhit_sheen = 1.0 if _RE_Q_SHEEN.search(q_txt) is not None else 0.0
+        q_long_lowcd = 1.0 if (q_range >= 750.0 and q_cd_last <= 6.5) else 0.0
+        cd_refund_reset = len(_RE_CD_REFUND.findall(all_txt))
+        evolve_or_transform = (
+            1.0
+            if (
+                "<evolve>" in all_txt
+                or "evolve" in all_txt
+                or "transform" in all_txt
+                or n_high_maxrank > 0
+            )
+            else 0.0
+        )
+
+        all_abils = [p_txt] + sp_txts
+        n_phys = sum(1 for t in all_abils if "<physicaldamage>" in t)
+        n_mag = sum(1 for t in all_abils if "<magicdamage>" in t)
+        n_true = sum(1 for t in all_abils if "<truedamage>" in t)
+        n_dmg_tot = max(1, n_phys + n_mag + n_true)
+        crit_explicit = len(_RE_CRIT_EXPLICIT.findall(all_txt))
+        both_phys_mag = 1.0 if (n_phys >= 1 and n_mag >= 1) else 0.0
+        hybrid_info = min(info_atk, info_mag)
+        ap_on_marksman = (1.0 if p_tag == "Marksman" else 0.0) * (
+            info_mag + 0.3 * n_mag
+        )
+        ap_on_non_mage = (0.0 if p_tag == "Mage" else 1.0) * (info_mag + 0.25 * n_mag)
+        caster_marksman = (1.0 if p_tag == "Marksman" else 0.0) * (
+            (1.0 / (1.0 + q_cd_last)) * 4.0
+            + 0.5 * long_range_frac
+            + 0.3 * min(2.0, float(cd_refund_reset))
+            + 0.5 * q_long_lowcd
+        )
+        onhit_marksman = (1.0 if p_tag == "Marksman" else 0.0) * (
+            min(2.0, float(onhit_direct))
+            + min(2.0, float(attack_proc))
+            + 0.5 * passive_atk_proc
+            + 0.3 * (1.0 if n_passive_spells >= 1 else 0.0)
+        )
+        short_range_ranged = 1.0 if (300.0 <= atk_range <= 550.0) else 0.0
+        long_range_ranged = 1.0 if atk_range >= 575.0 else 0.0
+        has_ms_roam = len(_RE_MS_ROAM.findall(all_txt))
+        has_dot_burn = len(_RE_DOT_BURN.findall(all_txt))
+        has_mana_scale = len(_RE_MANA_SCALE.findall(all_txt))
+        has_armor_mr_scale = len(_RE_ARMOR_MR_SCALE.findall(all_txt))
+        has_hp_pct = len(_RE_HP_PCT.findall(all_txt))
+        as_pl = float(stats.get("attackspeedperlevel", 2.5))
+        mp_base = float(stats.get("mp", 0.0))
+        mp_pl = float(stats.get("mpperlevel", 0.0))
+
+        out[cid] = np.array(
+            [
+                1.0 / (1.0 + min_act_cd),
+                1.0 / (1.0 + med_act_cd),
+                1.0 / (1.0 + q_cd_last),
+                min(2.0, active_mana_rate / 20.0),
+                min(2.0, q_mana_rate / 12.0),
+                long_range_frac,
+                float(n_passive_spells),
+                float(n_toggle_or_ammo),
+                float(n_high_maxrank),
+                min(3.0, float(onhit_direct)),
+                min(3.0, float(attack_proc)),
+                passive_atk_proc,
+                min(3.0, float(as_buff)),
+                min(3.0, float(next_atk_empower)),
+                q_onhit_sheen,
+                q_long_lowcd,
+                min(3.0, float(cd_refund_reset)),
+                evolve_or_transform,
+                n_phys / 5.0,
+                n_mag / 5.0,
+                n_true / 5.0,
+                n_mag / float(n_dmg_tot),
+                n_phys / float(n_dmg_tot),
+                both_phys_mag,
+                hybrid_info,
+                ap_on_marksman,
+                ap_on_non_mage,
+                caster_marksman,
+                onhit_marksman,
+                short_range_ranged,
+                long_range_ranged,
+                min(2.0, float(crit_explicit)),
+                min(3.0, float(has_ms_roam)),
+                min(3.0, float(has_dot_burn)),
+                min(2.0, float(has_mana_scale)),
+                min(3.0, float(has_armor_mr_scale)),
+                min(3.0, float(has_hp_pct)),
+                is_ranged * as_pl / 4.0,
+                is_ranged * (mp_base + 10.0 * mp_pl) / 800.0,
+                (1.0 - is_ranged) * info_mag,
+                (1.0 - is_ranged) * info_def,
+            ],
+            dtype=np.float64,
+        )
+    if not out:
+        return {}
+    mat = np.stack(list(out.values()), axis=0)
+    mu = mat.mean(axis=0)
+    sd = np.where(mat.std(axis=0) > 1e-6, mat.std(axis=0), 1.0)
+    return {cid: np.clip((vec - mu) / sd, -6.0, 6.0) for cid, vec in out.items()}
+
+
 def _load_patch_kit_data(
     ddragon: Path,
     patch: str,
@@ -623,6 +872,15 @@ def _load_patch_kit_data(
     champ_vecs = {
         cid: np.clip(catalog.champion_vector_std(cid), -8.0, 8.0)
         for cid in catalog.champions
+    }
+    extra_champ = _extract_extra_champ_features(patch_dir)
+    champ_extra_vecs = {
+        cid: (
+            np.concatenate([vec, extra_champ[cid]])
+            if cid in extra_champ
+            else vec
+        )
+        for cid, vec in champ_vecs.items()
     }
     item_vecs = {
         iid: np.clip(catalog.item_vector_std(iid), -8.0, 8.0) for iid in catalog.items
@@ -646,6 +904,7 @@ def _load_patch_kit_data(
         champion_profiles=champ_profiles,
         item_profiles=item_profiles,
         champion_vectors=champ_vecs,
+        champion_extra_vectors=champ_extra_vecs,
         item_vectors=item_vecs,
         recipe_sets=recipe_sets,
         recipe_idf=recipe_idf,
@@ -1109,13 +1368,381 @@ def _fit_entity_kit_model(
     )
 
 
+@dataclass(frozen=True)
+class _ChampCosineKernelModel:
+    """Multi-scale RBF+Linear RKHS encoder trained on training-only cosine loadout log-loss."""
+
+    x_mean: np.ndarray
+    x_std: np.ndarray
+    f_scale: np.ndarray
+    x_train_scaled: np.ndarray
+    x_train_sq: np.ndarray
+    med_d2: float
+    lin_weight: float
+    proj_weights: np.ndarray  # [N_train, dim] = (evecs / sqrt_ev) @ C_opt
+    bias: np.ndarray  # [dim]
+    avg_kit: dict[int, np.ndarray]
+
+    def predict(
+        self,
+        x_vec: np.ndarray,
+        recipe_set: frozenset[int] | None = None,
+    ) -> np.ndarray:
+        del recipe_set
+        z_s = np.clip((x_vec - self.x_mean) / self.x_std, -6.0, 6.0) * self.f_scale
+        n_feat = max(z_s.shape[0], 1)
+        k_lin = (self.x_train_scaled @ z_s) / float(n_feat)
+        d2 = np.maximum(
+            0.0,
+            float(np.dot(z_s, z_s))
+            + self.x_train_sq
+            - 2.0 * (self.x_train_scaled @ z_s),
+        )
+        k_rbf = 0.5 * np.exp(-d2 / (2.0 * self.med_d2 * 0.2)) + 0.5 * np.exp(
+            -d2 / (2.0 * self.med_d2 * 0.6)
+        )
+        k_vec = self.lin_weight * k_lin + (1.0 - self.lin_weight) * k_rbf
+        return k_vec @ self.proj_weights + self.bias
+
+
+def _accumulate_loadout_histograms(
+    loadouts: np.ndarray,
+    champ_mapper: _IdMapper,
+    n_champs: int,
+    opt_mapper: _IdMapper,
+    opt_offset: int,
+    n_opts: int,
+    col_slice: slice,
+    chunk_games: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Chunked exact weighted per-(role, champion, option) histograms (chunk-invariant)."""
+    # Index 0 in option axis is reserved for OOV/unseen bucket (matching log-softmax vocab).
+    role_hist = np.zeros((_NUM_ROLES, n_champs, 1 + n_opts), dtype=np.float64)
+    role_counts = np.zeros((_NUM_ROLES, 1 + n_opts), dtype=np.float64)
+    n_games = loadouts.shape[0]
+    if n_games == 0 or n_champs == 0 or n_opts == 0:
+        return role_hist, role_counts
+
+    for start in range(0, n_games, chunk_games):
+        blk = loadouts[start : start + chunk_games]
+        for role in range(_NUM_ROLES):
+            slots = slice(role, 10, _NUM_ROLES)
+            c_ids = blk[:, slots, _COL_CHAMPION].ravel()
+            o_ids = blk[:, slots, col_slice].reshape(-1, col_slice.stop - col_slice.start)
+            present = o_ids > 0
+            if not np.any(present):
+                continue
+            sizes = np.maximum(1, present.sum(axis=1, keepdims=True))
+            w_slot = np.broadcast_to(1.0 / sizes, o_ids.shape)
+            o_mapped = opt_mapper.map_array(o_ids)
+            o_local = np.where(o_mapped >= 0, (o_mapped - opt_offset) + 1, 0)
+            c_mapped = champ_mapper.map_array(c_ids)
+            c_bcast = np.broadcast_to(c_mapped[:, None], o_ids.shape)
+            m_opt = present & (o_local > 0)
+            if np.any(m_opt):
+                role_counts[role] += np.bincount(
+                    o_local[m_opt],
+                    weights=w_slot[m_opt],
+                    minlength=1 + n_opts,
+                )
+            m_both = m_opt & (c_bcast >= 0)
+            if np.any(m_both):
+                np.add.at(
+                    role_hist[role],
+                    (c_bcast[m_both], o_local[m_both]),
+                    w_slot[m_both],
+                )
+    return role_hist, role_counts
+
+
+def _fit_champ_cosine_model(
+    loadouts: np.ndarray,
+    obs_ids: dict[str, np.ndarray],
+    offsets: dict[str, int],
+    mappers: dict[str, _IdMapper],
+    unique_patches: list[str],
+    patch_champ_vecs: dict[str, dict[int, np.ndarray]],
+    patch_counts: dict[str, np.ndarray],
+    emb_global: np.ndarray,
+    chunk_games: int,
+) -> _ChampCosineKernelModel | _KitKernelModel:
+    """Fit a training-only kernelized cosine-log-softmax cold-start champion encoder."""
+    champ_ids = obs_ids["champion"]
+    champ_offset = offsets["champion"]
+    dim = emb_global.shape[1]
+
+    avg_kit: dict[int, np.ndarray] = {}
+    x_rows: list[np.ndarray] = []
+    e_rows: list[np.ndarray] = []
+    kept_local_indices: list[int] = []
+    n_feat = 0
+    for local_i, raw_id in enumerate(champ_ids):
+        cid = int(raw_id)
+        v_idx = champ_offset + local_i
+        weighted_x: np.ndarray | None = None
+        w_tot = 0.0
+        for p in unique_patches:
+            vec = patch_champ_vecs[p].get(cid)
+            cnt_p = float(patch_counts[p][v_idx])
+            if vec is not None and cnt_p > 0.0:
+                if weighted_x is None:
+                    weighted_x = np.zeros_like(vec, dtype=np.float64)
+                    n_feat = vec.shape[0]
+                weighted_x += cnt_p * vec
+                w_tot += cnt_p
+        if weighted_x is not None and w_tot > 0.0:
+            x_avg = weighted_x / w_tot
+            avg_kit[cid] = x_avg
+            x_rows.append(x_avg)
+            e_rows.append(emb_global[v_idx])
+            kept_local_indices.append(local_i)
+
+    n_rows = len(x_rows)
+    if n_feat == 0:
+        for p in unique_patches:
+            if patch_champ_vecs[p]:
+                n_feat = next(iter(patch_champ_vecs[p].values())).shape[0]
+                break
+    if n_rows < 6 or n_feat == 0 or not np.any(e_rows):
+        return _fit_entity_kit_model(
+            champ_ids,
+            champ_offset,
+            max(n_feat, len(CHAMPION_KIT_FEATURE_NAMES)),
+            unique_patches,
+            patch_champ_vecs,
+            patch_counts,
+            emb_global,
+        )
+
+    x_mat = np.stack(x_rows, axis=0)
+    e_mat = np.stack(e_rows, axis=0)
+    kept_idx = np.asarray(kept_local_indices, dtype=np.intp)
+
+    # Build training-only cosine-log-softmax target blocks (within-role + global).
+    target_specs = (
+        ("item", _SLICE_ITEMS, 1.0),
+        ("rune", _SLICE_KEYSTONE, 0.35),
+        ("spell", _SLICE_SPELLS, 0.25),
+    )
+    blocks: list[
+        tuple[float, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+    ] = []
+    n_obs_champs = int(champ_ids.size)
+    for kind, col_slice, weight_t in target_specs:
+        opt_ids = obs_ids[kind]
+        if opt_ids.size == 0:
+            continue
+        opt_off = offsets[kind]
+        role_hist, role_counts = _accumulate_loadout_histograms(
+            loadouts,
+            mappers["champion"],
+            n_obs_champs,
+            mappers[kind],
+            opt_off,
+            int(opt_ids.size),
+            col_slice,
+            chunk_games,
+        )
+        # Unit-normalized option embeddings with neutral row 0 for OOV bucket.
+        u_opt = np.zeros((1 + int(opt_ids.size), dim), dtype=np.float64)
+        opt_emb = emb_global[opt_off : opt_off + int(opt_ids.size)]
+        opt_norms = np.maximum(np.linalg.norm(opt_emb, axis=1, keepdims=True), 1e-12)
+        u_opt[1:] = opt_emb / opt_norms
+
+        # Global cross-role block (ensures cross-archetype gradient even when roles are pure).
+        if _CHAMP_COS_GLOBAL_WEIGHT > 0.0:
+            g_counts = role_counts.sum(axis=0)
+            g_hist = role_hist.sum(axis=0)[kept_idx]
+            g_tot = g_hist.sum(axis=1)
+            active_g = g_tot > 0.0
+            if np.any(active_g) and np.any(g_counts > 0.0):
+                base_g = log_softmax(np.log(g_counts + 0.5))
+                w_row_g = g_tot[active_g] / (g_tot[active_g] + 20.0)
+                w_row_g /= max(float(w_row_g.sum()), 1e-12)
+                p_emp_g = g_hist[active_g] / g_tot[active_g, None]
+                blocks.append(
+                    (
+                        weight_t * _CHAMP_COS_GLOBAL_WEIGHT,
+                        np.flatnonzero(active_g),
+                        w_row_g,
+                        base_g,
+                        u_opt,
+                        p_emp_g,
+                    )
+                )
+
+        # Within-role blocks with equal-per-champion total weighting.
+        tot_by_c = role_hist[:, kept_idx, :].sum(axis=(0, 2))
+        for role in range(_NUM_ROLES):
+            r_counts = role_counts[role]
+            if not np.any(r_counts > 0.0):
+                continue
+            active_opts = r_counts > 0.0
+            active_opts[0] = True
+            opt_cols = np.flatnonzero(active_opts)
+            r_hist = role_hist[role][kept_idx][:, opt_cols]
+            r_tot = r_hist.sum(axis=1)
+            active_c = r_tot > 0.0
+            if not np.any(active_c):
+                continue
+            base_r = log_softmax(np.log(r_counts[opt_cols] + 0.5))
+            c_rel = tot_by_c[active_c] / (tot_by_c[active_c] + 20.0)
+            w_row_r = c_rel * (r_tot[active_c] / np.maximum(tot_by_c[active_c], 1e-12))
+            w_sum = float(w_row_r.sum())
+            if w_sum <= 1e-12:
+                continue
+            w_row_r /= w_sum
+            p_emp_r = r_hist[active_c] / r_tot[active_c, None]
+            blocks.append(
+                (
+                    weight_t * (1.0 - _CHAMP_COS_GLOBAL_WEIGHT) / float(_NUM_ROLES),
+                    np.flatnonzero(active_c),
+                    w_row_r,
+                    base_r,
+                    u_opt[opt_cols],
+                    p_emp_r,
+                )
+            )
+
+    if not blocks:
+        return _fit_entity_kit_model(
+            champ_ids,
+            champ_offset,
+            n_feat,
+            unique_patches,
+            patch_champ_vecs,
+            patch_counts,
+            emb_global,
+        )
+
+    # Standardize features & compute equal-variance-dimension ARD weights.
+    x_mean = x_mat.mean(axis=0)
+    x_std = np.where(x_mat.std(axis=0) > 1e-6, x_mat.std(axis=0), 1.0)
+    z_tr = np.clip((x_mat - x_mean) / x_std, -6.0, 6.0)
+    ec = e_mat - e_mat.mean(axis=0)
+    e_sd = np.maximum(ec.std(axis=0), 1e-8)
+    corr = np.abs((z_tr.T @ (ec / e_sd[None, :])) / float(n_rows))
+    rel = np.sqrt(np.mean(corr * corr, axis=1))
+    f_scale = np.maximum(rel, 0.12)
+    f_scale *= np.sqrt(n_feat / max(float(np.sum(f_scale * f_scale)), 1e-12))
+
+    zs = z_tr * f_scale[None, :]
+    x_sq = np.sum(zs * zs, axis=1)
+    d2 = np.maximum(0.0, x_sq[:, None] + x_sq[None, :] - 2.0 * (zs @ zs.T))
+    pos_d2 = d2[d2 > 0.0]
+    med_d2 = max(float(np.median(pos_d2)), 1.0) if pos_d2.size else 1.0
+    k_lin = (zs @ zs.T) / float(max(n_feat, 1))
+    k_rbf = 0.5 * np.exp(-d2 / (2.0 * med_d2 * 0.2)) + 0.5 * np.exp(
+        -d2 / (2.0 * med_d2 * 0.6)
+    )
+    lw = _CHAMP_COS_LIN_WEIGHT
+    k_mat = lw * k_lin + (1.0 - lw) * k_rbf
+    k_mat = 0.5 * (k_mat + k_mat.T)
+
+    evals, evecs = np.linalg.eigh(k_mat)
+    keep = evals > 1e-7
+    if not np.any(keep):
+        return _fit_entity_kit_model(
+            champ_ids,
+            champ_offset,
+            n_feat,
+            unique_patches,
+            patch_champ_vecs,
+            patch_counts,
+            emb_global,
+        )
+    evals = evals[keep]
+    evecs = evecs[:, keep]
+    sqrt_ev = np.sqrt(evals)
+    phi_tr = evecs * sqrt_ev[None, :]
+    rank = phi_tr.shape[1]
+
+    u_init = e_mat / np.maximum(np.linalg.norm(e_mat, axis=1, keepdims=True), 1e-12)
+    b0 = u_init.mean(axis=0)
+    u_centered = u_init - b0[None, :]
+    vtu = evecs.T @ u_centered
+    v2 = evecs * evecs
+    best_alpha = 0.5
+    best_loo = np.inf
+    for alpha in (0.05, 0.15, 0.5, 1.5, 5.0):
+        filt = evals / (evals + alpha)
+        hat_diag = v2 @ filt
+        denom = np.maximum(1.0 - hat_diag, 1e-4)
+        u_hat = evecs @ (filt[:, None] * vtu)
+        resid = (u_centered - u_hat) / denom[:, None]
+        err = float(np.mean(resid * resid))
+        if err < best_loo:
+            best_loo = err
+            best_alpha = alpha
+    c_krr = vtu * (sqrt_ev / (evals + best_alpha))[:, None]
+    theta0 = np.concatenate([c_krr.ravel(), b0.ravel()])
+
+    prior_reg = _CHAMP_COS_PRIOR_REG
+    rkhs_reg = _CHAMP_COS_RKHS_REG
+    anchor_w = _CHAMP_COS_ANCHOR_WEIGHT
+
+    def loss_and_grad(theta: np.ndarray) -> tuple[float, np.ndarray]:
+        c_mat = theta[: rank * dim].reshape(rank, dim)
+        bias = theta[rank * dim :]
+        e_pred = phi_tr @ c_mat + bias[None, :]
+        norms = np.sqrt(np.sum(e_pred * e_pred, axis=1, keepdims=True) + 1e-8)
+        u_pred = e_pred / norms
+        loss = 0.0
+        g_u = np.zeros_like(u_pred)
+        for wb, act, w_row, base, u_opt, p_emp in blocks:
+            lse = log_softmax(base[None, :] + u_pred[act] @ u_opt.T, axis=1)
+            loss += wb * float(np.dot(w_row, -(p_emp * lse).sum(axis=1)))
+            g_u[act] += ((np.exp(lse) - p_emp) * (wb * w_row[:, None])) @ u_opt
+        if anchor_w > 0.0:
+            loss += anchor_w * float(np.mean(1.0 - np.sum(u_pred * u_init, axis=1)))
+            g_u -= (anchor_w / float(n_rows)) * u_init
+        g_e = (g_u - u_pred * np.sum(u_pred * g_u, axis=1, keepdims=True)) / norms
+        norm_err = norms[:, 0] - 1.0
+        c_diff = c_mat - c_krr
+        b_diff = bias - b0
+        loss += (
+            0.01 * float(np.mean(norm_err * norm_err))
+            + 0.5 * prior_reg * float(np.sum(c_diff * c_diff))
+            + 0.5 * rkhs_reg * float(np.sum(c_mat * c_mat))
+            + 0.5 * prior_reg * float(np.sum(b_diff * b_diff))
+        )
+        g_e += (0.02 / float(n_rows)) * norm_err[:, None] * u_pred
+        g_c = phi_tr.T @ g_e + prior_reg * c_diff + rkhs_reg * c_mat
+        g_b = g_e.sum(axis=0) + prior_reg * b_diff
+        return loss, np.concatenate([g_c.ravel(), g_b.ravel()])
+
+    res = minimize(
+        loss_and_grad,
+        theta0,
+        method="L-BFGS-B",
+        jac=True,
+        options={"maxiter": 80, "ftol": 1e-7},
+    )
+    c_opt = res.x[: rank * dim].reshape(rank, dim)
+    b_opt = res.x[rank * dim :]
+    proj_weights = (evecs / sqrt_ev[None, :]) @ c_opt
+
+    return _ChampCosineKernelModel(
+        x_mean=x_mean,
+        x_std=x_std,
+        f_scale=f_scale,
+        x_train_scaled=zs,
+        x_train_sq=x_sq,
+        med_d2=med_d2,
+        lin_weight=lw,
+        proj_weights=proj_weights,
+        bias=b_opt,
+        avg_kit=avg_kit,
+    )
+
+
 def _build_kit_backed_table(
     entity_ids: np.ndarray,
     offset: int,
     max_id: int,
     dim: int,
     kit_vectors: dict[int, np.ndarray],
-    kit_model: _KitKernelModel,
+    kit_model: _KitKernelModel | _ChampCosineKernelModel,
     emb_cooc: np.ndarray,
     global_counts: np.ndarray,
     patch_counts_p: np.ndarray,
@@ -1243,8 +1870,7 @@ def fit_entities(
         offsets[kind] = cursor
         mappers[kind] = _build_mapper(obs_ids[kind], cursor)
         cursor += int(obs_ids[kind].size)
-    role_offset = cursor
-    vocab_size = cursor + _NUM_ROLES
+    vocab_size = cursor
 
     patch_cooc: dict[str, np.ndarray] = {}
     patch_counts: dict[str, np.ndarray] = {}
@@ -1256,7 +1882,7 @@ def fit_entities(
     for p in unique_patches:
         g_idx = patch_game_idx[p]
         c_mat, cnt = _accumulate_cooccurrence(
-            arr, g_idx, mappers, role_offset, vocab_size, chunk_games
+            arr, g_idx, mappers, vocab_size, chunk_games
         )
         patch_cooc[p] = c_mat
         patch_counts[p] = cnt
@@ -1288,19 +1914,21 @@ def fit_entities(
     patch_champ_vecs: dict[str, dict[int, np.ndarray]] = {}
     patch_item_vecs: dict[str, dict[int, np.ndarray]] = {}
     for p in unique_patches:
-        c_aug, i_aug = _augment_patch_vectors_with_compat(patch_kits[p], compat)
-        patch_champ_vecs[p] = c_aug
+        _, i_aug = _augment_patch_vectors_with_compat(patch_kits[p], compat)
+        patch_champ_vecs[p] = patch_kits[p].champion_extra_vectors
         patch_item_vecs[p] = i_aug
 
     extra_compat_dim = dim if compat.active else 0
-    champ_kit_model = _fit_entity_kit_model(
-        obs_ids["champion"],
-        offsets["champion"],
-        len(CHAMPION_KIT_FEATURE_NAMES) + extra_compat_dim,
+    champ_kit_model = _fit_champ_cosine_model(
+        arr,
+        obs_ids,
+        offsets,
+        mappers,
         unique_patches,
         patch_champ_vecs,
         patch_counts,
         emb_global,
+        chunk_games,
     )
     # Use the latest training patch's recipe graph for training-side item kernel.
     ref_kit = patch_kits[unique_patches[-1]]

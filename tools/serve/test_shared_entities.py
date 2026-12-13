@@ -14,6 +14,7 @@ from tools.serve.shared_entities import (
     EMBED_DIM,
     ENTITY_KINDS,
     _batch_compatibility,
+    _extract_extra_champ_features,
     fit_entities,
     lookup,
 )
@@ -607,6 +608,83 @@ class SharedEntitiesTests(unittest.TestCase):
         losses = token_losses(training_items, held_items, held_champs, c_tab, i_tab)
         pop_loss, emb_loss, _ = losses.mean(axis=0)
         self.assertLess(emb_loss, pop_loss - 0.15)
+
+    def test_extra_champ_features_mechanical_signals(self) -> None:
+        extra = _extract_extra_champ_features(self.ddragon / "16.23.1")
+        self.assertEqual(len(extra), len(self.catalog.champions))
+        by_name = self.catalog.champion_id_by_name
+        for cid, vec in extra.items():
+            self.assertEqual(vec.ndim, 1)
+            self.assertEqual(vec.shape[0], 41)
+            self.assertTrue(np.isfinite(vec).all(), f"Non-finite extra features for {cid}")
+
+        # Feature index 28 is onhit_marksman: attack-proc/on-hit marksmen score higher than pure-crit Caitlyn.
+        cait = extra[by_name["caitlyn"]]
+        varus = extra[by_name["varus"]]
+        vayne = extra[by_name["vayne"]]
+        self.assertGreater(float(varus[28]), float(cait[28]))
+        self.assertGreater(float(vayne[28]), float(cait[28]))
+
+    def test_within_role_subarchetype_cold_start_inventory_transfer(self) -> None:
+        """Within-role crit vs on-hit marksman cold-start inventory transfer beats popularity."""
+        rng = np.random.default_rng(7)
+        by_name = self.catalog.champion_id_by_name
+        crit_train = [
+            by_name[n]
+            for n in ("jinx", "caitlyn", "xayah", "sivir", "draven", "aphelios", "tristana", "lucian")
+        ]
+        onhit_train = [
+            by_name[n] for n in ("kogmaw", "kalista", "teemo", "kayle", "vayne", "twitch")
+        ]
+        crit_hold = by_name["ashe"]
+        onhit_hold = by_name["varus"]
+
+        crit_items = [i for i in (3031, 3036, 3094, 3046, 3032, 6676) if i in self.catalog.items]
+        onhit_items = [i for i in (3124, 3153, 6672, 3085, 3091, 3302) if i in self.catalog.items]
+
+        base, _ = _make_archetype_loadouts(self.catalog, n_games=400, seed=99)
+        # Replace bottom-role (role=3) with two distinct marksman item sub-archetypes.
+        for g in range(base.shape[0]):
+            for s in (3, 8):
+                if rng.random() < 0.55:
+                    base[g, s, 0] = int(rng.choice(crit_train))
+                    base[g, s, 1:7] = [8021, 9111, 9103, 8014, 8233, 8236]
+                    base[g, s, 10:12] = [4, 21]
+                    chosen = rng.choice(crit_items, size=4, replace=False)
+                else:
+                    base[g, s, 0] = int(rng.choice(onhit_train))
+                    base[g, s, 1:7] = [8008, 9111, 9104, 8014, 8233, 8236]
+                    base[g, s, 10:12] = [4, 6]
+                    chosen = rng.choice(onhit_items, size=4, replace=False)
+                base[g, s, 12:18] = 0
+                base[g, s, 12:16] = chosen
+
+        seen = {int(x) for x in np.unique(base[:, :, 0]) if x > 0}
+        self.assertNotIn(crit_hold, seen)
+        self.assertNotIn(onhit_hold, seen)
+
+        patches = np.full(base.shape[0], "16.23", dtype=object)
+        tables = fit_entities(base, patches, self.ddragon)
+        t = tables["16.23"]
+
+        train_bot_items = base[:, 3::5, 12:18].reshape(-1, 6)
+        held_items = np.array([crit_items[:4]] * 20 + [onhit_items[:4]] * 20, dtype=np.int32)
+        held_champs = np.array([crit_hold] * 20 + [onhit_hold] * 20, dtype=np.int32)
+        inv_losses = token_losses(train_bot_items, held_items, held_champs, t["champion"], t["item"])
+        pop_inv, emb_inv, _ = inv_losses.mean(axis=0)
+        self.assertLess(emb_inv, pop_inv - 0.25)
+
+        train_bot_key = base[:, 3::5, 1:2].reshape(-1, 1)
+        held_key = np.array([[8021]] * 20 + [[8008]] * 20, dtype=np.int32)
+        key_losses = token_losses(train_bot_key, held_key, held_champs, t["champion"], t["rune"])
+        pop_key, emb_key, _ = key_losses.mean(axis=0)
+        self.assertLess(emb_key, pop_key - 0.15)
+
+        train_bot_sp = base[:, 3::5, 10:12].reshape(-1, 2)
+        held_sp = np.array([[4, 21]] * 20 + [[4, 6]] * 20, dtype=np.int32)
+        sp_losses = token_losses(train_bot_sp, held_sp, held_champs, t["champion"], t["spell"])
+        pop_sp, emb_sp, _ = sp_losses.mean(axis=0)
+        self.assertLess(emb_sp, pop_sp - 0.05)
 
     def test_npz_checkpoint_format_backwards_compatibility(self) -> None:
         # Tables serialize cleanly with allow_pickle=False and preserve exact EMBED_DIM=12 contract.
