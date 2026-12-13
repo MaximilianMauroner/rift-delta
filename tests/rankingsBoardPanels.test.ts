@@ -5,6 +5,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { WhatChanged } from '../src/views/rankings/WhatChanged.tsx'
 import { TeamDossier } from '../src/views/rankings/TeamDossier.tsx'
+import { NEAR_TIE_WIN_PROBABILITY } from '../src/domains/rankings/read.ts'
 import { createRankingBoard, type RankingBoardSelection, type RankingEvidence } from '../src/domains/rankings/internal/queries/rankingBoard.ts'
 import type { RankingSummaryStanding } from '../src/domains/rankings/internal/projections/snapshot.ts'
 import type { PublicTournamentMovementIndexEntry, PublicTournamentMovementShard, PublicTournamentMovementTeam } from '../src/domains/rankings/internal/published/schema.ts'
@@ -33,7 +34,8 @@ test('the dossier explains the neighbour that qualifies as a near tie', () => {
     seeded: true, events: [], matchesHref: '/pro/matches', onClose: () => {}, onShow: () => {},
   }))
 
-  assert.match(html, /<dt>Near tie<\/dt><dd><b>With Gamma<\/b><small>10 ahead of Gamma, under 53% per game<\/small>/)
+  const nearTiePct = Math.round(NEAR_TIE_WIN_PROBABILITY * 100)
+  assert.match(html, new RegExp(`<dt>Near tie</dt><dd><b>With Gamma</b><small>10 ahead of Gamma, under ${nearTiePct}% per game</small>`))
 })
 
 test('record order breaks equal wins by losses, and the reverse order mirrors it', () => {

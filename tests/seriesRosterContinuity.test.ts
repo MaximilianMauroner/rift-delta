@@ -29,9 +29,13 @@ test('series result expectations retain frozen strength across roster changes an
   )
   assert.equal(changed.result.expectedOutcomeA, expected.teamAExpectedSeriesPoints)
   assert.equal(changed.result.seriesResidualA, 1 - expected.teamAExpectedSeriesPoints)
-  assert.notEqual(changed.result.expectedOutcomeA, neutralWinProbability(
+  assert.notEqual(rematch.result.expectedOutcomeA, neutralWinProbability(
     { team: 'Alpha', rating: 1900, uncertainty: 100 },
-    { team: 'Beta', rating: 1300, uncertainty: 100 }, 3,
+    { team: 'Beta', rating: 1300, uncertainty: 100 }, 1,
+  ).teamAExpectedSeriesPoints)
+  assert.notEqual(secondChange.result.expectedOutcomeA, neutralWinProbability(
+    { team: 'Alpha', rating: 1900, uncertainty: 100 },
+    { team: 'Gamma', rating: 1500, uncertainty: 100 }, 1,
   ).teamAExpectedSeriesPoints)
   assert.equal(capture.frame.teams[alpha].rating, 1900)
   assert.equal(rematch.members[0].sides[0].snapshotRating, 1900)
