@@ -213,7 +213,7 @@ function buildSourcedPlayerModel(matches: MatchRecord[], context: PlayerRatingCo
     || compareCodeUnits(a.datetimeUtc ?? '', b.datetimeUtc ?? '')
     || compareCodeUnits(a.id, b.id),
   )
-  const residualControlModel = buildIndividualResidualControlModel(sortedMatches, context, leagueRatings)
+  const residualControlModel = createIndividualResidualControlModel()
   const retainedHistorySeries = context.historySeriesLimit
     ? retainedPlayerHistorySeries(sortedMatches, context.historySeriesLimit)
     : undefined
@@ -223,6 +223,7 @@ function buildSourcedPlayerModel(matches: MatchRecord[], context: PlayerRatingCo
       registerSourcedRosters(match, state, context, leagueRatings)
     }
     applySourcedPlayerUpdates(dateMatches, state, new Map(state.ratings), context, leagueRatings, latestRosterByTeam, residualControlModel, retainedHistorySeries)
+    observeIndividualResiduals(residualControlModel, dateMatches, context)
   }
 
   for (const { team, roster } of latestRosterByTeam.values()) {
@@ -929,12 +930,8 @@ function diagnosticAverage(
   }
 }
 
-function buildIndividualResidualControlModel(
-  matches: MatchRecord[],
-  context: PlayerRatingContext,
-  leagueRatings: Map<string, number>,
-): IndividualResidualControlModel {
-  const model: IndividualResidualControlModel = {
+function createIndividualResidualControlModel(): IndividualResidualControlModel {
+  return {
     global: createDiagnosticAverageAccumulator(),
     role: new Map(),
     roleLeague: new Map(),
@@ -942,7 +939,9 @@ function buildIndividualResidualControlModel(
     rolePatch: new Map(),
     roleTier: new Map(),
   }
+}
 
+function observeIndividualResiduals(model: IndividualResidualControlModel, matches: MatchRecord[], context: PlayerRatingContext) {
   for (const match of matches) {
     for (const { side, roster, opponentRoster } of teamRosterEntries(match)) {
       if (!roster || !opponentRoster || !isCompleteSourcedMatchup(roster, opponentRoster)) continue
@@ -959,15 +958,6 @@ function buildIndividualResidualControlModel(
       }
     }
   }
-
-  if (model.global.games === 0) {
-    recordDiagnosticValue(model.global, 0.5)
-  }
-
-  // Touch league ratings here so the model signature makes the league-strength dependency explicit.
-  void leagueRatings
-
-  return model
 }
 
 function controlBucket<K>(map: Map<K, DiagnosticAverageAccumulator>, key: K) {

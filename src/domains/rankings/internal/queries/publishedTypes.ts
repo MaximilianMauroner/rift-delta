@@ -87,6 +87,7 @@ export type PublicTeamStanding = {
   ratingComponents: RatingComponents
   ratingUpdate?: Partial<RatingUpdateLedger>
   rating: number
+  replayModel?: Pick<ModelInfo, 'version' | 'configHash'>
   predictiveRating?: number
   predictiveUncertainty?: number
   previousRating: number

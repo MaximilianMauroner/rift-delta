@@ -14,7 +14,6 @@ import {
   publishedRatingScale,
   publishedSparseStandingConfig,
   publishedRosterPriorConfig,
-  publishedTeamStableOffsetConfig,
   recencyHalfLifeDays,
   rosterVolatilityKCeiling,
   uncertaintyKMultiplierCeiling,
@@ -151,20 +150,12 @@ export function ratingComponents({
 }): RatingComponents {
   return {
     leagueAnchor: Math.round(leagueScore),
-    teamStableOffset: Math.round(publishedTeamStableOffset(teamRating - initialTeamRating)),
+    teamStableOffset: Math.round(teamRating - initialTeamRating),
     rosterPriorOffset: Number(rosterPriorOffset.toFixed(1)),
     momentum: Number(momentum.toFixed(1)),
     contextAdjustment: Number(contextAdjustment.toFixed(1)),
     uncertainty: Math.round(uncertainty),
   }
-}
-
-export function publishedTeamStableOffset(
-  rawOffset: number,
-  config = publishedTeamStableOffsetConfig,
-) {
-  if (rawOffset <= config.positiveSoftCap) return rawOffset
-  return config.positiveSoftCap + (rawOffset - config.positiveSoftCap) * config.positiveOverflowScale
 }
 
 export function publishedLeagueAnchorContextAdjustment(

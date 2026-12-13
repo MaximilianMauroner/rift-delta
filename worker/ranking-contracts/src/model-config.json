@@ -33,16 +33,6 @@
     "maxAdjustment": 20,
     "leagueGapShare": 0.35
   },
-  "directHeadToHeadContextPolicy": "recent-same-league-close-rating-tiebreak-v1",
-  "directHeadToHeadContextConfig": {
-    "minimumGames": 20,
-    "maxUncertainty": 50,
-    "maxDays": 30,
-    "minimumBestOf": 3,
-    "maxRatingGap": 6,
-    "maxAdjustment": 3,
-    "overtakeMargin": 0.8
-  },
   "recencyHalfLifeDays": 454.1791071114875,
   "normalPatchTeamRetention": 0.985,
   "splitBreakTeamRetention": 0.92,
@@ -92,10 +82,10 @@
     "emerging": 0.25,
     "unknown": 0.15
   },
-  "publishedTeamStableOffsetPolicy": "elite-tail-compressed-stable-offset-v1",
+  "publishedTeamStableOffsetPolicy": "predictive-linear-v1",
   "publishedTeamStableOffsetConfig": {
-    "positiveSoftCap": 70,
-    "positiveOverflowScale": 0.3
+    "positiveSoftCap": 0,
+    "positiveOverflowScale": 1
   },
   "publishedRosterPriorPolicy": "current-record-capped-positive-player-prior-v1",
   "publishedRosterPriorConfig": {

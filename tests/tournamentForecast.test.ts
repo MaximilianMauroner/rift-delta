@@ -467,3 +467,37 @@ test('unsupported offline provenance writes no receipt or pin with an existing o
     assert.equal(await readFile(join(root, receiptPath), 'utf8'), originalBytes)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+test('Pro posteriors drive both Compare and tournament receipts and reject mixed snapshots', () => {
+  const b = basis()
+  b.model.version = b.snapshot.modelVersion = 'p1-state-space-v1'
+  const [a, c] = b.snapshot.standings
+  const teams = Object.fromEntries([a, c].map((row, i) => {
+    row.predictiveRating = 1530 - 60 * i
+    row.predictiveUncertainty = 40
+    return [row.team, { predictiveRating: row.predictiveRating, predictiveUncertainty: 40, league: 'LCK', leagueVariance: 0.1, rawLogit: 0 }]
+  }))
+  b.model.parameters = { winProbabilityEloScale: 130, winProbabilityUncertaintyScale: 130, winProbabilityUncertaintyFloor: 0,
+    teams, meta: [0, 0, 0], edge: 0, quadrature: [[0, 1]] }
+  const comparison = estimatePublicMatchup(a, c, b.model, { bestOf: 3 })
+  const p = 1 / (1 + Math.exp(-60 * Math.LN10 / 130 / Math.sqrt(1 + Math.PI / 8 * (2 * (40 * Math.LN10 / 130) ** 2 - 0.2))))
+  assert.ok(Math.abs(comparison.homeSeriesWinProbability - p * p * (3 - 2 * p)) < 1e-10)
+  const frozen = receipt(b, series(3))
+  assert.equal(frozen.status, 'ready')
+  assert.equal(frozen.homeSeriesWinProbability, comparison.homeSeriesWinProbability)
+  assert.equal(frozen.evaluationEligible, true)
+  a.predictiveRating = 1400
+  assert.equal(forecastTournamentSeries(series(), b, { seriesSource: 'lolesports-persisted-site-api' }).status, 'unavailable')
+})
+
+test('archived Compare rows use their own replay calibration under a P1 manifest', () => {
+  const b = basis()
+  const [a, c] = b.snapshot.standings
+  const expected = estimatePublicMatchup(a, c, { version: 'archive', configHash: 'old', ratingScale: customScale })
+  a.replayModel = c.replayModel = { version: 'archive', configHash: 'old' }
+  const estimate = estimatePublicMatchup(a, c, { ...b.model, version: 'p1-state-space-v1' })
+  assert.equal(estimate.modelVersion, 'archive')
+  assert.equal(estimate.homeGameWinProbability, expected.homeGameWinProbability)
+  delete c.replayModel
+  assert.throws(() => estimatePublicMatchup(a, c), /different model snapshots/)
+})

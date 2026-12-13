@@ -124,7 +124,15 @@ export function forecastTournamentSeries(
   if (!basis.snapshotId || !validTime(basis.ratingDataAsOf) || !validTime(basis.ratingPublishedAt)) return unavailable('stale-model-basis', 'A dated, identified current rating snapshot is required.')
   const sideAssumption = options.sideAssumption ?? 'neutral'
   if (sideAssumption !== 'neutral' && (series.bestOf !== 1 || !options.sideBasis)) return unavailable('unsupported-format', 'Sourced side selection is supported for Bo1 only; series side rotation is unknown.')
-  const blueSideRatingEdge = options.blueSideRatingEdge ?? DEFAULT_BLUE_SIDE_RATING_EDGE
+  const posterior = basis.model.version === 'p1-state-space-v1'
+  if (posterior && (typeof parameters.edge !== 'number' || !Number.isFinite(parameters.edge)
+    || !isRecord(parameters.teams) || !Array.isArray(parameters.meta) || parameters.meta.length !== 3
+    || !parameters.meta.every(Number.isFinite) || !Array.isArray(parameters.quadrature) || !parameters.quadrature.length)) {
+    return unavailable('missing-model', 'The Pro posterior calibration is incomplete.')
+  }
+  const blueSideRatingEdge = posterior
+    ? Math.abs(Number(parameters.edge)) * parameters.winProbabilityEloScale / Math.LN10
+    : options.blueSideRatingEdge ?? DEFAULT_BLUE_SIDE_RATING_EDGE
   if (!Number.isFinite(blueSideRatingEdge) || blueSideRatingEdge < 0) return unavailable('missing-model', 'A valid side rating edge is required.')
   const homeTeam = basis.identityMap.mappings.find(entry => entry.sourceTeamId === homeId)?.teamId
   const awayTeam = basis.identityMap.mappings.find(entry => entry.sourceTeamId === awayId)?.teamId
@@ -138,6 +146,15 @@ export function forecastTournamentSeries(
     || (standing.predictiveRating !== undefined && !Number.isFinite(standing.predictiveRating))
     || (standing.predictiveUncertainty !== undefined && (!Number.isFinite(standing.predictiveUncertainty) || standing.predictiveUncertainty < 0)))) {
     return unavailable('missing-rating', 'Published ratings, uncertainty and roster basis are required for both teams.')
+  }
+  if (posterior && isRecord(parameters.teams)) {
+    for (const standing of [home, away]) {
+      const row = parameters.teams[standing.team]
+      if (!isRecord(row) || !Number.isFinite(standing.predictiveRating) || !Number.isFinite(standing.predictiveUncertainty)
+        || row.predictiveRating !== standing.predictiveRating || row.predictiveUncertainty !== standing.predictiveUncertainty) {
+        return unavailable('stale-model-basis', 'Team posterior does not match the published snapshot.')
+      }
+    }
   }
   const estimate = estimatePublicMatchup(home, away, basis.model, { bestOf: series.bestOf, sideAssumption, blueSideRatingEdge })
   const warnings: string[] = []

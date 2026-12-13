@@ -1,6 +1,7 @@
+import { posteriorOdds, type ProPublication } from '../projections/proPosterior.ts'
 import { defaultProbabilityCalibration, type ProbabilityCalibration } from './winProbability.ts'
 import type { ModelInfo, RankingSummaryStanding } from '../../types.ts'
-import { publishedRatingScale } from '../policy/modelConfig.ts'
+import { publishedRatingScale, winProbabilityEloScale } from '../policy/modelConfig.ts'
 import {
   estimateMatchupProbability,
   type MatchupSideAssumption,
@@ -70,7 +71,11 @@ export function estimatePublicMatchup(
   modelOrOptions?: PublicMatchupModel | PublicMatchupOptions,
   maybeOptions: PublicMatchupOptions = {},
 ): PublicMatchupEstimate {
-  const model = isPublicMatchupModel(modelOrOptions) ? modelOrOptions : undefined
+  const current = isPublicMatchupModel(modelOrOptions) ? modelOrOptions : undefined
+  if (home.replayModel?.configHash !== away.replayModel?.configHash || home.replayModel?.version !== away.replayModel?.version) {
+    throw new Error('Cannot compare different model snapshots')
+  }
+  const model: PublicMatchupModel | undefined = home.replayModel ? { ...home.replayModel, ratingScale: current?.ratingScale } : current
   const options = isPublicMatchupModel(modelOrOptions) ? maybeOptions : modelOrOptions ?? {}
   const ratingScale = ratingScaleForPublicMatchup(model)
   const homePublishedRating = home.rating ?? ratingScale.publishedAnchor
@@ -105,6 +110,25 @@ export function estimatePublicMatchup(
     },
   )
 
+  if (model?.version === 'p1-state-space-v1') {
+    const params = model.parameters as Pick<ProPublication, 'teams' | 'meta' | 'edge' | 'quadrature'>
+    const a = params.teams[home.team]
+    const b = params.teams[away.team]
+    if (a?.predictiveRating !== homeRating || b?.predictiveRating !== awayRating
+      || a.predictiveUncertainty !== homeUncertainty || b.predictiveUncertainty !== awayUncertainty) {
+      throw new Error('Pro snapshot and model disagree')
+    }
+    const side = options.sideAssumption === 'home-blue' ? 1 : options.sideAssumption === 'home-red' ? -1 : 0
+    const odds = posteriorOdds(a, b, params, prediction.bestOf, side)
+    prediction.teamAGameWinProbability = odds.game
+    prediction.teamBGameWinProbability = 1 - odds.game
+    prediction.teamASeriesWinProbability = odds.series
+    prediction.teamBSeriesWinProbability = 1 - odds.series
+    prediction.uncertaintyPenalty = odds.penalty
+    prediction.uncertaintyBand = undefined
+    prediction.sideRatingEdge = side * params.edge * winProbabilityEloScale / Math.LN10
+    prediction.adjustedRatingEdge = homeRating - awayRating + prediction.sideRatingEdge
+  }
   return {
     home,
     away,

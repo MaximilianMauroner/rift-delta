@@ -1,5 +1,5 @@
 import { executionResidualPredictionWeight } from '../policy/executionResidual.ts'
-import { effectiveLeagueRating, leaguePriorFor, leagueTierFor } from '../policy/leagueTiers.ts'
+import { effectiveLeagueRating, leagueTierFor } from '../policy/leagueTiers.ts'
 import type {
   EventSummary,
   FactorBreakdown,
@@ -27,15 +27,10 @@ import {
 import { applyEntityLocalContextDecayForDate } from './ratingContext.ts'
 import {
   clamp,
-  evidenceWeightedPublishedLeagueAnchor,
-  evidenceWeightedPublishedStanding,
   emptyRatingUpdateLedger,
   leagueAdjustment,
   powerRating,
-  publishedLeagueAnchorContextAdjustment,
-  publishedRosterPriorOffset,
   recencyWeight,
-  ratingComponents,
   ratingFromComponents,
 } from './ratingCalculations.ts'
 import { createRatingRunState, ensureMatchRunEntities, type RatingRunState } from './ratingRunState.ts'
@@ -47,7 +42,6 @@ import { roundedContinuity } from './rosterContinuityRating.ts'
 import { rosterBasisByTeam } from '../players/rosters.ts'
 import { sideAdjustmentsFromSamples } from './sideAdjustments.ts'
 import {
-  directHeadToHeadContextConfig,
   initialLeagueRating,
   initialTeamRating,
   leagueEloWeight,
@@ -282,6 +276,13 @@ export function processRatingUtcDateBoundary(input: RatingUtcDateBoundaryInput) 
     capture: onSeriesPassDate !== undefined,
     dateStart,
   })
+  for (const team of new Set(dateMatches.flatMap(match => [match.teamA, match.teamB]))) {
+    const latest = state.histories.get(team)?.at(-1)
+    if (latest?.date !== firstMatch.date) continue
+    const league = teams[team]?.league ?? 'Unknown'
+    const score = effectiveLeagueRating(league, state.leagueScores.get(league) ?? leagueTierFor(league).priorRating, state.leagueMatchCounts.get(league) ?? 0)
+    latest.predictiveRating = predictiveStanding(state, team, score).predictiveRating
+  }
   state.processedThroughUtcDate = firstMatch.date
   state.processedThroughUtcDateMatchIds = dateMatches
     .map(replayMatchIdentity)
@@ -329,6 +330,19 @@ export function buildRankingModel(
   return materializeRankingModel({ context, state })
 }
 
+function predictiveStanding(state: RatingRunState, team: string, leagueScore: number) {
+  const baseRating = state.ratings.get(team) ?? initialTeamRating
+  const components = {
+    leagueAnchor: powerRating(initialTeamRating, leagueScore),
+    teamStableOffset: baseRating - initialTeamRating,
+    rosterPriorOffset: state.rosterPriorOffsets.get(team) ?? 0,
+    momentum: state.momentums.get(team) ?? 0,
+    contextAdjustment: ((state.executionRatings.get(team) ?? initialTeamRating) - baseRating) * executionResidualPredictionWeight,
+    uncertainty: Math.round(state.uncertainties.get(team) ?? maximumUncertainty),
+  }
+  return { components, predictiveRating: Number(ratingFromComponents(components).toFixed(2)) }
+}
+
 export function materializeRankingModel({
   context,
   state,
@@ -341,10 +355,7 @@ export function materializeRankingModel({
   const teamRosterBasis = context.teamRosterBasis
   const {
     ratings,
-    executionRatings,
     previousDisplayRatings,
-    momentums,
-    rosterPriorOffsets,
     latestRatingUpdates,
     wins,
     losses,
@@ -371,18 +382,6 @@ export function materializeRankingModel({
 
   finalizeRatingRunStateAtUtcBoundary(state, teams)
 
-  const preliminaryDisplayRatings = makeDisplayRatings(ratings, teams, leagueScores, leagueMatchCounts, rosterPriorOffsets, momentums, uncertainties, wins, losses, teamRosterBasis)
-  const directHeadToHeadContextAdjustments = makeDirectHeadToHeadContextAdjustments({
-    displayRatings: preliminaryDisplayRatings,
-    teams,
-    histories,
-    uncertainties,
-    wins,
-    losses,
-    teamRosterBasis,
-    lastDate,
-  })
-  const displayRatings = makeDisplayRatings(ratings, teams, leagueScores, leagueMatchCounts, rosterPriorOffsets, momentums, uncertainties, wins, losses, teamRosterBasis, directHeadToHeadContextAdjustments)
   const leagues = buildLeagueStrengths(
     teams,
     leagueScores,
@@ -398,7 +397,7 @@ export function materializeRankingModel({
     { initialLeagueRating, leagueEloWeight },
   )
 
-  const draftStandings = Array.from(displayRatings.entries())
+  const draftStandings = Array.from(ratings.entries())
     .map(([team]) => {
       const profile = teams[team] ?? { name: team, code: team.slice(0, 3).toUpperCase(), region: 'International' as Region, league: 'Unknown' }
       const baseRating = ratings.get(team) ?? initialTeamRating
@@ -407,57 +406,11 @@ export function materializeRankingModel({
       const previousLeagueScore = effectiveLeagueRating(profile.league, previousLeagueScores.get(profile.league) ?? leagueTier.priorRating, leagueMatchCounts.get(profile.league) ?? 0)
       const history = histories.get(team) ?? []
       const eligibilityHistory = matchLevelEligibilityHistory(history)
-      const evidenceMatchCount = eligibilityHistory.length
-      const publishedLeagueScore = evidenceWeightedPublishedLeagueAnchor(leagueScore, evidenceMatchCount)
-      const currentLeagueAdjustment = leagueAdjustment(baseRating, publishedLeagueScore)
-      const rosterPriorOffset = publishedRosterPriorOffset(
-        rosterPriorOffsets.get(team) ?? 0,
-        wins.get(team) ?? 0,
-        losses.get(team) ?? 0,
-      )
+      const currentLeagueAdjustment = leagueAdjustment(baseRating, leagueScore)
       const rawUncertainty = uncertainties.get(team) ?? maximumUncertainty
       const uncertainty = Math.round(rawUncertainty)
-      const rawPowerRating = powerRating(baseRating, leagueScore)
-      const rawExecutionPowerRating = powerRating(executionRatings.get(team) ?? initialTeamRating, leagueScore)
-      const predictiveRating = Number((
-        rawPowerRating
-        + (rosterPriorOffsets.get(team) ?? 0)
-        + (momentums.get(team) ?? 0)
-        + (rawExecutionPowerRating - rawPowerRating) * executionResidualPredictionWeight
-      ).toFixed(2))
+      const { components, predictiveRating } = predictiveStanding(state, team, leagueScore)
       const predictiveUncertainty = Number(rawUncertainty.toFixed(2))
-      const baseContextAdjustment = publishedLeagueAnchorContextAdjustment({
-        leagueScore: publishedLeagueScore,
-        teamRating: baseRating,
-        wins: wins.get(team) ?? 0,
-        losses: losses.get(team) ?? 0,
-        uncertainty,
-        rosterBasis: teamRosterBasis.get(team),
-      }) + (directHeadToHeadContextAdjustments.get(team) ?? 0)
-      const rawCurrentRating = ratingFromComponents(ratingComponents({
-        teamRating: baseRating,
-        leagueScore: publishedLeagueScore,
-        rosterPriorOffset,
-        momentum: momentums.get(team) ?? 0,
-        contextAdjustment: baseContextAdjustment,
-        uncertainty,
-      }))
-      const evidenceWeightedStanding = evidenceWeightedPublishedStanding(
-        rawCurrentRating,
-        history.at(-1)?.rating,
-        evidenceMatchCount,
-      )
-      const sparseEvidenceAdjustment = evidenceWeightedStanding - rawCurrentRating
-      const contextAdjustment = baseContextAdjustment + sparseEvidenceAdjustment
-      const components = ratingComponents({
-        teamRating: baseRating,
-        leagueScore: publishedLeagueScore,
-        rosterPriorOffset,
-        momentum: momentums.get(team) ?? 0,
-        contextAdjustment,
-        uncertainty,
-      })
-      const publishedDisplayRating = ratingFromComponents(components)
       const priorDisplayRating = previousDisplayRatings.get(team) ?? initialTeamRating
       const factors = averageFactors(factorSums.get(team), factorCounts.get(team) ?? 0)
       const recentEvents = Array.from(new Set(history.slice(-4).map((point) => point.event))).reverse()
@@ -484,11 +437,11 @@ export function materializeRankingModel({
         leagueDelta: Math.round(leagueScore - previousLeagueScore),
         ratingComponents: components,
         ratingUpdate: latestRatingUpdates.get(team) ?? emptyRatingUpdateLedger(),
-        rating: Math.round(publishedDisplayRating),
+        rating: predictiveRating,
         predictiveRating,
         predictiveUncertainty,
         previousRating: Math.round(priorDisplayRating),
-        delta: Math.round(publishedDisplayRating - priorDisplayRating),
+        delta: Math.round(predictiveRating - priorDisplayRating),
         rank: 0,
         previousRank: 0,
         movement: 0,
@@ -582,140 +535,8 @@ function strongestFactor(factors: FactorBreakdown): keyof FactorBreakdown {
   return strongest
 }
 
-type DirectHeadToHeadContextInput = {
-  displayRatings: Map<string, number>
-  teams: Record<string, TeamProfile>
-  histories: Map<string, TeamHistoryPoint[]>
-  uncertainties: Map<string, number>
-  wins: Map<string, number>
-  losses: Map<string, number>
-  teamRosterBasis: Map<string, RosterBasis>
-  lastDate: string
-}
-
-export function makeDirectHeadToHeadContextAdjustments({
-  displayRatings,
-  teams,
-  histories,
-  uncertainties,
-  wins,
-  losses,
-  teamRosterBasis,
-  lastDate,
-}: DirectHeadToHeadContextInput) {
-  const latestSeriesByPair = new Map<string, { winner: string, loser: string, date: string }>()
-
-  for (const [team, history] of histories.entries()) {
-    for (const point of history) {
-      if (point.result !== 'W') continue
-      if (point.ratingUpdate.updateUnit !== 'series-atomic') continue
-      if (point.source.seriesOutcome !== 1) continue
-      if ((point.source.bestOf ?? 1) < directHeadToHeadContextConfig.minimumBestOf) continue
-      if (daysBetween(point.date, lastDate) > directHeadToHeadContextConfig.maxDays) continue
-
-      const opponent = point.opponent
-      const teamProfile = teams[team]
-      const opponentProfile = teams[opponent]
-      if (!teamProfile || !opponentProfile) continue
-      if (teamProfile.league !== opponentProfile.league) continue
-
-      const pairKey = [team, opponent].sort((a, b) => compareCodeUnits(a, b)).join('\u0000')
-      const current = latestSeriesByPair.get(pairKey)
-      if (!current || point.date > current.date) {
-        latestSeriesByPair.set(pairKey, { winner: team, loser: opponent, date: point.date })
-      }
-    }
-  }
-
-  const adjustments = new Map<string, number>()
-  for (const { winner, loser } of latestSeriesByPair.values()) {
-    if (!canUseDirectHeadToHeadContext(winner, uncertainties, wins, losses, teamRosterBasis)) continue
-    if (!canUseDirectHeadToHeadContext(loser, uncertainties, wins, losses, teamRosterBasis)) continue
-
-    const winnerRating = displayRatings.get(winner)
-    const loserRating = displayRatings.get(loser)
-    if (winnerRating === undefined || loserRating === undefined) continue
-
-    const gap = loserRating - winnerRating
-    if (gap <= 0 || gap > directHeadToHeadContextConfig.maxRatingGap) continue
-
-    const adjustment = Math.min(
-      directHeadToHeadContextConfig.maxAdjustment,
-      gap / 2 + directHeadToHeadContextConfig.overtakeMargin,
-    )
-    addCappedDirectHeadToHeadAdjustment(adjustments, winner, adjustment)
-    addCappedDirectHeadToHeadAdjustment(adjustments, loser, -adjustment)
-  }
-
-  return adjustments
-}
-
-function canUseDirectHeadToHeadContext(
-  team: string,
-  uncertainties: Map<string, number>,
-  wins: Map<string, number>,
-  losses: Map<string, number>,
-  teamRosterBasis: Map<string, RosterBasis>,
-) {
-  if (teamRosterBasis.get(team) !== 'sourced') return false
-  if ((wins.get(team) ?? 0) + (losses.get(team) ?? 0) < directHeadToHeadContextConfig.minimumGames) return false
-  return (uncertainties.get(team) ?? maximumUncertainty) <= directHeadToHeadContextConfig.maxUncertainty
-}
-
-function addCappedDirectHeadToHeadAdjustment(adjustments: Map<string, number>, team: string, adjustment: number) {
-  const next = (adjustments.get(team) ?? 0) + adjustment
-  adjustments.set(team, Number(clamp(
-    next,
-    -directHeadToHeadContextConfig.maxAdjustment,
-    directHeadToHeadContextConfig.maxAdjustment,
-  ).toFixed(1)))
-}
-
 function daysBetween(date: string, lastDate: string) {
   return Math.max(0, Math.floor((Date.parse(lastDate) - Date.parse(date)) / 86_400_000))
-}
-
-export function makeDisplayRatings(
-  ratings: Map<string, number>,
-  teams: Record<string, TeamProfile>,
-  leagueScores: Map<string, number>,
-  leagueMatchCounts: Map<string, number>,
-  rosterPriorOffsets: Map<string, number>,
-  momentums: Map<string, number>,
-  uncertainties: Map<string, number>,
-  wins: Map<string, number>,
-  losses: Map<string, number>,
-  teamRosterBasis: Map<string, RosterBasis>,
-  directHeadToHeadContextAdjustments = new Map<string, number>(),
-) {
-  return new Map(
-    Array.from(ratings.entries()).map(([team, rating]) => {
-      const league = teams[team]?.league ?? 'Unknown'
-      const leagueScore = effectiveLeagueRating(league, leagueScores.get(league) ?? leaguePriorFor(league), leagueMatchCounts.get(league) ?? 0)
-      const uncertainty = uncertainties.get(team) ?? maximumUncertainty
-      const matchCount = (wins.get(team) ?? 0) + (losses.get(team) ?? 0)
-      const publishedLeagueScore = evidenceWeightedPublishedLeagueAnchor(leagueScore, matchCount)
-      return [team, ratingFromComponents(ratingComponents({
-        teamRating: rating,
-        leagueScore: publishedLeagueScore,
-        rosterPriorOffset: publishedRosterPriorOffset(
-          rosterPriorOffsets.get(team) ?? 0,
-          wins.get(team) ?? 0,
-          losses.get(team) ?? 0,
-        ),
-        momentum: momentums.get(team) ?? 0,
-        contextAdjustment: publishedLeagueAnchorContextAdjustment({
-          leagueScore: publishedLeagueScore,
-          teamRating: rating,
-          wins: wins.get(team) ?? 0,
-          losses: losses.get(team) ?? 0,
-          uncertainty,
-          rosterBasis: teamRosterBasis.get(team),
-        }) + (directHeadToHeadContextAdjustments.get(team) ?? 0),
-        uncertainty,
-      }))]
-    }),
-  )
 }
 
 function confidenceFor({

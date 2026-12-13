@@ -1,0 +1,164 @@
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+from rift_ml.contracts.manifest import verify_manifest
+from rift_ml.pro import draft_and_style as ds
+from rift_ml.pro import rapm
+from rift_ml.pro import state_space as ss
+from rift_ml.pro.publish import leaderboard, publish, restore_state
+from scipy.sparse import csr_matrix
+
+
+def fixture():
+    return {
+        "teamname": ["Blue", "Red"],
+        "home_leagues": ["A", "A"],
+        "league": "A",
+        "patch": "1",
+        "creation_ms": ss.DAY,
+        "end_ms": ss.DAY + 1,
+        "side_known_preplay": False,
+        "lineup_confirmed_preplay": False,
+        "position": ["top", "jng", "mid", "bot", "sup"] * 2,
+        "playerid": list("abcdefghij"),
+        "firstPick": [1] * 12,
+        "result": [1] * 11 + [0],
+        "golddiffat15": [0] * 12,
+        "xpdiffat15": [0] * 12,
+    }
+
+
+def test_hidden_inputs_and_inactivity():
+    g = fixture()
+    model = ss.StateSpace()
+    model.observe(g)
+    t = 2
+    g.update(creation_ms=t * ss.DAY)
+    before = model.predict(g)
+    g.update(playerid=list("klmnopqrst"), firstPick=[0] * 12)
+    assert model.predict(g) == before
+    assert model.predict(dict(g, lineup_confirmed_preplay=True))["p"] != before["p"]
+    assert model.predict(dict(g, side_known_preplay=True))["p"] != before["p"]
+    flipped = dict(g, teamname=g["teamname"][::-1])
+    assert model.predict(flipped)["p"] == pytest.approx(1 - before["p"])
+    _, m, v, _ = model.snapshot("Blue", t)
+    _, later, uncertainty, _ = model.snapshot("Blue", t + 150)
+    assert abs(later) < abs(m) and uncertainty > v
+    with pytest.raises(ValueError):
+        model.snapshot("Blue", np.nan)
+    assert model.edge("1", t, 1) == {"side/1": 1, "pick/1": 1}
+    assert model.edge("1", t, 0)["pick/1"] == -1
+    assert model.edge("1", t)["pick/1"] == pytest.approx(1 / 3)
+    for n in (1, 3, 5):
+        assert ss.series_probability(0.8, n, 0.1) + ss.series_probability(
+            -0.8, n, 0.1
+        ) == pytest.approx(1)
+
+
+def test_no_overlapping_outcomes():
+    g = fixture()
+    first = dict(g, end_ms=10)
+    games = [
+        first,
+        dict(g, creation_ms=10, end_ms=12),
+        dict(g, creation_ms=11, end_ms=13),
+    ]
+    seen = []
+    assert [seen.copy() for _ in ss.chronology(games, seen.append)] == [[], [], [0]]
+
+
+def test_collinear_players_and_transfer():
+    def cov(rows):
+        return rapm.covariance(csr_matrix(rows * 100), np.zeros(200), 0, np.ones(2))
+
+    together = cov([[1, 1], [-1, -1]])
+    independent = cov([[1, 1], [-1, 1]])
+    assert together[0, 0] > independent[0, 0]
+    delta = rapm.transfer(np.array([1.0, 0.0]), together, 0, 1)
+    assert delta["se"] ** 2 == pytest.approx(together.trace() - 2 * together[0, 1])
+    assert delta["ci95"][0] < 0 < delta["ci95"][1]
+
+
+def test_role_neutrality():
+    games = [
+        dict(
+            fixture(),
+            creation_ms=i * 2,
+            end_ms=i * 2 + 1,
+            damageshare=[0.25, 0.25, 0.25, 0.25, 0.05] * 2,
+            vspm=[1, 1, 1, 1, 3] * 2,
+        )
+        for i in range(50)
+    ]
+    assert set(
+        rapm.role_scores(games, [{"rosters": [[], []]}] * len(games))[-1].values()
+    ) == {0.0}
+
+
+def test_bans_and_flex():
+    d = ds.Draft()
+    d.counts.update({"A": 4, "B": 2, "C": 1})
+    d.weights = {"pick/A": 1, "pick/B": -1, "proficiency": 1}
+    rosters = [["top:a", "sup:b"], ["sup:c"]]
+    d.experience["sup:b"]["A"] = 4
+    actions = [(0, "ban", "A"), (1, "pick", "B")]
+    first = next(d.grade(actions, rosters, {"C"}))
+    assert first["deltaPp"] > 0
+    assert first == next(d.grade(actions[:1], [rosters[0][::-1], rosters[1]], {"C"}))
+    with pytest.raises(ValueError, match="Illegal"):
+        list(d.grade(actions, rosters, {"B"}))
+
+
+def test_style_attribution():
+    drivers = ds.drivers(
+        ["Left", "Right"], [2, 1, 0, 0], [1, 1, 0, 0], [1, 0, 0, 0, 0, 0]
+    )
+    assert [
+        (d["contrib"], d["beneficiary"], d["axis"], d["opponent"]) for d in drivers
+    ] == [(2, "Left", "Fight tempo", "Right"), (-1, "Right", "Fight tempo", "Left")]
+    reversed_driver = ds.drivers(
+        ["Left", "Right"], [2, 1, 0, 0], [1, 1, 0, 0], [-1, 0, 0, 0, 0, 0]
+    )[0]
+    assert (
+        reversed_driver["beneficiary"],
+        reversed_driver["axis"],
+        reversed_driver["opponentAxis"],
+    ) == ("Right", "Damage", "Fight tempo")
+
+
+def test_retained_stack(tmp_path):
+    common = Path(
+        subprocess.check_output(
+            ["git", "rev-parse", "--git-common-dir"], text=True
+        ).strip()
+    )
+    lake = Path(
+        os.getenv(
+            "RIFT_PRO_LAKE", common.resolve().parent / ".agents/artifacts/ml-lake-smoke"
+        )
+    )
+    if not (lake / "pro_games.parquet").exists():
+        pytest.skip("Retained Pro lake unavailable")
+    report = publish(lake, tmp_path, "a" * 64)
+    print(json.dumps(report))
+    assert sum(r["game"]["count"] for r in report["p1"].values()) >= 16154
+    for row in report["p1"].values():
+        assert row["knownSides"] == row["confirmedLineups"] == 0
+        assert row["game"] == row["unknown"]
+        assert row["unknown"]["logLoss"] < row["raw"]["logLoss"]
+        assert row["series"]["count"] > 0
+    for slot in ("p1_state_space", "p2_rapm", "p3_pro_draft", "p4_style"):
+        verify_manifest(tmp_path / slot, slot)
+    for cohort in report["p2"].values():
+        for baseline in ("team", "teamAndRole"):
+            assert cohort[baseline]["ci95"][0] > 0
+    web = json.loads((tmp_path / "pro.json").read_text())
+    restored = restore_state(tmp_path / "p1_state_space")
+    assert leaderboard(restored, web["asOfMs"]) == web["teams"]
+    assert ("styleMatchups" in web) == (
+        report["p4"]["styleLogLoss"] < report["p4"]["baselineLogLoss"]
+    )

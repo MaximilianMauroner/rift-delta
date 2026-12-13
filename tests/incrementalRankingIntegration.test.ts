@@ -210,7 +210,7 @@ test('releasing import audit rows before snapshot preserves roster/player public
         artifactKind: 'player-model-regression',
         players: legacyPlayers,
       }).digest,
-      'bd576291c3b6ae3ad1109ea784529949df21f162237bff7d8510de0d7a3226d3',
+      'a8b693c140c2b216d752f6af28e82b935dbe40fa5048883952ce011a241182c3',
     )
     const compactSnapshot = createStaticRankingData({
       matches: structuredClone(normalSource.matches),
@@ -724,7 +724,7 @@ for (const { laterDays, demacia } of [
       const expected = JSON.parse(await readFile(join(full.build.publicDataDir, scopePath), 'utf8'))
       const alphaRating = (scope: { standings: { team: string; rating: number }[] }) => scope.standings.find(({ team }) => team === 'Alpha')!.rating
       assert.equal(alphaRating(actual), alphaRating(expected), 'published 2026 Alpha rating must include the completed December series')
-      if (laterDays.length === 1) assert.equal(alphaRating(actual), 1927)
+      if (laterDays.length === 1) assert.equal(alphaRating(actual), 1921)
       await assertPublishedArtifactBytes(baseline, incremental, full, published)
       for (const path of ['/data/scopes/season-2026.json', '/data/matches/pages/season-2026-2026000001.json',
         ...(laterDays.length > 1 ? ['/data/history/team-series/2026__All__All.json'] : [])]) {

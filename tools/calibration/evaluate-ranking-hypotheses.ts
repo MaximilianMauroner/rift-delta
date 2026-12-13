@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { createRatingReplayContext, replayRatingDates, materializeRankingModel, makeDisplayRatings, makeDirectHeadToHeadContextAdjustments } from '../../src/domains/rankings/build'
+import { createRatingReplayContext, replayRatingDates, materializeRankingModel } from '../../src/domains/rankings/build'
 import { buildEvaluationData, evaluationHomeLeague, replayInputDigest, type ReplayInputs } from './lib/rankingEvaluationData'
 import { compareEvaluationExports, readEvaluationExport, summarizeEvaluation, type EvaluationRow } from './lib/rankingEvaluation'
 import { neutralWinProbability } from '../../src/domains/rankings/read'
@@ -63,14 +63,10 @@ for (const cutoff of cutoffs) {
   const context = createRatingReplayContext(replay.matches, replay.teams)
   const state = replayRatingDates({ context, replayMatches: prior })
   const model = materializeRankingModel({ context, state })
-  const preHeadToHead = makeDisplayRatings(state.ratings, teams, state.leagueScores, state.leagueMatchCounts, state.rosterPriorOffsets,
-    state.momentums, state.uncertainties, state.wins, state.losses, context.teamRosterBasis)
-  const headToHead = makeDirectHeadToHeadContextAdjustments({ displayRatings: preHeadToHead, teams, histories: state.histories,
-    uncertainties: state.uncertainties, wins: state.wins, losses: state.losses, teamRosterBasis: context.teamRosterBasis, lastDate: context.lastDate })
   const boardRating = (standing: typeof model.standings[number], layer: typeof layerNames[number]) => ablatedBoardRating(standing, { teamRating: state.ratings.get(standing.team)!,
     leagueScore: effectiveLeagueRating(standing.league, state.leagueScores.get(standing.league) ?? leaguePriorFor(standing.league), state.leagueMatchCounts.get(standing.league) ?? 0),
     rosterOffset: state.rosterPriorOffsets.get(standing.team) ?? 0, momentum: state.momentums.get(standing.team) ?? 0,
-    uncertainty: state.uncertainties.get(standing.team)!, headToHead: headToHead.get(standing.team) ?? 0 }, layer)
+  }, layer)
   const standings = new Map(model.standings.map((standing) => [standing.team, standing]))
   const laterDate = new Date(`${cutoff}T00:00:00Z`)
   laterDate.setUTCDate(laterDate.getUTCDate() + 30)
