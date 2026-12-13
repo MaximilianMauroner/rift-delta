@@ -56,8 +56,9 @@ ITEM_CHOICES = ("legendary", "boot", "component", "shop")
 
 
 def recipe(kit, item, inventory=()):
-    """Outstanding recipe nodes, consuming each owned copy at most once."""
+    """Outstanding recipe node counts, consuming each owned copy at most once."""
     bag = list(inventory)
+    counts = Counter()
 
     def visit(parent):
         for part in kit.items[parent].build_from:
@@ -66,10 +67,31 @@ def recipe(kit, item, inventory=()):
             if part in bag:
                 bag.remove(part)
             else:
-                yield part
-                yield from visit(part)
+                counts[part] += 1
+                visit(part)
 
-    return set(visit(item))
+    visit(item)
+    return counts
+
+
+def _first_divergence(row, alt_id, kit):
+    """Find the earliest history purchase exceeding the alternative's remaining recipe."""
+    own_id = row.action[0]
+    same_ts = []
+    last_ts = None
+    for p in row.history:
+        if p.ts != last_ts:
+            same_ts = []
+            last_ts = p.ts
+        bag = (*p.inventory, *same_ts)
+        bought = p.action[0]
+        own_rem = recipe(kit, own_id, bag)
+        alt_rem = recipe(kit, alt_id, bag)
+        if own_rem[bought] > 0 and alt_rem[bought] == 0:
+            spent = sum(cost(kit, x, p.inventory) for x in same_ts)
+            return p, bag, p.available_gold - spent, own_rem, alt_rem
+        same_ts.append(bought)
+    return None
 
 
 def decision_point(row, options, kit):
@@ -87,24 +109,22 @@ def decision_point(row, options, kit):
         # A transfer row cannot mix completion controls and earlier controls.
         return None
 
-    own = recipe(kit, row.action[0])
     fork = None
     for alt in alternatives:
-        exclusive = own - recipe(kit, alt[0])
-        if not exclusive.intersection(row.inventory):
+        hit = _first_divergence(row, alt[0], kit)
+        if hit is None:
             return None
-        first = next((p for p in row.history if p.action[0] in exclusive), None)
+        first, bag, cash, own_rem, alt_rem = hit
         if (
-            first is None
-            or first.ts >= row.ts
-            or not affordable(first, first.action, kit)
+            first.ts >= row.ts
+            or cash < cost(kit, first.action[0], bag)
         ):
             return None
         if fork is not None and first.ts != fork.ts:
             return None
-        if not affordable(first, alt, kit) and not any(
-            kit.items[i].purchasable and affordable(first, (i,), kit)
-            for i in recipe(kit, alt[0], first.inventory) - own
+        if cost(kit, alt[0], bag) > cash and not any(
+            kit.items[i].purchasable and cost(kit, i, bag) <= cash
+            for i in (alt_rem - own_rem)
         ):
             return None
         fork = first

@@ -505,3 +505,57 @@ def test_fork_support_at_both_fit_inputs(monkeypatch):
     serve.direct(sample, (1,), (2,), kit)
     serve.transfer_fit(supported, entities, "test", {})
     assert seen == ["direct", "transfer"]
+
+
+def test_recipe_multiplicity_eclipse_vs_cleaver():
+    from types import SimpleNamespace
+
+    from rift_ml.choices.serve import decision_point
+
+    def item(gold, *parts):
+        return SimpleNamespace(gold_total=gold, build_from=parts, purchasable=True)
+
+    # Patch 16.21 multiplicities: Eclipse uses 3 Long Swords (Pickaxe-style + Warhammer + Long Sword),
+    # Black Cleaver uses 1 Long Sword (Phage) + 2 Ruby Crystals + Glowing Mote.
+    kit = SimpleNamespace(
+        items={
+            6692: item(2900, 3133, 1037, 1036),  # Eclipse (Warhammer + Pickaxe + Long Sword = 3 Long Swords total)
+            3071: item(3000, 3044, 3067),        # Black Cleaver (Phage + Kindlegem = 1 Long Sword total)
+            3133: item(1050, 1036, 1036, 2022),  # Caulfield's Warhammer
+            3044: item(1100, 1036, 1028),        # Phage
+            3067: item(800, 1028, 2022),         # Kindlegem
+            1037: item(875),                     # Pickaxe
+            1036: item(350),                     # Long Sword
+            1028: item(400),                     # Ruby Crystal
+            2022: item(250),                     # Glowing Mote
+        }
+    )
+    ls1 = Decision(
+        "m", "p", 266, "TOP", 122, "16.21", 1, "component", (1036,),
+        ts=120000, available_gold=450, inventory=(), z0=0.0, lead=0,
+    )
+    ls2 = Decision(
+        "m", "p", 266, "TOP", 122, "16.21", 1, "component", (1036,),
+        ts=240000, available_gold=450, inventory=(1036,), z0=0.1, lead=100,
+    )
+    warhammer = Decision(
+        "m", "p", 266, "TOP", 122, "16.21", 1, "component", (3133,),
+        ts=360000, available_gold=500, inventory=(1036, 1036), z0=0.9, lead=700,
+    )
+    eclipse = Decision(
+        "m", "p", 266, "TOP", 122, "16.21", 1, "legendary", (6692,),
+        slot=1, ts=660000, available_gold=1000, inventory=(3133, 1037), z0=1.2, lead=900,
+        history=(ls1, ls2, warhammer),
+    )
+
+    # Divergence must occur at the 2nd Long Sword (z0=0.1), NOT Warhammer (z0=0.9).
+    point = decision_point(eclipse, ((6692,), (3071,)), kit)
+    assert point is not None
+    assert point.ts == ls2.ts
+    assert point.z0 == 0.1
+
+    # If the player only had 350g at the 2nd Long Sword (could not afford Ruby Crystal 400g),
+    # the contrast must be rejected rather than falling through to Warhammer (z0=0.9).
+    poor_ls2 = replace(ls2, available_gold=350)
+    poor_eclipse = replace(eclipse, history=(ls1, poor_ls2, warhammer))
+    assert decision_point(poor_eclipse, ((6692,), (3071,)), kit) is None
