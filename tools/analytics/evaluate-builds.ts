@@ -483,17 +483,24 @@ export function toPublishedBuildEvidenceArtifact(
   options: PublishAdapterOptions = {},
 ): PublishedBuildEvidenceArtifact {
   const fork = artifact.fork;
+  const compareAgainstArm = artifact.compareAgainstArm ?? "A";
+  const controlLabel = compareAgainstArm === "waited"
+    ? "Waited (held gold)"
+    : compareAgainstArm === "component"
+      ? "Component purchase"
+      : (fork.defaultCoreName ?? `Item ${fork.defaultCoreItemId}`);
   const patchShockReceipt = publishedPatchShock(options.patchShockReceipt);
   const published = {
     schemaVersion: artifact.schemaVersion,
     status: artifact.status,
+    compareAgainstArm,
     fork: {
       forkId: fork.forkId,
       championId: fork.championId,
       role: fork.role,
       slot: publishedSlotIndex(fork.slot),
       defaultCoreItemId: fork.defaultCoreItemId,
-      defaultCoreName: fork.defaultCoreName ?? `Item ${fork.defaultCoreItemId}`,
+      defaultCoreName: controlLabel,
       candidateItemId: fork.candidateItemId,
       candidateName: fork.candidateName ?? `Item ${fork.candidateItemId}`,
       frozenFromPatch: fork.frozenFromPatch,

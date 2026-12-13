@@ -684,6 +684,13 @@ describe("extracted evaluation inputs", () => {
       expect(artifact.falsification.nextMatchNco.status).toBe("passed");
       expect(artifact.falsification.allPassed).toBe(true);
       expect(artifact.status).toBe("published");
+
+      const published = toPublishedBuildEvidenceArtifact(artifact);
+      expect(published.compareAgainstArm).toBe(arm);
+      expect(published.fork.defaultCoreName).toBe(
+        arm === "waited" ? "Waited (held gold)" : "Component purchase",
+      );
+      expect(published.fork.defaultCoreName).not.toContain(`Item ${YUNARA_FORK.defaultCoreItemId}`);
     }
   }, 60_000);
 

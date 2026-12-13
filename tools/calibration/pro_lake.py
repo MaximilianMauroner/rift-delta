@@ -634,9 +634,7 @@ def _resolve_paths(paths: str | Path | Iterable[str | Path] | None) -> list[Path
     return resolved
 
 
-_BO3_REG_BO5_PLAYOFF_LEAGUES: frozenset[str] = frozenset({
-    "LCK", "LPL", "LCKC", "LDL", "LCP", "LCS", "LTA", "LTA N", "LTA S",
-})
+DEFAULT_MISSING_GAME_DURATION_S: float = 3600.0
 
 
 def _parse_explicit_best_of(raw: str) -> int | None:
@@ -657,19 +655,73 @@ def infer_pre_series_format(
     playoffs: bool,
     explicit_best_of: int | None = None,
 ) -> tuple[int, str]:
-    """Determine series format strictly from pre-series metadata (never outcomes or game count)."""
+    """Determine series format strictly from pre-series metadata (never outcomes or game count).
+
+    Splits that mix Bo1/Bo3/Bo5 without round-level format metadata return `(0, "unknown")` so
+    format-dependent series scoring never silently applies a wrong best-of.
+    """
     if explicit_best_of in (1, 2, 3, 5):
         return explicit_best_of, f"bo{explicit_best_of}"
     lg = league.strip()
     sp = split.strip().lower()
-    if lg in _BO3_REG_BO5_PLAYOFF_LEAGUES:
-        return (5, "bo5") if playoffs else (3, "bo3")
-    if lg == "LEC":
+    if lg == "LPL":
+        if year == 2025 and sp == "split 1":
+            return (5, "bo5")
+        if sp == "split 2 placements":
+            return (0, "unknown")
         if playoffs:
             return (5, "bo5")
-        if sp == "winter":
-            return (1, "bo1")
-        if year >= 2025 and sp in ("spring", "summer"):
+        if sp in ("split 1", "split 2", "split 3", "spring", "summer"):
+            return (3, "bo3")
+        return (0, "unknown")
+    if lg == "LCK":
+        if sp == "cup":
+            return (0, "unknown")
+        if playoffs:
+            return (5, "bo5")
+        if sp in ("rounds 1-2", "rounds 3-5", "spring", "summer"):
+            return (3, "bo3")
+        return (0, "unknown")
+    if lg == "LCKC":
+        if sp == "kickoff":
+            return (0, "unknown")
+        if playoffs:
+            return (5, "bo5")
+        if sp in ("spring", "summer", "rounds 1-2", "rounds 3-5"):
+            return (3, "bo3")
+        return (0, "unknown")
+    if lg == "LCS":
+        if sp == "lock-in":
+            return (0, "unknown")
+        if playoffs:
+            return (5, "bo5")
+        if sp in ("spring", "summer"):
+            return (3, "bo3")
+        return (0, "unknown")
+    if lg == "LEC":
+        if sp in ("winter", "versus"):
+            return (0, "unknown") if playoffs else (1, "bo1")
+        if sp == "spring":
+            if playoffs:
+                return (5, "bo5")
+            return (3, "bo3") if year >= 2025 else (0, "unknown")
+        if sp == "summer":
+            return (3, "bo3") if (not playoffs and year >= 2025) else (0, "unknown")
+        return (0, "unknown")
+    if lg == "LCP":
+        if sp in ("split 1", "split 2", "split 3"):
+            if not playoffs:
+                return (3, "bo3")
+            return (5, "bo5") if year >= 2026 else (0, "unknown")
+        return (0, "unknown")
+    if lg in ("LTA N", "LTA S"):
+        if playoffs and sp == "split 2":
+            return (5, "bo5")
+        return (0, "unknown")
+    if lg == "LDL":
+        if playoffs:
+            return (5, "bo5")
+        if sp in ("spring", "summer", "split 1", "split 2", "split 3"):
             return (3, "bo3")
         return (0, "unknown")
     if lg in ("MSI", "FST", "WLDs"):
@@ -740,7 +792,12 @@ def _reconstruct_series(games: list[GameRecord]) -> list[SeriesRecord]:
 
         series_id = f"{first.league}:{first.date}:{s_idx}"
         completed_date = last.date
-        completed_days = last.timestamp_days + (last.game_length_s / 86400.0 if math.isfinite(last.game_length_s) else 0.0)
+        last_duration_s = (
+            last.game_length_s
+            if math.isfinite(last.game_length_s) and last.game_length_s > 0
+            else DEFAULT_MISSING_GAME_DURATION_S
+        )
+        completed_days = last.timestamp_days + (last_duration_s / 86400.0)
         for g_idx in grp:
             games[g_idx].series_id = series_id
             games[g_idx].series_best_of = best_of

@@ -221,6 +221,29 @@ class ProStateSpaceTest(unittest.TestCase):
         by_id_g1 = {f.game_id: f for f in fc_g1}
         self.assertEqual(by_id_a["b1"].prob_blue - by_id_g1["b1"].prob_blue, 0.0)
 
+        # Even if the 10:00 game has missing duration (0 or NaN), it must not finish instantaneously and leak into 10:15.
+        missing_dur = copy.deepcopy(base_specs)
+        missing_dur[0]["gamelength"] = 0
+        missing_dur_flip = copy.deepcopy(missing_dur)
+        missing_dur_flip[0]["blue_won"] = False
+        fc_m1, _ = ProStateSpaceEngine().walk_forward(_build_lake(missing_dur), update_granularity="game")
+        fc_m2, _ = ProStateSpaceEngine().walk_forward(_build_lake(missing_dur_flip), update_granularity="game")
+        m1 = {f.game_id: f for f in fc_m1}
+        m2 = {f.game_id: f for f in fc_m2}
+        self.assertEqual(m1["b1"].prob_blue - m2["b1"].prob_blue, 0.0)
+
+    def test_pre_series_format_handles_lpl_2025_split1_bo5_and_mixed_splits_unknown(self):
+        from pro_lake import infer_pre_series_format
+
+        # LPL 2025 Split 1 (including Jan 13 LNG vs TT 1-3) was Bo5 Fearless Draft.
+        self.assertEqual(infer_pre_series_format("LPL", 2025, "Split 1", False), (5, "bo5"))
+        self.assertEqual(infer_pre_series_format("LPL", 2026, "Split 1", False), (3, "bo3"))
+        # Mixed splits without round-level metadata must be unknown rather than misclassified as Bo3.
+        self.assertEqual(infer_pre_series_format("LCK", 2025, "Cup", False), (0, "unknown"))
+        self.assertEqual(infer_pre_series_format("LCS", 2026, "Lock-In", False), (0, "unknown"))
+        self.assertEqual(infer_pre_series_format("LTA N", 2025, "Split 3", False), (0, "unknown"))
+        self.assertEqual(infer_pre_series_format("LPL", 2025, "Split 2 Placements", False), (0, "unknown"))
+
 
 if __name__ == "__main__":
     unittest.main()

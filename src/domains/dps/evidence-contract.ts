@@ -25,6 +25,9 @@ export const ARTIFACT_STATUSES = [
 
 export type ArtifactStatus = (typeof ARTIFACT_STATUSES)[number];
 
+export const COMPARE_AGAINST_ARMS = ["A", "waited", "component"] as const;
+export type CompareAgainstArm = (typeof COMPARE_AGAINST_ARMS)[number];
+
 export const TRUST_FLAG_SEVERITIES = ["warning", "blocker"] as const;
 export type TrustFlagSeverity = (typeof TRUST_FLAG_SEVERITIES)[number];
 
@@ -127,6 +130,7 @@ export interface BuildEvidenceArtifact {
   schemaVersion: typeof BUILD_EVIDENCE_SCHEMA_VERSION;
   status: ArtifactStatus;
   confidenceTier?: ConfidenceTier;
+  compareAgainstArm?: CompareAgainstArm;
   transferAnalogs?: string[];
   fork: BuildEvidenceFork;
   estimate: BuildEvidenceEstimate;
@@ -220,6 +224,9 @@ export function parseBuildEvidenceArtifact(raw: unknown): BuildEvidenceArtifact 
   const confidenceTier = root.confidenceTier === undefined
     ? undefined
     : requiredMember(root.confidenceTier, CONFIDENCE_TIERS, "confidenceTier");
+  const compareAgainstArm = root.compareAgainstArm === undefined
+    ? undefined
+    : requiredMember(root.compareAgainstArm, COMPARE_AGAINST_ARMS, "compareAgainstArm");
   const transferAnalogs = parseTransferAnalogs(root.transferAnalogs);
   const methodBadge = requiredMember(root.methodBadge, METHOD_BADGES, "methodBadge");
   const fork = parseFork(root.fork);
@@ -245,6 +252,7 @@ export function parseBuildEvidenceArtifact(raw: unknown): BuildEvidenceArtifact 
     provenance,
   };
   if (confidenceTier !== undefined) artifact.confidenceTier = confidenceTier;
+  if (compareAgainstArm !== undefined) artifact.compareAgainstArm = compareAgainstArm;
   if (transferAnalogs !== undefined) artifact.transferAnalogs = transferAnalogs;
   if (patchShockReceipt !== undefined) artifact.patchShockReceipt = patchShockReceipt;
   if (methodBadge === "patch-shock-validated" && patchShockReceipt?.validated !== true) {

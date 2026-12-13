@@ -365,19 +365,24 @@ def simulate(d):
     if "itemId" in change:
         timeline = d["timeline"].get("info", d["timeline"])
         frames = [dict(f) for f in timeline["frames"]]
-        found = False
+        target_minute = float(change["minute"])
+        candidates = []
         for i, frame in enumerate(frames):
             events = [dict(e) for e in frame.get("events", [])]
-            for event in events:
-                minute = event.get("timestamp", frame.get("timestamp", i * 60000)) / 60000
-                if (event["type"] == "ITEM_PURCHASED" and event.get("participantId") == change["participantId"]
-                        and int(minute) == int(change["minute"]) and not found
-                        and event["itemId"] == change.get("from", event["itemId"])):
-                    event["itemId"] = change["itemId"]
-                    found = True
-                    break
             frame["events"] = events
-        schema.check(found, "No purchase at this minute")
+            for j, event in enumerate(events):
+                if (
+                    event["type"] == "ITEM_PURCHASED"
+                    and event.get("participantId") == change["participantId"]
+                    and event["itemId"] == change.get("from", event["itemId"])
+                ):
+                    ev_minute = event.get("timestamp", frame.get("timestamp", i * 60000)) / 60000
+                    diff = abs(ev_minute - target_minute)
+                    if int(ev_minute) == int(target_minute) or diff <= 0.05:
+                        candidates.append((diff, i, j))
+        schema.check(bool(candidates), "No purchase at this minute")
+        _, best_i, best_j = min(candidates, key=lambda item: item[0])
+        frames[best_i]["events"][best_j]["itemId"] = change["itemId"]
         return {**d, "timeline": {**d["timeline"], "info": {**timeline, "frames": frames}}}
     replacement = schema.champion(change)
     schema.check(all(key(schema.champion(p)) != key(replacement) for p in players), "Champion already in match")

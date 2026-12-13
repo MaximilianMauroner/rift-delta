@@ -357,7 +357,7 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
     for (const entry of raw.purchases) {
       if (!isRecord(entry) || typeof entry.participantId !== 'number' || typeof entry.itemId !== 'number') continue
       const minute = typeof entry.minute === 'number' ? entry.minute : 0
-      const second = Math.max(0, Math.round(minute * 60))
+      const second = Math.max(0, Math.floor(minute * 60))
       if (second > end) continue
       const list = purchasesByPid.get(entry.participantId) ?? []
       list.push({ second, item: itemLabel(entry.itemId) })

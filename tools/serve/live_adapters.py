@@ -990,16 +990,16 @@ class LiveWorldModelAdapter:
             at_minute = float(change["minute"])
             old_item = change.get("from")
             if old_item is None:
-                matched = next(
-                    (
-                        p["itemId"]
-                        for p in purchases
-                        if int(p["participantId"]) == int(change["participantId"])
-                        and int(p["minute"]) == int(at_minute)
-                    ),
-                    None,
-                )
-                old_item = matched
+                matching = [
+                    (abs(float(p["minute"]) - at_minute), p["itemId"])
+                    for p in purchases
+                    if int(p["participantId"]) == int(change["participantId"])
+                    and (
+                        int(float(p["minute"])) == int(at_minute)
+                        or abs(float(p["minute"]) - at_minute) <= 0.05
+                    )
+                ]
+                old_item = min(matching, key=lambda pair: pair[0])[1] if matching else None
             player_meta = next(p for p in players if p["participantId"] == int(change["participantId"]))
             enemy_team = [p for p in players if p["teamId"] != player_meta["teamId"]]
             enemy_magic_share = sum(_key(p["championId"]) in MAGIC for p in enemy_team) / max(1, len(enemy_team))

@@ -49,7 +49,7 @@ function retainedMatchFixture(matchId: string) {
   const frames = Array.from({ length: 12 }, (_, minute) => {
     const events: Record<string, unknown>[] = []
     if (minute === 3) {
-      events.push({ type: 'ITEM_PURCHASED', participantId: 1, itemId: 3047, timestamp: 180_000 })
+      events.push({ type: 'ITEM_PURCHASED', participantId: 1, itemId: 3047, timestamp: 179_800 })
     }
     if (minute === 5) {
       events.push(
@@ -130,6 +130,18 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
   assert.equal(parsedLocked.postLock?.shards.length, 3)
   assert.equal(parsedLocked.postLock?.spells.length, 2)
 
+  // Exhausting all default TOP picks with an empty pool still returns HTTP 200 and valid flex picks
+  const exhaustedBoard = emptyBoard([])
+  exhaustedBoard.side = 'Blue'
+  exhaustedBoard.role = 'TOP'
+  exhaustedBoard.pickSlot = 1
+  exhaustedBoard.bans = [98, 86, 122, 24, 54, 266, 114, null, null, null]
+  const exhaustedRes = await client.recommend(exhaustedBoard)
+  assert.equal(exhaustedRes.source, 'Live model')
+  const parsedExhausted = draftRecommendationSchema.parse(exhaustedRes.data)
+  assert.ok(parsedExhausted.ranking.length > 0)
+  assert.ok(!exhaustedBoard.bans.includes(parsedExhausted.bestOverallPick))
+
   // 2. Live Coach Match Review (normal + champion whatIf + item whatIf) -> strict matchReviewSchema
   const reviewRes = await client.review({ lookup: 'KR_123' })
   assert.equal(reviewRes.source, 'Live model')
@@ -151,6 +163,7 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
 
   const firstPurchase = parsedReview.players[0]!.purchases[0]
   assert.ok(firstPurchase, 'Expected recorded item purchase on participant 1')
+  assert.equal(firstPurchase.second, 179)
   const itemSimRes = await client.review({
     lookup: 'KR_123',
     change: {
@@ -158,7 +171,7 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
       playerId: parsedReview.players[0]!.playerId,
       second: firstPurchase.second,
       item: firstPurchase.item,
-      replacement: "Mercury's Treads",
+      replacement: 'Thornmail',
     },
   })
   assert.equal(itemSimRes.source, 'Live model')
@@ -167,6 +180,20 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
   assert.equal(itemSim.label, 'Simulation')
   assert.ok(itemSim.timelineCurve.every((pt, idx) => pt.second >= firstPurchase.second || pt.blueProb === parsedItemSim.timelineCurve[idx]!.blueProb))
   assert.ok(itemSim.timelineCurve.some((pt, idx) => pt.second >= firstPurchase.second && pt.blueProb !== parsedItemSim.timelineCurve[idx]!.blueProb))
+
+  // Even a caller rounding 179800 ms to 180s (minute 3.0) succeeds without HTTP 400
+  const roundedResp = await fetch(base + '/api/coach/review/match', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      matchId: 'KR_123',
+      whatIf: { participantId: 1, itemId: 3075, from: 3047, minute: 3.0 },
+    }),
+  })
+  assert.equal(roundedResp.status, 200)
+  const roundedJson = await roundedResp.json() as { isSimulation?: boolean; simulation?: { isSimulation?: boolean } }
+  assert.equal(roundedJson.isSimulation, true)
+  assert.equal(roundedJson.simulation?.isSimulation, true)
 
   // 3. POST /api/coach/builds/evaluate -> readRecommendations contract
   const buildBody = buildRequest(

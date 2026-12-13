@@ -497,6 +497,14 @@ def recommend_draft(
         top_meta = []
     all_candidates = list(dict.fromkeys([*pool_cands, *[int(c) for c in top_meta if int(c) not in used]]))
     if not all_candidates:
+        # Primary role pool in the pick policy was exhausted by bans/picks; fall back to any legal unbanned
+        # champion in the draft model vocabulary (preferring flex champions with highest role prior).
+        vocab_cands = [int(c) for c in getattr(model, "vocab", ()) if int(c) > 0 and int(c) not in used]
+        if role_prior is not None and vocab_cands:
+            own_role_idx = own_slot % 5
+            vocab_cands.sort(key=lambda cid: float(role_prior.role_log_probs(cid)[own_role_idx]), reverse=True)
+        all_candidates = vocab_cands[:20]
+    if not all_candidates:
         raise ValueError("No eligible champions available for recommendation")
 
     remaining = [int(s) for s in pick_order[own_pos + 1 :] if board[int(s)] == 0]

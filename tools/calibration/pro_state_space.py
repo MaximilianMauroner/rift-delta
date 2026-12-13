@@ -792,7 +792,7 @@ class ProStateSpaceEngine:
                     duration_days = (
                         gm.game_length_s / 86400.0
                         if math.isfinite(gm.game_length_s) and gm.game_length_s > 0
-                        else 0.0
+                        else 3600.0 / 86400.0
                     )
                     heapq.heappush(pending_games, (gm.timestamp_days + duration_days, idx, gm))
             while pending_games:
