@@ -1,0 +1,161 @@
+"""Unit tests for tools/calibration/pro_state_space.py."""
+
+from __future__ import annotations
+
+import copy
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from pro_lake import load_pro_lake
+from pro_state_space import (
+    ProStateSpaceEngine,
+    StateSpaceConfig,
+    series_win_probability_correlated,
+)
+from tests.test_pro_lake import HEADER, _make_game_rows
+
+
+def _build_lake(game_specs: list[dict]) -> object:
+    lines = [",".join(HEADER)]
+    for spec in game_specs:
+        lines.extend(_make_game_rows(**spec))
+    with tempfile.TemporaryDirectory() as tmp:
+        p = Path(tmp) / "sim.csv"
+        p.write_text("\n".join(lines), encoding="utf-8")
+        return load_pro_lake(p)
+
+
+class ProStateSpaceTest(unittest.TestCase):
+    def test_exact_team_swap_antisymmetry_game_and_series(self):
+        lake = _build_lake([
+            dict(gid="g1", league="LCK", date_str="2025-02-01 10:00:00", game_num=1, blue="T1", red="GEN", blue_won=True, gspd=0.12, gd15=2400),
+            dict(gid="g2", league="LCK", date_str="2025-02-02 10:00:00", game_num=1, blue="T1", red="HLE", blue_won=True, gspd=0.09, gd15=1800),
+            dict(gid="g3", league="LCK", date_str="2025-02-03 10:00:00", game_num=1, blue="GEN", red="HLE", blue_won=False, gspd=-0.06, gd15=-1200),
+        ])
+        engine = ProStateSpaceEngine()
+        for g in lake.games:
+            engine.update_game(g)
+
+        p_ab = engine.predict_matchup(
+            "T1", "GEN", blue_home_league="LCK", red_home_league="LCK",
+            t_days=lake.games[-1].timestamp_days + 2.0, patch="15.05", split="Spring", include_side=False,
+        )
+        p_ba = engine.predict_matchup(
+            "GEN", "T1", blue_home_league="LCK", red_home_league="LCK",
+            t_days=lake.games[-1].timestamp_days + 2.0, patch="15.05", split="Spring", include_side=False,
+        )
+        self.assertGreater(p_ab["prob_neutral"], 0.55)
+        self.assertAlmostEqual(p_ab["neutral_logit"], -p_ba["neutral_logit"], places=12)
+        self.assertAlmostEqual(p_ab["prob_neutral"] + p_ba["prob_neutral"], 1.0, places=12)
+
+        # Series symmetry across Bo1, Bo2, Bo3, Bo5 under swap + flipped game-1 side.
+        for bo in (1, 2, 3, 5):
+            w_ab, d_ab, l_ab = series_win_probability_correlated(
+                p_ab["neutral_logit"], p_ab["total_variance"], bo,
+                side_logit_blue=0.14, game1_a_side="blue",
+            )
+            w_ba, d_ba, l_ba = series_win_probability_correlated(
+                -p_ab["neutral_logit"], p_ab["total_variance"], bo,
+                side_logit_blue=0.14, game1_a_side="red",
+            )
+            self.assertAlmostEqual(w_ab + d_ab + l_ab, 1.0, places=12)
+            self.assertAlmostEqual(w_ab, l_ba, places=11)
+            self.assertAlmostEqual(d_ab, d_ba, places=11)
+            self.assertAlmostEqual(l_ab, w_ba, places=11)
+
+            # Neutral game-1 side symmetry
+            nw_ab, nd_ab, nl_ab = series_win_probability_correlated(
+                p_ab["neutral_logit"], p_ab["total_variance"], bo,
+                side_logit_blue=0.14, game1_a_side=None,
+            )
+            nw_ba, nd_ba, nl_ba = series_win_probability_correlated(
+                -p_ab["neutral_logit"], p_ab["total_variance"], bo,
+                side_logit_blue=0.14, game1_a_side=None,
+            )
+            self.assertAlmostEqual(nw_ab, nl_ba, places=11)
+            self.assertAlmostEqual(nd_ab, nd_ba, places=11)
+
+    def test_strict_causality_and_no_future_or_intraseries_leakage(self):
+        base_specs = [
+            dict(gid="g1", league="LCK", date_str="2025-02-01 10:00:00", game_num=1, blue="T1", red="GEN", blue_won=True),
+            dict(gid="g2", league="LCK", date_str="2025-02-05 10:00:00", game_num=1, blue="T1", red="GEN", blue_won=True),
+            dict(gid="g3", league="LCK", date_str="2025-02-05 11:00:00", game_num=2, blue="GEN", red="T1", blue_won=False),
+        ]
+        lake_a = _build_lake(base_specs)
+        lake_b = _build_lake(base_specs + [
+            dict(gid="g4", league="LCK", date_str="2025-02-10 10:00:00", game_num=1, blue="GEN", red="T1", blue_won=True, gspd=0.22, gd15=5000),
+        ])
+        fc_a, sf_a = ProStateSpaceEngine().walk_forward(lake_a, update_granularity="series")
+        fc_b, sf_b = ProStateSpaceEngine().walk_forward(lake_b, update_granularity="series")
+
+        for i in range(3):
+            self.assertAlmostEqual(fc_a[i].prob_blue, fc_b[i].prob_blue, places=12)
+        for i in range(len(sf_a)):
+            self.assertAlmostEqual(sf_a[i].prob_a_win, sf_b[i].prob_a_win, places=12)
+
+        # In series granularity, game 2 of series 2 must NOT see game 1 of series 2.
+        mutated_specs = copy.deepcopy(base_specs)
+        mutated_specs[1]["blue_won"] = False
+        lake_mut = _build_lake(mutated_specs)
+        fc_mut, _ = ProStateSpaceEngine().walk_forward(lake_mut, update_granularity="series")
+        self.assertAlmostEqual(fc_a[2].prob_blue, fc_mut[2].prob_blue, places=12)
+
+    def test_tier2_player_promotion_carries_signal_to_tier1(self):
+        # Player "p:T1A:mid" dominates Tier-2 LCKC, then gets promoted to Tier-1 T1.
+        specs = []
+        for d in range(1, 9):
+            specs.append(dict(
+                gid=f"c-{d}", league="LCKC", date_str=f"2025-02-{d:02d} 10:00:00",
+                game_num=1, blue="T1A", red="GENA", blue_won=True, gspd=0.14, gd15=3000,
+            ))
+        lake = _build_lake(specs)
+        engine = ProStateSpaceEngine()
+        for g in lake.games:
+            engine.update_game(g)
+
+        promoted_pred = engine.predict_matchup(
+            "T1", "GEN", blue_home_league="LCK", red_home_league="LCK",
+            blue_players=(("p:T1A:mid", "Mid"),), red_players=(("p:unknown:mid", "Mid"),),
+            t_days=lake.games[-1].timestamp_days + 2.0, patch="15.05", include_side=False,
+        )
+        self.assertGreater(promoted_pred["prob_neutral"], 0.5)
+        self.assertGreater(promoted_pred["blue_player_sum"], 0.0)
+
+    def test_roster_turnover_increases_variance_and_shrinks_team_residual(self):
+        lake = _build_lake([
+            dict(gid=f"g{i}", league="LCK", date_str=f"2025-02-{i:02d} 10:00:00", game_num=1, blue="T1", red="GEN", blue_won=True)
+            for i in range(1, 6)
+        ])
+        engine = ProStateSpaceEngine()
+        for g in lake.games:
+            engine.update_game(g)
+
+        same_roster = tuple((p.player_id, p.role) for p in lake.games[-1].blue_players)
+        new_roster = tuple((f"p:new:{r}", r) for r in ("Top", "Jungle", "Mid", "Bot", "Support"))
+        p_same = engine.predict_matchup(
+            "T1", "GEN", blue_home_league="LCK", red_home_league="LCK",
+            blue_players=same_roster, t_days=lake.games[-1].timestamp_days + 1.0, include_side=False,
+        )
+        p_new = engine.predict_matchup(
+            "T1", "GEN", blue_home_league="LCK", red_home_league="LCK",
+            blue_players=new_roster, t_days=lake.games[-1].timestamp_days + 1.0, include_side=False,
+        )
+        self.assertGreater(p_new["total_variance"], p_same["total_variance"])
+        self.assertLess(p_new["blue_team_residual"], p_same["blue_team_residual"])
+
+    def test_matchday_shock_tempers_extreme_bo5_probabilities(self):
+        p_iid, _, _ = series_win_probability_correlated(
+            1.2, 0.2, 5, side_logit_blue=0.0, game1_a_side=None, shock_std=0.0
+        )
+        p_corr, _, _ = series_win_probability_correlated(
+            1.2, 0.2, 5, side_logit_blue=0.0, game1_a_side=None, shock_std=0.55
+        )
+        self.assertGreater(p_iid, p_corr)
+        self.assertGreater(p_corr, 0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()

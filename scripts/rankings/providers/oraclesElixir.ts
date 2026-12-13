@@ -1,4 +1,4 @@
-import type { MatchRecord, MatchRosterSnapshot, Region, Role, RosterCompleteness, RosterPlayerAppearance, TeamProfile } from '../../../src/domains/rankings/types.ts'
+import type { MatchRecord, MatchRosterSnapshot, PlayerGameStats, Region, Role, RosterCompleteness, RosterPlayerAppearance, Side, TeamProfile } from '../../../src/domains/rankings/types.ts'
 import {
   inferEventTier,
   regionForCompetitionSide,
@@ -13,6 +13,176 @@ import { providerDate, providerDatetimeUtc } from './providerTime.ts'
 
 type CsvRecord = Record<string, string>
 
+export type OracleDraftSlots = [string | null, string | null, string | null, string | null, string | null]
+
+export type OracleTimestampMinute = 10 | 15 | 20 | 25
+
+export type OracleTimestampSnapshot = {
+  gold?: number
+  xp?: number
+  cs?: number
+  oppGold?: number
+  oppXp?: number
+  oppCs?: number
+  goldDiff?: number
+  xpDiff?: number
+  csDiff?: number
+  kills?: number
+  assists?: number
+  deaths?: number
+  oppKills?: number
+  oppAssists?: number
+  oppDeaths?: number
+}
+
+export type OracleTrajectoryMap = Partial<Record<OracleTimestampMinute, OracleTimestampSnapshot>>
+
+export type OracleDraftRecord = {
+  firstPickSide?: Side
+  blueFirstPick?: boolean
+  redFirstPick?: boolean
+  blueBans?: OracleDraftSlots
+  redBans?: OracleDraftSlots
+  bluePickOrder?: OracleDraftSlots
+  redPickOrder?: OracleDraftSlots
+}
+
+export type OracleTeamObjectives = {
+  firstBlood?: boolean
+  firstDragon?: boolean
+  dragons?: number
+  oppDragons?: number
+  elementalDrakes?: number
+  oppElementalDrakes?: number
+  infernals?: number
+  mountains?: number
+  clouds?: number
+  oceans?: number
+  chemtechs?: number
+  hextechs?: number
+  dragonsTypeUnknown?: number
+  elders?: number
+  oppElders?: number
+  firstHerald?: boolean
+  heralds?: number
+  oppHeralds?: number
+  voidGrubs?: number
+  oppVoidGrubs?: number
+  firstBaron?: boolean
+  barons?: number
+  oppBarons?: number
+  atakhans?: number
+  oppAtakhans?: number
+  firstTower?: boolean
+  towers?: number
+  oppTowers?: number
+  firstMidTower?: boolean
+  firstToThreeTowers?: boolean
+  turretPlates?: number
+  oppTurretPlates?: number
+  inhibitors?: number
+  oppInhibitors?: number
+}
+
+export type OracleTeamTelemetry = {
+  teamId?: string
+  firstPick?: boolean
+  bans?: OracleDraftSlots
+  pickOrder?: OracleDraftSlots
+  objectives?: OracleTeamObjectives
+  trajectory?: OracleTrajectoryMap
+  deaths?: number
+  assists?: number
+  teamKills?: number
+  teamDeaths?: number
+  doubleKills?: number
+  tripleKills?: number
+  quadraKills?: number
+  pentaKills?: number
+  teamKpm?: number
+  ckpm?: number
+  damageToChampions?: number
+  damagePerMinute?: number
+  damageTakenPerMinute?: number
+  damageMitigatedPerMinute?: number
+  damageToTowers?: number
+  wardsPlaced?: number
+  wardsPlacedPerMinute?: number
+  wardsKilled?: number
+  wardsClearedPerMinute?: number
+  controlWardsBought?: number
+  visionScore?: number
+  vspm?: number
+  totalGold?: number
+  earnedGold?: number
+  earnedGpm?: number
+  goldSpent?: number
+  gspd?: number
+  gpr?: number
+  totalCs?: number
+  minionKills?: number
+  monsterKills?: number
+  monsterKillsOwnJungle?: number
+  monsterKillsEnemyJungle?: number
+  csPerMinute?: number
+}
+
+export type OraclePlayerGameStats = PlayerGameStats & {
+  participantId?: number
+  doubleKills?: number
+  tripleKills?: number
+  quadraKills?: number
+  pentaKills?: number
+  firstBloodKill?: boolean
+  firstBloodAssist?: boolean
+  firstBloodVictim?: boolean
+  damageToChampions?: number
+  damageTakenPerMinute?: number
+  damageMitigatedPerMinute?: number
+  damageToTowers?: number
+  wardsPlaced?: number
+  wardsKilled?: number
+  controlWardsBought?: number
+  earnedGpm?: number
+  goldSpent?: number
+  gspd?: number
+  totalCs?: number
+  minionKills?: number
+  monsterKills?: number
+  monsterKillsOwnJungle?: number
+  monsterKillsEnemyJungle?: number
+  goldDiffAt10?: number
+  xpDiffAt10?: number
+  csDiffAt10?: number
+  goldDiffAt20?: number
+  xpDiffAt20?: number
+  csDiffAt20?: number
+  goldDiffAt25?: number
+  xpDiffAt25?: number
+  csDiffAt25?: number
+  trajectory?: OracleTrajectoryMap
+}
+
+export type OracleRosterPlayerAppearance = Omit<RosterPlayerAppearance, 'stats'> & {
+  stats?: OraclePlayerGameStats
+}
+
+export type OracleMatchRosterSnapshot = Omit<MatchRosterSnapshot, 'players'> & {
+  players: OracleRosterPlayerAppearance[]
+}
+
+export type OracleMatchRecord = Omit<MatchRecord, 'teamARoster' | 'teamBRoster'> & {
+  teamARoster?: OracleMatchRosterSnapshot
+  teamBRoster?: OracleMatchRosterSnapshot
+  oracleDraft?: OracleDraftRecord
+  oracleTelemetry?: {
+    blue: OracleTeamTelemetry
+    red: OracleTeamTelemetry
+  }
+}
+
+const TRAJECTORY_MINUTES: readonly OracleTimestampMinute[] = [10, 15, 20, 25]
+
 const exactOraclePlayerIdAliases: Record<string, string> = {
   // Oracle split the same MVK/MGN top-laner across 2025/2026 LCP rows.
   'oe:player:fa6ab005227d25bf19d02ca58f00cab': 'oe:player:75019a36fdf85666fbd9396ae4fc7ec',
@@ -21,7 +191,7 @@ const exactOraclePlayerIdAliases: Record<string, string> = {
 }
 
 export type OracleImportResult = {
-  matches: MatchRecord[]
+  matches: OracleMatchRecord[]
   teams: Record<string, TeamProfile>
   source: {
     name: string
@@ -43,7 +213,7 @@ export function importOraclesElixirCsv(
 ): OracleImportResult {
   const byGame = groupBy(parseCsv(csvText), row => value(row, 'gameid'))
 
-  const matches: MatchRecord[] = []
+  const matches: OracleMatchRecord[] = []
   const teams: Record<string, TeamProfile> = {}
 
   for (const [gameId, rows] of byGame) {
@@ -74,7 +244,7 @@ function normalizeGame(
   gameId: string,
   rows: CsvRecord[],
   options: { sourceUrl?: string; sourceFileName?: string },
-): MatchRecord | null {
+): OracleMatchRecord | null {
   const first = rows[0]
   if (!first) return null
 
@@ -135,7 +305,14 @@ function normalizeGame(
     teamBRoster.completeness = 'partial'
   }
 
-  return {
+  const oracleDraft = draftForGame(blue, red)
+  const blueTelemetry = teamTelemetryFor(blue, duration)
+  const redTelemetry = teamTelemetryFor(red, duration)
+  const oracleTelemetry = blueTelemetry || redTelemetry
+    ? { blue: blueTelemetry ?? {}, red: redTelemetry ?? {} }
+    : undefined
+
+  const record: OracleMatchRecord = {
     id: `oe-${gameId}`,
     sourceProvider: 'oracles-elixir',
     sourceGameId: gameId,
@@ -180,11 +357,14 @@ function normalizeGame(
     teamBBarons: optionalNumberValue(red, 'barons'),
     gameLengthSeconds: duration,
   }
+  if (oracleDraft) record.oracleDraft = oracleDraft
+  if (oracleTelemetry) record.oracleTelemetry = oracleTelemetry
+  return record
 }
 
-function rosterForSide(rows: CsvRecord[], side: string, observedAt: string, won: boolean): MatchRosterSnapshot | undefined {
+function rosterForSide(rows: CsvRecord[], side: string, observedAt: string, won: boolean): OracleMatchRosterSnapshot | undefined {
   const sideRows = rows.filter((row) => value(row, 'side').toLowerCase() === side.toLowerCase() && value(row, 'position').toLowerCase() !== 'team')
-  const players: RosterPlayerAppearance[] = []
+  const players: OracleRosterPlayerAppearance[] = []
   const seenRoles = new Set<Role>()
 
   for (const row of sideRows) {
@@ -229,8 +409,9 @@ function canonicalOraclePlayerIdFor(row: CsvRecord) {
   return unresolvedPlayerIdFor(row)
 }
 
-function playerStatsFor(row: CsvRecord, side: string, won: boolean) {
-  return {
+function playerStatsFor(row: CsvRecord, side: string, won: boolean): OraclePlayerGameStats {
+  const duration = gameLengthSeconds(value(row, 'gamelength'))
+  const base: OraclePlayerGameStats = {
     side: side.toLowerCase() === 'blue' ? 'blue' as const : 'red' as const,
     champion: value(row, 'champion') || undefined,
     won,
@@ -245,14 +426,217 @@ function playerStatsFor(row: CsvRecord, side: string, won: boolean) {
     vspm: optionalNumberValue(row, 'vspm'),
     gpr: optionalNumberValue(row, 'gpr'),
     killParticipation: killParticipationFor(row),
-    goldDiffAt15: at15Value(row, 'golddiffat15'),
-    xpDiffAt15: at15Value(row, 'xpdiffat15'),
-    csDiffAt15: at15Value(row, 'csdiffat15'),
+    goldDiffAt15: atMinuteValue(row, 'golddiffat15', 15, duration),
+    xpDiffAt15: atMinuteValue(row, 'xpdiffat15', 15, duration),
+    csDiffAt15: atMinuteValue(row, 'csdiffat15', 15, duration),
     damagePerMinute: nonnegativeValue(row, 'dpm'),
     csPerMinute: nonnegativeValue(row, 'cspm'),
     wardsPlacedPerMinute: nonnegativeValue(row, 'wpm'),
     wardsClearedPerMinute: nonnegativeValue(row, 'wcpm'),
   }
+  const extra = compactDefined<Partial<OraclePlayerGameStats>>({
+    participantId: countValue(row, 'participantid'),
+    doubleKills: countValue(row, 'doublekills'),
+    tripleKills: countValue(row, 'triplekills'),
+    quadraKills: countValue(row, 'quadrakills'),
+    pentaKills: countValue(row, 'pentakills'),
+    firstBloodKill: flagValue(row, 'firstbloodkill'),
+    firstBloodAssist: flagValue(row, 'firstbloodassist'),
+    firstBloodVictim: flagValue(row, 'firstbloodvictim'),
+    damageToChampions: nonnegativeValue(row, 'damagetochampions'),
+    damageTakenPerMinute: nonnegativeValue(row, 'damagetakenperminute'),
+    damageMitigatedPerMinute: nonnegativeValue(row, 'damagemitigatedperminute'),
+    damageToTowers: nonnegativeValue(row, 'damagetotowers'),
+    wardsPlaced: countValue(row, 'wardsplaced'),
+    wardsKilled: countValue(row, 'wardskilled'),
+    controlWardsBought: countValue(row, 'controlwardsbought'),
+    earnedGpm: nonnegativeValue(row, 'earned gpm'),
+    goldSpent: nonnegativeValue(row, 'goldspent'),
+    gspd: optionalNumberValue(row, 'gspd'),
+    totalCs: nonnegativeValue(row, 'total cs'),
+    minionKills: nonnegativeValue(row, 'minionkills'),
+    monsterKills: nonnegativeValue(row, 'monsterkills'),
+    monsterKillsOwnJungle: nonnegativeValue(row, 'monsterkillsownjungle'),
+    monsterKillsEnemyJungle: nonnegativeValue(row, 'monsterkillsenemyjungle'),
+    goldDiffAt10: atMinuteValue(row, 'golddiffat10', 10, duration),
+    xpDiffAt10: atMinuteValue(row, 'xpdiffat10', 10, duration),
+    csDiffAt10: atMinuteValue(row, 'csdiffat10', 10, duration),
+    goldDiffAt20: atMinuteValue(row, 'golddiffat20', 20, duration),
+    xpDiffAt20: atMinuteValue(row, 'xpdiffat20', 20, duration),
+    csDiffAt20: atMinuteValue(row, 'csdiffat20', 20, duration),
+    goldDiffAt25: atMinuteValue(row, 'golddiffat25', 25, duration),
+    xpDiffAt25: atMinuteValue(row, 'xpdiffat25', 25, duration),
+    csDiffAt25: atMinuteValue(row, 'csdiffat25', 25, duration),
+    trajectory: trajectoryFor(row, duration),
+  })
+  return extra ? { ...base, ...extra } : base
+}
+
+function draftSlotsFor(row: CsvRecord, prefix: 'ban' | 'pick'): OracleDraftSlots | undefined {
+  const slots = ([1, 2, 3, 4, 5] as const).map((index) => {
+    const champion = value(row, `${prefix}${index}`)
+    return champion ? champion : null
+  }) as OracleDraftSlots
+  return slots.some((slot) => slot !== null) ? slots : undefined
+}
+
+function draftForGame(blue: CsvRecord, red: CsvRecord): OracleDraftRecord | undefined {
+  const blueFirstPick = flagValue(blue, 'firstpick')
+  const redFirstPick = flagValue(red, 'firstpick')
+  const firstPickSide: Side | undefined = blueFirstPick === true
+    ? 'blue'
+    : redFirstPick === true
+      ? 'red'
+      : blueFirstPick === false
+        ? 'red'
+        : redFirstPick === false
+          ? 'blue'
+          : undefined
+  return compactDefined<OracleDraftRecord>({
+    firstPickSide,
+    blueFirstPick,
+    redFirstPick,
+    blueBans: draftSlotsFor(blue, 'ban'),
+    redBans: draftSlotsFor(red, 'ban'),
+    bluePickOrder: draftSlotsFor(blue, 'pick'),
+    redPickOrder: draftSlotsFor(red, 'pick'),
+  })
+}
+
+function trajectoryFor(row: CsvRecord, duration?: number): OracleTrajectoryMap | undefined {
+  const out: OracleTrajectoryMap = {}
+  let populated = false
+  for (const minute of TRAJECTORY_MINUTES) {
+    if (duration !== undefined && duration < minute * 60) continue
+    const snapshot = compactDefined<OracleTimestampSnapshot>({
+      gold: optionalNumberValue(row, `goldat${minute}`),
+      xp: optionalNumberValue(row, `xpat${minute}`),
+      cs: optionalNumberValue(row, `csat${minute}`),
+      oppGold: optionalNumberValue(row, `opp_goldat${minute}`),
+      oppXp: optionalNumberValue(row, `opp_xpat${minute}`),
+      oppCs: optionalNumberValue(row, `opp_csat${minute}`),
+      goldDiff: optionalNumberValue(row, `golddiffat${minute}`),
+      xpDiff: optionalNumberValue(row, `xpdiffat${minute}`),
+      csDiff: optionalNumberValue(row, `csdiffat${minute}`),
+      kills: countValue(row, `killsat${minute}`),
+      assists: countValue(row, `assistsat${minute}`),
+      deaths: countValue(row, `deathsat${minute}`),
+      oppKills: countValue(row, `opp_killsat${minute}`),
+      oppAssists: countValue(row, `opp_assistsat${minute}`),
+      oppDeaths: countValue(row, `opp_deathsat${minute}`),
+    })
+    if (snapshot) {
+      out[minute] = snapshot
+      populated = true
+    }
+  }
+  return populated ? out : undefined
+}
+
+function teamObjectivesFor(row: CsvRecord): OracleTeamObjectives | undefined {
+  return compactDefined<OracleTeamObjectives>({
+    firstBlood: flagValue(row, 'firstblood'),
+    firstDragon: flagValue(row, 'firstdragon'),
+    dragons: countValue(row, 'dragons'),
+    oppDragons: countValue(row, 'opp_dragons'),
+    elementalDrakes: countValue(row, 'elementaldrakes'),
+    oppElementalDrakes: countValue(row, 'opp_elementaldrakes'),
+    infernals: countValue(row, 'infernals'),
+    mountains: countValue(row, 'mountains'),
+    clouds: countValue(row, 'clouds'),
+    oceans: countValue(row, 'oceans'),
+    chemtechs: countValue(row, 'chemtechs'),
+    hextechs: countValue(row, 'hextechs'),
+    dragonsTypeUnknown: countValue(row, 'dragons (type unknown)'),
+    elders: countValue(row, 'elders'),
+    oppElders: countValue(row, 'opp_elders'),
+    firstHerald: flagValue(row, 'firstherald'),
+    heralds: countValue(row, 'heralds'),
+    oppHeralds: countValue(row, 'opp_heralds'),
+    voidGrubs: countValue(row, 'void_grubs'),
+    oppVoidGrubs: countValue(row, 'opp_void_grubs'),
+    firstBaron: flagValue(row, 'firstbaron'),
+    barons: countValue(row, 'barons'),
+    oppBarons: countValue(row, 'opp_barons'),
+    atakhans: countValue(row, 'atakhans'),
+    oppAtakhans: countValue(row, 'opp_atakhans'),
+    firstTower: flagValue(row, 'firsttower'),
+    towers: countValue(row, 'towers'),
+    oppTowers: countValue(row, 'opp_towers'),
+    firstMidTower: flagValue(row, 'firstmidtower'),
+    firstToThreeTowers: flagValue(row, 'firsttothreetowers'),
+    turretPlates: countValue(row, 'turretplates'),
+    oppTurretPlates: countValue(row, 'opp_turretplates'),
+    inhibitors: countValue(row, 'inhibitors'),
+    oppInhibitors: countValue(row, 'opp_inhibitors'),
+  })
+}
+
+function teamTelemetryFor(row: CsvRecord, duration?: number): OracleTeamTelemetry | undefined {
+  const richObjectives = teamObjectivesFor(row)
+  const hasExtendedObjective = richObjectives !== undefined && Object.keys(richObjectives).some(
+    (key) => key !== 'towers' && key !== 'dragons' && key !== 'barons',
+  )
+  const trajectory = trajectoryFor(row, duration)
+  return compactDefined<OracleTeamTelemetry>({
+    teamId: value(row, 'teamid') || undefined,
+    firstPick: flagValue(row, 'firstpick'),
+    bans: draftSlotsFor(row, 'ban'),
+    pickOrder: draftSlotsFor(row, 'pick'),
+    objectives: hasExtendedObjective ? richObjectives : undefined,
+    trajectory,
+    deaths: countValue(row, 'deaths'),
+    assists: countValue(row, 'assists'),
+    teamKills: countValue(row, 'teamkills'),
+    teamDeaths: countValue(row, 'teamdeaths'),
+    doubleKills: countValue(row, 'doublekills'),
+    tripleKills: countValue(row, 'triplekills'),
+    quadraKills: countValue(row, 'quadrakills'),
+    pentaKills: countValue(row, 'pentakills'),
+    teamKpm: nonnegativeValue(row, 'team kpm'),
+    ckpm: nonnegativeValue(row, 'ckpm'),
+    damageToChampions: nonnegativeValue(row, 'damagetochampions'),
+    damagePerMinute: nonnegativeValue(row, 'dpm'),
+    damageTakenPerMinute: nonnegativeValue(row, 'damagetakenperminute'),
+    damageMitigatedPerMinute: nonnegativeValue(row, 'damagemitigatedperminute'),
+    damageToTowers: nonnegativeValue(row, 'damagetotowers'),
+    wardsPlaced: countValue(row, 'wardsplaced'),
+    wardsPlacedPerMinute: nonnegativeValue(row, 'wpm'),
+    wardsKilled: countValue(row, 'wardskilled'),
+    wardsClearedPerMinute: nonnegativeValue(row, 'wcpm'),
+    controlWardsBought: countValue(row, 'controlwardsbought'),
+    visionScore: nonnegativeValue(row, 'visionscore'),
+    vspm: nonnegativeValue(row, 'vspm'),
+    earnedGold: nonnegativeValue(row, 'earnedgold'),
+    earnedGpm: nonnegativeValue(row, 'earned gpm'),
+    goldSpent: nonnegativeValue(row, 'goldspent'),
+    gspd: optionalNumberValue(row, 'gspd'),
+    gpr: optionalNumberValue(row, 'gpr'),
+    totalCs: nonnegativeValue(row, 'total cs'),
+    minionKills: nonnegativeValue(row, 'minionkills'),
+    monsterKills: nonnegativeValue(row, 'monsterkills'),
+    monsterKillsOwnJungle: nonnegativeValue(row, 'monsterkillsownjungle'),
+    monsterKillsEnemyJungle: nonnegativeValue(row, 'monsterkillsenemyjungle'),
+    csPerMinute: nonnegativeValue(row, 'cspm'),
+  })
+}
+
+function compactDefined<T extends Record<string, unknown>>(obj: T): T | undefined {
+  const entries = Object.entries(obj).filter(([, item]) => item !== undefined)
+  return entries.length > 0 ? Object.fromEntries(entries) as T : undefined
+}
+
+function flagValue(row: CsvRecord, key: string): boolean | undefined {
+  const raw = value(row, key)
+  if (raw === '') return undefined
+  if (raw === '1' || raw.toLowerCase() === 'true') return true
+  if (raw === '0' || raw.toLowerCase() === 'false') return false
+  return undefined
+}
+
+function atMinuteValue(row: CsvRecord, key: string, minute: OracleTimestampMinute, duration?: number) {
+  if (duration !== undefined && duration < minute * 60) return undefined
+  return optionalNumberValue(row, key)
 }
 
 function countValue(row: CsvRecord, key: string) {
@@ -272,12 +656,6 @@ function killParticipationFor(row: CsvRecord) {
 function nonnegativeValue(row: CsvRecord, key: string) {
   const number = optionalNumberValue(row, key)
   return number !== undefined && number >= 0 ? number : undefined
-}
-
-function at15Value(row: CsvRecord, key: string) {
-  const duration = gameLengthSeconds(value(row, 'gamelength'))
-  if (duration !== undefined && duration < 900) return undefined
-  return optionalNumberValue(row, key)
 }
 
 function unresolvedPlayerIdFor(row: CsvRecord) {
