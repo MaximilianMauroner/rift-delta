@@ -308,6 +308,13 @@ def test_wave_inputs(tmp_path):
     assert expit(pre[0].z0) == pytest.approx(0.6)
     assert expit(pre[-1].z0) == pytest.approx(0.4)
     assert all(abs(r.z0) == pytest.approx(np.log(4)) for r in rows if r.ts > 120000)
+    histories = [r for r in rows if r.kind == "legendary" and r.history]
+    assert histories
+    components = {r for r in rows if r.kind == "component"}
+    for row in histories:
+        assert all(p.player == row.player and p.ts < row.ts for p in row.history)
+        assert all(p in components for p in row.history if p.ts >= 60000)
+        assert all(p.z0 != 0 for p in row.history)
     patch, c = pre[0].patch, pre[0].champion
     path = tmp_path / "embeddings.npz"
     np.savez(
@@ -331,7 +338,9 @@ def test_slot_budget_and_transfer_controls():
 
     kit = SimpleNamespace(
         items={
-            i: SimpleNamespace(gold_total=price) for i, price in [(1, 2800), (2, 3000)]
+            1: SimpleNamespace(gold_total=2800, build_from=(3,)),
+            2: SimpleNamespace(gold_total=3000, build_from=(3,)),
+            3: SimpleNamespace(gold_total=1900, build_from=()),
         }
     )
     rows = [
@@ -351,6 +360,7 @@ def test_slot_budget_and_transfer_controls():
             available_gold=1100,
             inventory_gold=2500,
             component_gold=1900,
+            inventory=(3,),
             lead=200,
             z0=0.1,
         )
@@ -363,3 +373,135 @@ def test_slot_budget_and_transfer_controls():
     np.testing.assert_array_equal(
         decision_controls(rows)[0, :5], [0.1, 11, 1100, 2500, 200]
     )
+
+
+def test_kaisa_nonmatching_components():
+    from types import SimpleNamespace
+
+    from rift_ml.choices.serve import affordable, cost
+
+    row = Decision(
+        "m",
+        "p",
+        145,
+        "BOTTOM",
+        0,
+        "16.21",
+        1,
+        "legendary",
+        (6672,),
+        slot=1,
+        available_gold=1605,
+        component_gold=1475,
+        inventory=(1086, 1083, 2031, 1043, 6690),
+    )
+    kit = SimpleNamespace(
+        items={
+            3087: SimpleNamespace(gold_total=3000, build_from=(3144, 3113, 1037)),
+            **{
+                i: SimpleNamespace(gold_total=g, build_from=())
+                for i, g in [
+                    (3144, 1300),
+                    (3113, 850),
+                    (1037, 875),
+                    (1043, 700),
+                    (6690, 775),
+                ]
+            },
+        }
+    )
+    assert cost(kit, 3087, row.inventory) == 3000
+    assert not affordable(row, (3087,), kit)
+
+
+def test_fork_support_at_both_fit_inputs(monkeypatch):
+    from types import SimpleNamespace
+
+    from rift_ml.choices import serve
+
+    def item(gold, *parts):
+        return SimpleNamespace(gold_total=gold, build_from=parts, purchasable=True)
+
+    kit = SimpleNamespace(
+        items={
+            1: item(3000, 11),
+            2: item(3000, 12),
+            3: item(3000, 13),
+            11: item(1300),
+            12: item(1300),
+            13: item(1301),
+        }
+    )
+    rows = []
+    for i in range(80):
+        arm = i % 2 + 1
+        fork = Decision(
+            str(i),
+            str(i),
+            1,
+            "TOP",
+            2,
+            "16.21",
+            i // 2 % 2,
+            "component",
+            (10 + arm,),
+            ts=120000,
+            available_gold=1300,
+            z0=-0.4,
+            lead=-300,
+        )
+        rows.append(
+            replace(
+                fork,
+                kind="legendary",
+                action=(arm,),
+                slot=1,
+                ts=660000,
+                inventory=(10 + arm,),
+                available_gold=1700,
+                component_gold=1300,
+                z0=1.5,
+                lead=800,
+                history=(fork,),
+            )
+        )
+    assert serve.decision_point(rows[0], ((1,), (3,)), kit) is None
+    poor = [
+        replace(r, history=(replace(r.history[0], available_gold=1299), r.history[0]))
+        for r in rows
+    ]
+    sample = rows + poor + [replace(r, history=()) for r in rows]
+    supported = serve.common_support(sample, kit)
+    assert len(supported) == len(rows)
+    for point, original in zip(supported, rows, strict=True):
+        assert point.controls() == original.history[0].controls()
+        assert point.inventory == () and point.action == original.action
+        assert all(
+            serve.cost(kit, i, point.inventory) <= point.available_gold
+            for i in (11, 12)
+        )
+
+    seen = []
+
+    def direct_input(x, treatment, win, matches, players, z0):
+        assert x == [p.controls() for p in supported]
+        assert z0 == [-0.4] * 80
+        seen.append("direct")
+        raise ValueError("stop after inspecting estimator inputs")
+
+    def transfer_input(x, win, z0, cells, controls):
+        np.testing.assert_array_equal(z0, [-0.4] * 80)
+        np.testing.assert_array_equal(controls[:, :5], [[-0.4, 2, 1300, 0, -300]] * 80)
+        seen.append("transfer")
+        raise ValueError("stop after inspecting estimator inputs")
+
+    monkeypatch.setattr(serve, "estimate", direct_input)
+    monkeypatch.setattr(serve, "empirical_fit", transfer_input)
+    entities = SimpleNamespace(
+        champion=lambda *args: np.zeros(6),
+        action=lambda *args: np.zeros(6),
+        context=lambda r: np.zeros(12),
+    )
+    serve.direct(sample, (1,), (2,), kit)
+    serve.transfer_fit(supported, entities, "test", {})
+    assert seen == ["direct", "transfer"]

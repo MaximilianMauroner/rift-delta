@@ -2,6 +2,7 @@
 
 import json
 from collections import Counter, defaultdict
+from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
 
@@ -46,19 +47,73 @@ def cost(kit, item, inventory):
 
 
 def affordable(row, action, kit):
-    if row.kind == "legendary":
-        # Compare alternative paths for this slot, including sunk component spend.
-        return (
-            kit.items[action[0]].gold_total <= row.available_gold + row.component_gold
-        )
     if row.kind == "shop" and not row.gold_exact:
         return False
     return cost(kit, action[0] if action else None, row.inventory) <= row.available_gold
 
 
+ITEM_CHOICES = ("legendary", "boot", "component", "shop")
+
+
+def recipe(kit, item, inventory=()):
+    """Outstanding recipe nodes, consuming each owned copy at most once."""
+    bag = list(inventory)
+
+    def visit(parent):
+        for part in kit.items[parent].build_from:
+            if part not in kit.items:
+                continue
+            if part in bag:
+                bag.remove(part)
+            else:
+                yield part
+                yield from visit(part)
+
+    return set(visit(item))
+
+
+def decision_point(row, options, kit):
+    """Use one pre-purchase state for the entire contrast, including its offset."""
+    if row.kind not in ITEM_CHOICES:
+        return row
+    if row.kind != "legendary":
+        return row if all(affordable(row, a, kit) for a in options) else None
+
+    alternatives = [a for a in options if a != row.action]
+    funded = [affordable(row, a, kit) for a in alternatives]
+    if all(funded):
+        return row if affordable(row, row.action, kit) else None
+    if any(funded):
+        # A transfer row cannot mix completion controls and earlier controls.
+        return None
+
+    own = recipe(kit, row.action[0])
+    fork = None
+    for alt in alternatives:
+        exclusive = own - recipe(kit, alt[0])
+        if not exclusive.intersection(row.inventory):
+            return None
+        first = next((p for p in row.history if p.action[0] in exclusive), None)
+        if (
+            first is None
+            or first.ts >= row.ts
+            or not affordable(first, first.action, kit)
+        ):
+            return None
+        if fork is not None and first.ts != fork.ts:
+            return None
+        if not affordable(first, alt, kit) and not any(
+            kit.items[i].purchasable and affordable(first, (i,), kit)
+            for i in recipe(kit, alt[0], first.inventory) - own
+        ):
+            return None
+        fork = first
+    return replace(fork, kind=row.kind, action=row.action, slot=row.slot)
+
+
 def common_support(rows, kit):
     """Every donor must be able to fund every candidate in the fold's contrast."""
-    if not rows or rows[0].kind not in ("legendary", "boot", "component", "shop"):
+    if not rows or rows[0].kind not in ITEM_CHOICES:
         return rows
     # Actions below the transfer threshold cannot qualify even before filtering.
     options = {
@@ -69,9 +124,9 @@ def common_support(rows, kit):
     if len(options) < 2:
         return []
     return [
-        r
+        point
         for r in rows
-        if r.action in options and all(affordable(r, a, kit) for a in options)
+        if r.action in options and (point := decision_point(r, options, kit))
     ]
 
 
@@ -79,8 +134,7 @@ def direct(rows, a, b, kit):
     pair = [r for r in rows if r.action in (a, b)]
     if not pair or min(Counter(r.action for r in pair).get(v, 0) for v in (a, b)) < 2:
         return None
-    if pair[0].ts:
-        pair = [r for r in pair if all(affordable(r, v, kit) for v in (a, b))]
+    pair = [point for r in pair if (point := decision_point(r, (a, b), kit))]
     if len(pair) < 10:
         return None
     inventory = sorted({i for r in pair for i in r.inventory})
@@ -398,16 +452,16 @@ def fit_choices(rows, kits, embeddings=None):
         options = sorted(actions, key=lambda a: -len(actions[a]))
         arrays[key] = np.array([entities.action(patch, kind, a) for a in options], "f")
         models, local = {}, {}
-        eligible = set()
+        eligible = defaultdict(lambda: defaultdict(set))
         for fold in range(5):
             train = common_support([r for r in group if r.champion % 5 != fold], kit)
             if len({r.action for r in train}) < 2:
                 continue
             if model := transfer_fit(train, entities, key + f"/{fold}", arrays):
-                eligible.update(train)
                 buyers = defaultdict(Counter)
                 for r in train:
                     buyers[r.action][r.player] += 1
+                    eligible[r.action][str(r.champion)].add(r.player)
                 model["support"] = [
                     sum(buyers[a].values()) ** 2
                     / max(1, sum(n * n for n in buyers[a].values()))
@@ -416,10 +470,7 @@ def fit_choices(rows, kits, embeddings=None):
                 models[str(fold)] = model
         donors = []
         for a in options:
-            buyers = defaultdict(set)
-            for r in actions[a]:
-                if r in eligible:
-                    buyers[str(r.champion)].add(r.player)
+            buyers = eligible[a]
             donors.append({c: len(s) for c, s in buyers.items()})
         pairs = {}
         for c, values in groupby(

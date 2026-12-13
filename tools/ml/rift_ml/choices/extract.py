@@ -43,6 +43,7 @@ class Decision:
     ally: tuple = ()
     z0: float = 0.0
     skill: float = 0.0
+    history: tuple["Decision", ...] = ()
 
     def controls(self):
         return (
@@ -177,15 +178,18 @@ def committed(events):
             and s[-1]["item_id"] in (e["before_id"], e["after_id"])
         ):
             s.pop()
-    return {
-        e["event_idx"]
-        for s in stacks.values()
-        for e in s
-        if e["event_type"] == "ITEM_PURCHASED"
-    }
+    return {e["event_idx"] for s in stacks.values() for e in s}
 
 
-def extract_match(m, frames, events, catalog, root, store, skills):
+def extract_match(m, frames, events, catalog, root, store, skills, series=()):
+    def offset(i, ts):
+        if not series:
+            return 0.0
+        _, p = series[bisect_left(series, (ts,)) - 1]
+        if not 0 < p < 1:
+            raise ValueError("Invalid C2 probability")
+        return (1 if i < 5 else -1) * log(p / (1 - p))
+
     champs, roles = m["champions"], m["roles"]
     events.sort(key=lambda e: (e["timestamp_ms"], e["event_idx"]))
     kept = committed(events)
@@ -193,6 +197,7 @@ def extract_match(m, frames, events, catalog, root, store, skills):
     for e in events:
         if (
             e["event_idx"] in kept
+            and e["event_type"] == "ITEM_PURCHASED"
             and e["participant_id"]
             and e["item_id"] in catalog.items
         ):
@@ -216,6 +221,7 @@ def extract_match(m, frames, events, catalog, root, store, skills):
             tuple(sorted(m["spells"][i])),
             enemy=composition(catalog, [champs[j] for j in enemies]),
             ally=composition(catalog, [champs[j] for j in allies]),
+            z0=offset(i, 0),
             skill=skills.get((m["match_id"], i), 0.0),
         )
         base.append(row)
@@ -268,28 +274,50 @@ def extract_match(m, frames, events, catalog, root, store, skills):
             slot=slot,
             ahead=ahead,
             damage=damage,
+            z0=offset(i, ts),
             **state,
         )
 
+    # Follow the copies actually consumed in each transaction. This preserves
+    # subcomponent ancestry across upgrades and purchases for overlapping slots.
+    histories = defaultdict(list)
     timeline = sorted([*events, *frames], key=lambda e: e["timestamp_ms"])
     for t, group in groupby(timeline, key=lambda e: e["timestamp_ms"]):
         batch = list(group)
+        consumed = defaultdict(list)
         for e in batch:
-            if (
-                t >= 60000
-                and e.get("event_idx") in kept
-                and e["participant_id"]
-                and replay.frame is not None
-            ):
-                item = catalog.items.get(e["item_id"])
-                if (
-                    item
-                    and item.purchasable
-                    and item.tier in ("legendary", "boot", "component")
-                ):
-                    yield opportunity(
-                        e["participant_id"] - 1, t, item.tier, (item.item_id,)
-                    )
+            if not e.get("participant_id"):
+                continue
+            i = e["participant_id"] - 1
+            if e["event_type"] == "ITEM_DESTROYED":
+                consumed[i].append(e["item_id"])
+                continue
+            if e["event_type"] not in ("ITEM_PURCHASED", "ITEM_SOLD"):
+                continue
+            parts = consumed.pop(i, [])
+            if e["event_idx"] not in kept:
+                continue
+            copies = histories[i, e["item_id"]]
+            if e["event_type"] == "ITEM_SOLD":
+                if copies:
+                    copies.pop(0)
+                continue
+            history = []
+            for part in parts:
+                if prior := histories[i, part]:
+                    history.extend(prior.pop(0))
+            item = catalog.items.get(e["item_id"])
+            if not item or not item.purchasable or replay.frame is None:
+                continue
+            if item.tier not in ("legendary", "boot", "component"):
+                continue
+            row = opportunity(i, t, item.tier, (item.item_id,))
+            if item.tier == "component":
+                copies.append([*history, row])
+            elif item.tier == "legendary":
+                row = replace(row, history=tuple(sorted(history, key=lambda r: r.ts)))
+            if t >= 60000:
+                yield row
         for e in batch:
             if "event_type" in e:
                 replay.apply(e)
@@ -370,15 +398,16 @@ def extract(lake, ddragon, oof_c2=None):
             stores[patch] = orjson.loads(
                 (resolve_ddragon_patch_dir(ddragon, patch) / "item.json").read_bytes()
             )["data"]
-        for row in extract_match(
-            m, frames[mid], events[mid], kits[patch], ddragon, stores[patch], skills
-        ):
-            if oof_c2:
-                series = offsets[mid]
-                _, p = series[bisect_left(series, (row.ts,)) - 1]
-                if not 0 < p < 1:
-                    raise ValueError("Invalid C2 probability")
-                sign = 1 if m["puuids"].index(row.player) < 5 else -1
-                row = replace(row, z0=sign * log(p / (1 - p)))
-            decisions.append(row)
+        decisions.extend(
+            extract_match(
+                m,
+                frames[mid],
+                events[mid],
+                kits[patch],
+                ddragon,
+                stores[patch],
+                skills,
+                offsets.get(mid, ()),
+            )
+        )
     return decisions, kits
