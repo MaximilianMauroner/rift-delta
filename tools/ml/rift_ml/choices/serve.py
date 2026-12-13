@@ -1,0 +1,440 @@
+"""Train once, serve cell summaries and finite-dimensional contrasts."""
+
+import json
+from collections import Counter, defaultdict
+from itertools import groupby
+from pathlib import Path
+
+import numpy as np
+from rift_ml.contracts.manifest import verify_manifest, write_manifest
+from scipy.special import expit
+from threadpoolctl import threadpool_limits
+
+from .build_paths import BuildPathObservation, compare_paths
+from .estimator import estimate, shrink
+from .extract import composition, extract
+from .runes import matchup_effect
+from .transfer import Entities, empirical_fit, features
+
+Z90 = 1.6448536269514722
+
+
+def tier(delta, se, n, share, overlap, imbalance, transferred=0):
+    if not np.isfinite(se) or se <= 0 or delta <= Z90 * se:
+        return "Descriptive"
+    if n >= 150 and share >= 0.08 and overlap >= 0.35 and imbalance <= 0.10:
+        return "Strong"
+    if n >= 40 and share >= 0.05 and overlap >= 0.25 and imbalance <= 0.15:
+        return "Lean"
+    return "Transferred" if n < 40 and transferred >= 40 else "Descriptive"
+
+
+def cost(kit, item, inventory):
+    bag = list(inventory)
+
+    def discount(i):
+        if i in bag:
+            bag.remove(i)
+            return kit.items[i].gold_total
+        return sum(discount(c) for c in kit.items[i].build_from if c in kit.items)
+
+    if not item:
+        return 0
+    return kit.items[item].gold_total - sum(
+        discount(c) for c in kit.items[item].build_from if c in kit.items
+    )
+
+
+def direct(rows, a, b, kit):
+    pair = [r for r in rows if r.action in (a, b)]
+    if not pair or min(Counter(r.action for r in pair).get(v, 0) for v in (a, b)) < 2:
+        return None
+    if pair[0].ts:
+        pair = [
+            r
+            for r in pair
+            if r.gold_exact
+            and all(
+                cost(kit, v[0] if v else None, r.inventory) <= r.available_gold
+                for v in (a, b)
+            )
+        ]
+    if len(pair) < 10:
+        return None
+    inventory = sorted({i for r in pair for i in r.inventory})
+    try:
+        fit = estimate(
+            [(*r.controls(), *(r.inventory.count(i) for i in inventory)) for r in pair],
+            [r.action == a for r in pair],
+            [r.win for r in pair],
+            [r.match for r in pair],
+            [r.player for r in pair],
+            [r.z0 for r in pair],
+        )
+    except ValueError:
+        return None
+    if np.isfinite(fit.se) and fit.se > 0:
+        return [fit.delta, fit.se**2, fit.n, fit.share, fit.overlap, fit.imbalance]
+
+
+def covariance(z, h, residual, rows):
+    influence = np.linalg.solve(h, (z.T * residual)).T[:, 1:]
+
+    def meat(keys):
+        groups = defaultdict(lambda: np.zeros(influence.shape[1]))
+        for key, row in zip(keys, influence):
+            groups[key] += row
+        matrix = np.stack(list(groups.values()))
+        return matrix.T @ matrix * len(groups) / (len(groups) - 1)
+
+    m = meat(r.match for r in rows)
+    p = meat(r.player for r in rows)
+    return m + p - meat((r.match, r.player) for r in rows)
+
+
+def transfer_fit(rows, entities, key, arrays):
+    if (
+        len({r.match for r in rows}) < 5
+        or len({r.player for r in rows}) < 3
+        or len({r.win for r in rows}) < 2
+    ):
+        return None
+    c = np.array([entities.champion(r.patch, r.champion) for r in rows])
+    a = np.array([entities.action(r.patch, r.kind, r.action) for r in rows])
+    ctx = np.array([entities.context(r) for r in rows])
+    mean = ctx.mean(axis=0)
+    x = features(c, a, ctx - mean)
+    cells = [str((r.champion, r.action)) for r in rows]
+    try:
+        beta, tau, z, h, errors, selected, _ = empirical_fit(
+            x, np.array([r.win for r in rows]), np.array([r.z0 for r in rows]), cells
+        )
+    except (ValueError, np.linalg.LinAlgError):
+        return None
+    if not selected.any():
+        return None
+    arrays[key] = beta.astype("f")
+    arrays[key + "v"] = covariance(z, h, errors, rows).astype("f")
+    arrays[key + "i"] = np.flatnonzero(selected)
+    return {"key": key, "tau": tau, "mean": mean.tolist()}
+
+
+def rune_adjustments(rows, pairs, kit):
+    groups = defaultdict(list)
+    for r in rows:
+        groups[r.champion, r.role, r.opponent].append(r)
+    result = defaultdict(dict)
+    for a, b in {(a, b) for _, a, b in pairs}:
+        cells, support = {}, {}
+        for key, group in groups.items():
+            if fit := direct(group, a, b, kit):
+                cells[key] = fit[:2]
+                support[key] = fit[2:]
+        for c, left, right in pairs:
+            if (left, right) != (a, b):
+                continue
+            for _, r, o in cells:
+                value = matchup_effect(cells, c, r, o)
+                if value:
+                    result[c, a, b][str(o)] = (
+                        *value,
+                        *support.get((c, r, o), (0, 0, 0, 0)),
+                    )
+    return result
+
+
+def path_rank(rows):
+    games = defaultdict(list)
+    for r in rows:
+        games[r.match, r.player].append(r)
+    paths = []
+    for (m, p), game in games.items():
+        game.sort(key=lambda r: r.ts)
+        paths.append(
+            BuildPathObservation(
+                m,
+                p,
+                tuple(r.action[0] for r in game),
+                game[0].win,
+                tuple(r.z0 for r in game),
+                tuple(r.controls() for r in game),
+            )
+        )
+    counts = Counter(r.items for r in paths if len(r.items) >= 2)
+    if not counts:
+        return None
+    ref = counts.most_common(1)[0][0]
+    scores = []
+    for path in counts:
+        if path == ref:
+            continue
+        try:
+            fit = compare_paths(paths, path, ref)
+        except ValueError:
+            continue
+        confidence = tier(
+            fit.delta, fit.se, fit.n, fit.share, fit.overlap, fit.imbalance
+        )
+        if confidence != "Descriptive":
+            scores.append((fit.delta, path, fit.se, fit.n, confidence))
+    best = max(scores, default=None)
+    if best is None or best[0] <= 0:
+        return summary(ref, ref, 0, None, 0, 0, [], "Descriptive")
+    delta, path, se, n, confidence = best
+    return summary(
+        ref,
+        path,
+        delta,
+        se,
+        n,
+        0,
+        [],
+        confidence,
+    )
+
+
+def summary(ref, best, d, se, n, transfer, analogs, confidence):
+    return {
+        "mostPlayed": list(ref),
+        "modelBest": list(best),
+        "deltaWRpp": 100 * d if se is not None else None,
+        "ci90pp": [100 * (d - Z90 * se), 100 * (d + Z90 * se)]
+        if se is not None
+        else None,
+        "directN": n,
+        "transferredN": transfer,
+        "analogs": analogs,
+        "confidence": confidence,
+        "changedChoices": [],
+    }
+
+
+def by_action(rows):
+    result = defaultdict(list)
+    for row in rows:
+        result[row.action].append(row)
+    return result
+
+
+class ChoiceModel:
+    def __init__(self, cells, arrays):
+        self.cells, self.arrays = cells, arrays
+
+    def export(self, directory):
+        root = Path(directory)
+        root.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(root / "weights.npz", **self.arrays)
+        (root / "cells.json").write_text(
+            json.dumps(self.cells, separators=(",", ":"), allow_nan=False)
+        )
+        return write_manifest(root, "c3_choices")
+
+    @classmethod
+    def load(cls, directory):
+        root = Path(directory)
+        verify_manifest(root, "c3_choices")
+        with np.load(root / "weights.npz", allow_pickle=False) as data:
+            return cls(json.loads((root / "cells.json").read_text()), dict(data))
+
+    def recommend(
+        self,
+        patch,
+        champion,
+        role,
+        kind,
+        slot=0,
+        *,
+        enemy=None,
+        ally=None,
+        ahead=None,
+        opponent=None,
+    ):
+        key = f"{patch}/{role}/{kind}/{slot}"
+        group = self.cells.get(key)
+        if not group:
+            return None
+        if kind == "path":
+            return group.get(str(champion))
+        info = self.cells[patch]
+        if str(champion) not in info:
+            return None
+        local = group["cells"].get(str(champion))
+        ref = local["ref"] if local else group["ref"]
+        fit = group["models"].get(str(champion % 5))
+        options = group["options"]
+        stats = {"popularity": (local or group)["popularity"]}
+        context = {"enemy": enemy, "ally": ally, "ahead": ahead, "opponent": opponent}
+        changes = [k for k, v in context.items() if v is not None]
+        if fit and fit["support"][ref] < 40 and not (local and local["pairs"]):
+            fit = None
+        if not fit and not (local and local["pairs"]):
+            return (
+                summary(options[ref], options[ref], 0, None, 0, 0, [], "Descriptive")
+                | stats
+            )
+        if fit:
+            mean = np.array(fit["mean"])
+            ctx = mean.copy()
+            for j, ids in enumerate(context.values()):
+                if ids is not None:
+                    ids = [ids] if j >= 2 else ids
+                    ctx[3 * j : 3 * j + 3] = (
+                        np.sum([info[str(i)][1] for i in ids], axis=0) if ids else 0
+                    )
+            c = np.array(info[str(champion)][0])
+            actions = self.arrays[key]
+            x = features(
+                np.broadcast_to(c, (len(actions), 6)),
+                actions - actions[ref],
+                np.broadcast_to(ctx - mean, (len(actions), 12)),
+            )
+            name = fit["key"]
+            raw = np.einsum("ij,j->i", x, self.arrays[name])
+            u = x[:, self.arrays[name + "i"]]
+            var = np.einsum("ij,jk,ik->i", u, self.arrays[name + "v"], u)
+        result = summary(options[ref], options[ref], 0, None, 0, 0, [], "Descriptive")
+        for i, action in enumerate(options):
+            if i == ref:
+                continue
+            pair = local["pairs"].get(str(i)) if local else None
+            n = share = overlap = imbalance = transfer = 0
+            analogs = []
+            d = v = None
+            if fit and var[i] > 0:
+                transfer = min(fit["support"][i], fit["support"][ref])
+                if not pair and transfer < 40:
+                    continue
+                d = float(expit(raw[i]) - 0.5)
+                # The largest logistic slope bounds uncertainty even for
+                # saturated logits extrapolated beyond the training support.
+                v = float((var[i] + 2 * fit["tau"]) / 16)
+            if pair:
+                (direct_delta, direct_v, n, share, overlap, imbalance), matchups = pair
+                if str(opponent) in matchups:
+                    d, v, n, share, overlap, imbalance = matchups[str(opponent)]
+                elif v is not None and transfer:
+                    d, v = shrink(direct_delta, direct_v, d, v)
+                else:
+                    d, v = direct_delta, direct_v
+            if v is None or (not pair and not transfer):
+                continue
+            se = float(np.sqrt(v))
+            confidence = tier(d, se, n, share, overlap, imbalance, transfer)
+            if confidence != "Descriptive" and d * 100 > (result["deltaWRpp"] or 0):
+                if transfer:
+                    donors = group["donors"][i]
+                    distances = [
+                        (np.linalg.norm(c - np.array(info[k][0])), int(k))
+                        for k in donors
+                        if int(k) % 5 != champion % 5
+                    ]
+                    analogs = [k for _, k in sorted(distances)[:3]]
+                result = summary(
+                    options[ref], action, d, se, n, transfer, analogs, confidence
+                )
+        if changes:
+            original = self.recommend(patch, champion, role, kind, slot)
+            if original["modelBest"] != result["modelBest"]:
+                result["changedChoices"] = [
+                    {
+                        "previous": original["modelBest"],
+                        "current": result["modelBest"],
+                        "reason": "Adjusted for " + ", ".join(changes),
+                        "context": context,
+                    }
+                ]
+        return result | stats
+
+
+@threadpool_limits.wrap(limits=1, user_api="blas")
+def fit_choices(rows, kits, embeddings=None):
+    entities = Entities(kits, embeddings)
+    cells, arrays = {}, {}
+    for patch, kit in kits.items():
+        cells[patch] = {
+            str(c): [entities.champion(patch, c).tolist(), composition(kit, [c])]
+            for c in kit.champions
+        }
+    groups, builds = defaultdict(list), defaultdict(list)
+    for r in rows:
+        groups[r.patch, r.role, r.kind, r.slot].append(r)
+        if r.kind == "legendary":
+            builds[r.patch, r.role, r.champion].append(r)
+    for (patch, role, c), game in builds.items():
+        if paths := path_rank(game):
+            cells.setdefault(f"{patch}/{role}/path/0", {})[str(c)] = paths
+    for (patch, role, kind, slot), group in groups.items():
+        key = f"{patch}/{role}/{kind}/{slot}"
+        kit = kits[patch]
+        actions = by_action(group)
+        options = sorted(actions, key=lambda a: -len(actions[a]))
+        arrays[key] = np.array([entities.action(patch, kind, a) for a in options], "f")
+        models, local = {}, {}
+        donors = []
+        for a in options:
+            buyers = defaultdict(set)
+            for r in actions[a]:
+                buyers[str(r.champion)].add(r.player)
+            donors.append({c: len(s) for c, s in buyers.items()})
+        for fold in range(5):
+            train = [r for r in group if r.champion % 5 != fold]
+            if len({r.action for r in train}) < 2:
+                continue
+            if model := transfer_fit(train, entities, key + f"/{fold}", arrays):
+                buyers = defaultdict(Counter)
+                for r in train:
+                    buyers[r.action][r.player] += 1
+                model["support"] = [
+                    sum(buyers[a].values()) ** 2
+                    / max(1, sum(n * n for n in buyers[a].values()))
+                    for a in options
+                ]
+                models[str(fold)] = model
+        pairs = {}
+        for c, values in groupby(
+            sorted(group, key=lambda r: r.champion), key=lambda r: r.champion
+        ):
+            sample = list(values)
+            counts = Counter(r.action for r in sample)
+            ref = counts.most_common(1)[0][0]
+            local[str(c)] = {
+                "ref": options.index(ref),
+                "pairs": {},
+                "popularity": counts[ref] / len(sample),
+            }
+            if kind in ("legendary", "component", "boot"):
+                # Frame-anchored opportunities are also valid evidence for
+                # within-tier purchases. Count the same decision only once.
+                anchored = [
+                    r
+                    for r in groups.get((patch, role, "shop", slot), [])
+                    if r.champion == c
+                ]
+                keys = {(r.match, r.player, r.ts) for r in anchored}
+                sample = anchored + [
+                    r
+                    for r in sample
+                    if r.gold_exact and (r.match, r.player, r.ts) not in keys
+                ]
+            for a in counts:
+                if a != ref and (effect := direct(sample, a, ref, kit)):
+                    pairs[c, a, ref] = effect
+        adjustments = rune_adjustments(group, pairs, kit) if kind == "runes" else {}
+        for (c, a, b), effect in pairs.items():
+            local[str(c)]["pairs"][str(options.index(a))] = (
+                effect,
+                adjustments.get((c, a, b), {}),
+            )
+        cells[key] = {
+            "options": options,
+            "ref": 0,
+            "cells": local,
+            "models": models,
+            "donors": donors,
+            "popularity": len(actions[options[0]]) / len(group),
+        }
+    return ChoiceModel(cells, arrays)
+
+
+def fit_lake(lake, ddragon, *, embeddings=None, oof_c2=None):
+    return fit_choices(*extract(lake, ddragon, oof_c2), embeddings=embeddings)
