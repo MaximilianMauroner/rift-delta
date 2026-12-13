@@ -10,8 +10,19 @@ from pathlib import Path
 
 import numpy as np
 
-from tools.serve.shared_entities import EMBED_DIM, ENTITY_KINDS, fit_entities, lookup
-from tools.soloq.choices.kit_features import DEFAULT_DDRAGON_ROOT, load_kit_catalog
+from tools.serve.shared_entities import (
+    EMBED_DIM,
+    ENTITY_KINDS,
+    _batch_compatibility,
+    fit_entities,
+    lookup,
+)
+from tools.serve.validate_entities import token_losses
+from tools.soloq.choices.kit_features import (
+    DEFAULT_DDRAGON_ROOT,
+    compute_kit_item_compatibility,
+    load_kit_catalog,
+)
 
 
 def _cos(a: np.ndarray, b: np.ndarray) -> float:
@@ -552,6 +563,68 @@ class SharedEntitiesTests(unittest.TestCase):
         big_patches = np.full(big.shape[0], "16.23", dtype=object)
         big_tables = fit_entities(big, big_patches, self.ddragon, chunk_games=2048)
         self.assertEqual(big_tables["16.23"]["champion"].dtype, np.float32)
+
+    def test_batch_compatibility_exact_parity(self) -> None:
+        cids = sorted(self.catalog.champions)[:25]
+        iids = sorted(self.catalog.items)[:35]
+        c_raw = np.stack([self.catalog.champions[cid].vector for cid in cids], axis=0)
+        i_raw = np.stack([self.catalog.items[iid].vector for iid in iids], axis=0)
+        batch = _batch_compatibility(c_raw, i_raw)
+        self.assertEqual(batch.shape, (len(cids), len(iids), 22))
+        for ci, cid in enumerate(cids):
+            for ii, iid in enumerate(iids):
+                ref = compute_kit_item_compatibility(
+                    self.catalog.champions[cid], self.catalog.items[iid]
+                )
+                np.testing.assert_allclose(batch[ci, ii], ref, atol=1e-12, rtol=1e-12)
+
+    def test_cold_start_hidden_item_and_component_transfer_beats_popularity(
+        self,
+    ) -> None:
+        t = self.tables["16.23"]
+        c_tab, i_tab = t["champion"], t["item"]
+        seen_items = {int(x) for x in np.unique(self.loadouts[:, :, 12:18]) if x > 0}
+
+        # Unseen legendaries and components inherit archetype alignment via passives and recipe DAG.
+        # 3144 (Scout's Slingshot) builds into ADC AS/Crit items; 3145 (Hextech Alternator) into Mage burst.
+        self.assertNotIn(3144, seen_items)
+        self.assertNotIn(3145, seen_items)
+        slingshot = lookup(i_tab, 3144)
+        alternator = lookup(i_tab, 3145)
+        ldr_obs = lookup(i_tab, 3036)
+        zhonya_obs = lookup(i_tab, 3157)
+        self.assertGreater(_cos(slingshot, ldr_obs), _cos(slingshot, zhonya_obs) + 0.2)
+        self.assertGreater(_cos(alternator, zhonya_obs), _cos(alternator, ldr_obs) + 0.2)
+
+        # Unseen Infinity Edge (3031) vs Rabadon's Deathcap (3089) transfer improves token loss over popularity.
+        self.assertNotIn(3031, seen_items)
+        self.assertNotIn(3089, seen_items)
+        adc_id = self.catalog.champion_id_by_name["jinx"]
+        mage_id = self.catalog.champion_id_by_name["ahri"]
+        training_items = np.array([[3031], [3089]] * 50, dtype=np.int32)
+        held_items = np.array([[3031]] * 25 + [[3089]] * 25, dtype=np.int32)
+        held_champs = np.array([adc_id] * 25 + [mage_id] * 25, dtype=np.int32)
+        losses = token_losses(training_items, held_items, held_champs, c_tab, i_tab)
+        pop_loss, emb_loss, _ = losses.mean(axis=0)
+        self.assertLess(emb_loss, pop_loss - 0.15)
+
+    def test_npz_checkpoint_format_backwards_compatibility(self) -> None:
+        # Tables serialize cleanly with allow_pickle=False and preserve exact EMBED_DIM=12 contract.
+        t = self.tables["16.23"]
+        self.assertEqual(EMBED_DIM, 12)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "features.npz"
+            np.savez(path, **{f"16.23/{k}": v for k, v in t.items()})
+            with np.load(path, allow_pickle=False) as loaded:
+                for kind in ENTITY_KINDS:
+                    mat = loaded[f"16.23/{kind}"]
+                    self.assertEqual(mat.dtype, np.float32)
+                    self.assertEqual(mat.shape[1], 12)
+                    np.testing.assert_array_equal(mat[0], np.zeros(12, dtype=np.float32))
+                    np.testing.assert_array_equal(
+                        lookup(mat, np.array([0, -1, mat.shape[0] + 5])),
+                        np.zeros((3, 12), dtype=np.float32),
+                    )
 
 
 if __name__ == "__main__":
