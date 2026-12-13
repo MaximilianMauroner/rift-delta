@@ -22,6 +22,7 @@ from torch import nn
 from torch.nn import functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+from tools.serve.pregame_history import contrast, history_slice, role_fit
 from tools.serve.raw_hybrid import (
     calibrated_timeline,
     draft_features,
@@ -61,6 +62,19 @@ class Export(nn.Module):
         return out[:, :, 0], out[:, :, 5:]
 
 
+def champion_variance(design, outcomes):
+    """Estimate the prior variance from training-game score fluctuations.
+
+    At even odds the score covariance is the Fisher information plus
+    the contribution of the latent champion effects, v times its square.
+    """
+    score = design.T @ (outcomes - 0.5)
+    information = (design.T @ design).toarray() / 4
+    noise = information.trace()
+    signal = score @ score - noise
+    return max(1e-6, signal / max(1e-6, (information**2).sum()))
+
+
 def fit_pregame(games, fit):
     champs = games["loadouts"][:, :, 0]
     n = len(champs)
@@ -72,12 +86,24 @@ def fit_pregame(games, fit):
         shape=(n, int(champs.max()) + 1),
     )
     y = games["wins"]
+    extended = "pregame_extra" in games
+    extra = {}
+    variance = champion_variance(x[fit], y[fit]) if extended else 0.025
+    if extended:
+        from tools.soloq.draft.board_value import role_probabilities
+
+        roles = role_probabilities(champs[fit], x.shape[1])
+        x = sparse.hstack([x, role_fit(champs, roles)[:, None]], format="csr")
     model = LogisticRegression(
-        C=0.025, fit_intercept=False, max_iter=150, tol=1e-7
+        C=variance, fit_intercept=False, max_iter=150, tol=1e-7
     ).fit(x[fit], y[fit])
     champion = model.coef_[0]
     base = x[fit] @ champion
-    history = games["history"][fit]
+    if extended:
+        extra = {"roles": roles, "role_coef": champion[-1:].copy()}
+        champion = champion[:-1]
+    history = history_slice(games, fit)
+    penalty = 500 if extended else 40
     inferred = games.get("inferred_roles", False)
 
     def fit_adjustment(features, offset, target):
@@ -90,25 +116,29 @@ def fit_pregame(games, fit):
             residual = 1 / (1 + np.exp(-z)) - target
             return (
                 np.logaddexp(0, z) - target * z
-            ).sum() + 20 * w @ w, features.T @ residual + 40 * w
+            ).sum() + 0.5 * penalty * w @ w, features.T @ residual + penalty * w
 
         fit_result = minimize(
             loss, np.zeros(features.shape[1]), jac=True, method="L-BFGS-B"
         )
         return fit_result.x / scale
 
-    coef = fit_adjustment(history_contrast(history, inferred), base, y[fit])
+    def design(hist):
+        return contrast(hist) if extended else history_contrast(hist, inferred)
+
+    coef = fit_adjustment(design(history), base, y[fit])
     # Forecast both masks against the same champion offset. No coefficient can
     # profit from systematically treating an omitted team as low experience.
     one_side = []
     for side in (slice(0, 5), slice(5, 10)):
         masked = history.copy()
         masked[:, side] = 0
-        one_side.append(history_contrast(masked, inferred))
+        one_side.append(design(masked))
     partial_coef = fit_adjustment(
         np.vstack(one_side), np.tile(base, 2), np.tile(y[fit], 2)
     )
     return {
+        **extra,
         "champion": champion,
         "history": coef,
         "one_side": partial_coef,
@@ -119,13 +149,45 @@ def fit_pregame(games, fit):
 def scale_priors(params, games, early):
     from scipy.special import logit
 
-    p = pregame(params, games["loadouts"][early, :, 0], games["history"][early])
+    champs = games["loadouts"][early, :, 0]
+    history = history_slice(games, early)
+    target = games["wins"][early]
+    p = pregame(params, champs, history)
     z = logit(p.clip(1e-8, 1 - 1e-8))
     z[:, 1] -= z[:, 0]
-    scale = blend(z, games["wins"][early], np.ones(early.sum()))
-    params["champion"] *= scale[0]
-    params["history"] *= scale[1]
-    return scale.tolist()
+    if "role_coef" not in params:
+        scale = blend(z, target, np.ones(early.sum()))
+        params["champion"] *= scale[0]
+        params["history"] *= scale[1]
+        return scale.tolist()
+
+    # Calibrate the added evidence at a fixed empirical Bayes champion offset.
+    from scipy.optimize import minimize_scalar
+
+    def temperature(offset, delta, outcomes):
+        def objective(value):
+            score = offset + value * delta
+            return (np.logaddexp(0, score) - outcomes * score).sum() + 8 * (
+                value - 1
+            ) ** 2
+
+        return minimize_scalar(objective, bounds=(0, 4), method="bounded").x
+
+    masked = []
+    for side in (slice(0, 5), slice(5, 10)):
+        partial = history.copy()
+        partial[:, side] = 0
+        pred = pregame(params, champs, partial)
+        masked.append(logit(pred[:, 1].clip(1e-8, 1 - 1e-8)) - z[:, 0])
+    single = temperature(
+        np.tile(z[:, 0], 2), np.concatenate(masked), np.tile(target, 2)
+    )
+    params["one_side"] *= single
+    known = (history[:, :, 0] > 0) | (history[:, :, 17] > 0)
+    both = known[:, :5].any(1) & known[:, 5:].any(1)
+    scale = temperature(z[both, 0], z[both, 1], target[both])
+    params["history"] *= scale
+    return [1.0, float(scale), float(single)]
 
 
 def predict_group(model, tree, state, context, offsets, y, group):
@@ -159,7 +221,7 @@ def risk_metrics(model, state, context, offsets, ids):
     }
 
 
-def inputs(root, games, tables, patches):
+def inputs(root, games, tables, patches, pressure_dir=None):
     raw = np.load(root / "frames.npy", mmap_mode="r")
     counts = games["counts"]
     offsets = np.r_[0, counts.cumsum()]
@@ -182,6 +244,10 @@ def inputs(root, games, tables, patches):
                 tables[patches[i]]["item"], events, counts[i]
             )
     state = state_features(raw, items)
+    if pressure_dir:
+        from tools.serve.trajectory import load_pressure
+
+        state = np.column_stack([state, load_pressure(root, pressure_dir)])
     return state, context, offsets
 
 
@@ -201,6 +267,12 @@ def competing_risks(x):
     groups = torch.stack(
         [delta[:, :, 0], delta[:, :, 1:6].sum(-1), delta[:, :, 6:].sum(-1)], -1
     )
+    # Elder is tracked as a timed buff, separately from elemental dragons.
+    # Only the onset is a monster kill. Expiry never credits the other team.
+    if x.shape[-1] > 60:
+        elder = x[:, :, 60]
+        gained = (elder[:, 1:] != 0) & (elder[:, 1:] != elder[:, :-1])
+        groups[:, :, 1] += elder[:, 1:] * gained
     count = (groups != 0).sum(-1)
     label = 1 + groups.abs().argmax(-1) * 2 + (groups.sum(-1) < 0).long()
     return torch.where(count == 1, label, torch.where(count > 1, 7, 0))
@@ -232,7 +304,7 @@ def train(state, context, offsets, fit, y, epochs):
             logits = result[:, :, 0]
             m = torch.from_numpy(mask)
             target = torch.from_numpy(y[group])[:, None].expand_as(logits).clone()
-            if logits.shape[1] > 3:
+            if epoch > 0 and logits.shape[1] > 3:
                 target[:, :-3] = torch.where(
                     m[:, 3:],
                     0.8 * target[:, :-3] + 0.2 * logits[:, 3:].detach().sigmoid(),
@@ -441,12 +513,21 @@ def export(
             },
         )
         keep = (games["history"][:, :, 0] > 0) | (games["history"][:, :, -1] > 0)
+        history_width = 18
+        if "pregame_extra" in games:
+            history_width += games["pregame_extra"].shape[2]
         prior = np.empty(
             keep.sum(),
-            dtype=[("key", "S16"), ("history", "f4", 18), ("champion", "i4")],
+            dtype=[
+                ("key", "S16"),
+                ("history", "f4", history_width),
+                ("champion", "i4"),
+            ],
         )
         prior["key"] = games["keys"][keep]
-        prior["history"] = games["history"][keep]
+        prior["history"][:, :18] = games["history"][keep]
+        if history_width > 18:
+            prior["history"][:, 18:] = games["pregame_extra"][keep]
         prior["champion"] = games["loadouts"][:, :, 0][keep]
         np.save(stage / "prior.npy", prior[prior["key"].argsort()])
         manifest = {
@@ -498,9 +579,20 @@ def main():
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--epochs", type=int, default=2)
     parser.add_argument("--oof", type=Path)
+    parser.add_argument("--pressure", type=Path)
     parser.add_argument("--split", nargs=2, type=float, default=(0.96, 0.98))
     args = parser.parse_args()
     root = args.root
+    if args.oof:
+        from tools.serve.review_alignment import file_hash, validate_forecasts
+
+        corpus = validate_forecasts(root, args.oof, stage="oof.npy")
+        study = json.loads(args.oof.with_name("adjusted.json").read_bytes())
+        pressure_hash = (
+            file_hash(args.pressure / "pressure.npy") if args.pressure else None
+        )
+        if study.get("pressureHash") != pressure_hash:
+            raise ValueError("Pressure features do not match the forward study")
     torch.set_num_threads(args.threads)
     torch.manual_seed(42)
     ready = orjson.loads((root / "ready.json").read_bytes())
@@ -533,12 +625,16 @@ def main():
         "timelines": dict(Counter(games["region"][counts > 0].tolist())),
         "patches": dict(Counter(patches.tolist())),
     }
+    if args.oof:
+        report.update(
+            corpus=corpus, forward=study["predictions"], pressureHash=pressure_hash
+        )
     print(report, flush=True)
     params = fit_pregame(games, fit)
     pivot = np.median(starts[tune])
     early_games = tune & (ends < pivot)
     report["priorScale"] = scale_priors(params, games, early_games)
-    p = pregame(params, games["loadouts"][held, :, 0], games["history"][held])
+    p = pregame(params, games["loadouts"][held, :, 0], history_slice(games, held))
     complete = (games["history"][held, :, 0] > 0).all(axis=1)
     if complete.any():
         report["fullHistory"] = metrics(
@@ -560,7 +656,8 @@ def main():
         for patch in tables
     }
     print("entities", time.ctime(), flush=True)
-    state, context, offsets = inputs(root, games, tables, patches)
+    params["pressure_in_state"] = args.pressure is not None
+    state, context, offsets = inputs(root, games, tables, patches, args.pressure)
     print("training", time.ctime(), flush=True)
     model = train(state, context, offsets, fit, y, args.epochs)
     torch.save(model.state_dict(), root / "review-net.pt")
@@ -595,6 +692,22 @@ def main():
     report["blend"] = metrics(1 / (1 + np.exp(-(z @ beta))), actual, w)
     report["calibrated"] = metrics(prob, actual, w)
     prob[minutes == 0] = np.repeat(p[:, 1], counts[held])[minutes == 0]
+    if args.oof:
+        from tools.serve import trajectory
+
+        raw, extra, original, x = trajectory.training_inputs(
+            root, args.oof.parent, args.pressure
+        )
+        coef = trajectory.fit(x, raw[:, 0], original, counts, y, fit)
+        params["trajectory"] = coef
+        params["use_pressure"] = extra is not None
+        mask = np.repeat(held, counts)
+        features = trajectory.design(
+            raw[mask], extra[mask] if extra is not None else None, prob, counts[held]
+        )
+        prob = trajectory.adjust(prob, minutes, features, coef)
+        report["trajectory"] = "pressure" if args.pressure else "trend"
+        del x, features
     report["served"] = metrics(prob, actual, w)
     report["byMinute"] = {}
     for lo, hi in ((0, 10), (10, 20), (20, 30), (30, 40), (40, 999)):

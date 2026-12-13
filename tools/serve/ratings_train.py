@@ -239,6 +239,9 @@ def validate(root, review, adapter, indices, ranks):
 
 
 def train(root, models, out, oof, history=None):
+    from .review_alignment import file_hash, validate_forecasts
+
+    corpus = validate_forecasts(root, oof)
     evaluation = json.loads((models / "review-evaluation.json").read_bytes())
     x = np.load(root / "ratings.npy", mmap_mode="r")
     with np.load(root / "games.npz") as data:
@@ -280,6 +283,8 @@ def train(root, models, out, oof, history=None):
     (out / "inference.json").write_text(json.dumps({"rating": meta}, indent=2))
     report = {
         "worldModel": world_meta["sha256"],
+        "corpus": corpus,
+        "forecasts": file_hash(oof),
         "games": int(eligible.sum()),
         "metricRows": int(eligible.sum() * 10),
         "fitGames": int(train.sum()),

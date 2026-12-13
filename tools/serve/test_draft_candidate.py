@@ -1,13 +1,23 @@
+import itertools
 import json
 import pickle
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
 from tools.serve import schemas
+from tools.serve.draft_actions import action_stability
 from tools.serve.draft_candidate import DraftCandidate, PickPolicy, hover_scenarios
 from tools.serve.draft_train import evaluate_value, forward_splits
-from tools.soloq.draft.board_value import BoardValue, masked, reveal_order
+from tools.soloq.draft.board_value import (
+    BoardValue,
+    kit_prior,
+    masked,
+    reveal_order,
+    role_log_fit,
+    role_probabilities,
+)
 
 
 class DraftCandidateTests(unittest.TestCase):
@@ -32,6 +42,98 @@ class DraftCandidateTests(unittest.TestCase):
             np.tile(np.arange(10), (256, 1)),
         )
         cls.adapter = DraftCandidate(cls.model, cls.policy, cls.x[:256], cls.y[:256])
+
+    def test_historical_lane_effects_keep_baseline_and_board_symmetry(self):
+        model = pickle.loads(pickle.dumps(self.model))
+        board = self.x[:12]
+        baseline = model.score(board)
+        gold = np.random.default_rng(42).uniform(2000, 6000, board.shape)
+        model.fit_lanes(board, gold, board, gold)
+        logits, additive, interactions = model.score(board)
+        np.testing.assert_array_equal(additive, baseline[1])
+        self.assertFalse(np.allclose(interactions, baseline[2]))
+        np.testing.assert_allclose(model.lane_matchup, -model.lane_matchup.T)
+        np.testing.assert_allclose(
+            logits, -model.score(np.roll(board, 5, axis=1))[0], atol=1e-10
+        )
+        np.testing.assert_allclose(
+            logits, model.score(board[:, [2, 0, 1, 3, 4, 9, 7, 5, 6, 8]])[0], atol=1e-10
+        )
+        model.fit_lanes(board[:0], gold[:0], board[:0], gold[:0])
+        np.testing.assert_allclose(model.score(board)[0], baseline[0])
+
+    def test_probe_intervals_preserve_pairing_and_flag_constant_scores(self):
+        x = np.arange(64) / 100
+        report = action_stability(np.stack([x, -2 * x]))
+        self.assertAlmostEqual(report["splitCorrelation"], -1)
+        np.testing.assert_allclose(report["probeCorrelationCI95"], [-1, -1])
+        constant = action_stability(np.zeros((2, 64)))
+        self.assertIsNone(constant["splitCorrelation"])
+        self.assertIsNone(constant["probeCorrelationCI95"])
+
+    def test_kit_prior_transfers_to_unseen_champions_with_matching_traits(self):
+        catalog = SimpleNamespace(
+            champions={
+                i: SimpleNamespace(features={"tag_tank": float(i < 8 or i == 26)})
+                for i in range(1, 27)
+            }
+        )
+        prior = kit_prior(
+            catalog, np.arange(1, 28), self.x, 4 * (self.y.astype(float) - 0.5)
+        )
+        self.assertGreater(prior[26], prior[10])
+        self.assertEqual(prior[1], prior[26])
+        self.assertEqual(prior[0], 0)
+        self.assertEqual(prior[27], 0)
+
+    def test_role_fit_marginalizes_hidden_slots_and_unknown_champions(self):
+        table = role_probabilities(self.x[:256], 26)
+        np.testing.assert_allclose(table.sum(1), 1)
+        np.testing.assert_allclose(table[0], 0.2)
+        boards = np.array(
+            [
+                [1, 0, 3, 0, 0, 8, 0, 3, 4, 0],
+                [0, 0, 0, 0, 0, 4, 3, 5, 6, 8],
+                [1, -1, 3, 99, 0, 8, 0, 3, 4, 0],
+            ]
+        )
+        actual = np.exp(role_log_fit(boards, table))
+        for team, probability in zip(
+            boards.reshape(-1, 5), actual.ravel(), strict=True
+        ):
+            ids = team[(team > 0) & (team < len(table))]
+            expected = sum(
+                np.prod([table[c, role] for c, role in zip(ids, roles, strict=True)])
+                for roles in itertools.permutations(range(5), len(ids))
+            )
+            self.assertAlmostEqual(probability, expected)
+
+    def test_role_penalty_uses_training_only_and_preserves_additive_baseline(self):
+        model = pickle.loads(pickle.dumps(self.model))
+        for champion in range(1, 26):
+            counts = (self.x[:256].reshape(-1, 5) == champion).sum(axis=0)
+            np.testing.assert_allclose(
+                model.role_table[model.indices[champion]],
+                (counts + 0.5) / (counts.sum() + 2.5),
+            )
+        boards = self.x[-32:]
+        logits, additive, pairs = model.score(boards)
+        penalty = model.role_penalty(boards)
+        del model.role_table
+        legacy, before, previous_pairs = model.score(boards)
+        np.testing.assert_allclose(logits, legacy + penalty[:, 0] - penalty[:, 1])
+        np.testing.assert_array_equal(additive, before)
+        np.testing.assert_array_equal(pairs, previous_pairs)
+        targets = 4 * (self.y[:256].astype(float) - 0.5)
+
+        def strength(champion):
+            present = self.x[:256] == champion
+            side = present[:, :5].sum(1) - present[:, 5:].sum(1)
+            return (side @ targets) / (present.sum() + 2000)
+
+        np.testing.assert_allclose(
+            additive, model.side_difference(np.vectorize(strength)(boards))
+        )
 
     def test_purge_crossing_games_and_keep_five_disjoint_test_windows(self):
         creation = np.arange(1000)

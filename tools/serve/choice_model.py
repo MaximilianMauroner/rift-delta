@@ -13,6 +13,7 @@ from tools.soloq.choices.evidence import contrast
 from tools.soloq.choices.kit_features import load_kit_catalog
 
 from .choice_extract import DECISIONS, SLOTS, VISITS
+from .choice_prior import fit_prior, prediction
 from .schemas import ROLES
 
 ROW = np.dtype(
@@ -131,6 +132,9 @@ def catalog_metadata(ddragon, patches):
 
 
 def fit(root, extracted, ddragon, out, oof):
+    from .review_alignment import validate_forecasts
+
+    corpus = validate_forecasts(root, oof)
     if (extracted / "corpus.sha256").read_text() != digest(root / "index.json"):
         raise ValueError("Re-extract purchases for this corpus")
     games = dict(np.load(root / "games.npz"))
@@ -165,6 +169,8 @@ def fit(root, extracted, ddragon, out, oof):
 
     report = validate(rows, games, train, catalog, patches)
     ordered = np.load(out / "rows.npy", mmap_mode="r")
+    report["corpus"] = corpus
+    report["forecasts"] = digest(oof)
     report["shop"] = shop_support(ordered, paired, catalog, patches)
     report["coverage"] = {
         "games": int(train.sum()),
@@ -184,6 +190,7 @@ def fit(root, extracted, ddragon, out, oof):
         "catalog": catalog,
         "files": files,
         "styles": rune_styles(root, train),
+        "choicePriors": fit_prior(rows, train),
     }
     (out / "manifest.json").write_text(json.dumps(manifest, allow_nan=False))
     print("Choice checkpoint", int(train.sum()), "games", len(visits), "fountain visits")
@@ -229,7 +236,7 @@ def composition(rows, data, resolve):
     return mass, covars
 
 
-def compare(rows, choices, mass, controls, slot=None, ahead=None, limit=5):
+def compare(rows, choices, mass, controls, slot=None, ahead=None, limit=5, offsets=None):
     """Rank supported alternatives against the most frequent complete observation."""
     if choices.ndim == 1:
         choices = choices[:, None]
@@ -272,7 +279,15 @@ def compare(rows, choices, mass, controls, slot=None, ahead=None, limit=5):
             rows["player"][valid][pair],
             mass[valid][pair],
             len(order) - 1,
+            likelihood=offsets is not None,
         )
+        if offsets is not None and result["adjustedPp"] is not None:
+            estimate = prediction(result, opts[ref], opts[alt], offsets)
+            result["forecastPp"] = round(float(estimate), 4)
+            del result["estimatePp"], result["variancePp2"]
+            # The prior can veto an unsupported direction, never confer a tier.
+            if estimate * result["adjustedPp"] <= 0:
+                result["confidenceTier"] = "Descriptive"
         if slot is not None and result["adjustedPp"] is not None:
             # Remove the explicit timing covariate only. C2 still sees the clock.
             no_minute = contrast(
@@ -285,8 +300,9 @@ def compare(rows, choices, mass, controls, slot=None, ahead=None, limit=5):
             )
             result["withoutPurchaseMinutePp"] = no_minute["adjustedPp"]
         candidates.append({"option": opts[alt].tolist(), **result})
-        if result["confidenceTier"] in ("Lean", "Strong") and result["adjustedPp"] > score:
-            best, score = alt, result["adjustedPp"]
+        forecast = result.get("forecastPp", result["adjustedPp"])
+        if result["confidenceTier"] in ("Lean", "Strong") and forecast > score:
+            best, score = alt, forecast
     return {
         "mostPlayed": opts[ref].tolist(),
         "modelBest": opts[best].tolist(),
@@ -526,6 +542,7 @@ class ChoiceModel:
         popular = {}
         reasons = {}
         approved = self.validation["eligible"]
+        priors = self.manifest.get("choicePriors", {}).get(str(patches.index(patch)))
 
         def decision(label, values, slot=None, subset=None):
             mask = subset if subset is not None else np.ones(len(rows), dtype=bool)
@@ -536,6 +553,7 @@ class ChoiceModel:
                 [c[mask] for c in controls],
                 slot,
                 ahead,
+                offsets=priors.get(label, {}) if priors is not None else None,
             )
             if not study:
                 return None

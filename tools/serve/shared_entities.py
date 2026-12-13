@@ -8,18 +8,18 @@ kernel ridge projection and hierarchical patch adaptation.
 
 from __future__ import annotations
 
+import json
+import re
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
-import json
 from pathlib import Path
-import re
 from typing import Any
 
 import numpy as np
-from scipy.optimize import minimize
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
+from scipy.optimize import minimize
 from scipy.special import log_softmax
 
 from tools.soloq.choices.kit_features import (
@@ -685,14 +685,14 @@ def _extract_extra_champ_features(patch_dir: Path) -> dict[int, np.ndarray]:
         n_passive_spells = 0
         n_toggle_or_ammo = 0
         n_high_maxrank = 0
-        for sp, txt in zip(spells[:3], sp_txts[:3]):
-            cds = [float(x) for x in (sp.get("cooldown") or []) if float(x) > 0.0]
-            costs = [float(x) for x in (sp.get("cost") or []) if float(x) >= 0.0]
-            rngs = [float(x) for x in (sp.get("range") or []) if float(x) > 0.0]
-            maxammo = str(sp.get("maxammo", "-1"))
+        for spell, txt in zip(spells[:3], sp_txts[:3]):
+            cds = [float(x) for x in (spell.get("cooldown") or []) if float(x) > 0.0]
+            costs = [float(x) for x in (spell.get("cost") or []) if float(x) >= 0.0]
+            rngs = [float(x) for x in (spell.get("range") or []) if float(x) > 0.0]
+            maxammo = str(spell.get("maxammo", "-1"))
             is_toggle = ("<toggle>" in txt) or ("toggle" in txt)
             is_ammo = maxammo not in ("-1", "0", "1", "")
-            if int(sp.get("maxrank", 5)) >= 6:
+            if int(spell.get("maxrank", 5)) >= 6:
                 n_high_maxrank += 1
             if not cds:
                 n_passive_spells += 1

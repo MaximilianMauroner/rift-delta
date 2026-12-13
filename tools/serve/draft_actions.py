@@ -6,10 +6,11 @@ from pathlib import Path
 
 import numpy as np
 
+from tools.soloq.choices.kit_features import load_kit_catalog
 from tools.soloq.draft.board_value import BoardValue
 
 from .draft_candidate import PickPolicy
-from .draft_train import corpus, split_times
+from .draft_train import corpus, fit_lanes, split_times
 from .shared_entities import fit_entities
 
 
@@ -43,6 +44,31 @@ def action_probe(model, policy, board, bans, role):
     }
 
 
+def action_stability(values):
+    """Resample the same probe indices in both fits, conditional on those fits."""
+    result = {
+        "meanPp": float(values.mean() * 100),
+        "splitCorrelation": None,
+        "probeCorrelationCI95": None,
+    }
+    if not np.all(values.std(1) > 0):
+        return result
+    result["splitCorrelation"] = float(np.corrcoef(values)[0, 1])
+    n = values.shape[1]
+    samples = np.random.default_rng(42).integers(n, size=(2000, n))
+    a, b = values[:, samples]
+    a -= a.mean(1, keepdims=True)
+    b -= b.mean(1, keepdims=True)
+    norm = np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1)
+    valid = norm > 0
+    if valid.mean() >= 0.975:
+        correlations = (a * b).sum(1)[valid] / norm[valid]
+        result["probeCorrelationCI95"] = np.quantile(
+            correlations, [0.025, 0.975]
+        ).tolist()
+    return result
+
+
 def evaluate(root, ddragon, out, probes=256):
     creation, end, patches, wins, bans, ranks, loadouts, _ = corpus(root)
     out.mkdir(exist_ok=True, parents=True)
@@ -60,10 +86,16 @@ def evaluate(root, ddragon, out, probes=256):
     ):
         indices.sort()
         tables = fit_entities(loadouts[indices], patches[indices], ddragon)
+        patch = patches[indices[-1]]
         model = BoardValue(
-            x[indices], wins[indices], tables[patches[indices[-1]]]["champion"], {}
+            x[indices],
+            wins[indices],
+            tables[patch]["champion"],
+            {},
+            load_kit_catalog(ddragon, patch),
         )
         model.calibrate(x[val], wins[val])
+        fit_lanes(model, root, x, indices)
         policy = PickPolicy(x[indices], patches[indices], ranks[indices])
         rows = []
         for j, k in enumerate(test):
@@ -92,12 +124,7 @@ def evaluate(root, ddragon, out, probes=256):
         }
     for key in ("risk", "swap"):
         values = np.array([[r[key] for r in rows] for rows in results])
-        report[key] = {
-            "meanPp": float(values.mean() * 100),
-            "splitCorrelation": float(np.corrcoef(values)[0, 1])
-            if np.all(values.std(1) > 0)
-            else None,
-        }
+        report[key] = action_stability(values)
     (out / "draft-actions.json").write_text(
         json.dumps(report, indent=2, allow_nan=False)
     )

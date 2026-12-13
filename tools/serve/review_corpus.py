@@ -2,6 +2,7 @@
 
 import argparse
 import gzip
+import hashlib
 import heapq
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -10,12 +11,15 @@ import numpy as np
 import orjson
 import pyarrow.parquet as pq
 
+from tools.soloq.rating.engine import METRIC_NAMES
 from tools.soloq.world_model import (
     PlayerKalmanTracker,
     _parse_timestamp_ms,
     rank_to_mmr,
 )
 
+from .map_state import FIELDS
+from .pregame_history import prior_evidence
 from .review_features import WIDTH
 
 HISTORY = (
@@ -190,6 +194,7 @@ def assemble(root, data):
     ids = [None] * n
     loadouts = np.zeros((n, 10, 18), np.int32)
     perf = np.zeros((n, 10, 4), np.float32)
+    ratings = np.zeros((n, 10, 2 + len(METRIC_NAMES)), np.float32)
     wins = np.zeros(n, np.float32)
     counts = np.zeros(n, np.int64)
     bans = np.zeros((n, 2, 5), np.int32)
@@ -205,6 +210,10 @@ def assemble(root, data):
         perf[i] /= max(1, r["duration"] / 60)
         wins[i] = r["win"]
         counts[i] = len(r["minutes"])
+        if counts[i]:
+            ratings[i] = np.frombuffer(r["ratingMetrics"], np.float32).reshape(
+                ratings.shape[1:]
+            )
         for side, team in enumerate(orjson.loads(r["bans"])):
             bans[i, side, : len(team)] = np.maximum(team, 0)
     print("history", n, counts.sum(), flush=True)
@@ -229,8 +238,25 @@ def assemble(root, data):
         key: np.asarray([row[key] for row in rows])
         for key in ("creation", "end", "region", "patch", "match_id")
     }
+    player_index = {}
+    players = np.array(
+        [
+            [player_index.setdefault(pid, len(player_index)) for pid in team]
+            for team in ids
+        ]
+    )
+    pregame_extra = prior_evidence(
+        players,
+        loadouts[:, :, 0],
+        metadata["creation"],
+        metadata["end"],
+        perf,
+        wins,
+        ratings,
+    )
     np.savez(
         root / "games.npz",
+        pregame_extra=pregame_extra,
         keys=keys,
         inferred_roles=True,
         loadouts=loadouts[:, :, :12],
@@ -254,18 +280,31 @@ def assemble(root, data):
         dtype=np.float32,
         shape=(int(offsets[-1]), 10),
     )
+    pressure = np.lib.format.open_memmap(
+        root / "pressure.npy",
+        mode="w+",
+        dtype=np.float32,
+        shape=(int(offsets[-1]), len(FIELDS)),
+    )
     with (root / "changes.jsonl").open("wb") as file:
         for i, r in batches(root, rows):
             if counts[i]:
                 gold[offsets[i] : offsets[i + 1]] = np.frombuffer(
                     r["gold"], np.float32
                 ).reshape(-1, 10)
+                pressure[offsets[i] : offsets[i + 1]] = np.frombuffer(
+                    r["pressure"], np.float32
+                ).reshape(-1, len(FIELDS))
                 block = x[offsets[i] : offsets[i + 1]]
                 block[:, 0] = r["minutes"]
                 block[:, 1:] = np.frombuffer(r["frames"], np.float32).reshape(-1, WIDTH)
                 file.write(b"[" + str(i).encode() + b"," + r["changes"] + b"]\n")
     x.flush()
     gold.flush()
+    pressure.flush()
+    (root / "pressure.sha256").write_text(
+        hashlib.sha256((root / "index.json").read_bytes()).hexdigest()
+    )
     (root / "coverage.json").write_bytes(
         orjson.dumps(
             {

@@ -25,7 +25,24 @@ class ForwardTests(unittest.TestCase):
         self.assertEqual(used.max(), 1)
         self.assertEqual(used[0], 0)
 
+    def test_champion_prior_shrinks_noise_and_is_side_symmetric(self):
+        from scipy import sparse
+        from train_review import champion_variance
+
+        design = sparse.csr_matrix(np.tile([1.0, -1.0], (100, 1)))
+        balanced = np.tile([0, 1], 50)
+        wins = np.ones(100)
+        noise = champion_variance(design, balanced)
+        signal = champion_variance(design, wins)
+        self.assertGreater(signal, noise)
+        self.assertGreater(noise, 0)
+        self.assertEqual(champion_variance(-design, 1 - wins), signal)
+
     def test_risk_censoring_symmetry_and_prefix(self):
+        elder = torch.zeros((1, 4, 76))
+        elder[0, 1:3, 60] = 1
+        self.assertEqual(competing_risks(elder).tolist(), [[3, 0, 0]])
+        self.assertEqual(competing_risks(-elder).tolist(), [[4, 0, 0]])
         x = torch.zeros((1, 5, 40))
         x[:, 1:, 31] = 1
         x[:, 2:, 32] = -1

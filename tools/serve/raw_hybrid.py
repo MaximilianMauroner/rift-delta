@@ -5,6 +5,7 @@ from hashlib import sha256
 
 import numpy as np
 
+from .pregame_history import reset_pick_history
 from .review_features import DAMAGE, ECON, STATS, loadout, roster, timeline_features
 from .shared_entities import lookup
 
@@ -93,10 +94,21 @@ def player_key(mid, creation, puuid):
 def pregame(params, champions, hist):
     base = params["champion"][champions]
     champ = difference(base)
-    contrast = history_contrast(hist, params.get("inferred_roles", False))
+    if "role_coef" in params:
+        from .pregame_history import contrast as pregame_contrast
+        from .pregame_history import role_fit
+
+        champ += params["role_coef"] * role_fit(champions, params["roles"])
+        contrast = pregame_contrast(hist)
+        if hist.shape[-1] == 18:
+            # Base-only callers have no archive-derived performance evidence.
+            missing = len(params["history"]) - contrast.shape[1]
+            contrast = np.pad(contrast, ((0, 0), (0, missing)))
+    else:
+        contrast = history_contrast(hist, params.get("inferred_roles", False))
     adjustment = contrast @ params["history"]
     if "one_side" in params:
-        known = (hist[:, :, 0] > 0) | (hist[:, :, -1] > 0)
+        known = (hist[:, :, 0] > 0) | (hist[:, :, 17] > 0)
         unilateral = known[:, :5].any(1) ^ known[:, 5:].any(1)
         adjustment[unilateral] = contrast[unilateral] @ params["one_side"]
     adjusted = champ + adjustment
@@ -176,11 +188,11 @@ class RawHybrid:
                     transferred[name, role] = float(table[cid] @ weights)
         return transferred
 
-    def histories(self, record, players):
+    def histories(self, record, players, *, extended=False):
         info = record["match"].get("info", record["match"])
         start = info.get("gameCreation", 0)
         mid = record["match"].get("metadata", {}).get("matchId")
-        hist = np.zeros((10, 18), np.float32)
+        hist = np.zeros((10, self.prior["history"].shape[1]), np.float32)
         ids = [p.get("puuid") for p in players]
         for i, p in enumerate(players):
             if mid and ids[i]:
@@ -192,17 +204,18 @@ class RawHybrid:
                 ):
                     hist[i] = self.prior["history"][idx]
                     if self.prior["champion"][idx] != p.get("championId"):
-                        hist[i, 2:6] = 0
+                        reset_pick_history(hist[i])
             stats = p.get("history", {})
             if stats.get("games"):
                 n = stats["games"]
                 hist[i, 0:2] = [np.log1p(n), (stats["wins"] - 0.5 * n) / (n + 20)]
         if record.get("lobbyRanks"):
             from tools.soloq.world_model import extract_causal_lobby_ranks
+
             mmr, seen = extract_causal_lobby_ranks(record["lobbyRanks"], ids, start)
-            hist[seen, -2] = (mmr[seen] - 2000) / 1000
-            hist[seen, -1] = 1
-        return hist
+            hist[seen, 16] = (mmr[seen] - 2000) / 1000
+            hist[seen, 17] = 1
+        return hist if extended else hist[:, :18]
 
     def predict(self, record):
         info = record["match"].get("info", record["match"])
@@ -217,7 +230,7 @@ class RawHybrid:
             for name in ("champion", "item", "rune", "spell")
         }
         frames = record["timeline"].get("info", record["timeline"])["frames"]
-        hist = self.histories(record, players)
+        hist = self.histories(record, players, extended=True)
         from .schemas import check
 
         names = self.manifest["names"][patch]
@@ -234,8 +247,10 @@ class RawHybrid:
             if team.get("teamId") in (100, 200):
                 ids = [max(0, b["championId"]) for b in team.get("bans", [])[:5]]
                 bans[0, team["teamId"] // 100 - 1, : len(ids)] = ids
-        supplied = bool(record.get("lobbyRanks")) or any(p.get("history") for p in players)
-        features = timeline_history(hist, self.params, supplied)
+        supplied = bool(record.get("lobbyRanks")) or any(
+            p.get("history") for p in players
+        )
+        features = timeline_history(hist[:, :18], self.params, supplied)
         context = np.column_stack([draft_features(tables, lineup, bans), features])
         champions = lineup[:, :, 0]
         champs, prior = pregame(
@@ -251,6 +266,13 @@ class RawHybrid:
             np.column_stack([minutes, raw]),
             item_features(tables["item"], changes, len(raw)),
         )
+        extra = None
+        if self.params.get("pressure_in_state") or self.params.get("use_pressure"):
+            from .map_state import pressure
+
+            extra = pressure(players, frames)
+        if self.params.get("pressure_in_state"):
+            state = np.column_stack([state, extra])
         x = np.column_stack(
             [state, np.broadcast_to(context, (len(raw), context.shape[1]))]
         ).astype(np.float32)
@@ -259,6 +281,15 @@ class RawHybrid:
         prob = calibrated_timeline(logits, minutes, self.manifest["knots"])
         if minutes[0] == 0:
             prob[0] = prior
+
+        if "trajectory" in self.params:
+            from . import trajectory
+
+            coef = self.params["trajectory"]
+            features = trajectory.design(
+                np.column_stack([minutes, raw]), extra, prob, np.array([len(raw)])
+            )
+            prob = trajectory.adjust(prob, minutes, features, coef)
 
         def curve(values):
             return [
@@ -299,6 +330,6 @@ class RawHybrid:
             "missingHistory": [
                 p["participantId"]
                 for p, h in zip(players, hist, strict=True)
-                if not h[0] and not h[-1]
+                if not h[0] and not h[17]
             ],
         }

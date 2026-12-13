@@ -15,6 +15,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from .archive_index import read
+from .map_state import pressure
 from .review_features import loadout, roster, timeline_features
 
 
@@ -55,6 +56,7 @@ def pack(task, ddragon=None):
                 "mid": mid,
                 "win": bool(players[0]["win"]),
                 "frames": x.tobytes(),
+                "pressure": pressure(players, frames[:-1]).tobytes(),
                 "duration": info["gameDuration"],
                 "ratingMetrics": player_metrics(rec, players).tobytes()
                 if frames
@@ -122,6 +124,7 @@ def prepare(root, workers, ddragon=None):
     version = sha256(
         Path(__file__).read_bytes()
         + Path(__file__).with_name("review_features.py").read_bytes()
+        + Path(__file__).with_name("map_state.py").read_bytes()
         + Path(__file__).with_name("ratings_corpus.py").read_bytes()
         + (Path(__file__).parents[1] / "soloq/rating/engine.py").read_bytes()
     ).digest()

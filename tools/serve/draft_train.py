@@ -154,6 +154,22 @@ def personal_diagnostic(model, boards, experience, wins, prior):
     }
 
 
+def fit_lanes(model, root, boards, train):
+    """Match earlier snapshots to the same roster slots as the training boards."""
+    with np.load(root / "games.npz") as games:
+        counts = games["counts"]
+    offsets = counts.cumsum() - counts
+    gold = np.load(root / "player-gold.npy", mmap_mode="r")
+    if gold.shape != (counts.sum(), 10):
+        raise ValueError("Mismatched gold and draft rows")
+
+    def snapshot(frame):
+        eligible = train[counts[train] > frame]
+        return boards[eligible], gold[offsets[eligible] + frame]
+
+    model.fit_lanes(*snapshot(12), *snapshot(16))
+
+
 def fit(root, ddragon, out):
     out.mkdir(exist_ok=True, parents=True)
     times, end, patches, y, bans, ranks, loadouts, experience = corpus(root)
@@ -164,9 +180,12 @@ def fit(root, ddragon, out):
         patch = patches[train[-1]]
         catalog = load_kit_catalog(ddragon, patch=patch)
         names = {str(c): v.name for c, v in catalog.champions.items()}
-        model = BoardValue(x[train], y[train], tables[patch]["champion"], names)
+        model = BoardValue(
+            x[train], y[train], tables[patch]["champion"], names, catalog
+        )
         del tables
         model.calibrate(x[tune], y[tune])
+        fit_lanes(model, root, x, train)
         model.fit_mastery(experience[train], y[train])
         policy = PickPolicy(x[train], patches[train], ranks[train])
         result = {

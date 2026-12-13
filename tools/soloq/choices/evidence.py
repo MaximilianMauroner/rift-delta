@@ -27,7 +27,7 @@ def _cluster_stats(weights, cluster):
     return float(sums.sum() ** 2 / max(1e-9, sums @ sums)), int((sums > 0).sum())
 
 
-def contrast(action, outcome, baseline, covariates, player, mass, comparisons=1):
+def contrast(action, outcome, baseline, covariates, player, mass, comparisons=1, *, likelihood=False):
     """Augment overlap weighting with arm-specific regressions of forecast residuals.
 
     The first covariate is the predecision lead. Rows must be chronologically sorted.
@@ -92,6 +92,8 @@ def contrast(action, outcome, baseline, covariates, player, mass, comparisons=1)
     # Two independent 0.14-logit cell priors, projected to the probability scale.
     prior_var = 2 * (0.14 * 0.25) ** 2
     variance = max((influence @ influence) / target.sum() ** 2, 0.05 / eff)
+    if likelihood:
+        result.update(estimatePp=float(observed * 100), variancePp2=float(variance * 10000))
     shrink = prior_var / (prior_var + variance)
     change = observed * shrink
     se = float(np.sqrt(variance * shrink))

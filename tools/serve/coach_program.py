@@ -98,7 +98,23 @@ def evidence(forward, draft, actions, choices, ratings):
     held = ratings["held"]
     return {
         "chronology": len(folds) == 5
-        and all(f["trainEnd"] < f["testStart"] for f in folds),
+        and all(
+            {
+                "trainEnd",
+                "tuneStart",
+                "tuneEnd",
+                "calibrationStart",
+                "calibrationEnd",
+                "testStart",
+            }.issubset(f)
+            and f["trainEnd"]
+            < f["tuneStart"]
+            <= f["tuneEnd"]
+            < f["calibrationStart"]
+            <= f["calibrationEnd"]
+            < f["testStart"]
+            for f in folds
+        ),
         "timeline": forward["timeline"]["loss"] < 0.476,
         "calibration": forward["timeline"]["ece"] < 0.006,
         "history": forward["history"]["loss"] <= 0.675,
@@ -133,9 +149,9 @@ def evidence(forward, draft, actions, choices, ratings):
 
 def assess(work, forward_dir=None):
     files = [
-        str((forward_dir / "calibrated.json").relative_to(work))
+        str((forward_dir / "adjusted.json").relative_to(work))
         if forward_dir
-        else "calibrated.json",
+        else "adjusted.json",
         "draft/draft-evaluation.json",
         "draft/draft-actions.json",
         "models/choice/validation.json",
@@ -153,6 +169,21 @@ def assess(work, forward_dir=None):
         "values.json",
     ):
         reports[name] = (work / name).read_bytes()
+    forward = json.loads(reports[files[0]])
+    review = json.loads(reports["models/review-evaluation.json"])
+    if (
+        forward["corpus"] != review["corpus"]
+        or forward["predictions"] != review["forward"]
+        or forward.get("pressureHash") != review.get("pressureHash")
+    ):
+        raise ValueError("Review and forward evaluations disagree")
+    for name in ("models/choice/validation.json", "rating/ratings-report.json"):
+        specialist = json.loads(reports[name])
+        if (
+            specialist["corpus"] != forward["corpus"]
+            or specialist["forecasts"] != forward["predictions"]["adjusted.npy"]
+        ):
+            raise ValueError(f"{name} uses different forward forecasts")
     entities = json.loads(reports["entities.json"])
     for kind in ("keystone", "summoners", "finalInventory"):
         hidden = entities[kind].get("hidden") or {}
@@ -205,13 +236,20 @@ def run(data, work, workers, extract_only, reference_index=None):
         subprocess.run(command, check=True)
 
     base = {"root": root, "ddragon": ddragon}
-    execute("tools/soloq/nn/forward_review.py", **base, out=work, threads=workers)
+    execute(
+        "tools/soloq/nn/forward_review.py",
+        **base,
+        out=work,
+        threads=workers,
+        pressure=root,
+    )
     execute(
         "tools/soloq/nn/train_review.py",
         **base,
         out=models,
         threads=workers,
         oof=work / "oof.npy",
+        pressure=root,
     )
     execute("validate_entities", **base, out=work / "entities.json")
     execute("draft_train", **base, out=work / "draft")
@@ -222,7 +260,7 @@ def run(data, work, workers, extract_only, reference_index=None):
         **base,
         extracted=work / "shop",
         out=models / "choice",
-        oof=work / "calibrated.npy",
+        oof=work / "adjusted.npy",
     )
     execute("ratings_corpus", root=root, out=root / "ratings.npy")
     execute(
@@ -230,7 +268,7 @@ def run(data, work, workers, extract_only, reference_index=None):
         root=root,
         models=models,
         out=work / "rating",
-        oof=work / "calibrated.npy",
+        oof=work / "adjusted.npy",
     )
     execute("role_gold", root=root, models=models, out=work / "gold.json")
     execute("review_values", root=root, models=models, out=work / "values.json")
