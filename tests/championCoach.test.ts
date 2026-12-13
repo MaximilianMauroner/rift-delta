@@ -73,3 +73,23 @@ test('Strength uses the selected dataset and never substitutes even curves in an
   assert.equal(inBand(data.entries, undefined, 'behind'), undefined)
   assert.equal(await loadStrength(new AbortController().signal, { ...dataset, patch: '16.23' }), undefined)
 })
+
+test('build evidence separates boots and compares the proposed path against the common path', () => {
+  const evidence = { ci90: [-1, 3], adjustedPp: 1, effectiveN: 120, confidenceTier: 'Lean' }
+  const picks = readRecommendations({ modelBest: {}, decisions: [
+    { slot: 1, boot: true, modelBest: { ...evidence, optionName: 'Mercury' } },
+    { slot: 2, modelBest: { ...evidence, optionName: 'Sunfire' } },
+    { slot: 3, modelBest: { ...evidence, optionName: 'Thornmail' } },
+    { slot: 4, modelBest: { ...evidence, optionName: 'Jak’Sho' } },
+  ], pathComparison: {
+    ...evidence, pathANames: ['Steelcaps', 'Sunfire'], pathBNames: ['Mercury', 'Sunfire'],
+    forkSlot: 1, survivalAwarePp: 1.2, unfinishedGamesRetained: 0,
+  } })
+  assert.equal(picks.find(p => p.slot === 'boots')?.option, 'Mercury')
+  assert.equal(picks.find(p => p.slot === 'core1')?.option, 'Sunfire')
+  assert.equal(picks.find(p => p.slot === 'core3')?.option, 'Jak’Sho')
+  const path = picks.find(p => p.slot === 'builds')
+  assert.equal(path?.option, 'Mercury → Sunfire')
+  assert.equal(path?.mostPlayed, 'Steelcaps → Sunfire')
+  assert.equal(path?.includesUnfinished, false)
+})

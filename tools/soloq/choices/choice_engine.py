@@ -745,6 +745,7 @@ class HierarchicalChoiceEngine:
         candidate_item_ids: Sequence[int] | None = None,
         top_k: int = 8,
         cold_start: bool = False,
+        affinity: dict[int, float] | None = None,
     ) -> dict[str, Any]:
         """Recommend Most Played alongside Model Best with 90% CIs, tiers, analogs, and context shifts."""
         assert self.catalog is not None and self.encoder is not None
@@ -757,7 +758,8 @@ class HierarchicalChoiceEngine:
 
         # Filter candidate display to viable items (observed with >=3 picks OR top kit-grounded choice affinities)
         # eliminating Bonferroni blowup over 1-game troll items.
-        choice_probs = self.encoder.predict_choice_probs(champion_id, role_n, cold_start=is_unseen)
+        choice_probs = affinity if affinity is not None and not is_unseen else self.encoder.predict_choice_probs(
+            champion_id, role_n, cold_start=is_unseen)
         if candidate_item_ids is not None:
             pool = [int(i) for i in candidate_item_ids if int(i) in self.catalog.items]
         else:
@@ -828,9 +830,11 @@ class HierarchicalChoiceEngine:
             pair_eff_n = min(eff_n, ref_comp['effective_n'])
             pair_players = min(int(comp['n_players']), int(ref_comp['n_players']))
 
-            if is_unseen or pair_eff_n < 20.0 or pair_players < 20 or comp['shrink_weight'] < 0.20:
+            if iid == most_played_id or adjusted_pp <= 0:
+                tier = 'Descriptive'
+            elif is_unseen or pair_eff_n < 20.0 or pair_players < 20 or comp['shrink_weight'] < 0.20:
                 tier = 'Transferred' if analogs else 'Descriptive'
-            elif pair_eff_n >= 120.0 and pair_players >= 120 and se_pp <= 3.0 and comp['shrink_weight'] >= 0.50:
+            elif ci90[0] > 0 and pair_eff_n >= 120.0 and pair_players >= 120 and se_pp <= 3.0 and comp['shrink_weight'] >= 0.50:
                 tier = 'Strong'
             elif pair_eff_n >= 20.0 and pair_players >= 20 and se_pp <= 5.5:
                 tier = 'Lean'
@@ -913,7 +917,7 @@ def run_random_item_placebo(
     mean_delta = float(np.mean(deltas)) if deltas else 0.0
     max_abs_pp = float(max((abs(d) * 25.0 for d in deltas), default=0.0))
     # Under shuffled item labels, mean logit delta should be near zero and well within noise.
-    passed = abs(mean_delta) < 0.05 and max_abs_pp < 5.0
+    passed = bool(deltas) and abs(mean_delta) < 0.05 and max_abs_pp < 5.0
     return {
         'passed': passed,
         'meanLogitDelta': round(mean_delta, 5),
@@ -965,7 +969,8 @@ def evaluate_hidden_champion_transfer(
 ) -> dict[str, Any]:
     """Hide whole champions from training and benchmark cold-start logit-space log loss & kit sanity."""
     hidden_set = {int(c) for c in hidden_champion_ids}
-    train_recs = [r for r in records if r.champion_id not in hidden_set]
+    held_games = {r.match_id for r in records if r.champion_id in hidden_set}
+    train_recs = [r for r in records if r.match_id not in held_games]
     test_recs = [
         r for r in records
         if r.champion_id in hidden_set
@@ -999,6 +1004,22 @@ def evaluate_hidden_champion_transfer(
     ll_zero = _binary_log_loss(y_test, p_zero)
     ll_opt_only = _binary_log_loss(y_test, p_opt_only)
     ll_transfer = _binary_log_loss(y_test, p_transfer)
+
+    # One Newton step around the choice-blind baseline gives each cell a logit
+    # residual and its Fisher information. Compare the same cells for all models.
+    cells = defaultdict(list)
+    for i, record in enumerate(test_recs):
+        cells[record.champion_id, record.role, record.slot, record.option_id].append(i)
+    information = p_zero * (1 - p_zero)
+    precision = np.array([information[idx].sum() for idx in cells.values()])
+    observed = np.array([(y_test[idx] - p_zero[idx]).sum() for idx in cells.values()]) / precision
+    comparisons = {}
+    for label, probabilities in (("zero", p_zero), ("optionOnly", p_opt_only), ("transfer", p_transfer)):
+        offsets = np.log(probabilities / (1 - probabilities)) - z0_test
+        estimated = np.array([np.average(offsets[idx], weights=information[idx]) for idx in cells.values()])
+        denom = float(precision @ estimated**2)
+        comparisons[label] = dict(mse=float(np.average((estimated-observed)**2, weights=precision)),
+                                  slope=float(precision @ (observed*estimated) / denom) if denom > 1e-10 else None)
 
     # Kit-inversion audit on each hidden champion's top-3 cold-start picks.
     kit_inversions: list[dict[str, Any]] = []
@@ -1036,7 +1057,7 @@ def evaluate_hidden_champion_transfer(
         })
 
     return {
-        'nTest': len(test_recs),
+        'nTest': len(test_recs), 'heldGames': len(held_games), 'precisionWeighted': comparisons,
         'logLossZero': round(ll_zero, 6),
         'logLossOptionOnly': round(ll_opt_only, 6),
         'logLossTransfer': round(ll_transfer, 6),

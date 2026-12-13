@@ -17,6 +17,7 @@ Scores all 10 players per match with two strictly separated ratings:
 from __future__ import annotations
 
 import math
+from statistics import NormalDist
 import sys
 from bisect import bisect_left
 from collections import defaultdict
@@ -139,6 +140,7 @@ class PerformanceBaseline:
         self.prior_strength = max(float(prior_strength), 1.0)
         self.l2 = max(float(l2), 0.1)
         # Per-role linear model coefficients W[role]: shape (5_covariates, M_metrics)
+        self.residuals = {}
         self.role_beta: dict[str, np.ndarray] = {}
         self.role_std: dict[str, np.ndarray] = {}
         for role, (mu, sd) in _DEFAULT_ROLE_PRIORS.items():
@@ -253,7 +255,25 @@ class PerformanceBaseline:
                 cnt = mu_cnt[mk]
                 self.matchup_effect[mk] = (s_vec / (cnt + self.prior_strength * 2.0), cnt)
 
+            centered = []
+            for row, values in zip(rows, Y):
+                expected, _, _ = self.predict(**{k: row[k] for k in (
+                    "champion_id", "role", "patch", "rank_mmr", "matchup_champion_id", "duration_min",
+                    "team_gold_context", "matchup_difficulty") if k in row})
+                centered.append(values - expected)
+            self.residuals[role] = np.sort(centered, axis=0)
+
         return {"roles_fitted": len(by_role), "total_records": len(records)}
+
+    def residual_score(self, role, index, residual, sd):
+        """Map context-adjusted performance to a role percentile with midranks for ties."""
+        table = getattr(self, "residuals", {}).get(role)
+        if table is None:
+            return residual / sd
+        column = table[:, index]
+        rank = (column.searchsorted(residual) + column.searchsorted(residual, side="right")) / 2
+        probability = (rank + self.prior_strength * _norm_cdf(residual / sd)) / (len(column) + self.prior_strength)
+        return NormalDist().inv_cdf(float(np.clip(probability, 1e-6, 1-1e-6)))
 
     def predict(
         self,
@@ -825,7 +845,8 @@ class DualRatingEngine:
                 val = float(obs[m_name])
                 exp_v = float(expected[m_idx])
                 std_v = max(float(sd[m_idx]), 1e-4)
-                z = float(np.clip(sign * (val - exp_v) / std_v, -3.5, 3.5))
+                score = self.performance_baseline.residual_score(role, m_idx, val - exp_v, std_v)
+                z = float(np.clip(sign * score, -3.5, 3.5))
                 pillar_z_vals[pillar].append(z)
                 metric_details[m_name] = {"observed": val, "expected": exp_v, "z": z}
 

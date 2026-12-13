@@ -117,7 +117,7 @@ const analog = z.union([z.string(), z.object({ name: z.string() }).transform(val
 const interval = z.tuple([z.number(), z.number()]).refine(([low, high]) => low <= high)
 const tier = z.enum(['Strong', 'Lean', 'Transferred', 'Descriptive'])
 const decision = z.object({
-  slot: z.int().min(1).max(3), coldStart: z.boolean().optional(), analogs: z.array(analog).optional(),
+  slot: z.int().min(1).max(4), boot: z.boolean().optional(), coldStart: z.boolean().optional(), analogs: z.array(analog).optional(),
   mostPlayed: z.object({ optionName: z.string() }).nullish(),
   modelBest: z.object({
     optionName: z.string(), adjustedPp: z.number(), ci90: interval, effectiveN: z.number().nonnegative(),
@@ -159,11 +159,14 @@ export function readRecommendations(raw: unknown, catalog?: Catalog): Recommenda
   const common = describe(mostPlayed ?? {}, catalog)
   const best = describe(modelBest, catalog)
   const picks: Recommendation[] = []
+  let boots = 0
   for (const row of decisions ?? []) {
     const choice = row.modelBest
     if (!choice) continue
+    if (row.boot) boots++
+    if (row.slot - boots > 3) continue
     picks.push({
-      slot: ('core' + row.slot) as Slot, option: choice.optionName,
+      slot: row.boot ? 'boots' : ('core' + (row.slot - boots)) as Slot, option: choice.optionName,
       mostPlayed: row.coldStart ? undefined : row.mostPlayed?.optionName,
       confidence: choice.confidenceTier, analogs: choice.analogs?.length ? choice.analogs : row.analogs,
       adjustedPp: choice.adjustedPp, interval90Pp: choice.ci90, effectiveGames: choice.effectiveN,
@@ -172,8 +175,8 @@ export function readRecommendations(raw: unknown, catalog?: Catalog): Recommenda
   }
   if (pathComparison) {
     const path = pathComparison
-    picks.push({ slot: 'builds', option: path.pathANames.join(' → '), mostPlayed: path.pathBNames.join(' → '),
-      firstDifference: path.forkSlot, includesUnfinished: path.unfinishedGamesRetained >= 0,
+    picks.push({ slot: 'builds', option: path.pathBNames.join(' → '), mostPlayed: path.pathANames.join(' → '),
+      firstDifference: path.forkSlot, includesUnfinished: path.unfinishedGamesRetained > 0,
       adjustedPp: path.survivalAwarePp, interval90Pp: path.ci90, effectiveGames: path.effectiveN, confidence: path.confidenceTier })
   }
   for (const slot of slots) {

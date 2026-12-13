@@ -371,6 +371,13 @@ class ConditionalPickPolicy:
             if w != 0.0:
                 logits += w * self._lift_vector(role, oj, is_ally)
 
+        neural = getattr(self, "neural", {}).get(role)
+        if neural is not None:
+            lookup, embeddings, bias, output, scale = neural
+            inputs = [lookup[j // 5 != side_slot, int(c)] for j, c in enumerate(champs)
+                      if j != slot and (j // 5 != side_slot, int(c)) in lookup]
+            hidden = np.tanh(bias + embeddings[inputs].sum(axis=0))
+            logits += scale * (hidden @ output)
         logits = logits[eligible_mask] / self.temperature
         shifted = logits - logits.max()
         weights = np.exp(shifted)

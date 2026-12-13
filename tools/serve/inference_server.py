@@ -565,10 +565,12 @@ class Service:
         # Only operator-installed, digest-pinned checkpoints may be unpickled. Never accept paths over HTTP.
         manifest = self.models_dir / "inference.json"
         self.checkpoints = schema.read_json(manifest) if manifest.is_file() else {}
+        self._pro_model = None
         self._live_world_adapter = None
         for label, (package, method) in ADAPTERS.items():
             self.load(label, package, method)
-            self.models[label]["generatedAt"] = self.generated
+            self.models[label].setdefault("generatedAt", self.generated)
+            self.models[label].setdefault("checkpoint", False)
 
     def _build_live_adapter(self, label):
         if label == "draft":
@@ -593,10 +595,15 @@ class Service:
     def load(self, label, package, method):
         self.models[label] = {"version": "descriptive-v1", "sha256": sha256(Path(__file__).read_bytes()).hexdigest()}
         if label in self.checkpoints:
-            path = self.models_dir / (label + ".pkl")
-            if path.is_file():
-                self.load_checkpoint(label, package, path)
-                return
+            meta = self.checkpoints[label]
+            filename = label + ".pkl"
+            if meta.get("format") == "adapter-v1":
+                digest = meta["sha256"]
+                if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                    raise ValueError(f"Invalid digest for {label}")
+                filename = f"{label}-{digest}.pkl"
+            self.load_checkpoint(label, package, self.models_dir / filename)
+            return
         for name in (package, package + ".inference"):
             try:
                 module = importlib.import_module(name)
@@ -634,6 +641,20 @@ class Service:
                 sys.path.append(str(folder))
         module = importlib.import_module(package + ".recommend" if label == "draft" else package)
         model = CheckpointReader(io.BytesIO(body)).load()
+        if meta.get("format") == "adapter-v1":
+            method = {"draft": "recommend", "choices": "evaluate", "rating": "rate",
+                      "world_model": "predict", "pro_draft_grader": "grade"}[label]
+            if meta.get("onnx"):
+                from tools.serve.onnx_heads import load_head
+                model.head = load_head(self.models_dir, label, meta["onnx"])
+            if label == "world_model":
+                self._live_world_adapter = model
+            if label == "pro_draft_grader":
+                self._pro_model = model
+            self.adapters[label] = (getattr(model, method), {}, threading.Lock())
+            self.models[label] = {**meta, "checkpoint": True}
+            return
+
         def predict(data):
             if label == "choices":
                 return trained_choices(module, model, data, self.rows)
@@ -643,7 +664,7 @@ class Service:
                 return trained_grade(module, model, data)
             return trained_review(module, model, data)
         self.adapters[label] = (predict, {}, threading.Lock())
-        self.models[label] = {"version": meta["version"], "sha256": digest}
+        self.models[label] = {"version": meta["version"], "sha256": digest, "checkpoint": True}
 
     def infer(self, label, data):
         if label not in self.adapters:
@@ -653,6 +674,8 @@ class Service:
             with lock:
                 return predict(data, **kwargs)
         except (FileNotFoundError, ImportError):
+            if label in self.checkpoints:
+                raise
             return None
 
     def builds(self, data):
@@ -672,12 +695,20 @@ class Service:
             result = self.infer("draft", d) or recommend(d, self.rows, self.builds)
             if "postLockPreview" not in result and (result.get("lockedChampion") or result["bestOverallPick"]):
                 preview_champ = result.get("lockedChampion") or result["bestOverallPick"]["champion"]
-                result["postLockPreview"] = self.builds({**d, "champion": preview_champ})
+                enemy = [p for p in d["picks"] if p["side"] != d["side"]]
+                lane = next((p["champion"] for p in enemy if p.get("role") == d["role"]), None)
+                result["postLockPreview"] = self.builds({**d, "champion": preview_champ,
+                    "enemyTeam": [p["champion"] for p in enemy], "laneOpponent": lane})
             if "userRole" in d:
                 return schema.board_response(d, result, self.models["draft"], champion_id)
             return result
         if path == schema.BUILD:
             return self.builds(d)
+        if path == schema.SIMULATE:
+            from tools.serve.tournament import simulate as simulate_tournament
+            if self._pro_model is None:
+                raise schema.Invalid("Simulation requires a fitted Pro checkpoint", 503, "unavailable")
+            return {**simulate_tournament(self._pro_model, d), "through": self.models["pro_draft_grader"]["through"]}
         if path == schema.PRO:
             return self.infer("pro_draft_grader", d) or grade(d)
         if path == schema.PROFILE:

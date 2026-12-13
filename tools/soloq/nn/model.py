@@ -229,7 +229,7 @@ class TimelineModel(nn.Module):
     def time_features(self, time_ms: torch.Tensor) -> torch.Tensor:
         seconds = time_ms.to(torch.float32) / 1000.0
         # Padding sorts last with time 0. The clamp keeps its token finite, so a masked key adds exactly 0.
-        since_previous = torch.diff(seconds, dim=1, prepend=seconds[:, :1]).clamp(min=0)
+        since_previous = (seconds - torch.cat([seconds[:, :1], seconds[:, :-1]], dim=1)).clamp(min=0)
         angles = seconds[..., None] * self.time_rates
         return torch.cat([angles.sin(), angles.cos(), seconds[..., None] / 1800.0, torch.log1p(since_previous)[..., None] / 8.0], dim=-1)
 
@@ -255,7 +255,13 @@ class TimelineModel(nn.Module):
 
         # Time order per match, padding last. `rank` finds each original token in the sorted sequence.
         key = torch.where(valid, time_ms * 4 + kind, torch.iinfo(torch.int64).max)
-        order = key.argsort(dim=1, stable=True)
+        if torch.onnx.is_in_onnx_export():
+            # ONNX TopK has no stable flag. Break identical timestamps by original token index.
+            n = key.shape[1]
+            key = torch.where(valid, key, 2**40) * n + torch.arange(n, device=key.device)
+            order = key.argsort(dim=1)
+        else:
+            order = key.argsort(dim=1, stable=True)
         rank = order.argsort(dim=1)
         x = tokens.gather(1, order[..., None].expand(-1, -1, tokens.shape[-1]))
         time_ms, valid = time_ms.gather(1, order), valid.gather(1, order)

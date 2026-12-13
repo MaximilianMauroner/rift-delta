@@ -241,7 +241,7 @@ def read_archive(path: Path, performance: bool = False, platforms: tuple[str, ..
     players = [(p["puuid"], int(p["championId"]), p["teamPosition"], bool(p["win"])) for p in info["participants"]]
     if len(players) != 10 or len({p[0] for p in players}) != 10 or len({p[1] for p in players}) != 10:
         raise ValueError(f"{path} needs ten distinct players and champions")
-    start, end = int(info["gameStartTimestamp"]), int(info["gameEndTimestamp"])
+    start, end = int(info.get("gameCreation", info["gameStartTimestamp"])), int(info["gameEndTimestamp"])
     if end <= start:
         raise ValueError(f"{path} ends at or before it starts")
     stats = None
@@ -262,7 +262,7 @@ def history_arrays(
     """Advance histories in end-time order, before computing each match's inputs.
 
     When `causal_scales=True` (and `scales is None`), per-role mean and std are updated online
-    strictly as prior matches end (`end <= match.start`), preventing any future-game leakage.
+    strictly as prior matches end (`end < match.start`), preventing any future-game leakage.
     """
     use_performance = scales is not None or causal_scales
     if performance_detail and not use_performance:
@@ -280,7 +280,7 @@ def history_arrays(
         names += PERFORMANCE_DETAIL_NAMES
     features = np.empty((len(matches), 10, len(names)), dtype=np.float32)
     for index, match in enumerate(matches):
-        while ends and ends[0][0] <= match.start:
+        while ends and ends[0][0] < match.start:
             end, _, done = heapq.heappop(ends)
             finished = matches[done]
             if scaler is not None:
@@ -357,7 +357,7 @@ def build(
         scope_desc = (
             f"Strictly causal training-split per-role scaling (completed games with end <= {scale_cutoff_end})"
             if scale_cutoff_end is not None
-            else "Strictly causal online expanding-window per-role scaling (completed games with end <= match.start only)"
+            else "Strictly causal online expanding-window per-role scaling (completed games with end < match.start only)"
         )
         manifest["performanceScaling"] = {
             "scope": scope_desc,

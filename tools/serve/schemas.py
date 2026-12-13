@@ -14,8 +14,9 @@ BUILD = "/api/coach/builds/evaluate"
 REVIEW = "/api/coach/review/match"
 PROFILE = "/api/coach/profile/analyze"
 PRO = "/api/pro/draft/grade"
+SIMULATE = "/api/pro/simulate"
 HEALTH = "/api/models/health"
-ROUTES = (DRAFT, BUILD, REVIEW, PROFILE, PRO)
+ROUTES = (DRAFT, BUILD, REVIEW, PROFILE, PRO, SIMULATE)
 MAX_BODY = 4 * 1024 * 1024
 
 
@@ -106,6 +107,16 @@ def validate_review(data, root):
         data = {**data, "matchId": match_id, "match": record.get("match"), "timeline": record.get("timeline")}
     match = obj(data.get("match"), "match")
     info = obj(match.get("info", match), "match.info")
+    if "lobbyRanks" in data:
+        integer(info.get("gameCreation"), "gameCreation", 1, 10**14)
+        for record in array(data["lobbyRanks"], "lobbyRanks", 1000):
+            obj(record, "lobby rank")
+            check(isinstance(record.get("puuid"), str), "Missing rank puuid")
+            if record.get("entry") is not None:
+                obj(record["entry"], "rank entry")
+            entry = record.get("entry", record)
+            if entry:
+                number(entry.get("leaguePoints", 0), "leaguePoints")
     players = array(info.get("participants"), "participants", 10)
     ids = set()
     for player in players:
@@ -218,6 +229,7 @@ def validate_board(data, pro):
     bans = {str(p["champion"]).casefold() for p in data["bans"]}
     check(len(set(picks)) == len(picks) and not bans.intersection(picks), "Duplicate or banned pick")
     if pro:
+        data["firstPickSide"] = side(data.get("firstPickSide", order[0]["side"]))
         for field in ("blueTeam", "redTeam"):
             team = data.get(field)
             if isinstance(team, dict):
@@ -245,6 +257,8 @@ def validate_board(data, pro):
 
 
 def validate(path, data, root):
+    if path == SIMULATE:
+        return obj(data, "scenario")
     if path == PROFILE:
         rows = data if isinstance(data, list) else obj(data, "profile").get("matches")
         for row in array(rows, "matches", 2000):
@@ -289,6 +303,7 @@ def sample(games=0):
 
 def model_info(label, patch, meta):
     return {"id": label, "version": meta["version"], "patch": patch, "population": "Ranked solo queue",
+            "trainingPatch": meta.get("patch"), "trainingRegions": meta.get("regions", {}), "checkpoint": meta.get("checkpoint", False),
             "generatedAt": meta["generatedAt"]}
 
 
@@ -331,33 +346,36 @@ def board_response(d, result, meta, cid):
             primary, secondary = {"tank": ("Resolve", "Precision"), "mage": ("Sorcery", "Inspiration"),
                                   "fighter": ("Precision", "Resolve"), "marksman": ("Precision", "Sorcery"),
                                   "enchanter": ("Sorcery", "Resolve"), "engage": ("Resolve", "Inspiration")}[family]
+            analysis = preview.get("runeAnalysis") or {}
+            page = analysis.get("decoded")
+            if page:
+                trees = {8000: "Precision", 8100: "Domination", 8200: "Sorcery", 8300: "Inspiration", 8400: "Resolve"}
+                primary = trees.get(page["primary_style"], primary)
+                secondary = trees.get(page["sub_style"], secondary)
+            changes = (analysis.get("estimate") or {}).get("matchup_changes", [])
+            boots = next((item for item in items if item in ("3006","3047","3111","3158","3020","3009","3117")), None)
             post_lock = {"championId": cid(preview["champion"]), "role": role, "sample": sample(preview["games"]),
                          "runes": {"primaryTree": primary, "keystone": runes[0], "primary": runes[1:4],
                                    "secondaryTree": secondary, "secondary": runes[4:],
-                                   "shards": list(map(str, best["statShards"])), "matchupChanges": []},
+                                   "shards": analysis.get("shardNames") or list(map(str, best["statShards"])), "matchupChanges": changes},
                          "summonerSpells": list(map(str, best["summonerSpells"])),
                          "build": {"starting": [{"JUNGLE": "Gustwalker Hatchling", "UTILITY": "World Atlas",
                                                  "BOTTOM": "Doran's Blade", "MIDDLE": "Doran's Ring"}.get(role, "Doran's Shield")],
-                                   "boots": items[0], "core": items[1:5], "situational": []}}
+                                   "boots": boots, "core": [i for i in items if i != boots][:4], "situational": []}}
     games = sum(x["games"] for x in d["pool"])
     sparse = games < 10
     first = picks[0] if picks else None
     outside = first and not first["inPool"]
     pool = max((x for x in picks if x["inPool"]), key=lambda x: x["score"], default=None)
-    swap = result["pickOrderSwapEv"]
-    later = [i for i, t in enumerate(d["pickOrder"], 1) if i > d["pickSlot"] and t["side"] == d["side"]]
-    turn = later[-1] if later and swap > 0 else None
-    roles = []
-    for p in d["picks"] + d["hovers"]:
-        assigned = p.get("role") or ROLES[p["slot"] - 1]
-        roles.append({"side": p["side"], "slot": p["slot"], "championId": p["champion"], "assignedRole": assigned,
-                      "probabilities": {assigned: 1} if p.get("role") else dict.fromkeys(ROLES, .2),
-                      "overridden": bool(p.get("role")), "hover": p in d["hovers"]})
+    trade = max((x for x in result.get("pickOrderSwaps", []) if x["recommended"]),
+                key=lambda x:x["swap_ev_pct"], default=None)
+    turn = trade["target_pick_index"] + 1 if trade else None
+    swap = trade["swap_ev_pct"] if trade else 0.
     return {**result, "version": 1, "source": result.get("source", "local-preview"),
             "model": model_info("draft", d["patch"], meta), "ranking": picks, "bestOverallPick": first,
             "bestOutsidePick": next((x for x in picks if not x["inPool"]), None),
             "bestPoolPick": pool, "bestOverallBan": ban("overall", result["bestOverallBan"]),
-            "bestLaneBan": ban("lane", result["bestLaneBan"]), "roleInference": roles,
+            "bestLaneBan": ban("lane", result["bestLaneBan"]), "roleInference": result.get("roleInference", []),
             "history": {"poolGames": games, "sparse": sparse, "note": "Limited history." if sparse else "Pool results included."},
             "outsidePool": {"highlight": bool(outside), "reason": "ranks-first" if outside else None,
                             "explanation": "Ranks first overall." if outside else ""},
@@ -365,7 +383,7 @@ def board_response(d, result, meta, cid):
                           "explanation": "Risk depends on unrevealed enemy picks."},
             "pickOrderSwap": {"currentTurn": d["pickSlot"], "bestTurn": turn, "evDelta": swap,
                               "teammateSlot": d["pickOrder"][turn - 1]["slot"] if turn else None,
-                              "interval": [-100, 100], "explanation": "Later turns can reveal more enemy picks."},
+                              "interval": [-100, 100], "explanation": trade["reason"] if trade else "Keep the current order."},
             "postLock": post_lock, "limitations": ["Unvalidated intervals span the full range."]}
 
 

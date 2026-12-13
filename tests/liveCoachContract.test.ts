@@ -113,8 +113,9 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
   board.bans[0] = 86
   board.Blue[0] = { ...pick(24), roleOverride: 'TOP' }
   const draftRes = await client.recommend(board)
-  assert.equal(draftRes.source, 'Live model')
+  assert.equal(draftRes.source, 'Untrained preview')
   const parsedDraft = draftRecommendationSchema.parse(draftRes.data)
+  assert.match(parsedDraft.scope, /No fitted checkpoint/)
   assert.equal(parsedDraft.bestPoolPick, 98)
   assert.equal(parsedDraft.postLock, null)
   assert.ok(parsedDraft.ranking.length > 0)
@@ -122,13 +123,16 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
   // Locked own pick returns matching postLock setup
   board.Red[2] = pick(98, false)
   const lockedRes = await client.recommend(board)
-  assert.equal(lockedRes.source, 'Live model')
+  assert.equal(lockedRes.source, 'Untrained preview')
   const parsedLocked = draftRecommendationSchema.parse(lockedRes.data)
   assert.equal(parsedLocked.postLock?.championId, 98)
   assert.equal(parsedLocked.postLock?.primary.length, 4)
   assert.equal(parsedLocked.postLock?.secondary.length, 2)
   assert.equal(parsedLocked.postLock?.shards.length, 3)
-  assert.equal(parsedLocked.postLock?.spells.length, 2)
+  assert.match(parsedLocked.postLock?.reason ?? '', /Template preview/)
+  assert.deepEqual(parsedLocked.postLock?.spells, ['Flash', 'Teleport'])
+  assert.doesNotMatch(parsedLocked.postLock?.primary[0] ?? '', /^\d+$/)
+  assert.ok(parsedLocked.postLock?.build.includes('Plated Steelcaps'))
 
   // Exhausting all default TOP picks with an empty pool still returns HTTP 200 and valid flex picks
   const exhaustedBoard = emptyBoard([])
@@ -137,14 +141,14 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
   exhaustedBoard.pickSlot = 1
   exhaustedBoard.bans = [98, 86, 122, 24, 54, 266, 114, null, null, null]
   const exhaustedRes = await client.recommend(exhaustedBoard)
-  assert.equal(exhaustedRes.source, 'Live model')
+  assert.equal(exhaustedRes.source, 'Untrained preview')
   const parsedExhausted = draftRecommendationSchema.parse(exhaustedRes.data)
   assert.ok(parsedExhausted.ranking.length > 0)
   assert.ok(!exhaustedBoard.bans.includes(parsedExhausted.bestOverallPick))
 
   // 2. Live Coach Match Review (normal + champion whatIf + item whatIf) -> strict matchReviewSchema
   const reviewRes = await client.review({ lookup: 'KR_123' })
-  assert.equal(reviewRes.source, 'Live model')
+  assert.equal(reviewRes.source, 'Untrained preview')
   const parsedReview = matchReviewSchema.parse(reviewRes.data)
   assert.equal(parsedReview.matchId, 'KR_123')
   assert.equal(parsedReview.players.length, 10)
@@ -154,7 +158,7 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
     lookup: 'KR_123',
     change: { kind: 'champion', playerId: parsedReview.players[0]!.playerId, second: 180, championId: 122 },
   })
-  assert.equal(champSimRes.source, 'Live model')
+  assert.equal(champSimRes.source, 'Untrained preview')
   const parsedChampSim = matchReviewSchema.parse(champSimRes.data)
   const champSim = simulationSchema.parse(parsedChampSim.simulation)
   assert.equal(champSim.label, 'Simulation')
@@ -174,7 +178,7 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
       replacement: 'Thornmail',
     },
   })
-  assert.equal(itemSimRes.source, 'Live model')
+  assert.equal(itemSimRes.source, 'Untrained preview')
   const parsedItemSim = matchReviewSchema.parse(itemSimRes.data)
   const itemSim = simulationSchema.parse(parsedItemSim.simulation)
   assert.equal(itemSim.label, 'Simulation')
@@ -192,7 +196,7 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
       replacement: 'Thornmail',
     },
   })
-  assert.equal(roundedClientRes.source, 'Live model')
+  assert.equal(roundedClientRes.source, 'Untrained preview')
   const parsedRounded = matchReviewSchema.parse(roundedClientRes.data)
   const roundedSim = simulationSchema.parse(parsedRounded.simulation)
   assert.equal(roundedSim.label, 'Simulation')

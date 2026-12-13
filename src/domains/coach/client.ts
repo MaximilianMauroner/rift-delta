@@ -9,7 +9,7 @@ import {
 } from './types.ts'
 
 export interface CoachResult<T> {
-  source: 'Local preview' | 'Live model'
+  source: 'Local preview' | 'Untrained preview' | 'Live model'
   data: T
 }
 
@@ -45,6 +45,23 @@ const ITEM_NAMES: Record<number, string> = {
   6655: "Luden's Companion",
   6672: 'Kraken Slayer',
 }
+const RUNE_NAMES: Record<number, string> = {
+  8005: 'Press the Attack', 8009: 'Presence of Mind', 8010: 'Conqueror', 8014: 'Coup de Grace',
+  8210: 'Transcendence', 8214: 'Summon Aery', 8226: 'Manaflow Band', 8233: 'Absolute Focus',
+  8236: 'Gathering Storm', 8237: 'Scorch', 8242: 'Unflinching', 8299: 'Last Stand',
+  8345: 'Biscuit Delivery', 8347: 'Cosmic Insight', 8437: 'Grasp of the Undying', 8439: 'Aftershock',
+  8451: 'Overgrowth', 8453: 'Revitalize', 8463: 'Font of Life', 8473: 'Bone Plating',
+  8446: 'Demolish', 9104: 'Legend: Alacrity', 9111: 'Triumph',
+}
+const SPELL_NAMES: Record<number, string> = {
+  1: 'Cleanse', 3: 'Exhaust', 4: 'Flash', 6: 'Ghost', 7: 'Heal', 11: 'Smite',
+  12: 'Teleport', 14: 'Ignite', 21: 'Barrier',
+}
+
+function setupLabel(value: string, names: Record<number, string>, category: string) {
+  return /^\d+$/.test(value) ? names[Number(value)] ?? category + ' #' + value : shortText(value, category)
+}
+
 const ITEM_IDS_BY_NAME = new Map(Object.entries(ITEM_NAMES).map(([id, label]) => [label.toLowerCase(), Number(id)]))
 
 const ROLE_ALIASES: Record<string, Role> = {
@@ -154,6 +171,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function modelScope(model: Record<string, unknown>, patch: unknown, fallback: string) {
+  const version = shortText(model.version, fallback)
+  if (model.checkpoint === false) return version + ' · No fitted checkpoint'
+  const requested = shortText(patch, DEFAULT_PATCH)
+  const training = shortText(model.trainingPatch, '')
+  if (!training) return version + ' · requested ' + requested
+  return version + ' · trained on ' + training + (training === requested ? '' : ' · requested ' + requested)
+}
+
 function mapServerDraftResponse(raw: unknown, board: DraftBoardState): unknown {
   if (draftRecommendationSchema.safeParse(raw).success) return raw
   if (!isRecord(raw) || !Array.isArray(raw.ranking)) return raw
@@ -240,23 +266,23 @@ function mapServerDraftResponse(raw: unknown, board: DraftBoardState): unknown {
     const runes = isRecord(raw.postLock.runes) ? raw.postLock.runes : null
     const build = isRecord(raw.postLock.build) ? raw.postLock.build : null
     const primaryList = runes && typeof runes.keystone === 'string' && Array.isArray(runes.primary)
-      ? [runes.keystone, ...runes.primary.map(String)].slice(0, 4).map(item => shortText(item, 'Rune'))
+      ? [runes.keystone, ...runes.primary.map(String)].slice(0, 4).map(item => setupLabel(item, RUNE_NAMES, 'Rune'))
       : null
     const secondaryList = runes && Array.isArray(runes.secondary)
-      ? runes.secondary.map(String).slice(0, 2).map(item => shortText(item, 'Rune'))
+      ? runes.secondary.map(String).slice(0, 2).map(item => setupLabel(item, RUNE_NAMES, 'Rune'))
       : null
     const shardList = runes && Array.isArray(runes.shards)
       ? runes.shards.map(String).slice(0, 3).map(item => shortText(item, 'Shard'))
       : null
     const spellsList = Array.isArray(raw.postLock.summonerSpells)
-      ? raw.postLock.summonerSpells.map(String).slice(0, 2).map(item => shortText(item, 'Spell'))
+      ? raw.postLock.summonerSpells.map(String).slice(0, 2).map(item => setupLabel(item, SPELL_NAMES, 'Spell'))
       : null
     const buildList = build
       ? [
           ...(Array.isArray(build.starting) ? build.starting : []),
           ...(build.boots ? [build.boots] : []),
           ...(Array.isArray(build.core) ? build.core : []),
-        ].map(item => shortText(String(item), 'Item'))
+        ].map(item => setupLabel(String(item), ITEM_NAMES, 'Item'))
       : []
     const previewChanges = isRecord(raw.postLockPreview) && Array.isArray(raw.postLockPreview.changedChoices)
       ? raw.postLockPreview.changedChoices : []
@@ -270,16 +296,15 @@ function mapServerDraftResponse(raw: unknown, board: DraftBoardState): unknown {
         shards: shardList,
         spells: spellsList,
         build: buildList,
-        reason: shortText(firstChange?.reason, 'Live model rune and item setup.'),
+        reason: isRecord(raw.postLockPreview) && raw.postLockPreview.trained === true
+          ? shortText(firstChange?.reason, 'Setup from the fitted build model.')
+          : 'Template preview. No fitted build for this champion, patch and region.',
       }
     }
   }
 
   const model = isRecord(raw.model) ? raw.model : {}
-  const scope = shortText(
-    `Live model · ${shortText(model.version, 'draft')} · patch ${shortText(model.patch, DEFAULT_PATCH)}`,
-    'Live draft model',
-  )
+  const scope = modelScope(model, model.patch, 'draft')
   return {
     scope,
     bestOverallBan: mapBan(raw.bestOverallBan),
@@ -490,10 +515,7 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
   const matchMeta = isRecord(raw.match) ? raw.match : {}
   const modelMeta = isRecord(raw.model) ? raw.model : {}
   const matchId = shortText(matchMeta.matchId, body.lookup)
-  const scope = shortText(
-    `Live model · ${shortText(modelMeta.version, 'world_model')} · patch ${shortText(matchMeta.patch, DEFAULT_PATCH)}`,
-    'Live match review',
-  )
+  const scope = modelScope(modelMeta, matchMeta.patch, 'world_model')
 
   let simulation: MatchReviewResponse['simulation']
   const reqChange = body.change
@@ -571,7 +593,8 @@ export function coachClient(request: (url: string, init: RequestInit) => Promise
     signal?.throwIfAborted()
     const result = schema.safeParse(mapResponse(raw))
     if (!result.success) throw new Error('Coach returned incomplete data. Please retry.')
-    return { source: 'Live model', data: result.data }
+    const untrained = isRecord(raw) && isRecord(raw.model) && raw.model.checkpoint === false
+    return { source: untrained ? 'Untrained preview' : 'Live model', data: result.data }
   }
   return {
     async recommend(board: DraftBoardState, signal?: AbortSignal) {

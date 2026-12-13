@@ -80,11 +80,11 @@ python3 tools/soloq/nn/player_history.py \
 	--out $WORK/history.npz --workers 3
 ```
 
-Each player's inputs use only games that ended at or before the current match started. The six values describe history size, champion experience, champion win rate, first-time champion, role share, and off-role play. The JSON manifest beside the file records counts, sources, embargoes, feature names, the code commit, and the file hash.
+Each player's inputs use only games that ended strictly before the current match was created (or started, when creation time is unavailable). The six values describe history size, champion experience, champion win rate, first-time champion, role share, and off-role play. The JSON manifest beside the file records counts, sources, embargoes, feature names, the code commit, and the file hash.
 
 Add `--performance` to append eight values for past in-game performance relative to the role average: `kda`, `csPerMin`, `goldPerMin`, `damagePerMin`, `visionPerMin`, `laneAdvantage`, `killParticipation`, and `csAdvantage`. Each past game's stat becomes a z-score for that game's `teamPosition`, clipped to [-4, 4]. Each value is the sum of those scores divided by the stat's observed-game count plus 5. Missing challenge values do not count. Per-minute values use at least one minute of game duration.
 
-The builder computes global per-role scaling constants over all kept games in a first pass, including games later than the current match. These constants are not fitted separately for each chronological split. The manifest records the constants and whether `--performance` was used. Only completed past games contribute to each player's sums and counts. Without the flag, the file retains the original six values.
+By default the builder updates role averages and standard deviations online as prior games finish. The manifest records the scaling mode. Without the performance flag, the file retains the original six values.
 
 Add `--performance-detail` with `--performance` for 30 values covering past in-game performance, recent form, and per-champion performance relative to the role average. The 16 new values use the same clipped z-scores. Recent form decays each stat's sum and weight by 0.8 per completed game, then divides the sum by the weight plus 2. Per-champion performance divides each stat's sum for the current champion by its observed-game count plus 3. Missing stats add no observation, but recent form still decays. The manifest records the option and these constants.
 

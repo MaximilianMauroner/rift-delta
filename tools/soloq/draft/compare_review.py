@@ -7,10 +7,13 @@ from pathlib import Path
 
 import numpy as np
 from sklearn.feature_extraction import DictVectorizer
+from sklearn.linear_model import LogisticRegression
 
 from draft_model import AverageModel, features
 from review_table import DAY, FEATURE_NAMES, PERFORMANCE_NAMES, NAMES
-from train import SEEDS, STRENGTHS, fit_seeds, interval, losses
+from train import SEEDS, TRAINING_FRACTION, interval, losses
+
+STRENGTHS = (0.0001, 0.001, 0.01, 0.1)
 
 
 WIDTHS = {'current': len(FEATURE_NAMES), 'performance': len(FEATURE_NAMES + PERFORMANCE_NAMES),
@@ -58,6 +61,15 @@ def paired(candidate, current):
     return interval(candidate - current, np.random.default_rng(42))
 
 
+def fit_history(matrix, labels, strength):
+    models = []
+    for seed in SEEDS:
+        indices = np.random.default_rng(seed).choice(len(labels), size=int(len(labels) * TRAINING_FRACTION), replace=False)
+        model = LogisticRegression(C=strength, max_iter=500, random_state=seed)
+        models.append(model.fit(matrix[indices], labels[indices]))
+    return models
+
+
 def compare(table, baseline_only=False, model_path=None):
     train, tune, check = masks(table)
     c, h, y = table['champion'], table['features'], table['y']
@@ -87,7 +99,7 @@ def compare(table, baseline_only=False, model_path=None):
         x, tx = fit[:, keep], early[:, keep]
         trials = []
         for strength in STRENGTHS:
-            models = fit_seeds(x, y[train], strength)
+            models = fit_history(x, y[train], strength)
             per_match, metrics = evaluate(models, tx, y[tune])
             trials.append(Trial(strength, models, per_match, metrics))
             print(name, strength, metrics['logLoss'], flush=True)

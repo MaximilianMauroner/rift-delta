@@ -236,9 +236,9 @@ class SurvivalAwareBuildPathEvaluator:
         ci90 = [round(delta_pp - Z90 * se_pp, 3), round(delta_pp + Z90 * se_pp, 3)]
         min_eff = min(float(res_a['effectiveN']), float(res_b['effectiveN']))
 
-        if min_eff >= 120.0 and se_pp <= 3.5:
+        if ci90[0] > 0 and min_eff >= 120.0 and se_pp <= 3.5:
             tier = 'Strong'
-        elif min_eff >= 30.0 and se_pp <= 6.0:
+        elif delta_pp > 0 and min_eff >= 30.0 and se_pp <= 6.0:
             tier = 'Lean'
         else:
             tier = 'Descriptive'

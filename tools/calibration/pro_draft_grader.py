@@ -529,11 +529,12 @@ class ProDraftGrader:
         pre_draft_prob_blue: float,
         *,
         candidate_cap_per_role: int = 20,
+        turn_schedule: Sequence[tuple[str, str, str, int]] | None = None,
     ) -> DraftEvaluation:
         """Produce pre-draft vs post-draft forecast and 20-turn Fearless-legal Draft Grades."""
         post_p, d_z, comps = self.predict_post_draft(game, pre_draft_prob_blue)
         fp_side = game.draft.first_pick_side or "blue"
-        schedule = _draft_turn_schedule(fp_side)
+        schedule = turn_schedule if turn_schedule is not None else _draft_turn_schedule(fp_side)
 
         # Map each picked champion to its actual played role for both sides.
         blue_champ_role = {c: r for r, c in zip(ROLES, game.draft.blue_role_picks) if c}
@@ -563,7 +564,7 @@ class ProDraftGrader:
             else:
                 picks = game.draft.blue_pick_order if is_blue else game.draft.red_pick_order
                 actual_champ = picks[slot] if slot < len(picks) else ""
-                if not actual_champ:
+                if not picks:
                     role_picks = game.draft.blue_role_picks if is_blue else game.draft.red_role_picks
                     actual_champ = role_picks[slot] if slot < len(role_picks) else ""
 
