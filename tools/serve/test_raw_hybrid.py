@@ -151,6 +151,26 @@ class ReviewInputTests(unittest.TestCase):
                 noop = simulate({**record, "whatIf": {**swap, "itemId": 3047}})
                 np.testing.assert_array_equal(match_inputs(noop), observed)
 
+    def test_simulation_uses_patch_stats_only_while_item_is_held(self):
+        record = fixture()
+        frames = record["timeline"]["info"]["frames"]
+        stats = {"armor": 60, "magicResist": 30, "health": 400, "healthMax": 800}
+        for frame in frames:
+            frame["participantFrames"]["1"]["championStats"] = stats
+        frames[6]["events"] = [
+            {"type": "ITEM_SOLD", "participantId": 1, "itemId": 3047}
+        ]
+        swap = {"participantId": 1, "minute": 3, "itemId": 3111}
+        table = {3047: {"armor": 20}, 3111: {"mr": 25, "hp": 100}}
+        changed = simulate({**record, "whatIf": swap}, table)
+        for i, frame in enumerate(changed["timeline"]["info"]["frames"]):
+            observed = frame["participantFrames"]["1"]["championStats"]
+            expected = {"armor": 40, "magicResist": 55, "health": 450, "healthMax": 900}
+            self.assertEqual(observed, expected if 3 <= i < 6 else stats)
+            self.assertEqual(
+                frames[i]["participantFrames"]["1"]["championStats"], stats
+            )
+
     def test_index_to_cache_prefers_timeline_and_excludes_reserved_games(self):
         record = fixture()
         record["match"]["info"].update(mapId=11, gameEndTimestamp=124116789)

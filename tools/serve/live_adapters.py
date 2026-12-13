@@ -199,29 +199,8 @@ class LiveDraftAdapter:
         role = d["role"]
         side = d["side"]
         own_pos = d.get("pickSlot", 1) - 1
-        roles_left = {s: list(SOLOQ_ROLES) for s in schema.SIDES}
-        roles_left[side].remove(role)
-        positions: list[int] = []
-        for i, turn in enumerate(d["pickOrder"]):
-            t_side = turn["side"]
-            if i == own_pos:
-                if t_side != side:
-                    # Align own_pos to the first slot belonging to `side` for compact API calls.
-                    own_pos = next((idx for idx, t in enumerate(d["pickOrder"]) if t["side"] == side), 0)
-            t_role = turn.get("role")
-            if i == own_pos:
-                chosen_role = role
-            elif t_role and t_role in roles_left[t_side]:
-                chosen_role = t_role
-                roles_left[t_side].remove(chosen_role)
-            else:
-                chosen_role = roles_left[t_side].pop(0)
-            positions.append((5 if t_side == "red" else 0) + SOLOQ_ROLES.index(chosen_role))
-
-        # Re-check own_pos slot alignment cleanly.
-        own_slot = (0 if side == "blue" else 5) + SOLOQ_ROLES.index(role)
-        if own_slot in positions:
-            own_pos = positions.index(own_slot)
+        if d["pickOrder"][own_pos]["side"] != side:
+            own_pos = next(i for i, t in enumerate(d["pickOrder"]) if t["side"] == side)
 
         pool_map: dict[int, dict[str, Any]] = {}
         pool_original: dict[int, Any] = {}
@@ -246,32 +225,68 @@ class LiveDraftAdapter:
                 if cid is None:
                     continue
                 is_hover = row in d["hovers"]
-                if s_name == side and row.get("role") == role and not is_hover:
+                assigned = d.get("overrides", {}).get(str(row["champion"]), row.get("role"))
+                if s_name == side and assigned == role:
+                    if is_hover:
+                        continue
                     locked_own = cid
                 unordered[s_name].append(cid)
                 if is_hover:
-                    hovers[s_name][cid] = 0.5
-                if row.get("role") in SOLOQ_ROLES:
-                    overrides[s_name][SOLOQ_ROLES.index(row["role"])] = cid
+                    hovers[s_name][cid] = schema.number(row.get("confidence", 0.5), "confidence", 0, 1)
+                if assigned in SOLOQ_ROLES:
+                    index = SOLOQ_ROLES.index(assigned)
+                    schema.check(index not in overrides[s_name], "Duplicate role override")
+                    overrides[s_name][index] = cid
 
         blue_inf = infer_team_roles_soft(
-            self.role_prior, unordered["blue"], hovers=hovers["blue"], manual_overrides=overrides["blue"]
+            self.role_prior, unordered["blue"], hovers=hovers["blue"], manual_overrides=overrides["blue"],
+            reserved_role=SOLOQ_ROLES.index(role) if side == "blue" else None,
         )
         red_inf = infer_team_roles_soft(
-            self.role_prior, unordered["red"], hovers=hovers["red"], manual_overrides=overrides["red"]
+            self.role_prior, unordered["red"], hovers=hovers["red"], manual_overrides=overrides["red"],
+            reserved_role=SOLOQ_ROLES.index(role) if side == "red" else None,
         )
 
         role_estimates = []
         for team, inference in (("blue", blue_inf), ("red", red_inf)):
             for row in teams[team]:
                 cid = self.resolve_champion_id(row["champion"])
-                if cid is None:
+                if cid is None or cid not in unordered[team]:
                     continue
                 probabilities = {r: sum(prob for slots, prob in inference.posteriors if slots[j] == cid)
                                  for j, r in enumerate(SOLOQ_ROLES)}
-                role_estimates.append(dict(side=team, slot=row.get("slot"), championId=cid,
-                    assignedRole=SOLOQ_ROLES[inference.map_assignment.tolist().index(cid)],
-                    probabilities=probabilities, overridden=bool(row.get("role")), hover=row in d["hovers"]))
+                role_estimates.append({
+                    "side": team,
+                    "slot": row.get("slot"),
+                    "championId": cid,
+                    "assignedRole": SOLOQ_ROLES[inference.map_assignment.tolist().index(cid)],
+                    "probabilities": probabilities,
+                    "overridden": cid in overrides[team].values(),
+                    "hover": row in d["hovers"],
+                })
+
+        # Resolve known slots first so an earlier empty slot cannot steal a revealed lane.
+        positions = [None] * 10
+        occupied = {team: set() for team in schema.SIDES}
+
+        def reserve(pos, team, lane):
+            if positions[pos] is None and lane not in occupied[team]:
+                occupied[team].add(lane)
+                positions[pos] = (5 if team == "red" else 0) + SOLOQ_ROLES.index(lane)
+
+        reserve(own_pos, side, role)
+        for row in role_estimates:
+            if row["slot"] is not None:
+                for pos, turn in enumerate(d["pickOrder"]):
+                    if (turn["side"], turn["slot"]) == (row["side"], row["slot"]):
+                        reserve(pos, turn["side"], row["assignedRole"])
+        for pos, turn in enumerate(d["pickOrder"]):
+            if turn.get("role"):
+                reserve(pos, turn["side"], turn["role"])
+        for pos, turn in enumerate(d["pickOrder"]):
+            if positions[pos] is None:
+                team = turn["side"]
+                reserve(pos, team, next(lane for lane in SOLOQ_ROLES if lane not in occupied[team]))
 
         result = recommend_draft(
             self.model,
@@ -290,23 +305,33 @@ class LiveDraftAdapter:
             red_hovers=hovers["red"],
             blue_overrides=overrides["blue"],
             red_overrides=overrides["red"],
-            samples=12,
+            samples=getattr(self.model, "rollout_samples", 12),
             seed=42,
         )
 
         use_ids = "userRole" in d
         ranking = []
+        risks = {}
+
+        def effect(log_odds):
+            return round(50.0 * math.tanh(log_odds / 2.0), 4)
+
         for rec in result["recommendations"]:
             cid = int(rec["champion"])
             label = cid if use_ids else pool_original.get(cid, self.names.get(str(cid), str(cid)))
             stats = self.record_counts.get((cid, role), Counter())
             bpr = rec["blind_pick_risk"]
+            risks[label] = bpr
+            odds = Counter()
+            for term in rec["main_terms"]:
+                kind = term.get("kind", "")
+                odds["matchup" if "matchup" in kind else kind] += term["log_odds"]
             drivers = {
                 "baseline": round(rec["draft_win_percent"] - 50.0, 4),
-                "comfort": round(rec["personal_mastery_logit"] * 10.0, 4),
-                "synergy": round(sum(t["log_odds"] for t in rec["main_terms"] if t.get("kind") == "ally_synergy") * 10.0, 4),
-                "counter": round(sum(t["log_odds"] for t in rec["main_terms"] if "matchup" in str(t.get("kind", ""))) * 10.0, 4),
-                "damageMix": round(sum(t["log_odds"] for t in rec["main_terms"] if t.get("kind") == "composition") * 10.0, 4),
+                "comfort": round(rec["personalized_win_percent"] - rec["draft_win_percent"], 4),
+                "synergy": effect(odds["ally_synergy"]),
+                "counter": effect(odds["matchup"]),
+                "damageMix": effect(odds["composition"]),
             }
             ranking.append({
                 "champion": label,
@@ -335,7 +360,7 @@ class LiveDraftAdapter:
         best_overall_ban = _fmt_ban(next(iter(result["best_overall_bans"]), None))
         best_lane_ban = _fmt_ban(next(iter(result["best_lane_bans"]), None))
 
-        best_bpr = result["best_overall_pick"]["blind_pick_risk"]
+        best_bpr = risks[best["champion"]]
         blind_risk = round(float(best_bpr["downside_risk"]), 6) if best_bpr["is_blind_pick"] else 0.0
         swap_ev = round(float(max((x["swap_ev_pct"] for x in result["pick_order_swaps"]), default=0.0)), 4)
 
@@ -1211,12 +1236,12 @@ class LiveRatingAdapter:
             if m in valid_minute_set and m not in by_min:
                 by_min[m] = float(pt["winProbability"])
 
-        ranks = None
-        if d.get("lobbyRanks"):
+        ranks = d.get("retainedRanks")
+        if ranks is None and d.get("lobbyRanks"):
             info = norm["match"]["info"]
             ids = [p.get("puuid") for p in sorted(info["participants"], key=lambda p: p["participantId"])]
             mmr, observed = extract_causal_lobby_ranks(d["lobbyRanks"], ids, info["gameCreation"])
-            ranks = np.where(observed, mmr, 2000.)
+            ranks = np.where(observed, mmr, np.nan)
         if len(by_min) >= 2:
             mins = sorted(by_min.keys())
             probs = [by_min[m] for m in mins]
@@ -1240,9 +1265,11 @@ class LiveRatingAdapter:
                 "usedFallback": p["performance"]["used_fallback"],
             })
 
+        from tools.soloq.rating import rating_details
         gold_conv = rated["conversions"]["gold_lead_conversion"]
         return {
             "players": players_out,
+            **rating_details(rated, points),
             "dualRatings": rated["players"],
             "fallbackRate": rated["fallback_rate"],
             "sharedImpactConservation": rated["shared_impact_conservation"],
@@ -1367,15 +1394,27 @@ class LiveProDraftAdapter:
 
         game = SimpleNamespace(game_id=str(d.get("gameId", "draft")), draft=draft, patch=d["patch"],
             blue_players=players(blue_name), red_players=players(red_name), prior_series_champions=fearless)
-        ev = self.grader.grade_draft(game, pre_prob_blue, turn_schedule=[t[1] for t in turns])
+        grader = self.grader
+        transfers = {}
+        if d.get("_transfer"):
+            from copy import copy
+            grader = copy(self.grader)
+            for role in PRO_ROLES:
+                for champ in self.grader.all_champions.union(*actions.values()):
+                    value = d["_transfer"].get((champ.lower(), role))
+                    if value is not None and (champ, role) not in self.grader.champ_role_effect:
+                        transfers[champ, role] = value
+            grader.champ_role_effect = {**self.grader.champ_role_effect, **transfers}
+        ev = grader.grade_draft(game, pre_prob_blue, turn_schedule=[t[1] for t in turns])
         grades_out = []
         before = pre_prob_blue
         for (number, _, row), grade, (blue, red) in zip(turns, ev.turns, prefixes, strict=True):
             draft.blue_role_picks, draft.red_role_picks = blue, red
-            after, _, _ = self.grader.predict_post_draft(game, pre_prob_blue)
+            after, _, _ = grader.predict_post_draft(game, pre_prob_blue)
             alt = grade.best_alternative
             grades_out.append({
                 "turn": number, "side": grade.side, "action": grade.action, "champion": row["champion"],
+                "transferred": any((champ, role) in transfers for role, champ in zip(PRO_ROLES, blue if grade.side == "blue" else red) if champ == grade.champion),
                 "grade": grade.grade, "alternative": alt if alt != grade.champion else None,
                 "regretWp": round(float(grade.regret_wp), 6), "legalPoolSize": grade.legal_pool_size,
                 "deltaPp": round(100 * (after-before), 4), "blueWinProbability": round(after, 6),

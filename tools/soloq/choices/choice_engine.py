@@ -192,10 +192,8 @@ def _fit_choice_blind_baseline(
     uniq_players = sorted(set(players))
     n_folds = min(5, len(uniq_players))
     if n_folds < 2 or len(missing_idx) < 10:
-        p_bar = float(np.clip(np.mean(y_sub), 0.05, 0.95)) if len(y_sub) else 0.5
-        val = _logit(p_bar)
-        for i in missing_idx:
-            z0[i] = val
+        # No independent labels are available for this tiny sample.
+        val = 0.0
         return z0, {'mu': np.zeros(len(STATE_COVARIATE_KEYS)), 'sd': np.ones(len(STATE_COVARIATE_KEYS)),
                     'w': np.array([val] + [0.0] * len(STATE_COVARIATE_KEYS), dtype=np.float64)}
 
@@ -204,9 +202,10 @@ def _fit_choice_blind_baseline(
     p_to_fold = {uniq_players[idx]: int(k % n_folds) for k, idx in enumerate(perm)}
     folds = np.array([p_to_fold[p] for p in players], dtype=np.int32)
     z_out = np.zeros(len(missing_idx), dtype=np.float64)
+    matches = np.array([records[i].match_id for i in missing_idx])
     for k in range(n_folds):
-        tr = folds != k
         te = folds == k
+        tr = ~np.isin(matches, matches[te])
         if not np.any(tr) or not np.any(te):
             continue
         mu = X_raw[tr].mean(axis=0)

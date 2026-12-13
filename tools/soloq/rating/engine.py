@@ -1,29 +1,13 @@
-"""Greenfield C5 Dual Per-Game Player Rating Engine (pure Python + NumPy).
-
-Scores all 10 players per match with two strictly separated ratings:
-1. Performance Score (0-100, outcome-blind, 0% fallback):
-   Smooth hierarchical conditional regression baseline predicting expected Laning, Economy,
-   Combat, Vision, and Objectives given (champion, role, patch, rank, matchup, game-state context),
-   converting residuals to standardized Z-scores and smooth 0-100 scores with concrete match evidence.
-2. Impact Score (0-100, win-probability attribution):
-   Event-level dV_e + signed lane-relative economic marginal attribution + explicit Shared Team Impact
-   with exact conservation (never double-crediting 5 teammates for the same Baron or teamfight) and
-   strict death-sign negativity.
-3. Top 3 Decisive Moments Engine:
-   Largest |dV| windows with death-cost decomposition and cross-map trade detection.
-4. Conversion Metrics:
-   Gold-lead conversion rate and duo-kill conversion gains.
-"""
+"""Outcome-blind conditional performance and postgame win-curve attribution."""
 from __future__ import annotations
 
 import math
-from statistics import NormalDist
 import sys
-from bisect import bisect_left
 from collections import defaultdict
-from dataclasses import dataclass, field
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from statistics import NormalDist
+from typing import Any
 
 import numpy as np
 
@@ -34,8 +18,10 @@ for _p in (_SOLOQ_DIR, _NN_DIR):
     if _s not in sys.path:
         sys.path.insert(0, _s)
 
-from coach_rating import ROLES, event_importance  # noqa: E402
-from world_model import CoachWorldModel, PlayerState, TeamObjectives, TimelineState  # noqa: E402
+from coach_rating import event_importance
+from world_model import CoachWorldModel, PlayerState, TeamObjectives, TimelineState
+
+from tools.soloq.rating.attribution import decompose
 
 PILLARS = ("laning", "economy", "combat", "vision", "objectives")
 
@@ -68,7 +54,7 @@ METRIC_SPECS: tuple[tuple[str, str, float], ...] = (
 )
 METRIC_NAMES = tuple(name for name, _, _ in METRIC_SPECS)
 
-# Realistic per-role baseline expectations & standard deviations (for 0% fallback even cold-start).
+# Realistic per-role baseline expectations & standard deviations.
 _DEFAULT_ROLE_PRIORS: dict[str, tuple[list[float], list[float]]] = {
     "TOP": (
         [0.0, 0.0, 0.0, 1.3, 395.0, 6.8, 620.0, 0.45, 0.20, 3200.0, 0.70, 0.08, 0.18, 0.35, 380.0],
@@ -105,7 +91,7 @@ def _z_to_score_100(z: float, scale: float = 1.25) -> float:
 def _map_zone(x: float, y: float) -> str:
     """Classify a Summoner's Rift coordinate into TOP_BARON, BOT_DRAGON, MID, or BASE."""
     if x == 0.0 and y == 0.0:
-        return "MID"
+        return "UNKNOWN"
     if math.hypot(x, y) < 3200.0 or math.hypot(14870.0 - x, 14870.0 - y) < 3200.0:
         return "BASE"
     if abs(x - y) < 2200.0:
@@ -125,13 +111,13 @@ def _lane_opponent_index(idx: int, players: Sequence[dict[str, Any]]) -> int | N
 
 
 # ---------------------------------------------------------------------------
-# Smooth Hierarchical Conditional Performance Baseline (0% fallback, outcome-blind)
+# Smooth Hierarchical Conditional Performance Baseline (outcome-blind)
 # ---------------------------------------------------------------------------
 class PerformanceBaseline:
     """Smooth conditional regression baseline predicting expected performance metrics given
     `(champion, role, patch, rank_mmr, matchup_champion, game_duration_min, team_gold_context)`.
 
-    NEVER reads game outcome (`win`). Achieves 0% fallback by combining per-role ridge regression
+    Combines outcome-blind per-role ridge regression
     over continuous context covariates with smoothly shrunk Empirical Bayes random effects for
     `(champion, role)`, `(champion, role, patch)`, and `(champion, role, matchup)`.
     """
@@ -141,6 +127,9 @@ class PerformanceBaseline:
         self.l2 = max(float(l2), 0.1)
         # Per-role linear model coefficients W[role]: shape (5_covariates, M_metrics)
         self.residuals = {}
+        self.entity_prior = {}
+        self.conditional_scale = {}
+        self.rank_support = {}
         self.role_beta: dict[str, np.ndarray] = {}
         self.role_std: dict[str, np.ndarray] = {}
         for role, (mu, sd) in _DEFAULT_ROLE_PRIORS.items():
@@ -177,103 +166,134 @@ class PerformanceBaseline:
         )
 
     def fit(self, records: Sequence[dict[str, Any]]) -> dict[str, int]:
-        """Fit per-role ridge regression + hierarchical EB random effects strictly WITHOUT reading `win`."""
-        by_role: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        by_role = defaultdict(list)
         for rec in records:
-            role = str(rec.get("role") or "MIDDLE").upper()
+            role = str(rec.get("role") or "").upper()
             if role in _DEFAULT_ROLE_PRIORS:
                 by_role[role].append(rec)
-
         for role, rows in by_role.items():
-            if len(rows) < 5:
-                continue
-            X = np.stack(
-                [
-                    self._context_vector(
-                        r.get("rank_mmr", 2000.0),
-                        r.get("duration_min", 28.0),
-                        r.get("team_gold_context", 0.0),
-                        r.get("matchup_difficulty", 0.0),
-                    )
-                    for r in rows
-                ],
-                axis=0,
+            self.fit_role(
+                role,
+                np.array([[r["metrics"][m] for m in METRIC_NAMES] for r in rows], dtype=float),
+                np.array([r["champion_id"] for r in rows]),
+                np.array([r.get("matchup_champion_id") or 0 for r in rows]),
+                np.array([r.get("patch") or "" for r in rows]),
+                np.array([r.get("rank_mmr", np.nan) for r in rows], dtype=float),
+                np.array([r.get("duration_min", 28.0) for r in rows]),
+                np.array([r.get("team_gold_context", 0.0) for r in rows]),
+                np.array([r.get("matchup_difficulty", 0.0) for r in rows]),
             )
-            Y = np.stack([np.asarray([float(r["metrics"][m]) for m in METRIC_NAMES]) for r in rows], axis=0)
-            # Ridge regression centered around domain prior beta[0].
-            prior_mu = self.role_beta[role][0]
-            Y_centered = Y - prior_mu[None, :]
-            reg = self.l2 * np.eye(X.shape[1], dtype=np.float64)
-            reg[0, 0] = self.l2 * 0.25
-            delta_beta = np.linalg.solve(X.T @ X + reg, X.T @ Y_centered)
-            beta = delta_beta.copy()
-            beta[0] += prior_mu
-            self.role_beta[role] = beta
+        return {"roles_fitted": len(self.residuals), "total_records": len(records)}
 
-            resid = Y - X @ beta
-            # Blend empirical residual std with domain prior std so small samples stay smooth & stable.
-            n = len(rows)
-            prior_sd = np.asarray(_DEFAULT_ROLE_PRIORS[role][1], dtype=np.float64)
-            emp_var = np.mean(resid ** 2, axis=0)
-            blended_var = (n * emp_var + 10.0 * (prior_sd ** 2)) / (n + 10.0)
-            self.role_std[role] = np.maximum(np.sqrt(blended_var), 1e-4)
+    def _fit_entity_prior(self, role, champions, opponents, patches, residual, tables):
+        """Project loadout geometry into role-specific peer expectations before group shrinkage."""
+        from tools.serve.shared_entities import lookup
 
-            # Level 1: (champion, role) EB random effects
-            cr_sums: dict[tuple[int, str], np.ndarray] = defaultdict(lambda: np.zeros(len(METRIC_NAMES)))
-            cr_cnt: dict[tuple[int, str], int] = defaultdict(int)
-            for row, res in zip(rows, resid):
-                key = (int(row["champion_id"]), role)
-                cr_sums[key] += res
-                cr_cnt[key] += 1
-            for key, s_vec in cr_sums.items():
-                cnt = cr_cnt[key]
-                self.champ_role_effect[key] = (s_vec / (cnt + self.prior_strength), cnt)
+        pairs = np.column_stack((champions, opponents))
+        dim = next(iter(tables.values())).shape[1]
+        design = np.zeros((len(pairs), 2 * dim))
+        for patch in np.unique(patches):
+            where = patches == patch
+            design[where] = lookup(tables[patch], pairs[where]).reshape(-1, 2 * dim)
+        mean = design.mean(axis=0)
+        scale = np.maximum(design.std(axis=0), 1e-6)
+        missing = ~np.any(design.reshape(len(pairs), 2, dim), axis=2)
+        design -= mean
+        design /= scale
+        design.reshape(len(pairs), 2, dim)[missing] = 0
+        penalty = self.l2 * np.eye(2 * dim)
+        beta = np.linalg.solve(design.T @ design + penalty, design.T @ residual)
+        residual -= design @ beta
+        for patch, table in tables.items():
+            effects = []
+            for block in (slice(0, dim), slice(dim, 2 * dim)):
+                effect = ((table - mean[block]) / scale[block]) @ beta[block]
+                effect[~np.any(table, axis=1)] = 0
+                effects.append(effect)
+            self.entity_prior[role, patch] = effects
 
-            # Level 2: (champion, role, patch) & (champion, role, matchup) residual effects
-            cp_sums: dict[tuple[int, str, str], np.ndarray] = defaultdict(lambda: np.zeros(len(METRIC_NAMES)))
-            cp_cnt: dict[tuple[int, str, str], int] = defaultdict(int)
-            mu_sums: dict[tuple[int, str, int], np.ndarray] = defaultdict(lambda: np.zeros(len(METRIC_NAMES)))
-            mu_cnt: dict[tuple[int, str, int], int] = defaultdict(int)
-            for row, res in zip(rows, resid):
-                cid = int(row["champion_id"])
-                cr_eff = self.champ_role_effect.get((cid, role), (np.zeros(len(METRIC_NAMES)), 0))[0]
-                rem = res - cr_eff
-                patch = str(row.get("patch") or "")
-                if patch:
-                    pk = (cid, role, patch)
-                    cp_sums[pk] += rem
-                    cp_cnt[pk] += 1
-                opp = int(row.get("matchup_champion_id") or 0)
-                if opp > 0:
-                    mk = (cid, role, opp)
-                    mu_sums[mk] += rem
-                    mu_cnt[mk] += 1
-            for pk, s_vec in cp_sums.items():
-                cnt = cp_cnt[pk]
-                self.champ_patch_effect[pk] = (s_vec / (cnt + self.prior_strength * 1.5), cnt)
-            for mk, s_vec in mu_sums.items():
-                cnt = mu_cnt[mk]
-                self.matchup_effect[mk] = (s_vec / (cnt + self.prior_strength * 2.0), cnt)
+    def fit_role(self, role, metrics, champions, opponents, patches, ranks, duration, context, difficulty, *, tables=None):
+        """Learn the conditional location and spread of each metric from one role."""
+        n = len(metrics)
+        if n < 5:
+            return
+        rank = np.where(np.isfinite(ranks), ranks, 2000.0)
+        x = np.column_stack((np.ones(n), (rank - 2000) / 400, (duration - 28) / 10, context / 5000, difficulty))
+        mu, sd = map(np.asarray, _DEFAULT_ROLE_PRIORS[role])
+        reg = self.l2 * np.diag([0.25, 1, 1, 1, 1])
+        beta = np.linalg.solve(x.T @ x + reg, x.T @ (metrics - mu))
+        beta[0] += mu
+        self.role_beta[role] = beta
+        residual = metrics - x @ beta
+        if tables:
+            self._fit_entity_prior(role, champions, opponents, patches, residual, tables)
 
-            centered = []
-            for row, values in zip(rows, Y):
-                expected, _, _ = self.predict(**{k: row[k] for k in (
-                    "champion_id", "role", "patch", "rank_mmr", "matchup_champion_id", "duration_min",
-                    "team_gold_context", "matchup_difficulty") if k in row})
-                centered.append(values - expected)
-            self.residuals[role] = np.sort(centered, axis=0)
+        def adjust(labels, key, store, strength):
+            values, ix, count = np.unique(labels, axis=0, return_inverse=True, return_counts=True)
+            ix = ix.reshape(-1)
+            sums = np.zeros((len(values), len(METRIC_NAMES)))
+            np.add.at(sums, ix, residual)
+            effect = sums / (count[:, None] + strength)
+            for i, label in enumerate(values):
+                group = key(label)
+                if group is not None:
+                    store[group] = effect[i], int(count[i])
+                else:
+                    effect[i] = 0
+            residual[:] -= effect[ix]
 
-        return {"roles_fitted": len(by_role), "total_records": len(records)}
+        adjust(champions, lambda c: (int(c), role), self.champ_role_effect, self.prior_strength)
+        names, ids = np.unique(patches, return_inverse=True)
+        adjust(np.column_stack((champions, ids)),
+               lambda pair: (int(pair[0]), role, str(names[pair[1]])) if names[pair[1]] else None,
+               self.champ_patch_effect, 1.5 * self.prior_strength)
+        adjust(np.column_stack((champions, opponents)),
+               lambda pair: (int(pair[0]), role, int(pair[1])) if pair[1] else None,
+               self.matchup_effect, 2 * self.prior_strength)
+        variance = (np.sum(residual ** 2, axis=0) + 10 * sd ** 2) / (n + 10)
+        self.role_std[role] = np.sqrt(variance)
+        tier = np.where(np.isfinite(ranks), np.minimum(rank // 400, 7), -1)
+        for label, groups in (("champion", champions), ("rank", tier), ("state", np.sign(context))):
+            values, ix, count = np.unique(groups, return_inverse=True, return_counts=True)
+            sums = np.zeros((len(values), len(METRIC_NAMES)))
+            np.add.at(sums, ix, residual ** 2)
+            prior = 2 * self.prior_strength
+            scales = np.sqrt((sums / variance + prior) / (count[:, None] + prior))
+            if label == "rank":
+                self.rank_support.update({(role, int(v)): int(c) for v, c in zip(values, count) if v >= 0})
+            for v, scale in zip(values, scales):
+                self.conditional_scale[role, label, int(v)] = scale
+            residual /= scales[ix]
+        self.residuals[role] = np.asfortranarray(np.sort(residual.astype(np.float32), axis=0))
 
     def residual_score(self, role, index, residual, sd):
         """Map context-adjusted performance to a role percentile with midranks for ties."""
         table = getattr(self, "residuals", {}).get(role)
         if table is None:
             return residual / sd
+        z = residual / sd
         column = table[:, index]
-        rank = (column.searchsorted(residual) + column.searchsorted(residual, side="right")) / 2
-        probability = (rank + self.prior_strength * _norm_cdf(residual / sd)) / (len(column) + self.prior_strength)
-        return NormalDist().inv_cdf(float(np.clip(probability, 1e-6, 1-1e-6)))
+        adjusted = column.dtype.type(z * self.role_std[role][index])
+        rank = (column.searchsorted(adjusted) + column.searchsorted(adjusted, side="right")) / 2
+        n = len(column) + self.prior_strength
+        if np.ndim(z):
+            from scipy.special import ndtr, ndtri
+
+            return ndtri(np.clip((rank + self.prior_strength * ndtr(z)) / n, 1e-6, 1 - 1e-6))
+        probability = (rank + self.prior_strength * _norm_cdf(z)) / n
+        return NormalDist().inv_cdf(float(np.clip(probability, 1e-6, 1 - 1e-6)))
+
+    def metric_scores(self, role, residual, sd):
+        """One conditional percentile transformation for individual reviews and batch audits."""
+        metrics = {}
+        by_pillar = defaultdict(list)
+        for i, (name, pillar, sign) in enumerate(METRIC_SPECS):
+            z = self.residual_score(role, i, residual[..., i], np.maximum(sd[..., i], 1e-4))
+            metrics[name] = np.clip(sign * z, -3.5, 3.5)
+            by_pillar[pillar].append(metrics[name])
+        pillars = {pillar: np.mean(z, axis=0) for pillar, z in by_pillar.items()}
+        composite = sum(ROLE_PILLAR_WEIGHTS[role][pillar] * z for pillar, z in pillars.items())
+        return composite, pillars, metrics
 
     def predict(
         self,
@@ -281,15 +301,15 @@ class PerformanceBaseline:
         champion_id: int,
         role: str,
         patch: str = "",
-        rank_mmr: float = 2000.0,
+        rank_mmr: float = math.nan,
         matchup_champion_id: int = 0,
         duration_min: float = 28.0,
         team_gold_context: float = 0.0,
         matchup_difficulty: float = 0.0,
     ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
-        """Return `(expected_metrics, expected_std, metadata)` with strictly 0% fallback."""
+        """Return `(expected_metrics, expected_std, metadata)`."""
         r = role.upper() if role.upper() in self.role_beta else "MIDDLE"
-        x = self._context_vector(rank_mmr, duration_min, team_gold_context, matchup_difficulty)
+        x = self._context_vector(rank_mmr if np.isfinite(rank_mmr) else 2000, duration_min, team_gold_context, matchup_difficulty)
         mu = x @ self.role_beta[r]
         sd = self.role_std[r].copy()
 
@@ -299,8 +319,26 @@ class PerformanceBaseline:
         mu_eff, mu_n = self.matchup_effect.get((cid, r, int(matchup_champion_id)), (np.zeros(len(METRIC_NAMES)), 0))
 
         expected = mu + cr_eff + cp_eff + mu_eff
+        priors = getattr(self, "entity_prior", {}).get((r, patch))
+        if priors:
+            for index, table in zip((cid, matchup_champion_id), priors, strict=True):
+                if 0 < index < len(table):
+                    expected += table[index]
+        rank_known = bool(np.isfinite(rank_mmr))
+        tier = min(int(rank_mmr // 400), 7) if rank_known else -1
+        scale = np.ones_like(sd)
+        for key in ((r, "champion", cid), (r, "rank", tier), (r, "state", int(np.sign(team_gold_context)))):
+            group = getattr(self, "conditional_scale", {}).get(key)
+            if group is not None:
+                scale *= group
+        sd *= scale
         meta = {
-            "used_fallback": False,  # Hierarchical smooth regression always produces a conditioned prediction!
+            "used_fallback": role.upper() != r,
+            "role_support": len(getattr(self, "residuals", {}).get(r, ())),
+            "rank_observed": rank_known,
+            "rank_role_support": getattr(self, "rank_support", {}).get((r, tier), 0),
+            "distribution": "empirical" if r in getattr(self, "residuals", {}) else "domain-prior",
+            "entity_transfer": bool(priors and 0 < cid < len(priors[0]) and np.any(priors[0][cid])),
             "champion_role_support": int(cr_n),
             "patch_support": int(cp_n),
             "matchup_support": int(mu_n),
@@ -439,110 +477,58 @@ def extract_decisive_moments(
     probabilities: Sequence[float],
     *,
     top_n: int = 3,
+    windows=None,
 ) -> list[dict[str, Any]]:
     """Extract the top N largest |dV| windows with death costs and cross-map trade decomposition."""
     info = archive["match"]["info"]
     players = sorted(info["participants"], key=lambda p: p["participantId"])
     team_of = {p["participantId"]: p["teamId"] for p in players}
-    frames = sorted(archive["timeline"]["info"]["frames"], key=lambda f: f["timestamp"])
-
-    by_minute: dict[int, dict[str, Any]] = {}
-    for frame in frames[:-1]:
-        m = (frame["timestamp"] + 30_000) // 60_000
-        if m >= 1 and abs(frame["timestamp"] - m * 60_000) <= 5_000:
-            by_minute.setdefault(m, frame)
-    selected = [by_minute[int(m)] for m in minutes if int(m) in by_minute]
-    if len(selected) < 2:
-        return []
-    timestamps = [f["timestamp"] for f in selected]
-
-    all_events = sorted(
-        (ev for fr in frames for ev in fr.get("events", [])),
-        key=lambda e: int(e.get("timestamp") or 0),
-    )
-
+    if windows is None:
+        _, _, windows = decompose(archive, minutes, probabilities, weights=None, importance=event_importance)
     moments: list[dict[str, Any]] = []
-    for idx in range(1, len(selected)):
-        t_lo, t_hi = timestamps[idx - 1], timestamps[idx]
-        p_before, p_after = float(probabilities[idx - 1]), float(probabilities[idx])
+    for window in windows:
+        minute = window["minute"]
+        p_before, p_after = window["before"], window["after"]
         delta_v = p_after - p_before
-        win_events = [
-            ev
-            for ev in all_events
-            if t_lo < int(ev.get("timestamp") or 0) <= t_hi
-            and ev.get("type") in ("CHAMPION_KILL", "ELITE_MONSTER_KILL", "BUILDING_KILL", "TURRET_PLATE_DESTROYED")
-        ]
-
-        weights = [event_importance(ev) for ev in win_events]
-        total_w = sum(weights) or 1.0
-
         death_costs: list[dict[str, Any]] = []
         blue_gains: list[dict[str, Any]] = []
         red_gains: list[dict[str, Any]] = []
 
-        for ev, w in zip(win_events, weights):
-            share = w / total_w
+        for entry in window["events"]:
+            ev = entry["event"]
+            if ev["type"] in ("WARD_PLACED", "WARD_KILL"):
+                continue
+            w = abs(entry["blueDelta"])
             pos = ev.get("position") or {}
             zone = _map_zone(float(pos.get("x") or 0.0), float(pos.get("y") or 0.0))
             etype = ev["type"]
 
+            kid = int(ev.get("killerId") or 0)
+            gain = {"zone": zone, "actor": kid, "weight": w, "eventId": entry["id"]}
             if etype == "CHAMPION_KILL":
                 vid = int(ev.get("victimId") or 0)
-                kid = int(ev.get("killerId") or 0)
-                v_team = team_of.get(vid, 0)
-                k_team = team_of.get(kid, 200 if v_team == 100 else 100)
-                # Death cost is strictly negative for the victim's team!
-                cost_mag = max(abs(delta_v) * share * 0.75, 0.005 * share)
                 death_costs.append({
-                    "victim_id": vid,
-                    "killer_id": kid,
-                    "victim_team": v_team,
-                    "timestamp": int(ev["timestamp"]),
-                    "zone": zone,
-                    "death_cost_delta_v": float(-cost_mag),
+                    "victim_id": vid, "killer_id": kid, "victim_team": team_of.get(vid, 0),
+                    "timestamp": int(ev["timestamp"]), "zone": zone, "death_cost_delta_v": -w,
                 })
-                gain_entry = {"type": "KILL", "zone": zone, "actor": kid, "victim": vid, "weight": w}
-                if k_team == 100:
-                    blue_gains.append(gain_entry)
-                elif k_team == 200:
-                    red_gains.append(gain_entry)
+                gain.update(type="KILL", victim=vid)
             elif etype == "ELITE_MONSTER_KILL":
-                kid = int(ev.get("killerId") or 0)
-                taker = ev.get("killerTeamId") if ev.get("killerTeamId") in (100, 200) else team_of.get(kid, 0)
-                label = str(ev.get("monsterSubType") or ev.get("monsterType") or "MONSTER")
-                gain_entry = {"type": label, "zone": zone, "actor": kid, "weight": w}
-                if taker == 100:
-                    blue_gains.append(gain_entry)
-                elif taker == 200:
-                    red_gains.append(gain_entry)
-            elif etype in ("BUILDING_KILL", "TURRET_PLATE_DESTROYED"):
-                owner = int(ev.get("teamId") or 0)
-                taker = 200 if owner == 100 else (100 if owner == 200 else 0)
-                label = str(ev.get("towerType") or ev.get("buildingType") or etype)
+                gain["type"] = str(ev.get("monsterSubType") or ev.get("monsterType") or "MONSTER")
+                if zone == "UNKNOWN":
+                    gain["zone"] = {"DRAGON": "BOT_DRAGON", "BARON_NASHOR": "TOP_BARON",
+                                    "RIFTHERALD": "TOP_BARON", "HORDE": "TOP_BARON"}.get(ev.get("monsterType"), zone)
+            else:
                 lane = str(ev.get("laneType") or "")
-                if lane == "TOP_LANE":
-                    zone = "TOP_BARON"
-                elif lane == "BOT_LANE":
-                    zone = "BOT_DRAGON"
-                elif lane == "MID_LANE":
-                    zone = "MID"
-                gain_entry = {"type": label, "lane": lane, "zone": zone, "actor": int(ev.get("killerId") or 0), "weight": w}
-                if taker == 100:
-                    blue_gains.append(gain_entry)
-                elif taker == 200:
-                    red_gains.append(gain_entry)
+                gain.update(type=str(ev.get("towerType") or ev.get("buildingType") or etype), lane=lane,
+                            zone={"TOP_LANE": "TOP_BARON", "BOT_LANE": "BOT_DRAGON", "MID_LANE": "MID"}.get(lane, zone))
+            if entry["team"] == 100:
+                blue_gains.append(gain)
+            elif entry["team"] == 200:
+                red_gains.append(gain)
 
-        blue_zones = {g["zone"] for g in blue_gains}
-        red_zones = {g["zone"] for g in red_gains}
-        # Cross-map trade: both teams gained material value on opposite map halves (e.g. TOP_BARON vs BOT_DRAGON)!
-        is_cross_map = bool(
-            blue_gains
-            and red_gains
-            and (
-                ("TOP_BARON" in blue_zones and "BOT_DRAGON" in red_zones)
-                or ("BOT_DRAGON" in blue_zones and "TOP_BARON" in red_zones)
-                or (blue_zones != red_zones and len(blue_zones | red_zones) >= 2)
-            )
+        is_cross_map = any(
+            blue["zone"] != red["zone"] and "UNKNOWN" not in (blue["zone"], red["zone"])
+            for blue in blue_gains for red in red_gains
         )
         cross_map_trade = {
             "is_cross_map_trade": is_cross_map,
@@ -554,12 +540,16 @@ def extract_decisive_moments(
                 f"while Red answered with {', '.join(g['type'] for g in red_gains)} "
                 f"(net Blue {100 * delta_v:+.1f}pp)."
                 if is_cross_map
-                else f"Minute {int(minutes[idx])} swing ({100 * delta_v:+.1f}pp Blue)."
+                else f"Minute {minute} swing ({100 * delta_v:+.1f}pp Blue)."
             ),
         }
 
         moments.append({
-            "minute": int(minutes[idx]),
+            "minute": minute,
+            "timestamp": window["timestamp"],
+            "event_ids": [e["id"] for e in window["events"]],
+            "economic_delta": window["economy"],
+            "unexplained_delta": window["unexplained"],
             "win_prob_before": p_before,
             "win_prob_after": p_after,
             "delta_v": float(delta_v),
@@ -670,7 +660,7 @@ def compute_conversion_metrics(
             )
         ]
         # Compute team win-probability change over the window.
-        m_start = max(minute_list[0], min(minute_list[-1], int(round(ts / 60_000.0)))) if minute_list else 0
+        m_start = max(minute_list[0], min(minute_list[-1], round(ts / 60_000.0))) if minute_list else 0
         m_end = max(minute_list[0], min(minute_list[-1], m_start + max(1, duo_window_ms // 60_000))) if minute_list else 0
         p0 = prob_by_min.get(m_start, 0.5)
         p1 = prob_by_min.get(m_end, p0)
@@ -703,7 +693,7 @@ def compute_conversion_metrics(
 # Greenfield C5 Dual Per-Game Player Rating Engine
 # ---------------------------------------------------------------------------
 class DualRatingEngine:
-    """Computes both Performance (0-100, outcome-blind, 0% fallback) and Impact (0-100, conserved dV)
+    """Computes both Performance (0-100, outcome-blind) and Impact (0-100, conserved dV)
     for all 10 players in any League of Legends match archive."""
 
     def __init__(
@@ -800,7 +790,7 @@ class DualRatingEngine:
         *,
         rank_mmr_by_slot: Sequence[float] | None = None,
     ) -> list[dict[str, Any]]:
-        """Outcome-blind Performance Score (0-100, 0% fallback) for all 10 players."""
+        """Outcome-blind Performance Score (0-100) for all 10 players."""
         info = archive["match"]["info"]
         players = sorted(info["participants"], key=lambda p: p["participantId"])
         patch = ".".join(str(info.get("gameVersion") or "0.0").split(".")[:2])
@@ -808,29 +798,26 @@ class DualRatingEngine:
         metrics_all = _extract_player_performance_metrics(archive)
         opponents = [_lane_opponent_index(i, players) for i in range(10)]
 
-        # Team gold context for each player EXCLUDING their own gold (measures teammate economy context,
-        # strictly outcome-blind!).
         golds = [float(p.get("goldEarned") or 0.0) for p in players]
-        blue_gold = sum(golds[:5])
-        red_gold = sum(golds[5:])
+        team_gold = {
+            side: sum(g for p, g in zip(players, golds) if p["teamId"] == side)
+            for side in (100, 200)
+        }
 
         results: list[dict[str, Any]] = []
         for i, p in enumerate(players):
-            role = str(p.get("teamPosition") or "MIDDLE").upper()
-            if role not in ROLE_PILLAR_WEIGHTS:
-                role = "MIDDLE"
+            raw_role = str(p.get("teamPosition") or "").upper()
+            role = raw_role if raw_role in ROLE_PILLAR_WEIGHTS else "MIDDLE"
             opp_idx = opponents[i]
             opp_champ = int(players[opp_idx].get("championId") or 0) if opp_idx is not None else 0
-            mmr = float(rank_mmr_by_slot[i]) if rank_mmr_by_slot is not None else 2000.0
-            # Teammates' relative gold context (excluding player i and opponent)
-            if i < 5:
-                team_ctx = (blue_gold - golds[i]) - (red_gold - (golds[opp_idx] if opp_idx is not None else red_gold / 5.0))
-            else:
-                team_ctx = (red_gold - golds[i]) - (blue_gold - (golds[opp_idx] if opp_idx is not None else blue_gold / 5.0))
+            mmr = float(rank_mmr_by_slot[i]) if rank_mmr_by_slot is not None else math.nan
+            allies = team_gold[p["teamId"]] - golds[i]
+            enemy = team_gold[300 - p["teamId"]]
+            team_ctx = allies - (enemy - (golds[opp_idx] if opp_idx is not None else enemy / 5))
 
             expected, sd, meta = self.performance_baseline.predict(
                 champion_id=int(p.get("championId") or 0),
-                role=role,
+                role=raw_role,
                 patch=patch,
                 rank_mmr=mmr,
                 matchup_champion_id=opp_champ,
@@ -839,21 +826,13 @@ class DualRatingEngine:
             )
 
             obs = metrics_all[i]
-            pillar_z_vals: dict[str, list[float]] = defaultdict(list)
-            metric_details: dict[str, dict[str, float]] = {}
-            for m_idx, (m_name, pillar, sign) in enumerate(METRIC_SPECS):
-                val = float(obs[m_name])
-                exp_v = float(expected[m_idx])
-                std_v = max(float(sd[m_idx]), 1e-4)
-                score = self.performance_baseline.residual_score(role, m_idx, val - exp_v, std_v)
-                z = float(np.clip(sign * score, -3.5, 3.5))
-                pillar_z_vals[pillar].append(z)
-                metric_details[m_name] = {"observed": val, "expected": exp_v, "z": z}
-
-            pillar_z = {pillar: float(np.mean(pillar_z_vals[pillar])) for pillar in PILLARS}
+            observed = np.asarray([obs[k] for k in METRIC_NAMES])
+            composite_z, pillar_z, metric_z = self.performance_baseline.metric_scores(role, observed - expected, sd)
+            metric_details = {
+                name: {"observed": float(obs[name]), "expected": float(expected[i]), "z": float(metric_z[name])}
+                for i, name in enumerate(METRIC_NAMES)
+            }
             pillar_scores = {pillar: _z_to_score_100(z) for pillar, z in pillar_z.items()}
-            weights = ROLE_PILLAR_WEIGHTS[role]
-            composite_z = sum(weights[pillar] * pillar_z[pillar] for pillar in PILLARS)
             perf_score = _z_to_score_100(composite_z, scale=1.0)
 
             # Concrete match-evidence explanations for top positive and top negative pillars.
@@ -871,7 +850,7 @@ class DualRatingEngine:
                 "pillars": {pillar: {"score": pillar_scores[pillar], "z": pillar_z[pillar]} for pillar in PILLARS},
                 "metrics": metric_details,
                 "evidence": evidence,
-                "used_fallback": False,
+                "used_fallback": meta["used_fallback"],
                 "baseline_meta": meta,
             })
         return results
@@ -928,179 +907,6 @@ class DualRatingEngine:
             "top_negative": _describe(worst_pillar, worst_z),
         }
 
-    def _compute_impact_ratings(
-        self,
-        archive: dict[str, Any],
-        minutes: Sequence[int],
-        probabilities: Sequence[float],
-    ) -> tuple[list[dict[str, Any]], dict[str, float]]:
-        """Event-level dV + signed economy + conserved Shared Team Impact (never double-credits Baron/fights)."""
-        info = archive["match"]["info"]
-        players = sorted(info["participants"], key=lambda p: p["participantId"])
-        team_of = {p["participantId"]: p["teamId"] for p in players}
-        frames = sorted(archive["timeline"]["info"]["frames"], key=lambda f: f["timestamp"])
-
-        by_minute: dict[int, dict[str, Any]] = {}
-        for frame in frames[:-1]:
-            m = (frame["timestamp"] + 30_000) // 60_000
-            if m >= 1 and abs(frame["timestamp"] - m * 60_000) <= 5_000:
-                by_minute.setdefault(m, frame)
-        selected = [by_minute[int(m)] for m in minutes]
-        timestamps = [f["timestamp"] for f in selected]
-        opponents = [_lane_opponent_index(i, players) for i in range(10)]
-
-        # Group events into (t_{k-1}, t_k] intervals.
-        intervals: list[list[dict[str, Any]]] = [[] for _ in selected]
-        for fr in frames:
-            for ev in fr.get("events", []):
-                idx = bisect_left(timestamps, int(ev["timestamp"]))
-                if 0 < idx < len(selected):
-                    if ev.get("type") in (
-                        "CHAMPION_KILL",
-                        "ELITE_MONSTER_KILL",
-                        "BUILDING_KILL",
-                        "TURRET_PLATE_DESTROYED",
-                        "WARD_PLACED",
-                        "WARD_KILL",
-                    ):
-                        intervals[idx].append(ev)
-
-        indiv_impact = np.zeros(10, dtype=np.float64)
-        shared_impact = np.zeros(10, dtype=np.float64)
-        death_impact = np.zeros(10, dtype=np.float64)
-        econ_impact = np.zeros(10, dtype=np.float64)
-        obj_impact = np.zeros(10, dtype=np.float64)
-        vision_impact = np.zeros(10, dtype=np.float64)
-        fight_impact = np.zeros(10, dtype=np.float64)
-
-        # Conservation ledger: total_shared_allocated MUST equal total_shared_budget (zero double-counting!).
-        shared_budget_total = 0.0
-        shared_allocated_total = 0.0
-
-        for idx in range(1, len(selected)):
-            earlier, later = selected[idx - 1], selected[idx]
-            delta = float(probabilities[idx] - probabilities[idx - 1])
-            abs_delta = abs(delta)
-            evs = intervals[idx]
-            weights = np.array([event_importance(ev) for ev in evs], dtype=np.float64) if evs else np.zeros(0)
-            total_w = float(weights.sum())
-            event_share = min(0.85, total_w / (total_w + 2.5)) if total_w > 0.0 else 0.0
-
-            for ev, w_e in zip(evs, weights.tolist()):
-                share_e = w_e / total_w
-                dv_e = abs_delta * event_share * share_e
-                etype = ev.get("type")
-
-                if etype == "CHAMPION_KILL":
-                    vid = int(ev.get("victimId") or 0)
-                    kid = int(ev.get("killerId") or 0)
-                    assists = [int(a) for a in ev.get("assistingParticipantIds", []) if 1 <= int(a) <= 10]
-                    # Victim ALWAYS receives negative death impact (strictly <= 0).
-                    d_cost = max(dv_e, 0.002 * share_e)
-                    if 1 <= vid <= 10:
-                        death_impact[vid - 1] -= d_cost
-                        indiv_impact[vid - 1] -= d_cost
-                    # Attackers: solo kill -> individual; assisted kill -> killer individual + conserved shared credit!
-                    kill_credit = max(dv_e, 0.002 * share_e)
-                    if 1 <= kid <= 10 and not assists:
-                        fight_impact[kid - 1] += kill_credit
-                        indiv_impact[kid - 1] += kill_credit
-                    elif 1 <= kid <= 10 and assists:
-                        # 50% solo execution to killer, 50% conserved shared teamfight credit across killer+assisters!
-                        solo_part = 0.5 * kill_credit
-                        team_part = 0.5 * kill_credit
-                        participants = [kid, *assists]
-                        fight_impact[kid - 1] += solo_part
-                        indiv_impact[kid - 1] += solo_part
-                        shared_budget_total += team_part
-                        for pid in participants:
-                            piece = team_part / len(participants)
-                            fight_impact[pid - 1] += piece
-                            shared_impact[pid - 1] += piece
-                            shared_allocated_total += piece
-                elif etype in ("ELITE_MONSTER_KILL", "BUILDING_KILL", "TURRET_PLATE_DESTROYED"):
-                    kid = int(ev.get("killerId") or 0)
-                    assists = [int(a) for a in ev.get("assistingParticipantIds", []) if 1 <= int(a) <= 10]
-                    if etype == "ELITE_MONSTER_KILL":
-                        taker = ev.get("killerTeamId") if ev.get("killerTeamId") in (100, 200) else team_of.get(kid)
-                    else:
-                        taker = 200 if ev.get("teamId") == 100 else (100 if ev.get("teamId") == 200 else None)
-                    participants = [pid for pid in [kid, *assists] if 1 <= pid <= 10 and team_of.get(pid) == taker]
-                    if not participants and taker in (100, 200):
-                        # Minion/pet last-hit on objective -> shared evenly across the taking team!
-                        participants = [p["participantId"] for p in players if p["teamId"] == taker]
-                    if participants:
-                        sign_align = 1.0 if (taker == 100 and delta >= 0) or (taker == 200 and delta <= 0) else 0.35
-                        credit = max(dv_e * sign_align, 0.001 * share_e if abs_delta == 0.0 else 0.0)
-                        if len(participants) == 1:
-                            pid = participants[0]
-                            obj_impact[pid - 1] += credit
-                            indiv_impact[pid - 1] += credit
-                        else:
-                            # Explicitly conserved Shared Team Impact: sum(pieces) == credit (NEVER 5 * credit!).
-                            shared_budget_total += credit
-                            for pid in participants:
-                                piece = credit / len(participants)
-                                obj_impact[pid - 1] += piece
-                                shared_impact[pid - 1] += piece
-                                shared_allocated_total += piece
-                elif etype in ("WARD_PLACED", "WARD_KILL"):
-                    pid = int(ev.get("creatorId") or ev.get("killerId") or 0)
-                    if 1 <= pid <= 10:
-                        credit = dv_e
-                        vision_impact[pid - 1] += credit
-                        indiv_impact[pid - 1] += credit
-
-            # Signed lane-relative economic marginal attribution.
-            prev_f, curr_f = earlier["participantFrames"], later["participantFrames"]
-            gains = np.array(
-                [
-                    [
-                        max(0.0, float(curr_f[str(i)][k]) - float(prev_f[str(i)][k]))
-                        for k in ("totalGold", "xp", "minionsKilled", "jungleMinionsKilled")
-                    ]
-                    for i in range(1, 11)
-                ],
-                dtype=np.float64,
-            )
-            econ = gains[:, 0] / 500.0 + gains[:, 1] / 600.0 + (gains[:, 2] + gains[:, 3]) / 10.0
-            signed_diff = np.zeros(10, dtype=np.float64)
-            mean_e = float(np.mean(econ))
-            for i, opp in enumerate(opponents):
-                signed_diff[i] = (econ[i] - econ[opp]) if opp is not None else (econ[i] - mean_e)
-            econ_budget = (1.0 - event_share) * abs_delta
-            norm = float(np.sum(np.abs(signed_diff))) / 2.0
-            if norm > 1e-9 and econ_budget > 0.0:
-                delta_econ = econ_budget * (signed_diff / norm)
-                econ_impact += delta_econ
-                indiv_impact += delta_econ
-
-        out_players: list[dict[str, Any]] = []
-        for i, p in enumerate(players):
-            net = float(indiv_impact[i] + shared_impact[i])
-            score = float(100.0 / (1.0 + math.exp(-net * 6.0)))
-            out_players.append({
-                "participant_id": int(p["participantId"]),
-                "impact_score": score,
-                "net_impact": net,
-                "individual_impact": float(indiv_impact[i]),
-                "shared_team_impact": float(shared_impact[i]),
-                "components": {
-                    "fights": float(fight_impact[i]),
-                    "deaths": float(death_impact[i]),
-                    "objectives": float(obj_impact[i]),
-                    "economy": float(econ_impact[i]),
-                    "vision": float(vision_impact[i]),
-                },
-            })
-
-        conservation = {
-            "shared_budget_total": float(shared_budget_total),
-            "shared_allocated_total": float(shared_allocated_total),
-            "conservation_error": float(abs(shared_budget_total - shared_allocated_total)),
-        }
-        return out_players, conservation
-
     def rate_match(
         self,
         archive: dict[str, Any],
@@ -1117,8 +923,13 @@ class DualRatingEngine:
             probs_arr = np.asarray(probabilities, dtype=np.float64)
 
         perf_list = self._compute_performance_ratings(archive, rank_mmr_by_slot=rank_mmr_by_slot)
-        imp_list, conservation = self._compute_impact_ratings(archive, minutes_arr, probs_arr)
-        moments = extract_decisive_moments(archive, minutes_arr, probs_arr, top_n=3)
+        imp_list, conservation, windows = decompose(
+            archive, minutes_arr, probs_arr, weights=getattr(self, "impact_weights", None), importance=event_importance,
+        )
+        moments = extract_decisive_moments(archive, minutes_arr, probs_arr, top_n=3, windows=windows)
+        for window in windows:
+            for entry in window["events"]:
+                del entry["event"]
         conversions = compute_conversion_metrics(archive, minutes_arr, probs_arr)
 
         combined_players = []
@@ -1138,6 +949,7 @@ class DualRatingEngine:
             "players": combined_players,
             "fallback_rate": float(np.mean([1.0 if p["performance"]["used_fallback"] else 0.0 for p in combined_players])),
             "shared_impact_conservation": conservation,
+            "windows": windows,
             "decisive_moments": moments,
             "conversions": conversions,
         }

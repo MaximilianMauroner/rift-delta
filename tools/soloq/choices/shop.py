@@ -31,7 +31,8 @@ def shop_visits(record, players, states, catalog):
                 continue
             item = next((ev["itemId"] for ev in actions if ev["type"] == "ITEM_PURCHASED"), 0)
             if item and (
-                item not in catalog.items or catalog.items[item].tier not in ("component", "boot", "legendary")
+                item not in catalog.items
+                or catalog.items[item].tier not in ("component", "boot", "legendary")
             ):
                 continue
             lead = slot.total_gold - slots[(i + 5) % 10].total_gold
@@ -75,3 +76,51 @@ def summarize_visits(visits, catalog):
                 }
             )
     return dict(result)
+
+
+def remaining_cost(item, bag, items):
+    """Apply each owned component at most once, including nested recipe branches."""
+    inventory = Counter(bag)
+
+    def credit(part):
+        details = items.get(str(part))
+        if not details:
+            return 0
+        if inventory[part]:
+            inventory[part] -= 1
+            return details[1]
+        return sum(credit(child) for child in details[2])
+
+    _, price, components, _ = items[str(item)]
+    return max(0, price - sum(credit(child) for child in components))
+
+
+def supported_pairs(visits, items):
+    """Group living fountain snapshots by observed alternatives and common budget."""
+    strata = defaultdict(lambda: defaultdict(list))
+    for j, v in enumerate(visits):
+        item = int(v["item"])
+        if item and items.get(str(item), [None])[-1] not in (
+            "component",
+            "boot",
+            "legendary",
+        ):
+            continue
+        key = (
+            int(v["minute"]) // 5,
+            int(v["cash"]) // 250,
+            int(v["lead"]) // 500,
+            tuple(int(x) for x in v["bag"] if x),
+        )
+        strata[key][item].append(j)
+    for key, arms in strata.items():
+        if len(arms) < 2:
+            continue
+        for a in sorted(arms):
+            for b in sorted(arms):
+                if a >= b:
+                    continue
+                required = max(remaining_cost(i, key[-1], items) for i in (a, b) if i)
+                valid = [[j for j in arms[i] if visits[j]["cash"] >= required] for i in (a, b)]
+                if all(valid):
+                    yield key, a, b, valid

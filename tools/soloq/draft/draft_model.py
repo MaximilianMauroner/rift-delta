@@ -157,7 +157,8 @@ def infer_team_roles_soft(
     *,
     hovers: Mapping[int, float] | None = None,
     manual_overrides: Mapping[int, int] | None = None,
-    top_k: int = 6,
+    top_k: int = 120,
+    reserved_role: int | None = None,
 ) -> RoleInferenceResult:
     """Infer role assignments for a partial or complete team (0..5 picks) with soft flex/hover uncertainty.
 
@@ -197,6 +198,8 @@ def infer_team_roles_soft(
     score_by_assignment: dict[tuple[int, ...], float] = {}
     for perm in _PERMS_5:
         assigned = champs_5[perm]
+        if reserved_role is not None and len(seen) < 5 and reserved_role not in locked and assigned[reserved_role]:
+            continue
         ok = True
         for r_idx, req_cid in locked.items():
             if int(assigned[r_idx]) != req_cid:

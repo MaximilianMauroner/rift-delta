@@ -107,6 +107,18 @@ function resolveParticipantId(playerId: string): number {
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 10 ? parsed : 1
 }
 
+function eligiblePool(board: DraftBoardState) {
+  const members = new Set(board.pool.map(p => p.championId))
+  if (!members.size) {
+    for (const match of board.personalMatches ?? []) {
+      if (!board.asOfMs || (match.gameCreation > 0 && (match.gameEndTimestamp ?? match.gameCreation) < board.asOfMs)) {
+        members.add(match.championId)
+      }
+    }
+  }
+  return members
+}
+
 export function toServerDraftRequest(board: DraftBoardState) {
   const blueSlots = board.side === 'Blue' ? board.pickOrder : [1, 2, 3, 4, 5]
   const redSlots = board.side === 'Red' ? board.pickOrder : [1, 2, 3, 4, 5]
@@ -124,7 +136,10 @@ export function toServerDraftRequest(board: DraftBoardState) {
   }))
   return {
     version: 1,
-    patch: DEFAULT_PATCH,
+    patch: board.patch ?? DEFAULT_PATCH,
+    ...(board.rank !== undefined ? { rank: board.rank } : {}),
+    ...(board.asOfMs ? { asOfMs: board.asOfMs } : {}),
+    ...(board.personalMatches ? { personalMatches: board.personalMatches } : {}),
     userRole: board.role,
     userSide: board.side.toLowerCase(),
     userPickSlot: board.pickSlot,
@@ -137,6 +152,8 @@ export function toServerDraftRequest(board: DraftBoardState) {
       role: board.role,
       games: entry.games,
       wins: entry.wins,
+      ...(entry.recentGames !== undefined ? { recentGames: entry.recentGames, recentWins: entry.recentWins } : {}),
+      ...(entry.daysSincePlayed !== undefined ? { daysSincePlayed: entry.daysSincePlayed } : {}),
     })),
   }
 }
@@ -242,7 +259,7 @@ function mapServerDraftResponse(raw: unknown, board: DraftBoardState): unknown {
   }
 
   const bestOverallPick = ranking[0]?.championId ?? null
-  const poolIds = new Set(board.pool.map(p => p.championId))
+  const poolIds = eligiblePool(board)
   const rawPoolPickId = isRecord(raw.bestPoolPick) && typeof raw.bestPoolPick.championId === 'number'
     ? raw.bestPoolPick.championId : null
   const bestPoolPick = rawPoolPickId !== null && poolIds.has(rawPoolPickId) && seen.has(rawPoolPickId)
@@ -418,6 +435,10 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
       }
     }
     const impactObj = rating && isRecord(rating.impact) ? rating.impact : null
+    const peers = isRecord(perfObj?.baselineMeta) ? perfObj.baselineMeta : {}
+    const contributions = Array.isArray(impactObj?.contributions)
+      ? impactObj.contributions.filter(isRecord).filter(event => event.component !== 'economy' && !event.shared)
+      : []
     const highlights = perfObj && Array.isArray(perfObj.highlights) ? perfObj.highlights : []
     const fallbackRate = typeof summary?.usedFallback === 'boolean'
       ? Number(summary.usedFallback)
@@ -434,13 +455,17 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
       performance: {
         score: clamp(perfObj?.score ?? summary?.performance, 0, 100, 50),
         fallbackRate,
-        peerGames: toCount(participant.historyGames),
+        peerGames: toCount(peers.champion_role_support) || toCount(peers.role_support),
         pillars: pillarRecord,
       },
       impact: {
         score: clamp(impactObj?.score ?? summary?.impact, 0, 100, 50),
         economyPp: clamp(impactObj?.economicPp, -100, 100, 0),
-        events: [{
+        events: contributions.length ? contributions.map(event => ({
+          eventId: `p${pid}-${String(event.eventId)}-${String(event.component)}`,
+          deltaPp: clamp(event.deltaPp, -100, 100, 0),
+          evidence: shortText(event.component, 'Recorded event'),
+        })) : [{
           eventId: `p${pid}-impact`,
           deltaPp: clamp(impactObj?.eventPp, -100, 100, 0),
           evidence: shortText(highlights[0], 'Role-adjusted event impact.'),
@@ -613,7 +638,7 @@ export function coachClient(request: (url: string, init: RequestInit) => Promise
       const unavailable = new Set([...body.bans, ...body.Blue.concat(body.Red)
         .filter(row => row !== own || !row.hover).map(row => row.championId)])
       if (ranking.some(row => unavailable.has(row.championId))
-        || (bestPoolPick !== null && !body.pool.some(p => p.championId === bestPoolPick))
+        || (bestPoolPick !== null && !eligiblePool(body).has(bestPoolPick))
         || (postLock && (own.hover || postLock.championId !== own.championId))) {
         throw new Error('Coach returned advice for a different draft. Please retry.')
       }

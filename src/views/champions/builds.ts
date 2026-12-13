@@ -124,7 +124,15 @@ const decision = z.object({
     confidenceTier: tier, contextShiftPp: z.number().optional(), analogs: z.array(analog).optional(),
   }).nullable(),
 })
+const choiceStudy = z.object({
+  modelBest: z.array(z.number()),
+  alternatives: z.array(z.object({
+    option: z.array(z.number()), adjustedPp: z.number().nullable(), ci90: interval.nullable(),
+    confidenceTier: tier, effectiveN: z.number().nonnegative(),
+  })),
+})
 const evaluation = z.object({
+  choiceEvidence: z.record(z.string(), z.unknown()).optional(),
   mostPlayed: pageSchema.nullish(), modelBest: pageSchema, decisions: z.array(decision).optional(),
   changedChoices: z.array(z.object({ choice: z.string(), reason: z.string() })).optional(),
   pathComparison: z.object({
@@ -159,6 +167,22 @@ export function readRecommendations(raw: unknown, catalog?: Catalog): Recommenda
   const common = describe(mostPlayed ?? {}, catalog)
   const best = describe(modelBest, catalog)
   const picks: Recommendation[] = []
+  for (const [field, slot, selected] of [
+    ['startingItems', 'starters', modelBest.startingItems],
+    ['summonerSpells', 'spells', modelBest.summonerSpells],
+    ['runePage', 'runes', [...(modelBest.runes ?? []), ...(modelBest.statShards ?? [])]],
+  ] as const) {
+    const study = choiceStudy.safeParse(result.data.choiceEvidence?.[field])
+    const option = best[slot]
+    if (!study.success || !option || selected?.join() !== study.data.modelBest.join()) continue
+    const estimate = study.data.alternatives.find(row => row.option.join() === selected.join())
+    if (estimate?.adjustedPp == null || !estimate.ci90) continue
+    picks.push({
+      slot, option, mostPlayed: common[slot], confidence: estimate.confidenceTier,
+      adjustedPp: estimate.adjustedPp, interval90Pp: estimate.ci90, effectiveGames: estimate.effectiveN,
+      reason: field === 'runePage' ? 'Estimate includes the complete rune page and all three shards.' : undefined,
+    })
+  }
   let boots = 0
   for (const row of decisions ?? []) {
     const choice = row.modelBest
@@ -191,7 +215,7 @@ export function readRecommendations(raw: unknown, catalog?: Catalog): Recommenda
 
 export function buildRequest(selection: Selection, context: Context, pins: Partial<Record<Slot, string>>) {
   const pinnedChoices = {
-    runes: pins.runes?.split(' + '), statShards: pins.shards?.split(' + '),
+    startingItems: pins.starters?.split(' + '), runes: pins.runes?.split(' + '), statShards: pins.shards?.split(' + '),
     summonerSpells: pins.spells?.split(' + '), buildPath: pins.builds?.split(' → '),
   }
   return { ...context, champion: selection.championId, region: selection.platform, patch: selection.patch,

@@ -10,6 +10,7 @@ import {
   draftBoardSchema, draftRecommendationSchema, matchReviewSchema, pillars, simulationSchema,
   type CounterfactualRequest, type DraftPick,
 } from '../src/domains/coach/types'
+import { activeHistory, coachMatches } from '../src/views/pool/storage'
 import { profilePool } from '../src/views/draft/pool'
 import { readDraft, remember } from '../src/views/pool/storage'
 
@@ -95,12 +96,19 @@ test('profile settings and history remain intact across manual pool edits and ac
     }
     remember('pool.history', history)
     const pool = profilePool(history)
+    assert.deepEqual(pool.personalMatches, [{
+      championId: champions[2].id, win: true, role: ROLES[2], patch: '16.24',
+      laneOpponent: String(champions[7].id), gameCreation: Date.parse('2026-12-09T00:00:00Z'),
+      gameEndTimestamp: Date.parse('2026-12-09T00:30:00Z'),
+    }])
+    assert.equal(coachMatches({ ...history, matches: [{ ...history.matches[0], queueId: 440 }] }), undefined)
     assert.deepEqual(pool.pool, [{ championId: champions[2].id, games: 1, wins: 1 }])
     assert.equal(pool.save([pool.entry(103)]), true)
     assert.deepEqual(profilePool().pool, [{ championId: 103, games: 0, wins: 0 }])
     assert.deepEqual(readDraft(), profile)
     assert.equal(saved.get('pool.history'), JSON.stringify(history))
     remember('pool.draft', { ...profile, riotId: 'Someone#EUW' })
+    assert.equal(activeHistory(history), undefined)
     assert.deepEqual(profilePool().pool, [])
   } finally {
     if (original) Object.defineProperty(globalThis, 'localStorage', original)

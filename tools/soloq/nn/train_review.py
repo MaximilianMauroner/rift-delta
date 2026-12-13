@@ -23,7 +23,7 @@ from torch.nn import functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from tools.serve.raw_hybrid import (
-    calibrate,
+    calibrated_timeline,
     draft_features,
     history_contrast,
     item_features,
@@ -40,7 +40,7 @@ class Timeline(nn.Module):
         self.register_buffer("scale", torch.as_tensor(scale, dtype=torch.float32))
         self.proj = nn.Linear(len(scale), 32)
         self.blocks = nn.ModuleList([Block(32, 4, 0.08) for _ in range(2)])
-        self.output = nn.Linear(32, 5)
+        self.output = nn.Linear(32, 13)
 
     def forward(self, v5):
         h = self.proj((v5 / self.scale).clamp(-8, 8))
@@ -57,7 +57,8 @@ class Export(nn.Module):
         self.model = model
 
     def forward(self, v5):
-        return self.model(v5)[:, :, 0]
+        out = self.model(v5)
+        return out[:, :, 0], out[:, :, 5:]
 
 
 def fit_pregame(games, fit):
@@ -76,21 +77,86 @@ def fit_pregame(games, fit):
     ).fit(x[fit], y[fit])
     champion = model.coef_[0]
     base = x[fit] @ champion
-    hist = history_contrast(games["history"])[fit].astype(float)
-    scale = np.maximum(hist.std(0), 0.001)
-    hist /= scale
+    history = games["history"][fit]
+    inferred = games.get("inferred_roles", False)
 
-    def loss(w):
-        z = base + hist @ w
-        residual = 1 / (1 + np.exp(-z)) - y[fit]
-        return (
-            np.logaddexp(0, z) - y[fit] * z
-        ).sum() + 20 * w @ w, hist.T @ residual + 40 * w
+    def fit_adjustment(features, offset, target):
+        features = features.astype(float)
+        scale = np.maximum(features.std(0), 0.001)
+        features /= scale
 
-    coef = (
-        minimize(loss, np.zeros(hist.shape[1]), jac=True, method="L-BFGS-B").x / scale
+        def loss(w):
+            z = offset + features @ w
+            residual = 1 / (1 + np.exp(-z)) - target
+            return (
+                np.logaddexp(0, z) - target * z
+            ).sum() + 20 * w @ w, features.T @ residual + 40 * w
+
+        fit_result = minimize(
+            loss, np.zeros(features.shape[1]), jac=True, method="L-BFGS-B"
+        )
+        return fit_result.x / scale
+
+    coef = fit_adjustment(history_contrast(history, inferred), base, y[fit])
+    # Forecast both masks against the same champion offset. No coefficient can
+    # profit from systematically treating an omitted team as low experience.
+    one_side = []
+    for side in (slice(0, 5), slice(5, 10)):
+        masked = history.copy()
+        masked[:, side] = 0
+        one_side.append(history_contrast(masked, inferred))
+    partial_coef = fit_adjustment(
+        np.vstack(one_side), np.tile(base, 2), np.tile(y[fit], 2)
     )
-    return {"champion": champion, "history": coef}
+    return {
+        "champion": champion,
+        "history": coef,
+        "one_side": partial_coef,
+        "inferred_roles": games.get("inferred_roles", False),
+    }
+
+
+def scale_priors(params, games, early):
+    from scipy.special import logit
+
+    p = pregame(params, games["loadouts"][early, :, 0], games["history"][early])
+    z = logit(p.clip(1e-8, 1 - 1e-8))
+    z[:, 1] -= z[:, 0]
+    scale = blend(z, games["wins"][early], np.ones(early.sum()))
+    params["champion"] *= scale[0]
+    params["history"] *= scale[1]
+    return scale.tolist()
+
+
+def predict_group(model, tree, state, context, offsets, y, group):
+    counts = np.diff(offsets)
+    ids = np.flatnonzero(group & (counts > 0))
+    if not len(ids):
+        raise ValueError("No timeline games in temporal split")
+    return (
+        score(model, tree, state, context, offsets, ids),
+        np.repeat(y[ids], counts[ids]),
+        np.repeat(1 / counts[ids], counts[ids]),
+    )
+
+
+@torch.no_grad()
+def risk_metrics(model, state, context, offsets, ids):
+    losses = []
+    targets = []
+    for i in range(0, len(ids), 256):
+        x, valid = batch(state, context, offsets, ids[i : i + 256])
+        both = torch.from_numpy(np.concatenate([x, mirror(x)]))
+        a, b = model(both)[:, :-1, 5:].chunk(2)
+        logits = (a + b[:, :, [0, 2, 1, 4, 3, 6, 5, 7]]) / 2
+        mask = torch.from_numpy(valid[:, 1:])
+        target = competing_risks(both[: len(x)])[mask]
+        targets.append(target.numpy())
+        losses.append(F.cross_entropy(logits[mask], target, reduction="none").numpy())
+    return {
+        "counts": np.bincount(np.concatenate(targets), minlength=8).tolist(),
+        "loss": float(np.concatenate(losses).mean()),
+    }
 
 
 def inputs(root, games, tables, patches):
@@ -105,7 +171,9 @@ def inputs(root, games, tables, patches):
             draft[idx] = draft_features(
                 table, games["loadouts"][idx], games["bans"][idx]
             )
-    context = np.column_stack([draft, history_contrast(games["history"])])
+    context = np.column_stack(
+        [draft, history_contrast(games["history"], games.get("inferred_roles", False))]
+    )
     items = np.zeros((len(raw), 12), np.float32)
     with (root / "changes.jsonl").open("rb") as f:
         for line in f:
@@ -127,12 +195,23 @@ def batch(state, context, offsets, idx):
     return x, valid
 
 
+def competing_risks(x):
+    """Classify next-frame net changes. Multiple categories share one joint class."""
+    delta = x[:, 1:, 31:39] - x[:, :-1, 31:39]
+    groups = torch.stack(
+        [delta[:, :, 0], delta[:, :, 1:6].sum(-1), delta[:, :, 6:].sum(-1)], -1
+    )
+    count = (groups != 0).sum(-1)
+    label = 1 + groups.abs().argmax(-1) * 2 + (groups.sum(-1) < 0).long()
+    return torch.where(count == 1, label, torch.where(count > 1, 7, 0))
+
+
 def train(state, context, offsets, fit, y, epochs):
     ids = np.flatnonzero(fit & (np.diff(offsets) > 0))
     n = offsets[ids[-1] + 1]
     sel = np.repeat(fit, np.diff(offsets))[:n]
     scales = np.r_[
-        np.sqrt(np.mean(state[:n][sel][::10] ** 2, axis=0)),
+        np.sqrt(np.mean(state[:n:10][sel[::10]] ** 2, axis=0)),
         np.sqrt(np.mean(context[fit] ** 2, axis=0)),
     ]
     model = Timeline(np.maximum(scales, 0.001))
@@ -140,11 +219,13 @@ def train(state, context, offsets, fit, y, epochs):
     rng = np.random.default_rng(42)
     for epoch in range(epochs):
         rng.shuffle(ids)
-        for i in range(0, len(ids), 192):
-            group = ids[i : i + 192]
+        ids = ids[np.argsort(np.diff(offsets)[ids] // 6, kind="stable")]
+        groups = [ids[i : i + 192] for i in range(0, len(ids), 192)]
+        rng.shuffle(groups)
+        for group in groups:
             x, mask = batch(state, context, offsets, group)
             # Drop whole history blocks for users without any prior games.
-            x[rng.random(len(group)) < 0.2, :, -17:] = 0
+            x[rng.random(len(group)) < 0.2, :, -(context.shape[1] - 48) :] = 0
             both = torch.from_numpy(np.concatenate([x, mirror(x)]))
             a, b = model(both).chunk(2)
             result = (a - b) / 2
@@ -163,10 +244,18 @@ def train(state, context, offsets, fit, y, epochs):
             delta = (values[:, 1:] - values[:, :-1]) / torch.tensor(
                 [1000.0, 1.0, 1.0, 1.0]
             )
-            aux = F.smooth_l1_loss(result[:, :-1, 1:], delta, reduction="none").mean(-1)
+            aux = F.smooth_l1_loss(result[:, :-1, 1:5], delta, reduction="none").mean(
+                -1
+            )
             loss = ((main * m).sum(1) / m.sum(1)).mean() + 0.04 * (
                 aux * m[:, 1:]
             ).sum() / m[:, 1:].sum().clamp(min=1)
+            risks = torch.cat([a, b])[:, :-1, 5:]
+            observed = torch.cat([m, m])[:, 1:]
+            if observed.any():
+                loss = loss + 0.035 * F.cross_entropy(
+                    risks[observed], competing_risks(both)[observed]
+                )
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -211,7 +300,12 @@ def score(model, tree, state, context, offsets, idx):
         a, b = model(torch.from_numpy(both))[:, :, 0].chunk(2)
         neural = ((a - b) / 2).numpy()[valid]
         p, q = np.split(
-            tree.predict(both[np.concatenate([valid, valid])], raw_score=True), 2
+            tree.predict(
+                both[np.concatenate([valid, valid])],
+                raw_score=True,
+                num_threads=torch.get_num_threads(),
+            ),
+            2,
         )
         predictions.append(np.column_stack([neural, (p - q) / 2]))
     return np.concatenate(predictions)
@@ -246,6 +340,31 @@ def spline(z, y, w):
         .fit_transform(knots, prob, sample_weight=mass)
         .tolist(),
     ]
+
+
+def reliability(oof, games, fit, minutes, base):
+    with np.load(oof.with_name("alignment.npz")) as aligned:
+        if not all(
+            np.array_equal(aligned[key], games[key]) for key in ("counts", "match_id")
+        ):
+            raise ValueError("Mismatched forward predictions")
+    p = np.load(oof, mmap_mode="r")
+    counts = games["counts"]
+    if p.shape != minutes.shape:
+        raise ValueError("Mismatched forward frames")
+    idx = np.repeat(np.arange(len(fit)), counts)
+    eligible = fit[idx] & np.isfinite(p) & (minutes > 0)
+    knots = {"base": base}
+    for name, mask in (("regular", minutes < 35), ("late", minutes >= 35)):
+        selected = eligible & mask
+        if not selected.any():
+            raise ValueError(f"No {name} out-of-fold frames")
+        game = idx[selected]
+        prob = p[selected].astype(float).clip(1e-8, 1 - 1e-8)
+        knots[name] = spline(
+            np.log(prob) - np.log1p(-prob), games["wins"][game], 1 / counts[game]
+        )
+    return knots
 
 
 def metrics(p, y, w):
@@ -295,10 +414,11 @@ def export(
             torch.from_numpy(x[:, :7]),
             stage / "timeline.onnx",
             input_names=["v5"],
-            output_names=["logits"],
+            output_names=["logits", "risks"],
             dynamic_axes={
                 "v5": {0: "sides", 1: "minutes"},
                 "logits": {0: "sides", 1: "minutes"},
+                "risks": {0: "sides", 1: "minutes"},
             },
             opset_version=18,
             dynamo=False,
@@ -342,7 +462,10 @@ def export(
         digest = sha256(body).hexdigest()
         (stage / "onnx.json").write_bytes(body)
         runtime = HybridRuntime(stage)
-        actual = runtime.logits({"v5": x})
+        actual, risks = runtime.forecasts({"v5": x})
+        if risks is None or risks.shape != (len(actual), 8):
+            raise ValueError("Missing next-frame risk forecasts")
+        np.testing.assert_allclose(risks.sum(axis=1), 1, atol=1e-6)
         report["maxOnnxError"] = float(abs(actual - reference).max())
         np.testing.assert_allclose(actual, reference, atol=2e-4)
         for size in (1, 5, len(actual)):
@@ -374,6 +497,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--oof", type=Path)
     parser.add_argument("--split", nargs=2, type=float, default=(0.96, 0.98))
     args = parser.parse_args()
     root = args.root
@@ -411,7 +535,15 @@ def main():
     }
     print(report, flush=True)
     params = fit_pregame(games, fit)
+    pivot = np.median(starts[tune])
+    early_games = tune & (ends < pivot)
+    report["priorScale"] = scale_priors(params, games, early_games)
     p = pregame(params, games["loadouts"][held, :, 0], games["history"][held])
+    complete = (games["history"][held, :, 0] > 0).all(axis=1)
+    if complete.any():
+        report["fullHistory"] = metrics(
+            p[complete, 1], y[held][complete], np.ones(complete.sum())
+        )
     for k, name in enumerate(("champions", "history")):
         report[name] = metrics(p[:, k], y[held], np.ones(held.sum()))
     tables = fit_entities(
@@ -437,18 +569,14 @@ def main():
     tree.save_model(str(root / "review-trees.txt"))
     print("scoring", time.ctime(), flush=True)
 
-    def predict(group):
-        idx = np.flatnonzero(group & (counts > 0))
-        logits = score(model, tree, state, context, offsets, idx)
-        return (
-            logits,
-            np.repeat(y[idx], counts[idx]),
-            np.repeat(1 / counts[idx], counts[idx]),
-        )
+    from functools import partial
 
+    predict = partial(predict_group, model, tree, state, context, offsets, y)
+    report["nextFrameRisks"] = risk_metrics(
+        model, state, context, offsets, np.flatnonzero(held & (counts > 1))
+    )
     z, actual, w = predict(tune)
     # Fit the blend and its reliability curve on successive, disjoint game windows.
-    pivot = np.median(starts[tune])
     early = np.repeat(ends[tune] < pivot, counts[tune])
     late = np.repeat(starts[tune] >= pivot, counts[tune])
     if not early.any() or not late.any():
@@ -457,12 +585,15 @@ def main():
     knots = spline(z[late] @ beta, actual[late], w[late])
     report["coefficients"] = beta.tolist()
     z, actual, w = predict(held)
-    prob = calibrate(z @ beta, knots)
+    minutes = state[np.repeat(held, counts), 0]
+    if args.oof:
+        knots = reliability(args.oof, games, fit, state[:, 0], knots)
+        report["outOfFoldCalibration"] = True
+    prob = calibrated_timeline(z @ beta, minutes, knots)
     for k, name in enumerate(("transformer", "trees")):
         report[name] = metrics(1 / (1 + np.exp(-z[:, k])), actual, w)
     report["blend"] = metrics(1 / (1 + np.exp(-(z @ beta))), actual, w)
     report["calibrated"] = metrics(prob, actual, w)
-    minutes = state[np.repeat(held, counts), 0]
     prob[minutes == 0] = np.repeat(p[:, 1], counts[held])[minutes == 0]
     report["served"] = metrics(prob, actual, w)
     report["byMinute"] = {}

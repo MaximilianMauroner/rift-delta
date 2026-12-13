@@ -5,8 +5,6 @@ from hashlib import sha256
 
 import numpy as np
 
-from tools.soloq.world_model import extract_causal_lobby_ranks
-
 from .review_features import DAMAGE, ECON, STATS, loadout, roster, timeline_features
 from .shared_entities import lookup
 
@@ -15,11 +13,13 @@ def difference(values):
     return values[:, :5].sum(1) - values[:, 5:].sum(1)
 
 
-def history_contrast(hist):
+def history_contrast(hist, inferred_roles=False):
     # Riot's final lane assignment is unavailable before play.
     return np.column_stack(
         [
-            np.delete(difference(hist), [4, 5], axis=1),
+            difference(hist)
+            if inferred_roles
+            else np.delete(difference(hist), [4, 5], axis=1),
             difference((hist[:, :, 0] > 0).astype(np.float32)),
         ]
     )
@@ -60,6 +60,21 @@ def calibrate(logit, knots):
     return 0.5 + np.sign(logit) * (magnitude - 0.5)
 
 
+def calibrated_timeline(logit, minutes, knots):
+    if not isinstance(knots, dict):
+        return calibrate(logit, knots)
+    base = calibrate(logit, knots["base"])
+    return adjust_reliability(base, minutes, knots)
+
+
+def adjust_reliability(base, minutes, knots):
+    # Out-of-fold probabilities already include a first calibration pass.
+    odds = np.log(base) - np.log1p(-base)
+    regular = calibrate(odds, knots["regular"])
+    late = calibrate(odds, knots["late"])
+    return regular + np.clip((minutes - 30) / 10, 0, 1) * (late - regular)
+
+
 def player_key(mid, creation, puuid):
     return sha256(f"{mid}/{creation}/{puuid}".encode()).digest()[:16]
 
@@ -67,7 +82,13 @@ def player_key(mid, creation, puuid):
 def pregame(params, champions, hist):
     base = params["champion"][champions]
     champ = difference(base)
-    adjusted = champ + (history_contrast(hist) @ params["history"])
+    contrast = history_contrast(hist, params.get("inferred_roles", False))
+    adjustment = contrast @ params["history"]
+    if "one_side" in params:
+        known = (hist[:, :, 0] > 0) | (hist[:, :, -1] > 0)
+        unilateral = known[:, :5].any(1) ^ known[:, 5:].any(1)
+        adjustment[unilateral] = contrast[unilateral] @ params["one_side"]
+    adjusted = champ + adjustment
     return 1 / (1 + np.exp(-np.column_stack([champ, adjusted])))
 
 
@@ -118,6 +139,32 @@ class RawHybrid:
             if i != cid and norm[i] > 0
         ][:3]
 
+    def pro_transfer(self, patch, effects):
+        """Learn a role-specific projection for unobserved Pro picks from Pro coefficients."""
+        patch = ".".join(str(patch).split(".")[:2])
+        if patch not in self.patches or not effects:
+            return {}
+        names = self.manifest["names"][patch]
+        table = self.params[patch + "/champion"]
+        transferred = {}
+        for role in {role for _, role in effects}:
+            known = [
+                (names[c.lower()], v)
+                for (c, r), v in effects.items()
+                if r == role and c.lower() in names
+            ]
+            if len(known) < table.shape[1]:
+                continue
+            ids, values = zip(*known, strict=True)
+            x = table[list(ids)].astype(float)
+            gram = x.T @ x
+            ridge = max(np.trace(gram) / len(gram), 1e-8)
+            weights = np.linalg.solve(gram + ridge * np.eye(len(gram)), x.T @ values)
+            for name, cid in names.items():
+                if cid not in ids and np.any(table[cid]):
+                    transferred[name, role] = float(table[cid] @ weights)
+        return transferred
+
     def histories(self, record, players):
         info = record["match"].get("info", record["match"])
         start = info.get("gameCreation", 0)
@@ -134,12 +181,13 @@ class RawHybrid:
                 ):
                     hist[i] = self.prior["history"][idx]
                     if self.prior["champion"][idx] != p.get("championId"):
-                        hist[i, 2:4] = 0
+                        hist[i, 2:6] = 0
             stats = p.get("history", {})
             if stats.get("games"):
                 n = stats["games"]
                 hist[i, 0:2] = [np.log1p(n), (stats["wins"] - 0.5 * n) / (n + 20)]
         if record.get("lobbyRanks"):
+            from tools.soloq.world_model import extract_causal_lobby_ranks
             mmr, seen = extract_causal_lobby_ranks(record["lobbyRanks"], ids, start)
             hist[seen, -2] = (mmr[seen] - 2000) / 1000
             hist[seen, -1] = 1
@@ -175,9 +223,14 @@ class RawHybrid:
             if team.get("teamId") in (100, 200):
                 ids = [max(0, b["championId"]) for b in team.get("bans", [])[:5]]
                 bans[0, team["teamId"] // 100 - 1, : len(ids)] = ids
-        context = np.column_stack(
-            [draft_features(tables, lineup, bans), history_contrast(hist[None])]
+        features = history_contrast(
+            hist[None], self.params.get("inferred_roles", False)
         )
+        known = (hist[:, 0] > 0) | (hist[:, -1] > 0)
+        if "one_side" in self.params and known[:5].any() != known[5:].any():
+            # The timeline branch was fitted with entire histories masked, not a missing enemy treated as beginners.
+            features.fill(0)
+        context = np.column_stack([draft_features(tables, lineup, bans), features])
         champions = lineup[:, :, 0]
         champs, prior = pregame(
             self.params,
@@ -196,8 +249,8 @@ class RawHybrid:
             [state, np.broadcast_to(context, (len(raw), context.shape[1]))]
         ).astype(np.float32)
         paired = np.stack([x, mirror(x)])
-        logits = self.runtime.logits({"v5": paired})
-        prob = calibrate(logits, self.manifest["knots"])
+        logits, risks = self.runtime.forecasts({"v5": paired})
+        prob = calibrated_timeline(logits, minutes, self.manifest["knots"])
         if minutes[0] == 0:
             prob[0] = prior
 
@@ -207,7 +260,31 @@ class RawHybrid:
                 for m, p in zip(minutes, values, strict=True)
             ]
 
+        event_names = (
+            "noNetChange",
+            "blueKills",
+            "redKills",
+            "blueMonsters",
+            "redMonsters",
+            "blueStructures",
+            "redStructures",
+            "multiple",
+        )
+        events = (
+            []
+            if risks is None
+            else [
+                {
+                    "minute": float(minute),
+                    "probabilities": dict(
+                        zip(event_names, map(float, values), strict=True)
+                    ),
+                }
+                for minute, values in zip(minutes[:-1], risks[:-1], strict=True)
+            ]
+        )
         return {
+            "nextFrameRisks": events,
             "championOnly": curve(np.full(len(raw), champs)),
             "pregameWithHistory": curve(np.full(len(raw), prior)),
             "timeline": curve(prob),

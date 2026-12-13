@@ -70,7 +70,7 @@ The fit uses completed games before the 96th percentile of creation times. It dr
 
 The shared encoder learns champion, item, rune, shard and spell associations from training loadouts. Only this fitting step reads final inventory. Review inputs replay purchases and removals from the timeline. Prior games must end before the next game starts. Rank snapshots must predate creation. The service looks up precomputed histories for retained games. Other reviews can supply partial pregame histories and lobby ranks.
 
-The raw review model uses a compact causal Transformer and LightGBM with the same feature extractor for training and serving. The neural network learns the match outcome, a three-frame bootstrap and next-frame changes in gold, kills, dragons and towers. Both branches score both sides. The opening point uses the pregame estimate. The final partial frame is shown in reviews and excluded from scoring. A simulated purchase or champion swap holds recorded combat statistics and subsequent play fixed. Treat the difference as model sensitivity.
+The raw review model uses a compact causal Transformer and LightGBM with the same feature extractor for training and serving. The neural network learns the match outcome, a three-frame bootstrap and next-frame changes in gold, kills, dragons and towers. Both branches score both sides. The opening point uses the pregame estimate. The final partial frame is shown in reviews and excluded from scoring. Simulations hold subsequent actions fixed. When the patch catalog covers both items, a purchase swap adjusts direct stats while the item is held and preserves the observed health fraction. Other swaps keep the observed combat stats. Passives and fights are not replayed. Treat the difference as model sensitivity.
 
 The manifest selects the raw model for match review. Other checkpoints in the directory keep their own training scope. Draft and build responses can include similar champions by loadout. Similarity does not change win forecasts.
 
@@ -84,3 +84,45 @@ python -m tools.serve.compare_reviews --root "$WORK" --models "$WORK/models" --r
 ```
 
 Set `REFERENCE` to an earlier fitted service directory. The comparison uses matched timestamps and equal game weights. Check the training patches before interpreting the result. The entity diagnostic holds out entire games containing Ezreal, Kai'Sa or Yunara. It scores player choices, not wins. The role study uses recorded lane assignments for postgame analysis only. The hybrid excludes those lane assignments from its forecasts.
+
+## Rebuild the Coach specialists together
+
+Use a private working directory on a machine with local Riot data and matching Data Dragon catalogs. Install [the Python dependencies](requirements.txt) and run from the repository root.
+
+```sh
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2
+export DDRAGON="$DATA/raw/ddragon"
+OUT=.agents/artifacts/coach-complete
+python -m tools.serve.coach_program --data "$DATA" --work "$OUT" --workers 2
+```
+
+Add `--extract-only` to refresh the archive index and features. The program never collects games or activates a checkpoint. Use one writer per directory. The private cache includes player keys and raw paths. Keep the whole directory outside version control.
+
+The program seals a list of later non-EUW holdout IDs in `corpus/reserve.json` when available. It rejects any overlap with training on subsequent refreshes. The separate EUW evaluation remains reserved. The list alone cannot certify that another study has never used the games. Check existing training lists and the [evaluation registry](../../docs/soloq/evaluation/registry.md) before making a scorecard claim.
+
+To hold back newly arrived games, pass `--reference-index` with the previous development index in a separate directory. The first nonempty difference becomes `corpus/late-arrivals.json`. Every refresh excludes those match IDs before assembling histories, even if a timeline arrives later. These games can predate the training window. Treat them as a retrospective sample only.
+
+### Read the evidence
+
+- `corpus/coverage.json` counts raw events, terminal partial frames, rank observations and games with ten histories. The rank join uses the latest eligible lobby snapshot or solo queue ladder page received strictly before creation. Mastery, session length, streaks and repeat teammates use completed games. The current lane estimate uses past role frequencies. A probable off-role game does not prove autofill.
+- `forward.json` contains five expanding chronological evaluations. The first sixth supplies initial history. Each fold separates fitting, blending, calibration and evaluation by both start and end times. The per-frame array leaves warm-up games and overlaps missing. The final review fit uses earlier out-of-fold predictions to estimate separate reliability curves for ordinary and late frames, interpolating from minutes 30 to 40. Read `calibrated.json` for the same five windows with this second pass. Fold one uses its first calibration alone. Later folds fit the second pass only on completed games from earlier windows. Compare `models/review-evaluation.json` separately. The fitted checkpoint and the five earlier fits have different training sets.
+- `draft/draft-evaluation.json` compares masked and complete boards against two baselines. `draft/draft-actions.json` measures stability and enemy exposure under simulated reveal orders. The archive omits actual picks in order and rejected trades.
+- `models/choice/validation.json` compares pregame choices and each completed slot with the earlier prediction, including placebo, lead balance and overlap diagnostics. An estimate for a complete page includes all three shards. Never interpret it as a single-shard effect. Waiting requires an observed shop snapshot with comparable gold and inventory. Unsupported cells remain descriptive.
+- `rating/ratings-report.json` distinguishes coverage across the corpus from results on later games. Rank comparisons require observed ranks. Impact fits nonnegative event and economy weights to out-of-fold changes in log odds for three game phases. The fit emphasizes changes near even odds. Attribution uses exact Shapley values for small windows and sampled permutations for larger windows. The ledger reports shared credit and unexplained movement separately. Individual credit is descriptive.
+- `gold.json` uses recorded lanes for postgame research. It estimates the change associated with 500 extra gold at fixed unspent gold, experience and objectives, with champion-specific slopes shrunk toward the role. `values.json` reports scaling and objective sensitivities at observed states. Neither report establishes causal effects.
+- `evidence.json` records development checks with hashes of their input reports. Passing them does not promote a model. Reused games cannot confirm a new release.
+
+### Run individual studies
+
+Set `ROOT="$OUT/corpus"`. Keep the same match IDs, frame order and extraction version for every study. Run `review_coverage` for a full raw field audit. It checks each required economy, position, damage and combat field before zero filling. The counts in `field-coverage.json` separate training frames from terminal snapshots. A missing player counts once, separately from absent fields in an otherwise present record.
+
+```sh
+python -m tools.serve.review_coverage --root "$ROOT" --workers 2
+python tools/soloq/nn/history_review.py --root "$ROOT" --out "$OUT/history.json"
+python tools/soloq/nn/forward_review.py --root "$ROOT" --ddragon "$DDRAGON" --out "$OUT"
+python tools/soloq/nn/train_review.py --root "$ROOT" --ddragon "$DDRAGON" --oof "$OUT/oof.npy" --out "$OUT/models"
+python -m tools.serve.choice_extract --root "$ROOT" --ddragon "$DDRAGON" --out "$OUT/shop"
+python -m tools.serve.choice_model --root "$ROOT" --extracted "$OUT/shop" --ddragon "$DDRAGON" --out "$OUT/models/choice" --oof "$OUT/calibrated.npy"
+```
+
+Use `personalMatches` on draft or build requests to supply the player's earlier results. Provide `gameCreation`, `gameEndTimestamp`, `championId`, `win`, and available role, matchup, performance and loadout evidence. Set `asOfMs` when replaying an earlier decision. The service excludes undated games and games ending at or after the cutoff. Without a recorded end it checks the creation time only. Supply only completed games in that case. The profile endpoint takes the same records under `matches`.

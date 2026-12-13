@@ -1,13 +1,13 @@
 import { formatRiotId, type PersonalHistory } from '../../domains/champions/personal'
 import { z } from 'zod'
 import type { DraftBoardState } from '../../domains/coach/types'
-import { readDraft, readHistory } from '../pool/storage'
+import { activeHistory, coachMatches, readDraft } from '../pool/storage'
 
 const selectedIds = z.array(z.int().positive()).refine(ids => new Set(ids).size === ids.length)
 
 type Pool = DraftBoardState['pool']
 
-export function profilePool(history = import.meta.env?.DEV ? readHistory() : undefined) {
+export function profilePool(history = activeHistory()) {
   const profile = readDraft()
   const account = history ? formatRiotId(history.account) : profile?.riotId
   const platform = history?.account.platform ?? profile?.platform
@@ -22,7 +22,7 @@ export function profilePool(history = import.meta.env?.DEV ? readHistory() : und
   }
   const entry = (championId: number) => stats.get(championId) ?? { championId, games: 0, wins: 0 }
   return {
-    account, entry, pool: (ids ?? [...stats.keys()]).map(entry),
+    account, entry, personalMatches: coachMatches(history), pool: (ids ?? [...stats.keys()]).map(entry),
     save(pool: Pool) {
       try {
         localStorage.setItem(key, JSON.stringify(pool.map(row => row.championId)))

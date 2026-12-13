@@ -194,10 +194,12 @@ def contrast(
     splits = _group_kfold_indices(players, n_splits=5, seed=seed)
     can_crossfit = len(splits) >= 2 and min(n_a, n_b) >= 6
     if can_crossfit:
-        p = np.full(n, float(np.clip(n_a / n, 0.05, 0.95)), dtype=np.float64)
-        m1 = np.full(n, float(y[t == 1].mean()), dtype=np.float64)
-        m0 = np.full(n, float(y[t == 0].mean()), dtype=np.float64)
+        p, m1, m0 = np.full((3, n), 0.5, dtype=np.float64)
+        matches = np.array([str(row.get('match_id') or i) for i, row in enumerate(rows)])
         for train_idx, test_idx in splits:
+            train_idx = train_idx[~np.isin(matches[train_idx], matches[test_idx])]
+            if not len(train_idx):
+                continue
             x_tr, x_te = _build_design(rows, train_idx, test_idx)
             t_tr = t[train_idx].astype(np.float64)
             y_tr = y[train_idx]
@@ -238,8 +240,9 @@ def contrast(
             g = len(by_player)
             scale = (g / (g - 1)) if g >= 2 else 1.0
             se = float(math.sqrt(max(1e-8, scale * sum(v * v for v in by_player.values()))))
-            eff_a = float((sum_w1 ** 2) / max(1e-12, float(np.sum(w1_obs ** 2))))
-            eff_b = float((sum_w0 ** 2) / max(1e-12, float(np.sum(w0_obs ** 2))))
+            _, player_index = np.unique(players, return_inverse=True)
+            eff_a = float(sum_w1 ** 2 / np.sum(np.bincount(player_index, w1_obs) ** 2))
+            eff_b = float(sum_w0 ** 2 / np.sum(np.bincount(player_index, w0_obs) ** 2))
             effective_n = float(2.0 * eff_a * eff_b / max(1e-9, eff_a + eff_b))
             logit_effect = float(_logit(np.clip(mu1_aug, 0.02, 0.98)) - _logit(np.clip(mu0_aug, 0.02, 0.98)))
             mid_p = float(np.clip(0.5 * (mu1_aug + mu0_aug), 0.05, 0.95))
@@ -268,7 +271,9 @@ def contrast(
     p0 = float((y[t == 0].sum() + 0.5) / (n_b + 1.0))
     effect = p1 - p0
     se = float(math.sqrt(p1 * (1.0 - p1) / (n_a + 1.0) + p0 * (1.0 - p0) / (n_b + 1.0)))
-    effective_n = float(2.0 * n_a * n_b / max(1, n_a + n_b))
+    counts_a = len({players[i] for i in np.flatnonzero(t == 1)})
+    counts_b = len({players[i] for i in np.flatnonzero(t == 0)})
+    effective_n = float(2.0 * counts_a * counts_b / max(1, counts_a + counts_b))
     logit_effect = float(_logit(p1) - _logit(p0))
     logit_se = float(math.sqrt(1.0 / (n_a * p1 * (1.0 - p1) + 0.5) + 1.0 / (n_b * p0 * (1.0 - p0) + 0.5)))
     return dict(

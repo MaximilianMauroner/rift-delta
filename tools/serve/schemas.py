@@ -294,6 +294,10 @@ def validate_board(data, pro):
             champion(entry)
             if isinstance(entry, dict):
                 record_stats(entry)
+                for key in ("recentGames", "recentWins", "daysSincePlayed"):
+                    if entry.get(key) is not None:
+                        number(entry[key], key, 0)
+                check((entry.get("recentWins") or 0) <= (entry.get("recentGames") or 0), "Invalid recent wins")
         data["pool"] = pool
         data["overrides"] = {k: role(v) for k, v in obj(data.get("overrides", {}), "overrides").items()}
     return data
@@ -302,6 +306,10 @@ def validate_board(data, pro):
 def validate(path, data, root):
     if path == SIMULATE:
         return obj(data, "scenario")
+    if path in (PROFILE, DRAFT, BUILD) and isinstance(data, dict):
+        for cutoff in ("asOfMs", "beforeGameCreation", "beforeTimestamp"):
+            if cutoff in data:
+                number(data[cutoff], cutoff, 1)
     if path == PROFILE:
         rows = data if isinstance(data, list) else obj(data, "profile").get("matches")
         for row in array(rows, "matches", 2000):
@@ -314,7 +322,13 @@ def validate(path, data, root):
             number(0 if row.get("deaths") is None else row["deaths"], "deaths")
             number(50 if row.get("performance") is None else row["performance"], "performance", 0, 100)
             number(0 if row.get("gameCreation") is None else row["gameCreation"], "gameCreation")
-        return {"matches": rows}
+            if "gameEndTimestamp" in row:
+                number(row["gameEndTimestamp"], "gameEndTimestamp", row.get("gameCreation") or 0)
+            for field in ("items","runes","summonerSpells"):
+                if field in row:
+                    for token in array(row[field], field, 20):
+                        champion(token)
+        return data if isinstance(data,dict) else {"matches": rows}
     obj(data, "request")
     if path == REVIEW:
         return validate_review(data, root)
@@ -322,6 +336,13 @@ def validate(path, data, root):
         unpack_board(data)
     if path in (DRAFT, BUILD):
         data["role"] = role(data.get("role"))
+        if "personalMatches" in data:
+            validate(PROFILE, array(data["personalMatches"], "personalMatches", 2000), root)
+        if "rank" in data:
+            if isinstance(data["rank"], str):
+                name(data["rank"], "rank")
+            else:
+                number(data["rank"], "rank", 0, 10000)
     for field in ("region", "patch"):
         if field in data:
             name(data[field], field)
@@ -334,7 +355,7 @@ def validate(path, data, root):
     for key in ("enemyTeam", "allyTeam"):
         data[key] = [champion(v) for v in array(data.get(key, []), key, 5) if v is not None]
     for key, value in obj(data.get("pinnedChoices", {}), "pinnedChoices").items():
-        check(key in ("items", "runes", "statShards", "summonerSpells", "buildPath"), "Unknown pinned choice")
+        check(key in ("items", "startingItems", "runes", "statShards", "summonerSpells", "buildPath"), "Unknown pinned choice")
         for option in array(value, key, 12):
             champion(option)
     return data
@@ -402,7 +423,7 @@ def board_response(d, result, meta, cid):
                                    "secondaryTree": secondary, "secondary": runes[4:],
                                    "shards": analysis.get("shardNames") or list(map(str, best["statShards"])), "matchupChanges": changes},
                          "summonerSpells": list(map(str, best["summonerSpells"])),
-                         "build": {"starting": [{"JUNGLE": "Gustwalker Hatchling", "UTILITY": "World Atlas",
+                         "build": {"starting": list(map(str, best.get("startingItems", []))) or [{"JUNGLE": "Gustwalker Hatchling", "UTILITY": "World Atlas",
                                                  "BOTTOM": "Doran's Blade", "MIDDLE": "Doran's Ring"}.get(role, "Doran's Shield")],
                                    "boots": boots, "core": [i for i in items if i != boots][:4], "situational": []}}
     games = sum(x["games"] for x in d["pool"])
@@ -464,15 +485,16 @@ def review_response(data, result, meta):
                             "evidence": ev_map.get("top_positive", "") if k == max(perf["pillars"], key=lambda x: perf["pillars"][x]["z"]) else ev_map.get("top_negative", "Role-conditioned baseline.")}
                         for k in ("laning", "economy", "combat", "vision", "objectives")
                     },
+                    "baselineMeta": perf.get("baseline_meta", {}),
                     "peerGroup": f"{dual['role']} hierarchical baseline",
                     "highlights": [v for v in (ev_map.get("top_positive"), ev_map.get("top_negative")) if v],
                 },
                 "impact": {
                     "score": round(float(dual["impact_score"]), 2),
-                    "eventPp": round(float(imp["components"]["fights"] + imp["components"]["objectives"] + imp["components"]["deaths"]) * 100.0, 4),
+                    "eventPp": round(float(imp["components"]["fights"] + imp["components"]["objectives"] + imp["components"]["deaths"] + imp["components"].get("vision", 0)) * 100.0, 4),
                     "economicPp": round(float(imp["components"]["economy"]) * 100.0, 4),
                     "sharedTeamPp": round(float(imp["shared_team_impact"]) * 100.0, 4),
-                    "contributions": [],
+                    "contributions": imp.get("contributions", []),
                 },
             })
         else:
@@ -499,7 +521,7 @@ def review_response(data, result, meta):
         "participants": participants, "ratings": ratings, "championOnlyProb": estimate("championOnly"),
         "pregameWithHistoryProb": {**estimate("pregameWithHistory"), "includedParticipants": included,
                                    "missingHistory": missing, "partial": bool(missing)},
-        "timelineCurve": {"points": curve, "events": [], "calibration": meta["version"]},
+        "timelineCurve": {"points": curve, "events": result.get("nextFrameRisks", []), "calibration": meta["version"]},
         "sharedImpact": [{"side": side, "totalPp": result["sharedTeamImpact"][team], "items": []}
                          for side, team in zip(SIDES, (100, 200))],
         "conversion": {"goldLead": {"participantId": 1, "definition": "Blue extended its lead or took an objective.",

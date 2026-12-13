@@ -1,4 +1,21 @@
-# Champion-select prototype
+# Champion select
+
+## Fit the masked board model
+
+Use the private corpus from [Coach training](../../serve/README.md#train-the-multi-region-review-model). Keep the output separate from other models until the [Coach program](../../serve/coach_program.py) verifies the checkpoints.
+
+```sh
+python -m tools.serve.draft_train --root "$WORK" --ddragon "$DDRAGON" --out "$WORK/draft"
+python -m tools.serve.draft_actions --root "$WORK" --ddragon "$DDRAGON" --out "$WORK/draft"
+```
+
+The board model uses champion strength, the shared loadout embeddings, and two neural networks fitted to allied and opposing pair residuals. The checkpoint stores the resulting lookup tables for all 45 pairs. A chronological tuning window sets separate weights at each reveal stage. A second fit estimates the contribution of prior champion experience and wins after adjusting for overall history. When available, pool records can include `recentGames`, `recentWins` and `daysSincePlayed`.
+
+The board forecast ignores postgame role assignments. The pick policy estimates champion frequency given a role, patch, optional rank, available champions and visible board. It uses recorded roles as training labels. Hovers enter the board estimate as uncertain picks. Users can override an inferred role.
+
+The evaluation report compares each reveal stage with even odds and a regularized champion-only score in five expanding windows. It also reports a separate later test, full-board sensitivity to mastery and blue-side frequency, and the change in loss after removing each pair. The action report checks how often a proposed ban matched a later enemy pick and whether two independent game splits agree about risk and swap value. Match records lack actual pick order, trades and declined alternatives. Treat these simulated scenarios as diagnostics.
+
+## Earlier factorized model
 
 The scripts use local Riot match archives and past-only player histories. They do not call Riot. The value model uses champion and role terms, allied pairs, same-role matchups, and aggregate past history. The value model selects regularization on the tuning set using two seeded training samples. The next-pick model uses champion frequency and co-occurrence from unordered drafts. It does not learn Riot's actual pick order.
 

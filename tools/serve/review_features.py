@@ -108,7 +108,7 @@ def timeline_features(players, frames):
         for e in frame.get("events", []):
             ts = e.get("timestamp", t)
             if ts > t:
-                continue
+                raise ValueError("Future event in timeline frame")
             kind = e["type"]
             pid = e.get("participantId")
             if kind.startswith("ITEM_") and pid in sides:
@@ -146,6 +146,10 @@ def timeline_features(players, frames):
             elif kind == "ELITE_MONSTER_KILL":
                 kind = e.get("monsterType")
                 buff = e.get("monsterSubType") if kind == "DRAGON" else kind
+                if kind == "VOID_GRUB":
+                    kind = "HORDE"
+                if buff == "ELDER_DRAGON":
+                    kind = buff
                 if buff in BUFFS:
                     expires[buff] = (sign, ts + BUFFS[buff])
             elif kind == "WARD_PLACED" and e.get("wardType") == "CONTROL_WARD":

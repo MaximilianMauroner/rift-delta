@@ -82,3 +82,27 @@ export function saveChampionPool(key: string, pool: ChampionPool) {
     return false
   }
 }
+
+export function activeHistory(history = import.meta.env?.DEV ? readHistory() : undefined) {
+  const draft = readDraft()
+  if (history && draft && (draft.riotId !== formatRiotId(history.account)
+    || (draft.platform && draft.platform !== history.account.platform)
+    || draft.queue !== (history.queue ?? 'Solo'))) return undefined
+  return history
+}
+
+export function coachMatches(history?: PersonalHistory) {
+  if (!history || (history.queue ?? 'Solo') !== 'Solo') return undefined
+  const matches = history.matches.flatMap(match => {
+    if ((match.queueId ?? 420) !== 420 || match.durationSeconds <= 0) return []
+    const self = match.participants[match.selfIndex]
+    const opponent = self.role && match.participants.find(p => p.teamId !== self.teamId && p.role === self.role)
+    const gameCreation = Date.parse(match.startedAt)
+    return [{
+      championId: self.championId, win: self.won, role: self.role ?? undefined, patch: match.patch,
+      laneOpponent: opponent ? String(opponent.championId) : undefined,
+      gameCreation, gameEndTimestamp: gameCreation + Math.round(1000 * match.durationSeconds),
+    }]
+  })
+  return matches.length ? matches : undefined
+}

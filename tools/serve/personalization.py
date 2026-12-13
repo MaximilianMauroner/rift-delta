@@ -10,11 +10,13 @@ Provides two public entry points:
   dicts from optional ``personalMatches`` with strict chronological cutoff support
   and structured evidence.
 """
+
 from __future__ import annotations
 
-from collections import Counter, defaultdict
 import math
-from typing import Any, Mapping, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 MODEL_VERSION = "coach-personalization-v1"
 Z_90 = 1.6448536269514722
@@ -25,43 +27,197 @@ SPARSE_HISTORY_MIN_GAMES = 10
 # Core offline roster matching inference_server.py so IDs and names resolve
 # identically without importing inference_server (avoiding circular imports).
 ROSTER: dict[str, dict[int, str]] = {
-    "TOP": {98: "Shen", 86: "Garen", 122: "Darius", 24: "Jax", 54: "Malphite", 266: "Aatrox", 114: "Fiora"},
-    "JUNGLE": {64: "Lee Sin", 11: "Master Yi", 254: "Vi", 113: "Sejuani", 32: "Amumu", 121: "Kha'Zix"},
-    "MIDDLE": {103: "Ahri", 99: "Lux", 134: "Syndra", 238: "Zed", 157: "Yasuo", 61: "Orianna"},
-    "BOTTOM": {222: "Jinx", 51: "Caitlyn", 22: "Ashe", 145: "Kai'Sa", 81: "Ezreal", 236: "Lucian"},
-    "UTILITY": {89: "Leona", 412: "Thresh", 117: "Lulu", 40: "Janna", 555: "Pyke", 267: "Nami"},
+    "TOP": {
+        98: "Shen",
+        86: "Garen",
+        122: "Darius",
+        24: "Jax",
+        54: "Malphite",
+        266: "Aatrox",
+        114: "Fiora",
+    },
+    "JUNGLE": {
+        64: "Lee Sin",
+        11: "Master Yi",
+        254: "Vi",
+        113: "Sejuani",
+        32: "Amumu",
+        121: "Kha'Zix",
+    },
+    "MIDDLE": {
+        103: "Ahri",
+        99: "Lux",
+        134: "Syndra",
+        238: "Zed",
+        157: "Yasuo",
+        61: "Orianna",
+    },
+    "BOTTOM": {
+        222: "Jinx",
+        51: "Caitlyn",
+        22: "Ashe",
+        145: "Kai'Sa",
+        81: "Ezreal",
+        236: "Lucian",
+    },
+    "UTILITY": {
+        89: "Leona",
+        412: "Thresh",
+        117: "Lulu",
+        40: "Janna",
+        555: "Pyke",
+        267: "Nami",
+    },
 }
-ID_TO_NAME: dict[int, str] = {cid: name for group in ROSTER.values() for cid, name in group.items()}
+ID_TO_NAME: dict[int, str] = {
+    cid: name for group in ROSTER.values() for cid, name in group.items()
+}
 NAME_TO_ID: dict[str, int] = {name.casefold(): cid for cid, name in ID_TO_NAME.items()}
-ROLE_ALIASES: dict[str, str] = {"MID": "MIDDLE", "ADC": "BOTTOM", "BOT": "BOTTOM", "SUPPORT": "UTILITY", "JG": "JUNGLE"}
+ROLE_ALIASES: dict[str, str] = {
+    "MID": "MIDDLE",
+    "ADC": "BOTTOM",
+    "BOT": "BOTTOM",
+    "SUPPORT": "UTILITY",
+    "JG": "JUNGLE",
+}
 VALID_ROLES = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
 
 # Archetype sets for enemy composition vulnerability analysis.
 TANKS = {
-    "shen", "malphite", "sejuani", "amumu", "leona", "thresh", "ornn", "sion", "nautilus",
-    "maokai", "zac", "chogath", "cho'gath", "ksante", "k'sante", "poppy", "braum", "alistar",
-    "rammus", "skarner", "tahm kench", "mundo", "dr. mundo", "galio", "rell",
+    "shen",
+    "malphite",
+    "sejuani",
+    "amumu",
+    "leona",
+    "thresh",
+    "ornn",
+    "sion",
+    "nautilus",
+    "maokai",
+    "zac",
+    "chogath",
+    "cho'gath",
+    "ksante",
+    "k'sante",
+    "poppy",
+    "braum",
+    "alistar",
+    "rammus",
+    "skarner",
+    "tahm kench",
+    "mundo",
+    "dr. mundo",
+    "galio",
+    "rell",
 }
 MAGIC = {
-    "ahri", "lux", "syndra", "orianna", "amumu", "malphite", "lulu", "janna", "nami", "viktor",
-    "azir", "leblanc", "katarina", "akali", "cassiopeia", "ryze", "veigar", "xerath", "brand",
-    "zyra", "velkoz", "vel'koz", "hwei", "aurora", "taliyah", "karma", "seraphine", "soraka",
-    "mordekaiser", "gwen", "rumble", "kennen", "lillia", "karthus", "fiddlesticks", "diana",
-    "ekko", "fizz", "evelynn", "elise", "nidalee", "sylas", "neeko", "vex", "lissandra",
+    "ahri",
+    "lux",
+    "syndra",
+    "orianna",
+    "amumu",
+    "malphite",
+    "lulu",
+    "janna",
+    "nami",
+    "viktor",
+    "azir",
+    "leblanc",
+    "katarina",
+    "akali",
+    "cassiopeia",
+    "ryze",
+    "veigar",
+    "xerath",
+    "brand",
+    "zyra",
+    "velkoz",
+    "vel'koz",
+    "hwei",
+    "aurora",
+    "taliyah",
+    "karma",
+    "seraphine",
+    "soraka",
+    "mordekaiser",
+    "gwen",
+    "rumble",
+    "kennen",
+    "lillia",
+    "karthus",
+    "fiddlesticks",
+    "diana",
+    "ekko",
+    "fizz",
+    "evelynn",
+    "elise",
+    "nidalee",
+    "sylas",
+    "neeko",
+    "vex",
+    "lissandra",
 }
 ENGAGE = {
-    "leona", "thresh", "nautilus", "amumu", "sejuani", "malphite", "vi", "jarvan iv", "rell",
-    "alistar", "rakan", "ornn", "zac", "hecarim", "nocturne", "maokai", "lissandra",
-    "galio", "gnar", "kennen", "pyke", "blitzcrank",
+    "leona",
+    "thresh",
+    "nautilus",
+    "amumu",
+    "sejuani",
+    "malphite",
+    "vi",
+    "jarvan iv",
+    "rell",
+    "alistar",
+    "rakan",
+    "ornn",
+    "zac",
+    "hecarim",
+    "nocturne",
+    "maokai",
+    "lissandra",
+    "galio",
+    "gnar",
+    "kennen",
+    "pyke",
+    "blitzcrank",
 }
 ENCHANTERS = {
-    "lulu", "janna", "nami", "soraka", "yuumi", "milio", "sona", "karma", "renata", "seraphine",
-    "ivern", "taric",
+    "lulu",
+    "janna",
+    "nami",
+    "soraka",
+    "yuumi",
+    "milio",
+    "sona",
+    "karma",
+    "renata",
+    "seraphine",
+    "ivern",
+    "taric",
 }
 ASSASSINS = {
-    "zed", "kha'zix", "khazix", "pyke", "talon", "akali", "katarina", "fizz", "leblanc",
-    "evelynn", "rengar", "shaco", "qiyana", "naafiri", "blue kayn", "kayn", "ekko", "kassadin",
-    "nocturne", "yone", "yasuo", "master yi",
+    "zed",
+    "kha'zix",
+    "khazix",
+    "pyke",
+    "talon",
+    "akali",
+    "katarina",
+    "fizz",
+    "leblanc",
+    "evelynn",
+    "rengar",
+    "shaco",
+    "qiyana",
+    "naafiri",
+    "blue kayn",
+    "kayn",
+    "ekko",
+    "kassadin",
+    "nocturne",
+    "yone",
+    "yasuo",
+    "master yi",
 }
 
 ARCHETYPE_DESCRIPTIONS: dict[str, str] = {
@@ -176,7 +332,9 @@ def _expected_win_prob(match: Mapping[str, Any]) -> tuple[float, bool]:
         and math.isfinite(opp_rating)
         and math.isfinite(own_rating)
     ):
-        expected = 1.0 / (1.0 + 10.0 ** ((float(opp_rating) - float(own_rating)) / 400.0))
+        expected = 1.0 / (
+            1.0 + 10.0 ** ((float(opp_rating) - float(own_rating)) / 400.0)
+        )
         return _clamp(expected, 0.05, 0.95), True
     return 0.5, False
 
@@ -229,7 +387,10 @@ def _extract_self_participant_id(match: Mapping[str, Any]) -> int | None:
                     return pid
             target_key = _canonical_champion(_champion_value(match))
             for p in participants:
-                if isinstance(p, Mapping) and _canonical_champion(_champion_value(p)) == target_key:
+                if (
+                    isinstance(p, Mapping)
+                    and _canonical_champion(_champion_value(p)) == target_key
+                ):
                     pid = p.get("participantId")
                     if type(pid) is int:
                         return pid
@@ -268,7 +429,9 @@ def _eb_shrink_group(
         }
 
     wins = sum(1 for row in observations if row["win"] >= 0.5)
-    weights = [float(row.get(weight_key, 1.0)) if weight_key else 1.0 for row in observations]
+    weights = [
+        float(row.get(weight_key, 1.0)) if weight_key else 1.0 for row in observations
+    ]
     w_sum = sum(weights)
     w_sq_sum = sum(w * w for w in weights)
     eff_n = (w_sum * w_sum / w_sq_sum) if w_sq_sum > 0 else float(n)
@@ -276,7 +439,10 @@ def _eb_shrink_group(
     weighted_win = sum(w * row["win"] for w, row in zip(weights, observations))
     weighted_exp = sum(w * row["expected"] for w, row in zip(weights, observations))
     weighted_res = weighted_win - weighted_exp
-    weighted_var = sum(w * row["expected"] * (1.0 - row["expected"]) for w, row in zip(weights, observations))
+    weighted_var = sum(
+        w * row["expected"] * (1.0 - row["expected"])
+        for w, row in zip(weights, observations)
+    )
 
     raw_wr = wins / n
     mean_exp = sum(row["expected"] for row in observations) / n
@@ -367,8 +533,15 @@ def _prepare_matches(
         if not isinstance(row, Mapping):
             continue
         ts_raw = row.get("gameCreation", 0)
-        ts = float(ts_raw) if type(ts_raw) in (int, float) and math.isfinite(ts_raw) else 0.0
-        if cutoff_ms is not None and ts > 0 and ts >= cutoff_ms:
+        ts = (
+            float(ts_raw)
+            if type(ts_raw) in (int, float) and math.isfinite(ts_raw)
+            else 0.0
+        )
+        end = row.get("gameEndTimestamp", ts)
+        if cutoff_ms is not None and (
+            ts <= 0 or type(end) not in (int, float) or not ts <= end < cutoff_ms
+        ):
             excluded += 1
             continue
         kept.append((ts, idx, row))
@@ -389,41 +562,55 @@ def _prepare_matches(
             perf = _clamp(50.0 + 100.0 * residual, 0.0, 100.0)
             has_perf = False
         lane_opp = row.get("laneOpponent")
-        lane_opp_str = str(lane_opp).strip() if lane_opp is not None and str(lane_opp).strip() else None
+        lane_opp_str = (
+            str(lane_opp).strip()
+            if lane_opp is not None and str(lane_opp).strip()
+            else None
+        )
         duo = row.get("duo")
         duo_str = str(duo).strip() if duo is not None and str(duo).strip() else None
         patch = row.get("patch")
-        patch_str = str(patch).strip() if patch is not None and str(patch).strip() else None
+        patch_str = (
+            str(patch).strip() if patch is not None and str(patch).strip() else None
+        )
         role = _normalize_role(row.get("role") or row.get("teamPosition"))
         deaths_raw = row.get("deaths")
-        deaths = float(deaths_raw) if type(deaths_raw) in (int, float) and math.isfinite(deaths_raw) else None
+        deaths = (
+            float(deaths_raw)
+            if type(deaths_raw) in (int, float) and math.isfinite(deaths_raw)
+            else None
+        )
         duration = _match_duration_seconds(row)
         frames = _extract_timeline_frames(row)
-        normalized.append({
-            "index": pos,
-            "raw": row,
-            "champion": champ,
-            "championKey": _canonical_champion(champ),
-            "role": role,
-            "win": win_val,
-            "expected": expected,
-            "has_baseline": has_baseline,
-            "residual": residual,
-            "performance": perf,
-            "hasPerformance": has_perf,
-            "gameCreation": ts,
-            "durationSeconds": duration,
-            "deaths": deaths,
-            "laneOpponent": lane_opp_str,
-            "laneOpponentKey": _canonical_champion(lane_opp_str) if lane_opp_str else "",
-            "duo": duo_str,
-            "duoChampion": row.get("duoChampion"),
-            "patch": patch_str,
-            "enemyTeam": list(row.get("enemyTeam") or row.get("enemies") or ()),
-            "allyTeam": list(row.get("allyTeam") or row.get("allies") or ()),
-            "frames": frames,
-            "selfParticipantId": _extract_self_participant_id(row),
-        })
+        normalized.append(
+            {
+                "index": pos,
+                "raw": row,
+                "champion": champ,
+                "championKey": _canonical_champion(champ),
+                "role": role,
+                "win": win_val,
+                "expected": expected,
+                "has_baseline": has_baseline,
+                "residual": residual,
+                "performance": perf,
+                "hasPerformance": has_perf,
+                "gameCreation": ts,
+                "durationSeconds": duration,
+                "deaths": deaths,
+                "laneOpponent": lane_opp_str,
+                "laneOpponentKey": _canonical_champion(lane_opp_str)
+                if lane_opp_str
+                else "",
+                "duo": duo_str,
+                "duoChampion": row.get("duoChampion"),
+                "patch": patch_str,
+                "enemyTeam": list(row.get("enemyTeam") or row.get("enemies") or ()),
+                "allyTeam": list(row.get("allyTeam") or row.get("allies") or ()),
+                "frames": frames,
+                "selfParticipantId": _extract_self_participant_id(row),
+            }
+        )
     return normalized, excluded
 
 
@@ -497,7 +684,11 @@ def _detect_match_mistakes(match: dict[str, Any]) -> dict[str, dict[str, Any]]:
             f_ts = float(frame.get("timestamp", f_idx * 60_000))
             pf_map = frame.get("participantFrames") or {}
             self_pf = pf_map.get(str(self_pid)) if isinstance(pf_map, Mapping) else None
-            current_gold = float(self_pf.get("currentGold", 0)) if isinstance(self_pf, Mapping) else 0.0
+            current_gold = (
+                float(self_pf.get("currentGold", 0))
+                if isinstance(self_pf, Mapping)
+                else 0.0
+            )
             for ev in frame.get("events", []):
                 if not isinstance(ev, Mapping):
                     continue
@@ -525,7 +716,8 @@ def _detect_match_mistakes(match: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
         if enemy_obj_times:
             pre_obj = sum(
-                1 for d_ts, _ in self_deaths
+                1
+                for d_ts, _ in self_deaths
                 if any(0 <= o_ts - d_ts <= 45_000 for o_ts in enemy_obj_times)
             )
             results["Pre-objective death before enemy objective"] = {
@@ -535,7 +727,8 @@ def _detect_match_mistakes(match: dict[str, Any]) -> dict[str, dict[str, Any]]:
             }
 
         unwarded = sum(
-            1 for d_ts, _ in self_deaths
+            1
+            for d_ts, _ in self_deaths
             if not any(0 <= d_ts - w_ts <= 90_000 for w_ts in ward_times)
         )
         results["Deaths without recent ward coverage"] = {
@@ -544,7 +737,10 @@ def _detect_match_mistakes(match: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "detail": f"{unwarded} deaths without a ward placed in prior 90s",
         }
 
-        if any(isinstance((f.get("participantFrames") or {}).get(str(self_pid)), Mapping) for f in frames):
+        if any(
+            isinstance((f.get("participantFrames") or {}).get(str(self_pid)), Mapping)
+            for f in frames
+        ):
             results["Dying with 1500+ unspent gold"] = {
                 "triggered": unspent_gold_deaths >= 1,
                 "source": "timeline",
@@ -553,7 +749,8 @@ def _detect_match_mistakes(match: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
         # Check mid-game gold lead throw (peak 10-16m lead >= 1500 followed by loss).
         mid_frames = [
-            f for f in frames
+            f
+            for f in frames
             if 10 * 60_000 <= float(f.get("timestamp", 0)) <= 16 * 60_000
             and isinstance(f.get("participantFrames"), Mapping)
             and len(f["participantFrames"]) >= 10
@@ -576,35 +773,45 @@ def _detect_match_mistakes(match: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 }
 
     # 2. Pre-extracted timeline summary fields (when full frames aren't attached).
-    if "Early lane deaths (2+ before 10m)" not in results and type(raw.get("earlyDeaths")) in (int, float):
+    if "Early lane deaths (2+ before 10m)" not in results and type(
+        raw.get("earlyDeaths")
+    ) in (int, float):
         ed = int(raw["earlyDeaths"])
         results["Early lane deaths (2+ before 10m)"] = {
             "triggered": ed >= 2,
             "source": "match_summary",
             "detail": f"{ed} early deaths",
         }
-    if "Pre-objective death before enemy objective" not in results and type(raw.get("preObjectiveDeaths")) in (int, float):
+    if "Pre-objective death before enemy objective" not in results and type(
+        raw.get("preObjectiveDeaths")
+    ) in (int, float):
         pod = int(raw["preObjectiveDeaths"])
         results["Pre-objective death before enemy objective"] = {
             "triggered": pod >= 1,
             "source": "match_summary",
             "detail": f"{pod} pre-objective deaths",
         }
-    if "Deaths without recent ward coverage" not in results and type(raw.get("unwardedDeaths")) in (int, float):
+    if "Deaths without recent ward coverage" not in results and type(
+        raw.get("unwardedDeaths")
+    ) in (int, float):
         ud = int(raw["unwardedDeaths"])
         results["Deaths without recent ward coverage"] = {
             "triggered": ud >= 2,
             "source": "match_summary",
             "detail": f"{ud} unwarded deaths",
         }
-    if "Dying with 1500+ unspent gold" not in results and type(raw.get("unspentGoldDeaths")) in (int, float):
+    if "Dying with 1500+ unspent gold" not in results and type(
+        raw.get("unspentGoldDeaths")
+    ) in (int, float):
         ugd = int(raw["unspentGoldDeaths"])
         results["Dying with 1500+ unspent gold"] = {
             "triggered": ugd >= 1,
             "source": "match_summary",
             "detail": f"{ugd} deaths with unspent gold",
         }
-    if "Unconverted mid-game gold lead" not in results and isinstance(raw.get("leadThrown"), bool):
+    if "Unconverted mid-game gold lead" not in results and isinstance(
+        raw.get("leadThrown"), bool
+    ):
         results["Unconverted mid-game gold lead"] = {
             "triggered": bool(raw["leadThrown"]),
             "source": "match_summary",
@@ -627,7 +834,12 @@ def _detect_match_mistakes(match: dict[str, Any]) -> dict[str, dict[str, Any]]:
             }
 
     vision = raw.get("visionScore")
-    if type(vision) in (int, float) and math.isfinite(vision) and duration is not None and duration >= 600.0:
+    if (
+        type(vision) in (int, float)
+        and math.isfinite(vision)
+        and duration is not None
+        and duration >= 600.0
+    ):
         v_per_min = float(vision) / (duration / 60.0)
         threshold = 1.0 if match["role"] == "UTILITY" else 0.5
         results["Low vision pace"] = {
@@ -639,14 +851,20 @@ def _detect_match_mistakes(match: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return results
 
 
-def _analyze_mistakes(matches: Sequence[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _analyze_mistakes(
+    matches: Sequence[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Track recurring mistakes and measure causal improvement on later comparable games."""
     # pattern -> list of (match_idx, match, triggered, source, detail)
-    history: dict[str, list[tuple[int, dict[str, Any], bool, str, str]]] = defaultdict(list)
+    history: dict[str, list[tuple[int, dict[str, Any], bool, str, str]]] = defaultdict(
+        list
+    )
     for idx, m in enumerate(matches):
         detected = _detect_match_mistakes(m)
         for pattern, info in detected.items():
-            history[pattern].append((idx, m, info["triggered"], info["source"], info["detail"]))
+            history[pattern].append(
+                (idx, m, info["triggered"], info["source"], info["detail"])
+            )
 
     recurring: list[dict[str, Any]] = []
     for pattern, records in history.items():
@@ -661,7 +879,9 @@ def _analyze_mistakes(matches: Sequence[dict[str, Any]]) -> tuple[list[dict[str,
         after_all = [rec for rec in records if rec[0] > trigger_match_idx]
         # Prefer comparable subsequent opportunities (same role if role info exists).
         if trigger_roles:
-            comparable_after = [rec for rec in after_all if rec[1]["role"] in trigger_roles]
+            comparable_after = [
+                rec for rec in after_all if rec[1]["role"] in trigger_roles
+            ]
             if not comparable_after:
                 comparable_after = after_all
         else:
@@ -676,12 +896,25 @@ def _analyze_mistakes(matches: Sequence[dict[str, Any]]) -> tuple[list[dict[str,
         # Shrunk improvement rate toward baseline non-mistake rate (1 - before_rate) / 0.50.
         if follow_n > 0:
             prior_avoid = _clamp(1.0 - before_rate, 0.25, 0.75)
-            shrunk_imp = (improved_n + IMPROVEMENT_PRIOR_GAMES * prior_avoid) / (follow_n + IMPROVEMENT_PRIOR_GAMES)
-            se_imp = math.sqrt(max(1e-9, shrunk_imp * (1.0 - shrunk_imp) / (follow_n + IMPROVEMENT_PRIOR_GAMES)))
+            shrunk_imp = (improved_n + IMPROVEMENT_PRIOR_GAMES * prior_avoid) / (
+                follow_n + IMPROVEMENT_PRIOR_GAMES
+            )
+            se_imp = math.sqrt(
+                max(
+                    1e-9,
+                    shrunk_imp
+                    * (1.0 - shrunk_imp)
+                    / (follow_n + IMPROVEMENT_PRIOR_GAMES),
+                )
+            )
             reduction_pp = (before_rate - (1.0 - shrunk_imp)) * 100.0
             ci_lo = (shrunk_imp - Z_90 * se_imp) * 100.0
             ci_hi = (shrunk_imp + Z_90 * se_imp) * 100.0
-            if follow_n >= 3 and (after_rate is not None and after_rate <= before_rate - 0.20) and shrunk_imp >= 0.60:
+            if (
+                follow_n >= 3
+                and (after_rate is not None and after_rate <= before_rate - 0.20)
+                and shrunk_imp >= 0.60
+            ):
                 status = "improving"
             elif follow_n >= 3 and (after_rate is not None and after_rate >= 0.50):
                 status = "persisting"
@@ -693,31 +926,44 @@ def _analyze_mistakes(matches: Sequence[dict[str, Any]]) -> tuple[list[dict[str,
             ci_lo = ci_hi = None
             status = "awaiting_followup"
 
-        champ_counts = Counter(rec[1]["champion"] for rec in triggers if rec[1]["champion"] is not None)
+        champ_counts = Counter(
+            rec[1]["champion"] for rec in triggers if rec[1]["champion"] is not None
+        )
         sources = {rec[3] for rec in triggers}
         source = "timeline" if "timeline" in sources else "match_summary"
-        recurring.append({
-            "pattern": pattern,
-            "games": len(triggers),
-            "opportunities": len(records),
-            "rate": round(len(triggers) / len(records), 4),
-            "source": source,
-            "beforeRate": round(before_rate, 4),
-            "afterRate": round(after_rate, 4) if after_rate is not None else None,
-            "followUpOpportunities": follow_n,
-            "improvedGames": improved_n,
-            "improvementRate": round(imp_rate, 4) if imp_rate is not None else None,
-            "shrunkImprovementRate": round(shrunk_imp, 4) if shrunk_imp is not None else None,
-            "shrunkImprovementCi90Pct": [round(max(0.0, ci_lo), 2), round(min(100.0, ci_hi), 2)] if ci_lo is not None else None,
-            "mistakeReductionPp": round(reduction_pp, 2) if reduction_pp is not None else None,
-            "status": status,
-            "champions": [c for c, _ in champ_counts.most_common(3)],
-            "evidence": (
-                f"{improved_n}/{follow_n} subsequent comparable games avoided this pattern."
-                if follow_n > 0
-                else "Observed repeatedly; awaiting subsequent comparable games to measure improvement."
-            ),
-        })
+        recurring.append(
+            {
+                "pattern": pattern,
+                "games": len(triggers),
+                "opportunities": len(records),
+                "rate": round(len(triggers) / len(records), 4),
+                "source": source,
+                "beforeRate": round(before_rate, 4),
+                "afterRate": round(after_rate, 4) if after_rate is not None else None,
+                "followUpOpportunities": follow_n,
+                "improvedGames": improved_n,
+                "improvementRate": round(imp_rate, 4) if imp_rate is not None else None,
+                "shrunkImprovementRate": round(shrunk_imp, 4)
+                if shrunk_imp is not None
+                else None,
+                "shrunkImprovementCi90Pct": [
+                    round(max(0.0, ci_lo), 2),
+                    round(min(100.0, ci_hi), 2),
+                ]
+                if ci_lo is not None
+                else None,
+                "mistakeReductionPp": round(reduction_pp, 2)
+                if reduction_pp is not None
+                else None,
+                "status": status,
+                "champions": [c for c, _ in champ_counts.most_common(3)],
+                "evidence": (
+                    f"{improved_n}/{follow_n} subsequent comparable games avoided this pattern."
+                    if follow_n > 0
+                    else "Observed repeatedly; awaiting subsequent comparable games to measure improvement."
+                ),
+            }
+        )
 
     recurring.sort(key=lambda r: (-r["games"], r["source"] != "timeline", r["pattern"]))
     total_follow = sum(r["followUpOpportunities"] for r in recurring)
@@ -726,9 +972,13 @@ def _analyze_mistakes(matches: Sequence[dict[str, Any]]) -> tuple[list[dict[str,
         "trackedPatterns": len(recurring),
         "improvingCount": sum(1 for r in recurring if r["status"] == "improving"),
         "persistingCount": sum(1 for r in recurring if r["status"] == "persisting"),
-        "awaitingFollowUpCount": sum(1 for r in recurring if r["status"] == "awaiting_followup"),
+        "awaitingFollowUpCount": sum(
+            1 for r in recurring if r["status"] == "awaiting_followup"
+        ),
         "totalFollowUpOpportunities": total_follow,
-        "overallImprovementRate": round(total_improved / total_follow, 4) if total_follow else None,
+        "overallImprovementRate": round(total_improved / total_follow, 4)
+        if total_follow
+        else None,
         "patterns": recurring,
     }
     return recurring, summary
@@ -766,7 +1016,12 @@ def _analyze_sessions(
 
     for idx, m in enumerate(matches):
         ts = m["gameCreation"]
-        new_session = (idx == 0) or (has_timestamps and ts > 0 and last_end_ts > 0 and (ts - last_end_ts) > session_gap_ms)
+        new_session = (idx == 0) or (
+            has_timestamps
+            and ts > 0
+            and last_end_ts > 0
+            and (ts - last_end_ts) > session_gap_ms
+        )
         if new_session:
             session_id += 1
             session_perf = []
@@ -775,7 +1030,7 @@ def _analyze_sessions(
 
         pos_in_session = len(session_perf) + 1
         longest_session = max(longest_session, pos_in_session)
-        post_loss = (prev_win_in_session is False)
+        post_loss = prev_win_in_session is False
         after_two_losses = loss_streak_in_session >= 2
 
         perf = m["performance"]
@@ -783,21 +1038,27 @@ def _analyze_sessions(
         recent = session_perf[-5:]
         roll_mean = _mean(recent)
         roll_cons = _clamp(100.0 - 2.0 * _std(recent), 0.0, 100.0)
-        tilt_val = round(_mean(session_perf[:3]) - roll_mean, 2) if len(session_perf) >= 5 else None
+        tilt_val = (
+            round(_mean(session_perf[:3]) - roll_mean, 2)
+            if len(session_perf) >= 5
+            else None
+        )
 
-        curve.append({
-            "game": idx + 1,
-            "sessionId": session_id,
-            "sessionGame": pos_in_session,
-            "performance": round(roll_mean, 4),
-            "consistency": round(roll_cons, 2),
-            "tilt": tilt_val,
-            "adjustedResidualPp": round(m["residual"] * 100.0, 2),
-            "postLoss": post_loss,
-            "timestampMs": int(ts) if ts > 0 else None,
-        })
+        curve.append(
+            {
+                "game": idx + 1,
+                "sessionId": session_id,
+                "sessionGame": pos_in_session,
+                "performance": round(roll_mean, 4),
+                "consistency": round(roll_cons, 2),
+                "tilt": tilt_val,
+                "adjustedResidualPp": round(m["residual"] * 100.0, 2),
+                "postLoss": post_loss,
+                "timestampMs": int(ts) if ts > 0 else None,
+            }
+        )
 
-        bucket = pos_in_session if pos_in_session <= 4 else 4
+        bucket = min(pos_in_session, 4)
         by_pos[bucket].append(m)
         pos_perf[bucket].append(perf)
         if pos_in_session <= 2:
@@ -846,7 +1107,10 @@ def _analyze_sessions(
     streakiness: float | None = None
     if n >= 6 and res_std > 1e-9:
         mu_r = _mean(all_residuals)
-        num = sum((all_residuals[i] - mu_r) * (all_residuals[i - 1] - mu_r) for i in range(1, n))
+        num = sum(
+            (all_residuals[i] - mu_r) * (all_residuals[i - 1] - mu_r)
+            for i in range(1, n)
+        )
         den = sum((r - mu_r) ** 2 for r in all_residuals)
         streakiness = round(_clamp(num / den, -1.0, 1.0), 4) if den > 1e-9 else 0.0
 
@@ -870,12 +1134,14 @@ def _analyze_sessions(
     by_session_game: list[dict[str, Any]] = []
     for bucket in sorted(by_pos):
         est = _strip_private(_eb_shrink_group(by_pos[bucket], prior_games=6.0))
-        by_session_game.append({
-            "sessionGame": f"{bucket}+" if bucket == 4 else str(bucket),
-            "sessionGameNumber": bucket,
-            **est,
-            "meanPerformance": round(_mean(pos_perf[bucket]), 2),
-        })
+        by_session_game.append(
+            {
+                "sessionGame": f"{bucket}+" if bucket == 4 else str(bucket),
+                "sessionGameNumber": bucket,
+                **est,
+                "meanPerformance": round(_mean(pos_perf[bucket]), 2),
+            }
+        )
 
     # Fatigue: long sessions (game 4+) vs fresh games (game 1-2), plus linear slope.
     fatigue_diff = _eb_diff(late_session, early_session, prior_games=6.0)
@@ -890,7 +1156,11 @@ def _analyze_sessions(
             cov_xy = sum((x - x_bar) * (y - y_bar) for x, y in zip(xs, ys))
             # Shrink slope toward 0 by adding prior variance weight.
             slope_pp = round(cov_xy / (var_x + 6.0), 2)
-    perf_delta = round(_mean(late_perf) - _mean(early_perf), 2) if late_perf and early_perf else None
+    perf_delta = (
+        round(_mean(late_perf) - _mean(early_perf), 2)
+        if late_perf and early_perf
+        else None
+    )
     fatigue_detected = bool(
         fatigue_diff["deltaPp"] is not None
         and fatigue_diff["deltaPp"] < -3.0
@@ -940,9 +1210,13 @@ def _analyze_sessions(
 
     caveats: list[str] = []
     if not has_timestamps and n > 1:
-        caveats.append("Match timestamps were absent; consecutive games were grouped into one session.")
+        caveats.append(
+            "Match timestamps were absent; consecutive games were grouped into one session."
+        )
     if n < 10:
-        caveats.append("Fewer than 10 games recorded; fatigue and tilt estimates remain descriptive.")
+        caveats.append(
+            "Fewer than 10 games recorded; fatigue and tilt estimates remain descriptive."
+        )
 
     session_effects = {
         "sessionCount": session_id,
@@ -986,7 +1260,9 @@ def _analyze_patches(
                 first_seen[p] = idx
             by_patch[p].append(m)
 
-    ordered_patches = sorted(by_patch.keys(), key=lambda p: _patch_sort_key(p, first_seen[p]))
+    ordered_patches = sorted(
+        by_patch.keys(), key=lambda p: _patch_sort_key(p, first_seen[p])
+    )
     patch_rows: list[dict[str, Any]] = []
     champ_by_patch: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     item_by_patch: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
@@ -1003,42 +1279,60 @@ def _analyze_patches(
             ck = m["championKey"]
             champ_label_map[ck] = m["champion"]
             by_champ[ck].append(m)
-            for item in (m["raw"].get("items") or m["raw"].get("buildPath") or ()):
+            for item in m["raw"].get("items") or m["raw"].get("buildPath") or ():
                 if item is not None:
                     by_item[str(item)].append(m)
             keystone = m["raw"].get("keystone")
-            if keystone is None and isinstance(m["raw"].get("runes"), list) and m["raw"]["runes"]:
+            if (
+                keystone is None
+                and isinstance(m["raw"].get("runes"), list)
+                and m["raw"]["runes"]
+            ):
                 keystone = m["raw"]["runes"][0]
             if keystone is not None:
                 by_rune[str(keystone)].append(m)
 
         champ_summary = []
         for ck, crows in by_champ.items():
-            c_est = _strip_private(_eb_shrink_group(crows, prior_games=CHAMPION_PRIOR_GAMES))
+            c_est = _strip_private(
+                _eb_shrink_group(crows, prior_games=CHAMPION_PRIOR_GAMES)
+            )
             champ_by_patch[ck][p] = c_est
             champ_summary.append({"champion": champ_label_map[ck], **c_est})
-        champ_summary.sort(key=lambda r: (-r["adjustedStrength"], -r["games"], str(r["champion"])))
+        champ_summary.sort(
+            key=lambda r: (-r["adjustedStrength"], -r["games"], str(r["champion"]))
+        )
 
         for ik, irows in by_item.items():
-            item_by_patch[ik][p] = _strip_private(_eb_shrink_group(irows, prior_games=ITEM_PRIOR_GAMES))
+            item_by_patch[ik][p] = _strip_private(
+                _eb_shrink_group(irows, prior_games=ITEM_PRIOR_GAMES)
+            )
         for rk, rrows in by_rune.items():
-            rune_by_patch[rk][p] = _strip_private(_eb_shrink_group(rrows, prior_games=ITEM_PRIOR_GAMES))
+            rune_by_patch[rk][p] = _strip_private(
+                _eb_shrink_group(rrows, prior_games=ITEM_PRIOR_GAMES)
+            )
 
-        patch_rows.append({
-            "patch": p,
-            **est,
-            "deltaPp": None,
-            "rawDeltaPp": None,
-            "opponentShiftPp": None,
-            "champions": champ_summary,
-        })
+        patch_rows.append(
+            {
+                "patch": p,
+                **est,
+                "deltaPp": None,
+                "rawDeltaPp": None,
+                "opponentShiftPp": None,
+                "champions": champ_summary,
+            }
+        )
 
     for i in range(1, len(patch_rows)):
         prev = patch_rows[i - 1]
         curr = patch_rows[i]
-        curr["deltaPp"] = round(100.0 * (curr["adjustedStrength"] - prev["adjustedStrength"]), 2)
+        curr["deltaPp"] = round(
+            100.0 * (curr["adjustedStrength"] - prev["adjustedStrength"]), 2
+        )
         curr["rawDeltaPp"] = round(100.0 * (curr["winRate"] - prev["winRate"]), 2)
-        curr["opponentShiftPp"] = round(100.0 * (prev["expectedWinRate"] - curr["expectedWinRate"]), 2)
+        curr["opponentShiftPp"] = round(
+            100.0 * (prev["expectedWinRate"] - curr["expectedWinRate"]), 2
+        )
 
     alerts: list[dict[str, Any]] = []
     # 1. Observed pool champion shifts across consecutive patches.
@@ -1048,28 +1342,38 @@ def _analyze_patches(
             continue
         prev_p, curr_p = champ_patches[-2], champ_patches[-1]
         prev_est, curr_est = p_map[prev_p], p_map[curr_p]
-        delta_pp = round(100.0 * (curr_est["adjustedStrength"] - prev_est["adjustedStrength"]), 2)
-        opp_shift_pp = round(100.0 * (prev_est["expectedWinRate"] - curr_est["expectedWinRate"]), 2)
+        delta_pp = round(
+            100.0 * (curr_est["adjustedStrength"] - prev_est["adjustedStrength"]), 2
+        )
+        opp_shift_pp = round(
+            100.0 * (prev_est["expectedWinRate"] - curr_est["expectedWinRate"]), 2
+        )
         if abs(delta_pp) >= 3.0:
-            severity = "high" if abs(delta_pp) >= 6.0 and curr_est["games"] >= 4 else ("medium" if abs(delta_pp) >= 4.0 else "watch")
+            severity = (
+                "high"
+                if abs(delta_pp) >= 6.0 and curr_est["games"] >= 4
+                else ("medium" if abs(delta_pp) >= 4.0 else "watch")
+            )
             direction = "rising" if delta_pp > 0 else "falling"
-            alerts.append({
-                "kind": "champion_shift",
-                "target": champ_label_map[ck],
-                "inPool": ck in pool_keys,
-                "patch": curr_p,
-                "previousPatch": prev_p,
-                "deltaPp": delta_pp,
-                "opponentShiftPp": opp_shift_pp,
-                "games": curr_est["games"],
-                "confidenceTier": curr_est["confidenceTier"],
-                "severity": severity,
-                "direction": direction,
-                "message": (
-                    f"{champ_label_map[ck]} adjusted strength moved {delta_pp:+.1f} pp from {prev_p} to {curr_p}"
-                    f" ({curr_est['games']} games; opponent difficulty shift {opp_shift_pp:+.1f} pp)."
-                ),
-            })
+            alerts.append(
+                {
+                    "kind": "champion_shift",
+                    "target": champ_label_map[ck],
+                    "inPool": ck in pool_keys,
+                    "patch": curr_p,
+                    "previousPatch": prev_p,
+                    "deltaPp": delta_pp,
+                    "opponentShiftPp": opp_shift_pp,
+                    "games": curr_est["games"],
+                    "confidenceTier": curr_est["confidenceTier"],
+                    "severity": severity,
+                    "direction": direction,
+                    "message": (
+                        f"{champ_label_map[ck]} adjusted strength moved {delta_pp:+.1f} pp from {prev_p} to {curr_p}"
+                        f" ({curr_est['games']} games; opponent difficulty shift {opp_shift_pp:+.1f} pp)."
+                    ),
+                }
+            )
 
     # 2. Observed item and rune shifts across patches.
     for kind, store in (("item_shift", item_by_patch), ("rune_shift", rune_by_patch)):
@@ -1079,22 +1383,33 @@ def _analyze_patches(
                 continue
             prev_p, curr_p = seen_patches[-2], seen_patches[-1]
             prev_est, curr_est = p_map[prev_p], p_map[curr_p]
-            delta_pp = round(100.0 * (curr_est["adjustedStrength"] - prev_est["adjustedStrength"]), 2)
+            delta_pp = round(
+                100.0 * (curr_est["adjustedStrength"] - prev_est["adjustedStrength"]), 2
+            )
             if abs(delta_pp) >= 3.0 and (prev_est["games"] + curr_est["games"]) >= 4:
-                alerts.append({
-                    "kind": kind,
-                    "target": key_id,
-                    "inPool": True,
-                    "patch": curr_p,
-                    "previousPatch": prev_p,
-                    "deltaPp": delta_pp,
-                    "opponentShiftPp": round(100.0 * (prev_est["expectedWinRate"] - curr_est["expectedWinRate"]), 2),
-                    "games": curr_est["games"],
-                    "confidenceTier": curr_est["confidenceTier"],
-                    "severity": "medium" if abs(delta_pp) >= 5.0 else "watch",
-                    "direction": "rising" if delta_pp > 0 else "falling",
-                    "message": f"{kind.split('_')[0].title()} {key_id} shifted {delta_pp:+.1f} pp between {prev_p} and {curr_p}.",
-                })
+                alerts.append(
+                    {
+                        "kind": kind,
+                        "target": key_id,
+                        "inPool": True,
+                        "patch": curr_p,
+                        "previousPatch": prev_p,
+                        "deltaPp": delta_pp,
+                        "opponentShiftPp": round(
+                            100.0
+                            * (
+                                prev_est["expectedWinRate"]
+                                - curr_est["expectedWinRate"]
+                            ),
+                            2,
+                        ),
+                        "games": curr_est["games"],
+                        "confidenceTier": curr_est["confidenceTier"],
+                        "severity": "medium" if abs(delta_pp) >= 5.0 else "watch",
+                        "direction": "rising" if delta_pp > 0 else "falling",
+                        "message": f"{kind.split('_')[0].title()} {key_id} shifted {delta_pp:+.1f} pp between {prev_p} and {curr_p}.",
+                    }
+                )
 
     # 3. Uncommon personal builds performing above opponent expectation.
     by_champ_all: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -1111,32 +1426,38 @@ def _analyze_patches(
         for item_id, irows in item_groups.items():
             usage = len(irows) / len(crows)
             if len(irows) >= 2 and usage <= 0.35:
-                est = _strip_private(_eb_shrink_group(irows, prior_games=ITEM_PRIOR_GAMES))
+                est = _strip_private(
+                    _eb_shrink_group(irows, prior_games=ITEM_PRIOR_GAMES)
+                )
                 if est["adjustedDeltaPp"] >= 4.0:
-                    alerts.append({
-                        "kind": "uncommon_build",
-                        "target": f"{champ_label_map[ck]}:{item_id}",
-                        "champion": champ_label_map[ck],
-                        "item": item_id,
-                        "inPool": ck in pool_keys,
-                        "patch": ordered_patches[-1] if ordered_patches else None,
-                        "previousPatch": None,
-                        "deltaPp": est["adjustedDeltaPp"],
-                        "opponentShiftPp": 0.0,
-                        "games": est["games"],
-                        "usageShare": round(usage, 4),
-                        "confidenceTier": est["confidenceTier"],
-                        "severity": "watch",
-                        "direction": "rising",
-                        "message": (
-                            f"Uncommon item {item_id} on {champ_label_map[ck]} ({usage:.0%} usage, {est['games']} games)"
-                            f" is {est['adjustedDeltaPp']:+.1f} pp after opponent adjustment."
-                        ),
-                    })
+                    alerts.append(
+                        {
+                            "kind": "uncommon_build",
+                            "target": f"{champ_label_map[ck]}:{item_id}",
+                            "champion": champ_label_map[ck],
+                            "item": item_id,
+                            "inPool": ck in pool_keys,
+                            "patch": ordered_patches[-1] if ordered_patches else None,
+                            "previousPatch": None,
+                            "deltaPp": est["adjustedDeltaPp"],
+                            "opponentShiftPp": 0.0,
+                            "games": est["games"],
+                            "usageShare": round(usage, 4),
+                            "confidenceTier": est["confidenceTier"],
+                            "severity": "watch",
+                            "direction": "rising",
+                            "message": (
+                                f"Uncommon item {item_id} on {champ_label_map[ck]} ({usage:.0%} usage, {est['games']} games)"
+                                f" is {est['adjustedDeltaPp']:+.1f} pp after opponent adjustment."
+                            ),
+                        }
+                    )
 
     # 4. External patchMeta (measured champion/item/rune deltas and indirect beneficiaries).
     if isinstance(patch_meta, Mapping):
-        latest_patch = str(patch_meta.get("patch") or (ordered_patches[-1] if ordered_patches else ""))
+        latest_patch = str(
+            patch_meta.get("patch") or (ordered_patches[-1] if ordered_patches else "")
+        )
         prev_patch = patch_meta.get("previousPatch")
         user_items = {
             str(it)
@@ -1147,10 +1468,18 @@ def _analyze_patches(
         user_runes = {
             str(r)
             for m in matches
-            for r in ((m["raw"].get("runes") or ()) if isinstance(m["raw"].get("runes"), list) else ())
+            for r in (
+                (m["raw"].get("runes") or ())
+                if isinstance(m["raw"].get("runes"), list)
+                else ()
+            )
             if r is not None
         }
-        for section, kind in (("champions", "champion_shift"), ("items", "item_shift"), ("runes", "rune_shift")):
+        for section, kind in (
+            ("champions", "champion_shift"),
+            ("items", "item_shift"),
+            ("runes", "rune_shift"),
+        ):
             entries = patch_meta.get(section)
             if not isinstance(entries, Mapping):
                 continue
@@ -1169,21 +1498,23 @@ def _analyze_patches(
                     relevant = str(target) in user_runes
                 if not relevant:
                     continue
-                alerts.append({
-                    "kind": kind,
-                    "target": target,
-                    "inPool": True,
-                    "patch": latest_patch or None,
-                    "previousPatch": prev_patch,
-                    "deltaPp": delta_pp,
-                    "opponentShiftPp": 0.0,
-                    "games": 0,
-                    "confidenceTier": "lean",
-                    "severity": "high" if abs(delta_pp) >= 2.5 else "medium",
-                    "direction": "rising" if delta_pp > 0 else "falling",
-                    "source": "patch_meta",
-                    "message": f"Patch {latest_patch} moved {target} by {delta_pp:+.1f} pp in population data.",
-                })
+                alerts.append(
+                    {
+                        "kind": kind,
+                        "target": target,
+                        "inPool": True,
+                        "patch": latest_patch or None,
+                        "previousPatch": prev_patch,
+                        "deltaPp": delta_pp,
+                        "opponentShiftPp": 0.0,
+                        "games": 0,
+                        "confidenceTier": "lean",
+                        "severity": "high" if abs(delta_pp) >= 2.5 else "medium",
+                        "direction": "rising" if delta_pp > 0 else "falling",
+                        "source": "patch_meta",
+                        "message": f"Patch {latest_patch} moved {target} by {delta_pp:+.1f} pp in population data.",
+                    }
+                )
         indirect = patch_meta.get("indirectBeneficiaries")
         if isinstance(indirect, list):
             for entry in indirect:
@@ -1193,24 +1524,35 @@ def _analyze_patches(
                 ck = _canonical_champion(champ)
                 if ck in pool_keys or ck in champ_label_map:
                     delta_pp = round(float(entry.get("deltaPp", 0.0)), 2)
-                    alerts.append({
-                        "kind": "indirect_benefit",
-                        "target": champ,
-                        "inPool": ck in pool_keys,
-                        "patch": latest_patch or None,
-                        "previousPatch": prev_patch,
-                        "deltaPp": delta_pp,
-                        "opponentShiftPp": 0.0,
-                        "games": 0,
-                        "confidenceTier": "lean",
-                        "severity": "medium",
-                        "direction": "rising" if delta_pp >= 0 else "falling",
-                        "source": "patch_meta",
-                        "message": str(entry.get("reason") or f"{champ} benefits indirectly on patch {latest_patch}."),
-                    })
+                    alerts.append(
+                        {
+                            "kind": "indirect_benefit",
+                            "target": champ,
+                            "inPool": ck in pool_keys,
+                            "patch": latest_patch or None,
+                            "previousPatch": prev_patch,
+                            "deltaPp": delta_pp,
+                            "opponentShiftPp": 0.0,
+                            "games": 0,
+                            "confidenceTier": "lean",
+                            "severity": "medium",
+                            "direction": "rising" if delta_pp >= 0 else "falling",
+                            "source": "patch_meta",
+                            "message": str(
+                                entry.get("reason")
+                                or f"{champ} benefits indirectly on patch {latest_patch}."
+                            ),
+                        }
+                    )
 
     severity_rank = {"high": 0, "medium": 1, "watch": 2}
-    alerts.sort(key=lambda a: (severity_rank.get(a["severity"], 3), -abs(a["deltaPp"]), str(a["target"])))
+    alerts.sort(
+        key=lambda a: (
+            severity_rank.get(a["severity"], 3),
+            -abs(a["deltaPp"]),
+            str(a["target"]),
+        )
+    )
     return patch_rows, alerts
 
 
@@ -1320,8 +1662,17 @@ def profile(d: Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> dict[str, Any
         # Recency metrics relative to latest match in history (deterministic).
         if has_timestamps:
             last_played = max(r["gameCreation"] for r in rows)
-            days_since = max(0.0, (latest_ts - last_played) / MS_PER_DAY) if last_played > 0 else 0.0
-            recent_rows = [r for r in rows if r["gameCreation"] > 0 and (latest_ts - r["gameCreation"]) <= 14.0 * MS_PER_DAY]
+            days_since = (
+                max(0.0, (latest_ts - last_played) / MS_PER_DAY)
+                if last_played > 0
+                else 0.0
+            )
+            recent_rows = [
+                r
+                for r in rows
+                if r["gameCreation"] > 0
+                and (latest_ts - r["gameCreation"]) <= 14.0 * MS_PER_DAY
+            ]
             recency_weight = sum(
                 2.0 ** (-max(0.0, (latest_ts - r["gameCreation"]) / MS_PER_DAY) / 30.0)
                 if r["gameCreation"] > 0
@@ -1331,17 +1682,28 @@ def profile(d: Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> dict[str, Any
         else:
             days_since = 0.0
             recent_rows = [r for r in rows if r["index"] >= max(0, total_matches - 10)]
-            recency_weight = sum(2.0 ** (-(total_matches - 1 - r["index"]) / 10.0) for r in rows)
+            recency_weight = sum(
+                2.0 ** (-(total_matches - 1 - r["index"]) / 10.0) for r in rows
+            )
 
         # Practice effect: late half vs early half on this champion (chronological).
         practice_delta: float | None = None
         if len(rows) >= 4:
             mid = len(rows) // 2
-            practice_delta = _eb_diff(rows[mid:], rows[:mid], prior_games=4.0)["deltaPp"]
+            practice_delta = _eb_diff(rows[mid:], rows[:mid], prior_games=4.0)[
+                "deltaPp"
+            ]
 
-        roles = [r for r, _ in Counter(row["role"] for row in rows if row["role"]).most_common()]
+        roles = [
+            r
+            for r, _ in Counter(
+                row["role"] for row in rows if row["role"]
+            ).most_common()
+        ]
         recent_wins = sum(1 for r in recent_rows if r["win"] >= 0.5)
-        pool_score = recency_weight * (0.5 + est["adjustedStrength"]) + 0.5 * math.log1p(len(rows))
+        pool_score = recency_weight * (
+            0.5 + est["adjustedStrength"]
+        ) + 0.5 * math.log1p(len(rows))
         champ_recency[ck] = {
             "recentGames": len(recent_rows),
             "recentWins": recent_wins,
@@ -1351,14 +1713,23 @@ def profile(d: Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> dict[str, Any
             "poolScore": round(pool_score, 4),
             "roles": roles,
         }
-        champ_strengths.append({
-            "champion": champ_labels[ck],
-            **est,
-            "practiceDeltaPp": practice_delta,
-            "roles": roles,
-        })
+        champ_strengths.append(
+            {
+                "champion": champ_labels[ck],
+                **est,
+                "practiceDeltaPp": practice_delta,
+                "roles": roles,
+            }
+        )
 
-    champ_strengths.sort(key=lambda r: (-r["adjustedStrength"], -r["ci90"][0], -r["games"], str(r["champion"])))
+    champ_strengths.sort(
+        key=lambda r: (
+            -r["adjustedStrength"],
+            -r["ci90"][0],
+            -r["games"],
+            str(r["champion"]),
+        )
+    )
     _assign_tier_groups(champ_strengths)
 
     # 2. Suggested champion pool (volume + recency + opponent-adjusted strength).
@@ -1374,12 +1745,21 @@ def profile(d: Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> dict[str, Any
             reason = f"High historical games, but {int(rec['daysSincePlayed'])} days since last played."
         else:
             reason = "Ranked games, recency, and opponent-adjusted strength."
-        suggested_pool.append({
-            **row,
-            **rec,
-            "reason": reason,
-        })
-    suggested_pool.sort(key=lambda r: (-r["poolScore"], -r["adjustedStrength"], -r["games"], str(r["champion"])))
+        suggested_pool.append(
+            {
+                **row,
+                **rec,
+                "reason": reason,
+            }
+        )
+    suggested_pool.sort(
+        key=lambda r: (
+            -r["poolScore"],
+            -r["adjustedStrength"],
+            -r["games"],
+            str(r["champion"]),
+        )
+    )
     top_pool = suggested_pool[:5]
 
     if isinstance(explicit_pool, list) and explicit_pool:
@@ -1391,24 +1771,34 @@ def profile(d: Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> dict[str, Any
     hardest_matchups: list[dict[str, Any]] = []
     for ok, rows in opp_groups.items():
         est = _strip_private(_eb_shrink_group(rows, prior_games=MATCHUP_PRIOR_GAMES))
-        hardest_matchups.append({
-            "laneOpponent": opp_labels[ok],
-            **est,
-            "poolChampionsFaced": [c for c, _ in opp_pool_champs[ok].most_common(3)],
-        })
-    hardest_matchups.sort(key=lambda r: (r["adjustedStrength"], -r["games"], r["laneOpponent"]))
+        hardest_matchups.append(
+            {
+                "laneOpponent": opp_labels[ok],
+                **est,
+                "poolChampionsFaced": [
+                    c for c, _ in opp_pool_champs[ok].most_common(3)
+                ],
+            }
+        )
+    hardest_matchups.sort(
+        key=lambda r: (r["adjustedStrength"], -r["games"], r["laneOpponent"])
+    )
 
     # 4. Enemy composition weaknesses.
     comp_weaknesses: list[dict[str, Any]] = []
     for archetype, rows in comp_groups.items():
         est = _strip_private(_eb_shrink_group(rows, prior_games=COMP_PRIOR_GAMES))
-        comp_weaknesses.append({
-            "archetype": archetype,
-            **est,
-            "topThreats": [c for c, _ in comp_threats[archetype].most_common(3)],
-            "description": ARCHETYPE_DESCRIPTIONS.get(archetype, archetype),
-        })
-    comp_weaknesses.sort(key=lambda r: (r["adjustedStrength"], -r["games"], r["archetype"]))
+        comp_weaknesses.append(
+            {
+                "archetype": archetype,
+                **est,
+                "topThreats": [c for c, _ in comp_threats[archetype].most_common(3)],
+                "description": ARCHETYPE_DESCRIPTIONS.get(archetype, archetype),
+            }
+        )
+    comp_weaknesses.sort(
+        key=lambda r: (r["adjustedStrength"], -r["games"], r["archetype"])
+    )
 
     # 5. Pool ban recommendations (exposure * shrunk threat, lane + cross-role).
     ban_recs: list[dict[str, Any]] = []
@@ -1420,51 +1810,67 @@ def profile(d: Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> dict[str, Any
             continue
         lane_games = sum(1 for r in rows if r.get("_is_lane"))
         off_games = len(rows) - lane_games
-        scope = "lane" if off_games == 0 else ("enemy_team" if lane_games == 0 else "combined")
+        scope = (
+            "lane"
+            if off_games == 0
+            else ("enemy_team" if lane_games == 0 else "combined")
+        )
         weighted_exposure = (lane_games + 0.65 * off_games) / max(1, total_matches)
         threat_pp = max(0.0, (0.5 - est["adjustedStrength"]) * 100.0)
         ban_ev_pp = weighted_exposure * threat_pp
-        ban_recs.append({
-            "champion": enemy_all_labels[ek],
-            "games": est["games"],
-            "wins": est["wins"],
-            "laneGames": lane_games,
-            "adjustedStrength": est["adjustedStrength"],
-            "adjustedDeltaPp": est["adjustedDeltaPp"],
-            "ci90": est["ci90"],
-            "exposure": round(len(rows) / max(1, total_matches), 4),
-            "threatPp": round(threat_pp, 2),
-            "banEvPp": round(ban_ev_pp, 3),
-            "scope": scope,
-            "confidenceTier": est["confidenceTier"],
-            "reason": (
-                f"Faced in {len(rows)}/{total_matches} games ({lane_games} in lane) with "
-                f"{est['adjustedDeltaPp']:+.1f} pp opponent-adjusted performance."
-            ),
-        })
-    ban_recs.sort(key=lambda r: (-r["banEvPp"], r["adjustedStrength"], -r["games"], r["champion"]))
+        ban_recs.append(
+            {
+                "champion": enemy_all_labels[ek],
+                "games": est["games"],
+                "wins": est["wins"],
+                "laneGames": lane_games,
+                "adjustedStrength": est["adjustedStrength"],
+                "adjustedDeltaPp": est["adjustedDeltaPp"],
+                "ci90": est["ci90"],
+                "exposure": round(len(rows) / max(1, total_matches), 4),
+                "threatPp": round(threat_pp, 2),
+                "banEvPp": round(ban_ev_pp, 3),
+                "scope": scope,
+                "confidenceTier": est["confidenceTier"],
+                "reason": (
+                    f"Faced in {len(rows)}/{total_matches} games ({lane_games} in lane) with "
+                    f"{est['adjustedDeltaPp']:+.1f} pp opponent-adjusted performance."
+                ),
+            }
+        )
+    ban_recs.sort(
+        key=lambda r: (-r["banEvPp"], r["adjustedStrength"], -r["games"], r["champion"])
+    )
     recommended_bans = [r["champion"] for r in ban_recs[:3]]
 
     # 6. Duo synergy & allied champion combinations.
-    solo_baseline_obs = solo_obs if solo_obs else matches
+    solo_baseline_obs = solo_obs or matches
     duo_synergy: list[dict[str, Any]] = []
     for partner, rows in duo_groups.items():
         est = _strip_private(_eb_shrink_group(rows, prior_games=DUO_PRIOR_GAMES))
-        vs_solo = _eb_diff(rows, solo_baseline_obs, prior_games=DUO_PRIOR_GAMES) if solo_obs else {
-            "deltaPp": None, "ci90": None, "separable": False,
-        }
+        vs_solo = (
+            _eb_diff(rows, solo_baseline_obs, prior_games=DUO_PRIOR_GAMES)
+            if solo_obs
+            else {
+                "deltaPp": None,
+                "ci90": None,
+                "separable": False,
+            }
+        )
         combo_counter: Counter = Counter()
         for r in rows:
             if r["duoChampion"] is not None:
                 combo_counter[f"{r['champion']} + {r['duoChampion']}"] += 1
-        duo_synergy.append({
-            "duo": partner,
-            **est,
-            "vsSoloDeltaPp": vs_solo["deltaPp"],
-            "vsSoloCi90": vs_solo["ci90"],
-            "separableFromSolo": vs_solo["separable"],
-            "topCombos": [label for label, _ in combo_counter.most_common(3)],
-        })
+        duo_synergy.append(
+            {
+                "duo": partner,
+                **est,
+                "vsSoloDeltaPp": vs_solo["deltaPp"],
+                "vsSoloCi90": vs_solo["ci90"],
+                "separableFromSolo": vs_solo["separable"],
+                "topCombos": [label for label, _ in combo_counter.most_common(3)],
+            }
+        )
     duo_synergy.sort(key=lambda r: (-r["adjustedStrength"], -r["games"], r["duo"]))
 
     duo_combos: list[dict[str, Any]] = []
@@ -1475,36 +1881,53 @@ def profile(d: Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> dict[str, Any
         est = _strip_private(_eb_shrink_group(rows, prior_games=DUO_PRIOR_GAMES))
         champ_baseline = champ_groups[pair[0]]
         vs_champ = _eb_diff(rows, champ_baseline, prior_games=DUO_PRIOR_GAMES)
-        duo_combos.append({
-            "champion": own_label,
-            "ally": ally_label,
-            **est,
-            "confirmedDuoGames": ally_combo_duo_games[pair],
-            "vsChampionBaselinePp": vs_champ["deltaPp"],
-        })
-    duo_combos.sort(key=lambda r: (-r["adjustedStrength"], -r["games"], str(r["champion"]), r["ally"]))
+        duo_combos.append(
+            {
+                "champion": own_label,
+                "ally": ally_label,
+                **est,
+                "confirmedDuoGames": ally_combo_duo_games[pair],
+                "vsChampionBaselinePp": vs_champ["deltaPp"],
+            }
+        )
+    duo_combos.sort(
+        key=lambda r: (
+            -r["adjustedStrength"],
+            -r["games"],
+            str(r["champion"]),
+            r["ally"],
+        )
+    )
 
     # 7. Patch impact & alerts.
-    patch_impact, patch_alerts = _analyze_patches(matches, pool_keys, patch_meta=patch_meta)
+    patch_impact, patch_alerts = _analyze_patches(
+        matches, pool_keys, patch_meta=patch_meta
+    )
 
     # 8. Timeline & summary mistakes + causal improvement.
     recurring_mistakes, mistake_improvement = _analyze_mistakes(matches)
 
     # 9. Session curve, consistency, fatigue & tilt.
-    session_curve, consistency, session_effects = _analyze_sessions(matches, session_gap_ms=gap_ms)
+    session_curve, consistency, session_effects = _analyze_sessions(
+        matches, session_gap_ms=gap_ms
+    )
 
     # 10. Evidence summary & caveats.
     opp_adjusted_count = sum(1 for m in matches if m["has_baseline"])
     timeline_count = sum(1 for m in matches if m["frames"])
     caveats: list[str] = []
     if total_matches < SPARSE_HISTORY_MIN_GAMES:
-        caveats.append(f"Only {total_matches} eligible games; estimates are heavily shrunk toward neutral priors.")
+        caveats.append(
+            f"Only {total_matches} eligible games; estimates are heavily shrunk toward neutral priors."
+        )
     if total_matches > 0 and opp_adjusted_count < total_matches:
         caveats.append(
             f"Opponent baselines were available in {opp_adjusted_count}/{total_matches} games; remaining games use a 50% baseline."
         )
     if total_matches > 0 and timeline_count == 0:
-        caveats.append("No match timelines attached; mistake tracking uses summary match stats only.")
+        caveats.append(
+            "No match timelines attached; mistake tracking uses summary match stats only."
+        )
     caveats.extend(session_effects["caveats"])
 
     return {
@@ -1531,7 +1954,9 @@ def profile(d: Mapping[str, Any] | Sequence[Mapping[str, Any]]) -> dict[str, Any
             "eligibleMatches": total_matches,
             "excludedFutureMatches": excluded_future,
             "opponentAdjustedMatches": opp_adjusted_count,
-            "opponentCoverage": round(opp_adjusted_count / total_matches, 4) if total_matches else 0.0,
+            "opponentCoverage": round(opp_adjusted_count / total_matches, 4)
+            if total_matches
+            else 0.0,
             "timelineMatches": timeline_count,
             "distinctChampions": len(champ_groups),
             "patches": [row["patch"] for row in patch_impact],
@@ -1566,7 +1991,10 @@ def _personal_mastery_logit(
         post_wr = (1.0 - blend) * post_wr + blend * recent_wr
     rust_decay = math.exp(-max(0.0, float(days_since_played)) / 130.0)
     comfort = 0.03 * math.log1p(games) / math.log1p(50.0)
-    return round(_clamp((_logit(post_wr) + comfort) * rust_decay, -max_abs_logit, max_abs_logit), 5)
+    return round(
+        _clamp((_logit(post_wr) + comfort) * rust_decay, -max_abs_logit, max_abs_logit),
+        5,
+    )
 
 
 def _extract_personal_matches(data: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -1625,19 +2053,21 @@ def _format_pool_entry(
         recent_wins=recent_wins,
         days_since_played=days_since,
     )
-    base.update({
-        "games": games,
-        "wins": wins,
-        "recent_games": recent_games,
-        "recent_wins": recent_wins,
-        "days_since_played": days_since,
-        "adjustedStrength": stats["adjustedStrength"],
-        "adjustedDeltaPp": stats["adjustedDeltaPp"],
-        "expectedWinRate": stats["expectedWinRate"],
-        "ci90": stats["ci90"],
-        "confidenceTier": stats["confidenceTier"],
-        "personalMasteryLogit": mastery_logit,
-    })
+    base.update(
+        {
+            "games": games,
+            "wins": wins,
+            "recent_games": recent_games,
+            "recent_wins": recent_wins,
+            "days_since_played": days_since,
+            "adjustedStrength": stats["adjustedStrength"],
+            "adjustedDeltaPp": stats["adjustedDeltaPp"],
+            "expectedWinRate": stats["expectedWinRate"],
+            "ci90": stats["ci90"],
+            "confidenceTier": stats["confidenceTier"],
+            "personalMasteryLogit": mastery_logit,
+        }
+    )
     return base
 
 
@@ -1688,15 +2118,19 @@ def _summarize_build_history(
             spell_key = "+".join(str(s) for s in sorted(spells, key=str))
             spell_groups[spell_key].append(m)
 
-    def _rank_choices(groups: dict[str, list[dict[str, Any]]], label_key: str) -> list[dict[str, Any]]:
+    def _rank_choices(
+        groups: dict[str, list[dict[str, Any]]], label_key: str
+    ) -> list[dict[str, Any]]:
         rows = []
         for choice_id, obs in groups.items():
             est = _strip_private(_eb_shrink_group(obs, prior_games=ITEM_PRIOR_GAMES))
-            rows.append({
-                label_key: choice_id,
-                **est,
-                "usageRate": round(len(obs) / n, 4),
-            })
+            rows.append(
+                {
+                    label_key: choice_id,
+                    **est,
+                    "usageRate": round(len(obs) / n, 4),
+                }
+            )
         rows.sort(key=lambda r: (-r["adjustedStrength"], -r["games"], r[label_key]))
         return rows
 
@@ -1704,8 +2138,11 @@ def _summarize_build_history(
     runes_ranked = _rank_choices(rune_groups, "keystone")
     spells_ranked = _rank_choices(spell_groups, "spells")
     uncommon = [
-        row for row in _rank_choices(first_item_groups, "item")
-        if row["games"] >= 2 and row["usageRate"] <= 0.35 and row["adjustedDeltaPp"] > 2.0
+        row
+        for row in _rank_choices(first_item_groups, "item")
+        if row["games"] >= 2
+        and row["usageRate"] <= 0.35
+        and row["adjustedDeltaPp"] > 2.0
     ]
     return {
         "champion": champion_label,
@@ -1727,13 +2164,16 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
     enriched = dict(data)
     raw_matches = _extract_personal_matches(data)
     cutoff_ms = _extract_cutoff_ms(data)
-    is_draft = any(k in data for k in ("pool", "picks", "side", "userRole", "pickOrder"))
+    is_draft = any(
+        k in data for k in ("pool", "picks", "side", "userRole", "pickOrder")
+    )
     is_build = ("champion" in data) and not is_draft
     kind = "draft" if is_draft else ("build" if is_build else "generic")
     req_role = _normalize_role(data.get("role") or data.get("userRole"))
     req_patch = str(data["patch"]).strip() if data.get("patch") else None
 
     prepared, excluded_future = _prepare_matches(raw_matches, cutoff_ms=cutoff_ms)
+    enriched["personalMatches"] = [m["raw"] for m in prepared]
     if not prepared:
         enriched["personalization"] = {
             "applied": False,
@@ -1770,17 +2210,24 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
 
     # Full chronological profile on eligible matches only (never passing future matches).
     eligible_raw = [m["raw"] for m in prepared]
-    prof = profile({
-        "matches": eligible_raw,
-        "patchMeta": data.get("patchMeta") or data.get("patchBaselines"),
-        "sessionGapMs": data.get("sessionGapMs", DEFAULT_SESSION_GAP_MS),
-    })
+    prof = profile(
+        {
+            "matches": eligible_raw,
+            "patchMeta": data.get("patchMeta") or data.get("patchBaselines"),
+            "sessionGapMs": data.get("sessionGapMs", DEFAULT_SESSION_GAP_MS),
+        }
+    )
 
     # Optional role-filtered profile when role tags are present in personalMatches.
     role_matches = [m for m in prepared if m["role"] == req_role] if req_role else []
     has_role_tags = any(m["role"] is not None for m in prepared)
     role_prof = (
-        profile({"matches": [m["raw"] for m in role_matches], "patchMeta": data.get("patchMeta")})
+        profile(
+            {
+                "matches": [m["raw"] for m in role_matches],
+                "patchMeta": data.get("patchMeta"),
+            }
+        )
         if (req_role and role_matches)
         else prof
     )
@@ -1805,15 +2252,26 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
         if req_role and m["role"] == req_role:
             by_ck_role[m["championKey"]].append(m)
 
-    def _fill_recency(store: dict[str, dict[str, Any]], grouped: dict[str, list[dict[str, Any]]], total_n: int) -> None:
+    def _fill_recency(
+        store: dict[str, dict[str, Any]],
+        grouped: dict[str, list[dict[str, Any]]],
+        total_n: int,
+    ) -> None:
         for ck, entry in store.items():
             if "recentGames" in entry:
                 continue
             obs = grouped.get(ck, [])
             if latest_ts > 0:
                 last_p = max((r["gameCreation"] for r in obs), default=0.0)
-                days = max(0.0, (latest_ts - last_p) / MS_PER_DAY) if last_p > 0 else 0.0
-                rec_obs = [r for r in obs if r["gameCreation"] > 0 and (latest_ts - r["gameCreation"]) <= 14.0 * MS_PER_DAY]
+                days = (
+                    max(0.0, (latest_ts - last_p) / MS_PER_DAY) if last_p > 0 else 0.0
+                )
+                rec_obs = [
+                    r
+                    for r in obs
+                    if r["gameCreation"] > 0
+                    and (latest_ts - r["gameCreation"]) <= 14.0 * MS_PER_DAY
+                ]
             else:
                 days = 0.0
                 rec_obs = [r for r in obs if r["index"] >= max(0, total_n - 10)]
@@ -1822,7 +2280,11 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
             entry["daysSincePlayed"] = round(days, 2)
 
     _fill_recency(all_champ_by_key, by_ck_all, len(prepared))
-    _fill_recency(role_champ_by_key, by_ck_role if role_matches else by_ck_all, len(role_matches) if role_matches else len(prepared))
+    _fill_recency(
+        role_champ_by_key,
+        by_ck_role if role_matches else by_ck_all,
+        len(role_matches) if role_matches else len(prepared),
+    )
 
     def _stats_for(ck: str) -> tuple[dict[str, Any] | None, str]:
         if req_role and role_matches and ck in role_champ_by_key:
@@ -1843,7 +2305,9 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
         "recommendedSessionCap": prof["sessionEffects"]["recommendedSessionCap"],
     }
 
-    matchup_by_key = {_canonical_champion(r["laneOpponent"]): r for r in prof["hardestMatchups"]}
+    matchup_by_key = {
+        _canonical_champion(r["laneOpponent"]): r for r in prof["hardestMatchups"]
+    }
     # Build full opponent lookup across all matches (not truncated to top 10).
     opp_obs_all: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for m in prepared:
@@ -1887,7 +2351,57 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
                     )
                     enriched_pool.append(updated)
                     pool_enriched = True
-                    pool_changes.append({
+                    pool_changes.append(
+                        {
+                            "champion": _champion_value(updated),
+                            "source": src,
+                            "games": updated["games"],
+                            "wins": updated["wins"],
+                            "recentGames": updated["recent_games"],
+                            "recentWins": updated["recent_wins"],
+                            "daysSincePlayed": updated["days_since_played"],
+                            "adjustedStrength": updated["adjustedStrength"],
+                            "adjustedDeltaPp": updated["adjustedDeltaPp"],
+                            "ci90": updated["ci90"],
+                            "confidenceTier": updated["confidenceTier"],
+                            "personalMasteryLogit": updated["personalMasteryLogit"],
+                            "reason": (
+                                f"Enriched pool entry from {src.replace('_', ' ')}: "
+                                f"{updated['wins']}W-{updated['games'] - updated['wins']}L "
+                                f"({updated['adjustedDeltaPp']:+.1f} pp opponent-adjusted)."
+                            ),
+                        }
+                    )
+                else:
+                    # Keep user's explicit pool entry untouched (copying dict if dict).
+                    enriched_pool.append(
+                        dict(entry) if isinstance(entry, Mapping) else entry
+                    )
+        else:
+            # Empty pool: suggest pool from role-matched (if available) or overall history.
+            source_pool = (
+                role_prof["suggestedPool"]
+                if (req_role and role_matches)
+                else prof["suggestedPool"]
+            )
+            src = (
+                "suggested_role_pool"
+                if (req_role and role_matches)
+                else "suggested_pool"
+            )
+            for row in source_pool:
+                ck = _canonical_champion(row["champion"])
+                pool_champ_keys.add(ck)
+                updated = _format_pool_entry(
+                    row["champion"],
+                    row,
+                    use_ids=use_ids,
+                    role=req_role,
+                )
+                enriched_pool.append(updated)
+                pool_enriched = True
+                pool_changes.append(
+                    {
                         "champion": _champion_value(updated),
                         "source": src,
                         "games": updated["games"],
@@ -1900,45 +2414,9 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
                         "ci90": updated["ci90"],
                         "confidenceTier": updated["confidenceTier"],
                         "personalMasteryLogit": updated["personalMasteryLogit"],
-                        "reason": (
-                            f"Enriched pool entry from {src.replace('_', ' ')}: "
-                            f"{updated['wins']}W-{updated['games'] - updated['wins']}L "
-                            f"({updated['adjustedDeltaPp']:+.1f} pp opponent-adjusted)."
-                        ),
-                    })
-                else:
-                    # Keep user's explicit pool entry untouched (copying dict if dict).
-                    enriched_pool.append(dict(entry) if isinstance(entry, Mapping) else entry)
-        else:
-            # Empty pool: suggest pool from role-matched (if available) or overall history.
-            source_pool = role_prof["suggestedPool"] if (req_role and role_matches) else prof["suggestedPool"]
-            src = "suggested_role_pool" if (req_role and role_matches) else "suggested_pool"
-            for row in source_pool:
-                ck = _canonical_champion(row["champion"])
-                pool_champ_keys.add(ck)
-                updated = _format_pool_entry(
-                    row["champion"],
-                    row,
-                    use_ids=use_ids,
-                    role=req_role,
+                        "reason": row["reason"],
+                    }
                 )
-                enriched_pool.append(updated)
-                pool_enriched = True
-                pool_changes.append({
-                    "champion": _champion_value(updated),
-                    "source": src,
-                    "games": updated["games"],
-                    "wins": updated["wins"],
-                    "recentGames": updated["recent_games"],
-                    "recentWins": updated["recent_wins"],
-                    "daysSincePlayed": updated["days_since_played"],
-                    "adjustedStrength": updated["adjustedStrength"],
-                    "adjustedDeltaPp": updated["adjustedDeltaPp"],
-                    "ci90": updated["ci90"],
-                    "confidenceTier": updated["confidenceTier"],
-                    "personalMasteryLogit": updated["personalMasteryLogit"],
-                    "reason": row["reason"],
-                })
 
         enriched["pool"] = enriched_pool
 
@@ -1948,8 +2426,18 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
         if not picks and ("blue" in data or "red" in data):
             for side_name in ("blue", "red"):
                 for slot in data.get(side_name) or ():
-                    if isinstance(slot, Mapping) and slot.get("championId") is not None and not slot.get("hover"):
-                        picks.append({"champion": slot["championId"], "side": side_name, "role": slot.get("roleOverride")})
+                    if (
+                        isinstance(slot, Mapping)
+                        and slot.get("championId") is not None
+                        and not slot.get("hover")
+                    ):
+                        picks.append(
+                            {
+                                "champion": slot["championId"],
+                                "side": side_name,
+                                "role": slot.get("roleOverride"),
+                            }
+                        )
         bans = data.get("bans") or []
         unavailable = {
             _canonical_champion(_champion_value(x))
@@ -1957,7 +2445,8 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
             if x is not None and _champion_value(x) is not None
         }
         recommended_bans = [
-            b for b in prof["banRecommendations"]
+            b
+            for b in prof["banRecommendations"]
             if _canonical_champion(b["champion"]) not in unavailable
         ][:5]
 
@@ -1978,30 +2467,53 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
         for enemy in revealed_enemies:
             ek = _canonical_champion(enemy)
             if ek in matchup_by_key:
-                matchup_evidence.append({
-                    "enemy": enemy,
-                    **matchup_by_key[ek],
-                })
+                matchup_evidence.append(
+                    {
+                        "enemy": enemy,
+                        **matchup_by_key[ek],
+                    }
+                )
 
         if revealed_enemies:
-            enemy_tags = set(_classify_enemy_comp({"raw": {}, "enemyTeam": revealed_enemies}))
+            enemy_tags = set(
+                _classify_enemy_comp({"raw": {}, "enemyTeam": revealed_enemies})
+            )
             for weakness in prof["enemyCompositionWeaknesses"]:
-                if weakness["archetype"] in enemy_tags and weakness["adjustedStrength"] < 0.5:
+                if (
+                    weakness["archetype"] in enemy_tags
+                    and weakness["adjustedStrength"] < 0.5
+                ):
                     enemy_comp_alerts.append(weakness)
 
         ally_keys = {_canonical_champion(a) for a in revealed_allies}
         for combo in prof["duoCombinations"]:
-            if _canonical_champion(combo["ally"]) in ally_keys and _canonical_champion(combo["champion"]) in pool_champ_keys:
+            if (
+                _canonical_champion(combo["ally"]) in ally_keys
+                and _canonical_champion(combo["champion"]) in pool_champ_keys
+            ):
                 duo_evidence.append(combo)
 
         relevant_patch_alerts = [
-            a for a in prof["patchAlerts"]
-            if (not req_patch or a.get("patch") == req_patch or a.get("kind") == "uncommon_build")
-            and (a.get("inPool") or _canonical_champion(a.get("target")) in pool_champ_keys)
+            a
+            for a in prof["patchAlerts"]
+            if (
+                not req_patch
+                or a.get("patch") == req_patch
+                or a.get("kind") == "uncommon_build"
+            )
+            and (
+                a.get("inPool")
+                or _canonical_champion(a.get("target")) in pool_champ_keys
+            )
         ]
         mistake_alerts = [
-            m for m in prof["recurringMistakes"]
-            if not pool_champ_keys or any(_canonical_champion(c) in pool_champ_keys for c in m.get("champions", []))
+            m
+            for m in prof["recurringMistakes"]
+            if not pool_champ_keys
+            or any(
+                _canonical_champion(c) in pool_champ_keys
+                for c in m.get("champions", [])
+            )
         ]
 
     elif is_build:
@@ -2012,25 +2524,31 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
             champ_role_obs = [m for m in champ_obs if m["role"] == req_role]
         else:
             champ_role_obs = champ_obs
-        pinned = data.get("pinnedChoices") if isinstance(data.get("pinnedChoices"), Mapping) else {}
+        pinned = (
+            data.get("pinnedChoices")
+            if isinstance(data.get("pinnedChoices"), Mapping)
+            else {}
+        )
         build_history = _summarize_build_history(champ_role_obs, target_champ, pinned)
 
         stats, src = _stats_for(target_ck)
         if stats is not None:
-            pool_changes.append({
-                "champion": target_champ,
-                "source": src,
-                "games": stats["games"],
-                "wins": stats["wins"],
-                "recentGames": stats.get("recentGames", 0),
-                "recentWins": stats.get("recentWins", 0),
-                "daysSincePlayed": stats.get("daysSincePlayed", 0.0),
-                "adjustedStrength": stats["adjustedStrength"],
-                "adjustedDeltaPp": stats["adjustedDeltaPp"],
-                "ci90": stats["ci90"],
-                "confidenceTier": stats["confidenceTier"],
-                "reason": f"Personal {target_champ} record ({stats['wins']}W-{stats['games'] - stats['wins']}L).",
-            })
+            pool_changes.append(
+                {
+                    "champion": target_champ,
+                    "source": src,
+                    "games": stats["games"],
+                    "wins": stats["wins"],
+                    "recentGames": stats.get("recentGames", 0),
+                    "recentWins": stats.get("recentWins", 0),
+                    "daysSincePlayed": stats.get("daysSincePlayed", 0.0),
+                    "adjustedStrength": stats["adjustedStrength"],
+                    "adjustedDeltaPp": stats["adjustedDeltaPp"],
+                    "ci90": stats["ci90"],
+                    "confidenceTier": stats["confidenceTier"],
+                    "reason": f"Personal {target_champ} record ({stats['wins']}W-{stats['games'] - stats['wins']}L).",
+                }
+            )
 
         lane_opp = data.get("laneOpponent")
         enemy_team = list(data.get("enemyTeam") or ())
@@ -2038,88 +2556,126 @@ def personalize(data: Mapping[str, Any]) -> dict[str, Any]:
         if lane_opp is not None:
             check_enemies.append(lane_opp)
         for enemy in enemy_team:
-            if enemy is not None and _canonical_champion(enemy) not in {_canonical_champion(x) for x in check_enemies}:
+            if enemy is not None and _canonical_champion(enemy) not in {
+                _canonical_champion(x) for x in check_enemies
+            }:
                 check_enemies.append(enemy)
         for enemy in check_enemies:
             ek = _canonical_champion(enemy)
             specific = [m for m in champ_obs if m["laneOpponentKey"] == ek]
             if specific:
-                est = _strip_private(_eb_shrink_group(specific, prior_games=MATCHUP_PRIOR_GAMES))
-                matchup_evidence.append({
-                    "champion": target_champ,
-                    "enemy": enemy,
-                    "scope": "champion_vs_enemy",
-                    **est,
-                })
+                est = _strip_private(
+                    _eb_shrink_group(specific, prior_games=MATCHUP_PRIOR_GAMES)
+                )
+                matchup_evidence.append(
+                    {
+                        "champion": target_champ,
+                        "enemy": enemy,
+                        "scope": "champion_vs_enemy",
+                        **est,
+                    }
+                )
             elif ek in matchup_by_key:
-                matchup_evidence.append({
-                    "champion": target_champ,
-                    "enemy": enemy,
-                    "scope": "overall_vs_enemy",
-                    **matchup_by_key[ek],
-                })
+                matchup_evidence.append(
+                    {
+                        "champion": target_champ,
+                        "enemy": enemy,
+                        "scope": "overall_vs_enemy",
+                        **matchup_by_key[ek],
+                    }
+                )
 
         if enemy_team:
             enemy_tags = set(_classify_enemy_comp({"raw": {}, "enemyTeam": enemy_team}))
             for weakness in prof["enemyCompositionWeaknesses"]:
-                if weakness["archetype"] in enemy_tags and weakness["adjustedStrength"] < 0.5:
+                if (
+                    weakness["archetype"] in enemy_tags
+                    and weakness["adjustedStrength"] < 0.5
+                ):
                     enemy_comp_alerts.append(weakness)
 
         relevant_patch_alerts = [
-            a for a in prof["patchAlerts"]
+            a
+            for a in prof["patchAlerts"]
             if (
                 _canonical_champion(a.get("target")) == target_ck
                 or _canonical_champion(a.get("champion")) == target_ck
                 or a.get("kind") in ("item_shift", "rune_shift")
             )
-            and (not req_patch or a.get("patch") == req_patch or a.get("kind") == "uncommon_build")
+            and (
+                not req_patch
+                or a.get("patch") == req_patch
+                or a.get("kind") == "uncommon_build"
+            )
         ]
         mistake_alerts = [
-            m for m in prof["recurringMistakes"]
+            m
+            for m in prof["recurringMistakes"]
             if any(_canonical_champion(c) == target_ck for c in m.get("champions", []))
         ]
         for m_alert in mistake_alerts:
-            if "death" in m_alert["pattern"].casefold() and m_alert["status"] != "improving":
-                build_guidance.append({
-                    "kind": "survivability_caution",
-                    "pattern": m_alert["pattern"],
-                    "games": m_alert["games"],
-                    "status": m_alert["status"],
-                    "note": (
-                        f"Recurring '{m_alert['pattern']}' ({m_alert['games']} games) on {target_champ}; "
-                        "favor defensive boots or survivability components when unpinned."
-                    ),
-                })
+            if (
+                "death" in m_alert["pattern"].casefold()
+                and m_alert["status"] != "improving"
+            ):
+                build_guidance.append(
+                    {
+                        "kind": "survivability_caution",
+                        "pattern": m_alert["pattern"],
+                        "games": m_alert["games"],
+                        "status": m_alert["status"],
+                        "note": (
+                            f"Recurring '{m_alert['pattern']}' ({m_alert['games']} games) on {target_champ}; "
+                            "favor defensive boots or survivability components when unpinned."
+                        ),
+                    }
+                )
         if build_history["uncommonBuilds"]:
             for ub in build_history["uncommonBuilds"]:
-                build_guidance.append({
-                    "kind": "uncommon_personal_build",
-                    "item": ub["item"],
-                    "games": ub["games"],
-                    "adjustedDeltaPp": ub["adjustedDeltaPp"],
-                    "note": (
-                        f"Personal uncommon choice item {ub['item']} has {ub['adjustedDeltaPp']:+.1f} pp "
-                        f"opponent-adjusted performance over {ub['games']} games."
-                    ),
-                })
+                build_guidance.append(
+                    {
+                        "kind": "uncommon_personal_build",
+                        "item": ub["item"],
+                        "games": ub["games"],
+                        "adjustedDeltaPp": ub["adjustedDeltaPp"],
+                        "note": (
+                            f"Personal uncommon choice item {ub['item']} has {ub['adjustedDeltaPp']:+.1f} pp "
+                            f"opponent-adjusted performance over {ub['games']} games."
+                        ),
+                    }
+                )
 
     else:
         relevant_patch_alerts = prof["patchAlerts"]
         mistake_alerts = prof["recurringMistakes"]
 
     pool_games_total = (
-        sum(int(e.get("games", 0)) for e in enriched.get("pool", []) if isinstance(e, Mapping))
+        sum(
+            int(e.get("games", 0))
+            for e in enriched.get("pool", [])
+            if isinstance(e, Mapping)
+        )
         if is_draft
         else len(prepared)
     )
-    sparse = len(prepared) < SPARSE_HISTORY_MIN_GAMES or (is_draft and pool_games_total < SPARSE_HISTORY_MIN_GAMES)
-    overall_tier = "strong" if len(prepared) >= 20 else ("lean" if len(prepared) >= 8 else "descriptive")
+    sparse = len(prepared) < SPARSE_HISTORY_MIN_GAMES or (
+        is_draft and pool_games_total < SPARSE_HISTORY_MIN_GAMES
+    )
+    overall_tier = (
+        "strong"
+        if len(prepared) >= 20
+        else ("lean" if len(prepared) >= 8 else "descriptive")
+    )
 
     caveats = list(prof["evidence"]["caveats"])
     if req_role and not has_role_tags:
-        caveats.append("Personal matches lacked role tags; all-role champion history was used.")
+        caveats.append(
+            "Personal matches lacked role tags; all-role champion history was used."
+        )
     if is_build and build_history and build_history["respectedPins"]:
-        caveats.append(f"Explicit pinned choices preserved unchanged: {', '.join(build_history['respectedPins'])}.")
+        caveats.append(
+            f"Explicit pinned choices preserved unchanged: {', '.join(build_history['respectedPins'])}."
+        )
 
     personalization_block: dict[str, Any] = {
         "applied": True,

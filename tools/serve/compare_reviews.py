@@ -12,12 +12,18 @@ from .inference_server import Service
 
 
 def compare(root, models, reference, limit):
-    evaluation = json.loads((models / "review-evaluation.json").read_text())
+    checkpoints = (reference, models)
+    test_start = max(
+        json.loads((folder / "review-evaluation.json").read_text())["testStart"]
+        for folder in checkpoints
+    )
     rows = [
         r
         for r in json.loads((root / "index.json").read_bytes())
-        if r["creation"] >= evaluation["testStart"] and r["timeline"]
+        if r["creation"] >= test_start and r["timeline"]
     ]
+    if not rows:
+        raise ValueError("No timeline games after both models' cutoffs")
     if limit:
         rows = [
             rows[i]
@@ -48,15 +54,24 @@ def compare(root, models, reference, limit):
         losses.append(-np.log(np.clip(x if outcome else 1 - x, 1e-8, 1)).mean(1))
         nframes += x.shape[1]
     losses = np.stack(losses)
+    difference = losses[:, 1] - losses[:, 0]
+    rng = np.random.default_rng(42)
+    bootstrap = [
+        rng.choice(difference, size=len(rows), replace=True).mean()
+        for _ in range(2000)
+    ]
     return {
         "games": len(rows),
+        "testStart": test_start,
+        "checkpoints": [s.checkpoints["world_model"]["sha256"] for s in services],
         "frames": nframes,
         "rawScoringP95Ms": np.percentile(times, 95, axis=1).tolist(),
         "versions": [s.models["world_model"]["version"] for s in services],
         "trainingPatches": [s.models["world_model"]["patch"] for s in services],
         "testPatches": sorted({r["patch"] for r in rows}),
         "equalGameLoss": losses.mean(axis=0).tolist(),
-        "pairedDifference": float(np.diff(losses, axis=1).mean()),
+        "pairedDifference": float(difference.mean()),
+        "gameBootstrap95": np.quantile(bootstrap, [0.025, 0.975]).tolist(),
     }
 
 

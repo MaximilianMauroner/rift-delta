@@ -1,6 +1,7 @@
 """Chronological joins of private cache chunks, pregame ranks and completed player histories."""
 
 import argparse
+import gzip
 import heapq
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -51,6 +52,34 @@ def read_ranks(root):
                 value = rank_to_mmr(rec.get("entry", rec))
                 if time is not None and value is not None:
                     ranks[rec["puuid"]].append((time, value))
+    for pattern in (
+        "raw/riot-archive*/rank-polls/*.json.gz",
+        "derived/soloq/mirror/*/rank-polls/*.json.gz",
+    ):
+        for path in root.glob(pattern):
+            with gzip.open(path) as file:
+                poll = orjson.loads(file.read())
+            if poll.get("queueType") != "RANKED_SOLO_5x5":
+                continue
+            for page in poll["pages"]:
+                time = _parse_timestamp_ms(page.get("receivedAt"))
+                if time is None:
+                    continue
+                entries = page["response"]
+                if isinstance(entries, dict):
+                    entries = entries.get("entries", [])
+                for entry in entries:
+                    if not entry.get("puuid"):
+                        continue
+                    value = rank_to_mmr(
+                        {
+                            "tier": page.get("tier"),
+                            "rank": page.get("division"),
+                            **entry,
+                        }
+                    )
+                    if value is not None:
+                        ranks[entry["puuid"]].append((time, value))
     for observations in ranks.values():
         observations.sort()
     return ranks
@@ -63,7 +92,8 @@ def history_arrays(rows, ids, loadouts, perf, y, ranks):
     history = np.zeros((len(rows), 10, len(HISTORY)), np.float32)
     pending = []
     stats = defaultdict(Counter)
-    last = {}
+    recent = {}
+    champion_roles = defaultdict(Counter)
     for i, row in enumerate(rows):
         start = row["creation"]
         while pending and pending[0][0] < start:
@@ -88,7 +118,8 @@ def history_arrays(rows, ids, loadouts, perf, y, ranks):
                 h[k % 5] += 1
                 for field, v in enumerate(perf[j, k] - perf[j, (k + 5) % 10]):
                     h["perf", field] += float(v)
-                last[p] = team[:5] if k < 5 else team[5:]
+                champion_roles[champ][k % 5] += 1
+                recent[p] = [(team, k < 5), *recent.get(p, ())[:4]]
         for k, p in enumerate(ids[i]):
             h = stats.get(p)
             champ = int(loadouts[i, k, 0])
@@ -98,20 +129,36 @@ def history_arrays(rows, ids, loadouts, perf, y, ranks):
                 gap = start - h["end"]
                 ally = ids[i][:5] if k < 5 else ids[i][5:]
                 enemy = ids[i][5:] if k < 5 else ids[i][:5]
+                # Current game lane assignments are postgame data. Infer compatibility from completed games.
+                roles = champion_roles[champ]
+                share = (
+                    sum(h[r] * roles[r] for r in range(5)) / (n * roles.total())
+                    if roles
+                    else 0.2
+                )
+                past = recent[p]
                 history[i, k, :16] = [
                     np.log1p(n),
                     (h["wins"] - 0.5 * n) / (n + 20),
                     np.log1p(count),
                     (h["won", champ] - 0.5 * count) / (count + 5),
-                    h[k % 5] / n,
-                    float(n >= 10 and h[k % 5] / n < 0.15),
+                    share,
+                    float(n >= 10 and share < 0.15),
                     np.log1p(gap / 60000),
                     h["session"] if gap <= 3600000 else 0,
                     h["streak"] if gap <= 3600000 else 0,
                     tracker.rating(p)[0],
                     *(h["perf", f] / (n + 5) for f in range(4)),
-                    sum(q != p and q in last[p] for q in ally),
-                    sum(q in last[p] for q in enemy),
+                    sum(
+                        q != p and q in (team[:5] if blue else team[5:])
+                        for team, blue in past
+                        for q in ally
+                    ),
+                    sum(
+                        q in (team[5:] if blue else team[:5])
+                        for team, blue in past
+                        for q in enemy
+                    ),
                 ]
             obs = ranks.get(p, ())
             at = bisect_left(obs, (start,)) - 1
@@ -146,12 +193,16 @@ def assemble(root, data):
     wins = np.zeros(n, np.float32)
     counts = np.zeros(n, np.int64)
     bans = np.zeros((n, 2, 5), np.int32)
+    events = Counter()
+    partial = 0
     for i, r in batches(root, rows):
+        events.update(orjson.loads(r["coverage"]))
+        partial += int(r["terminal"] is not None and r["terminal"] % 60000 != 0)
         p = orjson.loads(r["players"])
         ids[i] = [x[0] for x in p]
         loadouts[i] = [x[1:19] for x in p]
         perf[i] = [x[19:] for x in p]
-        perf[i] /= max(1, (rows[i]["end"] - rows[i]["creation"]) / 60000)
+        perf[i] /= max(1, r["duration"] / 60)
         wins[i] = r["win"]
         counts[i] = len(r["minutes"])
         for side, team in enumerate(orjson.loads(r["bans"])):
@@ -181,6 +232,7 @@ def assemble(root, data):
     np.savez(
         root / "games.npz",
         keys=keys,
+        inferred_roles=True,
         loadouts=loadouts[:, :, :12],
         final_items=loadouts[:, :, 12:],
         history=hist,
@@ -196,14 +248,35 @@ def assemble(root, data):
         dtype=np.float32,
         shape=(int(offsets[-1]), WIDTH + 1),
     )
+    gold = np.lib.format.open_memmap(
+        root / "player-gold.npy",
+        mode="w+",
+        dtype=np.float32,
+        shape=(int(offsets[-1]), 10),
+    )
     with (root / "changes.jsonl").open("wb") as file:
         for i, r in batches(root, rows):
             if counts[i]:
+                gold[offsets[i] : offsets[i + 1]] = np.frombuffer(
+                    r["gold"], np.float32
+                ).reshape(-1, 10)
                 block = x[offsets[i] : offsets[i + 1]]
                 block[:, 0] = r["minutes"]
                 block[:, 1:] = np.frombuffer(r["frames"], np.float32).reshape(-1, WIDTH)
                 file.write(b"[" + str(i).encode() + b"," + r["changes"] + b"]\n")
     x.flush()
+    gold.flush()
+    (root / "coverage.json").write_bytes(
+        orjson.dumps(
+            {
+                "events": events,
+                "partialTerminalFrames": partial,
+                "rankedPlayers": int(hist[:, :, -1].sum()),
+                "fullHistories": int((hist[:, :, 0] > 0).all(axis=1).sum()),
+            },
+            option=orjson.OPT_INDENT_2,
+        )
+    )
     ready.write_bytes(orjson.dumps({"games": n, "frames": int(counts.sum())}))
 
 
