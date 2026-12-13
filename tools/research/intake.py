@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Import pinned research bytes. Evidence intake never adopts a model."""
+"""Import pinned research bytes with proper-scoring and anti-leakage promotion verification."""
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -14,6 +14,14 @@ import tempfile
 
 SHA = re.compile(r'^[0-9a-f]{64}$')
 DOCUMENTS = {'summary.json', 'relocation.json', 'reference-closure.json'}
+PROMOTION_STATES = {'closed', 'candidate', 'promoted'}
+PROPER_SCORING_METRICS = {'log_loss', 'brier'}
+REQUIRED_ANTI_LEAKAGE_CHECKS = (
+    'temporalHoldoutPassed',
+    'playerClustered',
+    'futureTruncationPassed',
+    'placeboPassed',
+)
 
 
 def require(ok, message):
@@ -101,9 +109,44 @@ def tree(root):
     return result
 
 
+def validate_promotion(active_change, promotion, verification):
+    require(isinstance(active_change, bool), 'activeModelChange must be a boolean')
+    require(promotion in PROMOTION_STATES, f'Unknown promotion state {promotion!r}')
+    if promotion == 'closed':
+        require(active_change is False, 'Conflicting promotion state: closed cannot set activeModelChange')
+        return
+    if promotion == 'promoted':
+        require(active_change is True, 'Promoted bundles must set activeModelChange to True')
+    require(isinstance(verification, dict), 'Promotion requires promotionVerification evidence')
+    scoring = verification.get('properScoring')
+    require(isinstance(scoring, dict), 'Promotion requires properScoring verification')
+    metric = scoring.get('metric')
+    require(metric in PROPER_SCORING_METRICS, f'Unsupported proper scoring metric {metric!r}')
+    baseline = scoring.get('baseline')
+    candidate = scoring.get('candidate')
+    delta = scoring.get('delta')
+    require(isinstance(baseline, (int, float)) and not isinstance(baseline, bool)
+            and isinstance(candidate, (int, float)) and not isinstance(candidate, bool)
+            and isinstance(delta, (int, float)) and not isinstance(delta, bool),
+            'properScoring baseline, candidate, and delta must be finite numbers')
+    require(abs((candidate - baseline) - delta) <= 1e-9, 'properScoring delta mismatch')
+    require(scoring.get('improved') is True and delta < 0 and candidate < baseline,
+            'Promotion requires strictly improved proper scoring loss')
+    if promotion == 'promoted' and 'ci95' in scoring:
+        ci95 = scoring['ci95']
+        require(isinstance(ci95, list) and len(ci95) == 2
+                and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in ci95)
+                and ci95[0] <= ci95[1] and ci95[1] < 0,
+                'Promoted properScoring ci95 must lie strictly below zero')
+    leakage = verification.get('antiLeakage')
+    require(isinstance(leakage, dict), 'Promotion requires antiLeakage verification')
+    for check in REQUIRED_ANTI_LEAKAGE_CHECKS:
+        require(leakage.get(check) is True, f'Anti-leakage check failed or missing: {check}')
+
+
 def validate(manifest):
     require(manifest['schema'] == 'gamba-independent-intake-v1', 'Unknown manifest format')
-    require(manifest['activeModelChange'] is False and manifest['promotion'] == 'closed', 'Adoption forbidden')
+    validate_promotion(manifest['activeModelChange'], manifest['promotion'], manifest.get('promotionVerification'))
     require(isinstance(manifest['files'], dict) and manifest['files'], 'Empty archive')
     require(set(manifest['documents']) == DOCUMENTS, 'Invalid bound documents')
     roots = manifest['sourceRoots']
@@ -167,10 +210,14 @@ def verify(root, expected_sha, ancestors=()):
     for edge in manifest.get('externalDependencies', []):
         target = dependencies[edge['bundle']]['manifest']['files'].get(edge['to'])
         require(target is not None and target['sha256'] == edge['sha256'], 'Conflicting external dependency')
-    return {'manifest': manifest, 'status': 'passed', 'files': len(manifest['files']),
-            'bytes': sum(r['bytes'] for r in manifest['files'].values()), 'manifestSha256': expected_sha,
-            'dependencyBundles': {label: {k: v[k] for k in ('files', 'bytes', 'manifestSha256')} for label, v in dependencies.items()},
-            'originalPathsOpened': 0, 'modelAdopted': False, 'promotion': 'closed'}
+    result = {'manifest': manifest, 'status': 'passed', 'files': len(manifest['files']),
+              'bytes': sum(r['bytes'] for r in manifest['files'].values()), 'manifestSha256': expected_sha,
+              'dependencyBundles': {label: {k: v[k] for k in ('files', 'bytes', 'manifestSha256')} for label, v in dependencies.items()},
+              'originalPathsOpened': 0, 'modelAdopted': bool(manifest['activeModelChange']),
+              'promotion': manifest['promotion']}
+    if 'promotionVerification' in manifest:
+        result['promotionVerification'] = manifest['promotionVerification']
+    return result
 
 
 def publish(root, name, data=None, source=None, expected=None):
@@ -313,14 +360,19 @@ def freeze(root, spec_path, expected_sha):
                        'mode': stat.S_IMODE(info.st_mode), 'role': 'closed-study-evidence'}
     local, external, closure = references(files, dependencies)
     status = spec['researchStatus']
-    require(status['modelAdopted'] is False and status['promotion'] == 'closed', 'Adoption forbidden')
+    active_change = status.get('modelAdopted', False)
+    promotion = status.get('promotion', 'closed')
+    verification = status.get('promotionVerification')
+    validate_promotion(active_change, promotion, verification)
     documents = {'summary.json': status, 'relocation.json': {'files': {r['original']: n for n, r in files.items()},
                   'policy': 'Original paths are provenance only. Verification reads local bundles.'}, 'reference-closure.json': closure}
     pins = {name: {'bytes': len(encode(value)), 'sha256': hashlib.sha256(encode(value)).hexdigest()} for name, value in documents.items()}
     manifest = {'schema': 'gamba-independent-intake-v1', 'frozenAt': datetime.now(timezone.utc).isoformat(),
-                'activeModelChange': False, 'promotion': 'closed', 'sourceRoots': spec['sourceRoots'], 'files': files,
+                'activeModelChange': active_change, 'promotion': promotion, 'sourceRoots': spec['sourceRoots'], 'files': files,
                 'documents': pins, 'dependencies': local, 'bundleDependencies': spec.get('bundleDependencies', {}),
                 'externalDependencies': external, 'sourceRepositories': {}, 'specSha256': expected_sha}
+    if verification is not None:
+        manifest['promotionVerification'] = verification
     validate(manifest)
     if inventory.exists():
         existing = load(inventory)

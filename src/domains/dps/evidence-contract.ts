@@ -14,6 +14,9 @@ export const METHOD_BADGES = [
 
 export type MethodBadge = (typeof METHOD_BADGES)[number];
 
+export const CONFIDENCE_TIERS = ["strong", "lean", "transferred", "descriptive"] as const;
+export type ConfidenceTier = (typeof CONFIDENCE_TIERS)[number];
+
 export const ARTIFACT_STATUSES = [
   "published",
   "insufficient-evidence",
@@ -123,6 +126,8 @@ export interface SurvivalScaling {
 export interface BuildEvidenceArtifact {
   schemaVersion: typeof BUILD_EVIDENCE_SCHEMA_VERSION;
   status: ArtifactStatus;
+  confidenceTier?: ConfidenceTier;
+  transferAnalogs?: string[];
   fork: BuildEvidenceFork;
   estimate: BuildEvidenceEstimate;
   methodBadge: MethodBadge;
@@ -134,6 +139,33 @@ export interface BuildEvidenceArtifact {
   survivalScaling: SurvivalScaling | null;
   provenance: BuildEvidenceProvenance;
   patchShockReceipt?: PatchShockReceipt | null;
+}
+
+export function resolveConfidenceTier(artifact: BuildEvidenceArtifact): ConfidenceTier {
+  if (artifact.confidenceTier) return artifact.confidenceTier;
+  if (artifact.status === "failed-falsification") return "descriptive";
+  const hasFailedGate = artifact.falsification.some((gate) => gate.status === "failed");
+  const hasBlocker = artifact.trustFlags.some((flag) => flag.severity === "blocker");
+  if (hasFailedGate || hasBlocker) return "descriptive";
+  const hasTransferAnalogs = Array.isArray(artifact.transferAnalogs) && artifact.transferAnalogs.length > 0;
+  if (hasTransferAnalogs) return "transferred";
+  const passedNames = new Set(
+    artifact.falsification.filter((gate) => gate.status === "passed").map((gate) => gate.name),
+  );
+  const allSixPassed = REQUIRED_FALSIFICATION_GATES.every((name) => passedNames.has(name));
+  const minNeff = Math.min(artifact.targetPopulation.nEffTreated, artifact.targetPopulation.nEffControl);
+  const usableEstimate =
+    artifact.estimate.uncertaintyAvailable &&
+    artifact.estimate.ci95 !== null &&
+    artifact.estimate.deltaWinProb !== null;
+  if (artifact.status === "published" && artifact.targetPopulation.balancePassed && usableEstimate) {
+    if (allSixPassed || (passedNames.has("futureTruncation") && passedNames.has("labelPermutation") && minNeff >= 150)) {
+      return "strong";
+    }
+    if (passedNames.size > 0) return "lean";
+    return "descriptive";
+  }
+  return "descriptive";
 }
 
 export interface AwaitingEvidenceContext {
@@ -185,6 +217,10 @@ export function parseBuildEvidenceArtifact(raw: unknown): BuildEvidenceArtifact 
     fail(`unsupported schemaVersion ${schemaVersion}`);
   }
   const status = requiredMember(root.status, ARTIFACT_STATUSES, "status");
+  const confidenceTier = root.confidenceTier === undefined
+    ? undefined
+    : requiredMember(root.confidenceTier, CONFIDENCE_TIERS, "confidenceTier");
+  const transferAnalogs = parseTransferAnalogs(root.transferAnalogs);
   const methodBadge = requiredMember(root.methodBadge, METHOD_BADGES, "methodBadge");
   const fork = parseFork(root.fork);
   const estimate = parseEstimate(root.estimate);
@@ -208,6 +244,8 @@ export function parseBuildEvidenceArtifact(raw: unknown): BuildEvidenceArtifact 
     survivalScaling,
     provenance,
   };
+  if (confidenceTier !== undefined) artifact.confidenceTier = confidenceTier;
+  if (transferAnalogs !== undefined) artifact.transferAnalogs = transferAnalogs;
   if (patchShockReceipt !== undefined) artifact.patchShockReceipt = patchShockReceipt;
   if (methodBadge === "patch-shock-validated" && patchShockReceipt?.validated !== true) {
     fail("patch-shock-validated requires a validated patchShockReceipt");
@@ -225,13 +263,15 @@ export function parseBuildEvidenceArtifact(raw: unknown): BuildEvidenceArtifact 
     if (falsification.some((gate) => gate.status === "failed")) {
       fail("published artifacts cannot carry failed falsification gates");
     }
-    const byName = new Map(falsification.map((gate) => [gate.name, gate]));
-    for (const name of REQUIRED_FALSIFICATION_GATES) {
-      const gate = byName.get(name);
-      if (!gate || gate.status !== "passed") {
-        fail("published artifacts require all six falsification gates to be present and passed");
+    if (confidenceTier === "strong") {
+      const passedCount = falsification.filter((gate) => gate.status === "passed").length;
+      if (passedCount === 0) {
+        fail("strong confidenceTier requires at least one passed falsification gate");
       }
     }
+  }
+  if (confidenceTier === "strong" && status !== "published") {
+    fail("strong confidenceTier requires a published artifact");
   }
   return artifact;
 }
@@ -376,6 +416,12 @@ function parseSurvivalPoint(raw: unknown, index: number): SurvivalScalingPoint {
     gamesInParityBand,
     empiricalEndHazard: requiredNonNegativeFinite(value.empiricalEndHazard, `${path}.empiricalEndHazard`),
   };
+}
+
+function parseTransferAnalogs(raw: unknown): string[] | undefined {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) fail("transferAnalogs must be an array");
+  return raw.map((item, index) => requiredText(item, `transferAnalogs[${index}]`));
 }
 
 function parsePatchShockReceipt(raw: unknown): PatchShockReceipt | null | undefined {
