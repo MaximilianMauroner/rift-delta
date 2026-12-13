@@ -1,0 +1,51 @@
+"""Run from the repo with PYTHONPATH=tools/ml."""
+
+import argparse
+import json
+from pathlib import Path
+
+import torch
+
+from rift_ml import entities
+from rift_ml.world_model.features import read_games
+from rift_ml.world_model.train import fit, score, split
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--lake", type=Path, required=True)
+    parser.add_argument("--entities", type=Path, required=True)
+    parser.add_argument("--output", type=Path, default=Path(".agents/artifacts/models/c2_world"))
+    parser.add_argument("--smoke", action="store_true")
+    parser.add_argument("--width", type=int, choices=(128, 160, 192), default=128)
+    parser.add_argument("--layers", type=int, choices=(4, 5, 6), default=4)
+    parser.add_argument("--trees", type=int, default=1000)
+    parser.add_argument("--epochs", type=int, default=20)
+    parser.add_argument("--batch-size", type=int, default=32)
+    args = parser.parse_args()
+    torch.set_num_threads(2)
+    data = entities.load(args.entities)
+    train, test = split(read_games(args.lake, data), 0.9)
+    config = {
+        "device": "cuda" if torch.cuda.is_available() else "cpu",
+        "d": args.width,
+        "layers": args.layers,
+        "epochs": args.epochs,
+        "trees": args.trees,
+        "batch_size": args.batch_size,
+    }
+    if args.smoke:
+        config.update(device="cpu", epochs=1, d=32, trees=20)
+    runtime = fit(train, data, **config)
+    metrics = score(runtime, test)
+    metadata = {
+        "config": config,
+        "metrics": metrics,
+        "entities": json.loads((args.entities / "manifest.json").read_text()),
+    }
+    runtime.export(args.output, test[0].x, metadata)
+    print(json.dumps(metadata))
+
+
+if __name__ == "__main__":
+    main()
