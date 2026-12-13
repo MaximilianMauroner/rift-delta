@@ -5,7 +5,9 @@ Description=Rift Delta collector status page
 
 [Service]
 Type=oneshot
+CacheDirectory=rift-delta-status
+UMask=0077
 Environment=MALLOC_MMAP_THRESHOLD_=131072
-ExecStart=/usr/bin/python3 -B -S /home/codex/work/rift-delta/tools/collect/status-page.py --root /home/codex/work/rift-delta --out %h/.local/state/rift-delta-status
+ExecStart=/usr/bin/python3 -B -S /home/codex/work/rift-delta/tools/collect/status-page.py --root /home/codex/work/rift-delta --out %h/.local/state/rift-delta-status --cache %C/rift-delta-status/index.sqlite
 Nice=10
 IOSchedulingClass=idle

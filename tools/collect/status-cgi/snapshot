@@ -1,0 +1,16 @@
+#!/bin/sh
+# A same-origin fetch can request a refresh. systemd joins concurrent starts.
+set -eu
+if [ "$REQUEST_METHOD" != GET ] || [ "${HTTP_X_COLLECTOR_REFRESH:-}" != 1 ]; then
+    printf 'Status: 403 Forbidden\r\nContent-Type: text/plain\r\n\r\n'
+    exit
+fi
+page="$(dirname "$(dirname "$SCRIPT_FILENAME")")/index.html"
+if [ ! -f "$page" ] || [ $(( $(date +%s) - $(stat -c %Y "$page") )) -ge 20 ]; then
+    if ! systemctl --user start rift-delta-status-page.service; then
+        printf 'Status: 503 Unavailable\r\nContent-Type: text/plain\r\n\r\n'
+        exit
+    fi
+fi
+printf 'Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
+cat "$page"

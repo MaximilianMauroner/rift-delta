@@ -3,7 +3,7 @@
     python3 -B tools/collect/status-page.py --root /home/codex/work/rift-delta --out ~/.local/state/rift-delta-status
 
 Each run appends request counters to `history.jsonl` in the output directory, so the page shows request rates
-since the previous run. The systemd timer runs it hourly (ops/systemd/rift-delta-status-page.timer).
+over at least five minutes. The systemd timer runs it hourly (ops/systemd/rift-delta-status-page.timer).
 """
 
 from __future__ import annotations
@@ -56,37 +56,70 @@ def unit_env(platform: str) -> tuple[str, int]:
     return state, cap
 
 
-def archive_rows(samples: Path, now: datetime) -> dict:
-    """Hourly archive counts for the last HOURS hours (oldest first), tier and regime mix, and the last archive."""
+def update_index(raw: Path, db: sqlite3.Connection) -> None:
+    """Index complete lines of the append-only archives, committing offsets with the data."""
+    db.execute("PRAGMA cache_size = -1024")
+    db.execute("CREATE TABLE IF NOT EXISTS offsets (path TEXT PRIMARY KEY, inode INTEGER, pos INTEGER)")
+    db.execute("CREATE TABLE IF NOT EXISTS accounts (id BLOB, platform TEXT, PRIMARY KEY (id, platform)) WITHOUT ROWID")
+    db.execute("CREATE TABLE IF NOT EXISTS matches (id TEXT, platform TEXT, PRIMARY KEY (id, platform)) WITHOUT ROWID")
+    db.execute("CREATE TABLE IF NOT EXISTS samples (platform TEXT, at REAL, tier TEXT, regime TEXT)")
+    db.execute("CREATE INDEX IF NOT EXISTS by_time ON samples(platform, at)")
+    files = {str(path): path.stat() for pattern in ("seen_matches.txt", "samples/samples-*.jsonl",
+                                                  "lobby-ranks/lobby-ranks-*.jsonl")
+             for path in raw.glob("riot-archive*/" + pattern)}
+    offsets = {path: (inode, pos) for path, inode, pos in db.execute("SELECT * FROM offsets")}
+    if any(path not in files or files[path].st_ino != inode or files[path].st_size < pos
+           for path, (inode, pos) in offsets.items()):
+        for table in ("accounts", "matches", "samples", "offsets"):
+            db.execute(f"DELETE FROM {table}")
+        offsets.clear()
+    for name, stat in files.items():
+        path = Path(name)
+        platform = path.relative_to(raw).parts[0].removeprefix("riot-archive-")
+        pos = offsets.get(name, (0, 0))[1]
+        if pos == stat.st_size:
+            continue
+        with path.open("rb") as handle:
+            handle.seek(pos)
+            for line in handle:
+                if not line.endswith(b"\n"):
+                    break
+                pos += len(line)
+                if path.name == "seen_matches.txt":
+                    db.execute("INSERT OR IGNORE INTO matches VALUES (?, ?)", (line.strip().decode(), platform))
+                elif path.parent.name == "lobby-ranks":
+                    account = hashlib.blake2b(json.loads(line)["puuid"].encode(), digest_size=16).digest()
+                    db.execute("INSERT OR IGNORE INTO accounts VALUES (?, ?)", (account, platform))
+                else:
+                    row = json.loads(line)
+                    if row["kind"] == "archive":
+                        db.execute("INSERT INTO samples VALUES (?, ?, ?, ?)",
+                                   (platform, parse_time(row["archivedAt"]).timestamp(), row["tier"], row["regime"]))
+        db.execute("INSERT OR REPLACE INTO offsets VALUES (?, ?, ?)", (name, stat.st_ino, pos))
+
+
+def archive_rows(db: sqlite3.Connection, platform: str, now: datetime) -> dict:
     hourly, regimes = [0] * HOURS, Counter()
-    tiers = {period: Counter() for period in ("1h", "24h", "all")}
-    start, last = now - timedelta(hours=HOURS), None
-    for path in sorted(samples.glob("samples-*.jsonl")):
-        with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                if not line.endswith("\n"):
-                    continue
-                row = json.loads(line)
-                if row.get("kind") != "archive":
-                    continue
-                at = parse_time(row["archivedAt"])
-                tiers["all"][row["tier"]] += 1
-                regimes[row["regime"]] += 1
-                last = at if last is None or at > last else last
-                if start < at <= now:
-                    tiers["24h"][row["tier"]] += 1
-                    if at > now - timedelta(hours=1):
-                        tiers["1h"][row["tier"]] += 1
-                    hourly[-1 - int((now - at).total_seconds() // 3600)] += 1
-    return {"hourly": hourly, "tiers": tiers, "regimes": regimes, "lastArchive": last}
-
-
-def lobby_accounts(lobby: Path):
-    for path in lobby.glob("lobby-ranks-*.jsonl"):
-        with path.open(encoding="utf-8") as handle:
-            for line in handle:
-                if line.endswith("\n"):
-                    yield hashlib.blake2b(json.loads(line)["puuid"].encode(), digest_size=16).digest()
+    tiers = {period: Counter() for period in ("5m", "1h", "24h", "all")}
+    end = now.timestamp()
+    last = None
+    for tier, regime, count, latest in db.execute(
+            "SELECT tier, regime, COUNT(*), MAX(at) FROM samples WHERE platform=? AND at<=? GROUP BY tier, regime",
+            (platform, end)):
+        tiers["all"][tier] += count
+        regimes[regime] += count
+        last = max(last or latest, latest)
+    for at, tier in db.execute("SELECT at, tier FROM samples WHERE platform=? AND at>? AND at<=?",
+                               (platform, end - HOURS * 3600, end)):
+        age = end - at
+        hourly[-1 - int(age // 3600)] += 1
+        tiers["24h"][tier] += 1
+        if age < 3600:
+            tiers["1h"][tier] += 1
+        if age < 300:
+            tiers["5m"][tier] += 1
+    return {"hourly": hourly, "tiers": tiers, "regimes": regimes,
+            "lastArchive": datetime.fromtimestamp(last, timezone.utc) if last is not None else None}
 
 
 def compact_seed(record: dict):
@@ -102,29 +135,15 @@ def read_history(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def archive_totals(raw: Path, db: sqlite3.Connection) -> tuple[int, int, int]:
-    """Count saved match IDs once, even when both EUW1 collectors archived a game."""
-    db.execute("CREATE TABLE matches (id TEXT PRIMARY KEY) WITHOUT ROWID")
-    backfill = raw / "riot-archive"
-    counts = [0, 0]
-    for folder in [backfill, *sorted(raw.glob("riot-archive-*"))]:
-        index = folder / "seen_matches.txt"
-        if not index.exists():
-            continue
-        with index.open() as handle:
-            for line in handle:
-                if line.endswith("\n") and line.strip():
-                    counts[int(folder != backfill)] += 1
-                    db.execute("INSERT OR IGNORE INTO matches VALUES (?)", (line.strip(),))
-    unique = db.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
-    return counts[0], counts[1], unique
+def archive_totals(db: sqlite3.Connection) -> tuple[int, int, int]:
+    return db.execute("""SELECT COUNT(*) FILTER (WHERE platform='riot-archive'),
+                                COUNT(*) FILTER (WHERE platform!='riot-archive'), COUNT(DISTINCT id)
+                         FROM matches""").fetchone()
 
 
 def collect(root: Path, now: datetime, previous: dict | None, db: sqlite3.Connection, current_key: str) -> tuple[list[dict], int]:
     """Per-platform rows and the number of distinct accounts across all platforms."""
     rows = []
-    db.execute("PRAGMA cache_size = -1024")
-    db.execute("CREATE TABLE accounts (id BLOB, platform TEXT, PRIMARY KEY (id, platform)) WITHOUT ROWID")
     for out_root in sorted(root.glob("data/raw/riot-archive-*")):
         state_path = out_root / "state.json"
         if not state_path.exists():
@@ -148,9 +167,7 @@ def collect(root: Path, now: datetime, previous: dict | None, db: sqlite3.Connec
         next_check = min(seeds, default=None)
         seed_count = len(seeds)
         del seeds
-        archives = archive_rows(out_root / "samples", now)
-        db.executemany("INSERT OR IGNORE INTO accounts VALUES (?, ?)",
-                       ((account, platform) for account in lobby_accounts(out_root / "lobby-ranks")))
+        archives = archive_rows(db, platform, now)
         accounts = db.execute("SELECT COUNT(*) FROM accounts WHERE platform = ?", (platform,)).fetchone()[0]
         lobby = (state.get("lobbyRanks") or {}).get("stats", {})
         rows.append({
@@ -166,8 +183,6 @@ def collect(root: Path, now: datetime, previous: dict | None, db: sqlite3.Connec
             "rates": rates,
         })
         del state
-    db.executemany("INSERT OR IGNORE INTO accounts VALUES (?, 'backfill')",
-                   ((account,) for account in lobby_accounts(root / "data/raw/riot-archive/lobby-ranks")))
     return rows, db.execute("SELECT COUNT(DISTINCT id) FROM accounts").fetchone()[0]
 
 
@@ -187,7 +202,7 @@ def diagnose(row: dict, now: datetime) -> tuple[str, list[str]]:
         warn.append(f"no archived game for {since}")
     rates = row["rates"]
     if rates and not bad and rates["regionalPerMinute"] < BUDGET_PER_MINUTE / 2:
-        warn.append(f"used {rates['regionalPerMinute'] / BUDGET_PER_MINUTE:.0%} of the request budget since the last run")
+        warn.append(f"used {rates['regionalPerMinute'] / BUDGET_PER_MINUTE:.0%} of the request budget over the rate window")
     return ("bad" if bad else "warn" if warn else "ok"), bad + warn
 
 
@@ -253,7 +268,7 @@ def card(row: dict, top: int, now: datetime) -> str:
         ("Forward-window games", f"{forward / archived:.0%}" if archived else "none"),
         ("Lobby ranks recorded", f"{row['lobbyRows'] / (row['matches'] * 10):.0%}" if row["matches"] else "none"),
         (f"Requests on {row['routingHost'].split('.')[0]}", request_rate),
-        ("429s since last run", f"{rates['rateLimited']:,}" if rates else "next run"),
+        ("429s in rate window", f"{rates['rateLimited']:,}" if rates else "next run"),
         ("Active seeds", f"{row['seeds']:,} / {row['seedCap']:,}"),
         ("Queued matches", f"{row['pending']:,}"),
         ("Next seed check", due(row["nextCheck"], now)),
@@ -301,19 +316,19 @@ def render(rows: list[dict], accounts: int, key: dict, now: datetime, inventory:
 <header class="mast">
 <h1><svg viewBox="0 0 40 36" aria-hidden="true"><path fill="currentColor" d="M0 34 19 1l4 7-15 26zm13 0 12-22 14 22H21l4-7h2l-2-3-5 10z"/></svg>Rift Delta</h1>
 <span class="health {'ok' if healthy == len(rows) and rows else 'warn'}">{healthy}/{len(rows)} healthy</span>
-<time title="Hourly snapshot, {now:%Y-%m-%d}">Updated {now:%H:%M} UTC</time>
+<time title="Refreshes every 30 seconds while visible, {now:%Y-%m-%d}">Updated {now:%H:%M:%S} UTC</time>
 <button id="reload" aria-label="Reload snapshot">↻</button>
 <button id="theme" aria-label="Switch theme">☼</button>
 <button id="key-open">Riot API key{' •' if not expires or expires < now + timedelta(hours=2) else ''}</button></header>
 <div class="totals">{totals_html}</div>
 <div class="inventory">{backfill:,} EUW1 backfill + {regional:,} regional games − {backfill + regional - unique:,} duplicates</div>
-<div class="toolbar"><h2>Regional flow</h2><button id="reset" hidden>All regions ×</button>
+<div class="toolbar"><h2>Regional flow</h2><small id="recent"></small><button id="reset" hidden>All regions ×</button>
 <button id="motion"></button><div class="switch"><button data-period="1h">1h</button><button data-period="24h">24h</button><button data-period="all">All time</button></div></div>
 <div class="labels"><h3>Collectors <small>{len(rows)}</small></h3><h3>Games by tier <small id="count"></small></h3></div>
 <div class="map"><div id="sources"></div><svg id="flow" aria-hidden="true"></svg><div id="tiers"></div></div>
 <div class="toolbar details"><h2>Collector details</h2><span>{sum(row['seedsEnrolled'] for row in rows):,} accounts seeded · {gigabytes(sum(row["offloadedBytes"] for row in rows))} offloaded</span></div>
 <div class="grid">{"".join(card(row, top, now) for row in rows)}</div>
-<footer>Hourly snapshot · {now:%d %b %Y, %H:%M UTC}. Animation shows archived volume for the selected period.
+<footer>Updates every 30 seconds while visible · {now:%d %b %Y, %H:%M:%S UTC}. Dot speed reflects the last five minutes.
 The backfill has no tier samples. Total accounts counts only players with recorded lobby ranks. Charts share a 24-hour scale.
 Each routing host has a development budget of {BUDGET_PER_MINUTE:.1f} requests/min.</footer>
 <dialog><header><h2>Riot API key</h2><button id="close" aria-label="Close">×</button></header>
@@ -336,6 +351,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT, help="Checkout that holds data/raw and .env")
     parser.add_argument("--out", type=Path, required=True, help="Directory for index.html and history.jsonl")
+    parser.add_argument("--cache", type=Path, help="Private SQLite index outside the served directory")
     args = parser.parse_args(argv)
     args.out.mkdir(parents=True, exist_ok=True)
     args.out.chmod(0o755)
@@ -343,9 +359,12 @@ def main(argv: list[str] | None = None) -> int:
     history_path = args.out / "history.jsonl"
     history = read_history(history_path)
     key = key_info(args.root, args.out)
-    with closing(sqlite3.connect("")) as db:
-        rows, accounts = collect(args.root, now, history[-1] if history else None, db, key["fingerprint"])
-        inventory = archive_totals(args.root / "data/raw", db)
+    baseline = next((item for item in reversed(history) if now - parse_time(item["at"]) >= timedelta(minutes=5)), None)
+    with closing(sqlite3.connect(args.cache or "")) as db:
+        with db:
+            update_index(args.root / "data/raw", db)
+        rows, accounts = collect(args.root, now, baseline, db, key["fingerprint"])
+        inventory = archive_totals(db)
     atomic_write(args.out / "index.html", render(rows, accounts, key, now, inventory))
     entry = {"at": now.isoformat(), "platforms": {
         row["platform"].lower(): {"regional": row["regional"], "rateLimited": row["rateLimited"], "matches": row["matches"]}

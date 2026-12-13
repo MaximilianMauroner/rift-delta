@@ -1,5 +1,5 @@
 const byId = id => document.getElementById(id);
-const { sources, tiers } = JSON.parse(byId('snapshot').textContent);
+let { sources, tiers } = JSON.parse(byId('snapshot').textContent);
 const colors = ['#ffc879','#ef9093','#bd9aff','#85bcff','#69d9b8','#82cfd6','#eec57d','#b6c8df','#df9973','#ada2a2'];
 const regional = ['#8bbcff','#dc9ce8','#f6b681','#74d6be'];
 const format = n => n.toLocaleString('en-US');
@@ -28,15 +28,21 @@ function crest(index) {
 
 function render() {
   const counts = tiers.map(() => 0);
-  volumes = {sources: [], tiers: counts};
+  volumes = {sources: [], tiers: tiers.map(() => 0)};
   byId('sources').replaceChildren();
   sources.forEach((source, i) => {
     const values = source.tiers[period];
     const total = Object.values(values).reduce((a,b) => a+b, 0);
     const included = selected === null || selected === i;
-    volumes.sources.push(included ? total : 0);
-    if (included) tiers.forEach((tier,j) => counts[j] += values[tier] || 0);
+    const recent = source.tiers['5m'];
+    const speed = Object.values(recent).reduce((a,b) => a+b, 0);
+    volumes.sources.push(included ? speed : 0);
+    if (included) tiers.forEach((tier,j) => {
+      counts[j] += values[tier] || 0;
+      volumes.tiers[j] += recent[tier] || 0;
+    });
     const button = document.createElement('button');
+    button.title = `${format(speed)} games in the last 5 minutes`;
     button.style.setProperty('--color', regional[i % regional.length]);
     button.setAttribute('aria-pressed', selected === i);
     button.className = 'source ' + source.level;
@@ -54,9 +60,10 @@ function render() {
     byId('sources').append(button);
   });
   const sum = counts.reduce((a,b) => a+b, 0);
+  byId('recent').textContent = `${format(volumes.sources.reduce((a,b) => a+b, 0))} games in 5 min`;
   byId('count').textContent = format(sum);
   byId('tiers').innerHTML = tiers.map((tier, i) =>
-    `<div class="tier" style="--color:${colors[i]}">${crest(i)}<b>${tier[0] + tier.slice(1).toLowerCase()}</b>
+    `<div class="tier" title="${format(volumes.tiers[i])} games in the last 5 minutes" style="--color:${colors[i]}">${crest(i)}<b>${tier[0] + tier.slice(1).toLowerCase()}</b>
     <strong>${format(counts[i])}</strong><small>${(100*counts[i]/(sum || 1)).toFixed(1)}%</small></div>`).join('');
   byId('reset').hidden = selected === null;
   document.querySelectorAll('[data-period]').forEach(button => button.setAttribute('aria-pressed', button.dataset.period === period));
@@ -81,7 +88,7 @@ function draw() {
     }
     paths.push(`<circle cx="${incoming ? start : end}" cy="${edge}" r="3" fill="${color}"/>`);
     if (volume) {
-      const duration = 4 - 2.5 * volume;
+      const duration = 1 + 5 / (1 + volume / 10);
       paths.push(`<circle r="2.6" fill="white"><animateMotion path="${path(0)}" dur="${duration}s" begin="-${paths.length*.31}s" repeatCount="indefinite"/></circle>`);
     }
     paths.push('</g>');
@@ -89,8 +96,7 @@ function draw() {
   for (const [id,incoming] of [['sources',true],['tiers',false]]) {
     const nodes = [...byId(id).children];
     const values = volumes[id];
-    const max = Math.max(...values,1);
-    nodes.forEach((node,i) => connect(node,incoming ? 0 : x,incoming ? x : w,incoming,values[i]/max));
+    nodes.forEach((node,i) => connect(node,incoming ? 0 : x,incoming ? x : w,incoming,values[i]));
   }
   flow.innerHTML = paths.join('') + `<g transform="translate(${x} ${y}) scale(${Math.min(1,w/240)})" class="hub">
     ${[43,36,29,22].map((r,i) => `<path d="M0 -${r} ${r} 0 0 ${r} -${r} 0Z" opacity="${.18+i*.27}"/>`).join('')}
@@ -111,12 +117,51 @@ document.querySelectorAll('[data-period]').forEach(button => {
 render();
 new ResizeObserver(draw).observe(flow);
 byId('theme').onclick = () => document.body.classList.toggle('light');
-byId('reload').onclick = () => location.reload();
+byId('reload').onclick = refresh;
 const dialog = document.querySelector('dialog');
 byId('key-open').onclick = () => dialog.showModal();
 byId('close').onclick = () => dialog.close();
 dialog.onclose = () => byId('key-form').reset();
-setInterval(() => { if (!dialog.open) location.reload(); }, 300000);
+let timer;
+async function refresh() {
+  const button = byId('reload');
+  if (document.hidden || button.disabled) return;
+  button.disabled = true;
+  try {
+    const response = await fetch('cgi-bin/snapshot', {
+      cache: 'no-store', headers: {'X-Collector-Refresh': '1'}, signal: AbortSignal.timeout(25000)
+    });
+    if (!response.ok) throw new Error('Refresh failed');
+    const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+    const next = JSON.parse(page.getElementById('snapshot').textContent);
+    const region = sources[selected]?.name;
+    sources = next.sources;
+    tiers = next.tiers;
+    selected = sources.findIndex(source => source.name === region);
+    if (selected < 0) selected = null;
+    for (const selector of ['.health', 'time', '.totals', '.inventory', '.labels h3:first-child',
+                            '.details', '.grid', 'footer', 'dialog > p:first-of-type']) {
+      document.querySelector(selector).replaceWith(page.querySelector(selector));
+    }
+    byId('key-open').textContent = page.getElementById('key-open').textContent;
+    render();
+  } catch {
+    const stamp = document.querySelector('time');
+    if (!stamp.textContent.startsWith('Stale')) stamp.prepend('Stale · ');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function watch() {
+  clearInterval(timer);
+  if (!document.hidden) {
+    refresh();
+    timer = setInterval(refresh, 30000);
+  }
+}
+document.addEventListener('visibilitychange', watch);
+watch();
 document.getElementById('key-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const input = document.getElementById('key-input'), out = document.getElementById('key-result');
@@ -129,7 +174,7 @@ document.getElementById('key-form').addEventListener('submit', async (event) => 
     const body = await response.json();
     out.textContent = body.message;
     out.className = body.ok ? 'ok' : 'bad';
-    if (body.ok) { input.value = ''; setTimeout(() => location.reload(), (body.refreshSeconds + 10) * 1000); }
+    if (body.ok) { input.value = ''; refresh(); }
   } catch (error) { out.textContent = 'Request failed: ' + error; out.className = 'bad'; }
   finally { submit.disabled = false; }
 });

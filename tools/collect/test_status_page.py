@@ -22,13 +22,26 @@ class StatusPage(unittest.TestCase):
 
     def test_windows_match_bars_and_exclude_partial_writes(self):
         now = datetime.now(timezone.utc)
-        samples = self.root / "samples-test.jsonl"
+        folder = self.root / "riot-archive-kr/samples"
+        folder.mkdir(parents=True)
+        samples = folder / "samples-test.jsonl"
         with samples.open("w") as stream:
             for age in (0, 1, 23, 24):
                 stream.write(json.dumps(dict(kind="archive", tier="MASTER", regime="forward_stratified",
                                              archivedAt=(now - timedelta(hours=age)).isoformat())) + "\n")
             stream.write('{"kind":"archive"')
-        result = page["archive_rows"](self.root, now)
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        page["update_index"](self.root, db)
+        page["update_index"](self.root, db)
+        result = page["archive_rows"](db, "kr", now)
+        self.assertEqual(result["tiers"]["5m"]["MASTER"], 1)
+        later = page["archive_rows"](db, "kr", now + timedelta(minutes=5))
+        self.assertEqual(later["tiers"]["5m"]["MASTER"], 0)
+        with samples.open("a") as stream:
+            stream.write(',"tier":"GOLD","regime":"forward_stratified","archivedAt":"' + now.isoformat() + '"}\n')
+        page["update_index"](self.root, db)
+        self.assertEqual(page["archive_rows"](db, "kr", now)["tiers"]["5m"]["GOLD"], 1)
         self.assertEqual(result["hourly"], [1] + [0] * 21 + [1, 1])
         self.assertEqual([result["tiers"][period]["MASTER"] for period in ("1h", "24h", "all")], [1, 3, 4])
 
@@ -39,7 +52,11 @@ class StatusPage(unittest.TestCase):
             (folder / "seen_matches.txt").write_text(matches)
         db = sqlite3.connect(":memory:")
         self.addCleanup(db.close)
-        self.assertEqual(page["archive_totals"](self.root, db), (2, 2, 3))
+        page["update_index"](self.root, db)
+        self.assertEqual(page["archive_totals"](db), (2, 2, 3))
+        (self.root / "riot-archive-euw1/seen_matches.txt").write_text("EUW1_2\n")
+        page["update_index"](self.root, db)
+        self.assertEqual(page["archive_totals"](db), (2, 1, 2))
 
     def test_missing_key_still_renders_form(self):
         page["main"](["--root", str(self.root), "--out", str(self.root)])
