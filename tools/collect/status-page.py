@@ -102,6 +102,24 @@ def read_history(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def archive_totals(raw: Path, db: sqlite3.Connection) -> tuple[int, int, int]:
+    """Count saved match IDs once, even when both EUW1 collectors archived a game."""
+    db.execute("CREATE TABLE matches (id TEXT PRIMARY KEY) WITHOUT ROWID")
+    backfill = raw / "riot-archive"
+    counts = [0, 0]
+    for folder in [backfill, *sorted(raw.glob("riot-archive-*"))]:
+        index = folder / "seen_matches.txt"
+        if not index.exists():
+            continue
+        with index.open() as handle:
+            for line in handle:
+                if line.endswith("\n") and line.strip():
+                    counts[int(folder != backfill)] += 1
+                    db.execute("INSERT OR IGNORE INTO matches VALUES (?)", (line.strip(),))
+    unique = db.execute("SELECT COUNT(*) FROM matches").fetchone()[0]
+    return counts[0], counts[1], unique
+
+
 def collect(root: Path, now: datetime, previous: dict | None, db: sqlite3.Connection, current_key: str) -> tuple[list[dict], int]:
     """Per-platform rows and the number of distinct accounts across all platforms."""
     rows = []
@@ -148,6 +166,8 @@ def collect(root: Path, now: datetime, previous: dict | None, db: sqlite3.Connec
             "rates": rates,
         })
         del state
+    db.executemany("INSERT OR IGNORE INTO accounts VALUES (?, 'backfill')",
+                   ((account,) for account in lobby_accounts(root / "data/raw/riot-archive/lobby-ranks")))
     return rows, db.execute("SELECT COUNT(DISTINCT id) FROM accounts").fetchone()[0]
 
 
@@ -250,11 +270,12 @@ def card(row: dict, top: int, now: datetime) -> str:
 
 
 
-def render(rows: list[dict], accounts: int, key: dict, now: datetime) -> str:
+def render(rows: list[dict], accounts: int, key: dict, now: datetime, inventory: tuple[int, int, int]) -> str:
+    backfill, regional, unique = inventory
     top = max((max(row["hourly"]) for row in rows), default=0)
     day = sum(sum(row["hourly"]) for row in rows)
     totals = [
-        ("Games collected", f"{sum(row['matches'] for row in rows):,}"),
+        ("Unique games", f"{unique:,}"),
         ("Total accounts", f"{accounts:,}"),
         ("Games last hour", f"{sum(row['hourly'][-1] for row in rows):,}"),
         ("Games last 24 h", f"{day:,}"),
@@ -285,14 +306,15 @@ def render(rows: list[dict], accounts: int, key: dict, now: datetime) -> str:
 <button id="theme" aria-label="Switch theme">☼</button>
 <button id="key-open">Riot API key{' •' if not expires or expires < now + timedelta(hours=2) else ''}</button></header>
 <div class="totals">{totals_html}</div>
-<div class="toolbar"><h2>Collection flow</h2><button id="reset" hidden>All regions ×</button>
+<div class="inventory">{backfill:,} EUW1 backfill + {regional:,} regional games − {backfill + regional - unique:,} duplicates</div>
+<div class="toolbar"><h2>Regional flow</h2><button id="reset" hidden>All regions ×</button>
 <button id="motion"></button><div class="switch"><button data-period="1h">1h</button><button data-period="24h">24h</button><button data-period="all">All time</button></div></div>
 <div class="labels"><h3>Collectors <small>{len(rows)}</small></h3><h3>Games by tier <small id="count"></small></h3></div>
 <div class="map"><div id="sources"></div><svg id="flow" aria-hidden="true"></svg><div id="tiers"></div></div>
 <div class="toolbar details"><h2>Collector details</h2><span>{sum(row['seedsEnrolled'] for row in rows):,} accounts seeded · {gigabytes(sum(row["offloadedBytes"] for row in rows))} offloaded</span></div>
 <div class="grid">{"".join(card(row, top, now) for row in rows)}</div>
 <footer>Hourly snapshot · {now:%d %b %Y, %H:%M UTC}. Animation shows archived volume for the selected period.
-Accounts are distinct players with lobby ranks. Charts share a 24-hour scale.
+The backfill has no tier samples. Total accounts counts only players with recorded lobby ranks. Charts share a 24-hour scale.
 Each routing host has a development budget of {BUDGET_PER_MINUTE:.1f} requests/min.</footer>
 <dialog><header><h2>Riot API key</h2><button id="close" aria-label="Close">×</button></header>
 <p>{key_label}</p>
@@ -323,7 +345,8 @@ def main(argv: list[str] | None = None) -> int:
     key = key_info(args.root, args.out)
     with closing(sqlite3.connect("")) as db:
         rows, accounts = collect(args.root, now, history[-1] if history else None, db, key["fingerprint"])
-    atomic_write(args.out / "index.html", render(rows, accounts, key, now))
+        inventory = archive_totals(args.root / "data/raw", db)
+    atomic_write(args.out / "index.html", render(rows, accounts, key, now, inventory))
     entry = {"at": now.isoformat(), "platforms": {
         row["platform"].lower(): {"regional": row["regional"], "rateLimited": row["rateLimited"], "matches": row["matches"]}
         for row in rows}}

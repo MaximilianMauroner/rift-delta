@@ -2,6 +2,7 @@ import io
 import json
 import os
 import runpy
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -30,6 +31,15 @@ class StatusPage(unittest.TestCase):
         result = page["archive_rows"](self.root, now)
         self.assertEqual(result["hourly"], [1] + [0] * 21 + [1, 1])
         self.assertEqual([result["tiers"][period]["MASTER"] for period in ("1h", "24h", "all")], [1, 3, 4])
+
+    def test_backfill_overlap(self):
+        for suffix, matches in [("", "EUW1_1\nEUW1_2\n"), ("-euw1", "EUW1_2\nEUW1_3\n")]:
+            folder = self.root / ("riot-archive" + suffix)
+            folder.mkdir()
+            (folder / "seen_matches.txt").write_text(matches)
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        self.assertEqual(page["archive_totals"](self.root, db), (2, 2, 3))
 
     def test_missing_key_still_renders_form(self):
         page["main"](["--root", str(self.root), "--out", str(self.root)])

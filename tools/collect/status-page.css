@@ -21,6 +21,8 @@ button:hover,button[aria-pressed=true] {background:var(--line);color:var(--blue)
 .health:before,.source b:before,.badge:before {content:"";display:inline-block;width:7px;height:7px;margin:0 8px 2px 0;border-radius:50%;background:var(--status)}
 .ok {--status:var(--green)} .warn {--status:var(--amber)} .bad {--status:var(--red)}
 .totals {display:grid;grid-template-columns:repeat(5,1fr);color:var(--dim);font-size:14px}
+.inventory {font-size:13px;color:var(--dim);padding-bottom:14px;border-bottom:1px solid var(--line)}
+.totals {border:0;padding-bottom:8px}
 .totals strong {display:block;color:var(--ink);font-size:clamp(24px,2.7vw,38px);letter-spacing:-1.1px;font-weight:600;margin-top:3px}
 .toolbar {padding:13px 0}
 #motion,.details span {margin-left:auto;color:var(--dim)}

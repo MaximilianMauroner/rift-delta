@@ -97,7 +97,7 @@ The routing value comes from the platform.
 
 ## Status page
 
-`status-page.py` writes a static page about the collectors to `~/.local/state/rift-delta-status/index.html`. Choose **1h**, **24h**, or **All time** to see how many games each collector archived by tier. Select a region to isolate its contribution. Faster dots mean more games in that window. The animation uses the hourly snapshot. Total accounts counts distinct players in the lobby ranks.
+`status-page.py` writes a static page about the collectors to `~/.local/state/rift-delta-status/index.html`. **Unique games** counts distinct match IDs in the EUW1 backfill and regional `seen_matches.txt` files. The flow and hourly rates cover the regional collectors because the backfill has no tier samples. Choose **1h**, **24h**, or **All time** to see how many games each collector archived by tier. Select a region to isolate its contribution. Faster dots mean more games in that window. The animation uses the hourly snapshot. Total accounts counts distinct players in the lobby ranks.
 
 Collector details show the last 24 hours, the request budget, and any reason a collector is idle. `COLLECT_MAX_ACTIVE_SEEDS` limits how many players a collector follows at once. Each player adds future match checks. When the collector reaches the cap it stops enrolling players until a slot opens. Riot request limits still apply. Each run appends counters to `history.jsonl` in the same directory. The page computes request rates from the previous run.
 
