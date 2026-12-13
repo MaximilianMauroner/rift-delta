@@ -93,9 +93,18 @@ class HttpTests(unittest.TestCase):
     def test_health(self):
         health = self.call(s.HEALTH)
         self.assertEqual(health["capabilities"], list(s.ROUTES))
-        for model in health["models"].values():
+        expected_versions = {
+            "draft": "factorized-draft-45pair-v1",
+            "choices": "kit-choice-runes-v1",
+            "world_model": "coach-world-model-v1",
+            "rating": "dual-rating-engine-v1",
+            "pro_draft_grader": "pro-draft-grader-v1",
+        }
+        for label, version in expected_versions.items():
+            model = health["models"][label]
             self.assertRegex(model["sha256"], "^[a-f0-9]{64}$")
-            self.assertTrue(model["version"])
+            self.assertEqual(model["version"], version)
+        self.assertEqual(set(self.http.service.adapters.keys()), set(expected_versions.keys()))
         self.assertIn("datasetCoverage", health)
         self.assertIn("p95", health["latencyMs"])
 
@@ -109,9 +118,15 @@ class HttpTests(unittest.TestCase):
         self.assertTrue(draft["postLockPreview"]["modelBest"]["runes"])
         self.assertEqual(len(draft["postLock"]["runes"]["shards"]), 3)
         self.assertEqual(draft["pickOrderSwap"]["currentTurn"], 6)
-        self.assertEqual(draft["source"], "local-preview")
+        self.assertEqual(draft["source"], "live-model")
+        self.assertEqual(draft["adapter"], "tools.soloq.draft")
+        self.assertIn("blueEntropy", draft["roleUncertainty"])
+        self.assertFalse(draft["blindPickDetails"]["is_blind_pick"])
+        self.assertIsInstance(draft["pickOrderSwaps"], list)
         self.assertFalse(any(api.key(r["champion"]) in ("garen", "jax") for r in draft["ranking"]))
         plain = self.call(s.DRAFT, {"role": "mid", "side": "blue", "pool": ["Lux"], "bans": ["Ahri"]})
+        self.assertEqual(plain["source"], "live-model")
+        self.assertTrue(plain["blindPickDetails"]["is_blind_pick"])
         self.assertGreater(plain["blindPickRisk"], 0)
         self.assertIn("pickOrderSwapEv", plain)
 
@@ -119,6 +134,8 @@ class HttpTests(unittest.TestCase):
         req = {"champion": "Shen", "role": "TOP", "region": "KR", "patch": "16.23", "laneOpponent": "Ahri",
                "enemyTeam": ["Ahri"], "allyTeam": ["Vi"], "aheadEnemy": "Lux", "pinnedChoices": {"summonerSpells": [4, 14]}}
         build = self.call(s.BUILD, req)
+        self.assertEqual(build["source"], "live-model")
+        self.assertEqual(build["adapter"], "tools.soloq.choices+runes")
         self.assertIsNone(build["mostPlayed"])
         self.assertEqual(build["modelBest"]["summonerSpells"], [4, 14])
         self.assertIn(3111, build["modelBest"]["buildPath"])
@@ -128,22 +145,36 @@ class HttpTests(unittest.TestCase):
         self.assertIsNone(build["adjustedPp"])
         self.assertEqual(build["effectiveN"], 0)
         self.assertTrue(build["analogChampions"])
+        self.assertTrue(build["transfer"]["kitCompatibility"])
+        self.assertEqual(len(build["runeAnalysis"]["shardNames"]), 3)
+        self.assertEqual(build["buildPathForkSlot"], 0)
         self.assertGreaterEqual(len(build["changedChoices"]), 2)
 
     def test_raw_and_retained_review(self):
         retained = self.call(s.REVIEW, {"matchId": "KR_123"})
         self.assertEqual(retained, self.call(s.REVIEW, fixture()))
+        self.assertEqual(retained["source"], "live-model")
+        self.assertEqual(retained["fallbackRate"], 0.0)
+        self.assertLess(retained["sharedImpactConservation"]["conservation_error"], 1e-9)
         self.assertNotEqual(retained["championOnly"], retained["pregameWithHistory"])
         self.assertEqual(len(retained["players"]), 10)
         self.assertEqual(len(retained["timeline"]), 12)
         self.assertEqual(len(retained["decisiveMoments"]), 3)
+        self.assertEqual(len(retained["modelMoments"]), 3)
         self.assertTrue(retained["conversionMetrics"])
+        self.assertIn("gold_lead_conversion", retained["conversionsDetail"])
         for player in retained["players"]:
             self.assertIn("sharedTeamImpact", player)
+            self.assertFalse(player["usedFallback"])
             for k in ("performance", "impact"):
                 self.assertTrue(0 <= player[k] <= 100)
+        for rating in retained["ratings"]:
+            self.assertEqual(rating["performance"]["status"], "ready")
+            self.assertIsNotNone(rating["performance"]["score"])
+            self.assertEqual(len(rating["performance"]["pillars"]), 5)
         changed = self.call(s.REVIEW, {"matchId": "KR_123", "whatIf": {"participantId": 1, "championId": 122}})
         self.assertTrue(changed["isSimulation"])
+        self.assertTrue(changed["simulation"]["counterfactual"]["isSimulation"])
         self.assertEqual(changed["timeline"], retained["timeline"])
         self.assertNotEqual(changed["simulation"]["timeline"], retained["timeline"])
         self.assertNotIn("private-", json.dumps(changed))
@@ -151,6 +182,7 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(changed["purchases"][0]["itemId"], 3047)
         self.assertTrue(any(x["crossMapTrades"]["blue"] and x["crossMapTrades"]["red"] for x in changed["decisiveMoments"]))
         purchase = self.call(s.REVIEW, {"matchId": "KR_123", "whatIf": {"participantId": 1, "minute": 3, "itemId": 3111}})
+        self.assertTrue(purchase["simulation"]["purchaseEffectsSupported"])
         self.assertEqual(purchase["simulation"]["purchases"][0]["itemId"], 3111)
         self.assertEqual(purchase["purchases"][0]["itemId"], 3047)
         archive = fixture()
@@ -170,9 +202,16 @@ class HttpTests(unittest.TestCase):
         state = {"blueTeam": {"name": "A", "rating": 1600}, "redTeam": "B", "patch": "16.23",
                  "picks": {"blue": ["Shen"], "red": ["Lux"]}, "bans": ["Jax"], "fearlessRestricted": ["Ashe"]}
         grade = self.call(s.PRO, state)
+        self.assertEqual(grade["source"], "live-model")
+        self.assertEqual(grade["adapter"], "tools.calibration.pro_draft_grader+state_space+style")
+        self.assertEqual(grade["fearlessExcludedCount"], 1)
+        self.assertIn("upsetThreatLevel", grade["styleMatchup"])
+        self.assertTrue(grade["blueDraftGrade"])
+        self.assertTrue(grade["redDraftGrade"])
         self.assertGreater(grade["preDraftWinProbability"], .5)
         self.assertEqual(grade["draftGrades"][-1]["blueWinProbability"], grade["postDraftWinProbability"])
         self.assertEqual(len(grade["draftGrades"]), 3)
+        self.assertTrue(all(row["alternative"] != "Ashe" for row in grade["draftGrades"]))
         self.call(s.PRO, {**state, "picks": ["Ashe"]}, 400)
 
     def test_concurrent_determinism(self):

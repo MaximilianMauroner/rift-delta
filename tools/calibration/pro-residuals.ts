@@ -1,7 +1,5 @@
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
 import { importRankingSourceData } from '../../scripts/rankings/source-input.ts'
 import { buildRankingModel } from '../../src/domains/rankings/build.ts'
 import { seriesWinProbability } from '../../src/domains/rankings/read.ts'
@@ -74,23 +72,15 @@ if (mode === 'prepare') {
         .map(region => `region:${region ?? 'unknown'}`)])] }
   }
   const rows = data.rows.filter(target).map(annotate)
-  const probabilities = new Map<string, number>()
   if (neural) {
-    const input = JSON.stringify({ lock: fitted.lock, columns: dev.columns, x: rows.map(row => features.get(row.id)) })
-    const script = fileURLToPath(new URL('./pro_neural.py', import.meta.url))
-    const result = JSON.parse(execFileSync('python3', [script, '--predict'], { input, encoding: 'utf8' }))
-    if (!Array.isArray(result) || result.length !== rows.length || !result.every(p => Number.isFinite(p) && p >= 0 && p <= 1)) {
-      throw new Error('Invalid neural predictions')
-    }
-    rows.forEach((row, i) => probabilities.set(row.id, result[i]))
+    throw new Error('Legacy pro_neural.py was retired; use tools/calibration/pro_state_space.py + pro_dominance.py')
   }
   const adjust = (id: string) => {
-    if (neural) return probabilities.get(id)!
     const x = features.get(id)!
     const z = weights.reduce((sum, w, i) => sum + w * x[i], x[0])
     return 1 / (1 + Math.exp(-z))
   }
-  const candidate = { modelVersion: neural ? `neural-${best.name}` : `residual-${fitted.lock.family}`, modelConfigHash: sha(raw) }
+  const candidate = { modelVersion: `residual-${fitted.lock.family}`, modelConfigHash: sha(raw) }
   const game = compareEvaluationExports({ ...data, rows }, { ...data, ...candidate,
     rows: rows.map(row => ({ ...row, probability: adjust(row.id) })) }, protocol.bootstrapIterations)
   const seriesRows = data.seriesExport.rows.filter(target).map(annotate)
@@ -115,8 +105,7 @@ if (mode === 'prepare') {
     excludedSeries: excludedSeries.map(s => s.reason),
     missingCompletionTime: matches.filter(m => !m.gameCompletedAtUtc).length,
     afterGameDate: matches.filter(m => m.gameCompletedAtUtc && m.gameCompletedAtUtc.slice(0, 10) > m.date).length,
-    baselines, game, series: seriesComparison,
-    ...(neural && { probabilities: Object.fromEntries(probabilities) }) }
+    baselines, game, series: seriesComparison }
   await writeFile(output, `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' })
   console.log(game.pairedPredictions, game.global.logLossDelta, game.failures)
 }

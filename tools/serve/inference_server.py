@@ -20,10 +20,10 @@ import time
 import numpy as np
 
 if __package__:
-    from . import schemas as schema
+    from . import live_adapters, schemas as schema
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    from tools.serve import schemas as schema
+    from tools.serve import live_adapters, schemas as schema
 
 
 # Riot champion IDs, with a small offline roster for installations without a publication.
@@ -437,7 +437,7 @@ def trained_draft(module, bundle, d):
     for side, team in teams.items():
         options["unordered_" + side] = ids[side]
         options[side + "_hovers"] = {cid: .5 for cid, row in zip(ids[side], team) if row in d["hovers"]}
-        options[side + "_overrides"] = {cid: schema.ROLES.index(row["role"]) for cid, row in zip(ids[side], team)
+        options[side + "_overrides"] = {schema.ROLES.index(row["role"]): cid for cid, row in zip(ids[side], team)
                                         if row.get("role")}
     result = module.recommend_draft(bundle["value"], bundle["policy"], side=d["side"], own_role=d["role"],
         pick_order=positions, own_pos=own, picks=[champion_id(x["champion"]) for x in d["picks"]],
@@ -560,9 +560,30 @@ class Service:
         # Only operator-installed, digest-pinned checkpoints may be unpickled. Never accept paths over HTTP.
         manifest = self.models_dir / "inference.json"
         self.checkpoints = schema.read_json(manifest) if manifest.is_file() else {}
+        self._live_world_adapter = None
         for label, (package, method) in ADAPTERS.items():
             self.load(label, package, method)
             self.models[label]["generatedAt"] = self.generated
+
+    def _build_live_adapter(self, label):
+        if label == "draft":
+            adapter = live_adapters.LiveDraftAdapter(self.rows)
+            return adapter, adapter.recommend
+        if label == "choices":
+            adapter = live_adapters.LiveChoicesAdapter(self.data_dir, self.rows)
+            return adapter, adapter.evaluate
+        if label == "world_model":
+            adapter = live_adapters.LiveWorldModelAdapter()
+            self._live_world_adapter = adapter
+            return adapter, adapter.predict
+        if label == "rating":
+            wm = self._live_world_adapter.model if self._live_world_adapter is not None else None
+            adapter = live_adapters.LiveRatingAdapter(world_model=wm)
+            return adapter, adapter.rate
+        if label == "pro_draft_grader":
+            adapter = live_adapters.LiveProDraftAdapter()
+            return adapter, adapter.grade
+        return None, None
 
     def load(self, label, package, method):
         self.models[label] = {"version": "descriptive-v1", "sha256": sha256(Path(__file__).read_bytes()).hexdigest()}
@@ -589,7 +610,12 @@ class Service:
             self.adapters[label] = (predict, kwargs, threading.Lock())
             self.models[label] = {"version": str(getattr(module, "MODEL_VERSION", name)),
                                   "sha256": sha256(Path(inspect.getfile(predict)).read_bytes()).hexdigest()}
-            break
+            return
+        adapter, predict = self._build_live_adapter(label)
+        if adapter is not None and callable(predict):
+            self.adapters[label] = (predict, {}, threading.Lock())
+            self.models[label] = {"version": adapter.MODEL_VERSION,
+                                  "sha256": sha256(adapter.SOURCE_PATH.read_bytes()).hexdigest()}
 
     def load_checkpoint(self, label, package, path):
         meta = self.checkpoints[label]
@@ -656,9 +682,19 @@ class Service:
         if change:
             alternate = simulate(d)
             alternate.pop("whatIf")
-            alternative = self.review(alternate)
-            result["simulation"] = {**alternative, "isSimulation": True, "whatIf": change,
-                                    "purchaseEffectsSupported": False}
+            if self._live_world_adapter is not None:
+                cf_world = self._live_world_adapter.simulate(observed, change)
+                alternative = review(alternate, cf_world)
+                alt_ratings = self.infer("rating", {**alternate, "timelineProbabilities": alternative["timeline"]})
+                if alt_ratings:
+                    alternative.update(alt_ratings)
+                result["simulation"] = {**alternative, "isSimulation": True, "whatIf": change,
+                                        "purchaseEffectsSupported": True,
+                                        "counterfactual": cf_world["counterfactual"]}
+            else:
+                alternative = self.review(alternate)
+                result["simulation"] = {**alternative, "isSimulation": True, "whatIf": change,
+                                        "purchaseEffectsSupported": False}
         result["isSimulation"] = bool(change)
         return schema.review_response(observed, result, self.models["world_model"])
 

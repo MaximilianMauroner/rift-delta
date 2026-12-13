@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { currentPath } from '../../browser/navigation'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -7,6 +8,7 @@ import { Select } from '../../components/ui/select'
 import { championName, champions } from '../../domains/coach/catalog'
 import { items, samples } from '../../domains/coach/reviewPreview'
 import type { CounterfactualRequest, MatchReviewRequest, MatchReviewResponse } from '../../domains/coach/types'
+import { reviewMatchIdFromPath } from '../../shared/routes'
 import { CoachPage } from '../draft/CoachPage'
 import { client, useCoach } from '../draft/useCoach'
 import { Ratings } from './Ratings'
@@ -64,8 +66,9 @@ function Simulator({ review, simulate }: {
 }
 
 export function ReviewRoute() {
-  const [lookup, setLookup] = useState('')
-  const [query, setQuery] = useState<MatchReviewRequest>({ lookup: samples[0].id })
+  const routeMatchId = typeof window === 'undefined' ? undefined : reviewMatchIdFromPath(currentPath())
+  const [lookup, setLookup] = useState(() => (routeMatchId && !samples.some(s => s.id === routeMatchId) ? routeMatchId : ''))
+  const [query, setQuery] = useState<MatchReviewRequest>(() => ({ lookup: routeMatchId ?? samples[0].id }))
   const response = useCoach(query, client.review)
   const result = response?.result
   return <CoachPage title="Match review">

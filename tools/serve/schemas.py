@@ -374,6 +374,7 @@ def review_response(data, result, meta):
     patch = ".".join(info.get("gameVersion", "unknown").split(".")[:2])
     missing = result["missingHistory"]
     included = [i for i in range(1, 11) if i not in missing]
+    dual_by_pid = {row["participant_id"]: row for row in result.get("dualRatings", [])}
     participants, ratings = [], []
     for p in players:
         pid = p["participantId"]
@@ -382,11 +383,39 @@ def review_response(data, result, meta):
             "kills": p.get("kills", 0), "deaths": p.get("deaths", 0), "assists": p.get("assists", 0),
             "cs": p.get("totalMinionsKilled", 0) + p.get("neutralMinionsKilled", 0), "gold": p.get("goldEarned", 0),
             "visionScore": p.get("visionScore", 0), "historyGames": p.get("history", {}).get("games"), "isUser": False})
-        ratings.append({"participantId": pid, "performance": {"status": "insufficient-peers", "score": None,
-            "pillars": {k: {"score": None, "evidence": "No validated peer comparison."}
-                        for k in ("laning", "economy", "combat", "vision", "objectives")},
-            "peerGroup": "Unavailable", "highlights": []},
-            "impact": {"score": 50, "eventPp": 0, "economicPp": 0, "contributions": []}})
+        dual = dual_by_pid.get(pid)
+        if dual:
+            perf = dual["performance"]
+            imp = dual["impact"]
+            ev_map = perf.get("evidence") or {}
+            ratings.append({
+                "participantId": pid,
+                "performance": {
+                    "status": "ready",
+                    "score": round(float(dual["performance_score"]), 2),
+                    "pillars": {
+                        k: {"score": round(float(perf["pillars"][k]["score"]), 2),
+                            "z": round(float(perf["pillars"][k]["z"]), 3),
+                            "evidence": ev_map.get("top_positive", "") if k == max(perf["pillars"], key=lambda x: perf["pillars"][x]["z"]) else ev_map.get("top_negative", "Role-conditioned baseline.")}
+                        for k in ("laning", "economy", "combat", "vision", "objectives")
+                    },
+                    "peerGroup": f"{dual['role']} hierarchical baseline",
+                    "highlights": [v for v in (ev_map.get("top_positive"), ev_map.get("top_negative")) if v],
+                },
+                "impact": {
+                    "score": round(float(dual["impact_score"]), 2),
+                    "eventPp": round(float(imp["components"]["fights"] + imp["components"]["objectives"] + imp["components"]["deaths"]) * 100.0, 4),
+                    "economicPp": round(float(imp["components"]["economy"]) * 100.0, 4),
+                    "sharedTeamPp": round(float(imp["shared_team_impact"]) * 100.0, 4),
+                    "contributions": [],
+                },
+            })
+        else:
+            ratings.append({"participantId": pid, "performance": {"status": "insufficient-peers", "score": None,
+                "pillars": {k: {"score": None, "evidence": "No validated peer comparison."}
+                            for k in ("laning", "economy", "combat", "vision", "objectives")},
+                "peerGroup": "Unavailable", "highlights": []},
+                "impact": {"score": 50, "eventPp": 0, "economicPp": 0, "contributions": []}})
     def estimate(label):
         return {"blueWinProb": result[label][0]["winProbability"], "interval": [0, 1],
                 "sample": sample(), "explanation": "Descriptive pregame estimate."}
