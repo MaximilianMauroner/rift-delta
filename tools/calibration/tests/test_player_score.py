@@ -11,6 +11,13 @@ from unittest.mock import patch
 
 import numpy as np
 
+try:
+    import scipy
+except ModuleNotFoundError as error:
+    if error.name != "scipy":
+        raise
+    raise unittest.SkipTest("Requires scipy") from error
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from player_score_data import Game, Player, ROLES, SIDES, chronological_folds, game_features, linked_game, normalized, read_games
 from evaluate_player_score import calibration_slopes, evaluate_fold, export_v3, paired_interval, player_key, rated_games
