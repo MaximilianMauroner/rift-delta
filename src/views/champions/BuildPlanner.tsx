@@ -1,3 +1,4 @@
+import { activeHistory, coachMatches } from '../pool/storage'
 import { useCallback, useMemo, useState } from 'react'
 import { useResource } from '../../browser/useResource'
 import { Select } from '../../components/ui/select'
@@ -74,9 +75,10 @@ export function BuildPlanner({ selection, result, index }: {
   const [context, setContext] = useState(emptyContext)
   const [pins, setPins] = useState<Partial<Record<Slot, string>>>({})
   const setup = result?.setup
-  const neutral = JSON.stringify(buildRequest(selection, emptyContext, {}))
+  const personalMatches = coachMatches(activeHistory())
+  const neutral = JSON.stringify({ ...buildRequest(selection, emptyContext, {}), personalMatches })
+  const body = JSON.stringify({ ...buildRequest(selection, context, pins), personalMatches })
   const baseline = useResource(useCallback((signal: AbortSignal) => evaluateBuilds(neutral, signal), [neutral]), 'No baseline')
-  const body = JSON.stringify(buildRequest(selection, context, pins))
   const load = useCallback((signal: AbortSignal) => evaluateBuilds(body, signal), [body])
   const contextual = useResource(body === neutral ? undefined : load, 'No model estimates')
   const state = body === neutral ? baseline.state : contextual.state

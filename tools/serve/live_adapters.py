@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import asdict
-from hashlib import sha256
 import math
 from pathlib import Path
 import sys
@@ -31,36 +30,32 @@ for _folder in (
 # Track 1D: Draft (C4)
 from causal_roles import ROLES as SOLOQ_ROLES, RolePrior
 from draft_model import ConditionalPickPolicy, FactorizedDraftModel, infer_team_roles_soft
-from recommend import evaluate_blind_pick_risk, evaluate_pick_order_swap, recommend_draft
+from recommend import recommend_draft
 
 # Track 1C: Choices (C1/C3) + Runes
 from tools.soloq.choices.build_paths import (
-    BuildPathObservation,
     SurvivalAwareBuildPathEvaluator,
-    compare_build_paths,
     first_differing_slot,
 )
-from tools.soloq.choices.choice_engine import ChoiceContext, ChoiceDecisionRecord, HierarchicalChoiceEngine
-from tools.soloq.choices.entity_encoder import JointKitEntityEncoder
+from tools.soloq.choices.choice_engine import ChoiceContext, HierarchicalChoiceEngine
 from tools.soloq.choices.kit_features import (
     CHAMPION_KIT_FEATURE_NAMES,
     ITEM_STAT_FEATURE_NAMES,
     ChampionKitProfile,
     ItemStatProfile,
     KitCatalog,
-    compute_kit_item_compatibility,
     kit_compatibility_prior,
     load_kit_catalog,
 )
 from tools.soloq.runes.estimate import STAT_SHARD_NAMES, decode_page, hierarchical_recommend
 
 # Track 1D: World Model (C2) + Dual Rating Engine (C5)
-from tools.soloq.world_model import CoachWorldModel, PlayerState, TeamObjectives, TimelineState
+from tools.soloq.world_model import CoachWorldModel, PlayerState, TeamObjectives, TimelineState, extract_causal_lobby_ranks, swap_timeline_state
+from tools.soloq.choices.entity_encoder import ROLE_TO_INDEX
 from tools.soloq.rating.engine import DualRatingEngine
 
 # Track 1B: Pro Draft Grader + State Space + Style Matchups
-from pro_dominance import logit as pro_logit, sigmoid as pro_sigmoid
-from pro_draft_grader import DraftModelConfig, ProDraftGrader
+from pro_draft_grader import DraftModelConfig, ProDraftGrader, _draft_turn_schedule
 from pro_lake import DraftRecord as ProDraftRecord, ROLES as PRO_ROLES
 from pro_state_space import ProStateSpaceEngine, StateSpaceConfig, series_win_probability_correlated
 from pro_style_matchups import ProStyleMatchupEngine, StyleConfig
@@ -97,10 +92,6 @@ KITS = {
     "enchanter": ([3158, 6617, 3504, 3107], [8214, 8226, 8210, 8237, 8463, 8453]),
     "engage": ([3047, 3190, 3109, 3050], [8439, 8463, 8473, 8242, 8345, 8347]),
 }
-
-
-def _file_sha256(path: Path) -> str:
-    return sha256(path.read_bytes()).hexdigest()
 
 
 def _key(c: Any, names: dict[str, str] | None = None) -> str:
@@ -208,29 +199,8 @@ class LiveDraftAdapter:
         role = d["role"]
         side = d["side"]
         own_pos = d.get("pickSlot", 1) - 1
-        roles_left = {s: list(SOLOQ_ROLES) for s in schema.SIDES}
-        roles_left[side].remove(role)
-        positions: list[int] = []
-        for i, turn in enumerate(d["pickOrder"]):
-            t_side = turn["side"]
-            if i == own_pos:
-                if t_side != side:
-                    # Align own_pos to the first slot belonging to `side` for compact API calls.
-                    own_pos = next((idx for idx, t in enumerate(d["pickOrder"]) if t["side"] == side), 0)
-            t_role = turn.get("role")
-            if i == own_pos:
-                chosen_role = role
-            elif t_role and t_role in roles_left[t_side]:
-                chosen_role = t_role
-                roles_left[t_side].remove(chosen_role)
-            else:
-                chosen_role = roles_left[t_side].pop(0)
-            positions.append((5 if t_side == "red" else 0) + SOLOQ_ROLES.index(chosen_role))
-
-        # Re-check own_pos slot alignment cleanly.
-        own_slot = (0 if side == "blue" else 5) + SOLOQ_ROLES.index(role)
-        if own_slot in positions:
-            own_pos = positions.index(own_slot)
+        if d["pickOrder"][own_pos]["side"] != side:
+            own_pos = next(i for i, t in enumerate(d["pickOrder"]) if t["side"] == side)
 
         pool_map: dict[int, dict[str, Any]] = {}
         pool_original: dict[int, Any] = {}
@@ -255,23 +225,69 @@ class LiveDraftAdapter:
                 if cid is None:
                     continue
                 is_hover = row in d["hovers"]
-                if s_name == side and row.get("role") == role and not is_hover:
+                assigned = d.get("overrides", {}).get(str(row["champion"]), row.get("role"))
+                if s_name == side and assigned == role:
+                    if is_hover:
+                        continue
                     locked_own = cid
                 unordered[s_name].append(cid)
                 if is_hover:
-                    hovers[s_name][cid] = 0.5
-                if row.get("role") in SOLOQ_ROLES:
-                    overrides[s_name][SOLOQ_ROLES.index(row["role"])] = cid
+                    hovers[s_name][cid] = schema.number(row.get("confidence", 0.5), "confidence", 0, 1)
+                if assigned in SOLOQ_ROLES:
+                    index = SOLOQ_ROLES.index(assigned)
+                    schema.check(index not in overrides[s_name], "Duplicate role override")
+                    overrides[s_name][index] = cid
 
-        # Exercise soft flex/hover role inference explicitly on both sides.
         blue_inf = infer_team_roles_soft(
-            self.role_prior, unordered["blue"], hovers=hovers["blue"], manual_overrides=overrides["blue"]
+            self.role_prior, unordered["blue"], hovers=hovers["blue"], manual_overrides=overrides["blue"],
+            reserved_role=SOLOQ_ROLES.index(role) if side == "blue" else None,
         )
         red_inf = infer_team_roles_soft(
-            self.role_prior, unordered["red"], hovers=hovers["red"], manual_overrides=overrides["red"]
+            self.role_prior, unordered["red"], hovers=hovers["red"], manual_overrides=overrides["red"],
+            reserved_role=SOLOQ_ROLES.index(role) if side == "red" else None,
         )
 
-        # Call real Track 1D recommend_draft engine (45-pair FactorizedDraftModel + Blind-Pick CVaR + Swap EV + Ban EV).
+        role_estimates = []
+        for team, inference in (("blue", blue_inf), ("red", red_inf)):
+            for row in teams[team]:
+                cid = self.resolve_champion_id(row["champion"])
+                if cid is None or cid not in unordered[team]:
+                    continue
+                probabilities = {r: sum(prob for slots, prob in inference.posteriors if slots[j] == cid)
+                                 for j, r in enumerate(SOLOQ_ROLES)}
+                role_estimates.append({
+                    "side": team,
+                    "slot": row.get("slot"),
+                    "championId": cid,
+                    "assignedRole": SOLOQ_ROLES[inference.map_assignment.tolist().index(cid)],
+                    "probabilities": probabilities,
+                    "overridden": cid in overrides[team].values(),
+                    "hover": row in d["hovers"],
+                })
+
+        # Resolve known slots first so an earlier empty slot cannot steal a revealed lane.
+        positions = [None] * 10
+        occupied = {team: set() for team in schema.SIDES}
+
+        def reserve(pos, team, lane):
+            if positions[pos] is None and lane not in occupied[team]:
+                occupied[team].add(lane)
+                positions[pos] = (5 if team == "red" else 0) + SOLOQ_ROLES.index(lane)
+
+        reserve(own_pos, side, role)
+        for row in role_estimates:
+            if row["slot"] is not None:
+                for pos, turn in enumerate(d["pickOrder"]):
+                    if (turn["side"], turn["slot"]) == (row["side"], row["slot"]):
+                        reserve(pos, turn["side"], row["assignedRole"])
+        for pos, turn in enumerate(d["pickOrder"]):
+            if turn.get("role"):
+                reserve(pos, turn["side"], turn["role"])
+        for pos, turn in enumerate(d["pickOrder"]):
+            if positions[pos] is None:
+                team = turn["side"]
+                reserve(pos, team, next(lane for lane in SOLOQ_ROLES if lane not in occupied[team]))
+
         result = recommend_draft(
             self.model,
             self.policy,
@@ -289,23 +305,33 @@ class LiveDraftAdapter:
             red_hovers=hovers["red"],
             blue_overrides=overrides["blue"],
             red_overrides=overrides["red"],
-            samples=12,
+            samples=getattr(self.model, "rollout_samples", 12),
             seed=42,
         )
 
         use_ids = "userRole" in d
         ranking = []
+        risks = {}
+
+        def effect(log_odds):
+            return round(50.0 * math.tanh(log_odds / 2.0), 4)
+
         for rec in result["recommendations"]:
             cid = int(rec["champion"])
             label = cid if use_ids else pool_original.get(cid, self.names.get(str(cid), str(cid)))
             stats = self.record_counts.get((cid, role), Counter())
             bpr = rec["blind_pick_risk"]
+            risks[label] = bpr
+            odds = Counter()
+            for term in rec["main_terms"]:
+                kind = term.get("kind", "")
+                odds["matchup" if "matchup" in kind else kind] += term["log_odds"]
             drivers = {
                 "baseline": round(rec["draft_win_percent"] - 50.0, 4),
-                "comfort": round(rec["personal_mastery_logit"] * 10.0, 4),
-                "synergy": round(sum(t.get("delta_logit", 0.0) for t in rec["main_terms"] if t.get("kind") == "ally_synergy") * 10.0, 4),
-                "counter": round(sum(t.get("delta_logit", 0.0) for t in rec["main_terms"] if "matchup" in str(t.get("kind", ""))) * 10.0, 4),
-                "damageMix": round(sum(t.get("delta_logit", 0.0) for t in rec["main_terms"] if t.get("kind") == "composition") * 10.0, 4),
+                "comfort": round(rec["personalized_win_percent"] - rec["draft_win_percent"], 4),
+                "synergy": effect(odds["ally_synergy"]),
+                "counter": effect(odds["matchup"]),
+                "damageMix": effect(odds["composition"]),
             }
             ranking.append({
                 "champion": label,
@@ -332,30 +358,9 @@ class LiveDraftAdapter:
             }
 
         best_overall_ban = _fmt_ban(next(iter(result["best_overall_bans"]), None))
-        lane_ban_raw = next(iter(result["best_lane_bans"]), None)
-        if lane_ban_raw is None:
-            # Enemy lane opponent already locked; still surface highest-priority remaining role threat.
-            used_or_pool = set(banned_ids) | set(unordered["blue"]) | set(unordered["red"]) | set(pool_map.keys())
-            enemy_lane_slot = (5 if side == "blue" else 0) + SOLOQ_ROLES.index(role)
-            try:
-                cand_ids, cand_probs = self.policy.distribution(np.zeros(10, dtype=np.int64), enemy_lane_slot, used_or_pool)
-                if len(cand_ids) > 0:
-                    top_i = int(np.argmax(cand_probs))
-                    lane_ban_raw = {
-                        "champion": int(cand_ids[top_i]),
-                        "role": role,
-                        "enemy_pick_prob": float(cand_probs[top_i]),
-                        "threat_delta_v": 0.01,
-                        "ban_ev_pct": round(float(100.0 * cand_probs[top_i] * 0.01), 4),
-                        "reason": "Role threat reference (enemy lane opponent already revealed).",
-                    }
-            except ValueError:
-                lane_ban_raw = None
-        best_lane_ban = _fmt_ban(lane_ban_raw)
+        best_lane_ban = _fmt_ban(next(iter(result["best_lane_bans"]), None))
 
-        best_bpr = result["best_overall_pick"]["blind_pick_risk"]
-        # Explicit call to evaluate_blind_pick_risk & evaluate_pick_order_swap verified via recommend_draft;
-        # when enemy lane opponent is already locked, lane blind-pick risk is 0.0.
+        best_bpr = risks[best["champion"]]
         blind_risk = round(float(best_bpr["downside_risk"]), 6) if best_bpr["is_blind_pick"] else 0.0
         swap_ev = round(float(max((x["swap_ev_pct"] for x in result["pick_order_swaps"]), default=0.0)), 4)
 
@@ -369,6 +374,7 @@ class LiveDraftAdapter:
             "blindPickDetails": best_bpr,
             "pickOrderSwapEv": swap_ev,
             "pickOrderSwaps": result["pick_order_swaps"],
+            "roleInference": role_estimates,
             "roleUncertainty": {
                 "blueEntropy": round(blue_inf.entropy, 5),
                 "redEntropy": round(red_inf.entropy, 5),
@@ -475,6 +481,19 @@ def _build_in_memory_kit_catalog() -> KitCatalog:
     )
 
 
+def choice_context(catalog, enemies, opponent, ahead):
+    profiles = [catalog.champions[c].features for c in enemies if c in catalog.champions]
+    threat = catalog.champions[ahead].features if ahead in catalog.champions else {}
+
+    def average(key, default):
+        return sum(p[key] for p in profiles) / len(profiles) if profiles else default
+
+    return ChoiceContext(lane_opponent_id=opponent, enemy_magic_share=average("magic_damage_share", .5),
+        enemy_physical_share=average("physical_damage_share", .5), enemy_tank_score=average("tag_tank", .25),
+        enemy_heal_score=average("has_heal", .2), ahead_enemy_ap=threat.get("magic_damage_share", 0.),
+        ahead_enemy_ad=threat.get("physical_damage_share", 0.), ahead_enemy_tank=threat.get("tag_tank", 0.))
+
+
 class LiveChoicesAdapter:
     MODEL_VERSION = "kit-choice-runes-v1"
     SOURCE_PATH = _TOOLS_ROOT / "soloq" / "choices" / "choice_engine.py"
@@ -490,9 +509,14 @@ class LiveChoicesAdapter:
                 self.catalog = _build_in_memory_kit_catalog()
         else:
             self.catalog = _build_in_memory_kit_catalog()
-        self.encoder = JointKitEntityEncoder(embed_dim=12, seed=17)
         self.choice_engine = HierarchicalChoiceEngine()
         self.path_evaluator = SurvivalAwareBuildPathEvaluator()
+        self.paths = defaultdict(list)
+        self.rune_records = []
+        self.visits = {}
+        self.regions = {}
+        self.spells = {}
+        self.patch = None
 
     def _resolve_champion_id(self, value: Any) -> int | None:
         if type(value) is int:
@@ -568,15 +592,6 @@ class LiveChoicesAdapter:
             ahead_enemy_tank=float(_key(ahead) in TANKS),
         )
 
-        # Compute real kit-item compatibility via tools/soloq/choices/kit_features.py!
-        kit_compat: dict[str, float] = {}
-        if cid is not None and cid in self.catalog.champions:
-            c_prof = self.catalog.champions[cid]
-            for iid in best["items"]:
-                if isinstance(iid, int) and iid in self.catalog.items:
-                    phi = compute_kit_item_compatibility(c_prof, self.catalog.items[iid])
-                    kit_compat[str(iid)] = round(float(kit_compatibility_prior(c_prof, self.catalog.items[iid]) + 0.0 * float(phi[0])), 4)
-
         enemy_magic_threat = (
             context.ahead_enemy_ap > 0.5
             or _key(lane_opp) in MAGIC
@@ -589,14 +604,64 @@ class LiveChoicesAdapter:
                     best[field] = updated
                     reasons[field] = "Mercury's Treads add magic resistance against the identified magic threat."
 
-        # Exercise tools/soloq/runes/estimate.py (decode_page + STAT_SHARD_NAMES + hierarchical_recommend)!
-        rune_page_key = "-".join(str(x) for x in best["runes"]) + "|" + "-".join(str(x) for x in best["statShards"])
-        decoded_runes = decode_page(rune_page_key) if len(best["runes"]) >= 6 else None
-        shard_labels = [STAT_SHARD_NAMES.get(int(s), str(s)) for s in best["statShards"] if isinstance(s, int)]
-        # Run hierarchical_recommend on observed rune records if available, else empty (returns descriptive structure).
-        rune_summary = hierarchical_recommend([], champion=cid, role=role)
+        region = str(d.get("region", "ALL")).upper()
+        trained = (self.patch is not None and d.get("patch", self.patch) == self.patch
+                   and cid in self.catalog.champions and (region == "ALL" or region in self.regions))
+        decisions = []
+        decoded_runes = None
+        rune_summary = None
+        choice = None
+        paths = []
+        if trained:
+            context = choice_context(self.catalog, [self._resolve_champion_id(x) for x in enemies],
+                                     self._resolve_champion_id(lane_opp), self._resolve_champion_id(ahead))
+            paths = self.paths.get((cid, role), [])
+            rune_summary = hierarchical_recommend(self.rune_records, champion=cid, role=role,
+                                                   opponent=context.lane_opponent_id)
+            if rune_summary["model_best"]:
+                decoded_runes = decode_page(rune_summary["model_best"]["option"])
+                if decoded_runes:
+                    best["runes"] = [decoded_runes[k] for k in ("keystone", "primary_slot_1", "primary_slot_2",
+                                                               "primary_slot_3")] + list(decoded_runes["secondary_perks"])
+                    best["statShards"] = [decoded_runes["shard_" + k] for k in ("offense", "flex", "defense")]
+                    reasons["runes"] = reasons["statShards"] = "Estimated from complete observed rune pages."
+            spells_seen = self.spells.get((cid, role))
+            if spells_seen:
+                best["summonerSpells"] = list(spells_seen.most_common(1)[0][0])
+                reasons["summonerSpells"] = "Most frequent spell pair for this champion and role."
+            affinity = None
+            if getattr(self, "head", None) is not None:
+                encoder = self.choice_engine.encoder
+                probs = self.head.run(None, {"champ": np.array([encoder.champ_to_idx[cid]]),
+                                             "role": np.array([ROLE_TO_INDEX[role]])})[0][0]
+                affinity = dict(zip(encoder.item_ids, probs.tolist(), strict=True))
+            items = []
+            for slot in (1, 2, 3, 4):
+                if sum(self.catalog.items[i].tier != "boot" for i in items) == 3:
+                    break
+                if not self.choice_engine.role_slot_item_counts.get((role, slot)):
+                    break
+                decision = self.choice_engine.recommend(cid, role, slot=slot, context=context, affinity=affinity)
+                option = next((o for o in decision["options"] if o["optionId"] not in items and
+                    (self.catalog.items[o["optionId"]].tier != "boot" or
+                     not any(self.catalog.items[i].tier == "boot" for i in items))), None)
+                if not option:
+                    break
+                decision["modelBest"] = option
+                decision["boot"] = self.catalog.items[option["optionId"]].tier == "boot"
+                for candidate in decision["options"]:
+                    candidate["isModelBest"] = candidate is option
+                decisions.append(decision)
+                items.append(option["optionId"])
+            if items:
+                choice = decisions[0]["modelBest"]
+                best["items"] = best["buildPath"] = items
+                reasons["items"] = reasons["buildPath"] = "Estimated from pre-purchase states and kit affinity."
+                if paths and not popular:
+                    popular = {"buildPath": list(Counter(p.items for p in paths).most_common(1)[0][0])}
+                    popular["items"] = popular["buildPath"]
+                    original.update(popular)
 
-        # Apply player pins cleanly.
         pins = d.get("pinnedChoices", {})
         for field, value in pins.items():
             best[field] = list(value)
@@ -605,7 +670,14 @@ class LiveChoicesAdapter:
             best["buildPath"] = list(best["items"])
             reasons["buildPath"] = "Follows the pinned items."
 
-        # Exercise tools/soloq/choices/build_paths.py when buildPath differs from original!
+        if "runes" in pins or "statShards" in pins:
+            decoded_runes = None
+        shard_labels = [STAT_SHARD_NAMES.get(int(s), str(s)) for s in best["statShards"] if isinstance(s, int)]
+        kit_compat = {}
+        if cid in self.catalog.champions:
+            kit_compat = {str(i): round(kit_compatibility_prior(self.catalog.champions[cid], self.catalog.items[i]), 4)
+                          for i in best["items"] if i in self.catalog.items}
+        path_comparison = None
         fork_slot: int | None = None
         if (
             all(isinstance(x, int) for x in original["buildPath"])
@@ -615,6 +687,16 @@ class LiveChoicesAdapter:
             and best["buildPath"]
         ):
             fork_slot = first_differing_slot(original["buildPath"], best["buildPath"])
+            if paths and fork_slot < min(len(original["buildPath"]), len(best["buildPath"])):
+                path_comparison = self.path_evaluator.compare(paths, original["buildPath"], best["buildPath"],
+                    {i: item.name for i, item in self.catalog.items.items()})
+                if not path_comparison["effectiveN"]:
+                    path_comparison = None
+
+        if "items" in pins or "buildPath" in pins:
+            choice = None
+            decisions = []
+        tier = choice["confidenceTier"].lower() if choice else "descriptive"
 
         analogs = self._kit_analogs(cid, role) if cid is not None else [
             x for x in DEFAULT_ROSTER[role].values() if _kit_family(x, role) == family and _key(x) != _key(c)
@@ -627,12 +709,17 @@ class LiveChoicesAdapter:
             "modelBest": best,
             "source": "live-model",
             "adapter": "tools.soloq.choices+runes",
-            "recommendationSupported": False,
-            "games": observed["games"] if observed else 0,
-            "effectiveN": 0,
-            "ci90": None,
-            "adjustedPp": None,
-            "confidenceTier": "descriptive",
+            "recommendationSupported": tier in ("lean", "strong"),
+            "games": observed["games"] if observed else len(paths),
+            "effectiveN": choice["effectiveN"] if choice else 0,
+            "ci90": choice["ci90"] if choice else None,
+            "adjustedPp": choice["adjustedPp"] if choice else None,
+            "confidenceTier": tier,
+            "decisions": decisions,
+            **({"pathComparison": path_comparison} if path_comparison else {}),
+            "trained": trained,
+            "trainingRegions": self.regions,
+            "shopComparisons": self.visits.get((cid, role), []) if trained else [],
             "analogChampions": analogs,
             "transfer": {
                 "validated": False,
@@ -644,7 +731,8 @@ class LiveChoicesAdapter:
             "runeAnalysis": {
                 "decoded": decoded_runes,
                 "shardNames": shard_labels,
-                "treatment": rune_summary["treatment"],
+                "treatment": "page",
+                "estimate": rune_summary,
             },
             "buildPathForkSlot": fork_slot,
             "changedChoices": [
@@ -726,10 +814,19 @@ def _normalize_archive_for_rating(d: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _extract_timeline_states(d: dict[str, Any]) -> tuple[list[int], np.ndarray, np.ndarray, list[TimelineState], list[dict[str, Any]]]:
+COMBAT_FIELDS = {
+    "attackDamage": "attack_damage", "abilityPower": "ability_power", "armor": "armor",
+    "magicResist": "magic_resist", "abilityHaste": "ability_haste", "attackSpeed": "attack_speed",
+    "crit": "crit", "armorPen": "armor_pen", "armorPenPercent": "armor_pen_pct", "magicPen": "magic_pen",
+    "magicPenPercent": "magic_pen_pct", "lifesteal": "lifesteal", "omnivamp": "omnivamp",
+    "movementSpeed": "movement_speed", "power": "power", "powerMax": "power_max",
+}
+
+
+def _extract_timeline_states(d: dict[str, Any], lobby=None) -> tuple[list[int], np.ndarray, np.ndarray, list[TimelineState], list[dict[str, Any]]]:
     """Build strictly causal chronological TimelineStates + purchase list from Riot match + timeline."""
     norm = _normalize_archive_for_rating(d)
-    players = sorted(norm["match"]["info"]["participants"], key=lambda p: p["participantId"])
+    players = sorted(norm["match"]["info"]["participants"], key=lambda p: (p["teamId"], SOLOQ_ROLES.index(p["teamPosition"])))
     frames = norm["timeline"]["info"]["frames"]
     team_of = {p["participantId"]: p["teamId"] for p in players}
 
@@ -749,6 +846,13 @@ def _extract_timeline_states(d: dict[str, Any]) -> tuple[list[int], np.ndarray, 
     hist_arr = np.asarray(hist_rows, dtype=np.float64)
     seen_arr = np.asarray(seen_mask, dtype=bool)
 
+    puuids = [p.get("puuid") for p in ordered_meta]
+    lobby = lobby or {}
+    mmr = np.array([lobby.get(pid, 0.) for pid in puuids])
+    ranked = np.array([pid in lobby for pid in puuids])
+    if d.get("lobbyRanks") and all(puuids):
+        mmr, ranked = extract_causal_lobby_ranks(d["lobbyRanks"], puuids, norm["match"]["info"]["gameCreation"])
+
     bo = TeamObjectives()
     ro = TeamObjectives()
     kills = Counter()
@@ -758,12 +862,31 @@ def _extract_timeline_states(d: dict[str, Any]) -> tuple[list[int], np.ndarray, 
     purchases: list[dict[str, Any]] = []
     states: list[TimelineState] = []
 
-    for i, frame in enumerate(frames):
+    wards, control, cleared, last_death = Counter(), Counter(), Counter(), {}
+    baron, elder = {}, {}
+    inhibitors = {100: {}, 200: {}}
+    for frame in frames:
         ts = int(frame["timestamp"])
         minute = round(ts / 60_000.0, 3)
         for ev in frame.get("events", []):
             etype = ev["type"]
-            if etype == "ITEM_PURCHASED" and ev.get("participantId") in team_of and ev.get("itemId"):
+            when = ev.get("timestamp", ts)
+            if when > ts:
+                raise schema.Invalid("Event occurs after its frame")
+            if etype == "WARD_PLACED":
+                wards[ev.get("creatorId")] += 1
+                if ev.get("wardType") == "CONTROL_WARD":
+                    control[ev.get("creatorId")] += 1
+            elif etype == "WARD_KILL":
+                cleared[ev.get("killerId")] += 1
+            elif etype in ("ITEM_SOLD", "ITEM_DESTROYED", "ITEM_UNDO"):
+                items = inventory[ev.get("participantId")]
+                removed = ev.get("beforeId") if etype == "ITEM_UNDO" else ev.get("itemId")
+                if removed in items:
+                    items.remove(removed)
+                if etype == "ITEM_UNDO" and ev.get("afterId"):
+                    items.append(ev["afterId"])
+            elif etype == "ITEM_PURCHASED" and ev.get("participantId") in team_of and ev.get("itemId"):
                 pid = int(ev["participantId"])
                 iid = int(ev["itemId"])
                 inventory[pid].append(iid)
@@ -775,6 +898,7 @@ def _extract_timeline_states(d: dict[str, Any]) -> tuple[list[int], np.ndarray, 
                     kills[kid] += 1
                 if vid in team_of:
                     deaths[vid] += 1
+                    last_death[vid] = when
                 for aid in ev.get("assistingParticipantIds", []):
                     if aid in team_of:
                         assists[aid] += 1
@@ -783,25 +907,31 @@ def _extract_timeline_states(d: dict[str, Any]) -> tuple[list[int], np.ndarray, 
                 obj = bo if taker == 100 else (ro if taker == 200 else None)
                 if obj is not None:
                     mt = str(ev.get("monsterType") or "")
-                    if mt == "DRAGON":
+                    if mt == "DRAGON" and ev.get("monsterSubType") == "ELDER_DRAGON":
+                        elder[taker] = when + 150_000
+                    elif mt == "DRAGON":
                         obj.dragons += 1
                         if obj.dragons >= 4:
                             obj.soul = 1
                     elif mt == "BARON_NASHOR":
-                        obj.baron_buff_frac = 1.0
+                        baron[taker] = when + 180_000
                     elif mt == "RIFTHERALD":
                         obj.heralds += 1
-                    elif mt == "HORDE":
+                    elif mt in ("HORDE", "VOID_GRUB"):
                         obj.voidgrubs += 1
                     elif mt == "ATAKHAN":
                         obj.atakhan += 1
-            elif etype == "BUILDING_KILL":
+            elif etype in ("BUILDING_KILL", "TURRET_PLATE_DESTROYED"):
                 owner = ev.get("teamId")
                 taker = (300 - owner) if owner in (100, 200) else team_of.get(ev.get("killerId"))
                 obj = bo if taker == 100 else (ro if taker == 200 else None)
                 if obj is not None:
                     tt = str(ev.get("towerType") or "")
-                    if tt == "INNER_TURRET":
+                    if etype == "TURRET_PLATE_DESTROYED":
+                        obj.plates += 1
+                    elif ev.get("buildingType") == "INHIBITOR_BUILDING":
+                        inhibitors[taker][ev.get("laneType")] = when + 300_000
+                    elif tt == "INNER_TURRET":
                         obj.inner_turrets += 1
                     elif tt == "BASE_TURRET":
                         obj.base_turrets += 1
@@ -810,6 +940,11 @@ def _extract_timeline_states(d: dict[str, Any]) -> tuple[list[int], np.ndarray, 
                     else:
                         obj.outer_turrets += 1
 
+        for team, obj in ((100, bo), (200, ro)):
+            obj.baron_buff_frac = max(0, baron.get(team, 0) - ts) / 180_000
+            obj.elder_active = max(0, elder.get(team, 0) - ts) / 150_000
+            obj.inhibs_down_lanes = tuple(int(inhibitors[team].get(lane, 0) > ts)
+                                          for lane in ("TOP_LANE", "MID_LANE", "BOT_LANE"))
         pfs = frame.get("participantFrames", {})
         bp_states: list[PlayerState] = []
         rp_states: list[PlayerState] = []
@@ -833,8 +968,16 @@ def _extract_timeline_states(d: dict[str, Any]) -> tuple[list[int], np.ndarray, 
                 y=float(pos.get("y") or 0.0),
                 hp=float(cstats.get("health", 800.0)),
                 max_hp=float(cstats.get("healthMax", 800.0)),
+                wards_placed=wards[pid], wards_killed=cleared[pid], control_wards_placed=control[pid],
+                last_death_age_ms=ts - last_death[pid] if pid in last_death else 1e9,
                 items=list(inventory[pid]),
             )
+            for field, attr in COMBAT_FIELDS.items():
+                if cstats.get(field) is not None:
+                    setattr(ps, attr, float(cstats[field]))
+            damage = pf.get("damageStats") or {}
+            for kind in ("physical", "magic", "true"):
+                setattr(ps, kind + "_dmg_to_champs", float(damage.get(kind + "DamageDoneToChampions") or 0))
             if p["teamId"] == 100:
                 bp_states.append(ps)
             else:
@@ -863,7 +1006,7 @@ def _extract_timeline_states(d: dict[str, Any]) -> tuple[list[int], np.ndarray, 
                     inhibs_down_lanes=ro.inhibs_down_lanes,
                 ),
                 player_history=hist_arr,
-                history_observed=seen_arr,
+                history_observed=seen_arr, lobby_mmr=mmr, lobby_observed=ranked,
             )
         )
     return champs10, hist_arr, seen_arr, states, purchases
@@ -957,14 +1100,34 @@ class LiveWorldModelAdapter:
         )
         return round(float(new_score - old_score), 6)
 
+    def timeline_states(self, d, lobby=None):
+        result = _extract_timeline_states(d, lobby)
+        scores = {}
+        for state in result[3]:
+            for team, enemies in ((state.blue_players, state.red_players), (state.red_players, state.blue_players)):
+                magic = sum(_key(p.champion_id) in MAGIC for p in enemies) / len(enemies)
+                for player in team:
+                    for item in player.items:
+                        key = (player.champion_id, player.role, item, magic)
+                        if key not in scores:
+                            scores[key] = self._item_combat_score(*key, 1 - magic)
+                        player.item_combat_score += scores[key]
+        return result
+
     def predict(self, d: dict[str, Any]) -> dict[str, Any]:
-        champs10, hist_arr, seen_arr, states, _ = _extract_timeline_states(d)
+        champs10, hist_arr, seen_arr, states, _ = self.timeline_states(d)
         # All 3 strictly separate Win-Prob modes via CoachWorldModel:
         champ_est = self.model.predict_champions_only(champs10)
-        hist_est = self.model.predict_with_history(champs10, player_history=hist_arr, history_observed=seen_arr)
-        timeline_ests = self.model.predict_timeline_series(states)
-
-        timeline = [{"minute": st.minute, "winProbability": round(est.blue_win_prob, 6)} for st, est in zip(states, timeline_ests)]
+        hist_est = self.model.predict_with_history(champs10, player_history=hist_arr, history_observed=seen_arr,
+            lobby_mmr=states[0].lobby_mmr, lobby_observed=states[0].lobby_observed)
+        if getattr(self, "head", None) is not None:
+            extract = self.model.extract_timeline_features
+            features = np.stack([(extract(st) - extract(swap_timeline_state(st))) / 2 for st in states])
+            probabilities = self.head.run(None, {"contrast": features})[0]
+        else:
+            probabilities = [est.blue_win_prob for est in self.model.predict_timeline_series(states)]
+        timeline = [{"minute": st.minute, "winProbability": round(float(prob), 6)}
+                    for st, prob in zip(states, probabilities, strict=True)]
         champion_only = [{"minute": st.minute, "winProbability": round(champ_est.blue_win_prob, 6)} for st in states]
         pregame_hist = [{"minute": st.minute, "winProbability": round(hist_est.blue_win_prob, 6)} for st in states]
         return {
@@ -978,12 +1141,12 @@ class LiveWorldModelAdapter:
     def simulate(self, d: dict[str, Any], change: dict[str, Any]) -> dict[str, Any]:
         """Run CoachWorldModel.simulate_counterfactual directly for champion or item swaps."""
         norm = _normalize_archive_for_rating(d)
-        players = sorted(norm["match"]["info"]["participants"], key=lambda p: p["participantId"])
+        players = sorted(norm["match"]["info"]["participants"], key=lambda p: (p["teamId"], SOLOQ_ROLES.index(p["teamPosition"])))
         blue_ids = [p["participantId"] for p in players if p["teamId"] == 100]
         red_ids = [p["participantId"] for p in players if p["teamId"] == 200]
         ordered_pids = blue_ids + red_ids
         slot = ordered_pids.index(int(change["participantId"]))
-        champs10, hist_arr, seen_arr, states, purchases = _extract_timeline_states(d)
+        champs10, hist_arr, seen_arr, states, purchases = self.timeline_states(d)
 
         if "itemId" in change:
             new_item = int(change["itemId"])
@@ -1022,10 +1185,9 @@ class LiveWorldModelAdapter:
             )
         else:
             raw_champ = schema.champion(change)
-            new_cid = int(raw_champ) if isinstance(raw_champ, int) or str(raw_champ).isdigit() else next(
-                (int(k) for k, v in DEFAULT_NAMES.items() if v.casefold() == str(raw_champ).casefold()),
-                122,
-            )
+            new_cid = int(raw_champ) if str(raw_champ).isdigit() else self.catalog.champion_id_by_name.get(
+                str(raw_champ).casefold())
+            schema.check(new_cid is not None, "Unknown replacement champion")
             at_minute = float(change.get("minute", 0.0))
             cf = self.model.simulate_counterfactual(
                 states,
@@ -1036,7 +1198,8 @@ class LiveWorldModelAdapter:
             champs10[slot] = new_cid
 
         champ_est = self.model.predict_champions_only(champs10)
-        hist_est = self.model.predict_with_history(champs10, player_history=hist_arr, history_observed=seen_arr)
+        hist_est = self.model.predict_with_history(champs10, player_history=hist_arr, history_observed=seen_arr,
+            lobby_mmr=states[0].lobby_mmr, lobby_observed=states[0].lobby_observed)
         timeline = [{"minute": pt["minute"], "winProbability": round(pt["blue_win_prob"], 6)} for pt in cf["simulated_curve"]]
         champion_only = [{"minute": pt["minute"], "winProbability": round(champ_est.blue_win_prob, 6)} for pt in cf["simulated_curve"]]
         pregame_hist = [{"minute": pt["minute"], "winProbability": round(hist_est.blue_win_prob, 6)} for pt in cf["simulated_curve"]]
@@ -1073,12 +1236,18 @@ class LiveRatingAdapter:
             if m in valid_minute_set and m not in by_min:
                 by_min[m] = float(pt["winProbability"])
 
+        ranks = d.get("retainedRanks")
+        if ranks is None and d.get("lobbyRanks"):
+            info = norm["match"]["info"]
+            ids = [p.get("puuid") for p in sorted(info["participants"], key=lambda p: p["participantId"])]
+            mmr, observed = extract_causal_lobby_ranks(d["lobbyRanks"], ids, info["gameCreation"])
+            ranks = np.where(observed, mmr, np.nan)
         if len(by_min) >= 2:
             mins = sorted(by_min.keys())
             probs = [by_min[m] for m in mins]
-            rated = self.engine.rate_match(norm, minutes=mins, probabilities=probs)
+            rated = self.engine.rate_match(norm, minutes=mins, probabilities=probs, rank_mmr_by_slot=ranks)
         else:
-            rated = self.engine.rate_match(norm)
+            rated = self.engine.rate_match(norm, rank_mmr_by_slot=ranks)
 
         players_out = []
         for p in rated["players"]:
@@ -1096,9 +1265,11 @@ class LiveRatingAdapter:
                 "usedFallback": p["performance"]["used_fallback"],
             })
 
+        from tools.soloq.rating import rating_details
         gold_conv = rated["conversions"]["gold_lead_conversion"]
         return {
             "players": players_out,
+            **rating_details(rated, points),
             "dualRatings": rated["players"],
             "fallbackRate": rated["fallback_rate"],
             "sharedImpactConservation": rated["shared_impact_conservation"],
@@ -1125,16 +1296,15 @@ class LiveProDraftAdapter:
         self.state_space = ProStateSpaceEngine(StateSpaceConfig())
         self.style_engine = ProStyleMatchupEngine(StyleConfig())
         self.grader = ProDraftGrader(DraftModelConfig())
+        self.lineups = {}
         # Populate legal role universes & lightweight domain-calibrated priors so grade_draft works immediately.
         for soloq_role, group in DEFAULT_ROSTER.items():
             pro_role = SOLOQ_TO_PRO_ROLE[soloq_role]
             names = list(group.values())
             self.grader.role_champions[pro_role] = list(names)
-            for idx, cname in enumerate(names):
+            for cname in names:
                 self.grader.all_champions.add(cname)
                 self.grader.champion_primary_role[cname] = pro_role
-                # Small deterministic main-effect spread so alternative grading is informative.
-                self.grader.champ_role_effect[(cname, pro_role)] = round(0.06 - 0.02 * (idx % 5), 4)
         self.grader._fitted = True
 
     def _canonical_champion(self, raw: Any) -> str:
@@ -1170,6 +1340,14 @@ class LiveProDraftAdapter:
             shock_std=0.0,
             temperature=1.0,
         )
+        if blue_name in self.lineups and red_name in self.lineups:
+            league_b, roster_b = self.lineups[blue_name]
+            league_r, roster_r = self.lineups[red_name]
+            pre_prob_blue = self.state_space.predict_matchup(
+                blue_name, red_name, blue_home_league=league_b, red_home_league=league_r,
+                blue_players=roster_b, red_players=roster_r, patch=d["patch"],
+                first_pick_side=d.get("firstPickSide", "blue"),
+            )["prob_blue"]
         pre_prob_blue = round(float(pre_prob_blue), 6)
 
         # Style matchup check via ProStyleMatchupEngine.
@@ -1177,109 +1355,71 @@ class LiveProDraftAdapter:
 
         # Build ProDraftRecord + GameRecord-compatible SimpleNamespace for ProDraftGrader.grade_draft!
         fearless = frozenset(self._canonical_champion(x) for x in d["fearlessRestricted"])
-        blue_bans = tuple(self._canonical_champion(x["champion"]) for x in d["bans"] if x["side"] == "blue")
-        red_bans = tuple(self._canonical_champion(x["champion"]) for x in d["bans"] if x["side"] == "red")
-        blue_picks_raw = [x for x in d["picks"] if x["side"] == "blue"]
-        red_picks_raw = [x for x in d["picks"] if x["side"] == "red"]
+        first = d["firstPickSide"]
+        schedule = _draft_turn_schedule(first)
+        turns = []
+        for field, action in (("bans", "ban"), ("picks", "pick")):
+            for side in schema.SIDES:
+                rows = sorted((r for r in d[field] if r["side"] == side), key=lambda r: r.get("turn", 100))
+                schema.check(len(rows) <= 5, "Too many turns for one side")
+                for slot, row in enumerate(rows):
+                    position = next(i for i, t in enumerate(schedule) if t[1:] == (action, side, slot))
+                    turns.append((row.get("turn", position+1), schedule[position], row))
+        turns.sort(key=lambda t: t[0])
+        schema.check(len({t[0] for t in turns}) == len(turns), "Duplicate draft turn")
 
-        def _role_picks(picks: list[dict[str, Any]]) -> tuple[str, ...]:
-            by_role = [""] * 5
-            unassigned: list[str] = []
-            for row in picks:
-                cname = self._canonical_champion(row["champion"])
-                r = row.get("role")
-                if r in SOLOQ_ROLES:
-                    idx = SOLOQ_ROLES.index(r)
-                    if not by_role[idx]:
-                        by_role[idx] = cname
-                        continue
-                unassigned.append(cname)
-            for cname in unassigned:
-                for i in range(5):
-                    if not by_role[i]:
-                        by_role[i] = cname
-                        break
-            return tuple(by_role)
+        by_role = {side: [""] * 5 for side in schema.SIDES}
+        actions = defaultdict(list)
+        used = {c.casefold() for c in fearless}
+        prefixes = []
+        for _, (_, action, side, _), row in turns:
+            champ = self._canonical_champion(row["champion"])
+            schema.check(champ.casefold() not in used, "Duplicate or restricted champion")
+            used.add(champ.casefold())
+            actions[action, side].append(champ)
+            if action == "pick":
+                slots = by_role[side]
+                role = SOLOQ_TO_PRO_ROLE.get(row.get("role"), self.grader.champion_primary_role.get(champ))
+                idx = PRO_ROLES.index(role) if role in PRO_ROLES else slots.index("")
+                if slots[idx]:
+                    idx = slots.index("")
+                slots[idx] = champ
+            prefixes.append((tuple(by_role["blue"]), tuple(by_role["red"])))
 
-        # Register any unseen request champions cleanly into grader universe without mutating base priors.
-        for row in d["bans"] + d["picks"]:
-            cname = self._canonical_champion(row["champion"])
-            self.grader.all_champions.add(cname)
-            if cname not in self.grader.champion_primary_role:
-                pro_role = SOLOQ_TO_PRO_ROLE.get(row.get("role", ""), "Mid")
-                self.grader.champion_primary_role[cname] = pro_role
-                if cname not in self.grader.role_champions[pro_role]:
-                    self.grader.role_champions[pro_role].append(cname)
+        draft = ProDraftRecord(first, tuple(actions["ban","blue"]), tuple(actions["ban","red"]),
+            tuple(actions["pick","blue"]), tuple(actions["pick","red"]), tuple(by_role["blue"]), tuple(by_role["red"]))
+        def players(team):
+            roster = {role: pid for pid, role in self.lineups.get(team, ("", []))[1]}
+            return tuple(SimpleNamespace(role=r, player_id=roster.get(r, "")) for r in PRO_ROLES)
 
-        draft_rec = ProDraftRecord(
-            first_pick_side="blue",
-            blue_bans=blue_bans,
-            red_bans=red_bans,
-            blue_pick_order=tuple(self._canonical_champion(x["champion"]) for x in blue_picks_raw),
-            red_pick_order=tuple(self._canonical_champion(x["champion"]) for x in red_picks_raw),
-            blue_role_picks=_role_picks(blue_picks_raw),
-            red_role_picks=_role_picks(red_picks_raw),
-        )
-        game = SimpleNamespace(
-            game_id=str(d.get("gameId", "draft")),
-            draft=draft_rec,
-            patch=str(d["patch"]),
-            blue_players=(),
-            red_players=(),
-            prior_series_champions=fearless,
-        )
-        ev = self.grader.grade_draft(game, pre_prob_blue)
-
-        # Map ProDraftGrader turn grades onto the exact request turns with monotonic running blueWinProbability.
-        turn_lookup = {(t.action, t.side, t.champion.casefold()): t for t in ev.turns}
-        req_turns = [(kind[:-1], row) for kind in ("bans", "picks") for row in d[kind]]
-        req_turns.sort(key=lambda pair: pair[1].get("turn", 100))
-
-        pre_z = float(pro_logit(pre_prob_blue))
-        post_z = float(pro_logit(ev.post_draft_prob_blue))
-        total_dz = post_z - pre_z
-        raw_weights = []
-        matched = []
-        for action, row in req_turns:
-            cname = self._canonical_champion(row["champion"])
-            t = turn_lookup.get((action, row["side"], cname.casefold()))
-            matched.append((action, row, cname, t))
-            sign = 1.0 if row["side"] == "blue" else -1.0
-            score = (t.action_score if t is not None else 0.0) * (1.0 if action == "pick" else 0.25)
-            raw_weights.append(sign * score)
-
-        # Distribute draft logit shift across turns so final turn blueWinProbability == postDraftWinProbability.
-        n_turns = len(matched)
-        sum_w = sum(raw_weights)
-        if n_turns > 0:
-            if abs(sum_w) > 1e-9:
-                step_dz = [total_dz * (w / sum_w) for w in raw_weights]
-            else:
-                step_dz = [total_dz / n_turns] * n_turns
-        else:
-            step_dz = []
-
+        game = SimpleNamespace(game_id=str(d.get("gameId", "draft")), draft=draft, patch=d["patch"],
+            blue_players=players(blue_name), red_players=players(red_name), prior_series_champions=fearless)
+        grader = self.grader
+        transfers = {}
+        if d.get("_transfer"):
+            from copy import copy
+            grader = copy(self.grader)
+            for role in PRO_ROLES:
+                for champ in self.grader.all_champions.union(*actions.values()):
+                    value = d["_transfer"].get((champ.lower(), role))
+                    if value is not None and (champ, role) not in self.grader.champ_role_effect:
+                        transfers[champ, role] = value
+            grader.champ_role_effect = {**self.grader.champ_role_effect, **transfers}
+        ev = grader.grade_draft(game, pre_prob_blue, turn_schedule=[t[1] for t in turns])
         grades_out = []
-        running_z = pre_z
-        for idx, ((action, row, cname, t), dz) in enumerate(zip(matched, step_dz), start=1):
-            before_p = float(pro_sigmoid(running_z))
-            running_z = post_z if idx == n_turns else (running_z + dz)
-            after_p = float(ev.post_draft_prob_blue) if idx == n_turns else float(pro_sigmoid(running_z))
-            alt = None
-            if t is not None and t.best_alternative and t.best_alternative.casefold() != cname.casefold():
-                alt = t.best_alternative
+        before = pre_prob_blue
+        for (number, _, row), grade, (blue, red) in zip(turns, ev.turns, prefixes, strict=True):
+            draft.blue_role_picks, draft.red_role_picks = blue, red
+            after, _, _ = grader.predict_post_draft(game, pre_prob_blue)
+            alt = grade.best_alternative
             grades_out.append({
-                "turn": idx,
-                "side": row["side"],
-                "action": action,
-                "champion": row["champion"],
-                "grade": t.grade if t is not None else "B",
-                "alternative": alt,
-                "regretWp": round(float(t.regret_wp), 6) if t is not None else 0.0,
-                "legalPoolSize": int(t.legal_pool_size) if t is not None else len(self.grader.all_champions - fearless),
-                "deltaPp": round(100.0 * (after_p - before_p), 4),
-                "blueWinProbability": round(after_p, 6),
+                "turn": number, "side": grade.side, "action": grade.action, "champion": row["champion"],
+                "transferred": any((champ, role) in transfers for role, champ in zip(PRO_ROLES, blue if grade.side == "blue" else red) if champ == grade.champion),
+                "grade": grade.grade, "alternative": alt if alt != grade.champion else None,
+                "regretWp": round(float(grade.regret_wp), 6), "legalPoolSize": grade.legal_pool_size,
+                "deltaPp": round(100 * (after-before), 4), "blueWinProbability": round(after, 6),
             })
+            before = after
 
         return {
             "preDraftWinProbability": round(float(ev.pre_draft_prob_blue), 6),

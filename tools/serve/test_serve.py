@@ -90,6 +90,16 @@ class HttpTests(unittest.TestCase):
                 self.assertTrue(result["error"]["message"])
             return result
 
+    def test_lookup_prefers_cross_region_timeline_over_match_only_copy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tower = root / "derived/soloq/tower-copy/riot-archive-euw1"
+            tower.mkdir(parents=True)
+            record = fixture()
+            (root / "KR_123.json").write_text(json.dumps({"match": record["match"]}))
+            (tower / "KR_123.json").write_text(json.dumps(record))
+            self.assertEqual(s.find_match(root, "KR_123"), record)
+
     def test_health(self):
         health = self.call(s.HEALTH)
         self.assertEqual(health["capabilities"], list(s.ROUTES))
@@ -112,7 +122,7 @@ class HttpTests(unittest.TestCase):
         draft = self.call(s.DRAFT, board())
         self.assertEqual(draft["bestPoolPick"]["champion"], 98)
         self.assertTrue(draft["bestOverallBan"])
-        self.assertTrue(draft["bestLaneBan"])
+        self.assertIsNone(draft["bestLaneBan"])
         self.assertEqual(draft["blindPickRisk"], 0)
         self.assertEqual(draft["ranking"][0], draft["bestOverallPick"])
         self.assertTrue(draft["postLockPreview"]["modelBest"]["runes"])
@@ -126,6 +136,7 @@ class HttpTests(unittest.TestCase):
         self.assertFalse(any(api.key(r["champion"]) in ("garen", "jax") for r in draft["ranking"]))
         plain = self.call(s.DRAFT, {"role": "mid", "side": "blue", "pool": ["Lux"], "bans": ["Ahri"]})
         self.assertEqual(plain["source"], "live-model")
+        self.assertTrue(plain["bestLaneBan"])
         self.assertTrue(plain["blindPickDetails"]["is_blind_pick"])
         self.assertGreater(plain["blindPickRisk"], 0)
         self.assertIn("pickOrderSwapEv", plain)
@@ -318,3 +329,125 @@ class PublicationTests(unittest.TestCase):
             for bad in (raw, raw / "output", publisher.RETAINED / "output"):
                 with self.assertRaises(ValueError):
                     publisher.publish(raw, bad, 1)
+
+
+class InferenceEvidenceTests(unittest.TestCase):
+    def test_timeline_preserves_combat_events_and_expires_buffs(self):
+        record = fixture()
+        frames = record["timeline"]["info"]["frames"]
+        frames[1]["participantFrames"]["1"].update(championStats={"attackSpeed": 144, "power": 205},
+            damageStats={"trueDamageDoneToChampions": 612})
+        frames[1]["events"] = [
+            {"type": "WARD_PLACED", "creatorId": 1, "wardType": "CONTROL_WARD"},
+            {"type": "CHAMPION_KILL", "victimId": 1, "killerId": 6},
+            {"type": "ELITE_MONSTER_KILL", "killerId": 2, "monsterType": "BARON_NASHOR"},
+            {"type": "BUILDING_KILL", "teamId": 200, "buildingType": "INHIBITOR_BUILDING", "laneType": "MID_LANE"},
+        ]
+        frames[4]["events"] = [{"type": "ITEM_UNDO", "participantId": 1, "beforeId": 3047, "afterId": 1001}]
+        states = api.live_adapters._extract_timeline_states(record)[3]
+        player = states[1].blue_players[0]
+        self.assertEqual((player.attack_speed, player.power, player.true_dmg_to_champs), (144, 205, 612))
+        self.assertEqual((player.control_wards_placed, player.last_death_age_ms), (1, 0))
+        self.assertEqual(states[0].blue_objectives.baron_buff_frac, 0)
+        self.assertEqual(states[1].blue_objectives.baron_buff_frac, 1)
+        self.assertEqual(states[4].blue_objectives.baron_buff_frac, 0)
+        self.assertEqual(states[1].blue_objectives.inhibs_down_lanes, (0, 1, 0))
+        self.assertEqual(states[6].blue_objectives.inhibs_down, 0)
+        self.assertEqual(states[3].blue_players[0].items, [3047])
+        self.assertEqual(states[4].blue_players[0].items, [1001])
+
+    def test_pro_scenarios_use_fitted_lineups_and_conserve_places(self):
+        from tools.serve.train import write_checkpoint
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            teams = [f"Team {i}" for i in range(16)]
+            swiss = dict(format="swiss", teams=teams, patch="16.21", samples=100, seed=3)
+            with self.assertRaises(s.Invalid) as unavailable:
+                api.Service(root, root).run(s.SIMULATE, swiss)
+            self.assertEqual(unavailable.exception.status, 503)
+            model = api.live_adapters.LiveProDraftAdapter()
+            model.lineups = {team: ("LCK", ()) for team in teams}
+            meta = write_checkpoint(root, "pro_draft_grader", model, 30, "2025-01-01")
+            (root/"inference.json").write_text(json.dumps({"pro_draft_grader":meta}))
+            svc = api.Service(root, root)
+            result = svc.run(s.SIMULATE, swiss)
+            self.assertEqual(result, svc.run(s.SIMULATE, swiss))
+            self.assertAlmostEqual(sum(result["qualification"].values()), 8)
+            a, b = teams[:2]
+            league = dict(format="league", teams=[a, b], patch="16.21", slots=1, fixtures=[dict(a=a,b=b)])
+            result = svc.run(s.SIMULATE, league)
+            self.assertAlmostEqual(sum(result["qualification"].values()), 1)
+            self.assertEqual(result["fixtures"][0]["qualificationDeltaIfAWins"], {a:1, b:-1})
+            with self.assertRaises(s.Invalid):
+                svc.run(s.SIMULATE, dict(league, teams=[a, "Unknown"]))
+
+    def test_checkpoint_round_trip_and_draft_prefix(self):
+        from tools.serve.train import write_checkpoint
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            model = api.live_adapters.LiveProDraftAdapter()
+            model.grader.champ_role_effect.update({("Shen","Top"): .15, ("Lux","Mid"): .22})
+            meta = write_checkpoint(root, "pro_draft_grader", model, 30, "2025-01-01")
+            (root/"inference.json").write_text(json.dumps({"pro_draft_grader":meta}))
+            svc = api.Service(root, root)
+            self.assertTrue(svc.health()["models"]["pro_draft_grader"]["checkpoint"])
+            self.assertFalse(svc.health()["models"]["draft"]["checkpoint"])
+            request = dict(blueTeam="A", redTeam="B", patch="16.21", firstPickSide="red",
+                picks=[dict(side="red", role="TOP", champion="Shen", turn=1)])
+            prefix = svc.run(s.PRO, request.copy())
+            extended = svc.run(s.PRO, dict(request, picks=request["picks"] + [
+                dict(side="blue", role="MIDDLE", champion="Lux", turn=2)]))
+            self.assertEqual(prefix["draftGrades"][0], extended["draftGrades"][0])
+            self.assertNotEqual(prefix["postDraftWinProbability"], extended["postDraftWinProbability"])
+            with self.assertRaises(FileNotFoundError):
+                missing = root / "missing"
+                missing.mkdir()
+                (missing/"inference.json").write_bytes((root/"inference.json").read_bytes())
+                api.Service(root, missing)
+
+    def test_strict_ranks_and_inventory_are_shared_by_scoring_and_simulation(self):
+        record = fixture()
+        now = 1790000000000
+        record["match"]["info"]["gameCreation"] = now
+        record["lobbyRanks"] = [dict(puuid=f"private-{i}", asOfMs=now + i - 1, entry={"tier":"MASTER"})
+                                for i in range(3)]
+        data = s.validate(s.REVIEW, record, Path("."))
+        adapter = api.live_adapters.LiveWorldModelAdapter()
+        states = adapter.timeline_states(data)[3]
+        self.assertEqual(states[0].lobby_observed.tolist(), [True] + [False] * 9)
+        self.assertEqual(states[2].blue_players[0].item_combat_score, 0)
+        self.assertGreater(states[3].blue_players[0].item_combat_score, 0)
+        change = {"participantId":1, "minute":3, "itemId":3047}
+        self.assertEqual(adapter.predict(data)["timeline"], adapter.simulate(data, change)["timeline"])
+
+    def test_role_posteriors_respect_overrides(self):
+        with tempfile.TemporaryDirectory() as temp:
+            service = api.Service(temp, temp)
+            result = service.run(s.DRAFT, board())["roleInference"][0]
+            self.assertEqual(result["assignedRole"], "TOP")
+            self.assertEqual(result["probabilities"]["TOP"], 1.)
+            draft = board()
+            draft["blue"][0]["roleOverride"] = None
+            inferred = service.run(s.DRAFT, draft)["roleInference"][0]
+            self.assertAlmostEqual(sum(inferred["probabilities"].values()), 1.)
+            self.assertGreater(inferred["probabilities"]["TOP"], .2)
+
+    def test_wait_requires_a_comparable_fountain_visit(self):
+        from tools.soloq.choices.shop import shop_visits, summarize_visits
+        record = fixture()
+        frames = record["timeline"]["info"]["frames"]
+        frames[2]["participantFrames"]["1"].update(currentGold=1250, position={"x":400, "y":400})
+        frames[3]["events"][0]["timestamp"] = 121000
+        adapter = api.live_adapters.LiveWorldModelAdapter()
+        players = record["match"]["info"]["participants"]
+        def observations():
+            return list(shop_visits(record, players, adapter.timeline_states(record)[3], adapter.catalog))
+        buy = observations()
+        self.assertEqual(len(buy), 1)
+        self.assertFalse(summarize_visits(buy, adapter.catalog))
+        frames[3]["events"] = []
+        wait = observations()
+        row = summarize_visits(buy + wait, adapter.catalog)[98, "TOP"][0]
+        self.assertEqual((row["itemId"], row["buy"]["games"], row["wait"]["games"]), (3047, 1, 1))
+        frames[2]["participantFrames"]["1"]["position"] = {"x":5000,"y":5000}
+        self.assertEqual(observations(), [])

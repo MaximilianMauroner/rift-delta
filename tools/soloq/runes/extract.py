@@ -264,7 +264,7 @@ def attach_past_histories(matches: list[tuple[int, int, str, list[dict]]]) -> li
     pending: list[tuple[int, str, list[dict]]] = []
     all_rows: list[dict] = []
     for start, end, match_id, rows in sorted(matches, key=lambda item: (item[0], item[2])):
-        while pending and pending[0][0] <= start:
+        while pending and pending[0][0] < start:
             _, _, past = heapq.heappop(pending)
             for row in past:
                 h = histories[row['player']]

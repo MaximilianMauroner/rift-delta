@@ -622,13 +622,13 @@ def _resolve_paths(paths: str | Path | Iterable[str | Path] | None) -> list[Path
     if isinstance(paths, (str, Path)):
         p = Path(paths)
         if p.is_dir():
-            return sorted(p.glob("*.csv"))
+            return sorted(p.glob("*.csv")) or sorted(p.glob("*.parquet"))
         return [p]
     resolved: list[Path] = []
     for item in paths:
         p = Path(item)
         if p.is_dir():
-            resolved.extend(sorted(p.glob("*.csv")))
+            resolved.extend(_resolve_paths(p))
         else:
             resolved.append(p)
     return resolved
@@ -832,6 +832,19 @@ def _reconstruct_series(games: list[GameRecord]) -> list[SeriesRecord]:
     return series_list
 
 
+def _source_rows(path: Path):
+    if path.suffix == ".parquet":
+        import pyarrow.parquet as pq
+
+        with pq.ParquetFile(path) as source:
+            yield source.schema_arrow.names
+            for batch in source.iter_batches(batch_size=4096):
+                yield from zip(*(column.to_pylist() for column in batch.columns))
+    else:
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            yield from csv.reader(handle)
+
+
 def load_pro_lake(
     paths: str | Path | Iterable[str | Path] | None = None,
     *,
@@ -839,7 +852,7 @@ def load_pro_lake(
     start_date: str | None = None,
     end_date: str | None = None,
 ) -> ProLake:
-    """Load Oracle's Elixir CSVs into a strictly chronological, multi-tier ProLake."""
+    """Load Oracle's Elixir CSVs or Parquet snapshots into a strictly chronological, multi-tier ProLake."""
     csv_paths = _resolve_paths(paths)
     league_filter = set(leagues) if leagues is not None else None
 
@@ -849,34 +862,33 @@ def load_pro_lake(
 
     for path in csv_paths:
         file_games: dict[str, list[list[str]]] = {}
-        with open(path, "r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.reader(handle)
-            try:
-                header = next(reader)
-            except StopIteration:
+        reader = _source_rows(path)
+        try:
+            header = next(reader)
+        except StopIteration:
+            continue
+        col = {name.strip().lower(): i for i, name in enumerate(header)}
+        gid_idx = col.get("gameid")
+        if gid_idx is None:
+            continue
+        league_idx = col.get("league")
+        date_idx = col.get("date")
+        for row in reader:
+            if gid_idx >= len(row):
                 continue
-            col = {name.strip().lower(): i for i, name in enumerate(header)}
-            gid_idx = col.get("gameid")
-            if gid_idx is None:
+            gid = row[gid_idx].strip()
+            if not gid or gid in seen_game_ids:
                 continue
-            league_idx = col.get("league")
-            date_idx = col.get("date")
-            for row in reader:
-                if gid_idx >= len(row):
+            if league_filter is not None and league_idx is not None and league_idx < len(row):
+                if row[league_idx].strip() not in league_filter:
                     continue
-                gid = row[gid_idx].strip()
-                if not gid or gid in seen_game_ids:
+            if (start_date is not None or end_date is not None) and date_idx is not None and date_idx < len(row):
+                d_str = row[date_idx].strip()[:10]
+                if start_date is not None and d_str < start_date:
                     continue
-                if league_filter is not None and league_idx is not None and league_idx < len(row):
-                    if row[league_idx].strip() not in league_filter:
-                        continue
-                if (start_date is not None or end_date is not None) and date_idx is not None and date_idx < len(row):
-                    d_str = row[date_idx].strip()[:10]
-                    if start_date is not None and d_str < start_date:
-                        continue
-                    if end_date is not None and d_str > end_date:
-                        continue
-                file_games.setdefault(gid, []).append(row)
+                if end_date is not None and d_str > end_date:
+                    continue
+            file_games.setdefault(gid, []).append(row)
         for gid, rows in file_games.items():
             seen_game_ids.add(gid)
             raw_games[gid] = (col, rows)

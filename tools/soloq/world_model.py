@@ -340,18 +340,20 @@ def _fit_ridge_logistic(
     y: np.ndarray,
     l2: float = 1.0,
     max_iter: int = 35,
+    sample_weight: np.ndarray | None = None,
 ) -> np.ndarray:
     """Pure-NumPy Newton-IRLS L2-regularized logistic regression (no intercept bias for antisymmetry)."""
     X = np.asarray(X, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
     n, d = X.shape
     w = np.zeros(d, dtype=np.float64)
+    weights = 1.0 if sample_weight is None else sample_weight / np.mean(sample_weight)
     reg = float(l2) * np.eye(d, dtype=np.float64)
     for _ in range(max_iter):
         z = np.clip(X @ w, -30.0, 30.0)
         p = 1.0 / (1.0 + np.exp(-z))
-        grad = X.T @ (p - y) + float(l2) * w
-        curv = np.maximum(p * (1.0 - p), 1e-6)
+        grad = X.T @ (weights * (p - y)) + float(l2) * w
+        curv = weights * np.maximum(p * (1.0 - p), 1e-6)
         hess = (X.T * curv) @ X + reg
         try:
             step = np.linalg.solve(hess, grad)

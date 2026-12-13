@@ -13,7 +13,10 @@ import { client, percent, signed, useCoach } from './useCoach'
 export function DraftRoute() {
   const [profile] = useState(() => profilePool())
   const [saved, setSaved] = useState(true)
-  const [board, setBoard] = useState(() => emptyBoard(profile.pool))
+  function freshBoard(pool: DraftBoardState['pool']) {
+    return { ...emptyBoard(pool), personalMatches: pool.length ? profile.personalMatches : undefined }
+  }
+  const [board, setBoard] = useState<DraftBoardState>(() => freshBoard(profile.pool))
   const response = useCoach(board, client.recommend)
   const result = response?.result
   function update(patch: Partial<DraftBoardState>) {
@@ -23,7 +26,7 @@ export function DraftRoute() {
     const pool = board.pool.some(p => p.championId === championId)
       ? board.pool.filter(p => p.championId !== championId) : [...board.pool, profile.entry(championId)]
     setSaved(profile.save(pool))
-    update({ pool })
+    update({ pool, personalMatches: pool.length ? profile.personalMatches : undefined })
   }
   function lock(championId: number) {
     const champ = championById.get(championId)
@@ -33,7 +36,7 @@ export function DraftRoute() {
   return <CoachPage title="Draft adviser">
     <div className="draft-layout">
       <Panel className="coach-block">
-        <PanelHeader title="Draft board" actions={<Button variant="ghost" onClick={() => setBoard(emptyBoard(board.pool))}>Reset board</Button>} />
+        <PanelHeader title="Draft board" actions={<Button variant="ghost" onClick={() => setBoard(freshBoard(board.pool))}>Reset board</Button>} />
         <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>

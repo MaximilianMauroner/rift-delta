@@ -279,6 +279,7 @@ class ProStateSpaceEngine:
         self.teams: dict[str, GaussianState] = {}
         self.players: dict[tuple[str, str], GaussianState] = {}
         self.side_affinity: dict[str, GaussianState] = {}
+        self.latest_lineups = {}
         self.team_last_roster: dict[str, frozenset[str]] = {}
         self.patch_side_wins: dict[str, list[float]] = {}  # [blue_wins, total_games]
         self.patch_fp_wins: dict[str, list[float]] = {}    # [fp_wins, total_games]
@@ -708,6 +709,8 @@ class ProStateSpaceEngine:
         apply(b_aff, cfg.side_affinity_scale)
         apply(r_aff, cfg.side_affinity_scale)
 
+        self.latest_lineups[game.blue_team] = (game.blue_home_league, b_players)
+        self.latest_lineups[game.red_team] = (game.red_home_league, r_players)
         # Record rosters for turnover tracking.
         b_ids = frozenset(pid for pid, _ in b_players if pid)
         r_ids = frozenset(pid for pid, _ in r_players if pid)
@@ -810,13 +813,19 @@ class ProStateSpaceEngine:
         for team, t_st in self.teams.items():
             if t_st.games < 5:
                 continue
+            league, roster = self.latest_lineups[team]
+            mu, _, alpha, _, players, _, _ = self._lineup_components(team, league, roster, math.nan, "", "")
             rows.append({
                 "team": team,
+                "league": league,
+                "strength": round(mu + alpha + players, 4),
+                "league_strength": round(mu, 4),
+                "roster_strength": round(players, 4),
                 "team_residual": round(t_st.mean, 4),
                 "team_var": round(t_st.var, 4),
                 "games": t_st.games,
             })
-        rows.sort(key=lambda r: float(r["team_residual"]), reverse=True)
+        rows.sort(key=lambda r: float(r["strength"]), reverse=True)
         return rows[:top_n]
 
 

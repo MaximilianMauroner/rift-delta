@@ -73,3 +73,40 @@ test('Strength uses the selected dataset and never substitutes even curves in an
   assert.equal(inBand(data.entries, undefined, 'behind'), undefined)
   assert.equal(await loadStrength(new AbortController().signal, { ...dataset, patch: '16.23' }), undefined)
 })
+
+test('build evidence separates boots and compares the proposed path against the common path', () => {
+  const evidence = { ci90: [-1, 3], adjustedPp: 1, effectiveN: 120, confidenceTier: 'Lean' }
+  const picks = readRecommendations({ modelBest: {}, decisions: [
+    { slot: 1, boot: true, modelBest: { ...evidence, optionName: 'Mercury' } },
+    { slot: 2, modelBest: { ...evidence, optionName: 'Sunfire' } },
+    { slot: 3, modelBest: { ...evidence, optionName: 'Thornmail' } },
+    { slot: 4, modelBest: { ...evidence, optionName: 'Jak’Sho' } },
+  ], pathComparison: {
+    ...evidence, pathANames: ['Steelcaps', 'Sunfire'], pathBNames: ['Mercury', 'Sunfire'],
+    forkSlot: 1, survivalAwarePp: 1.2, unfinishedGamesRetained: 0,
+  } })
+  assert.equal(picks.find(p => p.slot === 'boots')?.option, 'Mercury')
+  assert.equal(picks.find(p => p.slot === 'core1')?.option, 'Sunfire')
+  assert.equal(picks.find(p => p.slot === 'core3')?.option, 'Jak’Sho')
+  const path = picks.find(p => p.slot === 'builds')
+  assert.equal(path?.option, 'Mercury → Sunfire')
+  assert.equal(path?.mostPlayed, 'Steelcaps → Sunfire')
+  assert.equal(path?.includesUnfinished, false)
+})
+
+test('setup attributes a joint estimate only to the exact complete page and preserves spell evidence', () => {
+  const page = [8005, 8009, 9104, 8014, 8473, 8451, 5005, 5008, 5001]
+  function study(option: number[]) {
+    return { modelBest: option, alternatives: [{
+      option, adjustedPp: 1.2, ci90: [0.2, 2.2], confidenceTier: 'Lean', effectiveN: 120,
+    }] }
+  }
+  const modelBest = { runes: page.slice(0, 6), statShards: page.slice(6), summonerSpells: [4, 14] }
+  const choices = { runePage: study(page), summonerSpells: study([4, 14]) }
+  const parsed = readRecommendations({ modelBest, choiceEvidence: choices })
+  assert.equal(parsed.find(row => row.slot === 'runes')?.confidence, 'Lean')
+  assert.equal(parsed.find(row => row.slot === 'shards')?.adjustedPp, undefined)
+  assert.equal(parsed.find(row => row.slot === 'spells')?.effectiveGames, 120)
+  const pinned = readRecommendations({ modelBest: { ...modelBest, statShards: [5008, 5008, 5003] }, choiceEvidence: choices })
+  assert.equal(pinned.find(row => row.slot === 'runes')?.adjustedPp, undefined)
+})

@@ -1,4 +1,21 @@
-# Champion-select prototype
+# Champion select
+
+## Fit the masked board model
+
+Use the private corpus from [Coach training](../../serve/README.md#train-the-multi-region-review-model). Keep the output separate from other models until the [Coach program](../../serve/coach_program.py) verifies the checkpoints.
+
+```sh
+python -m tools.serve.draft_train --root "$WORK" --ddragon "$DDRAGON" --out "$WORK/draft"
+python -m tools.serve.draft_actions --root "$WORK" --ddragon "$DDRAGON" --out "$WORK/draft"
+```
+
+The board model uses champion strength, the shared loadout embeddings, and two neural networks fitted to allied and opposing pair residuals. The checkpoint stores the resulting lookup tables for all 45 pairs. Champion strength borrows information from the latest training patch’s kit traits. The lane adjustment uses gold at snapshots 12 and 16 of completed fitting games. It distinguishes a champion’s typical lane advantage from excess gold against a particular opponent. The scorer averages the adjusted and unadjusted logits. A chronological tuning window sets separate weights at each reveal stage. Sparse pair estimates shrink toward the single-champion model. A second fit estimates the contribution of prior champion experience and wins after adjusting for overall history. When available, pool records can include `recentGames`, `recentWins` and `daysSincePlayed`.
+
+The board forecast ignores the current game’s postgame role assignments. It estimates each champion’s role distribution from earlier games. For each team it sums the probabilities of all ways the visible picks could occupy distinct roles, then penalizes unlikely combinations relative to typical teams with the same number of picks. The pick policy estimates champion frequency given a role, patch, optional rank, available champions and visible board. It uses recorded roles as training labels. Hovers enter the board estimate as uncertain picks. Users can override an inferred role.
+
+The evaluation report compares each reveal stage with even odds and a regularized champion-only score in five expanding windows. It also reports a separate later test, full-board sensitivity to mastery and blue-side frequency, and the change in loss after removing each pair. The action report checks how often a proposed ban matched a later enemy pick and whether two independent game splits agree about risk and swap value. The 95% intervals resample paired game probes with both fits held fixed. They quantify probe uncertainty and exclude variation from retraining. Match records lack actual pick order, trades and declined alternatives. Treat these simulated scenarios as diagnostics.
+
+## Earlier factorized model
 
 The scripts use local Riot match archives and past-only player histories. They do not call Riot. The value model uses champion and role terms, allied pairs, same-role matchups, and aggregate past history. The value model selects regularization on the tuning set using two seeded training samples. The next-pick model uses champion frequency and co-occurrence from unordered drafts. It does not learn Riot's actual pick order.
 

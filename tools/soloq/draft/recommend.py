@@ -326,8 +326,8 @@ def evaluate_pick_order_swap(
     """Compute Pick-Order Swap EV: value of trading pick slot `own_pos` with ally slot `target_pos`.
 
     When trading from an earlier pick (before enemy lane opponent) to a later pick (after enemy lane opponent),
-    the user gains counter-pick flexibility (`E_e[max_c V(c, e)] - max_c E_e[V(c, e)] >= 0`, Jensen's value
-    of information!), offset by any counter-pick exposure transferred to the ally slot.
+    the user can respond to the revealed champion, at the cost of possible pick denial
+    and any counter-pick exposure transferred to the ally slot.
     """
     board = np.asarray(partial, dtype=np.int64)
     own_slot = int(pick_order[own_pos])
@@ -358,7 +358,7 @@ def evaluate_pick_order_swap(
     ally_enemy_pos = list(pick_order).index(ally_enemy_slot)
 
     def _info_value(slot_idx: int, enemy_slot_idx: int, cands: Sequence[int]) -> float:
-        """Jensen's value of seeing `enemy_slot_idx` before choosing from `cands`: E_e[max_c V] - max_c E_e[V]."""
+        """Expected change after moving behind the enemy, excluding mirror picks."""
         if board[enemy_slot_idx] > 0 or len(cands) < 2:
             return 0.0
         try:
@@ -369,15 +369,18 @@ def evaluate_pick_order_swap(
         e_ids, e_probs = e_ids[top], e_probs[top]
         e_probs = e_probs / e_probs.sum()
         # Matrix M[c_i, e_j] = V(c_i vs e_j)
-        M = np.zeros((len(cands), len(e_ids)), dtype=np.float64)
-        for ci, cand in enumerate(cands):
-            rows = np.tile(board, (len(e_ids), 1))
-            rows[:, slot_idx] = cand
-            rows[:, enemy_slot_idx] = e_ids
-            M[ci] = _team_win_prob(model, rows, resolved_side)
-        blind_best = float(np.max(M @ e_probs))
-        counter_expected = float(np.dot(e_probs, np.max(M, axis=0)))
-        return max(0.0, counter_expected - blind_best)
+        legal = np.asarray(cands)[:, None] != e_ids
+        ci, ei = np.nonzero(legal)
+        rows = np.tile(board, (len(ci), 1))
+        rows[:, slot_idx] = np.asarray(cands)[ci]
+        rows[:, enemy_slot_idx] = e_ids[ei]
+        values = np.zeros(legal.shape)
+        values[ci, ei] = _team_win_prob(model, rows, resolved_side)
+        # Reweight enemy replies after a blind pick removes that champion.
+        mass = legal @ e_probs
+        blind_best = float(np.max((values @ e_probs)[mass > 0] / mass[mass > 0]))
+        counter_expected = float(e_probs @ values.max(axis=0))
+        return counter_expected - blind_best
 
     # User's value of information if moving from before enemy lane to after enemy lane (or losing it if moving earlier).
     own_was_blind = own_pos < own_enemy_pos
@@ -460,10 +463,12 @@ def recommend_draft(
     role_uncertainty: dict[str, Any] | None = None
     if role_prior is not None and (unordered_blue is not None or unordered_red is not None):
         b_inf = infer_team_roles_soft(
-            role_prior, unordered_blue or (), hovers=blue_hovers, manual_overrides=blue_overrides
+            role_prior, unordered_blue or (), hovers=blue_hovers, manual_overrides=blue_overrides,
+            reserved_role=own_slot % 5 if side == "blue" else None,
         )
         r_inf = infer_team_roles_soft(
-            role_prior, unordered_red or (), hovers=red_hovers, manual_overrides=red_overrides
+            role_prior, unordered_red or (), hovers=red_hovers, manual_overrides=red_overrides,
+            reserved_role=own_slot % 5 if side == "red" else None,
         )
         board = np.concatenate([b_inf.map_assignment, r_inf.map_assignment])
         role_uncertainty = {
@@ -525,7 +530,8 @@ def recommend_draft(
         base_ev = _expected_win_prob_for_partial(
             model, policy, partial, side, banned_set, remaining_slots=remaining, samples=samples, rng=rng
         )
-        mastery_logit = eb_personal_mastery_logit(
+        mastery = getattr(model, "mastery", eb_personal_mastery_logit)
+        mastery_logit = mastery(
             games, wins, recent_games=recent_games, recent_wins=recent_wins, days_since_played=days_since
         )
         personalized_ev = _sigmoid(_logit(base_ev) + mastery_logit)
@@ -534,7 +540,8 @@ def recommend_draft(
         explanations = model.explain_draft(partial, side=side, focus_slot=own_slot)[:4] if hasattr(model, "explain_draft") else []
         reason_parts = [t["reason"] for t in explanations[:2]]
         if in_pool and games > 0:
-            reason_parts.append(f"personal pool ({wins}W-{games - wins}L, {mastery_logit:+.2f} mastery logit)")
+            impact_pp = (personalized_ev - base_ev) * 100
+            reason_parts.append(f"Your record is {wins}W-{games - wins}L. Experience and results adjust the score by {impact_pp:+.2f} pp.")
         elif sparse_history:
             reason_parts.append("recommended from draft strength (sparse personal history)")
 

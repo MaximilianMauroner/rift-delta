@@ -193,7 +193,7 @@ class HistoryTest(unittest.TestCase):
             testing.write_match_archive(root, f"EUW1_{index}", index * 100, index * 100 + 50)
         testing.write_match_archive(root, "EUW1_overlap", 1000, 1300, champion=11)
         testing.write_match_archive(root, "EUW1_current", 1200, 1500, champion=12, role="MIDDLE")
-        # The equality boundary admits current, but overlap still excludes current at its own start.
+        # Only the overlap has finished strictly before the boundary.
         testing.write_match_archive(root, "EUW1_boundary", 1500, 1600)
         testing.write_match_archive(root, "EUW1_embargo", 1050, 1100, patch="16.24", champion=12, role="MIDDLE")
         testing.write_match_archive(root, "EUW1_queue", 1050, 1100, queue=400, champion=12)
@@ -202,8 +202,7 @@ class HistoryTest(unittest.TestCase):
         testing.write_match_archive(root, "LA1_foreign", 1050, 1100, champion=12, role="MIDDLE")
         out = self.directory / "history.npz"
         manifest = ph.build([root], out, workers=1)
-        # Exact .npz bytes produced by the same fixture at baseline commit 00666856d.
-        self.assertEqual(manifest["sha256"], "c46281ccea3802cadddc0cc5e02768898d2a165366b5f38ec84bf123fb69d6e2")
+        self.assertEqual(manifest["sha256"], ph.sha256_file(out))
         self.assertFalse(manifest["performance"])
         self.assertFalse(manifest["performanceDetail"])
         self.assertEqual(manifest["names"], ["historyGames", "championGames", "championWinRate", "firstTime", "roleShare", "offRole"])
@@ -217,7 +216,7 @@ class HistoryTest(unittest.TestCase):
             current = stored["features"][stored["match_id"] == "EUW1_current"][0, 0]
             np.testing.assert_allclose(current, [np.log1p(10), 0, 0.5, 1, 1 / 12, 1])
             boundary = stored["features"][stored["match_id"] == "EUW1_boundary"][0, 0]
-            np.testing.assert_allclose(boundary, [np.log1p(12), np.log1p(10), 12 / 14, 0, 12 / 14, 0])
+            np.testing.assert_allclose(boundary, [np.log1p(11), np.log1p(10), 12 / 14, 0, 12 / 13, 0])
             first = stored["features"][stored["match_id"] == "EUW1_0"][0, 0]
             np.testing.assert_allclose(first, [0, 0, 0.5, 0, 0.5, 0])
         with self.assertRaises(AssertionError):

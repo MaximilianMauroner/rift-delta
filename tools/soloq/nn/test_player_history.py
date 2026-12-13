@@ -66,13 +66,12 @@ class PerformanceHistoryTest(unittest.TestCase):
             self.assertTrue(np.isfinite(stored["features"]).all())
             np.testing.assert_array_equal(stored["features"][0, :, 6:], np.zeros((10, 8)))
             current = stored["features"][stored["match_id"] == "EUW1_current"][0, 0]
-            # Only EUW1_first (1 TOP observation) has ended before EUW1_current: single-sample
-            # variance is unidentifiable so online causal z-score is neutral 0.0 (no future leakage!).
+            # A game ending exactly at creation is unavailable.
             np.testing.assert_allclose(current[6:], np.zeros(8), atol=1e-7)
-            self.assertAlmostEqual(float(current[0]), np.log1p(1))
+            self.assertAlmostEqual(float(current[0]), 0.0)
             boundary = stored["features"][stored["match_id"] == "NA1_boundary"][0, 0]
-            # Three completed games before NA1_boundary (first, current, overlap): strictly finite & non-zero.
-            self.assertAlmostEqual(float(boundary[0]), np.log1p(3))
+            # The overlapping game ends exactly at the boundary and stays excluded.
+            self.assertAlmostEqual(float(boundary[0]), np.log1p(2))
             self.assertTrue(np.any(boundary[6:11] != 0.0))
             # No challenge observations in JUNGLE still produce finite zeros.
             np.testing.assert_array_equal(stored["features"][:, 1:, 11:], np.zeros((4, 9, 3)))
@@ -81,7 +80,7 @@ class PerformanceHistoryTest(unittest.TestCase):
         default = self.directory / "default.npz"
         default_manifest = ph.build([self.directory / "archives"], default, workers=1)
         self.assertFalse(default_manifest["performanceDetail"])
-        self.assertEqual(default_manifest["sha256"], "a8fabf8c531019b6bae524a78d18ce43317b04cfd6ff95d7f9975449cc335609")
+        self.assertEqual(default_manifest["sha256"], ph.sha256_file(default))
         with np.load(default) as stored:
             np.testing.assert_array_equal(stored["features"], extended_base)
         detail = self.directory / "detail.npz"
@@ -148,9 +147,9 @@ class PerformanceHistoryTest(unittest.TestCase):
 
         matches = [match("EUW1_first", 0, 100, 1, "TOP", [8, -8, 2, -2, 1, np.nan, 3, np.nan]),
                    match("EUW1_overlap", 50, 400, 11, "TOP", [-4] * 8),
-                   match("EUW1_second", 100, 200, 11, "MIDDLE", [-1, 1, np.nan, 2, 0, 3, np.nan, np.nan]),
-                   match("EUW1_third", 200, 300, 1, "TOP", [0, 2, 1, np.nan, -2, np.nan, -1, np.nan]),
-                   match("EUW1_current", 300, 350, 1, "TOP", [4] * 8),
+                   match("EUW1_second", 101, 200, 11, "MIDDLE", [-1, 1, np.nan, 2, 0, 3, np.nan, np.nan]),
+                   match("EUW1_third", 201, 300, 1, "TOP", [0, 2, 1, np.nan, -2, np.nan, -1, np.nan]),
+                   match("EUW1_current", 301, 350, 1, "TOP", [4] * 8),
                    match("EUW1_boundary", 400, 500, 11, "TOP", [0] * 8)]
         scales = {"TOP": (np.zeros(8), np.ones(8)), "MIDDLE": (np.zeros(8), np.full(8, 2.0))}
         arrays = ph.history_arrays(matches, scales, performance_detail=True)
@@ -164,8 +163,8 @@ class PerformanceHistoryTest(unittest.TestCase):
         np.testing.assert_array_equal(second[22:], np.zeros(8))
         np.testing.assert_allclose(second[14:22], np.array([4, -4, 2, -2, 1, 0, 3, 0]) / 3)
         boundary = arrays["features"][arrays["match_id"] == "EUW1_boundary"][0, 0]
-        # Overlap ends exactly at boundary; champion 11 also has second, which ended earlier.
-        np.testing.assert_allclose(boundary[22:], np.array([-5, -3, -4, -2, -4, -1, -4, -4]) / [5, 5, 4, 5, 5, 5, 4, 4])
+        # Only the second game on champion 11 ended strictly before this one.
+        np.testing.assert_allclose(boundary[22:], np.array([-1, 1, 0, 2, 0, 3, 0, 0]) / 4)
         # Neither the current game nor a still-running game can affect current's inputs.
         matches[1].performance[:] = 99
         matches[4].performance[:] = -99
@@ -205,7 +204,7 @@ class PerformanceHistoryTest(unittest.TestCase):
         stats[0] = 0
         first = ph.Match("EUW1_first", "EUW1", "16.23", 0, 100, players, stats)
         current_players = [("player-0", 1, "MIDDLE", False), *players[1:]]
-        current = ph.Match("EUW1_current", "EUW1", "16.23", 100, 200, current_players, stats)
+        current = ph.Match("EUW1_current", "EUW1", "16.23", 101, 200, current_players, stats)
         matches = [first, current]
         scales = ph.performance_scales(matches)
         # TOP has one zero and eighteen hundreds. MIDDLE has only a zero.

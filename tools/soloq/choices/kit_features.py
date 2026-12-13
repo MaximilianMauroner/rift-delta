@@ -71,6 +71,39 @@ CHAMPION_KIT_FEATURE_NAMES = (
     'has_onhit_synergy',
     'has_spellblade_synergy',
     'is_hybrid_scaler',
+    # Extended ability ratios, damage types, CC, healing/shielding, and cadence features.
+    'ratio_ap_cue',
+    'ratio_ad_cue',
+    'ratio_bonus_ad_cue',
+    'ratio_hp_cue',
+    'ratio_resist_cue',
+    'ratio_mana_cue',
+    'ratio_crit_cue',
+    'ratio_as_onhit_cue',
+    'ratio_pen_shred_cue',
+    'phys_ability_share',
+    'magic_ability_share',
+    'true_ability_share',
+    'mixed_damage_kit',
+    'pct_hp_damage_score',
+    'dot_burn_score',
+    'hard_cc_ability_count',
+    'soft_cc_ability_count',
+    'ally_heal_score',
+    'self_heal_score',
+    'ally_shield_score',
+    'self_shield_score',
+    'ally_buff_score',
+    'min_basic_cd_inv',
+    'median_basic_cd_inv',
+    'ult_cd_inv',
+    'spell_range_log',
+    'spell_to_aa_range_ratio',
+    'mana_drain_rate',
+    'has_stealth_invis',
+    'has_ammo_or_reset',
+    'is_melee_magic',
+    'is_ranged_spell_caster',
 )
 
 ITEM_STAT_FEATURE_NAMES = (
@@ -116,6 +149,70 @@ ITEM_STAT_FEATURE_NAMES = (
     'is_melee_favored',
     'is_hydra_cleave',
     'is_energized',
+    # Extended item stats, passives/actives, stat-budget shares, and component interactions.
+    'hp_regen_pct',
+    'gold_per_10',
+    'tier_consumable',
+    'tier_support_upgrade',
+    'is_vision_ward',
+    'is_jungle_item',
+    'has_active',
+    'has_aura',
+    'passive_magic_proc',
+    'passive_phys_proc',
+    'passive_true_proc',
+    'passive_cc_slow',
+    'passive_ally_heal_shield',
+    'passive_self_heal_shield',
+    'passive_mobility_ms',
+    'passive_defensive_mitigation',
+    'passive_stacking_scaling',
+    'passive_shred_pen',
+    'passive_ability_cast_trigger',
+    'passive_attack_trigger',
+    'passive_crit_scaling',
+    'share_ad',
+    'share_ap',
+    'share_as',
+    'share_crit',
+    'share_leth_armpen',
+    'share_mpen',
+    'share_hp',
+    'share_resist',
+    'share_ah',
+    'share_mana_mregen',
+    'share_hsp',
+    'share_vamp',
+    'share_ms',
+    'builds_into_count_log',
+    'component_gold_ratio',
+    'comp_sheen',
+    'comp_tear',
+    'comp_recurve_onhit',
+    'comp_dirk_lethality',
+    'comp_crit_zeal',
+    'comp_lost_chapter_mana',
+    'comp_ap_burst',
+    'comp_ap_burn_hp',
+    'comp_bruiser_hp_ad',
+    'comp_tank_resist',
+    'comp_enchanter_support',
+    'comp_vamp_sustain',
+    'comp_pen_shred',
+    'target_share_ad',
+    'target_share_ap',
+    'target_share_as',
+    'target_share_crit',
+    'target_share_leth_armpen',
+    'target_share_mpen',
+    'target_share_hp',
+    'target_share_resist',
+    'target_share_hsp',
+    'target_is_onhit',
+    'target_is_burn',
+    'target_is_sheen',
+    'target_is_tear',
+    'target_is_ally_utility',
 )
 
 COMPATIBILITY_FEATURE_NAMES = (
@@ -145,7 +242,82 @@ COMPATIBILITY_FEATURE_NAMES = (
 
 _STAT_LINE_RE = re.compile(r'<attention>([0-9]+(?:\.[0-9]+)?)(%?)</attention>\s*([^<]+)')
 _CC_KEYWORDS = ('stun', 'root', 'knock', 'airborne', 'suppress', 'charm', 'fear', 'taunt', 'silence', 'slow', 'snare', 'sleep', 'polymorph')
+_HARD_CC_RE = re.compile(
+    r'\bstun(?:s|ned|ning)?\b|\broot(?:s|ed|ing)?\b|\bsnare(?:s|d|ing)?\b|'
+    r'\bknock(?:s|ed|ing)?\s*(?:up|back|aside|away)\b|\bairborne\b|'
+    r'\bpull(?:s|ed|ing)?\b|\bcharm(?:s|ed|ing)?\b|\bfear(?:s|ed|ing)?\b|'
+    r'\btaunt(?:s|ed|ing)?\b|\bsuppress(?:es|ed|ing)?\b|\bsleep(?:s|ing)?\b|'
+    r'\bpolymorph(?:s|ed|ing)?\b|\bimmobiliz(?:e|es|ed|ing)\b|\bberserk\b|'
+    r'\b(?:stun|root|knockup|charm|fear|taunt|suppress)duration\b'
+)
+_SOFT_CC_RE = re.compile(
+    r'\bslow(?:s|ed|ing)?\b|\bsilenc(?:e|es|ed|ing)\b|\bblind(?:s|ed|ing)?\b|'
+    r'\bground(?:s|ed|ing)?\b|\bnearsight(?:s|ed|ing)?\b|\bcrippl(?:e|es|ed|ing)\b|'
+    r'\b(?:slow|silence)duration\b'
+)
+_ALLY_RECEIVED_RE = re.compile(r'\b(?:by|from)\s+(?:an?\s+)?all(?:y|ies|ied)\b')
+_ALLY_HEAL_RE = re.compile(
+    r'(?:<healing>|\bheal(?:s|ing)?\b|\brestore(?:s|ing)?[^.]{0,30}\bhealth\b)[^.]{0,65}\b(?:ally|allies|allied)\b|'
+    r'\b(?:ally|allies|allied)\b[^.]{0,65}(?:<healing>|\bheal(?:s|ing)?\b|\brestore(?:s|ing)?[^.]{0,30}\bhealth\b)'
+)
+_ALLY_SHIELD_RE = re.compile(
+    r'(?:<shield>|\bshield(?:s|ing)?\b)[^.]{0,65}\b(?:ally|allies|allied)\b|'
+    r'\b(?:ally|allies|allied)\b[^.]{0,65}(?:<shield>|\bshield(?:s|ing)?\b)'
+)
+_ALLY_BUFF_RE = re.compile(
+    r'\b(?:ally|allies|allied)\b[^.]{0,65}(?:<speed>|<attackspeed>|move speed|attack speed|bonus damage|attack damage|ability power|armor|magic resist|grant(?:s|ing)?|empower(?:s|ed|ing)?)|'
+    r'(?:grant(?:s|ing)?|empower(?:s|ed|ing)?)[^.]{0,50}\b(?:ally|allies|allied)\b'
+)
+_HEAL_ANY_RE = re.compile(r'<healing>|\bheal(?:s|ing)?\b|\blife\s*steal\b|\bomnivamp\b|\brestore(?:s|ing)?[^.]{0,30}\bhealth\b')
+_SHIELD_ANY_RE = re.compile(r'<shield>|\bshield(?:s|ing)?\b')
+_DOT_BURN_RE = re.compile(
+    r'\bover\s+(?:\{\{[^}]+\}\}|\d+(?:\.\d+)?)\s*seconds?\b|\bper\s+second\b|'
+    r'\bdamage\s+over\s+time\b|\bburn(?:s|ed|ing)?\b|\bpoison(?:s|ed|ing)?\b|'
+    r'\bbleed(?:s|ing)?\b|\btrail\b|\btether(?:s|ed|ing)?\b'
+)
+_PCT_HP_DMG_RE = re.compile(
+    r'\b(?:max(?:imum)?|missing|current)\s+health\b|\b%\s*(?:max|missing|current)?\s*health\b|'
+    r'\b(?:maxhealth|missinghealth|percenthp|perchp)damage\b'
+)
+_PEN_SHRED_RE = re.compile(
+    r'<armorpen>|<magicpen>|\barmor\s+(?:penetration|reduction|shred)\b|'
+    r'\bmagic\s+(?:penetration|resist\s+(?:reduction|shred))\b|\bdefense\s+reduction\b|\bshred(?:s|ding|amount)?\b'
+)
 _MOBILITY_KEYWORDS = ('dash', 'blink', 'leap', 'lunge', 'teleport', 'vault', 'tumble', 'ghosted', 'movespeed', 'move speed')
+
+# Iconic Data Dragon component families for recursive recipe-tree features.
+_COMPONENT_FAMILIES: dict[str, frozenset[int]] = {
+    'comp_sheen': frozenset({3057}),
+    'comp_tear': frozenset({3070}),
+    'comp_recurve_onhit': frozenset({1043, 3051}),
+    'comp_dirk_lethality': frozenset({3134, 2020}),
+    'comp_crit_zeal': frozenset({1018, 3086, 3144, 6670, 1038}),
+    'comp_lost_chapter_mana': frozenset({3802, 3803}),
+    'comp_ap_burst': frozenset({3145, 1058, 3113}),
+    'comp_ap_burn_hp': frozenset({2508, 3147}),
+    'comp_bruiser_hp_ad': frozenset({3044, 2021, 3077, 3133, 2019}),
+    'comp_tank_resist': frozenset({6660, 3076, 3082, 3211, 1031, 1057, 1011}),
+    'comp_enchanter_support': frozenset({3114, 4642, 3867, 1004}),
+    'comp_vamp_sustain': frozenset({1053}),
+    'comp_pen_shred': frozenset({3035, 4630, 3123, 3916}),
+}
+
+_TARGET_SHARE_KEYS = (
+    ('target_share_ad', 'share_ad'),
+    ('target_share_ap', 'share_ap'),
+    ('target_share_as', 'share_as'),
+    ('target_share_crit', 'share_crit'),
+    ('target_share_leth_armpen', 'share_leth_armpen'),
+    ('target_share_mpen', 'share_mpen'),
+    ('target_share_hp', 'share_hp'),
+    ('target_share_resist', 'share_resist'),
+    ('target_share_hsp', 'share_hsp'),
+    ('target_is_onhit', 'is_onhit'),
+    ('target_is_burn', 'is_burn_liandry'),
+    ('target_is_sheen', 'is_sheen_spellblade'),
+    ('target_is_tear', 'is_tear_mana'),
+    ('target_is_ally_utility', 'passive_ally_heal_shield'),
+)
 
 
 @dataclass(frozen=True)
@@ -219,18 +391,54 @@ def resolve_ddragon_patch_dir(ddragon_root: Path | str = DEFAULT_DDRAGON_ROOT, p
     return candidates[-1]
 
 
-def _extract_spell_text(champ: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
+def _extract_ability_texts(champ: dict[str, Any]) -> tuple[list[str], list[dict[str, Any]]]:
+    """Return per-ability combined text (passive + spells with leveltip metadata) and legacy vars."""
     passive = champ.get('passive') or {}
     spells = champ.get('spells') or []
-    parts = [str(passive.get('description', '')), str(passive.get('name', ''))]
+    ability_texts = [
+        f"{passive.get('name', '')} {passive.get('description', '')}".strip(),
+    ]
     all_vars: list[dict[str, Any]] = []
     for sp in spells:
-        parts.append(str(sp.get('tooltip', '')))
-        parts.append(str(sp.get('description', '')))
+        lt = sp.get('leveltip') or {}
+        lt_labels = ' '.join(str(x) for x in (lt.get('label') or []))
+        lt_effects = ' '.join(str(x) for x in (lt.get('effect') or []))
+        ability_texts.append(
+            f"{sp.get('name', '')} {sp.get('tooltip', '')} {sp.get('description', '')} {lt_labels} {lt_effects}".strip()
+        )
         for v in sp.get('vars') or []:
             if isinstance(v, dict):
                 all_vars.append(v)
-    return ' '.join(parts), all_vars
+    return ability_texts, all_vars
+
+
+def _extract_spell_text(champ: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
+    ability_texts, all_vars = _extract_ability_texts(champ)
+    return ' '.join(ability_texts), all_vars
+
+
+def _last_numeric(values: Any, default: float) -> float:
+    if isinstance(values, (list, tuple)) and values:
+        for v in reversed(values):
+            try:
+                val = float(v)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(val):
+                return val
+    return default
+
+
+def _first_numeric(values: Any, default: float) -> float:
+    if isinstance(values, (list, tuple)) and values:
+        for v in values:
+            try:
+                val = float(v)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(val):
+                return val
+    return default
 
 
 def _parse_champion_entry(entry: dict[str, Any]) -> ChampionKitProfile:
@@ -291,30 +499,100 @@ def _parse_champion_entry(entry: dict[str, Any]) -> ChampionKitProfile:
     info_magic = float(info.get('magic', 5.0)) / 10.0
     info_defense = float(info.get('defense', 5.0)) / 10.0
 
-    raw_text, spell_vars = _extract_spell_text(entry)
-    text_lc = raw_text.lower()
+    ability_texts, spell_vars = _extract_ability_texts(entry)
+    ability_texts_lc = [t.lower() for t in ability_texts]
+    text_lc = ' '.join(ability_texts_lc)
 
-    # Count XML scaling & damage tags plus legacy vars links.
+    # Count XML scaling & damage tags plus legacy vars links and leveltip ratio cues.
     n_phys_tag = len(re.findall(r'<physicaldamage>', text_lc))
     n_mag_tag = len(re.findall(r'<magicdamage>', text_lc))
     n_true_tag = len(re.findall(r'<truedamage>', text_lc))
-    n_scale_ap = len(re.findall(r'<scaleap>|\bability power\b', text_lc))
-    n_scale_ad = len(re.findall(r'<scalead>|\battack damage\b', text_lc))
-    n_scale_bonus_ad = len(re.findall(r'bonus attack damage|bonus ad', text_lc))
-    n_scale_hp = len(re.findall(r'<scalehealth>|\bmax(?:imum)? health\b|\bbonus health\b', text_lc))
-    n_scale_armor = len(re.findall(r'<scalearmor>|\bbonus armor\b', text_lc))
+    n_scale_ap = len(re.findall(r'<scaleap>|\bability power\b|\bap\s*ratio\b|\bapratio\b', text_lc))
+    n_scale_ad = len(re.findall(r'<scalead>|\battack damage\b|\bad\s*ratio\b|\b(?:total)?adratio\b|\baddamagecalc\b', text_lc))
+    n_scale_bonus_ad = len(re.findall(r'bonus attack damage|bonus ad|bonusadratio', text_lc))
+    n_scale_hp = len(re.findall(r'<scalehealth>|\bmax(?:imum)? health\b|\bbonus health\b|\bhealth ratio\b', text_lc))
+    n_scale_armor = len(re.findall(r'<scalearmor>|\bbonus armor\b|\barmor and magic resist\b', text_lc))
     n_scale_mr = len(re.findall(r'<scalemr>|\bmagic resist\b', text_lc))
-    n_scale_mana = len(re.findall(r'<scalemana>|\bmaximum mana\b|\bmax mana\b', text_lc))
-    n_onhit = len(re.findall(r'<onhit>|on-hit|on hit', text_lc))
+    n_scale_mana = len(re.findall(r'<scalemana>|\bmaximum mana\b|\bmax mana\b|\bmana\s*(?:refund|restore)\b|\bmana(?:refund|restore)\b', text_lc))
+    n_onhit = len(re.findall(r'<onhit>|on-hit|on hit|damage on attack|onhitdamage|attacks deal', text_lc))
     n_as_tag = len(re.findall(r'<attackspeed>|attack speed', text_lc))
-    n_crit_kw = len(re.findall(r'critical strike|critically strike|crit chance', text_lc))
+    n_crit_kw = len(re.findall(r'critical strike|critically strike|crit chance|critratio', text_lc))
     n_heal = len(re.findall(r'<healing>|\bheal(?:s|ing)?\b', text_lc))
     n_shield = len(re.findall(r'<shield>|\bshield(?:s|ing)?\b', text_lc))
     n_status = len(re.findall(r'<status>', text_lc))
+    n_pen_shred = len(_PEN_SHRED_RE.findall(text_lc))
 
     var_ap = sum(1 for v in spell_vars if str(v.get('link', '')).lower() == 'spelldamage')
     var_ad = sum(1 for v in spell_vars if 'attackdamage' in str(v.get('link', '')).lower())
     var_bonus_ad = sum(1 for v in spell_vars if 'bonusattackdamage' in str(v.get('link', '')).lower())
+
+    # Per-ability structural analysis (passive + Q/W/E/R).
+    n_abilities = max(1, len(ability_texts_lc))
+    phys_abilities = sum(1 for t in ability_texts_lc if '<physicaldamage>' in t or 'physical damage' in t)
+    magic_abilities = sum(1 for t in ability_texts_lc if '<magicdamage>' in t or 'magic damage' in t)
+    true_abilities = sum(1 for t in ability_texts_lc if '<truedamage>' in t or 'true damage' in t)
+    phys_ability_share = phys_abilities / float(n_abilities)
+    magic_ability_share = magic_abilities / float(n_abilities)
+    true_ability_share = true_abilities / float(n_abilities)
+    mixed_damage_kit = 2.0 * min(phys_ability_share, magic_ability_share)
+
+    pct_hp_abilities = sum(1 for t in ability_texts_lc if _PCT_HP_DMG_RE.search(t))
+    dot_burn_abilities = sum(1 for t in ability_texts_lc if _DOT_BURN_RE.search(t))
+    hard_cc_abilities = sum(1 for t in ability_texts_lc if _HARD_CC_RE.search(t))
+    soft_cc_abilities = sum(1 for t in ability_texts_lc if _SOFT_CC_RE.search(t))
+
+    ally_heal_abilities = 0
+    self_heal_abilities = 0
+    ally_shield_abilities = 0
+    self_shield_abilities = 0
+    ally_buff_abilities = 0
+    for t in ability_texts_lc:
+        t_clean = _ALLY_RECEIVED_RE.sub('', t)
+        if _ALLY_HEAL_RE.search(t_clean):
+            ally_heal_abilities += 1
+        elif _HEAL_ANY_RE.search(t_clean):
+            self_heal_abilities += 1
+        if _ALLY_SHIELD_RE.search(t_clean):
+            ally_shield_abilities += 1
+        elif _SHIELD_ANY_RE.search(t_clean):
+            self_shield_abilities += 1
+        if _ALLY_BUFF_RE.search(t_clean):
+            ally_buff_abilities += 1
+
+    spells = entry.get('spells') or []
+    basic_spells = spells[:3]
+    basic_cds = [
+        max(0.5, _last_numeric(sp.get('cooldown'), 8.0))
+        for sp in basic_spells
+        if _last_numeric(sp.get('cooldown'), 0.0) > 0.0
+    ]
+    min_basic_cd = min(basic_cds) if basic_cds else 8.0
+    median_basic_cd = float(np.median(basic_cds)) if basic_cds else 8.0
+    ult_cd = _last_numeric(spells[3].get('cooldown'), 100.0) if len(spells) > 3 else 100.0
+    ult_cd = max(1.0, ult_cd) if ult_cd > 0.0 else 100.0
+
+    basic_ranges = [
+        min(2500.0, max(100.0, _first_numeric(sp.get('range'), atk_range)))
+        for sp in basic_spells
+        if _first_numeric(sp.get('range'), 0.0) > 0.0
+    ]
+    median_spell_range = float(np.median(basic_ranges)) if basic_ranges else atk_range
+    spell_range_log = math.log1p(median_spell_range) / 8.0
+    spell_to_aa_range_ratio = float(np.clip((median_spell_range - atk_range) / 800.0, -0.5, 2.0))
+
+    mana_drain_raw = 0.0
+    if uses_mana > 0.0:
+        for sp in basic_spells:
+            sp_cost = max(0.0, _last_numeric(sp.get('cost'), 0.0))
+            sp_cd = max(1.5, _last_numeric(sp.get('cooldown'), 8.0))
+            mana_drain_raw += sp_cost / sp_cd
+    mana_drain_rate = float(np.clip(mana_drain_raw / 30.0, 0.0, 2.0))
+
+    has_stealth_invis = 1.0 if re.search(r'<keywordstealth>|\binvisib(?:le|ility)\b|\bcamouflag(?:e|ed)\b|\bstealth\b', text_lc) else 0.0
+    has_ammo_or_reset = 1.0 if (
+        any(str(sp.get('maxammo', '-1')) not in ('-1', '0', '1', '') for sp in spells)
+        or bool(re.search(r'<recast>|\breset(?:s|ting)?\b|\bcooldown\s+(?:is\s+)?reduced\b|\brefund(?:s|ed|ing)?\b', text_lc))
+    ) else 0.0
 
     # Grounded scaling scores combining Riot tags, info, stats, and spell tooltips so
     # Marksmen with magic passive procs (e.g., Yunara, Kai'Sa, Ezreal) never invert into AP Mages.
@@ -411,6 +689,12 @@ def _parse_champion_entry(entry: dict[str, Any]) -> ChampionKitProfile:
     ))
     is_hybrid = 1.0 if (ad_scaling >= 0.45 and ap_scaling >= 0.35) else 0.0
 
+    min_basic_cd_inv = 1.0 / (1.0 + min_basic_cd)
+    median_basic_cd_inv = 1.0 / (1.0 + median_basic_cd)
+    ult_cd_inv = 1.0 / (1.0 + ult_cd / 30.0)
+    is_melee_magic = 1.0 if (is_melee > 0.5 and magic_ability_share > phys_ability_share and magic_ability_share > 0.0) else 0.0
+    is_ranged_spell_caster = float(is_ranged * np.clip(2.0 * min_basic_cd_inv + 0.5 * max(0.0, spell_to_aa_range_ratio), 0.0, 2.0))
+
     feats = {
         'hp_base': hp,
         'hp_per_level': hp_pl,
@@ -470,6 +754,38 @@ def _parse_champion_entry(entry: dict[str, Any]) -> ChampionKitProfile:
         'has_onhit_synergy': has_onhit_synergy,
         'has_spellblade_synergy': has_spellblade,
         'is_hybrid_scaler': is_hybrid,
+        'ratio_ap_cue': min(1.0, (n_scale_ap + var_ap) / 3.0),
+        'ratio_ad_cue': min(1.0, (n_scale_ad + var_ad) / 3.0),
+        'ratio_bonus_ad_cue': min(1.0, (n_scale_bonus_ad + var_bonus_ad) / 2.0),
+        'ratio_hp_cue': min(1.0, n_scale_hp / 3.0),
+        'ratio_resist_cue': min(1.0, (n_scale_armor + n_scale_mr) / 3.0),
+        'ratio_mana_cue': min(1.0, n_scale_mana / 2.0),
+        'ratio_crit_cue': min(1.0, n_crit_kw / 2.0),
+        'ratio_as_onhit_cue': min(1.0, (n_onhit + n_as_tag) / 4.0),
+        'ratio_pen_shred_cue': min(1.0, n_pen_shred / 2.0),
+        'phys_ability_share': phys_ability_share,
+        'magic_ability_share': magic_ability_share,
+        'true_ability_share': true_ability_share,
+        'mixed_damage_kit': mixed_damage_kit,
+        'pct_hp_damage_score': min(1.0, pct_hp_abilities / 2.0),
+        'dot_burn_score': min(1.0, dot_burn_abilities / 2.0),
+        'hard_cc_ability_count': min(1.0, hard_cc_abilities / 3.0),
+        'soft_cc_ability_count': min(1.0, soft_cc_abilities / 3.0),
+        'ally_heal_score': min(1.0, ally_heal_abilities / 2.0),
+        'self_heal_score': min(1.0, self_heal_abilities / 2.0),
+        'ally_shield_score': min(1.0, ally_shield_abilities / 2.0),
+        'self_shield_score': min(1.0, self_shield_abilities / 2.0),
+        'ally_buff_score': min(1.0, ally_buff_abilities / 2.0),
+        'min_basic_cd_inv': min_basic_cd_inv,
+        'median_basic_cd_inv': median_basic_cd_inv,
+        'ult_cd_inv': ult_cd_inv,
+        'spell_range_log': spell_range_log,
+        'spell_to_aa_range_ratio': spell_to_aa_range_ratio,
+        'mana_drain_rate': mana_drain_rate,
+        'has_stealth_invis': has_stealth_invis,
+        'has_ammo_or_reset': has_ammo_or_reset,
+        'is_melee_magic': is_melee_magic,
+        'is_ranged_spell_caster': is_ranged_spell_caster,
     }
     vec = np.array([feats[k] for k in CHAMPION_KIT_FEATURE_NAMES], dtype=np.float64)
     return ChampionKitProfile(
@@ -546,6 +862,10 @@ def _parse_item_description_stats(description: str) -> dict[str, float]:
                 parsed['ms_pct'] = max(parsed.get('ms_pct', 0.0), val)
             else:
                 parsed['ms_flat'] = max(parsed.get('ms_flat', 0.0), val)
+        elif 'base health regen' in label or 'health regen' in label:
+            parsed['hp_regen_pct'] = max(parsed.get('hp_regen_pct', 0.0), val)
+        elif 'gold per 10' in label:
+            parsed['gold_per_10'] = max(parsed.get('gold_per_10', 0.0), val)
         elif 'health' in label and 'regen' not in label:
             parsed['hp'] = max(parsed.get('hp', 0.0), val)
     return parsed
@@ -566,6 +886,53 @@ def _classify_item_tier(entry: dict[str, Any], gold_total: int, build_from: tupl
     return 'legendary'
 
 
+def _strip_stats_block(description: str) -> str:
+    return re.sub(r'<stats>.*?</stats>', ' ', description, flags=re.IGNORECASE | re.DOTALL)
+
+
+def _compute_item_stat_shares(
+    ad: float,
+    ap: float,
+    as_pct: float,
+    crit_pct: float,
+    lethality: float,
+    pct_arm_pen: float,
+    flat_magic_pen: float,
+    pct_magic_pen: float,
+    hp: float,
+    armor: float,
+    mr: float,
+    ah: float,
+    mana: float,
+    mana_regen_pct: float,
+    hsp_pct: float,
+    lifesteal_pct: float,
+    omnivamp_pct: float,
+    ms_flat: float,
+    ms_pct: float,
+) -> dict[str, float]:
+    """Convert raw item stats into scale-invariant gold-value budget shares in [0, 1]."""
+    budgets = {
+        'share_ad': 35.0 * ad,
+        'share_ap': 20.0 * ap,
+        'share_as': 25.0 * as_pct,
+        'share_crit': 40.0 * crit_pct,
+        'share_leth_armpen': 30.0 * lethality + 35.0 * pct_arm_pen,
+        'share_mpen': 31.0 * flat_magic_pen + 35.0 * pct_magic_pen,
+        'share_hp': 2.67 * hp,
+        'share_resist': 20.0 * armor + 18.0 * mr,
+        'share_ah': 50.0 * ah,
+        'share_mana_mregen': 1.0 * mana + 5.0 * mana_regen_pct,
+        'share_hsp': 50.0 * hsp_pct,
+        'share_vamp': 40.0 * lifesteal_pct + 45.0 * omnivamp_pct,
+        'share_ms': 12.0 * ms_flat + 40.0 * ms_pct,
+    }
+    total = sum(budgets.values())
+    if total <= 1e-6:
+        return {k: 0.0 for k in budgets}
+    return {k: v / total for k, v in budgets.items()}
+
+
 def _parse_item_entry(item_id: int, entry: dict[str, Any]) -> ItemStatProfile:
     name = str(entry.get('name', item_id))
     gold = entry.get('gold') or {}
@@ -580,6 +947,8 @@ def _parse_item_entry(item_id: int, entry: dict[str, Any]) -> ItemStatProfile:
     stats = entry.get('stats') or {}
     desc = str(entry.get('description', ''))
     desc_lc = desc.lower()
+    passive_lc = _strip_stats_block(desc).lower()
+    passive_clean = _ALLY_RECEIVED_RE.sub('', passive_lc)
     tags = {str(t) for t in entry.get('tags') or []}
     dstats = _parse_item_description_stats(desc)
 
@@ -603,23 +972,110 @@ def _parse_item_entry(item_id: int, entry: dict[str, Any]) -> ItemStatProfile:
     omnivamp_pct = dstats.get('omnivamp_pct', 0.0)
     hsp_pct = dstats.get('heal_shield_power_pct', 0.0)
     tenacity_pct = dstats.get('tenacity_pct', 0.0)
+    hp_regen_pct = max(float(stats.get('FlatHPRegenMod', 0.0)) * 100.0, dstats.get('hp_regen_pct', 0.0))
+    gold_per_10 = dstats.get('gold_per_10', 0.0)
 
+    passive_crit_scaling = 1.0 if (
+        'CriticalStrike' in tags
+        or 'critical strike' in passive_lc
+        or 'critically strike' in passive_lc
+    ) else 0.0
     is_sheen = 1.0 if ('spellblade' in desc_lc or 3057 in build_from) else 0.0
     is_tear = 1.0 if ('awe' in desc_lc and mana >= 300) or 3070 in build_from or 'manaflow' in desc_lc else 0.0
     is_onhit = 1.0 if ('OnHit' in tags or 'on-hit' in desc_lc or 'on hit' in desc_lc) else 0.0
-    is_crit_mod = 1.0 if (crit_pct > 0 or 'critical strike damage' in desc_lc) else 0.0
+    is_crit_mod = 1.0 if (crit_pct > 0 or passive_crit_scaling > 0.0) else 0.0
     is_burn = 1.0 if ('torment' in desc_lc or 'burn' in desc_lc or 'blackfire' in name.lower()) else 0.0
     is_gw = 1.0 if 'grievous wounds' in desc_lc else 0.0
-    is_anti_tank = 1.0 if (pct_arm_pen >= 20 or pct_magic_pen >= 25 or 'max health' in desc_lc or 'maximum health' in desc_lc) else 0.0
+    is_anti_tank = 1.0 if (pct_arm_pen >= 20 or pct_magic_pen >= 25 or 'max health' in desc_lc or 'maximum health' in desc_lc or 'current health' in desc_lc) else 0.0
     is_lifeline = 1.0 if 'lifeline' in desc_lc else 0.0
     is_zhonya = 1.0 if ('stasis' in desc_lc or 'time stop' in desc_lc) else 0.0
     is_immolate = 1.0 if 'immolate' in desc_lc else 0.0
-    is_support_quest = 1.0 if ('GoldPer' in tags or 'quest:' in desc_lc or 'support' in name.lower()) else 0.0
+    tier_support_upgrade = 1.0 if (3867 in build_from or ('GoldPer' in tags and bool(build_from))) else 0.0
+    is_support_quest = 1.0 if ('GoldPer' in tags or 'quest:' in desc_lc or tier_support_upgrade > 0.0 or 'support' in name.lower()) else 0.0
     is_hydra = 1.0 if ('cleave' in desc_lc or 'hydra' in name.lower() or 3077 in build_from) else 0.0
-    is_melee_favored = 1.0 if (is_hydra or 'melee' in desc_lc and 'ranged' in desc_lc and hp >= 250) else 0.0
+    is_melee_favored = 1.0 if (is_hydra or ('melee' in desc_lc and 'ranged' in desc_lc and hp >= 250)) else 0.0
     is_energized = 1.0 if 'energized' in desc_lc else 0.0
 
-    feats = {
+    # Passive/active semantic flags parsed from non-stats item text and Riot tags.
+    has_active = 1.0 if ('Active' in tags or '<active>' in desc_lc) else 0.0
+    has_aura = 1.0 if ('Aura' in tags or 'nearby allies' in passive_lc or 'nearby enemies' in passive_lc) else 0.0
+    passive_magic_proc = 1.0 if ('<magicdamage>' in passive_lc or 'magic damage' in passive_lc) else 0.0
+    passive_phys_proc = 1.0 if ('<physicaldamage>' in passive_lc or 'physical damage' in passive_lc) else 0.0
+    passive_true_proc = 1.0 if ('<truedamage>' in passive_lc or 'true damage' in passive_lc) else 0.0
+    passive_cc_slow = 1.0 if ('Slow' in tags or '<status>' in passive_lc or bool(_SOFT_CC_RE.search(passive_lc)) or bool(_HARD_CC_RE.search(passive_lc))) else 0.0
+    passive_ally_heal_shield = 1.0 if (
+        bool(_ALLY_HEAL_RE.search(passive_clean))
+        or bool(_ALLY_SHIELD_RE.search(passive_clean))
+        or (hsp_pct > 0.0 and 'ally' in passive_clean)
+        or ('allied champion' in passive_clean and ('heal' in passive_clean or 'shield' in passive_clean or 'buff' in passive_clean))
+    ) else 0.0
+    passive_self_heal_shield = 1.0 if (
+        passive_ally_heal_shield == 0.0
+        and (
+            is_lifeline > 0.0
+            or bool(_HEAL_ANY_RE.search(passive_lc))
+            or bool(_SHIELD_ANY_RE.search(passive_lc))
+        )
+    ) else 0.0
+    passive_mobility_ms = 1.0 if (
+        'NonbootsMovement' in tags
+        or '<speed>' in passive_lc
+        or bool(re.search(r'\bdash(?:es|ing)?\b|\blunge(?:s|ing)?\b|\bmove speed\b', passive_lc))
+    ) else 0.0
+    passive_defensive_mitigation = 1.0 if (
+        is_zhonya > 0.0
+        or is_lifeline > 0.0
+        or bool(re.search(
+            r'\bannul\b|\bspell shield\b|\brevive\b|\bignore pain\b|\bdamage reduction\b|'
+            r'\breduce(?:s|d)?[^.]{0,30}damage\b|\bresilience\b|\brock solid\b|\bcleanse\b|\bremove all\b',
+            passive_lc,
+        ))
+    ) else 0.0
+    passive_stacking_scaling = 1.0 if (
+        is_tear > 0.0
+        or bool(re.search(
+            r'\bstack(?:s|ing)?\b|\bpermanently\b|\bglory\b|\bmanaflow\b|\beternity\b|\bcolossal consumption\b',
+            passive_lc,
+        ))
+    ) else 0.0
+    passive_shred_pen = 1.0 if (
+        bool(_PEN_SHRED_RE.search(passive_lc))
+        or 'shield reaver' in passive_lc
+        or 'below 5% health' in passive_lc
+        or 'below 40% health' in passive_lc
+        or ('ArmorPenetration' in tags and pct_arm_pen == 0.0 and lethality == 0.0)
+        or ('MagicPenetration' in tags and pct_magic_pen == 0.0 and flat_magic_pen == 0.0)
+    ) else 0.0
+    passive_ability_cast_trigger = 1.0 if (
+        is_sheen > 0.0
+        or is_burn > 0.0
+        or bool(re.search(
+            r'\bdamaging abilities\b|\bability damage\b|\busing an ability\b|\bcasting an ability\b|'
+            r'\bspell damage\b|\bimmobilizing\b|\bultimate\b',
+            passive_lc,
+        ))
+    ) else 0.0
+    passive_attack_trigger = 1.0 if (
+        is_onhit > 0.0
+        or is_energized > 0.0
+        or is_hydra > 0.0
+        or bool(re.search(r'\bon-attack\b|\battacks deal\b|\bbasic attacks?\b|\bevery third attack\b|\bnext attack\b', passive_lc))
+    ) else 0.0
+
+    # If an item gets passive crit scaling (e.g. Yun Tal Wildarrows), reflect effective crit weight in shares.
+    effective_crit_pct = crit_pct if crit_pct > 0.0 else (25.0 if ('CriticalStrike' in tags and 'up to 25%' in passive_lc) else 0.0)
+    shares = _compute_item_stat_shares(
+        ad, ap, as_pct, effective_crit_pct, lethality, pct_arm_pen, flat_magic_pen, pct_magic_pen,
+        hp, armor, mr, ah, mana, mana_regen_pct, hsp_pct, lifesteal_pct, omnivamp_pct, ms_flat, ms_pct,
+    )
+
+    direct_lineage = {item_id, *build_from}
+    comp_flags = {
+        fname: (1.0 if bool(direct_lineage & fids) else 0.0)
+        for fname, fids in _COMPONENT_FAMILIES.items()
+    }
+
+    feats: dict[str, float] = {
         'gold_total': float(gold_total),
         'gold_base': float(gold_base),
         'tier_starter': 1.0 if tier == 'starter' else 0.0,
@@ -662,7 +1118,35 @@ def _parse_item_entry(item_id: int, entry: dict[str, Any]) -> ItemStatProfile:
         'is_melee_favored': is_melee_favored,
         'is_hydra_cleave': is_hydra,
         'is_energized': is_energized,
+        'hp_regen_pct': hp_regen_pct,
+        'gold_per_10': gold_per_10,
+        'tier_consumable': 1.0 if tier == 'consumable' else 0.0,
+        'tier_support_upgrade': tier_support_upgrade,
+        'is_vision_ward': 1.0 if ('Vision' in tags or 'Trinket' in tags) else 0.0,
+        'is_jungle_item': 1.0 if 'Jungle' in tags else 0.0,
+        'has_active': has_active,
+        'has_aura': has_aura,
+        'passive_magic_proc': passive_magic_proc,
+        'passive_phys_proc': passive_phys_proc,
+        'passive_true_proc': passive_true_proc,
+        'passive_cc_slow': passive_cc_slow,
+        'passive_ally_heal_shield': passive_ally_heal_shield,
+        'passive_self_heal_shield': passive_self_heal_shield,
+        'passive_mobility_ms': passive_mobility_ms,
+        'passive_defensive_mitigation': passive_defensive_mitigation,
+        'passive_stacking_scaling': passive_stacking_scaling,
+        'passive_shred_pen': passive_shred_pen,
+        'passive_ability_cast_trigger': passive_ability_cast_trigger,
+        'passive_attack_trigger': passive_attack_trigger,
+        'passive_crit_scaling': passive_crit_scaling,
+        **shares,
+        'builds_into_count_log': math.log1p(len(build_into)),
+        'component_gold_ratio': float(np.clip((gold_total - gold_base) / max(float(gold_total), 1.0), 0.0, 1.0)) if build_from else 0.0,
+        **comp_flags,
     }
+    for target_key, src_key in _TARGET_SHARE_KEYS:
+        feats[target_key] = feats[src_key]
+
     vec = np.array([feats[k] for k in ITEM_STAT_FEATURE_NAMES], dtype=np.float64)
     return ItemStatProfile(
         item_id=item_id,
@@ -677,6 +1161,117 @@ def _parse_item_entry(item_id: int, entry: dict[str, Any]) -> ItemStatProfile:
     )
 
 
+def _is_summoners_rift_store_item(iid: int, entry: dict[str, Any]) -> bool:
+    if iid >= 10000:
+        return False
+    maps = entry.get('maps') or {}
+    if maps and not maps.get('11', False):
+        return False
+    if entry.get('inStore') is False:
+        return False
+    return not (entry.get('requiredChampion') or entry.get('requiredAlly') or entry.get('specialRecipe'))
+
+
+def _enrich_item_component_interactions(
+    profiles: dict[int, ItemStatProfile],
+    graph_profiles: dict[int, ItemStatProfile],
+) -> dict[int, ItemStatProfile]:
+    """Propagate recursive Data Dragon component ancestry (from) and upgrade targets (into)."""
+    if not profiles:
+        return profiles
+
+    anc_cache: dict[int, frozenset[int]] = {}
+    desc_cache: dict[int, frozenset[int]] = {}
+
+    def transitive_from(iid: int, stack: frozenset[int] = frozenset()) -> frozenset[int]:
+        cached = anc_cache.get(iid)
+        if cached is not None:
+            return cached
+        prof = graph_profiles.get(iid)
+        if prof is None:
+            return frozenset({iid})
+        acc = {iid}
+        next_stack = stack | {iid}
+        for fid in prof.build_from:
+            acc.add(fid)
+            if fid not in next_stack and fid in graph_profiles:
+                acc.update(transitive_from(fid, next_stack))
+        res = frozenset(acc)
+        anc_cache[iid] = res
+        return res
+
+    def transitive_into(iid: int, stack: frozenset[int] = frozenset()) -> frozenset[int]:
+        cached = desc_cache.get(iid)
+        if cached is not None:
+            return cached
+        prof = graph_profiles.get(iid)
+        if prof is None:
+            return frozenset()
+        acc: set[int] = set()
+        next_stack = stack | {iid}
+        for tid in prof.build_into:
+            if tid in graph_profiles and tid not in next_stack:
+                acc.add(tid)
+                acc.update(transitive_into(tid, next_stack))
+        res = frozenset(acc)
+        desc_cache[iid] = res
+        return res
+
+    enriched: dict[int, ItemStatProfile] = {}
+    for iid, prof in profiles.items():
+        feats = dict(prof.features)
+        anc = transitive_from(iid)
+        for fname, fids in _COMPONENT_FAMILIES.items():
+            if anc & fids:
+                feats[fname] = 1.0
+        # Propagate iconic component passives transitively to upgrades built from them.
+        if 3057 in anc:
+            feats['is_sheen_spellblade'] = 1.0
+        if 3070 in anc:
+            feats['is_tear_mana'] = 1.0
+        if 3077 in anc:
+            feats['is_hydra_cleave'] = 1.0
+            feats['is_melee_favored'] = 1.0
+
+        desc = transitive_into(iid)
+        feats['builds_into_count_log'] = math.log1p(len(desc))
+        if prof.build_from:
+            comp_gold = sum(
+                graph_profiles[fid].gold_total for fid in prof.build_from if fid in graph_profiles
+            )
+            if comp_gold > 0 and prof.gold_total > 0:
+                feats['component_gold_ratio'] = float(np.clip(comp_gold / float(prof.gold_total), 0.0, 1.0))
+
+        # For components, aggregate the stat/passive profile of the completed items they build into;
+        # for completed items, use their own profile so components and legendaries share one space.
+        terminals = [
+            graph_profiles[tid]
+            for tid in desc
+            if graph_profiles[tid].tier in ('legendary', 'boot') or not graph_profiles[tid].build_into
+        ]
+        if terminals and prof.tier in ('component', 'starter'):
+            inv_n = 1.0 / float(len(terminals))
+            for target_key, src_key in _TARGET_SHARE_KEYS:
+                feats[target_key] = sum(t.features[src_key] for t in terminals) * inv_n
+        else:
+            for target_key, src_key in _TARGET_SHARE_KEYS:
+                feats[target_key] = feats[src_key]
+
+        vec = np.array([feats[k] for k in ITEM_STAT_FEATURE_NAMES], dtype=np.float64)
+        enriched[iid] = ItemStatProfile(
+            item_id=prof.item_id,
+            name=prof.name,
+            gold_total=prof.gold_total,
+            tier=prof.tier,
+            build_from=prof.build_from,
+            build_into=prof.build_into,
+            purchasable=prof.purchasable,
+            vector=vec,
+            features=feats,
+        )
+    return enriched
+
+
 def extract_item_stat_features(
     source: Path | str | dict[str, Any] = DEFAULT_DDRAGON_ROOT,
     patch: str | None = None,
@@ -688,22 +1283,22 @@ def extract_item_stat_features(
         patch_dir = resolve_ddragon_patch_dir(source, patch=patch)
         data = json.loads((patch_dir / 'item.json').read_text(encoding='utf8'))['data']
     profiles: dict[int, ItemStatProfile] = {}
+    sr_graph_profiles: dict[int, ItemStatProfile] = {}
     for raw_id, entry in data.items():
         if not str(raw_id).isdigit():
             continue
         iid = int(raw_id)
-        if summoners_rift_only:
-            if iid >= 10000:
-                continue
-            maps = entry.get('maps') or {}
-            if maps and not maps.get('11', False):
-                continue
-            if entry.get('inStore') is False:
-                continue
-            if entry.get('requiredChampion') or entry.get('requiredAlly') or entry.get('specialRecipe'):
-                continue
-        profiles[iid] = _parse_item_entry(iid, entry)
-    return profiles
+        is_sr = _is_summoners_rift_store_item(iid, entry)
+        if is_sr:
+            parsed = _parse_item_entry(iid, entry)
+            sr_graph_profiles[iid] = parsed
+            profiles[iid] = parsed
+        elif not summoners_rift_only:
+            parsed = _parse_item_entry(iid, entry)
+            profiles[iid] = parsed
+            if iid < 10000:
+                sr_graph_profiles.setdefault(iid, parsed)
+    return _enrich_item_component_interactions(profiles, sr_graph_profiles if sr_graph_profiles else profiles)
 
 
 def compute_kit_item_compatibility(champ: ChampionKitProfile, item: ItemStatProfile) -> np.ndarray:
@@ -711,49 +1306,51 @@ def compute_kit_item_compatibility(champ: ChampionKitProfile, item: ItemStatProf
     c = champ.features
     it = item.features
 
-    item_ap = min(1.5, it['ap'] / 80.0)
-    item_ad = min(1.5, it['ad'] / 55.0)
-    item_as = min(1.5, it['as_pct'] / 35.0)
-    item_crit = min(1.5, it['crit_pct'] / 25.0)
-    item_leth = min(1.5, it['lethality'] / 15.0)
-    item_armpen = min(1.5, it['pct_arm_pen'] / 30.0)
-    item_mpen = min(1.5, it['flat_magic_pen'] / 15.0 + it['pct_magic_pen'] / 35.0)
-    item_hp = min(1.5, it['hp'] / 400.0)
-    item_resist = min(1.5, (it['armor'] + it['mr']) / 60.0)
-    item_ah = min(1.5, it['ability_haste'] / 20.0)
-    item_mana = min(1.5, it['mana'] / 500.0)
-    item_mregen = min(1.5, it['mana_regen_pct'] / 100.0)
-    item_hsp = min(1.5, it['heal_shield_power_pct'] / 10.0)
-    item_ls = min(1.5, it['lifesteal_pct'] / 15.0)
+    item_ap = min(1.5, it.get('ap', 0.0) / 80.0)
+    item_ad = min(1.5, it.get('ad', 0.0) / 55.0)
+    item_as = min(1.5, it.get('as_pct', 0.0) / 35.0)
+    item_crit = min(1.5, it.get('crit_pct', 0.0) / 25.0)
+    item_leth = min(1.5, it.get('lethality', 0.0) / 15.0)
+    item_armpen = min(1.5, it.get('pct_arm_pen', 0.0) / 30.0)
+    item_mpen = min(1.5, it.get('flat_magic_pen', 0.0) / 15.0 + it.get('pct_magic_pen', 0.0) / 35.0)
+    item_hp = min(1.5, it.get('hp', 0.0) / 400.0)
+    item_resist = min(1.5, (it.get('armor', 0.0) + it.get('mr', 0.0)) / 60.0)
+    item_ah = min(1.5, it.get('ability_haste', 0.0) / 20.0)
+    item_mana = min(1.5, it.get('mana', 0.0) / 500.0)
+    item_mregen = min(1.5, it.get('mana_regen_pct', 0.0) / 100.0)
+    item_hsp = min(1.5, it.get('heal_shield_power_pct', 0.0) / 10.0)
+    item_ls = min(1.5, it.get('lifesteal_pct', 0.0) / 15.0)
 
-    ap_aff = c['ap_scaling_score']
-    ad_aff = c['ad_scaling_score']
+    ap_aff = c.get('ap_scaling_score', 0.0)
+    ad_aff = c.get('ad_scaling_score', 0.0)
     is_pure_ad_carry = max(0.0, ad_aff - ap_aff)
     is_pure_ap = max(0.0, ap_aff - ad_aff)
+    ally_utility = c.get('ally_shield_score', 0.0) + c.get('ally_heal_score', 0.0)
+    support_utility = ally_utility if ('ally_shield_score' in c or 'ally_heal_score' in c) else (c.get('has_shield', 0.0) + c.get('has_heal', 0.0))
 
     values = [
         ap_aff * item_ap,
         ad_aff * item_ad,
-        c['bonus_ad_scaling_score'] * item_ad,
-        c['magic_damage_share'] * (item_ap + item_mpen),
-        c['physical_damage_share'] * (item_ad + item_leth + item_armpen),
-        c['as_crit_scaling_score'] * (item_crit + 0.7 * item_as + 0.5 * it['is_crit_modifier']),
-        c['has_onhit_synergy'] * (it['is_onhit'] + 0.7 * item_as),
-        c['uses_mana'] * (item_mana + it['is_tear_mana']),
-        (1.0 - c['uses_mana']) * (item_mana + it['is_tear_mana'] + 0.5 * item_mregen),
+        c.get('bonus_ad_scaling_score', 0.0) * item_ad,
+        c.get('magic_damage_share', 0.0) * (item_ap + item_mpen),
+        c.get('physical_damage_share', 0.0) * (item_ad + item_leth + item_armpen),
+        c.get('as_crit_scaling_score', 0.0) * (item_crit + 0.7 * item_as + 0.5 * it.get('is_crit_modifier', 0.0)),
+        c.get('has_onhit_synergy', 0.0) * (it.get('is_onhit', 0.0) + 0.7 * item_as),
+        c.get('uses_mana', 0.0) * (item_mana + it.get('is_tear_mana', 0.0)),
+        (1.0 - c.get('uses_mana', 0.0)) * (item_mana + it.get('is_tear_mana', 0.0) + 0.5 * item_mregen),
         is_pure_ad_carry * (item_ap + item_mpen),
         is_pure_ap * (item_ad + item_crit + 0.7 * item_as),
-        (1.0 - c['physical_damage_share']) * item_leth,
-        c['is_melee'] * (c['tag_fighter'] + 0.5 * c['tag_tank']) * (item_hp + item_ad + it['is_hydra_cleave'] + it['is_melee_favored']),
-        c['is_ranged'] * (it['is_hydra_cleave'] + it['is_melee_favored']),
-        (c['tag_tank'] + 0.5 * c['hp_scaling_score']) * (item_hp + item_resist + it['is_immolate_bami']),
-        (c['tag_support'] + 0.6 * (c['has_shield'] + c['has_heal'])) * (item_hsp + item_mregen + 0.4 * item_ah),
-        (c['tag_assassin'] + 0.3 * c['has_mobility']) * (item_leth + 0.5 * item_ad * (1.0 - c['tag_mage'])),
-        (c['has_spellblade_synergy'] + 0.25 * c['tag_fighter']) * it['is_sheen_spellblade'],
-        (c['tag_mage'] + 0.3 * c['magic_damage_share']) * (item_ah + it['is_burn_liandry'] + it['is_zhonya_stasis']),
-        c['primary_marksman'] * (item_ls + item_crit + item_ad),
-        c['armor_mr_scaling_score'] * item_resist,
-        c['is_hybrid_scaler'] * (min(item_ap, item_ad) + 0.5 * it['is_onhit'] * (item_ap + item_ad)),
+        (1.0 - c.get('physical_damage_share', 0.0)) * item_leth,
+        c.get('is_melee', 0.0) * (c.get('tag_fighter', 0.0) + 0.5 * c.get('tag_tank', 0.0)) * (item_hp + item_ad + it.get('is_hydra_cleave', 0.0) + it.get('is_melee_favored', 0.0)),
+        c.get('is_ranged', 0.0) * (it.get('is_hydra_cleave', 0.0) + it.get('is_melee_favored', 0.0)),
+        (c.get('tag_tank', 0.0) + 0.5 * c.get('hp_scaling_score', 0.0)) * (item_hp + item_resist + it.get('is_immolate_bami', 0.0)),
+        (c.get('tag_support', 0.0) + 0.6 * support_utility) * (item_hsp + item_mregen + 0.4 * item_ah + 0.4 * it.get('passive_ally_heal_shield', 0.0)),
+        (c.get('tag_assassin', 0.0) + 0.3 * c.get('has_mobility', 0.0)) * (item_leth + 0.5 * item_ad * (1.0 - c.get('tag_mage', 0.0))),
+        (c.get('has_spellblade_synergy', 0.0) + 0.25 * c.get('tag_fighter', 0.0)) * it.get('is_sheen_spellblade', 0.0),
+        (c.get('tag_mage', 0.0) + 0.3 * c.get('magic_damage_share', 0.0)) * (item_ah + it.get('is_burn_liandry', 0.0) + it.get('is_zhonya_stasis', 0.0)),
+        c.get('primary_marksman', 0.0) * (item_ls + item_crit + item_ad),
+        c.get('armor_mr_scaling_score', 0.0) * item_resist,
+        c.get('is_hybrid_scaler', 0.0) * (min(item_ap, item_ad) + 0.5 * it.get('is_onhit', 0.0) * (item_ap + item_ad)),
     ]
     return np.array(values, dtype=np.float64)
 

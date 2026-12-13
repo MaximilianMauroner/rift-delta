@@ -25,11 +25,20 @@ const pick = z.strictObject({
   : unique(row.flex.map(entry => entry.role))
     && Math.abs(row.flex.reduce((sum, entry) => sum + entry.probability, 0) - 1) < 1e-6)
 
-const poolEntry = z.strictObject({ championId: id, games: count, wins: count })
+const poolEntry = z.strictObject({
+  championId: id, games: count, wins: count,
+  recentGames: count.optional(), recentWins: count.optional(), daysSincePlayed: count.optional(),
+}).refine(entry => (entry.recentWins ?? 0) <= (entry.recentGames ?? 0))
   .refine(entry => entry.wins <= entry.games)
 const poolSchema = z.array(poolEntry).refine(rows => unique(rows.map(row => row.championId)))
 
 export const draftBoardSchema = z.strictObject({
+  asOfMs: id.optional(), patch: name.optional(), rank: z.union([name, count]).optional(),
+  personalMatches: z.array(z.strictObject({
+    championId: id, win: z.boolean(), gameCreation: count, gameEndTimestamp: count.optional(), role: role.optional(), patch: name.optional(),
+    items: z.array(id).max(10).optional(), runes: z.array(id).max(9).optional(), summonerSpells: z.array(id).max(2).optional(),
+    opponentWinRate: probability.optional(), laneOpponent: name.optional(), performance: score.optional(),
+  })).max(2000).optional(),
   role, side, pickSlot: slot, pickOrder: z.array(slot).length(5).refine(unique),
   bans: z.array(id.nullable()).length(10),
   Blue: z.array(pick).length(5), Red: z.array(pick).length(5), pool: poolSchema,

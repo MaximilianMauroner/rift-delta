@@ -26,6 +26,9 @@ else:
     from tools.serve import live_adapters, schemas as schema
 
 
+from tools.serve.personalization import personalize, profile
+
+
 # Riot champion IDs, with a small offline roster for installations without a publication.
 ROSTER = {
     "TOP": {98: "Shen", 86: "Garen", 122: "Darius", 24: "Jax", 54: "Malphite", 266: "Aatrox", 114: "Fiora"},
@@ -224,49 +227,6 @@ def grade(d):
             "draftGrades": grades}
 
 
-def profile(d):
-    matches = sorted(d["matches"], key=lambda x: x.get("gameCreation", 0))
-    groups = {field: defaultdict(list) for field in ("champion", "laneOpponent", "duo", "patch")}
-    curve, mistakes = [], Counter()
-    session = []
-    last = 0
-    for m in matches:
-        for field, group in groups.items():
-            value = schema.champion(m) if field == "champion" else m.get(field)
-            if value:
-                group[value].append(m)
-        if m.get("gameCreation", 0) - last > 90 * 60000:
-            session = []
-        last = m.get("gameCreation", 0)
-        session.append(m.get("performance", 100 * int(m["win"])))
-        recent = session[-5:]
-        curve.append({"game": len(curve) + 1, "sessionGame": len(session), "performance": float(np.mean(recent)),
-                      "consistency": round(100 - 2 * float(np.std(recent)), 2),
-                      "tilt": round(float(np.mean(session[:3]) - np.mean(recent)), 2) if len(session) >= 5 else None})
-        if m.get("deaths", 0) >= 8:
-            mistakes["Eight or more deaths"] += 1
-
-    def summary(field):
-        result = []
-        for value, rows in groups[field].items():
-            residual = sum(r["win"] + r.get("opponentWinRate", 0.5) - 1 for r in rows)
-            result.append({field: value, "games": len(rows), "wins": sum(r["win"] for r in rows),
-                           "adjustedStrength": round(0.5 + residual / (2 * (len(rows) + 4)), 4)})
-        return sorted(result, key=lambda x: x["adjustedStrength"], reverse=True)
-
-    strengths = summary("champion")
-    recent = Counter(schema.champion(x) for x in matches[-10:])
-    pool = sorted(strengths, key=lambda r: r["games"] + recent[r["champion"]] + r["adjustedStrength"], reverse=True)
-    hard = summary("laneOpponent")[::-1]
-    patches = sorted(summary("patch"), key=lambda row: list(groups["patch"]).index(row["patch"]))
-    for i, p in enumerate(patches):
-        p["deltaPp"] = round(100 * (p["adjustedStrength"] - patches[i - 1]["adjustedStrength"]), 2) if i else None
-    return {"suggestedPool": pool[:5], "championStrength": strengths, "hardestMatchups": hard[:10],
-            "recommendedPoolBans": [x["laneOpponent"] for x in hard if x["adjustedStrength"] < .5][:3],
-            "recurringMistakes": [{"pattern": k, "games": n} for k, n in mistakes.items() if n > 1],
-            "sessionCurve": curve, "duoSynergy": summary("duo"), "patchImpact": patches}
-
-
 def review(d, predictions=None):
     match, timeline = d["match"], d["timeline"]
     players = match.get("info", match)["participants"]
@@ -350,13 +310,13 @@ def review(d, predictions=None):
                       deltaBlue=moment["swingPp"],
                       deathCost=[], eventIds=[], crossMap={"blueGained": labels("blue"), "redGained": labels("red"),
                                                         "netBluePp": moment["swingPp"]})
-    return {**curves, **predictions, "players": ratings, "purchases": purchases, "missingHistory": missing, "sharedTeamImpact": dict(swing),
+    return {**curves, **predictions, "players": ratings, "purchases": purchases, "missingHistory": predictions.get("missingHistory", missing), "sharedTeamImpact": dict(swing),
             "decisiveMoments": decisive,
             "conversionMetrics": [{"teamId": team, "leadWindows": opportunities[team], "converted": conversions[team]}
                                   for team in (100, 200)]}
 
 
-def simulate(d):
+def simulate(d, item_stats=None):
     change = d["whatIf"]
     match = d["match"]
     info = match.get("info", match)
@@ -382,7 +342,27 @@ def simulate(d):
                         candidates.append((diff, i, j))
         schema.check(bool(candidates), "No purchase at this minute")
         _, best_i, best_j = min(candidates, key=lambda item: item[0])
-        frames[best_i]["events"][best_j]["itemId"] = change["itemId"]
+        bought = frames[best_i]["events"][best_j]
+        old = bought["itemId"]
+        bought["itemId"] = change["itemId"]
+        before, after = (item_stats or {}).get(old), (item_stats or {}).get(change["itemId"])
+        # End the simulated item's lifetime when the recorded purchase leaves inventory.
+        for frame in frames[best_i:]:
+            later = frame["events"][best_j + 1:] if frame is frames[best_i] else frame["events"]
+            removed = False
+            for event in later:
+                if event.get("participantId") != change["participantId"]:
+                    continue
+                field = {"ITEM_UNDO": "beforeId", "ITEM_SOLD": "itemId", "ITEM_DESTROYED": "itemId"}.get(event["type"])
+                if field and event.get(field) == old:
+                    event[field] = change["itemId"]
+                    removed = True
+                    break
+            if removed:
+                break
+            if before is not None and after is not None:
+                from tools.serve.item_scenario import apply_stats
+                apply_stats(frame, change["participantId"], before, after)
         return {**d, "timeline": {**d["timeline"], "info": {**timeline, "frames": frames}}}
     replacement = schema.champion(change)
     schema.check(all(key(schema.champion(p)) != key(replacement) for p in players), "Champion already in match")
@@ -565,10 +545,32 @@ class Service:
         # Only operator-installed, digest-pinned checkpoints may be unpickled. Never accept paths over HTTP.
         manifest = self.models_dir / "inference.json"
         self.checkpoints = schema.read_json(manifest) if manifest.is_file() else {}
+        self._choice_model = None
+        choice = self.models_dir / "choice"
+        if (choice / "manifest.json").is_file():
+            from tools.serve.choice_model import ChoiceModel
+            self._choice_model = ChoiceModel(choice)
+        self._raw_hybrid = None
+        self._pro_model = None
         self._live_world_adapter = None
         for label, (package, method) in ADAPTERS.items():
             self.load(label, package, method)
-            self.models[label]["generatedAt"] = self.generated
+            self.models[label].setdefault("generatedAt", self.generated)
+            self.models[label].setdefault("checkpoint", False)
+
+        if self._choice_model is not None:
+            scope = self._choice_model.manifest
+            self.models["choices"] = {
+                "version": "forward-choices-v1",
+                "sha256": sha256((choice / "manifest.json").read_bytes()).hexdigest(),
+                "games": scope["games"],
+                "throughExclusive": scope["cutoff"],
+                "patches": scope["patches"],
+                "regions": scope["regions"],
+                "checkpoint": True,
+                "fallback": self.models["choices"]["version"],
+                "generatedAt": datetime.fromtimestamp((choice / "manifest.json").stat().st_mtime, timezone.utc).isoformat(),
+            }
 
     def _build_live_adapter(self, label):
         if label == "draft":
@@ -593,10 +595,21 @@ class Service:
     def load(self, label, package, method):
         self.models[label] = {"version": "descriptive-v1", "sha256": sha256(Path(__file__).read_bytes()).hexdigest()}
         if label in self.checkpoints:
-            path = self.models_dir / (label + ".pkl")
-            if path.is_file():
-                self.load_checkpoint(label, package, path)
+            meta = self.checkpoints[label]
+            if label == "world_model" and meta.get("format") == "raw-hybrid-v1":
+                from tools.serve.raw_hybrid import RawHybrid
+                self._raw_hybrid = RawHybrid(self.models_dir, meta)
+                self.adapters[label] = (self._raw_hybrid.predict, {}, threading.Lock())
+                self.models[label] = {**meta, "checkpoint": True}
                 return
+            filename = label + ".pkl"
+            if meta.get("format") == "adapter-v1":
+                digest = meta["sha256"]
+                if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                    raise ValueError(f"Invalid digest for {label}")
+                filename = f"{label}-{digest}.pkl"
+            self.load_checkpoint(label, package, self.models_dir / filename)
+            return
         for name in (package, package + ".inference"):
             try:
                 module = importlib.import_module(name)
@@ -634,6 +647,20 @@ class Service:
                 sys.path.append(str(folder))
         module = importlib.import_module(package + ".recommend" if label == "draft" else package)
         model = CheckpointReader(io.BytesIO(body)).load()
+        if meta.get("format") == "adapter-v1":
+            method = {"draft": "recommend", "choices": "evaluate", "rating": "rate",
+                      "world_model": "predict", "pro_draft_grader": "grade"}[label]
+            if meta.get("onnx"):
+                from tools.serve.onnx_heads import load_head
+                model.head = load_head(self.models_dir, label, meta["onnx"])
+            if label == "world_model":
+                self._live_world_adapter = model
+            if label == "pro_draft_grader":
+                self._pro_model = model
+            self.adapters[label] = (getattr(model, method), {}, threading.Lock())
+            self.models[label] = {**meta, "checkpoint": True}
+            return
+
         def predict(data):
             if label == "choices":
                 return trained_choices(module, model, data, self.rows)
@@ -643,7 +670,7 @@ class Service:
                 return trained_grade(module, model, data)
             return trained_review(module, model, data)
         self.adapters[label] = (predict, {}, threading.Lock())
-        self.models[label] = {"version": meta["version"], "sha256": digest}
+        self.models[label] = {"version": meta["version"], "sha256": digest, "checkpoint": True}
 
     def infer(self, label, data):
         if label not in self.adapters:
@@ -653,47 +680,121 @@ class Service:
             with lock:
                 return predict(data, **kwargs)
         except (FileNotFoundError, ImportError):
+            if label in self.checkpoints:
+                raise
             return None
 
     def builds(self, data):
-        return self.infer("choices", data) or evaluate(data, self.rows)
+        result = self.infer("choices", data) or evaluate(data, self.rows)
+        analogs = self._raw_hybrid.analogs(data.get("patch"), data["champion"]) if self._raw_hybrid else []
+        if self._choice_model is not None:
+            result = self._choice_model.apply({**data, "loadoutAnalogs": analogs}, result)
+        if self._raw_hybrid:
+            result["loadoutAnalogs"] = analogs
+        if data.get("personalization"):
+            result["personalization"] = data["personalization"]
+        return result
 
-    def review(self, data):
-        world = self.infer("world_model", data)
+    def review(self, data, world=None):
+        if world is None:
+            world = self.infer("world_model", data)
         result = review(data, world)
-        ratings = self.infer("rating", {**data, "timelineProbabilities": result["timeline"]})
+        rating_data = {**data, "timelineProbabilities": result["timeline"]}
+        rating_data.pop("retainedRanks", None)
+        if self._raw_hybrid:
+            info = data["match"].get("info", data["match"])
+            ordered = sorted(info["participants"], key=lambda p: p["participantId"])
+            history = self._raw_hybrid.histories(data, ordered)
+            rating_data["retainedRanks"] = np.where(history[:, -1], 2000 + 1000 * history[:, -2], np.nan)
+        ratings = self.infer("rating", rating_data)
         if ratings:
             result.update(ratings)
+        if self._raw_hybrid:
+            result["adapter"] = world["adapter"]
+            result["ratingsCheckpoint"] = self.models["rating"]["checkpoint"]
         return result
 
     def run(self, path, data):
         d = schema.validate(path, data, self.data_dir)
+        if path in (schema.BUILD, schema.DRAFT):
+            d.pop("personalization", None)
+            if "personalMatches" in d:
+                d = personalize(d)
         if path == schema.DRAFT:
             result = self.infer("draft", d) or recommend(d, self.rows, self.builds)
-            if "postLockPreview" not in result and (result.get("lockedChampion") or result["bestOverallPick"]):
+            if d.get("personalization"):
+                result["personalization"] = d["personalization"]
+            if self._raw_hybrid:
+                for pick in result["ranking"]:
+                    pick["loadoutAnalogs"] = self._raw_hybrid.analogs(d.get("patch"),pick["champion"])
+            if (self._choice_model or "postLockPreview" not in result) and (result.get("lockedChampion") or result["bestOverallPick"]):
                 preview_champ = result.get("lockedChampion") or result["bestOverallPick"]["champion"]
-                result["postLockPreview"] = self.builds({**d, "champion": preview_champ})
+                enemy = [p for p in d["picks"] if p["side"] != d["side"]]
+                lane = next((p["champion"] for p in enemy if p.get("role") == d["role"]), None)
+                result["postLockPreview"] = self.builds({**d, "champion": preview_champ,
+                    "allyTeam": [p["champion"] for p in d["picks"] if p["side"] == d["side"]
+                                 and p["champion"] != preview_champ],
+                    "enemyTeam": [p["champion"] for p in enemy], "laneOpponent": lane})
             if "userRole" in d:
                 return schema.board_response(d, result, self.models["draft"], champion_id)
             return result
         if path == schema.BUILD:
             return self.builds(d)
+        if path == schema.SIMULATE:
+            from tools.serve.tournament import simulate as simulate_tournament
+            if self._pro_model is None:
+                raise schema.Invalid("Simulation requires a fitted Pro checkpoint", 503, "unavailable")
+            return {**simulate_tournament(self._pro_model, d), "through": self.models["pro_draft_grader"]["through"]}
         if path == schema.PRO:
-            return self.infer("pro_draft_grader", d) or grade(d)
+            if self._raw_hybrid and self._pro_model is not None:
+                d = {**d, "_transfer": self._raw_hybrid.pro_transfer(d["patch"], self._pro_model.grader.champ_role_effect)}
+            else:
+                d.pop("_transfer", None)
+            result = self.infer("pro_draft_grader", d) or grade(d)
+            if self._raw_hybrid:
+                for turn in result["draftGrades"]:
+                    turn["loadoutAnalogs"] = self._raw_hybrid.analogs(d.get("patch"),turn["champion"])
+            return result
         if path == schema.PROFILE:
             return profile(d)
         change = d.get("whatIf")
         observed = {k: v for k, v in d.items() if k != "whatIf"}
         result = self.review(observed)
         if change:
-            alternate = simulate(d)
+            if self._raw_hybrid is not None and "itemId" not in change:
+                info = d["match"].get("info", d["match"])
+                patch = ".".join(info["gameVersion"].split(".")[:2])
+                names = self._raw_hybrid.manifest["names"][patch]
+                target = schema.champion(change)
+                cid = target if type(target) is int else names.get(target.lower())
+                schema.check(cid in names.values(), "Unknown replacement champion")
+                change = {"participantId": change["participantId"], "championId": cid, "minute": change.get("minute", 0)}
+                d = {**d, "whatIf": change}
+            stats = None
+            if self._raw_hybrid is not None and "itemId" in change:
+                from tools.serve.item_scenario import stat_table
+                info = d["match"].get("info", d["match"])
+                stats = stat_table(self.data_dir, ".".join(info["gameVersion"].split(".")[:2]))
+            alternate = simulate(d, stats)
             alternate.pop("whatIf")
-            if self._live_world_adapter is not None:
+            if self._raw_hybrid is not None:
+                predicted = self.infer("world_model", alternate)
+                for label in ("timeline", "pregameWithHistory", "championOnly"):
+                    predicted[label] = [original if original["minute"] < change.get("minute", 0) else simulated
+                                        for original, simulated in zip(result[label], predicted[label], strict=True)]
+                predicted["nextFrameRisks"] = [
+                    original if original["minute"] < change.get("minute", 0) else simulated
+                    for original, simulated in zip(result["nextFrameRisks"], predicted["nextFrameRisks"], strict=True)]
+                alternative = self.review(alternate, predicted)
+                deltas = [b["winProbability"] - a["winProbability"]
+                          for a, b in zip(result["timeline"], alternative["timeline"], strict=True)]
+                result["simulation"] = {**alternative, "isSimulation": True, "whatIf": change,
+                    "purchaseEffectsSupported": False,
+                    "counterfactual": {"isSimulation": True, "delta_curve": deltas,
+                                       "assumption": "Recorded actions held fixed. Direct item stats approximated when both items have patch data. Passives and combat outcomes are not replayed."}}
+            elif self._live_world_adapter is not None:
                 cf_world = self._live_world_adapter.simulate(observed, change)
-                alternative = review(alternate, cf_world)
-                alt_ratings = self.infer("rating", {**alternate, "timelineProbabilities": alternative["timeline"]})
-                if alt_ratings:
-                    alternative.update(alt_ratings)
+                alternative = self.review(alternate, cf_world)
                 result["simulation"] = {**alternative, "isSimulation": True, "whatIf": change,
                                         "purchaseEffectsSupported": True,
                                         "counterfactual": cf_world["counterfactual"]}

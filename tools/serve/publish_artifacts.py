@@ -202,7 +202,7 @@ def pro_summary(raw, limit):
     return result
 
 
-def publish(raw_dir, out_dir=DEFAULT_OUT, sample_limit=None):
+def publish(raw_dir, out_dir=DEFAULT_OUT, sample_limit=None, models_dir=None):
     raw, out = Path(raw_dir).resolve(), Path(out_dir).resolve()
     if not raw.is_dir() or out.is_relative_to(raw) or out.is_relative_to(RETAINED.resolve()):
         raise ValueError("Use an existing input directory and a separate local staging directory")
@@ -222,6 +222,7 @@ def publish(raw_dir, out_dir=DEFAULT_OUT, sample_limit=None):
         Path(file.name).replace(target)
         files[relative] = {"sha256": sha256(body).hexdigest(), "bytes": len(body)}
 
+    service = api.Service(out, models_dir) if models_dir else None
     details = []
     tiers = {q: [] for q in ("winsLane", "winsGames", "bestBlindPick", "firstTimersVsMains", "practiceReward")}
     for (region, patch, cid, role), games in sorted(groups.items()):
@@ -232,7 +233,8 @@ def publish(raw_dir, out_dir=DEFAULT_OUT, sample_limit=None):
             counts = Counter(g["choices"][field] for g in games if g["choices"][field])
             popular[field] = list(counts.most_common(1)[0][0]) if counts else []
         row = {**identity, "mostPlayed": popular}
-        detail = {**api.evaluate(row, [row]), **row}
+        prediction = service.builds(row) if service else api.evaluate(row, [row])
+        detail = {**prediction, **row}
         details.append(detail)
         write(f"champions/setup/{region}/{patch}/{cid}/{role}.json",
               setup_detail(detail, games))
@@ -265,7 +267,20 @@ def publish(raw_dir, out_dir=DEFAULT_OUT, sample_limit=None):
     write("game-state/value.json", {"version": 1, "confidenceTier": "descriptive", "observations": [
         {"region": r, "patch": p, "minute": m, "kind": k, **counts, "winRate": counts["wins"] / counts["games"]}
         for (r, p, m, k), counts in sorted(values.items())]})
-    write("pro/summary.json", {"version": 1, **pro_summary(raw, sample_limit)})
+    pro = pro_summary(raw, sample_limit)
+    digest = service.models["pro_draft_grader"].get("ratings") if service else None
+    if digest:
+        if not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ValueError("Invalid Pro ratings digest")
+        body = (service.models_dir / f"pro-ratings-{digest}.json").read_bytes()
+        if sha256(body).hexdigest() != digest:
+            raise ValueError("Pro ratings checksum mismatch")
+        ratings = json.loads(body)
+        players = [{k:v for k,v in row.items() if k != "player_id"} for row in ratings["players"]]
+        pro.update(P1=ratings["teams"], P2=players, P3=ratings["draft"], P4=ratings["styles"],
+                   through=ratings["through"], games=ratings["games"])
+        pro["sources"].update(P1="state-space", P2="multi-tier-rapm", P3="draft-grader", P4="style-tracker")
+    write("pro/summary.json", {"version": 1, **pro})
     manifest = {"version": 1, "coverage": regions, "sampleLimit": sample_limit, "files": dict(files)}
     manifest["generation"] = sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
     write("manifest.json", manifest)
@@ -277,5 +292,6 @@ if __name__ == "__main__":
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--raw-dir", type=Path, default=Path("data/raw"))
     parser.add_argument("--sample-limit", type=int)
+    parser.add_argument("--models-dir", type=Path)
     result = publish(**vars(parser.parse_args()))
     print(json.dumps({"generation": result["generation"], "files": len(result["files"]), "coverage": result["coverage"]}))

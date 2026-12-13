@@ -158,7 +158,10 @@ class SurvivalAwareBuildPathEvaluator:
         y = np.array(retained_outcomes, dtype=np.float64)
         p0 = np.array(retained_z0_probs, dtype=np.float64)
         w_sum = float(np.sum(w))
-        w_sq = float(np.sum(w * w))
+        by_buyer: dict[str, float] = defaultdict(float)
+        for pid, weight in zip(retained_players, w, strict=True):
+            by_buyer[pid] += float(weight)
+        w_sq = sum(weight * weight for weight in by_buyer.values())
         eff_n = (w_sum * w_sum / w_sq) if w_sq > 0 else 0.0
 
         # Doubly-robust pre-fork state adjustment: E_fork[p0] + sum(w * (y - p0)) / sum(w).
@@ -186,6 +189,7 @@ class SurvivalAwareBuildPathEvaluator:
             'unfinishedGamesRetained': n_unfinished_retained,
             'completionRate': round(n_completed / max(1, n_entering), 4),
             'effectiveN': round(eff_n, 2),
+            'players': g,
             'survivalAwareWinRate': round(surv_wr, 4),
             'adjustedResidual': adj_resid,
             'se': se,
@@ -236,9 +240,9 @@ class SurvivalAwareBuildPathEvaluator:
         ci90 = [round(delta_pp - Z90 * se_pp, 3), round(delta_pp + Z90 * se_pp, 3)]
         min_eff = min(float(res_a['effectiveN']), float(res_b['effectiveN']))
 
-        if min_eff >= 120.0 and se_pp <= 3.5:
+        if ci90[0] > 0 and min_eff >= 150.0 and se_pp <= 3.5:
             tier = 'Strong'
-        elif min_eff >= 30.0 and se_pp <= 6.0:
+        elif ci90[0] > 0 and min_eff >= 40.0 and se_pp <= 6.0:
             tier = 'Lean'
         else:
             tier = 'Descriptive'
