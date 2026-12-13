@@ -13,25 +13,28 @@ import {
   type PublishedChampionsIndex,
 } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
-import { BlindPickCell, DamageSplitBar, WhiskerTrack } from './ChampionVisuals'
+import { BlindPickCell, DamageSplitBar, TierMark, WhiskerTrack } from './ChampionVisuals'
 import { RATE_AXIS, formatInt, formatInterval, formatPct } from './format'
-import { sortTierRows, type TierSortKey } from './ranking'
+import { sortTierRows, TIER_BANDS, type ChampionTier, type TierSortKey } from './ranking'
 import { RATE_WORDS, tierVerdict } from './verdict'
 
 export function RoleTierTable({
   roleTabs,
   index,
   role,
+  tiers,
   onSelectChampion,
 }: {
   roleTabs: ReactNode
   index: PublishedChampionsIndex
   role: Role
+  tiers: ReadonlyMap<number, ChampionTier>
   onSelectChampion: (role: Role, championId: number) => void
 }) {
   const [search, setSearch] = useState(() => queryParam('find') ?? '')
   const [showLowSample, setShowLowSample] = useState(() => queryParam('low') === '1')
   const [expanded, setExpanded] = useState(() => queryParam('more') === '1')
+  const [showGuide, setShowGuide] = useState(false)
   const [sortKey, setSortKey] = useState<TierSortKey>(() => queryEnum('sort', ['games', 'winRate', 'lowerCi', 'pickShare', 'banRate', 'blindRisk', 'name'] as const, 'lowerCi'))
   const [sortDir, setSortDir] = useState(() => queryEnum('dir', ['asc', 'desc'] as const, 'desc'))
   useQuerySync('champions', {
@@ -78,7 +81,7 @@ export function RoleTierTable({
   const sortLabel = sortKey === 'games'
     ? 'Sorted by games played'
     : sortKey === 'lowerCi'
-      ? 'Sorted by the low end of the 95% win-rate range'
+      ? 'Sorted by tier · lower end of the 95% win-rate range'
         : sortKey === 'banRate' ? 'Sorted by ban rate'
       : sortKey === 'winRate'
         ? 'Sorted by observed win rate'
@@ -113,10 +116,24 @@ export function RoleTierTable({
             />
             <span className="ch-num">Include &lt;{minRoleGames} games</span>
           </label>
+          <button type="button" className="ch-guide-toggle" aria-expanded={showGuide} onClick={() => setShowGuide(!showGuide)}>
+            Tier guide
+          </button>
           <span className="ch-sort-note ch-num" aria-live="polite">{sortLabel}</span>
           <Button variant="tab" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>More stats</Button>
         </div>
 
+        {showGuide && (
+          <div className="ch-guide">
+            <p>We rank {ROLE_LABELS[role]} champions in this region and period by the low end of their 95% win-rate range.
+              {' '}This gives more weight to results from larger samples. Fewer than {minRoleGames} games means no tier.</p>
+            <div>
+              {TIER_BANDS.map(({ tier, through }, i) => (
+                <span key={tier}><TierMark tier={tier} />{i ? `${TIER_BANDS[i - 1].through}–${through}%` : `Top ${through}%`}</span>
+              ))}
+            </div>
+          </div>
+        )}
         {sortKey === 'blindRisk' && (
           <p className="mb-3 text-sm text-muted" role="status">
             Lower means steadier matchups. {!separates && 'Differences are uncertain.'}
@@ -129,6 +146,11 @@ export function RoleTierTable({
               <TableHead className="ch-col-champ">
                 <button type="button" className="ch-sort-btn" data-active={sortKey === 'name'} onClick={() => toggleSort('name')}>
                   Champion {renderSortIcon('name')}
+                </button>
+              </TableHead>
+              <TableHead className="ch-col-tier" aria-sort={sortKey === 'lowerCi' ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
+                <button type="button" className="ch-sort-btn" data-active={sortKey === 'lowerCi'} onClick={() => toggleSort('lowerCi')}>
+                  Tier {renderSortIcon('lowerCi')}
                 </button>
               </TableHead>
               <TableHead className="text-right ch-extra" aria-sort={sortKey === 'blindRisk' ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
@@ -151,13 +173,12 @@ export function RoleTierTable({
                   <TooltipContent>Win rate in this role</TooltipContent>
                 </Tooltip>
               </TableHead>
-              <TableHead className="ch-col-bar" aria-sort={sortKey === 'lowerCi' ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
-                <button type="button" className="ch-sort-btn" data-active={sortKey === 'lowerCi'} onClick={() => toggleSort('lowerCi')}>
-                  Lower 95% {renderSortIcon('lowerCi')}
-                </button>
+              <TableHead className="ch-col-bar">
+                95% win-rate range
                 <HazeAxis ticks={[0.4, 0.5, 0.6]} min={RATE_AXIS.min} max={RATE_AXIS.max} format={tick => `${Math.round(tick * 100)}%`} />
               </TableHead>
               <TableHead className="ch-bounds">95% CI</TableHead>
+              <TableHead className="text-right ch-extra">Lower 95%</TableHead>
               <TableHead className="text-right ch-games">
                 <Tooltip>
                   <TooltipTrigger render={
@@ -195,7 +216,7 @@ export function RoleTierTable({
           <TableBody>
             {filteredRows.length === 0 ? (
               <TableRow className="ch-row-empty">
-                <TableCell colSpan={12}>
+                <TableCell colSpan={13}>
                   <StatePlate
                     title={search.trim() ? `No ${ROLE_LABELS[role]} champion matches “${search}”` : `No ${ROLE_LABELS[role]} champion has ${minRoleGames} games yet`}
                     actions={
@@ -231,6 +252,7 @@ export function RoleTierTable({
                       </span>
                     </button>
                   </TableCell>
+                  <TableCell className="ch-col-tier"><TierMark tier={tiers.get(row.championId)} /></TableCell>
                   <TableCell className="ch-num-cell ch-extra ch-risk" data-label="Blind-pick risk">
                     <BlindPickCell row={row} laneSpread={laneSpread} />
                   </TableCell>

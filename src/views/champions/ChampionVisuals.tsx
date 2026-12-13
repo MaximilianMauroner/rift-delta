@@ -1,6 +1,15 @@
 import type { PublishedRoleSummary, PublishedTierRow } from '../../domains/champions/published'
 import { HazeBar } from '../../components/matchday'
 import { RATE_AXIS, formatInterval, formatPct, formatPp, formatPpRange } from './format'
+import type { ChampionTier } from './ranking'
+
+export function TierMark({ tier }: { tier: ChampionTier | undefined }) {
+  return (
+    <span className="ch-grade" data-tier={tier} role="img" aria-label={tier ? `${tier} tier` : 'Unrated'}>
+      {tier ?? '—'}
+    </span>
+  )
+}
 
 /**
  * Win rate against 50%, with a tighter default axis for population rates. Solid blue or red only when

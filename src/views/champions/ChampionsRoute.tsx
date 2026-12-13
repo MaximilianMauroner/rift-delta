@@ -1,7 +1,7 @@
 import { regionLabel } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { navigateChampions, readChampionsRouteState, type ChampionsRouteState } from '../../browser/champions/navigation'
 import { useChampionPeriod } from './ChampionPeriod'
 import { CurrentChampionsIndex, useChampionDetail } from '../../browser/champions/useChampionsData'
@@ -17,6 +17,7 @@ import { ChampionDetailView } from './ChampionDetailView'
 import { formatInt } from './format'
 import { BlindPicks } from './BlindPicks'
 import { RoleTierTable } from './RoleTierTable'
+import { championTiers } from './ranking'
 import './champions.css'
 
 function ChampionsContent({
@@ -38,6 +39,7 @@ function ChampionsContent({
 }) {
   const { state: detailState, retry } = useChampionDetail(index, routeState.championId)
   const championId = routeState.championId
+  const tiers = useMemo(() => championTiers(index.tierRows, routeState.role), [index.tierRows, routeState.role])
   const detail = championId !== null && detailState.status === 'ready' ? detailState.data : null
   const activeDetailRole = detail ? detail.roles.find(entry => entry.role === routeState.role)?.role : undefined
 
@@ -74,7 +76,7 @@ function ChampionsContent({
         <BlindPicks key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
       ) : championId === null ? (
         <TooltipProvider>
-          <RoleTierTable roleTabs={roleTabs} key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+          <RoleTierTable roleTabs={roleTabs} key={routeState.role} index={index} role={routeState.role} tiers={tiers} onSelectChampion={onSelectChampion} />
         </TooltipProvider>
       ) : detailState.status === 'loading' ? (
         <ChampionDetailSkeleton />
@@ -84,6 +86,7 @@ function ChampionsContent({
           rolling={rolling}
           controls={controls}
           detail={detailState.data}
+          tier={tiers.get(detailState.data.championId)}
           roleTabs={roleTabs}
           role={routeState.role}
           onSelectChampion={onSelectChampion}

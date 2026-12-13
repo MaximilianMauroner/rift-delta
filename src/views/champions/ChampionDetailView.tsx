@@ -20,9 +20,9 @@ import {
   type PublishedSupportedCell,
 } from '../../domains/champions/published'
 import { ROLES, type Role } from '../../domains/champions/types'
-import { DamageSplitBar } from './ChampionVisuals'
+import { DamageSplitBar, TierMark } from './ChampionVisuals'
 import { formatInt, formatInterval, formatPct, formatSignedPp, formatSignedPpInterval } from './format'
-import { clearExtremes } from './ranking'
+import { clearExtremes, type ChampionTier } from './ranking'
 import { pairVerdict } from './verdict'
 import type { Verdict } from '../../shared/verdict'
 
@@ -358,6 +358,7 @@ function PairTableSection({
 export function ChampionDetailView({
   index,
   detail,
+  tier,
   rolling,
   controls,
   roleTabs,
@@ -367,6 +368,7 @@ export function ChampionDetailView({
 }: {
   index: PublishedChampionsIndex
   detail: PublishedChampionDetail
+  tier: ChampionTier | undefined
   rolling?: boolean
   controls: ReactNode
   roleTabs: ReactNode
@@ -436,6 +438,7 @@ export function ChampionDetailView({
         </button>
         <ChampionAvatar champion={champ} patch={patch} eager />
         <h1>{champ.name}</h1>
+        {tier ? <TierMark tier={tier} /> : <span className="text-sm text-muted">Unrated</span>}
         {controls}
         {roleTabs}
         <nav className="setup-jumps" aria-label="Champion sections">
