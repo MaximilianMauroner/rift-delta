@@ -653,7 +653,39 @@ describe("extracted evaluation inputs", () => {
     });
     expect(vsWaited.targetPopulation.nEligible).toBe(80);
     expect(vsWaited.estimate.deltaWinProb).toBeGreaterThan(0);
+    expect(vsWaited.compareAgainstArm).toBe("waited");
+    expect(vsWaited.targetPopulation.description).toContain("waited");
   });
+
+  test("waited and component comparisons retain their controls through both negative-control falsification checks", () => {
+    const dataset = generateSyntheticBuildDataset({ n: 1200, seed: 55, fork: YUNARA_FORK });
+    const waitedCheckpoints: DecisionCheckpointInput[] = dataset.checkpoints.map((row) =>
+      row.treatment === 0
+        ? { ...row, treatment: undefined, treatmentArm: "waited", chosenItemId: undefined }
+        : { ...row, treatmentArm: "B" },
+    );
+    const componentCheckpoints: DecisionCheckpointInput[] = dataset.checkpoints.map((row) =>
+      row.treatment === 0
+        ? { ...row, treatment: undefined, treatmentArm: "component", chosenItemId: 1038 }
+        : { ...row, treatmentArm: "B" },
+    );
+
+    for (const [arm, checkpoints] of [
+      ["waited", waitedCheckpoints],
+      ["component", componentCheckpoints],
+    ] as const) {
+      const artifact = evaluateBuildFork(checkpoints, dataset.minuteFrames, YUNARA_FORK, {
+        ...CLEAN_OPTIONS,
+        compareAgainstArm: arm,
+      });
+      expect(artifact.compareAgainstArm).toBe(arm);
+      expect(artifact.targetPopulation.description).toContain(`Pairwise ${arm} vs ${YUNARA_FORK.candidateItemId}`);
+      expect(artifact.falsification.laggedAdjustmentNco.status).toBe("passed");
+      expect(artifact.falsification.nextMatchNco.status).toBe("passed");
+      expect(artifact.falsification.allPassed).toBe(true);
+      expect(artifact.status).toBe("published");
+    }
+  }, 60_000);
 
   test("scoreLaggedValues and extractedCheckpointToInput ignore jittered post-decision minute-5 frames", () => {
     const goldIndex = MINUTE_STATE_FEATURE_NAMES.indexOf("teamGoldDiff");

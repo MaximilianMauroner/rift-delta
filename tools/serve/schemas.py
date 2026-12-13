@@ -101,8 +101,9 @@ def record_stats(row):
 
 def validate_review(data, root):
     if "match" not in data:
-        record = obj(find_match(root, data.get("matchId")), "archive")
-        data = {**data, "match": record.get("match"), "timeline": record.get("timeline")}
+        match_id = data.get("matchId") if data.get("matchId") is not None else data.get("lookup")
+        record = obj(find_match(root, match_id), "archive")
+        data = {**data, "matchId": match_id, "match": record.get("match"), "timeline": record.get("timeline")}
     match = obj(data.get("match"), "match")
     info = obj(match.get("info", match), "match.info")
     players = array(info.get("participants"), "participants", 10)
@@ -146,6 +147,8 @@ def validate_review(data, root):
             number(swap.get("minute"), "minute", 0, previous / 60000)
         else:
             champion(swap)
+            if swap.get("minute") is not None:
+                number(swap["minute"], "minute", 0, previous / 60000)
     return data
 
 
@@ -193,7 +196,7 @@ def unpack_board(data):
                    "role": data["role"] if own else pick.get("roleOverride"), "position": pos}
             (hovers if pick.get("hover") else picks).append(row)
     data["picks"], data["hovers"] = picks, hovers
-    for entry in array(data.get("pool", []), "pool", 80):
+    for entry in array(data.get("pool", []), "pool", 250):
         obj(entry, "pool entry")
         integer(entry.get("championId"), "championId", 1)
         for field in ("games", "wins"):
@@ -218,7 +221,8 @@ def validate_board(data, pro):
         for field in ("blueTeam", "redTeam"):
             team = data.get(field)
             if isinstance(team, dict):
-                number(team.get("rating", 1500), "rating", 0, 5000)
+                if team.get("rating") is not None:
+                    number(team["rating"], "rating", 0, 5000)
                 team = team.get("name", team.get("id"))
             name(team, field)
         name(data.get("patch"), "patch")
@@ -249,10 +253,10 @@ def validate(path, data, root):
             for field in ("laneOpponent", "duo", "patch"):
                 if row.get(field) is not None:
                     name(row[field], field)
-            number(row.get("opponentWinRate", 0.5), "opponentWinRate", 0, 1)
-            number(row.get("deaths", 0), "deaths")
-            number(row.get("performance", 50), "performance", 0, 100)
-            number(row.get("gameCreation", 0), "gameCreation")
+            number(0.5 if row.get("opponentWinRate") is None else row["opponentWinRate"], "opponentWinRate", 0, 1)
+            number(0 if row.get("deaths") is None else row["deaths"], "deaths")
+            number(50 if row.get("performance") is None else row["performance"], "performance", 0, 100)
+            number(0 if row.get("gameCreation") is None else row["gameCreation"], "gameCreation")
         return {"matches": rows}
     obj(data, "request")
     if path == REVIEW:
@@ -296,10 +300,10 @@ def board_response(d, result, meta, cid):
         champion_id = cid(row["champion"])
         if not champion_id:
             continue
-        score = round((row["score"] - .5) * 100, 4)
+        score = round(max(0.0, min(100.0, row["score"] * 100.0)), 4)
         picks.append({**row, "rank": len(picks) + 1, "championId": champion_id, "role": role,
-                      "score": score, "interval": [-100, 100], "sample": sample(row.get("games", 0)),
-                      "drivers": row.get("drivers", {"baseline": score, "synergy": 0, "counter": 0,
+                      "score": score, "interval": [0, 100], "sample": sample(row.get("games", 0)),
+                      "drivers": row.get("drivers", {"baseline": round(score - 50.0, 4), "synergy": 0, "counter": 0,
                                                      "damageMix": 0, "comfort": 0}),
                       "blindCvar": row.get("blindCvar", 0)})
 

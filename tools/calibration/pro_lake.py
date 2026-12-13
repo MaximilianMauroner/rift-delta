@@ -345,7 +345,9 @@ class GameRecord:
     blue_players: tuple[PlayerGameRecord, ...]
     red_players: tuple[PlayerGameRecord, ...]
     series_id: str = ""
-    series_best_of: int = 1
+    series_best_of: int = 0
+    series_format: str = "unknown"
+    explicit_best_of: int | None = None
     series_completed_date: str = ""
     series_completed_days: float = 0.0
     prior_series_champions: frozenset[str] = field(default_factory=frozenset)
@@ -371,6 +373,7 @@ class SeriesRecord:
     team_a_wins: int
     team_b_wins: int
     winner: str  # "" if tied (Bo2 1-1)
+    series_format: str = "unknown"
 
 
 @dataclass
@@ -631,6 +634,49 @@ def _resolve_paths(paths: str | Path | Iterable[str | Path] | None) -> list[Path
     return resolved
 
 
+_BO3_REG_BO5_PLAYOFF_LEAGUES: frozenset[str] = frozenset({
+    "LCK", "LPL", "LCKC", "LDL", "LCP", "LCS", "LTA", "LTA N", "LTA S",
+})
+
+
+def _parse_explicit_best_of(raw: str) -> int | None:
+    s = raw.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
+    if not s:
+        return None
+    if s.startswith("bo"):
+        s = s[2:]
+    if s in ("1", "2", "3", "5"):
+        return int(s)
+    return None
+
+
+def infer_pre_series_format(
+    league: str,
+    year: int,
+    split: str,
+    playoffs: bool,
+    explicit_best_of: int | None = None,
+) -> tuple[int, str]:
+    """Determine series format strictly from pre-series metadata (never outcomes or game count)."""
+    if explicit_best_of in (1, 2, 3, 5):
+        return explicit_best_of, f"bo{explicit_best_of}"
+    lg = league.strip()
+    sp = split.strip().lower()
+    if lg in _BO3_REG_BO5_PLAYOFF_LEAGUES:
+        return (5, "bo5") if playoffs else (3, "bo3")
+    if lg == "LEC":
+        if playoffs:
+            return (5, "bo5")
+        if sp == "winter":
+            return (1, "bo1")
+        if year >= 2025 and sp in ("spring", "summer"):
+            return (3, "bo3")
+        return (0, "unknown")
+    if lg in ("MSI", "FST", "WLDs"):
+        return (5, "bo5") if playoffs else (0, "unknown")
+    return (0, "unknown")
+
+
 def _reconstruct_series(games: list[GameRecord]) -> list[SeriesRecord]:
     """Group chronologically ordered games into series with zero future leakage into draft pools."""
     # Active open series keyed by (league, split, frozenset({team_a, team_b}))
@@ -684,18 +730,13 @@ def _reconstruct_series(games: list[GameRecord]) -> list[SeriesRecord]:
             else:
                 wins_b += 1
 
-        max_wins = max(wins_a, wins_b)
-        n_games = len(grp)
-        if max_wins >= 3 or n_games >= 4:
-            best_of = 5
-        elif max_wins == 2 or n_games == 3:
-            best_of = 3
-        elif n_games == 2 and wins_a == 1 and wins_b == 1:
-            best_of = 2
-        elif n_games == 2:
-            best_of = 3
-        else:
-            best_of = 1
+        best_of, series_format = infer_pre_series_format(
+            first.league,
+            first.year,
+            first.split,
+            first.playoffs,
+            explicit_best_of=first.explicit_best_of,
+        )
 
         series_id = f"{first.league}:{first.date}:{s_idx}"
         completed_date = last.date
@@ -703,6 +744,7 @@ def _reconstruct_series(games: list[GameRecord]) -> list[SeriesRecord]:
         for g_idx in grp:
             games[g_idx].series_id = series_id
             games[g_idx].series_best_of = best_of
+            games[g_idx].series_format = series_format
             games[g_idx].series_completed_date = completed_date
             games[g_idx].series_completed_days = completed_days
 
@@ -727,6 +769,7 @@ def _reconstruct_series(games: list[GameRecord]) -> list[SeriesRecord]:
                 team_a_wins=wins_a,
                 team_b_wins=wins_b,
                 winner=winner,
+                series_format=series_format,
             )
         )
     return series_list
@@ -833,6 +876,12 @@ def load_pro_lake(
         year = _parse_int(_cell(blue_row, col, "year"), _parse_int(date_str[:4], 0))
         game_number = max(1, _parse_int(_cell(blue_row, col, "game"), 1))
         playoffs = _parse_int(_cell(blue_row, col, "playoffs"), 0) == 1
+        explicit_best_of = None
+        for fmt_col in ("best_of", "bestof", "series_format", "format"):
+            parsed_bo = _parse_explicit_best_of(_cell(blue_row, col, fmt_col))
+            if parsed_bo is not None:
+                explicit_best_of = parsed_bo
+                break
 
         blue_stats = _build_team_stats(blue_row, col, duration_s, blue_won)
         red_stats = _build_team_stats(red_row, col, duration_s, not blue_won)
@@ -901,6 +950,7 @@ def load_pro_lake(
                 draft=draft,
                 blue_players=blue_players,
                 red_players=red_players,
+                explicit_best_of=explicit_best_of,
             )
         )
 

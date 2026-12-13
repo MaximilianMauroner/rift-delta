@@ -637,8 +637,12 @@ class HierarchicalChoiceEngine:
             se_logit = math.sqrt(max(1e-6, var_post))
             shrink_weight = float(info_sum / (info_sum + prior_prec))
 
-            w_sum = float(np.sum(wi))
-            w_sq = float(np.sum(wi * wi))
+            buyer_weights: dict[str, float] = defaultdict(float)
+            for pos, orig_i in enumerate(idxs):
+                buyer_weights[filtered[orig_i].player_id] += float(wi[pos])
+            w_by_buyer = np.array(list(buyer_weights.values()), dtype=np.float64)
+            w_sum = float(np.sum(w_by_buyer))
+            w_sq = float(np.sum(w_by_buyer * w_by_buyer))
             eff_n = (w_sum * w_sum / w_sq) if w_sq > 0 else 0.0
             self.cell_raw_wins[cell_key] = (int(np.sum(yi)), len(idxs))
             self.cell_eff_n[cell_key] = eff_n
@@ -705,6 +709,7 @@ class HierarchicalChoiceEngine:
         se_logit = float(cell['se_logit']) if cell is not None else math.sqrt(self.prior_sd_cell_logit ** 2 + 0.04 ** 2)
         shrink_w = float(cell['shrink_weight']) if cell is not None else 0.0
         eff_n = float(cell['effective_n']) if cell is not None else 0.0
+        n_players = int(cell['n_players']) if cell is not None else 0
         total_offset = f_glob + f_tr + delta + f_ctx
         return {
             'f_global': f_glob,
@@ -715,6 +720,7 @@ class HierarchicalChoiceEngine:
             'se_logit': se_logit,
             'shrink_weight': shrink_w,
             'effective_n': eff_n,
+            'n_players': float(n_players),
         }
 
     def predict_win_prob(
@@ -819,12 +825,14 @@ class HierarchicalChoiceEngine:
             wins, raw_n = (0, 0) if is_unseen else self.cell_raw_wins.get((champion_id, role_n, int(slot), iid), (0, 0))
             raw_wr = (wins / raw_n) if raw_n > 0 else None
             eff_n = comp['effective_n']
+            pair_eff_n = min(eff_n, ref_comp['effective_n'])
+            pair_players = min(int(comp['n_players']), int(ref_comp['n_players']))
 
-            if is_unseen or eff_n < 20.0 or comp['shrink_weight'] < 0.20:
+            if is_unseen or pair_eff_n < 20.0 or pair_players < 20 or comp['shrink_weight'] < 0.20:
                 tier = 'Transferred' if analogs else 'Descriptive'
-            elif eff_n >= 120.0 and se_pp <= 3.0 and comp['shrink_weight'] >= 0.50:
+            elif pair_eff_n >= 120.0 and pair_players >= 120 and se_pp <= 3.0 and comp['shrink_weight'] >= 0.50:
                 tier = 'Strong'
-            elif eff_n >= 20.0 and se_pp <= 5.5:
+            elif pair_eff_n >= 20.0 and pair_players >= 20 and se_pp <= 5.5:
                 tier = 'Lean'
             else:
                 tier = 'Descriptive'

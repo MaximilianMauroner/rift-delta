@@ -1,5 +1,5 @@
 import { isCoachPath, loginDestination } from './src/shared/routes'
-import { handleDpsRequest, isPrivateDataPath } from './scripts/dps/http'
+import { handleDpsRequest, isPrivateDataPath, requestHasSession } from './scripts/dps/http'
 import { createPoolLookupHandler } from './scripts/pool/http'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -32,6 +32,10 @@ export default defineConfig({
     },
   },
 })
+
+function isPrivateAuthRequired(mode: string, isProduction: boolean): boolean {
+  return isProduction || mode !== 'development' || Boolean(process.env.PROTOTYPE_SESSION_SECRET && process.env.PROTOTYPE_ACCESS_PASSWORD)
+}
 
 function modelApiPlugin(): Plugin {
   return {
@@ -73,6 +77,15 @@ function modelApiPlugin(): Plugin {
           && origin && (!URL.canParse(origin) || new URL(origin).host !== request.headers.host)) {
           response.writeHead(403).end()
           return
+        }
+        const privateAuth = isPrivateAuthRequired(server.config.mode, server.config.isProduction)
+        if (url.pathname.startsWith('/api/coach/')
+          || (privateAuth && url.pathname.startsWith('/api/champion-setup/'))) {
+          if (!await requestHasSession(request)) {
+            response.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'private, no-store' })
+            response.end(JSON.stringify({ ok: false, error: { code: 'unauthorized', message: 'Coach sign-in required.' } }))
+            return
+          }
         }
         if (!root || !/^(?:\/data\/(?:champions|game-state|pro)|\/api\/champion-setup)\/[a-zA-Z0-9._/-]+\.(?:json|png)$/.test(url.pathname)) return next()
         const path = url.pathname.replace('/api/champion-setup/', '/data/champions/setup/').slice(6)
@@ -273,9 +286,8 @@ function dpsApiPlugin(): Plugin {
   return {
     name: 'dps-api',
     configureServer(server) {
-      const development = server.config.mode === 'development' && !server.config.isProduction
       server.middlewares.use((request, response, next) => {
-        if (development) {
+        if (!isPrivateAuthRequired(server.config.mode, server.config.isProduction)) {
           const url = new URL(request.url ?? '/', 'http://localhost')
           const page = url.pathname.replace(/\/$/, '')
           if (page === '/login') {

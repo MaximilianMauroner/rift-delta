@@ -185,6 +185,20 @@ class HttpTests(unittest.TestCase):
         self.assertTrue(purchase["simulation"]["purchaseEffectsSupported"])
         self.assertEqual(purchase["simulation"]["purchases"][0]["itemId"], 3111)
         self.assertEqual(purchase["purchases"][0]["itemId"], 3047)
+        # Replacing item 3047 with itself yields exact 0.0 delta; distinct items (3111 vs 3006) yield distinct deltas.
+        same_item = self.call(s.REVIEW, {"matchId": "KR_123", "whatIf": {"participantId": 1, "minute": 3, "itemId": 3047}})
+        self.assertEqual(same_item["simulation"]["counterfactual"]["intervention"]["item_combat_delta"], 0.0)
+        self.assertTrue(all(d == 0.0 for d in same_item["simulation"]["counterfactual"]["delta_curve"]))
+        self.assertEqual(same_item["simulation"]["timeline"], retained["timeline"])
+        greaves = self.call(s.REVIEW, {"matchId": "KR_123", "whatIf": {"participantId": 1, "minute": 3, "itemId": 3006}})
+        delta_mercs = purchase["simulation"]["counterfactual"]["intervention"]["item_combat_delta"]
+        delta_greaves = greaves["simulation"]["counterfactual"]["intervention"]["item_combat_delta"]
+        self.assertNotEqual(delta_mercs, 0.0)
+        self.assertNotEqual(delta_greaves, 0.0)
+        self.assertNotEqual(delta_mercs, delta_greaves)
+        self.assertNotEqual(purchase["simulation"]["timeline"], greaves["simulation"]["timeline"])
+        # On tank Shen against 4 AD enemies, Mercury's Treads (MR + tenacity) should outperform Berserker's Greaves (AS).
+        self.assertGreater(delta_mercs, delta_greaves)
         archive = fixture()
         archive["timeline"]["info"]["frames"][-1]["participantFrames"]["1"]["totalGold"] += 5000
         self.assertEqual(self.call(s.REVIEW, archive)["timeline"][:-1], retained["timeline"][:-1])

@@ -276,6 +276,7 @@ export interface BuildEvidenceArtifact {
   nonCausalDisclaimer: typeof NON_CAUSAL_DISCLAIMER;
   survivalScaling: SurvivalScalingPoint[];
   provenance: BuildEvidenceProvenance;
+  compareAgainstArm?: "A" | "waited" | "component";
   multiArmSummary?: MultiArmComparisonSummary;
 }
 
@@ -411,7 +412,9 @@ export function evaluateBuildFork(
     targetPopulation: {
       description: multiArmMode
         ? `Multi-arm (${multiArmSummary?.retainedArms.join("/") ?? "A/B/waited/component"}) for champion ${fork.championId} ${fork.role} ${fork.slot}`
-        : `Pairwise ${fork.defaultCoreItemId} vs ${fork.candidateItemId} for champion ${fork.championId} ${fork.role} ${fork.slot}`,
+        : compareAgainst === "A"
+          ? `Pairwise ${fork.defaultCoreItemId} vs ${fork.candidateItemId} for champion ${fork.championId} ${fork.role} ${fork.slot}`
+          : `Pairwise ${compareAgainst} vs ${fork.candidateItemId} for champion ${fork.championId} ${fork.role} ${fork.slot}`,
       dominantContext: `${fork.role} ${fork.slot} patch=${fork.frozenFromPatch}`,
       nRaw,
       nEligible,
@@ -434,6 +437,7 @@ export function evaluateBuildFork(
       datasetSchemaVersion: options.datasetSchemaVersion ?? "rift-delta-decision-checkpoint-v1",
       evaluatedAt,
     },
+    compareAgainstArm: compareAgainst,
     ...(multiArmSummary ? { multiArmSummary } : {}),
   };
   artifact.artifactSha256 = fingerprintArtifact(artifact);
@@ -624,12 +628,13 @@ export async function evaluateFromExtractedDataset(
 export function runLaggedAdjustmentNco(
   checkpoints: DecisionCheckpointInput[],
   fork: ForkSpec,
-  options: AtoOptions & { ncoTolerance?: number } = {},
+  options: AtoOptions & { ncoTolerance?: number; compareAgainstArm?: "A" | "waited" | "component" } = {},
 ): FalsificationGateReceipt {
   const tolerance = options.ncoTolerance ?? DEFAULT_NCO_TOLERANCE;
+  const compareAgainst = options.compareAgainstArm ?? "A";
   const rows = checkpoints.filter((row) =>
     row.eligible !== false
-    && pairwiseTreatment(row, fork) !== null
+    && pairwiseTreatment(row, fork, compareAgainst) !== null
     && row.laggedCovariates !== undefined
     && Number.isFinite(row.valueAtDecision)
     && Number.isFinite(row.valueLagged10),
@@ -640,7 +645,7 @@ export function runLaggedAdjustmentNco(
   const records: AtoRecord[] = rows.map((row) => ({
     matchId: row.matchId,
     puuid: row.puuid,
-    treatment: treatmentOf(row, fork),
+    treatment: treatmentOf(row, fork, compareAgainst),
     outcome: (row.valueAtDecision ?? 0) - (row.valueLagged10 ?? 0),
     covariates: row.laggedCovariates ?? {},
     stratum: row.stratum,
@@ -672,24 +677,25 @@ export function runLaggedAdjustmentNco(
 export function runNextMatchNco(
   checkpoints: DecisionCheckpointInput[],
   fork: ForkSpec,
-  options: AtoOptions & { ncoTolerance?: number } = {},
+  options: AtoOptions & { ncoTolerance?: number; compareAgainstArm?: "A" | "waited" | "component" } = {},
 ): FalsificationGateReceipt {
   const tolerance = options.ncoTolerance ?? DEFAULT_NCO_TOLERANCE;
+  const compareAgainst = options.compareAgainstArm ?? "A";
   const rows = checkpoints.filter((row) =>
     row.eligible !== false
-    && pairwiseTreatment(row, fork) !== null
+    && pairwiseTreatment(row, fork, compareAgainst) !== null
     && row.nextMatchWin !== null && row.nextMatchWin !== undefined
     && Number.isFinite(row.nextMatchWin),
   );
-  const treated = rows.some((row) => treatmentOf(row, fork) === 1);
-  const control = rows.some((row) => treatmentOf(row, fork) === 0);
+  const treated = rows.some((row) => treatmentOf(row, fork, compareAgainst) === 1);
+  const control = rows.some((row) => treatmentOf(row, fork, compareAgainst) === 0);
   if (rows.length < 8 || !treated || !control) {
     return gate("unavailable", "insufficient paired next-match observations", { threshold: tolerance });
   }
   const records: AtoRecord[] = rows.map((row) => ({
     matchId: row.matchId,
     puuid: row.puuid,
-    treatment: treatmentOf(row, fork),
+    treatment: treatmentOf(row, fork, compareAgainst),
     outcome: row.nextMatchWin ?? 0,
     covariates: row.nextMatchCovariates ?? (Number.isFinite(row.preMatchRank) ? { rank: row.preMatchRank ?? 0 } : {}),
     stratum: row.stratum,
@@ -810,8 +816,9 @@ function runFalsificationSuite(
     ? gate("passed", "extraction manifest reported future truncation", {})
     : gate("failed", "extraction manifest failed future truncation", {});
 
-  const laggedAdjustmentNco = runLaggedAdjustmentNco(eligible, fork, { ...atoOpts, ncoTolerance });
-  const nextMatchNco = runNextMatchNco(eligible, fork, { ...atoOpts, ncoTolerance });
+  const compareAgainstArm = options.compareAgainstArm ?? "A";
+  const laggedAdjustmentNco = runLaggedAdjustmentNco(eligible, fork, { ...atoOpts, ncoTolerance, compareAgainstArm });
+  const nextMatchNco = runNextMatchNco(eligible, fork, { ...atoOpts, ncoTolerance, compareAgainstArm });
 
   const permutation = runLabelPermutationTest(records, {
     ...atoOpts,
@@ -1053,10 +1060,14 @@ function multiArmStratumKey(row: DecisionCheckpointInput): string {
   return `${row.stratum ?? "all"}:v${valueBucket}:m${minuteBucket}`;
 }
 
-function armExclusionReason(row: Pick<DecisionCheckpointInput, "treatmentArm">): string {
-  if (row.treatmentArm === "waited") return PAIRWISE_ARM_EXCLUSIONS.waited;
-  if (row.treatmentArm === "component") return PAIRWISE_ARM_EXCLUSIONS.component;
-  if (row.treatmentArm === "other") return PAIRWISE_ARM_EXCLUSIONS.other;
+function armExclusionReason(
+  row: Pick<DecisionCheckpointInput, "treatmentArm">,
+  arm?: MultiArmLabel | null,
+): string {
+  if (arm === "A" || row.treatmentArm === "A") return "arm_a_not_in_pairwise_arm";
+  if (arm === "waited" || row.treatmentArm === "waited") return PAIRWISE_ARM_EXCLUSIONS.waited;
+  if (arm === "component" || row.treatmentArm === "component") return PAIRWISE_ARM_EXCLUSIONS.component;
+  if (arm === "other" || row.treatmentArm === "other") return PAIRWISE_ARM_EXCLUSIONS.other;
   return PAIRWISE_ARM_EXCLUSIONS.unassigned;
 }
 
@@ -1091,7 +1102,7 @@ function tallyExclusions(
       ? !(arm === "A" || arm === "B" || arm === "waited" || arm === "component")
       : pairwiseTreatment(row, fork, options.compareAgainst ?? "A") === null;
     if (excludedForArm) {
-      reasons.push(armExclusionReason(row));
+      reasons.push(armExclusionReason(row, arm));
     } else if (row.eligible === false) {
       reasons.push(...(row.exclusionReasons?.length ? row.exclusionReasons : ["ineligible"]));
     } else {

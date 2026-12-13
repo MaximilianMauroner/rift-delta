@@ -83,7 +83,7 @@ export async function handleDpsRequest(request: IncomingMessage, response: Serve
   return true
 }
 
-async function requestHasSession(request: IncomingMessage): Promise<boolean> {
+export async function requestHasSession(request: IncomingMessage): Promise<boolean> {
   const token = request.headers.cookie?.split(';').map((cookie) => cookie.trim()).find((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length + 1)
   return verifySessionToken(token)
 }

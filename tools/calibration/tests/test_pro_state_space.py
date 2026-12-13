@@ -156,6 +156,71 @@ class ProStateSpaceTest(unittest.TestCase):
         self.assertGreater(p_iid, p_corr)
         self.assertGreater(p_corr, 0.5)
 
+    def test_flipping_game2_winner_produces_zero_change_in_series_format_and_pre_series_prob(self):
+        # Prior series establishes a skill gap so Bo2 vs Bo3 would produce wildly different pre-series win probs.
+        prior = [
+            dict(gid="p1", league="LCK", date_str="2025-02-01 10:00:00", game_num=1, blue="T1", red="GEN", blue_won=True, gspd=0.14, gd15=2500),
+            dict(gid="p2", league="LCK", date_str="2025-02-01 11:00:00", game_num=2, blue="GEN", red="T1", blue_won=False, gspd=0.14, gd15=2500),
+        ]
+        # Target 2-game series: in A, T1 wins 2-0; in B, game 2 flips so score is 1-1.
+        series_2_0 = prior + [
+            dict(gid="s1", league="LCK", date_str="2025-02-05 10:00:00", game_num=1, blue="T1", red="GEN", blue_won=True),
+            dict(gid="s2", league="LCK", date_str="2025-02-05 11:00:00", game_num=2, blue="GEN", red="T1", blue_won=False),
+        ]
+        series_1_1 = copy.deepcopy(series_2_0)
+        series_1_1[-1]["blue_won"] = True
+
+        lake_a = _build_lake(series_2_0)
+        lake_b = _build_lake(series_1_1)
+        _, sf_a = ProStateSpaceEngine().walk_forward(lake_a, update_granularity="series")
+        _, sf_b = ProStateSpaceEngine().walk_forward(lake_b, update_granularity="series")
+
+        self.assertEqual(sf_a[1].best_of, 3)
+        self.assertEqual(sf_b[1].best_of, 3)
+        self.assertEqual(sf_a[1].series_format, "bo3")
+        self.assertEqual(sf_b[1].series_format, "bo3")
+        self.assertEqual(sf_a[1].prob_a_win - sf_b[1].prob_a_win, 0.0)
+        self.assertEqual(sf_a[1].prob_draw - sf_b[1].prob_draw, 0.0)
+
+        # Truly unknown league format must be marked "unknown" and excluded from format-dependent scoring.
+        unknown_lake = _build_lake([
+            dict(gid="u1", league="MYSTERY", date_str="2025-02-05 10:00:00", game_num=1, blue="A", red="B", blue_won=True),
+            dict(gid="u2", league="MYSTERY", date_str="2025-02-05 11:00:00", game_num=2, blue="B", red="A", blue_won=True),
+        ])
+        _, sf_u = ProStateSpaceEngine().walk_forward(unknown_lake, update_granularity="series")
+        self.assertEqual(sf_u[0].series_format, "unknown")
+        self.assertEqual(sf_u[0].best_of, 0)
+
+    def test_overlapping_series_game_granularity_has_zero_future_leakage(self):
+        # Series A: game 1 at 10:00 (30m -> ends 10:30), game 2 at 11:00 (30m -> ends 11:30).
+        # Series B: overlapping game at 10:15 (30m -> ends 10:45), sharing patch/teams/side-stats.
+        base_specs = [
+            dict(gid="a1", league="LCK", date_str="2025-02-05 10:00:00", game_num=1, blue="T1", red="GEN", blue_won=True, gamelength=1800),
+            dict(gid="a2", league="LCK", date_str="2025-02-05 11:00:00", game_num=2, blue="GEN", red="T1", blue_won=False, gamelength=1800),
+            dict(gid="b1", league="LCK", date_str="2025-02-05 10:15:00", game_num=1, blue="T1", red="HLE", blue_won=True, gamelength=1800),
+        ]
+        flipped_specs = copy.deepcopy(base_specs)
+        # Flip the 11:00 game outcome (and massive dominance shift) AND verify 10:15 forecast has exact 0.0 change!
+        flipped_specs[1]["blue_won"] = True
+        flipped_specs[1]["gspd"] = 0.25
+        flipped_specs[1]["gd15"] = 6000.0
+
+        lake_a = _build_lake(base_specs)
+        lake_b = _build_lake(flipped_specs)
+        fc_a, _ = ProStateSpaceEngine().walk_forward(lake_a, update_granularity="game")
+        fc_b, _ = ProStateSpaceEngine().walk_forward(lake_b, update_granularity="game")
+
+        by_id_a = {f.game_id: f for f in fc_a}
+        by_id_b = {f.game_id: f for f in fc_b}
+        self.assertEqual(by_id_a["b1"].prob_blue - by_id_b["b1"].prob_blue, 0.0)
+        self.assertEqual(by_id_a["b1"].raw_logit - by_id_b["b1"].raw_logit, 0.0)
+        # Also flipping the 10:00 game (which ends at 10:30, AFTER 10:15) must produce exact 0.0 change on 10:15!
+        flipped_g1 = copy.deepcopy(base_specs)
+        flipped_g1[0]["blue_won"] = False
+        fc_g1, _ = ProStateSpaceEngine().walk_forward(_build_lake(flipped_g1), update_granularity="game")
+        by_id_g1 = {f.game_id: f for f in fc_g1}
+        self.assertEqual(by_id_a["b1"].prob_blue - by_id_g1["b1"].prob_blue, 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

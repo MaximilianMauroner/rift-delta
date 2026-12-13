@@ -873,13 +873,89 @@ class LiveWorldModelAdapter:
     MODEL_VERSION = "coach-world-model-v1"
     SOURCE_PATH = _TOOLS_ROOT / "soloq" / "world_model.py"
 
-    def __init__(self) -> None:
+    def __init__(self, data_dir: Path | None = None, catalog: KitCatalog | None = None) -> None:
         self.model = CoachWorldModel(
             champion_strength=_default_champion_strengths(),
             history_mean=np.array([0.0], dtype=np.float64),
             history_std=np.array([0.2], dtype=np.float64),
             history_weights=np.array([0.45], dtype=np.float64),
         )
+        if catalog is not None:
+            self.catalog = catalog
+        else:
+            ddragon_local = (Path(data_dir) / "raw" / "ddragon") if data_dir is not None else None
+            if ddragon_local is not None and ddragon_local.is_dir():
+                try:
+                    self.catalog = load_kit_catalog(ddragon_local)
+                except FileNotFoundError:
+                    self.catalog = _build_in_memory_kit_catalog()
+            else:
+                self.catalog = _build_in_memory_kit_catalog()
+
+    def _item_combat_score(
+        self,
+        champion_id: int,
+        role: str,
+        item_id: int,
+        enemy_magic_share: float,
+        enemy_physical_share: float,
+    ) -> float:
+        """Compute deterministic champion-kit and enemy-profile grounded item combat score."""
+        item_prof = self.catalog.items.get(int(item_id))
+        if item_prof is None:
+            return 0.0
+        f = item_prof.features
+        champ_prof = self.catalog.champions.get(int(champion_id))
+        kit_score = 0.0
+        if champ_prof is not None:
+            kit_score = 0.14 * float(kit_compatibility_prior(champ_prof, item_prof))
+        else:
+            fam = _kit_family(champion_id, role)
+            if fam in ("tank", "engage"):
+                kit_score = 0.08 * ((f["hp"] / 400.0) + (f["armor"] + f["mr"]) / 50.0) - 0.10 * (f["as_pct"] / 35.0)
+            elif fam in ("mage", "enchanter"):
+                kit_score = 0.10 * (f["ap"] / 80.0 + f["flat_magic_pen"] / 15.0) - 0.10 * (f["ad"] / 55.0 + f["as_pct"] / 35.0)
+            elif fam == "marksman":
+                kit_score = 0.10 * (f["ad"] / 55.0 + f["as_pct"] / 35.0 + f["crit_pct"] / 25.0) - 0.10 * (f["ap"] / 80.0)
+            else:
+                kit_score = 0.09 * (f["ad"] / 55.0 + f["hp"] / 400.0 + f["ability_haste"] / 20.0)
+        # Defensive resistance alignment against enemy physical vs magic composition + tenacity.
+        defense_match = (
+            (f["armor"] / 50.0) * enemy_physical_share * 0.22
+            + (f["mr"] / 50.0) * enemy_magic_share * 0.22
+            + (f["tenacity_pct"] / 100.0) * 0.08
+        )
+        # Offensive / utility stat contribution + gold power scaling.
+        stat_power = (
+            (f["ad"] / 60.0) * 0.08
+            + (f["ap"] / 90.0) * 0.08
+            + (f["as_pct"] / 35.0) * 0.06
+            + (f["crit_pct"] / 25.0) * 0.06
+            + (f["hp"] / 400.0) * 0.06
+            + (f["ability_haste"] / 20.0) * 0.05
+            + (f["flat_magic_pen"] / 15.0) * 0.05
+            + (f["gold_total"] / 3000.0) * 0.08
+        )
+        return float(kit_score + defense_match + stat_power)
+
+    def _compute_item_combat_delta(
+        self,
+        champion_id: int,
+        role: str,
+        old_item: int | None,
+        new_item: int,
+        enemy_magic_share: float,
+        enemy_physical_share: float,
+    ) -> float:
+        if old_item is not None and int(old_item) == int(new_item):
+            return 0.0
+        new_score = self._item_combat_score(champion_id, role, new_item, enemy_magic_share, enemy_physical_share)
+        old_score = (
+            self._item_combat_score(champion_id, role, int(old_item), enemy_magic_share, enemy_physical_share)
+            if old_item is not None
+            else 0.0
+        )
+        return round(float(new_score - old_score), 6)
 
     def predict(self, d: dict[str, Any]) -> dict[str, Any]:
         champs10, hist_arr, seen_arr, states, _ = _extract_timeline_states(d)
@@ -907,19 +983,42 @@ class LiveWorldModelAdapter:
         red_ids = [p["participantId"] for p in players if p["teamId"] == 200]
         ordered_pids = blue_ids + red_ids
         slot = ordered_pids.index(int(change["participantId"]))
-        champs10, hist_arr, seen_arr, states, _ = _extract_timeline_states(d)
+        champs10, hist_arr, seen_arr, states, purchases = _extract_timeline_states(d)
 
         if "itemId" in change:
             new_item = int(change["itemId"])
             at_minute = float(change["minute"])
             old_item = change.get("from")
+            if old_item is None:
+                matched = next(
+                    (
+                        p["itemId"]
+                        for p in purchases
+                        if int(p["participantId"]) == int(change["participantId"])
+                        and int(p["minute"]) == int(at_minute)
+                    ),
+                    None,
+                )
+                old_item = matched
+            player_meta = next(p for p in players if p["participantId"] == int(change["participantId"]))
+            enemy_team = [p for p in players if p["teamId"] != player_meta["teamId"]]
+            enemy_magic_share = sum(_key(p["championId"]) in MAGIC for p in enemy_team) / max(1, len(enemy_team))
+            enemy_physical_share = 1.0 - enemy_magic_share
+            item_delta = self._compute_item_combat_delta(
+                int(player_meta["championId"]),
+                str(player_meta["teamPosition"]),
+                int(old_item) if old_item is not None else None,
+                new_item,
+                enemy_magic_share,
+                enemy_physical_share,
+            )
             cf = self.model.simulate_counterfactual(
                 states,
                 slot=slot,
                 at_minute=at_minute,
                 old_item_id=int(old_item) if old_item is not None else None,
                 new_item_id=new_item,
-                item_combat_delta=0.15,
+                item_combat_delta=item_delta,
             )
         else:
             raw_champ = schema.champion(change)
@@ -927,10 +1026,11 @@ class LiveWorldModelAdapter:
                 (int(k) for k, v in DEFAULT_NAMES.items() if v.casefold() == str(raw_champ).casefold()),
                 122,
             )
+            at_minute = float(change.get("minute", 0.0))
             cf = self.model.simulate_counterfactual(
                 states,
                 slot=slot,
-                at_minute=0.0,
+                at_minute=at_minute,
                 new_champion_id=new_cid,
             )
             champs10[slot] = new_cid

@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { PersonalHistory } from '../src/domains/champions/personal'
 import { ROLES } from '../src/domains/champions/types'
 import { championById, champions, flexFor } from '../src/domains/coach/catalog'
-import { coachClient } from '../src/domains/coach/client'
+import { coachClient, toServerDraftRequest, toServerReviewRequest } from '../src/domains/coach/client'
 import { emptyBoard, pickTurn, previewDraft } from '../src/domains/coach/draftPreview'
 import { previewReview, samples } from '../src/domains/coach/reviewPreview'
 import {
@@ -117,7 +117,10 @@ test('client posts exact request bodies to coach endpoints and validates live re
   })
   assert.equal((await client.recommend(board)).source, 'Live model')
   assert.equal((await client.review(sample)).source, 'Live model')
-  assert.deepEqual(requests, [['/api/coach/draft/recommend', 'POST', board], ['/api/coach/review/match', 'POST', sample]])
+  assert.deepEqual(requests, [
+    ['/api/coach/draft/recommend', 'POST', toServerDraftRequest(board)],
+    ['/api/coach/review/match', 'POST', toServerReviewRequest(sample)],
+  ])
   await assert.rejects(coachClient(async () => Response.json({})).review(sample), /incomplete/)
   await assert.rejects(coachClient(async () => new Response(null, { status: 403 })).review(sample), /403/)
 })

@@ -573,7 +573,7 @@ class Service:
             adapter = live_adapters.LiveChoicesAdapter(self.data_dir, self.rows)
             return adapter, adapter.evaluate
         if label == "world_model":
-            adapter = live_adapters.LiveWorldModelAdapter()
+            adapter = live_adapters.LiveWorldModelAdapter(data_dir=self.data_dir)
             self._live_world_adapter = adapter
             return adapter, adapter.predict
         if label == "rating":
@@ -665,8 +665,9 @@ class Service:
         d = schema.validate(path, data, self.data_dir)
         if path == schema.DRAFT:
             result = self.infer("draft", d) or recommend(d, self.rows, self.builds)
-            if "postLockPreview" not in result and result["bestOverallPick"]:
-                result["postLockPreview"] = self.builds({**d, "champion": result["bestOverallPick"]["champion"]})
+            if "postLockPreview" not in result and (result.get("lockedChampion") or result["bestOverallPick"]):
+                preview_champ = result.get("lockedChampion") or result["bestOverallPick"]["champion"]
+                result["postLockPreview"] = self.builds({**d, "champion": preview_champ})
             if "userRole" in d:
                 return schema.board_response(d, result, self.models["draft"], champion_id)
             return result

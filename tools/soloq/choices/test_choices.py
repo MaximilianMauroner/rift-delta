@@ -316,6 +316,56 @@ class ChoicesUnitTests(unittest.TestCase):
         self.assertLess(abs(result['survivalAwarePp']), 5.0)
         self.assertGreater(result['survivorshipBiasPp'], 10.0)
 
+    def test_single_buyer_with_300_purchases_per_arm_cannot_qualify_for_strong_or_lean(self):
+        cat = self.catalog
+        rng = np.random.default_rng(77)
+        yunara_id = cat.champion_id_by_name['yunara']
+        jinx_id = cat.champion_id_by_name['jinx']
+        ie, ldr = 3031, 3036
+        records: list[ChoiceDecisionRecord] = []
+        # One single player makes 300 purchases of IE and 300 purchases of LDR on Yunara.
+        for i in range(300):
+            records.append(ChoiceDecisionRecord(
+                match_id=f'SB_IE_{i}',
+                player_id='SINGLE_OTP',
+                champion_id=yunara_id,
+                role='BOTTOM',
+                slot=2,
+                option_id=ie,
+                win=int(i % 2 == 0),
+                z0=0.0,
+            ))
+            records.append(ChoiceDecisionRecord(
+                match_id=f'SB_LDR_{i}',
+                player_id='SINGLE_OTP',
+                champion_id=yunara_id,
+                role='BOTTOM',
+                slot=2,
+                option_id=ldr,
+                win=int(i % 5 != 0),
+                z0=0.0,
+            ))
+        # Add background records on Jinx so the global/encoder fit has multiple champions.
+        for i in range(120):
+            records.append(ChoiceDecisionRecord(
+                match_id=f'BG_{i}',
+                player_id=f'BG_P_{i}',
+                champion_id=jinx_id,
+                role='BOTTOM',
+                slot=2,
+                option_id=ie if i % 2 == 0 else ldr,
+                win=int(rng.random() < 0.5),
+                z0=0.0,
+            ))
+
+        engine = HierarchicalChoiceEngine(seed=77)
+        engine.fit(records, cat, encoder_epochs=15, candidate_item_ids=[ie, ldr])
+        rec = engine.recommend(yunara_id, 'BOTTOM', slot=2, candidate_item_ids=[ie, ldr])
+        for opt in rec['options']:
+            self.assertLessEqual(opt['effectiveN'], 1.0)
+            self.assertNotIn(opt['confidenceTier'], ('Strong', 'Lean'))
+        self.assertNotIn(rec['modelBest']['confidenceTier'], ('Strong', 'Lean'))
+
 
 if __name__ == '__main__':
     unittest.main()

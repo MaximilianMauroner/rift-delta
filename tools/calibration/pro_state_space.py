@@ -14,6 +14,7 @@ Features:
 
 from __future__ import annotations
 
+import heapq
 import math
 from dataclasses import dataclass, field
 from typing import Sequence
@@ -142,6 +143,7 @@ class SeriesForecast:
     expected_score_a: float
     actual_score_a: float
     actual_a_won: bool | None  # None for 1-1 Bo2 tie
+    series_format: str = "unknown"
 
 
 def _binary_metrics(probs: np.ndarray, y: np.ndarray, eps: float = 1e-6) -> dict[str, float]:
@@ -579,6 +581,34 @@ class ProStateSpaceEngine:
             split=series.split,
             include_side=False,
         )
+        if series.team_a_wins > series.team_b_wins:
+            actual_score = 1.0
+            actual_won: bool | None = True
+        elif series.team_b_wins > series.team_a_wins:
+            actual_score = 0.0
+            actual_won = False
+        else:
+            actual_score = 0.5
+            actual_won = None
+
+        if series.series_format == "unknown" or series.best_of not in (1, 2, 3, 5):
+            return SeriesForecast(
+                series_id=series.series_id,
+                date=series.date,
+                league=series.league,
+                league_tier=series.league_tier,
+                team_a=series.team_a,
+                team_b=series.team_b,
+                best_of=0,
+                prob_a_win=math.nan,
+                prob_draw=math.nan,
+                prob_b_win=math.nan,
+                expected_score_a=math.nan,
+                actual_score_a=actual_score,
+                actual_a_won=actual_won,
+                series_format="unknown",
+            )
+
         side_logit = self.patch_side_logit(g1.patch)
         g1_side = ("blue" if a_is_blue else "red") if game1_side_known else None
         p_win, p_draw, p_loss = series_win_probability_correlated(
@@ -591,15 +621,6 @@ class ProStateSpaceEngine:
             mackay_k_var=self.config.mackay_k_var,
             temperature=self.config.temperature,
         )
-        if series.team_a_wins > series.team_b_wins:
-            actual_score = 1.0
-            actual_won: bool | None = True
-        elif series.team_b_wins > series.team_a_wins:
-            actual_score = 0.0
-            actual_won = False
-        else:
-            actual_score = 0.5
-            actual_won = None
 
         return SeriesForecast(
             series_id=series.series_id,
@@ -615,6 +636,7 @@ class ProStateSpaceEngine:
             expected_score_a=p_win + 0.5 * p_draw,
             actual_score_a=actual_score,
             actual_a_won=actual_won,
+            series_format=series.series_format,
         )
 
     def update_game(self, game: GameRecord) -> None:
@@ -727,44 +749,60 @@ class ProStateSpaceEngine:
             raise ValueError(f"Unsupported update_granularity: {update_granularity!r}")
 
         game_forecasts: list[GameForecast | None] = [None] * len(lake.games)
-        series_forecasts: list[SeriesForecast] = []
+        series_forecasts: list[SeriesForecast | None] = [None] * len(lake.series)
 
-        # Process series in strict chronological start order, committing pending completed series
-        # whose completion timestamp is strictly <= next series start timestamp.
-        pending_updates: list[tuple[float, list[GameRecord]]] = []
-
-        def flush_completed(current_days: float) -> None:
-            nonlocal pending_updates
-            still_pending: list[tuple[float, list[GameRecord]]] = []
-            ready: list[tuple[float, list[GameRecord]]] = []
-            for comp_days, s_games in pending_updates:
-                if comp_days <= current_days:
-                    ready.append((comp_days, s_games))
-                else:
-                    still_pending.append((comp_days, s_games))
-            ready.sort(key=lambda item: item[0])
-            for _, s_games in ready:
-                for gm in s_games:
-                    self.update_game(gm)
-            pending_updates = still_pending
-
-        for series in lake.series:
-            flush_completed(series.start_days)
-            sf = self.predict_series(series, lake.games, game1_side_known=True)
-            series_forecasts.append(sf)
-
-            if update_granularity == "series":
+        if update_granularity == "series":
+            pending_series: list[tuple[float, int, list[GameRecord]]] = []
+            for s_idx, series in enumerate(lake.series):
+                while pending_series and pending_series[0][0] < series.start_days:
+                    _, _, s_games = heapq.heappop(pending_series)
+                    for gm in s_games:
+                        self.update_game(gm)
+                series_forecasts[s_idx] = self.predict_series(series, lake.games, game1_side_known=True)
                 for g_idx in series.game_indices:
                     game_forecasts[g_idx] = self.predict_game(lake.games[g_idx])
-                pending_updates.append((series.completed_days, [lake.games[i] for i in series.game_indices]))
-            else:
-                for g_idx in series.game_indices:
-                    gm = lake.games[g_idx]
-                    game_forecasts[g_idx] = self.predict_game(gm)
+                heapq.heappush(
+                    pending_series,
+                    (series.completed_days, s_idx, [lake.games[i] for i in series.game_indices]),
+                )
+            while pending_series:
+                _, _, s_games = heapq.heappop(pending_series)
+                for gm in s_games:
                     self.update_game(gm)
+        else:
+            # Strict chronological event queue across ALL series and games:
+            # defer each game's state update until completion (start + duration) strictly precedes the next start.
+            events: list[tuple[float, int, int]] = []
+            for s_idx, series in enumerate(lake.series):
+                events.append((series.start_days, 0, s_idx))
+            for g_idx, gm in enumerate(lake.games):
+                events.append((gm.timestamp_days, 1, g_idx))
+            events.sort(key=lambda item: (item[0], item[1], item[2]))
 
-        flush_completed(float("inf"))
-        return [gf for gf in game_forecasts if gf is not None], series_forecasts
+            pending_games: list[tuple[float, int, GameRecord]] = []
+            for event_days, kind, idx in events:
+                while pending_games and pending_games[0][0] < event_days:
+                    _, _, completed_gm = heapq.heappop(pending_games)
+                    self.update_game(completed_gm)
+                if kind == 0:
+                    series_forecasts[idx] = self.predict_series(lake.series[idx], lake.games, game1_side_known=True)
+                else:
+                    gm = lake.games[idx]
+                    game_forecasts[idx] = self.predict_game(gm)
+                    duration_days = (
+                        gm.game_length_s / 86400.0
+                        if math.isfinite(gm.game_length_s) and gm.game_length_s > 0
+                        else 0.0
+                    )
+                    heapq.heappush(pending_games, (gm.timestamp_days + duration_days, idx, gm))
+            while pending_games:
+                _, _, completed_gm = heapq.heappop(pending_games)
+                self.update_game(completed_gm)
+
+        return (
+            [gf for gf in game_forecasts if gf is not None],
+            [sf for sf in series_forecasts if sf is not None],
+        )
 
     def leaderboard(self, top_n: int = 20) -> list[dict[str, object]]:
         """Return current team power ratings (home_league + team_residual + latest roster)."""
@@ -799,7 +837,10 @@ def evaluate_state_space(
         return _binary_metrics(p, y)
 
     def score_series(items: Sequence[SeriesForecast]) -> dict[str, float]:
-        decisive = [s for s in items if s.actual_a_won is not None]
+        decisive = [
+            s for s in items
+            if s.actual_a_won is not None and s.series_format != "unknown" and math.isfinite(s.prob_a_win)
+        ]
         p = np.array([s.prob_a_win / max(1e-9, s.prob_a_win + s.prob_b_win) for s in decisive], dtype=np.float64)
         y = np.array([1.0 if s.actual_a_won else 0.0 for s in decisive], dtype=np.float64)
         return _binary_metrics(p, y)

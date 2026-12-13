@@ -82,18 +82,67 @@ test('Railway authenticates private routes before proxying or reading artifacts'
   assert.equal((await fetch(base + coach, post)).status, 401)
 })
 
-test('Vite returns the same JSON outage envelope', async t => {
-  const previous = process.env.MODEL_INFERENCE_ORIGIN
-  process.env.MODEL_INFERENCE_ORIGIN = 'http://127.0.0.1:1'
+test('Vite authenticates private Coach APIs before proxying and returns the JSON outage envelope', async t => {
+  const prevOrigin = process.env.MODEL_INFERENCE_ORIGIN
+  const prevSecret = process.env.PROTOTYPE_SESSION_SECRET
+  const prevPassword = process.env.PROTOTYPE_ACCESS_PASSWORD
   t.after(() => {
-    if (previous === undefined) delete process.env.MODEL_INFERENCE_ORIGIN
-    else process.env.MODEL_INFERENCE_ORIGIN = previous
+    if (prevOrigin === undefined) delete process.env.MODEL_INFERENCE_ORIGIN
+    else process.env.MODEL_INFERENCE_ORIGIN = prevOrigin
+    if (prevSecret === undefined) delete process.env.PROTOTYPE_SESSION_SECRET
+    else process.env.PROTOTYPE_SESSION_SECRET = prevSecret
+    if (prevPassword === undefined) delete process.env.PROTOTYPE_ACCESS_PASSWORD
+    else process.env.PROTOTYPE_ACCESS_PASSWORD = prevPassword
   })
-  const vite = await createVite({ server: { host: '127.0.0.1', port: 0 }, logLevel: 'silent', optimizeDeps: { noDiscovery: true } })
+  process.env.PROTOTYPE_SESSION_SECRET = 'vite-test-secret'
+  process.env.PROTOTYPE_ACCESS_PASSWORD = 'fixture'
+
+  const upstreamHits: string[] = []
+  const backend = createServer((req, res) => {
+    upstreamHits.push(req.url ?? '')
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ ok: true, proxied: req.url }))
+  })
+  backend.listen(0, '127.0.0.1')
+  await once(backend, 'listening')
+  t.after(() => { if (backend.listening) backend.close() })
+  process.env.MODEL_INFERENCE_ORIGIN = 'http://127.0.0.1:' + (backend.address() as AddressInfo).port
+
+  const vite = await createVite({
+    mode: 'development',
+    server: { host: '127.0.0.1', port: 0 },
+    logLevel: 'silent',
+    optimizeDeps: { noDiscovery: true },
+  })
   t.after(() => vite.close())
   await vite.listen()
   const base = 'http://127.0.0.1:' + (vite.httpServer!.address() as AddressInfo).port
-  const result = await fetch(base + '/api/coach/builds/evaluate', { method: 'POST', body: '{}' })
-  assert.equal(result.status, 503)
-  assert.equal((await result.json()).error.code, 'unavailable')
+
+  // Unauthenticated private Coach API call MUST be rejected with 401 before hitting upstream.
+  const rejected = await fetch(base + '/api/coach/profile/analyze', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"matches":[]}',
+  })
+  assert.equal(rejected.status, 401)
+  assert.equal((await rejected.json()).error.code, 'unauthorized')
+  assert.deepEqual(upstreamHits, [])
+
+  // Sign in and verify authenticated Coach API reaches upstream proxy.
+  const login = await fetch(base + '/api/dps/auth/login', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"password":"fixture"}',
+  })
+  assert.equal(login.status, 200)
+  const cookie = login.headers.get('set-cookie')!.split(';')[0]
+  const authed = await fetch(base + '/api/coach/profile/analyze', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: '{"matches":[]}',
+  })
+  assert.equal(authed.status, 200)
+  assert.deepEqual(upstreamHits, ['/api/coach/profile/analyze'])
+
+  // When upstream is closed, authenticated Coach API returns the standard 503 outage envelope.
+  await new Promise<void>(resolve => backend.close(() => resolve()))
+  const outage = await fetch(base + '/api/coach/builds/evaluate', {
+    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: '{}',
+  })
+  assert.equal(outage.status, 503)
+  assert.equal((await outage.json()).error.code, 'unavailable')
 })
