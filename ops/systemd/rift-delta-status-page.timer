@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the Rift Delta collector status page hourly
+
+[Timer]
+OnBootSec=2min
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,11 @@
+# Writes the collector status page to ~/.local/state/rift-delta-status. See tools/collect/README.md.
+# rift-delta-status-http.service serves that directory.
+[Unit]
+Description=Rift Delta collector status page
+
+[Service]
+Type=oneshot
+Environment=MALLOC_MMAP_THRESHOLD_=131072
+ExecStart=/usr/bin/python3 -B -S /home/codex/work/rift-delta/tools/collect/status-page.py --root /home/codex/work/rift-delta --out %h/.local/state/rift-delta-status
+Nice=10
+IOSchedulingClass=idle

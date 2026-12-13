@@ -1,0 +1,21 @@
+# Serves ~/.local/state/rift-delta-status on 127.0.0.1:8797 with busybox httpd (about 1.5 MB resident), plus the
+# key form endpoint tools/collect/status-cgi/key, which runs only per request. See tools/collect/README.md.
+# Publish it on the tailnet: tailscale serve --bg --https=8797 http://127.0.0.1:8797
+# ~/.config/rift-delta-status.env enables key updates: STATUS_ALLOWED_ORIGIN=https://<host>.ts.net:8797 and
+# STATUS_OWNER_LOGIN=<tailnet login>. Without it the form answers 503.
+[Unit]
+Description=Rift Delta collector status page on 127.0.0.1:8797
+
+[Service]
+Type=simple
+Environment=COLLECT_ENV_FILE=/home/codex/work/rift-delta/.env
+EnvironmentFile=-%h/.config/rift-delta-status.env
+ExecStartPre=/usr/bin/mkdir -p %h/.local/state/rift-delta-status
+ExecStartPre=/usr/bin/ln -sfn /home/codex/work/rift-delta/tools/collect/status-cgi %h/.local/state/rift-delta-status/cgi-bin
+ExecStart=/usr/bin/busybox httpd -f -p 127.0.0.1:8797 -h %h/.local/state/rift-delta-status
+Restart=on-failure
+RestartSec=10s
+MemoryMax=40M
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,99 @@
+#!/usr/bin/python3 -I
+"""CGI endpoint behind busybox httpd: replace RIOT_API_KEY in .env, then restart the collectors.
+
+POST /cgi-bin/key with a JSON body {"key": "RGAPI-..."}. The request must come from the status page origin
+(STATUS_ALLOWED_ORIGIN) and from the tailnet owner (STATUS_OWNER_LOGIN, which tailscale serve sends as
+Tailscale-User-Login). A JSON body forces a CORS preflight, which this server never answers, so other sites
+cannot post here. The key is checked against Riot once before it is written. It is never logged or echoed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+KEY = re.compile(r"RGAPI-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+CHECK_URL = "https://na1.api.riotgames.com/lol/status/v4/platform-data"
+REFRESH_DELAY_SECONDS = 90
+
+
+def reply(status: int, message: str, **extra: object) -> int:
+    sys.stdout.write(f"Status: {status}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n")
+    sys.stdout.write(json.dumps({"ok": status == 200, "message": message, **extra}))
+    return 0
+
+
+def riot_accepts(key: str) -> tuple[bool, str]:
+    request = urllib.request.Request(CHECK_URL, headers={"X-Riot-Token": key, "User-Agent": "rift-delta-status/1"})
+    try:
+        with urllib.request.urlopen(request, timeout=10):
+            return True, ""
+    except urllib.error.HTTPError as err:
+        if err.code in (401, 403):
+            return False, f"Riot rejected the key (HTTP {err.code})"
+        return False, f"Riot returned HTTP {err.code}. Key unchanged. Try again later."
+    except OSError:
+        return False, "Could not reach Riot. Key unchanged. Try again later."
+
+
+def write_key(env_file: Path, key: str) -> None:
+    lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.exists() else []
+    kept = [line for line in lines if not line.startswith("RIOT_API_KEY=")]
+    text = "\n".join([f"RIOT_API_KEY={key}", *kept]) + "\n"
+    with tempfile.NamedTemporaryFile(mode="w", dir=env_file.parent, delete=False, encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(handle.name, env_file)
+
+
+def main() -> int:
+    origin = os.environ.get("STATUS_ALLOWED_ORIGIN", "")
+    owner = os.environ.get("STATUS_OWNER_LOGIN", "")
+    if not origin or not owner:
+        return reply(503, "key updates are off: set STATUS_ALLOWED_ORIGIN and STATUS_OWNER_LOGIN for the server")
+    if os.environ.get("REQUEST_METHOD") != "POST":
+        return reply(405, "use POST")
+    if os.environ.get("HTTP_ORIGIN") != origin or os.environ.get("HTTP_TAILSCALE_USER_LOGIN") != owner:
+        return reply(403, "only the tailnet owner can change the key from the status page")
+    if not os.environ.get("CONTENT_TYPE", "").startswith("application/json"):
+        return reply(415, "send JSON")
+    length = int(os.environ.get("CONTENT_LENGTH") or 0)
+    if not 0 < length <= 1024:
+        return reply(400, "body too large or empty")
+    try:
+        key = str(json.loads(sys.stdin.read(length)).get("key", "")).strip()
+    except (ValueError, AttributeError):
+        return reply(400, "body is not a JSON object")
+    if not KEY.fullmatch(key):
+        return reply(400, "that does not look like a Riot key (RGAPI-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx)")
+    accepted, note = riot_accepts(key)
+    if not accepted:
+        return reply(400, note)
+    env_file = Path(os.environ["COLLECT_ENV_FILE"])
+    fingerprint = hashlib.sha256(key.encode()).hexdigest()[:12]
+    if env_file.exists() and f"RIOT_API_KEY={key}" in env_file.read_text().splitlines():
+        return reply(200, "This key is already saved.", refreshSeconds=0)
+    write_key(env_file, key)
+    restart = subprocess.run(["systemctl", "--user", "restart", "--no-block", "rift-delta-collect.target"], capture_output=True)
+    if restart.returncode:
+        return reply(500, "Key saved. Restart rift-delta-collect.target manually.")
+    subprocess.run(["systemd-run", "--user", "--collect", f"--on-active={REFRESH_DELAY_SECONDS}",
+                    "systemctl", "--user", "start", "rift-delta-status-page.service"],
+                   check=False, capture_output=True)
+    saved_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    status_dir = Path(os.environ["SCRIPT_FILENAME"]).parent.parent  # busybox serves the status page from here
+    (status_dir / "key.json").write_text(json.dumps({"fingerprint": fingerprint, "savedAt": saved_at}) + "\n", encoding="utf-8")
+    message = f"Saved key {fingerprint} and queued a collector restart. The page refreshes in about {REFRESH_DELAY_SECONDS} s."
+    return reply(200, f"{message} {note}".strip(), fingerprint=fingerprint, refreshSeconds=REFRESH_DELAY_SECONDS)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

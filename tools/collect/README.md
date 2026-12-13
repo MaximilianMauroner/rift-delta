@@ -94,3 +94,21 @@ python3 -B tools/collect/collector.py --dry-run-discord    # print a redacted al
 ```
 
 The routing value comes from the platform.
+
+## Status page
+
+`status-page.py` writes a static page about the collectors to `~/.local/state/rift-delta-status/index.html`. Choose **1h**, **24h**, or **All time** to see how many games each collector archived by tier. Select a region to isolate its contribution. Faster dots mean more games in that window. The animation uses the hourly snapshot. Total accounts counts distinct players in the lobby ranks.
+
+Collector details show the last 24 hours, the request budget, and any reason a collector is idle. `COLLECT_MAX_ACTIVE_SEEDS` limits how many players a collector follows at once. Each player adds future match checks. When the collector reaches the cap it stops enrolling players until a slot opens. Riot request limits still apply. Each run appends counters to `history.jsonl` in the same directory. The page computes request rates from the previous run.
+
+[`rift-delta-status-page.timer`](../../ops/systemd/rift-delta-status-page.timer) runs the generator hourly. [`rift-delta-status-http.service`](../../ops/systemd/rift-delta-status-http.service) serves the directory with `busybox httpd` on `127.0.0.1:8797` (about 1.5 MB resident). Install both and publish the page to the tailnet only:
+
+```sh
+cp ops/systemd/rift-delta-status-page.service ops/systemd/rift-delta-status-page.timer ops/systemd/rift-delta-status-http.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now rift-delta-status-http.service rift-delta-status-page.timer
+systemctl --user start rift-delta-status-page.service
+tailscale serve --bg --https=8797 http://127.0.0.1:8797
+```
+
+The page has a form for a new Riot key. It posts to [`status-cgi/key`](status-cgi/key), which checks the key with one Riot request, writes `RIOT_API_KEY` to `.env` (mode 600), restarts `rift-delta-collect.target`, and records the save time in `key.json` to estimate when a development key expires. The endpoint accepts JSON only, from `STATUS_ALLOWED_ORIGIN`, sent by `STATUS_OWNER_LOGIN` (the `Tailscale-User-Login` header that `tailscale serve` sets). Put both values in `~/.config/rift-delta-status.env`. Without them, the form answers 503. Keep the loopback port private. The endpoint trusts local processes to supply the identity header.
