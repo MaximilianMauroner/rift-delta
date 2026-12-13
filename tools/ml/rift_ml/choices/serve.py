@@ -14,7 +14,7 @@ from .build_paths import BuildPathObservation, compare_paths
 from .estimator import estimate, shrink
 from .extract import composition, extract
 from .runes import matchup_effect
-from .transfer import Entities, empirical_fit, features
+from .transfer import Entities, decision_controls, empirical_fit, features
 
 Z90 = 1.6448536269514722
 
@@ -45,20 +45,42 @@ def cost(kit, item, inventory):
     )
 
 
+def affordable(row, action, kit):
+    if row.kind == "legendary":
+        # Compare alternative paths for this slot, including sunk component spend.
+        return (
+            kit.items[action[0]].gold_total <= row.available_gold + row.component_gold
+        )
+    if row.kind == "shop" and not row.gold_exact:
+        return False
+    return cost(kit, action[0] if action else None, row.inventory) <= row.available_gold
+
+
+def common_support(rows, kit):
+    """Every donor must be able to fund every candidate in the fold's contrast."""
+    if not rows or rows[0].kind not in ("legendary", "boot", "component", "shop"):
+        return rows
+    # Actions below the transfer threshold cannot qualify even before filtering.
+    options = {
+        a
+        for a, group in by_action(rows).items()
+        if len({r.player for r in group}) >= 40
+    }
+    if len(options) < 2:
+        return []
+    return [
+        r
+        for r in rows
+        if r.action in options and all(affordable(r, a, kit) for a in options)
+    ]
+
+
 def direct(rows, a, b, kit):
     pair = [r for r in rows if r.action in (a, b)]
     if not pair or min(Counter(r.action for r in pair).get(v, 0) for v in (a, b)) < 2:
         return None
     if pair[0].ts:
-        pair = [
-            r
-            for r in pair
-            if r.gold_exact
-            and all(
-                cost(kit, v[0] if v else None, r.inventory) <= r.available_gold
-                for v in (a, b)
-            )
-        ]
+        pair = [r for r in pair if all(affordable(r, v, kit) for v in (a, b))]
     if len(pair) < 10:
         return None
     inventory = sorted({i for r in pair for i in r.inventory})
@@ -77,8 +99,8 @@ def direct(rows, a, b, kit):
         return [fit.delta, fit.se**2, fit.n, fit.share, fit.overlap, fit.imbalance]
 
 
-def covariance(z, h, residual, rows):
-    influence = np.linalg.solve(h, (z.T * residual)).T[:, 1:]
+def covariance(z, h, residual, rows, width):
+    influence = np.linalg.solve(h, (z.T * residual)).T[:, 1 : 1 + width]
 
     def meat(keys):
         groups = defaultdict(lambda: np.zeros(influence.shape[1]))
@@ -107,14 +129,18 @@ def transfer_fit(rows, entities, key, arrays):
     cells = [str((r.champion, r.action)) for r in rows]
     try:
         beta, tau, z, h, errors, selected, _ = empirical_fit(
-            x, np.array([r.win for r in rows]), np.array([r.z0 for r in rows]), cells
+            x,
+            np.array([r.win for r in rows]),
+            np.array([r.z0 for r in rows]),
+            cells,
+            controls=decision_controls(rows) if rows[0].ts else None,
         )
     except (ValueError, np.linalg.LinAlgError):
         return None
     if not selected.any():
         return None
     arrays[key] = beta.astype("f")
-    arrays[key + "v"] = covariance(z, h, errors, rows).astype("f")
+    arrays[key + "v"] = covariance(z, h, errors, rows, selected.sum()).astype("f")
     arrays[key + "i"] = np.flatnonzero(selected)
     return {"key": key, "tau": tau, "mean": mean.tolist()}
 
@@ -302,7 +328,7 @@ class ChoiceModel:
             n = share = overlap = imbalance = transfer = 0
             analogs = []
             d = v = None
-            if fit and var[i] > 0:
+            if fit and var[i] > 0 and min(fit["support"][i], fit["support"][ref]) > 0:
                 transfer = min(fit["support"][i], fit["support"][ref])
                 if not pair and transfer < 40:
                     continue
@@ -372,17 +398,13 @@ def fit_choices(rows, kits, embeddings=None):
         options = sorted(actions, key=lambda a: -len(actions[a]))
         arrays[key] = np.array([entities.action(patch, kind, a) for a in options], "f")
         models, local = {}, {}
-        donors = []
-        for a in options:
-            buyers = defaultdict(set)
-            for r in actions[a]:
-                buyers[str(r.champion)].add(r.player)
-            donors.append({c: len(s) for c, s in buyers.items()})
+        eligible = set()
         for fold in range(5):
-            train = [r for r in group if r.champion % 5 != fold]
+            train = common_support([r for r in group if r.champion % 5 != fold], kit)
             if len({r.action for r in train}) < 2:
                 continue
             if model := transfer_fit(train, entities, key + f"/{fold}", arrays):
+                eligible.update(train)
                 buyers = defaultdict(Counter)
                 for r in train:
                     buyers[r.action][r.player] += 1
@@ -392,6 +414,13 @@ def fit_choices(rows, kits, embeddings=None):
                     for a in options
                 ]
                 models[str(fold)] = model
+        donors = []
+        for a in options:
+            buyers = defaultdict(set)
+            for r in actions[a]:
+                if r in eligible:
+                    buyers[str(r.champion)].add(r.player)
+            donors.append({c: len(s) for c, s in buyers.items()})
         pairs = {}
         for c, values in groupby(
             sorted(group, key=lambda r: r.champion), key=lambda r: r.champion
@@ -404,20 +433,6 @@ def fit_choices(rows, kits, embeddings=None):
                 "pairs": {},
                 "popularity": counts[ref] / len(sample),
             }
-            if kind in ("legendary", "component", "boot"):
-                # Frame-anchored opportunities are also valid evidence for
-                # within-tier purchases. Count the same decision only once.
-                anchored = [
-                    r
-                    for r in groups.get((patch, role, "shop", slot), [])
-                    if r.champion == c
-                ]
-                keys = {(r.match, r.player, r.ts) for r in anchored}
-                sample = anchored + [
-                    r
-                    for r in sample
-                    if r.gold_exact and (r.match, r.player, r.ts) not in keys
-                ]
             for a in counts:
                 if a != ref and (effect := direct(sample, a, ref, kit)):
                     pairs[c, a, ref] = effect

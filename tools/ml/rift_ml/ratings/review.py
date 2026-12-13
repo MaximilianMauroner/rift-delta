@@ -1,12 +1,41 @@
 """Join retained lake rows to verified C2 replay predictions by event identity."""
 
+from collections import defaultdict
+
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from ..contracts.soloq_schema import ROLES
 from .impact import OBJECTIVES, attribute, conversion, title
 
 
+class MatchIndex:
+    """Map match IDs to contiguous slices without retaining the event payloads."""
+
+    def __init__(self, lake):
+        self.lake = lake
+        self.slices = defaultdict(list)
+        for table in ("matches", "frames", "events", "history"):
+            source = pq.ParquetFile(lake / f"{table}.parquet")
+            for i in range(source.num_row_groups):
+                ids = source.read_row_group(i, columns=["match_id"])[0].combine_chunks()
+                runs = pc.run_end_encode(ids)
+                start = 0
+                for mid, end in zip(runs.values.to_pylist(), runs.run_ends.to_pylist()):
+                    self.slices[table, mid].append((i, start, end - start))
+                    start = end
+
+    def read(self, mid, table):
+        rows = []
+        source = pq.ParquetFile(self.lake / f"{table}.parquet")
+        for group, start, length in self.slices.get((table, mid), ()):
+            rows.extend(source.read_row_group(group).slice(start, length).to_pylist())
+        return rows
+
+
 def read_match(lake, mid, table):
+    if isinstance(lake, MatchIndex):
+        return lake.read(mid, table)
     return pq.read_table(lake / f"{table}.parquet", filters=[("match_id", "=", mid)]).to_pylist()
 
 

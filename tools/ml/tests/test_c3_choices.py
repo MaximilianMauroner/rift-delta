@@ -321,3 +321,45 @@ def test_wave_inputs(tmp_path):
     assert not np.allclose(
         Entities(kits, path).champion(patch, c), Entities(kits).champion(patch, c)
     )
+
+
+def test_slot_budget_and_transfer_controls():
+    from types import SimpleNamespace
+
+    from rift_ml.choices.serve import common_support, direct
+    from rift_ml.choices.transfer import decision_controls
+
+    kit = SimpleNamespace(
+        items={
+            i: SimpleNamespace(gold_total=price) for i, price in [(1, 2800), (2, 3000)]
+        }
+    )
+    rows = [
+        Decision(
+            str(i),
+            str(i),
+            1,
+            "TOP",
+            2,
+            "16.22",
+            (i // 2) % 2,
+            "legendary",
+            (1 + i % 2,),
+            slot=1,
+            ts=660000,
+            gold_exact=False,
+            available_gold=1100,
+            inventory_gold=2500,
+            component_gold=1900,
+            lead=200,
+            z0=0.1,
+        )
+        for i in range(160)
+    ]
+    assert direct(rows, (1,), (2,), kit) is not None
+    poor = [replace(r, available_gold=1099) for r in rows]
+    assert direct(poor, (1,), (2,), kit) is None
+    assert common_support(rows + poor, kit) == rows
+    np.testing.assert_array_equal(
+        decision_controls(rows)[0, :5], [0.1, 11, 1100, 2500, 200]
+    )

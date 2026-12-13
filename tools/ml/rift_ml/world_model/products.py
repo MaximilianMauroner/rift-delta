@@ -9,7 +9,7 @@ from rift_ml.contracts.metrics import purged_splits
 from rift_ml.contracts.soloq_schema import OBJECTIVES, ROLES
 from rift_ml.lake.ddragon import CHAMPION_KIT_FEATURE_NAMES, ITEM_STAT_FEATURE_NAMES
 
-from .features import INDEX, PLAYER, SCALE, read_games
+from .features import INDEX, PLAYER, ROLE_COLUMNS, SCALE, assign_roles, read_games
 from .train import fit, split
 
 
@@ -46,6 +46,7 @@ def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=Non
             runtime = fit(train, data, **config)
             for i in future:
                 game = games[i]
+                assign_roles(game, runtime.role_prior)
                 pred = runtime.predict({"players": game.x})
                 out = [
                     {
@@ -115,7 +116,7 @@ def replace_entity(x, data, slot, start, new_id, item_slot=None):
         a[:, INDEX[stat]] += a[:, 1] * diff / SCALE[PLAYER.index(stat)]
 
 
-def simulate_counterfactual(runtime, game, data, slot, start, new_id, item_slot=None):
+def counterfactual_path(game, data, slot, start, new_id, item_slot=None):
     """start indexes the sequence, including the draft at zero."""
     x = game.x.copy()
     if (
@@ -135,7 +136,12 @@ def simulate_counterfactual(runtime, game, data, slot, start, new_id, item_slot=
                 break
             if item_slot not in positions:
                 item_slot = int(positions[0])
-            replace_entity(x[t:t+1], data, slot, 0, new_id, item_slot)
+            replace_entity(x[t : t + 1], data, slot, 0, new_id, item_slot)
+    return x
+
+
+def simulate_counterfactual(runtime, game, data, slot, start, new_id, item_slot=None):
+    x = counterfactual_path(game, data, slot, start, new_id, item_slot)
     return {
         "is_simulation": True,
         "observed": runtime.probability(game.x),
@@ -143,9 +149,8 @@ def simulate_counterfactual(runtime, game, data, slot, start, new_id, item_slot=
     }
 
 
-def scaling_curves(runtime, game, data, slot, champions, lead=1500):
+def scaling_paths(game, data, slot, champions, lead):
     """Hold the same trajectory fixed across picks and set the team's gold gap at each minute."""
-    result = {}
     for name, gap in (("behind", -lead), ("even", 0), ("ahead", lead)):
         x = game.x.copy()
         gold = x[1:, :, INDEX["total_gold"]].reshape(-1, 2, 5)
@@ -155,44 +160,70 @@ def scaling_curves(runtime, game, data, slot, champions, lead=1500):
         for side in range(2):
             weight = gold[:, side] / gold[:, side].sum(1, keepdims=True).clip(min=1e-8)
             gold[:, side] = weight * ((total + (target if side == team else -target)) / 2)[:, None]
-        result[name] = {}
         for c in champions:
             a = x.copy()
             replace_entity(a, data, slot, 0, c)
-            p = runtime.probability(a)[1:]
-            result[name][c] = p if team == 0 else 1 - p
+            yield name, c, a
+
+
+def scaling_curves(runtime, game, data, slot, champions, lead=1500):
+    paths = list(scaling_paths(game, data, slot, champions, lead))
+    probs = runtime.trajectories([x for _, _, x in paths])
+    return scaling_result(paths, probs, slot // 5)
+
+
+def scaling_result(paths, probs, team):
+    result = {}
+    for (name, c, _), p in zip(paths, probs, strict=True):
+        result.setdefault(name, {})[c] = p[1:] if team == 0 else 1 - p[1:]
     return result
 
 
-def gold_and_objective_values(runtime, game, t, team=0, step=1):
-    """Central probability difference per gold at t, holding previous frames and inventory fixed."""
+def value_paths(game, t, team, step):
     if not 0 < t < len(game.x) or step <= 0:
         raise ValueError("Expected an in-game state and positive step")
     x = game.x[: t + 1]
-
-    def value(a):
-        p = runtime.probability(a)[-1]
-        return p if team == 0 else 1 - p
-
-    base = value(x)
-    gold = {}
+    yield x
     side = slice(5 * team, 5 * team + 5)
     for slot in range(side.start, side.stop):
-
-        def perturb(amount, slot=slot):
+        for amount in (step, -step):
             a = x.copy()
             for field in ("total_gold", "current_gold"):
                 a[-1, slot, INDEX[field]] += amount / SCALE[PLAYER.index(field)]
-            return value(a)
-
-        role = game.match["roles"][slot]
-        gold[role if role in ROLES else slot] = (perturb(step) - perturb(-step)) / (2 * step)
-    objectives = {}
+            yield a
     for key in OBJECTIVES:
         a = x.copy()
         a[-1, side, INDEX[key]] += 1
         if key in ("baron", "elder"):
             a[-1, side, INDEX[key + "_buff_s"]] = 1
             a[-1, side, INDEX["has_" + key]] = a[-1, side, INDEX["living"]]
-        objectives[key] = value(a) - base
-    return {"gold": gold, "objectives": objectives}
+        yield a
+
+
+def value_result(game, probs, team, step):
+    values = np.array([p[-1] for p in probs]) * (1 - 2 * team)
+    roles = [ROLES[i] for i in game.x[0, 5 * team : 5 * team + 5, ROLE_COLUMNS].argmax(1)]
+    gold = (values[1:11:2] - values[2:11:2]) / (2 * step)
+    return dict(
+        gold=dict(zip(roles, gold)), objectives=dict(zip(OBJECTIVES, values[11:] - values[0]))
+    )
+
+
+def gold_and_objective_values(runtime, game, t, team=0, step=1):
+    """Central probability difference per gold at t, holding previous frames and inventory fixed."""
+    return value_result(
+        game, runtime.trajectories(list(value_paths(game, t, team, step))), team, step
+    )
+
+
+def review_products(runtime, game, data, slot, picks, t):
+    team = slot // 5
+    paths = list(scaling_paths(game, data, slot, picks, 1500))
+    probs = runtime.trajectories([a for _, _, a in paths] + list(value_paths(game, t, team, 1)))
+    scaling = scaling_result(paths, probs[: len(paths)], team)
+    return dict(
+        scaling={
+            key: {str(c): p.tolist() for c, p in group.items()} for key, group in scaling.items()
+        },
+        values=value_result(game, probs[len(paths) :], team, 1),
+    )

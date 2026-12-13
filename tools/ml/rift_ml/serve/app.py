@@ -4,10 +4,12 @@ import json
 import logging
 import os
 from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
+import pyarrow.parquet as pq
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
@@ -16,13 +18,16 @@ from ..choices.serve import ChoiceModel
 from ..contracts.manifest import MODEL_SLOTS, verify_manifest
 from ..draft.model import Value
 from ..draft.recommend import recommend
-from ..lake.ddragon import load_kit_catalog, resolve_ddragon_patch_dir
+from ..lake.ddragon import UnsupportedPatch, load_kit_catalog, resolve_ddragon_patch_dir
 from ..personalization.engine import personalize, profile
+from ..ratings.impact import conversion
 from ..ratings.performance import Ratings
-from ..ratings.review import load_match, review
-from ..ratings.world import products
+from ..ratings.review import MatchIndex, load_match, review
 from ..ratings.world import replay as world_replay
+from ..ratings.world import simulation
 from ..world_model import Runtime
+from ..world_model.features import encode
+from ..world_model.products import review_products
 from .builds import evaluate, setup
 from .pro import grade as grade_pro
 from .pro import load_pro
@@ -126,6 +131,19 @@ def create_app(root=None, lake=None, ddragon=None):
     async def http_error(_, exc):
         return JSONResponse(status_code=exc.status_code, content=exc.detail)
 
+    @app.exception_handler(UnsupportedPatch)
+    async def unsupported(_, exc):
+        return JSONResponse(
+            status_code=422,
+            content=dict(ok=False, error=dict(code="unsupported_patch", patch=str(exc))),
+        )
+
+    @app.exception_handler(FileNotFoundError)
+    async def unavailable(_, exc):
+        return JSONResponse(
+            status_code=503, content=dict(ok=False, error=dict(code="data_unavailable"))
+        )
+
     @app.exception_handler(ValueError)
     @app.exception_handler(IndexError)
     @app.exception_handler(KeyError)
@@ -154,8 +172,6 @@ def create_app(root=None, lake=None, ddragon=None):
     oof = lake.parent / "oof_c2.parquet"
     probabilities = {}
     if oof.is_file():
-        import pyarrow.parquet as pq
-
         table = pq.read_table(oof, columns=["match_id", "with_history"])
         probabilities = dict(zip(table["match_id"].to_pylist(), table["with_history"].to_pylist()))
 
@@ -177,6 +193,8 @@ def create_app(root=None, lake=None, ddragon=None):
         model = require("c4_draft")
         if any(len(body[s]) != 5 for s in ("blue", "red")) or not 1 <= body["userPickSlot"] <= 5:
             raise ValueError("Invalid board")
+        if body.get("patch"):
+            catalog(body["patch"])
         request, report = personalize(
             dict(body, personalMatches=list(history(body.get("personalMatches", [])))),
             catalog(body.get("patch")) if body.get("personalMatches") else None,
@@ -226,36 +244,79 @@ def create_app(root=None, lake=None, ddragon=None):
         require("c5_ratings")
         return profile(list(history(body["matches"])), body.get("asOfMs"), catalog())
 
-    @app.post("/api/coach/review/match")
-    def match(body: dict):
-        ratings = require("c5_ratings")
-        mid = body.get("matchId")
-        replay = replays.get(mid)
-        rows = None
-        if replay is None or body.get("whatIf"):
-            runtime = require("c2_world")
-            data = require("c1_entities")
-            rows = load_match(lake, mid)
-            if rows:
-                game, replay = world_replay(runtime, data, rows, store(rows[0]["patch"]))
-        if not replay:
+    digest = sha256(json.dumps(manifests, sort_keys=True).encode()).hexdigest()
+    index = None
+    if "c5_ratings" in models:
+        try:
+            index = MatchIndex(lake)
+            patches = pq.read_table(lake / "matches.parquet", columns=["patch"])["patch"].unique()
+            for patch in patches.to_pylist():
+                catalog(patch)
+                store(patch)
+        except FileNotFoundError:
+            logging.warning("Retained review data incomplete")
+
+    @lru_cache(maxsize=32)
+    def base_review(mid, checkpoint_digest):
+        rows = load_match(index or lake, mid)
+        if not rows:
             raise HTTPException(404, dict(code="match_not_found"))
+        game, replay = None, replays.get(mid)
+        if replay is None:
+            if models["c2_world"].branches is None:
+                raise HTTPException(503, dict(code="model_untrained", slot="c2_world"))
+            game, replay = world_replay(
+                models["c2_world"], models["c1_entities"], rows, store(rows[0]["patch"])
+            )
         result = review(
-            ratings,
+            models["c5_ratings"],
             lake,
             mid,
             replay,
             catalog(replay.get("patch")),
-            body.get("duo", replay.get("duo")),
+            replay.get("duo"),
             rows=rows,
         )
-        if rows:
-            result.update(products(runtime, game, data, body, rows, catalog(replay["patch"])))
+        if game is not None:
             result["championOnly"] = [dict(second=0, blueProb=replay["championOnlyProb"])]
             result["pregameWithHistory"] = [
                 dict(second=0, blueProb=replay["pregameWithHistoryProb"])
             ]
             result["timeline"] = replay["timelineCurve"]
+        return rows, game, result
+
+    @lru_cache(maxsize=64)
+    def cached_products(mid, checkpoint_digest, slot, picks, frame):
+        _, game, _ = base_review(mid, checkpoint_digest)
+        return review_products(models["c2_world"], game, models["c1_entities"], slot, picks, frame)
+
+    @app.post("/api/coach/review/match")
+    def match(body: dict):
+        require("c5_ratings")
+        mid = body.get("matchId")
+        change = body.get("whatIf")
+        if mid not in replays or change:
+            runtime, data = require("c2_world"), require("c1_entities")
+        rows, game, base = base_review(mid, digest)
+        result = base.copy()
+        if "duo" in body:
+            result["conversion"] = conversion(rows[1], rows[2], body["duo"])
+        if game is not None:
+            pid = body.get("participantId", 1)
+            if not 1 <= pid <= 10:
+                raise ValueError("Invalid participant")
+            picks = tuple(body.get("scalingChampions") or [rows[0]["champions"][pid - 1]])
+            frame = body.get("frame", min(16, len(rows[1])))
+            result.update(cached_products(mid, digest, pid - 1, picks, frame))
+        if change:
+            pid = change.get("participantId", body.get("participantId", 1))
+            if not 1 <= pid <= 10:
+                raise ValueError("Invalid participant")
+            if game is None:
+                game = encode(rows[0], rows[1], rows[3], data, runtime.role_prior)
+            result["simulation"] = simulation(
+                runtime, game, data, change, pid, rows, catalog(rows[0]["patch"])
+            )
         return result
 
     return app

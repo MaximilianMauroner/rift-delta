@@ -76,13 +76,19 @@ def test_causal_parity_and_latency(world):
     runtime, restored, test, _ = world
     for g in test:
         x = g.x
-        np.testing.assert_allclose(runtime.logits(x[None]), restored.logits(x[None]), rtol=0, atol=1e-4)
+        np.testing.assert_allclose(
+            runtime.logits(x[None]), restored.logits(x[None]), rtol=0, atol=1e-4
+        )
         later = x.copy()
         t = len(x) // 2
         later[t + 1 :, :, 10:] += 3
         for model in (runtime, restored):
-            np.testing.assert_array_equal(model.probability(x)[: t + 1], model.probability(later)[: t + 1])
-        assert_side_swap_consistency(restored.probability(x), restored.probability(swap(x), blue=False))
+            np.testing.assert_array_equal(
+                model.probability(x)[: t + 1], model.probability(later)[: t + 1]
+            )
+        assert_side_swap_consistency(
+            restored.probability(x), restored.probability(swap(x), blue=False)
+        )
     assert abs(restored.calibrator["intercept"][0]) > 1e-5
     # Both ONNX and LightGBM run single-threaded. Track scheduling delays separately.
     wall = time.perf_counter()
@@ -141,3 +147,33 @@ def test_colab(prepared):
         check=True,
     )
     Runtime.load(directory / "colab")
+
+
+def test_pregame_roles_and_packed_prefixes(world):
+    from rift_ml.ratings.review import load_match
+    from rift_ml.world_model.features import INDEX, ROLE_COLUMNS, encode
+
+    _, model, test, data = world
+    match, frames, _, history = load_match(LAKE, test[0].match["match_id"])
+    x = encode(match, frames, history, data, model.role_prior).x
+    for roles in (match["roles"][::-1], ["invalid"] * 10):
+        changed = encode(dict(match, roles=roles), frames, history, data, model.role_prior).x
+        np.testing.assert_array_equal(x, changed)
+        for key, p in model.predict({"players": x}).items():
+            np.testing.assert_array_equal(p, model.predict({"players": changed})[key])
+    for start in (0, 5):
+        np.testing.assert_array_equal(
+            x[:, start : start + 5, ROLE_COLUMNS].sum(1), np.ones((len(x), 5))
+        )
+    for row in history:
+        assert x[0, row["player_slot"], INDEX["win_rate"]] == pytest.approx(
+            (row["wins"] + 5) / (row["games"] + 10)
+        )
+    lengths = [0, 2, len(x) - 1, 2]
+    states = x[lengths].copy()
+    states[:, 2, INDEX["total_gold"]] += np.arange(len(states))
+    packed = model.branch_probabilities(x, states, lengths)
+    np.testing.assert_allclose(packed[: len(x)], model.probability(x), atol=1e-6)
+    for i, t in enumerate(lengths):
+        prefix = np.concatenate((x[:t], states[i : i + 1]))
+        assert packed[len(x) + i] == pytest.approx(model.probability(prefix)[-1], abs=1e-6)

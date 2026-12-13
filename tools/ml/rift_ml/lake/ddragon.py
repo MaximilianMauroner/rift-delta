@@ -373,13 +373,17 @@ class KitCatalog:
         return sorted(iid for iid, it in self.items.items() if it.tier == "boot" and it.purchasable)
 
 
+class UnsupportedPatch(FileNotFoundError):
+    """The requested patch is outside the retained catalog."""
+
+
 def resolve_ddragon_patch_dir(
     ddragon_root: Path | str = DEFAULT_DDRAGON_ROOT, patch: str | None = None
 ) -> Path:
     root = Path(ddragon_root)
     if (root / "championFull.json").exists() and (root / "item.json").exists():
         if patch and not (root.name == patch or root.name.startswith(patch + ".")):
-            raise FileNotFoundError(patch)
+            raise UnsupportedPatch(patch)
         return root
     candidates = sorted(
         (
@@ -396,7 +400,9 @@ def resolve_ddragon_patch_dir(
         for c in reversed(candidates):
             if c.name == norm or c.name.startswith(norm + "."):
                 return c
-        raise FileNotFoundError(patch)
+        if any(p.is_dir() and (p.name == norm or p.name.startswith(norm + ".")) for p in root.iterdir()):
+            raise FileNotFoundError("Incomplete patch data")
+        raise UnsupportedPatch(patch)
     return candidates[-1]
 
 

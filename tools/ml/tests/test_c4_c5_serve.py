@@ -313,3 +313,16 @@ def test_onnx(tmp_path):
         200,
         dict(probability=[0.5]),
     )
+
+
+def test_duration_is_only_an_exposure(ratings):
+    from rift_ml.ratings.performance import COVARIATES, features
+
+    model, row = ratings
+    assert "duration" not in COVARIATES
+    changed = dict(row, duration=2 * row["duration"])
+    for booster in model.models.values():
+        assert "duration" not in booster.feature_name()
+        a, b = booster.predict(features([row, changed]), num_threads=1)
+        assert abs(a - b) == 0.0
+    assert model.performance(row) == model.performance(changed)

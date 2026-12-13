@@ -239,3 +239,62 @@ def test_pro(client):
     )
     assert len(result["draftGrades"]) == 2
     assert result["draftGrades"][0]["deltaPp"] != 0
+
+
+def test_unsupported_patch(client):
+    response = client[0].post(
+        "/api/coach/builds/evaluate", json=dict(champion=98, role="TOP", patch="99.99")
+    )
+    assert response.status_code == 422
+    assert response.json() == dict(ok=False, error=dict(code="unsupported_patch", patch="99.99"))
+
+
+def test_retained_direct_pairs_and_placebo(client):
+    cells = json.loads((client[1] / "c3_choices/cells.json").read_text())
+    assert any(
+        cell["pairs"]
+        for key, group in cells.items()
+        if key.endswith("/legendary/1")
+        for cell in group["cells"].values()
+    )
+    report = json.loads((MODELS / "evaluation.json").read_text())["coach"]["c3"]
+    assert abs(report["placeboMean"]) < 0.01
+
+
+def test_review_cache_and_inference_count(client, monkeypatch):
+    import onnxruntime as ort
+
+    calls = []
+    run = ort.InferenceSession.run
+
+    def counted(self, *args, **kwargs):
+        calls.append(self)
+        return run(self, *args, **kwargs)
+
+    monkeypatch.setattr(ort.InferenceSession, "run", counted)
+    match = pq.read_table(LAKE / "matches.parquet", columns=["match_id", "champions"]).to_pylist()[
+        -10
+    ]
+    body = dict(matchId=match["match_id"])
+    base = post(client, "coach/review/match", **body)
+    assert 0 < len(calls) <= 3
+    calls.clear()
+    champion = next(c for c in range(1, 11) if c not in match["champions"])
+    changed = post(client, "coach/review/match", **body, whatIf=dict(championId=champion))
+    assert len(calls) == 1
+    assert changed.pop("simulation")["isSimulation"]
+    assert base == changed
+    calls.clear()
+    assert base == post(client, "coach/review/match", **body)
+    assert not calls
+
+
+def test_missing_retained_data(client, tmp_path):
+    with TestClient(create_app(client[1], tmp_path, tmp_path)) as http:
+        for route, body in [
+            ("builds/evaluate", dict(champion=98, role="TOP", patch="16.22")),
+            ("review/match", dict(matchId="missing")),
+        ]:
+            response = http.post("/api/coach/" + route, json=body)
+            assert response.status_code == 503
+            assert response.json()["error"]["code"] == "data_unavailable"

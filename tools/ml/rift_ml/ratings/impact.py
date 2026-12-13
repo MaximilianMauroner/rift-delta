@@ -80,15 +80,20 @@ def attribute(start, end, events, economy, grid):
     )
 
 
+def economic_interventions(frames):
+    """Remove each player's excess gain over the lobby mean, one slot at a time."""
+    gold = np.array([f["total_gold"] for f in frames], float)
+    gain = np.diff(gold, axis=0)
+    changed = np.repeat(gold[1:, None, :], 10, axis=1)
+    slots = np.arange(10)
+    changed[:, slots, slots] -= gain - gain.mean(axis=1, keepdims=True)
+    return changed
+
+
 def economic_drift(frames, predict):
-    """Hold the frame fixed, removing each player's excess gold gain over the lobby mean."""
-    for prev, cur in zip(frames, frames[1:]):
-        gold = np.array(cur["total_gold"], float)
-        gain = gold - prev["total_gold"]
+    for cur, states in zip(frames[1:], economic_interventions(frames)):
         observed = predict(cur)
-        for j, delta in enumerate(gain - gain.mean()):
-            changed = gold.copy()
-            changed[j] -= delta
+        for j, changed in enumerate(states):
             yield dict(
                 participant_id=j + 1,
                 before=predict(dict(cur, total_gold=changed.tolist())),

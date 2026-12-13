@@ -4,37 +4,41 @@ import numpy as np
 import orjson
 
 from ..lake.timeline import LiveState
-from ..world_model.features import INDEX, PLAYER, SCALE, encode
-from ..world_model.products import (
-    gold_and_objective_values,
-    scaling_curves,
-    simulate_counterfactual,
-)
-from .impact import OBJECTIVES, economic_drift
+from ..world_model.features import INDEX, PLAYER, SCALE, encode, mask_history
+from ..world_model.products import counterfactual_path
+from .impact import OBJECTIVES, economic_interventions
 
 
 def replay(runtime, data, rows, store):
     match, frames, events, history = rows
-    game = encode(match, frames, history, data)
-    pred = runtime.predict({"players": game.x})
-    curve = {}
-    for frame, prob in zip(frames, pred["timeline"], strict=True):
-        second = frame["timestamp_ms"] // 1000
-        curve[second] = dict(second=second, blueProb=float(prob))
-
-    def predict(frame):
-        t = frame["frame_idx"]
-        if frame is frames[t]:
-            return pred["timeline"][t]
-        x = game.x[: t + 2].copy()
-        x[-1, :, INDEX["total_gold"]] = (
-            np.array(frame["total_gold"]) / SCALE[PLAYER.index("total_gold")]
-        )
-        return runtime.probability(x)[-1]
-
+    game = encode(match, frames, history, data, runtime.role_prior)
+    x = game.x
+    economy = np.repeat(x[2:], 10, axis=0)
+    economy[:, :, INDEX["total_gold"]] = (
+        economic_interventions(frames).reshape(-1, 10) / SCALE[PLAYER.index("total_gold")]
+    )
+    points, prefixes = [], []
     state = LiveState(store)
     boundaries = {}
     previous = None
+
+    def boundary(event):
+        idx = event["frame_idx"]
+        if not idx:
+            return 0
+        t = event["timestamp_ms"]
+        points.append(
+            dict(
+                frames[idx - 1],
+                **state.snapshot(t),
+                timestamp_ms=t,
+                total_gold=gold.copy(),
+                current_gold=cash.copy(),
+            )
+        )
+        prefixes.append(idx + 1)
+        return len(x) + len(economy) + len(points)
+
     for event in events:
         idx = event["frame_idx"]
         raw = orjson.loads(event["raw_json"])
@@ -44,19 +48,9 @@ def replay(runtime, data, rows, store):
             cash = anchor["current_gold"].copy()
             previous = idx
 
-        def boundary():
-            if not idx:
-                return float(pred["with_history"][0])
-            t = event["timestamp_ms"]
-            f = dict(
-                anchor, **state.snapshot(t), timestamp_ms=t, total_gold=gold, current_gold=cash
-            )
-            point = encode(match, [f], history, data).x[-1:]
-            return float(runtime.probability(np.concatenate([game.x[: idx + 1], point]))[-1])
-
         credit = event["event_type"] in OBJECTIVES | {"CHAMPION_KILL"}
         if credit:
-            before = boundary()
+            before = boundary(event)
         state.apply(raw)
         pid = event["killer_id"] or event["participant_id"]
         if idx and pid:
@@ -65,36 +59,41 @@ def replay(runtime, data, rows, store):
             if not event["event_type"].startswith("ITEM_"):
                 gold[pid - 1] += amount
         if credit:
-            boundaries[f"{idx}/{event['event_idx']}"] = [before, boundary()]
+            boundaries[f"{idx}/{event['event_idx']}"] = [before, boundary(event)]
+    # Row zero is pregame. The isolated champion-only branch has no prefix.
+    states = np.concatenate(
+        (
+            mask_history(x[:1], np.zeros(10)),
+            economy,
+            encode(match, points, history, data, runtime.role_prior).x[1:],
+        )
+    )
+    lengths = [0, *np.repeat(np.arange(2, len(x)), 10), *prefixes]
+    probs = runtime.branch_probabilities(x, states, lengths)
+    curve = {}
+    for frame, prob in zip(frames, probs[1 : len(x)], strict=True):
+        second = frame["timestamp_ms"] // 1000
+        curve[second] = dict(second=second, blueProb=float(prob))
     return game, dict(
         patch=match["patch"],
         timelineCurve=list(curve.values()),
-        boundaries=boundaries,
-        economy=list(economic_drift(frames, predict)),
-        championOnlyProb=float(pred["champion_only"][0]),
-        pregameWithHistoryProb=float(pred["with_history"][0]),
+        boundaries={k: [float(probs[i]), float(probs[j])] for k, (i, j) in boundaries.items()},
+        economy=[
+            dict(
+                participant_id=i % 10 + 1,
+                before=float(probs[len(x) + 1 + i]),
+                after=float(probs[2 + i // 10]),
+            )
+            for i in range(len(economy))
+        ],
+        championOnlyProb=float(probs[len(x)]),
+        pregameWithHistoryProb=float(probs[0]),
     )
 
 
-def products(runtime, game, data, body, rows, catalog):
+def simulation(runtime, game, data, change, pid, rows, catalog):
     match, frames, events, _ = rows
-    change = body.get("whatIf") or {}
-    pid = change.get("participantId", body.get("participantId", 1))
-    if not 1 <= pid <= 10:
-        raise ValueError("Invalid participant")
     slot = pid - 1
-    picks = body.get("scalingChampions") or [match["champions"][slot]]
-    scaling = scaling_curves(runtime, game, data, slot, picks)
-    result = dict(
-        scaling={
-            key: {str(c): p.tolist() for c, p in group.items()} for key, group in scaling.items()
-        },
-        values=gold_and_objective_values(
-            runtime, game, body.get("frame", min(16, len(frames))), slot // 5
-        ),
-    )
-    if not change:
-        return result
     second = round(60 * change.get("minute", 0))
     detail = dict(second=second, playerId=str(pid))
     item_slot = None
@@ -128,12 +127,11 @@ def products(runtime, game, data, body, rows, catalog):
             else 0
         )
         detail.update(kind="champion", championId=new)
-    sim = simulate_counterfactual(runtime, game, data, slot, start, new, item_slot)
-    curve = {f["timestamp_ms"] // 1000: float(p) for f, p in zip(frames, sim["simulated"][1:])}
-    result["simulation"] = dict(
+    sim = runtime.probability(counterfactual_path(game, data, slot, start, new, item_slot))
+    curve = {f["timestamp_ms"] // 1000: float(p) for f, p in zip(frames, sim[1:])}
+    return dict(
         isSimulation=True,
         label="Simulation",
         change=detail,
         timelineCurve=[dict(second=t, blueProb=p) for t, p in curve.items()],
     )
-    return result

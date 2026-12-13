@@ -29,6 +29,8 @@ class Decision:
     slot: int = 0
     ts: int = 0
     available_gold: int = 500
+    inventory_gold: int = 0
+    component_gold: int = 0
     gold_exact: bool = True
     inventory: tuple = ()
     kills: int = 0
@@ -46,6 +48,8 @@ class Decision:
         return (
             self.ts / 60000,
             self.available_gold,
+            self.inventory_gold,
+            self.component_gold,
             self.lead,
             self.kills,
             self.plates,
@@ -239,6 +243,11 @@ def extract_match(m, frames, events, catalog, root, store, skills):
 
     def opportunity(i, ts, kind, action):
         state = replay.state(i, ts)
+        inventory = [catalog.items[k] for k in state["inventory"] if k in catalog.items]
+        state["inventory_gold"] = sum(i.gold_total for i in inventory)
+        state["component_gold"] = sum(
+            i.gold_total for i in inventory if i.tier == "component"
+        )
         slot = 1 + sum(
             item in catalog.items and catalog.items[item].tier == "legendary"
             for item in state["inventory"]
@@ -319,7 +328,8 @@ def extract(lake, ddragon, oof_c2=None):
             for row in batch.to_pylist():
                 if name == "events" and not (
                     row["event_type"].startswith("ITEM_")
-                    or row["event_type"] in ("CHAMPION_KILL", "ELITE_MONSTER_KILL", "TURRET_PLATE_DESTROYED")
+                    or row["event_type"]
+                    in ("CHAMPION_KILL", "ELITE_MONSTER_KILL", "TURRET_PLATE_DESTROYED")
                     or row["gold_delta"]
                 ):
                     continue

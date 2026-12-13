@@ -78,7 +78,29 @@ def features(champions, actions, context=None):
     return np.column_stack(blocks)
 
 
-def empirical_fit(x, win, z0, cells):
+def decision_controls(rows):
+    """Nuisance main effects cancel when contrasting actions at the same opportunity."""
+    return np.array(
+        [
+            [
+                r.z0,
+                r.ts / 60000,
+                r.available_gold,
+                r.inventory_gold,
+                r.lead,
+                r.component_gold,
+                r.kills,
+                r.plates,
+                r.monsters,
+                r.skill,
+            ]
+            for r in rows
+        ],
+        dtype=float,
+    )
+
+
+def empirical_fit(x, win, z0, cells, controls=None):
     """Estimate block and cell variances by matching off-diagonal residual products.
 
     For disjoint rows i,j the working covariance of offset residuals is
@@ -87,7 +109,13 @@ def empirical_fit(x, win, z0, cells):
     """
     from scipy.sparse import csr_matrix
 
-    p = expit(z0)
+    baseline = z0
+    nuisance = np.empty((len(x), 0))
+    if controls is not None:
+        nuisance = (controls - controls.mean(0)) / np.maximum(controls.std(0), 1e-8)
+        design = np.column_stack((np.ones(len(x)), nuisance))
+        baseline = z0 + design @ logistic(design, win, z0)[0]
+    p = expit(baseline)
     residual = win - p
     slope = p * (1 - p)
     _, ids = np.unique(cells, return_inverse=True)
@@ -118,9 +146,9 @@ def empirical_fit(x, win, z0, cells):
     )
     variances = np.repeat(tau[:-1], [b.shape[1] for b in blocks[:-1]])
     selected = variances > 0
-    z = np.column_stack((np.ones(len(x)), x[:, selected]))
-    penalty = np.r_[0.0, 1 / variances[selected]]
+    z = np.column_stack((np.ones(len(x)), x[:, selected], nuisance))
+    penalty = np.r_[0.0, 1 / variances[selected], np.ones(nuisance.shape[1])]
     beta, hessian, errors = logistic(z, win, z0, penalty)
     weights = np.zeros(x.shape[1])
-    weights[selected] = beta[1:]
+    weights[selected] = beta[1 : 1 + selected.sum()]
     return weights, float(tau[-1]), z, hessian, errors, selected, float(beta[0])

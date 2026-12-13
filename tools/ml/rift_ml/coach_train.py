@@ -8,7 +8,7 @@ import torch
 from . import entities
 from .contracts.manifest import verify_manifest
 from .contracts.metrics import ece, log_loss
-from .world_model.features import read_games
+from .world_model.features import assign_roles, read_games
 from .world_model.products import oof_predict
 from .world_model.train import fit, split
 
@@ -19,7 +19,10 @@ def evaluate_world(runtime, games):
         start = perf_counter()
         predictions.append(runtime.predict({"players": game.x}))
         times.append(1000 * (perf_counter() - start))
-    report = {"p95Ms": float(np.percentile(times, 95))}
+    report = {
+        "p95Ms": float(np.percentile(times, 95)),
+        "rolePriorChampions": len(runtime.role_prior),
+    }
     for key in predictions[0]:
         p = np.concatenate([r[key] for r in predictions])
         y = np.repeat([g.y for g in games], [len(r[key]) for r in predictions])
@@ -42,6 +45,8 @@ def train_world(lake, ddragon, root, work):
     print("C1 exported", flush=True)
     config = dict(d=32, layers=4, epochs=1, trees=60)
     runtime = fit(train, data, **config)
+    for game in test:
+        assign_roles(game, runtime.role_prior)
     metadata = dict(entities=verify_manifest(c1), config=config)
     restored = runtime.export(root / "c2_world", test[0].x, metadata)
     world = evaluate_world(restored, test)

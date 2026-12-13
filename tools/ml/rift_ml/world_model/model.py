@@ -37,7 +37,7 @@ class World(nn.Module):
         self.temporal = nn.ModuleList(Block(d) for _ in range(layers))
         self.head = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, 1))
 
-    def forward(self, x):
+    def forward(self, x, mask=None):
         b, t = x.shape[:2]
         champion = F.embedding(x[..., 2].long(), self.champions)
         items = F.embedding(x[..., 3:9].long(), self.items).flatten(-2)
@@ -46,7 +46,8 @@ class World(nn.Module):
         h = self.pool(a.reshape(b, t, 2, 5, -1).mean(3).flatten(2))
         angle = (x[:, :, 0, :1] + x[:, :, 0, 1:2]) * self.freq
         h = h + torch.cat([angle.sin(), angle.cos()], -1)
-        mask = torch.ones((t, t), device=x.device, dtype=torch.bool).tril()
+        if mask is None:
+            mask = torch.ones((t, t), device=x.device, dtype=torch.bool).tril()
         for layer in self.temporal:
             h = layer(h, mask)
         return self.head(h).squeeze(-1)

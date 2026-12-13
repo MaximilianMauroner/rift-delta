@@ -14,7 +14,7 @@ from .choices.validation import hidden_champion_ll, lead_balance, random_item_pl
 from .draft.model import fit, kit_matrix
 from .lake.ddragon import load_kit_catalog, resolve_ddragon_patch_dir
 from .ratings.impact import attribute
-from .ratings.performance import Ratings
+from .ratings.performance import COVARIATES, Ratings, features
 from .ratings.review import load_match, observations
 from .ratings.world import replay
 from .world_model import Runtime
@@ -40,7 +40,7 @@ def choices(lake, ddragon, root, oof):
     )
     effect = estimate(*args)
     placebo = random_item_placebo(*args)
-    counts = Counter()
+    counts = Counter(dict.fromkeys(("Strong", "Lean", "Transferred", "Descriptive"), 0))
     for patch, role, champion in sorted({(r.patch, r.role, r.champion) for r in items}):
         decision = model.recommend(patch, champion, role, "legendary", 1)
         counts[decision["confidence"]] += 1
@@ -50,6 +50,15 @@ def choices(lake, ddragon, root, oof):
         placeboMean=float(placebo.mean()),
         leadGold=lead_balance([r.lead for r in pair], args[1], effect.propensity),
         coverage=dict(counts),
+        directPairs={
+            str(slot): sum(
+                len(cell["pairs"])
+                for key, group in model.cells.items()
+                if key.endswith(f"/legendary/{slot}")
+                for cell in group["cells"].values()
+            )
+            for slot in (1, 2, 3)
+        },
         decisions=len(rows),
     )
 
@@ -156,6 +165,21 @@ def ratings(lake, ddragon, root, oof, matches, data):
     flips = sum(model.performance(dict(r, win=True)) != value for r, value in zip(test, results))
     return dict(
         players=len(test),
+        predictors=COVARIATES,
+        durationMaxDifference=max(
+            float(
+                np.max(
+                    np.abs(
+                        booster.predict(features(test), num_threads=1)
+                        - booster.predict(
+                            features([dict(r, duration=r["duration"] * 2) for r in test]),
+                            num_threads=1,
+                        )
+                    )
+                )
+            )
+            for booster in model.models.values()
+        ),
         fallbackRate=float(np.mean([r["fallbackRate"] for r in results])),
         winFlips=flips,
         conservationMaxError=max(error),

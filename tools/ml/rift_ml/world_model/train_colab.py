@@ -8,7 +8,7 @@ from pathlib import Path
 import torch
 
 from rift_ml import entities
-from rift_ml.world_model.features import read_games
+from rift_ml.world_model.features import assign_roles, read_games
 from rift_ml.world_model.train import fit, score, split
 
 
@@ -48,6 +48,8 @@ def main():
     if args.smoke:
         config.update(device="cpu", epochs=1, d=32, trees=20)
     runtime = fit(train, data, **config)
+    for game in test:
+        assign_roles(game, runtime.role_prior)
     metrics = score(runtime, test)
     metadata = {
         "config": config,

@@ -45,9 +45,11 @@ def session(path):
 
 
 class Runtime:
-    def __init__(self, neural, trees, calibrator=None):
+    def __init__(self, neural, trees, calibrator=None, role_prior=None, branches=None):
         self.neural = neural
+        self.branches = branches
         self.trees = trees
+        self.role_prior = role_prior or {}
         self.calibrator = calibrator
 
     @classmethod
@@ -58,6 +60,8 @@ class Runtime:
             session(root / "c2_world.onnx"),
             lgb.Booster(model_file=str(root / "c2_trees.lgb")),
             json.loads((root / "calibrator.json").read_text()),
+            json.loads((root / "metadata.json").read_text()).get("role_prior"),
+            session(root / "branches.onnx") if (root / "branches.onnx").exists() else None,
         )
 
     @torch.no_grad()
@@ -68,7 +72,9 @@ class Runtime:
 
     def neutral(self, x):
         pair = np.stack([x, swap(x)])
-        trees = self.trees.predict(tree_features(pair), raw_score=True, num_threads=1).reshape(2, -1)
+        trees = self.trees.predict(tree_features(pair), raw_score=True, num_threads=1).reshape(
+            2, -1
+        )
         z = self.logits(pair) + trees
         return (z[0] - z[1]) / 4
 
@@ -76,8 +82,42 @@ class Runtime:
         cal = self.calibrator
         side, slope = basis(x[:, 0, 0], cal["bounds"])
         return expit(
-            (1 if blue else -1) * (side @ cal["intercept"]) + (slope @ cal["slope"]) * self.neutral(x)
+            (1 if blue else -1) * (side @ cal["intercept"])
+            + (slope @ cal["slope"]) * self.neutral(x)
         )
+
+    def branch_probabilities(self, base, states, prefixes):
+        """Each extra state attends only to its own prefix of the observed game and itself."""
+        x = np.concatenate((base, states))
+        mask = np.eye(len(x), dtype=bool)
+        mask[: len(base), : len(base)] = np.tri(len(base), dtype=bool)
+        mask[len(base) :, : len(base)] = np.arange(len(base)) < np.asarray(prefixes)[:, None]
+        pair = np.stack((x, swap(x)))
+        if self.branches is not None:
+            logits = self.branches.run(None, {"players": pair, "mask": mask})[0]
+        elif isinstance(self.neural, torch.nn.Module):
+            with torch.no_grad():
+                logits = self.neural(torch.from_numpy(pair), torch.from_numpy(mask)).numpy()
+        else:
+            raise ValueError("Review requires a C2 branch graph")
+        return self.calibrated(x, pair, logits)
+
+    def calibrated(self, x, pair, logits):
+        trees = self.trees.predict(tree_features(pair), raw_score=True, num_threads=1)
+        z = logits + trees.reshape(logits.shape)
+        cal = self.calibrator
+        side, slope = basis(x[..., 0, 0], cal["bounds"])
+        return expit(side @ cal["intercept"] + (slope @ cal["slope"]) * (z[0] - z[1]) / 4)
+
+    def trajectories(self, paths):
+        """Right padding is invisible to causal attention."""
+        x = np.zeros((len(paths), max(map(len, paths)), *paths[0].shape[1:]), np.float32)
+        for row, path in zip(x, paths):
+            row[: len(path)] = path
+        pair = np.stack((x, swap(x)))
+        logits = self.logits(pair.reshape(-1, *x.shape[1:])).reshape(2, *x.shape[:2])
+        probs = self.calibrated(x, pair, logits)
+        return [p[: len(path)] for p, path in zip(probs, paths)]
 
     def predict(self, features):
         x = features["players"]
@@ -102,9 +142,28 @@ class Runtime:
             opset_version=18,
             dynamo=False,
         )
+        torch.onnx.export(
+            self.neural,
+            (
+                torch.from_numpy(example[None]),
+                torch.ones(len(example), len(example), dtype=torch.bool).tril(),
+            ),
+            root / "branches.onnx",
+            input_names=["players", "mask"],
+            output_names=["logits"],
+            dynamic_axes={
+                "players": {0: "matches", 1: "time"},
+                "mask": {0: "time", 1: "time"},
+                "logits": {0: "matches", 1: "time"},
+            },
+            opset_version=18,
+            dynamo=False,
+        )
         self.trees.save_model(str(root / "c2_trees.lgb"))
         (root / "calibrator.json").write_text(json.dumps(self.calibrator))
-        (root / "metadata.json").write_text(json.dumps(dict(metadata, fields=FIELDS)))
+        (root / "metadata.json").write_text(
+            json.dumps(dict(metadata, fields=FIELDS, role_prior=self.role_prior))
+        )
         write_manifest(root, "c2_world")
         restored = Runtime.load(root)
         pair = np.stack([example, swap(example)])

@@ -8,7 +8,7 @@ import numpy as np
 
 from ..contracts.manifest import verify_manifest, write_manifest
 
-COVARIATES = ("champion", "role", "patch", "rank", "matchup", "pregame_prob", "duration")
+COVARIATES = ("champion", "role", "patch", "rank", "matchup", "pregame_prob")
 PILLARS = {
     "Laning": "lane_gold_diff",
     "Economy": "gold_per_minute",
@@ -37,7 +37,10 @@ class Ratings:
         x, xc = features(training), features(calibration)
         for metric in PILLARS.values():
             data = lgb.Dataset(
-                x, label=[r[metric] for r in training], categorical_feature=[0, 1, 2, 4]
+                x,
+                feature_name=list(COVARIATES),
+                label=[r[metric] for r in training],
+                categorical_feature=[0, 1, 2, 4],
             )
             model = lgb.train(
                 dict(objective="quantile", alpha=0.5, num_leaves=12, verbosity=-1, num_threads=1),

@@ -9,7 +9,14 @@ from torch.nn.utils.rnn import pad_sequence
 
 from rift_ml.contracts.metrics import ece, log_loss
 
-from .features import mask_history, sample_mask, swap, tree_features
+from .features import (
+    assign_roles,
+    fit_role_prior,
+    mask_history,
+    sample_mask,
+    swap,
+    tree_features,
+)
 from .model import World
 from .runtime import Runtime, calibrate
 
@@ -135,15 +142,21 @@ def train_trees(train, valid, rng, trees):
     )
 
 
-def fit(games, data, *, d=128, layers=4, epochs=20, batch_size=32, trees=1000, device="cpu", seed=42):
+def fit(
+    games, data, *, d=128, layers=4, epochs=20, batch_size=32, trees=1000, device="cpu", seed=42
+):
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     earlier, cal = split(games, 0.9)
     train, valid = split(earlier, 0.85)
     if data["training_end_ms"] >= valid[0].match["creation_ms"]:
         raise ValueError("C1 overlaps validation")
+    prior = fit_role_prior(train)
+    for game in games:
+        assign_roles(game, prior)
     neural = train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device)
     runtime = Runtime(neural, train_trees(train, valid, rng, trees))
+    runtime.role_prior = prior
     z = np.concatenate([runtime.neutral(g.x) for g in cal])
     minute = np.concatenate([g.x[:, 0, 0] for g in cal])
     runtime.calibrator = calibrate(z, minute, labels(cal))
