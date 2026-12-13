@@ -1,0 +1,54 @@
+import { useState } from 'react'
+import { Select } from '../../components/ui/select'
+import { Button } from '../../components/ui/button'
+import type { PersonalHistory } from '../../domains/champions/personal'
+import { suggestPool } from '../../domains/champions/pool'
+import { championCatalogEntry, type PublishedChampionsIndex } from '../../domains/champions/published'
+import { ChampionAvatar } from '../champions/ChampionAvatar'
+import { saveChampionPool, type ChampionPool } from './storage'
+
+export function PoolEditor({ storageKey, index, history, pool, onChange }: {
+  storageKey: string; index?: PublishedChampionsIndex; history?: PersonalHistory; pool: ChampionPool; onChange: (pool: ChampionPool) => void
+}) {
+  const [failed, setFailed] = useState(false)
+  const champ = (id: number) => championCatalogEntry(index?.champions ?? {}, id)
+  const suggestions = suggestPool(history?.matches ?? [])
+  const available = [...new Set([...(index?.tierRows.map(row => row.championId) ?? []),
+    ...Object.values(index?.champions ?? {}).map(row => row.id), ...suggestions])]
+    .filter(id => !pool.some(entry => entry.championId === id))
+    .sort((a, b) => champ(a).name.localeCompare(champ(b).name))
+  function update(rows: ChampionPool) {
+    const next = rows.toSorted((a, b) => Number(b.pinned) - Number(a.pinned))
+    setFailed(!saveChampionPool(storageKey, next))
+    onChange(next)
+  }
+  function add(championId: number) {
+    update([...pool, { championId, pinned: false }])
+  }
+  return <section className="pool-editor">
+    <div>
+      <h2>Champion pool</h2>
+      <Select aria-label="Add champion" value="" disabled={!available.length} onChange={event => add(Number(event.target.value))}>
+        <option value="">Add champion</option>
+        {available.map(id => <option key={id} value={id}>{champ(id).name}</option>)}
+      </Select>
+    </div>
+    <p>Saved on this browser for draft. Pinned champions appear first.</p>
+    {failed && <p role="alert">Could not save your changes on this browser.</p>}
+    <ul>{pool.map(entry => {
+      const row = champ(entry.championId)
+      return <li key={row.id}>
+        {index && <ChampionAvatar champion={row} patch={index.meta.scope.patch} />}
+        <b>{row.name}</b>
+        <Button variant="tab" aria-pressed={entry.pinned} aria-label={(entry.pinned ? 'Unpin ' : 'Pin ') + row.name}
+          onClick={() => update(pool.map(item => item === entry ? { ...item, pinned: !item.pinned } : item))}>{entry.pinned ? 'Pinned' : 'Pin'}</Button>
+        <Button variant="ghost" aria-label={'Remove ' + row.name} onClick={() => update(pool.filter(item => item !== entry))}>×</Button>
+      </li>
+    })}</ul>
+    {suggestions.some(id => available.includes(id)) && <div>
+      <small>Suggested by games, wins and recency</small>
+      {suggestions.filter(id => available.includes(id)).slice(0, 5).map(id =>
+        <Button key={id} variant="outline" onClick={() => add(id)}>+ {champ(id).name}</Button>)}
+    </div>}
+  </section>
+}

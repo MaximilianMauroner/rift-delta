@@ -341,6 +341,7 @@ export interface PublishedBlindPickMatchups {
 export interface PublishedBlindPickSummary {
   /** Same-role rates over all included games and the toughest quarter. Absent on older indexes. */
   matchups?: PublishedBlindPickMatchups
+  crossRole?: PublishedBlindPickMatchups & { hardestRole: Role }
   estimand: 'lane-matchup-spread'
   weighting: 'faced'
   /**
@@ -374,7 +375,16 @@ export interface PublishedDamageSummary {
   perGameMean: { physical: number; magic: number; true: number } | null
 }
 
+type ExperienceResult = { winRate: number; games: number }
+
 export interface PublishedTierRow {
+  /** Standardized over a common opponent and pregame experience distribution. */
+  adjustedWinRate?: number
+  lane14?: { gold: number; xp: number }
+  firstAttempt?: ExperienceResult
+  firstObserved?: ExperienceResult
+  mains?: ExperienceResult
+  practice?: { withinPlayerPp: number; dropoutAdjusted: boolean; players: number }
   role: Role
   championId: number
   distinctGames: number
@@ -427,6 +437,7 @@ export interface PublishedChampionsIndex {
   champions: Record<string, PublishedChampionCatalogEntry>
   roles: PublishedRoleSummary[]
   tierRows: PublishedTierRow[]
+  rankTiers?: Record<string, PublishedTierRow[]>
   detailBaseUrl: string
 }
 
@@ -511,12 +522,20 @@ type Matchup = Pick<PublishedSupportedCell, 'otherRole' | 'otherChampionId' | 'd
 
 export function blindPickEstimate(row: PublishedTierRow, enemies: readonly Matchup[]): PublishedBlindPickMatchups | undefined {
   if (!row.supported || row.blindPick.status !== 'estimated') return
-  const matchups = enemies.filter(cell => cell.otherRole === row.role)
-    .map(cell => ({ id: cell.otherChampionId, games: cell.distinctGames, rate: cell.expectedProbability + cell.shrunkAssociation }))
-    .sort((a, b) => a.rate - b.rate || b.games - a.games)
-  const games = matchups.reduce((sum, cell) => sum + cell.games, 0)
-  if (!games || games !== row.blindPick.includedGames || matchups.length !== row.blindPick.opponents) return
+  const cells = enemies.filter(cell => cell.otherRole === row.role)
+  const games = cells.reduce((sum, cell) => sum + cell.distinctGames, 0)
+  if (!games || games !== row.blindPick.includedGames || cells.length !== row.blindPick.opponents) return
+  const estimate = replyEstimate(cells)
+  if (estimate) return { typical: estimate.typical, tough: estimate.tough, hardestId: estimate.hardestId }
+}
 
+export function replyEstimate(cells: readonly Matchup[]) {
+  const matchups = cells.map(cell => ({
+    id: cell.otherChampionId, role: cell.otherRole, games: cell.distinctGames,
+    rate: cell.expectedProbability + cell.shrunkAssociation,
+  })).sort((a, b) => a.rate - b.rate || b.games - a.games)
+  const games = matchups.reduce((sum, cell) => sum + cell.games, 0)
+  if (!games) return
   // Count only the fraction of the last matchup needed to fill the bottom quarter.
   let remaining = games / 4
   let wins = 0
@@ -528,7 +547,7 @@ export function blindPickEstimate(row: PublishedTierRow, enemies: readonly Match
   }
   const tough = wins / (games / 4)
   const typical = matchups.reduce((sum, cell) => sum + cell.games * cell.rate, 0) / games
-  return { typical, tough, hardestId: matchups[0].id }
+  return { typical, tough, hardestId: matchups[0].id, hardestRole: matchups[0].role }
 }
 
 export function isRole(value: unknown): value is Role {

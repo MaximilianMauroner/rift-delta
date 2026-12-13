@@ -1,5 +1,5 @@
 import { ChevronLeft, X } from 'lucide-react'
-import { Suspense, useEffect, useMemo, useRef, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, type CSSProperties } from 'react'
 import type {
   TeamHistoryArtifactState
 } from '../../browser/rankings/usePublicArtifacts'
@@ -21,13 +21,14 @@ import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
 import { activeMovement, formatEventWeight, formatRankMovementLabel, formatRankValue, formatRatingMovement, formatUncertaintyBand, isEventTier, rankMovementTone, recordBasisLabel, scoreFamilyLabel, teamRankFor, teamScoreFor } from './boardFormat'
 import { LazyTeamHistoryLineChart } from './historyChart'
-import { TeamLeagueProfile } from './TeamLeagueProfile'
 import { ProfileDetails } from './ProfileDetails'
 import { ComponentBreakdown, PlayerRankingCard } from './PlayerDisclosure'
 import { RecentMatches } from './RecentMatches'
 import { teamPowerPoints } from './teamHistoryChart'
 import { powerTimeline } from './trajectory'
 import { type PlayerLoadState } from './types'
+
+const TeamLeagueProfile = lazy(() => import('./TeamLeagueProfile').then(module => ({ default: module.TeamLeagueProfile })))
 
 type RankEvidenceSummary = {
   label: string
@@ -291,7 +292,7 @@ export function TeamDossier({
           ) : null}
         </section>
 
-        {tournament ? null : <TeamLeagueProfile team={team} standings={standings} />}
+        {tournament ? null : <Suspense fallback={<LoadingState presentation="inline" label="Loading league profile" />}><TeamLeagueProfile team={team} standings={standings} /></Suspense>}
 
         <section className={sectionClassName} aria-label="Match results">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -307,6 +308,8 @@ export function TeamDossier({
           />
           <a className="w-fit text-sm font-semibold text-focus underline-offset-2 hover:underline" href={matchesHref}>All {team.team} series in Matches</a>
         </section>
+
+        <TeamDependencies team={team} />
 
         {opponents.length > 0 ? (
           <details className={disclosureClassName}>
@@ -441,4 +444,81 @@ function summarizeTeamTrend(series?: TeamHistorySeries): TeamTrendSummary | null
     peak,
     bestRank,
   }
+}
+
+type SideGame = { side: 'blue' | 'red'; won: boolean; expected: number; choseSide?: boolean }
+type TeamEvidence = {
+  through: string
+  sideGames?: SideGame[]
+  transfer?: {
+    before: string[]; after: string[]
+    comparisons: { opponent: string; before: number; after: number }[]
+  }
+  replacements?: {
+    player: string; role: string; games: number
+    estimate: { drop: number; credible95: [number, number] } | null
+  }[]
+}
+
+function probability(value: number) {
+  return Number.isFinite(value) && value >= 0 && value <= 1
+}
+
+function points(value: number) {
+  return (value > 0 ? '+' : '') + (value * 100).toFixed(1) + ' pp'
+}
+
+function sideDependency(games: readonly SideGame[]) {
+  return (['blue', 'red'] as const).map(side => {
+    const rows = games.filter(game => game.side === side && probability(game.expected) && typeof game.won === 'boolean')
+    if (!rows.length) return null
+    const wins = rows.filter(game => game.won).length
+    const expected = rows.reduce((sum, game) => sum + game.expected, 0) / rows.length
+    const recorded = rows.filter(game => typeof game.choseSide === 'boolean')
+    return { side, games: rows.length, wins, expected, difference: wins / rows.length - expected,
+      recorded: recorded.length, chosen: recorded.filter(game => game.choseSide).length }
+  })
+}
+
+export function TeamDependencies({ team }: { team: RankingSummaryStanding & { dependencies?: TeamEvidence } }) {
+  const evidence = team.dependencies
+  const [blue, red] = sideDependency(evidence?.sideGames ?? [])
+  const transfer = evidence?.transfer
+  const swaps = transfer?.after.filter(player => !transfer.before.includes(player)) ?? []
+  const comparisons = transfer?.comparisons.filter(row => probability(row.before) && probability(row.after)) ?? []
+  const mean = (key: 'before' | 'after') => comparisons.reduce((sum, row) => sum + row[key], 0) / comparisons.length
+  return <details className={disclosureClassName}>
+    <summary>Roster changes, player and side dependency</summary>
+    <div className="mt-3 grid gap-3 text-sm tabular-nums">
+      {evidence && <p className="text-xs text-muted">Through {evidence.through} · {team.team}</p>}
+      <section>
+        <h4 className="font-semibold">Roster transfer impact</h4>
+        {transfer && swaps.length && comparisons.length ? <>
+          <p>{transfer.before.join(', ')} → {transfer.after.join(', ')}</p>
+          <p>Win chance {formatRatio(mean('before'))} → {formatRatio(mean('after'))} ({points(mean('after') - mean('before'))})</p>
+          <p className="text-xs text-muted">Same conditions across {comparisons.length} matched comparisons against {[...new Set(comparisons.map(row => row.opponent))].join(', ')}.</p>
+          {swaps.length > 1 && <p className="text-xs text-muted">{swaps.length} simultaneous changes. These players moved together, so individual effects cannot be separated.</p>}
+        </> : <p className="text-muted">No old and new lineups evaluated against the same opponents.</p>}
+      </section>
+      <section>
+        <h4 className="font-semibold">Player dependency</h4>
+        <p className="text-xs text-muted">Estimated win probability drop with a league-average replacement in the same role, holding the other starters fixed.</p>
+        {evidence?.replacements?.length ? evidence.replacements.map(({ player, role, games, estimate }) =>
+          <p key={role + player}>{player} · {role} · {games} games · {estimate && games > 0 && [estimate.drop, ...estimate.credible95].every(value => probability(Math.abs(value))) && estimate.credible95[0] <= estimate.credible95[1]
+            ? `${points(estimate.drop)} (95% credible interval ${points(estimate.credible95[0])} to ${points(estimate.credible95[1])})`
+            : 'Too little independent lineup evidence.'}</p>) : <p className="text-muted">No replacement estimates with uncertainty.</p>}
+      </section>
+      <section>
+        <h4 className="font-semibold">Blue vs. red side dependency</h4>
+        {blue && red && <p>Blue minus red after opponent adjustment · {points(blue.difference - red.difference)}</p>}
+        {[blue, red].map((row, i) => <div key={i} className="mt-1">
+          <b>{i ? 'Red' : 'Blue'}</b> · {row ? <>
+            {row.wins}/{row.games} wins ({formatRatio(row.wins / row.games)}) · Expected {formatRatio(row.expected)} · {points(row.difference)}
+            <p className="text-xs text-muted">{row.recorded ? `Team chose this side in ${row.chosen} of ${row.recorded} games with selection recorded.` : 'Side selection unrecorded.'}</p>
+          </> : 'No games with opponent-adjusted expectations.'}
+        </div>)}
+        {(blue || red) && <p className="text-xs text-muted">Small samples and side selection can affect this comparison.</p>}
+      </section>
+    </div>
+  </details>
 }

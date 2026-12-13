@@ -16,6 +16,7 @@ import { SCOUTING_RULES, reportKey, scoutingField, scoutingMeasures, scoutingRep
 import type { Role } from '../../domains/rankings/types'
 import { AppNavigation, LegalFooter, SkipLink } from '../AppShell'
 import { Facts } from './Facts'
+import { Consistency, TargetedBans } from './ScoutingEvidence'
 import { FormList } from './FormList'
 import { LanePanel } from './LanePanel'
 import { PoolTable } from './PoolTable'
@@ -42,7 +43,7 @@ function PlayerReportView({ index, player, role }: { index: ScoutingIndex; playe
   const measures = useMemo(() => scoutingMeasures(player, field), [player, field])
   const baseline = index.roles[role]
   if (state.status === 'loading') return <LoadingState presentation="page" layout="board" label={`Loading the report for ${player.name}`} />
-  if (state.status !== 'ready' || !report) return <Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title={`The report for ${player.name} could not be loaded`}
+  if (state.status !== 'ready' || !report || !index.through) return <Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title={`The report for ${player.name} could not be loaded`}
     action={<Button onClick={retry}>Retry</Button>}>{state.status === 'error' ? state.message : 'The published data has no games for this player.'}</DataState></Panel>
   return <>
     <ScoutingHero player={report} roles={index.roles} through={index.through} measures={measures} />
@@ -51,10 +52,12 @@ function PlayerReportView({ index, player, role }: { index: ScoutingIndex; playe
       <div className="sc-col">
         <PoolStrip player={report} />
         <PoolTable key={reportKey(report)} pool={report.pool} />
+        <TargetedBans games={state.data.games} through={index.through} />
         <FormList form={report.form} />
       </div>
       <div className="sc-col">
         <LanePanel name={report.name} role={roleWord(role)} lane={report.lane} behind={report.facts.behind} ahead={report.facts.ahead} baseline={baseline} />
+        <Consistency key={reportKey(player)} index={index} player={player} games={state.data.games} />
         <Facts facts={report.facts} baseline={baseline} />
       </div>
     </div>

@@ -14,7 +14,9 @@ import { forecastSourceUnavailable, forecastTournamentSeries, pinnedForecast, sc
 import { formatTournamentTime, groupTournamentSeries, seriesWinner, type TournamentEvent, type TournamentFeed, type TournamentSeries } from '../../domains/tournaments/read'
 import { findSwissEvent } from '../../domains/tournaments/simulation'
 import { splitEdition } from '../../shared/competition'
+import { upsetAlert } from '../matches/draft'
 import { SwissPreview } from './SwissPreview'
+import { CompetitionEvidence } from './CompetitionEvidence'
 import { TournamentBracket } from './TournamentBracket'
 import { WorldsTournamentPanel } from './WorldsTournamentPanel'
 import { cn } from '../../shared/utils'
@@ -165,6 +167,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
           {(['results', 'unresolved'] as const).map((group) => <ScheduleSection saved={saved} toggleSaved={toggleSaved} key={group} group={group} series={group === 'results' ? [...grouped.results].reverse() : grouped[group]} timezone={timezone} now={now} seriesSource={state.feed.source} forecasts={forecastArtifacts} />)}
         </>
       )}
+      {selected && view !== 'swiss' ? <CompetitionEvidence now={now} event={selected} forecasts={forecastArtifacts} source={state.feed.source} /> : null}
       <footer className="mt-2 grid gap-1.5 border-t border-line pt-3 text-xs leading-[1.6] text-muted">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>Times in {timezone}.</span>
@@ -240,6 +243,7 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
     }
     return pinnedForecast(forecasts.ledger, series, seriesSource)
   }, [forecasts, scheduledStartPassed, series, seriesSource])
+  const alert = forecast?.status === 'ready' && upsetAlert(series, forecast.homeSeriesWinProbability, forecast.snapshotId, now)
   const scored = first?.gameWins != null || second?.gameWins != null
   const live = series.status === 'live'
   const historical = series.status === 'completed' || series.status === 'cancelled'
@@ -268,6 +272,10 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
       {series.vodUrls.map((url) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="underline">Watch VOD</a>)}
     </p>
     {forecast && (!historical || forecast.status === 'ready') ? <div className="grid min-w-0 gap-2 sm:col-start-2 xl:col-span-2">
+      {alert && <div className="grid gap-1 text-sm">
+        <p><Badge variant="preview">Pre-match upset alert</Badge> {alert.name} · {percent(alert.raw)} on strength → {percent(alert.adjusted)} adjusted</p>
+        <p className="text-xs text-muted">{alert.reason} · {alert.games} games through {alert.asOf.slice(0, 10)}. Alerts require a gain of at least 5 pp.</p>
+      </div>}
       <SeriesForecast series={series} forecast={forecast} timezone={timezone} seriesSource={seriesSource} />
     </div> : null}
   </li>

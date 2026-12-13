@@ -1,3 +1,5 @@
+import type { Strata } from '../../browser/game-state/strata'
+import { useStateFilter } from './StateFilter'
 import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { Badge } from '../../components/ui/badge'
@@ -20,13 +22,15 @@ const OBJECTIVE_LABELS: Record<ObjectiveKind, string> = {
   nexus_turret: 'Nexus turret',
 }
 
-export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue }) {
+export function ObjectiveValuePanel({ objectives: base, strata }: { objectives: ObjectiveValue; strata?: Strata<ObjectiveValue> }) {
+  const { data: objectives, filter } = useStateFilter(base, strata)
   const [even, setEven] = useState(true)
   const rows = objectives.rows.map(row => ({ row, stats: even ? row.even : row.allTakes }))
     .sort((a, b) => (b.stats?.meanDelta ?? -Infinity) - (a.stats?.meanDelta ?? -Infinity))
   const limit = Math.max(.16, ...objectives.rows.flatMap(row => [Math.abs(row.even?.meanDelta ?? 0), Math.abs(row.allTakes?.meanDelta ?? 0)]))
   return (
     <section>
+      {filter}
       <div className="scale-heading">
         <h2>Win chance after an objective</h2>
         <div className="scale-options" role="group" aria-label="Fight state">
@@ -53,9 +57,9 @@ export function ObjectiveValuePanel({ objectives }: { objectives: ObjectiveValue
           </> : `Fewer than ${objectives.method.minimumMatches} matches. No estimate available.`}</p>
         </details>
       ))}
-      <p className="scale-hint">One-minute change, including nearby fights</p>
+      <p className="scale-hint">One-minute change, including nearby fights. Equal numbers compares teams with the same number alive before the take.</p>
       <details className="scale-more">
-        <summary>Objectives by minute</summary>
+        <summary>Objectives by minute and fight state</summary>
         <ObjectiveEvidence objectives={objectives} />
       </details>
     </section>

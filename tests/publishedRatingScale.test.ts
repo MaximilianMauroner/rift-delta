@@ -171,7 +171,7 @@ test('public snapshot publishes a true 30-day baseline, activity, and pre-series
   )
 })
 
-test('public matchup estimates invert ladder ratings before probability math', () => {
+test('public matchup estimates prefer exact internal predictiveRating and fall back to inverted ladder ratings on legacy snapshots', () => {
   const data = rankingDataFixture()
   const { manifest, snapshots } = createStaticRankingSummaryData(data)
   const internalRows = data.snapshots[data.defaultSnapshotKey].standings
@@ -185,31 +185,59 @@ test('public matchup estimates invert ladder ratings before probability math', (
   assert.ok(internalAway)
   assert.ok(publicHome)
   assert.ok(publicAway)
+  assert.equal(publicHome.predictiveRating, internalHome.predictiveRating)
+  assert.equal(publicHome.predictiveUncertainty, internalHome.predictiveUncertainty)
 
-  const publicInputEstimate = estimateMatchupProbability(
+  const exactInternalEstimate = estimateMatchupProbability(
     {
       team: publicHome.team,
-      rating: toInternalRating(publicHome.rating, manifest.ratingScale),
-      uncertainty: toInternalRatingDelta(publicHome.uncertainty, manifest.ratingScale),
+      rating: publicHome.predictiveRating!,
+      uncertainty: publicHome.predictiveUncertainty!,
     },
     {
       team: publicAway.team,
-      rating: toInternalRating(publicAway.rating, manifest.ratingScale),
-      uncertainty: toInternalRatingDelta(publicAway.uncertainty, manifest.ratingScale),
+      rating: publicAway.predictiveRating!,
+      uncertainty: publicAway.predictiveUncertainty!,
     },
     { bestOf: 5 },
   )
   const publicEstimate = estimatePublicMatchup(publicHome, publicAway, manifest.model, { bestOf: 5 })
 
-  assert.equal(publicEstimate.homeGameWinProbability, publicInputEstimate.teamAGameWinProbability)
-  assert.equal(publicEstimate.homeSeriesWinProbability, publicInputEstimate.teamASeriesWinProbability)
-  const internalEstimate = estimateMatchupProbability(
-    { team: internalHome.team, rating: internalHome.rating, uncertainty: internalHome.uncertainty },
-    { team: internalAway.team, rating: internalAway.rating, uncertainty: internalAway.uncertainty },
+  assert.equal(publicEstimate.homeGameWinProbability, exactInternalEstimate.teamAGameWinProbability)
+  assert.equal(publicEstimate.homeSeriesWinProbability, exactInternalEstimate.teamASeriesWinProbability)
+  assert.equal(publicEstimate.ratingEdge, publicHome.rating - publicAway.rating)
+
+  // Elite-tail display compression on published rating does NOT distort predictive probabilities
+  const compressedElite = { ...publicHome, rating: 2050, predictiveRating: 1680, predictiveUncertainty: 30 }
+  const challenger = { ...publicAway, rating: 2020, predictiveRating: 1560, predictiveUncertainty: 30 }
+  const exactElite = estimatePublicMatchup(compressedElite, challenger, manifest.model, { bestOf: 1 })
+  const distortedLegacy = estimatePublicMatchup(
+    { ...compressedElite, predictiveRating: undefined, predictiveUncertainty: undefined },
+    { ...challenger, predictiveRating: undefined, predictiveUncertainty: undefined },
+    manifest.model,
+    { bestOf: 1 },
+  )
+  assert.ok(exactElite.homeGameWinProbability > distortedLegacy.homeGameWinProbability + 0.15)
+
+  // Legacy snapshots without predictiveRating cleanly invert published Power Index
+  const legacyHome = { ...publicHome, predictiveRating: undefined, predictiveUncertainty: undefined }
+  const legacyAway = { ...publicAway, predictiveRating: undefined, predictiveUncertainty: undefined }
+  const legacyInputEstimate = estimateMatchupProbability(
+    {
+      team: legacyHome.team,
+      rating: toInternalRating(legacyHome.rating, manifest.ratingScale),
+      uncertainty: toInternalRatingDelta(legacyHome.uncertainty, manifest.ratingScale),
+    },
+    {
+      team: legacyAway.team,
+      rating: toInternalRating(legacyAway.rating, manifest.ratingScale),
+      uncertainty: toInternalRatingDelta(legacyAway.uncertainty, manifest.ratingScale),
+    },
     { bestOf: 5 },
   )
-  assert.ok(Math.abs(publicEstimate.homeGameWinProbability - internalEstimate.teamAGameWinProbability) <= 0.0005)
-  assert.equal(publicEstimate.ratingEdge, publicHome.rating - publicAway.rating)
+  const legacyEstimate = estimatePublicMatchup(legacyHome, legacyAway, manifest.model, { bestOf: 5 })
+  assert.equal(legacyEstimate.homeGameWinProbability, legacyInputEstimate.teamAGameWinProbability)
+  assert.equal(legacyEstimate.homeSeriesWinProbability, legacyInputEstimate.teamASeriesWinProbability)
 })
 
 function rankingDataFixture() {

@@ -216,8 +216,8 @@ test('a strong team win does not acquire a negative impact from the public soft 
   const match = { ...game(1, 'Gen.G'), bestOf: 1 as const, bestOfBasis: 'provider' as const }
   const context = createRatingReplayContext([match], teams)
   const state = createRatingRunState([match], teams, context.eventWeightContext)
-  state.ratings.set('Gen.G', 1800)
-  state.ratings.set('T1', 1600)
+  state.ratings.set('Gen.G', 1720)
+  state.ratings.set('T1', 1620)
   replayRatingDates({ context, state, replayMatches: [match] })
   const winner = state.histories.get('Gen.G')?.at(-1)
   const loser = state.histories.get('T1')?.at(-1)

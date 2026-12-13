@@ -36,12 +36,12 @@
   "target": "series-winner",
   "calibratorVersion": "temperature-v1:game-before-series:T=1",
   "seriesConversionVersion": "latent-logit-mixture-v1:dependence=0",
-  "homeSeriesWinProbability": 0.768826402867685,
-  "awaySeriesWinProbability": 0.231173597132315,
+  "homeSeriesWinProbability": 0.9444027812321464,
+  "awaySeriesWinProbability": 0.05559721876785362,
   "componentGameProbabilities": [
-    0.6880898771220036,
-    0.6880898771220036,
-    0.6880898771220036
+    0.8568659139711605,
+    0.8568659139711605,
+    0.8568659139711605
   ],
   "eligible": true,
   "exclusions": []

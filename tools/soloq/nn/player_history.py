@@ -125,10 +125,74 @@ def raw_performance(player: dict, minutes: float) -> list[float]:
               for key in ("laningPhaseGoldExpAdvantage", "killParticipation", "maxCsAdvantageOnLaneOpponent")]]
 
 
-def performance_scales(matches: list[Match]) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """Global per-role scaling constants over all kept games, including future games."""
+class OnlineRoleScaler:
+    """Strictly causal expanding-window per-role running mean and population std (Chan/Welford)."""
+
+    def __init__(self, width: int = len(PERFORMANCE_NAMES), std_eps: float = 1e-9) -> None:
+        self.width = int(width)
+        self.std_eps = float(std_eps)
+        self._count: dict[str, np.ndarray] = {}
+        self._mean: dict[str, np.ndarray] = {}
+        self._m2: dict[str, np.ndarray] = {}
+
+    def _ensure(self, role: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        if role not in self._count:
+            self._count[role] = np.zeros(self.width, dtype=np.float64)
+            self._mean[role] = np.zeros(self.width, dtype=np.float64)
+            self._m2[role] = np.zeros(self.width, dtype=np.float64)
+        return self._count[role], self._mean[role], self._m2[role]
+
+    def update(self, role: str, values: np.ndarray) -> None:
+        arr = np.asarray(values, dtype=np.float64)
+        present = ~np.isnan(arr)
+        if not present.any():
+            return
+        count, mean, m2 = self._ensure(role)
+        idx = np.flatnonzero(present)
+        x = arr[idx]
+        n_new = count[idx] + 1.0
+        delta = x - mean[idx]
+        mean_new = mean[idx] + delta / n_new
+        delta2 = x - mean_new
+        m2[idx] += delta * delta2
+        mean[idx] = mean_new
+        count[idx] = n_new
+
+    def moments(self, role: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        count, mean, m2 = self._ensure(role)
+        denom = np.maximum(count, 1.0)
+        std = np.sqrt(np.maximum(m2 / denom, 0.0)) + self.std_eps
+        return mean.copy(), std, count.copy()
+
+    def standardize(self, role: str, values: np.ndarray) -> np.ndarray:
+        arr = np.asarray(values, dtype=np.float64)
+        mean, std, count = self.moments(role)
+        out = np.full(self.width, np.nan, dtype=np.float64)
+        present = ~np.isnan(arr)
+        # With fewer than 2 observations in a role/stat, variance is unidentifiable -> neutral 0.0.
+        well_defined = present & (count >= 2.0)
+        out[present & ~well_defined] = 0.0
+        out[well_defined] = (arr[well_defined] - mean[well_defined]) / std[well_defined]
+        return out
+
+    def snapshot(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        return {role: self.moments(role)[:2] for role in sorted(self._count)}
+
+
+def performance_scales(
+    matches: list[Match],
+    *,
+    cutoff_end: int | None = None,
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Causal training-split per-role scaling constants.
+
+    Pass only training-split matches (or supply `cutoff_end` to enforce `match.end <= cutoff_end`)
+    so future games never leak into earlier normalization statistics.
+    """
     by_role = defaultdict(list)
     for match in matches:
+        if cutoff_end is not None and match.end > cutoff_end:
+            continue
         assert match.performance is not None
         for slot, (_, _, role, _) in enumerate(match.players):
             by_role[role].append(match.performance[slot])
@@ -187,42 +251,69 @@ def read_archive(path: Path, performance: bool = False, platforms: tuple[str, ..
     return Match(match_id, platform, patch, start, end, players, stats), None
 
 
-def history_arrays(matches: list[Match], scales: dict[str, tuple[np.ndarray, np.ndarray]] | None = None,
-                   performance_detail: bool = False) -> dict[str, np.ndarray]:
-    """Advance histories in end-time order, before computing each match's inputs."""
-    if performance_detail and scales is None:
-        raise ValueError("Performance detail requires performance scales")
+def history_arrays(
+    matches: list[Match],
+    scales: dict[str, tuple[np.ndarray, np.ndarray]] | None = None,
+    performance_detail: bool = False,
+    *,
+    causal_scales: bool = False,
+    online_scaler: OnlineRoleScaler | None = None,
+) -> dict[str, np.ndarray]:
+    """Advance histories in end-time order, before computing each match's inputs.
+
+    When `causal_scales=True` (and `scales is None`), per-role mean and std are updated online
+    strictly as prior matches end (`end <= match.start`), preventing any future-game leakage.
+    """
+    use_performance = scales is not None or causal_scales
+    if performance_detail and not use_performance:
+        raise ValueError("Performance detail requires performance scales or causal_scales=True")
     matches = sorted(matches, key=lambda match: (match.start, match.match_id))
     if len({match.match_id for match in matches}) != len(matches):
         raise ValueError("Archive roots contain duplicate match IDs")
+    scaler = (online_scaler if online_scaler is not None else OnlineRoleScaler()) if (causal_scales and scales is None) else None
     histories: dict[str, History] = defaultdict(lambda: History(
-        performance=Performance() if scales is not None else None,
+        performance=Performance() if use_performance else None,
         performance_detail=PerformanceDetail() if performance_detail else None))
-    ends: list[tuple[int, int]] = []
-    names = FEATURE_NAMES + PERFORMANCE_NAMES if scales is not None else FEATURE_NAMES
+    ends: list[tuple[int, str, int]] = []
+    names = FEATURE_NAMES + PERFORMANCE_NAMES if use_performance else FEATURE_NAMES
     if performance_detail:
         names += PERFORMANCE_DETAIL_NAMES
     features = np.empty((len(matches), 10, len(names)), dtype=np.float32)
     for index, match in enumerate(matches):
         while ends and ends[0][0] <= match.start:
-            end, done = heapq.heappop(ends)
-            for slot, (puuid, champion, role, win) in enumerate(matches[done].players):
+            end, _, done = heapq.heappop(ends)
+            finished = matches[done]
+            if scaler is not None:
+                assert finished.performance is not None
+                for slot, (_, _, role, _) in enumerate(finished.players):
+                    scaler.update(role, finished.performance[slot])
+            for slot, (puuid, champion, role, win) in enumerate(finished.players):
                 z = None
                 if scales is not None:
-                    assert matches[done].performance is not None
+                    assert finished.performance is not None
                     mean, std = scales[role]
-                    z = (matches[done].performance[slot] - mean) / std
+                    z = (finished.performance[slot] - mean) / std
+                elif scaler is not None:
+                    assert finished.performance is not None
+                    z = scaler.standardize(role, finished.performance[slot])
                 histories[puuid].add(champion, role, win, end, z)
         for slot, (puuid, champion, role, _) in enumerate(match.players):
             features[index, slot] = histories[puuid].features(champion, role, match.start)
-        heapq.heappush(ends, (match.end, index))
+        heapq.heappush(ends, (match.end, match.match_id, index))
     return {"match_id": np.asarray([match.match_id for match in matches], dtype=str),
             "champion": np.asarray([[p[1] for p in match.players] for match in matches], dtype=np.int32).reshape(-1, 10),
             "features": features, "names": np.asarray(names)}
 
 
-def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = False, performance_detail: bool = False,
-          platforms: tuple[str, ...] = PLATFORMS) -> dict:
+def build(
+    roots: list[Path],
+    out: Path,
+    workers: int = 3,
+    performance: bool = False,
+    performance_detail: bool = False,
+    platforms: tuple[str, ...] = PLATFORMS,
+    scale_cutoff_end: int | None = None,
+) -> dict:
     if performance_detail and not performance:
         raise ValueError("--performance-detail requires --performance")
     if not 1 <= workers <= 3:
@@ -239,8 +330,17 @@ def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = Fa
                 skipped[reason] += 1
             if count % 10000 == 0:
                 print(f"Read {count}/{len(paths)} archives; kept {len(matches)}", flush=True)
-    scales = performance_scales(matches) if performance else None
-    arrays = history_arrays(matches, scales, performance_detail)
+    scales: dict[str, tuple[np.ndarray, np.ndarray]] | None = None
+    scaler: OnlineRoleScaler | None = None
+    if performance:
+        if scale_cutoff_end is not None:
+            scales = performance_scales(matches, cutoff_end=scale_cutoff_end)
+            arrays = history_arrays(matches, scales, performance_detail)
+        else:
+            scaler = OnlineRoleScaler()
+            arrays = history_arrays(matches, None, performance_detail, causal_scales=True, online_scaler=scaler)
+    else:
+        arrays = history_arrays(matches, None, performance_detail)
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(out, **arrays)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, text=True).strip()
@@ -252,12 +352,20 @@ def build(roots: list[Path], out: Path, workers: int = 3, performance: bool = Fa
                 "performance": performance, "performanceDetail": performance_detail,
                 "names": arrays["names"].tolist(), "archiveRoots": [str(root.resolve()) for root in roots],
                 "gitCommit": commit, "sha256": sha256_file(out)}
-    if scales is not None:
+    if performance:
+        role_scales = scales if scales is not None else (scaler.snapshot() if scaler is not None else {})
+        scope_desc = (
+            f"Strictly causal training-split per-role scaling (completed games with end <= {scale_cutoff_end})"
+            if scale_cutoff_end is not None
+            else "Strictly causal online expanding-window per-role scaling (completed games with end <= match.start only)"
+        )
         manifest["performanceScaling"] = {
-            "scope": "Global per-role scaling constants over all kept games, including future games",
+            "scope": scope_desc,
+            "mode": "training_split" if scale_cutoff_end is not None else "online_causal",
+            "cutoffEnd": scale_cutoff_end,
             "names": list(PERFORMANCE_NAMES), "stdEpsilon": 1e-9,
             "clip": [-PERFORMANCE_CLIP, PERFORMANCE_CLIP], "shrinkage": PERFORMANCE_SHRINKAGE,
-            "roles": {role: {"mean": mean.tolist(), "std": std.tolist()} for role, (mean, std) in scales.items()},
+            "roles": {role: {"mean": mean.tolist(), "std": std.tolist()} for role, (mean, std) in role_scales.items()},
         }
     if performance_detail:
         manifest["performanceDetailScaling"] = {
@@ -276,12 +384,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--platforms", nargs="+", default=list(PLATFORMS), help="Platforms whose games the history keeps")
     parser.add_argument("--performance", action="store_true", help="Append past in-game performance relative to the role average")
     parser.add_argument("--performance-detail", action="store_true", help="Append recent form and per-champion performance; requires --performance")
+    parser.add_argument("--scale-cutoff-end", type=int, default=None,
+                        help="Optional training-split end timestamp cutoff for fixed causal per-role scaling (default: online expanding-window)")
     args = parser.parse_args(argv)
     if args.performance_detail and not args.performance:
         parser.error("--performance-detail requires --performance")
     if args.out.suffix != ".npz":
         parser.error("--out must end in .npz")
-    print(json.dumps(build(args.archives, args.out, args.workers, args.performance, args.performance_detail, tuple(args.platforms)), indent=2))
+    print(json.dumps(build(args.archives, args.out, args.workers, args.performance, args.performance_detail,
+                           tuple(args.platforms), scale_cutoff_end=args.scale_cutoff_end), indent=2))
     return 0
 
 

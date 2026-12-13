@@ -7,6 +7,8 @@ export const routes = {
   profiles: '/pro/profiles',
   scouting: '/pro/scouting',
   champions: '/coach/champions',
+  draft: '/coach/draft',
+  review: '/coach/review',
   scaling: '/coach/scaling',
   profile: '/coach/pool',
   methodology: '/coach/methodology',
@@ -14,9 +16,20 @@ export const routes = {
 
 export type AppMode = keyof typeof routes
 const byPath = new Map<string, AppMode>(Object.entries(routes).map(([mode, path]) => [path, mode as AppMode]))
+const REVIEW_MATCH_PATH = /^\/coach\/review\/([A-Za-z0-9][A-Za-z0-9_.-]{0,119})$/
 
-export function modeForPath(path: string) {
-  return byPath.get(path.replace(/\/$/, ''))
+export function reviewMatchIdFromPath(path: string): string | undefined {
+  const normalized = path.replace(/\/$/, '')
+  return REVIEW_MATCH_PATH.exec(normalized)?.[1]
+}
+
+export function modeForPath(path: string): AppMode | undefined {
+  const normalized = path.replace(/\/$/, '')
+  const direct = byPath.get(normalized)
+  if (direct) return direct
+  if (normalized === '/coach/profile') return 'profile'
+  if (REVIEW_MATCH_PATH.test(normalized)) return 'review'
+  return undefined
 }
 
 export function isCoachPath(path: string) {

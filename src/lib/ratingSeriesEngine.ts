@@ -58,6 +58,7 @@ import {
   playerRatingShadowWeight,
   ratingUpdateRecencyWeight,
   transparentGprModelMetadata,
+  winProbabilityEloScale,
 } from '../domains/rankings/internal/policy/modelConfig.ts'
 
 type PregamePlayerRatingEdges = Map<string, PregamePlayerRatingEdge>
@@ -83,6 +84,7 @@ export function emitPregamePredictionsForDate({
   teams,
   state,
   pregamePlayerRatingEdges,
+  sideAdjustments,
   onExactState,
 }: {
   matches: MatchRecord[]
@@ -102,6 +104,7 @@ export function emitPregamePredictionsForDate({
         state,
         batch,
         pregamePlayerRatingEdges,
+        sideAdjustments,
         onExactState,
       }))
     }
@@ -156,6 +159,7 @@ function pregamePredictionForMatch({
   state,
   batch,
   pregamePlayerRatingEdges,
+  sideAdjustments,
   onExactState,
 }: {
   match: MatchRecord
@@ -164,6 +168,7 @@ function pregamePredictionForMatch({
   state: RatingRunState
   batch: RatingBatchSnapshot
   pregamePlayerRatingEdges: PregamePlayerRatingEdges
+  sideAdjustments: Map<string, number>
   onExactState?: (state: ExactPregameProbabilityState) => void
 }): PregamePrediction {
   const leagueA = homeLeagueForMatch(match, 'A', teams)
@@ -195,23 +200,32 @@ function pregamePredictionForMatch({
   const noExecutionRatingB = powerRatingB + rosterPriorOffsetB + momentumB
   const predictionRatingA = noExecutionRatingA + executionResidualAdjustmentA * executionResidualPredictionWeight
   const predictionRatingB = noExecutionRatingB + executionResidualAdjustmentB * executionResidualPredictionWeight
-  const playerAdjustedRatingA = powerRatingA + playerRatingAdjustmentA * playerRatingShadowWeight + momentumA
-  const playerAdjustedRatingB = powerRatingB + playerRatingAdjustmentB * playerRatingShadowWeight + momentumB
-  const executionAdjustedRatingA = noExecutionRatingA + executionResidualAdjustmentA * executionResidualShadowWeight
-  const executionAdjustedRatingB = noExecutionRatingB + executionResidualAdjustmentB * executionResidualShadowWeight
+  const hasKnownOppositeSides = (match.teamASide === 'blue' && match.teamBSide === 'red')
+    || (match.teamASide === 'red' && match.teamBSide === 'blue')
+  const sideScale = winProbabilityEloScale / 400
+  const sideAdjustmentA = hasKnownOppositeSides ? sideAdjustmentFor(match, 'A', sideAdjustments) * sideScale : 0
+  const sideAdjustmentB = hasKnownOppositeSides ? sideAdjustmentFor(match, 'B', sideAdjustments) * sideScale : 0
+  const publishedRatingA = predictionRatingA + sideAdjustmentA
+  const publishedRatingB = predictionRatingB + sideAdjustmentB
+  const playerAdjustedRatingA = powerRatingA + playerRatingAdjustmentA * playerRatingShadowWeight + momentumA + sideAdjustmentA
+  const playerAdjustedRatingB = powerRatingB + playerRatingAdjustmentB * playerRatingShadowWeight + momentumB + sideAdjustmentB
+  const executionBaselineRatingA = noExecutionRatingA + sideAdjustmentA
+  const executionBaselineRatingB = noExecutionRatingB + sideAdjustmentB
+  const executionAdjustedRatingA = noExecutionRatingA + executionResidualAdjustmentA * executionResidualShadowWeight + sideAdjustmentA
+  const executionAdjustedRatingB = noExecutionRatingB + executionResidualAdjustmentB * executionResidualShadowWeight + sideAdjustmentB
   const teamOnlyPrediction = neutralWinProbability(
     { team: match.teamA, rating: powerRatingA, uncertainty: batch.uncertainties.get(match.teamA) ?? maximumUncertainty },
     { team: match.teamB, rating: powerRatingB, uncertainty: batch.uncertainties.get(match.teamB) ?? maximumUncertainty },
     series.format,
   )
   const executionBaselinePrediction = neutralWinProbability(
-    { team: match.teamA, rating: noExecutionRatingA, uncertainty: batch.uncertainties.get(match.teamA) ?? maximumUncertainty },
-    { team: match.teamB, rating: noExecutionRatingB, uncertainty: batch.uncertainties.get(match.teamB) ?? maximumUncertainty },
+    { team: match.teamA, rating: executionBaselineRatingA, uncertainty: batch.uncertainties.get(match.teamA) ?? maximumUncertainty },
+    { team: match.teamB, rating: executionBaselineRatingB, uncertainty: batch.uncertainties.get(match.teamB) ?? maximumUncertainty },
     series.format,
   )
   const publishedPrediction = neutralWinProbability(
-    { team: match.teamA, rating: predictionRatingA, uncertainty: batch.uncertainties.get(match.teamA) ?? maximumUncertainty },
-    { team: match.teamB, rating: predictionRatingB, uncertainty: batch.uncertainties.get(match.teamB) ?? maximumUncertainty },
+    { team: match.teamA, rating: publishedRatingA, uncertainty: batch.uncertainties.get(match.teamA) ?? maximumUncertainty },
+    { team: match.teamB, rating: publishedRatingB, uncertainty: batch.uncertainties.get(match.teamB) ?? maximumUncertainty },
     series.format,
   )
   const playerAdjustedPrediction = neutralWinProbability(
@@ -225,10 +239,10 @@ function pregamePredictionForMatch({
     series.format,
   )
   const variants = {
-    published: predictionVariantFromWinProbability(publishedPrediction, predictionRatingA, predictionRatingB),
+    published: predictionVariantFromWinProbability(publishedPrediction, publishedRatingA, publishedRatingB),
     'team-only': predictionVariantFromWinProbability(teamOnlyPrediction, powerRatingA, powerRatingB),
     'player-adjusted': predictionVariantFromWinProbability(playerAdjustedPrediction, playerAdjustedRatingA, playerAdjustedRatingB),
-    'execution-baseline': predictionVariantFromWinProbability(executionBaselinePrediction, noExecutionRatingA, noExecutionRatingB),
+    'execution-baseline': predictionVariantFromWinProbability(executionBaselinePrediction, executionBaselineRatingA, executionBaselineRatingB),
     'execution-adjusted': predictionVariantFromWinProbability(executionAdjustedPrediction, executionAdjustedRatingA, executionAdjustedRatingB),
   }
 
@@ -282,8 +296,8 @@ function pregamePredictionForMatch({
     teamBRosterContinuity: roundedContinuity(state.currentRosterContinuity.get(match.teamB)),
     teamAPlayerRatingAdjustment: playerRatingAdjustmentA,
     teamBPlayerRatingAdjustment: playerRatingAdjustmentB,
-    teamASideAdjustment: 0,
-    teamBSideAdjustment: 0,
+    teamASideAdjustment: Number((sideAdjustmentA === 0 ? 0 : sideAdjustmentA).toFixed(1)),
+    teamBSideAdjustment: Number((sideAdjustmentB === 0 ? 0 : sideAdjustmentB).toFixed(1)),
     teamAPlayerRatingCoverage: playerRatingEdge?.teamACoverage ?? 0,
     teamBPlayerRatingCoverage: playerRatingEdge?.teamBCoverage ?? 0,
     teamALineupEvidenceBasis: playerRatingEdge?.teamAEvidenceBasis ?? 'unavailable',

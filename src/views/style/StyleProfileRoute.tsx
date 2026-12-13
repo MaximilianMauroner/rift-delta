@@ -18,6 +18,7 @@ import { StyleMeasuresTable } from './StyleMeasuresTable'
 import { StyleDiscovery } from './StyleDiscovery'
 import { StyleRadar } from './StyleRadar'
 import { StyleTeamPhases } from './StyleTeamPhases'
+import { StyleThreats } from './StyleThreats'
 import { formatStyleValue, profileReading } from './presentation'
 import './style-profiles.css'
 
@@ -142,6 +143,7 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
           peers={stylePeers(entity, selected.metric.key, cohorts)} peerLabel={peerLabel} />
       </div>
       {view === 'team' && state.ta ? <StyleTeamPhases teams={[state.ta, ...(state.tb ? [state.tb] : [])]} measures={[measures, ...(compare ? [compare] : [])]} /> : null}
+      {view === 'team' && state.ta ? <StyleThreats team={state.ta} scope={scope} source={artifact.sourceSha256} /> : null}
       <StyleMeasuresTable measures={measures} compare={compare} name={entity.name} compareName={comparison?.name} selected={selected.metric.key} onSelect={onSelect} peerLabel={peerLabel} />
     </> : <Panel><DataState icon={null} title="No profiles in this scope">Choose another scope.</DataState></Panel>}
   </div>

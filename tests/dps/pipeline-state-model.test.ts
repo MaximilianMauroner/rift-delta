@@ -442,12 +442,12 @@ describe("calibrated antisymmetric state model", () => {
     }
   });
 
-  test("scoreStateModel throws on a gbdt-json-v1 artifact instead of scoring 0.5", async () => {
+  test("scoreStateModel scores gbdt-json-v1 natively via JSON trees and LightGBM text, and rejects missing payload", async () => {
     const dataset = await extractOfflineDataset(
       { archives: makeArchives(1, 0), items: ITEMS, forks: [FORK], rankSnapshotsByPuuid: lobbyRanks(makeArchives(1, 0)) },
       { targetPatch: "16.23", patch: "16.23", createdAt: "2026-09-12T00:00:00.000Z" },
     );
-    const frame = dataset.frames[0]!;
+    const frame = { ...dataset.frames[0]!, teamGoldDiff: 1800, elderBuffPlayersBlue: 2, elderBuffPlayersRed: 0 };
     const calibrator = {
       degree: 3,
       intercept: [0, 0, 0, 0],
@@ -458,7 +458,7 @@ describe("calibrated antisymmetric state model", () => {
       minuteMax: 60,
       sideMinuteMax: 60,
     };
-    const gbdt = {
+    const missingGbdt = {
       modelFamily: "gbdt-json-v1" as const,
       featureNames: [...MINUTE_STATE_FEATURE_NAMES],
       weights: [] as number[],
@@ -466,10 +466,59 @@ describe("calibrated antisymmetric state model", () => {
       standardization: null,
       calibrator,
     };
-    expect(() => scoreStateModel(gbdt, frame)).toThrow(
-      'Unsupported modelFamily "gbdt-json-v1": TypeScript scorer currently supports regularized-logistic-v1 only',
-    );
-    expect(() => scoreStateModel({ ...gbdt, modelFamily: "regularized-logistic-v1", standardization: { means: [], stds: [] } }, frame))
+    expect(() => scoreStateModel(missingGbdt, frame)).toThrow(/Invalid gbdt-json-v1 artifact/);
+
+    const goldIdx = MINUTE_STATE_FEATURE_NAMES.indexOf("teamGoldDiff");
+    const jsonGbdt = {
+      ...missingGbdt,
+      gbdtModel: {
+        baseScore: 0.0,
+        featureNames: [...MINUTE_STATE_FEATURE_NAMES],
+        tree_info: [
+          {
+            tree_structure: {
+              split_feature: goldIdx,
+              threshold: 0,
+              decision_type: "<=",
+              default_left: true,
+              left_child: { leaf_value: -0.9 },
+              right_child: { leaf_value: 0.9 },
+            },
+          },
+        ],
+      },
+    };
+    const pJson = scoreStateModel(jsonGbdt, frame);
+    const pJsonSwap = scoreStateModel(jsonGbdt, swapTeamPerspective(frame));
+    expect(pJson).toBeGreaterThan(0.65);
+    expect(Math.abs(pJson + pJsonSwap - 1)).toBeLessThan(1e-12);
+
+    const textGbdt = {
+      ...missingGbdt,
+      gbdtModel: {
+        format: "lightgbm-text",
+        featureNames: ["teamGoldDiff"],
+        modelText: [
+          "tree",
+          "version=v4",
+          "num_class=1",
+          "feature_names=teamGoldDiff",
+          "Tree=0",
+          "num_leaves=2",
+          "split_feature=0",
+          "threshold=0",
+          "decision_type=2",
+          "left_child=-1",
+          "right_child=-2",
+          "leaf_value=-0.9 0.9",
+          "end of trees",
+        ].join("\n"),
+      },
+    };
+    const pText = scoreStateModel(textGbdt, frame);
+    expect(pText).toBeCloseTo(pJson, 12);
+
+    expect(() => scoreStateModel({ ...missingGbdt, modelFamily: "regularized-logistic-v1", standardization: { means: [], stds: [] } }, frame))
       .toThrow(/weights length 0 does not match featureNames length/);
   });
 });

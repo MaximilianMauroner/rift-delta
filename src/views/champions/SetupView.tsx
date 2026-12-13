@@ -4,6 +4,8 @@ import { ROLE_LABELS } from '../../domains/champions/published'
 import { Select } from '../../components/ui/select'
 import { formatInt, formatPct } from './format'
 import { adjustment, patchPath, popular, useSetup, type Asset, type Catalog, type Entry, type Selection, type Setup } from './setup'
+import type { PublishedChampionsIndex } from '../../domains/champions/published'
+import { BuildPlanner } from './BuildPlanner'
 import './setup.css'
 
 type Option = { assets: Asset[]; row: Entry; item?: number }
@@ -210,16 +212,6 @@ function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; c
   }
   const detail = pinned ?? hover ?? core[0] ?? sets[0]
   const item = detail?.item ? catalog.items[detail.item] : undefined
-  const picks = data.decisions.flatMap(d => {
-    const r = d.recommendation
-    if (!r || r.option === d.mostPlayed) return []
-    const describe = (key: string) => key.split('-').map(Number).map(id => {
-      if (d.table === 'spells') return catalog.summonerSpells[id]?.name
-      if (d.table === 'pages' || d.table === 'keystones') return (catalog.perks[id] ?? catalog.trees[id])?.name
-      return catalog.items[id]?.name
-    }).join(' + ')
-    return [<p key={d.table + d.slot}><strong>Model pick · {describe(r.option)}</strong> {points(r.differencePp)} pp · 95% {interval(r.interval95Pp)} · {formatInt(r.games)} games vs {describe(r.referenceOption)} ({formatInt(r.referenceGames)})</p>]
-  })
   const adjusted = detail && adjustment(detail.row)
   return <>
     <div className="setup-heading">
@@ -245,7 +237,6 @@ function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; c
       {expanded ? 'Fewer builds' : 'All builds (' + builds.length + ')'}
     </button>}
     <div className="setup-meta"><span>Descriptive counts and pick shares</span><span>A dash means no estimate. * Too few games.</span></div>
-    {picks.length > 0 && <div className="setup-picks">{picks}</div>}
     <div className="setup-columns" onMouseLeave={() => setHover(undefined)}>
       <div id="items">
         <h3>Items</h3>
@@ -314,23 +305,26 @@ function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; c
   </>
 }
 
-function SetupContent(props: Selection & WithMatchups) {
-  const result = useSetup(props)
-  if (result === undefined) return <div className="setup-loading loading-skeleton" role="status" aria-label="Loading setup" />
-  if (!result) return <><p role="status">No setup for {regionName(props.platform)} · {props.patch} · {ROLE_LABELS[props.role]}</p>{props.matchups}</>
-  return <SetupBoard {...result} matchups={props.matchups} />
+type SetupProps = Selection & WithMatchups & { index: PublishedChampionsIndex }
+
+function SetupContent({ index, matchups, ...selection }: SetupProps) {
+  const result = useSetup(selection)
+  return <>
+    <BuildPlanner selection={selection} index={index} result={result} />
+    {result?.setup ? <SetupBoard {...result.setup} matchups={matchups} /> : matchups}
+  </>
 }
 
 type Scope = { platform: string; patch: string; members: string[] }
 
-export function SetupView(props: Selection & WithMatchups) {
+export function SetupView(props: SetupProps) {
   const [choices, setChoices] = useState<Scope[]>([])
   const [allRegions, setAllRegions] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     fetch('/api/champion-setup/regions.json', { signal: controller.signal })
       .then(response => response.ok ? response.json() : [])
-      .then(setChoices).catch(() => {})
+      .then(rows => { if (Array.isArray(rows)) setChoices(rows) }).catch(() => {})
     return () => controller.abort()
   }, [])
   const { patch } = props
@@ -347,11 +341,11 @@ export function SetupView(props: Selection & WithMatchups) {
       </Select>
       {allRegions && <small>{pooled.members.map(regionName).join(' · ')}</small>}
     </div>}
-    {unavailable ? <>
+    {unavailable && pooled &&
       <p className="setup-unavailable">No setup for {regionName(platform)} · {patch}
-        {pooled && <button type="button" onClick={() => setAllRegions(true)}>View all regions for {patch}</button>}
+        <button type="button" onClick={() => setAllRegions(true)}>View all regions for {patch}</button>
       </p>
-      {props.matchups}
-    </> : <SetupContent key={platform + patch + props.championId + props.role} {...props} platform={platform} />}
+    }
+    <SetupContent key={platform + patch + props.championId + props.role} {...props} platform={platform} />
   </section>
 }

@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import type { PersonalHistory } from '../src/domains/champions/personal'
+import { ROLES } from '../src/domains/champions/types'
+import { championById, champions, flexFor } from '../src/domains/coach/catalog'
+import { coachClient, toServerDraftRequest, toServerReviewRequest } from '../src/domains/coach/client'
+import { emptyBoard, pickTurn, previewDraft } from '../src/domains/coach/draftPreview'
+import { previewReview, samples } from '../src/domains/coach/reviewPreview'
+import {
+  draftBoardSchema, draftRecommendationSchema, matchReviewSchema, pillars, simulationSchema,
+  type CounterfactualRequest, type DraftPick,
+} from '../src/domains/coach/types'
+import { profilePool } from '../src/views/draft/pool'
+import { readDraft, remember } from '../src/views/pool/storage'
+
+const sample = { lookup: samples[0].id }
+const offline = coachClient(async () => { throw new TypeError('Offline') })
+const pick = (championId: number, hover = false): DraftPick => ({
+  championId, hover, flex: flexFor(championById.get(championId)!),
+})
+
+test('board requires ten bans, two teams, a slot permutation and normalized flex assignments', () => {
+  const board = emptyBoard()
+  board.Blue[1] = { ...pick(84, true), riotId: 'Player#EUW', roleOverride: 'TOP' }
+  board.Red[0] = pick(22)
+  assert.deepEqual(draftBoardSchema.parse(board), board)
+  for (const patch of [
+    { Red: board.Red.slice(1) }, { pickOrder: [1, 2, 2, 4, 5] }, { bans: [] }, { bans: board.bans.with(3, 84) },
+    { Blue: board.Blue.with(1, { ...pick(84), flex: [{ role: 'TOP', probability: 0.9 }] }) },
+    { pool: [{ championId: 103, wins: 3, games: 2 }] }, { pickSlot: 0 }, { unexpected: 'field' },
+  ]) assert.equal(draftBoardSchema.safeParse({ ...board, ...patch }).success, false)
+  assert.equal(pickTurn('Blue', [2, 3, 1, 4, 5], 1), 5)
+  assert.equal(pickTurn('Red', board.pickOrder, 5), 10)
+})
+
+test('all roles rank only eligible, available picks and use the best available pool choice', () => {
+  for (const role of ROLES) {
+    const eligible = champions.filter(c => c.roles.includes(role))
+    const board = emptyBoard([{ championId: eligible[2].id, games: 16, wins: 10 }])
+    board.role = role
+    board.bans[0] = eligible[0].id
+    board.Red[3] = pick(eligible[1].id)
+    const result = draftRecommendationSchema.parse(previewDraft(board))
+    assert.equal(result.ranking.length, eligible.length - 2)
+    assert.equal(result.bestPoolPick, eligible[2].id)
+    assert.equal(result.sparseHistory, false)
+    assert.equal(result.bestOverallPick, result.ranking[0].championId)
+    assert.equal(result.ranking.some(r => r.championId === board.bans[0] || r.championId === board.Red[3].championId), false)
+    assert.ok(result.bestOverallBan?.threat && result.bestLaneBan?.pickRate)
+    for (const ban of [result.bestOverallBan, result.bestLaneBan]) {
+      assert.notEqual(ban.championId, result.bestPoolPick)
+      assert.notEqual(ban.championId, result.bestOverallPick)
+    }
+    assert.ok(result.ranking.every((row, i) => row.blindCvarPp <= 0 && (!i || result.ranking[i - 1].score >= row.score)))
+  }
+})
+
+test('hovers, lane overrides, trading pick order and locking change advice', () => {
+  const board = emptyBoard()
+  board.Red[2] = pick(84, true)
+  const hover = previewDraft(board)
+  assert.ok(hover.swap)
+  assert.ok(hover.ranking.some(row => row.blindCvarPp < 0))
+  board.Red[2] = { ...pick(84), roleOverride: 'MIDDLE' }
+  assert.ok(previewDraft(board).ranking.every(r => r.blindCvarPp === 0))
+  board.pickOrder.reverse()
+  assert.equal(previewDraft(board).swap, null)
+  board.Blue[0] = pick(103, true)
+  assert.equal(previewDraft(board).postLock, null)
+  board.Blue[0].hover = false
+  const { postLock } = draftRecommendationSchema.parse(previewDraft(board))
+  assert.equal(postLock?.championId, 103)
+  assert.equal(postLock?.shards.length, 3)
+  assert.equal(postLock?.spells.length, 2)
+  assert.equal(postLock?.primary.length, 4)
+  assert.equal(postLock?.secondary.length, 2)
+})
+
+test('profile settings and history remain intact across manual pool edits and account switches', () => {
+  const saved = new Map<string, string>()
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => saved.get(key), setItem: (key: string, value: string) => saved.set(key, value),
+  } })
+  try {
+    const profile = { queue: 'Solo', platform: 'EUW1', riotId: 'Example#EUW', games: 20 } as const
+    remember('pool.draft', profile)
+    const history: PersonalHistory = {
+      version: 1, account: { gameName: 'Example', tagLine: 'EUW', platform: 'EUW1' },
+      fetchedAt: '2026-12-10T00:00:00Z', requestedGames: 20, listedGames: 1,
+      excluded: { otherPlatform: 0, otherQueue: 0, remakeOrShort: 0, earlySurrender: 0, malformed: 0 },
+      matches: [{ matchId: 'EUW1_123', startedAt: '2026-12-09T00:00:00Z', patch: '16.24',
+        durationSeconds: 1800, winnerTeamId: 100, selfIndex: 2, participants: champions.slice(0, 10).map((c, i) =>
+          ({ teamId: i < 5 ? 100 : 200, championId: c.id, role: ROLES[i % 5], won: i < 5 })) }],
+    }
+    remember('pool.history', history)
+    const pool = profilePool(history)
+    assert.deepEqual(pool.pool, [{ championId: champions[2].id, games: 1, wins: 1 }])
+    assert.equal(pool.save([pool.entry(103)]), true)
+    assert.deepEqual(profilePool().pool, [{ championId: 103, games: 0, wins: 0 }])
+    assert.deepEqual(readDraft(), profile)
+    assert.equal(saved.get('pool.history'), JSON.stringify(history))
+    remember('pool.draft', { ...profile, riotId: 'Someone#EUW' })
+    assert.deepEqual(profilePool().pool, [])
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+})
+
+test('client posts exact request bodies to coach endpoints and validates live responses', async () => {
+  const board = emptyBoard()
+  const requests: unknown[] = []
+  const client = coachClient(async (path, init) => {
+    requests.push([path, init.method, JSON.parse(String(init.body))])
+    return Response.json(path.endsWith('recommend') ? previewDraft(board) : previewReview(sample))
+  })
+  assert.equal((await client.recommend(board)).source, 'Live model')
+  assert.equal((await client.review(sample)).source, 'Live model')
+  assert.deepEqual(requests, [
+    ['/api/coach/draft/recommend', 'POST', toServerDraftRequest(board)],
+    ['/api/coach/review/match', 'POST', toServerReviewRequest(sample)],
+  ])
+  await assert.rejects(coachClient(async () => Response.json({})).review(sample), /incomplete/)
+  await assert.rejects(coachClient(async () => new Response(null, { status: 403 })).review(sample), /403/)
+})
+
+test('offline results are deterministic and never substitute a sample for a personal lookup', async () => {
+  const a = await offline.recommend(emptyBoard())
+  assert.equal(a.source, 'Local preview')
+  assert.deepEqual(await offline.recommend(emptyBoard()), a)
+  const unavailable = coachClient(async () => new Response(null, { status: 503 }))
+  assert.equal((await unavailable.review(sample)).source, 'Local preview')
+  await assert.rejects(offline.review({ lookup: 'Example#EUW' }), /unavailable/)
+  await assert.rejects(offline.review(sample, AbortSignal.abort()), { name: 'AbortError' })
+  const controller = new AbortController()
+  const aborted = coachClient(async () => { controller.abort(); throw new TypeError('Interrupted') })
+  await assert.rejects(aborted.recommend(emptyBoard(), controller.signal), { name: 'AbortError' })
+})
+
+test('ten independent ratings, explicit coverage, three swings and unique shared credit', () => {
+  for (const { id } of samples) {
+    const review = matchReviewSchema.parse(previewReview({ lookup: id }))
+    assert.equal(review.players.length, 10)
+    assert.equal(review.players.filter(p => p.missingHistory).length, 2)
+    assert.notEqual(review.championOnlyProb, review.pregameWithHistoryProb)
+    assert.equal(review.decisiveMoments.length, 3)
+    for (const p of review.players) {
+      assert.equal(p.performance.fallbackRate, 0)
+      for (const key of pillars) assert.ok(p.performance.pillars[key].evidence)
+    }
+    const [a, b] = review.players
+    a.impact.events[0].eventId = b.impact.events[0].eventId
+    assert.equal(matchReviewSchema.safeParse(review).success, false)
+    a.impact.events[0].eventId = review.sharedTeamImpact[0].eventId
+    assert.equal(matchReviewSchema.safeParse(review).success, false)
+  }
+})
+
+test('invalid scores, out-of-order time, missing peers and impossible conversions are rejected', () => {
+  const review = previewReview(sample)
+  for (const patch of [{ timelineCurve: [] }, { championOnlyProb: 1.1 }, { timelineCurve: review.timelineCurve.toReversed() },
+    { players: review.players.slice(1) }, { conversion: { ...review.conversion, leads: 1 } }]) {
+    assert.equal(matchReviewSchema.safeParse({ ...review, ...patch }).success, false)
+  }
+  review.players[0].performance.score = 101
+  assert.equal(matchReviewSchema.safeParse(review).success, false)
+  review.players[0].performance.score = 50
+  review.players[0].impact.score = -1
+  assert.equal(matchReviewSchema.safeParse(review).success, false)
+})
+
+test('champion and recorded item swaps only alter the labeled simulation after the decision', async () => {
+  const observed = previewReview(sample)
+  const { playerId, purchases } = observed.players[0]
+  const changes: CounterfactualRequest[] = [
+    { kind: 'champion', playerId, second: 360, championId: 266 },
+    { kind: 'item', playerId, ...purchases[0], replacement: 'Thornmail' },
+  ]
+  for (const change of changes) {
+    const { data } = await offline.review({ ...sample, change })
+    const simulation = simulationSchema.parse(data.simulation)
+    assert.equal(simulation.label, 'Simulation')
+    assert.deepEqual(data.timelineCurve, observed.timelineCurve)
+    assert.deepEqual(data.players, observed.players)
+    assert.equal(simulationSchema.safeParse({ ...simulation, label: 'Observed' }).success, false)
+    assert.ok(simulation.timelineCurve.some((p, i) => p.blueProb !== observed.timelineCurve[i].blueProb))
+    simulation.timelineCurve.forEach((p, i) => {
+      if (p.second <= change.second) assert.equal(p.blueProb, observed.timelineCurve[i].blueProb)
+    })
+    simulation.timelineCurve[0].blueProb = 0
+    assert.equal(matchReviewSchema.safeParse({ ...data, simulation }).success, false)
+    await assert.rejects(coachClient(async () => Response.json(observed)).review({ ...sample, change }), /simulation/)
+  }
+  await assert.rejects(offline.review({ ...sample, change: { ...changes[1], second: 3 } }))
+})
+
+test('rejects stale recommendations when an earlier reply contains a newly banned pick', async () => {
+  const board = emptyBoard()
+  const previous = previewDraft(board)
+  const client = coachClient(async () => Response.json(previous))
+  board.bans[2] = previous.bestOverallPick
+  await assert.rejects(client.recommend(board), /different draft/)
+})
+
+test('there is no history estimate when every history is missing', () => {
+  const review = previewReview(sample)
+  for (const player of review.players) player.missingHistory = true
+  assert.equal(matchReviewSchema.safeParse(review).success, false)
+  review.pregameWithHistoryProb = null
+  assert.equal(matchReviewSchema.safeParse(review).success, true)
+})

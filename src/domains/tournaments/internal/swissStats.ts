@@ -56,7 +56,11 @@ export function runSwissStats(input: SwissStatsInput, options: SwissStatsOptions
     names.add(name)
     const standing = matches[0]
     if (standing.rating === null || !Number.isFinite(standing.rating) || standing.uncertainty === null
-      || !Number.isFinite(standing.uncertainty) || standing.uncertainty < 0) throw new Error(`A finite rating and uncertainty are required for ${team.label}.`)
+      || !Number.isFinite(standing.uncertainty) || standing.uncertainty < 0
+      || (standing.predictiveRating !== undefined && !Number.isFinite(standing.predictiveRating))
+      || (standing.predictiveUncertainty !== undefined && (!Number.isFinite(standing.predictiveUncertainty) || standing.predictiveUncertainty < 0))) {
+      throw new Error(`A finite rating and uncertainty are required for ${team.label}.`)
+    }
     const region = team.region ?? standing.region
     if (!region?.trim()) throw new Error(`A region is required for ${team.label}.`)
     rated.set(team.id, standing)

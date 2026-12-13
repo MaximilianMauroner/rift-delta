@@ -36,6 +36,7 @@ export function MiniCurve({ entry, first }: { entry: Entry; first: number }) {
 }
 
 interface ComparisonProps {
+  band: string
   first: number
   pair: Entry[]
   entries: Entry[]
@@ -55,7 +56,7 @@ function comparisonText(names: string[], values: (number | undefined)[], relativ
   return `${leader} has the higher ${relative ? 'change' : 'estimated win chance'} by ${(gap * 100).toFixed(1)} percentage points.`
 }
 
-export function ScalingComparison({ first, pair, entries, patch, reference, minute, onMinute, onPick }: ComparisonProps) {
+export function ScalingComparison({ band, first, pair, entries, patch, reference, minute, onMinute, onPick }: ComparisonProps) {
   const [relative, setRelative] = useState(() => queryParam('measure') === 'change')
   const [bands, setBands] = useState(() => queryParam('range') === '95')
   useQuerySync('scaling', { measure: relative ? 'change' : '', range: bands ? '95' : '' })
@@ -81,7 +82,7 @@ export function ScalingComparison({ first, pair, entries, patch, reference, minu
   return (
     <section className="scale-comparison">
       <div className="scale-heading">
-        <h2>When the game is even</h2>
+        <h2>{band === 'even' ? 'When the game is even' : 'When your team is ' + band}</h2>
         <div className="scale-options" role="group" aria-label="Chart measure">
           <button type="button" aria-pressed={!relative} onClick={() => setRelative(false)}>Win chance</button>
           <button type="button" aria-pressed={relative} onClick={() => setRelative(true)}>Change since {reference}′</button>
@@ -182,7 +183,7 @@ export function ScalingPlot({ first, last, selected, hover, setHover, onMinute, 
           }}
           onPointerDown={() => setHover(undefined)} onPointerLeave={() => setHover(undefined)} />
         <div className="scale-ticks">
-          {[first, ...[5, 10, 15, 20, 25, 30, last].filter(t => t > first)].map(t => (
+          {[first, ...[5, 10, 15, 20, 25, 30].filter(t => t > first && t < last), last].map(t => (
             <button key={t} type="button" style={{ left: x(t) + '%' }} aria-pressed={selected === t} onClick={() => onMinute(t)}>{t}′</button>
           ))}
         </div>

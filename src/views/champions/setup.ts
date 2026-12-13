@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useCallback } from 'react'
+import { useResource } from '../../browser/useResource'
 import type { Role } from '../../domains/champions/types'
 
 export type Entry = {
@@ -91,10 +92,12 @@ async function load<T>(url: string, signal?: AbortSignal): Promise<T> {
 function catalogFor(patch: string) {
   let promise = catalogs.get(patch)
   if (!promise) {
-    promise = load<Catalog>(patchPath(patch) + 'setup.json').catch(error => {
-      catalogs.delete(patch)
-      throw error
-    })
+    promise = load<Catalog>(patchPath(patch) + 'setup.json')
+      .catch(() => load<Catalog>('/data/champions/setup/' + patch + '.1/setup.json'))
+      .catch(error => {
+        catalogs.delete(patch)
+        throw error
+      })
     catalogs.set(patch, promise)
   }
   return promise
@@ -103,19 +106,20 @@ function catalogFor(patch: string) {
 export type Selection = { platform: string; patch: string; championId: number; role: Role }
 
 export function useSetup({ platform, patch, championId, role }: Selection) {
-  const [result, setResult] = useState<{ data: Setup; catalog: Catalog } | null>()
-  useEffect(() => {
-    const controller = new AbortController()
-    Promise.all([
-      load<Setup>(base + [platform, patch, championId, role].join('/') + '.json', controller.signal),
-      catalogFor(patch),
-    ]).then(([data, catalog]) => {
-      if (controller.signal.aborted) return
-      const matches = data.version === 1 && data.platform === platform && data.patch === patch
-        && data.championId === championId && data.role === role && data.queueId === 420 && !data.synthetic
-      setResult(matches && data.eligibleGames > 0 ? { data, catalog } : null)
-    }).catch(() => { if (!controller.signal.aborted) setResult(null) })
-    return () => controller.abort()
+  const fetchSetup = useCallback(async (signal: AbortSignal) => {
+    const path = [platform, patch, championId, role].join('/') + '.json'
+    const [data, catalog] = await Promise.all([
+      load<Setup>(base + path, signal).catch(() => {
+        signal.throwIfAborted()
+        return load<Setup>('/data/champions/setup/' + path, signal).catch(() => undefined)
+      }),
+      catalogFor(patch).catch(() => undefined),
+    ])
+    const matches = data?.version === 1 && data.platform === platform && data.patch === patch
+      && data.championId === championId && data.role === role && data.queueId === 420 && !data.synthetic
+    const setup = matches && data.eligibleGames > 0 && data.items && data.runes && catalog ? { data, catalog } : undefined
+    return { setup, catalog, compact: matches ? data : undefined }
   }, [platform, patch, championId, role])
-  return result
+  const { state } = useResource(fetchSetup, 'Setup unavailable')
+  return state.status === 'ready' ? state.data : undefined
 }

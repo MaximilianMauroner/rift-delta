@@ -1,0 +1,631 @@
+import type { z } from 'zod'
+import { ROLES, type Role } from '../champions/types.ts'
+import { previewDraft } from './draftPreview.ts'
+import { previewReview } from './reviewPreview.ts'
+import {
+  draftBoardSchema, draftRecommendationSchema, matchRequestSchema, matchReviewSchema, pillars,
+  type CounterfactualRequest, type DraftBoardState, type DraftRecommendationResponse,
+  type MatchReviewRequest, type MatchReviewResponse,
+} from './types.ts'
+
+export interface CoachResult<T> {
+  source: 'Local preview' | 'Live model'
+  data: T
+}
+
+const DRAFT_ORDER = ['blue', 'red', 'red', 'blue', 'blue', 'red', 'red', 'blue', 'blue', 'red'] as const
+const DEFAULT_PATCH = '16.24'
+
+const ITEM_NAMES: Record<number, string> = {
+  3006: "Berserker's Greaves",
+  3020: "Sorcerer's Shoes",
+  3031: 'Infinity Edge',
+  3036: "Lord Dominik's Regards",
+  3047: 'Plated Steelcaps',
+  3050: "Zeke's Convergence",
+  3053: "Sterak's Gage",
+  3065: 'Spirit Visage',
+  3068: 'Sunfire Aegis',
+  3071: 'Black Cleaver',
+  3072: 'Bloodthirster',
+  3075: 'Thornmail',
+  3078: 'Trinity Force',
+  3089: "Rabadon's Deathcap",
+  3107: 'Redemption',
+  3109: "Knight's Vow",
+  3111: "Mercury's Treads",
+  3158: 'Ionian Boots of Lucidity',
+  3190: 'Locket of the Iron Solari',
+  3504: 'Ardent Censer',
+  4645: 'Shadowflame',
+  4646: 'Stormsurge',
+  6333: "Death's Dance",
+  6617: 'Moonstone Renewer',
+  6653: "Liandry's Torment",
+  6655: "Luden's Companion",
+  6672: 'Kraken Slayer',
+}
+const ITEM_IDS_BY_NAME = new Map(Object.entries(ITEM_NAMES).map(([id, label]) => [label.toLowerCase(), Number(id)]))
+
+const ROLE_ALIASES: Record<string, Role> = {
+  TOP: 'TOP', JUNGLE: 'JUNGLE', JG: 'JUNGLE', MIDDLE: 'MIDDLE', MID: 'MIDDLE',
+  BOTTOM: 'BOTTOM', BOT: 'BOTTOM', ADC: 'BOTTOM', UTILITY: 'UTILITY', SUPPORT: 'UTILITY',
+}
+
+function clamp(value: unknown, min: number, max: number, fallback = min): number {
+  const num = typeof value === 'number' && Number.isFinite(value) ? value : fallback
+  return Math.min(max, Math.max(min, num))
+}
+
+function shortText(value: unknown, fallback: string): string {
+  const text = typeof value === 'string' ? value.trim() : ''
+  return (text || fallback).slice(0, 120)
+}
+
+function toCount(value: unknown): number {
+  const num = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : 0
+  return Math.max(0, num)
+}
+
+function toConfidence(games: number): 'Low' | 'Medium' | 'High' {
+  if (games >= 100) return 'High'
+  if (games >= 20) return 'Medium'
+  return 'Low'
+}
+
+function itemLabel(itemId: number): string {
+  return ITEM_NAMES[itemId] ?? `Item #${itemId}`
+}
+
+function resolveItemId(item: string): number | null {
+  const trimmed = item.trim()
+  const numeric = /^(?:Item\s*)?#?(\d+)$/i.exec(trimmed)
+  if (numeric) return Number(numeric[1])
+  return ITEM_IDS_BY_NAME.get(trimmed.toLowerCase()) ?? null
+}
+
+function resolveParticipantId(playerId: string): number {
+  const match = /(\d+)$/.exec(playerId.trim())
+  const parsed = match ? Number(match[1]) : NaN
+  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 10 ? parsed : 1
+}
+
+export function toServerDraftRequest(board: DraftBoardState) {
+  const blueSlots = board.side === 'Blue' ? board.pickOrder : [1, 2, 3, 4, 5]
+  const redSlots = board.side === 'Red' ? board.pickOrder : [1, 2, 3, 4, 5]
+  let bIdx = 0
+  let rIdx = 0
+  const pickOrder = DRAFT_ORDER.map(side => ({
+    side,
+    slot: side === 'blue' ? blueSlots[bIdx++]! : redSlots[rIdx++]!,
+  }))
+  const mapTeam = (rows: DraftBoardState['Blue']) => rows.map(row => ({
+    championId: row.championId,
+    hover: row.hover,
+    roleOverride: row.roleOverride ?? null,
+    riotId: row.riotId ?? null,
+  }))
+  return {
+    version: 1,
+    patch: DEFAULT_PATCH,
+    userRole: board.role,
+    userSide: board.side.toLowerCase(),
+    userPickSlot: board.pickSlot,
+    pickOrder,
+    bans: board.bans,
+    blue: mapTeam(board.Blue),
+    red: mapTeam(board.Red),
+    pool: board.pool.map(entry => ({
+      championId: entry.championId,
+      role: board.role,
+      games: entry.games,
+      wins: entry.wins,
+    })),
+  }
+}
+
+export function toServerReviewRequest(input: MatchReviewRequest) {
+  const payload: Record<string, unknown> = { matchId: input.lookup }
+  if (input.change) {
+    payload.whatIf = toServerWhatIf(input.change)
+  }
+  return payload
+}
+
+function toServerWhatIf(change: CounterfactualRequest) {
+  const participantId = resolveParticipantId(change.playerId)
+  if (change.kind === 'champion') {
+    return { participantId, championId: change.championId, minute: change.second / 60 }
+  }
+  const itemId = resolveItemId(change.replacement)
+  const fromId = resolveItemId(change.item)
+  if (!itemId) {
+    throw new Error(`Unknown replacement item: ${change.replacement}`)
+  }
+  return {
+    participantId,
+    minute: change.second / 60,
+    itemId,
+    ...(fromId ? { from: fromId } : {}),
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function mapServerDraftResponse(raw: unknown, board: DraftBoardState): unknown {
+  if (draftRecommendationSchema.safeParse(raw).success) return raw
+  if (!isRecord(raw) || !Array.isArray(raw.ranking)) return raw
+
+  const own = board[board.side][board.pickSlot - 1]!
+  const locked = own.championId !== null && !own.hover
+  const unavailable = new Set<number>([
+    ...board.bans.filter((id): id is number => id !== null),
+    ...board.Blue.concat(board.Red)
+      .filter(row => (row !== own || !row.hover) && row.championId !== null)
+      .map(row => row.championId!),
+  ])
+
+  const seen = new Set<number>()
+  const ranking: DraftRecommendationResponse['ranking'] = []
+  for (const entry of raw.ranking) {
+    if (!isRecord(entry)) continue
+    const championId = typeof entry.championId === 'number' ? entry.championId
+      : typeof entry.champion === 'number' ? entry.champion : NaN
+    if (!Number.isInteger(championId) || championId <= 0 || seen.has(championId) || unavailable.has(championId)) continue
+    seen.add(championId)
+    const drivers = isRecord(entry.drivers) ? entry.drivers : {}
+    const sampleObj = isRecord(entry.sample) ? entry.sample : {}
+    const games = toCount(sampleObj.games ?? entry.games)
+    const rawScore = typeof entry.score === 'number' ? entry.score : 50
+    const score = rawScore >= 0 && rawScore <= 1 ? clamp(rawScore * 100, 0, 100, 50) : clamp(rawScore, 0, 100, 50)
+    ranking.push({
+      championId,
+      score: Math.round(score * 100) / 100,
+      synergy: Math.round(clamp(drivers.synergy, -100, 100, 0) * 100) / 100,
+      counter: Math.round(clamp(drivers.counter, -100, 100, 0) * 100) / 100,
+      damageMix: Math.round(clamp(drivers.damageMix, -100, 100, 0) * 100) / 100,
+      blindCvarPp: Math.round(clamp(entry.blindCvar, -100, 100, 0) * 100) / 100,
+      reason: shortText(entry.reason, 'Live draft recommendation.'),
+      confidence: toConfidence(games),
+      games,
+    })
+  }
+
+  const mapBan = (value: unknown): DraftRecommendationResponse['bestOverallBan'] => {
+    if (!isRecord(value)) return null
+    const championId = typeof value.championId === 'number' ? value.championId
+      : typeof value.champion === 'number' ? value.champion : NaN
+    if (!Number.isInteger(championId) || championId <= 0) return null
+    const sampleObj = isRecord(value.sample) ? value.sample : {}
+    const games = toCount(sampleObj.games ?? value.games)
+    const reasons = Array.isArray(value.reasons) ? value.reasons : []
+    const threatText = typeof value.threat === 'string' && value.threat.trim()
+      ? value.threat
+      : typeof reasons[0] === 'string' && reasons[0].trim()
+        ? reasons[0]
+        : `High-priority ban (${clamp(value.threat, 0, 100, 0).toFixed(1)} pp threat)`
+    return {
+      championId,
+      threat: shortText(threatText, 'High-priority ban threat.'),
+      pickRate: clamp(value.pickRate ?? value.enemy_pick_prob, 0, 1, 0),
+      confidence: toConfidence(games),
+      games,
+    }
+  }
+
+  const bestOverallPick = ranking[0]?.championId ?? null
+  const poolIds = new Set(board.pool.map(p => p.championId))
+  const rawPoolPickId = isRecord(raw.bestPoolPick) && typeof raw.bestPoolPick.championId === 'number'
+    ? raw.bestPoolPick.championId : null
+  const bestPoolPick = rawPoolPickId !== null && poolIds.has(rawPoolPickId) && seen.has(rawPoolPickId)
+    ? rawPoolPickId
+    : ranking.find(row => poolIds.has(row.championId))?.championId ?? null
+
+  const history = isRecord(raw.history) ? raw.history : {}
+  const sparseHistory = typeof history.sparse === 'boolean'
+    ? history.sparse
+    : board.pool.reduce((sum, entry) => sum + entry.games, 0) < 10
+
+  const swapObj = isRecord(raw.pickOrderSwap) ? raw.pickOrderSwap : null
+  const swapSlot = swapObj && typeof swapObj.teammateSlot === 'number' ? swapObj.teammateSlot : null
+  const swapEv = swapObj && typeof swapObj.evDelta === 'number' ? swapObj.evDelta : 0
+  const swap = !locked && swapSlot !== null && Number.isInteger(swapSlot) && swapSlot >= 1 && swapSlot <= 5 && swapEv > 0
+    ? { slot: swapSlot, deltaPp: clamp(swapEv, -100, 100, 0) }
+    : null
+
+  let postLock: DraftRecommendationResponse['postLock'] = null
+  if (own.championId !== null && !own.hover && isRecord(raw.postLock) && raw.postLock.championId === own.championId) {
+    const runes = isRecord(raw.postLock.runes) ? raw.postLock.runes : null
+    const build = isRecord(raw.postLock.build) ? raw.postLock.build : null
+    const primaryList = runes && typeof runes.keystone === 'string' && Array.isArray(runes.primary)
+      ? [runes.keystone, ...runes.primary.map(String)].slice(0, 4).map(item => shortText(item, 'Rune'))
+      : null
+    const secondaryList = runes && Array.isArray(runes.secondary)
+      ? runes.secondary.map(String).slice(0, 2).map(item => shortText(item, 'Rune'))
+      : null
+    const shardList = runes && Array.isArray(runes.shards)
+      ? runes.shards.map(String).slice(0, 3).map(item => shortText(item, 'Shard'))
+      : null
+    const spellsList = Array.isArray(raw.postLock.summonerSpells)
+      ? raw.postLock.summonerSpells.map(String).slice(0, 2).map(item => shortText(item, 'Spell'))
+      : null
+    const buildList = build
+      ? [
+          ...(Array.isArray(build.starting) ? build.starting : []),
+          ...(build.boots ? [build.boots] : []),
+          ...(Array.isArray(build.core) ? build.core : []),
+        ].map(item => shortText(String(item), 'Item'))
+      : []
+    const previewChanges = isRecord(raw.postLockPreview) && Array.isArray(raw.postLockPreview.changedChoices)
+      ? raw.postLockPreview.changedChoices : []
+    const firstChange = isRecord(previewChanges[0]) ? previewChanges[0] : null
+    if (primaryList?.length === 4 && secondaryList?.length === 2 && shardList?.length === 3
+      && spellsList?.length === 2 && buildList.length >= 1) {
+      postLock = {
+        championId: own.championId,
+        primary: primaryList,
+        secondary: secondaryList,
+        shards: shardList,
+        spells: spellsList,
+        build: buildList,
+        reason: shortText(firstChange?.reason, 'Live model rune and item setup.'),
+      }
+    }
+  }
+
+  const model = isRecord(raw.model) ? raw.model : {}
+  const scope = shortText(
+    `Live model · ${shortText(model.version, 'draft')} · patch ${shortText(model.patch, DEFAULT_PATCH)}`,
+    'Live draft model',
+  )
+  return {
+    scope,
+    bestOverallBan: mapBan(raw.bestOverallBan),
+    bestLaneBan: mapBan(raw.bestLaneBan),
+    bestPoolPick,
+    bestOverallPick,
+    sparseHistory,
+    ranking,
+    swap,
+    postLock,
+  }
+}
+
+function formatCrossMap(value: unknown): string {
+  if (typeof value === 'string' && value.trim()) return shortText(value, 'No cross-map trade recorded.')
+  if (!isRecord(value)) return 'No cross-map trade recorded.'
+  const blue = Array.isArray(value.blueGained) ? value.blueGained.map(String).filter(Boolean) : []
+  const red = Array.isArray(value.redGained) ? value.redGained.map(String).filter(Boolean) : []
+  const parts: string[] = []
+  if (blue.length) parts.push(`Blue: ${blue.join(', ')}`)
+  if (red.length) parts.push(`Red: ${red.join(', ')}`)
+  return shortText(parts.join(' · '), 'No cross-map trade recorded.')
+}
+
+function normalizeCurve(rawPoints: unknown[]): MatchReviewResponse['timelineCurve'] {
+  const bySecond = new Map<number, { second: number; blueProb: number; event?: string }>()
+  for (const pt of rawPoints) {
+    if (!isRecord(pt)) continue
+    const minute = typeof pt.minute === 'number' ? pt.minute : NaN
+    const prob = typeof pt.blueWinProb === 'number' ? pt.blueWinProb
+      : typeof pt.winProbability === 'number' ? pt.winProbability : NaN
+    if (!Number.isFinite(minute) || !Number.isFinite(prob)) continue
+    const second = Math.max(0, Math.round(minute * 60))
+    const event = typeof pt.event === 'string' && pt.event.trim() ? shortText(pt.event, 'Event') : undefined
+    bySecond.set(second, { second, blueProb: clamp(prob, 0, 1, 0.5), ...(event ? { event } : {}) })
+  }
+  const sorted = [...bySecond.values()].sort((a, b) => a.second - b.second)
+  if (sorted.length > 0 && sorted[0]!.second !== 0) {
+    sorted.unshift({ second: 0, blueProb: sorted[0]!.blueProb })
+  }
+  return sorted
+}
+
+function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknown {
+  if (matchReviewSchema.safeParse(raw).success) return raw
+  if (!isRecord(raw) || !Array.isArray(raw.participants) || raw.participants.length !== 10) return raw
+  const timelineObj = isRecord(raw.timelineCurve) ? raw.timelineCurve : null
+  const rawPoints = timelineObj && Array.isArray(timelineObj.points)
+    ? timelineObj.points
+    : Array.isArray(raw.timeline) ? raw.timeline : null
+  if (!rawPoints || rawPoints.length < 2) return raw
+
+  const timelineCurve = normalizeCurve(rawPoints)
+  if (timelineCurve.length < 2) return raw
+  const end = timelineCurve[timelineCurve.length - 1]!.second
+  const curveSeconds = new Set(timelineCurve.map(pt => pt.second))
+
+  const missingSet = new Set<number>(
+    Array.isArray(raw.missingHistory) ? raw.missingHistory.filter((n): n is number => typeof n === 'number') : [],
+  )
+  const ratingsByPid = new Map<number, Record<string, unknown>>()
+  if (Array.isArray(raw.ratings)) {
+    for (const r of raw.ratings) {
+      if (isRecord(r) && typeof r.participantId === 'number') ratingsByPid.set(r.participantId, r)
+    }
+  }
+  const summariesByPid = new Map<number, Record<string, unknown>>()
+  if (Array.isArray(raw.players)) {
+    for (const p of raw.players) {
+      if (isRecord(p) && typeof p.participantId === 'number') summariesByPid.set(p.participantId, p)
+    }
+  }
+  const purchasesByPid = new Map<number, { second: number; item: string }[]>()
+  if (Array.isArray(raw.purchases)) {
+    for (const entry of raw.purchases) {
+      if (!isRecord(entry) || typeof entry.participantId !== 'number' || typeof entry.itemId !== 'number') continue
+      const minute = typeof entry.minute === 'number' ? entry.minute : 0
+      const second = Math.max(0, Math.floor(minute * 60))
+      if (second > end) continue
+      const list = purchasesByPid.get(entry.participantId) ?? []
+      list.push({ second, item: itemLabel(entry.itemId) })
+      purchasesByPid.set(entry.participantId, list)
+    }
+  }
+
+  const usedRoles = { Blue: new Set<Role>(), Red: new Set<Role>() }
+  const players: MatchReviewResponse['players'] = []
+  for (const participant of raw.participants) {
+    if (!isRecord(participant) || typeof participant.participantId !== 'number' || typeof participant.championId !== 'number') {
+      return raw
+    }
+    const pid = participant.participantId
+    const side: 'Blue' | 'Red' = String(participant.side).toLowerCase() === 'red' ? 'Red' : 'Blue'
+    const rawRole = ROLE_ALIASES[String(participant.role ?? '').toUpperCase()]
+    const role: Role = rawRole && !usedRoles[side].has(rawRole)
+      ? rawRole
+      : ROLES.find(r => !usedRoles[side].has(r)) ?? ROLES[(pid - 1) % 5]!
+    usedRoles[side].add(role)
+
+    const rating = ratingsByPid.get(pid)
+    const summary = summariesByPid.get(pid)
+    const perfObj = rating && isRecord(rating.performance) ? rating.performance : null
+    const rawPillars = perfObj && isRecord(perfObj.pillars) ? perfObj.pillars : {}
+    const pillarRecord = {} as MatchReviewResponse['players'][number]['performance']['pillars']
+    for (const pillar of pillars) {
+      const lowerKey = pillar.toLowerCase()
+      const pEntry = isRecord(rawPillars[lowerKey]) ? rawPillars[lowerKey] : {}
+      pillarRecord[pillar] = {
+        score: clamp(pEntry.score, 0, 100, 50),
+        evidence: shortText(pEntry.evidence, 'Role-conditioned peer baseline.'),
+      }
+    }
+    const impactObj = rating && isRecord(rating.impact) ? rating.impact : null
+    const highlights = perfObj && Array.isArray(perfObj.highlights) ? perfObj.highlights : []
+    const fallbackRate = typeof summary?.usedFallback === 'boolean'
+      ? Number(summary.usedFallback)
+      : clamp(raw.fallbackRate, 0, 1, 0)
+
+    players.push({
+      playerId: typeof participant.riotId === 'string' && participant.riotId.trim()
+        ? shortText(participant.riotId, `P${pid}`)
+        : `P${pid}`,
+      championId: participant.championId,
+      side,
+      role,
+      missingHistory: missingSet.has(pid),
+      performance: {
+        score: clamp(perfObj?.score ?? summary?.performance, 0, 100, 50),
+        fallbackRate,
+        peerGames: toCount(participant.historyGames),
+        pillars: pillarRecord,
+      },
+      impact: {
+        score: clamp(impactObj?.score ?? summary?.impact, 0, 100, 50),
+        economyPp: clamp(impactObj?.economicPp, -100, 100, 0),
+        events: [{
+          eventId: `p${pid}-impact`,
+          deltaPp: clamp(impactObj?.eventPp, -100, 100, 0),
+          evidence: shortText(highlights[0], 'Role-adjusted event impact.'),
+        }],
+      },
+      purchases: purchasesByPid.get(pid) ?? [],
+    })
+  }
+
+  const rawShared = Array.isArray(raw.sharedImpact) ? raw.sharedImpact : []
+  const sharedTeamImpact: MatchReviewResponse['sharedTeamImpact'] = rawShared
+    .filter(isRecord)
+    .map((entry, idx) => {
+      const side: 'Blue' | 'Red' = String(entry.side).toLowerCase() === 'red' ? 'Red' : 'Blue'
+      return {
+        side,
+        eventId: `shared-${side.toLowerCase()}-${idx}`,
+        deltaPp: clamp(entry.totalPp, -100, 100, 0),
+        evidence: 'Shared team objective and combat impact.',
+      }
+    })
+
+  const rawMoments = Array.isArray(raw.decisiveMoments) ? raw.decisiveMoments : []
+  const usedSeconds = new Set<number>()
+  const moments: MatchReviewResponse['decisiveMoments'] = []
+  for (const m of rawMoments) {
+    if (!isRecord(m)) continue
+    const minute = typeof m.minute === 'number' ? m.minute : NaN
+    const second = Math.max(0, Math.round(minute * 60))
+    if (!Number.isFinite(minute) || !curveSeconds.has(second) || usedSeconds.has(second)) continue
+    usedSeconds.add(second)
+    moments.push({
+      second,
+      title: shortText(m.title, 'Gold and objective swing'),
+      deltaPp: clamp(m.deltaBlue ?? m.swingPp, -100, 100, 0),
+      deathCostPp: clamp(m.deathCostPp, 0, 100, 0),
+      crossMap: formatCrossMap(m.crossMap),
+    })
+  }
+  moments.sort((a, b) => Math.abs(b.deltaPp) - Math.abs(a.deltaPp))
+  for (const pt of timelineCurve) {
+    if (moments.length >= 3) break
+    if (usedSeconds.has(pt.second)) continue
+    usedSeconds.add(pt.second)
+    moments.push({
+      second: pt.second,
+      title: 'Timeline checkpoint',
+      deltaPp: 0,
+      deathCostPp: 0,
+      crossMap: 'No cross-map trade recorded.',
+    })
+  }
+  const decisiveMoments = moments.slice(0, 3)
+
+  const champProbObj = isRecord(raw.championOnlyProb) ? raw.championOnlyProb : null
+  const pregameProbObj = isRecord(raw.pregameWithHistoryProb) ? raw.pregameWithHistoryProb : null
+  const championOnlyProb = clamp(champProbObj?.blueWinProb, 0, 1, timelineCurve[0]!.blueProb)
+  const pregameWithHistoryProb = players.every(p => p.missingHistory)
+    ? null
+    : clamp(pregameProbObj?.blueWinProb, 0, 1, timelineCurve[0]!.blueProb)
+
+  const convObj = isRecord(raw.conversion) ? raw.conversion : {}
+  const goldLead = isRecord(convObj.goldLead) ? convObj.goldLead : {}
+  const duoKill = isRecord(convObj.duoKill) ? convObj.duoKill : {}
+  const leads = toCount(goldLead.opportunities)
+  const objectives = Math.min(leads, toCount(goldLead.converted))
+  const duoKills = toCount(duoKill.duoKills)
+  const followUpGold = duoKills === 0
+    ? null
+    : (typeof duoKill.followUpGold === 'number' && Number.isFinite(duoKill.followUpGold) ? duoKill.followUpGold : 0)
+
+  const matchMeta = isRecord(raw.match) ? raw.match : {}
+  const modelMeta = isRecord(raw.model) ? raw.model : {}
+  const matchId = shortText(matchMeta.matchId, body.lookup)
+  const scope = shortText(
+    `Live model · ${shortText(modelMeta.version, 'world_model')} · patch ${shortText(matchMeta.patch, DEFAULT_PATCH)}`,
+    'Live match review',
+  )
+
+  let simulation: MatchReviewResponse['simulation']
+  const reqChange = body.change
+  if (reqChange && isRecord(raw.simulation) && Array.isArray(raw.simulation.timeline)) {
+    let resolvedChange = reqChange
+    if (reqChange.kind === 'item') {
+      const targetPlayer = players.find(p => p.playerId === reqChange.playerId)
+      const matchedPurchase = targetPlayer?.purchases
+        .filter(p => p.item === reqChange.item && Math.abs(p.second - reqChange.second) <= 3)
+        .sort((a, b) => Math.abs(a.second - reqChange.second) - Math.abs(b.second - reqChange.second))[0]
+      if (matchedPurchase && matchedPurchase.second !== reqChange.second) {
+        resolvedChange = { ...reqChange, second: matchedPurchase.second }
+      }
+    }
+    const simBySecond = new Map<number, number>()
+    for (const pt of raw.simulation.timeline) {
+      if (!isRecord(pt) || typeof pt.minute !== 'number') continue
+      const prob = typeof pt.winProbability === 'number' ? pt.winProbability
+        : typeof pt.blueWinProb === 'number' ? pt.blueWinProb : NaN
+      if (Number.isFinite(prob)) simBySecond.set(Math.max(0, Math.round(pt.minute * 60)), clamp(prob, 0, 1, 0.5))
+    }
+    const simCurve = timelineCurve.map(pt => ({
+      second: pt.second,
+      blueProb: pt.second < resolvedChange.second ? pt.blueProb : (simBySecond.get(pt.second) ?? pt.blueProb),
+    }))
+    simulation = {
+      label: 'Simulation',
+      change: resolvedChange,
+      timelineCurve: simCurve,
+    }
+  }
+
+  return {
+    matchId,
+    scope,
+    championOnlyProb,
+    pregameWithHistoryProb,
+    timelineCurve,
+    players,
+    sharedTeamImpact,
+    decisiveMoments,
+    conversion: { leads, objectives, duoKills, followUpGold },
+    ...(simulation ? { simulation } : {}),
+  }
+}
+
+export function coachClient(request: (url: string, init: RequestInit) => Promise<Response>) {
+  async function post<T>(
+    path: string,
+    body: unknown,
+    schema: z.ZodType<T>,
+    preview: () => T,
+    mapResponse: (raw: unknown) => unknown,
+    signal?: AbortSignal,
+  ): Promise<CoachResult<T>> {
+    signal?.throwIfAborted()
+    const timeout = AbortSignal.timeout(6000)
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
+    let response: Response | undefined
+    try {
+      response = await request('/api/coach/' + path, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal: combined,
+      })
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (!(error instanceof TypeError) && !timeout.aborted) throw error
+    }
+    signal?.throwIfAborted()
+    if (!response || [404, 405, 502, 503, 504].includes(response.status)) {
+      return { source: 'Local preview', data: schema.parse(preview()) }
+    }
+    if (!response.ok) throw new Error(`Coach request failed (HTTP ${response.status}). Please retry.`)
+    const raw = await response.json()
+    signal?.throwIfAborted()
+    const result = schema.safeParse(mapResponse(raw))
+    if (!result.success) throw new Error('Coach returned incomplete data. Please retry.')
+    return { source: 'Live model', data: result.data }
+  }
+  return {
+    async recommend(board: DraftBoardState, signal?: AbortSignal) {
+      const body = draftBoardSchema.parse(board)
+      const wireBody = toServerDraftRequest(body)
+      const result = await post(
+        'draft/recommend',
+        wireBody,
+        draftRecommendationSchema,
+        () => previewDraft(body),
+        raw => mapServerDraftResponse(raw, body),
+        signal,
+      )
+      const { bestPoolPick, postLock, ranking } = result.data
+      const own = body[body.side][body.pickSlot - 1]
+      const unavailable = new Set([...body.bans, ...body.Blue.concat(body.Red)
+        .filter(row => row !== own || !row.hover).map(row => row.championId)])
+      if (ranking.some(row => unavailable.has(row.championId))
+        || (bestPoolPick !== null && !body.pool.some(p => p.championId === bestPoolPick))
+        || (postLock && (own.hover || postLock.championId !== own.championId))) {
+        throw new Error('Coach returned advice for a different draft. Please retry.')
+      }
+      return result
+    },
+    async review(input: MatchReviewRequest, signal?: AbortSignal) {
+      const body = matchRequestSchema.parse(input)
+      const wireBody = toServerReviewRequest(body)
+      const result = await post(
+        'review/match',
+        wireBody,
+        matchReviewSchema,
+        () => previewReview(body),
+        raw => mapServerReviewResponse(raw, body),
+        signal,
+      )
+      const actualChange = result.data.simulation?.change
+      const requestedChange = body.change
+      const matchesRequested = requestedChange === undefined
+        ? actualChange === undefined
+        : actualChange !== undefined
+          && actualChange.kind === requestedChange.kind
+          && actualChange.playerId === requestedChange.playerId
+          && (requestedChange.kind === 'champion'
+            ? actualChange.kind === 'champion'
+              && actualChange.championId === requestedChange.championId
+              && actualChange.second === requestedChange.second
+            : actualChange.kind === 'item'
+              && actualChange.item === requestedChange.item
+              && actualChange.replacement === requestedChange.replacement
+              && Math.abs(actualChange.second - requestedChange.second) <= 3)
+      if (!matchesRequested) {
+        throw new Error('The simulation does not match the requested change.')
+      }
+      return result
+    },
+  }
+}

@@ -33,10 +33,22 @@ export type NeutralWinProbability = {
   uncertaintyPenalty: number
 }
 
-export function neutralWinProbability(teamA: ProbabilityTeam, teamB: ProbabilityTeam, bestOf = 1, calibration: ProbabilityCalibration = defaultProbabilityCalibration): NeutralWinProbability {
-  const rawGameProbability = expectedScore(teamA.rating, teamB.rating, calibration.eloScale)
+export function calibratedGameWinProbability(
+  teamA: Pick<ProbabilityTeam, 'rating' | 'uncertainty'>,
+  teamB: Pick<ProbabilityTeam, 'rating' | 'uncertainty'>,
+  calibration: ProbabilityCalibration = defaultProbabilityCalibration,
+) {
   const uncertaintyPenalty = uncertaintyPenaltyFor(teamA.uncertainty, teamB.uncertainty, calibration)
-  const gameProbability = 0.5 + (rawGameProbability - 0.5) * uncertaintyPenalty
+  const rawLogit = (Math.LN10 / calibration.eloScale) * (teamA.rating - teamB.rating)
+  const gameProbability = 1 / (1 + Math.exp(-(rawLogit * uncertaintyPenalty)))
+  return {
+    gameProbability,
+    uncertaintyPenalty,
+  }
+}
+
+export function neutralWinProbability(teamA: ProbabilityTeam, teamB: ProbabilityTeam, bestOf = 1, calibration: ProbabilityCalibration = defaultProbabilityCalibration): NeutralWinProbability {
+  const { gameProbability, uncertaintyPenalty } = calibratedGameWinProbability(teamA, teamB, calibration)
   const normalizedFormat = normalizedBestOf(bestOf)
   const teamASeriesWinProbability = seriesWinProbability(gameProbability, normalizedFormat)
   const teamBSeriesWinProbability = seriesWinProbability(1 - gameProbability, normalizedFormat)
@@ -74,13 +86,11 @@ export function expectedSeriesPoints(gameWinProbability: number, bestOf = 1) {
   return seriesWinProbability(gameWinProbability, games)
 }
 
-function expectedScore(ratingA: number, ratingB: number, eloScale: number) {
-  return 1 / (1 + 10 ** ((ratingB - ratingA) / eloScale))
-}
-
 function uncertaintyPenaltyFor(uncertaintyA: number, uncertaintyB: number, calibration: ProbabilityCalibration) {
-  const combined = Math.sqrt(uncertaintyA ** 2 + uncertaintyB ** 2)
-  return clamp(1 - combined / calibration.uncertaintyScale, calibration.uncertaintyFloor, 1)
+  const combinedVariance = uncertaintyA ** 2 + uncertaintyB ** 2
+  const scaleVariance = (calibration.uncertaintyScale / Math.LN10) ** 2
+  const attenuation = 1 / Math.sqrt(1 + (Math.PI / 8) * (combinedVariance / scaleVariance))
+  return clamp(attenuation, calibration.uncertaintyFloor, 1)
 }
 
 function binomial(n: number, k: number) {

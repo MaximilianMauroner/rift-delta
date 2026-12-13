@@ -5,11 +5,10 @@ import type { RankingSummaryStanding } from '../../types.ts'
  * Two teams are a near tie when the higher one wins fewer than this share of
  * neutral single games against the lower one. The estimate comes from the
  * same matchup model the comparison uses, so the board never calls a gap
- * "clear" that the model itself calls a coin flip. The published model is
- * conservative (100 points is about 57%), so this sits at roughly a 45-point
- * gap.
+ * "clear" that the model itself calls a coin flip. On the calibrated MacKay
+ * scale this sits at roughly a 35-point Power gap.
  */
-export const NEAR_TIE_WIN_PROBABILITY = 0.53
+export const NEAR_TIE_WIN_PROBABILITY = 0.545
 
 export type NearTiePosition = 'start' | 'middle' | 'end'
 

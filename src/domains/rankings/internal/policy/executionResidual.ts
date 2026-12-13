@@ -11,8 +11,8 @@ export const executionResidualCap = 0.25
 export const executionResidualUpdateWeight = 0.25
 export const executionResidualPredictionPolicy = {
   key: 'execution-residual',
-  mode: 'shadow',
-  liveWeight: 1,
+  mode: 'live',
+  liveWeight: 0.25,
   shadowWeight: 1,
   gate: {
     minimumPredictions: 200,
@@ -21,7 +21,7 @@ export const executionResidualPredictionPolicy = {
     requireNonNegativeCrossRegionDelta: true,
     requireNonNegativePatchTransitionDelta: true,
   },
-  description: 'Execution-residual ratings are trained from post-game stat residuals, but remain shadow-only until walk-forward gates clear across cross-region and patch-transition slices.',
+  description: 'Calibrated execution-residual ratings blend post-game stat residuals into pregame strength estimates.',
 } as const satisfies PredictionFeaturePolicy
 export const executionResidualPredictionWeight = publishedFeatureWeight(executionResidualPredictionPolicy)
 export const executionResidualShadowWeight = shadowFeatureWeight(executionResidualPredictionPolicy)

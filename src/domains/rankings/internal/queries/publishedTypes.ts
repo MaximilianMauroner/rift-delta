@@ -87,6 +87,8 @@ export type PublicTeamStanding = {
   ratingComponents: RatingComponents
   ratingUpdate?: Partial<RatingUpdateLedger>
   rating: number
+  predictiveRating?: number
+  predictiveUncertainty?: number
   previousRating: number
   delta: number
   rank: number

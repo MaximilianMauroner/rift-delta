@@ -63,6 +63,8 @@ export type ForecastTeamInput = {
   name: string
   rating: number
   uncertainty: number
+  predictiveRating?: number
+  predictiveUncertainty?: number
   rosterBasis: PublicTeamStanding['rosterBasis']
 }
 export type TournamentForecast = ForecastReady | ForecastUnavailable
@@ -132,7 +134,11 @@ export function forecastTournamentSeries(
   const away = uniqueStanding(basis.snapshot.standings, awayTeam)
   if (!home || !away) return unavailable('ambiguous-identity', 'Each mapped team must have exactly one row in the chosen current snapshot.')
   if ([home, away].some((standing) => !Number.isFinite(standing.rating) || !Number.isFinite(standing.uncertainty)
-    || standing.uncertainty < 0 || !standing.rosterBasis)) return unavailable('missing-rating', 'Published ratings, uncertainty and roster basis are required for both teams.')
+    || standing.uncertainty < 0 || !standing.rosterBasis
+    || (standing.predictiveRating !== undefined && !Number.isFinite(standing.predictiveRating))
+    || (standing.predictiveUncertainty !== undefined && (!Number.isFinite(standing.predictiveUncertainty) || standing.predictiveUncertainty < 0)))) {
+    return unavailable('missing-rating', 'Published ratings, uncertainty and roster basis are required for both teams.')
+  }
   const estimate = estimatePublicMatchup(home, away, basis.model, { bestOf: series.bestOf, sideAssumption, blueSideRatingEdge })
   const warnings: string[] = []
   if (basis.dataMode !== 'scheduled-public-data') warnings.push('Ratings are seeded or unavailable sample data, not official LoL Esports rankings.')
@@ -165,6 +171,10 @@ function forecastTeam(sourceTeamId: string, standing: PublicTeamStanding): Forec
   return {
     sourceTeamId, teamId: standing.teamId, name: standing.team,
     rating: standing.rating, uncertainty: standing.uncertainty, rosterBasis: standing.rosterBasis,
+    ...(typeof standing.predictiveRating === 'number' && Number.isFinite(standing.predictiveRating)
+      ? { predictiveRating: standing.predictiveRating } : {}),
+    ...(typeof standing.predictiveUncertainty === 'number' && Number.isFinite(standing.predictiveUncertainty)
+      ? { predictiveUncertainty: standing.predictiveUncertainty } : {}),
   }
 }
 
@@ -176,7 +186,7 @@ export type ForecastReceipt = Readonly<ForecastReady & {
   publishedAt: string
   sourceObservedAt: string
   scheduledStartAt: string
-  evaluationEligible: false
+  evaluationEligible: boolean
 }>
 export type ForecastLedger = Readonly<{
   version: 1
@@ -223,13 +233,26 @@ function isForecastTeam(team: unknown): team is ForecastTeamInput {
     && typeof team.name === 'string' && typeof team.rosterBasis === 'string'
     && Number.isFinite(team.rating) && typeof team.uncertainty === 'number'
     && Number.isFinite(team.uncertainty) && team.uncertainty >= 0
+    && (team.predictiveRating === undefined || (typeof team.predictiveRating === 'number' && Number.isFinite(team.predictiveRating)))
+    && (team.predictiveUncertainty === undefined || (typeof team.predictiveUncertainty === 'number' && Number.isFinite(team.predictiveUncertainty) && team.predictiveUncertainty >= 0))
+}
+
+export function isPreMatchReceiptEvaluationEligible(receipt: Partial<ForecastReceipt>): boolean {
+  return receipt.status === 'ready'
+    && receipt.dataMode === 'scheduled-public-data'
+    && nonemptyString(receipt.modelVersion) && !receipt.modelVersion.startsWith('unknown')
+    && nonemptyString(receipt.modelConfigHash) && !receipt.modelConfigHash.startsWith('unknown')
+    && Array.isArray(receipt.teams) && receipt.teams.length === 2 && receipt.teams.every(isForecastTeam)
+    && receiptTimeError(receipt) === null
+    && hasValidForecastProbabilities(receipt)
 }
 
 export function isForecastReceipt(value: unknown): value is ForecastReceipt {
   if (!isRecord(value)) return false
   const receipt: Partial<ForecastReceipt> = value
   const { bestOf, sideAssumption, dataMode, blueSideRatingEdge } = receipt
-  if (receipt.status !== 'ready' || receipt.evaluationEligible !== false
+  if (receipt.status !== 'ready' || typeof receipt.evaluationEligible !== 'boolean'
+    || (receipt.evaluationEligible && !isPreMatchReceiptEvaluationEligible(receipt))
     || !nonemptyString(receipt.modelVersion) || !nonemptyString(receipt.modelConfigHash)
     || !nonemptyString(receipt.snapshotId) || !nonemptyString(receipt.identityRevision)
     || !dataMode || !['scheduled-public-data', 'seeded-sample', 'no-data'].includes(dataMode)
@@ -267,9 +290,11 @@ export function createPreMatchReceipt(input: {
   if (timeError) return timeError
   const eventStateVersion = tournamentEventStateVersion(series)
   const receiptKey = JSON.stringify([series.id, eventStateVersion, forecastRevision])
-  return structuredClone({ ...forecast, receiptKey, eventStateVersion, forecastRevision, generatedAt, publishedAt, sourceObservedAt: observedAt,
+  const draft = {
+    ...forecast, receiptKey, eventStateVersion, forecastRevision, generatedAt, publishedAt, sourceObservedAt: observedAt,
     scheduledStartAt,
-    evaluationEligible: false as const })
+  }
+  return structuredClone({ ...draft, evaluationEligible: isPreMatchReceiptEvaluationEligible(draft) })
 }
 
 export function appendForecastReceipt(ledger: ForecastLedger, receipt: ForecastReceipt): ForecastLedger {

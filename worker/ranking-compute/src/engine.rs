@@ -1,5 +1,5 @@
 use crate::wire::{Bits, Components, Role, Roster, SeriesResult};
-use ranking_contracts::{Result, js_pow, js_round, to_fixed};
+use ranking_contracts::{Result, js_exp, js_pow, js_round, to_fixed};
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -383,21 +383,18 @@ impl Model {
 
     pub(crate) fn series_result(&self, input: &SeriesInput) -> Result<SeriesResult> {
         let [league_a, league_b] = input.leagues;
-        let raw = 1.0
-            / (1.0
-                + js_pow(
-                    10.0,
-                    (input.current_power_rating[1] - input.current_power_rating[0])
-                        / self.win_probability_elo_scale,
-                ));
-        let combined =
-            (js_pow(input.uncertainty[0], 2.0) + js_pow(input.uncertainty[1], 2.0)).sqrt();
-        let penalty = clamp(
-            1.0 - combined / self.win_probability_uncertainty_scale,
-            self.win_probability_uncertainty_floor,
-            1.0,
+        let combined_variance =
+            js_pow(input.uncertainty[0], 2.0) + js_pow(input.uncertainty[1], 2.0);
+        let scale_variance = js_pow(
+            self.win_probability_uncertainty_scale / std::f64::consts::LN_10,
+            2.0,
         );
-        let probability = 0.5 + (raw - 0.5) * penalty;
+        let attenuation = 1.0
+            / (1.0 + (std::f64::consts::PI / 8.0) * (combined_variance / scale_variance)).sqrt();
+        let penalty = clamp(attenuation, self.win_probability_uncertainty_floor, 1.0);
+        let raw_logit = (std::f64::consts::LN_10 / self.win_probability_elo_scale)
+            * (input.current_power_rating[0] - input.current_power_rating[1]);
+        let probability = 1.0 / (1.0 + js_exp(-(raw_logit * penalty)));
         let points = if input.best_of == 2 {
             probability
         } else {

@@ -4,7 +4,7 @@ import { useTournamentReportAddress } from './browser/tournament-reports/navigat
 import { currentSeasonScope } from './domains/rankings/read'
 import { ManifestRouteShell } from './views/AppShell'
 import { RankingRoute } from './views/rankings/RankingRoute'
-import { ChampionsRoute, PoolRoute, ScalingRoute, ScoutingRoute, StyleProfileRoute } from './views/rankings/routeLoading'
+import { ChampionsRoute, DraftRoute, PoolRoute, ReviewRoute, ScalingRoute, ScoutingRoute, StyleProfileRoute } from './views/rankings/routeLoading'
 import { TournamentRoute } from './views/tournaments/TournamentRoute'
 
 function App() {
@@ -20,7 +20,15 @@ function App() {
   const schedule = route === 'matches' && query.get('view') === 'schedule'
   return (
     <Suspense fallback={<ManifestRouteShell mode={route} scope={readScope() ?? currentSeasonScope()} />}>
-      {route === 'tournaments' || schedule ? <TournamentRoute /> : route === 'profiles' ? <StyleProfileRoute /> : route === 'scouting' ? <ScoutingRoute /> : route === 'methodology' || route === 'scaling' ? <ScalingRoute key={visit} methodology={route === 'methodology'} /> : route === 'champions' ? <ChampionsRoute /> : route === 'profile' ? <PoolRoute /> : <RankingRoute />}
+      {route === 'tournaments' || schedule ? <TournamentRoute />
+        : route === 'profiles' ? <StyleProfileRoute />
+        : route === 'scouting' ? <ScoutingRoute />
+        : route === 'methodology' || route === 'scaling' ? <ScalingRoute key={visit} methodology={route === 'methodology'} />
+        : route === 'champions' ? <ChampionsRoute />
+        : route === 'draft' ? <DraftRoute />
+        : route === 'review' ? <ReviewRoute key={visit} />
+        : route === 'profile' ? <PoolRoute />
+        : <RankingRoute />}
     </Suspense>
   )
 }

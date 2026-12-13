@@ -36,18 +36,57 @@ const MINUTE_MS = 60_000;
 const MINUTE_TOLERANCE_MS = 5000;
 const DEFAULT_PIT_RADIUS = 2000;
 const DEFAULT_BASE_RADIUS = 2500;
-const DEFAULT_WARD_WINDOW_MS = 180_000;
+export const DEFAULT_WARD_WINDOW_MS = 60_000;
 const PROB_EPS = 1e-15;
+
+export const WARD_CATEGORIES = [
+  "control",
+  "stealth",
+  "yellow_trinket",
+  "blue_trinket",
+  "other",
+] as const;
+export type WardCategory = (typeof WARD_CATEGORIES)[number];
+
+export function classifyWardType(wardType: string | undefined): WardCategory {
+  const normalized = (wardType ?? "").toUpperCase();
+  if (normalized === "CONTROL_WARD" || normalized === "VISION_WARD") return "control";
+  if (normalized === "SIGHT_WARD") return "stealth";
+  if (normalized === "YELLOW_TRINKET" || normalized === "YELLOW_TRINKET_UPGRADE") return "yellow_trinket";
+  if (normalized === "BLUE_TRINKET") return "blue_trinket";
+  return "other";
+}
 
 export interface TimelineV5ParticipantFrame extends ParticipantFrame {
   xp?: number;
   minionsKilled?: number;
   jungleMinionsKilled?: number;
+  timeEnemySpentControlled?: number;
   position?: { x: number; y: number };
-  damageStats?: { totalDamageDoneToChampions?: number; totalDamageTaken?: number };
+  damageStats?: {
+    totalDamageDoneToChampions?: number;
+    physicalDamageDoneToChampions?: number;
+    magicDamageDoneToChampions?: number;
+    trueDamageDoneToChampions?: number;
+    totalDamageTaken?: number;
+  };
   championStats: ChampionStatsFrame & {
     abilityHaste?: number;
     cooldownReduction?: number;
+    attackSpeed?: number;
+    crit?: number;
+    critChance?: number;
+    armorPen?: number;
+    armorPenPercent?: number;
+    bonusArmorPenPercent?: number;
+    magicPen?: number;
+    magicPenPercent?: number;
+    bonusMagicPenPercent?: number;
+    lifesteal?: number;
+    omnivamp?: number;
+    movementSpeed?: number;
+    power?: number;
+    powerMax?: number;
   };
 }
 
@@ -79,6 +118,7 @@ export const OBJECTIVE_KINDS = [
   "voidgrub",
   "herald",
   "baron",
+  "atakhan",
   "outer_turret",
   "inner_turret",
   "base_turret",
@@ -109,9 +149,20 @@ export interface MatchV5Participant {
   participantId: number;
   puuid?: string;
   teamId: number;
+  championId?: number;
   teamPosition?: string;
   individualPosition?: string;
   lane?: string;
+  summoner1Id?: number;
+  summoner2Id?: number;
+  perks?: {
+    statPerks?: { offense?: number; flex?: number; defense?: number };
+    styles?: Array<{
+      style?: number;
+      description?: string;
+      selections?: Array<{ perk?: number }>;
+    }>;
+  };
   win?: boolean;
   gameEndedInEarlySurrender?: boolean;
 }
@@ -124,8 +175,104 @@ export interface MatchV5 {
     gameDuration?: number;
     gameEndedInEarlySurrender?: boolean;
     participants: MatchV5Participant[];
-    teams?: Array<{ teamId: number; win?: boolean | string; earlySurrender?: boolean }>;
+    teams?: Array<{
+      teamId: number;
+      win?: boolean | string;
+      earlySurrender?: boolean;
+      bans?: Array<{ championId?: number; pickTurn?: number }>;
+    }>;
   };
+}
+
+export interface ParticipantRunePage {
+  primaryStyle: number;
+  subStyle: number;
+  primaryRunes: [number, number, number, number];
+  secondaryRunes: [number, number];
+  statShards: [number, number, number];
+}
+
+export interface RichDraftParticipant {
+  participantId: number;
+  teamId: number;
+  role: RoleName | undefined;
+  championId: number;
+  spells: [number, number];
+  runes: ParticipantRunePage;
+}
+
+export interface RichMatchDraft {
+  bans: { blue: number[]; red: number[] };
+  participants: RichDraftParticipant[];
+}
+
+export interface WardTypeCounts {
+  controlPlaced: number;
+  controlKilled: number;
+  stealthPlaced: number;
+  stealthKilled: number;
+  yellowTrinketPlaced: number;
+  yellowTrinketKilled: number;
+  blueTrinketPlaced: number;
+  blueTrinketKilled: number;
+  otherPlaced: number;
+  otherKilled: number;
+}
+
+export interface LaneStructureState {
+  outerTurretDown: 0 | 1;
+  innerTurretDown: 0 | 1;
+  baseTurretDown: 0 | 1;
+  inhibitorDown: 0 | 1;
+  inhibitorRespawnMs: number;
+}
+
+export interface PerLaneStructures {
+  top: LaneStructureState;
+  mid: LaneStructureState;
+  bot: LaneStructureState;
+  nexusTurretsDown: number;
+}
+
+export interface RichCombatDiff {
+  physicalDamageToChampsDiff: number;
+  magicDamageToChampsDiff: number;
+  trueDamageToChampsDiff: number;
+  attackSpeedDiff: number;
+  critDiff: number;
+  armorPenDiff: number;
+  armorPenPercentDiff: number;
+  magicPenDiff: number;
+  magicPenPercentDiff: number;
+  lifestealDiff: number;
+  omnivampDiff: number;
+  movementSpeedDiff: number;
+  powerDiff: number;
+  powerMaxDiff: number;
+}
+
+export interface RichMinuteState {
+  timestampMs: number;
+  minuteFloat: number;
+  isFinalSnapshot: boolean;
+  atakhanBlue: number;
+  atakhanRed: number;
+  atakhanDiff: number;
+  combat: RichCombatDiff;
+  wards: {
+    blue: WardTypeCounts;
+    red: WardTypeCounts;
+  };
+  laneStructures: {
+    blue: PerLaneStructures;
+    red: PerLaneStructures;
+  };
+}
+
+export interface RichMatchState {
+  draft: RichMatchDraft;
+  frames: MinuteStateFrame[];
+  finalSnapshot: MinuteStateFrame | null;
 }
 
 export interface RoleDiff {
@@ -217,12 +364,15 @@ export interface MinuteStateFrame extends LiveStateFeatures {
   perPlayer: number[];
   /** Cumulative team counts (PER_TEAM_FIELDS, blue then red each); not a V feature. */
   perTeam: number[];
+  /** Expanded rich mechanics (damage split, pen/vamp/MS, ward types, per-lane structures, Atakhan). */
+  rich?: RichMinuteState;
 }
 
 export interface ExtractMinuteStateOptions {
   pitRadius?: number;
   baseRadius?: number;
   wardWindowMs?: number;
+  includeFinalSnapshot?: boolean;
 }
 
 export interface CalibrationRow {
@@ -292,6 +442,46 @@ export function mirrorSrCoordinate(x: number, y: number): { x: number; y: number
   return { x: c - y, y: c - x };
 }
 
+export function extractParticipantRunes(participant: MatchV5Participant): ParticipantRunePage {
+  const styles = participant.perks?.styles ?? [];
+  const primary = styles.find((s) => s.description === "primaryStyle") ?? styles[0];
+  const secondary = styles.find((s) => s.description === "subStyle") ?? styles[1];
+  const pSel = primary?.selections ?? [];
+  const sSel = secondary?.selections ?? [];
+  const statPerks = participant.perks?.statPerks;
+  return {
+    primaryStyle: num(primary?.style),
+    subStyle: num(secondary?.style),
+    primaryRunes: [
+      num(pSel[0]?.perk),
+      num(pSel[1]?.perk),
+      num(pSel[2]?.perk),
+      num(pSel[3]?.perk),
+    ],
+    secondaryRunes: [num(sSel[0]?.perk), num(sSel[1]?.perk)],
+    statShards: [num(statPerks?.offense), num(statPerks?.flex), num(statPerks?.defense)],
+  };
+}
+
+export function extractRichDraft(match: MatchV5): RichMatchDraft {
+  const teamBans = (teamId: number): number[] => {
+    const team = match.info.teams?.find((entry) => entry.teamId === teamId);
+    const raw = (team?.bans ?? []).map((ban) => num(ban.championId));
+    return Array.from({ length: 5 }, (_, index) => raw[index] ?? 0);
+  };
+  return {
+    bans: { blue: teamBans(BLUE_TEAM), red: teamBans(RED_TEAM) },
+    participants: match.info.participants.map((participant) => ({
+      participantId: participant.participantId,
+      teamId: participant.teamId,
+      role: normalizeRole(participant.teamPosition || participant.individualPosition || participant.lane),
+      championId: num(participant.championId),
+      spells: [num(participant.summoner1Id), num(participant.summoner2Id)],
+      runes: extractParticipantRunes(participant),
+    })),
+  };
+}
+
 export function extractMinuteStateFrames(
   match: MatchV5,
   timeline: TimelineV5 | RiotTimeline,
@@ -311,7 +501,8 @@ export function extractMinuteStateFrames(
     if (!byMinute.has(minute)) byMinute.set(minute, frame);
   }
   const retained = [...byMinute.values()];
-  if (retained.length === 0) return [];
+  const terminal = options.includeFinalSnapshot ? frames[frames.length - 1] : undefined;
+  if (retained.length === 0 && !terminal) return [];
 
   const matchId = timeline.metadata?.matchId ?? match.metadata?.matchId ?? "";
   const y = blueWon(match);
@@ -334,7 +525,7 @@ export function extractMinuteStateFrames(
   const baseRadius = options.baseRadius ?? DEFAULT_BASE_RADIUS;
   const wardWindowMs = options.wardWindowMs ?? DEFAULT_WARD_WINDOW_MS;
 
-  return retained.map((frame) =>
+  const out = retained.map((frame) =>
     extractFrame({
       frame: frame as TimelineV5Frame,
       matchId,
@@ -346,8 +537,40 @@ export function extractMinuteStateFrames(
       pitRadius,
       baseRadius,
       wardWindowMs,
+      isFinalSnapshot: false,
     }),
   );
+  if (terminal) {
+    out.push(
+      extractFrame({
+        frame: terminal as TimelineV5Frame,
+        matchId,
+        y,
+        teamByParticipant,
+        roleByParticipant,
+        events,
+        live,
+        pitRadius,
+        baseRadius,
+        wardWindowMs,
+        isFinalSnapshot: true,
+      }),
+    );
+  }
+  return out;
+}
+
+/** Extract full rich match state: 10 bans, 6 runes + 3 shards, minute frames, and final partial-minute snapshot. */
+export function extractRichMatchState(
+  match: MatchV5,
+  timeline: TimelineV5 | RiotTimeline,
+  options: ExtractMinuteStateOptions = {},
+): RichMatchState {
+  const draft = extractRichDraft(match);
+  const all = extractMinuteStateFrames(match, timeline, { ...options, includeFinalSnapshot: true });
+  const finalSnapshot = all.length > 0 && all[all.length - 1]!.rich?.isFinalSnapshot ? all[all.length - 1]! : null;
+  const frames = finalSnapshot ? all.slice(0, -1) : all;
+  return { draft, frames, finalSnapshot };
 }
 
 export function swapTeamPerspective(frame: MinuteStateFrame): MinuteStateFrame {
@@ -427,6 +650,55 @@ export function swapTeamPerspective(frame: MinuteStateFrame): MinuteStateFrame {
     ...swapLiveState(frame),
     perPlayer: swapPerPlayer(frame.perPlayer),
     perTeam: frame.perTeam.map((_, index) => frame.perTeam[index ^ 1]!),
+    ...(frame.rich ? { rich: swapRichMinuteState(frame.rich) } : {}),
+  };
+}
+
+function negateZeroSafe(value: number): number {
+  return value === 0 ? 0 : -value;
+}
+
+function swapRichMinuteState(rich: RichMinuteState): RichMinuteState {
+  return {
+    timestampMs: rich.timestampMs,
+    minuteFloat: rich.minuteFloat,
+    isFinalSnapshot: rich.isFinalSnapshot,
+    atakhanBlue: rich.atakhanRed,
+    atakhanRed: rich.atakhanBlue,
+    atakhanDiff: negateZeroSafe(rich.atakhanDiff),
+    combat: {
+      physicalDamageToChampsDiff: negateZeroSafe(rich.combat.physicalDamageToChampsDiff),
+      magicDamageToChampsDiff: negateZeroSafe(rich.combat.magicDamageToChampsDiff),
+      trueDamageToChampsDiff: negateZeroSafe(rich.combat.trueDamageToChampsDiff),
+      attackSpeedDiff: negateZeroSafe(rich.combat.attackSpeedDiff),
+      critDiff: negateZeroSafe(rich.combat.critDiff),
+      armorPenDiff: negateZeroSafe(rich.combat.armorPenDiff),
+      armorPenPercentDiff: negateZeroSafe(rich.combat.armorPenPercentDiff),
+      magicPenDiff: negateZeroSafe(rich.combat.magicPenDiff),
+      magicPenPercentDiff: negateZeroSafe(rich.combat.magicPenPercentDiff),
+      lifestealDiff: negateZeroSafe(rich.combat.lifestealDiff),
+      omnivampDiff: negateZeroSafe(rich.combat.omnivampDiff),
+      movementSpeedDiff: negateZeroSafe(rich.combat.movementSpeedDiff),
+      powerDiff: negateZeroSafe(rich.combat.powerDiff),
+      powerMaxDiff: negateZeroSafe(rich.combat.powerMaxDiff),
+    },
+    wards: {
+      blue: { ...rich.wards.red },
+      red: { ...rich.wards.blue },
+    },
+    laneStructures: {
+      blue: clonePerLaneStructures(rich.laneStructures.red),
+      red: clonePerLaneStructures(rich.laneStructures.blue),
+    },
+  };
+}
+
+function clonePerLaneStructures(structures: PerLaneStructures): PerLaneStructures {
+  return {
+    top: { ...structures.top },
+    mid: { ...structures.mid },
+    bot: { ...structures.bot },
+    nexusTurretsDown: structures.nexusTurretsDown,
   };
 }
 
@@ -578,6 +850,7 @@ function extractFrame(input: {
   pitRadius: number;
   baseRadius: number;
   wardWindowMs: number;
+  isFinalSnapshot: boolean;
 }): MinuteStateFrame {
   const minute = Math.round(input.frame.timestamp / MINUTE_MS);
   const bluePlayers: PlayerSnapshot[] = [];
@@ -608,15 +881,22 @@ function extractFrame(input: {
   ) as Record<RoleName, RoleDiff>;
 
   const combat = combatDiff(bluePlayers, redPlayers);
+  const richCombat = richCombatDiff(bluePlayers, redPlayers);
   const gold = goldConcentration(bluePlayers, redPlayers);
   const spatial = spatialFeatures(bluePlayers, redPlayers, input.pitRadius, input.baseRadius);
   const objectives = objectiveState(eventsToNow, input.frame.timestamp, input.teamByParticipant);
-  const wards = wardDifferentials(
+  const { atakhanBlue, atakhanRed, atakhanDiff, ...v5Objectives } = objectives;
+  const wardCounts = extractWardTypeCounts(
     eventsToNow,
     input.frame.timestamp,
     input.wardWindowMs,
     input.teamByParticipant,
   );
+  const wards = {
+    wardPlacedDiff: totalWardsPlaced(wardCounts.blue) - totalWardsPlaced(wardCounts.red),
+    wardKilledDiff: totalWardsKilled(wardCounts.blue) - totalWardsKilled(wardCounts.red),
+  };
+  const laneStructures = extractPerLaneStructures(eventsToNow, input.frame.timestamp);
   const teamTotal = (players: PlayerSnapshot[], key: "totalGold" | "xp") => players.reduce((sum, player) => sum + num(player[key]), 0);
   const teamGoldDiff = teamTotal(bluePlayers, "totalGold") - teamTotal(redPlayers, "totalGold");
   const teamGoldSum = teamTotal(bluePlayers, "totalGold") + teamTotal(redPlayers, "totalGold");
@@ -633,7 +913,7 @@ function extractFrame(input: {
     ...combat,
     ...gold,
     ...spatial,
-    ...objectives,
+    ...v5Objectives,
     ...wards,
     teamXpDiff,
     goldDiffShare: teamGoldSum > 0 ? teamGoldDiff / teamGoldSum : 0,
@@ -641,6 +921,17 @@ function extractFrame(input: {
     ...liveStateAt(input.live, input.frame.timestamp),
     perPlayer: perPlayerBlock(bluePlayers, redPlayers, kda),
     perTeam: perTeamBlock(objectives, eventsToNow),
+    rich: {
+      timestampMs: input.frame.timestamp,
+      minuteFloat: input.frame.timestamp / MINUTE_MS,
+      isFinalSnapshot: input.isFinalSnapshot,
+      atakhanBlue,
+      atakhanRed,
+      atakhanDiff,
+      combat: richCombat,
+      wards: wardCounts,
+      laneStructures,
+    },
   };
 }
 
@@ -698,6 +989,20 @@ interface PlayerSnapshot {
   abilityHaste: number;
   damageDealt: number;
   damageTaken: number;
+  physicalDamageToChamps: number;
+  magicDamageToChamps: number;
+  trueDamageToChamps: number;
+  attackSpeed: number;
+  crit: number;
+  armorPen: number;
+  armorPenPercent: number;
+  magicPen: number;
+  magicPenPercent: number;
+  lifesteal: number;
+  omnivamp: number;
+  movementSpeed: number;
+  power: number;
+  powerMax: number;
 }
 
 function snapshotPlayer(
@@ -732,6 +1037,20 @@ function snapshotPlayer(
     abilityHaste: num(stats.abilityHaste, num(stats.cooldownReduction)),
     damageDealt: num(frame.damageStats?.totalDamageDoneToChampions),
     damageTaken: num(frame.damageStats?.totalDamageTaken),
+    physicalDamageToChamps: num(frame.damageStats?.physicalDamageDoneToChampions),
+    magicDamageToChamps: num(frame.damageStats?.magicDamageDoneToChampions),
+    trueDamageToChamps: num(frame.damageStats?.trueDamageDoneToChampions),
+    attackSpeed: num(stats.attackSpeed),
+    crit: num(stats.crit, num(stats.critChance)),
+    armorPen: num(stats.armorPen),
+    armorPenPercent: num(stats.armorPenPercent) + num(stats.bonusArmorPenPercent),
+    magicPen: num(stats.magicPen),
+    magicPenPercent: num(stats.magicPenPercent) + num(stats.bonusMagicPenPercent),
+    lifesteal: num(stats.lifesteal),
+    omnivamp: num(stats.omnivamp),
+    movementSpeed: num(stats.movementSpeed),
+    power: num(stats.power),
+    powerMax: num(stats.powerMax),
   };
 }
 
@@ -768,6 +1087,27 @@ function combatDiff(blue: PlayerSnapshot[], red: PlayerSnapshot[]) {
     magicResistDiff: sum(blue, "magicResist") - sum(red, "magicResist"),
     maxHealthDiff: sum(blue, "maxHealth") - sum(red, "maxHealth"),
     abilityHasteDiff: sum(blue, "abilityHaste") - sum(red, "abilityHaste"),
+  };
+}
+
+function richCombatDiff(blue: PlayerSnapshot[], red: PlayerSnapshot[]): RichCombatDiff {
+  const sum = (players: PlayerSnapshot[], key: keyof PlayerSnapshot) =>
+    players.reduce((total, player) => total + num(player[key] as number), 0);
+  return {
+    physicalDamageToChampsDiff: sum(blue, "physicalDamageToChamps") - sum(red, "physicalDamageToChamps"),
+    magicDamageToChampsDiff: sum(blue, "magicDamageToChamps") - sum(red, "magicDamageToChamps"),
+    trueDamageToChampsDiff: sum(blue, "trueDamageToChamps") - sum(red, "trueDamageToChamps"),
+    attackSpeedDiff: sum(blue, "attackSpeed") - sum(red, "attackSpeed"),
+    critDiff: sum(blue, "crit") - sum(red, "crit"),
+    armorPenDiff: sum(blue, "armorPen") - sum(red, "armorPen"),
+    armorPenPercentDiff: sum(blue, "armorPenPercent") - sum(red, "armorPenPercent"),
+    magicPenDiff: sum(blue, "magicPen") - sum(red, "magicPen"),
+    magicPenPercentDiff: sum(blue, "magicPenPercent") - sum(red, "magicPenPercent"),
+    lifestealDiff: sum(blue, "lifesteal") - sum(red, "lifesteal"),
+    omnivampDiff: sum(blue, "omnivamp") - sum(red, "omnivamp"),
+    movementSpeedDiff: sum(blue, "movementSpeed") - sum(red, "movementSpeed"),
+    powerDiff: sum(blue, "power") - sum(red, "power"),
+    powerMaxDiff: sum(blue, "powerMax") - sum(red, "powerMax"),
   };
 }
 
@@ -857,6 +1197,7 @@ export function classifyObjectiveEvent(
     : monster === "HORDE" || monster === "VOIDGRUB" ? "voidgrub"
     : monster === "RIFTHERALD" ? "herald"
     : monster === "BARON_NASHOR" ? "baron"
+    : monster === "ATAKHAN" || event.monsterSubType === "ATAKHAN" ? "atakhan"
     : undefined;
   return kind ? { timestampMs: event.timestamp, kind, team } : null;
 }
@@ -918,6 +1259,7 @@ function objectiveState(
   const herald = pair("herald");
   const baron = pair("baron");
   const elder = pair("elder");
+  const atakhan = pair("atakhan");
 
   const inhibsDownBlue = activeInhibsDown(inhibKills, BLUE_TEAM, timestamp);
   const inhibsDownRed = activeInhibsDown(inhibKills, RED_TEAM, timestamp);
@@ -963,36 +1305,152 @@ function objectiveState(
     elderBlue: elder.blue,
     elderRed: elder.red,
     elderDiff: elder.diff,
+    atakhanBlue: atakhan.blue,
+    atakhanRed: atakhan.red,
+    atakhanDiff: atakhan.diff,
   };
 }
 
-function wardDifferentials(
-  events: TimelineV5Event[],
+function emptyWardCounts(): WardTypeCounts {
+  return {
+    controlPlaced: 0,
+    controlKilled: 0,
+    stealthPlaced: 0,
+    stealthKilled: 0,
+    yellowTrinketPlaced: 0,
+    yellowTrinketKilled: 0,
+    blueTrinketPlaced: 0,
+    blueTrinketKilled: 0,
+    otherPlaced: 0,
+    otherKilled: 0,
+  };
+}
+
+function totalWardsPlaced(counts: WardTypeCounts): number {
+  return (
+    counts.controlPlaced
+    + counts.stealthPlaced
+    + counts.yellowTrinketPlaced
+    + counts.blueTrinketPlaced
+    + counts.otherPlaced
+  );
+}
+
+function totalWardsKilled(counts: WardTypeCounts): number {
+  return (
+    counts.controlKilled
+    + counts.stealthKilled
+    + counts.yellowTrinketKilled
+    + counts.blueTrinketKilled
+    + counts.otherKilled
+  );
+}
+
+export function extractWardTypeCounts(
+  events: readonly TimelineV5Event[],
   timestamp: number,
   windowMs: number,
-  teamByParticipant: Map<number, number>,
-) {
+  teamByParticipant: ReadonlyMap<number, number>,
+): { blue: WardTypeCounts; red: WardTypeCounts } {
   const start = timestamp - windowMs;
-  let placedBlue = 0;
-  let placedRed = 0;
-  let killedBlue = 0;
-  let killedRed = 0;
+  const blue = emptyWardCounts();
+  const red = emptyWardCounts();
   for (const event of events) {
-    if (event.timestamp < start || event.timestamp > timestamp) continue;
+    if (event.timestamp <= start || event.timestamp > timestamp) continue;
+    const category = classifyWardType(event.wardType);
     if (event.type === "WARD_PLACED") {
       const team = teamOf(event.creatorId ?? event.participantId, teamByParticipant);
-      if (team === BLUE_TEAM) placedBlue += 1;
-      else if (team === RED_TEAM) placedRed += 1;
+      const target = team === BLUE_TEAM ? blue : team === RED_TEAM ? red : undefined;
+      if (!target) continue;
+      if (category === "control") target.controlPlaced += 1;
+      else if (category === "stealth") target.stealthPlaced += 1;
+      else if (category === "yellow_trinket") target.yellowTrinketPlaced += 1;
+      else if (category === "blue_trinket") target.blueTrinketPlaced += 1;
+      else target.otherPlaced += 1;
     } else if (event.type === "WARD_KILL") {
       const team = teamOf(event.killerId ?? event.participantId, teamByParticipant);
-      if (team === BLUE_TEAM) killedBlue += 1;
-      else if (team === RED_TEAM) killedRed += 1;
+      const target = team === BLUE_TEAM ? blue : team === RED_TEAM ? red : undefined;
+      if (!target) continue;
+      if (category === "control") target.controlKilled += 1;
+      else if (category === "stealth") target.stealthKilled += 1;
+      else if (category === "yellow_trinket") target.yellowTrinketKilled += 1;
+      else if (category === "blue_trinket") target.blueTrinketKilled += 1;
+      else target.otherKilled += 1;
     }
   }
+  return { blue, red };
+}
+
+function emptyLaneStructure(): LaneStructureState {
+  return { outerTurretDown: 0, innerTurretDown: 0, baseTurretDown: 0, inhibitorDown: 0, inhibitorRespawnMs: 0 };
+}
+
+function emptyPerLaneStructures(): PerLaneStructures {
   return {
-    wardPlacedDiff: placedBlue - placedRed,
-    wardKilledDiff: killedBlue - killedRed,
+    top: emptyLaneStructure(),
+    mid: emptyLaneStructure(),
+    bot: emptyLaneStructure(),
+    nexusTurretsDown: 0,
   };
+}
+
+/**
+ * Per-lane turret & inhibitor state destroyed BY each side (blue = enemy structures taken by blue,
+ * red = enemy structures taken by red), keeping TOP/MID/BOT separate rather than collapsed counts.
+ */
+export function extractPerLaneStructures(
+  events: readonly TimelineV5Event[],
+  timestamp: number,
+): { blue: PerLaneStructures; red: PerLaneStructures } {
+  const blue = emptyPerLaneStructures();
+  const red = emptyPerLaneStructures();
+  const latestInhib = new Map<string, number>();
+
+  const laneKey = (laneType: string | undefined): "top" | "mid" | "bot" | undefined => {
+    if (laneType === "TOP_LANE") return "top";
+    if (laneType === "MID_LANE") return "mid";
+    if (laneType === "BOT_LANE") return "bot";
+    return undefined;
+  };
+
+  for (const event of events) {
+    if (event.timestamp > timestamp || event.type !== "BUILDING_KILL") continue;
+    // event.teamId is the owner of the destroyed structure; taker is the opposing side.
+    const taker = event.teamId === RED_TEAM ? blue : event.teamId === BLUE_TEAM ? red : undefined;
+    const takerKey = event.teamId === RED_TEAM ? "blue" : event.teamId === BLUE_TEAM ? "red" : undefined;
+    if (!taker || !takerKey) continue;
+    if (event.buildingType === "TOWER_BUILDING") {
+      if (event.towerType === "NEXUS_TURRET") {
+        taker.nexusTurretsDown += 1;
+        continue;
+      }
+      const lane = laneKey(event.laneType);
+      if (!lane) continue;
+      if (event.towerType === "OUTER_TURRET") taker[lane].outerTurretDown = 1;
+      else if (event.towerType === "INNER_TURRET") taker[lane].innerTurretDown = 1;
+      else if (event.towerType === "BASE_TURRET") taker[lane].baseTurretDown = 1;
+    } else if (event.buildingType === "INHIBITOR_BUILDING") {
+      const lane = laneKey(event.laneType);
+      if (!lane) continue;
+      const mapKey = `${takerKey}:${lane}`;
+      const prev = latestInhib.get(mapKey) ?? -Infinity;
+      if (event.timestamp > prev) latestInhib.set(mapKey, event.timestamp);
+    }
+  }
+
+  for (const [sideKey, sideObj] of [["blue", blue], ["red", red]] as const) {
+    for (const lane of ["top", "mid", "bot"] as const) {
+      const killedAt = latestInhib.get(`${sideKey}:${lane}`);
+      if (killedAt !== undefined) {
+        const remaining = INHIBITOR_RESPAWN_MS - (timestamp - killedAt);
+        if (remaining > 0) {
+          sideObj[lane].inhibitorDown = 1;
+          sideObj[lane].inhibitorRespawnMs = remaining;
+        }
+      }
+    }
+  }
+  return { blue, red };
 }
 
 function accumulateKda(events: TimelineV5Event[]) {

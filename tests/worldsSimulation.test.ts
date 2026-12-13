@@ -216,6 +216,27 @@ test('2022 observed groups keep historical labels and model unavailability; boun
   assert.match(JSON.stringify(replayWorlds2022Group(input.group)), /tiebreaker-rules-unavailable/)
 })
 
+test('Worlds Swiss Rounds 1–4 simulate full advancement and title odds with uniform-legal-v1 disclosure', async () => {
+  const basis = worldsBasis()
+  for (const roundCount of [1, 2, 3, 4] as const) {
+    const input = worldsFixture('swiss-5')
+    input.swiss!.rounds = input.swiss!.rounds.slice(0, roundCount).map((round, index) =>
+      index === roundCount - 1 ? { ...round, results: [] } : round)
+    const first = report(await runWorldsSimulation(input, { seriesSource: 'lolesports-persisted-site-api', basis }, { seed: 47, trials: 400 }))
+    const second = report(await runWorldsSimulation(input, { seriesSource: 'lolesports-persisted-site-api', basis }, { seed: 47, trials: 400 }))
+    assert.deepEqual(first.counts, second.counts)
+    assert.deepEqual(first.teams, second.teams)
+    assert.equal(first.method, 'seeded-monte-carlo')
+    assert.equal(first.trials, 400)
+    assert.equal(first.unavailable.length, 0, `Round ${roundCount} should simulate without unavailability`)
+    assert.equal(first.swissDrawModel, 'uniform-legal-v1')
+    assert.ok(first.assumptions.some((text) => text.includes('uniform-legal-v1')), 'Must explicitly disclose uniform-legal-v1 assumption')
+    assert.ok(!first.assumptions.some((text) => text.includes('No uniform legal Swiss matching is used')))
+    assert.equal(first.model?.snapshotId, basis.snapshotId)
+    conservation(first)
+  }
+})
+
 test('Leaguepedia Worlds keeps the same observed replay without model odds', async () => {
   for (const stage of ['play-in', 'swiss-5', 'knockout', 'completed'] as const) {
     const input = worldsFixture(stage)

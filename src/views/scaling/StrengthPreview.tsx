@@ -2,30 +2,24 @@ import { Select } from '../../components/ui/select'
 import { ChevronDown } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { queryParam, useQuerySync } from '../../browser/navigation'
-import { ScalingContentSkeleton } from '../../components/ui/loading'
+import type { Band } from '../../browser/game-state/strata'
 import { championOrder, strengthStatus, winChange, winChanceGap, type StrengthData } from '../../browser/game-state/strength'
-import type { Resource } from '../../browser/useResource'
 import { championsHref } from '../../browser/champions/navigation'
 import { GAME_ROLES, ROLE_LABELS, type GameRole } from '../../domains/game-state/artifacts'
 import { championLabel, count, percent, points } from './format'
 import { Portrait, ScalingPlot } from './ScalingComparison'
 
 type Props = {
+  band: Band
   role: GameRole
   onRoleChange: (role: GameRole) => void
   minute: number
   onMinute: (minute: number) => void
 }
 
-export function StrengthPreview({ state, retry, ...props }: Props & { state: Resource<StrengthData>; retry: () => void }) {
-  if (state.status === 'loading') return <div role="status" aria-busy="true"><span className="sr-only">Loading Strength</span><ScalingContentSkeleton /></div>
-  if (state.status !== 'ready') return <p role="alert">Strength is unavailable. <button onClick={retry}>Try again</button></p>
-  return <StrengthComparison {...props} data={state.data} />
-}
-
 const signed = (n: number) => Math.abs(n) < .005 ? '0.00' : (n < 0 ? '−' : '+') + Math.abs(n).toFixed(2)
 
-function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Props & { data: StrengthData }) {
+export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinute }: Props & { data: StrengthData }) {
   const [win, setWin] = useState(() => queryParam('metric') === 'win')
   const [change, setChange] = useState(() => win && queryParam('measure') === 'change')
   const relative = win && change
@@ -50,13 +44,13 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
   }
   useQuerySync('scaling', { picks: ids ? pair.map(row => row.championId).join(',') : '', metric: win ? 'win' : '', measure: relative ? 'change' : '', range: range ? '95' : '' })
 
-  const last = Math.max(...roster.map(entry => entry.curve.at(-1)?.minute ?? 1))
+  const last = Math.max(2, ...roster.map(entry => entry.curve.at(-1)?.minute ?? 1))
   const selected = Math.min(last, Math.max(1, minute))
   const current = Math.min(hover ?? selected, last)
   const base = win && !relative ? .5 : 0
   const format = relative ? (value: number) => points(value, 2) : win ? percent : signed
   const lines = pair.map(entry => {
-    const sample = entry.curve[current - 1]
+    const sample = entry.curve.find(point => point.minute === current)
     return { entry, curve: entry.curve, base, sample, value: sample && sample.p - base }
   })
   const gap = win ? winChanceGap(lines[0]?.sample?.p, lines[1]?.sample?.p) : null
@@ -102,7 +96,7 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
         <div className="scale-roster" role="group" aria-label="Champions" key={role + order + query + selected}>
           {visible.map((entry, index) => {
             const slot = pair.indexOf(entry)
-            const sample = entry.curve[current - 1]
+            const sample = entry.curve.find(point => point.minute === current)
             const height = win ? .16 : 1.75
             return <Fragment key={entry.championId}>
               {order === 'minute' && entry.status && index > 0 && !visible[index - 1].status &&
@@ -128,7 +122,7 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
       </section>
       <section className="scale-comparison" ref={chart}>
         <div className="scale-heading">
-          <h2>{win ? 'When the game is even' : 'Next-minute advantage'}</h2>
+          <h2>{(win ? 'Win chance' : 'Next-minute advantage') + ' · ' + band}</h2>
           <div className="scale-options" role="group" aria-label="Chart measure">
             <button aria-pressed={!win} onClick={() => setWin(false)}>Strength</button>
             <button aria-pressed={win} onClick={() => setWin(true)}>Win chance</button>
@@ -171,6 +165,19 @@ function StrengthComparison({ data, role, onRoleChange, minute, onMinute }: Prop
         </div>
       </section>
     </div>
+    <details className="scale-more">
+      <summary>Values by minute · {band}</summary>
+      <table className="w-full text-left text-sm">
+        <caption>{win ? 'Win chance' : 'Strength'} · {band}{relative && ' · change since 15′'}</caption>
+        <thead><tr><th>Minute</th>{pair.map(entry => <th key={entry.championId}>{entry.championName}</th>)}</tr></thead>
+        <tbody>{Array.from({ length: last }, (_, i) => <tr key={i}>
+          <th scope="row">{i + 1}</th>{pair.map(entry => {
+            const point = entry.curve.find(sample => sample.minute === i + 1)
+            return <td key={entry.championId}>{point ? format(point.p) : '—'}</td>
+          })}
+        </tr>)}</tbody>
+      </table>
+    </details>
     <div className="scale-links"><span>Across all matchups</span>
       {pair.map(entry => <a key={entry.championId} href={championsHref({ role, championId: entry.championId })}>{entry.championName} stats</a>)}
     </div>

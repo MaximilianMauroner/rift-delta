@@ -1,0 +1,112 @@
+import { useState } from 'react'
+import { currentPath } from '../../browser/navigation'
+import { Badge } from '../../components/ui/badge'
+import { Button } from '../../components/ui/button'
+import { Input } from '../../components/ui/input'
+import { Panel, PanelHeader } from '../../components/ui/panel'
+import { Select } from '../../components/ui/select'
+import { championName, champions } from '../../domains/coach/catalog'
+import { items, samples } from '../../domains/coach/reviewPreview'
+import type { CounterfactualRequest, MatchReviewRequest, MatchReviewResponse } from '../../domains/coach/types'
+import { reviewMatchIdFromPath } from '../../shared/routes'
+import { CoachPage } from '../draft/CoachPage'
+import { client, useCoach } from '../draft/useCoach'
+import { Ratings } from './Ratings'
+import { Moments, Timeline } from './Timeline'
+
+function Simulator({ review, simulate }: {
+  review: MatchReviewResponse
+  simulate: (change?: CounterfactualRequest) => void
+}) {
+  const change = review.simulation?.change
+  const [playerId, setPlayerId] = useState(change?.playerId ?? review.players[0].playerId)
+  const player = review.players.find(p => p.playerId === playerId) ?? review.players[0]
+  const [purchaseIndex, setPurchase] = useState(change?.kind === 'item'
+    ? player.purchases.findIndex(p => p.second === change.second && p.item === change.item) : -1)
+  const [minute, setMinute] = useState(change?.kind === 'champion' ? change.second / 60 : 0)
+  const [alternative, setAlternative] = useState(change?.kind === 'champion'
+    ? String(change.championId) : change?.replacement ?? '')
+  const purchase = player.purchases[purchaseIndex]
+  const options = purchase ? items.filter(item => item !== purchase.item).map(item => ({ value: item, label: item }))
+    : champions.filter(c => !review.players.some(p => p.championId === c.id)).map(c => ({ value: String(c.id), label: c.name }))
+  const value = alternative || options[0]?.value
+  const end = review.timelineCurve[review.timelineCurve.length - 1].second
+  return <Panel className="coach-block">
+    <PanelHeader title="What if?" description="Compare a champion change or a recorded purchase with the original timeline."
+      actions={<Badge variant="preview">Simulation</Badge>} />
+    <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+      event.preventDefault()
+      simulate(purchase ? { kind: 'item', playerId, ...purchase, replacement: value }
+        : { kind: 'champion', playerId, championId: +value, second: minute * 60 })
+    }}>
+      <label className="grow">Player
+        <Select value={playerId} onChange={e => { setPlayerId(e.target.value); setPurchase(-1); setAlternative('') }}>
+          {review.players.map(p => <option key={p.playerId} value={p.playerId}>{p.side} · {p.playerId} · {championName(p.championId)}</option>)}
+        </Select>
+      </label>
+      <label className="grow">Change
+        <Select value={purchaseIndex} onChange={e => { setPurchase(+e.target.value); setAlternative('') }}>
+          <option value="-1">Champion</option>
+          {player.purchases.map((p, i) => <option key={i} value={i}>
+            {Math.floor(p.second / 60)}:{String(p.second % 60).padStart(2, '0')} · {p.item}
+          </option>)}
+        </Select>
+      </label>
+      {!purchase && <label>From minute<Input type="number" className="w-24" min={0} required max={Math.floor((end - 1) / 60)}
+        value={minute} onChange={e => setMinute(+e.target.value)} /></label>}
+      <label className="grow">Replace with
+        <Select value={value} onChange={e => setAlternative(e.target.value)}>
+          {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </Select>
+      </label>
+      <Button type="submit" size="tab" disabled={!value}>Run simulation</Button>
+      {change && <Button variant="ghost" onClick={() => simulate()}>Clear simulation</Button>}
+    </form>
+  </Panel>
+}
+
+export function ReviewRoute() {
+  const routeMatchId = typeof window === 'undefined' ? undefined : reviewMatchIdFromPath(currentPath())
+  const [lookup, setLookup] = useState(() => (routeMatchId && !samples.some(s => s.id === routeMatchId) ? routeMatchId : ''))
+  const [query, setQuery] = useState<MatchReviewRequest>(() => ({ lookup: routeMatchId ?? samples[0].id }))
+  const response = useCoach(query, client.review)
+  const result = response?.result
+  return <CoachPage title="Match review">
+    <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+      event.preventDefault()
+      if (lookup.trim()) setQuery({ lookup: lookup.trim() })
+    }}>
+      <label className="grow">Match ID or Riot ID
+        <Input value={lookup} maxLength={120} placeholder="EUW1_… or Name#tag" onChange={e => setLookup(e.target.value)} />
+      </label>
+      <Button type="submit" size="tab" disabled={!lookup.trim()}>Review match</Button>
+      <label>Sample match
+        <Select value={samples.find(s => s.id === query.lookup)?.id ?? ''} onChange={e => {
+          setLookup('')
+          setQuery({ lookup: e.target.value })
+        }}>
+          <option disabled value="">Select a sample</option>
+          {samples.map(s => <option key={s.id} value={s.id}>{s.title}</option>)}
+        </Select>
+      </label>
+    </form>
+    {!response && <p role="status">{query.change ? 'Running simulation…' : 'Loading match…'}</p>}
+    {response?.error && <div role="alert" className="flex flex-wrap items-center gap-2">
+      {response.error}<Button onClick={() => setQuery({ ...query })}>Retry</Button>
+      {query.change && <Button variant="secondary" onClick={() => setQuery({ lookup: query.lookup })}>Return to match</Button>}
+    </div>}
+    {result && <>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant={result.source === 'Local preview' ? 'preview' : 'secondary'}>{result.source}</Badge>
+        <strong>{result.data.matchId}</strong><span className="text-muted">{result.data.scope}</span>
+      </div>
+      <Timeline review={result.data} />
+      {result.source === 'Local preview' && <p className="text-xs text-muted">Simulation uses fixed examples based on role and item class. These changes have no measured win-rate evidence.</p>}
+      <Simulator review={result.data} simulate={change => setQuery({ lookup: result.data.matchId, change })} />
+      <Moments review={result.data} />
+      <Ratings review={result.data} />
+    </>}
+  </CoachPage>
+}
+
+export default ReviewRoute

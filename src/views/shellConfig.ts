@@ -1,4 +1,4 @@
-import { BarChart3, CalendarDays, ChartSpline, Globe2, History, Swords, UserRound, Users } from 'lucide-react'
+import { BarChart3, CalendarDays, ChartSpline, Compass, FileSearch, Globe2, History, Swords, UserRound, Users } from 'lucide-react'
 import { type AppMode } from '../shared/routes'
 import { type PageLayout } from '../components/ui/loading'
 
@@ -14,6 +14,8 @@ export const MODES: { id: Mode; label: string; icon: typeof BarChart3 }[] = [
 
 export const SOLOQ_PAGES: { id: Mode; label: string; icon: typeof BarChart3 }[] = [
   { id: 'champions', label: 'Champion stats', icon: Swords },
+  { id: 'draft', label: 'Draft', icon: Compass },
+  { id: 'review', label: 'Review', icon: FileSearch },
   { id: 'methodology', label: 'Methodology', icon: ChartSpline },
   { id: 'profile', label: 'My pool', icon: UserRound },
 ]
@@ -26,7 +28,7 @@ export function sectionOf(mode: Mode | 'login'): Section {
 }
 
 /** The skeleton each view shows while its data loads. */
-export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'board', players: 'board', profiles: 'board', scouting: 'board', methodology: 'board', scaling: 'scaling', champions: 'board', profile: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
+export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'board', players: 'board', profiles: 'board', scouting: 'board', methodology: 'board', scaling: 'scaling', champions: 'board', draft: 'board', review: 'board', profile: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
 
 export const MODE_TITLES: Record<Mode, { title: string }> = {
   methodology: {
@@ -40,6 +42,12 @@ export const MODE_TITLES: Record<Mode, { title: string }> = {
   },
   champions: {
     title: 'Champion evidence',
+  },
+  draft: {
+    title: 'Draft adviser',
+  },
+  review: {
+    title: 'Match review',
   },
   profiles: {
     title: 'Style profiles',

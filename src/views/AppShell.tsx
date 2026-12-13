@@ -170,6 +170,8 @@ export function AppNavigation({
   const pages = section === 'esports' ? proPages.map(entry => ({ ...entry, href: scopedHref(entry.id, scope) }))
     : section === 'soloq' ? [
       ...SOLOQ_PAGES.filter(entry => entry.id === 'champions').map(entry => ({ ...entry, href: routes.champions })),
+      ...SOLOQ_PAGES.filter(entry => entry.id === 'draft').map(entry => ({ ...entry, href: routes.draft })),
+      ...SOLOQ_PAGES.filter(entry => entry.id === 'review').map(entry => ({ ...entry, href: routes.review })),
       { id: 'scaling' as const, label: 'Scaling', icon: ChartSpline, href: routes.scaling },
       ...SOLOQ_PAGES.filter(entry => entry.id === 'profile').map(entry => ({ ...entry, href: routes.profile })),
     ] : []

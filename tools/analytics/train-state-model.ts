@@ -199,11 +199,21 @@ export function trainStateModel(
 }
 
 export function scoreStateModel(
-  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator" | "elderTerm">,
+  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator" | "elderTerm" | "gbdtModel">,
   frame: MinuteStateFrame,
 ): number {
-  assertRegularizedLogisticScorer(artifact);
-  const sideNeutral = predictAntisymmetric((row) => rawLogisticProbability(artifact, row), frame);
+  let sideNeutral: number;
+  if (artifact.modelFamily === "regularized-logistic-v1") {
+    assertRegularizedLogisticScorer(artifact);
+    sideNeutral = predictAntisymmetric((row) => rawLogisticProbability(artifact, row), frame);
+  } else if (artifact.modelFamily === "gbdt-json-v1") {
+    const compiled = compileGbdtModel(artifact);
+    sideNeutral = predictAntisymmetric((row) => rawGbdtProbability(compiled, row), frame);
+  } else {
+    throw new Error(
+      `Unsupported modelFamily "${String(artifact.modelFamily)}": TypeScript scorer supports regularized-logistic-v1 and gbdt-json-v1`,
+    );
+  }
   const calibrated = applySmoothMinuteCalibrator(artifact.calibrator, sideNeutral, frame.minute, frame.side);
   const coefficient = artifact.elderTerm?.coefficient ?? 0;
   if (coefficient === 0) return calibrated;
@@ -299,7 +309,7 @@ function evaluateStateModel(
 }
 
 function measureMinuteBoundaryJump(
-  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator">,
+  artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights" | "bias" | "standardization" | "calibrator" | "gbdtModel">,
   frames: readonly MinuteStateFrame[],
 ): number {
   let maxJump = 0;
@@ -317,12 +327,309 @@ function cloneWithMinute(frame: MinuteStateFrame, minute: number): MinuteStateFr
   return { ...frame, minute };
 }
 
+export interface GbdtTreeNode {
+  leaf_value?: number;
+  leafValue?: number;
+  split_feature?: number;
+  splitFeature?: number;
+  threshold?: number;
+  decision_type?: string | number;
+  decisionType?: string | number;
+  default_left?: boolean;
+  defaultLeft?: boolean;
+  left_child?: GbdtTreeNode;
+  right_child?: GbdtTreeNode;
+  left?: GbdtTreeNode;
+  right?: GbdtTreeNode;
+}
+
+export interface GbdtFlatTree {
+  numLeaves: number;
+  splitFeature: number[];
+  threshold: number[];
+  decisionType: number[];
+  leftChild: number[];
+  rightChild: number[];
+  leafValue: number[];
+}
+
+interface CompiledGbdtModel {
+  baseScore: number;
+  featureMap: number[];
+  nodeTrees: GbdtTreeNode[];
+  flatTrees: GbdtFlatTree[];
+}
+
+const FEATURE_INDEX_BY_NAME = new Map<string, number>(
+  MINUTE_STATE_FEATURE_NAMES.map((name, index) => [name, index]),
+);
+
+const COMPILED_GBDT_CACHE = new WeakMap<object, CompiledGbdtModel>();
+
+export function parseLightGbmTextModel(text: string): {
+  baseScore: number;
+  featureNames: string[];
+  trees: GbdtFlatTree[];
+} {
+  const lines = text.split(/\r?\n/);
+  let baseScore = 0;
+  let featureNames: string[] = [];
+  const trees: GbdtFlatTree[] = [];
+  let current: Record<string, string> | null = null;
+
+  const flushTree = () => {
+    if (!current) return;
+    const leafValue = parseNumberList(current.leaf_value);
+    if (leafValue.length === 0) {
+      current = null;
+      return;
+    }
+    const splitFeature = parseNumberList(current.split_feature);
+    const threshold = parseNumberList(current.threshold);
+    const decisionType = parseNumberList(current.decision_type);
+    const leftChild = parseNumberList(current.left_child);
+    const rightChild = parseNumberList(current.right_child);
+    const numLeaves = Number(current.num_leaves ?? leafValue.length);
+    trees.push({
+      numLeaves: Number.isFinite(numLeaves) && numLeaves > 0 ? numLeaves : leafValue.length,
+      splitFeature,
+      threshold,
+      decisionType,
+      leftChild,
+      rightChild,
+      leafValue,
+    });
+    current = null;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith("Tree=")) {
+      flushTree();
+      current = {};
+      continue;
+    }
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    const value = line.slice(eq + 1).trim();
+    if (current !== null) {
+      if (key === "end of trees") {
+        flushTree();
+      } else {
+        current[key] = value;
+      }
+    } else if (key === "feature_names") {
+      featureNames = value.split(/\s+/).filter((token) => token.length > 0);
+    } else if (key === "init_score" || key === "average_output") {
+      const parsed = Number(value);
+      if (key === "init_score" && Number.isFinite(parsed)) baseScore = parsed;
+    }
+  }
+  flushTree();
+  return { baseScore, featureNames, trees };
+}
+
+export function scoreGbdtTreeNode(node: GbdtTreeNode, features: readonly number[], featureMap: readonly number[]): number {
+  let cursor: GbdtTreeNode | undefined = node;
+  for (let depth = 0; depth < 256 && cursor; depth += 1) {
+    const current: GbdtTreeNode = cursor;
+    const leaf: number | undefined = current.leaf_value ?? current.leafValue;
+    const left: GbdtTreeNode | undefined = current.left_child ?? current.left;
+    const right: GbdtTreeNode | undefined = current.right_child ?? current.right;
+    if (left === undefined && right === undefined) {
+      if (typeof leaf === "number" && Number.isFinite(leaf)) return leaf;
+      throw new Error("Invalid GBDT leaf node: missing finite leaf_value");
+    }
+    const rawIndex: number | undefined = current.split_feature ?? current.splitFeature;
+    const threshold: number | undefined = current.threshold;
+    if (!Number.isInteger(rawIndex) || typeof threshold !== "number" || !Number.isFinite(threshold)) {
+      throw new Error("Invalid GBDT split node: missing split_feature or threshold");
+    }
+    const mappedIndex: number = featureMap[rawIndex!] ?? rawIndex!;
+    const value: number = features[mappedIndex] ?? 0;
+    const decisionType: string | number = current.decision_type ?? current.decisionType ?? "<=";
+    const defaultLeft: boolean = current.default_left ?? current.defaultLeft ?? true;
+    const goLeft: boolean = !Number.isFinite(value)
+      ? defaultLeft
+      : decisionType === "<"
+        ? value < threshold
+        : value <= threshold;
+    cursor = goLeft ? left : right;
+  }
+  throw new Error("Invalid GBDT tree: exceeded maximum depth or missing child");
+}
+
+function scoreFlatGbdtTree(tree: GbdtFlatTree, features: readonly number[], featureMap: readonly number[]): number {
+  if (tree.splitFeature.length === 0 || tree.numLeaves <= 1) {
+    return tree.leafValue[0] ?? 0;
+  }
+  let nodeIndex = 0;
+  for (let depth = 0; depth < 256; depth += 1) {
+    if (nodeIndex < 0) {
+      const leafIndex = ~nodeIndex;
+      const leaf = tree.leafValue[leafIndex];
+      if (leaf === undefined || !Number.isFinite(leaf)) {
+        throw new Error(`Invalid GBDT flat tree leaf index ${leafIndex}`);
+      }
+      return leaf;
+    }
+    const rawFeature = tree.splitFeature[nodeIndex];
+    const threshold = tree.threshold[nodeIndex];
+    if (rawFeature === undefined || threshold === undefined) {
+      throw new Error(`Invalid GBDT flat tree split node ${nodeIndex}`);
+    }
+    const mappedIndex = featureMap[rawFeature] ?? rawFeature;
+    const value = features[mappedIndex] ?? 0;
+    const dtype = tree.decisionType[nodeIndex] ?? 2;
+    const defaultLeft = (dtype & 2) !== 0;
+    const goLeft = !Number.isFinite(value) ? defaultLeft : value <= threshold;
+    const next = goLeft ? tree.leftChild[nodeIndex] : tree.rightChild[nodeIndex];
+    if (next === undefined) {
+      throw new Error(`Invalid GBDT flat tree child pointer at node ${nodeIndex}`);
+    }
+    nodeIndex = next;
+  }
+  throw new Error("Invalid GBDT flat tree: exceeded maximum depth");
+}
+
+function compileGbdtModel(
+  artifact: Pick<StateModelArtifact, "featureNames" | "bias" | "gbdtModel">,
+): CompiledGbdtModel {
+  const payload = artifact.gbdtModel;
+  if (payload !== null && typeof payload === "object" && COMPILED_GBDT_CACHE.has(payload)) {
+    return COMPILED_GBDT_CACHE.get(payload)!;
+  }
+  let baseScore = Number.isFinite(artifact.bias) ? artifact.bias : 0;
+  let modelFeatureNames: string[] = artifact.featureNames;
+  const nodeTrees: GbdtTreeNode[] = [];
+  const flatTrees: GbdtFlatTree[] = [];
+
+  if (typeof payload === "string") {
+    const parsed = parseLightGbmTextModel(payload);
+    baseScore += parsed.baseScore;
+    if (parsed.featureNames.length > 0) modelFeatureNames = parsed.featureNames;
+    flatTrees.push(...parsed.trees);
+  } else if (payload !== null && typeof payload === "object" && !Array.isArray(payload)) {
+    const record = payload as Record<string, unknown>;
+    if (typeof record.baseScore === "number" && Number.isFinite(record.baseScore)) {
+      baseScore += record.baseScore;
+    } else if (typeof record.init_score === "number" && Number.isFinite(record.init_score)) {
+      baseScore += record.init_score;
+    }
+    if (Array.isArray(record.featureNames) && record.featureNames.every((v) => typeof v === "string")) {
+      modelFeatureNames = record.featureNames;
+    } else if (Array.isArray(record.feature_names) && record.feature_names.every((v) => typeof v === "string")) {
+      modelFeatureNames = record.feature_names;
+    }
+    const inlineText = typeof record.modelText === "string"
+      ? record.modelText
+      : typeof record.text === "string"
+        ? record.text
+        : undefined;
+    if (inlineText) {
+      const parsed = parseLightGbmTextModel(inlineText);
+      baseScore += parsed.baseScore;
+      if (parsed.featureNames.length > 0 && !record.featureNames && !record.feature_names) {
+        modelFeatureNames = parsed.featureNames;
+      }
+      flatTrees.push(...parsed.trees);
+    }
+    const treeInfo = Array.isArray(record.tree_info) ? record.tree_info : undefined;
+    if (treeInfo) {
+      for (const entry of treeInfo) {
+        if (entry && typeof entry === "object" && "tree_structure" in entry) {
+          nodeTrees.push((entry as { tree_structure: GbdtTreeNode }).tree_structure);
+        } else if (entry && typeof entry === "object") {
+          nodeTrees.push(entry as GbdtTreeNode);
+        }
+      }
+    }
+    const rawTrees = Array.isArray(record.trees) ? record.trees : undefined;
+    if (rawTrees) {
+      for (const entry of rawTrees) {
+        if (!entry || typeof entry !== "object") continue;
+        const candidate = entry as Record<string, unknown>;
+        if (Array.isArray(candidate.leafValue) && Array.isArray(candidate.splitFeature)) {
+          flatTrees.push(entry as GbdtFlatTree);
+        } else if (Array.isArray(candidate.leaf_value) && Array.isArray(candidate.split_feature)) {
+          flatTrees.push({
+            numLeaves: Number(candidate.num_leaves ?? (candidate.leaf_value as number[]).length),
+            splitFeature: candidate.split_feature as number[],
+            threshold: (candidate.threshold as number[]) ?? [],
+            decisionType: (candidate.decision_type as number[]) ?? [],
+            leftChild: (candidate.left_child as number[]) ?? [],
+            rightChild: (candidate.right_child as number[]) ?? [],
+            leafValue: candidate.leaf_value as number[],
+          });
+        } else if ("tree_structure" in candidate) {
+          nodeTrees.push(candidate.tree_structure as GbdtTreeNode);
+        } else {
+          nodeTrees.push(entry as GbdtTreeNode);
+        }
+      }
+    }
+  }
+
+  if (nodeTrees.length === 0 && flatTrees.length === 0) {
+    throw new Error(
+      'Invalid gbdt-json-v1 artifact: gbdtModel must contain serialized trees ("tree_info" or "trees") or inline "modelText"',
+    );
+  }
+  const featureMap = buildFeatureIndexMap(modelFeatureNames);
+  const compiled: CompiledGbdtModel = { baseScore, featureMap, nodeTrees, flatTrees };
+  if (payload !== null && typeof payload === "object") {
+    COMPILED_GBDT_CACHE.set(payload, compiled);
+  }
+  return compiled;
+}
+
+function buildFeatureIndexMap(names: readonly string[]): number[] {
+  if (names.length === 0) {
+    return MINUTE_STATE_FEATURE_NAMES.map((_, index) => index);
+  }
+  return names.map((name, fallbackIndex) => {
+    const mapped = FEATURE_INDEX_BY_NAME.get(name);
+    if (mapped !== undefined) return mapped;
+    // Allow LightGBM generic Column_k names when feature order matches MINUTE_STATE_FEATURE_NAMES.
+    const columnMatch = /^Column_(\d+)$/.exec(name);
+    if (columnMatch) {
+      const col = Number(columnMatch[1]);
+      if (col >= 0 && col < MINUTE_STATE_FEATURE_NAMES.length) return col;
+    }
+    throw new Error(
+      `Unknown GBDT feature "${name}" at index ${fallbackIndex}; keep state_frames.py FEATURE_NAMES and train-state-model.ts in sync`,
+    );
+  });
+}
+
+function rawGbdtProbability(compiled: CompiledGbdtModel, frame: MinuteStateFrame): number {
+  const features = vectorizeMinuteStateFrame(frame);
+  let margin = compiled.baseScore;
+  for (const tree of compiled.nodeTrees) {
+    margin += scoreGbdtTreeNode(tree, features, compiled.featureMap);
+  }
+  for (const tree of compiled.flatTrees) {
+    margin += scoreFlatGbdtTree(tree, features, compiled.featureMap);
+  }
+  return sigmoid(margin);
+}
+
+function parseNumberList(raw: string | undefined): number[] {
+  if (!raw) return [];
+  return raw
+    .split(/\s+/)
+    .filter((token) => token.length > 0)
+    .map((token) => Number(token));
+}
+
 function assertRegularizedLogisticScorer(
   artifact: Pick<StateModelArtifact, "modelFamily" | "featureNames" | "weights">,
 ): void {
   if (artifact.modelFamily !== "regularized-logistic-v1") {
     throw new Error(
-      `Unsupported modelFamily "${artifact.modelFamily}": TypeScript scorer currently supports regularized-logistic-v1 only`,
+      `Unsupported modelFamily "${artifact.modelFamily}": expected regularized-logistic-v1`,
     );
   }
   if (artifact.weights.length !== artifact.featureNames.length) {

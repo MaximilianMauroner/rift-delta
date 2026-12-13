@@ -1,4 +1,4 @@
-import { defaultProbabilityCalibration } from '../queries/winProbability.ts'
+import { calibratedGameWinProbability, defaultProbabilityCalibration } from '../queries/winProbability.ts'
 import type { PregameForecastInput, PregameForecastReceipt } from './pregameForecastTypes.ts'
 import { seriesWinnerProbability, temperatureProbability } from './seriesForecastMath.ts'
 
@@ -38,9 +38,7 @@ export function predictPregameSeries({ state, metadata, transform, probabilityCa
   const { eloScale, uncertaintyScale, uncertaintyFloor } = probabilityCalibration
   if (!(eloScale > 0) || !Number.isFinite(eloScale) || !(uncertaintyScale > 0) || !Number.isFinite(uncertaintyScale)
     || !Number.isFinite(uncertaintyFloor) || uncertaintyFloor < 0 || uncertaintyFloor > 1) throw new Error('Invalid probability calibration')
-  const raw = 1 / (1 + 10 ** ((state.away.rating - state.home.rating) / eloScale))
-  const shrinkage = Math.max(uncertaintyFloor, Math.min(1, 1 - Math.hypot(state.home.uncertainty, state.away.uncertainty) / uncertaintyScale))
-  const game = 0.5 + (raw - 0.5) * shrinkage
+  const { gameProbability: game } = calibratedGameWinProbability(state.home, state.away, probabilityCalibration)
   const calibratedGame = transform.calibrationOrder === 'game-before-series' ? temperatureProbability(game, transform.temperature) : game
   const componentGameProbabilities = Array<number>(bestOf).fill(calibratedGame)
   const series = seriesWinnerProbability(componentGameProbabilities, bestOf, transform.dependence)

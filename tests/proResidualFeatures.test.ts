@@ -35,6 +35,7 @@ test('a previous date is insufficient if play continued past the next forecast',
 test('team reversal negates every feature and an incomplete series contributes no form', () => {
   const forward = replay([prior, target]).features.get('target')!
   const reversed = replay([prior, { ...target, teamA: 'Beta', teamB: 'Alpha',
+    teamASide: target.teamBSide, teamBSide: target.teamASide,
     teamARoster: target.teamBRoster, teamBRoster: target.teamARoster }]).features.get('target')!
   assert.ok(forward.some(v => v !== 0))
   forward.forEach((v, i) => assert.ok(Math.abs(v + reversed[i]) < 1e-10))

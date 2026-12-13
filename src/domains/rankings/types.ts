@@ -663,6 +663,8 @@ export type TeamStanding = {
   ratingComponents: RatingComponents
   ratingUpdate: RatingUpdateLedger
   rating: number
+  predictiveRating?: number
+  predictiveUncertainty?: number
   previousRating: number
   delta: number
   rank: number

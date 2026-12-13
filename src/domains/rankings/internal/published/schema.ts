@@ -166,6 +166,8 @@ export function compactStanding(
     ratingComponents: standing.ratingComponents,
     ...(includeRatingUpdate ? { ratingUpdate: compactRatingUpdate(standing.ratingUpdate) } : {}),
     rating: standing.rating,
+    ...(typeof standing.predictiveRating === 'number' && Number.isFinite(standing.predictiveRating) ? { predictiveRating: standing.predictiveRating } : {}),
+    ...(typeof standing.predictiveUncertainty === 'number' && Number.isFinite(standing.predictiveUncertainty) ? { predictiveUncertainty: standing.predictiveUncertainty } : {}),
     previousRating: standing.previousRating,
     delta: standing.delta,
     rank: standing.rank,
@@ -866,6 +868,8 @@ function assertPublicTeamStanding(value: unknown, label: string): asserts value 
   assertRatingComponents(value.ratingComponents, `${label} ratingComponents`)
   if (value.ratingUpdate !== undefined) assertRatingUpdate(value.ratingUpdate, `${label} ratingUpdate`)
   assertNumber(value.rating, `${label} rating`)
+  assertOptionalNumber(value.predictiveRating, `${label} predictiveRating`)
+  assertOptionalNumber(value.predictiveUncertainty, `${label} predictiveUncertainty`)
   assertNumber(value.previousRating, `${label} previousRating`)
   assertNumber(value.delta, `${label} delta`)
   assertNonNegativeInteger(value.rank, `${label} rank`)

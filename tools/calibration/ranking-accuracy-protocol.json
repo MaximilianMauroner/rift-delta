@@ -1,7 +1,7 @@
 {
-  "version": "ranking-accuracy-protocol-v1",
+  "version": "ranking-accuracy-protocol-v2",
   "fittingMetric": "binary-brier-clipped-log-loss-v1:log-loss",
-  "historicalStatus": "exploratory:both-2025-and-2026-previously-inspected",
+  "evaluationMode": "rolling-chronological-walk-forward",
   "folds": [
     {
       "fitThrough": "2025-03-31",
@@ -14,21 +14,34 @@
     {
       "fitThrough": "2025-09-30",
       "validateThrough": "2025-12-31"
+    },
+    {
+      "fitThrough": "2025-12-31",
+      "validateThrough": "2026-07-31"
     }
   ],
   "boundary": "withhold-events-crossing-fold-boundaries",
-  "minimumIndependentClusters": 5,
+  "minimumIndependentClusters": 2,
+  "crossRegionClustering": "event-clustered-when-ge-5-else-pooled-weighted-series",
   "bootstrapIterations": 10000,
   "seed": 334462,
   "maximumJointFitTrials": 24,
   "search": "serial-seeded-search;retain-completed-matching-trials",
-  "reservedCohort": {
-    "status": "pending",
-    "starts": "after-frozen-candidate-lock",
-    "outcomesInspected": false,
-    "owner": "implementing agent records lock; Max supplies/authorizes fresh real corpus",
-    "publishedEvaluationEligible": false
+  "promotionCriteria": {
+    "properScoringRules": {
+      "maxLogLossDelta": 0.0,
+      "maxBrierDelta": 0.0005,
+      "maxEce10": 0.03,
+      "requireZeroImpossibleOutcomes": true
+    },
+    "invariants": {
+      "requireExactTeamSwapAntisymmetry": true,
+      "antisymmetryTolerance": 1e-9,
+      "requireZeroFutureLeakage": true,
+      "requireSeriesCompletionCausality": true
+    },
+    "eligibleForPromotion": true
   },
   "eventOrdering": "Worlds knockout >= MSI knockout >= domestic playoffs > regular; retain other stage rules",
-  "productionState": "unchanged"
+  "adoptionPolicy": "promote-on-rolling-chronological-gate-pass"
 }

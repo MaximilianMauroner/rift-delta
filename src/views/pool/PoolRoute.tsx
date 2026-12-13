@@ -14,7 +14,9 @@ import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
 import { PoolHistory } from './PoolHistory'
 import { usePoolLookup, type LookupState } from './usePoolLookup'
-import { GAME_COUNTS, readDraft, remember, type PoolDraft } from './storage'
+import { PoolEditor } from './ChampionPool'
+import { ProfileInsights } from './ProfileInsights'
+import { GAME_COUNTS, poolKey, readChampionPool, readDraft, remember, type PoolDraft } from './storage'
 import '../champions/champions.css'
 import './pool.css'
 
@@ -29,6 +31,11 @@ export function PoolRoute() {
   const scope = readScope() ?? currentSeasonScope()
   const { state: indexState, retry } = useChampionsIndex()
   const { state, lookup, forget } = usePoolLookup()
+  const history = state.status === 'ready' ? state.history : undefined
+  const [account, setAccount] = useState(readDraft)
+  const key = poolKey(history, account)
+  const [edited, setEdited] = useState<{ key: string; pool: ReturnType<typeof readChampionPool> }>()
+  const pool = edited?.key === key ? edited.pool : readChampionPool(key)
 
   return (
     <div className="flex min-h-full flex-col">
@@ -46,14 +53,18 @@ export function PoolRoute() {
                 </div>}
                 <span>Switch</span>
               </summary>
-              <LookupForm state={state} onSubmit={lookup} />
+              <LookupForm onAccount={setAccount} state={state} onSubmit={lookup} />
               {state.status === 'ready' && <Button variant="ghost" onClick={forget}>Clear saved games</Button>}
             </details>
-            {import.meta.env.DEV && <LookupStatus state={state} />}
+            <LookupStatus state={state} />
+            <PoolEditor storageKey={key} index={indexState.status === 'ready' ? indexState.data : undefined}
+              history={history} pool={pool} onChange={pool => setEdited({ key, pool })} />
             {state.status !== 'ready' ? null
               : indexState.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading population evidence" />
-              : indexState.status === 'ready' ? <PoolHistory key={`${state.history.account.gameName}#${state.history.account.tagLine}:${state.history.fetchedAt}`} history={state.history} index={indexState.data} />
+              : indexState.status === 'ready' ? <PoolHistory pool={pool} key={`${state.history.account.gameName}#${state.history.account.tagLine}:${state.history.fetchedAt}`} history={state.history} index={indexState.data} />
               : (
+                <>
+                <ProfileInsights history={state.history} pool={pool} />
                 <Panel>
                   <DataState
                     icon={indexState.status === 'missing' ? <Swords size={26} aria-hidden="true" /> : <AlertTriangle size={26} aria-hidden="true" />}
@@ -65,6 +76,7 @@ export function PoolRoute() {
                       : indexState.message}
                   </DataState>
                 </Panel>
+                </>
               )}
           </div>
         </RouteErrorBoundary>
@@ -102,7 +114,7 @@ function linkedSummoners() {
   return rows
 }
 
-function LookupForm({ state, onSubmit }: { state: LookupState; onSubmit: (input: PoolDraft) => void }) {
+function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDraft) => void; state: LookupState; onSubmit: (input: PoolDraft) => void }) {
   const running = state.status === 'running'
   const needsRegion = state.status === 'error' && state.needsRegion
   const [summoners, setSummoners] = useState(savedSummoners)
@@ -118,6 +130,7 @@ function LookupForm({ state, onSubmit }: { state: LookupState; onSubmit: (input:
   function update(patch: Partial<PoolDraft>) {
     const next = { ...draft, ...patch }
     setDraft(next)
+    onAccount(next)
     setError(remember('pool.draft', next) ? null : 'Could not save this entry on this browser.')
   }
 
@@ -142,7 +155,7 @@ function LookupForm({ state, onSubmit }: { state: LookupState; onSubmit: (input:
     }
     setError(null)
     const name = formatRiotId(parsed.riotId)
-    if (import.meta.env.DEV && (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'lookup') {
+    if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'lookup') {
       const input = { riotId: name, queue, platform: needsRegion ? platform ?? 'EUW1' : undefined, games }
       update({ riotId: name, platform: input.platform ?? platform })
       onSubmit(input)
@@ -178,7 +191,6 @@ function LookupForm({ state, onSubmit }: { state: LookupState; onSubmit: (input:
               {PLATFORMS.map((value) => <option key={value} value={value}>{regionName(value)}</option>)}
             </Select>
           </label>}
-          {import.meta.env.DEV && <>
           <fieldset className="pool-field">
             <legend>Queue</legend>
             <div className="pool-queues">
@@ -192,7 +204,7 @@ function LookupForm({ state, onSubmit }: { state: LookupState; onSubmit: (input:
               {GAME_COUNTS.map((value) => <option key={value} value={value}>{value} games</option>)}
             </Select>
           </label>
-          <Button type="submit" value="lookup" disabled={running}><Search aria-hidden="true" />{running ? 'Loading…' : 'Load games'}</Button></>}
+          <Button type="submit" value="lookup" disabled={running}><Search aria-hidden="true" />{running ? 'Loading…' : 'Load games'}</Button>
           <Button type="submit" variant="outline"><UserPlus aria-hidden="true" />Add summoner</Button>
         </form>
         {error ? <p id="pool-riot-id-error" className="pool-form-error" role="alert">{error}</p> : null}

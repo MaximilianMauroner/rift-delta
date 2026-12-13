@@ -79,5 +79,10 @@ for (const mode of ['development', 'production']) {
       }
     }
     assert.equal((await get('/api/dps/auth/login')).status, 405)
+    const unauthCoachApi = await fetch(`http://127.0.0.1:${address.port}/api/coach/profile/analyze`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"matches":[]}',
+    })
+    assert.equal(unauthCoachApi.status, 401)
+    assert.equal((await unauthCoachApi.json()).error.code, 'unauthorized')
   })
 }

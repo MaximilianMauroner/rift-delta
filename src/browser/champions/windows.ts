@@ -46,9 +46,8 @@ export function parseInventory(input: unknown) {
 }
 
 export async function loadInventory(signal: AbortSignal) {
-  if (!import.meta.env?.DEV) return []
   const response = await fetch('/data/champions/inventory.json', { signal })
-  if (response.status === 204 || response.status === 404) return []
+  if (response.status === 204 || response.status === 404 || response.headers.get('content-type')?.includes('text/html')) return []
   if (!response.ok) throw new Error('Could not load available periods.')
   return parseInventory(await response.json())
 }

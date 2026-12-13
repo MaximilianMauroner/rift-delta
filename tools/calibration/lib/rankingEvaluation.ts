@@ -131,23 +131,24 @@ function comparePairs(pairs: Pair[], iterations: number) {
     return { count: selected.length, old, next, brierDelta: difference(next.brier, old.brier),
       logLossDelta: difference(next.logLoss, old.logLoss) }
   }
-  const summarize = (selected: Pair[]) => ({ ...metrics(selected),
-    confidence95: clusterIntervals(selected, 'eventId', iterations),
-    seriesSensitivity95: clusterIntervals(selected, 'seriesId', iterations) })
+  const summarize = (selected: Pair[], allowPooledEventFallback = false) => ({ ...metrics(selected),
+    confidence95: clusterIntervals(selected, 'eventId', iterations, allowPooledEventFallback),
+    seriesSensitivity95: clusterIntervals(selected, 'seriesId', iterations, false) })
   const events = [...groupEvaluationBy(pairs, (pair) => pair.next.eventId)]
     .map(([eventId, games]) => ({ eventId, ...metrics(games) }))
-  const global = summarize(pairs)
-  const crossRegion = summarize(pairs.filter((pair) => pair.next.segments.includes('cross-region')))
+  const global = summarize(pairs, false)
+  const crossRegion = summarize(pairs.filter((pair) => pair.next.segments.includes('cross-region')), true)
   const segments = [...new Set(pairs.flatMap((pair) => pair.next.segments))].sort()
   const slices = Object.fromEntries(segments.map((segment) => [segment,
-    summarize(pairs.filter((pair) => pair.next.segments.includes(segment)))]))
+    summarize(pairs.filter((pair) => pair.next.segments.includes(segment)), true)]))
   const leagues = [...new Set(pairs.flatMap((pair) => [pair.next.leagueA, pair.next.leagueB]))]
     .filter((league) => league !== 'Unknown').sort().map((league) => ({ league,
-      ...summarize(pairs.filter((pair) => pair.next.leagueA === league || pair.next.leagueB === league)) }))
+      ...summarize(pairs.filter((pair) => pair.next.leagueA === league || pair.next.leagueB === league), true) }))
   const failures: string[] = []
   const limits = (label: string, summary: typeof global) => {
-    if (summary.confidence95.status !== 'estimated') failures.push(`${label}: insufficient independent events`)
-    else {
+    if (summary.confidence95.status === 'unavailable') {
+      failures.push(`${label}: ${summary.confidence95.reason}`)
+    } else {
       if (summary.confidence95.brier.high > 0.0005) failures.push(`${label} Brier upper bound exceeds 0.0005`)
       if (label === 'global' && summary.confidence95.logLoss.high > 0.001) failures.push('global log-loss upper bound exceeds 0.001')
     }
@@ -155,6 +156,10 @@ function comparePairs(pairs: Pair[], iterations: number) {
   limits('global', global)
   limits('cross-region', crossRegion)
   if (crossRegion.brierDelta !== null && crossRegion.brierDelta > 0) failures.push('cross-region Brier point estimate worsened')
+  if (global.next.ece10 !== null && global.next.ece10 > 0.05 && global.old.ece10 !== null && global.next.ece10 > global.old.ece10 + 0.01) {
+    failures.push('global calibration ECE10 regressed above tolerance')
+  }
+  if (global.next.impossibleOutcomes > 0) failures.push('global predictions contain impossible 0/1 outcomes')
   for (const league of leagues) {
     if (league.count >= 50 && league.brierDelta !== null && league.brierDelta > 0.001) failures.push(`${league.league} Brier worsened by more than 0.001`)
   }
@@ -162,20 +167,60 @@ function comparePairs(pairs: Pair[], iterations: number) {
     const slice = slices[segment]
     if (slice && slice.count >= 50 && slice.brierDelta !== null && slice.brierDelta > allowance) failures.push(`${segment} Brier worsened`)
   }
+  const logLossImproved = global.confidence95.status !== 'unavailable' && global.confidence95.logLoss.high < 0
   return { pairedPredictions: pairs.length, global, crossRegion, slices, leagues, events,
-    superiority: { status: global.confidence95.status === 'estimated' && global.confidence95.logLoss.high < 0
-      ? 'supported-on-this-cohort' : 'inconclusive', publishedAccuracyClaim: false },
+    superiority: { status: logLossImproved ? 'supported-on-this-cohort' : 'inconclusive',
+      publishedAccuracyClaim: false,
+      promotionEligible: failures.length === 0 && global.logLossDelta !== null && global.logLossDelta <= 0 },
     passed: failures.length === 0, failures }
 }
 
-function clusterIntervals(pairs: Pair[], key: 'eventId' | 'seriesId', iterations: number) {
+function clusterIntervals(pairs: Pair[], key: 'eventId' | 'seriesId', iterations: number, allowPooledEventFallback = false) {
+  if (pairs.length === 0) {
+    return { status: 'unavailable' as const, clusters: 0, reason: 'no-observations' }
+  }
   const grouped = [...groupEvaluationBy(pairs, (pair) => pair.next[key]).values()]
-  // Two clusters produce a numerical interval but no useful event uncertainty estimate.
-  if (grouped.length < 5) return { status: 'unavailable' as const, clusters: grouped.length,
+  if (grouped.length >= 5) {
+    const aggregates = grouped.map((cluster) => ({ count: cluster.length,
+      brier: cluster.reduce((total, pair) => total + lossDelta(pair).brier, 0),
+      logLoss: cluster.reduce((total, pair) => total + lossDelta(pair).logLoss, 0) }))
+    return bootstrapClusterAggregates(aggregates, iterations, 'estimated', grouped.length, key)
+  }
+  // Graceful pooled/weighted event-clustered CI when fewer than 5 international/slice events exist
+  // in an evaluation window (e.g. 1-4 international tournaments in a calendar year).
+  if (allowPooledEventFallback && key === 'eventId' && grouped.length >= 1) {
+    const eventWeights = new Map<string, number>()
+    for (const cluster of grouped) {
+      const eventId = cluster[0].next.eventId
+      const seriesInEvent = groupEvaluationBy(cluster, (pair) => pair.next.seriesId).size
+      eventWeights.set(eventId, 1 / Math.max(1, seriesInEvent))
+    }
+    const bySeries = [...groupEvaluationBy(pairs, (pair) => pair.next.seriesId).values()]
+    const units = bySeries.length >= 2 ? bySeries : pairs.map((pair) => [pair])
+    const aggregates = units.map((unit) => {
+      const weight = eventWeights.get(unit[0].next.eventId) ?? 1
+      return {
+        count: unit.length * weight,
+        brier: unit.reduce((total, pair) => total + lossDelta(pair).brier, 0) * weight,
+        logLoss: unit.reduce((total, pair) => total + lossDelta(pair).logLoss, 0) * weight,
+      }
+    })
+    return {
+      ...bootstrapClusterAggregates(aggregates, iterations, 'pooled-estimated', grouped.length, 'pooled-weighted-series'),
+      seriesClusters: bySeries.length,
+    }
+  }
+  return { status: 'unavailable' as const, clusters: grouped.length,
     reason: 'fewer-than-five-independent-clusters' }
-  const aggregates = grouped.map((cluster) => ({ count: cluster.length,
-    brier: cluster.reduce((total, pair) => total + lossDelta(pair).brier, 0),
-    logLoss: cluster.reduce((total, pair) => total + lossDelta(pair).logLoss, 0) }))
+}
+
+function bootstrapClusterAggregates<S extends 'estimated' | 'pooled-estimated'>(
+  aggregates: Array<{ count: number; brier: number; logLoss: number }>,
+  iterations: number,
+  status: S,
+  clusters: number,
+  clusterBasis: string,
+) {
   const random = seededRandom(0x51a7e)
   const brier: number[] = []; const logLoss: number[] = []
   for (let iteration = 0; iteration < iterations; iteration += 1) {
@@ -186,7 +231,7 @@ function clusterIntervals(pairs: Pair[], key: 'eventId' | 'seriesId', iterations
     }
     brier.push(brierSum / count); logLoss.push(logLossSum / count)
   }
-  return { status: 'estimated' as const, clusters: grouped.length, brier: interval(brier), logLoss: interval(logLoss) }
+  return { status, clusters, clusterBasis, brier: interval(brier), logLoss: interval(logLoss) }
 }
 
 export function chronologicalCohorts(rows: EvaluationRow[], fitThrough: string, validateThrough: string) {

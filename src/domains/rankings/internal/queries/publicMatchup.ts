@@ -75,18 +75,28 @@ export function estimatePublicMatchup(
   const ratingScale = ratingScaleForPublicMatchup(model)
   const homePublishedRating = home.rating ?? ratingScale.publishedAnchor
   const awayPublishedRating = away.rating ?? ratingScale.publishedAnchor
-  const homeRating = toInternalRating(homePublishedRating, ratingScale)
-  const awayRating = toInternalRating(awayPublishedRating, ratingScale)
+  const homeRating = finiteNumber(home.predictiveRating)
+    ? home.predictiveRating
+    : toInternalRating(homePublishedRating, ratingScale)
+  const awayRating = finiteNumber(away.predictiveRating)
+    ? away.predictiveRating
+    : toInternalRating(awayPublishedRating, ratingScale)
+  const homeUncertainty = finiteNumber(home.predictiveUncertainty) && home.predictiveUncertainty >= 0
+    ? home.predictiveUncertainty
+    : toInternalRatingDelta(home.uncertainty ?? toPublishedRatingDelta(100, ratingScale), ratingScale)
+  const awayUncertainty = finiteNumber(away.predictiveUncertainty) && away.predictiveUncertainty >= 0
+    ? away.predictiveUncertainty
+    : toInternalRatingDelta(away.uncertainty ?? toPublishedRatingDelta(100, ratingScale), ratingScale)
   const prediction = estimateMatchupProbability(
     {
       team: home.team,
       rating: homeRating,
-      uncertainty: toInternalRatingDelta(home.uncertainty ?? toPublishedRatingDelta(100, ratingScale), ratingScale),
+      uncertainty: homeUncertainty,
     },
     {
       team: away.team,
       rating: awayRating,
-      uncertainty: toInternalRatingDelta(away.uncertainty ?? toPublishedRatingDelta(100, ratingScale), ratingScale),
+      uncertainty: awayUncertainty,
     },
     {
       ...options,
@@ -115,6 +125,10 @@ export function estimatePublicMatchup(
     modelVersion: model?.version ?? 'unknown-model',
     modelConfigHash: model?.configHash ?? 'unknown-config',
   }
+}
+
+function finiteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
 }
 
 function isPublicMatchupModel(input: PublicMatchupModel | PublicMatchupOptions | undefined): input is PublicMatchupModel {

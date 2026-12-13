@@ -5,10 +5,12 @@ import { gameDates, periodLabel } from '../../components/periodFormat'
 import { Button } from '../../components/ui/button'
 import { POOL_QUEUES, type PersonalHistory } from '../../domains/champions/personal'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
+import { ProfileInsights } from './ProfileInsights'
+import type { ChampionPool } from './storage'
 import { PoolReportView } from './PoolReportView'
 import { historyWindow } from './historyWindow'
 
-export function PoolHistory({ history, index }: { history: PersonalHistory; index: PublishedChampionsIndex }) {
+export function PoolHistory({ history, index, pool }: { pool: ChampionPool; history: PersonalHistory; index: PublishedChampionsIndex }) {
   const { period, filter, setPeriod } = useTimeFilter('profile')
   const [now] = useState(Date.now)
   const value = period ?? '30d'
@@ -37,6 +39,9 @@ export function PoolHistory({ history, index }: { history: PersonalHistory; inde
         : loaded === 'Both' && history.matches.length > 0
           ? <Button variant="outline" onClick={() => setPeriod(value, 'Both')}>Show both queues</Button>
           : <p>Use Switch to load games.</p>}
-    </div> : <PoolReportView key={queue + value} history={{ ...history, queue, matches }} index={index} />}
+    </div> : <>
+      <ProfileInsights pool={pool} history={{ ...history, queue, matches }} index={index} />
+      <PoolReportView key={queue + value} history={{ ...history, queue, matches }} index={index} />
+    </>}
   </>
 }

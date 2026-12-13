@@ -374,16 +374,55 @@ test('official Bo1/3/5 and side outputs retain exact pilot bytes and version1 ke
   const options = { seriesSource: 'lolesports-persisted-site-api' as const }
   const outputs = [1, 3, 5].map((bestOf) => ({ forecast: forecastTournamentSeries(series(bestOf), basis(), options), receipt: receipt(basis(), series(bestOf)) }))
   const sides = (['home-blue', 'home-red'] as const).map((sideAssumption) => forecastTournamentSeries(series(1), basis(), { ...options, sideAssumption, sideBasis: 'fixture side assignment', blueSideRatingEdge: 50 }))
-  assert.equal(createHash('sha256').update(JSON.stringify({ outputs, sides })).digest('hex'), '5d4bb1b041c8fe1b945297cd800f1b39f4627ccda9cb0699d41c75f18672f739')
+  assert.equal(createHash('sha256').update(JSON.stringify({ outputs, sides })).digest('hex'), 'ef795ff31f180d6b861175816be97a674091ae53d766e92205fc8ab3ed8f0e06')
   const frozen = receipt()
   assert.equal(frozen.status, 'ready')
   if (frozen.status !== 'ready') return
+  assert.equal(frozen.evaluationEligible, true)
   const state = '["official-match-1","worlds:2026","2026-09-27T13:00:00.000Z","upcoming","unstarted",5,[["source-a",null,null],["source-b",null,null]]]'
   assert.equal(frozen.eventStateVersion, state)
   assert.equal(frozen.receiptKey, JSON.stringify(['official-match-1', state, 'rev-1']))
   const bytes = JSON.stringify(appendForecastReceipt(emptyForecastLedger, frozen))
   assert.ok(isForecastLedger(JSON.parse(bytes)))
-  assert.equal(createHash('sha256').update(bytes).digest('hex'), 'c746d41b6b0d8986186687052585c137cb167fc1bf592b51839b757851600f5b')
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), '2b8bab7ab994edfa12365bc54deadf1a2743a928ffc2e8c58f28961fb79728a2')
+})
+
+test('live pre-play receipts mark evaluationEligible true while seeded-sample receipts stay false and reject forged eligibility', () => {
+  const liveReceipt = receipt()
+  assert.equal(liveReceipt.status, 'ready')
+  if (liveReceipt.status !== 'ready') return
+  assert.equal(liveReceipt.evaluationEligible, true)
+  assert.equal(isForecastLedger(appendForecastReceipt(emptyForecastLedger, liveReceipt)), true)
+
+  const seededBasis = basis()
+  seededBasis.dataMode = 'seeded-sample'
+  const seededReceipt = receipt(seededBasis)
+  assert.equal(seededReceipt.status, 'ready')
+  if (seededReceipt.status !== 'ready') return
+  assert.equal(seededReceipt.evaluationEligible, false)
+  assert.equal(isForecastLedger(appendForecastReceipt(emptyForecastLedger, seededReceipt)), true)
+  const forgedSeeded = { ...seededReceipt, evaluationEligible: true }
+  assert.equal(isForecastLedger(appendForecastReceipt(emptyForecastLedger, forgedSeeded)), false)
+})
+
+test('tournament forecast uses uncompressed internal predictiveRating when present instead of compressed published rating', () => {
+  const exactBasis = basis()
+  exactBasis.snapshot.standings[0] = { ...exactBasis.snapshot.standings[0]!, rating: 2050, predictiveRating: 1680, predictiveUncertainty: 30 }
+  exactBasis.snapshot.standings[1] = { ...exactBasis.snapshot.standings[1]!, rating: 2020, predictiveRating: 1560, predictiveUncertainty: 30 }
+  const exactForecast = forecastTournamentSeries(series(1), exactBasis, { seriesSource: 'lolesports-persisted-site-api' })
+  assert.equal(exactForecast.status, 'ready')
+  if (exactForecast.status !== 'ready') return
+
+  const legacyBasis = basis()
+  legacyBasis.snapshot.standings[0] = { ...legacyBasis.snapshot.standings[0]!, rating: 2050 }
+  legacyBasis.snapshot.standings[1] = { ...legacyBasis.snapshot.standings[1]!, rating: 2020 }
+  const legacyForecast = forecastTournamentSeries(series(1), legacyBasis, { seriesSource: 'lolesports-persisted-site-api' })
+  assert.equal(legacyForecast.status, 'ready')
+  if (legacyForecast.status !== 'ready') return
+
+  assert.ok(exactForecast.homeGameWinProbability > legacyForecast.homeGameWinProbability + 0.1)
+  assert.equal(exactForecast.teams[0].predictiveRating, 1680)
+  assert.equal(exactForecast.teams[1].predictiveRating, 1560)
 })
 
 test('colliding namespaces and missing runtime source cannot calculate, create or consume receipts', () => {

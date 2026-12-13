@@ -44,18 +44,39 @@ function forecast(match: MatchRecord, edge: PregamePlayerRatingEdge | undefined,
   }
 }
 
-test('target side swaps cannot change published, variant or exact pregame probabilities', () => {
+test('target side swaps apply antisymmetric prior side edges while keeping neutral exact state and team-only unchanged', () => {
   const neutral = forecast(target, priorEdge)
-  for (const [teamASide, teamBSide] of [['blue', 'red'], ['red', 'blue']] as const) {
-    const changed = forecast({ ...target, teamASide, teamBSide }, priorEdge)
-    assert.deepEqual(changed.probabilities, neutral.probabilities)
-    assert.deepEqual(changed.variants, neutral.variants)
-    assert.deepEqual(changed.exactStates, neutral.exactStates)
-    assert.equal(changed.prediction.teamASide, teamASide)
-    assert.equal(changed.prediction.teamBSide, teamBSide)
-    assert.equal(changed.prediction.teamASideAdjustment, 0)
-    assert.equal(changed.prediction.teamBSideAdjustment, 0)
-  }
+  const blue = forecast({ ...target, teamASide: 'blue', teamBSide: 'red' }, priorEdge)
+  const red = forecast({ ...target, teamASide: 'red', teamBSide: 'blue' }, priorEdge)
+  const swappedBlue = forecast({ ...target, teamA: target.teamB, teamB: target.teamA, teamASide: 'red', teamBSide: 'blue' }, {
+    ...priorEdge,
+    teamAAdjustment: priorEdge.teamBAdjustment,
+    teamBAdjustment: priorEdge.teamAAdjustment,
+  })
+
+  assert.deepEqual(blue.exactStates, neutral.exactStates)
+  assert.deepEqual(red.exactStates, neutral.exactStates)
+  assert.deepEqual(blue.variants['team-only'], neutral.variants['team-only'])
+  assert.deepEqual(red.variants['team-only'], neutral.variants['team-only'])
+  assert.equal(blue.prediction.teamASide, 'blue')
+  assert.equal(blue.prediction.teamBSide, 'red')
+  assert.equal(red.prediction.teamASide, 'red')
+  assert.equal(red.prediction.teamBSide, 'blue')
+  assert.ok((blue.prediction.teamASideAdjustment ?? 0) > 0)
+  assert.equal(blue.prediction.teamBSideAdjustment, -(blue.prediction.teamASideAdjustment ?? 0))
+  assert.equal(red.prediction.teamASideAdjustment, -(blue.prediction.teamASideAdjustment ?? 0))
+  assert.equal(red.prediction.teamBSideAdjustment, blue.prediction.teamASideAdjustment)
+  assert.ok(blue.prediction.teamAGameWinProbability > neutral.prediction.teamAGameWinProbability)
+  assert.ok(neutral.prediction.teamAGameWinProbability > red.prediction.teamAGameWinProbability)
+  assert.ok(blue.prediction.teamAExpectedSeriesPoints! > red.prediction.teamAExpectedSeriesPoints!)
+  assert.equal(
+    Number((blue.prediction.teamAGameWinProbability + swappedBlue.prediction.teamAGameWinProbability).toFixed(4)),
+    1,
+  )
+  assert.equal(
+    Number((blue.prediction.teamAExpectedSeriesPoints! + swappedBlue.prediction.teamAExpectedSeriesPoints!).toFixed(4)),
+    1,
+  )
 })
 
 test('target roster presence and players cannot select forecast priors with the same history', () => {

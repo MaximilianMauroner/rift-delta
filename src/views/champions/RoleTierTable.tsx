@@ -35,11 +35,13 @@ export function RoleTierTable({
   const [showLowSample, setShowLowSample] = useState(() => queryParam('low') === '1')
   const [expanded, setExpanded] = useState(() => queryParam('more') === '1')
   const [showGuide, setShowGuide] = useState(false)
-  const [sortKey, setSortKey] = useState<TierSortKey>(() => queryEnum('sort', ['games', 'winRate', 'lowerCi', 'pickShare', 'banRate', 'blindRisk', 'name'] as const, 'lowerCi'))
+  const adjusted = index.tierRows.some(row => row.role === role && row.supported && Number.isFinite(row.adjustedWinRate))
+  const tierSort = adjusted ? 'adjusted' : 'lowerCi'
+  const [sortKey, setSortKey] = useState<TierSortKey>(() => queryEnum('sort', ['games', 'winRate', 'lowerCi', 'pickShare', 'banRate', 'blindRisk', 'name'] as const, tierSort))
   const [sortDir, setSortDir] = useState(() => queryEnum('dir', ['asc', 'desc'] as const, 'desc'))
   useQuerySync('champions', {
     find: search, low: showLowSample ? '1' : '', more: expanded ? '1' : '',
-    sort: sortKey === 'lowerCi' ? '' : sortKey, dir: sortDir === 'asc' ? 'asc' : '',
+    sort: sortKey === tierSort ? '' : sortKey, dir: sortDir === 'asc' ? 'asc' : '',
   })
 
   const roleSummary = index.roles.find(r => r.role === role)
@@ -80,8 +82,8 @@ export function RoleTierTable({
 
   const sortLabel = sortKey === 'games'
     ? 'Sorted by games played'
-    : sortKey === 'lowerCi'
-      ? 'Sorted by tier · lower end of the 95% win-rate range'
+    : sortKey === tierSort
+      ? adjusted ? 'Adjusted win chance · same opponents and experience mix' : 'Descriptive · adjusted rates unavailable · lower end of the 95% range'
         : sortKey === 'banRate' ? 'Sorted by ban rate'
       : sortKey === 'winRate'
         ? 'Sorted by observed win rate'
@@ -125,8 +127,7 @@ export function RoleTierTable({
 
         {showGuide && (
           <div className="ch-guide">
-            <p>We rank {ROLE_LABELS[role]} champions in this region and period by the low end of their 95% win-rate range.
-              {' '}This gives more weight to results from larger samples. Fewer than {minRoleGames} games means no tier.</p>
+            <p>We rank {ROLE_LABELS[role]} champions in this region and period by {adjusted ? 'win chance against the same opponents at the same experience levels.' : 'the low end of their observed 95% win-rate range.'} Fewer than {minRoleGames} games means no tier.</p>
             <div>
               {TIER_BANDS.map(({ tier, through }, i) => (
                 <span key={tier}><TierMark tier={tier} />{i ? `${TIER_BANDS[i - 1].through}–${through}%` : `Top ${through}%`}</span>
@@ -148,8 +149,8 @@ export function RoleTierTable({
                   Champion {renderSortIcon('name')}
                 </button>
               </TableHead>
-              <TableHead className="ch-col-tier" aria-sort={sortKey === 'lowerCi' ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
-                <button type="button" className="ch-sort-btn" data-active={sortKey === 'lowerCi'} onClick={() => toggleSort('lowerCi')}>
+              <TableHead className="ch-col-tier" aria-sort={sortKey === tierSort ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
+                <button type="button" className="ch-sort-btn" data-active={sortKey === tierSort} onClick={() => toggleSort(tierSort)}>
                   Tier {renderSortIcon('lowerCi')}
                 </button>
               </TableHead>
@@ -252,7 +253,7 @@ export function RoleTierTable({
                       </span>
                     </button>
                   </TableCell>
-                  <TableCell className="ch-col-tier"><TierMark tier={tiers.get(row.championId)} /></TableCell>
+                  <TableCell className="ch-col-tier"><TierMark tier={tiers.get(row.championId)} />{adjusted && <small className="ch-subline">{formatPct(row.adjustedWinRate ?? null)} adj.</small>}</TableCell>
                   <TableCell className="ch-num-cell ch-extra ch-risk" data-label="Blind-pick risk">
                     <BlindPickCell row={row} laneSpread={laneSpread} />
                   </TableCell>

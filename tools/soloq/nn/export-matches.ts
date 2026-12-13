@@ -27,8 +27,10 @@ import { majorMinorPatch } from '../../analytics/dataset-schema.ts'
 import { directoryArchiveSource, gameStateEligibility, type OfflineArchiveRecord } from '../../analytics/extract-dataset.ts'
 import { buildLiveTimeline, PER_PLAYER_FIELDS, SOUL_NAMES, type LiveEvent } from '../../analytics/live-state.ts'
 import {
-  blueWon, extractMinuteStateFrames, normalizeRole, ROLE_ORDER,
-  type MatchV5, type TimelineV5Event, type TimelineV5Frame,
+  blueWon, classifyWardType, DEFAULT_WARD_WINDOW_MS, extractMinuteStateFrames, extractParticipantRunes,
+  extractPerLaneStructures, extractRichDraft, extractWardTypeCounts, normalizeRole, ROLE_ORDER,
+  type MatchV5, type MatchV5Participant, type ParticipantRunePage, type PerLaneStructures,
+  type TimelineV5Event, type TimelineV5Frame, type WardTypeCounts,
 } from '../../analytics/state-features.ts'
 import { MINUTE_STATE_FEATURE_NAMES, vectorizeMinuteStateFrame } from '../../analytics/train-state-model.ts'
 
@@ -45,7 +47,8 @@ const RED_TEAM = 200
 const MINUTE_MS = 60_000
 /** state-features.ts keeps a frame within this distance of a whole minute. */
 const MINUTE_TOLERANCE_MS = 5_000
-const WARD_WINDOW_MS = 60_000
+/** Unified ward rolling window shared with tools/analytics/state-features.ts. */
+export const WARD_WINDOW_MS = DEFAULT_WARD_WINDOW_MS
 export const ITEM_SLOTS = 7
 /**
  * World Atlas and its two upgrades. The quest swaps them without a purchase event, which the
@@ -60,6 +63,14 @@ export const PLAYER_FIELDS = [
   'damageDealt', 'damageTaken', 'timeEnemySpentControlled', 'health', 'healthMax', 'attackDamage',
   'abilityPower', 'armor', 'magicResist', 'abilityHaste', 'kills', 'deaths', 'assists', 'dead',
   'respawnMs', 'wardsPlaced', 'wardsKilled',
+] as const
+/** Additive rich per-player combat/damage-split/ward-type fields exposed in `richFrames`. */
+export const RICH_PLAYER_FIELDS = [
+  'physicalDamageToChamps', 'magicDamageToChamps', 'trueDamageToChamps',
+  'attackSpeed', 'crit', 'armorPen', 'armorPenPercent', 'magicPen', 'magicPenPercent',
+  'lifesteal', 'omnivamp', 'movementSpeed', 'power', 'powerMax',
+  'controlWardsPlaced', 'controlWardsKilled', 'stealthWardsPlaced', 'stealthWardsKilled',
+  'blueTrinketPlaced',
 ] as const
 /** v5 minute-frame fields that exist once per team (`<name>Blue`, `<name>Red`). */
 export const TEAM_FIELDS = [
@@ -104,7 +115,39 @@ interface DraftParticipant {
   lane?: string
   summoner1Id?: number
   summoner2Id?: number
-  perks?: { styles?: Array<{ selections?: Array<{ perk?: number }> }> }
+  perks?: {
+    statPerks?: { offense?: number; flex?: number; defense?: number }
+    styles?: Array<{ style?: number; description?: string; selections?: Array<{ perk?: number }> }>
+  }
+}
+
+export interface RichDraftRecord {
+  bans: { blue: number[]; red: number[] }
+  slots: Array<{
+    participantId: number
+    championId: number
+    spells: [number, number]
+    runes: ParticipantRunePage
+  }>
+}
+
+export interface RichFinalSnapshot {
+  timestampMs: number
+  minuteFloat: number
+  players: number[][]
+  richPlayers: number[][]
+  wardTypes: { blue: WardTypeCounts; red: WardTypeCounts }
+  laneStructures: { blue: PerLaneStructures; red: PerLaneStructures }
+  atakhan: [number, number]
+}
+
+export interface RichMatchFrames {
+  playerFields: readonly string[]
+  players: number[][][]
+  wardTypes: Array<{ blue: WardTypeCounts; red: WardTypeCounts }>
+  laneStructures: Array<{ blue: PerLaneStructures; red: PerLaneStructures }>
+  atakhan: Array<[number, number]>
+  finalSnapshot: RichFinalSnapshot | null
 }
 
 export interface MatchRecord {
@@ -133,6 +176,10 @@ export interface MatchRecord {
   }
   /** Rows of EVENT_FIELDS, sorted by time. Slots are 0-9, teams 0 (blue) and 1 (red), -1 = none. */
   events: number[][]
+  /** Additive rich draft info: all 10 bans, both summoner spells, full 6 runes + 3 stat shards. */
+  richDraft?: RichDraftRecord
+  /** Additive rich per-frame combat/damage-split/ward-type/per-lane-structure state + final partial-minute snapshot. */
+  richFrames?: RichMatchFrames
 }
 
 export class ExportError extends Error {}
@@ -240,11 +287,22 @@ export function buildMatchRecord(
   })
 
   const frames: MatchRecord['frames'] = { minute: [], timestampMs: [], players: [], team: [], soul: [], v5: [] }
+  const richFrames: RichMatchFrames = {
+    playerFields: RICH_PLAYER_FIELDS,
+    players: [],
+    wardTypes: [],
+    laneStructures: [],
+    atakhan: [],
+    finalSnapshot: null,
+  }
   const kda = slots.map(() => ({ kills: 0, deaths: 0, assists: 0 }))
   let cursor = 0
-  for (const v5 of v5Frames) {
-    const frame = byMinute.get(v5.minute)!
-    const at = frame.timestamp
+
+  const extractSlotRowsAt = (
+    frame: TimelineV5Frame,
+    at: number,
+    v5Check: (typeof v5Frames)[number] | null,
+  ): { players: number[][]; richPlayers: number[][] } => {
     for (; cursor < events.length && events[cursor]!.timestamp <= at; cursor += 1) {
       const event = events[cursor]!
       if (event.type !== 'CHAMPION_KILL') continue
@@ -254,17 +312,42 @@ export function buildMatchRecord(
       if (victim >= 0) kda[victim]!.deaths += 1
       for (const id of event.assistingParticipantIds ?? []) if (slot(id) >= 0) kda[slot(id)]!.assists += 1
     }
-    const wards = slots.map(() => ({ placed: 0, killed: 0 }))
+    const wards = slots.map(() => ({
+      placed: 0, killed: 0,
+      controlPlaced: 0, controlKilled: 0,
+      stealthPlaced: 0, stealthKilled: 0,
+      blueTrinketPlaced: 0,
+    }))
     for (const event of events) {
       if (event.timestamp > at) break
       if (event.timestamp <= at - WARD_WINDOW_MS) continue
-      if (event.type === 'WARD_PLACED' && slot(event.creatorId) >= 0) wards[slot(event.creatorId)]!.placed += 1
-      if (event.type === 'WARD_KILL' && slot(event.killerId) >= 0) wards[slot(event.killerId)]!.killed += 1
+      const wardKind = classifyWardType(event.wardType)
+      if (event.type === 'WARD_PLACED' && slot(event.creatorId) >= 0) {
+        const target = wards[slot(event.creatorId)]!
+        target.placed += 1
+        if (wardKind === 'control') target.controlPlaced += 1
+        else if (wardKind === 'stealth' || wardKind === 'yellow_trinket') target.stealthPlaced += 1
+        else if (wardKind === 'blue_trinket') target.blueTrinketPlaced += 1
+      }
+      if (event.type === 'WARD_KILL' && slot(event.killerId) >= 0) {
+        const target = wards[slot(event.killerId)]!
+        target.killed += 1
+        if (wardKind === 'control') target.controlKilled += 1
+        else if (wardKind === 'stealth' || wardKind === 'yellow_trinket') target.stealthKilled += 1
+      }
     }
-    const players = slots.map(({ participant }, index) => {
+    const players: number[][] = []
+    const richPlayers: number[][] = []
+    slots.forEach(({ participant }, index) => {
       const raw = (frame.participantFrames?.[String(participant.participantId)] ?? {}) as unknown as Record<string, unknown> & {
         position?: { x?: number; y?: number }
-        damageStats?: { totalDamageDoneToChampions?: number; totalDamageTaken?: number }
+        damageStats?: {
+          totalDamageDoneToChampions?: number
+          physicalDamageDoneToChampions?: number
+          magicDamageDoneToChampions?: number
+          trueDamageDoneToChampions?: number
+          totalDamageTaken?: number
+        }
         championStats?: Record<string, number | undefined>
       }
       const stats = raw.championStats ?? {}
@@ -283,15 +366,62 @@ export function buildMatchRecord(
         dead: respawnMs > 0 ? 1 : 0, respawnMs,
         wardsPlaced: wards[index]!.placed, wardsKilled: wards[index]!.killed,
       }
-      PER_PLAYER_FIELDS.forEach((field, offset) => {
-        const expected = v5.perPlayer[index * PER_PLAYER_FIELDS.length + offset]
-        if (values[field] !== expected) {
-          throw new ExportError(`${matchId} minute ${v5.minute} slot ${index}: ${field} is ${values[field]}, v5 has ${expected}`)
-        }
-      })
+      if (v5Check) {
+        PER_PLAYER_FIELDS.forEach((field, offset) => {
+          const expected = v5Check.perPlayer[index * PER_PLAYER_FIELDS.length + offset]
+          if (values[field] !== expected) {
+            throw new ExportError(`${matchId} minute ${v5Check.minute} slot ${index}: ${field} is ${values[field]}, v5 has ${expected}`)
+          }
+        })
+      }
       const bag = bagAt(replays[index] ?? null, at, items)
-      return [...PLAYER_FIELDS.map((field) => values[field]), ...Array.from({ length: ITEM_SLOTS }, (_, position) => bag[position] ?? 0)]
+      players.push([...PLAYER_FIELDS.map((field) => values[field]), ...Array.from({ length: ITEM_SLOTS }, (_, position) => bag[position] ?? 0)])
+      const richValues: Record<(typeof RICH_PLAYER_FIELDS)[number], number> = {
+        physicalDamageToChamps: num(raw.damageStats?.physicalDamageDoneToChampions),
+        magicDamageToChamps: num(raw.damageStats?.magicDamageDoneToChampions),
+        trueDamageToChamps: num(raw.damageStats?.trueDamageDoneToChampions),
+        attackSpeed: num(stats.attackSpeed),
+        crit: num(stats.crit ?? stats.critChance),
+        armorPen: num(stats.armorPen),
+        armorPenPercent: num(stats.armorPenPercent) + num(stats.bonusArmorPenPercent),
+        magicPen: num(stats.magicPen),
+        magicPenPercent: num(stats.magicPenPercent) + num(stats.bonusMagicPenPercent),
+        lifesteal: num(stats.lifesteal),
+        omnivamp: num(stats.omnivamp),
+        movementSpeed: num(stats.movementSpeed),
+        power: num(stats.power),
+        powerMax: num(stats.powerMax),
+        controlWardsPlaced: wards[index]!.controlPlaced,
+        controlWardsKilled: wards[index]!.controlKilled,
+        stealthWardsPlaced: wards[index]!.stealthPlaced,
+        stealthWardsKilled: wards[index]!.stealthKilled,
+        blueTrinketPlaced: wards[index]!.blueTrinketPlaced,
+      }
+      richPlayers.push(RICH_PLAYER_FIELDS.map((field) => richValues[field]))
     })
+    return { players, richPlayers }
+  }
+
+  const atakhanAt = (at: number): [number, number] => {
+    let blue = 0
+    let red = 0
+    for (const event of events) {
+      if (event.timestamp > at) break
+      if (event.type !== 'ELITE_MONSTER_KILL') continue
+      if (event.monsterType !== 'ATAKHAN' && event.monsterSubType !== 'ATAKHAN') continue
+      const team = event.killerTeamId === BLUE_TEAM || event.killerTeamId === RED_TEAM
+        ? event.killerTeamId
+        : teamOf.get(event.killerId ?? 0)
+      if (team === BLUE_TEAM) blue += 1
+      else if (team === RED_TEAM) red += 1
+    }
+    return [blue, red]
+  }
+
+  for (const v5 of v5Frames) {
+    const frame = byMinute.get(v5.minute)!
+    const at = frame.timestamp
+    const { players, richPlayers } = extractSlotRowsAt(frame, at, v5)
     const value = (name: string) => num((v5 as unknown as Record<string, unknown>)[name])
     frames.minute.push(v5.minute)
     frames.timestampMs.push(at)
@@ -299,6 +429,36 @@ export function buildMatchRecord(
     frames.team.push(['Blue', 'Red'].map((suffix) => TEAM_FIELDS.map((field) => value(field + suffix))))
     frames.soul.push(SOUL_FIELDS.map((field) => value(field)))
     frames.v5.push(vectorizeMinuteStateFrame(v5))
+    richFrames.players.push(richPlayers)
+    richFrames.wardTypes.push(extractWardTypeCounts(events, at, WARD_WINDOW_MS, teamOf))
+    richFrames.laneStructures.push(extractPerLaneStructures(events, at))
+    richFrames.atakhan.push(atakhanAt(at))
+  }
+
+  const terminalFrame = timelineFrames[timelineFrames.length - 1]
+  if (terminalFrame) {
+    const terminalAt = terminalFrame.timestamp
+    const { players, richPlayers } = extractSlotRowsAt(terminalFrame, terminalAt, null)
+    richFrames.finalSnapshot = {
+      timestampMs: terminalAt,
+      minuteFloat: terminalAt / MINUTE_MS,
+      players,
+      richPlayers,
+      wardTypes: extractWardTypeCounts(events, terminalAt, WARD_WINDOW_MS, teamOf),
+      laneStructures: extractPerLaneStructures(events, terminalAt),
+      atakhan: atakhanAt(terminalAt),
+    }
+  }
+
+  const richDraftInfo = extractRichDraft(match)
+  const richDraft: RichDraftRecord = {
+    bans: richDraftInfo.bans,
+    slots: slots.map(({ participant }) => ({
+      participantId: participant.participantId,
+      championId: num(participant.championId),
+      spells: [num(participant.summoner1Id), num(participant.summoner2Id)],
+      runes: extractParticipantRunes(participant as MatchV5Participant),
+    })),
   }
 
   const positionOf = (event: RawEvent) => [Math.round(num(event.position?.x)), Math.round(num(event.position?.y))] as const
@@ -372,6 +532,8 @@ export function buildMatchRecord(
     inventoryAmbiguous: replays.map((replay) => (replay === null || replay.ambiguities.some((row) => !SUPPORT_QUEST_ITEM_IDS.has(row.itemId ?? 0)) ? 1 : 0)),
     frames,
     events: rows,
+    richDraft,
+    richFrames,
   }
 }
 
