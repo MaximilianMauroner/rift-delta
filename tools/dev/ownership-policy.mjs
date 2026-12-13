@@ -41,6 +41,16 @@ const domainDefinitions = {
       'validation.ts': {},
     },
   },
+  coach: {
+    dependencies: ['champions'],
+    entries: {
+      'catalog.ts': { browserRuntime: true },
+      'client.ts': { browserRuntime: true },
+      'draftPreview.ts': { browserRuntime: true },
+      'reviewPreview.ts': { browserRuntime: true },
+      'types.ts': { browserRuntime: true },
+    },
+  },
   dps: {
     entries: {
       'observed-items.ts': { browserRuntime: true },
