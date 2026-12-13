@@ -1,0 +1,323 @@
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+from time import perf_counter
+
+import numpy as np
+import pytest
+from rift_ml.choices.build_paths import BuildPathObservation, compare_paths
+from rift_ml.choices.estimator import estimate, grouped_folds, variance_component
+from rift_ml.choices.extract import Decision, extract, replay_before
+from rift_ml.choices.runes import matchup_prior, page
+from rift_ml.choices.serve import ChoiceModel, fit_choices, tier
+from rift_ml.choices.validation import (
+    hidden_champion_ll,
+    lead_balance,
+    random_item_placebo,
+    survivorship_null,
+)
+from rift_ml.contracts.manifest import verify_manifest
+from rift_ml.contracts.metrics import assert_placebo_centered
+from scipy.special import expit
+
+
+def test_replay_strict_boundary_and_undo():
+    frame = {
+        "timestamp_ms": 60000,
+        "current_gold": [500] * 10,
+        "total_gold": [1200] * 10,
+        "items": [[1, 2, 0, 0, 0, 0]] * 10,
+    }
+
+    def event(t, kind, delta=None, item=None, **extra):
+        return dict(
+            timestamp_ms=t,
+            event_type=kind,
+            participant_id=1,
+            gold_delta=delta,
+            item_id=item,
+            **extra,
+        )
+
+    events = [
+        event(60000, "CHAMPION_KILL", 300),
+        event(61000, "ITEM_DESTROYED", item=1),
+        event(61000, "ITEM_PURCHASED", -200, 3),
+        event(62000, "ITEM_UNDO", 200, before_id=3, after_id=0),
+        event(64000, "TURRET_PLATE_DESTROYED", 125),
+        event(65000, "ELITE_MONSTER_KILL", 25),
+        event(65999, "CHAMPION_KILL", 300),
+        event(66000, "CHAMPION_KILL", 900),
+        event(66000, "ITEM_PURCHASED", -950, 5),
+        event(67000, "ITEM_SOLD", 500, 5),
+    ]
+    before = replay_before(frame, events, 66000, 0, {})
+    assert before == replay_before(frame, events[:-3], 66000, 0, {})
+    assert before["available_gold"] == 950 and not before["gold_exact"]
+    assert before["inventory"] == (2, 1)
+    assert (before["kills"], before["plates"], before["monsters"]) == (1, 1, 1)
+    assert replay_before(frame, events, 60001, 0, {})["gold_exact"]
+
+
+def test_exact_influence_against_refitting_case_weights():
+    rng = np.random.default_rng(42)
+    n = 100
+    matches, players = np.arange(n) // 2, np.arange(n) % 17
+    t, y = rng.integers(2, size=(2, n))
+    folds = grouped_folds(matches)
+    assert all(len(set(matches[folds != f])) == 40 for f in range(5))
+    assert np.array_equal(folds[::2], folds[1::2])
+    fit = estimate(np.zeros((n, 0)), t, y, matches, players)
+
+    def refit(weights):
+        p, m0, m1 = np.zeros((3, n))
+        for f in range(5):
+            train = folds != f
+            p[~train] = np.average(t[train], weights=weights[train])
+            for a, m in enumerate((m0, m1)):
+                ix = train & (t == a)
+                m[~train] = np.average(y[ix], weights=weights[ix])
+        h = p * (1 - p)
+        score = h * (m1 - m0) + t * (1 - p) * (y - m1) - (1 - t) * p * (y - m0)
+        return weights @ score / (weights @ h)
+
+    phi = np.array([(refit(1 + w) - refit(1 - w)) / 2e-5 for w in 1e-5 * np.eye(n)])
+    np.testing.assert_allclose(fit.phi, phi, atol=1e-9)
+
+    def meat(keys):
+        sums = [phi[keys == k].sum() for k in set(keys)]
+        return np.dot(sums, sums) * len(sums) / (len(sums) - 1)
+
+    assert fit.se == pytest.approx(
+        np.sqrt(meat(matches) + meat(players) - meat(matches * 100 + players))
+    )
+
+
+def test_offset_effect_and_placebo():
+    rng = np.random.default_rng(19)
+    n = 6000
+    x = rng.normal(size=(n, 2))
+    t = rng.random(n) < expit(x[:, 0])
+    z = x[:, 0] + x[:, 1] / 2
+    win = rng.random(n) < expit(z + t * 0.6)
+    matches, players = np.arange(n) // 3, np.arange(n) % 321
+    fit = estimate(x, t, win, matches, players, z)
+    h = expit(x[:, 0]) * expit(-x[:, 0])
+    assert fit.delta == pytest.approx(
+        np.average(expit(z + 0.6) - expit(z), weights=h), abs=0.035
+    )
+    assert 0 < fit.se < 0.03
+    balance = lead_balance(x[:, 0], t.astype(float), fit.propensity)
+    assert abs(balance["adjusted"]) < 0.05 < abs(balance["raw"])
+    effects = random_item_placebo(x, t, win, matches, players, z, draws=32)
+    assert_placebo_centered(effects, atol=0.006)
+    assert variance_component([0.02, 0.02], [0.01, 0.01]) == 0
+    assert variance_component([-0.5, 0.5], [0.01, 0.01]) > 0
+
+
+def test_truncated_paths_and_prefix():
+    null = survivorship_null()
+    assert (
+        abs(null.delta) < 0.035 and null.max_weight <= 10 and min(null.retained) > 2000
+    )
+    rng = np.random.default_rng(20)
+    rows = []
+    for i in range(4000):
+        arm = i % 2 + 1
+        items = (9, arm) if i % 5 == 0 else (9, arm, 4)
+        rows.append(
+            BuildPathObservation(
+                str(i),
+                str(i // 2),
+                items,
+                int(rng.random() < (0.7 if arm == 1 else 0.4)),
+                (0, 0, 0),
+            )
+        )
+    effect = compare_paths(rows, (9, 1, 4), (9, 2, 4))
+    assert effect.delta == pytest.approx(0.3, abs=0.04) and effect.fork == 1
+    assert effect.retained == (2000, 2000)
+    prefix = compare_paths(rows, (9,), (9, 1))
+    assert prefix.delta == pytest.approx(-0.15, abs=0.03)
+    assert prefix.retained == (4000, 2000)
+
+
+def test_runes_and_support():
+    runes = [8005, 9101, 9104, 8014, 8224, 8210]
+    assert len(page(runes, [5008, 5008, 5001])) == 9
+    for bad in ([5008, 5008, 5005], [5008]):
+        with pytest.raises(ValueError):
+            page(runes, bad)
+    with pytest.raises(ValueError):
+        page(runes[:5] + [8226], [5008, 5008, 5001])
+    cells = {(1, "TOP", 2): (0.01, 0.01), (3, "TOP", 4): (0.05, 0.01)}
+    key = 1, "TOP", 4
+    before = matchup_prior(cells, *key)
+    cells[key] = (0.99, 0.00001)
+    assert matchup_prior(cells, *key) == before
+    assert before[0] == pytest.approx(0.03)
+    assert tier(0.00001, 0.05, 500, 0.5, 0.9, 0.03) == "Descriptive"
+    assert tier(0.05, 0.01, 200, 0.5, 0.7, 0.08) == "Strong"
+    assert tier(0.05, 0.01, 50, 0.5, 0.7, 0.14) == "Lean"
+    assert tier(0.05, 0.01, 0, 0, 0, 0, 100) == "Transferred"
+
+
+def test_smoke(tmp_path):
+    root = (
+        Path(
+            subprocess.check_output(
+                ["git", "rev-parse", "--git-common-dir"], text=True
+            ).strip()
+        )
+        .resolve()
+        .parent
+    )
+    lake = root / ".agents/artifacts/ml-lake-smoke"
+    if not lake.exists():
+        pytest.skip("Retained smoke lake unavailable")
+    rows, kits = extract(lake, root / "data/raw/ddragon")
+    assert {r.kind for r in rows} == {
+        "start",
+        "spells",
+        "runes",
+        "shop",
+        "boot",
+        "legendary",
+        "component",
+    }
+    assert any(not r.action and r.gold_exact for r in rows if r.kind == "shop")
+    data = [r for r in rows if r.kind == "legendary"]
+    report = hidden_champion_ll(data, kits)
+    assert report == hidden_champion_ll(
+        [replace(r, available_gold=-1, ts=1) for r in data], kits
+    )
+    assert np.isfinite(report["hiddenLogLoss"])
+    model = fit_choices(rows, kits)
+    model.export(tmp_path)
+    assert set(verify_manifest(tmp_path, "c3_choices")["sha256"]) == {
+        "cells.json",
+        "weights.npz",
+    }
+    restored = ChoiceModel.load(tmp_path)
+    row = data[0]
+    args = row.patch, row.champion, row.role, row.kind, row.slot
+    assert restored.recommend(*args) == model.recommend(*args)
+    t = perf_counter()
+    for r in data[:100]:
+        result = restored.recommend(
+            r.patch, r.champion, r.role, r.kind, r.slot, ahead=r.ahead or None
+        )
+        assert result["mostPlayed"]
+    ms = (perf_counter() - t) * 10
+    print(report, ms)
+    assert result["mostPlayed"] and ms < 5
+
+
+def test_dynamic_transfer_and_analogs():
+    key = "16.20/TOP/boot/1"
+    info = {str(i): [[i] * 6, [1, 0, 0]] for i in range(1, 5)}
+    model = ChoiceModel(
+        {
+            "16.20": info,
+            key: {
+                "cells": {},
+                "ref": 0,
+                "options": [[1], [2]],
+                "popularity": 0.7,
+                "models": {
+                    "1": {
+                        "key": "fit",
+                        "support": [100, 90],
+                        "mean": [0] * 12,
+                        "tau": 0,
+                    }
+                },
+                "donors": [{}, {"2": 30, "3": 30, "4": 30}],
+            },
+        },
+        {
+            key: np.array([[0] * 6, [1] * 6]),
+            "fit": np.zeros(114),
+            "fiti": np.array([42]),
+            "fitv": np.array([[0.01]]),
+        },
+    )
+    model.arrays["fit"][42] = 0.6
+    args = "16.20", 1, "TOP", "boot", 1
+    assert model.recommend(*args)["modelBest"] == [1]
+    result = model.recommend(*args, enemy=[2])
+    assert result["analogs"] == [2, 3, 4] and result["changedChoices"][0][
+        "current"
+    ] == [2]
+    assert result["confidence"] == "Transferred" and result["directN"] == 0
+
+
+def test_path_model_best_keeps_truncated_games():
+    from rift_ml.choices.serve import path_rank
+
+    rng = np.random.default_rng(108)
+    rows = []
+    for i in range(1000):
+        arm = 1 if i % 5 < 3 else 2
+        win = int(rng.random() < (0.4 if arm == 1 else 0.7))
+        row = Decision(
+            str(i), str(i), 1, "TOP", 2, "16.20", win, "legendary", (arm,), 1, 100
+        )
+        rows.append(row)
+        if i % 4:
+            rows.append(replace(row, action=(3,), ts=200))
+    result = path_rank(rows)
+    assert result["mostPlayed"] == [1, 3] and result["modelBest"] == [2, 3]
+    assert result["directN"] == pytest.approx(400, rel=0.05)
+
+
+def test_wave_inputs(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from rift_ml.choices.transfer import Entities
+
+    common = subprocess.check_output(
+        ["git", "rev-parse", "--git-common-dir"], text=True
+    ).strip()
+    root = Path(common).resolve().parent
+    lake = root / ".agents/artifacts/ml-lake-smoke"
+    if not lake.exists():
+        pytest.skip("Retained smoke lake unavailable")
+    mid = next(pq.ParquetFile(lake / "matches.parquet").iter_batches(1)).to_pylist()[0][
+        "match_id"
+    ]
+    for name in ("matches", "events", "frames", "history"):
+        table = pq.read_table(
+            lake / f"{name}.parquet", filters=[("match_id", "=", mid)]
+        )
+        pq.write_table(table, tmp_path / f"{name}.parquet")
+    oof = tmp_path / "oof_c2.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "match_id": [mid, mid],
+                "frame_idx": [0, 1],
+                "with_history": [0.6, 0.6],
+                "probability": [0.3, 0.8],
+            }
+        ),
+        oof,
+    )
+    rows, kits = extract(tmp_path, root / "data/raw/ddragon", oof)
+    pre = [r for r in rows if r.kind == "spells"]
+    assert expit(pre[0].z0) == pytest.approx(0.6)
+    assert expit(pre[-1].z0) == pytest.approx(0.4)
+    assert all(abs(r.z0) == pytest.approx(np.log(4)) for r in rows if r.ts > 120000)
+    patch, c = pre[0].patch, pre[0].champion
+    path = tmp_path / "embeddings.npz"
+    np.savez(
+        path,
+        patches=[patch],
+        champions_ids=[c],
+        champions=np.ones((1, 1, 3)),
+        items_ids=[1001],
+        items=np.ones((1, 1, 3)),
+    )
+    assert not np.allclose(
+        Entities(kits, path).champion(patch, c), Entities(kits).champion(patch, c)
+    )
