@@ -496,7 +496,18 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
   )
 
   let simulation: MatchReviewResponse['simulation']
-  if (body.change && isRecord(raw.simulation) && Array.isArray(raw.simulation.timeline)) {
+  const reqChange = body.change
+  if (reqChange && isRecord(raw.simulation) && Array.isArray(raw.simulation.timeline)) {
+    let resolvedChange = reqChange
+    if (reqChange.kind === 'item') {
+      const targetPlayer = players.find(p => p.playerId === reqChange.playerId)
+      const matchedPurchase = targetPlayer?.purchases
+        .filter(p => p.item === reqChange.item && Math.abs(p.second - reqChange.second) <= 3)
+        .sort((a, b) => Math.abs(a.second - reqChange.second) - Math.abs(b.second - reqChange.second))[0]
+      if (matchedPurchase && matchedPurchase.second !== reqChange.second) {
+        resolvedChange = { ...reqChange, second: matchedPurchase.second }
+      }
+    }
     const simBySecond = new Map<number, number>()
     for (const pt of raw.simulation.timeline) {
       if (!isRecord(pt) || typeof pt.minute !== 'number') continue
@@ -506,11 +517,11 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
     }
     const simCurve = timelineCurve.map(pt => ({
       second: pt.second,
-      blueProb: pt.second < body.change!.second ? pt.blueProb : (simBySecond.get(pt.second) ?? pt.blueProb),
+      blueProb: pt.second < resolvedChange.second ? pt.blueProb : (simBySecond.get(pt.second) ?? pt.blueProb),
     }))
     simulation = {
       label: 'Simulation',
-      change: body.change,
+      change: resolvedChange,
       timelineCurve: simCurve,
     }
   }
@@ -596,7 +607,22 @@ export function coachClient(request: (url: string, init: RequestInit) => Promise
         raw => mapServerReviewResponse(raw, body),
         signal,
       )
-      if (JSON.stringify(result.data.simulation?.change) !== JSON.stringify(body.change)) {
+      const actualChange = result.data.simulation?.change
+      const requestedChange = body.change
+      const matchesRequested = requestedChange === undefined
+        ? actualChange === undefined
+        : actualChange !== undefined
+          && actualChange.kind === requestedChange.kind
+          && actualChange.playerId === requestedChange.playerId
+          && (requestedChange.kind === 'champion'
+            ? actualChange.kind === 'champion'
+              && actualChange.championId === requestedChange.championId
+              && actualChange.second === requestedChange.second
+            : actualChange.kind === 'item'
+              && actualChange.item === requestedChange.item
+              && actualChange.replacement === requestedChange.replacement
+              && Math.abs(actualChange.second - requestedChange.second) <= 3)
+      if (!matchesRequested) {
         throw new Error('The simulation does not match the requested change.')
       }
       return result

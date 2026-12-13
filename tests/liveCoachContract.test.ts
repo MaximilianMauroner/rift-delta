@@ -181,19 +181,22 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
   assert.ok(itemSim.timelineCurve.every((pt, idx) => pt.second >= firstPurchase.second || pt.blueProb === parsedItemSim.timelineCurve[idx]!.blueProb))
   assert.ok(itemSim.timelineCurve.some((pt, idx) => pt.second >= firstPurchase.second && pt.blueProb !== parsedItemSim.timelineCurve[idx]!.blueProb))
 
-  // Even a caller rounding 179800 ms to 180s (minute 3.0) succeeds without HTTP 400
-  const roundedResp = await fetch(base + '/api/coach/review/match', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      matchId: 'KR_123',
-      whatIf: { participantId: 1, itemId: 3075, from: 3047, minute: 3.0 },
-    }),
+  // Even a caller passing rounded 180s for the 179800 ms purchase succeeds through full client + strict Zod validation
+  const roundedClientRes = await client.review({
+    lookup: 'KR_123',
+    change: {
+      kind: 'item',
+      playerId: parsedReview.players[0]!.playerId,
+      second: 180,
+      item: firstPurchase.item,
+      replacement: 'Thornmail',
+    },
   })
-  assert.equal(roundedResp.status, 200)
-  const roundedJson = await roundedResp.json() as { isSimulation?: boolean; simulation?: { isSimulation?: boolean } }
-  assert.equal(roundedJson.isSimulation, true)
-  assert.equal(roundedJson.simulation?.isSimulation, true)
+  assert.equal(roundedClientRes.source, 'Live model')
+  const parsedRounded = matchReviewSchema.parse(roundedClientRes.data)
+  const roundedSim = simulationSchema.parse(parsedRounded.simulation)
+  assert.equal(roundedSim.label, 'Simulation')
+  assert.equal(roundedSim.change.second, 179)
 
   // 3. POST /api/coach/builds/evaluate -> readRecommendations contract
   const buildBody = buildRequest(
