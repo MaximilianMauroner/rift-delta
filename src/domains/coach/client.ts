@@ -1,9 +1,10 @@
+import { itemNames } from './items.ts'
 import type { z } from 'zod'
 import { ROLES, type Role } from '../champions/types.ts'
 import { previewDraft } from './draftPreview.ts'
 import { previewReview } from './reviewPreview.ts'
 import {
-  draftBoardSchema, draftRecommendationSchema, matchRequestSchema, matchReviewSchema, pillars,
+  analogsSchema, draftBoardSchema, draftRecommendationSchema, matchRequestSchema, matchReviewSchema, pillars,
   type CounterfactualRequest, type DraftBoardState, type DraftRecommendationResponse,
   type MatchReviewRequest, type MatchReviewResponse,
 } from './types.ts'
@@ -16,35 +17,6 @@ export interface CoachResult<T> {
 const DRAFT_ORDER = ['blue', 'red', 'red', 'blue', 'blue', 'red', 'red', 'blue', 'blue', 'red'] as const
 const DEFAULT_PATCH = '16.24'
 
-const ITEM_NAMES: Record<number, string> = {
-  3006: "Berserker's Greaves",
-  3020: "Sorcerer's Shoes",
-  3031: 'Infinity Edge',
-  3036: "Lord Dominik's Regards",
-  3047: 'Plated Steelcaps',
-  3050: "Zeke's Convergence",
-  3053: "Sterak's Gage",
-  3065: 'Spirit Visage',
-  3068: 'Sunfire Aegis',
-  3071: 'Black Cleaver',
-  3072: 'Bloodthirster',
-  3075: 'Thornmail',
-  3078: 'Trinity Force',
-  3089: "Rabadon's Deathcap",
-  3107: 'Redemption',
-  3109: "Knight's Vow",
-  3111: "Mercury's Treads",
-  3158: 'Ionian Boots of Lucidity',
-  3190: 'Locket of the Iron Solari',
-  3504: 'Ardent Censer',
-  4645: 'Shadowflame',
-  4646: 'Stormsurge',
-  6333: "Death's Dance",
-  6617: 'Moonstone Renewer',
-  6653: "Liandry's Torment",
-  6655: "Luden's Companion",
-  6672: 'Kraken Slayer',
-}
 const RUNE_NAMES: Record<number, string> = {
   8005: 'Press the Attack', 8009: 'Presence of Mind', 8010: 'Conqueror', 8014: 'Coup de Grace',
   8210: 'Transcendence', 8214: 'Summon Aery', 8226: 'Manaflow Band', 8233: 'Absolute Focus',
@@ -62,7 +34,7 @@ function setupLabel(value: string, names: Record<number, string>, category: stri
   return /^\d+$/.test(value) ? names[Number(value)] ?? category + ' #' + value : shortText(value, category)
 }
 
-const ITEM_IDS_BY_NAME = new Map(Object.entries(ITEM_NAMES).map(([id, label]) => [label.toLowerCase(), Number(id)]))
+const ITEM_IDS_BY_NAME = new Map(Object.entries(itemNames).map(([id, label]) => [label.toLowerCase(), Number(id)]))
 
 const ROLE_ALIASES: Record<string, Role> = {
   TOP: 'TOP', JUNGLE: 'JUNGLE', JG: 'JUNGLE', MIDDLE: 'MIDDLE', MID: 'MIDDLE',
@@ -91,7 +63,7 @@ function toConfidence(games: number): 'Low' | 'Medium' | 'High' {
 }
 
 function itemLabel(itemId: number): string {
-  return ITEM_NAMES[itemId] ?? `Item #${itemId}`
+  return itemNames[itemId] ?? `Item #${itemId}`
 }
 
 function resolveItemId(item: string): number | null {
@@ -225,6 +197,7 @@ function mapServerDraftResponse(raw: unknown, board: DraftBoardState): unknown {
     const score = rawScore >= 0 && rawScore <= 1 ? clamp(rawScore * 100, 0, 100, 50) : clamp(rawScore, 0, 100, 50)
     ranking.push({
       championId,
+      loadoutAnalogs: analogsSchema.optional().parse(entry.loadoutAnalogs),
       score: Math.round(score * 100) / 100,
       synergy: Math.round(clamp(drivers.synergy, -100, 100, 0) * 100) / 100,
       counter: Math.round(clamp(drivers.counter, -100, 100, 0) * 100) / 100,
@@ -274,8 +247,8 @@ function mapServerDraftResponse(raw: unknown, board: DraftBoardState): unknown {
   const swapObj = isRecord(raw.pickOrderSwap) ? raw.pickOrderSwap : null
   const swapSlot = swapObj && typeof swapObj.teammateSlot === 'number' ? swapObj.teammateSlot : null
   const swapEv = swapObj && typeof swapObj.evDelta === 'number' ? swapObj.evDelta : 0
-  const swap = !locked && swapSlot !== null && Number.isInteger(swapSlot) && swapSlot >= 1 && swapSlot <= 5 && swapEv > 0
-    ? { slot: swapSlot, deltaPp: clamp(swapEv, -100, 100, 0) }
+  const swap = !locked && swapSlot !== null && Number.isInteger(swapSlot) && swapSlot >= 1 && swapSlot <= 5
+    ? { slot: swapSlot, deltaPp: clamp(swapEv, -100, 100, 0), recommended: swapEv > 0, isSimulatedOrder: swapObj?.isSimulatedOrder === true }
     : null
 
   let postLock: DraftRecommendationResponse['postLock'] = null
@@ -299,7 +272,7 @@ function mapServerDraftResponse(raw: unknown, board: DraftBoardState): unknown {
           ...(Array.isArray(build.starting) ? build.starting : []),
           ...(build.boots ? [build.boots] : []),
           ...(Array.isArray(build.core) ? build.core : []),
-        ].map(item => setupLabel(String(item), ITEM_NAMES, 'Item'))
+        ].map(item => setupLabel(String(item), itemNames, 'Item'))
       : []
     const previewChanges = isRecord(raw.postLockPreview) && Array.isArray(raw.postLockPreview.changedChoices)
       ? raw.postLockPreview.changedChoices : []
@@ -324,6 +297,9 @@ function mapServerDraftResponse(raw: unknown, board: DraftBoardState): unknown {
   const scope = modelScope(model, model.patch, 'draft')
   return {
     scope,
+    roleInference: raw.roleInference,
+    personalization: raw.personalization,
+    loadoutAnalogs: raw.loadoutAnalogs,
     bestOverallBan: mapBan(raw.bestOverallBan),
     bestLaneBan: mapBan(raw.bestLaneBan),
     bestPoolPick,
@@ -530,12 +506,13 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
   const convObj = isRecord(raw.conversion) ? raw.conversion : {}
   const goldLead = isRecord(convObj.goldLead) ? convObj.goldLead : {}
   const duoKill = isRecord(convObj.duoKill) ? convObj.duoKill : {}
-  const leads = toCount(goldLead.opportunities)
-  const objectives = Math.min(leads, toCount(goldLead.converted))
-  const duoKills = toCount(duoKill.duoKills)
+  const leads = toCount(convObj.leads ?? goldLead.opportunities)
+  const objectives = Math.min(leads, toCount(convObj.objectives ?? goldLead.converted))
+  const duoKills = toCount(convObj.duoKills ?? duoKill.duoKills)
+  const gain = convObj.followUpGold ?? duoKill.followUpGold
   const followUpGold = duoKills === 0
     ? null
-    : (typeof duoKill.followUpGold === 'number' && Number.isFinite(duoKill.followUpGold) ? duoKill.followUpGold : 0)
+    : (typeof gain === 'number' && Number.isFinite(gain) ? gain : null)
 
   const matchMeta = isRecord(raw.match) ? raw.match : {}
   const modelMeta = isRecord(raw.model) ? raw.model : {}
@@ -582,7 +559,7 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
     players,
     sharedTeamImpact,
     decisiveMoments,
-    conversion: { leads, objectives, duoKills, followUpGold },
+    conversion: { leads, objectives, duoKills, followUpGold, bySide: convObj.bySide },
     ...(simulation ? { simulation } : {}),
   }
 }

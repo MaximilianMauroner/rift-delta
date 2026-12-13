@@ -80,6 +80,7 @@ function modelApiPlugin(): Plugin {
         }
         const privateAuth = isPrivateAuthRequired(server.config.mode, server.config.isProduction)
         if (privateAuth && (url.pathname.startsWith('/api/coach/')
+          || url.pathname === '/api/pro/draft/grade'
           || url.pathname.startsWith('/api/champion-setup/'))) {
           if (!await requestHasSession(request)) {
             response.writeHead(401, { 'content-type': 'application/json', 'cache-control': 'private, no-store' })

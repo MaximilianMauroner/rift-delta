@@ -77,7 +77,7 @@ export function BuildPlanner({ selection, result, index }: {
   const setup = result?.setup
   const personalMatches = coachMatches(activeHistory())
   const neutral = JSON.stringify({ ...buildRequest(selection, emptyContext, {}), personalMatches })
-  const body = JSON.stringify({ ...buildRequest(selection, context, pins), personalMatches })
+  const body = JSON.stringify({ ...buildRequest(selection, context, pins, result?.catalog), personalMatches })
   const baseline = useResource(useCallback((signal: AbortSignal) => evaluateBuilds(neutral, signal), [neutral]), 'No baseline')
   const load = useCallback((signal: AbortSignal) => evaluateBuilds(body, signal), [body])
   const contextual = useResource(body === neutral ? undefined : load, 'No model estimates')
@@ -105,8 +105,8 @@ export function BuildPlanner({ selection, result, index }: {
           const base = publishedPick ?? defaults.find(row => row.slot === slot) ?? retained.find(row => row.slot === slot)
           const names = options.map(option => option.name)
           const popular = common?.name ?? model?.mostPlayed ?? base?.mostPlayed
-          const local = (!model || model.confidence === 'Descriptive') && localAlternative(slot, names, threat)
-          const pick = local || (model?.confidence === 'Descriptive' && publishedPick ? publishedPick : model ?? base)
+          const local = !model && !base && localAlternative(slot, names, threat)
+          const pick = model ?? base ?? (local || undefined)
           const chosen = pins[slot] ?? pick?.option ?? popular
           const changed = !pins[slot] && chosen && chosen !== (base?.option ?? popular) && body !== neutral
           const choices = [...new Set([chosen, popular, pick?.option, ...names].filter((value): value is string => !!value))]

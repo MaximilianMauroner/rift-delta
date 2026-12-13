@@ -5,14 +5,16 @@ import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { Panel, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
-import { championName, champions } from '../../domains/coach/catalog'
-import { items, samples } from '../../domains/coach/reviewPreview'
+import { championName, champions, itemNames } from '../../domains/coach/catalog'
+import { samples } from '../../domains/coach/reviewPreview'
 import type { CounterfactualRequest, MatchReviewRequest, MatchReviewResponse } from '../../domains/coach/types'
 import { reviewMatchIdFromPath } from '../../shared/routes'
 import { CoachPage } from '../draft/CoachPage'
 import { client, useCoach } from '../draft/useCoach'
 import { Ratings } from './Ratings'
 import { Moments, Timeline } from './Timeline'
+
+const items = [...new Set(Object.values(itemNames))].sort()
 
 function Simulator({ review, simulate }: {
   review: MatchReviewResponse
@@ -76,8 +78,8 @@ export function ReviewRoute() {
       event.preventDefault()
       if (lookup.trim()) setQuery({ lookup: lookup.trim() })
     }}>
-      <label className="grow">Match ID or Riot ID
-        <Input value={lookup} maxLength={120} placeholder="EUW1_… or Name#tag" onChange={e => setLookup(e.target.value)} />
+      <label className="grow">Match ID
+        <Input value={lookup} maxLength={120} placeholder="EUW1_…" onChange={e => setLookup(e.target.value)} />
       </label>
       <Button type="submit" size="tab" disabled={!lookup.trim()}>Review match</Button>
       <label>Sample match

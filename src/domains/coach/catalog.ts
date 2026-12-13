@@ -1,3 +1,4 @@
+export { itemNames } from './items.ts'
 import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
 import { ROLES, type Role } from '../champions/types.ts'
 

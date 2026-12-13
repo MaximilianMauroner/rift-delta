@@ -35,9 +35,10 @@ const poolSchema = z.array(poolEntry).refine(rows => unique(rows.map(row => row.
 export const draftBoardSchema = z.strictObject({
   asOfMs: id.optional(), patch: name.optional(), rank: z.union([name, count]).optional(),
   personalMatches: z.array(z.strictObject({
+    matchId: name.optional(), teamId: z.union([z.literal(100), z.literal(200)]).optional(),
     championId: id, win: z.boolean(), gameCreation: count, gameEndTimestamp: count.optional(), role: role.optional(), patch: name.optional(),
     items: z.array(id).max(10).optional(), runes: z.array(id).max(9).optional(), summonerSpells: z.array(id).max(2).optional(),
-    opponentWinRate: probability.optional(), laneOpponent: name.optional(), performance: score.optional(),
+    pregameProb: probability.optional(), opponentWinRate: probability.optional(), laneOpponent: name.optional(), performance: score.optional(),
   })).max(2000).optional(),
   role, side, pickSlot: slot, pickOrder: z.array(slot).length(5).refine(unique),
   bans: z.array(id.nullable()).length(10),
@@ -49,10 +50,16 @@ export type DraftBoardState = z.infer<typeof draftBoardSchema>
 export type DraftPick = z.infer<typeof pick>
 export type Side = z.infer<typeof side>
 
+export const analogsSchema = z.array(z.looseObject({ championId: id, similarity: z.number(), name: name.optional() }))
+export const personalizationSchema = z.looseObject({
+  matchCount: count.optional(), excludedFutureMatches: count.optional(), consistency: score.nullable().optional(),
+  sparseHistory: z.boolean().optional(), applied: z.boolean().optional(),
+})
+const roleInference = z.array(z.looseObject({ probabilities: z.partialRecord(role, probability) }))
 const sample = { confidence: z.enum(['Low', 'Medium', 'High']), games: count }
 const ban = z.strictObject({ championId: id, threat: name, pickRate: probability, ...sample })
 const candidate = z.strictObject({
-  championId: id, score, synergy: points, counter: points, damageMix: points,
+  loadoutAnalogs: analogsSchema.optional(), championId: id, score, synergy: points, counter: points, damageMix: points,
   reason: name, blindCvarPp: points, ...sample,
 })
 const plan = z.strictObject({
@@ -61,9 +68,10 @@ const plan = z.strictObject({
   build: z.array(name).min(1), reason: name,
 })
 export const draftRecommendationSchema = z.strictObject({
+  personalization: personalizationSchema.optional(), roleInference: roleInference.optional(), loadoutAnalogs: analogsSchema.optional(),
   scope: name, bestOverallBan: ban.nullable(), bestLaneBan: ban.nullable(),
   bestPoolPick: id.nullable(), bestOverallPick: id.nullable(), sparseHistory: z.boolean(),
-  ranking: z.array(candidate), swap: z.strictObject({ slot, deltaPp: points }).nullable(),
+  ranking: z.array(candidate), swap: z.strictObject({ slot, deltaPp: points, recommended: z.boolean().optional(), isSimulatedOrder: z.boolean().optional() }).nullable(),
   postLock: plan.nullable(),
 }).refine(result => (result.ranking[0]?.championId ?? null) === result.bestOverallPick
   && unique(result.ranking.map(row => row.championId))
@@ -100,7 +108,9 @@ export const matchReviewSchema = z.strictObject({
   timelineCurve: curve, players: z.array(player).length(10),
   sharedTeamImpact: z.array(credit.extend({ side })),
   decisiveMoments: z.array(moment).length(3),
+  ledger: z.strictObject({ individual: z.number(), shared: z.number(), unexplained: z.number() }).optional(),
   conversion: z.strictObject({
+    bySide: z.record(side, z.strictObject({ leads: count, objectives: count })).optional(),
     leads: count, objectives: count, duoKills: count, followUpGold: z.number().nullable(),
   }).refine(c => c.objectives <= c.leads && (c.duoKills === 0) === (c.followUpGold === null)),
   simulation: simulationSchema.optional(),

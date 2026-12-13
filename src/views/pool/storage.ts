@@ -83,7 +83,7 @@ export function saveChampionPool(key: string, pool: ChampionPool) {
   }
 }
 
-export function activeHistory(history = import.meta.env?.DEV ? readHistory() : undefined) {
+export function activeHistory(history = readHistory()) {
   const draft = readDraft()
   if (history && draft && (draft.riotId !== formatRiotId(history.account)
     || (draft.platform && draft.platform !== history.account.platform)
@@ -99,7 +99,7 @@ export function coachMatches(history?: PersonalHistory) {
     const opponent = self.role && match.participants.find(p => p.teamId !== self.teamId && p.role === self.role)
     const gameCreation = Date.parse(match.startedAt)
     return [{
-      championId: self.championId, win: self.won, role: self.role ?? undefined, patch: match.patch,
+      matchId: match.matchId, teamId: self.teamId, championId: self.championId, win: self.won, role: self.role ?? undefined, patch: match.patch,
       laneOpponent: opponent ? String(opponent.championId) : undefined,
       gameCreation, gameEndTimestamp: gameCreation + Math.round(1000 * match.durationSeconds),
     }]
