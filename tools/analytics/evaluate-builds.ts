@@ -54,8 +54,12 @@ const SLOT_INDEX: Record<string, number> = {
   fifth: 5,
   sixth: 6,
 };
-const PAIRWISE_ARM_EXCLUSIONS: Record<Exclude<TreatmentArm, "A" | "B">, string> = {
+export type ExtendedTreatmentArm = TreatmentArm | "component";
+export const MULTI_ARM_LABELS = ["A", "B", "waited", "component", "other"] as const;
+export type MultiArmLabel = (typeof MULTI_ARM_LABELS)[number];
+const PAIRWISE_ARM_EXCLUSIONS: Record<Exclude<ExtendedTreatmentArm, "A" | "B">, string> = {
   waited: "waited_not_in_pairwise_arm",
+  component: "component_not_in_pairwise_arm",
   other: "chose_other_not_in_pairwise_arm",
   unassigned: "unassigned_not_in_pairwise_arm",
 };
@@ -99,8 +103,9 @@ export interface DecisionCheckpointInput {
   exclusionReasons?: string[];
   futureTruncationPassed?: boolean;
   lobbyRankCoverage?: number;
-  treatmentArm?: TreatmentArm;
+  treatmentArm?: ExtendedTreatmentArm;
   teamId?: number;
+  participantId?: number;
 }
 
 export interface MinuteParityPointInput {
@@ -154,6 +159,27 @@ export interface EvaluateBuildOptions extends AtoOptions {
   patch?: string;
   evaluationSample?: "test" | "pooled-in-patch";
   pooledInPatchEvaluation?: boolean;
+  comparisonMode?: "pairwise" | "multi-arm";
+  compareAgainstArm?: "A" | "waited" | "component";
+}
+
+export interface MultiArmEstimate {
+  arm: MultiArmLabel;
+  n: number;
+  effectiveN: number;
+  rawWinRate: number;
+  adjustedWinRate: number;
+  deltaVsReference: number;
+  se: number;
+  ci90: [number, number];
+  ci95: [number, number];
+}
+
+export interface MultiArmComparisonSummary {
+  referenceArm: MultiArmLabel;
+  retainedArms: MultiArmLabel[];
+  nRetained: number;
+  arms: MultiArmEstimate[];
 }
 
 export interface PublishBuildEvidenceOptions extends EvaluateBuildOptions {
@@ -250,6 +276,7 @@ export interface BuildEvidenceArtifact {
   nonCausalDisclaimer: typeof NON_CAUSAL_DISCLAIMER;
   survivalScaling: SurvivalScalingPoint[];
   provenance: BuildEvidenceProvenance;
+  multiArmSummary?: MultiArmComparisonSummary;
 }
 
 export interface BuildEvidenceBundle {
@@ -290,11 +317,28 @@ export function evaluateBuildFork(
   const exclusionThreshold = options.stratumExclusionThreshold ?? 0.25;
   const ncoTolerance = options.ncoTolerance ?? DEFAULT_NCO_TOLERANCE;
 
-  const matched = checkpointsForFork(checkpoints, fork);
+  const matched = checkpointsForFork(checkpoints, fork, options);
+  const compareAgainst = options.compareAgainstArm ?? "A";
+  const multiArmMode = options.comparisonMode === "multi-arm";
   const eligible = matched.filter((row) =>
-    row.eligible !== false && pairwiseTreatment(row, fork) !== null,
+    row.eligible !== false && pairwiseTreatment(row, fork, compareAgainst) !== null,
   );
-  const records = eligible.map((row) => toPrimaryRecord(row, fork));
+  const multiArmEligible = matched.filter((row) => {
+    if (row.eligible === false) return false;
+    const arm = classifyTreatmentArm(row, fork);
+    return arm === "A" || arm === "B" || arm === "waited" || arm === "component";
+  });
+  const hasNonPairwiseArms = multiArmEligible.some((row) => {
+    const arm = classifyTreatmentArm(row, fork);
+    return arm === "waited" || arm === "component";
+  });
+  const multiArmSummary = multiArmMode || hasNonPairwiseArms
+    ? evaluateMultiArmComparison(multiArmEligible, fork, {
+        ...atoOpts,
+        referenceArm: compareAgainst,
+      })
+    : undefined;
+  const records = eligible.map((row) => toPrimaryRecord(row, fork, compareAgainst));
   const ato = estimatePairwiseAto(records, atoOpts);
   const rawDiff = unweightedDiff(records);
   const usable = atoUsable(ato);
@@ -305,9 +349,9 @@ export function evaluateBuildFork(
     parityGoldBand: options.parityGoldBand,
   });
 
-  const exclusions = tallyExclusions(matched, fork);
+  const exclusions = tallyExclusions(matched, fork, { multiArmMode, compareAgainst });
   const nRaw = matched.length;
-  const nEligible = eligible.length;
+  const nEligible = multiArmMode ? multiArmEligible.length : eligible.length;
   const exclusionRate = nRaw === 0 ? 0 : (nRaw - nEligible) / nRaw;
   const lobbyRankCoverage = coverageOf(eligible);
   const minNeff = Math.min(ato.nEffTreated, ato.nEffControl);
@@ -365,8 +409,9 @@ export function evaluateBuildFork(
     methodBadge,
     hindsight: false,
     targetPopulation: {
-      description:
-        `Pairwise ${fork.defaultCoreItemId} vs ${fork.candidateItemId} for champion ${fork.championId} ${fork.role} ${fork.slot}`,
+      description: multiArmMode
+        ? `Multi-arm (${multiArmSummary?.retainedArms.join("/") ?? "A/B/waited/component"}) for champion ${fork.championId} ${fork.role} ${fork.slot}`
+        : `Pairwise ${fork.defaultCoreItemId} vs ${fork.candidateItemId} for champion ${fork.championId} ${fork.role} ${fork.slot}`,
       dominantContext: `${fork.role} ${fork.slot} patch=${fork.frozenFromPatch}`,
       nRaw,
       nEligible,
@@ -389,6 +434,7 @@ export function evaluateBuildFork(
       datasetSchemaVersion: options.datasetSchemaVersion ?? "rift-delta-decision-checkpoint-v1",
       evaluatedAt,
     },
+    ...(multiArmSummary ? { multiArmSummary } : {}),
   };
   artifact.artifactSha256 = fingerprintArtifact(artifact);
   return artifact;
@@ -798,7 +844,12 @@ function runFalsificationSuite(
   };
 }
 
-function checkpointsForFork(rows: DecisionCheckpointInput[], fork: ForkSpec): DecisionCheckpointInput[] {
+function checkpointsForFork(
+  rows: DecisionCheckpointInput[],
+  fork: ForkSpec,
+  options: Pick<EvaluateBuildOptions, "comparisonMode" | "compareAgainstArm"> = {},
+): DecisionCheckpointInput[] {
+  const retainNonPairwise = options.comparisonMode === "multi-arm" || options.compareAgainstArm !== undefined;
   return rows.filter((row) => {
     if (row.forkId !== undefined && row.forkId !== fork.forkId) return false;
     if (row.championId !== undefined && row.championId !== fork.championId) {
@@ -811,18 +862,26 @@ function checkpointsForFork(rows: DecisionCheckpointInput[], fork: ForkSpec): De
     }
     if (row.role !== undefined && normalizeRole(row.role) !== normalizeRole(fork.role)) return false;
     if (row.slot !== undefined && row.slot !== fork.slot) return false;
-    if (row.chosenItemId !== undefined
+    if (row.treatmentArm === "waited" || row.treatmentArm === "component") {
+      return true;
+    }
+    if (!retainNonPairwise
+      && row.chosenItemId !== undefined
       && row.chosenItemId !== fork.defaultCoreItemId
       && row.chosenItemId !== fork.candidateItemId) return false;
     return true;
   });
 }
 
-function toPrimaryRecord(row: DecisionCheckpointInput, fork: ForkSpec): AtoRecord {
+function toPrimaryRecord(
+  row: DecisionCheckpointInput,
+  fork: ForkSpec,
+  compareAgainst: "A" | "waited" | "component" = "A",
+): AtoRecord {
   return {
     matchId: row.matchId,
     puuid: row.puuid,
-    treatment: treatmentOf(row, fork),
+    treatment: treatmentOf(row, fork, compareAgainst),
     outcome: outcomeOf(row),
     covariates: row.covariates ?? {},
     stratum: row.stratum,
@@ -831,22 +890,172 @@ function toPrimaryRecord(row: DecisionCheckpointInput, fork: ForkSpec): AtoRecor
   };
 }
 
-function pairwiseTreatment(row: DecisionCheckpointInput, fork: ForkSpec): 0 | 1 | null {
-  if (row.treatmentArm === "waited" || row.treatmentArm === "other" || row.treatmentArm === "unassigned") {
-    return null;
-  }
-  if (row.chosenItemId === fork.candidateItemId || row.treatmentArm === "B") return 1;
-  if (row.chosenItemId === fork.defaultCoreItemId || row.treatmentArm === "A") return 0;
-  if (row.treatment === 0 || row.treatment === 1) return row.treatment;
+export function classifyTreatmentArm(
+  row: DecisionCheckpointInput,
+  fork: ForkSpec,
+): MultiArmLabel | null {
+  if (row.treatmentArm === "waited") return "waited";
+  if (row.treatmentArm === "component") return "component";
+  if (row.treatmentArm === "other") return "other";
+  if (row.treatmentArm === "unassigned") return null;
+  if (row.treatmentArm === "B" || row.chosenItemId === fork.candidateItemId) return "B";
+  if (row.treatmentArm === "A" || row.chosenItemId === fork.defaultCoreItemId) return "A";
+  if (row.chosenItemId !== undefined && row.chosenItemId > 0) return "component";
+  if (row.treatment === 1) return "B";
+  if (row.treatment === 0) return "A";
   return null;
 }
 
-function treatmentOf(row: DecisionCheckpointInput, fork: ForkSpec): 0 | 1 {
-  return pairwiseTreatment(row, fork) ?? 0;
+function pairwiseTreatment(
+  row: DecisionCheckpointInput,
+  fork: ForkSpec,
+  compareAgainst: "A" | "waited" | "component" = "A",
+): 0 | 1 | null {
+  const arm = classifyTreatmentArm(row, fork);
+  if (arm === null || arm === "other") return null;
+  if (compareAgainst === "A") {
+    if (arm === "B") return 1;
+    if (arm === "A") return 0;
+    return null;
+  }
+  if (arm === "B") return 1;
+  if (arm === compareAgainst) return 0;
+  return null;
+}
+
+function treatmentOf(
+  row: DecisionCheckpointInput,
+  fork: ForkSpec,
+  compareAgainst: "A" | "waited" | "component" = "A",
+): 0 | 1 {
+  return pairwiseTreatment(row, fork, compareAgainst) ?? 0;
+}
+
+export function evaluateMultiArmComparison(
+  rows: DecisionCheckpointInput[],
+  fork: ForkSpec,
+  options: AtoOptions & { referenceArm?: MultiArmLabel } = {},
+): MultiArmComparisonSummary {
+  const Z90 = 1.6448536269514722;
+  const eligible = rows
+    .filter((row) => row.eligible !== false)
+    .map((row) => ({ row, arm: classifyTreatmentArm(row, fork) }))
+    .filter((entry): entry is { row: DecisionCheckpointInput; arm: MultiArmLabel } =>
+      entry.arm === "A" || entry.arm === "B" || entry.arm === "waited" || entry.arm === "component",
+    );
+  const armOrder: MultiArmLabel[] = ["A", "B", "waited", "component"];
+  const retainedArms = armOrder.filter((arm) => eligible.some((entry) => entry.arm === arm));
+  const referenceArm: MultiArmLabel =
+    options.referenceArm && retainedArms.includes(options.referenceArm)
+      ? options.referenceArm
+      : retainedArms[0] ?? "A";
+  if (eligible.length === 0 || retainedArms.length === 0) {
+    return { referenceArm, retainedArms, nRetained: 0, arms: [] };
+  }
+
+  // Stabilized empirical multi-arm overlap weights stratified by coarse state/stratum.
+  const stratumCounts = new Map<string, Map<MultiArmLabel, number>>();
+  const stratumTotals = new Map<string, number>();
+  for (const { row, arm } of eligible) {
+    const key = multiArmStratumKey(row);
+    let counts = stratumCounts.get(key);
+    if (!counts) {
+      counts = new Map();
+      stratumCounts.set(key, counts);
+    }
+    counts.set(arm, (counts.get(arm) ?? 0) + 1);
+    stratumTotals.set(key, (stratumTotals.get(key) ?? 0) + 1);
+  }
+
+  const globalPrior = new Map<MultiArmLabel, number>();
+  for (const arm of retainedArms) {
+    const count = eligible.filter((entry) => entry.arm === arm).length;
+    globalPrior.set(arm, (count + 1) / (eligible.length + retainedArms.length));
+  }
+
+  const weightedByArm = new Map<MultiArmLabel, Array<{ puuid: string; y: number; w: number }>>();
+  for (const arm of retainedArms) weightedByArm.set(arm, []);
+
+  for (const { row, arm } of eligible) {
+    const key = multiArmStratumKey(row);
+    const counts = stratumCounts.get(key)!;
+    const total = stratumTotals.get(key)!;
+    const smooth = 5;
+    let invSum = 0;
+    let pArm = 0;
+    for (const k of retainedArms) {
+      const prior = globalPrior.get(k)!;
+      const pk = Math.max(0.05, Math.min(0.95, ((counts.get(k) ?? 0) + smooth * prior) / (total + smooth)));
+      invSum += 1 / pk;
+      if (k === arm) pArm = pk;
+    }
+    // Li & Li generalized multi-arm overlap weight: proportional to (1 / e_k) / sum_j (1 / e_j).
+    const w = (1 / pArm) / invSum;
+    weightedByArm.get(arm)!.push({ puuid: row.puuid, y: outcomeOf(row), w });
+  }
+
+  const statsByArm = new Map<MultiArmLabel, {
+    n: number;
+    effectiveN: number;
+    rawWinRate: number;
+    adjustedWinRate: number;
+    varMean: number;
+  }>();
+
+  for (const arm of retainedArms) {
+    const items = weightedByArm.get(arm)!;
+    const n = items.length;
+    const rawWinRate = items.reduce((s, item) => s + item.y, 0) / Math.max(1, n);
+    const wSum = items.reduce((s, item) => s + item.w, 0);
+    const wSqSum = items.reduce((s, item) => s + item.w * item.w, 0);
+    const effectiveN = wSqSum > 0 ? (wSum * wSum) / wSqSum : 0;
+    const adjustedWinRate = wSum > 0
+      ? items.reduce((s, item) => s + item.w * item.y, 0) / wSum
+      : rawWinRate;
+    const byPlayer = new Map<string, number>();
+    for (const item of items) {
+      byPlayer.set(item.puuid, (byPlayer.get(item.puuid) ?? 0) + item.w * (item.y - adjustedWinRate));
+    }
+    const g = byPlayer.size;
+    const meat = [...byPlayer.values()].reduce((s, v) => s + v * v, 0);
+    const varMean = wSum > 0
+      ? (g >= 2 ? (g / (g - 1)) : 1) * meat / (wSum * wSum)
+      : 0;
+    statsByArm.set(arm, { n, effectiveN, rawWinRate, adjustedWinRate, varMean });
+  }
+
+  const refStats = statsByArm.get(referenceArm)!;
+  const arms: MultiArmEstimate[] = retainedArms.map((arm) => {
+    const current = statsByArm.get(arm)!;
+    const delta = arm === referenceArm ? 0 : current.adjustedWinRate - refStats.adjustedWinRate;
+    const se = arm === referenceArm ? 0 : Math.sqrt(Math.max(0, current.varMean + refStats.varMean));
+    return {
+      arm,
+      n: current.n,
+      effectiveN: current.effectiveN,
+      rawWinRate: current.rawWinRate,
+      adjustedWinRate: current.adjustedWinRate,
+      deltaVsReference: delta,
+      se,
+      ci90: [delta - Z90 * se, delta + Z90 * se],
+      ci95: [delta - Z95 * se, delta + Z95 * se],
+    };
+  });
+
+  return { referenceArm, retainedArms, nRetained: eligible.length, arms };
+}
+
+function multiArmStratumKey(row: DecisionCheckpointInput): string {
+  const cov = row.covariates && !Array.isArray(row.covariates) ? row.covariates : undefined;
+  const val = row.valueAtDecision ?? cov?.stateValueAtDecision;
+  const valueBucket = Number.isFinite(val) ? Math.min(4, Math.max(0, Math.floor((val as number) * 5))) : 2;
+  const minuteBucket = Number.isFinite(row.minute) ? Math.min(4, Math.floor((row.minute as number) / 6)) : 2;
+  return `${row.stratum ?? "all"}:v${valueBucket}:m${minuteBucket}`;
 }
 
 function armExclusionReason(row: Pick<DecisionCheckpointInput, "treatmentArm">): string {
   if (row.treatmentArm === "waited") return PAIRWISE_ARM_EXCLUSIONS.waited;
+  if (row.treatmentArm === "component") return PAIRWISE_ARM_EXCLUSIONS.component;
   if (row.treatmentArm === "other") return PAIRWISE_ARM_EXCLUSIONS.other;
   return PAIRWISE_ARM_EXCLUSIONS.unassigned;
 }
@@ -865,7 +1074,11 @@ function unweightedDiff(records: AtoRecord[]): number {
   return mean(treated) - mean(control);
 }
 
-function tallyExclusions(rows: DecisionCheckpointInput[], fork: ForkSpec): {
+function tallyExclusions(
+  rows: DecisionCheckpointInput[],
+  fork: ForkSpec,
+  options: { multiArmMode?: boolean; compareAgainst?: "A" | "waited" | "component" } = {},
+): {
   counts: Record<string, number>;
   stratified: Record<string, number>;
 } {
@@ -873,7 +1086,11 @@ function tallyExclusions(rows: DecisionCheckpointInput[], fork: ForkSpec): {
   const stratified: Record<string, number> = {};
   for (const row of rows) {
     const reasons: string[] = [];
-    if (pairwiseTreatment(row, fork) === null) {
+    const arm = classifyTreatmentArm(row, fork);
+    const excludedForArm = options.multiArmMode
+      ? !(arm === "A" || arm === "B" || arm === "waited" || arm === "component")
+      : pairwiseTreatment(row, fork, options.compareAgainst ?? "A") === null;
+    if (excludedForArm) {
       reasons.push(armExclusionReason(row));
     } else if (row.eligible === false) {
       reasons.push(...(row.exclusionReasons?.length ? row.exclusionReasons : ["ineligible"]));
@@ -1213,6 +1430,7 @@ export function extractedCheckpointToInput(
     treatmentArm: row.treatmentArm,
     ...(chosenItemId !== undefined ? { chosenItemId } : {}),
     ...(teamId !== undefined ? { teamId } : {}),
+    participantId: row.participantId,
     outcome: row.win,
     win: row.win,
     covariates: {
@@ -1242,6 +1460,7 @@ export function scoreLaggedValues(
   valueAtDecision?: number;
   valueLagged10?: number;
   laggedCovariates?: Record<string, number>;
+  lagSource?: "exact-10m" | "earliest-available" | "pregame-prior";
 } {
   const laggedMs = row.laggedStateTimestampMs;
   if (laggedMs === null || !Number.isFinite(laggedMs)) return {};
@@ -1251,18 +1470,77 @@ export function scoreLaggedValues(
   const atDecision = preDecision.find((frame) => frame.frameTimestampMs === laggedMs)
     ?? latestFrameAtOrBefore(preDecision, laggedMs);
   if (!atDecision) return {};
-  const decision = { valueAtDecision: scoreStateModel(model, perspectiveFrame(atDecision, row)) };
-  const lagged10 = preDecision.find(
-    (frame) => frame.minute === atDecision.minute - 10 && frame.frameTimestampMs < atDecision.frameTimestampMs,
-  );
-  if (!lagged10) return decision;
-  const laggedFrame = perspectiveFrame(lagged10, row);
-  const valueLagged10 = scoreStateModel(model, laggedFrame);
-  return {
-    ...decision,
-    valueLagged10,
-    laggedCovariates: laggedCovariatesFromMinuteFrame(laggedFrame, valueLagged10),
+  const decisionFrame = perspectiveFrame(atDecision, row);
+  const decision = { valueAtDecision: scoreStateModel(model, decisionFrame) };
+  const earlier = preDecision.filter((frame) => frame.frameTimestampMs < atDecision.frameTimestampMs);
+  const exactLagged10 = earlier.find((frame) => frame.minute === atDecision.minute - 10);
+  if (exactLagged10) {
+    const laggedFrame = perspectiveFrame(exactLagged10, row);
+    const valueLagged10 = scoreStateModel(model, laggedFrame);
+    return {
+      ...decision,
+      valueLagged10,
+      laggedCovariates: laggedCovariatesFromMinuteFrame(laggedFrame, valueLagged10),
+      lagSource: "exact-10m",
+    };
+  }
+  // Eliminate pre-minute-12 blackout: use the earliest available pre-decision frame
+  // closest to max(0, minute - 10), or a neutral pregame prior for early purchases.
+  if (earlier.length > 0) {
+    const targetMinute = Math.max(0, atDecision.minute - 10);
+    let chosen = earlier[0]!;
+    let bestDist = Math.abs(chosen.minute - targetMinute);
+    for (const candidate of earlier.slice(1)) {
+      const dist = Math.abs(candidate.minute - targetMinute);
+      if (dist < bestDist || (dist === bestDist && candidate.frameTimestampMs < chosen.frameTimestampMs)) {
+        chosen = candidate;
+        bestDist = dist;
+      }
+    }
+    const laggedFrame = perspectiveFrame(chosen, row);
+    const valueLagged10 = scoreStateModel(model, laggedFrame);
+    return {
+      ...decision,
+      valueLagged10,
+      laggedCovariates: laggedCovariatesFromMinuteFrame(laggedFrame, valueLagged10),
+      lagSource: "earliest-available",
+    };
+  }
+  if (atDecision.minute > 0 && atDecision.minute <= 12) {
+    const pregamePriorValue = 0.5;
+    return {
+      ...decision,
+      valueLagged10: pregamePriorValue,
+      laggedCovariates: pregamePriorLagCovariates(decisionFrame, pregamePriorValue),
+      lagSource: "pregame-prior",
+    };
+  }
+  return decision;
+}
+
+function pregamePriorLagCovariates(
+  referenceFrame: ExtractedMinuteFrameRecord,
+  pregamePriorValue: number,
+): Record<string, number> {
+  const covariates: Record<string, number> = {
+    teamGoldDiff: 0,
+    minute: 0,
+    attackDamageDiff: 0,
+    abilityPowerDiff: 0,
+    armorDiff: 0,
+    magicResistDiff: 0,
+    maxHealthDiff: 0,
+    abilityHasteDiff: 0,
+    valueLagged10: pregamePriorValue,
   };
+  const rank = referenceFrame.observedLobbyRank.observedLobbyRankIndex;
+  if (Number.isFinite(rank)) covariates.lobbyRankIndex = rank as number;
+  for (const role of ROLE_ORDER) {
+    covariates[`${role}_totalGold`] = 0;
+    covariates[`${role}_xp`] = 0;
+    covariates[`${role}_level`] = 0;
+  }
+  return covariates;
 }
 
 function latestFrameAtOrBefore(
@@ -1308,16 +1586,24 @@ function optionalTeamId(row: ExtractedDecisionCheckpointRecord): number | undefi
   return teamId === BLUE_TEAM || teamId === RED_TEAM ? teamId : undefined;
 }
 
+function resolvePlayerIsBlue(row: ExtractedDecisionCheckpointRecord): boolean {
+  const teamId = optionalTeamId(row);
+  if (teamId === BLUE_TEAM) return true;
+  if (teamId === RED_TEAM) return false;
+  if (Number.isInteger(row.participantId) && row.participantId >= 1 && row.participantId <= 10) {
+    return row.participantId <= 5;
+  }
+  throw new Error(
+    `Cannot determine player team perspective for match ${row.matchId}: `
+    + "explicit teamId (100/200) or valid participantId (1-10) is required; refusing outcome-based inference",
+  );
+}
+
 function perspectiveFrame(
   frame: ExtractedMinuteFrameRecord,
   row: ExtractedDecisionCheckpointRecord,
 ): ExtractedMinuteFrameRecord {
-  const teamId = optionalTeamId(row);
-  const playerIsBlue = teamId === BLUE_TEAM
-    ? true
-    : teamId === RED_TEAM
-      ? false
-      : (row.win === 1) === (frame.y >= 0.5);
+  const playerIsBlue = resolvePlayerIsBlue(row);
   if (playerIsBlue) return frame;
   return {
     ...swapTeamPerspective(frame),

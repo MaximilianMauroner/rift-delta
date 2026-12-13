@@ -5,6 +5,7 @@ import {
   DEFAULT_NON_CAUSAL_DISCLAIMER,
   parseBuildEvidenceArtifact,
   REQUIRED_FALSIFICATION_GATES,
+  resolveConfidenceTier,
   type BuildEvidenceArtifact,
 } from "../../src/domains/dps/evidence-contract.ts";
 
@@ -164,10 +165,41 @@ describe("parseBuildEvidenceArtifact", () => {
     expect(parsed.patchShockReceipt).toEqual({ validated: true, sourcePatches: ["26.17", "26.18"] });
   });
 
-  test("rejects published artifacts with empty falsification", () => {
-    expect(() => parseMutated((value) => { value.falsification = []; })).toThrow(
-      /published artifacts require all six falsification gates to be present and passed/,
-    );
+  test("classifies tiered confidence metadata without an all-or-nothing 6-gate throw deadlock", () => {
+    const full = parseBuildEvidenceArtifact(validArtifact());
+    expect(resolveConfidenceTier(full)).toBe("strong");
+
+    const partialLean = parseMutated((value) => {
+      value.targetPopulation.nEffTreated = 70;
+      value.targetPopulation.nEffControl = 65;
+      value.falsification = [
+        { name: "futureTruncation", status: "passed", detail: "passed" },
+        { name: "nextMatchNco", status: "unavailable", detail: "insufficient paired next-match observations" },
+      ];
+    });
+    expect(partialLean.status).toBe("published");
+    expect(resolveConfidenceTier(partialLean)).toBe("lean");
+
+    const emptyFalsification = parseMutated((value) => {
+      value.falsification = [];
+    });
+    expect(resolveConfidenceTier(emptyFalsification)).toBe("descriptive");
+
+    const transferred = parseMutated((value) => {
+      value.confidenceTier = "transferred";
+      value.transferAnalogs = ["Jinx", "Caitlyn", "Ashe"];
+      value.falsification = [];
+    });
+    expect(transferred.confidenceTier).toBe("transferred");
+    expect(transferred.transferAnalogs).toEqual(["Jinx", "Caitlyn", "Ashe"]);
+    expect(resolveConfidenceTier(transferred)).toBe("transferred");
+
+    expect(() =>
+      parseMutated((value) => {
+        value.confidenceTier = "strong";
+        value.falsification = [];
+      }),
+    ).toThrow(/strong confidenceTier requires at least one passed falsification gate/);
   });
 
   test("rejects published artifacts when the target population fails balance", () => {

@@ -551,7 +551,7 @@ describe("extracted evaluation inputs", () => {
     expect(normalizeForkSpec(YUNARA_FORK).forkId).toBe(YUNARA_FORK.forkId);
   });
 
-  test("primary covariates carry the trained pre-decision state value even without a tMinus-10 frame", () => {
+  test("primary covariates carry the trained pre-decision state value and pregame prior lag for early purchases", () => {
     const model = { ...stubStateModel(), bias: 0.8 };
     const decision = extractedFrame({ matchId: "early", minute: 5, split: "test", teamGoldDiff: 250 });
     const row = extractedCheckpoint({
@@ -566,9 +566,93 @@ describe("extracted evaluation inputs", () => {
     const expected = scoreStateModel(model, decision);
     expect(Number.isFinite(expected)).toBe(true);
     expect(input.valueAtDecision).toBe(expected);
-    expect(input.valueLagged10).toBeUndefined();
-    expect(input.laggedCovariates).toBeUndefined();
+    expect(input.valueLagged10).toBe(0.5);
+    expect(input.laggedCovariates).toMatchObject({ minute: 0, teamGoldDiff: 0, valueLagged10: 0.5 });
     expect(input.covariates).toMatchObject({ ...row.preDecisionCovariates, stateValueAtDecision: expected });
+
+    // Early purchase at minute 8 with minute 2 frame uses earliest available pre-decision frame (no pre-minute-12 blackout).
+    const minute2 = extractedFrame({ matchId: "early-8", minute: 2, split: "test", teamGoldDiff: 120 });
+    const minute8 = extractedFrame({ matchId: "early-8", minute: 8, split: "test", teamGoldDiff: 600 });
+    const row8 = extractedCheckpoint({
+      matchId: "early-8",
+      split: "test",
+      treatmentArm: "A",
+      timestampMs: 8 * 60_000 + 15_000,
+      laggedStateTimestampMs: 8 * 60_000,
+      teamId: 100,
+    });
+    const scored8 = scoreLaggedValues(row8, [minute2, minute8], model);
+    expect(scored8.lagSource).toBe("earliest-available");
+    expect(scored8.laggedCovariates?.minute).toBe(2);
+    expect(scored8.laggedCovariates?.teamGoldDiff).toBe(120);
+  });
+
+  test("perspectiveFrame never infers team side from match outcome and rejects missing side metadata", () => {
+    const goldIndex = MINUTE_STATE_FEATURE_NAMES.indexOf("teamGoldDiff");
+    const weights = Array<number>(MINUTE_STATE_FEATURE_NAMES.length).fill(0);
+    weights[goldIndex] = 0.001;
+    const model: StateModelArtifact = { ...stubStateModel(), weights };
+    const frameWin = extractedFrame({ matchId: "side-1", minute: 10, split: "test", teamGoldDiff: 2000, y: 1 });
+    const frameLoss = extractedFrame({ matchId: "side-1", minute: 10, split: "test", teamGoldDiff: 2000, y: 0 });
+
+    const redRowWin = extractedCheckpoint({
+      matchId: "side-1",
+      split: "test",
+      treatmentArm: "A",
+      timestampMs: 10 * 60_000 + 15_000,
+      laggedStateTimestampMs: 10 * 60_000,
+      participantId: 8,
+      win: 1,
+    });
+    const redRowLoss = { ...redRowWin, win: 0 as const };
+
+    // Flipping match outcomes (row.win and frame.y) must produce the exact same pre-decision score!
+    const v1 = scoreLaggedValues(redRowWin, [frameWin], model).valueAtDecision;
+    const v2 = scoreLaggedValues(redRowLoss, [frameWin], model).valueAtDecision;
+    const v3 = scoreLaggedValues(redRowWin, [frameLoss], model).valueAtDecision;
+    expect(v1).toBe(v2);
+    expect(v1).toBe(v3);
+    // Red player when Blue is +2000 gold ahead has < 0.5 win probability.
+    expect(v1).toBeLessThan(0.5);
+
+    // Missing teamId AND invalid participantId must throw instead of leaking outcome!
+    const missingSide = { ...redRowWin, participantId: 0 };
+    expect(() => scoreLaggedValues(missingSide, [frameWin], model)).toThrow(/refusing outcome-based inference/);
+  });
+
+  test("multi-arm mode retains waited and component arms alongside finished item arms", () => {
+    const rows: DecisionCheckpointInput[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      rows.push(
+        pairwiseRow({ matchId: `a-${i}`, puuid: `pa-${i}`, treatmentArm: "A", treatment: 0, chosenItemId: YUNARA_FORK.defaultCoreItemId, outcome: i % 2, win: i % 2 }),
+        pairwiseRow({ matchId: `b-${i}`, puuid: `pb-${i}`, treatmentArm: "B", treatment: 1, chosenItemId: YUNARA_FORK.candidateItemId, outcome: i % 3 === 0 ? 0 : 1, win: i % 3 === 0 ? 0 : 1 }),
+        pairwiseRow({ matchId: `w-${i}`, puuid: `pw-${i}`, treatmentArm: "waited", chosenItemId: undefined, treatment: undefined, outcome: i % 4 === 0 ? 1 : 0, win: i % 4 === 0 ? 1 : 0 }),
+        pairwiseRow({ matchId: `c-${i}`, puuid: `pc-${i}`, treatmentArm: "component", chosenItemId: 1038, treatment: undefined, outcome: i % 2, win: i % 2 }),
+      );
+    }
+    const artifact = evaluateBuildFork(rows, [], YUNARA_FORK, {
+      comparisonMode: "multi-arm",
+      permutations: 2,
+      kFolds: 2,
+      futureTruncationPassed: true,
+    });
+    expect(artifact.targetPopulation.nRaw).toBe(160);
+    expect(artifact.targetPopulation.nEligible).toBe(160);
+    expect(artifact.targetPopulation.exclusionCounts.waited_not_in_pairwise_arm).toBeUndefined();
+    expect(artifact.multiArmSummary).toBeDefined();
+    expect(artifact.multiArmSummary?.retainedArms).toEqual(["A", "B", "waited", "component"]);
+    expect(artifact.multiArmSummary?.nRetained).toBe(160);
+    expect(artifact.multiArmSummary?.arms.map((arm) => arm.arm)).toEqual(["A", "B", "waited", "component"]);
+
+    // Direct pairwise contrast against waited arm also works without dropping waited decisions.
+    const vsWaited = evaluateBuildFork(rows, [], YUNARA_FORK, {
+      compareAgainstArm: "waited",
+      permutations: 2,
+      kFolds: 2,
+      futureTruncationPassed: true,
+    });
+    expect(vsWaited.targetPopulation.nEligible).toBe(80);
+    expect(vsWaited.estimate.deltaWinProb).toBeGreaterThan(0);
   });
 
   test("scoreLaggedValues and extractedCheckpointToInput ignore jittered post-decision minute-5 frames", () => {
