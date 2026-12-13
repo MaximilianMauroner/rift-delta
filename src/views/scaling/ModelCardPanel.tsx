@@ -22,7 +22,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
       <PanelHeader
         titleId="scaling-model-title"
         title="Win-probability model"
-        description={`${modelLabel(card.selected)} on ${card.featureCount} game-state features at each minute, including who is dead and who holds the Baron or Elder buff. Scored on the newest ${count(test.matches)} matches (${dateSpan(test.firstGameCreation, test.lastGameCreation)}), which it never trained on.`}
+        description={`${modelLabel(card.selected)} · ${card.featureCount} features · ${count(test.matches)} matches · ${dateSpan(test.firstGameCreation, test.lastGameCreation)}`}
         actions={<Badge variant="secondary">Held-out test, reused</Badge>}
       />
       <PanelBody className="scaling-model-grid">
@@ -36,102 +36,104 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
           </figcaption>
           <ReliabilityChart selected={selected} baseline={baseline} selectedLabel={modelLabel(card.selected)} />
           <p className="scaling-note">
-            Each dot groups test frames by predicted blue win probability (10-point bins); every minute frame counts
-            once. Whiskers are 95% match-clustered bootstrap intervals. Dots on the diagonal mean the predictions are
-            calibrated.
+            10 pp bins · 95% intervals by match
           </p>
           <TableView summary="Reliability values">
-            <Table aria-label="Reliability bins">
+            <Table aria-label="Reliability bins" containerClassName="calibration-detail">
               <TableHeader><TableRow><TableHead>Bin</TableHead><TableHead>Model</TableHead><TableHead className="text-right">Predicted</TableHead><TableHead className="text-right">Observed</TableHead><TableHead className="text-right">95% interval</TableHead><TableHead className="text-right">Frames</TableHead></TableRow></TableHeader>
               <TableBody>
                 {[[card.selected, selected] as const, ...(baseline ? [[BASELINE, baseline] as const] : [])].flatMap(([family, candidate]) =>
                   candidate.reliability.map((bin) => (
                     <TableRow key={`${family}-${bin.bin}`}>
-                      <TableCell>{percent(bin.lower, 0)}–{percent(bin.upper, 0)}</TableCell>
-                      <TableCell>{modelLabel(family)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{percent(bin.meanPredicted)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{percent(bin.observed)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{percent(bin.observedLow)}–{percent(bin.observedHigh)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{count(bin.frames)}</TableCell>
+                      <TableCell data-label="Bin">{percent(bin.lower, 0)}–{percent(bin.upper, 0)}</TableCell>
+                      <TableCell data-label="Model">{modelLabel(family)}</TableCell>
+                      <TableCell data-label="Predicted" className="text-right tabular-nums">{percent(bin.meanPredicted)}</TableCell>
+                      <TableCell data-label="Observed" className="text-right tabular-nums">{percent(bin.observed)}</TableCell>
+                      <TableCell data-label="95% interval" className="text-right tabular-nums">{percent(bin.observedLow)}–{percent(bin.observedHigh)}</TableCell>
+                      <TableCell data-label="Frames" className="text-right tabular-nums">{count(bin.frames)}</TableCell>
                     </TableRow>
                   )))}
               </TableBody>
             </Table>
           </TableView>
           <TableView summary="Reliability by minute">
-            <Table aria-label="Reliability bins by minute bucket">
+            <Table aria-label="Reliability bins by minute bucket" containerClassName="calibration-detail">
               <TableHeader><TableRow><TableHead>Minutes</TableHead><TableHead>Bin</TableHead><TableHead className="text-right">Predicted</TableHead><TableHead className="text-right">Observed</TableHead><TableHead className="text-right">95% interval</TableHead><TableHead className="text-right">Frames</TableHead></TableRow></TableHeader>
               <TableBody>
                 {selected.reliabilityByMinute.flatMap((bucket) => bucket.bins.map((bin) => (
                   <TableRow key={`${bucket.bucket}-${bin.bin}`}>
-                    <TableCell>{bucket.bucket}</TableCell>
-                    <TableCell>{percent(bin.lower, 0)}–{percent(bin.upper, 0)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{percent(bin.meanPredicted)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{percent(bin.observed)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{percent(bin.observedLow)}–{percent(bin.observedHigh)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{count(bin.frames)}</TableCell>
+                    <TableCell data-label="Minutes">{bucket.bucket}</TableCell>
+                    <TableCell data-label="Bin">{percent(bin.lower, 0)}–{percent(bin.upper, 0)}</TableCell>
+                    <TableCell data-label="Predicted" className="text-right tabular-nums">{percent(bin.meanPredicted)}</TableCell>
+                    <TableCell data-label="Observed" className="text-right tabular-nums">{percent(bin.observed)}</TableCell>
+                    <TableCell data-label="95% interval" className="text-right tabular-nums">{percent(bin.observedLow)}–{percent(bin.observedHigh)}</TableCell>
+                    <TableCell data-label="Frames" className="text-right tabular-nums">{count(bin.frames)}</TableCell>
                   </TableRow>
                 )))}
               </TableBody>
             </Table>
           </TableView>
         </figure>
-        <div className="scaling-model-metrics">
-          <Table aria-label="Held-out test metrics">
-            <TableHeader>
-              <TableRow>
-                <TableHead>Model</TableHead>
-                <TableHead className="text-right">Log loss</TableHead>
-                <TableHead className="text-right">Brier</TableHead>
-                <TableHead className="text-right">ECE</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {order.map((family) => {
-                const metrics = card.candidates[family]!.test.overall
-                return (
-                  <TableRow key={family} aria-current={family === card.selected ? 'true' : undefined}>
-                    <TableHead scope="row" className="font-medium text-text">
-                      <span className="inline-flex items-center gap-2">
-                        {modelLabel(family)}
-                        {family === card.selected ? <Badge variant="rank">Selected</Badge> : null}
-                      </span>
-                    </TableHead>
-                    <TableCell className="text-right tabular-nums">{decimal(metrics.logLoss)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{decimal(metrics.brier)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{decimal(metrics.ece)}</TableCell>
-                  </TableRow>
-                )
-              })}
-            </TableBody>
-          </Table>
-          {comparison ? (
-            <p className="scaling-comparison">
-              Against gold difference alone, log loss is{' '}
-              <strong className="tabular-nums">{decimal(comparison.logLossReduction)} lower</strong>
-              {comparison.relativeReduction !== null ? <> ({percent(comparison.relativeReduction)})</> : null}, 95% interval{' '}
-              <span className="tabular-nums">{decimal(comparison.logLossReductionLow)} to {decimal(comparison.logLossReductionHigh)}</span>.
-              Lower is better for all three measures.
-            </p>
-          ) : null}
-          {card.benchmark ? <BenchmarkLine benchmark={card.benchmark} /> : null}
-          <BucketTable title="Calibration error by minute" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byMinute} label={(bucket) => `${bucket} min`} />
-          <BucketTable title="Calibration error by team gold difference" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byGoldDiff} label={goldBucketLabel} />
-          <SideTable candidate={selected} clamp={card.calibratorClamp} />
-          <LateMinuteTable candidate={selected} lateMatches={card.calibratorClamp.lateMatches} />
-        </div>
+        <TableView summary="Held-out metrics and benchmarks">
+          <div className="scaling-model-metrics">
+            <Table aria-label="Held-out test metrics" containerClassName="calibration-detail">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Model</TableHead>
+                  <TableHead className="text-right">Log loss</TableHead>
+                  <TableHead className="text-right">Brier</TableHead>
+                  <TableHead className="text-right">ECE</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {order.map((family) => {
+                  const metrics = card.candidates[family]!.test.overall
+                  return (
+                    <TableRow key={family} aria-current={family === card.selected ? 'true' : undefined}>
+                      <TableHead scope="row" className="font-medium text-text">
+                        <span className="inline-flex items-center gap-2">
+                          {modelLabel(family)}
+                          {family === card.selected ? <Badge variant="rank">Selected</Badge> : null}
+                        </span>
+                      </TableHead>
+                      <TableCell data-label="Log loss" className="text-right tabular-nums">{decimal(metrics.logLoss)}</TableCell>
+                      <TableCell data-label="Brier" className="text-right tabular-nums">{decimal(metrics.brier)}</TableCell>
+                      <TableCell data-label="ECE" className="text-right tabular-nums">{decimal(metrics.ece)}</TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+            {comparison ? (
+              <p className="scaling-comparison">
+                Against gold difference alone, log loss is{' '}
+                <strong className="tabular-nums">{decimal(comparison.logLossReduction)} lower</strong>
+                {comparison.relativeReduction !== null ? <> ({percent(comparison.relativeReduction)})</> : null}, 95% interval{' '}
+                <span className="tabular-nums">{decimal(comparison.logLossReductionLow)} to {decimal(comparison.logLossReductionHigh)}</span>.
+                Lower is better for all three measures.
+              </p>
+            ) : null}
+            {card.benchmark && <TableView summary="Benchmark results"><BenchmarkLine benchmark={card.benchmark} /></TableView>}
+            <BucketTable title="Calibration error by minute" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byMinute} label={(bucket) => `${bucket} min`} />
+            <BucketTable title="Calibration error by team gold difference" selected={selected} baseline={baseline} pick={(candidate) => candidate.test.byGoldDiff} label={goldBucketLabel} />
+            <SideTable candidate={selected} clamp={card.calibratorClamp} />
+            <LateMinuteTable candidate={selected} lateMatches={card.calibratorClamp.lateMatches} />
+          </div>
+        </TableView>
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
+        <details><summary>Training and calibration</summary>
         <p>
-          Splits run forward in time and keep each match whole: {count(card.splits.train.matches)} matches train the model, the next {count(card.splits.earlyStop.matches)} stop training and pick the model, the next {count(card.splits.calibrate.matches)} calibrate the comparison methods, and the newest {count(test.matches)} test everything. This model's calibrator is fit on out-of-fold predictions for all {count(card.splits.train.matches + card.splits.earlyStop.matches + card.splits.calibrate.matches)} matches before the test split: each fifth of them is scored by a copy of the model trained without it. Every minute frame counts once, so longer games contribute more frames.
+          Whole matches, oldest first · {count(card.splits.train.matches)} training · {count(card.splits.earlyStop.matches)} selection · {count(card.splits.calibrate.matches)} baseline calibration · {count(test.matches)} test
         </p>
-        <p>
-          Lobby rank is missing and not a model input: {card.lobbyRank.pollsFrom ? <>rank polls began on {formatDate(card.lobbyRank.pollsFrom)}, and </> : <>no rank polls were read, and </>}only {count(card.lobbyRank.matchesWithAnyObservedRank)} of {count(card.lobbyRank.inPatchMatches)} matches have any observed rank.
+        <p>Five-fold calibration on all pre-test matches. Each minute counts once, so longer matches weigh more.</p>
+        <p>Lobby rank excluded · {count(card.lobbyRank.matchesWithAnyObservedRank)} of {count(card.lobbyRank.inPatchMatches)} matches with ranks
+          {card.lobbyRank.pollsFrom && <> · Polls since {formatDate(card.lobbyRank.pollsFrom)}</>}
         </p>
         <p>{card.sideTerm}</p>
-        <p>
-          Blue and red predictions always add up to 100% (largest deviation {selected.maxAntisymmetryError.toExponential(1)}), but the model keeps a side term, so an even game is not forced to 50%. The {modelCard.crossFit.folds}-fold cross-fitted version used by the sections below has log loss {decimal(modelCard.crossFit.overall.logLoss)} and ECE {decimal(modelCard.crossFit.overall.ece)}.
-        </p>
+        <p>Blue and red sum to 100% within {selected.maxAntisymmetryError.toExponential(1)}. An even game can still favour one side.</p>
+        <p>{modelCard.crossFit.folds}-fold cross-fit · Log loss {decimal(modelCard.crossFit.overall.logLoss)} · ECE {decimal(modelCard.crossFit.overall.ece)}</p>
+        </details>
       </PanelFooter>
     </Panel>
   )
@@ -141,7 +143,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
 function BenchmarkLine({ benchmark }: { benchmark: NonNullable<GameStateModelCard['card']['benchmark']> }) {
   return (
     <p className="scaling-comparison">
-      These test matches were also used to check earlier versions, so this comparison is after the fact. Test log loss of other methods, each trained on the same minute frames as this model plus their team-swapped copies, so that blue and red add up to 100%, against this model's{' '}
+      Post hoc on reused matches · Same frames with sides swapped · Selected log loss{' '}
       <span className="tabular-nums">{decimal(benchmark.selectedLogLoss, 4)}</span>:{' '}
       {benchmark.versus.map((row, index) => {
         // row.difference is this model minus the other method; the sentence reads from the other method's side.
@@ -186,11 +188,11 @@ function ReliabilityChart({ selected, baseline, selectedLabel }: { selected: Mod
             ) : null
           }} />
           {baseline ? (
-            <Scatter name="Gold difference only" data={toPoints(baseline.reliability)} fill={VIZ.secondary} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
+            <Scatter name="Gold difference only" data={toPoints(baseline.reliability)} line={{ stroke: VIZ.secondary, strokeDasharray: '5 4' }} fill={VIZ.secondary} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
               <ErrorBar dataKey="error" direction="y" width={0} stroke={VIZ.secondary} strokeWidth={1.5} isAnimationActive={false} />
             </Scatter>
           ) : null}
-          <Scatter name={selectedLabel} data={toPoints(selected.reliability)} fill={VIZ.primary} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
+          <Scatter name={selectedLabel} data={toPoints(selected.reliability)} line={{ stroke: VIZ.primary }} fill={VIZ.primary} stroke="var(--surface)" strokeWidth={2} isAnimationActive={false}>
             <ErrorBar dataKey="error" direction="y" width={0} stroke={VIZ.primary} strokeWidth={1.5} isAnimationActive={false} />
           </Scatter>
         </ComposedChart>
@@ -208,10 +210,11 @@ function BucketTable({ title, selected, baseline, pick, label }: {
 }) {
   const baselineRows = new Map((baseline ? pick(baseline) : []).map((row) => [row.bucket, row]))
   return (
-    <Table aria-label={title} containerClassName="scaling-bucket-table">
+    <Table aria-label={title} containerClassName="calibration-errors">
+      <caption className="text-left">{title}</caption>
       <TableHeader>
         <TableRow>
-          <TableHead>{title}</TableHead>
+          <TableHead>Band</TableHead>
           <TableHead className="text-right">Model ECE</TableHead>
           {baseline ? <TableHead className="text-right">Gold-only ECE</TableHead> : null}
           <TableHead className="text-right">Model log loss</TableHead>
@@ -224,8 +227,8 @@ function BucketTable({ title, selected, baseline, pick, label }: {
             <TableHead scope="row" className="font-normal text-muted">{label(row.bucket)}</TableHead>
             <TableCell className="text-right tabular-nums">{decimal(row.ece)}</TableCell>
             {baseline ? <TableCell className="text-right tabular-nums">{baselineRows.has(row.bucket) ? decimal(baselineRows.get(row.bucket)!.ece) : '—'}</TableCell> : null}
-            <TableCell className="text-right tabular-nums">{decimal(row.logLoss)}</TableCell>
-            <TableCell className="text-right tabular-nums">{count(row.n)}</TableCell>
+            <TableCell className="text-right tabular-nums calibration-loss">{decimal(row.logLoss)}</TableCell>
+            <TableCell className="text-right tabular-nums calibration-count">{count(row.n)}</TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -237,7 +240,8 @@ function SideTable({ candidate, clamp }: { candidate: ModelCandidate; clamp: Gam
   const even = candidate.evenState
   return (
     <>
-      <Table aria-label="Calibration by side" containerClassName="scaling-bucket-table">
+      <Table aria-label="Calibration by side" containerClassName="calibration-detail">
+        <caption className="text-left">Calibration by side</caption>
         <TableHeader>
           <TableRow>
             <TableHead>Calibration by side</TableHead>
@@ -251,18 +255,18 @@ function SideTable({ candidate, clamp }: { candidate: ModelCandidate; clamp: Gam
           {candidate.sides.map((side) => (
             <TableRow key={side.side}>
               <TableHead scope="row" className="font-normal text-muted">{side.side === 'blue' ? 'Blue side' : 'Red side'}</TableHead>
-              <TableCell className="text-right tabular-nums">{percent(side.meanPredicted)}</TableCell>
-              <TableCell className="text-right tabular-nums">{percent(side.observed)}</TableCell>
-              <TableCell className="text-right tabular-nums">{interval(side.gapLow, side.gapHigh)}</TableCell>
-              <TableCell className="text-right tabular-nums">{decimal(side.ece)}</TableCell>
+              <TableCell data-label="Predicted" className="text-right tabular-nums">{percent(side.meanPredicted)}</TableCell>
+              <TableCell data-label="Observed" className="text-right tabular-nums">{percent(side.observed)}</TableCell>
+              <TableCell data-label="Observed − predicted, 95%" className="text-right tabular-nums">{interval(side.gapLow, side.gapHigh)}</TableCell>
+              <TableCell data-label="ECE" className="text-right tabular-nums">{decimal(side.ece)}</TableCell>
             </TableRow>
           ))}
         </TableBody>
       </Table>
-      <p className="scaling-note">
-        Blue's win probability in an otherwise even game: {even.map((point) => `${percent(point.blue)} at ${point.minute} min`).join(', ')}.
-        {' '}The side term stays at its minute-{clamp.sideMinuteMax} value after that minute, the last with {count(clamp.sideSupportMatches)} calibration matches still running.
-      </p>
+      <TableView summary="Blue side in even games">
+        <p className="scaling-note">{even.map((point) => `${percent(point.blue)} at ${point.minute} min`).join(', ')}.
+        {' '}The side term stays at its minute-{clamp.sideMinuteMax} value after that minute, the last with {count(clamp.sideSupportMatches)} calibration matches still running.</p>
+      </TableView>
     </>
   )
 }
@@ -271,7 +275,8 @@ function LateMinuteTable({ candidate, lateMatches }: { candidate: ModelCandidate
   if (candidate.lateMinutes.length === 0) return null
   return (
     <>
-      <Table aria-label="Calibration in long games" containerClassName="scaling-bucket-table">
+      <Table aria-label="Calibration in long games" containerClassName="calibration-detail">
+        <caption className="text-left">Calibration in long games</caption>
         <TableHeader>
           <TableRow>
             <TableHead>Calibration in long games</TableHead>
@@ -285,18 +290,19 @@ function LateMinuteTable({ candidate, lateMatches }: { candidate: ModelCandidate
           {candidate.lateMinutes.map((row) => (
             <TableRow key={row.bucket}>
               <TableHead scope="row" className="font-normal text-muted">{row.bucket} min</TableHead>
-              <TableCell className="text-right tabular-nums">{decimal(row.plattSlope, 2)} <span className="text-muted">({decimal(row.plattSlopeLow, 2)} to {decimal(row.plattSlopeHigh, 2)})</span></TableCell>
-              <TableCell className="text-right tabular-nums">{percent(row.favouredPredicted)}</TableCell>
-              <TableCell className="text-right tabular-nums">{percent(row.favouredObserved)}</TableCell>
-              <TableCell className="text-right tabular-nums">{count(row.matches)}</TableCell>
+              <TableCell data-label="Slope, 95%" className="text-right tabular-nums">{decimal(row.plattSlope, 2)} <span className="text-muted">({decimal(row.plattSlopeLow, 2)} to {decimal(row.plattSlopeHigh, 2)})</span></TableCell>
+              <TableCell data-label="Favoured side: predicted" className="text-right tabular-nums">{percent(row.favouredPredicted)}</TableCell>
+              <TableCell data-label="Observed" className="text-right tabular-nums">{percent(row.favouredObserved)}</TableCell>
+              <TableCell data-label="Matches" className="text-right tabular-nums">{count(row.matches)}</TableCell>
             </TableRow>
           ))}
         </TableBody>
       </Table>
-      <p className="scaling-note">
-        Slope is a logistic fit of the result on the predicted log-odds in held-out matches: 1 means calibrated, below 1 means the predictions are too sure of the favoured side, and above 1 means they are not sure enough. The interval refits the slope on matches drawn again with replacement.
-        {' '}{count(lateMatches)} matches that reached minute 40 set the late part of the calibrator. Earlier versions were tuned after these test numbers had been seen, so the 40+ row is not a clean check; a check on new matches is planned.
-      </p>
+      <TableView summary="Slope and sample limits">
+        <p className="scaling-note">Logistic slope of outcome on predicted log-odds. Intervals use match resampling.</p>
+        <p className="scaling-note">1 calibrated · Below 1 overconfident · Above 1 underconfident</p>
+        <p className="scaling-note">{count(lateMatches)} calibration matches reached 40 minutes. Earlier tuning reused these test results.</p>
+      </TableView>
     </>
   )
 }

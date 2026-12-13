@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { LeagueDot } from '../../components/ui'
 import { Button } from '../../components/ui/button'
-import { displayRegionPowerScore, NEAR_TIE_WIN_PROBABILITY, type NearTiePosition, type RegionStrength } from '../../domains/rankings/read'
+import { displayRegionPowerScore, type RegionStrength } from '../../domains/rankings/read'
 import type { RankingSummaryStanding } from '../../domains/rankings/types'
 import { formatNumber, formatRating } from '../../shared/display'
 import { cn } from '../../shared/utils'
@@ -37,23 +37,6 @@ export function ChipGroup<T extends string>({
   )
 }
 
-/** Neutral bracket in the rank cell joining rows the model calls a near tie.
- *  Gold is reserved for rank quality, and a near tie is model uncertainty. */
-export function NearTieMark({ position }: { position: NearTiePosition }) {
-  return (
-    <span
-      className={cn(
-        'absolute left-1 w-0.5 bg-muted',
-        position === 'start' && 'top-1/2 bottom-0 rounded-t-full',
-        position === 'middle' && 'inset-y-0',
-        position === 'end' && 'top-0 bottom-1/2 rounded-b-full',
-      )}
-      title={`Near tie with the team next to it: under ${Math.round(NEAR_TIE_WIN_PROBABILITY * 100)}% per game`}
-      aria-hidden="true"
-    />
-  )
-}
-
 export function TeamBoardRank({
   team,
   rank,
@@ -75,7 +58,7 @@ export function TeamBoardRank({
   }
 
   return (
-    <span className={cn('board-rank min-w-[1.4em] text-base font-semibold text-text tabular-nums', typeof rank === 'number' && rank <= 3 && 'podium text-text')}>
+    <span className={cn('board-rank', typeof rank === 'number' && rank <= 3 && 'podium')}>
       {rank ?? '—'}
     </span>
   )
@@ -106,23 +89,3 @@ export function RegionalStrengthTeaser({ regions, href }: { regions: RegionStren
     </details>
   )
 }
-
-export function TournamentMoveChip({
-  movement,
-  endpointLabel,
-}: {
-  movement?: PublicTournamentMovementTeam
-  endpointLabel: string
-}) {
-  if (!movement) return <MovementChip title="Tournament movement unavailable" />
-  return (
-    <MovementChip
-      places={movement.rankMovement}
-      title={`${movement.team}: ${formatRankValue(movement.startRank)} to ${formatRankValue(movement.endRank)} at ${endpointLabel.toLowerCase()}, ${formatRatingMovement(movement.ratingDelta)} Power.`}
-    />
-  )
-}
-
-import type { PublicTournamentMovementTeam } from '../../domains/rankings/types'
-import { MovementChip } from './WhatChanged'
-import { formatRankValue, formatRatingMovement } from './boardFormat'

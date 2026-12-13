@@ -1,8 +1,10 @@
+import { writeAddress } from '../browser/navigation'
+import { ChampionAvatar } from './champions/ChampionAvatar'
 import { Search, X } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useContext, useEffect, useId, useRef, useState } from 'react'
 import { readChampionsRouteState } from '../browser/champions/navigation'
 import { searchChampions } from '../browser/champions/search'
-import { useChampionsIndex } from '../browser/champions/useChampionsData'
+import { CurrentChampionsIndex, useChampionsIndex } from '../browser/champions/useChampionsData'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { ROLE_LABELS } from '../domains/champions/published'
@@ -16,11 +18,11 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const resultsId = useId()
-  const { state, retry } = useChampionsIndex(started)
+  const current = useContext(CurrentChampionsIndex)
+  const { state: fallback, retry } = useChampionsIndex(started && !current)
+  const state = current ? { status: 'ready' as const, data: current } : fallback
   const preferredRole = mode === 'champions' ? readChampionsRouteState().role : role
   const results = state.status === 'ready' ? searchChampions(state.data, query, preferredRole) : []
-  const publicHref = (hash: string) => window.location.pathname === '/' ? hash : `/${hash}`
-
   useEffect(() => {
     if (narrowOpen) inputRef.current?.focus()
   }, [narrowOpen])
@@ -53,6 +55,15 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
         if (!event.currentTarget.contains(event.relatedTarget)) closeSearch()
       }}
       onKeyDown={event => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          const links = Array.from(event.currentTarget.querySelectorAll<HTMLAnchorElement>('.champion-search-results a'))
+          if (!links.length) return
+          event.preventDefault()
+          const selected = links.findIndex(link => link === event.target)
+          const next = event.key === 'ArrowDown' ? selected + 1 : selected - 1
+          if (selected === -1 && next < 0) links.at(-1)?.focus()
+          else (links[next] ?? inputRef.current)?.focus()
+        }
         if (event.key === 'Escape') {
           event.preventDefault()
           closeSearch(true)
@@ -65,7 +76,7 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
           const first = results[0]
           if (first) {
             closeSearch()
-            window.location.assign(publicHref(first.href))
+            writeAddress(first.href, 'navigate')
             window.scrollTo({ top: 0, behavior: 'auto' })
           }
         }}>
@@ -91,10 +102,11 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
                 <ul aria-label="Champion search results">
                   {results.slice(0, 10).map(result => (
                     <li key={result.champion.id}>
-                      <a href={publicHref(result.href)} onClick={() => {
+                      <a href={result.href} onClick={() => {
                         closeSearch()
                         window.scrollTo({ top: 0, behavior: 'auto' })
                       }}>
+                        <ChampionAvatar champion={result.champion} patch={state.data.meta.scope.patch} size="sm" />
                         <span>{result.champion.name}</span>
                         <small>{ROLE_LABELS[result.role]}</small>
                       </a>

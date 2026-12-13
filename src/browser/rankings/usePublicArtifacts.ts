@@ -1,3 +1,4 @@
+import { checkpointLabelFromId } from './checkpointLabels'
 import { teamKey } from '../../shared/display'
 export type { PublicSnapshotState } from './published/resolver'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -51,6 +52,7 @@ export type MatchHistoryState = PublicArtifactState<{
 
 type TeamHistoryRoot = PublicTeamHistoryIndex
 type PublicArtifactLoadOptions = {
+  playerBoard?: boolean
   loadPlayers?: boolean
   loadTeamHistory?: boolean
   loadRegionHistory?: boolean
@@ -83,8 +85,73 @@ const MATCH_HISTORY_INDEX_URL = import.meta.env.VITE_MATCH_HISTORY_INDEX_URL || 
 const RECENT_MATCH_PAGES = 16
 const subscribeToNothing = () => () => {}
 
+export function useRankingManifest() {
+  const [manifestState, setManifestState] = useState<PublicArtifactState<PublicRankingManifest>>(() => {
+    const cached = loadRankingManifest.getCached()
+    return cached ? { status: 'ready', data: cached } : { status: 'loading' }
+  })
+  const data = manifestState.status === 'ready' ? manifestState.data : undefined
+  useEffect(() => {
+    if (data) return
+    let active = true
+    async function load() {
+      try {
+        const next = await loadRankingManifest()
+        if (!active) return
+        setManifestState({ status: 'ready', data: next })
+      } catch (error) {
+        if (!active) return
+        setManifestState({ status: 'error', message: error instanceof Error ? error.message : 'Unable to load snapshot' })
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [data])
+
+  return manifestState
+}
+
+export function useRankingSnapshot(data: PublicRankingManifest | undefined, filter: SnapshotFilter) {
+  const snapshots = data && snapshotsFor(data)
+  const key = snapshotKey(filter)
+  const cachedSnapshot = useSyncExternalStore(snapshots?.subscribe ?? subscribeToNothing, () => snapshots?.get(key))
+  const snapshotState = useMemo(
+    () => resolvePublicSnapshotState(data, filter, cachedSnapshot ? { [key]: cachedSnapshot } : {}),
+    [data, filter, key, cachedSnapshot],
+  )
+  useEffect(() => { snapshots?.load(key) }, [snapshots, key])
+  return snapshotState
+}
+
+export function usePlayerDirectory(data: PublicRankingManifest | undefined, loadPlayers: boolean) {
+  const [playersState, setPlayersState] = useState<PlayerDirectoryState>({ status: 'idle' })
+  useEffect(() => {
+    if (!data || !loadPlayers) return
+    const manifest = data
+    const controller = new AbortController()
+    const url = resolvePublicArtifactUrl(data.playerDirectoryUrl ?? PLAYERS_URL, RANKING_MANIFEST_URL)
+    async function load() {
+      try {
+        const players = await fetchPublicArtifact(manifest, url, RANKING_MANIFEST_URL, parsePublicPlayerDirectory, { signal: controller.signal })
+        setPlayersState({ status: 'ready', data: players })
+      } catch (error) {
+        if (isAbortError(error)) return
+        setPlayersState({
+          status: requestStatus(error) === 404 ? 'missing' : 'error',
+          message: error instanceof Error ? error.message : 'Unable to load players',
+        })
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [data, loadPlayers])
+
+  return requestedState(loadPlayers, playersState)
+}
+
 export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOptions = {}) {
   const {
+    playerBoard = false,
     loadPlayers = false,
     loadTeamHistory = false,
     loadRegionHistory = false,
@@ -95,11 +162,7 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
     teamHistoryTeams,
     tournamentId,
   } = options
-  const [manifestState, setManifestState] = useState<PublicArtifactState<PublicRankingManifest>>(() => {
-    const cached = loadRankingManifest.getCached()
-    return cached ? { status: 'ready', data: cached } : { status: 'loading' }
-  })
-  const [playersState, setPlayersState] = useState<PlayerDirectoryState>({ status: 'idle' })
+  const manifestState = useRankingManifest()
   const [teamHistoryRootState, setTeamHistoryRootState] = useState<PublicArtifactState<TeamHistoryRoot>>({ status: 'idle' })
   const [teamHistoryCache, setTeamHistoryCache] = useState<Record<string, TeamHistoryCacheEntry>>({})
   const teamHistoryCacheRef = useRef(teamHistoryCache)
@@ -118,16 +181,14 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
   const matchHistoryPagesRef = useRef(new Map<number, MatchHistoryPageState>())
 
   const data = manifestState.status === 'ready' ? manifestState.data : undefined
-  const effectiveScope = useMemo(() => (data ? normalizeScopeForData(scope, data) : scope), [data, scope])
+  const effectiveScope = useMemo(() => {
+    if (!data) return scope
+    const normalized = normalizeScopeForData(scope, data)
+    return playerBoard ? publishedPlayerScope(data, normalized) : normalized
+  }, [data, scope, playerBoard])
   const filter = useMemo(() => scopeToFilter(effectiveScope), [effectiveScope])
-  const snapshots = data && snapshotsFor(data)
-  const key = snapshotKey(filter)
-  const cachedSnapshot = useSyncExternalStore(snapshots?.subscribe ?? subscribeToNothing, () => snapshots?.get(key))
-  const snapshotState = useMemo(
-    () => resolvePublicSnapshotState(data, filter, cachedSnapshot ? { [key]: cachedSnapshot } : {}),
-    [data, filter, key, cachedSnapshot],
-  )
-  useEffect(() => { snapshots?.load(key) }, [snapshots, key])
+  const snapshotState = useRankingSnapshot(data, filter)
+  const playersState = usePlayerDirectory(data, loadPlayers && !(playerBoard && filter.checkpoint))
   const selectedTeamsKey = (teamHistoryTeams?.length ? [...teamHistoryTeams] : snapshotState.status === 'ready'
     ? snapshotState.snapshot.standings.slice(0, 5).map(teamKey) : []).sort().join('\u0000')
   const teamHistoryState = useMemo(
@@ -158,45 +219,6 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
     if (snapshotKey(catalog.filter) !== snapshotKey(filter) || year !== selectedMatchYear) return { status: 'loading' }
     return { status: 'ready', data: { catalog, pages: matchHistoryPages } }
   }, [filter, loadMatchHistory, matchHistoryCatalogState, matchHistoryPages, selectedMatchYear])
-
-  useEffect(() => {
-    if (data) return
-    let active = true
-    async function load() {
-      try {
-        const next = await loadRankingManifest()
-        if (!active) return
-        setManifestState({ status: 'ready', data: next })
-      } catch (error) {
-        if (!active) return
-        setManifestState({ status: 'error', message: error instanceof Error ? error.message : 'Unable to load snapshot' })
-      }
-    }
-    void load()
-    return () => { active = false }
-  }, [data])
-
-  useEffect(() => {
-    if (!data || !loadPlayers) return
-    const manifest = data
-    const controller = new AbortController()
-    const url = resolvePublicArtifactUrl(data.playerDirectoryUrl ?? PLAYERS_URL, RANKING_MANIFEST_URL)
-    setPlayersState({ status: 'loading' })
-    async function load() {
-      try {
-        const players = await fetchPublicArtifact(manifest, url, RANKING_MANIFEST_URL, parsePublicPlayerDirectory, { signal: controller.signal })
-        setPlayersState({ status: 'ready', data: players })
-      } catch (error) {
-        if (isAbortError(error)) return
-        setPlayersState({
-          status: requestStatus(error) === 404 ? 'missing' : 'error',
-          message: error instanceof Error ? error.message : 'Unable to load players',
-        })
-      }
-    }
-    void load()
-    return () => controller.abort()
-  }, [data, loadPlayers])
 
   useEffect(() => {
     if (!data || !loadTeamHistory) return
@@ -439,8 +461,8 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
   }, [tournamentId, tournamentMovementIndexState])
 
   const prefetchScope = useCallback((nextScope: string) => {
-    if (data) snapshots?.load(snapshotKey(scopeToFilter(normalizeScopeForData(nextScope, data))))
-  }, [data, snapshots])
+    if (data) snapshotsFor(data).load(snapshotKey(scopeToFilter(normalizeScopeForData(nextScope, data))))
+  }, [data])
 
   const prefetchTournament = useCallback((id: TournamentInstanceId) => {
     if (tournamentMovementIndexState.status !== 'ready') return
@@ -529,7 +551,7 @@ export function usePublicArtifacts(scope: string, options: PublicArtifactLoadOpt
     seasonYears,
     snapshotState,
     snapshot: snapshotState.status === 'ready' ? snapshotState.snapshot : undefined,
-    playersState: requestedState(loadPlayers, playersState),
+    playersState,
     teamHistoryState,
     regionHistoryState: scopedRegionHistoryState,
     tournamentMovementIndexState: requestedState(loadTournamentMovements, tournamentMovementIndexState),
@@ -633,9 +655,21 @@ export function scopeLabel(scope: string) {
   return 'All seasons & events'
 }
 
+export function publishedPlayerScope(data: PublicRankingManifest, scope: string) {
+  const filter = scopeToFilter(scope)
+  if (filter.checkpoint && !data.snapshotIndex[snapshotKey(filter)]?.checkpointPlayerCount) return `season:${filter.season}`
+  return scope
+}
+
+export function hasRankingSnapshot(data: PublicRankingManifest, scope: string) {
+  const key = snapshotKey(scopeToFilter(scope))
+  return Boolean(data.snapshotIndex[key] || data.snapshots?.[key])
+}
+
 export function checkpointOptionsForSeason(data: PublicRankingManifest, season: string | undefined): SnapshotCheckpointOption[] {
   if (!season || !isSeasonYear(season)) return []
-  return data.filterOptions.checkpoints?.[season] ?? []
+  return (data.filterOptions.checkpoints?.[season] ?? []).filter(checkpoint =>
+    hasRankingSnapshot(data, checkpointScope(season, checkpoint.id)))
 }
 
 export function checkpointScope(season: string, checkpoint: string) {
@@ -656,14 +690,6 @@ function parseSeasonScope(scope: string) {
   const match = /^season:(\d{4})(?::(?:checkpoint:)?([A-Za-z0-9_-]+))?$/.exec(scope)
   if (!match) return undefined
   return { season: match[1], checkpoint: match[2] }
-}
-
-function checkpointLabelFromId(id: string) {
-  return id
-    .split(/[-_]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
 }
 
 function resolveTeamHistoryState(

@@ -35,7 +35,7 @@ test('homepage prerender includes ranking snapshot content from public artifacts
   }
 })
 
-test('visible startup stays the same across ranking refreshes and missing data', () => {
+test('startup stays unbranded across ranking refreshes and missing data', () => {
   const first = renderHomepagePrerender({
     generatedAt: '2026-10-11T12:00:00Z',
     modelVersion: 'model-one',
@@ -55,7 +55,8 @@ test('visible startup stays the same across ranking refreshes and missing data',
 
   assert.equal(visibleStartup(first), visibleStartup(refreshed))
   assert.equal(visibleStartup(first), visibleStartup(renderFallbackHomepagePrerender()))
-  assert.match(visibleStartup(first), /Loading rankings/)
+  assert.match(visibleStartup(first), /aria-label="Loading page"/)
+  assert.doesNotMatch(visibleStartup(first), /<svg|<img|rift-delta|Rankings/i)
   assert.match(visibleStartup(first), /role="status".*aria-busy="true"/)
   assert.doesNotMatch(visibleStartup(first), /First leader|2,100|model-one|first-source|2026/)
   // The data-bound content remains readable when JavaScript is disabled.

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Plus, X } from 'lucide-react'
 import { DataState } from '../../components/ui'
 import { Button } from '../../components/ui/button'
+import { Select } from '../../components/ui/select'
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from '../../components/ui/sheet'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { RegionStrength } from '../../domains/rankings/read'
@@ -83,8 +84,42 @@ export function CompareDrawer<E>({
   )
 }
 
-export function RegionCompareDrawer(props: CompareDrawerProps<RegionStrength>) {
-  return <CompareDrawer {...props} />
+export function RegionCompareDrawer({ regions, onChange, ...props }: CompareDrawerProps<RegionStrength> & {
+  regions: RegionStrength[]
+  onChange: (selection: RegionStrength[]) => void
+}) {
+  const { entities } = props
+  function choose(index: number, name: string) {
+    const region = regions.find((entry) => entry.region === name)
+    if (!region) return
+    const next = [...entities]
+    const otherIndex = entities.indexOf(region)
+    if (otherIndex !== -1) next[otherIndex] = entities[index]
+    next[index] = region
+    onChange(next)
+  }
+  const sides = entities.length > 2 ? entities.map((_, index) => `Region ${index + 1}`) : ['Left region', 'Right region']
+  return <CompareDrawer {...props} before={
+    <div className="grid grid-cols-2 gap-3 px-5 pt-4 max-sm:px-3.5 sm:flex">
+      {sides.map((label, index) => (
+        <label key={label} className="grid min-w-0 gap-1 text-xs font-medium text-muted sm:flex-1">
+          {label}
+          <Select
+            value={entities[index]?.region ?? ''}
+            className="w-full min-w-0 max-w-none"
+            onChange={(event) => choose(index, event.target.value)}
+          >
+            {!entities[index] && <option value="" disabled>Choose region</option>}
+            {regions.map((region) => (
+              <option key={region.region} value={region.region} disabled={!entities[index] && entities.includes(region)}>
+                {region.region} · #{region.rank}
+              </option>
+            ))}
+          </Select>
+        </label>
+      ))}
+    </div>
+  } />
 }
 
 /** One column per entity and one row per measure. A unique best value carries a Best mark. */

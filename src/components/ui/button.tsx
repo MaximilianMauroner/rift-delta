@@ -13,7 +13,7 @@ const buttonVariants = cva(
         secondary: "bg-raised text-text hover:bg-line aria-expanded:bg-line",
         ghost: "text-muted hover:bg-raised hover:text-text aria-expanded:bg-raised aria-expanded:text-text",
         // The one selected treatment, shared by nav, scope rows and filter strips.
-        tab: "md-cap border-transparent bg-surface text-muted hover:text-text aria-pressed:bg-text aria-pressed:text-ground aria-pressed:hover:text-ground aria-[current=page]:bg-text aria-[current=page]:text-ground",
+        tab: "rounded-[10px] border-transparent font-semibold text-muted hover:bg-raised hover:text-text aria-pressed:bg-[var(--active)] aria-pressed:text-text aria-[current=page]:bg-[var(--active)] aria-[current=page]:text-text",
         link: "text-text underline underline-offset-2",
       },
       size: {

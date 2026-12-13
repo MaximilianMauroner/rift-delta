@@ -1,24 +1,24 @@
-import { useEffect, useMemo, useState } from 'react'
-import { currentHashQuery, profileScope, readModeFromHash, writeNavigationHash } from '../../browser/navigation'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { backToOpener, currentQuery, profileScope, readMode, routeHref, subscribeToAddress, writeAddress } from '../../browser/navigation'
 import { canonicalProfileQuery, changeProfileQuery, profileSelection } from '../../browser/style/navigation'
 import { useStyleProfiles } from '../../browser/style/useStyleProfiles'
 import { Button } from '../../components/ui/button'
 import { DataState, Segmented, type SegmentedOption } from '../../components/ui'
 import { LoadingState } from '../../components/ui/loading'
-import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
+import { Panel } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
-import { RIOT_PROJECT_NOTICE } from '../../data/legal'
 import {
   buildStyleCohorts, MIN_GAMES, STYLE_SCOPES, playerKey, styleMeasures, stylePeers, stylePopulation,
   type StyleEntity, type StyleProfileArtifact,
 } from '../../domains/style/profile'
-import { AppNavigation, ModeHeader, SkipLink } from '../AppShell'
+import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
 import { StyleAxisInspector } from './StyleAxisInspector'
 import { StyleMeasuresTable } from './StyleMeasuresTable'
+import { StyleDiscovery } from './StyleDiscovery'
 import { StyleRadar } from './StyleRadar'
 import { StyleTeamPhases } from './StyleTeamPhases'
-import { profileReading } from './presentation'
+import { formatStyleValue, profileReading } from './presentation'
 import './style-profiles.css'
 
 const VIEW_OPTIONS: SegmentedOption<'player' | 'team'>[] = [{ value: 'player', label: 'Players' }, { value: 'team', label: 'Teams' }]
@@ -56,26 +56,26 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
   const measures = useMemo(() => entity ? styleMeasures(entity, cohorts) : [], [entity, cohorts])
   const compare = useMemo(() => comparison ? styleMeasures(comparison, cohorts) : undefined, [comparison, cohorts])
   const hasRadarPercentiles = [...measures, ...(compare ?? [])].some(measure => measure.metric.axis && measure.percentile !== null)
-  const hasUnavailableAxis = measures.some(measure => hasRadarPercentiles && measure.metric.axis && measure.percentile === null)
-    || (compare ?? []).some(measure => measure.metric.axis && measure.percentile === null)
   const axisKey = view === 'player' ? state.paxis : state.taxis
   const selected = measures.find(m => m.metric.key === axisKey) ?? measures[0]
   const selectedCompare = compare?.find(m => m.metric.key === selected?.metric.key)
   const onSelect = (key: string) => change({ [view === 'player' ? 'paxis' : 'taxis']: key })
   const options = [...population].sort((a, b) => a.name.localeCompare(b.name) || entityKey(a).localeCompare(entityKey(b)))
   const peerLabel = view === 'player' ? `${role?.toLowerCase()} players` : league ? `${league} teams` : 'teams from all leagues'
-  const sourceContext = <p className="style-scope style-source-context">{scope === 'all' ? 'All recorded years' : `${scope.slice(7)} games`}, through {table.through ?? 'no counted games'}. Oracle's Elixir games with full paired rosters. {table.countedGames.toLocaleString('en-US')} games counted; {table.excludedGames.toLocaleString('en-US')} excluded. Historical records.</p>
 
   useEffect(() => {
-    if (readModeFromHash() !== 'profiles') return
-    const canonical = `#profiles?${canonicalProfileQuery(artifact, query).toString()}`
-    if (window.location.hash !== canonical) writeNavigationHash(canonical, 'replace')
+    if (readMode() !== 'profiles') return
+    const canonical = routeHref('profiles', canonicalProfileQuery(artifact, query))
+    writeAddress(canonical, 'replace')
   }, [artifact, query])
 
   if (onChange && (!entity || entityKey(entity) !== query.get(view === 'player' ? 'pa' : 'ta'))) {
     return <p className="px-5">No style data for this profile in the selected period.</p>
   }
   return <div className="style-profiles">
+    {!onChange && <a className="justify-self-start" href={routeHref('profiles', { scope, view })} onClick={event => {
+      if (!event.metaKey && !event.ctrlKey && !event.shiftKey && backToOpener()) event.preventDefault()
+    }}>← Back</a>}
     <div className="style-controls" data-scope={scope}>
       {onChange ? null : <>
       <div className="style-field style-field-view"><span aria-hidden="true">View</span>
@@ -100,10 +100,28 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
         </Select></label>
       <div className="style-scope-summary">
         <p className="style-scope">{table.through ? `Historical ${hasRadarPercentiles ? 'percentiles' : 'records'} through ${table.through}.` : 'Historical records. No counted games.'}</p>
-        <p className="style-count-context">{table.countedGames.toLocaleString('en-US')} games counted; {table.excludedGames.toLocaleString('en-US')} excluded.</p>
       </div>
     </div>
     {entity && selected ? <>
+      {compare && comparison && hasRadarPercentiles && <section className="style-lines" aria-label="Style percentiles">
+        {measures.map((measure, index) => {
+          const other = compare[index]
+          if (!measure.metric.axis || !other || (measure.percentile === null && other.percentile === null)) return null
+          const values = stylePeers(entity, measure.metric.key, cohorts).map(peer => peer.value).sort((a, b) => a - b)
+          const median = (values[Math.floor(values.length / 2)] + values[Math.floor((values.length - 1) / 2)]) / 2
+          return <div key={measure.metric.key} className="style-meter">
+            <h3>{measure.metric.label} <small>Median {formatStyleValue(measure.metric, median)}</small></h3>
+            {[measure, other].map((row, i) => <div key={i}>
+              <b>{i ? comparison.name : entity.name}</b>
+              <span className="style-scale" role="img" aria-label={row.percentile === null ? 'No percentile' : 'Percentile ' + row.percentile}>
+                {row.percentile !== null && <i style={{ width: row.percentile + '%' }} />}
+              </span>
+              <strong>{formatStyleValue(row.metric, row.value)}</strong>
+              <small>{row.games} games</small>
+            </div>)}
+          </div>
+        })}
+      </section>}
       <div className="style-stage">
         <Panel className="style-radar-panel" aria-labelledby="style-entity-title">
           <header className="style-entity-head"><div className="style-series-a"><h2 id="style-entity-title"><span className="style-swatch" aria-hidden="true" />{entity.name}</h2>
@@ -113,49 +131,37 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
               <p className="style-muted">{'role' in comparison ? `${comparison.team}. ` : ''}{comparison.games} games.</p>
               {comparison.games < MIN_GAMES ? <p className="style-sample-note">Under 20 games. No percentiles.</p> : null}</div> : null}
           </header>
-          <p className="style-reading">{profileReading(measures, compare, comparison?.name)}</p>
+          {!comparison && <p className="style-reading">{profileReading(measures)}</p>}
           <StyleRadar measures={measures} compare={compare} selected={selected.metric.key} onSelect={onSelect} name={entity.name} compareName={comparison?.name} />
           <div className="style-legend"><span className="style-series-a"><span className="style-swatch" aria-hidden="true" />{entity.name}</span>
             {comparison ? <span className="style-series-b"><span className="style-swatch" aria-hidden="true" />{comparison.name}</span> : null}
-            <p>{hasRadarPercentiles
-              ? <>Distance is the percentile among {peerLabel}. The middle ring is the median. Coverage can differ by measure. Shape size is not a score or rank.</>
-              : <>The sample rules do not permit percentiles here. Raw values and coverage remain in All measures.</>}{hasUnavailableAxis ? ' n/a means no percentile is available.' : null}</p>
+            <p>{hasRadarPercentiles ? `Percentiles vs. ${peerLabel} · Middle ring = median` : 'Raw values only'}</p>
           </div>
         </Panel>
         <StyleAxisInspector entity={entity} measure={selected} compareEntity={comparison} compare={selectedCompare}
           peers={stylePeers(entity, selected.metric.key, cohorts)} peerLabel={peerLabel} />
       </div>
-      {sourceContext}
       {view === 'team' && state.ta ? <StyleTeamPhases teams={[state.ta, ...(state.tb ? [state.tb] : [])]} measures={[measures, ...(compare ? [compare] : [])]} /> : null}
       <StyleMeasuresTable measures={measures} compare={compare} name={entity.name} compareName={comparison?.name} selected={selected.metric.key} onSelect={onSelect} peerLabel={peerLabel} />
-      <Panel><PanelHeader title="Not measured here" description="These profiles do not show the following measures." />
-        <PanelBody><ul className="style-notes"><li>Ward positions and ward quality.</li><li>Objective timing, fight events and gold curves after 15 minutes.</li>
-          <li>Champion breadth and draft tendencies are outside this profile.</li></ul></PanelBody>
-      </Panel>
-    </> : <><Panel><DataState icon={null} title="No profiles in this scope">Choose another scope to see recorded profiles.</DataState></Panel>{sourceContext}</>}
-    <details className="style-provenance"><summary>Source and sample rules</summary>
-      <p>Definition {artifact.definitionVersion}. Each mean gives equal weight to a recorded game. Year scopes use the game date. No ranking scores change.</p>
-      <p>Excluded games include {table.excludedByReason['other-provider']} from other providers, {table.excludedByReason['incomplete-pair']} without complete pairs and {table.excludedByReason['missing-team-id']} without distinct team IDs.</p>
-      <p>Input SHA-256 <code>{artifact.sourceSha256}</code>.</p>
-    </details>
+    </> : <Panel><DataState icon={null} title="No profiles in this scope">Choose another scope.</DataState></Panel>}
   </div>
 }
 
 export function StyleProfileRoute() {
   const { state, retry } = useStyleProfiles()
-  const [query, setQuery] = useState(currentHashQuery)
+  const [query, setQuery] = useState(currentQuery)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const comparing = Boolean(query.get(query.get('view') === 'team' ? 'ta' : 'pa'))
   useEffect(() => {
     const restore = () => {
-      if (readModeFromHash() === 'profiles') setQuery(currentHashQuery())
+      if (readMode() === 'profiles') setQuery(currentQuery())
     }
-    window.addEventListener('hashchange', restore)
-    window.addEventListener('popstate', restore)
-    return () => { window.removeEventListener('hashchange', restore); window.removeEventListener('popstate', restore) }
+    return subscribeToAddress(restore)
   }, [])
   const scope = profileScope(query.get('scope'))
   return <div className="flex min-h-full flex-col">
     <SkipLink />
-    <AppNavigation mode="profiles" scope={scope} />
+    <AppNavigation mode="profiles" scope={scope} searchRef={comparing ? undefined : searchRef} />
     <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
       <ModeHeader mode="profiles" />
       <RouteErrorBoundary>
@@ -163,9 +169,11 @@ export function StyleProfileRoute() {
           : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-6"><Panel><DataState icon={null} title="Style profiles are not published">Style profiles are not available yet. Use Rankings to view the available data.</DataState></Panel></section>
           : state.status === 'error' ? <section className="px-[var(--page-x)] pt-6"><Panel><DataState icon={null} title="Style profiles could not be loaded"
             action={<Button onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
-            : <Profiles artifact={state.data} query={query} />}
+            : comparing
+              ? <Profiles artifact={state.data} query={query} />
+              : <StyleDiscovery searchRef={searchRef} artifact={state.data} query={query} />}
       </RouteErrorBoundary>
-      <footer className="px-[var(--page-x)] pt-6 text-xs text-muted">{RIOT_PROJECT_NOTICE}</footer>
+      <LegalFooter />
     </main>
   </div>
 }

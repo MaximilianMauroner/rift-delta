@@ -25,7 +25,7 @@ import { TeamLeagueProfile } from './TeamLeagueProfile'
 import { ProfileDetails } from './ProfileDetails'
 import { ComponentBreakdown, PlayerRankingCard } from './PlayerDisclosure'
 import { RecentMatches } from './RecentMatches'
-import { dailyChartPointsFromHistory, tournamentChartPoints } from './teamHistoryChart'
+import { teamPowerPoints } from './teamHistoryChart'
 import { powerTimeline } from './trajectory'
 import { type PlayerLoadState } from './types'
 
@@ -161,13 +161,14 @@ export function TeamDossier({
       id: teamKey(team),
       label: team.code ?? team.team,
       color,
-      points: tournament ? tournamentChartPoints(series.points, 'rating') : dailyChartPointsFromHistory(series),
+      points: teamPowerPoints(series, Boolean(tournament)),
     }]
   }, [color, series, team, tournament])
 
   const headingRef = useRef<HTMLHeadingElement | null>(null)
   const key = teamKey(team)
   useEffect(() => {
+    headingRef.current?.closest('.team-dossier')?.scrollTo(0, 0)
     headingRef.current?.focus({ preventScroll: true })
   }, [key])
 
@@ -265,7 +266,7 @@ export function TeamDossier({
           {trendSeries.length > 0 ? (
             <div className="-mx-2 [&_.chart_svg]:min-h-[200px]">
               <Suspense fallback={<TrendChartSkeleton />}>
-                <LazyTeamHistoryLineChart series={trendSeries} height={220} yLabel="Power" events={tournament ? undefined : events} />
+                <LazyTeamHistoryLineChart series={trendSeries} curve="monotoneX" height={220} yLabel="Power" events={tournament ? undefined : events} />
               </Suspense>
             </div>
           ) : historyState.status === 'loading' ? (
@@ -277,8 +278,7 @@ export function TeamDossier({
           )}
           {trendSummary ? (
             <p className="text-xs leading-[1.5] text-muted tabular-nums">
-              From {formatRating(trendSummary.opening)} on {formatDate(trendSummary.startDate)} to {formatRating(trendSummary.current)}, net <b className={cn('font-semibold', trendSummary.netChange >= 0 ? 'text-up' : 'text-down')}>{formatRatingMovement(trendSummary.netChange)}</b>. Peak {formatRating(trendSummary.peak.value)} on {formatDate(trendSummary.peak.date)}{typeof trendSummary.bestRank === 'number' ? `, best rank #${trendSummary.bestRank}` : ''}.
-              {trendSeries.length > 0 ? ' Power is a model rating. Tap or use the arrow keys on the chart to inspect each recorded change.' : ''}
+              {formatRating(trendSummary.opening)} → {formatRating(trendSummary.current)} · <b className={cn('font-semibold', trendSummary.netChange >= 0 ? 'text-up' : 'text-down')}>{formatRatingMovement(trendSummary.netChange)}</b> · Peak {formatRating(trendSummary.peak.value)}{typeof trendSummary.bestRank === 'number' ? `, best rank #${trendSummary.bestRank}` : ''}.
             </p>
           ) : null}
           {tournament ? (

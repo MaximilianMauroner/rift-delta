@@ -66,6 +66,7 @@ export type Measure = {
   rank: number | null
   /** Players ranked, this player included. */
   of: number
+  values: number[]
   band: Band | null
 }
 
@@ -73,7 +74,7 @@ export function scoutingMeasures(player: Pick<PlayerReport, 'id' | 'role' | 'obs
   return METRICS.map(metric => {
     const observed = player.observed[metric.key]
     const entry = field.get(metric.key)
-    const base = { metric, value: observed?.mean ?? null, games: observed?.games ?? 0, band: entry?.band ?? null }
+    const base = { metric, values: entry?.values.map(peer => peer.value) ?? [], value: observed?.mean ?? null, games: observed?.games ?? 0, band: entry?.band ?? null }
     const key = reportKey(player)
     const inField = Boolean(observed && entry?.values.some(peer => peer.key === key))
     if (!observed || !entry || !inField) return { ...base, rank: null, of: entry?.values.length ?? 0 }

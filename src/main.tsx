@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { currentPath, installNavigation, readMode } from './browser/navigation'
 import { recoverRouteLoad, trackPreloadFailures } from './browser/routeRecovery'
 import { RouteErrorBoundary, RouteLoadFailure } from './components/RouteErrorBoundary'
 import { LoadingState } from './components/ui/loading'
@@ -14,7 +15,7 @@ if (!rootElement) {
 }
 
 async function loadPage() {
-  const { pathname } = window.location
+  const pathname = currentPath()
   const legalPage = legalPageFromPath(pathname)
   if (legalPage) {
     const { LegalPage } = await import('./views/LegalPage')
@@ -24,12 +25,14 @@ async function loadPage() {
     const { default: LoginPage } = await import('./views/dps/LoginPage')
     return <LoginPage />
   }
+  installNavigation()
   const { default: App } = await import('./App')
   return <App />
 }
 
 const root = createRoot(rootElement)
-root.render(<LoadingState presentation="page" layout="board" label="Loading page" />)
+const initialMode = readMode()
+root.render(<LoadingState presentation="page" layout={initialMode === 'scaling' ? 'scaling' : 'board'} label="Loading page" />)
 void loadPage().then(
   page => root.render(<StrictMode><RouteErrorBoundary>{page}</RouteErrorBoundary></StrictMode>),
   error => {

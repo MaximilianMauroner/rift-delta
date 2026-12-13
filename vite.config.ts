@@ -1,6 +1,8 @@
-import { handleDpsRequest } from './scripts/dps/http'
+import { isCoachPath, loginDestination } from './src/shared/routes'
+import { handleDpsRequest, isPrivateDataPath } from './scripts/dps/http'
 import { createPoolLookupHandler } from './scripts/pool/http'
 import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, URL } from 'node:url'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
@@ -16,7 +18,7 @@ import { createTournamentFeedService } from './scripts/leaguepedia-tournament-fe
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [dpsApiPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
+  plugins: [dpsApiPlugin(), setupPreviewPlugin(), championWindowsPlugin(), scalingPreviewPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
   // Each browser journey adds its own fixture plugin, and plugin names change the dependency
   // optimizer hash. Journeys run in parallel, so each test process needs its own optimizer cache.
   cacheDir: process.env.RIFT_TEST_VITE_CACHE_ROOT ? join(process.env.RIFT_TEST_VITE_CACHE_ROOT, String(process.pid)) : undefined,
@@ -30,6 +32,101 @@ export default defineConfig({
     },
   },
 })
+
+function championWindowsPlugin(): Plugin {
+  return {
+    name: 'champion-windows-preview',
+    apply: (config, env) => env.command === 'serve' && env.mode === 'development' && config.publicDir !== false,
+    configureServer(server) {
+      const root = join(server.config.root, '.agents/artifacts/models/champion-windows')
+      server.middlewares.use('/data/champions', async (request, response, next) => {
+        const path = request.url?.slice(1) ?? ''
+        if (path !== 'inventory.json' && !/^[A-Z0-9]+\/(?:7d|30d|\d+\.\d+)\/(?:index|champions\/\d+)\.json$/.test(path)) return next()
+        response.setHeader('cache-control', 'private, no-store')
+        try {
+          const content = await readFile(join(root, path), 'utf8')
+          const data = JSON.parse(content)
+          if (data.synthetic || data.meta?.source?.kind === 'synthetic') throw new Error('Unpublished set')
+          response.setHeader('content-type', 'application/json')
+          response.end(content)
+        } catch {
+          response.statusCode = path === 'inventory.json' && !existsSync(join(root, path)) ? 204 : 404
+          response.end()
+        }
+      })
+    },
+  }
+}
+
+function setupPreviewPlugin(): Plugin {
+  return {
+    name: 'champion-setup-preview',
+    apply: (config, env) => env.command === 'serve' && env.mode === 'development'
+      && existsSync(join(config.root ?? process.cwd(), '.agents/artifacts/models/champion-detail/manifest.json')),
+    config: () => ({ define: { 'import.meta.env.VITE_SETUP_PREVIEW': 'true' } }),
+    configureServer(server) {
+      const root = server.config.root
+      const source = join(root, '.agents/artifacts/models/champion-detail')
+      server.middlewares.use('/api/champion-setup', async (request, response) => {
+        response.setHeader('cache-control', 'private, no-store')
+        const path = request.url?.slice(1) ?? ''
+        const asset = /^(\d+\.\d+\.1)\/(setup\.json|img\/(?:item|spell|champion|perk-images)\/[a-zA-Z0-9_/-]+\.png)$/.exec(path)
+        try {
+          if (path === 'regions.json') {
+            const manifest = JSON.parse(await readFile(join(source, 'manifest.json'), 'utf8'))
+            if (manifest.version === 1 && manifest.synthetic === false) {
+              response.setHeader('content-type', 'application/json')
+              response.end(JSON.stringify(manifest.coverage.filter((c: { eligibleGames: number; patch: string }) =>
+                c.eligibleGames >= 1000 && existsSync(join(root, 'data/raw/ddragon', c.patch + '.1', 'setup.json')))))
+              return
+            }
+          }
+          if (asset) {
+            const body = await readFile(join(root, 'data/raw/ddragon', asset[1], asset[2]))
+            response.setHeader('content-type', path.endsWith('.png') ? 'image/png' : 'application/json')
+            response.end(body)
+            return
+          }
+          if (/^[A-Z0-9]+\/\d+\.\d+\/\d+\/[A-Z]+\.json$/.test(path)) {
+            const manifest = JSON.parse(await readFile(join(source, 'manifest.json'), 'utf8'))
+            if (manifest.version === 1 && manifest.synthetic === false && manifest.files.includes(path)) {
+              const body = await readFile(join(source, path), 'utf8')
+              if (!JSON.parse(body).synthetic) {
+                response.setHeader('content-type', 'application/json')
+                response.end(body)
+                return
+              }
+            }
+          }
+        } catch {
+          // A new local export can replace the catalog and role files independently.
+        }
+        response.statusCode = 404
+        response.end()
+      })
+    },
+  }
+}
+
+// Keep aggregate previews outside the public directory and production build.
+function scalingPreviewPlugin(): Plugin {
+  const strengthPath = (root: string) => join(root, '.agents/artifacts/models/coach-strength/current.json')
+  return {
+    name: 'scaling-preview',
+    apply: (config, env) => env.command === 'serve' && env.mode === 'development' && existsSync(strengthPath(config.root ?? process.cwd())),
+    config: () => ({ define: { 'import.meta.env.VITE_STRENGTH_PREVIEW': 'true' } }),
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        if (request.url !== '/data/game-state/euw1-16.23/preview-strength.json') return next()
+        void readFile(strengthPath(server.config.root)).then(body => {
+          response.setHeader('content-type', 'application/json')
+          response.setHeader('cache-control', 'private, no-store')
+          response.end(body)
+        }, next)
+      })
+    },
+  }
+}
 
 function rankingManifestPreloadPlugin(): Plugin {
   let dataUrl = '/data/ranking-summary.json'
@@ -119,7 +216,21 @@ function dpsApiPlugin(): Plugin {
   return {
     name: 'dps-api',
     configureServer(server) {
+      const development = server.config.mode === 'development' && !server.config.isProduction
       server.middlewares.use((request, response, next) => {
+        if (development) {
+          const url = new URL(request.url ?? '/', 'http://localhost')
+          const page = url.pathname.replace(/\/$/, '')
+          if (page === '/login') {
+            response.writeHead(302, { location: loginDestination(url.search) })
+            response.end()
+            return
+          }
+          if (isCoachPath(page) || isPrivateDataPath(url.pathname)) {
+            response.setHeader('cache-control', 'private, no-store')
+            return next()
+          }
+        }
         void handleDpsRequest(request, response).then((handled) => { if (!handled) next() }, next)
       })
     },

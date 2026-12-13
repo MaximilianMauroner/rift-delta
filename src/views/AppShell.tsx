@@ -1,6 +1,6 @@
-import { AlertTriangle, RefreshCw, Search, X } from 'lucide-react'
-import { type MouseEvent, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { hashForModeAndScope } from '../browser/navigation'
+import { AlertTriangle, ChartSpline, Globe, Headphones, PanelLeftClose, PanelLeftOpen, Radar, RefreshCw, ScanSearch, Search, Trophy, X } from 'lucide-react'
+import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { currentAddress, currentQuery, routeHref, routes, scopedHref, subscribeToAddress, writeAddress } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
 import {
   scopeLabel
@@ -37,23 +37,21 @@ export function SkipLink({ onActivate }: { onActivate?: () => void }) {
 export function ManifestRouteShell({
   mode,
   scope,
-  onGoHome,
   error,
 }: {
   mode: Mode
   scope: string
-  onGoHome?: (event: MouseEvent<HTMLAnchorElement>) => void
   error?: string
 }) {
   return (
     <div className="flex min-h-full flex-col">
       <SkipLink />
-      <AppNavigation mode={mode} scope={scope} onGoHome={onGoHome} />
+      <AppNavigation mode={mode} scope={scope} />
       <main id="main-content" className="app-main flex min-w-0 flex-col" tabIndex={-1}>
         {sectionOf(mode) === 'esports' && mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' ? <div className="scope">
           <span className="scope-note">Requested scope: <b className="ml-2 text-text">{scopeLabel(scope)}</b></span>
         </div> : null}
-        <ModeHeader mode={mode} />
+        {mode !== 'scaling' && <ModeHeader mode={mode} />}
         {error ? (
           <section className="px-[var(--page-x)] pt-6">
             <Card role="alert">
@@ -79,60 +77,56 @@ export function ManifestRouteShell({
   )
 }
 
-/**
- * The page's name and the one line that says what its numbers are, in the same
- * slot for every view so no view can ship without one. It is a single quiet
- * line: the selected champion or team leads the page, not the page title.
- */
+export function LegalFooter() {
+  return (
+    <footer className="px-[var(--page-x)] pt-4 text-xs text-muted">
+      <a className="inline-flex min-h-6 items-center hover:text-text hover:underline" href="/legal">Legal notice</a>
+    </footer>
+  )
+}
+
 export function ModeHeader({ mode }: { mode: Mode }) {
   return (
     <div className="app-mode-header">
       <h1>{MODE_TITLES[mode].title}</h1>
-      <p>{MODE_TITLES[mode].intro}</p>
     </div>
   )
 }
 
-function RiftMark() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path d="M8 2l6.5 12h-13z" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-/**
- * The scorebug: the brand plate, the three sections, the pages of the current
- * section and the search. Phones keep the plate, the sections and the search on
- * top and move the pages to a bottom bar within thumb reach.
- */
 export function AppNavigation({
   mode,
   scope,
-  onGoHome,
   search,
   onSearch,
   searchRef,
   onIntent,
   championRole,
+  leagueCounts,
 }: {
   mode: Mode | 'login'
   scope: string
-  onGoHome?: (event: MouseEvent<HTMLAnchorElement>) => void
   search?: string
   onSearch?: (value: string) => void
   searchRef?: RefObject<HTMLInputElement | null>
   onIntent?: (mode: Mode) => void
   championRole?: Role
+  leagueCounts?: ReadonlyMap<string, number>
 }) {
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return window.localStorage.getItem('sidebar') === 'compact' } catch { return false }
+  })
+  function toggleRail() {
+    setCollapsed(!collapsed)
+    try { window.localStorage.setItem('sidebar', collapsed ? 'expanded' : 'compact') } catch { /* Storage is optional. */ }
+  }
   const ownRef = useRef<HTMLInputElement | null>(null)
-  const inputRef = searchRef ?? ownRef
+  const inputRef = leagueCounts ? ownRef : searchRef ?? ownRef
   const [searchOpen, setSearchOpen] = useState(() => {
     if (!onSearch || window.innerWidth >= 1024) return false
-    return new URLSearchParams(window.location.hash.split('?', 2)[1]).get('find') === 'team'
+    return currentQuery().get('find') === 'team'
   })
   const section = sectionOf(mode)
-  const home = hashForModeAndScope('rankings', scope)
+  const home = scopedHref('rankings', scope)
 
   useEffect(() => {
     if (searchOpen) inputRef.current?.focus()
@@ -141,14 +135,15 @@ export function AppNavigation({
   function openSearch() {
     if (onSearch) setSearchOpen(true)
     else if (searchRef?.current) searchRef.current.focus()
-    else window.location.assign(`/${home}&find=team`)
+    else writeAddress(home + '&find=team', 'navigate')
   }
 
   useEffect(() => {
-    if (onSearch && new URLSearchParams(window.location.hash.split('?', 2)[1]).get('find') === 'team') {
-      inputRef.current?.focus()
+    if (onSearch && currentQuery().get('find') === 'team') {
+      const target = searchOpen ? inputRef : searchRef ?? inputRef
+      target.current?.focus()
     }
-  }, [inputRef, onSearch])
+  }, [inputRef, onSearch, searchOpen, searchRef])
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -168,20 +163,26 @@ export function AppNavigation({
   }
 
   const intent = onIntent ?? preloadView
-  const pages = section === 'esports' ? MODES.map((entry) => ({ ...entry, href: hashForModeAndScope(entry.id, scope) }))
-    // SoloQ pages load from their own paths, which the server keeps behind the access password.
-    : section === 'soloq' ? SOLOQ_PAGES.filter((entry) => !entry.devOnly || import.meta.env.DEV).map((entry) => ({ ...entry, href: `/${entry.id}` }))
-      : []
-  // Profiles and scouting reports are reached from Players and belong to it.
-  const currentPage = mode === 'profiles' || mode === 'scouting' ? 'players' : mode === 'scaling' ? 'champions' : mode
-  const pageLinks = pages.map((entry) => {
+  const proPages = [...MODES,
+    { id: 'profiles' as const, label: 'Style profiles', icon: Radar },
+    { id: 'scouting' as const, label: 'Scouting', icon: ScanSearch },
+  ]
+  const pages = section === 'esports' ? proPages.map(entry => ({ ...entry, href: scopedHref(entry.id, scope) }))
+    : section === 'soloq' ? [
+      ...SOLOQ_PAGES.filter(entry => entry.id === 'champions').map(entry => ({ ...entry, href: routes.champions })),
+      { id: 'scaling' as const, label: 'Scaling', icon: ChartSpline, href: routes.scaling },
+      ...SOLOQ_PAGES.filter(entry => entry.id === 'profile').map(entry => ({ ...entry, href: routes.profile })),
+    ] : []
+  const pageLinks = pages.map(entry => {
     const Icon = entry.icon
     return (
       <a
         key={entry.id}
-        href={entry.href.startsWith('#') ? publicHref(entry.href) : entry.href}
+        href={entry.href}
         className="app-view-link"
-        aria-current={currentPage === entry.id ? 'page' : undefined}
+        aria-label={entry.label}
+        title={entry.label}
+        aria-current={mode === entry.id ? 'page' : undefined}
         onPointerEnter={() => intent(entry.id)}
         onFocus={() => intent(entry.id)}
         onTouchStart={() => intent(entry.id)}
@@ -194,39 +195,60 @@ export function AppNavigation({
   const pagesLabel = section === 'soloq' ? 'Coach' : 'Primary'
 
   const searchControl = onSearch ? (
-    <label className="app-search">
-      <span className="sr-only">Find a team</span>
-      <Search size={15} aria-hidden="true" />
-      <Input ref={inputRef} type="search" value={search ?? ''} placeholder="Find a team" aria-keyshortcuts="/"
-        onChange={(event) => onSearch(event.target.value)}
-        onKeyDown={(event) => { if (event.key === 'Escape') closeSearch() }} />
-    </label>
-  ) : <Button variant="ghost" className="app-search-button" onClick={openSearch}><Search aria-hidden="true" /><span>{mode === 'players' ? 'Find a player or team' : 'Find a team'}</span></Button>
+    <TeamSearch searchRef={inputRef} search={search} onSearch={onSearch} onClose={closeSearch} />
+  ) : <Button variant="ghost" className="app-search-button" onClick={openSearch}><Search aria-hidden="true" /><span>{searchRef && mode === 'profiles' ? 'Search styles' : searchRef && (mode === 'players' || mode === 'scouting') ? 'Find a player or team' : 'Find a team'}</span></Button>
 
   return (
     <>
-      <header className="bug">
-        <a className="bug-mark" href={publicHref(home)} onClick={onGoHome}><RiftMark /><span>Rift Delta</span></a>
-        <nav className="bug-sections" aria-label="Sections">
-          <a href={publicHref(home)} aria-current={section === 'esports' ? 'true' : undefined} onClick={section === 'esports' ? onGoHome : undefined}>Pro</a>
-          <a href="/champions" aria-current={section === 'soloq' ? 'true' : undefined} onPointerEnter={() => intent('champions')} onFocus={() => intent('champions')}>Coach</a>
+      <header className={section === 'login' ? 'login-header' : 'site-rail'} data-section={section} data-collapsed={collapsed}>
+        <nav className="rail-profiles" aria-label="Sections">
+          {import.meta.env.DEV && currentQuery().has('sheet') && <i className="hidden workspace-thumb" aria-hidden="true" />}
+          <a href={home} aria-label="Pro" title="Pro" aria-current={section === 'esports' ? 'true' : undefined}>
+            <Trophy aria-hidden="true" /><span>Pro</span>
+          </a>
+          <a href={routes.champions} aria-label="Coach" title="Coach" aria-current={section === 'soloq' ? 'true' : undefined} onPointerEnter={() => intent('champions')} onFocus={() => intent('champions')}>
+            <Headphones aria-hidden="true" /><span>Coach</span>
+          </a>
         </nav>
-        {pages.length > 0 ? <nav className="bug-pages" aria-label={pagesLabel}>{pageLinks}</nav> : null}
         {section === 'soloq' && mode !== 'login' ? <ChampionSearch key={mode} mode={mode} role={championRole} /> : section === 'esports' ? (
-          <div className="bug-find">
-            <span className="bug-find-wide">{!searchOpen ? searchControl : null}</span>
+          <div className={leagueCounts ? 'bug-find board-mobile-search' : 'bug-find'}>
+            <span className="bug-find-wide">{!searchOpen && !leagueCounts ? searchControl : null}</span>
             <Button variant="ghost" size="icon" className="bug-find-narrow" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
           </div>
         ) : null}
+        {pages.length > 0 && <>
+          <div className="rail-links">
+            <nav className="rail-pages" aria-label={pagesLabel}>{pageLinks}</nav>
+            {leagueCounts && <LeagueFilter mode="rankings" counts={leagueCounts} leagues={[...leagueCounts.keys()]} />}
+          </div>
+          <button type="button" className="rail-toggle" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed} onClick={toggleRail}>
+            {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}<span>Collapse sidebar</span>
+          </button>
+        </>}
       </header>
+      {section === 'esports' && (mode === 'players' || mode === 'profiles' || mode === 'scouting') &&
+        <nav className="mobile-player-views" aria-label="Player views">{[pageLinks[1], ...pageLinks.slice(5)]}</nav>}
       {searchOpen && onSearch ? <div className="app-search-overlay">{searchControl}<Button variant="ghost" size="icon" aria-label="Close search" onClick={closeSearch}><X aria-hidden="true" /></Button></div> : null}
-      {pages.length > 0 ? <nav className="app-tabbar" aria-label={pagesLabel}>{pageLinks}</nav> : null}
+      {pages.length > 0 ? <nav className="app-tabbar" aria-label={pagesLabel}>{pageLinks.slice(0, 5)}</nav> : null}
     </>
   )
 }
 
-function publicHref(hash: string) {
-  return (typeof window !== 'undefined' && window.location.pathname !== '/') ? `/${hash}` : hash
+export function TeamSearch({ searchRef, search, onSearch, onClose }: {
+  searchRef?: RefObject<HTMLInputElement | null>
+  search?: string
+  onSearch: (value: string) => void
+  onClose: () => void
+}) {
+  return (
+    <label className="app-search">
+      <span className="sr-only">Find a team</span>
+      <Search size={15} aria-hidden="true" />
+      <Input ref={searchRef} type="search" value={search ?? ''} placeholder="Find a team" aria-keyshortcuts="/"
+        onChange={(event) => onSearch(event.target.value)}
+        onKeyDown={(event) => { if (event.key === 'Escape') onClose() }} />
+    </label>
+  )
 }
 
 /**
@@ -237,13 +259,15 @@ export function LeagueFilter({
   mode,
   leagues = LEAGUES,
   leagueEvents,
+  counts,
 }: {
   mode: 'rankings' | 'players' | 'matches'
   leagues?: readonly string[]
+  counts?: ReadonlyMap<string, number>
   leagueEvents?: readonly Pick<PublicMatchHistorySeriesRef, 'league' | 'event'>[]
 }) {
-  const hash = useSyncExternalStore(subscribeToAddress, () => window.location.hash, () => '')
-  const query = new URLSearchParams(hash.split('?', 2)[1] ?? '')
+  const address = useSyncExternalStore(subscribeToAddress, currentAddress, () => '')
+  const query = new URLSearchParams(address.split('?', 2)[1] ?? '')
   const filterKey = mode === 'matches' ? 'league' : 'region'
   const activeLeague = query.get(filterKey) ?? 'All'
 
@@ -254,11 +278,31 @@ export function LeagueFilter({
     if (mode === 'matches' && event && leagueEvents && !compatibleMatchEvents(leagueEvents, league).includes(event)) next.delete('event')
     if (league === 'All') next.delete(filterKey)
     else next.set(filterKey, league)
-    return publicHref(`#${mode}?${next.toString()}`)
+    return routeHref(mode, next)
   }
 
   const availableLeagues = leagueEvents?.map((entry) => entry.league) ?? leagues
   const otherLeagues = [...new Set(availableLeagues)].filter((league) => league !== 'All' && !LEAGUES.includes(league)).sort()
+  if (counts) {
+    return (
+      <nav className="rail-leagues" aria-label="League filter">
+        <h2>Leagues</h2>
+        {['All', ...LEAGUES, ...otherLeagues].map(league => {
+          const label = league === 'All' ? 'World' : league
+          const count = counts.get(league) ?? 0
+          return (
+            <a key={league} href={leagueHref(league)} aria-current={activeLeague === league ? 'true' : undefined}
+              aria-label={league === 'All' ? 'All leagues' : league} title={`${label} · ${count} teams`}>
+              {LEAGUES.includes(league)
+                ? <img src={`/league-icons/${league.toLowerCase()}.png`} width="19" height="19" alt="" />
+                : <Globe size={19} aria-hidden="true" />}
+              <span>{label}</span><small>{count}</small>
+            </a>
+          )
+        })}
+      </nav>
+    )
+  }
   const leagueLink = (league: string) => (
     <a key={league} className="plate" href={leagueHref(league)} aria-current={activeLeague === league ? 'true' : undefined}>
       {league === 'All' ? 'All leagues' : league}
@@ -279,15 +323,6 @@ export function LeagueFilter({
 }
 
 const LEAGUES = ['LCK', 'LPL', 'LEC', 'LCS', 'LCP', 'CBLOL']
-
-function subscribeToAddress(onChange: () => void) {
-  window.addEventListener('hashchange', onChange)
-  window.addEventListener('navigationchange', onChange)
-  return () => {
-    window.removeEventListener('hashchange', onChange)
-    window.removeEventListener('navigationchange', onChange)
-  }
-}
 
 export function ScopedSnapshotState({ state, scope, layout }: { state: Exclude<PublicSnapshotState, { status: 'ready' }>; scope: string; layout: PageLayout }) {
   if (state.status === 'loading') {

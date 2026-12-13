@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildStyleProfiles } from '../src/domains/style/build.ts'
-import { buildStyleCohorts, parseStyleProfileArtifact, playerKey, styleMeasures, stylePopulation, type PlayerStyleRow } from '../src/domains/style/profile.ts'
+import { buildStyleCohorts, parseStyleProfileArtifact, playerKey, similarStyles, styleMeasures, stylePopulation, type PlayerStyleRow } from '../src/domains/style/profile.ts'
 import { styleGame as game } from './styleProfileFixtures.ts'
 
 const hash = 'a'.repeat(64)
@@ -150,4 +150,19 @@ test('invalid optional values do not supply objective, participation or share ob
   assert.equal(scope.teams[0].observed.teamKillsPerMinute?.mean, 0)
   assert.equal(scope.players[0].observed.killParticipation, undefined)
   assert.equal(scope.players[0].observed.damageGoldShareGap, undefined)
+})
+
+test('style discovery only compares distinct peers with enough shared axes', () => {
+  const games = Array.from({ length: 20 }, (_, i) => game(String(i)))
+  const { players } = buildStyleProfiles(games, hash).scopes.all
+  const pairs = similarStyles(players)
+  assert.equal(pairs.length, 5)
+  for (const { a, b, axes } of pairs) {
+    assert.ok('role' in a && 'role' in b && a.role === b.role)
+    assert.notEqual(a.id, b.id)
+    assert.equal(axes, 8)
+  }
+  players[0].observed = {}
+  assert.equal(similarStyles(players).length, 4)
+  assert.equal(similarStyles(players.map(p => ({ ...p, games: 19 }))).length, 0)
 })

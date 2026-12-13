@@ -92,7 +92,7 @@ async function withBoard(matches: MatchRecord[], run: (page: Page, base: string,
 
 test('a tournament board lists every participant without changing the unranked setting', { timeout: 60_000 }, async () => {
   await withBoard(fixtureMatches(), async (page, base) => {
-    const hashParams = () => page.evaluate(() => Object.fromEntries(new URLSearchParams(location.hash.split('?')[1] ?? '')))
+    const queryParams = () => page.evaluate(() => Object.fromEntries(new URLSearchParams(location.search)))
     const rows = page.locator('table tbody tr[data-team-key]')
     const tournamentSelect = page.locator('select').filter({ has: page.locator('option', { hasText: 'Any tournament' }) })
     const filtersButton = page.getByRole('button', { name: /^Filters/ })
@@ -100,8 +100,8 @@ test('a tournament board lists every participant without changing the unranked s
     const unrankedNote = page.getByText(/^Includes \d+ unranked$/)
     const tierChip = (name: string) => page.getByRole('group', { name: 'Tier' }).getByRole('button', { name })
 
-    await page.goto(`${base}/#rankings`)
-    await page.getByRole('heading', { name: 'Team Power Index', exact: true }).waitFor()
+    await page.goto(`${base}/pro/rankings`)
+    await page.getByRole('heading', { name: 'Team rankings', exact: true }).waitFor()
     await filtersButton.click()
     await unrankedSetting.waitFor()
     assert.equal(await unrankedSetting.isChecked(), false)
@@ -110,7 +110,7 @@ test('a tournament board lists every participant without changing the unranked s
     await tournamentSelect.locator('option[value="tournament:msi:2026"]').waitFor({ state: 'attached' })
     await tournamentSelect.selectOption('tournament:msi:2026')
     await page.getByRole('heading', { name: 'MSI 2026 standings' }).waitFor()
-    assert.equal((await hashParams()).eligibility, undefined)
+    assert.equal((await queryParams()).eligibility, undefined)
     await page.locator('table').getByText('Rookie', { exact: true }).waitFor()
     assert.equal(await rows.count(), 4)
     assert.equal(await unrankedNote.textContent(), 'Includes 1 unranked')
@@ -125,10 +125,10 @@ test('a tournament board lists every participant without changing the unranked s
 
     await tierChip('All tiers').click()
     await tournamentSelect.selectOption('All')
-    await page.getByRole('heading', { name: 'Power ranking' }).waitFor()
+    await page.getByRole('region', { name: 'Power ranking' }).waitFor()
     assert.equal(await unrankedSetting.isChecked(), false)
     assert.equal(await rows.count(), 4)
-    assert.equal((await hashParams()).eligibility, undefined)
+    assert.equal((await queryParams()).eligibility, undefined)
 
     // The user's own unranked setting survives a tournament and does not count as a filter there.
     await unrankedSetting.check()
@@ -136,9 +136,9 @@ test('a tournament board lists every participant without changing the unranked s
     await tournamentSelect.selectOption('tournament:msi:2026')
     await page.getByRole('heading', { name: 'MSI 2026 standings' }).waitFor()
     assert.equal(await filtersButton.textContent(), 'Filters (1)')
-    assert.equal((await hashParams()).eligibility, 'all')
+    assert.equal((await queryParams()).eligibility, 'all')
     await tournamentSelect.selectOption('All')
-    await page.getByRole('heading', { name: 'Power ranking' }).waitFor()
+    await page.getByRole('region', { name: 'Power ranking' }).waitFor()
     assert.equal(await unrankedSetting.isChecked(), true)
     assert.equal(await rows.count(), 5)
   })
@@ -159,8 +159,8 @@ test('a comparison shows the board values when the address names a tournament ou
   await withBoard(matches, async (page, base, objectPathFor) => {
     const shardPath = objectPathFor(tournamentMovementShardUrlPathForId('msi:2026'))
     const shardLoaded = page.waitForResponse((response) => new URL(response.url()).pathname === shardPath && response.ok())
-    await page.goto(`${base}/#rankings?scope=season:2026:checkpoint:split-1&tournament=tournament:msi:2026`)
-    await page.getByRole('heading', { name: 'Power ranking' }).waitFor()
+    await page.goto(`${base}/pro/rankings?scope=season:2026:checkpoint:split-1&tournament=tournament:msi:2026`)
+    await page.getByRole('region', { name: 'Power ranking' }).waitFor()
     await shardLoaded
     await page.waitForLoadState('networkidle')
 
@@ -168,6 +168,7 @@ test('a comparison shows the board values when the address names a tournament ou
     const team = (await row.getByTitle(/^Open /).getAttribute('title'))!.replace('Open ', '')
     const rank = (await row.getByRole('cell', { name: /^Rank \d+$/ }).getAttribute('aria-label'))!.replace('Rank ', '')
     const power = (await row.getByRole('cell', { name: /^Power / }).getAttribute('aria-label'))!.replace('Power ', '')
+    await page.getByRole('button', { name: 'Compare teams', exact: true }).click()
     await row.getByRole('checkbox', { name: `Compare ${team}` }).check()
 
     const dock = page.getByRole('region', { name: 'Compare teams: 1 selected' })

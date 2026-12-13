@@ -211,8 +211,8 @@ async function journey(
 function team(report: TournamentReport, name: string) {
   return report.teams.find((team) => team.name === name)!
 }
-const hash = (page: Page) =>
-  page.evaluate(() => decodeURIComponent(location.hash))
+const addressText = (page: Page) =>
+  page.evaluate(() => decodeURIComponent((location.pathname + location.search)))
 const eventPicker = (page: Page) =>
   page.getByRole('combobox', { name: 'Competition report', exact: true })
 const teamPicker = (page: Page) =>
@@ -229,7 +229,7 @@ test(
       control.feedGate = new Promise<void>((resolve) => {
         releaseFeed = resolve
       })
-      await page.goto(`${base}/#tournaments?scope=season:2025`)
+      await page.goto(`${base}/pro/tournaments?scope=season:2025`)
       await page
         .getByRole('link', { name: 'Team reports', exact: true })
         .waitFor()
@@ -334,7 +334,7 @@ test(
         team(report, 'Alpha').id,
       )
       assert.ok(
-        (await hash(page)).includes(
+        (await addressText(page)).includes(
           `player=${team(report, 'Alpha').participants.find((player) => player.role === 'Mid')!.key}`,
         ),
       )
@@ -347,9 +347,9 @@ test(
       await page.keyboard.press('Enter')
       await evidence(page, 'b-2').waitFor()
       const saved = await page.url()
-      assert.ok((await hash(page)).includes('scope=season:2025'))
+      assert.ok((await addressText(page)).includes('scope=season:2025'))
       assert.ok(
-        (await hash(page)).includes(
+        (await addressText(page)).includes(
           `player=${beta.participants.find((player) => player.role === 'Mid')!.key}`,
         ),
       )
@@ -361,11 +361,11 @@ test(
         .getByRole('heading', { name: 'Worlds 2024', exact: true })
         .waitFor()
       assert.equal(
-        new URLSearchParams((await hash(page)).split('?')[1]).has('player'),
+        new URLSearchParams((await addressText(page)).split('?')[1]).has('player'),
         false,
       )
       assert.equal(
-        new URLSearchParams((await hash(page)).split('?')[1]).has('team'),
+        new URLSearchParams((await addressText(page)).split('?')[1]).has('team'),
         false,
       )
       await page.goBack()
@@ -428,7 +428,7 @@ test(
         'Archived report navigation does not mount the live feed',
       )
       await page.goto(
-        `${base}/#tournaments?view=postmortem&scope=season:2024&event=worlds:2024`,
+        `${base}/pro/tournaments?view=postmortem&scope=season:2024&event=worlds:2024`,
       )
       await page
         .getByRole('heading', { name: 'Worlds 2024', exact: true })
@@ -437,7 +437,7 @@ test(
         .getByRole('navigation', { name: 'Primary', exact: true })
         .getByRole('link', { name: 'Rankings', exact: true })
         .click()
-      assert.ok((await hash(page)).includes('scope=season:2024'))
+      assert.ok((await addressText(page)).includes('scope=season:2024'))
     })
   },
 )
@@ -456,7 +456,7 @@ test('tournament views keep the Worlds edition and explain when they switch comp
         { id: 'regional', sourceTournamentId: 'regional', competition: 'lcs', label: 'Regional Final', season: '2025', series: [] },
       ],
     }
-    await page.goto(`${base}/#tournaments`)
+    await page.goto(`${base}/pro/tournaments`)
     const competition = page.getByRole('combobox', { name: 'Competition', exact: true })
     const tab = (name: string) => page.getByRole('link', { name, exact: true })
     await page.getByRole('heading', { name: 'Regional Final', exact: true }).waitFor()
@@ -478,7 +478,7 @@ test('tournament views keep the Worlds edition and explain when they switch comp
     await tab('Schedule').click()
     await page.getByRole('heading', { name: 'Worlds 2024 Play-In', exact: true }).waitFor()
 
-    await page.goto(`${base}/#tournaments?view=postmortem&event=worlds%3A2024`)
+    await page.goto(`${base}/pro/tournaments?view=postmortem&event=worlds%3A2024`)
     await page.getByRole('heading', { name: 'Worlds 2024', exact: true }).waitFor()
     await tab('Bracket').click()
     await page.getByRole('heading', { name: 'Worlds 2024 Main Event', exact: true }).waitFor()
@@ -517,7 +517,7 @@ test(
         ],
       ]
       for (const [query, message] of cases) {
-        await page.goto(`${base}/#tournaments?view=postmortem&${query}`)
+        await page.goto(`${base}/pro/tournaments?view=postmortem&${query}`)
         await page.getByText(message!, { exact: false }).waitFor()
         const saved = await page.url()
         await page.reload()
@@ -530,7 +530,7 @@ test(
         .click()
       await evidence(page, 'b-2').waitFor()
       await page.goto(
-        `${base}/#tournaments?view=postmortem&event=worlds:2025&player=${encodeURIComponent(mid.key)}`,
+        `${base}/pro/tournaments?view=postmortem&event=worlds:2025&player=${encodeURIComponent(mid.key)}`,
       )
       await evidence(page, 'b-2').waitFor()
       assert.equal(
@@ -548,7 +548,7 @@ test(
   async () => {
     await journey(
       async (page, base, control, requests) => {
-        await page.goto(`${base}/#tournaments?view=postmortem`)
+        await page.goto(`${base}/pro/tournaments?view=postmortem`)
         await page
           .getByText(
             'Tournament reports are unavailable in this published generation.',

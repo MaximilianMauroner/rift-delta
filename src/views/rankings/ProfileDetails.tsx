@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
-import { currentHashQuery, profileScope } from '../../browser/navigation'
+import { currentQuery, profileScope } from '../../browser/navigation'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { Button } from '../../components/ui/button'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../../components/ui/sheet'
@@ -20,7 +20,7 @@ export function ProfileDetails({ id, role }: { id: string; role?: Role }) {
           <RouteErrorBoundary>
             <Suspense fallback={<p role="status">Loading report…</p>}>
               {detail === 'Scouting report' && role ? <Scouting id={id} role={role} />
-                : detail === 'Style comparison' ? <Style id={id} role={role} scope={profileScope(currentHashQuery().get('scope'))} /> : null}
+                : detail === 'Style comparison' ? <Style id={id} role={role} scope={profileScope(currentQuery().get('scope'))} /> : null}
             </Suspense>
           </RouteErrorBoundary>
         </div>

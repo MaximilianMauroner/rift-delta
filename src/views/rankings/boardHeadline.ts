@@ -21,7 +21,7 @@ export function boardHeadline(ranked: readonly RankingSummaryStanding[], model?:
   const gap = Math.round(leader.rating - runnerUp.rating)
   return leaderChance / 100 < NEAR_TIE_WIN_PROBABILITY
     ? `${prefix}${leader.team} lead, but ${runnerUp.team} are close to level: ${leaderChance}% per game.`
-    : `${prefix}${leader.team} lead ${runnerUp.team} by ${gap} Power, a ${leaderChance}% game edge.`
+    : `${prefix}${leader.team} lead ${runnerUp.team} by ${gap} Power with a ${leaderChance}% chance to win a game against them.`
 }
 
 /** The board filters as a short label, or undefined when the board shows the whole scope. */

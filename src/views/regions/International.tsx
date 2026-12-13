@@ -1,0 +1,103 @@
+import { useEffect, useMemo, useState } from 'react'
+import type { MatchHistoryState } from '../../browser/rankings/usePublicArtifacts'
+import { LoadingState } from '../../components/ui/loading'
+import { Select } from '../../components/ui/select'
+import { isRegionPowerTeam, type RegionStrength } from '../../domains/rankings/read'
+import type { PublicMatchHistoryEntry, PublicTeamStanding } from '../../domains/rankings/types'
+import { formatDate } from '../../shared/display'
+import { isUnresolvedSeries } from '../matches/seriesOutcome'
+
+type Props = {
+  regions: RegionStrength[]
+  standings: Pick<PublicTeamStanding, 'team' | 'region' | 'league' | 'code'>[]
+  state: MatchHistoryState
+  request: (pages: number[]) => void
+}
+
+type Result = { date: string; event: string; a: string; b: string; home: string; away: string; wins: number; losses: number }
+
+export function International({ regions, standings, state, request }: Props) {
+  const catalog = state.status === 'ready' ? state.data.catalog : undefined
+  const refs = useMemo(() => {
+    const leagues = new Map(standings.map(team => [team.team, regions.find(region => isRegionPowerTeam(region, team))?.region]))
+    return catalog?.series.flatMap(series => {
+      const a = leagues.get(series.teamA.name)
+      const b = leagues.get(series.teamB.name)
+      return a && b && a !== b ? [{ series, a, b }] : []
+    }) ?? []
+  }, [catalog, regions, standings])
+  const pages = useMemo(() => [...new Set(refs.map(ref => ref.series.page))], [refs])
+  useEffect(() => { if (pages.length) request(pages) }, [pages, request])
+  if (state.status === 'missing' || state.status === 'error') return <p role="status">{state.message}</p>
+  const loaded = state.status === 'ready' ? pages.map(page => state.data.pages[page]) : []
+  const failure = loaded.find(page => page?.status === 'error' || page?.status === 'missing')
+  if (failure) return <p role="alert">International results unavailable.</p>
+  if (!catalog || loaded.some(page => page?.status !== 'ready')) return <LoadingState presentation="rows" label="Loading international series" />
+  const games = new Map<string, PublicMatchHistoryEntry[]>()
+  for (const page of loaded) {
+    if (page?.status !== 'ready') continue
+    for (const game of page.data.matches) games.set(game.seriesId, [...(games.get(game.seriesId) ?? []), game])
+  }
+  const rows = refs.flatMap(({ series, a, b }) => {
+    const seriesGames = games.get(series.id)
+    if (seriesGames?.length !== series.gameCount) return []
+    const last = seriesGames.toSorted((x, y) => y.gameNumber - x.gameNumber)[0]
+    if (!last || last.seriesState !== 'completed' || isUnresolvedSeries(last)) return []
+    const reversed = last.teamA.id !== series.teamA.id
+    return [{ a, b, home: series.teamA.name, away: series.teamB.name, date: series.date, event: series.event,
+      wins: reversed ? last.seriesWinsB : last.seriesWinsA, losses: reversed ? last.seriesWinsA : last.seriesWinsB }]
+  })
+  if (!rows.length) return <p role="status">No completed cross-league series in this scope.</p>
+  return <Results key={catalog.generatedAt + catalog.filter.season} rows={rows} leagues={regions.map(r => r.region)} />
+}
+
+function Results({ rows, leagues }: { rows: Result[]; leagues: string[] }) {
+  const [event, setEvent] = useState('')
+  const [pair, setPair] = useState(() => leagues.slice(0, 2))
+  const events = [...new Set(rows.map(row => row.event))]
+  const matches = events.includes(event) ? rows.filter(row => row.event === event) : rows
+  const sides = matches.flatMap(row => [row, { ...row, a: row.b, b: row.a, home: row.away, away: row.home, wins: row.losses, losses: row.wins }])
+  const table = leagues.map(name => {
+    const games = sides.filter(row => row.a === name)
+    const wins = games.reduce((sum, row) => sum + (row.wins === row.losses ? .5 : Number(row.wins > row.losses)), 0)
+    return { name, games, rate: games.length ? wins / games.length : -1 }
+  }).sort((a, b) => b.rate - a.rate || b.games.length - a.games.length)
+  const lead = table[0]
+  const selected = sides.find(row => row.a === pair[0] && row.b === pair[1]) ?? lead.games[0]
+  const series = sides.filter(row => row.a === selected.a && row.b === selected.b)
+  const pct = (rate: number) => rate < 0 ? '—' : Math.round(rate * 100) + '%'
+  return <section className="intl-grid" aria-label="International series">
+    <header>
+      <h2>{table.filter(row => row.rate === lead.rate).map(row => row.name).join(' · ')} · {pct(lead.rate)} series wins</h2>
+      <Select aria-label="International event" value={events.includes(event) ? event : ''} onChange={e => setEvent(e.target.value)}>
+        <option value="">All events</option>
+        {events.map(name => <option key={name}>{name}</option>)}
+      </Select>
+    </header>
+    <table aria-label="Cross-league series records">
+      <thead><tr><th scope="col">League</th>{leagues.map(name => <th key={name} scope="col">{name}</th>)}<th scope="col">Win %</th></tr></thead>
+      <tbody>{table.map(({ name, games, rate }) => <tr key={name}>
+        <th scope="row">{name}</th>
+        {leagues.map(opponent => {
+          const played = games.filter(row => row.b === opponent)
+          if (!played.length) return <td key={opponent}>{name === opponent ? '' : '·'}</td>
+          const wins = played.filter(row => row.wins > row.losses).length
+          const losses = played.filter(row => row.wins < row.losses).length
+          const draws = played.length - wins - losses
+          return <td key={opponent}><button type="button" aria-pressed={name === selected.a && opponent === selected.b}
+            aria-label={`${name} vs ${opponent}, ${wins} wins, ${losses} losses, ${draws} draws`}
+            data-outcome={wins === losses ? 'even' : wins > losses ? 'win' : 'loss'} onClick={() => setPair([name, opponent])}>
+            {wins}–{losses}{draws > 0 && <small>{draws} D</small>}
+          </button></td>
+        })}
+        <th>{pct(rate)}</th>
+      </tr>)}</tbody>
+    </table>
+    <small>{matches.length} completed series · Row vs column{matches.some(row => row.wins === row.losses) && ' · Draws count half'}</small>
+    <h3 aria-live="polite">{selected.a} vs {selected.b} · {series.length} series</h3>
+    <ol>{series.map((row, i) => <li key={i}>
+      <small>{formatDate(row.date)} · {row.event}</small>
+      <span>{row.home}</span><b>{row.wins}–{row.losses}</b><span>{row.away}</span>
+    </li>)}</ol>
+  </section>
+}

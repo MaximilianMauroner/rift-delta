@@ -1,6 +1,7 @@
 import { loadChampionDetail } from '../../browser/champions/championData'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PersonalHistory, Platform, PoolLookupEvent } from '../../domains/champions/personal'
+import { readDraft, readHistory, remember, type PoolDraft } from './storage'
+import { formatRiotId, type PersonalHistory, type PoolLookupEvent } from '../../domains/champions/personal'
 import { buildPoolReport, type PoolReport, type PoolReportOptions } from '../../domains/champions/pool'
 import {
   PUBLISHED_CHAMPIONS_VERSION,
@@ -15,22 +16,18 @@ const NO_STATED_GAPS: NonNullable<PoolReportOptions['statedGaps']> = []
 export type LookupState =
   | { status: 'idle' }
   | { status: 'running'; progress: Extract<PoolLookupEvent, { type: 'progress' }> | null }
-  | { status: 'error'; message: string }
-  | { status: 'ready'; history: PersonalHistory }
+  | { status: 'error'; message: string; needsRegion?: boolean }
+  | { status: 'ready'; history: PersonalHistory; saved: boolean }
 
-export interface LookupInput {
-  riotId: string
-  platform: Platform
-  games: number
-}
-
-/** Streams the local lookup route. The history stays in memory only. */
 export function usePoolLookup() {
-  const [state, setState] = useState<LookupState>({ status: 'idle' })
+  const [state, setState] = useState<LookupState>(() => {
+    const history = readHistory()
+    return history ? { status: 'ready', history, saved: true } : { status: 'idle' }
+  })
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
 
-  const lookup = useCallback(async (input: LookupInput) => {
+  const lookup = useCallback(async (input: PoolDraft) => {
     controller.current?.abort()
     const current = new AbortController()
     controller.current = current
@@ -61,8 +58,15 @@ export function usePoolLookup() {
           const event = JSON.parse(line) as PoolLookupEvent
           if (current.signal.aborted) return
           if (event.type === 'progress') setState({ status: 'running', progress: event })
-          else if (event.type === 'result') setState({ status: 'ready', history: event.history })
-          else setState({ status: 'error', message: event.message })
+          else if (event.type === 'result') {
+            const { account } = event.history
+            const draft = readDraft()
+            if (draft?.riotId === input.riotId) {
+              remember('pool.draft', { ...draft, riotId: formatRiotId(account), platform: account.platform })
+            }
+            const saved = remember('pool.history', event.history)
+            setState({ status: 'ready', history: event.history, saved })
+          } else setState({ status: 'error', message: event.message, needsRegion: event.status === 422 })
         }
       }
     } catch (error) {
@@ -71,7 +75,12 @@ export function usePoolLookup() {
     }
   }, [])
 
-  return { state, lookup }
+  function forget() {
+    remember('pool.history', null)
+    setState({ status: 'idle' })
+  }
+
+  return { state, lookup, forget }
 }
 
 /**

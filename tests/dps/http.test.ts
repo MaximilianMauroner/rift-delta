@@ -2,8 +2,8 @@ import { afterAll, beforeAll, expect, test } from 'vitest'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
-import { handleDpsRequest, loginClientAddress, SOLOQ_PAGE_PATHS } from '../../scripts/dps/http.ts'
-import { SOLOQ_PAGES } from '../../src/views/shellConfig.ts'
+import { handleDpsRequest, loginClientAddress } from '../../scripts/dps/http.ts'
+import { isCoachPath, loginDestination, routes } from '../../src/shared/routes.ts'
 import { sessionCookie } from '../../scripts/dps/auth/login.ts'
 import { createSessionToken, SESSION_COOKIE } from '../../scripts/dps/auth/session.ts'
 
@@ -37,13 +37,8 @@ afterAll(async () => {
   await new Promise<void>((done) => server.close(() => done()))
 })
 
-test('old Lab links redirect to Champions and the simulator endpoints are gone', async () => {
+test('the simulator endpoints are gone', async () => {
   const cookie = `${SESSION_COOKIE}=${await createSessionToken()}`
-  for (const path of ['/lab', '/lab/', '/lab/login', '/builds']) {
-    const response = await fetch(`${base}${path}`, { redirect: 'manual' })
-    expect(response.status).toBe(302)
-    expect(response.headers.get('location')).toBe('/champions')
-  }
   for (const path of ['cohort', 'progression', 'simulate']) {
     for (const session of ['', cookie]) {
       const response = await fetch(`${base}/api/dps/${path}`, {
@@ -58,23 +53,25 @@ test('old Lab links redirect to Champions and the simulator endpoints are gone',
 test('missing, altered, and expired cookies cannot open Champions', async () => {
   const expired = await createSessionToken(Date.now() - 9 * 60 * 60 * 1000)
   for (const token of ['', 'invalid', expired]) {
-    const response = await fetch(`${base}/champions`, { redirect: 'manual', headers: { cookie: `${SESSION_COOKIE}=${token}` } })
+    const response = await fetch(`${base}/coach/champions`, { redirect: 'manual', headers: { cookie: `${SESSION_COOKIE}=${token}` } })
     expect(response.status).toBe(302)
-    expect(response.headers.get('location')).toBe('/login?next=/champions')
+    expect(response.headers.get('location')).toBe('/login?next=%2Fcoach%2Fchampions')
   }
 })
 
-test('SoloQ pages return to the requested page after login', async () => {
-  for (const path of ['/champions', '/methodology/', '/profile']) {
-    const response = await fetch(`${base}${path}`, { redirect: 'manual' })
-    expect(response.status).toBe(302)
-    expect(response.headers.get('location')).toBe(`/login?next=${path.replace(/\/$/, '')}`)
-    expect(response.headers.get('cache-control')).toBe('private, no-store')
-  }
+test('every Coach page requires a session and preserves its complete query through login', async () => {
   const cookie = `${SESSION_COOKIE}=${await createSessionToken()}`
-  for (const path of ['/champions', '/methodology', '/profile']) {
-    expect((await fetch(`${base}${path}`, { redirect: 'manual', headers: { cookie } })).status).toBe(404)
+  for (const path of Object.values(routes).filter(isCoachPath)) {
+    const target = path + '?role=TOP&champion=799&find=a%26b'
+    const response = await fetch(base + target, { redirect: 'manual' })
+    expect(response.status).toBe(302)
+    const login = new URL(response.headers.get('location')!, base)
+    expect(login.pathname).toBe('/login')
+    expect(loginDestination(login.search)).toBe(target)
+    expect(response.headers.get('cache-control')).toBe('private, no-store')
+    expect((await fetch(base + target, { redirect: 'manual', headers: { cookie } })).status).toBe(404)
   }
+  expect((await fetch(base + '/coach/new-page', { redirect: 'manual' })).status).toBe(302)
 })
 
 test('SoloQ data needs a session, and other published data stays public', async () => {
@@ -89,10 +86,6 @@ test('SoloQ data needs a session, and other published data stays public', async 
   for (const path of ['/data/scopes/index.json', '/data/championship/x.json', '/', '/rankings']) {
     expect((await fetch(`${base}${path}`, { redirect: 'manual' })).status).toBe(404)
   }
-})
-
-test('the server guards exactly the SoloQ pages the app shows', () => {
-  expect([...SOLOQ_PAGE_PATHS].sort()).toEqual(SOLOQ_PAGES.map((page) => `/${page.id}`).sort())
 })
 
 test('login sets the retained HttpOnly cookie and logout expires it', async () => {
@@ -201,7 +194,7 @@ test('trusted proxy clients have separate limits and cannot spoof an earlier add
 
 test('private pages and API errors retain the security headers', async () => {
   const token = await createSessionToken()
-  for (const path of ['/champions', '/login', '/api/dps/auth/login']) {
+  for (const path of ['/coach/champions', '/login', '/api/dps/auth/login']) {
     for (const session of ['', token]) {
       const headers: Record<string, string> = session ? { cookie: `${SESSION_COOKIE}=${session}` } : {}
       const response = await fetch(`${base}${path}`, { redirect: 'manual', headers })

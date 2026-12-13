@@ -406,6 +406,11 @@ export function parsePublicRankingShard(value: unknown): PublicRankingShard {
   assertArtifactMeta(value.artifactMeta, 'ranking shard artifactMeta')
   assertPublishedRatingScale(value.ratingScale, 'ranking shard ratingScale')
   assertSnapshotFilter(value.filter, 'ranking shard filter')
+  if (value.checkpointPlayers !== undefined) {
+    if (!value.filter.checkpoint) throw new Error('Checkpoint players require a checkpoint filter')
+    assertArray(value.checkpointPlayers, 'ranking shard checkpoint players')
+    value.checkpointPlayers.forEach(assertCompactPlayer)
+  }
   assertString(value.modelVersion, 'ranking shard modelVersion')
   assertString(value.modelConfigHash, 'ranking shard modelConfigHash')
   assertNonNegativeInteger(value.matchCount, 'ranking shard matchCount')
@@ -822,6 +827,10 @@ function assertPublicMatchHistoryEntry(value: unknown, label: string) {
 function assertPublicSnapshotIndexEntry(key: string, value: unknown): asserts value is PublicSnapshotIndexEntry {
   assertObject(value, `ranking manifest snapshotIndex ${key}`)
   assertSnapshotFilter(value.filter, `ranking manifest snapshotIndex ${key} filter`)
+  if (value.checkpointPlayerCount !== undefined) {
+    if (!value.filter.checkpoint) throw new Error('Checkpoint player count requires a checkpoint filter')
+    assertNonNegativeInteger(value.checkpointPlayerCount, `ranking manifest snapshotIndex ${key} checkpointPlayerCount`)
+  }
   if (snapshotKey(value.filter) !== key) {
     throw new Error(`Invalid public artifact: ranking manifest snapshotIndex key ${key} must match its filter`)
   }

@@ -72,7 +72,7 @@ test('match history retains visible series across filters and page prefetches', 
     })
     const next = page.getByRole('button', { name: 'Next page', exact: true })
     const rows = page.locator('table tbody tr')
-    await page.goto(`http://127.0.0.1:${address.port}/#matches?scope=all`)
+    await page.goto(`http://127.0.0.1:${address.port}/pro/matches?scope=all`)
     assert.equal(await page.evaluate(() => document.visibilityState), 'visible')
     assert.deepEqual(await page.evaluate(() => Object.getOwnPropertyDescriptor(navigator, 'connection')?.value), connection)
     await rows.nth(24).waitFor()
@@ -88,10 +88,11 @@ test('match history retains visible series across filters and page prefetches', 
       await rows.nth(24).waitFor()
       const heading = page.getByRole('heading', { name: 'Series ledger' })
       assert.ok(await heading.evaluate((node) => {
-        const { top, width, height } = node.getBoundingClientRect()
-        const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0
+        const { left, top, width, height } = node.getBoundingClientRect()
+        const header = document.querySelector('header')?.getBoundingClientRect()
+        const headerBottom = header && header.right > left && header.left < left + width ? Math.max(0, header.bottom) : 0
         return node === document.activeElement && width > 1 && height > 1 && top >= headerBottom && top < innerHeight / 2
-      }), 'Explicit pagination returns to the results heading below the sticky navigation')
+      }), 'Explicit pagination returns to the results heading clear of the sticky navigation')
     }
     const prefetched = page.waitForResponse((response) => new URL(response.url()).pathname === oldestPath).catch(async (error: unknown) => {
       const eligibility = await page.evaluate(() => ({
@@ -133,8 +134,9 @@ test('match history retains visible series across filters and page prefetches', 
       await page.locator('[data-first-answer="matches"]').nth(24).waitFor()
       const heading = page.getByRole('heading', { name: 'Series ledger' })
       assert.ok(await heading.evaluate((node) => {
-        const { top, width, height } = node.getBoundingClientRect()
-        const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0
+        const { left, top, width, height } = node.getBoundingClientRect()
+        const header = document.querySelector('header')?.getBoundingClientRect()
+        const headerBottom = header && header.right > left && header.left < left + width ? Math.max(0, header.bottom) : 0
         return node === document.activeElement && width > 1 && height > 1 && top >= headerBottom && top < innerHeight / 2
       }), `Pagination reveals and focuses the ledger heading at ${width}px`)
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
@@ -142,7 +144,7 @@ test('match history retains visible series across filters and page prefetches', 
     await page.goto('about:blank')
     await page.setViewportSize({ width: 1280, height: 800 })
     requests.length = 0
-    await page.goto(`http://127.0.0.1:${address.port}/#matches?scope=all&team=Gamma`)
+    await page.goto(`http://127.0.0.1:${address.port}/pro/matches?scope=all&team=Gamma`)
     await rows.nth(24).waitFor({ timeout: 5_000 })
     assert.equal(await rows.filter({ hasText: 'Gamma' }).count(), 25)
     assert.equal(requests.filter(path => path.startsWith('/data/matches/pages/')).length, 16)

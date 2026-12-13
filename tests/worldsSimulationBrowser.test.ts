@@ -29,7 +29,7 @@ test('Worlds fixture journey computes off-thread, cancels, navigates and invalid
       await page.getByRole('button', { name: 'Cancel simulation', exact: true }).waitFor()
     }
     const errors: string[] = []; page.on('pageerror', (error) => errors.push(error.message))
-    await page.goto(`${base}/#tournaments`)
+    await page.goto(`${base}/pro/tournaments`)
     await waitForComplete()
     const forecastPanel = page.locator('[aria-label="Worlds simulation"]')
     const bracket = page.getByRole('region', { name: 'Bracket, scrolls sideways' }).first()
@@ -37,11 +37,12 @@ test('Worlds fixture journey computes off-thread, cancels, navigates and invalid
     const desktopForecast = await forecastPanel.boundingBox()
     assert.ok(desktopBracket && desktopForecast && desktopForecast.x > desktopBracket.x + desktopBracket.width, 'The forecast sits beside the bracket on desktop')
     await page.setViewportSize({ width: 390, height: 800 })
-    const phoneBracket = await bracket.boundingBox()
+    await bracket.waitFor({ state: 'detached' })
+    const phoneBracket = await page.locator('[data-first-answer="tournaments"]').last().boundingBox()
     const phoneForecast = await forecastPanel.boundingBox()
     assert.ok(phoneBracket && phoneForecast && phoneForecast.y > phoneBracket.y + phoneBracket.height, 'The forecast sits below the bracket on phones')
     await page.setViewportSize({ width: 1280, height: 800 })
-    await page.goto(`${base}/#tournaments?view=schedule`)
+    await page.goto(`${base}/pro/tournaments?view=schedule`)
     await page.getByText('Current stage: Swiss · round 5', { exact: true }).waitFor()
     await waitForComplete()
     assert.equal(await page.locator('table').first().locator('tbody tr').count(), 19)
@@ -173,7 +174,7 @@ test('Worlds fixture journey computes off-thread, cancels, navigates and invalid
     await waitForSampling()
     const navigationStart = performance.now()
     await page.getByRole('link', { name: 'Matches', exact: true }).click()
-    await page.waitForURL(/#matches/)
+    await page.waitForURL('**/pro/matches**')
     const navigationMs = performance.now() - navigationStart
     assert.ok(navigationMs < 1000, `Navigation during simulation took ${navigationMs}ms`)
     console.log(`Synthetic browser navigation during simulation: ${navigationMs.toFixed(1)} ms`)
@@ -182,7 +183,7 @@ test('Worlds fixture journey computes off-thread, cancels, navigates and invalid
     assert.equal(workerGate.held.length, 0)
     workerGate.release()
     controls.corrupt = true
-    await page.goto(`${base}/#tournaments?view=schedule`)
+    await page.goto(`${base}/pro/tournaments?view=schedule`)
     await page.getByText(/Worlds state does not match this schedule revision/).waitFor()
     assert.equal(await page.getByRole('region', { name: 'Worlds cumulative probabilities' }).count(), 0)
     controls.corrupt = false; controls.stage = 'play-in'
@@ -210,7 +211,7 @@ test('Worlds fixture journey computes off-thread, cancels, navigates and invalid
     await page.reload()
     await page.getByText(/Historical group replay unavailable: A tie crosses/).waitFor()
     await page.getByRole('link', { name: 'Matches', exact: true }).click()
-    await page.waitForURL(/#matches/)
+    await page.waitForURL('**/pro/matches**')
     assert.deepEqual(errors, [])
   } finally { await browser?.close(); await server.close() }
 })

@@ -30,7 +30,7 @@ test('the dossier explains the neighbour that qualifies as a near tie', () => {
   const html = renderToStaticMarkup(createElement(TeamDossier, {
     team: standings[1], standings, rankedStandings: standings,
     historyState: { status: 'idle' }, players: [], playerLoadState: { status: 'idle' },
-    seeded: true, events: [], matchesHref: '#matches', onClose: () => {}, onShow: () => {},
+    seeded: true, events: [], matchesHref: '/pro/matches', onClose: () => {}, onShow: () => {},
   }))
 
   assert.match(html, /<dt>Near tie<\/dt><dd><b>With Gamma<\/b><small>10 ahead of Gamma, under 53% per game<\/small>/)

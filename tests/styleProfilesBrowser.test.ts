@@ -46,7 +46,7 @@ test('Profiles restores URL state, compares peers, excludes missing axes, filter
         await route.fulfill({ status: 404, body: 'Unavailable in the isolated fixture' })
         return
       }
-      const file = path === '/' ? resolve(root, 'index.html') : resolve(root, `.${path}`)
+      const file = path.startsWith('/pro/') ? resolve(root, 'index.html') : resolve(root, `.${path}`)
       if (!file.startsWith(`${root}${sep}`) || !existsSync(file)) {
         await route.fulfill({ status: 404, body: '' })
         return
@@ -54,7 +54,7 @@ test('Profiles restores URL state, compares peers, excludes missing axes, filter
       const contentType = ({ '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' } as Record<string, string>)[extname(file)] ?? 'application/octet-stream'
       await route.fulfill({ status: 200, contentType, body: await readFile(file) })
     })
-    await page.goto('http://profiles.test/#profiles?scope=season:2026:checkpoint:split-2&view=player&role=Support&pa=a-4%7CSupport&pb=b-4%7CSupport&paxis=goldDiffAt15&future=keep')
+    await page.goto('http://profiles.test/pro/profiles?scope=season:2026:checkpoint:split-2&view=player&role=Support&pa=a-4%7CSupport&pb=b-4%7CSupport&paxis=goldDiffAt15&future=keep')
     await page.getByRole('heading', { name: 'Style profiles are not published' }).waitFor()
     assert.equal(await page.getByRole('link', { name: 'Profiles', exact: true }).count(), 0)
     assert.equal(await page.getByRole('button', { name: 'Retry', exact: true }).count(), 0)
@@ -64,8 +64,8 @@ test('Profiles restores URL state, compares peers, excludes missing axes, filter
     artifactStatus = 200
     await page.getByRole('button', { name: 'Retry', exact: true }).click()
     await page.getByRole('heading', { name: 'a-4', exact: true }).waitFor()
-    await page.waitForFunction(() => new URLSearchParams(location.hash.split('?')[1]).get('scope') === 'season:2026')
-    assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('future'), 'keep')
+    await page.waitForFunction(() => new URLSearchParams(location.search).get('scope') === 'season:2026')
+    assert.equal(new URLSearchParams(new URL(page.url()).search).get('future'), 'keep')
     assert.equal(await page.locator('.style-shape.style-series-a').getAttribute('data-closed'), 'false')
     assert.equal(await page.locator('.style-shape.style-series-a path').getAttribute('fill'), 'none')
     assert.equal(await page.locator('.style-shape.style-series-a circle').count(), 7)
@@ -75,7 +75,7 @@ test('Profiles restores URL state, compares peers, excludes missing axes, filter
     await survival.press('Enter')
     await page.locator('#style-inspector-title').filter({ hasText: 'Survival' }).waitFor()
     assert.equal(await survival.evaluate(element => element === document.activeElement), true)
-    assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('paxis'), 'deathsPerMinute')
+    assert.equal(new URLSearchParams(new URL(page.url()).search).get('paxis'), 'deathsPerMinute')
     await page.getByRole('button', { name: 'Teams', exact: true }).click()
     await page.getByLabel('Compare with', { exact: true }).selectOption('b')
     await page.getByRole('button', { name: /^Towers per game\. / }).click()
@@ -110,12 +110,27 @@ test('Profiles restores URL state, compares peers, excludes missing axes, filter
     await page.getByRole('link', { name: 'Players', exact: true }).first().click()
     await page.getByRole('heading', { name: 'Player statistics', exact: true, level: 1 }).waitFor()
     await page.waitForLoadState('networkidle')
-    assert.ok(new URL(page.url()).hash.startsWith('#players?'))
+    assert.ok(new URL(page.url()).href.includes('/pro/players?'))
     assert.equal(await page.locator('.style-profiles').count(), 0)
     await page.goBack()
     await page.getByRole('heading', { name: 'Style profiles', exact: true, level: 1 }).waitFor()
     await page.locator('.style-radar-empty').waitFor()
-    assert.ok(new URL(page.url()).hash.startsWith('#profiles?'))
+    assert.ok(new URL(page.url()).href.includes('/pro/profiles?'))
+    await page.goto('http://profiles.test/pro/profiles?scope=season:2026')
+    const pairs = page.locator('.style-pair')
+    await pairs.first().waitFor()
+    assert.equal(await pairs.count(), 5)
+    assert.equal(await page.locator('.style-radar').count(), 0)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await page.getByRole('button', { name: 'Search styles', exact: true }).click()
+    assert.equal(await page.getByLabel('Search styles').evaluate(input => input === document.activeElement), true)
+    await page.getByLabel('Search styles').fill('b-4')
+    assert.equal(await pairs.count(), 1)
+    await pairs.first().click()
+    await page.getByRole('heading', { name: 'a-4', exact: true }).waitFor()
+    await page.getByRole('link', { name: /Back/ }).click()
+    await pairs.first().waitFor()
+    assert.equal(await page.getByLabel('Search styles').inputValue(), 'b-4')
   } finally {
     await browser.close()
   }

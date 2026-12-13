@@ -93,6 +93,9 @@ export function validatePublicSnapshotShard(
   if (shard.modelConfigHash !== manifest.model.configHash) {
     throw new Error(`Filtered snapshot modelConfigHash mismatch for ${key}`)
   }
+  if ((shard.checkpointPlayers?.length ?? 0) !== (expected.checkpointPlayerCount ?? 0)) {
+    throw new Error(`Checkpoint player count mismatch for ${key}`)
+  }
   if (shard.matchCount !== expected.matchCount) {
     throw new Error(`Filtered snapshot matchCount mismatch for ${key}`)
   }

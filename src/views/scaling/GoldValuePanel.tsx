@@ -1,14 +1,80 @@
+import { Select } from '../../components/ui/select'
+import { Fragment } from 'react'
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Badge } from '../../components/ui/badge'
-import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/panel'
+import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { GAME_ROLES, ROLE_LABELS, type GameRole, type GoldValue } from '../../domains/game-state/artifacts'
 import { ChartTooltip, LegendKey, TableView } from './chartParts'
-import { count, interval, niceTicks, percent, points, sentence, VIZ } from './format'
+import { interval, niceTicks, percent, points, VIZ } from './format'
 
 const TABLE_MINUTES = [5, 10, 15, 20, 25, 30, 35]
 
-export function GoldValuePanel({ gold }: { gold: GoldValue }) {
+export function GoldValuePanel({ gold, minute = 30, onMinute = () => {} }: {
+  gold: GoldValue
+  minute?: number
+  onMinute?: (minute: number) => void
+}) {
+  const available = [...new Set(gold.series.flatMap(series => series.points.map(p => p.minute)))].sort((a, b) => a - b)
+  const selected = available.includes(minute) ? minute : available.find(m => m > minute) ?? available.at(-1)
+  const rows = GAME_ROLES.map(role => {
+    const samples = gold.series.find(series => series.role === role)?.points ?? []
+    return { role, samples, sample: samples.find(p => p.minute === selected) }
+  })
+  const limit = Math.max(.2, ...rows.flatMap(row => row.samples.map(p => Math.abs(p.deltaWinProbability))))
+  const ticks = TABLE_MINUTES.filter(t => t >= 10)
+  return (
+    <div>
+      <div className="scale-layout">
+        <section>
+          <div className="scale-heading"><h2>Who holds the extra 1,000 gold?</h2></div>
+          <p>Win chance above 50%</p>
+          <div className="scale-heat">
+            <span />
+            {ticks.map(t => <button key={t} type="button" disabled={!available.includes(t)} onClick={() => onMinute(t)} aria-pressed={t === selected}>{t}′</button>)}
+            {rows.map(({ role, samples }) => (
+              <Fragment key={role}>
+                <b>{ROLE_LABELS[role]}</b>
+                {ticks.map(t => {
+                  const value = samples.find(p => p.minute === t)?.deltaWinProbability
+                  const label = value === undefined ? '—' : points(value)
+                  return <button type="button" key={t} disabled={value === undefined} aria-pressed={t === selected} onClick={() => onMinute(t)}
+                    aria-label={`${ROLE_LABELS[role]}, ${t} minutes, ${label}`}
+                    style={{ backgroundColor: `color-mix(in srgb, ${(value ?? 0) < 0 ? 'var(--down)' : '#488df6'} ${Math.abs(value ?? 0) / limit * 58}%, var(--raised))` }}>
+                    {label.replace(' pp', '')}
+                  </button>
+                })}
+              </Fragment>
+            ))}
+          </div>
+        </section>
+        <section>
+          <div className="scale-heading">
+            <h2>Role comparison</h2>
+            <Select aria-label="Choose gold minute" value={selected} disabled={!available.length} onChange={event => onMinute(Number(event.target.value))}>
+              {available.map(t => <option value={t} key={t}>{t} min</option>)}
+            </Select>
+          </div>
+          {rows.toSorted((a, b) => (b.sample?.deltaWinProbability ?? -Infinity) - (a.sample?.deltaWinProbability ?? -Infinity)).map(({ role, sample }) => (
+            <div className="scale-money" key={role}>
+              <b>{ROLE_LABELS[role]}</b>
+              <span className="scale-bar"><i style={{ width: Math.abs(sample?.deltaWinProbability ?? 0) / limit * 100 + '%' }} /></span>
+              <strong>{sample ? points(sample.deltaWinProbability) : '—'}
+                {sample && <small>{interval(sample.low, sample.high)}</small>}
+              </strong>
+            </div>
+          ))}
+        </section>
+      </div>
+      <details className="scale-more">
+        <summary>Gold curves by role</summary>
+        <GoldEvidence gold={gold} />
+      </details>
+    </div>
+  )
+}
+
+function GoldEvidence({ gold }: { gold: GoldValue }) {
   const byRole = new Map<GameRole, GoldValue['series'][number]>(gold.series.map((series) => [series.role, series]))
   const extremes = gold.series.flatMap((series) => series.points.flatMap((point) => [point.low, point.high]))
   const top = Math.max(0.01, ...extremes)
@@ -20,13 +86,12 @@ export function GoldValuePanel({ gold }: { gold: GoldValue }) {
       <PanelHeader
         titleId="scaling-gold-title"
         title="Gold leads and win probability"
-        description="How much higher the win probability is, from an even game, when one role leads the opposing player in that role by 1,000 gold. Nothing else is held fixed, so this includes the team gold, XP and objectives that tend to come with that lead. It is an association, not what the gold itself is worth."
         actions={<Badge variant="secondary">Observed association</Badge>}
       />
       <PanelBody>
         <p className="scaling-legend scaling-legend-block">
           <LegendKey color={VIZ.primary} label="+1,000 gold lead" />
-          <span className="text-muted">Percentage points; shaded: pointwise 95% interval. All five charts share one scale. {sentence(gold.method.support)}</span>
+          <span className="text-muted">Shaded · 95% range</span>
         </p>
         <div className="scaling-multiples">
           {GAME_ROLES.map((role) => {
@@ -89,11 +154,6 @@ export function GoldValuePanel({ gold }: { gold: GoldValue }) {
           </Table>
         </TableView>
       </PanelBody>
-      <PanelFooter className="scaling-footnotes">
-        <p>
-          Method: {gold.method.model}. Fit on {count(gold.matches)} train and calibration matches ({count(gold.frames)} minute frames) and checked on the {count(gold.method.testMatches)} newest matches. Intervals: {gold.method.interval}. Gold is counted per role against the opposing player in that role, so a value describes a lead held by that role, not where the gold came from.
-        </p>
-      </PanelFooter>
     </Panel>
   )
 }

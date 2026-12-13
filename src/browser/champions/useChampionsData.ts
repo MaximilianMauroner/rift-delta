@@ -1,7 +1,9 @@
-import { useCallback } from 'react'
+import { createContext, useCallback } from 'react'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
 import { useResource, type Resource } from '../useResource'
 import { cachedChampionDetail, loadChampionDetail, loadChampionsIndex } from './championData'
+
+export const CurrentChampionsIndex = createContext<PublishedChampionsIndex | undefined>(undefined)
 
 export type ChampionsLoadState<T> = Resource<T>
 

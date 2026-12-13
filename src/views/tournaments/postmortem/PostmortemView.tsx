@@ -16,6 +16,7 @@ import {
   type TournamentReport,
   type TournamentReportIndex,
 } from '../../../domains/rankings/tournament-reports'
+import { TeamRun } from './TeamRun'
 import { TeamReportCard } from './TeamReportCard'
 import { PlayerEvidence } from './PlayerEvidence'
 import { EventOverview } from './EventOverview'
@@ -162,21 +163,6 @@ function ReportBody({ report }: { report: TournamentReport }) {
   return (
     <>
       <h2 className="sr-only">{report.label}</h2>
-      {report.games ? (
-        <EventOverview
-          report={report}
-          caption={coverageCaption}
-          onSelectTeam={(team) =>
-            selectTournamentReport({ event: report.id, team })
-          }
-        />
-      ) : (
-        <Alert data-first-answer="tournament-reports" role="status">
-          {coverageCaption}.
-          This published report has no game records. Tournament and team
-          statistics appear after the next report rebuild.
-        </Alert>
-      )}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <label htmlFor="report-team" className="text-sm font-semibold">
           Report team
@@ -201,6 +187,7 @@ function ReportBody({ report }: { report: TournamentReport }) {
           ))}
         </Select>
       </div>
+      {selection.kind === 'ready' && selection.team && report.games && <TeamRun team={selection.team} report={report} />}
       {selection.kind !== 'ready' ? (
         <Alert data-first-answer="tournament-reports" role="status">
           {selection.kind === 'missing-player'
@@ -211,7 +198,7 @@ function ReportBody({ report }: { report: TournamentReport }) {
           Choose a team to continue.
         </Alert>
       ) : selection.team ? (
-        <div className="grid min-w-0 items-start gap-3 xl:grid-cols-2 xl:grid-rows-[auto_auto_1fr]">
+        <div className="grid min-w-0 items-start gap-3 [&_[data-slot=card]]:rounded-[var(--panel-radius)] xl:grid-cols-2 xl:grid-rows-[auto_auto_1fr]">
           <TeamReportCard
             team={selection.team}
             selected={selection.player?.key}
@@ -244,30 +231,32 @@ function ReportBody({ report }: { report: TournamentReport }) {
           ) : null}
         </div>
       ) : null}
+      {report.games ? (
+        <EventOverview
+          report={report}
+          caption={coverageCaption}
+          onSelectTeam={(team) => {
+            selectTournamentReport({ event: report.id, team })
+            document.getElementById('report-team')?.focus()
+          }}
+        />
+      ) : (
+        <Alert data-first-answer="tournament-reports" role="status">
+          {coverageCaption}.
+          No game records in this report.
+        </Alert>
+      )}
       <details className="min-w-0 break-words border-t border-line pt-3 text-xs text-muted">
         <summary className="cursor-pointer font-semibold text-text">
           Method and source provenance
         </summary>
         <div className="mt-3 grid gap-2">
-          <p>
-            Official event completion is unknown. Event averages and role comparisons use each player's available games in
-            the same role, including games across teams. The lineup, gold trend,
-            and game list use the selected team's games. Missing values are
-            excluded from each average. Ties use unrounded values.
-          </p>
-          <p>
-            Team assistance, opponents, champions, and game context affect these
-            statistics.
-          </p>
-          <p>
-            Team gold difference at 15 is the sum of the five lane differences
-            and is unavailable when a lane value is missing. Gold change after
-            15 is the final gold difference minus the value at 15. Likely
-            ranges are 95% Wilson intervals. A team is above or below average
-            when it is at least half a population standard deviation from the
-            field average, among teams with at least three qualifying games.
-            These are descriptive statistics, not a win probability model.
-          </p>
+          <p>Official event completion is unknown. Team, opponent and game context affect results.</p>
+          <p>Role averages include games across teams. Lineups, gold trends and results use the selected team.</p>
+          <p>Missing values are excluded from each average. Ties use unrounded values.</p>
+          <p>Gold at 15 sums all five lane differences. Change after 15 is the final lead minus that sum.</p>
+          <p>Likely ranges use 95% Wilson intervals. They describe observed games.</p>
+          <p>Field comparisons require three games. Above or below average starts at 0.5 population SD from the mean.</p>
           <p>
             Data mode {report.provenance.dataMode} · Input digest{' '}
             {report.provenance.inputDigest}

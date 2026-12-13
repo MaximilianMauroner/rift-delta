@@ -766,7 +766,7 @@ export function createStaticRankingSummaryData(
   const snapshots = Object.fromEntries(
     Object.entries(data.snapshots)
       .filter(([key, snapshot]) => shouldPublishPublicScope(key, snapshot, data.defaultSnapshotKey))
-      .map(([key, snapshot]) => [key, compactSnapshot(snapshot, data.generatedAt, ratingScale)]),
+      .map(([key, snapshot]) => [key, compactSnapshot(snapshot, data.generatedAt, ratingScale, data.teams)]),
   )
   const snapshotIndex = Object.fromEntries(
     Object.entries(snapshots).map(([key, snapshot]) => [
@@ -774,6 +774,7 @@ export function createStaticRankingSummaryData(
       {
         filter: snapshot.filter,
         url: snapshotUrlForKey(key),
+        ...(snapshot.checkpointPlayers ? { checkpointPlayerCount: snapshot.checkpointPlayers.length } : {}),
         matchCount: snapshot.matchCount,
         sourceBreakdown: snapshot.sourceBreakdown,
       },
@@ -829,6 +830,7 @@ function compactSnapshot(
   snapshot: ComputedRankingSnapshot,
   generatedAt: string,
   ratingScale: PublishedRatingScale,
+  teams: Record<string, TeamProfile>,
 ): RankingSummarySnapshot {
   const {
     artifactKind: _artifactKind,
@@ -847,8 +849,11 @@ function compactSnapshot(
   void _seasons
   void _leagueHistory
 
+  const checkpointPlayers = snapshot.filter.checkpoint
+    ? compactPlayersForSnapshot(snapshot, teams, { detail: 'scope' }) : []
   return {
     ...summary,
+    ...(checkpointPlayers.length ? { checkpointPlayers } : {}),
     artifactKind: 'public-snapshot-shard',
     artifactMeta: artifactMetaFor({
       generatedAt,

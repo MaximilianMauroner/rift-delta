@@ -1,4 +1,4 @@
-import { championsHashFor } from './navigation'
+import { championsHref } from './navigation'
 import type { PublishedChampionCatalogEntry, PublishedChampionsIndex, PublishedTierRow } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
 
@@ -39,7 +39,7 @@ export function searchChampions(
       rank,
       champion,
       role: observed.role,
-      href: championsHashFor({ role: observed.role, championId: champion.id }),
+      href: championsHref({ role: observed.role, championId: champion.id }),
     }]
   }).sort((a, b) => a.rank - b.rank || a.champion.name.localeCompare(b.champion.name))
 }

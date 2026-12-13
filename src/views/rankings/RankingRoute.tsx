@@ -1,13 +1,13 @@
 import { AlertTriangle } from 'lucide-react'
-import { startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { showsManifestErrorInAppShell } from '../../browser/bootstrap'
-import { currentHashQuery, hashForModeAndScope, hashParam, readModeFromHash, readScopeFromHash, readTournamentFilterFromHash, replaceHashForModeAndScope, writeNavigationHash } from '../../browser/navigation'
+import { currentQuery, queryParam, readMode, readScope, readTournamentFilter, replaceScope, routeHref, scopedHref, subscribeToVisits, writeAddress } from '../../browser/navigation'
 import { canUseBackgroundPrefetch, scheduleIdleWork } from '../../browser/rankings/prefetch'
 import {
   checkpointFromScope,
   checkpointOptionsForSeason,
   checkpointScope,
-  normalizeScopeForData,
+  publishedPlayerScope,
   scopeLabel,
   seasonFromScope,
   usePublicArtifacts,
@@ -16,7 +16,7 @@ import { LeagueDot } from '../../components/ui'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { Alert } from '../../components/ui/alert'
 import { LoadingState } from '../../components/ui/loading'
-import { PROJECT_FEEDBACK_URL, PROJECT_REPOSITORY_URL, RIOT_PROJECT_NOTICE } from '../../data/legal'
+import { PROJECT_FEEDBACK_URL, PROJECT_REPOSITORY_URL } from '../../data/legal'
 import { tournamentIdFromFilter, type TournamentFilterValue } from '../../domains/rankings/evidence'
 import type { RegionStrength } from '../../domains/rankings/read'
 import { currentSeasonScope, createRankingBoard, emptyPlayerScope, resolvePlayerScope } from '../../domains/rankings/read'
@@ -28,7 +28,8 @@ import {
 } from '../../shared/display'
 import { cn } from '../../shared/utils'
 import { useCompareAddress } from '../../hooks/useCompareAddress'
-import { AppNavigation, ErrorScreen, LeagueFilter, ManifestRouteShell, ModeHeader, ScopedSnapshotState, SkipLink } from '../AppShell'
+import { useHistoryDetail } from '../../hooks/useHistoryDetail'
+import { AppNavigation, ErrorScreen, LeagueFilter, ManifestRouteShell, ModeHeader, ScopedSnapshotState, SkipLink, TeamSearch } from '../AppShell'
 import { MODE_TITLES, PAGE_LAYOUTS, type Mode } from '../shellConfig'
 import {
   REGION_COMPARE_ROWS,
@@ -42,6 +43,7 @@ import { MatchesView, PlayersView, preloadComparison, preloadView, RegionCompare
 import { MatchTabs } from '../matches/MatchTabs'
 import { playerLeague } from './playerData'
 import { ScopeBar } from './ScopeBar'
+import { checkpointName, nextCheckpoint } from '../../browser/rankings/checkpointLabels'
 import { TeamsView } from './TeamsView'
 import type { PlayerLoadState } from './types'
 
@@ -50,12 +52,6 @@ type MovementBaseline = {
 }
 
 const COMPARE_LIMIT = 4
-
-const CHECKPOINT_SEQUENCE = ['split-1', 'split-2', 'split-3'] as const
-
-function scopeForMode(mode: Mode, scope: string) {
-  return mode === 'players' && checkpointFromScope(scope) ? `season:${seasonFromScope(scope)}` : scope
-}
 
 /** The tray wraps to several rows on phones, so the space main reserves for it follows its real height. */
 function reserveTrayHeight(tray: HTMLDivElement | null) {
@@ -70,21 +66,22 @@ function reserveTrayHeight(tray: HTMLDivElement | null) {
 }
 
 export function RankingRoute() {
-  const [mode, setMode] = useState<Mode>(readModeFromHash)
-  const [scope, setScope] = useState(() => scopeForMode(readModeFromHash(), readScopeFromHash() ?? currentSeasonScope()))
-  const [loadPlayers, setLoadPlayers] = useState(() => readModeFromHash() === 'players')
+  const [mode, setMode] = useState<Mode>(readMode)
+  const [scope, setScope] = useState(() => readScope() ?? currentSeasonScope())
+  const [loadPlayers, setLoadPlayers] = useState(() => readMode() === 'players')
   const [loadTeamHistory, setLoadTeamHistory] = useState(false)
   const [historyTeams, setHistoryTeams] = useState<readonly string[]>([])
   const [teamPicks, setTeamPicks] = useState<RankingSummaryStanding[]>([])
-  const [regionDrawerOpen, setRegionDrawerOpen] = useState(false)
-  const [boardHashQuery, setBoardHashQuery] = useState(currentHashQuery)
-  const compare = useCompareAddress(boardHashQuery)
-  const [matchYear, setMatchYear] = useState(() => hashParam('matchesYear'))
-  const [loadRegionHistory, setLoadRegionHistory] = useState(() => readModeFromHash() === 'regions')
-  const [loadMatchHistory, setLoadMatchHistory] = useState(() => ['matches', 'regions'].includes(readModeFromHash()))
-  // Board filters that App owns are seeded from the hash for the same reason
+  const regionComparison = useHistoryDetail('regionCompare')
+  const regionDrawerOpen = mode === 'regions' && regionComparison.value !== null
+  const [boardQuery, setBoardQuery] = useState(currentQuery)
+  const compare = useCompareAddress(boardQuery)
+  const [matchYear, setMatchYear] = useState(() => queryParam('matchesYear'))
+  const [loadRegionHistory, setLoadRegionHistory] = useState(() => readMode() === 'regions')
+  const [loadMatchHistory, setLoadMatchHistory] = useState(() => ['matches', 'regions'].includes(readMode()))
+  // Board filters that App owns are seeded from the address for the same reason
   // the ones TeamsView owns are: a shared or reloaded board must come back.
-  const [tournamentFilter, setTournamentFilter] = useState<TournamentFilterValue>(() => readTournamentFilterFromHash())
+  const [tournamentFilter, setTournamentFilter] = useState<TournamentFilterValue>(() => readTournamentFilter())
   const tournamentId = tournamentIdFromFilter(tournamentFilter)
   const compareKeys = mode === 'rankings' ? compare.keys : undefined
   const {
@@ -108,8 +105,9 @@ export function RankingRoute() {
     prefetchScope,
     prefetchTournament,
   } = usePublicArtifacts(scope, {
+    playerBoard: mode === 'players',
     loadPlayers,
-    loadTeamHistory: loadTeamHistory || compareKeys !== undefined,
+    loadTeamHistory: loadTeamHistory || compareKeys !== undefined || regionDrawerOpen,
     teamHistoryTeams: compareKeys ?? historyTeams,
     matchHistoryYear: matchYear,
     loadRegionHistory,
@@ -119,9 +117,9 @@ export function RankingRoute() {
     tournamentId,
   })
   const [regionPicks, setRegionPicks] = useState<RegionStrength[]>([])
-  const [teamSearch, setTeamSearch] = useState(() => hashParam('team') ?? '')
-  const [matchesHashQuery, setMatchesHashQuery] = useState(currentHashQuery)
-  const [playersHashQuery, setPlayersHashQuery] = useState(currentHashQuery)
+  const [teamSearch, setTeamSearch] = useState(() => queryParam('team') ?? '')
+  const [matchesQuery, setMatchesQuery] = useState(currentQuery)
+  const [playersQuery, setPlayersQuery] = useState(currentQuery)
   const mainRef = useRef<HTMLElement | null>(null)
   const didMountModeRef = useRef(false)
   const selectScope = useCallback((nextScope: string) => {
@@ -133,23 +131,24 @@ export function RankingRoute() {
     if (mode === 'matches' && nextScope !== effectiveScope) {
       // A cold scope unmounts Matches before it can reset its page. Clear the
       // old page before loading, while address restoration keeps its own page.
-      const query = currentHashQuery()
+      const query = currentQuery()
       query.delete('page')
-      writeNavigationHash(`#matches?${query.toString()}`, 'replace')
+      writeAddress(routeHref('matches', query), 'replace')
     }
     selectScope(nextScope)
   }
 
   function selectMatchYearFromControl(nextYear: string) {
     if (nextYear === (selectedMatchYear ?? 'All')) return
-    const query = currentHashQuery()
+    const query = currentQuery()
     if (nextYear === 'All') query.delete('matchesYear')
     else query.set('matchesYear', nextYear)
     query.delete('page')
-    writeNavigationHash(`#matches?${query.toString()}`, 'replace')
+    writeAddress(routeHref('matches', query), 'replace')
     setMatchYear(nextYear)
   }
 
+  const [scopeOpen, setScopeOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const boardScrollRef = useRef(0)
   function searchTeams(value: string) {
@@ -173,42 +172,34 @@ export function RankingRoute() {
   }, [])
 
   useEffect(() => {
-    function onHashChange() {
-      const nextMode = readModeFromHash()
+    function onVisit() {
+      const nextMode = readMode()
       setMode(nextMode)
-      setMatchYear(hashParam('matchesYear'))
+      setMatchYear(queryParam('matchesYear'))
       if (nextMode === 'regions') setLoadRegionHistory(true)
       if (nextMode === 'players') setLoadPlayers(true)
       if (nextMode === 'matches' || nextMode === 'regions') setLoadMatchHistory(true)
-      if (nextMode === 'matches') setMatchesHashQuery(currentHashQuery())
-      const nextScope = readScopeFromHash()
-      if (nextMode === 'players') {
-        const requestedScope = scopeForMode(nextMode, nextScope ?? effectiveScope)
-        const normalizedScope = manifestState.status === 'ready'
-          ? normalizeScopeForData(requestedScope, manifestState.data)
-          : requestedScope
-        selectScope(normalizedScope)
-        replaceHashForModeAndScope(nextMode, normalizedScope)
-      } else if (nextScope) selectScope(nextScope)
-      if (nextMode === 'players') setPlayersHashQuery(currentHashQuery())
+      if (nextMode === 'matches') setMatchesQuery(currentQuery())
+      const nextScope = readScope()
+      if (nextScope) selectScope(nextScope)
+      if (nextMode === 'players') setPlayersQuery(currentQuery())
       // Every board filter is read in this one listener. React renders after
-      // each hashchange listener, and that render would write the old board
-      // filters back to the hash before a second listener could read them.
+      // each navigation listener, and that render would write the old board
+      // filters back to the address before a second listener could read them.
       if (nextMode === 'rankings') {
-        const query = currentHashQuery()
-        setTournamentFilter(readTournamentFilterFromHash(query))
-        setTeamSearch(hashParam('team', query) ?? '')
-        setBoardHashQuery(query)
+        const query = currentQuery()
+        setTournamentFilter(readTournamentFilter(query))
+        setTeamSearch(queryParam('team', query) ?? '')
+        setBoardQuery(query)
       }
     }
-    const transition = () => startTransition(onHashChange)
-    window.addEventListener('hashchange', transition)
-    return () => window.removeEventListener('hashchange', transition)
-  }, [effectiveScope, manifestState, selectScope])
+    const transition = () => startTransition(onVisit)
+    return subscribeToVisits(transition)
+  }, [selectScope])
 
   useEffect(() => {
-    replaceHashForModeAndScope(mode, effectiveScope)
-  }, [effectiveScope, mode])
+    replaceScope(mode, effectiveScope)
+  }, [effectiveScope, mode, scope])
 
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
@@ -237,12 +228,15 @@ export function RankingRoute() {
     }),
     [latestMatchDate, regions, snapshot?.rollingWindow, standings, tournamentFilter, tournamentMovementEntries, tournamentShard],
   )
-  const seasonTabs = useMemo(() => readyData ? [...seasonYears.slice(0, 4), 'All'] : [], [readyData, seasonYears])
+  const seasonTabs = useMemo(() => readyData ? [...seasonYears, 'All'] : [], [readyData, seasonYears])
   const activeSeason = seasonFromScope(effectiveScope)
   const activeCheckpoint = checkpointFromScope(effectiveScope)
   const checkpointTabs = useMemo(
-    () => mode !== 'players' && readyData && activeSeason && activeSeason !== 'All'
-      ? checkpointOptionsForSeason(readyData, activeSeason)
+    () => readyData && activeSeason && activeSeason !== 'All'
+      ? checkpointOptionsForSeason(readyData, activeSeason).filter(checkpoint => {
+          const key = checkpointScope(activeSeason, checkpoint.id)
+          return mode !== 'players' || publishedPlayerScope(readyData, key) === key
+        })
       : [],
     [activeSeason, mode, readyData],
   )
@@ -266,13 +260,6 @@ export function RankingRoute() {
     if (nextMode === 'regions') setLoadRegionHistory(true)
     if (nextMode === 'matches' || nextMode === 'regions') setLoadMatchHistory(true)
   }, [])
-  // The logo opens the same clean board as the Rankings tab, and the
-  // hashchange listener applies it. Keeping the current query would carry
-  // board filters, or another view's page, into the board.
-  const goHome = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault()
-    writeNavigationHash(hashForModeAndScope('rankings', effectiveScope), 'navigate')
-  }, [effectiveScope])
 
   const activePlayerScope = useMemo(
     () => playersState.status === 'ready' ? resolvePlayerScope(playersState.data, filter) : emptyPlayerScope(filter),
@@ -284,7 +271,11 @@ export function RankingRoute() {
     if (playersState.status === 'idle' || playersState.status === 'loading') return { status: playersState.status }
     return { status: playersState.status, message: playersState.message }
   }, [playersState])
-  const activeRegionPicks = useMemo(() => reconcilePicks(regionPicks, regions, regionKey), [regionPicks, regions])
+  const activeRegionPicks = useMemo(() => {
+    if (!regionComparison.value) return reconcilePicks(regionPicks, regions, regionKey)
+    const keys = new Set(regionComparison.value.split(','))
+    return [...keys].flatMap((key) => regions.find((region) => regionKey(region) === key) ?? []).slice(0, COMPARE_LIMIT)
+  }, [regionComparison.value, regionPicks, regions])
   const activeTeamPicks = useMemo(() => reconcilePicks(teamPicks, universe.standings, teamKey), [teamPicks, universe.standings])
   const standingsByKey = useMemo(() => new Map(universe.standings.map((team) => [teamKey(team), team])), [universe.standings])
   const comparedTeams = useMemo(
@@ -328,6 +319,12 @@ export function RankingRoute() {
     setRegionPicks((current) => toggleLimitedPick(reconcilePicks(current, regions, regionKey), region, regionKey))
   }
 
+  function compareRegions(selection: RegionStrength[]) {
+    setRegionPicks(selection)
+    if (!selection.length) return regionComparison.close()
+    regionComparison.open(selection.map(regionKey).join(','), regionDrawerOpen ? 'replace' : 'push')
+  }
+
   function toggleTeam(team: RankingSummaryStanding) {
     preloadComparison()
     setTeamPicks((current) => toggleLimitedPick(reconcilePicks(current, universe.standings, teamKey), team, teamKey))
@@ -344,18 +341,18 @@ export function RankingRoute() {
   }, [prefetchScope, preloadScopes, preloadScopesKey, snapshotState.status])
 
   if (manifestState.status === 'loading') {
-    return <ManifestRouteShell mode={mode} scope={effectiveScope} onGoHome={goHome} />
+    return <ManifestRouteShell mode={mode} scope={effectiveScope} />
   }
   if (manifestState.status !== 'ready') {
     const message = manifestState.status === 'idle' ? 'Ranking manifest has not been requested yet.' : manifestState.message
-    if (showsManifestErrorInAppShell(mode)) return <ManifestRouteShell mode={mode} scope={effectiveScope} onGoHome={goHome} error={message} />
+    if (showsManifestErrorInAppShell(mode)) return <ManifestRouteShell mode={mode} scope={effectiveScope} error={message} />
     return (
       <ErrorScreen message={message} />
     )
   }
 
   const loadedData = manifestState.data
-  const hasCompareTray = (mode === 'rankings' && !comparePage) || mode === 'regions'
+  const hasCompareTray = (mode === 'rankings' && !comparePage && activeTeamPicks.length > 0) || mode === 'regions'
   const seeded = loadedData.dataMode === 'seeded-sample' || loadedData.coverage?.seededSample === true
   const matchCount = snapshot?.matchCount ?? loadedData.coverage?.matchCount
   const compareEntities: CompareDockEntity[] = mode === 'regions'
@@ -379,8 +376,8 @@ export function RankingRoute() {
     : undefined
   const regionColumns = regionCompareColumns(activeRegionPicks)
   const movementBaseline = movementBaselineFor(activeCheckpoint, checkpointTabs)
-  const pendingCheckpoint = pendingCheckpointForSeason(activeSeason, seasonYears, checkpointTabs)
-  const regionCompareAfter = regionDrawerOpen && mode === 'regions' ? (
+  const pendingCheckpoint = activeSeason === seasonYears[0] ? nextCheckpoint(checkpointTabs) : undefined
+  const regionCompareAfter = regionDrawerOpen ? (
     <Suspense fallback={<LoadingState label="Loading region comparison" />}>
       <RegionCompareAnalysis
         regions={activeRegionPicks}
@@ -396,16 +393,64 @@ export function RankingRoute() {
     if (nextScope !== effectiveScope) prefetchScope(nextScope)
   }
 
+  const checkpoint = checkpointTabs.find(tab => tab.id === activeCheckpoint)
+  const leagueCounts = new Map<string, number>()
+  if (mode === 'rankings' && !comparePage) {
+    for (const team of universe.standings) {
+      if (!universe.tournament && !team.eligibility.eligible) continue
+      leagueCounts.set(team.region, (leagueCounts.get(team.region) ?? 0) + 1)
+      leagueCounts.set('All', (leagueCounts.get('All') ?? 0) + 1)
+    }
+  }
+  const scopeBar = (
+    <ScopeBar
+      leagues={mode === 'players' || mode === 'matches' ? (
+        <LeagueFilter
+          mode={mode}
+          leagues={mode === 'players' ? (snapshot?.checkpointPlayers ?? activePlayers).map(playerLeague) : universe.regionOptions}
+          leagueEvents={mode === 'matches' && matchHistoryState.status === 'ready' ? matchHistoryState.data.catalog.series : undefined}
+        />
+      ) : null}
+      seasons={seasonTabs}
+      activeSeason={activeSeason}
+      checkpoints={checkpointTabs}
+      activeCheckpoint={activeCheckpoint}
+      pendingCheckpoint={mode === 'players' ? undefined : pendingCheckpoint}
+      seasonOnly={mode === 'players' && !checkpointTabs.length}
+      scopeThroughDate={snapshot?.rollingWindow?.endDate}
+      publishedAt={loadedData.generatedAt}
+      onSelectSeason={(season) => selectScopeFromControl(scopeForSeasonTab(season))}
+      onSelectCheckpoint={(checkpointId) =>
+        selectScopeFromControl(checkpointId && activeSeason ? checkpointScope(activeSeason, checkpointId) : `season:${activeSeason}`)
+      }
+      onIntent={(checkpointId) => {
+        if (!activeSeason) return
+        preloadOnIntent(checkpointId ? checkpointScope(activeSeason, checkpointId) : `season:${activeSeason}`)
+      }}
+    />
+  )
+
+  const showBoard = snapshotReady && mode === 'rankings' && !comparePage
+  const disclaimer = (
+    <footer aria-label="Project disclaimer" className="flex flex-wrap gap-x-3 gap-y-1 border-t border-line pt-4 text-xs leading-[1.55] text-muted [&>a]:inline-flex [&>a]:min-h-6 [&>a]:min-w-6 [&>a]:items-center">
+      <a className="text-muted underline-offset-2 hover:text-text hover:underline" href={PROJECT_REPOSITORY_URL}>Source code</a>
+      <a className="text-muted underline-offset-2 hover:text-text hover:underline" href={PROJECT_FEEDBACK_URL}>Report feedback</a>
+      <a className="text-muted underline-offset-2 hover:text-text hover:underline" href="/legal">Legal notice</a>
+      <a className="text-muted underline-offset-2 hover:text-text hover:underline" href="/privacy">Privacy</a>
+      <a className="text-muted underline-offset-2 hover:text-text hover:underline" href="/licenses">Licenses</a>
+    </footer>
+  )
+
   return (
     <div className="flex min-h-full flex-col">
       <SkipLink onActivate={() => { mainRef.current?.focus(); mainRef.current?.scrollIntoView({ block: 'start' }) }} />
       <AppNavigation
         mode={mode}
         scope={effectiveScope}
-        onGoHome={goHome}
         search={teamSearch}
         onSearch={mode === 'matches' || mode === 'players' ? undefined : searchTeams}
         searchRef={searchRef}
+        leagueCounts={mode === 'rankings' && !comparePage ? leagueCounts : undefined}
         onIntent={prepareMode}
       />
 
@@ -422,41 +467,15 @@ export function RankingRoute() {
         ref={mainRef}
       >
         {mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : null}
-        {/* The board chrome steps aside when a team takes the whole screen. */}
-        {comparePage ? null : <div className="board-chrome contents"><ScopeBar
-          leagues={mode === 'rankings' || mode === 'players' || mode === 'matches' ? (
-            <LeagueFilter
-              mode={mode}
-              leagues={mode === 'players' ? activePlayers.map(playerLeague) : universe.regionOptions}
-              leagueEvents={mode === 'matches' && matchHistoryState.status === 'ready' ? matchHistoryState.data.catalog.series : undefined}
-            />
-          ) : null}
-          seasons={seasonTabs}
-          activeSeason={activeSeason}
-          checkpoints={checkpointTabs}
-          activeCheckpoint={activeCheckpoint}
-          pendingCheckpoint={pendingCheckpoint}
-          throughDate={loadedData.coverage?.latestMatchDate}
-          scopeThroughDate={snapshot?.rollingWindow?.endDate}
-          publishedAt={loadedData.generatedAt}
-          onSelectSeason={(season) => selectScopeFromControl(scopeForSeasonTab(season))}
-          onSelectCheckpoint={(checkpointId) =>
-            selectScopeFromControl(checkpointId && activeSeason ? checkpointScope(activeSeason, checkpointId) : `season:${activeSeason}`)
-          }
-          onIntent={(checkpointId) => {
-            if (!activeSeason) return
-            preloadOnIntent(checkpointId ? checkpointScope(activeSeason, checkpointId) : `season:${activeSeason}`)
-          }}
-        /></div>}
-
-        {comparePage ? null : <div className="board-chrome contents"><ModeHeader mode={mode} /></div>}
-
-        {/* Fixed to the bottom edge and, on wider screens, present before the
-            first pick. Inline, it scrolled out of view while the reader picked
-            teams further down the board, and it only appeared after the first
-            pick, so nothing said the feature existed. Phones show it from the
-            first pick: there the labelled row checkbox announces the feature
-            and the screen height is better spent on teams. */}
+        {!comparePage && mode !== 'rankings' && (mode === 'matches' || mode === 'players' || mode === 'regions' ? <>
+          <button type="button" className="mx-[var(--page-x)] my-1 flex min-h-9 items-center gap-2 text-sm text-muted lg:hidden"
+            aria-expanded={scopeOpen} aria-controls="compact-scope" onClick={() => setScopeOpen(!scopeOpen)}>
+            {checkpoint ? checkpointName(checkpoint) : activeSeason ?? 'All seasons'} · Filters <span aria-hidden="true">{scopeOpen ? '−' : '+'}</span>
+          </button>
+          <div id="compact-scope" className={scopeOpen ? '' : 'hidden lg:block'}>{scopeBar}</div>
+          <div className={mode === 'regions' ? 'max-lg:sr-only' : 'sr-only'}><ModeHeader mode={mode} /></div>
+        </> : <>{scopeBar}<ModeHeader mode={mode} /></>)}
+        {mode === 'rankings' && snapshotState.status !== 'ready' && <ModeHeader mode={mode} />}
         {hasCompareTray ? (
           <div ref={reserveTrayHeight} className={cn('compare-tray fixed inset-x-0 bottom-0 z-40 border-t border-line bg-[color-mix(in_srgb,var(--surface)_94%,var(--ground))] px-[var(--page-x)] py-2 max-sm:bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] max-sm:px-3', compareEntities.length === 0 && 'max-sm:hidden')}>
             <CompareDock
@@ -476,9 +495,7 @@ export function RankingRoute() {
               }}
               onOpen={() => {
                 if (mode === 'regions') {
-                  requestRegionHistory()
-                  requestTeamHistory()
-                  setRegionDrawerOpen(true)
+                  compareRegions(activeRegionPicks)
                 } else {
                   boardScrollRef.current = window.scrollY
                   compare.open(activeTeamPicks.map(teamKey))
@@ -503,7 +520,7 @@ export function RankingRoute() {
           <RouteErrorBoundary key={mode}>
             <Suspense fallback={<LoadingState presentation="page" layout={PAGE_LAYOUTS[mode]} label={`Loading ${MODE_TITLES[mode].title}`} />}>
               {mode === 'players' ? (
-                <PlayersView state={playersState} manifest={loadedData} filter={filter} scopeLabel={scopeLabel(effectiveScope)} hashQuery={playersHashQuery} searchRef={searchRef} />
+                <PlayersView checkpointPlayers={snapshot?.checkpointPlayers} state={playersState} standings={standings} manifest={loadedData} filter={filter} scopeLabel={scopeLabel(effectiveScope)} addressQuery={playersQuery} searchRef={searchRef} />
               ) : null}
               {mode === 'regions' ? (
                 <RegionsView
@@ -514,6 +531,7 @@ export function RankingRoute() {
                   onRequestMatchHistoryPages={requestMatchHistoryPages}
                   pickedIds={regionPickIds}
                   onToggle={toggleRegion}
+                  onCompare={compareRegions}
                   onRequestRegionHistory={requestRegionHistory}
                 />
               ) : null}
@@ -534,6 +552,10 @@ export function RankingRoute() {
               ) : mode === 'rankings' ? (
                 <>
                   <TeamsView
+                    disclaimer={disclaimer}
+                    periodControls={scopeBar}
+                    periodLabel={checkpoint ? checkpointName(checkpoint) : effectiveScope === 'all' ? 'All seasons' : undefined}
+                    searchControl={<TeamSearch search={teamSearch} searchRef={searchRef} onSearch={searchTeams} onClose={() => searchTeams('')} />}
                     universe={universe}
                     regions={regions}
                     model={loadedData.model}
@@ -549,8 +571,8 @@ export function RankingRoute() {
                     tournamentMovementIndexState={tournamentMovementIndexState}
                     tournamentMovementState={tournamentMovementState}
                     onRetryTournamentMovements={retryTournamentMovements}
-                    regionsHref={hashForModeAndScope('regions', effectiveScope)}
-                    hashQuery={boardHashQuery}
+                    regionsHref={scopedHref('regions', effectiveScope)}
+                    addressQuery={boardQuery}
                     requestedScope={scope}
                     effectiveScope={effectiveScope}
                     dataSummary={{
@@ -576,31 +598,26 @@ export function RankingRoute() {
                 </>
               ) : null}
               {mode === 'matches' ? (
-                <MatchesView hashQuery={matchesHashQuery} archiveYears={matchHistoryYears} archiveYear={selectedMatchYear} onYearChange={selectMatchYearFromControl} searchRef={searchRef} state={matchHistoryState} onRequestPages={requestMatchHistoryPages} />
+                <MatchesView addressQuery={matchesQuery} archiveYears={matchHistoryYears} archiveYear={selectedMatchYear} onYearChange={selectMatchYearFromControl} searchRef={searchRef} state={matchHistoryState} onRequestPages={requestMatchHistoryPages} />
               ) : null}
             </Suspense>
           </RouteErrorBoundary>
         )}
-        <footer aria-label="Project disclaimer" className="mx-[var(--page-x)] mt-7 flex flex-wrap gap-x-3 gap-y-1 border-t border-line pt-4 text-xs leading-[1.55] text-muted [&>a]:inline-flex [&>a]:min-h-6 [&>a]:min-w-6 [&>a]:items-center">
-          <span>{RIOT_PROJECT_NOTICE}</span>
-          <a className="text-muted underline-offset-2 hover:text-text hover:underline" href={PROJECT_REPOSITORY_URL}>Source code</a>
-          <a className="text-muted underline-offset-2 hover:text-text hover:underline" href={PROJECT_FEEDBACK_URL}>Report feedback</a>
-          <a className="text-muted underline-offset-2 hover:text-text hover:underline" href="/legal">Legal notice</a>
-          <a className="text-muted underline-offset-2 hover:text-text hover:underline" href="/privacy">Privacy</a>
-          <a className="text-muted underline-offset-2 hover:text-text hover:underline" href="/licenses">Licenses</a>
-        </footer>
+        {!showBoard && <div className="mx-[var(--page-x)] mt-7">{disclaimer}</div>}
       </main>
 
-      {regionDrawerOpen && mode === 'regions' ? (
+      {regionDrawerOpen && snapshotReady ? (
         <RegionCompareDrawer
           open
           title="Region comparison"
+          regions={regions}
+          onChange={compareRegions}
           entities={activeRegionPicks}
           columns={regionColumns}
           rows={REGION_COMPARE_ROWS}
           after={regionCompareAfter}
-          onClose={() => setRegionDrawerOpen(false)}
-          onRemove={(id) => setRegionPicks((current) => current.filter((region) => regionKey(region) !== id))}
+          onClose={regionComparison.close}
+          onRemove={(id) => compareRegions(activeRegionPicks.filter((region) => regionKey(region) !== id))}
         />
       ) : null}
     </div>
@@ -626,36 +643,13 @@ function scopeForSeasonTab(season: string) {
   return season === 'All' ? 'all' : `season:${season}`
 }
 
-function pendingCheckpointForSeason(
-  activeSeason: string | undefined,
-  seasonYears: string[],
-  checkpoints: SnapshotCheckpointOption[],
-) {
-  if (!activeSeason || activeSeason !== seasonYears[0] || checkpoints.length === 0) return undefined
-  const checkpointIds = new Set(checkpoints.map((checkpoint) => checkpoint.id))
-  const latestCheckpoint = checkpoints.at(-1)
-  const latestIndex = latestCheckpoint ? CHECKPOINT_SEQUENCE.indexOf(latestCheckpoint.id as typeof CHECKPOINT_SEQUENCE[number]) : -1
-  if (latestIndex < 0) return undefined
-  const nextId = CHECKPOINT_SEQUENCE[latestIndex + 1]
-  if (!nextId || checkpointIds.has(nextId)) return undefined
-  return { id: nextId, label: checkpointLabel(nextId) }
-}
-
-function checkpointLabel(id: string) {
-  return id
-    .split(/[-_]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
-}
-
 function movementBaselineFor(activeCheckpoint: string | undefined, checkpoints: SnapshotCheckpointOption[]): MovementBaseline {
   const checkpoint = checkpoints.find((entry) => entry.id === activeCheckpoint)
   if (!checkpoint) return { label: 'the previous rating update in this scope' }
   if (checkpoint.previousEndDate) {
     return { label: `the previous checkpoint ending ${formatDate(checkpoint.previousEndDate)}` }
   }
-  return { label: `the pre-${checkpoint.label} baseline before ${formatDate(checkpoint.startDate)}` }
+  return { label: `the pre-${checkpointName(checkpoint)} baseline before ${formatDate(checkpoint.startDate)}` }
 }
 
 function reconcilePicks<T>(current: T[], available: readonly T[], keyFor: (item: T) => string) {

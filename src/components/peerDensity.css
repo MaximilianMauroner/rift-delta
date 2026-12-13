@@ -1,0 +1,11 @@
+.peer-density { position: relative; display: block; width: 100%; height: 20px; color: var(--curve); pointer-events: none; }
+.peer-density svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.peer-density i {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: currentColor;
+  box-shadow: 0 0 0 1px var(--raised);
+}

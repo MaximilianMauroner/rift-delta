@@ -1,63 +1,67 @@
+import { regionLabel } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { navigateChampions, readChampionsRouteState, type ChampionsRouteState } from '../../browser/champions/navigation'
-import { useChampionDetail, useChampionsIndex } from '../../browser/champions/useChampionsData'
-import { readModeFromHash, readScopeFromHash } from '../../browser/navigation'
+import { useChampionPeriod } from './ChampionPeriod'
+import { CurrentChampionsIndex, useChampionDetail } from '../../browser/champions/useChampionsData'
+import { backToOpener, readMode, readScope, subscribeToAddress, subscribeToVisits } from '../../browser/navigation'
 import { HeadToHeadSkeleton, SectionHead, StatePlate } from '../../components/matchday'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { Button } from '../../components/ui/button'
-import { RIOT_PROJECT_NOTICE } from '../../data/legal'
 import { ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
 import { ROLES, type Role } from '../../domains/champions/types'
 import { currentSeasonScope } from '../../domains/rankings/read'
-import { ChampionTabs } from '../champions/ChampionTabs'
-import { AppNavigation, ModeHeader, SkipLink } from '../AppShell'
+import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
 import { ChampionDetailView } from './ChampionDetailView'
-import { CohortBanner, CohortScope } from './CohortBanner'
 import { formatInt } from './format'
+import { BlindPicks } from './BlindPicks'
 import { RoleTierTable } from './RoleTierTable'
+import { championTiers } from './ranking'
 import './champions.css'
 
 function ChampionsContent({
   index,
+  rolling,
+  controls,
   routeState,
   onSelectRole,
   onSelectChampion,
-  onBackToTable,
+  onBack,
 }: {
   index: PublishedChampionsIndex
+  rolling?: boolean
+  controls: ReactNode
   routeState: ChampionsRouteState
   onSelectRole: (role: Role) => void
   onSelectChampion: (role: Role, championId: number) => void
-  onBackToTable: (role: Role) => void
+  onBack: (role: Role) => void
 }) {
   const { state: detailState, retry } = useChampionDetail(index, routeState.championId)
   const championId = routeState.championId
+  const tiers = useMemo(() => championTiers(index.tierRows, routeState.role), [index.tierRows, routeState.role])
   const detail = championId !== null && detailState.status === 'ready' ? detailState.data : null
-  const activeDetailRole = detail ? (detail.roles.find(entry => entry.role === routeState.role) ?? detail.roles[0])?.role : undefined
+  const activeDetailRole = detail ? detail.roles.find(entry => entry.role === routeState.role)?.role : undefined
 
-  // Role tabs sit at the end of the scope strip. On the tier table they list
-  // every role; on a champion they list the roles it was observed in.
   const roleTabs = detail && championId !== null ? (
-    <div className="ch-role-tabs" role="group" aria-label="Observed roles for champion">
+    <div className="setup-roles" role="group" aria-label="Observed roles for champion">
       {detail.roles.map(entry => (
         <button
           key={entry.role}
           type="button"
-          className="plate ch-num"
+          data-low={!entry.summary.supported}
           aria-pressed={entry.role === activeDetailRole}
           onClick={() => onSelectChampion(entry.role, championId)}
         >
           <span>{ROLE_LABELS[entry.role]}</span>
-          <small>{formatInt(entry.summary.distinctGames)}</small>
+          <small>{formatInt(entry.summary.distinctGames)}{!entry.summary.supported && <sup aria-label="Low sample">*</sup>}</small>
         </button>
       ))}
     </div>
   ) : championId === null ? (
     <div className="ch-role-tabs" role="group" aria-label="Role filter">
       {ROLES.map(role => (
-        <button key={role} type="button" className="plate ch-num" aria-pressed={routeState.role === role} onClick={() => onSelectRole(role)}>
+        <button key={role} type="button" className="ch-num" aria-pressed={routeState.role === role} onClick={() => onSelectRole(role)}>
           <span>{ROLE_LABELS[role]}</span>
           <small>{index.roles.find(entry => entry.role === role)?.supportedChampions ?? 0}</small>
         </button>
@@ -67,24 +71,30 @@ function ChampionsContent({
 
   return (
     <>
-      <CohortScope meta={index.meta} end={roleTabs} />
-      <ModeHeader mode="champions" />
-      {championId === null ? (
+      {championId === null && routeState.blind && roleTabs}
+      {championId === null && routeState.blind ? (
+        <BlindPicks key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+      ) : championId === null ? (
         <TooltipProvider>
-          <RoleTierTable index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+          <RoleTierTable roleTabs={roleTabs} key={routeState.role} index={index} role={routeState.role} tiers={tiers} onSelectChampion={onSelectChampion} />
         </TooltipProvider>
       ) : detailState.status === 'loading' ? (
         <ChampionDetailSkeleton />
       ) : detailState.status === 'ready' ? (
         <ChampionDetailView
           index={index}
+          rolling={rolling}
+          controls={controls}
           detail={detailState.data}
+          tier={tiers.get(detailState.data.championId)}
+          roleTabs={roleTabs}
           role={routeState.role}
           onSelectChampion={onSelectChampion}
-          onBack={() => onBackToTable(routeState.role)}
+          onBack={() => onBack(routeState.role)}
         />
       ) : (
         <div className="ch-body">
+          {controls}
           <StatePlate
             role="alert"
             title={detailState.status === 'missing' ? 'Champion not observed in this cohort' : 'Champion detail could not be loaded'}
@@ -96,21 +106,18 @@ function ChampionsContent({
                     Retry
                   </Button>
                 ) : null}
-                <Button type="button" variant={detailState.status === 'error' ? 'outline' : 'default'} onClick={() => onBackToTable(routeState.role)}>
-                  Back to tier table
+                <Button type="button" variant={detailState.status === 'error' ? 'outline' : 'default'} onClick={() => onBack(routeState.role)}>
+                  Back
                 </Button>
               </>
             }
           >
             {detailState.status === 'error'
               ? detailState.message
-              : `No matches were recorded for champion #${championId} in ${index.meta.scope.platform} patch ${index.meta.scope.patch}.`}
+              : `No matches were recorded for champion #${championId} in ${regionLabel(index.meta.scope.platform)} patch ${index.meta.scope.patch}.`}
           </StatePlate>
         </div>
       )}
-      <div className="ch-body">
-        <CohortBanner meta={index.meta} />
-      </div>
     </>
   )
 }
@@ -160,50 +167,60 @@ function ChampionsSkeleton() {
 }
 
 export function ChampionsRoute() {
-  const scope = readScopeFromHash() ?? currentSeasonScope()
-  const { state: indexState, retry } = useChampionsIndex()
+  const scope = readScope() ?? currentSeasonScope()
+  const { state: indexState, retry, controls, unavailable, rolling } = useChampionPeriod()
+  const [visit, setVisit] = useState(0)
   const [routeState, setRouteState] = useState<ChampionsRouteState>(readChampionsRouteState)
 
   useEffect(() => {
     const sync = () => {
-      if (readModeFromHash() === 'champions') {
+      if (readMode() === 'champions') {
         setRouteState(readChampionsRouteState())
       }
     }
-    window.addEventListener('hashchange', sync)
-    window.addEventListener('navigationchange', sync)
-    window.addEventListener('popstate', sync)
+    const unsubscribe = subscribeToAddress(sync)
+    const reset = subscribeToVisits(() => setVisit(n => n + 1))
     return () => {
-      window.removeEventListener('hashchange', sync)
-      window.removeEventListener('navigationchange', sync)
-      window.removeEventListener('popstate', sync)
+      unsubscribe()
+      reset()
     }
   }, [])
 
   function selectRole(role: Role) {
-    setRouteState({ role, championId: null })
-    navigateChampions({ role, championId: null }, 'push')
+    navigateChampions({ role, championId: null, blind: routeState.blind }, 'push')
   }
 
   function selectChampion(role: Role, championId: number) {
     setRouteState({ role, championId })
-    navigateChampions({ role, championId }, 'push')
+    navigateChampions({ role, championId }, championId === routeState.championId ? 'replace' : 'push')
     window.scrollTo({ top: 0, behavior: 'auto' })
   }
 
-  function backToTable(role: Role) {
-    setRouteState({ role, championId: null })
-    navigateChampions({ role, championId: null }, 'push')
+  function goBack(role: Role) {
+    if (!backToOpener()) navigateChampions({ role, championId: null }, 'replace')
   }
 
   return (
     <div className="flex min-h-full flex-col">
       <SkipLink />
-      <AppNavigation mode="champions" scope={scope} />
+      <CurrentChampionsIndex value={indexState.status === 'ready' && !unavailable ? indexState.data : undefined}>
+        <AppNavigation mode="champions" scope={scope} />
+      </CurrentChampionsIndex>
       <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-        <ChampionTabs />
         <RouteErrorBoundary>
-          {indexState.status === 'loading' ? (
+          {(indexState.status === 'ready' && routeState.championId === null) || unavailable ? <header className="champion-heading">
+            {routeState.championId === null && (
+              <div className="ch-view" role="group" aria-label="Champion view">
+                <h1>Champion stats</h1>
+                <div>
+                  <Button variant="tab" aria-pressed={!routeState.blind} onClick={() => navigateChampions({ role: routeState.role })}>All stats</Button>
+                  <Button variant="tab" aria-pressed={Boolean(routeState.blind)} onClick={() => navigateChampions({ role: routeState.role, blind: true })}>Blind picks</Button>
+                </div>
+              </div>
+            )}
+            {controls}
+          </header> : null}
+          {unavailable || (indexState.status === 'loading' ? (
             <>
               <ModeHeader mode="champions" />
               <ChampionsSkeleton />
@@ -237,15 +254,18 @@ export function ChampionsRoute() {
             </>
           ) : (
             <ChampionsContent
+              key={visit}
+              rolling={rolling}
+              controls={controls}
               index={indexState.data}
               routeState={routeState}
               onSelectRole={selectRole}
               onSelectChampion={selectChampion}
-              onBackToTable={backToTable}
+              onBack={goBack}
             />
-          )}
+          ))}
         </RouteErrorBoundary>
-        <footer className="px-[var(--page-x)] pt-6 text-xs text-muted">{RIOT_PROJECT_NOTICE}</footer>
+        <LegalFooter />
       </main>
     </div>
   )
