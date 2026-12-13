@@ -21,9 +21,10 @@ import (
 type Index struct {
 	GeneratedAt time.Time `json:"generatedAt"`
 	// BackfillGames, RegionalGames, and UniqueGames count distinct match IDs.
-	BackfillGames int64 `json:"backfillGames"`
-	RegionalGames int64 `json:"regionalGames"`
-	UniqueGames   int64 `json:"uniqueGames"`
+	BackfillOnly  map[string]int64 `json:"backfillOnly,omitempty"`
+	BackfillGames int64            `json:"backfillGames"`
+	RegionalGames int64            `json:"regionalGames"`
+	UniqueGames   int64            `json:"uniqueGames"`
 	// Accounts counts distinct players with a recorded lobby rank.
 	Accounts  int64                    `json:"accounts"`
 	Platforms map[string]PlatformIndex `json:"platforms"`
@@ -113,6 +114,33 @@ func BuildIndex(root, cache, out string) (Index, error) {
 		index.RegionalGames += int64(len(set))
 	}
 	index.UniqueGames = unionSize(allMatches)
+	// The legacy archive has match IDs but no sample tiers. Count each
+	// backfill-only ID by its region, preferring a regional sample on overlap.
+	legacy := filepath.Join(raw, "riot-archive", "seen_matches.txt")
+	if info, ok := files[legacy]; ok {
+		index.BackfillOnly = map[string]int64{}
+		seen := map[uint64]bool{}
+		err := readAppended(legacy, info, map[string]fileOffset{}, func(line []byte) {
+			hash, ok := matchHash(line)
+			if !ok || seen[hash] {
+				return
+			}
+			seen[hash] = true
+			for _, set := range regional {
+				if _, found := slices.BinarySearch(set, hash); found {
+					return
+				}
+			}
+			region, _, valid := strings.Cut(strings.TrimSpace(string(line)), "_")
+			if !valid || region == "" {
+				region = "Other"
+			}
+			index.BackfillOnly[region]++
+		})
+		if err != nil {
+			return Index{}, err
+		}
+	}
 	index.Accounts = unionSize(allAccounts)
 	data, err := json.Marshal(state)
 	if err != nil {

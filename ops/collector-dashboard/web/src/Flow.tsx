@@ -14,6 +14,7 @@ const tierColors = [
   '#a4b7ce',
   'var(--peach)',
   '#ada2a2',
+  'var(--dim)',
 ]
 
 function Orbit() {
@@ -117,7 +118,7 @@ function Paths({ flow, paused }: { flow: ReturnType<typeof regionalFlow>; paused
           width={width}
           height={height}
           y={((i + 0.5) * height) / flow.sources.length}
-          color={regionColors[i % 4]}
+          color={s.platform === 'Backfill' ? 'var(--dim)' : regionColors[i % 4]}
           volume={!flow.selected || flow.selected === s.platform ? s.recent : 0}
         />
       ))}
@@ -148,10 +149,14 @@ function Paths({ flow, paused }: { flow: ReturnType<typeof regionalFlow>; paused
 }
 
 export function Flow({ data }: { data: Rift }) {
-  const [period, setPeriod] = useState<Period>('1h')
+  const [period, setPeriod] = useState<Period>('all')
   const [region, setRegion] = useState<string | null>(null)
   const [paused, setPaused] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
   const flow = regionalFlow(data, period, region)
+  const breakdown = Object.entries(data.totals.backfillOnly ?? {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([platform, games]) => num(games) + ' ' + platform)
+    .join(' · ')
   return (
     <section className="flow">
       <div className="toolbar">
@@ -166,7 +171,14 @@ export function Flow({ data }: { data: Rift }) {
         </button>
         <div className="switch">
           {(['1h', '24h', 'all'] as const).map((p) => (
-            <button key={p} aria-pressed={p === period} onClick={() => setPeriod(p)}>
+            <button
+              key={p}
+              aria-pressed={p === period}
+              onClick={() => {
+                if (p !== 'all' && region === 'Backfill') setRegion(null)
+                setPeriod(p)
+              }}
+            >
               {p === 'all' ? 'All' : p}
             </button>
           ))}
@@ -174,7 +186,7 @@ export function Flow({ data }: { data: Rift }) {
       </div>
       <div className="flow-labels">
         <h3>
-          Collectors <small>{flow.sources.length}</small>
+          {period === 'all' ? 'Sources' : 'Collectors'} <small>{flow.sources.length}</small>
         </h3>
         <h3>
           Games by tier <small>{num(flow.total)}</small>
@@ -185,9 +197,13 @@ export function Flow({ data }: { data: Rift }) {
           {flow.sources.map((s, i) => (
             <div key={s.platform}>
               <button
-                style={{ color: regionColors[i % 4] }}
+                style={{ color: s.platform === 'Backfill' ? 'var(--dim)' : regionColors[i % 4] }}
                 aria-pressed={s.platform === flow.selected}
-                title={num(s.recent) + ' games in the last 5 minutes'}
+                title={
+                  s.platform === 'Backfill'
+                    ? 'Historical games absent from regional samples'
+                    : num(s.recent) + ' games in the last 5 minutes'
+                }
                 onClick={() => setRegion(s.platform === flow.selected ? null : s.platform)}
               >
                 <Orbit />
@@ -195,9 +211,9 @@ export function Flow({ data }: { data: Rift }) {
                 <strong>
                   <Count value={s.gamesInPeriod} />
                 </strong>
-                <small>{num(s.pending)} queued</small>
+                <small>{s.platform === 'Backfill' ? 'Archive only' : num(s.pending) + ' queued'}</small>
                 <small>games</small>
-                <Bars values={s.hourly} />
+                {!!s.hourly.length && <Bars values={s.hourly} />}
               </button>
             </div>
           ))}
@@ -221,7 +237,14 @@ export function Flow({ data }: { data: Rift }) {
         </div>
       </div>
       <p className="caption">
-        Select a collector to isolate its region. Dot speed follows game volume over the last five minutes.
+        Select a source to isolate it. Dot speed follows game volume over the last five minutes.
+        {period === 'all' && data.totals.backfillGames > 0 && (
+          <>
+            {' '}
+            {breakdown && <strong>Backfill only · {breakdown}. </strong>}Backfill games have no recorded seed
+            tier. The {num(data.totals.duplicates)} overlapping games count once under their regional tiers.
+          </>
+        )}
       </p>
     </section>
   )
