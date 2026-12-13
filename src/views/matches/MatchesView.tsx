@@ -15,7 +15,7 @@ import { canUseBackgroundPrefetch, scheduleIdleWork } from '../../browser/rankin
 import { Panel, PanelFooter } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { LoadingState } from '../../components/ui/loading'
-import { currentHashQuery, hashInt, hashParam, useHashSync } from '../../browser/navigation'
+import { currentQuery, queryInt, queryParam, useQuerySync } from '../../browser/navigation'
 import { compatibleMatchEvents, matchEventFilterLabels } from '../../domains/rankings/read'
 import { groupedMatchEvents, leagueDisplayName } from '../../domains/rankings/read'
 import { SeriesCards, SeriesTable, type MatchSeries } from './SeriesLedger'
@@ -43,12 +43,12 @@ type ViewState = {
   page: number
 }
 
-export function MatchesView({ hashQuery, state, onRequestPages, searchRef, archiveYears = [], archiveYear, onYearChange }: { hashQuery: URLSearchParams; archiveYears?: string[]; archiveYear?: string; onYearChange?: (year: string) => void; searchRef?: RefObject<HTMLInputElement | null>; state: MatchHistoryState; onRequestPages: (pages: number[]) => void }) {
-  const [view, setView] = useState<ViewState>(() => readViewState(currentHashQuery()))
-  const [appliedQuery, setAppliedQuery] = useState(hashQuery)
-  if (hashQuery !== appliedQuery) {
-    setAppliedQuery(hashQuery)
-    setView(readViewState(hashQuery))
+export function MatchesView({ addressQuery, state, onRequestPages, searchRef, archiveYears = [], archiveYear, onYearChange }: { addressQuery: URLSearchParams; archiveYears?: string[]; archiveYear?: string; onYearChange?: (year: string) => void; searchRef?: RefObject<HTMLInputElement | null>; state: MatchHistoryState; onRequestPages: (pages: number[]) => void }) {
+  const [view, setView] = useState<ViewState>(() => readViewState(currentQuery()))
+  const [appliedQuery, setAppliedQuery] = useState(addressQuery)
+  if (addressQuery !== appliedQuery) {
+    setAppliedQuery(addressQuery)
+    setView(readViewState(addressQuery))
   }
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const [resultsHeight, setResultsHeight] = useState(0)
@@ -74,7 +74,7 @@ export function MatchesView({ hashQuery, state, onRequestPages, searchRef, archi
   // Bind an addressed page only once its catalog is available. Later scope or
   // year changes reset it, and a smaller catalog permanently clamps it.
   // The query guard preserves the address update queued above in this render.
-  if (catalog && hashQuery === appliedQuery && (view.scopeKey !== scopeKey || view.page !== page)) setView({ ...view, scopeKey, page })
+  if (catalog && addressQuery === appliedQuery && (view.scopeKey !== scopeKey || view.page !== page)) setView({ ...view, scopeKey, page })
   const pageStart = (page - 1) * view.pageSize
   const visibleRefs = filtered.slice(pageStart, pageStart + view.pageSize)
   const neededPages = useMemo(() => [...new Set(visibleRefs.map((entry) => entry.page))], [visibleRefs])
@@ -129,7 +129,7 @@ export function MatchesView({ hashQuery, state, onRequestPages, searchRef, archi
 
   // Same helper, same param names and same "omit the default" rule as the
   // other two views.
-  useHashSync('matches', catalog ? {
+  useQuerySync('matches', catalog ? {
     matchesYear: archiveYear ?? '',
     team: view.search.trim(),
     league: view.league === 'All' ? '' : view.league,
@@ -195,7 +195,7 @@ export function MatchesView({ hashQuery, state, onRequestPages, searchRef, archi
           Series {formatNumber(filtered.length)} · Games {formatNumber(filteredGameCount)} · Leagues {formatNumber(filteredLeagueCount)} · Events {formatNumber(filteredEventCount)}
         </p>
       </div>
-      <div className="matches-filters">
+      <div className="matches-filters" data-filtered={view.league !== 'All' || view.event !== 'All' || Boolean(archiveYear && archiveYear !== 'All')}>
         {archiveYears.length > 1 && onYearChange ? <label className="grid min-w-0 gap-1"><span className="text-xs text-muted">Calendar year played</span><Select aria-label="Calendar year played" aria-describedby={`${headingId}-year-note`} className="w-full min-w-0 max-w-none" value={archiveYear ?? 'All'} onChange={(event) => onYearChange(event.target.value)}><option value="All">All years</option>{archiveYears.map((year) => <option key={year} value={year}>{year}</option>)}</Select></label> : null}
         <label className="matches-search grid min-w-0 gap-1">
           <span className="text-xs text-muted">Find a team</span>
@@ -204,7 +204,7 @@ export function MatchesView({ hashQuery, state, onRequestPages, searchRef, archi
             <Input ref={searchRef} type="search" aria-keyshortcuts="/" className="w-full pl-9" value={view.search} onChange={(event) => update({ search: event.target.value })} placeholder="Find a team" />
           </span>
         </label>
-        <label data-league-filter className="grid min-w-0 gap-1"><span className="text-xs text-muted">League</span><Select className="w-full min-w-0 max-w-none" value={view.league} onChange={(event) => { const league = event.target.value; update({ league, event: compatibleMatchEvents(refs, league).includes(view.event) ? view.event : 'All' }) }}><option>All</option>{leagues.map((league) => <option key={league} value={league}>{leagueDisplayName(league)}</option>)}</Select></label>
+        <label data-league-filter className="grid min-w-0 gap-1"><span className="text-xs text-muted">League</span><Select className="w-full min-w-0 max-w-none" value={view.league} onChange={(event) => { const league = event.target.value; update({ league, event: compatibleMatchEvents(refs, league).includes(view.event) ? view.event : 'All' }) }}><option value="All">All leagues</option>{leagues.map((league) => <option key={league} value={league}>{leagueDisplayName(league)}</option>)}</Select></label>
         <label className="matches-event-filter grid min-w-0 gap-1">
           <span className="text-xs text-muted">Event</span>
           <Select data-wrap className="w-full min-w-0 max-w-none" value={view.event} onChange={(event) => update({ event: event.target.value })}>
@@ -218,7 +218,7 @@ export function MatchesView({ hashQuery, state, onRequestPages, searchRef, archi
         </label>
         {filtersActive ? <Button className="matches-clear" variant="ghost" onClick={clearFilters}>Clear filters</Button> : null}
         {archiveYears.length > 1 && onYearChange ? (
-          <p id={`${headingId}-year-note`} className="matches-archive-note">Calendar year narrows the selected season and split.</p>
+          <p id={`${headingId}-year-note`} className="sr-only">Calendar year narrows the selected season and split.</p>
         ) : null}
       </div>
 
@@ -281,12 +281,12 @@ function matchesFilters(match: PublicMatchHistorySeriesRef, view: ViewState) { c
 function unique(values: string[]) { return [...new Set(values.filter(Boolean))].sort((left, right) => left.localeCompare(right)) }
 function scopeForFilter(filter: { season: string; checkpoint?: string }) { return filter.season === 'All' ? 'all' : `season:${filter.season}${filter.checkpoint ? `:checkpoint:${filter.checkpoint}` : ''}` }
 function readViewState(query: URLSearchParams): ViewState {
-  const size = hashInt('size', PAGE_SIZES[0], query)
+  const size = queryInt('size', PAGE_SIZES[0], query)
   return {
-    search: hashParam('team', query) ?? '',
-    league: hashParam('league', query) ?? 'All',
-    event: hashParam('event', query) ?? 'All',
+    search: queryParam('team', query) ?? '',
+    league: queryParam('league', query) ?? 'All',
+    event: queryParam('event', query) ?? 'All',
     pageSize: PAGE_SIZES.includes(size as typeof PAGE_SIZES[number]) ? size : PAGE_SIZES[0],
-    page: hashInt('page', 1, query),
+    page: queryInt('page', 1, query),
   }
 }

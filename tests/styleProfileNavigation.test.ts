@@ -1,7 +1,7 @@
+import { modeForPath } from '../src/shared/routes.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { initialModeFromLocation } from '../src/browser/bootstrap.ts'
-import { hashForModeAndScope, profileScope } from '../src/browser/navigation.ts'
+import { scopedHref, profileScope } from '../src/browser/navigation.ts'
 import { canonicalProfileQuery, profileSelection } from '../src/browser/style/navigation.ts'
 import { STYLE_SCOPES } from '../src/domains/style/profile.ts'
 import { buildStyleProfiles } from '../src/domains/style/build.ts'
@@ -10,10 +10,9 @@ import { styleGame } from './styleProfileFixtures.ts'
 const artifact = buildStyleProfiles([styleGame()], 'a'.repeat(64))
 
 test('Profiles owns its route and normalizes checkpoints without a ranking snapshot lookup', () => {
-  assert.equal(initialModeFromLocation('#profiles?scope=season:2026', '/'), 'profiles')
-  assert.equal(initialModeFromLocation('', '/profiles'), 'profiles')
-  assert.equal(hashForModeAndScope('profiles', 'season:2025:checkpoint:split-2'), '#profiles?scope=season%3A2025')
-  assert.equal(hashForModeAndScope('rankings', 'season:2025:checkpoint:split-2'), '#rankings?scope=season%3A2025%3Acheckpoint%3Asplit-2')
+  assert.equal(modeForPath('/pro/profiles'), 'profiles')
+  assert.equal(scopedHref('profiles', 'season:2025:checkpoint:split-2'), '/pro/profiles?scope=season%3A2025')
+  assert.equal(scopedHref('rankings', 'season:2025:checkpoint:split-2'), '/pro/rankings?scope=season%3A2025%3Acheckpoint%3Asplit-2')
 })
 
 test('selection normalization is stable, preserves valid comparisons and unknown parameters, and corrects unavailable values', () => {

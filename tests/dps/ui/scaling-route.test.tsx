@@ -37,26 +37,26 @@ describe("game-state panels", () => {
     expect(html).toContain("Gradient-boosted trees");
     expect(html).toContain("Gold difference only");
     expect(html).toContain("0.031 lower");
-    expect(html).toContain("Lobby rank is missing and not a model input");
-    expect(html).toContain("rank polls began on Dec 5, 2026");
+    expect(html).toContain("Lobby rank excluded · 12 of 1,000 matches with ranks");
+    expect(html).toContain("Polls since Dec 5, 2026");
     expect(html).toContain("Calibration error by minute");
     expect(html).toContain("Calibration by side");
     expect(html).toContain("47.0% at 10 min");
-    expect(html).toContain("every minute frame counts");
+    expect(html).toContain("95% intervals by match");
     expect(html).toContain("Calibration in long games");
     expect(html).toContain("0.86");
     expect(html).toContain("stays at its minute-36 value");
     expect(html).toContain("Past minute 36 the side term");
-    expect(html).toContain("150 game-state features at each minute, including who is dead and who holds the Baron or Elder buff");
-    expect(html).toContain("trained on the same minute frames as this model plus their team-swapped copies");
-    expect(html).toContain("out-of-fold predictions for all 800 matches before the test split");
+    expect(html).toContain("150 features");
+    expect(html).toContain("Same frames with sides swapped");
+    expect(html).toContain("Five-fold calibration on all pre-test matches");
     expect(html).toContain("0.86 <span class=\"text-muted\">(0.70 to 1.04)</span>");
-    expect(html).toContain("1,011 matches that reached minute 40 set the late part of the calibrator");
-    expect(html).toContain("against this model&#x27;s <span class=\"tabular-nums\">0.4800</span>");
+    expect(html).toContain("1,011 calibration matches reached 40 minutes");
+    expect(html).toContain("Selected log loss <span class=\"tabular-nums\">0.4800</span>");
     expect(html).toContain("previous model <span class=\"tabular-nums\">0.4835</span>");
     expect(html).toContain("0.0035</span> higher (95% interval <span class=\"tabular-nums\">0.0029 to 0.0040</span>)");
     expect(html).toContain("but lower in 1 of 11 4-minute periods");
-    expect(html).toContain("above 1 means they are not sure enough");
+    expect(html).toContain("Above 1 underconfident");
   });
 
   test("champion scaling shows the most-played champion with players, shape interval and survival context", () => {
@@ -66,34 +66,34 @@ describe("game-state panels", () => {
     expect(html).toContain("Share of games still running");
     expect(html).toContain("Low sample");
     expect(html).toContain("+3.0 pp");
-    expect(html).toContain("the 15→30 min change is +6.0 pp against a no-scaling reference of −0.6 pp");
+    expect(html).toContain("15→30 min change, 95%");
     expect(html).toContain("+0.4 to +5.6 pp");
-    expect(html).toContain("holds after FDR control across the ranked list (q 0.040)");
-    expect(html).toContain("Rises more than a non-scaling champion:");
+    expect(html).toContain("FDR q 0.040");
+    expect(html).toContain("Above reference");
     expect(html).toContain('data-clear="up"');
     expect(html).toContain("0.040");
     expect(html).toContain("−0.6 pp");
-    expect(html).toContain("Known late-game champions can read flat here.");
-    expect(html).toContain("(3 champion–role pairs)");
+    expect(html).toContain("When the game is even");
+    expect(html).toContain("Filter champions");
     expect(html).toContain("95% pointwise interval");
-    expect(html).toContain("passed");
-    expect(html).toContain("Champion stat totals");
+    expect(html).toContain("+6.0 pp");
+    expect(html).toContain("Kayle stats");
   });
 
   test("champion verdict and colour follow the FDR flag alone", () => {
     const [kayle, zed] = products.champions.entries;
     // Shrunk interval includes the reference, but the FDR test holds: still a firm, coloured verdict.
     const flagged = renderToStaticMarkup(createElement(ChampionScalingPanel, { ...roleFilter, scaling: { ...products.champions, entries: [{ ...kayle!, shapeShrunkLow: -0.01 }] } }));
-    expect(flagged).toContain("Rises more than a non-scaling champion:");
+    expect(flagged).toContain("Above reference");
     expect(flagged).toContain('data-clear="up"');
-    expect(flagged).not.toContain("Too close to call");
+    expect(flagged).not.toContain("Inconclusive");
     // Shrunk interval excludes the reference, but the FDR test fails: no direction and no colour.
     const unflagged = renderToStaticMarkup(createElement(ChampionScalingPanel, { ...roleFilter, scaling: { ...products.champions, entries: [{ ...kayle!, ranked: true, fdrSignificant: false, qValue: 0.2 }] } }));
-    expect(unflagged).toContain("Too close to call:");
-    expect(unflagged).toContain("does not hold after FDR control");
+    expect(unflagged).toContain("Inconclusive");
+    expect(unflagged).toContain("FDR q 0.200");
     expect(unflagged).not.toContain("data-clear=");
     const untested = renderToStaticMarkup(createElement(ChampionScalingPanel, { ...roleFilter, scaling: { ...products.champions, entries: [{ ...kayle!, fdrSignificant: false, qValue: null }] } }));
-    expect(untested).toContain("Not tested:");
+    expect(untested).toContain("Not tested");
     expect(untested).not.toContain("data-clear=");
     expect(zed).toBeDefined();
   });
@@ -101,7 +101,7 @@ describe("game-state panels", () => {
   test("a few-player entry draws no curve or band and says why", () => {
     const [, zed] = products.champions.entries;
     const few = renderToStaticMarkup(createElement(ChampionScalingPanel, { ...roleFilter, scaling: { ...products.champions, entries: [zed!] } }));
-    expect(few).toContain("No scaling estimate:");
+    expect(few).toContain("No scaling estimate");
     expect(few).toContain("No curve for this champion");
     expect(few).toContain("12 effective players");
     expect(few).not.toContain("Win probability at an even (50%) game state");
@@ -114,20 +114,20 @@ describe("game-state panels", () => {
     const [kayle] = products.champions.entries;
     const cut = { ...kayle!, shape: null, shapeLow: null, shapeHigh: null, shapeShrunk: null, shapeShrunkLow: null, shapeShrunkHigh: null, qValue: null, fdrSignificant: false };
     const html = renderToStaticMarkup(createElement(ChampionScalingPanel, { ...roleFilter, scaling: { ...products.champions, entries: [cut] } }));
-    expect(html).toContain("too few games reached one end of the change");
+    expect(html).toContain("Too few games at one endpoint");
     expect(html).toMatch(/Kayle.*?—/s);
   });
 
-  test("gold value renders one chart per role as an association with nothing held fixed", () => {
+  test("gold value labels role curves as observed associations", () => {
     const html = renderToStaticMarkup(createElement(GoldValuePanel, { gold: products.gold }));
     for (const role of ["Top", "Jungle", "Mid", "Bot", "Support"]) expect(html).toContain(`>${role}</figcaption>`);
-    expect(html).toContain("Nothing else is held fixed");
+    expect(html).toContain("Observed association");
     expect(html).not.toContain("worth</");
   });
 
   test("objective table leads with even takes, labels all takes second, and leaves thin cells empty", () => {
     const html = renderToStaticMarkup(createElement(ObjectiveValuePanel, { objectives: products.objectives }));
-    expect(html).toContain("Association, not the causal effect");
+    expect(html).toContain("Observed association");
     expect(html).toContain("Baron Nashor");
     expect(html).toContain("Even takes");
     expect(html).toContain("All takes");
@@ -135,12 +135,12 @@ describe("game-state panels", () => {
     expect(html).toContain("+6.5 pp");
     expect(html).toContain("54% even · n 600");
     expect(html.indexOf(">+12.0 pp</span>")).toBeLessThan(html.indexOf(">+6.5 pp</span>"));
-    expect(html).toContain("Not comparable with earlier versions");
+    expect(html).toContain("One-minute change, including nearby fights");
     expect(html).toContain("Solo takes");
     expect(html).toContain("before 62%");
     expect(html).toContain("Realized");
     expect(html).toContain("+15.0 pp");
-    expect(html).toContain("What V knows.");
+    expect(html).toContain("Objectives by minute");
     expect(html).not.toContain("Active buffs are in V.");
     expect(html).toContain("—");
   });
@@ -245,7 +245,7 @@ function fixtureFiles() {
           generalization: "Does not carry over.",
         },
         splitMethod: "time-forward",
-        weighting: "every minute frame counts once",
+        weighting: "95% intervals by match once",
         splits: { train: split(550), earlyStop: split(100), calibrate: split(150), test: split(200) },
         outOfPatchMatches: 40,
         lobbyRank: {
@@ -287,14 +287,14 @@ function fixtureFiles() {
       ...base,
       method: {
         estimand: "even-state win probability",
-        evenState: "Champion stat totals are left out.",
+        evenState: "Kayle stats are left out.",
         model: "logistic offset",
         interval: "player-clustered bootstrap",
         ranking: "shrunk",
         shrinkage: "prior centred on the no-scaling reference.",
         shrinkagePriorSd: 0.024,
         multipleComparisons: "BH over ranked entries against the no-scaling reference.",
-        colliderNote: "Known late-game champions can read flat here.",
+        colliderNote: "When the game is even",
         horizonNote: "Late games are shorter.",
         horizonNullSlope: -0.3,
         minimumMatches: 100,
@@ -336,10 +336,10 @@ function fixtureFiles() {
       ...base,
       method: {
         estimand: "delta V",
-        caveat: "Association, not the causal effect of choosing the objective",
+        caveat: "Observed association of choosing the objective",
         even: "The main value counts only even takes.",
         allTakes: "All takes: every take.",
-        comparability: "Not comparable with earlier versions of this table.",
+        comparability: "One-minute change, including nearby fights of this table.",
         realizedExcess: "Realized: win rate minus V before.",
         buffNote: "V sees who is dead.",
         interval: "bootstrap",

@@ -7,6 +7,7 @@ import { createChampionAccumulator, DEFAULT_PRIOR_MIN_GAMES, halfTests, type Mat
 import {
   PUBLISHED_CHAMPIONS_VERSION,
   ROLE_LABELS,
+  blindPickEstimate,
   roleIndex,
   type PublishedBlindPickSummary,
   type PublishedChampionCatalogEntry,
@@ -56,6 +57,7 @@ export interface PublishChampionsOptions {
   archiveDir?: string
   normalizedInput?: string
   normalizedOutput?: string
+  detailBaseUrl?: string
   outputDir: string
   platform: string
   patch: string
@@ -374,7 +376,6 @@ export function buildPublishedArtifacts(params: {
         perGameMean: dmg ? roundDamage(dmg).meanGameShares : null,
       },
     }
-    tierRows.push(tierRow)
 
     const roleDetail: PublishedChampionRoleDetailRaw = {
       role: cr.role,
@@ -387,6 +388,10 @@ export function buildPublishedArtifacts(params: {
       durationResults: (durationByKey.get(k) ?? []).map(roundDuration),
       damage: dmg ? roundDamage(dmg) : null,
     }
+
+    const matchups = blindPickEstimate(tierRow, roleDetail.enemySupported)
+    if (matchups) tierRow.blindPick.matchups = matchups
+    tierRows.push(tierRow)
 
     let champRoles = rolesByChampionId.get(cr.championId)
     if (!champRoles) {
@@ -562,6 +567,8 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
     minRoleGames,
     validation,
   })
+
+  if (options.detailBaseUrl) index.detailBaseUrl = options.detailBaseUrl
 
   const stageDir = `${outputDir}.tmp-${process.pid}`
   const stageChampsDir = join(stageDir, 'champions')

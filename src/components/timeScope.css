@@ -1,0 +1,25 @@
+.time-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--rail);
+}
+.time-scope :is(button,select) {
+  height: var(--control-h);
+  padding-inline: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 10px;
+}
+.time-scope select { width: 120px; min-width: 0; padding-right: 28px; border-color: transparent; background: transparent; color: var(--muted); }
+.time-scope select[data-active=true] { background: var(--active); color: var(--text); }
+.time-scope option { color: var(--text); background: var(--raised); }
+.time-scope option:disabled { color: var(--muted); }
+@media (max-width: 480px) {
+  .time-scope { display: grid; width: 100%; grid-template-columns: 1fr 1fr 1.2fr; }
+  .time-scope :is(button,select) { font-size: 12px; padding-inline: 4px; }
+  .time-scope select { width: 100%; padding-right: 20px; }
+}

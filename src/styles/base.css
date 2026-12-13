@@ -13,8 +13,7 @@
    - ground, surface, raised, line: the stage and its plates.
    - own / other: the row's own side of a result and the other side. Blue never
      means map side. A fill appears only where the interval supports it.
-   - focus: gold. It marks what the reader selected: a row, a pick, or the
-     keyboard cursor. Navigation and tabs use an ink plate or an ink underline.
+   - Focus and selection follow the workspace accent.
    - up / down are the text tones of own / other, bright enough for small type. */
 :root {
   color-scheme: dark;
@@ -29,7 +28,8 @@
   --other: #FF4D5E;
   --own-ink: #04122E;
   --other-ink: #2C0409;
-  --focus: #FFC83D;
+  --focus: #8dbeff;
+  --focus-outline: 1px solid var(--focus);
   --up: #7FB0FF;
   --down: #FF8791;
   --live: var(--text);
@@ -50,7 +50,7 @@
 
   /* Tints of the roles above. They keep the meaning of their role. */
   --focus-wash: color-mix(in srgb, var(--focus) 12%, transparent);
-  --focus-box: inset 0 0 0 2px var(--focus);
+  --focus-box: inset 0 0 0 1px var(--focus);
   --up-wash: color-mix(in srgb, var(--own) 26%, transparent);
   --down-wash: color-mix(in srgb, var(--other) 24%, transparent);
 
@@ -71,7 +71,7 @@
   --cap-stretch: 74%;
   --num-stretch: 90%;
 
-  /* Plates are square. */
+  --active: #234683;
   --radius: 0px;
   --panel-radius: 0px;
 
@@ -98,6 +98,8 @@
   scrollbar-color: var(--line) var(--ground);
   accent-color: var(--text);
 }
+
+:root:has(.site-rail[data-section="esports"]) { --focus: #dcbbff; }
 
 ::selection {
   background: var(--focus);
@@ -168,7 +170,7 @@ body {
   }
 
   :focus-visible {
-    outline: 2px solid var(--focus);
+    outline: var(--focus-outline);
     outline-offset: 2px;
   }
 }
@@ -247,7 +249,16 @@ body {
 .detail-skeleton,
 .loading-dot {
   background-color: var(--raised);
+}
 
+.loading-skeleton,
+.detail-skeleton,
+.md-sk {
+  border-radius: 10px;
+}
+
+.loading-reveal .md-head-media {
+  border-radius: 20px;
 }
 
 /* Placeholders hold their space at once and show after 180ms, so a fast
@@ -322,7 +333,7 @@ body {
   color: var(--ground);
   font-stretch: 110%;
   font-weight: 800;
-  clip-path: polygon(18% 0, 100% 0, 82% 100%, 0 100%);
+  border-radius: 99px;
 }
 .power-lane {
   position: relative;

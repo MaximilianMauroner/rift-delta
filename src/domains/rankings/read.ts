@@ -1,3 +1,4 @@
+export { playerDiscovery, losingStandout, type PlayerSignal } from './internal/queries/playerDiscovery.ts'
 export {
   type PlayerPerformanceAccumulator,
   createPlayerPerformanceAccumulator,

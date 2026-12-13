@@ -48,7 +48,7 @@ for (const ratingsAvailable of [true, false]) test(`Swiss manual preview preserv
     page.on('pageerror', (error) => errors.push(String(error)))
     await page.clock.install({ time: new Date(at) })
 
-    await page.goto(`${base}/#tournaments?event=${encodeURIComponent(mainId)}`)
+    await page.goto(`${base}/pro/tournaments?event=${encodeURIComponent(mainId)}`)
     await page.getByRole('heading', { name: 'Worlds 2026 Main Event' }).waitFor()
     await page.getByRole('link', { name: 'Swiss preview' }).click()
     await page.getByRole('heading', { name: 'Worlds 2026 Main Event Swiss preview' }).waitFor()
@@ -171,10 +171,10 @@ for (const ratingsAvailable of [true, false]) test(`Swiss manual preview preserv
     assert.equal(await page.locator('#swiss-playin').inputValue(), 'LCS')
 
     // An edited link, then Back, set the scenario and the Play-In region from the address again.
-    const edited = hashQuery(shared)
+    const edited = addressQuery(shared)
     edited.delete('scenario')
     edited.set('playin', 'LEC')
-    await page.evaluate((hash) => { location.hash = hash }, `tournaments?${edited}`)
+    await page.evaluate((addressText) => { history.pushState(null, '', addressText); window.dispatchEvent(new Event('routevisit')) }, `/pro/tournaments?${edited}`)
     await page.getByRole('button', { name: 'A', exact: true, pressed: true }).waitFor()
     assert.equal(await page.locator('#swiss-playin').inputValue(), 'LEC')
     await page.goBack()
@@ -203,7 +203,7 @@ for (const ratingsAvailable of [true, false]) test(`Swiss manual preview preserv
     await page.keyboard.press('Enter')
     assert.equal(await isFocused(undo), true)
     assert.equal(await page.getByText(/was undone/).count(), 0, 'nothing is undone')
-    assert.equal(hashQuery(page.url()).has('b'), false, 'a reset scenario leaves the address')
+    assert.equal(addressQuery(page.url()).has('b'), false, 'a reset scenario leaves the address')
     assert.equal(await fillButton(page, 1).count(), 1, 'the reset scenario stays reset after a reload')
 
     // The live draw appears in the schedule. Live results are locked; a live result replaces a pick on the same match.
@@ -240,7 +240,7 @@ for (const ratingsAvailable of [true, false]) test(`Swiss manual preview preserv
     await fillButton(page, 2).click()
     await page.getByRole('region', { name: 'Round 2' }).getByRole('group').first().getByRole('button').first().click()
     const keptLive = page.url()
-    assert.equal(hashQuery(keptLive).has('b'), true)
+    assert.equal(addressQuery(keptLive).has('b'), true)
     main.series.filter((series) => series.stage === 'Round 2').forEach((series, slot) => { series.teams = [team(names[slot]), team(names[15 - slot])] })
     feed.fetchedAt = '2026-10-23T22:00:00.000Z'
     await page.getByRole('button', { name: 'Refresh' }).click()
@@ -254,7 +254,7 @@ for (const ratingsAvailable of [true, false]) test(`Swiss manual preview preserv
     await page.locator('#swiss-start').selectOption('seeds')
     await page.getByText('Both scenarios were reset for the new starting point.').waitFor()
     assert.equal(await fillButton(page, 1).count(), 1)
-    assert.equal(hashQuery(page.url()).has('b'), false)
+    assert.equal(addressQuery(page.url()).has('b'), false)
 
     // A Play-In region change can hide a draw that no longer fits. Reset and Copy must still discard it.
     for (const action of ['Reset A', 'Copy B into A']) {
@@ -292,10 +292,10 @@ for (const ratingsAvailable of [true, false]) test(`Swiss manual preview preserv
     assert.equal(await page.getByRole('link', { name: 'Swiss preview' }).count(), 0, 'the preview belongs to the Worlds 2026 Main Event only')
 
     // Scenario A plays every match, so the standings table holds its longest rows.
-    const finished = hashQuery(shared)
+    const finished = addressQuery(shared)
     finished.delete('scenario')
     finished.set('a', playedOut(seedBaseline('LCS')))
-    await page.goto(`${base}/#tournaments?${finished}`)
+    await page.goto(`${base}/pro/tournaments?${finished}`)
     await page.getByText('Swiss stage complete. The eight Advanced teams go to the quarterfinals.').waitFor()
     assert.match(await page.getByRole('region', { name: 'Standings' }).innerText(), /Scenarios A and B differ for 16 teams\./)
 
@@ -350,8 +350,8 @@ async function body(page: Page) {
 async function isFocused(locator: Locator) {
   return locator.evaluate((element) => element === document.activeElement)
 }
-function hashQuery(url: string) {
-  return new URLSearchParams(new URL(url).hash.split('?')[1] ?? '')
+function addressQuery(url: string) {
+  return new URLSearchParams(new URL(url).search ?? '')
 }
 
 /** Picks the first (0) or second (1) team in every open match of a round. */

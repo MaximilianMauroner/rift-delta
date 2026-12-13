@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useRef, useState, type MouseEvent } from 'react'
-import { hashForModeAndScope, readScopeFromHash, writeNavigationHash } from '../../browser/navigation'
+import { lazy, Suspense, useCallback, useRef, useState } from 'react'
+import { readScope } from '../../browser/navigation'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { LoadingState } from '../../components/ui/loading'
 import { currentSeasonScope } from '../../domains/rankings/read'
@@ -10,6 +10,7 @@ import { MatchTabs } from '../matches/MatchTabs'
 import { TournamentTabs } from './TournamentTabs'
 import './tournaments.css'
 
+const TournamentCheckpoints = lazy(() => import('./TournamentCheckpoints'))
 const PostmortemView = lazy(() => import('./postmortem/PostmortemView').then(module => ({ default: module.PostmortemView })))
 
 export function TournamentRoute() {
@@ -22,19 +23,16 @@ export function TournamentRoute() {
     setAvailability({ hasEvent, swiss, schedule })
   }, [])
   const activeView = view === 'schedule' ? 'schedule' : view === 'swiss' && availability.swiss !== false ? 'swiss' : 'bracket'
-  const current: TournamentTab = postmortem ? 'postmortem' : activeView
+  const current: TournamentTab = view === 'checkpoints' ? 'checkpoints' : postmortem ? 'postmortem' : activeView
   const tabs: TournamentTab[] = postmortem || availability.hasEvent
-    ? ['bracket', 'schedule', ...(!postmortem && availability.swiss ? ['swiss' as const] : []), 'postmortem']
+    ? ['bracket', ...(current === 'schedule' ? [] : ['schedule' as const]), ...(!postmortem && availability.swiss ? ['swiss' as const] : []), 'postmortem']
     : ['postmortem']
-  const scope = readScopeFromHash() ?? currentSeasonScope()
+  tabs.push('checkpoints')
+  const scope = readScope() ?? currentSeasonScope()
   const mainRef = useRef<HTMLElement | null>(null)
-  const goHome = useCallback((event: MouseEvent<HTMLAnchorElement>) => {
-    event.preventDefault()
-    writeNavigationHash(hashForModeAndScope('rankings', scope), 'navigate')
-  }, [scope])
   return <div className="tournament-route flex min-h-full flex-col">
     <SkipLink />
-    <AppNavigation mode={current === 'schedule' ? 'matches' : 'tournaments'} scope={scope} onGoHome={goHome} />
+    <AppNavigation mode={current === 'schedule' ? 'matches' : 'tournaments'} scope={scope} />
     <main id="main-content" tabIndex={-1} ref={mainRef} className="app-main min-w-0 flex-1 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px+env(safe-area-inset-bottom))]">
       <h1 className="sr-only">{current === 'schedule' ? 'Upcoming matches' : 'Tournaments'}</h1>
       {current === 'schedule' ? <MatchTabs scope={scope} upcoming /> : null}
@@ -42,7 +40,8 @@ export function TournamentRoute() {
       {/* Keyed by the requested tab, so a fallback while the feed loads does not remount the view. */}
       <RouteErrorBoundary key={postmortem ? 'postmortem' : view ?? 'bracket'}>
         <Suspense fallback={<LoadingState presentation="page" layout="schedule" label="Loading Tournaments" />}>
-          {postmortem ? <PostmortemView onEditionChange={setReportEdition} /> : <TournamentsView view={activeView} onAvailabilityChange={onAvailabilityChange} />}
+          {current === 'checkpoints' ? <TournamentCheckpoints scope={scope} compareScope={query.get('compareScope')} />
+            : postmortem ? <PostmortemView onEditionChange={setReportEdition} /> : <TournamentsView view={activeView} onAvailabilityChange={onAvailabilityChange} />}
         </Suspense>
       </RouteErrorBoundary>
     </main>

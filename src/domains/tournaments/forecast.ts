@@ -9,6 +9,7 @@ export {
   appendForecastReceipt,
   createPreMatchReceipt,
   emptyForecastLedger,
+  forecastSourceUnavailable,
   forecastTournamentSeries,
   isForecastLedger,
   isForecastReceipt,

@@ -1,23 +1,36 @@
 import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
-import { loginDestination } from '../src/views/dps/loginDestination.ts'
-import { soloqPathRedirect } from '../src/views/shellConfig.ts'
+import { isCoachPath, loginDestination, modeForPath, routeHref, routes } from '../src/shared/routes.ts'
 
-const at = (pathname: string, hash = '', search = '') => ({ pathname, hash, search })
-
-test('a SoloQ view off its own path moves to the guarded path, keeping search and hash', () => {
-  assert.equal(soloqPathRedirect('champions', at('/', '#champions')), '/champions#champions')
-  assert.equal(soloqPathRedirect('scaling', at('/rankings', '#scaling', '?x=1')), '/champions?x=1#scaling')
-  assert.equal(soloqPathRedirect('champions', at('/champions', '#champions/Ahri')), null)
-  assert.equal(soloqPathRedirect('scaling', at('/champions/', '#scaling')), null)
-  assert.equal(soloqPathRedirect('rankings', at('/', '#rankings')), null)
+test('all workspace addresses round trip with repeated and encoded query values', () => {
+  const params = new URLSearchParams('scope=season:2026&compare=A&compare=B&find=a%26b')
+  for (const [mode, path] of Object.entries(routes)) {
+    const page = modeForPath(path)
+    assert.ok(page)
+    assert.equal(page, mode)
+    const address = new URL(routeHref(page, params), 'https://example.test')
+    assert.equal(address.pathname, path)
+    assert.deepEqual([...address.searchParams], [...params])
+    assert.equal(address.hash, '')
+    if (isCoachPath(path)) {
+      const next = address.pathname + address.search
+      assert.equal(loginDestination('?' + new URLSearchParams({ next })), next)
+    }
+  }
 })
 
-test('login returns only to a path on this site', () => {
-  assert.equal(loginDestination('?next=/champions'), '/champions')
-  assert.equal(loginDestination(''), '/champions')
-  for (const next of ['//evil.example', 'https://evil.example', '/\\evil.example']) {
-    assert.equal(loginDestination(`?next=${encodeURIComponent(next)}`), '/champions')
+test('login accepts only known Coach pages on this site', () => {
+  for (const next of ['', '//other.example', 'https://other.example', '/\\other.example', '/%2Fevil.example',
+    '/coach/../login', '/coach/unknown', '/coach/pool#section', '/coach/pool\n', '/pro/rankings']) {
+    assert.equal(loginDestination('?' + new URLSearchParams({ next })), routes.champions)
   }
-  assert.equal(loginDestination('?next=/%2Fevil.example'), '/champions')
+})
+
+test('only browser navigation may write history or a location fragment', () => {
+  for (const file of readdirSync('src', { recursive: true, encoding: 'utf8' })) {
+    if (!/\.tsx?$/.test(file) || file === 'browser/navigation.ts') continue
+    const code = readFileSync('src/' + file, 'utf8')
+    assert.doesNotMatch(code, /\blocation\s*\.\s*hash\s*=(?!=)|\bhistory\s*\.\s*(pushState|replaceState|go|back|forward)\s*\(/, file)
+  }
 })

@@ -17,10 +17,10 @@ const index = {
 }
 
 test('the champion search keeps the current observed role and otherwise chooses the most-played role', () => {
-  assert.equal(searchChampions(index, 'Ahri', 'TOP')[0]?.href, '#champions?role=TOP&champion=103')
-  assert.equal(searchChampions(index, 'Ahri', 'JUNGLE')[0]?.href, '#champions?role=MIDDLE&champion=103')
-  assert.equal(searchChampions(index, 'Ahri')[0]?.href, '#champions?role=MIDDLE&champion=103')
-  assert.equal(searchChampions(index, 'wukong', 'TOP')[0]?.href, '#champions?role=TOP&champion=62')
+  assert.equal(searchChampions(index, 'Ahri', 'TOP')[0]?.href, '/coach/champions?role=TOP&champion=103')
+  assert.equal(searchChampions(index, 'Ahri', 'JUNGLE')[0]?.href, '/coach/champions?role=MIDDLE&champion=103')
+  assert.equal(searchChampions(index, 'Ahri')[0]?.href, '/coach/champions?role=MIDDLE&champion=103')
+  assert.equal(searchChampions(index, 'wukong', 'TOP')[0]?.href, '/coach/champions?role=TOP&champion=62')
 })
 
 test('the champion search matches names and catalog aliases with published detail evidence', () => {

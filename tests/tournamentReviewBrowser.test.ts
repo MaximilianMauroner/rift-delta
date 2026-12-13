@@ -13,11 +13,11 @@ function series(id: string, stage: string, completed: boolean): TournamentSeries
     teams: [team(longName, completed ? 2 : null), team('Beta', completed ? 0 : null)] }
 }
 
-test('current rounds clear the start mask and long names fit at 390px', async () => {
+test('phone rounds stack, long names fit and scrollable rounds clear the start mask', async () => {
   let swiss = false
   const fixture: Plugin = { name: 'review-bracket-fixture', enforce: 'pre', transform(source, id) {
     if (!id.split('?')[0].endsWith('/src/views/tournaments/TournamentsView.tsx')) return
-    return source.replace('  const [requestedEvent', "  if (view === 'bracket' && window.location.hash.includes('fixtureCrash=true')) throw new Error('Synthetic view crash')\n  const [requestedEvent")
+    return source.replace('  const [requestedEvent', "  if (view === 'bracket' && window.location.search.includes('fixtureCrash=true')) throw new Error('Synthetic view crash')\n  const [requestedEvent")
   }, configureServer(server) {
     server.middlewares.use((request, response, next) => {
       const path = new URL(request.url ?? '/', 'http://fixture').pathname
@@ -45,7 +45,17 @@ test('current rounds clear the start mask and long names fit at 390px', async ()
     const page = await browser.newPage({ viewport: { width: 390, height: 740 }, reducedMotion: 'reduce' })
     for (const kind of ['elimination', 'swiss']) {
       swiss = kind === 'swiss'
-      await page.goto(`http://127.0.0.1:${address.port}/?fixture=${kind}#tournaments?event=fixture`)
+      await page.goto(`http://127.0.0.1:${address.port}/pro/tournaments?fixture=${kind}&event=fixture`)
+      const phoneRound = page.locator('main [aria-current="step"]').first()
+      await phoneRound.waitFor()
+      assert.equal(await page.locator('.bracket-frame').count(), 0)
+      const phoneName = page.locator('[data-slot="bracket-team"] span').filter({ hasText: longName }).first()
+      assert.ok(await phoneName.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight))
+      await phoneName.click()
+      await page.getByText('Tracing', { exact: false }).first().waitFor()
+      await page.keyboard.press('Escape')
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      await page.setViewportSize({ width: 641, height: 740 })
       const frame = page.getByRole('region', { name: 'Bracket, scrolls sideways' })
       await frame.locator('[aria-current="step"]').waitFor()
       if (swiss) assert.equal(await page.getByRole('region', { name: 'Swiss stage', exact: true }).count(), 1)
@@ -83,7 +93,7 @@ test('current rounds clear the start mask and long names fit at 390px', async ()
       await page.setViewportSize({ width: 390, height: 740 })
       await page.evaluate(() => localStorage.removeItem('tournament-feed'))
     }
-    await page.goto(`http://127.0.0.1:${address.port}/#tournaments?fixtureCrash=true`)
+    await page.goto(`http://127.0.0.1:${address.port}/pro/tournaments?fixtureCrash=true`)
     await page.getByText('This page could not load', { exact: true }).waitFor()
     assert.equal(await page.getByRole('navigation', { name: 'Tournament views' }).count(), 1)
     await page.getByRole('link', { name: 'Schedule', exact: true }).click()

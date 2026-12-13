@@ -106,9 +106,9 @@ export function MatchdayHeader({ media, selected = false, title, tags, say, rail
   rail?: ReactNode
   children?: ReactNode
   className?: string
-  headingLevel?: 2 | 3
+  headingLevel?: 1 | 2 | 3
 } & Omit<React.ComponentProps<'section'>, 'title' | 'children'>) {
-  const Heading = headingLevel === 2 ? 'h2' : 'h3'
+  const Heading = `h${headingLevel}` as const
   return (
     <section className={cn('md-head', className)} {...props}>
       {media ? <div className="md-head-media" data-selected={selected || undefined}>{media}</div> : null}

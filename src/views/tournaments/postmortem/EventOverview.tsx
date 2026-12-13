@@ -75,87 +75,89 @@ export function EventOverview({
         <Card className="gap-0 py-0">
           <CardContent className="grid min-w-0 gap-2 py-4">
             <h4 className="text-sm font-bold">Win rate and gold at 15</h4>
-            <p className="text-xs text-muted">The dashed line is the average win rate. Select a team to open it.</p>
-            <div
-              className="h-72 min-w-0"
-              role="img"
-              aria-label={`Average gold lead at 15 and win rate for ${points.length} teams`}
-            >
-              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                <ScatterChart margin={{ top: 24, right: 20, bottom: 20, left: 4 }}>
-                  <CartesianGrid stroke="var(--line)" strokeDasharray="2 4" />
-                  <XAxis
-                    type="number"
-                    dataKey="gold"
-                    name="Average gold lead at 15"
-                    fontSize={12}
-                    tickLine={false}
-                    tick={{ fill: 'var(--muted)' }}
-                    tickFormatter={(value: number) => signedGold(value)}
-                    label={{
-                      value: 'Average gold lead at 15',
-                      position: 'insideBottom',
-                      offset: -12,
-                      fontSize: 12,
-                      fill: 'var(--muted)',
-                    }}
-                  />
-                  <YAxis
-                    type="number"
-                    dataKey="winRate"
-                    name="Win rate"
-                    domain={[0, 100]}
-                    width={40}
-                    fontSize={12}
-                    tickLine={false}
-                    tick={{ fill: 'var(--muted)' }}
-                    tickFormatter={(value: number) => `${value}%`}
-                  />
-                  <ReferenceLine x={0} stroke="var(--line)" />
-                  <ReferenceLine
-                    y={meanOf(points.map((point) => point.winRate))}
-                    stroke="var(--line)"
-                    strokeDasharray="4 4"
-                  />
-                  <Tooltip
-                    cursor={false}
-                    content={({ payload }) => {
-                      const point = payload?.[0]?.payload as (typeof points)[number] | undefined
-                      return point ? (
-                        <div className="rounded-md border border-line bg-raised px-3 py-2 text-xs">
-                          <p className="font-semibold">{teams.get(point.id)?.name}</p>
-                          <p>
-                            {point.winRate.toFixed(0)}% wins · {signedGold(point.gold)} gold at 15 ·{' '}
-                            {point.games} games
-                          </p>
-                        </div>
-                      ) : null
-                    }}
-                  />
-                  <Scatter
-                    data={points}
-                    stroke="var(--surface)"
-                    strokeWidth={2}
-                    isAnimationActive={false}
-                    cursor="pointer"
-                    onClick={(point) => onSelectTeam((point as unknown as { id: string }).id)}
-                  >
-                    {points.map((point) => <Cell key={point.id} fill={leagueColor(teams.get(point.id)?.league ?? '')} />)}
-                    <LabelList dataKey="code" position="top" fontSize={12} fill="var(--text)" />
-                  </Scatter>
-                </ScatterChart>
-              </ResponsiveContainer>
-            </div>
-            <details className="min-w-0 text-sm">
-              <summary className="cursor-pointer font-semibold">Team chart values</summary>
-              <Table aria-label="Win rate and gold at 15 values">
-                <TableHeader><TableRow><TableHead>Team</TableHead><TableHead>Games</TableHead><TableHead>Win rate</TableHead><TableHead>Gold at 15</TableHead></TableRow></TableHeader>
-                <TableBody>{points.map((point) => <TableRow key={point.id}>
-                  <TableHead scope="row"><Button variant="ghost" className="h-auto whitespace-normal text-left" onClick={() => onSelectTeam(point.id)}>{teams.get(point.id)?.name}</Button></TableHead>
-                  <TableCell>{point.games}</TableCell><TableCell>{point.winRate.toFixed(1)}%</TableCell><TableCell>{signedGold(point.gold)}</TableCell>
-                </TableRow>)}</TableBody>
-              </Table>
-            </details>
+            {points.length ? <>
+              <p className="text-xs text-muted">The dashed line is the average win rate. Select a team to open it.</p>
+              <div
+                className="h-72 min-w-0"
+                role="img"
+                aria-label={`Average gold lead at 15 and win rate for ${points.length} teams`}
+              >
+                <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                  <ScatterChart margin={{ top: 24, right: 20, bottom: 20, left: 4 }}>
+                    <CartesianGrid stroke="var(--line)" strokeDasharray="2 4" />
+                    <XAxis
+                      type="number"
+                      dataKey="gold"
+                      name="Average gold lead at 15"
+                      fontSize={12}
+                      tickLine={false}
+                      tick={{ fill: 'var(--muted)' }}
+                      tickFormatter={(value: number) => signedGold(value)}
+                      label={{
+                        value: 'Average gold lead at 15',
+                        position: 'insideBottom',
+                        offset: -12,
+                        fontSize: 12,
+                        fill: 'var(--muted)',
+                      }}
+                    />
+                    <YAxis
+                      type="number"
+                      dataKey="winRate"
+                      name="Win rate"
+                      domain={[0, 100]}
+                      width={40}
+                      fontSize={12}
+                      tickLine={false}
+                      tick={{ fill: 'var(--muted)' }}
+                      tickFormatter={(value: number) => `${value}%`}
+                    />
+                    <ReferenceLine x={0} stroke="var(--line)" />
+                    <ReferenceLine
+                      y={meanOf(points.map((point) => point.winRate))}
+                      stroke="var(--line)"
+                      strokeDasharray="4 4"
+                    />
+                    <Tooltip
+                      cursor={false}
+                      content={({ payload }) => {
+                        const point = payload?.[0]?.payload as (typeof points)[number] | undefined
+                        return point ? (
+                          <div className="rounded-md border border-line bg-raised px-3 py-2 text-xs">
+                            <p className="font-semibold">{teams.get(point.id)?.name}</p>
+                            <p>
+                              {point.winRate.toFixed(0)}% wins · {signedGold(point.gold)} gold at 15 ·{' '}
+                              {point.games} games
+                            </p>
+                          </div>
+                        ) : null
+                      }}
+                    />
+                    <Scatter
+                      data={points}
+                      stroke="var(--surface)"
+                      strokeWidth={2}
+                      isAnimationActive={false}
+                      cursor="pointer"
+                      onClick={(point) => onSelectTeam((point as unknown as { id: string }).id)}
+                    >
+                      {points.map((point) => <Cell key={point.id} fill={leagueColor(teams.get(point.id)?.league ?? '')} />)}
+                      <LabelList dataKey="code" position="top" fontSize={12} fill="var(--text)" />
+                    </Scatter>
+                  </ScatterChart>
+                </ResponsiveContainer>
+              </div>
+              <details className="min-w-0 text-sm">
+                <summary className="cursor-pointer font-semibold">Team chart values</summary>
+                <Table aria-label="Win rate and gold at 15 values">
+                  <TableHeader><TableRow><TableHead>Team</TableHead><TableHead>Games</TableHead><TableHead>Win rate</TableHead><TableHead>Gold at 15</TableHead></TableRow></TableHeader>
+                  <TableBody>{points.map((point) => <TableRow key={point.id}>
+                    <TableHead scope="row"><Button variant="ghost" className="h-auto whitespace-normal text-left" onClick={() => onSelectTeam(point.id)}>{teams.get(point.id)?.name}</Button></TableHead>
+                    <TableCell>{point.games}</TableCell><TableCell>{point.winRate.toFixed(1)}%</TableCell><TableCell>{signedGold(point.gold)}</TableCell>
+                  </TableRow>)}</TableBody>
+                </Table>
+              </details>
+            </> : <p className="text-xs text-muted">No teams have both win rate and gold at 15.</p>}
           </CardContent>
         </Card>
         <div className="grid min-w-0 content-start gap-3">

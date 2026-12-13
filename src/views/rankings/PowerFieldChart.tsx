@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { TeamMark } from '../../components/TeamMark'
 import { Select } from '../../components/ui/select'
 import type { RankingTierLabel } from '../../domains/rankings/read'
@@ -8,19 +8,9 @@ import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
 import { fieldAxis, swarmOffsets, tierZones } from './powerField'
 
-const DISC_COUNT = 8
-/** Below this width the field is a thin strip of dots, as on phones. */
-const STRIP_BELOW = 600
-/** `top` keeps the tier names clear of the marks. */
-const WIDE = { height: 148, top: 18, inset: 18, disc: 16, dot: 12 }
-const STRIP = { height: 48, top: 0, inset: 5, dot: 4 }
+const WIDE = { height: 148, top: 20, inset: 20, radius: 17 }
+const COMPACT = { height: 100, top: 0, inset: 18, radius: 15 }
 
-/**
- * Every team in the current scope and filters on one Power axis, so the
- * reader sees the gaps before reading the list. The top eight carry their
- * logo; the rest are dots in league colour. Each mark is a button that opens
- * the team, and the arrow keys move between marks in Power order.
- */
 export function PowerField({
   teams,
   ranked,
@@ -43,10 +33,13 @@ export function PowerField({
   const plotRef = useRef<HTMLDivElement | null>(null)
   const fieldRef = useRef<HTMLElement | null>(null)
   const [width, setWidth] = useState(0)
+  const [phone, setPhone] = useState(false)
   useLayoutEffect(() => {
     const plot = fieldRef.current
     if (!plot) return
     const measure = () => {
+      if (!plot.clientWidth) return
+      setPhone(window.matchMedia('(max-width: 639px)').matches)
       const style = getComputedStyle(plot)
       setWidth(plot.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
     }
@@ -56,32 +49,30 @@ export function PowerField({
     return () => observer.disconnect()
   }, [])
 
-  const strip = width > 0 && width < STRIP_BELOW
-  const size = strip ? STRIP : WIDE
+  const compact = width > 0 && width < 600
+  const size = compact ? COMPACT : WIDE
   const byPower = useMemo(() => [...teams].sort((left, right) => right.rating - left.rating), [teams])
   const axis = useMemo(() => fieldAxis(byPower.map((team) => team.rating)), [byPower])
-  const zones = useMemo(() => strip ? [] : tierZones(ranked, tierFor, axis), [axis, ranked, strip, tierFor])
-  const xFor = (rating: number) => size.inset + ((rating - axis.min) / (axis.max - axis.min)) * Math.max(0, width - 2 * size.inset)
+  const zones = useMemo(() => compact ? [] : tierZones(ranked, tierFor, axis), [axis, ranked, compact, tierFor])
+  const xFor = useCallback((rating: number) => size.inset + ((rating - axis.min) / (axis.max - axis.min)) * Math.max(0, width - 2 * size.inset), [axis, size, width])
   const { marks, height } = useMemo(() => {
     if (width === 0) return { marks: [], height: size.height }
-    const items = byPower.map((team, index) => {
-      const disc = !strip && index < DISC_COUNT
-      const radius = disc ? WIDE.disc : strip ? STRIP.dot : WIDE.dot
-      const x = size.inset + ((team.rating - axis.min) / (axis.max - axis.min)) * Math.max(0, width - 2 * size.inset)
-      return { team, key: teamKey(team), disc, radius, x }
-    })
-    const offsets = swarmOffsets(items)
-    const minHalfBand = (size.height - size.top) / 2
-    const packedHalfBand = Math.max(minHalfBand, ...items.map(({ radius }, index) => Math.abs(offsets[index]) + radius))
-    const halfBand = strip ? minHalfBand : packedHalfBand
-    const offsetScale = strip ? (halfBand - size.dot) / (packedHalfBand - size.dot) : 1
+    const items = byPower.map(team => ({
+      team,
+      key: teamKey(team),
+      radius: size.radius,
+      x: xFor(team.rating),
+    }))
+    const offsets = swarmOffsets(items, 3)
+    const halfBand = Math.max((size.height - size.top) / 2, ...offsets.map(offset => Math.abs(offset) + size.radius))
     return {
-      marks: items.map((item, index) => ({ ...item, y: size.top + halfBand + offsets[index] * offsetScale })),
+      marks: items.map((item, index) => ({ ...item, y: size.top + halfBand + offsets[index] })),
       height: size.top + 2 * halfBand,
     }
-  }, [axis, byPower, size, strip, width])
+  }, [byPower, size, width, xFor])
 
-  const selectedTeam = byPower.find((team) => teamKey(team) === selectedKey)
+  const [preview, setPreview] = useState<string>()
+  const previewTeam = byPower.find(team => teamKey(team) === (preview ?? selectedKey))
   const [active, setActive] = useState<string>()
   const keys = byPower.map(teamKey)
   const activeKey = active && keys.includes(active) ? active : selectedKey && keys.includes(selectedKey) ? selectedKey : keys[0]
@@ -104,15 +95,18 @@ export function PowerField({
   }
 
   return (
-    <section ref={fieldRef} className={cn('power-field', strip && 'is-strip')} data-first-answer="rankings" aria-label="Power field">
-      <details open={!strip}>
+    <section ref={fieldRef} className={cn('power-field', compact && 'is-compact')} aria-label="Power field">
+      <details open={!phone}>
         <summary className="power-field__summary">Power field</summary>
+        <div className="power-field__readout">
+          <strong>{formatNumber(teams.length)} teams</strong>
+          {previewTeam && <span>{previewTeam.team} · {previewTeam.league} · {formatRating(previewTeam.rating)} Power</span>}
+        </div>
         <div
           ref={plotRef}
           className="power-field__plot"
           style={{ height }}
-          role={strip ? undefined : 'group'}
-          aria-hidden={strip || undefined}
+          role="group"
           aria-label={`${formatNumber(teams.length)} teams on one Power axis, from ${formatRating(byPower.at(-1)?.rating ?? axis.min)} to ${formatRating(byPower[0]?.rating ?? axis.max)}. Arrow keys move between teams. Select a team to open it.`}
           onKeyDown={move}
         >
@@ -126,35 +120,50 @@ export function PowerField({
               {zone.tier} tier
             </span>
           ))}
-          {strip ? null : axis.ticks.map((tick) => (
+          {compact ? null : axis.ticks.map((tick) => (
             <span key={tick} className="power-field__tick" style={{ left: xFor(tick) }} aria-hidden="true" />
           ))}
-          {marks.map(({ team, key, disc, radius, x, y }) => {
+          {marks.map(({ team, key, radius, x, y }) => {
             const tier = tierFor(team)
             return (
               <button
                 key={key}
                 type="button"
-                disabled={strip}
                 data-field-key={key}
-                className={cn('power-field__mark', disc && 'is-disc', key === selectedKey && 'is-selected')}
+                className={cn('power-field__mark', key === selectedKey && 'is-selected')}
                 style={{ left: x - radius, top: y - radius, width: radius * 2, height: radius * 2, '--league-color': leagueColor(team.league) } as CSSProperties}
                 tabIndex={key === activeKey ? 0 : -1}
                 aria-current={key === selectedKey ? 'true' : undefined}
                 aria-label={`${team.eligibility?.eligible === false || team.rank == null ? 'Unranked' : `Rank ${team.rank}`}, ${team.team}, ${team.league}, Power ${formatRating(team.rating)}${tier ? `, ${tier} tier` : ''}`}
                 onFocus={() => {
                   setActive(key)
+                  setPreview(key)
                   onPrepare()
                 }}
-                onPointerEnter={onPrepare}
+                onBlur={() => setPreview(undefined)}
+                onPointerEnter={() => {
+                  setPreview(key)
+                  onPrepare()
+                }}
+                onPointerLeave={() => setPreview(undefined)}
                 onClick={() => onOpen(team)}
               >
-                {disc ? <TeamMark team={team.team} code={team.code} fallback="initial" className="size-6 rounded-full border-0 bg-transparent" /> : null}
+                <TeamMark team={team.team} code={team.code} className="size-full rounded-full border-0 bg-transparent" />
               </button>
             )
           })}
         </div>
-        {strip ? (
+        <div className="power-field__axis" aria-hidden="true">
+          {compact ? (
+            <>
+              <span>{formatRating(axis.min)}</span>
+              <span>{formatRating(axis.max)} Power</span>
+            </>
+          ) : axis.ticks.map((tick) => (
+            <span key={tick} style={{ left: xFor(tick) }}>{formatRating(tick)}</span>
+          ))}
+        </div>
+        {phone ? (
           <label className="power-field__selector">
             Open a team
             <Select aria-label="Open a team from the Power field" value={selectedKey ?? ''} onChange={(event) => {
@@ -166,21 +175,7 @@ export function PowerField({
             </Select>
           </label>
         ) : null}
-        <div className="power-field__axis" aria-hidden="true">
-          {strip ? (
-            <>
-              <span>{formatRating(axis.min)}</span>
-              <span>{formatRating(axis.max)} Power</span>
-            </>
-          ) : axis.ticks.map((tick) => (
-            <span key={tick} style={{ left: xFor(tick) }}>{formatRating(tick)}</span>
-          ))}
-        </div>
-        {!strip && selectedTeam ? <p className="power-field__caption">Selected team: <strong>{selectedTeam.team}</strong></p> : null}
-        <p className="power-field__caption">
-          Every team on one Power scale, higher to the right. {strip ? 'Dots' : 'Logos are the top eight; dots'} are coloured by league.{' '}
-          <b className="font-semibold text-text">100 Power ≈ {gapExample}% per game.</b>
-        </p>
+        <p className="power-field__caption">+100 Power ≈ {gapExample}% win chance</p>
         <div className="power-field__leagues" aria-label="League colours">
           {[...new Set(byPower.map((team) => team.league))].sort().map((league) => (
             <span key={league}><i style={{ background: leagueColor(league) }} aria-hidden="true" />{league}</span>

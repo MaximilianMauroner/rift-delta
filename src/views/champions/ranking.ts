@@ -1,6 +1,35 @@
 import type { PublishedSupportedCell, PublishedTierRow } from '../../domains/champions/published'
 
-export type TierSortKey = 'winRate' | 'lowerCi' | 'games' | 'pickShare' | 'blindRisk' | 'name'
+export type TierSortKey = 'winRate' | 'lowerCi' | 'games' | 'pickShare' | 'banRate' | 'blindRisk' | 'name'
+
+export const TIER_BANDS = [
+  { tier: 'S+', through: 5 },
+  { tier: 'S', through: 15 },
+  { tier: 'A', through: 35 },
+  { tier: 'B', through: 65 },
+  { tier: 'C', through: 85 },
+  { tier: 'D', through: 100 },
+] as const
+export type ChampionTier = typeof TIER_BANDS[number]['tier']
+
+type TierInput = Pick<PublishedTierRow, 'championId' | 'role' | 'supported' | 'wilson95'>
+
+export function championTiers(rows: readonly TierInput[], role: TierInput['role']) {
+  const ranked = rows.flatMap(row => row.role === role && row.supported && row.wilson95
+    ? [{ id: row.championId, lower: row.wilson95[0] }]
+    : []).sort((a, b) => b.lower - a.lower)
+  const tiers = new Map<number, ChampionTier>()
+  for (let first = 0; first < ranked.length;) {
+    let end = first + 1
+    while (end < ranked.length && ranked[end].lower === ranked[first].lower) end++
+    // Use the midpoint of a tie so neither game count nor champion ID can split a tier.
+    const midpoint = 100 * (first + end) / (2 * ranked.length)
+    const { tier } = TIER_BANDS.find(band => midpoint <= band.through)!
+    for (let i = first; i < end; i++) tiers.set(ranked[i].id, tier)
+    first = end
+  }
+  return tiers
+}
 
 /**
  * Blind-pick risk ranks by the shrunken estimate of the lane matchup spread. An interval bound
@@ -31,6 +60,9 @@ export function sortTierRows(
       cmp = (a.wilson95?.[0] ?? -1) - (b.wilson95?.[0] ?? -1)
     } else if (sortKey === 'games') {
       cmp = a.distinctGames - b.distinctGames
+    } else if (sortKey === 'banRate') {
+      if (a.banRate === null || b.banRate === null) return Number(a.banRate === null) - Number(b.banRate === null)
+      cmp = a.banRate - b.banRate
     } else if (sortKey === 'pickShare') {
       cmp = a.pickShare - b.pickShare
     } else {

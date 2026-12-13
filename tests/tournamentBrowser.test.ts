@@ -93,14 +93,18 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     page.on('request', (request) => { if (!request.url().startsWith(base)) externalRequests.push(request.url()) })
     await page.clock.install({ time: new Date(at) })
     await page.addInitScript((cached) => {
+      const changes: string[] = []
+      for (const name of ['routevisit', 'popstate']) window.addEventListener(name, () => changes.push(location.href), true)
+      Object.assign(window, { tournamentAddressChanges: changes })
+
       if (!localStorage.getItem('tournament-feed')) localStorage.setItem('tournament-feed', JSON.stringify(cached))
     }, { ...feed, events: feed.events.slice(0, 1) })
 
-    await page.goto(`${base}/#tournaments?event=${worldsAddress}&view=schedule&scope=season%3A2026&scenario=kept`)
+    await page.goto(`${base}/pro/tournaments?event=${worldsAddress}&view=schedule&scope=season%3A2026&scenario=kept`)
     await page.getByText('Loading tournament schedule', { exact: true }).waitFor()
     await waitForPendingFeed(pendingFeed)
     assert.equal(await page.getByRole('heading', { name: 'LCS 2026', exact: true }).count(), 0, 'A cache without the addressed event must not substitute another competition')
-    assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('event'), worldsAddress)
+    assert.equal(new URLSearchParams(new URL(page.url()).search).get('event'), worldsAddress)
     const ledgerRequest = page.waitForRequest(request => request.url().endsWith('/tournament-data/forecasts/ledger.json'), { timeout: 3000 })
     pendingFeed.splice(0).forEach((respond) => respond())
     await ledgerRequest
@@ -129,41 +133,39 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     assert.deepEqual(externalRequests, [])
 
     const historyLength = await page.evaluate((id) => {
-      const changes: string[] = []
-      window.addEventListener('hashchange', (event) => changes.push(event.newURL))
-      Object.assign(window, { tournamentHashChanges: changes })
-      const query = new URLSearchParams(location.hash.split('?')[1])
+      Reflect.get(window, 'tournamentAddressChanges').length = 0
+      const query = new URLSearchParams(location.search)
       query.set('event', id)
-      location.hash = `#tournaments?${query}`
+      history.pushState(null, '', `/pro/tournaments?${query}`); window.dispatchEvent(new Event('routevisit'))
       return history.length
     }, worldsId)
-    await page.waitForURL((url) => new URLSearchParams(url.hash.split('?')[1]).get('event') === worldsAddress)
+    await page.waitForURL((url) => new URLSearchParams(url.search).get('event') === worldsAddress)
     await page.getByRole('heading', { name: 'Worlds 2026', exact: true }).waitFor()
     const normalized = await page.evaluate(() => ({
       historyLength: history.length,
-      changes: Reflect.get(window, 'tournamentHashChanges') as string[],
-      query: [...new URLSearchParams(location.hash.split('?')[1])],
+      changes: Reflect.get(window, 'tournamentAddressChanges') as string[],
+      query: [...new URLSearchParams(location.search)],
     }))
     assert.equal(normalized.historyLength, historyLength, 'Legacy normalization replaces the entry')
-    assert.equal(normalized.changes.length, 1, 'Only real navigation emits hashchange; normalization emits none')
-    assert.equal(new URLSearchParams(new URL(normalized.changes[0]!).hash.split('?')[1]).get('event'), worldsId)
+    assert.equal(normalized.changes.length, 1, 'Only real navigation emits visit; normalization emits none')
+    assert.equal(new URLSearchParams(new URL(normalized.changes[0]!).search).get('event'), worldsId)
     assert.deepEqual(normalized.query, [['event', worldsAddress], ['view', 'schedule'], ['scope', 'season:2026'], ['scenario', 'kept']])
     assert.equal(await page.locator('#tournament-event').inputValue(), worldsId)
     const repeatedHistoryLength = await page.evaluate((id) => {
-      const query = new URLSearchParams(location.hash.split('?')[1])
+      const query = new URLSearchParams(location.search)
       query.set('event', id)
-      location.hash = `#tournaments?${query}`
+      history.pushState(null, '', `/pro/tournaments?${query}`); window.dispatchEvent(new Event('routevisit'))
       return history.length
     }, worldsId)
-    await page.waitForURL((url) => new URLSearchParams(url.hash.split('?')[1]).get('event') === worldsAddress)
+    await page.waitForURL((url) => new URLSearchParams(url.search).get('event') === worldsAddress)
     const repeated = await page.evaluate(() => ({
       historyLength: history.length,
-      changes: Reflect.get(window, 'tournamentHashChanges') as string[],
-      query: [...new URLSearchParams(location.hash.split('?')[1])],
+      changes: Reflect.get(window, 'tournamentAddressChanges') as string[],
+      query: [...new URLSearchParams(location.search)],
     }))
     assert.equal(repeated.historyLength, repeatedHistoryLength, 'Repeated legacy normalization replaces the entry')
-    assert.equal(repeated.changes.length, 2, 'Each identical raw navigation emits only its native hashchange')
-    assert.equal(new URLSearchParams(new URL(repeated.changes[1]!).hash.split('?')[1]).get('event'), worldsId)
+    assert.equal(repeated.changes.length, 2, 'Each identical raw navigation emits only its native visit')
+    assert.equal(new URLSearchParams(new URL(repeated.changes[1]!).search).get('event'), worldsId)
     assert.deepEqual(repeated.query, normalized.query, 'Repeated normalization preserves every query parameter')
     assert.equal(await page.locator('#tournament-event').inputValue(), worldsId)
     await page.getByRole('heading', { name: 'Worlds 2026', exact: true }).waitFor()
@@ -173,14 +175,14 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     await page.goBack()
     await page.getByRole('heading', { name: 'Worlds 2026', exact: true }).waitFor()
     assert.equal(await page.locator('#tournament-event').inputValue(), worldsId)
-    assert.equal((await page.evaluate(() => Reflect.get(window, 'tournamentHashChanges') as string[])).length, 4, 'Picker and Back emit one real hashchange each after normalization')
-    const awayHash = `#rankings?${new URLSearchParams({ event: worldsId, view: 'schedule', scope: 'season:2026', scenario: 'kept' })}`
-    await page.evaluate((hash) => { location.hash = hash }, awayHash)
+    assert.equal((await page.evaluate(() => Reflect.get(window, 'tournamentAddressChanges') as string[])).length, 4, 'Picker and Back emit one real visit each after normalization')
+    const awayAddress = `/pro/rankings?${new URLSearchParams({ event: worldsId, view: 'schedule', scope: 'season:2026', scenario: 'kept' })}`
+    await page.evaluate((addressText) => { history.pushState(null, '', addressText); window.dispatchEvent(new Event('routevisit')) }, awayAddress)
     await page.locator('#tournament-event').waitFor({ state: 'hidden' })
-    assert.equal(new URL(page.url()).hash, awayHash, 'A departing tournament listener must not normalize another route')
+    assert.equal((new URL(page.url()).pathname + new URL(page.url()).search), awayAddress, 'A departing tournament listener must not normalize another route')
     await page.goBack()
     await page.getByRole('heading', { name: 'Worlds 2026', exact: true }).waitFor()
-    assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('event'), worldsAddress)
+    assert.equal(new URLSearchParams(new URL(page.url()).search).get('event'), worldsAddress)
     assert.equal(await page.locator('#tournament-event').inputValue(), worldsId)
     holdNextFeed = true
     await page.reload()
@@ -191,9 +193,9 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
 
     await page.locator('#tournament-event').selectOption('lcs:2026:fixture-lcs')
     await page.getByRole('heading', { name: 'LCS 2026' }).waitFor()
-    assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('event'), lcsAddress)
+    assert.equal(new URLSearchParams(new URL(page.url()).search).get('event'), lcsAddress)
     for (const [key, value] of [['view', 'schedule'], ['scope', 'season:2026'], ['scenario', 'kept']]) {
-      assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get(key), value)
+      assert.equal(new URLSearchParams(new URL(page.url()).search).get(key), value)
     }
     assert.match(await page.locator('body').innerText(), /Alpha.*Beta/)
     const live = page.locator('section[aria-label="live"]')
@@ -201,7 +203,7 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     const liveBadge = live.locator('[data-slot="badge"]').filter({ hasText: /^Live$/ })
     await liveBadge.waitFor({ state: 'visible' })
     assert.equal(await liveBadge.evaluate((element) => getComputedStyle(element).backgroundColor), 'rgb(244, 247, 253)')
-    assert.equal(await liveBadge.evaluate((element) => getComputedStyle(element).color), 'rgb(6, 11, 24)')
+    assert.equal(await liveBadge.evaluate((element) => getComputedStyle(element).color), 'rgb(32, 22, 46)')
     assert.doesNotMatch(await live.innerText(), /Winner:/, 'A live lead is not a confirmed winner')
     const results = page.locator('section[aria-label="results"]')
     await results.getByText(`Winner: ${longWinner}`, { exact: true }).waitFor()
@@ -226,7 +228,7 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     const tbdRow = page.locator('li').filter({ hasText: 'Island Otters vs TBD' })
     assert.equal(await tbdRow.locator('[data-slot="team-mark"]').count(), 1, 'TBD does not gain a team identity')
     assert.equal(await tbdRow.locator('[data-slot="team-mark"][title]').count(), 0, 'decorative marks have no hover-only title')
-    await page.locator('li').filter({ hasText: 'Island Otters vs TBD' }).getByText(/^Forecast unavailable:/).waitFor()
+    await page.locator('main summary').filter({ hasText: 'Forecast unavailable' }).waitFor()
     assert.doesNotMatch(await page.locator('#main-content').innerText(), /Game win:|Series win \(Bo/)
     assert.match(await page.locator('#main-content p').last().innerText(), /Live means the start time has passed and no result is in yet/)
     await page.goBack()
@@ -285,7 +287,7 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
 
     feed.events[0]!.series.push({ ...series('far-lcs', 'lcs:2026:fixture-lcs', [team('alpha', 'Alpha'), team('beta', 'Beta')], 'upcoming', 'unstarted'), startTime: '2026-10-15T13:00:00.000Z' })
     feed.events[1]!.series.push(series('worlds-other', worldsId, [team('epsilon', 'Epsilon'), team('zeta', 'Zeta')], 'upcoming', 'unstarted'))
-    await page.goto(`${base}/#tournaments`)
+    await page.goto(`${base}/pro/tournaments`)
     await page.getByRole('heading', { name: 'Worlds 2026' }).waitFor()
     assert.equal(await page.locator('#tournament-event').inputValue(), worldsId)
     assert.equal(await page.getByRole('link', { name: 'Bracket', exact: true }).getAttribute('aria-current'), 'page', 'The bracket is the default view')
@@ -312,12 +314,26 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     await page.getByText('Tracing Gamma').waitFor({ state: 'hidden' })
     assert.equal(await gamma.getAttribute('aria-pressed'), 'false')
     assert.equal(await dimmedCards.count(), 0, 'No series stays dimmed after Escape')
+    const bracketCards = page.locator('article[data-first-answer="tournaments"]')
+    const desktopSeries = await bracketCards.allTextContents()
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.locator('.bracket-frame').waitFor({ state: 'detached' })
+    assert.deepEqual((await bracketCards.allTextContents()).sort(), desktopSeries.sort())
+    assert.ok(await bracketCards.evaluateAll(cards => cards.every(card => {
+      const rect = card.getBoundingClientRect()
+      return rect.left >= 0 && rect.right <= innerWidth
+    })))
+    await gamma.click()
+    await page.getByText('Tracing Gamma').waitFor()
+    await page.keyboard.press('Escape')
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.locator('.bracket-frame').first().waitFor()
     feed.events[1]!.series.pop()
     await page.getByRole('link', { name: 'Schedule', exact: true }).click()
     assert.match(page.url(), /view=schedule/)
     await page.locator('section[aria-label="upcoming"]').waitFor()
 
-    await page.goto(`${base}/#tournaments?event=${worldsAddress}&view=schedule&scope=season%3A2026&scenario=kept`)
+    await page.goto(`${base}/pro/tournaments?event=${worldsAddress}&view=schedule&scope=season%3A2026&scenario=kept`)
     await page.getByRole('heading', { name: 'Worlds 2026' }).waitFor()
     holdNextFeed = true
     await page.getByRole('button', { name: 'Refresh' }).click()
@@ -333,13 +349,13 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     await page.waitForTimeout(50)
     assert.match(await page.locator('section[aria-label="results"]').innerText(), /Gamma 3–1 Delta/)
 
-    await page.goto(`${base}/tournaments`)
+    await page.goto(`${base}/pro/tournaments`)
     await page.getByRole('heading', { name: 'Tournaments', exact: true }).waitFor()
     await page.getByRole('heading', { name: 'LCS 2026' }).waitFor()
     await page.getByRole('link', { name: 'Schedule', exact: true }).focus()
     await page.keyboard.press('Enter')
     await page.getByText(`Winner: ${longWinner}`, { exact: true }).waitFor()
-    await page.locator('li').filter({ hasText: 'Island Otters vs TBD' }).getByText(/^Forecast unavailable:/).waitFor()
+    await page.locator('main summary').filter({ hasText: 'Forecast unavailable' }).waitFor()
 
     await page.locator('a[href="#main-content"]').focus()
     await page.keyboard.press('Enter')
@@ -393,10 +409,10 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     assert.equal(await page.getByText('Loading tournament schedule', { exact: true }).count(), 0, 'A return visit shows the last schedule while the feed request is held')
     pendingFeed.splice(0).forEach((respond) => respond())
 
-    const unavailableHash = '#tournaments?event=missing-event&view=swiss&scope=season%3A2026&scenario=kept'
-    await page.goto(`${base}/${unavailableHash}`)
+    const unavailableAddress = '/pro/tournaments?event=missing-event&view=swiss&scope=season%3A2026&scenario=kept'
+    await page.goto(`${base}${unavailableAddress}`)
     await page.getByText(missingLink, { exact: true }).waitFor()
-    assert.equal(new URL(page.url()).hash, unavailableHash)
+    assert.equal((new URL(page.url()).pathname + new URL(page.url()).search), unavailableAddress)
     assert.equal(await page.locator('#tournament-event option:checked').innerText(), 'Choose a competition')
     assert.equal(await page.locator('#tournament-event').inputValue(), '')
     assert.equal(await page.getByRole('heading', { name: /LCS 2026|Worlds 2026/ }).count(), 0)
@@ -404,13 +420,13 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     await page.locator('#tournament-event').selectOption('lcs:2026:fixture-lcs')
     await page.getByRole('heading', { name: 'LCS 2026', exact: true }).waitFor()
     assert.equal(await page.locator('#tournament-event').inputValue(), 'lcs:2026:fixture-lcs')
-    const recoveredQuery = new URLSearchParams(new URL(page.url()).hash.split('?')[1])
+    const recoveredQuery = new URLSearchParams(new URL(page.url()).search)
     assert.equal(recoveredQuery.get('event'), lcsAddress)
     assert.equal(recoveredQuery.get('view'), 'swiss')
     assert.equal(recoveredQuery.get('scope'), 'season:2026')
     assert.equal(recoveredQuery.get('scenario'), 'kept')
 
-    await page.goto(`${base}/#tournaments?event=${worldsAddress}&view=schedule`)
+    await page.goto(`${base}/pro/tournaments?event=${worldsAddress}&view=schedule`)
     await page.getByRole('heading', { name: 'Worlds 2026', exact: true }).waitFor()
     feed.events.push({ ...feed.events[1]!, id: worldsAddress, sourceTournamentId: 'address-overlap', label: 'Overlapping identity', series: [] })
     await page.getByRole('button', { name: 'Refresh', exact: true }).click()
@@ -470,7 +486,7 @@ test('tournament results keep matchup, score and winner metadata readable at eac
     browser = await chromium.launch(existsSync(executablePath) ? { headless: true } : { headless: true, channel: 'chrome' })
     const page = await browser.newPage({ viewport: { width: 768, height: 800 } })
     await page.clock.install({ time: new Date(at) })
-    await page.goto(`http://127.0.0.1:${address.port}/#tournaments?event=lcs%3A2026%3Afixture-lcs&view=schedule`)
+    await page.goto(`http://127.0.0.1:${address.port}/pro/tournaments?event=lcs%3A2026%3Afixture-lcs&view=schedule`)
     await page.getByText('Winner: Maryville University', { exact: true }).first().waitFor()
     await page.evaluate(() => document.fonts.ready)
     assert.ok(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight), 'The fixture schedule scrolls naturally')

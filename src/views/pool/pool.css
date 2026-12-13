@@ -35,6 +35,8 @@
   background: var(--ground);
 }
 
+.pool-field select { width: 100%; max-width: none; }
+
 .pool-form-error {
   margin: 8px 0 0;
   color: var(--down);
@@ -70,7 +72,6 @@
   background: var(--text);
 }
 
-.pool-progress-note,
 .pool-footnote {
   max-width: 96ch;
   margin: 0;
@@ -80,31 +81,49 @@
 }
 
 .pool-callout {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
   margin: 0;
-  padding: 10px 14px;
-  box-shadow: inset 0 0 0 1px var(--muted);
+  border-radius: var(--panel-radius);
+  background: var(--raised);
   color: var(--text);
   font-size: var(--type-sm);
   line-height: 1.45;
 }
 
-.pool-callout svg {
-  flex: none;
-  margin-top: 2px;
+.pool-callout[role="alert"] {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  overflow-wrap: anywhere;
 }
 
-/* The loaded account: its Riot ID in display type, then the numbers. */
-.pool-account .md-panel-title {
-  font-size: clamp(1.75rem, 3.6vw, 2.75rem);
-  font-stretch: 118%;
-  letter-spacing: 0;
-  line-height: 1;
+.pool-callout summary { cursor: pointer; padding: 12px 14px; }
+.pool-callout p { padding: 0 14px 12px; max-width: 80ch; color: var(--muted); }
+.pool-callout svg { display: inline; flex: none; vertical-align: text-bottom; color: var(--warn); }
+.pool-progress, .pool-opponent, .pool-gap, .pool-candidate { border-radius: 14px; }
+.pool-status { border-radius: 999px; }
+
+.pool-page[data-loaded="true"] { gap: 10px; }
+.pool-switch summary {
+  padding: 11px 14px;
+  background: var(--raised);
+  border-radius: var(--panel-radius);
+  cursor: pointer;
+  font-weight: 600;
   overflow-wrap: anywhere;
-  text-transform: none;
 }
+.pool-switch summary span { float: right; color: var(--curve); }
+.pool-switch[open] summary:not([hidden]) { margin-bottom: 10px; }
+.pool-account summary { cursor: pointer; color: var(--muted); font-size: var(--type-sm); padding: 5px 0; }
+.pool-role-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+.pool-role-heading :is(h2,h3) { font-size: var(--type-lg); font-weight: 650; }
+.pool-role-heading span { font-size: var(--type-sm); color: var(--muted); }
+.pool-page[data-loaded="true"] .pool-role { gap: 18px; padding: 6px 0; }
+.pool-personal tbody tr { background: var(--raised); }
+.pool-personal { border-collapse: separate; border-spacing: 0 4px; }
+.pool-personal tbody td:first-child { border-radius: 12px 0 0 12px; }
+.pool-personal tbody td:last-child { border-radius: 0 12px 12px 0; }
+.pool-personal tbody tr td { background: transparent; }
 
 .pool-summary {
   display: grid;
@@ -212,6 +231,52 @@
   background: none;
 }
 
+.pool-mobile-label { display: none; }
+.pool-block:has(.pool-table) { container: pool / inline-size; }
+
+@container pool (max-width: 640px) {
+  .pool-table { display: block; }
+  .pool-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .pool-table tbody { display: grid; gap: 6px; }
+  .pool-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 5px 8px;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--ground);
+  }
+
+  .pool-table tbody td { height: auto; min-width: 0; padding: 0; white-space: normal; }
+  .pool-table .pool-champ { max-width: 100%; gap: 6px; }
+  .pool-table .ch-champ-name { white-space: normal; overflow-wrap: anywhere; }
+  .pool-table .pool-mobile-label { display: inline; }
+  .pool-table td:nth-child(3) { grid-area: 1 / 2; }
+  .pool-personal tbody tr { padding: 8px 12px; row-gap: 1px; }
+  .pool-personal td:first-child { grid-row: 1 / 3; }
+  .pool-personal td:last-child { grid-area: 2 / 2; }
+  .pool-table td:nth-child(2), .pool-table .pool-risk { grid-column: 1 / -1; }
+  .pool-table .ch-wr-cell { grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 10px; }
+  .pool-table .md-haze { min-width: 0; margin-inline: 3px; }
+  .pool-table .pool-risk {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    color: var(--muted);
+  }
+  .pool-risk .ch-subline { white-space: normal; }
+}
+
 .pool-champ {
   display: inline-flex;
   align-items: center;
@@ -220,78 +285,59 @@
 }
 
 .pool-opponents {
+  container: matchups / inline-size;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
-  gap: 3px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.pool-opponent,
-.pool-gap {
-  display: grid;
-  align-content: start;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  padding: 12px 14px;
-  background: var(--ground);
+  font-variant-numeric: tabular-nums;
 }
-
-.pool-opponent[data-status="unknown"] {
-  background: none;
-  box-shadow: inset 0 0 0 1px var(--line);
+.pool-columns {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) repeat(var(--picks), minmax(0, 1fr)) 242px;
+  gap: 5px;
+  align-items: stretch;
 }
-
-.pool-opponent:has(button[aria-pressed="true"]) {
-  box-shadow: inset 0 0 0 2px var(--focus);
-}
-
-.pool-opponent-actions {
+.pool-head { color: var(--muted); font-size: var(--type-sm); }
+.pool-head > span, .pool-against {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
 }
-
-/* An unclear card leads with its best answer. The lean is plain muted text, quieter than any status plate. */
-.pool-lead {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
+.pool-head > span:first-child, .pool-against { justify-content: flex-start; }
+.pool-against { font-size: var(--type-sm); font-weight: 600; }
+.pool-against small, .pool-cell small { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.pool-cell {
+  min-height: 46px;
+  background: var(--raised);
+  border-radius: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  overflow-wrap: anywhere;
 }
-
-.pool-lead-line {
+.pool-cell:hover { background: var(--active); }
+.pool-cell[aria-expanded="true"] { box-shadow: inset 0 0 0 2px var(--curve); }
+.pool-opponent-actions, .pool-evidence {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-inline: 8px;
 }
-
-.pool-lead-value {
-  color: var(--text);
-  font-size: var(--type-base);
-  font-weight: 700;
-}
-
-.pool-lead-interval,
-.pool-lead-who {
-  color: var(--muted);
-  font-size: var(--type-xs);
-}
-
-.pool-lean {
-  color: var(--muted);
-  font-size: var(--type-xs);
-  font-style: italic;
-  font-weight: 400;
-}
-
-.pool-opponent-evidence {
-  display: grid;
-  gap: 2px;
-  color: var(--muted);
-  font-size: var(--type-sm);
+.pool-evidence { margin-block: 5px; background: var(--ground); padding: 12px; border-radius: 12px; font-size: var(--type-sm); }
+.pool-opponents[data-wrap="true"] .pool-head { display: none; }
+.pool-opponents[data-wrap="true"] .pool-columns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pool-opponents[data-wrap="true"] :is(.pool-against,.pool-opponent-actions) { grid-column: 1 / -1; }
+.pool-gap { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px 14px; background: var(--ground); }
+@container matchups (max-width: 740px) {
+  .pool-columns { grid-template-columns: minmax(0, 1.15fr) repeat(var(--picks), minmax(0, 1fr)); gap: 4px; }
+  .pool-head > span, .pool-against { flex-direction: column; justify-content: center; gap: 3px; font-size: 12px; text-align: center; }
+  .pool-cell { font-size: 13px; }
+  .pool-opponent-actions { grid-column: 1 / -1; padding-inline: 0; }
+  .pool-opponent-actions .pool-status { font-size: 11px; }
+  .pool-opponent { padding-bottom: 5px; }
 }
 
 .pool-status {
@@ -349,7 +395,7 @@
 .pool-gaps {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 460px), 1fr));
-  gap: 3px;
+  gap: 8px;
 }
 
 .pool-gap-head {
@@ -443,4 +489,69 @@
   .pool-candidate .ch-subline {
     white-space: normal;
   }
+}
+
+.pool-saved { display: grid; gap: 6px; margin: 0; padding: 0; }
+.pool-saved:not(:empty) { margin-top: 20px; }
+.pool-saved li { display: flex; padding: 4px 8px; border-radius: 12px; background: var(--raised); align-items: center; }
+.pool-saved li > button:first-child { flex: 1; text-align: left; padding: 8px; overflow-wrap: anywhere; }
+.pool-saved li > button:first-child:hover { color: var(--curve); }
+.pool-saved small { margin-left: 8px; color: var(--muted); }
+
+.pool-queues {
+  display: flex;
+  padding: 3px;
+  background: var(--ground);
+  border-radius: var(--radius);
+}
+.pool-queues button { flex: 1; padding-inline: 12px; min-height: 30px; border-radius: 8px; }
+.pool-queues button:hover { color: var(--text); }
+.pool-queues button[aria-pressed=true] { color: var(--text); background: var(--active); }
+@media (max-width: 639px) {
+  .pool-queues button { min-height: 44px; }
+}
+
+.pool-switch summary:not([hidden]), .pool-filters, .pool-window, .pool-jumps {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.pool-switch summary strong, .pool-evidence-title { font-size: 18px; font-weight: 650; }
+.pool-switch summary small, .pool-matches small { display: block; color: var(--muted); font-weight: 500; font-size: 12px; }
+.pool-filters .pool-queues { padding: 4px; background: var(--rail); border-radius: 14px; }
+.pool-filters .pool-queues button { min-height: var(--control-h); font-size: 13px; font-weight: 600; border-radius: 10px; }
+.pool-queues button:disabled { color: var(--muted); opacity: .55; cursor: not-allowed; }
+.pool-window { justify-content: flex-start; font-size: 13px; color: var(--muted); }
+.pool-window strong { color: var(--text); }
+.pool-history-columns { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 24px; }
+.pool-history-columns section { min-width: 0; scroll-margin-top: 16px; }
+.pool-history-columns .pool-block { margin-bottom: 12px; }
+.pool-jumps { display: none; }
+.pool-matches { display: grid; gap: 4px; margin-block: 10px; }
+.pool-matches li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--raised);
+  border-radius: 12px;
+  font-size: 14px;
+}
+.pool-matches li > span:last-child { text-align: right; }
+.pool-matches b { overflow-wrap: anywhere; }
+.pool-matches [data-win=true] { color: var(--curve); }
+.pool-matches [data-win=false] { color: var(--muted); }
+.pool-empty { display: grid; gap: 12px; padding-block: 16px; justify-items: start; color: var(--muted); }
+@media (max-width: 960px) {
+  .pool-jumps { display: flex; justify-content: flex-start; gap: 16px; font-size: 13px; color: var(--curve); }
+  .pool-jumps a { padding-block: 6px; }
+  .pool-history-columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) {
+  .pool-filters .pool-queues { width: 100%; }
+  .pool-matches li { gap: 8px; }
+  .pool-switch summary strong { font-size: 16px; }
 }

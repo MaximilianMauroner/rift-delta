@@ -1,3 +1,4 @@
+import { PeerDensity } from './PeerDensity'
 import { useId, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { fieldPlace, type FieldPosition } from '../domains/rankings/field-statistics'
 import { cn } from '../shared/utils'
@@ -5,8 +6,8 @@ import { ordinal, standingLabel } from './fieldFormat'
 
 /**
  * One measure of one subject against its field. The place leads, coloured by how
- * good it is; the name and value follow, and the strip shows where every entry
- * sits. Better is always to the right, so a measure where lower is better runs
+ * good it is; the name and value follow, and the strip shows the distribution.
+ * Better is always to the right, so a measure where lower is better runs
  * backwards. A style measure (`better` is null) has no place.
  */
 export function FieldStrip({
@@ -21,6 +22,7 @@ export function FieldStrip({
   minSamples,
   sampleUnit = 'games',
   note,
+  midpoint = 'Average',
 }: {
   label: string
   hint?: string
@@ -36,10 +38,15 @@ export function FieldStrip({
   sampleUnit?: string
   /** A caveat next to the value, such as games the average skips. */
   note?: string
+  midpoint?: 'Average' | 'Median'
 }) {
   const hintId = useId()
   const { value, field, mean, place, better, standing } = position
   const values = field.map((entry) => entry.value)
+  const ordered = midpoint === 'Median' ? values.toSorted((a, b) => a - b) : []
+  const center = ordered.length
+    ? (ordered[Math.floor((ordered.length - 1) / 2)] + ordered[Math.floor(ordered.length / 2)]) / 2
+    : mean
   const low = Math.min(...values, value ?? Infinity)
   const high = Math.max(...values, value ?? -Infinity)
   const spread = Number.isFinite(low) && high > low
@@ -65,13 +72,14 @@ export function FieldStrip({
     value === null ? `No data for ${subject}`
     : tooFew ? `${position.n} ${sampleUnit}, needs ${minSamples} to count`
     : !ranked ? 'A style, not better or worse'
+    : midpoint === 'Median' ? ''
     : standing ? standingLabel(standing, better, within)
     : ''
   const summary =
     value === null
       ? `${label}: no data for ${subject}.`
       : `${label}: ${subject} ${show(value)}${shown ? `, ${ordinal(shown)} of ${field.length}` : ''}${
-          mean !== null ? `. Average ${show(mean)}` : ''
+          center !== null ? `. ${midpoint} ${show(center)}` : ''
         }${spread ? `. Range ${show(low)} to ${show(high)}` : ''}. ${verdict}.`
   return (
     <li className="grid min-w-0 grid-cols-[4rem_minmax(0,1fr)] gap-x-3 py-3">
@@ -91,6 +99,7 @@ export function FieldStrip({
             <span className="text-base leading-none font-bold text-text tabular-nums">
               {value === null ? '—' : show(value)}
             </span>
+            {midpoint === 'Median' && center !== null && <span className="text-xs text-muted">Median {show(center)}</span>}
             {note ? <span className="text-xs text-muted">{note}</span> : null}
           </span>
         </span>
@@ -103,8 +112,9 @@ export function FieldStrip({
           summary={summary}
           describedBy={hint ? hintId : undefined}
           entries={entries}
+          positions={values.map(at)}
           subjectId={subjectId}
-          mean={spread ? mean : null}
+          center={spread ? center : null}
           ends={spread ? [show(left), show(right)] : null}
           at={at}
           format={show}
@@ -117,19 +127,20 @@ export function FieldStrip({
 
 type TrackEntry = { id: string; value: number; n: number; name: string; place: number | null }
 
-/** Entries closer than this, in percent of the strip, read as one stack of dots. */
+/** Group nearby peers in the same tooltip. */
 const STACK_DISTANCE = 3
 
 /**
  * The strip itself. Pointer, finger or arrow keys move along it and snap to the
- * nearest dot, and a card names that entry and every entry stacked with it.
+ * nearest value, and a card names that entry and every entry stacked with it.
  */
 function FieldTrack({
   summary,
   describedBy,
   entries,
+  positions,
   subjectId,
-  mean,
+  center,
   ends,
   at,
   format,
@@ -138,8 +149,9 @@ function FieldTrack({
   summary: string
   describedBy?: string
   entries: TrackEntry[]
+  positions: number[]
   subjectId: string
-  mean: number | null
+  center: number | null
   ends: [string, string] | null
   at: (value: number) => number
   format: (value: number) => string
@@ -180,7 +192,7 @@ function FieldTrack({
   }
   return (
     <span
-      className="relative mx-1.5 block h-8 min-w-0 cursor-crosshair touch-pan-y rounded-md outline-offset-4 focus-visible:outline-2 focus-visible:outline-focus"
+      className="relative mx-1.5 block h-8 min-w-0 cursor-crosshair touch-pan-y rounded-md outline-offset-4 focus-visible:outline-1 focus-visible:outline-focus"
       {...(entries.length
         ? {
             role: 'slider',
@@ -203,37 +215,9 @@ function FieldTrack({
       onKeyDown={step}
       onBlur={() => setActive(null)}
     >
-      <span className="absolute inset-x-0 top-3 border-t border-line" />
-      {mean !== null ? (
-        <span
-          className="absolute top-1 h-4 w-0.5 -translate-x-1/2 rounded-full bg-muted"
-          style={{ left: `${at(mean)}%` }}
-        />
-      ) : null}
-      {current ? (
-        <span className="absolute inset-y-0 w-px -translate-x-1/2 bg-focus opacity-60" style={{ left: `${at(current.value)}%` }} />
-      ) : null}
-      {entries.map((entry) =>
-        entry.id === subjectId ? null : (
-          <span
-            key={entry.id}
-            className={cn(
-              'absolute top-3 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-muted opacity-55',
-              stack.includes(entry) && 'size-2.5 bg-text opacity-100',
-            )}
-            style={{ left: `${at(entry.value)}%` }}
-          />
-        ),
-      )}
-      {entries
-        .filter((entry) => entry.id === subjectId)
-        .map((entry) => (
-          <span
-            key={entry.id}
-            className="absolute top-3 size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-surface bg-focus"
-            style={{ left: `${at(entry.value)}%` }}
-          />
-        ))}
+      <PeerDensity positions={positions} center={center === null ? null : at(center)}
+        subject={entries[subjectIndex]?.id === subjectId ? at(entries[subjectIndex].value) : null} />
+      {current && <span className="absolute inset-y-0 w-px -translate-x-1/2 bg-focus opacity-60" style={{ left: `${at(current.value)}%` }} />}
       {ends ? (
         <span className="absolute inset-x-0 top-5 flex justify-between text-xs text-muted tabular-nums" aria-hidden="true">
           <span className="-translate-x-2">{ends[0]}</span>
@@ -262,20 +246,20 @@ function FieldTrack({
 }
 
 /** The legend under a list of field strips, so each row does not repeat it. */
-export function FieldStripKey({ subject, others, children }: { subject: string; others: string; children?: ReactNode }) {
+export function FieldStripKey({ subject, others, children, midpoint = 'Average' }: { subject: string; others: string; children?: ReactNode; midpoint?: 'Average' | 'Median' }) {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
       <span className="inline-flex items-center gap-1.5">
-        <i className="size-2.5 rounded-full bg-focus" aria-hidden="true" />
+        <i className="size-2.5 rounded-full bg-[var(--curve)]" aria-hidden="true" />
         {subject}
       </span>
       <span className="inline-flex items-center gap-1.5">
-        <i className="size-2 rounded-full bg-muted opacity-55" aria-hidden="true" />
+        <i className="h-2 w-4 rounded-t-full bg-[var(--curve)] opacity-55" aria-hidden="true" />
         {others}
       </span>
       <span className="inline-flex items-center gap-1.5">
         <i className="h-3 w-0.5 rounded-full bg-muted" aria-hidden="true" />
-        Average
+        {midpoint}
       </span>
       <span>Right is better</span>
       {children}

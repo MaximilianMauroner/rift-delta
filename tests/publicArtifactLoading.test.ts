@@ -1,3 +1,4 @@
+import { artifactReferences } from '../src/domains/rankings/internal/published/logicalReferences.mjs'
 import { join } from 'node:path'
 import { referencePublicDataDir } from '../scripts/reference-public-data.mjs'
 import { PUBLIC_ARTIFACT_SCHEMA_VERSION } from '../src/domains/rankings/internal/published/schema.ts'
@@ -585,7 +586,7 @@ async function generationFixture(): Promise<GenerationFixture> {
   const rootEntry = entry(rootPath, generationId, rootIdentity)
   const shardEntry = entry(shardPath, generationId, shardIdentity)
   const artifacts = Object.fromEntries(
-    manifestUrls(legacyManifest).map((logicalPath, index) => [
+    [rootPath, ...artifactReferences(legacyManifest)].map((logicalPath, index) => [
       logicalPath,
       entry(logicalPath, generationId, { sha256: 'f'.repeat(64), bytes: index }),
     ]),
@@ -611,20 +612,6 @@ async function generationFixture(): Promise<GenerationFixture> {
     artifacts,
   })
   return { generation, legacyManifest, legacyShard, rootSemantic, shardSemantic, rootEntry, shardEntry }
-}
-
-function manifestUrls(manifest: PublicRankingManifest) {
-  const values = [
-    '/data/ranking-summary.json',
-    manifest.playerDirectoryUrl,
-    manifest.teamDirectoryUrl,
-    manifest.teamHistoryIndexUrl,
-    manifest.regionHistoryUrl,
-    manifest.tournamentMovementIndexUrl,
-    manifest.matchHistoryIndexUrl,
-    ...Object.values(manifest.snapshotIndex).map((entry) => entry.url),
-  ].filter((value): value is string => Boolean(value))
-  return [...new Set(values.map((value) => new URL(value, 'https://fixture.invalid').pathname))]
 }
 
 function entry(

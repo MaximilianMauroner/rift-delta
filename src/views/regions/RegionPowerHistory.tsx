@@ -13,7 +13,9 @@ export function RegionPowerHistory({
   state,
   lines,
   standings,
+  from,
 }: {
+  from?: string
   state: RegionHistoryScopeState
   lines: RegionPowerHistoryLine[]
   standings: Pick<PublicTeamStanding, 'team' | 'code'>[]
@@ -25,9 +27,9 @@ export function RegionPowerHistory({
       id: region,
       label: region,
       color: lines[index].color,
-      points: points.map((point) => ({ t: Date.parse(point.date), y: point.meanTop3, detail: point.teams })),
+      points: points.filter(point => !from || point.date >= from).map((point) => ({ t: Date.parse(point.date), y: point.meanTop3, detail: point.teams })),
     }] : [])
-  }, [history, lines])
+  }, [from, history, lines])
   const codes = useMemo(() => new Map(standings.flatMap((team) => team.code ? [[team.team, team.code] as const] : [])), [standings])
 
   if (state.status === 'missing' || state.status === 'error') return <p className="px-4 py-3 text-sm text-muted">{state.message}</p>
@@ -48,8 +50,7 @@ export function RegionPowerHistory({
         />
       ) : null}
       <p className="px-4 pb-1 text-xs text-muted min-[1000px]:pt-3 min-[1000px]:pl-0 min-[1000px]:leading-relaxed">
-        The field uses teams eligible at the selected snapshot, not eligibility on each past date. Days without updates keep the last published value.
-        Region power in the table also includes current context adjustments, so the end of a line can differ from it.
+        Current teams, not eligibility on each past date. Days without updates keep the last published value.
         {withoutHistory.length > 0 ? ` No rated history in this scope for ${withoutHistory.join(', ')}.` : null}
       </p>
     </div>

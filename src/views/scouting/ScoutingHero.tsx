@@ -6,7 +6,7 @@ import { SCOUTING_RULES, STALE_DAYS, staleDays, type Measure, type PlayerReport,
 import type { Role } from '../../domains/rankings/types'
 import { fullDate, gameCount, percent, poolSegments, readingSentence, signed, winLoss } from './presentation'
 
-function PoolStrip({ player }: { player: PlayerReport }) {
+export function PoolStrip({ player }: { player: PlayerReport }) {
   const segments = poolSegments(player)
   if (!segments.length) return null
   const summary = segments.map(segment => `${segment.name} ${segment.games}`).join(', ')
@@ -36,10 +36,9 @@ export function ScoutingHero({ player, roles, through, measures }: { player: Pla
         <h1 id="sc-player-name">{player.name}</h1>
         <p className="sc-chips"><Badge>{player.role}</Badge><span>{player.team}</span></p>
       </div>
-      <p className="sc-reading">{readingSentence(player, roles)}</p>
+      <details className="sc-reading"><summary>Recent form</summary>{readingSentence(player, roles)}</details>
     </div>
     {stale > STALE_DAYS ? <p className="sc-alert" role="status"><b>Last game {fullDate(player.last)}.</b> {stale} days before the newest record, so recent numbers may be old.</p> : null}
-    <PoolStrip player={player} />
     <dl className="sc-ribbon">
       <div><dt>Win rate</dt><dd className="sc-fig">{percent(player.wins / player.games)}</dd><small>{gameCount(player.games)}</small></div>
       <div><dt>Lane lead at 15</dt>

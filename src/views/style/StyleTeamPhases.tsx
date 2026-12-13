@@ -5,7 +5,7 @@ import { formatStyleValue } from './presentation'
 
 export function StyleTeamPhases({ teams, measures }: { teams: TeamStyleRow[]; measures: StyleMeasure[][] }) {
   return <Panel>
-    <PanelHeader title="By game phase" description="Measured early gold and recorded results by game length." />
+    <PanelHeader title="By game phase" />
     <div className="style-phase-grid">
       <section className="style-phase"><h3>First 15 minutes</h3><Badge>Gold lead at 15</Badge>
         {teams.map((team, i) => {
@@ -16,7 +16,6 @@ export function StyleTeamPhases({ teams, measures }: { teams: TeamStyleRow[]; me
         })}
       </section>
       <section className="style-phase"><h3>After 15 minutes</h3><Badge variant="warning">Not in these records</Badge>
-        <p>Kills and objectives are whole-game totals. There are no later gold timelines or objective times to split them by phase.</p>
       </section>
       <section className="style-phase style-phase-wide"><h3>Results by game length</h3>
         {teams.map(team => <div key={team.id} className="style-duration-team"><h4>{team.name}</h4>
@@ -27,7 +26,6 @@ export function StyleTeamPhases({ teams, measures }: { teams: TeamStyleRow[]; me
               <span>{result ? `${result[0]} won, ${result[1] - result[0]} lost, ${Math.round(100 * result[0] / result[1])}%` : 'No games'} {result && result[1] < 10 ? <Badge variant="warning">Small sample</Badge> : null}</span></div>
           })}
         </div>)}
-        <p className="style-muted">These are results in games that ended in each length band. Wins in long games do not prove late-game strength. Game length depends on both teams.</p>
       </section>
     </div>
   </Panel>

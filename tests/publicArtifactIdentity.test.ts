@@ -306,7 +306,7 @@ test('generation manifest load rejects external required references before lazy 
   const external = 'https://cdn.example.org/mirror/artifact.json'
   const requiredFields = [
     'playerDirectoryUrl', 'teamDirectoryUrl', 'teamHistoryIndexUrl', 'regionHistoryUrl',
-    'tournamentMovementIndexUrl', 'matchHistoryIndexUrl',
+    'tournamentMovementIndexUrl', 'matchHistoryIndexUrl', 'scoutingIndexUrl', 'tournamentReportIndexUrl',
   ] as const
   const cases: Array<[string, (manifest: PublicRankingManifest) => void]> = requiredFields.map((field) => [
     field, (manifest) => { manifest[field] = external },
@@ -374,7 +374,8 @@ async function completeGenerationFixture() {
   const artifacts: Record<string, PublicGenerationArtifactEntry> = {}
   const semanticByObjectUrl = new Map<string, PublicSemanticArtifact>()
   const logicalUrls = [
-    ...rootLogicalUrls(root),
+    '/data/ranking-summary.json',
+    ...artifactReferences(root),
     ...Object.values(teamIndex.scopeIndex).map((entry) => entry.url),
     ...tournamentIndex.tournaments.map((entry) => entry.url),
     ...Object.values(matchIndex.scopeIndex).map((entry) => entry.url),
@@ -408,20 +409,6 @@ async function completeGenerationFixture() {
     artifacts,
   })
   return { generation, semanticByObjectUrl }
-}
-
-function rootLogicalUrls(manifest: PublicRankingManifest) {
-  return [
-    '/data/ranking-summary.json',
-    manifest.fullSnapshotUrl,
-    manifest.playerDirectoryUrl,
-    manifest.teamDirectoryUrl,
-    manifest.teamHistoryIndexUrl,
-    manifest.regionHistoryUrl,
-    manifest.tournamentMovementIndexUrl,
-    manifest.matchHistoryIndexUrl,
-    ...Object.values(manifest.snapshotIndex).map((entry) => entry.url),
-  ].filter((value): value is string => Boolean(value))
 }
 
 async function readPublicArtifact(url: string) {

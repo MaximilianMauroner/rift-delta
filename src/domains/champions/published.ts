@@ -327,12 +327,20 @@ export interface PublishedPoolCoverage {
   byRole: Array<{ role: Role; minDataWeight: number; worstFalseCoverRate: number }>
 }
 
+export interface PublishedBlindPickMatchups {
+  typical: number
+  tough: number
+  hardestId: number
+}
+
 /**
  * Blind-pick risk: the shrunken SD of true lane-matchup associations over the lane opponents this
  * champion faced (the faced mix; counter-picks count at their observed rate). The meta-mix value
  * weighs the same opponents by their pick count.
  */
 export interface PublishedBlindPickSummary {
+  /** Same-role rates over all included games and the toughest quarter. Absent on older indexes. */
+  matchups?: PublishedBlindPickMatchups
   estimand: 'lane-matchup-spread'
   weighting: 'faced'
   /**
@@ -497,6 +505,30 @@ export interface PublishedChampionDetail {
   scope: Scope
   minCellGames: number
   roles: PublishedChampionRoleDetail[]
+}
+
+type Matchup = Pick<PublishedSupportedCell, 'otherRole' | 'otherChampionId' | 'distinctGames' | 'expectedProbability' | 'shrunkAssociation'>
+
+export function blindPickEstimate(row: PublishedTierRow, enemies: readonly Matchup[]): PublishedBlindPickMatchups | undefined {
+  if (!row.supported || row.blindPick.status !== 'estimated') return
+  const matchups = enemies.filter(cell => cell.otherRole === row.role)
+    .map(cell => ({ id: cell.otherChampionId, games: cell.distinctGames, rate: cell.expectedProbability + cell.shrunkAssociation }))
+    .sort((a, b) => a.rate - b.rate || b.games - a.games)
+  const games = matchups.reduce((sum, cell) => sum + cell.games, 0)
+  if (!games || games !== row.blindPick.includedGames || matchups.length !== row.blindPick.opponents) return
+
+  // Count only the fraction of the last matchup needed to fill the bottom quarter.
+  let remaining = games / 4
+  let wins = 0
+  for (const cell of matchups) {
+    const weight = Math.min(remaining, cell.games)
+    wins += weight * cell.rate
+    remaining -= weight
+    if (remaining <= 0) break
+  }
+  const tough = wins / (games / 4)
+  const typical = matchups.reduce((sum, cell) => sum + cell.games * cell.rate, 0) / games
+  return { typical, tough, hardestId: matchups[0].id }
 }
 
 export function isRole(value: unknown): value is Role {

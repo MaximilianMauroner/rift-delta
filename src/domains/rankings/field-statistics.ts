@@ -90,6 +90,7 @@ export function fieldPosition(
 }
 
 export const PLAYER_FIELD_MIN_GAMES = 10
+export const ROLE_LEADER_MIN_GAMES = 20
 
 export type PlayerRoleProfile = {
   player: CompactPlayer
@@ -97,17 +98,17 @@ export type PlayerRoleProfile = {
   positions: Array<FieldPosition & { metric: PlayerPerformanceMetric }>
 }
 
-/** Places a player's raw stat averages among same-role players of the same league in one scope. */
+/** Places a player's raw stat averages against the selected role leaderboard. */
 export function playerRoleProfile(
   players: readonly CompactPlayer[],
   playerId: string,
+  league: string | null = null,
 ): PlayerRoleProfile | null {
   const player = players.find((entry) => entry.id === playerId)
   if (!player) return null
-  const league = player.league ?? null
   const field = players.filter(
     (entry) =>
-      entry.role === player.role && (league === null || entry.league === league),
+      entry.role === player.role && (league === null || (entry.league ?? entry.region ?? 'Unknown league') === league),
   )
   return {
     player,
@@ -120,7 +121,7 @@ export function playerRoleProfile(
           return { id: entry.id, value: observed?.value ?? null, n: observed?.games ?? 0 }
         }),
         player.id,
-        PLAYER_FIELD_MIN_GAMES,
+        ROLE_LEADER_MIN_GAMES,
         playerPerformanceMetrics[metric].better,
       ),
     })),

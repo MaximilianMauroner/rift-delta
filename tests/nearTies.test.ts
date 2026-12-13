@@ -32,7 +32,7 @@ test('headline calls a coin-flip lead close to level', () => {
 
 test('headline states a clear lead as a Power gap and game edge', () => {
   const headline = boardHeadline([standing('Alpha', 2400), standing('Beta', 2200)], model)
-  assert.match(headline ?? '', /^Alpha lead Beta by 200 Power, a \d\d% game edge\.$/)
+  assert.match(headline ?? '', /^Alpha lead Beta by 200 Power with a \d\d% chance to win a game against them\.$/)
 })
 
 test('headline handles scopes with one or no ranked team', () => {
@@ -43,7 +43,7 @@ test('headline handles scopes with one or no ranked team', () => {
 test('a filtered board names its filter and leads with the filtered leader', () => {
   const scope = headlineScope({ region: 'LEC', tier: 'All', search: '' })
   const headline = boardHeadline([standing('G2 Esports', 2070), standing('Karmine Corp', 1917)], model, scope)
-  assert.match(headline ?? '', /^LEC: G2 Esports lead Karmine Corp by 153 Power, a \d\d% game edge\.$/)
+  assert.match(headline ?? '', /^LEC: G2 Esports lead Karmine Corp by 153 Power with a \d\d% chance to win a game against them\.$/)
   assert.equal(boardHeadline([standing('Movistar KOI', 1797)], model, scope), 'LEC: Movistar KOI is the only ranked team.')
   assert.equal(boardHeadline([], model, scope), undefined)
 })

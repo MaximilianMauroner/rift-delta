@@ -79,11 +79,11 @@ export function Segmented<T extends string>({
       role="group"
       aria-label={ariaLabel}
       className={cn(
-        'inline-flex h-[var(--control-h)] max-w-full items-stretch overflow-hidden bg-surface max-sm:w-full',
+        'inline-flex h-[var(--control-h)] max-w-full items-stretch gap-0.5 rounded-[14px] bg-raised p-1 max-sm:w-full',
         className,
       )}
     >
-      {options.map((option, index) => (
+      {options.map((option) => (
         <Button
           type="button"
           key={option.value}
@@ -96,9 +96,8 @@ export function Segmented<T extends string>({
           onPointerEnter={onIntent ? () => onIntent(option.value) : undefined}
           onFocus={onIntent ? () => onIntent(option.value) : undefined}
           className={cn(
-            'h-auto min-h-0 flex-1 gap-1.5 rounded-none border-0 px-3.5 text-sm whitespace-nowrap max-sm:min-w-0 max-sm:px-2',
+            'h-auto min-h-0 flex-1 gap-1.5 rounded-[11px] border-0 px-3.5 focus-visible:-outline-offset-2 text-sm whitespace-nowrap max-sm:min-w-0 max-sm:px-2',
             'disabled:opacity-60',
-            index === 0 && 'border-l-0',
           )}
         >
           {option.label}
@@ -178,7 +177,7 @@ export function SortHeader({
         variant="ghost"
         size="sm"
         className={cn(
-          'min-h-10 w-full cursor-pointer justify-start gap-1 border-0 bg-transparent px-3.5 py-3 text-xs font-[number:600] text-[inherit] hover:bg-transparent hover:text-text focus-visible:rounded-none focus-visible:text-text focus-visible:outline-2 focus-visible:-outline-offset-3 focus-visible:outline-focus max-sm:px-1 max-sm:leading-[1.15] max-sm:whitespace-normal',
+          'min-h-10 w-full cursor-pointer justify-start gap-1 border-0 bg-transparent px-3.5 py-3 text-xs font-[number:600] text-[inherit] hover:bg-transparent hover:text-text focus-visible:rounded-none focus-visible:text-text focus-visible:outline-1 focus-visible:-outline-offset-3 focus-visible:outline-focus max-sm:px-1 max-sm:leading-[1.15] max-sm:whitespace-normal',
           align === 'right' && 'justify-end',
           align === 'center' && 'justify-center',
         )}

@@ -1,15 +1,16 @@
-import { AlertTriangle, ChartSpline, UsersRound } from 'lucide-react'
-import { useMemo, useState } from 'react'
-import { Area, CartesianGrid, ComposedChart, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { DataState, Segmented } from '../../components/ui'
-import { Badge } from '../../components/ui/badge'
-import { Input } from '../../components/ui/input'
-import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
+import { AlertTriangle, ChevronRight, ChartSpline, UsersRound } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
+import { DataState } from '../../components/ui'
+import { Badge } from '../../components/ui/badge'
+import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
+import { championsHref } from '../../browser/champions/navigation'
+import { MiniCurve, Portrait, ScalingComparison } from './ScalingComparison'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { GAME_ROLES, ROLE_LABELS, type ChampionScaling, type ChampionScalingEntry, type GameRole } from '../../domains/game-state/artifacts'
 import { ChartTooltip, LegendKey, TableView } from './chartParts'
-import { championLabel, count, decimal, interval, niceTicks, percent, points, VIZ } from './format'
+import { championLabel, count, decimal, interval, percent, points, VIZ } from './format'
 
 export type RoleFilter = GameRole | 'ALL'
 type SortKey = 'games' | 'later' | 'earlier'
@@ -19,102 +20,151 @@ const shrunk = (entry: ChampionScalingEntry) => entry.shapeShrunk ?? 0
 /** Ranked sorts list only entries with enough games and players; the others stay under "Most games". */
 const SORTS: Record<SortKey, { label: string; ranked: boolean; compare: (left: ChampionScalingEntry, right: ChampionScalingEntry) => number }> = {
   games: { label: 'Most games', ranked: false, compare: (left, right) => right.matches - left.matches },
-  later: { label: 'Rises most (shrunk)', ranked: true, compare: (left, right) => shrunk(right) - shrunk(left) },
-  earlier: { label: 'Falls most (shrunk)', ranked: true, compare: (left, right) => shrunk(left) - shrunk(right) },
+  later: { label: 'Biggest gain', ranked: true, compare: (left, right) => shrunk(right) - shrunk(left) },
+  earlier: { label: 'Biggest drop', ranked: true, compare: (left, right) => shrunk(left) - shrunk(right) },
 }
 
 const entryKey = (entry: ChampionScalingEntry) => `${entry.championId}:${entry.role}`
 
-export function ChampionScalingPanel({ scaling, role, onRoleChange }: { scaling: ChampionScaling; role: RoleFilter; onRoleChange: (role: RoleFilter) => void }) {
+const ROLE_PATHS: Record<GameRole, string> = {
+  TOP: 'M4 20V4h16l-4 4H8v8zM14 14h6v6h-6z',
+  MIDDLE: 'M3 17 17 3h4v4L7 21H3zM4 10V4h6M14 20h6v-6',
+  BOTTOM: 'M4 20h16V4l-4 4v8H8zM4 4h6v6H4z',
+  UTILITY: 'M2 6h7l3 4 3-4h7l-4 5h-3l1 5-4 5-4-5 1-5H6zM12 3v2',
+  JUNGLE: 'M12 21C9 10 5 7 3 6l3 10zM12 21c-1-8 0-15 3-19l1 9 5-5-3 10z',
+}
+
+interface ChampionProps {
+  scaling: ChampionScaling
+  role: RoleFilter
+  onRoleChange: (role: RoleFilter) => void
+  minute?: number
+  onMinute?: (minute: number) => void
+}
+
+export function ChampionScalingPanel({ scaling, role, onRoleChange, minute = 30, onMinute = () => {} }: ChampionProps) {
   const [query, setQuery] = useState('')
-  const [sort, setSort] = useState<SortKey>('games')
-  const entries = useMemo(() => scaling.entries.map((entry) => ({ ...entry, championName: championLabel(entry.championName) })), [scaling.entries])
-  const mostPlayed = useMemo(() => [...entries].sort(SORTS.games.compare)[0], [entries])
-  const [selectedKey, setSelectedKey] = useState(() => (mostPlayed ? entryKey(mostPlayed) : ''))
+  const [sort, setSort] = useState<SortKey>(() => queryEnum('sort', ['later', 'earlier', 'games'] as const, scaling.entries.some(entry => entry.ranked) ? 'later' : 'games'))
+  const entries = useMemo(() => scaling.entries.map(entry => ({ ...entry, championName: championLabel(entry.championName) }))
+    .sort((a, b) => a.championName.localeCompare(b.championName)), [scaling.entries])
+  const [selection, setPair] = useState<ChampionScalingEntry[] | undefined>(() => {
+    const keys = queryParam('pair')?.split(',')
+    if (!keys || keys.length !== 2 || keys[0] === keys[1]) return
+    const saved = keys.flatMap(key => entries.filter(entry => entryKey(entry) === key))
+    return saved.length === 2 ? saved : undefined
+  })
+  useQuerySync('scaling', {
+    sort: sort === 'later' ? '' : sort,
+    pair: selection?.map(entryKey).join(','),
+  })
+  const [held, setHeld] = useState(0)
+  const chart = useRef<HTMLDivElement>(null)
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase()
     return entries
-      .filter((entry) => (role === 'ALL' || entry.role === role) && (!needle || entry.championName.toLowerCase().includes(needle)))
-      .filter((entry) => !SORTS[sort].ranked || entry.ranked)
+      .filter(entry => (role === 'ALL' || entry.role === role) && entry.championName.toLowerCase().includes(needle))
+      .filter(entry => !SORTS[sort].ranked || entry.ranked)
       .sort(SORTS[sort].compare)
   }, [entries, role, query, sort])
-  const selected = entries.find((entry) => entryKey(entry) === selectedKey) ?? visible[0]
+  const pair = selection ?? visible.slice(0, 2)
+  const { shapeFrom, shapeTo } = scaling.method
+  const firstMinute = scaling.overallRunning[0]?.minute ?? 2
+
+  function pick(slot: number, entry: ChampionScalingEntry) {
+    setPair(pair.map((current, i) => i === slot ? entry : current === entry ? pair[slot] : current))
+  }
 
   return (
-    <Panel aria-labelledby="scaling-champions-title">
-      <PanelHeader
-        titleId="scaling-champions-title"
-        title="Champion scaling"
-        description={`Win probability for a champion's team when the state model gives the game 50%, minute by minute. Above 50% means teams with this champion win more often than the state model predicts at that minute. ${scaling.method.evenState}`}
-        actions={<Badge variant="secondary">Observed association</Badge>}
-      />
-      <PanelBody className="scaling-champion-grid">
-        <div className="scaling-champion-picker">
-          <Segmented value={role} options={ROLE_OPTIONS} onChange={onRoleChange} ariaLabel="Role" className="w-full" />
-          <div className="scaling-picker-row">
-            <Input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a champion" aria-label="Find a champion" />
-            <Select value={sort} onChange={(event) => setSort(event.target.value as SortKey)} aria-label="Sort champions">
+    <div>
+      <div className="scale-layout scale-discovery">
+        <section className="scale-explorer">
+          <div className="scale-heading">
+            <h2>Scaling by role</h2>
+            {pair.length > 1 && <Select aria-label="Keep one champion" value={held} onChange={event => setHeld(Number(event.target.value))}>
+              {pair.map((entry, i) => <option key={entryKey(entry)} value={i}>Keep {entry.championName}{pair[0].championId === pair[1].championId ? ' · ' + ROLE_LABELS[entry.role] : ''}</option>)}
+            </Select>}
+          </div>
+          <div className="scale-options scale-roles" role="group" aria-label="Role">
+            {ROLE_OPTIONS.map(({ value, label }) => (
+              <button type="button" key={value} aria-pressed={role === value} onClick={() => { onRoleChange(value); setPair(undefined); setHeld(0); setQuery('') }}>
+                {value !== 'ALL' && <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d={ROLE_PATHS[value]} /></svg>}
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="scale-filters">
+            <input type="search" value={query} onChange={event => { setPair(pair.length ? pair : undefined); setQuery(event.target.value) }} placeholder="Find a champion" aria-label="Filter champions" />
+            <Select value={sort} onChange={event => { setSort(event.target.value as SortKey); setPair(undefined); setHeld(0) }} aria-label="Sort champions">
               {Object.entries(SORTS).map(([key, option]) => <option key={key} value={key}>{option.label}</option>)}
             </Select>
           </div>
-          <p className="scaling-list-head" aria-hidden="true"><span>Champion</span><span>Games</span><span>{scaling.method.shapeFrom}→{scaling.method.shapeTo} min</span></p>
-          <ul className="scaling-champion-list" aria-label="Champions">
-            {visible.map((entry) => (
-              <li key={entryKey(entry)}>
-                <button type="button" aria-pressed={selected ? entryKey(entry) === entryKey(selected) : false} onClick={() => setSelectedKey(entryKey(entry))}>
-                  <span className="scaling-champion-name">
-                    {entry.championName}
-                    {role === 'ALL' ? <span className="text-muted"> {ROLE_LABELS[entry.role]}</span> : null}
+          <div className="scale-row scale-labels" aria-hidden="true"><span>Champion</span><span>Curve</span><span>{shapeFrom}′</span><span>{shapeTo}′</span><span>{sort === 'games' ? 'Gain' : 'Adj. gain'}</span></div>
+          <div key={role + sort + query} className="scale-roster" role="group" aria-label="Champions">
+            {visible.map(entry => {
+              const slot = pair.indexOf(entry)
+              const gain = sort === 'games' ? entry.shape : entry.shapeShrunk
+              const probability = (minute: number) => {
+                const sample = entry.curve.find(p => p.minute === minute)
+                return sample ? percent(sample.p) : '—'
+              }
+              return (
+                <button key={entryKey(entry)} type="button" className="scale-row" data-slot={slot} aria-pressed={slot >= 0}
+                  disabled={pair[held] === entry && pair.length > 1} onClick={() => {
+                    if (pair.length < 2) setPair(pair[0] === entry ? [entry] : [pair[0], entry])
+                    else pick(1 - held, entry)
+                    chart.current?.scrollIntoView({ block: 'nearest' })
+                  }}>
+                  <span className="scale-identity"><Portrait entry={entry} patch={scaling.patch} />
+                    <span><b>{entry.championName}</b><small>{role === 'ALL' && ROLE_LABELS[entry.role] + ' · '}{count(entry.matches)}
+                      {(entry.lowSample || entry.fewPlayers) && <AlertTriangle size={12} aria-label={entry.fewPlayers ? 'Few players' : 'Low sample'} />}</small></span>
                   </span>
-                  <span className={entry.lowSample || entry.fewPlayers ? 'scaling-count-low tabular-nums' : 'tabular-nums text-muted'}>
-                    {entry.lowSample || entry.fewPlayers ? <><AlertTriangle size={12} aria-hidden="true" /><span className="sr-only">{entry.lowSample ? 'Low sample, ' : 'Few players, '}</span></> : null}
-                    {count(entry.matches)}
-                  </span>
-                  <span className="scaling-list-shape tabular-nums" data-clear={shapeVerdict(entry).clear}>{entry.shapeShrunk === null ? '—' : points(entry.shapeShrunk)}</span>
+                  <MiniCurve entry={entry} first={firstMinute} />
+                  <span><span className="sr-only">{shapeFrom} min </span>{probability(shapeFrom)}</span>
+                  <span><span className="sr-only">{shapeTo} min </span>{probability(shapeTo)}</span>
+                  <strong data-clear={shapeVerdict(entry).clear}><span className="sr-only">Change </span>{gain === null ? '—' : points(gain).replace(' pp', '')}</strong>
                 </button>
-              </li>
-            ))}
-          </ul>
-          {visible.length === 0 ? <p className="scaling-note">No published champion matches this filter.</p> : null}
-          {SORTS[sort].ranked ? (
-            <p className="scaling-note">
-              Sorted by the shrunk {scaling.method.shapeFrom}→{scaling.method.shapeTo} change, which pulls noisy values toward each champion's no-scaling reference. Champions under {count(scaling.method.lowSampleBelow)} games or {scaling.method.minimumEffectivePlayers} effective players are left out. That player count covers all of a champion's games; the games that reach minute {scaling.method.shapeTo} can come from fewer players.
-            </p>
-          ) : null}
+              )
+            })}
+            {!visible.length && <p className="scaling-note">No published champion matches this filter.</p>}
+          </div>
+          <p className="scale-hint">Gain · {shapeFrom}–{shapeTo} min</p>
+        </section>
+        <div ref={chart}>
+          {pair.length ? <ScalingComparison first={firstMinute} pair={pair} entries={entries} patch={scaling.patch} reference={shapeFrom}
+            minute={minute} onMinute={onMinute} onPick={(slot, entry) => {
+              pick(slot, entry)
+              onRoleChange(entry.role)
+              setQuery('')
+            }} /> : <DataState icon={<ChartSpline aria-hidden="true" />} title="No scaling estimates">Try another role or choose Most games to include smaller samples.</DataState>}
         </div>
-        {selected ? <ChampionDetail entry={selected} scaling={scaling} /> : (
-          <DataState icon={<ChartSpline size={26} aria-hidden="true" />} title="No champion selected">Pick a champion from the list to see its curve.</DataState>
-        )}
-      </PanelBody>
-      <PanelFooter className="scaling-footnotes">
-        <p>
-          Method: {scaling.method.model}. Intervals: {scaling.method.interval}. Ranking: {scaling.method.ranking}. Champions with fewer than {scaling.method.minimumMatches} games in a role are not shown ({count(scaling.suppressed)} champion–role pairs). Minutes with fewer than {scaling.method.minimumRunning} games still running are cut, and the {scaling.method.shapeFrom}→{scaling.method.shapeTo} change is left empty when either end is cut.
-        </p>
-        <p>{scaling.method.horizonNote} For a champion that does not scale, expect about {decimal(scaling.method.horizonNullSlope, 2)} × (win rate − 50%).</p>
-        <p>{scaling.method.colliderNote}</p>
-        <p>Shrinkage: {scaling.method.shrinkage} Multiple comparisons: {scaling.method.multipleComparisons}</p>
-        <p>
-          Check on simulated champions with flat curves ({scaling.method.flatCurveGate.passed ? 'passed' : 'failed, so no change is published'}): {scaling.method.flatCurveGate.cells.map((cell) => `${count(cell.matches)} games at ${percent(cell.winRate, 0)}: mean ${points(cell.meanShape, 2)}, coverage ${percent(cell.coverage, 0)}`).join('; ')}.
-        </p>
-      </PanelFooter>
-    </Panel>
+      </div>
+      <div className="scale-links"><span>Observed association</span>
+        {pair.map(entry => <a key={entryKey(entry)} href={championsHref({ role: entry.role, championId: entry.championId })}>{entry.championName} stats <ChevronRight size={14} /></a>)}
+      </div>
+      {pair.map(entry => (
+        <details key={entryKey(entry)} className="scale-more">
+          <summary>{entry.championName} · {ROLE_LABELS[entry.role]} · Estimates and samples</summary>
+          <ChampionDetail entry={entry} scaling={scaling} />
+        </details>
+      ))}
+    </div>
   )
 }
 
 function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scaling: ChampionScaling }) {
   const label = `${entry.championName} ${ROLE_LABELS[entry.role]}`
-  const verdict = shapeVerdict(entry, scaling)
+  const verdict = shapeVerdict(entry)
   return (
     <section className="scaling-champion-detail" aria-label={label}>
       <header className="scaling-detail-head">
         <h3>{entry.championName} <span className="text-muted">{ROLE_LABELS[entry.role]}</span></h3>
         {entry.lowSample ? <Badge variant="warning">Low sample</Badge> : null}
         {entry.fewPlayers ? <Badge variant="warning">Few players</Badge> : null}
-        <p className="scaling-verdict" data-clear={verdict.clear}><b>{verdict.lead}</b> {verdict.detail}</p>
+        <p className="scaling-verdict" data-clear={verdict.clear}><b>{verdict.lead}</b> · {verdict.detail}</p>
       </header>
       {entry.fewPlayers ? (
         <DataState icon={<UsersRound size={26} aria-hidden="true" />} title="No curve for this champion">
-          Its {count(entry.matches)} games come from {count(entry.players)} players, and the top player has {percent(entry.topPlayerShare, 0)} of them. That is {decimal(entry.effectivePlayers, 0)} effective players. Under {scaling.method.minimumEffectivePlayers} effective players, a curve would show how these players do, not how the champion scales, so the page draws no curve, band or change.
+          {decimal(entry.effectivePlayers, 0)} effective players · {scaling.method.minimumEffectivePlayers} required
         </DataState>
       ) : <ChampionCurves entry={entry} scaling={scaling} label={label} />}
       <dl className="scaling-facts">
@@ -126,7 +176,6 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
         <div><dt>No-scaling reference</dt><dd className="tabular-nums">{points(entry.shapeReference)}</dd></div>
         {entry.qValue === null ? null : <div><dt>Against the reference, FDR q</dt><dd className="tabular-nums">{decimal(entry.qValue, 3)}</dd></div>}
       </dl>
-      <p className="scaling-note">{scaling.method.colliderNote}</p>
     </section>
   )
 }
@@ -135,46 +184,12 @@ function ChampionCurves({ entry, scaling, label }: { entry: ChampionScalingEntry
   const overall = new Map(scaling.overallRunning.map((row) => [row.minute, row.share]))
   const data = entry.curve.map((point) => ({
     ...point,
-    band: [point.low, point.high],
-    // The band takes a side's colour only where the whole interval clears 50%.
-    above: point.low > 0.5 ? [point.low, point.high] : null,
-    below: point.high < 0.5 ? [point.low, point.high] : null,
     share: point.running / entry.matches,
     overall: overall.get(point.minute) ?? null,
   }))
-  const lows = data.map((point) => point.low)
-  const highs = data.map((point) => point.high)
-  const span = Math.max(0.04, 0.5 - Math.min(...lows), Math.max(...highs) - 0.5)
-  const ticks = niceTicks(Math.max(0, 0.5 - span), Math.min(1, 0.5 + span), 4)
-  const domain: [number, number] = [ticks[0] ?? 0, ticks.at(-1) ?? 1]
   const minutes: [number, number] = [data[0]?.minute ?? 2, data.at(-1)?.minute ?? 40]
   return (
     <>
-      <figure className="scaling-figure">
-        <figcaption><span className="scaling-figure-title">Win probability at an even (50%) game state</span></figcaption>
-        <div className="scaling-chart" role="img" aria-label={`${label}: win probability at an even (50%) game state from minute ${minutes[0]} to ${minutes[1]}`}>
-          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-            <ComposedChart data={data} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
-              <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} vertical={false} />
-              <XAxis dataKey="minute" type="number" domain={minutes} ticks={minuteTicks(minutes)} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12 }} />
-              <YAxis domain={domain} ticks={ticks} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={44} tick={{ fill: 'var(--muted)', fontSize: 12 }} />
-              <ReferenceLine y={0.5} stroke="var(--muted)" strokeOpacity={0.7} />
-              <Tooltip cursor={{ stroke: 'var(--muted)', strokeOpacity: 0.5 }} content={({ payload }) => {
-                const point = payload?.[0]?.payload as (typeof data)[number] | undefined
-                return point ? <ChartTooltip title={`Minute ${point.minute}`} rows={[
-                  { label: 'Win probability at a 50% state', value: percent(point.p), color: VIZ.primary },
-                  { label: '95% pointwise interval', value: `${percent(point.low)}–${percent(point.high)}` },
-                  { label: 'Games still running', value: count(point.running) },
-                ]} /> : null
-              }} />
-              <Area dataKey="band" stroke="none" fill={VIZ.primary} fillOpacity={0.14} isAnimationActive={false} activeDot={false} />
-              <Area dataKey="above" stroke="none" fill="var(--own)" fillOpacity={0.4} isAnimationActive={false} activeDot={false} />
-              <Area dataKey="below" stroke="none" fill="var(--other)" fillOpacity={0.4} isAnimationActive={false} activeDot={false} />
-              <Line dataKey="p" stroke={VIZ.primary} strokeWidth={2} dot={false} isAnimationActive={false} activeDot={{ r: 4, stroke: 'var(--surface)', strokeWidth: 2 }} />
-            </ComposedChart>
-          </ResponsiveContainer>
-        </div>
-      </figure>
       <figure className="scaling-figure">
         <figcaption>
           <span className="scaling-figure-title">Share of games still running</span>
@@ -201,7 +216,6 @@ function ChampionCurves({ entry, scaling, label }: { entry: ChampionScalingEntry
             </LineChart>
           </ResponsiveContainer>
         </div>
-        <p className="scaling-note">{scaling.method.survivorshipNote} Late points describe the games that got there, so read them with this curve.</p>
       </figure>
       <TableView summary={`${entry.championName} values by minute`}>
         <Table aria-label={`${label} values by minute`}>
@@ -233,26 +247,16 @@ interface ShapeVerdict {
  * Words and colour for the 15→30 change. Both come from one test: Benjamini-Hochberg FDR control of
  * the raw change against the entry's no-scaling reference, over the ranked list.
  */
-function shapeVerdict(entry: ChampionScalingEntry, scaling?: ChampionScaling): ShapeVerdict {
-  const span = scaling ? `${scaling.method.shapeFrom}→${scaling.method.shapeTo} min` : 'mid-to-late'
-  if (entry.fewPlayers) {
-    return { clear: undefined, lead: 'No scaling estimate:', detail: `${decimal(entry.effectivePlayers, 0)} effective players are too few to tell the champion from the people who play it.` }
-  }
+function shapeVerdict(entry: ChampionScalingEntry): ShapeVerdict {
+  if (entry.fewPlayers) return { clear: undefined, lead: 'No scaling estimate', detail: 'Too few players' }
   if (entry.shape === null || entry.shapeShrunk === null || entry.shapeShrunkLow === null || entry.shapeShrunkHigh === null) {
-    return { clear: undefined, lead: 'No scaling estimate:', detail: 'too few games reached one end of the change.' }
+    return { clear: undefined, lead: 'No scaling estimate', detail: 'Too few games at one endpoint' }
   }
-  const change = `the ${span} change is ${points(entry.shape)} against a no-scaling reference of ${points(entry.shapeReference)}; pulled toward the reference, it is ${points(entry.shapeShrunk)} (95% ${interval(entry.shapeShrunkLow, entry.shapeShrunkHigh)})`
-  if (entry.qValue === null) {
-    const games = scaling ? `${count(scaling.method.lowSampleBelow)} games` : 'enough games'
-    return { clear: undefined, lead: 'Not tested:', detail: `${change}. Only entries with ${games} or more are tested against the reference.` }
-  }
-  const test = `after FDR control across the ranked list (q ${decimal(entry.qValue, 3)})`
-  if (!entry.fdrSignificant) {
-    return { clear: undefined, lead: 'Too close to call:', detail: `${change}. The difference from the reference does not hold ${test}.` }
-  }
+  if (entry.qValue === null) return { clear: undefined, lead: 'Not tested', detail: 'Low sample' }
+  const detail = `FDR q ${decimal(entry.qValue, 3)}`
+  if (!entry.fdrSignificant) return { clear: undefined, lead: 'Inconclusive', detail }
   const direction = entry.shape > entry.shapeReference ? 'up' : 'down'
-  const lead = direction === 'up' ? 'Rises more than a non-scaling champion:' : 'Falls more than a non-scaling champion:'
-  return { clear: direction, lead, detail: `${change}. The difference from the reference holds ${test}.` }
+  return { clear: direction, lead: direction === 'up' ? 'Above reference' : 'Below reference', detail }
 }
 
 function minuteTicks([first, last]: [number, number]): number[] {

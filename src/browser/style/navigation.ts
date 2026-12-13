@@ -2,7 +2,7 @@ import {
   PLAYER_METRICS, ROLES, TEAM_METRICS, playerKey,
   type StyleProfileArtifact,
 } from '../../domains/style/profile'
-import { currentHashQuery, profileScope, writeNavigationHash } from '../navigation'
+import { currentAddress, currentQuery, profileScope, routeHref, writeAddress } from '../navigation'
 import { compareCodeUnits } from '../../shared/codeUnitOrder.mjs'
 
 export function profileSelection(artifact: StyleProfileArtifact, query: URLSearchParams) {
@@ -41,14 +41,13 @@ export function canonicalProfileQuery(artifact: StyleProfileArtifact, query: URL
 }
 
 export function changeProfileQuery(params: Record<string, string>, artifact: StyleProfileArtifact) {
-  const next = currentHashQuery()
+  const next = currentQuery()
   for (const [key, value] of Object.entries(params)) {
     if (value) next.set(key, value)
     else next.delete(key)
   }
   const query = canonicalProfileQuery(artifact, next)
-  const hash = `#profiles?${query.toString()}`
-  if (hash === window.location.hash) return
-  writeNavigationHash(hash, 'push')
-  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  const href = routeHref('profiles', query)
+  if (href === currentAddress()) return
+  writeAddress(href, 'navigate')
 }

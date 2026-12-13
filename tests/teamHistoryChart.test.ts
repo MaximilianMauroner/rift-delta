@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chartPointFromHistoryPoint, dailyChartPointsFromHistory, deriveDailyRankSeries, internationalChartEvents, tournamentChartPoints } from '../src/views/rankings/teamHistoryChart.ts'
+import { powerWaveSegments, chartPointFromHistoryPoint, dailyChartPointsFromHistory, deriveDailyRankSeries, internationalChartEvents, tournamentChartPoints } from '../src/views/rankings/teamHistoryChart.ts'
 import { powerTimeline } from '../src/views/rankings/trajectory.ts'
 import type { PublicTournamentMovementIndexEntry } from '../src/domains/rankings/types.ts'
 import { formatChartInfluence, powerChangeFor } from '../src/shared/chartPoints.ts'
@@ -261,4 +261,14 @@ test('event bands cover every played day and only the three Riot internationals'
     ['MSI', '2026-06-20', '2026-07-12'],
     ['Worlds', '2026-10-01', '2026-11-08'],
   ])
+})
+
+test('the row smooths dense Power observations but retains endpoints and both sides of long gaps', () => {
+  const day = 86_400_000
+  const points = Array.from({ length: 60 }, (_, i) => ({ t: (i < 30 ? i : i + 25) * day, y: 1700 + i }))
+  const segments = powerWaveSegments(points)
+  assert.equal(segments.length, 2)
+  assert.deepEqual(segments.map(segment => [segment[0], segment.at(-1)]), [[points[0], points[29]], [points[30], points[59]]])
+  assert.ok(segments.flat().length < 20)
+  for (const point of segments.flat()) assert.equal(point.y, 1700 + point.t / day - (point.t >= 55 * day ? 25 : 0))
 })

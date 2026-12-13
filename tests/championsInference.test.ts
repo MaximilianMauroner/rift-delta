@@ -31,7 +31,7 @@ import {
 import { buildPublishedArtifacts } from '../tools/champions/publish.ts'
 import { durationContrasts, durationVerdicts } from '../src/domains/champions/internal/duration.ts'
 import { benjaminiHochberg, halfPValue, halfTests } from '../src/domains/champions/internal/statistics.ts'
-import type { PublishedTierRow, PublishedValidation } from '../src/domains/champions/published.ts'
+import { blindPickEstimate, type PublishedTierRow, type PublishedValidation } from '../src/domains/champions/published.ts'
 import type { ChampionDataset, ChampionMatch, Participant, Role } from '../src/domains/champions/types.ts'
 import { sortTierRows } from '../src/views/champions/ranking.ts'
 import { tierVerdict } from '../src/views/champions/verdict.ts'
@@ -630,6 +630,11 @@ test('published lane spreads keep per-champion values in every role, and cross-r
   const validation = { spreadSignal } as unknown as PublishedValidation
   const { index, details } = buildPublishedArtifacts({ analysis, champions: {}, caveat: '', samplingFrame: null, minRoleGames: 1, validation, generatedAt: '2026-12-09T00:00:00.000Z' })
 
+  for (const row of index.tierRows) {
+    const lane = details.get(row.championId)!.roles.find(entry => entry.role === row.role)!
+    assert.deepEqual(row.blindPick.matchups, blindPickEstimate(row, lane.enemySupported))
+    assert.equal(Boolean(row.blindPick.matchups), row.supported && row.blindPick.status === 'estimated')
+  }
   const lane = (role: Role) => [...details.values()].flatMap(d => d.roles.filter(r => r.role === role).flatMap(r => r.matchupSpread.filter(s => s.otherRole === role)))
   assert.ok(lane(passing).some(s => s.status === 'estimated' && s.faced !== null))
   assert.ok(lane(failing).some(s => s.status === 'estimated' && s.faced !== null && s.meta !== null), 'a failing role still publishes its per-champion lane spreads')
@@ -644,4 +649,23 @@ test('published lane spreads keep per-champion values in every role, and cross-r
   assert.deepEqual(crossRole(failing), [], 'a failing pair publishes no row against another enemy role')
   assert.ok(crossRole(passing).length > 0 && crossRole(passing).every(s => s.otherRole === crossPassing), 'only the passing cross-role pair keeps its rows')
   assert.ok(crossRole(passing).some(s => s.status === 'estimated' && s.faced !== null))
+})
+
+test('blind picks weight tough lane matchups by games and split the boundary matchup', () => {
+  const row = tierRow(1, .01, .02, 'estimated')
+  row.blindPick.includedGames = 120
+  const cells = [20, 40, 20, 20, 20].map((distinctGames, i) => ({
+    otherRole: 'TOP' as const, otherChampionId: i + 2, distinctGames,
+    expectedProbability: .5, shrunkAssociation: [-.05, -.02, 0, .04, .05][i],
+  }))
+  const estimate = blindPickEstimate(row, [
+    ...cells.reverse(), { ...cells[0], otherRole: 'MIDDLE', shrunkAssociation: -.4 },
+  ])
+  assert.ok(estimate)
+  assert.equal(estimate.hardestId, 2)
+  assert.ok(Math.abs(estimate.tough - (.45 * 20 + .48 * 10) / 30) < 1e-10)
+  assert.ok(Math.abs(estimate.typical - .5) < 1e-10)
+  assert.equal(blindPickEstimate(row, cells.slice(1)), undefined)
+  assert.equal(blindPickEstimate({ ...row, supported: false }, cells), undefined)
+  assert.equal(blindPickEstimate(tierRow(1, null, null, 'unresolved'), cells), undefined)
 })

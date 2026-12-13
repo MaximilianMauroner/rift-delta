@@ -1,3 +1,4 @@
+import { artifactReferences } from '../src/domains/rankings/internal/published/logicalReferences.mjs'
 import { referencePublicDataDir, referencePublicDir } from '../scripts/reference-public-data.mjs'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -99,20 +100,20 @@ test('Railway server returns app shell only for known app routes', async () => {
     assert.equal(root.headers['cache-control'], 'no-store')
     assert.match(root.body, /app shell/)
 
-    const teams = await httpRequest(server.port, '/teams')
+    const teams = await httpRequest(server.port, '/pro/rankings')
     assert.equal(teams.statusCode, 200)
     assert.equal(teams.headers['cache-control'], 'no-store')
     assert.match(teams.body, /app shell/)
 
-    const regions = await httpRequest(server.port, '/regions')
+    const regions = await httpRequest(server.port, '/pro/regions')
     assert.equal(regions.statusCode, 200)
     assert.match(regions.body, /app shell/)
 
-    const matches = await httpRequest(server.port, '/matches')
+    const matches = await httpRequest(server.port, '/pro/matches')
     assert.equal(matches.statusCode, 200)
     assert.match(matches.body, /app shell/)
 
-    const tournaments = await httpRequest(server.port, '/tournaments')
+    const tournaments = await httpRequest(server.port, '/pro/tournaments')
     assert.equal(tournaments.statusCode, 200)
     assert.match(tournaments.body, /app shell/)
 
@@ -921,10 +922,10 @@ test('crawler HTML and sitemap follow one verified bucket generation and fall ba
     assertCrawlerGeneration((await httpRequest(server.port, '/')).body, 'Bucket Team Two', 'G2', 'Jul 11, 2026')
     assert.equal(reads.filter((path) => path !== '/test-bucket/rankings/active-generation.json').length, immutableReads, 'Unchanged authority reuses its verified snapshot')
     const readsBeforeLegal = reads.length
-    for (const route of ['/legal', '/privacy', '/licenses', '/tournaments']) {
+    for (const route of ['/legal', '/privacy', '/licenses', '/pro/tournaments', '/pro/players', '/pro/profiles', '/pro/scouting']) {
       assert.equal((await httpRequest(server.port, route)).statusCode, 200)
     }
-    for (const route of ['/champions', '/methodology', '/profile']) {
+    for (const route of ['/coach/champions', '/coach/methodology', '/coach/pool', '/coach/scaling']) {
       assert.equal((await httpRequest(server.port, route)).statusCode, 302, `${route} asks for the access password`)
     }
     assert.equal(reads.length, readsBeforeLegal, 'Non-ranking HTML does not read ranking storage')
@@ -1050,7 +1051,7 @@ async function contentAddressedReaderFixture() {
   const shardSource: unknown = JSON.parse(await readFile(join(referencePublicDir, snapshotPath.replace(/^\//, '')), 'utf8'))
   const rootArtifact = prepareSemanticArtifact(rootSource)
   const shardArtifact = prepareSemanticArtifact(shardSource)
-  const logicalPaths = rankingManifestLogicalPaths(rankingManifest)
+  const logicalPaths = ['/data/ranking-summary.json', ...artifactReferences(rankingManifest)]
   const entries = logicalPaths.map((logicalPath, index) => {
     const artifact = logicalPath === '/data/ranking-summary.json'
       ? rootArtifact
@@ -1162,21 +1163,6 @@ async function contentAddressedReaderFixture() {
       [`/test-bucket/rankings/objects/sha256/${shardArtifact.digest}`, shardArtifact],
     ]),
   }
-}
-
-function rankingManifestLogicalPaths(manifest: ReturnType<typeof parsePublicRankingManifest>) {
-  const urls = [
-    '/data/ranking-summary.json',
-    manifest.playerDirectoryUrl,
-    manifest.fullSnapshotUrl,
-    manifest.teamDirectoryUrl,
-    manifest.teamHistoryIndexUrl,
-    manifest.regionHistoryUrl,
-    manifest.tournamentMovementIndexUrl,
-    manifest.matchHistoryIndexUrl,
-    ...Object.values(manifest.snapshotIndex).map((entry) => entry.url),
-  ].filter((value): value is string => Boolean(value))
-  return [...new Set(urls.map(canonicalPublicLogicalPath))]
 }
 
 type HttpResponse = {

@@ -1,13 +1,8 @@
+import { isCoachPath } from '../../src/shared/routes.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isIP } from 'node:net'
 import { SESSION_COOKIE, verifySessionToken } from './auth/session.ts'
 import { login, sessionCookie } from './auth/login.ts'
-
-export const SOLOQ_PAGE_PATHS: ReadonlySet<string> = new Set(['/champions', '/methodology', '/profile'])
-const legacyPages = new Map([
-  ['/lab', '/champions'], ['/lab/login', '/champions'], ['/builds', '/champions'],
-  ['/pool', '/profile'], ['/scaling', '/champions#scaling'],
-])
 
 /** Published data that only the SoloQ pages read. */
 const PRIVATE_DATA_PREFIXES = ['/data/champions/', '/data/game-state/']
@@ -24,13 +19,7 @@ export async function handleDpsRequest(request: IncomingMessage, response: Serve
   const path = url.pathname
   const page = path !== '/' && path.endsWith('/') ? path.slice(0, -1) : path
   const isApi = path === '/api/dps' || path.startsWith('/api/dps/')
-  const destination = legacyPages.get(page)
-  if (destination) {
-    response.writeHead(302, { location: destination })
-    response.end()
-    return true
-  }
-  const isSoloqPage = SOLOQ_PAGE_PATHS.has(page)
+  const isSoloqPage = isCoachPath(page)
   const isPrivateData = isPrivateDataPath(path)
   if (!isApi && page !== '/login' && !isSoloqPage && !isPrivateData) return false
   if (isPrivateData) {
@@ -48,7 +37,7 @@ export async function handleDpsRequest(request: IncomingMessage, response: Serve
   if (page === '/login') return false
   if (isSoloqPage) {
     if (await requestHasSession(request)) return false
-    response.writeHead(302, { location: `/login?next=${page}` })
+    response.writeHead(302, { location: `/login?${new URLSearchParams({ next: page + url.search })}` })
     response.end()
     return true
   }

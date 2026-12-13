@@ -160,9 +160,7 @@ export function TeamReportCard({
         <details className="px-4 text-xs text-muted">
           <summary className="cursor-pointer">About the lineup</summary>
           <p className="mt-2">
-            Gold lead at 15 is the player's gold against the lane opponent at
-            15 minutes. The bar spans this team's games and the tick marks the
-            average.
+            Gold vs lane opponent at 15 minutes · Bar shows the team’s range · Tick marks the average
           </p>
         </details>
       </CardContent>
