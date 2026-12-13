@@ -1,6 +1,7 @@
 import { TriangleAlert } from 'lucide-react'
 import { createContext, use, useId, useMemo, type ReactNode } from 'react'
 import { Alert } from '../../components/ui/alert'
+import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
 import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/panel'
@@ -41,6 +42,7 @@ export function SwissStatsBar({ stats }: { stats: SwissStats }) {
                       : null}
         </div>
       </div>
+      <Badge className="w-fit" variant="preview">uniform-legal-v1</Badge>
       <p className="text-xs text-muted">Estimates use a uniform legal draw model, not Riot’s official draw probabilities.</p>
       {stats.blocked ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">{stats.blocked}</div></Alert> : null}
       {!stats.blocked && stats.conditioned ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">{stats.conditioned} live or partly scored series {stats.conditioned === 1 ? 'is' : 'are'} fixed to your picked winner. These estimates do not use the live score.</div></Alert> : null}

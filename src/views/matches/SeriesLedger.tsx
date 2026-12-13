@@ -12,6 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { TeamMark } from '../../components/TeamMark'
 import { ChampionPicks } from './ChampionPicks'
+import { ProDraftGradePanel } from './ProDraftGradePanel'
 import { patchLabel } from '../../shared/patch'
 import { deltaBarWidth, seriesRatingChange, seriesWinner, isUnresolvedSeries, type SeriesRatingChange, type SeriesSide } from './seriesOutcome'
 
@@ -75,10 +76,9 @@ function SeriesTableRows({ day, series, expanded, onToggle, publication }: { day
   const match = series.summary
   const winner = seriesWinner(match)
   const change = seriesRatingChange(match)
-  const expandable = series.games.length > 1
   return (
     <Fragment>
-      <TableRow league={match.league} data-first-answer="matches" className={cn('matches-series-row', expandable && 'cursor-pointer')} onClick={expandable ? onToggle : undefined}>
+      <TableRow league={match.league} data-first-answer="matches" className="matches-series-row cursor-pointer" onClick={onToggle}>
         <TableCell className="whitespace-normal">
           <div className="matches-date">
             <time className={day ? undefined : 'sr-only'} dateTime={match.datetimeUtc ?? match.date}>{day ?? formatDate(match.datetimeUtc ?? match.date)}</time>
@@ -112,15 +112,15 @@ function SeriesTableRows({ day, series, expanded, onToggle, publication }: { day
           ) : <RatingChangeNote change={change} match={match} publication={publication} />}
         </TableCell>
         <TableCell className="pr-3 text-right">
-          {expandable ? <ExpandButton expanded={expanded} onToggle={onToggle} match={match} /> : null}
+          <ExpandButton expanded={expanded} onToggle={onToggle} match={match} />
         </TableCell>
       </TableRow>
-      {expanded ? series.games.map((game) => <GameTableRow game={game} key={game.id} />) : null}
+      {expanded ? series.games.map((game) => <GameTableRow game={game} series={series} key={game.id} />) : null}
     </Fragment>
   )
 }
 
-function GameTableRow({ game }: { game: PublicMatchHistoryEntry }) {
+function GameTableRow({ game, series }: { game: PublicMatchHistoryEntry; series: MatchSeries }) {
   const gameWinner: SeriesSide = game.winnerId === game.teamA.id ? 'A' : 'B'
   return (
     <TableRow className="border-dotted border-line bg-[color-mix(in_srgb,var(--raised)_62%,transparent)] hover:bg-raised">
@@ -144,6 +144,7 @@ function GameTableRow({ game }: { game: PublicMatchHistoryEntry }) {
             </>
           ) : null}
         </div>
+        <ProDraftGradePanel game={game} series={series.games} />
       </TableCell>
       <TableCell />
       <TableCell />
@@ -174,14 +175,13 @@ function SeriesCard({ series, expanded, onToggle, publication }: { series: Match
   const match = series.summary
   const winner = seriesWinner(match)
   const change = seriesRatingChange(match)
-  const expandable = series.games.length > 1
   return (
     <div data-first-answer="matches" className="matches-series-card">
       <div className="matches-mobile-score">
         <TeamName team={match.teamA} result={teamResult(winner, 'A')} align="end" mark useCode />
         <Score a={match.seriesWinsA} b={match.seriesWinsB} />
         <TeamName team={match.teamB} result={teamResult(winner, 'B')} align="start" mark useCode />
-        {expandable ? <ExpandButton expanded={expanded} onToggle={onToggle} match={match} /> : null}
+        <ExpandButton expanded={expanded} onToggle={onToggle} match={match} />
       </div>
       <div className="matches-mobile-event">
         <RegionBadge region={match.league} size="sm" />
@@ -219,6 +219,7 @@ function SeriesCard({ series, expanded, onToggle, publication }: { series: Match
                     <ChampionPicks teamName={game.teamB.name} picks={game.picks.teamB} patch={game.patch} align="start" />
                   </>
                 ) : null}
+                <ProDraftGradePanel game={game} series={series.games} />
               </div>
             )
           })}
