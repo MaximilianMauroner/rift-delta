@@ -11,7 +11,8 @@ import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, Tabl
 import type { WorldsForecastInput } from '../../domains/tournaments/forecast'
 import type { TournamentEvent } from '../../domains/tournaments/read'
 import { loadWorldsArtifact, type WorldsArtifact } from '../../browser/tournaments/worldsArtifacts'
-import { WORLD_FINISHES, WORLD_STAGES, worldsSamplingInterval, type WorldStage, type WorldsReport, type WorldsSimulationResult } from '../../domains/tournaments/simulation'
+import { SwissOutlook } from './SwissOutlook'
+import { WORLDS_2026_SWISS_RULES, WORLD_FINISHES, WORLD_STAGES, worldsSamplingInterval, type WorldStage, type WorldsReport, type WorldsSimulationResult } from '../../domains/tournaments/simulation'
 import type { GroupReplayResult } from '../../domains/tournaments/simulation'
 import { startWorldsWorker } from '../../browser/tournaments/worldsWorkerClient'
 
@@ -84,18 +85,19 @@ export function WorldsTournamentPanel({ event, forecast, fixtureFeed }: { event:
         {mode === 'running' ? <Button variant="outline" size="sm" onClick={() => { stop.current?.(); stop.current = null; setMode('cancelled') }}>Cancel simulation</Button> : artifact ? <Button variant="outline" size="sm" onClick={() => setRun((value) => value + 1)}>Run simulation</Button> : null}
       </div>
       {display?.status === 'unsupported' ? <Alert variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Forecast unavailable: {display.detail}</div></Alert> : null}
-      {display?.status === 'supported' ? <WorldsReportView report={display.report} name={name} /> : null}
+      {display?.status === 'supported' ? <WorldsReportView report={display.report} name={name} forecast={forecast} done={mode === 'done'} /> : null}
       {historical ? <HistoricalGroupView result={historical} name={name} asOf={artifact?.state.format === 'worlds-2022-group' ? artifact.state.asOf : ''} /> : null}
     </CardContent>
   </Card>
 }
 
-const WorldsReportView = memo(function WorldsReportView({ report, name }: { report: WorldsReport; name: (id: string) => string }) {
+const WorldsReportView = memo(function WorldsReportView({ report, name, forecast, done }: { forecast: WorldsForecastInput; done: boolean; report: WorldsReport; name: (id: string) => string }) {
   const championChances = report.teams.flatMap((team) =>
     team.stages.champion === null || team.stages.champion <= 0 || team.deterministicStages.champion
       ? [] : [{ id: team.id, probability: team.stages.champion }],
   ).sort((first, second) => second.probability - first.probability).slice(0, 4)
   const lastSwissRound = Math.max(0, ...(report.pinnedState.swiss?.rounds.map((round) => round.round) ?? []))
+  const swiss = report.currentStage.startsWith('Swiss') ? report.pinnedState.swiss : null
   const currentMatches = report.matches.filter((match) => report.currentStage === 'Play-In' ? match.label.startsWith('Play-In')
     : report.currentStage.startsWith('Swiss') ? match.label.startsWith(`Swiss R${lastSwissRound || 1}`)
       : !match.label.startsWith('Swiss') && !match.label.startsWith('Play-In'))
@@ -114,7 +116,8 @@ const WorldsReportView = memo(function WorldsReportView({ report, name }: { repo
       <p className="text-xs text-muted">Forecast from the pinned Worlds state and model.</p>
     </section> : null}
     <h3 className="text-sm font-semibold">Current stage: {report.currentStage}</h3>
-    {report.unavailable.map((reason) => <Alert key={reason} variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Forecast unavailable: {reason}</div></Alert>)}
+    {swiss && done && <SwissOutlook swiss={swiss} forecast={forecast} />}
+    {report.unavailable.filter(reason => !swiss || reason !== WORLDS_2026_SWISS_RULES.drawUnavailable).map((reason) => <Alert key={reason} variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Forecast unavailable: {reason}</div></Alert>)}
     <details className="min-w-0 text-sm">
       <summary className="cursor-pointer font-semibold">All stage probabilities</summary>
     <div role="region" aria-label="Worlds cumulative probabilities" tabIndex={0} className="min-w-0">
@@ -155,7 +158,7 @@ const WorldsReportView = memo(function WorldsReportView({ report, name }: { repo
         <p>State {report.stateVersion} · Information through {report.asOf} · Engine {report.engineVersion}.</p>
         <p><a className="underline" target="_blank" rel="noopener noreferrer" href={report.rules.source}>Riot rules v{report.rules.version}</a> · Checked {report.rules.checkedAt} · {report.rules.ids.join(' / ')}.</p>
         <p>{report.model ? `Snapshot ${report.model.snapshotId} · Model ${report.model.version} / ${report.model.configHash} · Ratings through ${report.model.dataAsOf} · Published ${report.model.publishedAt} · Identity map ${report.model.identityRevision}.` : 'No historical or current model snapshot is assumed.'}</p>
-        {report.assumptions.map((assumption) => <p key={assumption}>{assumption}</p>)}
+        {report.assumptions.filter(assumption => !swiss || !assumption.startsWith('Future Swiss draws')).map((assumption) => <p key={assumption}>{assumption}</p>)}
         {report.hypotheticalMatchups.flatMap((match) => match.warnings).filter((warning, index, all) => all.indexOf(warning) === index).map((warning) => <p key={warning}>{warning}</p>)}
         <p>95% Wilson intervals measure sampling error only.</p>
         <Button variant="outline" size="sm" onClick={() => downloadReport(report)}>Download pinned run</Button>
