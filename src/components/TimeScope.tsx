@@ -22,7 +22,7 @@ export function TimeScope({ options, value, onChange }: {
       value={selected ? value : ''} onChange={event => onChange(event.target.value)}>
       <option value="" disabled>Patch</option>
       {patches.map(patch => <option key={patch.value} disabled={Boolean(patch.reason)} value={patch.value}>
-        {periodLabel(patch.value)}
+        {periodLabel(patch.value)}{patch.reason && patch.value !== value && ' · ' + patch.reason}
       </option>)}
     </Select>
   </div>

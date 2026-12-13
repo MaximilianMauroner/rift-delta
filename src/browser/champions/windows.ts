@@ -20,6 +20,17 @@ const windowSet = z.object({
 })
 export type ChampionSet = z.infer<typeof windowSet>
 
+function validCoverage(set: ChampionSet, minGames: number) {
+  if (!set.firstStart || !set.lastStart || set.eligibleGames < minGames || !set.patches.length) return false
+  const first = Date.parse(set.firstStart)
+  const last = Date.parse(set.lastStart)
+  const cutoff = Date.parse(set.asOf)
+  if (first > last || last >= cutoff) return false
+  if (set.kind === 'patch') return set.patches.length === 1 && set.patches[0] === set.patch
+  const days = set.kind === '7d' ? 7 : 30
+  return first >= cutoff - days * 86_400_000
+}
+
 export function parseInventory(input: unknown) {
   const { sets, asOf, minGames } = z.object({
     asOf: date, minGames: z.int().positive(), sets: z.array(windowSet).min(1),
@@ -27,8 +38,7 @@ export function parseInventory(input: unknown) {
   for (const set of sets) {
     const url = '/data/champions/' + set.platform + '/' + (set.patch ?? set.kind) + '/index.json'
     if (set.asOf !== asOf || (set.kind === 'patch') !== Boolean(set.patch)
-      || (set.available && (set.indexUrl !== url || set.eligibleGames < minGames || !set.firstStart || !set.lastStart
-        || Date.parse(set.firstStart) > Date.parse(set.lastStart) || Date.parse(set.lastStart) > Date.parse(asOf)))) {
+      || (set.available && (set.indexUrl !== url || !validCoverage(set, minGames)))) {
       throw new Error('Champion statistics and coverage do not agree.')
     }
   }

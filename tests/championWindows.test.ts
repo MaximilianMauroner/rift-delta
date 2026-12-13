@@ -31,6 +31,22 @@ test('inventory rejects an unrelated URL, a future game and insufficient coverag
   }
 })
 
+test('periods include the first instant, exclude the cutoff and keep patch data separate', () => {
+  const firstStart = '2026-12-05T10:12:09Z'
+  const lastStart = '2026-12-12T10:12:08.999Z'
+  const valid = { ...base, firstStart, lastStart, patches: ['16.22', '16.23'] }
+  assert.equal(parseInventory({ ...inventory, sets: [valid] })[0].firstStart, firstStart)
+  for (const invalid of [
+    { ...valid, firstStart: '2026-12-05T10:12:08.999Z' },
+    { ...valid, lastStart: asOf },
+    { ...valid, patches: [] },
+    { ...inventory.sets[1], patches: ['16.22'] },
+    { ...inventory.sets[1], patches: valid.patches },
+  ]) {
+    assert.throws(() => parseInventory({ ...inventory, sets: [invalid] }))
+  }
+})
+
 test('lower bounds put supported samples first and ban rates keep missing observations last', () => {
   const rows = [
     { championId: 1, supported: true, wilson95: [.4, .6], banRate: .05 },

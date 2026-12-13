@@ -31,6 +31,8 @@
 .period-controls, .period-coverage { justify-content: flex-end; }
 .period-controls > span select { min-width: 76px; }
 .period-coverage { font-size: 12px; color: var(--muted); gap: 4px 12px; }
+.period-unavailable { justify-items: start; gap: 10px; }
+.period-unavailable .period-coverage { justify-content: flex-start; }
 .ch-list-tools { margin-bottom: 6px; }
 .ch-role-tabs {
   display: flex;

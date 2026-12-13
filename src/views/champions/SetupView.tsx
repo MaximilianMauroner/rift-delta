@@ -226,9 +226,11 @@ function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; c
       <h2>Most popular</h2>
       <span>{ROLE_LABELS[data.role]} · Builds from {formatInt(eligibleGames)} games</span>
     </div>
-    {data.publishedGames && data.publishedGames > eligibleGames && <p className="setup-context">
-      {formatInt(data.publishedGames - eligibleGames)} of {formatInt(data.publishedGames)} games held out for testing.
-    </p>}
+    <p className="setup-context">
+      Builds use a separate sample.
+      {data.publishedGames !== null && data.publishedGames > eligibleGames &&
+        <> {formatInt(data.publishedGames - eligibleGames)} of {formatInt(data.publishedGames)} games held out for testing.</>}
+    </p>
     {eligibleGames < 20 && <p className="setup-context">Too few comparable games to distinguish these choices.</p>}
     <div className="setup-builds" data-expanded={expanded}>
       {builds.map((b, i) => <button key={i} type="button" aria-pressed={i === buildIndex}

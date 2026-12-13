@@ -5,9 +5,11 @@ import { useTimeFilter } from '../../browser/useTimeFilter'
 import { useResource } from '../../browser/useResource'
 import { periodLabel } from '../../components/periodFormat'
 import { TimeScope } from '../../components/TimeScope'
+import { Button } from '../../components/ui/button'
 import { Select } from '../../components/ui/select'
 import { regionName } from '../../domains/champions/personal'
 import { CohortScope } from './CohortScope'
+import { formatInt } from './format'
 
 function useWindowIndex(selected: ChampionSet | undefined, enabled: boolean) {
   const load = useCallback((signal: AbortSignal) => selected ? loadWindow(selected, signal) : loadChampionsIndex(signal), [selected])
@@ -45,18 +47,22 @@ export function useChampionPeriod() {
       </Select> : <strong>{region}</strong>}
       <TimeScope options={options} value={active} onChange={next => setPeriod(next, region)} />
     </div>
-    <div className="period-coverage">
+    {(!unavailable || singleIndex) && <div className="period-coverage">
       {!unavailable && meta && <CohortScope meta={meta} selected={selected} />}
       {singleIndex && <span>Day windows are not available for this region yet.</span>}
-      {!singleIndex && options.filter(option => option.reason).map(option =>
+      {!singleIndex && options.filter(option => option.reason && option.value.endsWith('d')).map(option =>
         <span key={option.value}>{periodLabel(option.value)} unavailable · {option.reason}</span>)}
-    </div>
+    </div>}
   </div>
   return { state, retry, controls, rolling: selected && selected.kind !== 'patch', unavailable: unavailable &&
-    <div className="ch-body" role="status">
+    <div className="ch-body period-unavailable" role="status">
       <p>{periodLabel(active)} is unavailable for {region}.</p>
-      {fallback && <button type="button" onClick={() => setPeriod(fallback, singleIndex && meta ? regionName(meta.scope.platform) : region)}>
+      {selected && <p className="period-coverage">
+        {!selected.eligibleGames && selected.heldOutGames > 0 && <span>All {formatInt(selected.heldOutGames)} games held out.</span>}
+        <span>{selected.reason}</span>
+      </p>}
+      {fallback && <Button variant="outline" onClick={() => setPeriod(fallback, singleIndex && meta ? regionName(meta.scope.platform) : region)}>
         View {periodLabel(fallback)}
-      </button>}
+      </Button>}
     </div> }
 }
