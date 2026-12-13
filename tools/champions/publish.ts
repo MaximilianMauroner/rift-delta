@@ -57,6 +57,7 @@ export interface PublishChampionsOptions {
   archiveDir?: string
   normalizedInput?: string
   normalizedOutput?: string
+  detailBaseUrl?: string
   outputDir: string
   platform: string
   patch: string
@@ -566,6 +567,8 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
     minRoleGames,
     validation,
   })
+
+  if (options.detailBaseUrl) index.detailBaseUrl = options.detailBaseUrl
 
   const stageDir = `${outputDir}.tmp-${process.pid}`
   const stageChampsDir = join(stageDir, 'champions')
