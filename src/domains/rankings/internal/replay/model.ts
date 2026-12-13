@@ -1,3 +1,4 @@
+import { executionResidualPredictionWeight } from '../policy/executionResidual.ts'
 import { effectiveLeagueRating, leaguePriorFor, leagueTierFor } from '../policy/leagueTiers.ts'
 import type {
   EventSummary,
@@ -30,6 +31,7 @@ import {
   evidenceWeightedPublishedStanding,
   emptyRatingUpdateLedger,
   leagueAdjustment,
+  powerRating,
   publishedLeagueAnchorContextAdjustment,
   publishedRosterPriorOffset,
   recencyWeight,
@@ -339,6 +341,7 @@ export function materializeRankingModel({
   const teamRosterBasis = context.teamRosterBasis
   const {
     ratings,
+    executionRatings,
     previousDisplayRatings,
     momentums,
     rosterPriorOffsets,
@@ -412,7 +415,17 @@ export function materializeRankingModel({
         wins.get(team) ?? 0,
         losses.get(team) ?? 0,
       )
-      const uncertainty = Math.round(uncertainties.get(team) ?? maximumUncertainty)
+      const rawUncertainty = uncertainties.get(team) ?? maximumUncertainty
+      const uncertainty = Math.round(rawUncertainty)
+      const rawPowerRating = powerRating(baseRating, leagueScore)
+      const rawExecutionPowerRating = powerRating(executionRatings.get(team) ?? initialTeamRating, leagueScore)
+      const predictiveRating = Number((
+        rawPowerRating
+        + (rosterPriorOffsets.get(team) ?? 0)
+        + (momentums.get(team) ?? 0)
+        + (rawExecutionPowerRating - rawPowerRating) * executionResidualPredictionWeight
+      ).toFixed(2))
+      const predictiveUncertainty = Number(rawUncertainty.toFixed(2))
       const baseContextAdjustment = publishedLeagueAnchorContextAdjustment({
         leagueScore: publishedLeagueScore,
         teamRating: baseRating,
@@ -472,6 +485,8 @@ export function materializeRankingModel({
         ratingComponents: components,
         ratingUpdate: latestRatingUpdates.get(team) ?? emptyRatingUpdateLedger(),
         rating: Math.round(publishedDisplayRating),
+        predictiveRating,
+        predictiveUncertainty,
         previousRating: Math.round(priorDisplayRating),
         delta: Math.round(publishedDisplayRating - priorDisplayRating),
         rank: 0,

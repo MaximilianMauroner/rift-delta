@@ -161,7 +161,7 @@ test('same-day matches are predicted as one batch before any same-day update', (
   assert.equal(second?.teamARating, first?.teamARating)
 })
 
-test('published predictions stay neutral while retaining descriptive side labels', () => {
+test('published predictions apply walk-forward prior side adjustments antisymmetrically while team-only stays neutral', () => {
   const backtest = buildWalkForwardBacktest([
     matchFixture({ id: 'same-day-side-1', date: '2026-01-01', teamASide: 'blue', teamBSide: 'red', winner: 'Alpha' }),
     matchFixture({ id: 'same-day-side-2', date: '2026-01-01', teamASide: 'blue', teamBSide: 'red', winner: 'Alpha' }),
@@ -183,19 +183,35 @@ test('published predictions stay neutral while retaining descriptive side labels
   assert.equal(bluePrediction.trainingMatchCount, redPrediction.trainingMatchCount)
   assert.equal(bluePrediction.teamASide, 'blue')
   assert.equal(redPrediction.teamASide, 'red')
-  for (const key of ['published', 'team-only', 'player-adjusted', 'execution-baseline', 'execution-adjusted'] as const) {
-    assert.equal(
-      bluePrediction.variants[key].teamAGameWinProbability,
-      redPrediction.variants[key].teamAGameWinProbability,
-    )
-  }
-  assert.equal(bluePrediction.teamASideAdjustment, 0)
-  assert.equal(bluePrediction.teamBSideAdjustment, 0)
-  assert.equal(redPrediction.teamASideAdjustment, 0)
-  assert.equal(redPrediction.teamBSideAdjustment, 0)
+  assert.equal(
+    bluePrediction.variants['team-only'].teamAGameWinProbability,
+    redPrediction.variants['team-only'].teamAGameWinProbability,
+  )
+  assert.ok((bluePrediction.teamASideAdjustment ?? 0) > 0)
+  assert.equal(bluePrediction.teamBSideAdjustment, -(bluePrediction.teamASideAdjustment ?? 0))
+  assert.equal(redPrediction.teamASideAdjustment, -(bluePrediction.teamASideAdjustment ?? 0))
+  assert.equal(redPrediction.teamBSideAdjustment, bluePrediction.teamASideAdjustment)
   assert.equal(bluePrediction.variants.published.teamAGameWinProbability, bluePrediction.teamAGameWinProbability)
   assert.equal(redPrediction.variants.published.teamAGameWinProbability, redPrediction.teamAGameWinProbability)
-  assert.equal(bluePrediction.teamAGameWinProbability, redPrediction.teamAGameWinProbability)
+  assert.ok(bluePrediction.teamAGameWinProbability > redPrediction.teamAGameWinProbability)
+  assert.ok((bluePrediction.teamAExpectedSeriesPoints ?? 0) > (redPrediction.teamAExpectedSeriesPoints ?? 0))
+
+  // Exact antisymmetry when equal teams swap sides on a known prior blue-side edge
+  const equalTeamsBacktest = buildWalkForwardBacktest([
+    matchFixture({ id: 'prior-1', date: '2026-01-01', teamA: 'Gamma', teamB: 'Delta', teamASide: 'blue', teamBSide: 'red', winner: 'Gamma' }),
+    matchFixture({ id: 'prior-2', date: '2026-01-01', teamA: 'Gamma', teamB: 'Delta', teamASide: 'blue', teamBSide: 'red', winner: 'Gamma' }),
+    matchFixture({ id: 'next-blue', date: '2026-01-02', teamA: 'Alpha', teamB: 'Beta', teamASide: 'blue', teamBSide: 'red', winner: 'Alpha' }),
+    matchFixture({ id: 'next-red', date: '2026-01-02', teamA: 'Alpha', teamB: 'Beta', teamASide: 'red', teamBSide: 'blue', winner: 'Beta' }),
+  ], {
+    ...teams,
+    Gamma: { name: 'Gamma', code: 'GAM', region: 'LCK', league: 'LCK' },
+    Delta: { name: 'Delta', code: 'DEL', region: 'LCK', league: 'LCK' },
+  })
+  const equalBlue = equalTeamsBacktest.predictions[2]!
+  const equalRed = equalTeamsBacktest.predictions[3]!
+  assert.ok((equalBlue.teamASideAdjustment ?? 0) > 0)
+  assert.equal(equalRed.teamASideAdjustment, -(equalBlue.teamASideAdjustment ?? 0))
+  assert.equal(Number((equalBlue.teamAGameWinProbability + equalRed.teamAGameWinProbability).toFixed(4)), 1)
 })
 
 test('current game player stats do not affect their own pre-game player edge', () => {

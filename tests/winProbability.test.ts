@@ -29,14 +29,35 @@ test('uncertainty shrinks a rating edge toward fifty percent', () => {
   assert.ok(highUncertainty.teamAGameWinProbability > 0.5)
 })
 
-test('normal public-board uncertainty keeps favorites meaningfully separated', () => {
+test('MacKay Bayesian attenuation keeps favorites well-calibrated and preserves exact antisymmetry and monotonicity', () => {
   const prediction = neutralWinProbability(
     { team: 'Alpha', rating: 1600, uncertainty: 98 },
     { team: 'Beta', rating: 1500, uncertainty: 98 },
   )
+  const reversed = neutralWinProbability(
+    { team: 'Beta', rating: 1500, uncertainty: 98 },
+    { team: 'Alpha', rating: 1600, uncertainty: 98 },
+  )
 
-  assert.equal(prediction.uncertaintyPenalty, 0.7765)
-  assert.equal(prediction.teamAGameWinProbability, 0.6671)
+  assert.equal(prediction.uncertaintyPenalty, 0.9418)
+  assert.equal(prediction.teamAGameWinProbability, 0.8413)
+  assert.equal(Number((prediction.teamAGameWinProbability + reversed.teamAGameWinProbability).toFixed(4)), 1)
+  assert.equal(prediction.uncertaintyPenalty, reversed.uncertaintyPenalty)
+
+  // Antisymmetry across unequal uncertainties and monotonicity across sigma
+  const sigmas = [0, 20, 50, 98, 140, 220]
+  const probs = sigmas.map((sigma) => neutralWinProbability(
+    { team: 'Alpha', rating: 1580, uncertainty: sigma },
+    { team: 'Beta', rating: 1500, uncertainty: 35 },
+  ))
+  for (let index = 1; index < probs.length; index += 1) {
+    assert.ok(probs[index].uncertaintyPenalty < probs[index - 1].uncertaintyPenalty)
+    assert.ok(probs[index].teamAGameWinProbability < probs[index - 1].teamAGameWinProbability)
+    assert.ok(probs[index].teamAGameWinProbability > 0.5)
+  }
+  const asymA = neutralWinProbability({ team: 'Alpha', rating: 1580, uncertainty: 110 }, { team: 'Beta', rating: 1500, uncertainty: 25 })
+  const asymB = neutralWinProbability({ team: 'Beta', rating: 1500, uncertainty: 25 }, { team: 'Alpha', rating: 1580, uncertainty: 110 })
+  assert.equal(Number((asymA.teamAGameWinProbability + asymB.teamAGameWinProbability).toFixed(4)), 1)
 })
 
 test('Bo2 prediction separates decisive win probability from expected series points', () => {

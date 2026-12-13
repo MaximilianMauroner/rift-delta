@@ -98,7 +98,19 @@ export function predictNeutralCurrentMatchup(
 ): CurrentNeutralPrediction {
   const standingA = standingFor(standings, teamA)
   const standingB = standingFor(standings, teamB)
-  const prediction = neutralWinProbability(standingA, standingB, bestOf)
+  const prediction = neutralWinProbability(
+    {
+      team: standingA.team,
+      rating: standingA.predictiveRating ?? standingA.rating,
+      uncertainty: standingA.predictiveUncertainty ?? standingA.uncertainty,
+    },
+    {
+      team: standingB.team,
+      rating: standingB.predictiveRating ?? standingB.rating,
+      uncertainty: standingB.predictiveUncertainty ?? standingB.uncertainty,
+    },
+    bestOf,
+  )
 
   return {
     ...prediction,

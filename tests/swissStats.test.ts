@@ -215,3 +215,17 @@ test('completed Swiss series use the scenario format and reject incomplete or co
   assert.match(swissStatsConditioning(event, baseline.teams, scenario).blocked!, /incomplete or conflicting/)
   assert.equal(swissStatsConditioning(event, baseline.teams, resolveScenario(baseline, [])).blocked, null, 'unrelated observed results do not restrict a seed-only what-if scenario')
 })
+
+test('runSwissStats uses exact internal predictiveRating when present instead of compressed display rating', () => {
+  const input = ratedInput()
+  const dominant = input.standings[0]!
+  for (const row of input.standings) {
+    row.rating = 1800
+    row.predictiveRating = row.teamId === dominant.teamId ? 1720 : 1480
+    row.predictiveUncertainty = 25
+  }
+  const result = runSwissStats(input, { trials: 400, seed: 7 })
+  const dominantResult = result.teams.find((team) => team.id === dominant.teamId)!
+  assert.ok(dominantResult.advanceCount / result.trials > 0.85,
+    `Expected exact predictiveRating leader to dominate Swiss odds, got ${dominantResult.advanceCount}/${result.trials}`)
+})

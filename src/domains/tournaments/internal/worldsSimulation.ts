@@ -1,8 +1,10 @@
 import { compareCodeUnits } from '../../../shared/codeUnitOrder.mjs'
+import { uniformLegalSwissDraw } from './swissLegalDraw.ts'
+import { drawContext, SWISS_ROUND_SIZES, type PreviewTeam } from './swissScenario.ts'
 import { forecastSourceUnavailable, forecastTournamentSeries, hasValidForecastProbabilities, type ForecastBasis, type WorldsForecastInput, type ForecastReady } from './tournamentForecast.ts'
 import { forecastWorlds2026PlayIn, replayWorlds2026PlayIn, WORLDS_2026_PLAY_IN_RULES, type Worlds2026PlayInInput } from './worlds2026PlayIn.ts'
 import { forecastWorlds2026Knockout, replayWorlds2026Knockout, WORLDS_2026_KNOCKOUT_RULES, type Worlds2026KnockoutInput } from './worlds2026Knockout.ts'
-import { applySwissWinner, replayWorlds2026Swiss, validWorldsEvidence, validWorldsTime, WORLDS_2026_SWISS_RULES, worldsUnavailable,
+import { applySwissWinner, replayWorlds2026Swiss, swissBestOf, validWorldsEvidence, validWorldsTime, WORLDS_2026_SWISS_RULES, worldsUnavailable,
   type SwissReplay, type Worlds2026SwissEntrant, type Worlds2026SwissInput, type WorldsUnavailable } from './worlds2026Swiss.ts'
 import type { ObservationEvidence, SwissTeamStanding } from './worldsObservedRules.ts'
 
@@ -34,6 +36,7 @@ export type WorldsReport = {
   unavailable: string[]
   method: 'observed-state' | 'exact-enumeration' | 'seeded-monte-carlo'
   engineVersion: 'worlds-2026-composition-v1'
+  swissDrawModel?: 'uniform-legal-v1'
   trials: number; seed: number; elapsedMs: number
   /** Unrounded counts, present only for sampled stages. */
   counts: Array<{ id: string; stages: Record<WorldStage, number>; finishes: Record<WorldFinish, number> }>
@@ -140,17 +143,13 @@ export async function runWorldsSimulation(input: Worlds2026EventInput, forecastI
     }
     return finishReport(report, started)
   }
-  if (swiss.currentRound !== 5) {
-    report.unavailable.push(WORLDS_2026_SWISS_RULES.drawUnavailable)
-    return finishReport(report, started)
-  }
   if (!basis) { if (!unsupportedSource) report.unavailable.push('Remaining-stage forecast: the frozen model snapshot is unavailable.'); return finishReport(report, started) }
   if (!validWorldsTime(basis.ratingDataAsOf) || !validWorldsTime(basis.ratingPublishedAt)
     || Date.parse(basis.ratingDataAsOf) > Date.parse(basis.ratingPublishedAt) || Date.parse(basis.ratingPublishedAt) > Date.parse(input.playIn.asOf)) {
     report.unavailable.push('Remaining-stage forecast: snapshot cutoff must precede publication, which must precede event information cutoff.')
     return finishReport(report, started)
   }
-  const sampled = await sampleSwissToKnockout(report, swiss, basis, forecastInput.seriesSource, options, hooks)
+  const sampled = await sampleSwissToKnockout(report, input.swiss.entrants, swiss, basis, forecastInput.seriesSource, options, hooks)
   if (sampled) report.unavailable.push(sampled.detail)
   else report.model = modelMetadata(basis)
   return finishReport(report, started)
@@ -282,10 +281,21 @@ export function drawWorlds2026Knockout(standings: SwissTeamStanding[], random: (
   const rest = shuffled([...advanced.filter((team) => team.losses === 1), late[2]], random)
   return [unbeaten[0].id, late[0].id, rest[0].id, rest[1].id, unbeaten[1].id, late[1].id, rest[2].id, rest[3].id]
 }
-async function sampleSwissToKnockout(report: WorldsReport, swiss: SwissReplay, basis: ForecastBasis, seriesSource: WorldsForecastInput['seriesSource'], options: SimulationOptions, hooks: SimulationHooks): Promise<WorldsUnavailable | null> {
+async function sampleSwissToKnockout(
+  report: WorldsReport,
+  entrants: readonly Worlds2026SwissEntrant[],
+  swiss: SwissReplay,
+  basis: ForecastBasis,
+  seriesSource: WorldsForecastInput['seriesSource'],
+  options: SimulationOptions,
+  hooks: SimulationHooks,
+): Promise<WorldsUnavailable | null> {
   const random = worldsRandom(options.seed)
   const cache = new Map<string, ForecastReady>()
-  function probability(pair: [string, string], bestOf: 3 | 5): number | WorldsUnavailable {
+  const drawCache = new Map<string, [string, string][][]>()
+  const previewTeams: PreviewTeam[] = entrants.map(({ id, seed, region }) => ({ id, label: id, seed, region }))
+  const simulatesFutureSwissDraws = swiss.currentRound < SWISS_ROUND_SIZES.length
+  function probability(pair: [string, string], bestOf: 1 | 3 | 5): number | WorldsUnavailable {
     const key = JSON.stringify([pair, bestOf])
     let forecast = cache.get(key)
     if (!forecast) {
@@ -308,7 +318,7 @@ async function sampleSwissToKnockout(report: WorldsReport, swiss: SwissReplay, b
   }
   const remaining = []
   for (const match of swiss.readyMatches) {
-    const chance = probability(match.teamIds, 3)
+    const chance = probability(match.teamIds, match.bestOf)
     if (typeof chance !== 'number') return chance
     remaining.push({ pair: match.teamIds, chance })
   }
@@ -321,14 +331,32 @@ async function sampleSwissToKnockout(report: WorldsReport, swiss: SwissReplay, b
     return { id: row.id, stages, finishes }
   })
   const byId = new Map(counts.map((row) => [row.id, row]))
+  const recordSwissOutcome = (standings: SwissTeamStanding[], pair: [string, string], winnerIndex: 0 | 1) => {
+    const winnerId = pair[winnerIndex]
+    const loserId = pair[1 - winnerIndex]
+    applySwissWinner(standings, pair, winnerId)
+    const loser = standings.find((row) => row.id === loserId)!
+    if (loser.status === 'eliminated') {
+      const finish: WorldFinish = loser.wins === 0 ? '15–16' : loser.wins === 1 ? '12–14' : '9–11'
+      byId.get(loserId)!.finishes[finish]++
+    }
+  }
   let yieldedAt = performance.now()
   for (let trial = 0; trial < options.trials; trial++) {
     hooks.signal?.throwIfAborted()
     const standings = swiss.standings.map(row => ({ ...row, opponents: [...row.opponents] }))
     for (const { pair, chance } of remaining) {
-      const winner = random() < chance ? 0 : 1
-      applySwissWinner(standings, pair, pair[winner])
-      byId.get(pair[1 - winner])!.finishes['9–11']++
+      recordSwissOutcome(standings, pair, random() < chance ? 0 : 1)
+    }
+    for (let round = swiss.currentRound + 1; round <= SWISS_ROUND_SIZES.length; round++) {
+      const context = drawContext(round, previewTeams, standings)
+      const pairs = uniformLegalSwissDraw(context, random, drawCache)
+      for (const pair of pairs) {
+        const bestOf = swissBestOf(context.standings.get(pair[0])!)
+        const chance = probability(pair, bestOf)
+        if (typeof chance !== 'number') return chance
+        recordSwissOutcome(standings, pair, random() < chance ? 0 : 1)
+      }
     }
     for (const team of standings) {
       if (team.status === 'advanced') byId.get(team.id)!.stages.knockout++
@@ -356,6 +384,13 @@ async function sampleSwissToKnockout(report: WorldsReport, swiss: SwissReplay, b
     }
   }
   report.method = 'seeded-monte-carlo'; report.trials = options.trials; report.counts = counts
+  if (simulatesFutureSwissDraws) {
+    report.swissDrawModel = 'uniform-legal-v1'
+    report.assumptions = [
+      ...report.assumptions.filter((assumption) => !assumption.includes('No uniform legal Swiss matching is used')),
+      'Future Swiss rounds use uniform-legal-v1 matching over legal non-rematch pairings because Riot v1.0 §§4.3.2.3/4.3.3.2 do not specify sequential slot displacement, look-ahead order or officials’ rematch-waiver tiebreaks.',
+    ]
+  }
   report.hypotheticalMatchups.push(...cache.values())
   for (const row of report.teams) {
     const count = byId.get(row.id)!

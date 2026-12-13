@@ -24,7 +24,7 @@ import './players.css'
 
 const ROLE_FILTERS = ['All', ...ROLES] as const
 const PLAYER_BATCH_SIZE = 25
-const VIEWS = { standouts: 'Standouts', losing: 'On losing teams', directory: 'A–Z' } as const
+const VIEWS = { directory: 'A–Z', standouts: 'Standouts', losing: 'On losing teams' } as const
 type View = keyof typeof VIEWS
 const viewKeys = Object.keys(VIEWS) as View[]
 
@@ -50,7 +50,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   searchRef?: RefObject<HTMLInputElement | null>
 }) {
   const searchKey = scouting ? 'search' : 'player'
-  const defaultView = scouting ? 'losing' : 'standouts'
+  const defaultView: View = scouting ? 'losing' : 'directory'
   const [filters, setFilters] = useState(() => readFilters(currentQuery(), searchKey, defaultView))
   const [batch, setBatch] = useState({ filterKey: '', count: PLAYER_BATCH_SIZE })
   const list = useRef<HTMLDivElement>(null)
@@ -78,7 +78,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   const view = !signals.size ? 'directory' : filters.view === 'losing' && !hasContext ? 'standouts' : filters.view
   const sortByDifference = view === 'losing' && [...signals.values()].some(signal => signal.expected !== undefined)
   const selectedPlayers = players.filter(player => filters.role === 'All' || player.role === filters.role)
-  const clearFilters = () => setFilters({ view: 'standouts', search: '', role: 'All', region: 'All', profile: '' })
+  const clearFilters = () => setFilters({ view: defaultView, search: '', role: 'All', region: 'All', profile: '' })
   const seeded = manifest.dataMode === 'seeded-sample' || manifest.coverage.seededSample || manifest.playerData.status === 'seeded-demo-rosters'
   const statSource = providerFreshness([], manifest.sources.filter((source) => source.kind !== 'seed'))
     .find((provider) => provider.label === "Oracle's Elixir")
@@ -97,7 +97,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   if (view !== 'directory') {
     visible.sort((a, b) => sortScore(b) - sortScore(a) || a.name.localeCompare(b.name))
   }
-  const sortLabel = view === 'directory' ? 'name' : sortByDifference ? 'points above expectation' : 'role score'
+  const sortLabel = view === 'directory' ? 'name' : sortByDifference ? 'descriptive points above expectation' : 'descriptive role-stat percentile'
   const filterKey = JSON.stringify([filter, view, filters.search, filters.role, filters.region])
   const groups = !scouting && view === 'standouts' && !search ? roleGroups(visible) : []
   const [measure, setMeasure] = useState({ filterKey: '', selection: '' })
@@ -205,7 +205,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
           }} />
           {!byMeasure && <p className="players-count flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted" role="status">
             <span>{formatNumber(visible.length)} of {formatNumber(selectedPlayers.length)} {filters.role === 'All' ? 'players' : `${filters.role} players`} in {scopeLabel}.</span>
-            <span>{view === 'directory' ? 'Alphabetical by player name' : sortByDifference ? 'Most points above expected first' : 'Highest role scores first · 50 is typical'}</span>
+            <span>{view === 'directory' ? 'Alphabetical directory · descriptive player stats' : sortByDifference ? 'Descriptive role-stat points above team-record expectation' : 'Descriptive role-stat percentiles · 50 is typical · includes team context'}</span>
           </p>}
           <div className="r8-player-layout" data-expanded={byMeasure || (profileOpen && visible.length === 1)}>
             {!byMeasure && <div ref={list} tabIndex={-1} className="r8-player-list">

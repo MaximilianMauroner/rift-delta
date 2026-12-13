@@ -1874,7 +1874,7 @@ test('generated snapshots carry model and source provenance', () => {
   assert.equal(data.walkForward.metrics.baselineComparisons.every((baseline) => Array.isArray(baseline.segments)), true)
   assert.equal(data.walkForward.metrics.playerRatingShadow.enabled, false)
   assert.equal(data.walkForward.metrics.playerRatingShadow.predictionCount, data.walkForward.metrics.predictionCount)
-  assert.equal(data.walkForward.metrics.executionResidualShadow.enabled, false)
+  assert.equal(data.walkForward.metrics.executionResidualShadow.enabled, true)
   assert.equal(data.walkForward.metrics.executionResidualShadow.predictionCount, data.walkForward.metrics.predictionCount)
   assert.equal(data.playerData.awardSignals.status, 'source-missing')
   assert.equal(data.playerData.awardSignals.awardResidualsApplied, false)

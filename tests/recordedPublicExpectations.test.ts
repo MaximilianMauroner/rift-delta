@@ -22,10 +22,10 @@ function replay(bestOf: 1 | 2 | 3 | 5, tie = false) {
   const matches = [prior, ...games]
   const context = createRatingReplayContext(matches, structuredClone(profiles))
   const state = replayRatingDates({ context, replayMatches: [prior] })
-  state.ratings.set('Alpha', 1900)
-  state.ratings.set('Beta', 1300)
-  state.executionRatings.set('Alpha', 1900)
-  state.executionRatings.set('Beta', 1300)
+  state.ratings.set('Alpha', 1700)
+  state.ratings.set('Beta', 1480)
+  state.executionRatings.set('Alpha', 1700)
+  state.executionRatings.set('Beta', 1480)
   state.uncertainties.set('Alpha', 100)
   state.uncertainties.set('Beta', 100)
   const edges = new Map<string, PregamePlayerRatingEdge>(games.map((match, index) => [match.id, {

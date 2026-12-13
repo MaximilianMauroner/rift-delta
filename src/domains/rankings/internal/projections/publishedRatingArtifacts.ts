@@ -39,6 +39,8 @@ export function toPublishedTeamStanding(
     ...(ratingComponents ? { ratingComponents: publishedComponents(ratingComponents, scale) } : {}),
     ...(ratingUpdate ? { ratingUpdate: toPublishedRatingUpdate(ratingUpdate, scale) } : {}),
     rating,
+    ...(finiteNumber(standing.predictiveRating) ? { predictiveRating: standing.predictiveRating } : {}),
+    ...(finiteNumber(standing.predictiveUncertainty) ? { predictiveUncertainty: standing.predictiveUncertainty } : {}),
     previousRating,
     delta: rating - previousRating,
     uncertainty: publishedDeltaValue(standing.uncertainty, scale),
