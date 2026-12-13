@@ -11,13 +11,21 @@ import onnxruntime as ort
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 
+from .. import entities
+from ..choices.serve import ChoiceModel
 from ..contracts.manifest import MODEL_SLOTS, verify_manifest
 from ..draft.model import Value
 from ..draft.recommend import recommend
-from ..lake.ddragon import load_kit_catalog
+from ..lake.ddragon import load_kit_catalog, resolve_ddragon_patch_dir
 from ..personalization.engine import personalize, profile
 from ..ratings.performance import Ratings
-from ..ratings.review import review
+from ..ratings.review import load_match, review
+from ..ratings.world import products
+from ..ratings.world import replay as world_replay
+from ..world_model import Runtime
+from .builds import evaluate, setup
+from .pro import grade as grade_pro
+from .pro import load_pro
 
 
 class Onnx:
@@ -42,8 +50,15 @@ class Onnx:
         return {out.name: value.tolist() for out, value in zip(self.session.get_outputs(), result)}
 
 
-def load_slot(path, slot):
-    files = verify_manifest(path, slot)["sha256"]
+def load_slot(path, slot, files):
+    if slot == "c1_entities":
+        return entities.load(path)
+    if slot == "c2_world":
+        return Runtime.load(path)
+    if slot == "c3_choices" and "cells.json" in files:
+        return ChoiceModel.load(path)
+    if slot.startswith("p"):
+        return load_pro(path, slot)
     if slot == "c4_draft":
         return Value.load(path)
     if slot == "c5_ratings":
@@ -54,29 +69,56 @@ def load_slot(path, slot):
     return Onnx(graphs[0])
 
 
-def create_app(root=None, lake=None, ddragon=None, adapters=None):
+def create_app(root=None, lake=None, ddragon=None):
     root = Path(root or os.getenv("RIFT_MODELS", ".agents/artifacts/models"))
     lake = Path(lake or os.getenv("RIFT_LAKE", ".agents/artifacts/ml-lake"))
     app = FastAPI()
     models = {}
     replays = {}
-    adapters = adapters or {}
+    ddragon = Path(ddragon or os.getenv("RIFT_DDRAGON", "data/raw/ddragon"))
+    manifests = {}
+
+    def signature(slot):
+        directory = root / slot
+        return {p.name: p.lstat().st_ctime_ns for p in directory.iterdir()}
+
+    stamps = {}
     for slot in MODEL_SLOTS:
         if not (root / slot / "manifest.json").is_file():
             continue
         try:
-            model = load_slot(root / slot, slot)
+            manifest = verify_manifest(root / slot, slot)
+            model = load_slot(root / slot, slot, manifest["sha256"])
+            if slot == "c2_world":
+                metadata = json.loads((root / slot / "metadata.json").read_text())
+                if metadata["entities"] != manifests.get("c1_entities"):
+                    raise ValueError("Mismatched C1 and C2 checkpoints")
             replay_path = root / slot / "replays.json"
             if slot == "c5_ratings" and replay_path.exists():
                 replays = json.loads(replay_path.read_text())
                 if not isinstance(replays, dict):
                     raise ValueError("Invalid replay data")
+            stamps[slot] = signature(slot)
+            manifests[slot] = manifest
             models[slot] = model
         except Exception:
             logging.exception("Cannot load %s", slot)
 
-    def require(slot):
+    def mounted(slot):
         if slot not in models:
+            return False
+        try:
+            if signature(slot) != stamps[slot]:
+                current = signature(slot)
+                if verify_manifest(root / slot, slot) != manifests[slot]:
+                    return False
+                stamps[slot] = current
+            return True
+        except (OSError, ValueError, TypeError):
+            return False
+
+    def require(slot):
+        if not mounted(slot):
             raise HTTPException(503, dict(code="model_untrained", slot=slot))
         return models[slot]
 
@@ -93,13 +135,29 @@ def create_app(root=None, lake=None, ddragon=None, adapters=None):
 
     @app.get("/api/models/health")
     def health():
-        return dict(slots={s: s in models for s in MODEL_SLOTS})
+        slots = {}
+        for slot in MODEL_SLOTS:
+            ready = mounted(slot)
+            slots[slot] = dict(checkpoint=ready, sha256=manifests[slot]["sha256"] if ready else {})
+        return dict(slots=slots)
 
     @lru_cache(maxsize=6)
     def catalog(patch=None):
-        return load_kit_catalog(
-            ddragon or os.getenv("RIFT_DDRAGON", "data/raw/ddragon"), patch=patch
-        )
+        return load_kit_catalog(ddragon, patch=patch)
+
+    @lru_cache(maxsize=6)
+    def store(patch):
+        return json.loads((resolve_ddragon_patch_dir(ddragon, patch) / "item.json").read_bytes())[
+            "data"
+        ]
+
+    oof = lake.parent / "oof_c2.parquet"
+    probabilities = {}
+    if oof.is_file():
+        import pyarrow.parquet as pq
+
+        table = pq.read_table(oof, columns=["match_id", "with_history"])
+        probabilities = dict(zip(table["match_id"].to_pylist(), table["with_history"].to_pylist()))
 
     def history(rows):
         for row in rows:
@@ -108,6 +166,9 @@ def create_app(root=None, lake=None, ddragon=None, adapters=None):
                 prob = replay.get("pregameWithHistoryProb")
                 if prob is None:
                     prob = replay["championOnlyProb"]
+                row = dict(row, pregameProb=prob if row["teamId"] == 100 else 1 - prob)
+            elif row.get("matchId") in probabilities and row.get("teamId") in (100, 200):
+                prob = probabilities[row["matchId"]]
                 row = dict(row, pregameProb=prob if row["teamId"] == 100 else 1 - prob)
             yield row
 
@@ -120,21 +181,45 @@ def create_app(root=None, lake=None, ddragon=None, adapters=None):
             dict(body, personalMatches=list(history(body.get("personalMatches", [])))),
             catalog(body.get("patch")) if body.get("personalMatches") else None,
         )
-        return dict(recommend(model, request), personalization=report)
+        result = dict(recommend(model, request), personalization=report)
+        side = body["userSide"].lower()
+        locked = body[side][body["userPickSlot"] - 1]
+        if locked.get("championId") and not locked.get("hover"):
+            champion = locked["championId"]
 
-    def infer(slot, body):
-        model = require(slot)
-        if slot in adapters:
-            return adapters[slot](model, body)
-        return model.predict(body)
+            def picks(team):
+                return [
+                    p["championId"] for p in body[team] if p.get("championId") and p is not locked
+                ]
+
+            loadout = builds(
+                dict(
+                    patch=body["patch"],
+                    role=body["userRole"],
+                    champion=champion,
+                    allyTeam=picks(side),
+                    enemyTeam=picks("red" if side == "blue" else "blue"),
+                )
+            )
+            result["postLock"] = setup(loadout, champion)
+        return result
 
     @app.post("/api/coach/builds/evaluate")
     def builds(body: dict):
-        return infer("c3_choices", body)
+        model = require("c3_choices")
+        if isinstance(model, Onnx):
+            return model.predict(body)
+        return evaluate(model, require("c1_entities"), body, catalog(body["patch"]))
 
     @app.post("/api/pro/draft/grade")
     def grade(body: dict):
-        return infer("p3_pro_draft", body)
+        return grade_pro(
+            body,
+            require("p3_pro_draft"),
+            require("p1_state_space"),
+            require("p2_rapm"),
+            require("p4_style"),
+        )
 
     @app.post("/api/coach/profile/analyze")
     def analyze(body: dict):
@@ -144,10 +229,15 @@ def create_app(root=None, lake=None, ddragon=None, adapters=None):
     @app.post("/api/coach/review/match")
     def match(body: dict):
         ratings = require("c5_ratings")
-        mid = body["matchId"]
+        mid = body.get("matchId")
         replay = replays.get(mid)
+        rows = None
         if replay is None or body.get("whatIf"):
-            replay = infer("c2_world", body)
+            runtime = require("c2_world")
+            data = require("c1_entities")
+            rows = load_match(lake, mid)
+            if rows:
+                game, replay = world_replay(runtime, data, rows, store(rows[0]["patch"]))
         if not replay:
             raise HTTPException(404, dict(code="match_not_found"))
         result = review(
@@ -157,9 +247,15 @@ def create_app(root=None, lake=None, ddragon=None, adapters=None):
             replay,
             catalog(replay.get("patch")),
             body.get("duo", replay.get("duo")),
+            rows=rows,
         )
-        if body.get("whatIf"):
-            result["simulation"] = replay["simulation"]
+        if rows:
+            result.update(products(runtime, game, data, body, rows, catalog(replay["patch"])))
+            result["championOnly"] = [dict(second=0, blueProb=replay["championOnlyProb"])]
+            result["pregameWithHistory"] = [
+                dict(second=0, blueProb=replay["pregameWithHistoryProb"])
+            ]
+            result["timeline"] = replay["timelineCurve"]
         return result
 
     return app

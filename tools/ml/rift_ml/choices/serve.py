@@ -164,6 +164,8 @@ def path_rank(rows):
     if not counts:
         return None
     ref = counts.most_common(1)[0][0]
+    if len({r.player_id for r in paths}) < 40:
+        return summary(ref, ref, 0, None, 0, 0, [], "Descriptive")
     scores = []
     for path in counts:
         if path == ref:

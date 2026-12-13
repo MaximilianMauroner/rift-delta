@@ -142,6 +142,7 @@ def train(games, rows):
     target = np.array([r["target"] for r in rows])
     precision = np.array([r["precision"] for r in rows])
     end = np.array([g["end_ms"] for g in games])
+    years = defaultdict(list)
     losses = []
     transfers = []
     series = []
@@ -177,6 +178,8 @@ def train(games, rows):
             )
             z = test[ids][:, mask] @ beta
             fold.append(np.logaddexp(0, z) - y[ids] * z)
+        for i, value in zip(ids, fold[-1]):
+            years[str(games[i]["year"])].append(value)
         losses.append(np.array(fold).T)
     loss = np.vstack(losses)
     report = {}
@@ -200,5 +203,6 @@ def train(games, rows):
         "names": names,
         "beta": beta.tolist(),
         "players": players,
+        "walkForward": {k: float(np.mean(v)) for k, v in years.items()},
         "validation": report,
     }, cov

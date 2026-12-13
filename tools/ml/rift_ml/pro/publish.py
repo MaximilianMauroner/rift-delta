@@ -152,6 +152,8 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
             "p1": report,
             "p2": ratings["validation"],
             "draftGames": count,
+            "p2LogLoss": ratings["walkForward"],
+            "p3": draft.validation,
             "p4": style["validation"],
         }
 

@@ -100,10 +100,17 @@ export const counterfactualSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('item'), playerId: name, second: count, item: name, replacement: name }),
 ])
 export const simulationSchema = z.strictObject({
-  label: z.literal('Simulation'), change: counterfactualSchema, timelineCurve: curve,
+  isSimulation: z.literal(true).optional(), label: z.literal('Simulation'), change: counterfactualSchema, timelineCurve: curve,
 })
 export const matchRequestSchema = z.strictObject({ lookup: name, change: counterfactualSchema.optional() })
 export const matchReviewSchema = z.strictObject({
+  championOnly: z.array(z.strictObject({ second: z.literal(0), blueProb: probability })).length(1).optional(),
+  pregameWithHistory: z.array(z.strictObject({ second: z.literal(0), blueProb: probability })).length(1).optional(),
+  timeline: curve.optional(),
+  scaling: z.record(z.string(), z.record(z.string(), z.array(probability))).optional(),
+  values: z.strictObject({
+    gold: z.record(z.string(), z.number()), objectives: z.record(z.string(), z.number()),
+  }).optional(),
   matchId: name, scope: name, championOnlyProb: probability, pregameWithHistoryProb: probability.nullable(),
   timelineCurve: curve, players: z.array(player).length(10),
   sharedTeamImpact: z.array(credit.extend({ side })),

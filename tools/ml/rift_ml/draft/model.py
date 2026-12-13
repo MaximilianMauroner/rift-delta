@@ -127,7 +127,7 @@ def optimizer(model):
 
 def calibration(logits, y):
     x = np.r_[logits, -logits].reshape(-1, 1)
-    return float(LogisticRegression(fit_intercept=False).fit(x, np.r_[y, 1 - y]).coef_[0, 0])
+    return float(LogisticRegression(fit_intercept=False, tol=1e-10).fit(x, np.r_[y, 1 - y]).coef_[0, 0])
 
 
 def fit(rows, kits, epochs=20, seed=42):

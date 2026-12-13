@@ -10,6 +10,16 @@ def read_match(lake, mid, table):
     return pq.read_table(lake / f"{table}.parquet", filters=[("match_id", "=", mid)]).to_pylist()
 
 
+def load_match(lake, mid):
+    matches = read_match(lake, mid, "matches")
+    if not matches or not matches[0]["has_timeline"]:
+        return None
+    frames = sorted(read_match(lake, mid, "frames"), key=lambda f: f["frame_idx"])
+    events = sorted(read_match(lake, mid, "events"), key=lambda e: e["event_idx"])
+    history = sorted(read_match(lake, mid, "history"), key=lambda h: h["player_slot"])
+    return matches[0], frames, events, history
+
+
 def observations(match, frames, events, history, pregame):
     lane = max((f for f in frames if f["timestamp_ms"] <= 600000), key=lambda f: f["timestamp_ms"])
     end = frames[-1]
@@ -43,11 +53,10 @@ def observations(match, frames, events, history, pregame):
         )
 
 
-def review(model, lake, mid, replay, catalog, duo=None):
-    (match,) = read_match(lake, mid, "matches")
-    frames = sorted(read_match(lake, mid, "frames"), key=lambda f: f["timestamp_ms"])
-    events = read_match(lake, mid, "events")
-    history = sorted(read_match(lake, mid, "history"), key=lambda h: h["player_slot"])
+def review(model, lake, mid, replay, catalog, duo=None, rows=None):
+    if rows is None:
+        rows = load_match(lake, mid)
+    match, frames, events, history = rows
     curve = replay["timelineCurve"]
     boundaries = replay["boundaries"]
     for e in events:

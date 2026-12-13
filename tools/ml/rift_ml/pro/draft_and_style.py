@@ -111,12 +111,25 @@ class Draft:
             z += change
 
 
+def walk_forward(games, x, y, offset, penalty):
+    losses = defaultdict(list)
+    ends = np.array([g["end_ms"] for g in games])
+    for ids in np.array_split(np.arange(len(y)), 6)[1:]:
+        past = ends < games[ids[0]]["creation_ms"]
+        beta = fit(x[past], y[past], 0, 0, penalty, offset[past])
+        z = offset[ids] + x[ids] @ beta
+        for i, loss in zip(ids, np.logaddexp(0, z) - y[ids] * z):
+            losses[str(games[i]["year"])].append(loss)
+    return {k: float(np.mean(v)) for k, v in losses.items()}
+
+
 def train_draft(games, rows, embeddings=None):
     draft = Draft(embeddings)
     prior = defaultdict(set)
     features = []
     offsets = []
     outcomes = []
+    eligible = []
 
     def observe(i):
         g = games[i]
@@ -145,10 +158,12 @@ def train_draft(games, rows, embeddings=None):
             else row["blue"] + (2 * first - 1) * row["pick"]
         )
         offsets.append(row["z"] + edge)
+        eligible.append(g)
         outcomes.append(g["result"][10])
     vectorizer = DictVectorizer()
     x = vectorizer.fit_transform(features)
     beta = fit(x, np.array(outcomes), 0, 0, 50, np.array(offsets))
+    draft.validation = walk_forward(eligible, x, np.array(outcomes), np.array(offsets), 50)
     draft.weights = dict(zip(vectorizer.feature_names_, beta.tolist()))
     return draft, len(features)
 
@@ -278,6 +293,7 @@ def train_style(games, rows):
         if n >= 5
     ]
     validation = {
+        "walkForward": walk_forward(games, x, y, z, 200),
         "games": len(y) - split,
         "baselineLogLoss": base[split:].mean(),
         "styleLogLoss": style[split:].mean(),

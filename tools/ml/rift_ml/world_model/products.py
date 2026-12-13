@@ -13,10 +13,13 @@ from .features import INDEX, PLAYER, SCALE, read_games
 from .train import fit, split
 
 
-def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, **config):
-    rows = list(entities.examples(lake))
-    catalog = entities.catalog(ddragon, {r["patch"] for r in rows})
-    games = read_games(lake, catalog)
+def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=None, **config):
+    if prepared is not None:
+        rows, catalog, games = prepared
+    else:
+        rows = list(entities.examples(lake))
+        catalog = entities.catalog(ddragon, {r["patch"] for r in rows})
+        games = read_games(lake, catalog)
     starts = [g.match["creation_ms"] for g in games]
     ends = [g.match["end_ms"] for g in games]
     path = directory / "oof_c2.parquet"
@@ -121,7 +124,18 @@ def simulate_counterfactual(runtime, game, data, slot, start, new_id, item_slot=
         or (item_slot is not None and (not start or not 0 <= item_slot < 6))
     ):
         raise ValueError("Invalid swap")
-    replace_entity(x, data, slot, start, new_id, item_slot)
+    if item_slot is None:
+        replace_entity(x, data, slot, start, new_id)
+    else:
+        original = x[start, slot, 3 + item_slot]
+        for t in range(start, len(x)):
+            inventory = x[t, slot, 3:9]
+            positions = np.flatnonzero(inventory == original)
+            if not len(positions):
+                break
+            if item_slot not in positions:
+                item_slot = int(positions[0])
+            replace_entity(x[t:t+1], data, slot, 0, new_id, item_slot)
     return {
         "is_simulation": True,
         "observed": runtime.probability(game.x),

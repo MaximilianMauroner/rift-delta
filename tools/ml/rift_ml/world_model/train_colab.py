@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from hashlib import file_digest
 from pathlib import Path
 
 import torch
@@ -25,6 +26,16 @@ def main():
     args = parser.parse_args()
     torch.set_num_threads(2)
     data = entities.load(args.entities)
+    bundle = args.lake / "bundle.json"
+    if bundle.exists():
+        spec = json.loads(bundle.read_text())
+        if spec["entities"] != json.loads((args.entities / "manifest.json").read_text()):
+            raise ValueError("Bundle C1 mismatch")
+        for table in ("matches", "history", "frames"):
+            name = table + ".parquet"
+            with (args.lake / name).open("rb") as stream:
+                if file_digest(stream, "sha256").hexdigest() != spec["lake"][name]:
+                    raise ValueError(f"Bundle digest mismatch for {name}")
     train, test = split(read_games(args.lake, data), 0.9)
     config = {
         "device": "cuda" if torch.cuda.is_available() else "cpu",

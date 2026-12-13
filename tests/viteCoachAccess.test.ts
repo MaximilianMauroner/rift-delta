@@ -11,7 +11,6 @@ import { isCoachPath, routes } from '../src/shared/routes.ts'
 for (const mode of ['development', 'production']) {
   test(`Coach pages and data use the correct access policy in Vite ${mode} mode`, async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'rift-coach-access-'))
-    t.after(() => rm(root, { recursive: true, force: true }))
     await writeFile(join(root, 'index.html'), '<html><body>Coach fixture</body></html>')
     const files = ['/data/champions/index.json', '/data/game-state/example.json']
     for (const path of files) {
@@ -41,7 +40,10 @@ for (const mode of ['development', 'production']) {
       mode, root, configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
       logLevel: 'silent', server: { host: '127.0.0.1', port: 0 },
     })
-    t.after(() => server.close())
+    t.after(async () => {
+      await server.close()
+      await rm(root, { recursive: true, force: true })
+    })
     await server.listen()
     const address = server.httpServer?.address()
     assert.ok(address && typeof address !== 'string')

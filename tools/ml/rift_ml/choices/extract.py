@@ -314,10 +314,16 @@ def extract(lake, ddragon, oof_c2=None):
             if name == "frames"
             else "match_id timestamp_ms event_idx event_type participant_id killer_id team_id gold_delta item_id before_id after_id raw_json"
         )
-        for row in pq.read_table(
-            Path(lake) / f"{name}.parquet", columns=columns.split()
-        ).to_pylist():
-            out[row["match_id"]].append(row)
+        source = pq.ParquetFile(Path(lake) / f"{name}.parquet")
+        for batch in source.iter_batches(columns=columns.split(), batch_size=8192):
+            for row in batch.to_pylist():
+                if name == "events" and not (
+                    row["event_type"].startswith("ITEM_")
+                    or row["event_type"] in ("CHAMPION_KILL", "ELITE_MONSTER_KILL", "TURRET_PLATE_DESTROYED")
+                    or row["gold_delta"]
+                ):
+                    continue
+                out[row["match_id"]].append(row)
         return out
 
     frames, events = grouped("frames"), grouped("events")
