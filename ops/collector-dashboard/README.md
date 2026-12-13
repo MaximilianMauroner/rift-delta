@@ -1,32 +1,27 @@
 # Collector dashboard
 
-The dashboard serves the collector flow, regional counts, and Riot key form.
-It publishes a Fleet Hub report every 30 seconds. The web app talks directly
-to its own Go server. Fleet receives aggregate counts and alerts.
+Fleet Hub serves the [Rift Delta page](https://coding.tailbc92d.ts.net/rift-delta).
+The package contains a standalone page, a registration and a short-lived command.
+It needs no separate HTTP server or Tailscale port.
 
-## Deploy on the Coding VM
+## Deploy
 
-1. Set the owner login in `FLEET_HUB_LOGIN` and the hub origin in
-   `FLEET_HUB_ORIGIN` in the existing private `~/.config/fleet/hub.env`.
-2. Run `ops/collector-dashboard/deploy.sh coding` from the Mac.
-3. On the first deployment, run the following command on the VM.
+Install a Fleet Hub release with hosted application support first.
+Run `ops/collector-dashboard/deploy.sh coding` from the Mac.
+The script installs the package, enables the index timer and restarts Fleet Hub.
 
-   ```sh
-   sudo tailscale serve --bg --https=8798 http://127.0.0.1:8798
-   ```
+Fleet calls `run snapshot` every minute. It stores the latest report in its local
+database. The dashboard reads that snapshot through the sandbox bridge.
+The key form sends the new key on stdin to `run key`. Only a successful key
+change restarts collectors. The existing five-minute timer calls `run index`.
 
-Open [Rift Delta](https://coding.tailbc92d.ts.net/rift-delta) in Fleet.
-Check `systemctl --user status rift-delta-dashboard.service` if the report expires.
-
-The service reads the collectors under `~/work/rift-delta`. It reuses the
-existing key record, counters, and index in `~/.local/state/fleet-hub`.
-The existing `fleet-hub-index.timer` runs this binary with `index` every
-five minutes. Deploy this service before upgrading Fleet to the hook version.
+The command reads collector state under `~/work/rift-delta`. It reuses the
+existing index, key fingerprint and rate counters in `~/.local/state/fleet-hub`.
+Check `journalctl --user -u fleet-hub.service` if a report expires.
 
 ## Test locally
 
-Run these commands from this directory. The key rotation test uses a mock
-Riot server, a temporary environment file, and a fake service runner.
+The key tests use a mock Riot server and a fake service runner.
 
 ```sh
 (cd web && bun install --frozen-lockfile && bun run check)

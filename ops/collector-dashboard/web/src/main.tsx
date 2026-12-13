@@ -6,7 +6,7 @@ import './style.css'
 
 const root = document.getElementById('root')!
 if (window.parent !== window) {
-  const hub = 'https://' + location.hostname
+  const hub = location.origin
   new ResizeObserver(() => {
     window.parent.postMessage({ type: 'fleet:resize', height: root.offsetHeight }, hub)
   }).observe(root)

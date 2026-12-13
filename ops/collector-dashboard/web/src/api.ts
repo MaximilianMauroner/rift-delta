@@ -7,14 +7,36 @@ export async function refresh() {
   await client.cancelQueries({ queryKey: ['snapshot'] })
   return client.prefetchQuery({
     queryKey: ['snapshot'],
-    queryFn: ({ signal }) => readSnapshot(signal, '?fresh=1'),
+    queryFn: ({ signal }) => readSnapshot(signal, true),
   })
 }
 
-async function readSnapshot(signal: AbortSignal, query = ''): Promise<Rift & { generatedAt: string }> {
-  const response = await fetch('/api/snapshot' + query, { signal })
-  if (!response.ok) throw new Error('Could not load the collector report.')
-  return response.json()
+function call<T>(command: string, input?: unknown, signal?: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const { port1, port2 } = new MessageChannel()
+    function close() {
+      clearTimeout(timer)
+      port1.close()
+      signal?.removeEventListener('abort', abort)
+    }
+    function abort() {
+      close()
+      reject(new Error('No response. Check the dashboard before retrying.'))
+    }
+    const timer = setTimeout(abort, 30000)
+    if (signal?.aborted) return abort()
+    signal?.addEventListener('abort', abort)
+    port1.onmessage = ({ data }) => {
+      close()
+      if (data.error) reject(new Error(data.error))
+      else resolve(data.value)
+    }
+    window.parent.postMessage({ type: 'fleet:call', command, input }, location.origin, [port2])
+  })
+}
+
+function readSnapshot(signal: AbortSignal, fresh = false) {
+  return call<Rift & { generatedAt: string }>(fresh ? 'refresh' : 'snapshot', undefined, signal)
 }
 
 export function useSnapshot() {
@@ -30,17 +52,12 @@ export function useAction() {
   async function submit(key: string) {
     setResult({ pending: true })
     try {
-      const response = await fetch('/api/key', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key }),
-      })
-      const body = await response.json()
-      setResult(response.ok ? { pending: false, message: body.message } : { pending: false, error: body.error })
-    } catch {
-      setResult({ pending: false, error: 'No response. Check key status before trying again.' })
+      const { message } = await call<{ message: string }>('key', { key })
+      setResult({ pending: false, message })
+    } catch (error) {
+      setResult({ pending: false, error: error instanceof Error ? error.message : 'Key update failed.' })
     }
-    void client.invalidateQueries({ queryKey: ['snapshot'] })
+    void refresh()
   }
   return { submit, ...result }
 }

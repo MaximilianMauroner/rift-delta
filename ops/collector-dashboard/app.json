@@ -1,0 +1,10 @@
+{
+  "manifestData": {
+    "id": "rift-delta",
+    "title": "Rift Delta",
+    "icon": "radar",
+    "description": "Collector health, ingestion speed, tier mix and Riot API key."
+  },
+  "intervalSeconds": 60,
+  "commands": ["key"]
+}

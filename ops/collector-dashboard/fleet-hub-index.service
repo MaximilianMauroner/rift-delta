@@ -4,6 +4,6 @@ Description=Update the Fleet Hub Rift Delta index
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/share/rift-delta/dashboard index
+ExecStart=%h/.local/state/fleet-hub/apps/rift-delta/run index
 Nice=10
 IOSchedulingClass=idle

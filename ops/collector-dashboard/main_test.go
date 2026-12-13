@@ -1,32 +1,22 @@
 package main
 
 import (
-	"net/http/httptest"
+	"context"
 	"strings"
 	"testing"
 )
 
-func TestDashboardBoundary(t *testing.T) {
-	const parent = "https://coding.test.ts.net"
-	const origin = parent + ":8798"
-	app := new(Module).handler("owner", parent, origin)
-	for _, tc := range []struct {
-		login, source string
-		code          int
-	}{
-		{"", origin, 403}, {"other", origin, 403}, {"owner", parent, 403}, {"owner", origin, 400},
-	} {
-		req := httptest.NewRequest("POST", "/api/key", strings.NewReader("{}"))
-		req.Header.Set("Tailscale-User-Login", tc.login)
-		req.Header.Set("Origin", tc.source)
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		app.ServeHTTP(rec, req)
-		if rec.Code != tc.code {
-			t.Fatalf("%+v got %d", tc, rec.Code)
-		}
-		if tc.login == "owner" && rec.Header().Get("Content-Security-Policy") != "frame-ancestors "+parent {
-			t.Fatal("incorrect embedding policy")
-		}
+func TestCommandBoundary(t *testing.T) {
+	var out strings.Builder
+	m := New(Config{Root: t.TempDir(), StateDir: t.TempDir()})
+	if m.command(context.Background(), "unknown", strings.NewReader("{}"), &out) == nil {
+		t.Fatal("accepted unknown command")
+	}
+	if err := m.command(context.Background(), "key", strings.NewReader(`{"key":"invalid-sentinel"}`), &out); err != nil || !strings.Contains(out.String(), `"error"`) || strings.Contains(out.String(), "invalid-sentinel") {
+		t.Fatal("expected safe key rejection")
+	}
+	out.Reset()
+	if err := m.command(context.Background(), "snapshot", strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), `"status"`) || !strings.Contains(out.String(), `"snapshot"`) {
+		t.Fatal("missing snapshot or overview")
 	}
 }
