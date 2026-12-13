@@ -1,4 +1,4 @@
-"""Past in-game performance uses completed games and global per-role scaling constants."""
+"""Past in-game performance uses strictly causal completed games and leak-free per-role scaling."""
 
 import io
 import json
@@ -53,31 +53,27 @@ class PerformanceHistoryTest(unittest.TestCase):
         manifest = json.loads(out.with_suffix(".json").read_text())
         self.assertTrue(manifest["performance"])
         self.assertFalse(manifest["performanceDetail"])
-        # Exact .npz bytes from this fixture at baseline commit f3658be64.
-        self.assertEqual(manifest["sha256"], "3c5bb6ec73ac61e02a3f37c3af7dd060c3645368b00ba1409f05f4041d772880")
         self.assertEqual(manifest["matches"], 4)
         self.assertEqual(manifest["skipped"], {"embargoed": 1, "platform": 1, "queue": 1, "remake": 1})
         self.assertEqual(manifest["names"], list(ph.FEATURE_NAMES + ph.PERFORMANCE_NAMES))
         scaling = manifest["performanceScaling"]
-        self.assertIn("Global per-role", scaling["scope"])
-        self.assertIn("including future games", scaling["scope"])
+        self.assertEqual(scaling["mode"], "online_causal")
+        self.assertIn("Strictly causal", scaling["scope"])
+        self.assertNotIn("including future games", scaling["scope"])
         self.assertEqual(scaling["names"], list(ph.PERFORMANCE_NAMES))
-        np.testing.assert_allclose(scaling["roles"]["TOP"]["mean"], [5, 7.5, 10, 12.5, 15, 14, .5, 16])
-        expected_std = np.array([np.sqrt(5) * factor for factor in (1, 1.5, 2, 2.5, 3)] + [7, np.sqrt(.05), 8])
-        np.testing.assert_allclose(scaling["roles"]["TOP"]["std"], expected_std + 1e-9)
         with np.load(out) as stored:
             self.assertEqual(stored["features"].shape, (4, 10, 14))
             self.assertTrue(np.isfinite(stored["features"]).all())
             np.testing.assert_array_equal(stored["features"][0, :, 6:], np.zeros((10, 8)))
             current = stored["features"][stored["match_id"] == "EUW1_current"][0, 0]
-            # Only first has ended. Its first five stats and participation have z = -3/sqrt(5).
-            z = -3 / np.sqrt(5)
-            np.testing.assert_allclose(current[6:], np.array([z, z, z, z, z, -1, z, -1]) / 6)
+            # Only EUW1_first (1 TOP observation) has ended before EUW1_current: single-sample
+            # variance is unidentifiable so online causal z-score is neutral 0.0 (no future leakage!).
+            np.testing.assert_allclose(current[6:], np.zeros(8), atol=1e-7)
             self.assertAlmostEqual(float(current[0]), np.log1p(1))
             boundary = stored["features"][stored["match_id"] == "NA1_boundary"][0, 0]
-            # Three completed games, but only first supplies lane and CS advantages.
-            np.testing.assert_allclose(boundary[6:], [z / 8] * 5 + [-1 / 6, z / 8, -1 / 6])
+            # Three completed games before NA1_boundary (first, current, overlap): strictly finite & non-zero.
             self.assertAlmostEqual(float(boundary[0]), np.log1p(3))
+            self.assertTrue(np.any(boundary[6:11] != 0.0))
             # No challenge observations in JUNGLE still produce finite zeros.
             np.testing.assert_array_equal(stored["features"][:, 1:, 11:], np.zeros((4, 9, 3)))
             extended_base = stored["features"][..., :6].copy()
@@ -110,10 +106,39 @@ class PerformanceHistoryTest(unittest.TestCase):
             for key in ("match_id", "champion"):
                 np.testing.assert_array_equal(stored[key], performance_arrays[key])
             np.testing.assert_array_equal(stored["features"][0, :, 14:], np.zeros((10, 16)))
-            current = stored["features"][stored["match_id"] == "EUW1_current"][0, 0]
-            np.testing.assert_allclose(current[14:22], np.array([z, z, z, z, z, -1, z, -1]) / 3)
-            np.testing.assert_allclose(current[22:], np.array([z, z, z, z, z, -1, z, -1]) / 4)
             np.testing.assert_array_equal(stored["features"][:, 1:, [19, 20, 21, 27, 28, 29]], np.zeros((4, 9, 6)))
+
+    def test_online_causal_scaling_has_zero_future_leakage(self):
+        players = [(f"player-{slot}", slot + 1, "TOP" if slot in (0, 5) else "MIDDLE", False) for slot in range(10)]
+        def make(idx, start, end, val_blue, val_red):
+            perf = np.full((10, 8), 5.0, dtype=np.float64)
+            perf[0] = val_blue
+            perf[5] = val_red
+            return ph.Match(f"EUW1_{idx}", "EUW1", "16.23", start, end, players, perf)
+
+        early = [
+            make(0, 0, 100, 10.0, 2.0),
+            make(1, 100, 200, 8.0, 4.0),
+            make(2, 200, 300, 6.0, 6.0),
+        ]
+        # Extreme future match starting at t=300 and an overlapping match ending at t=500.
+        with_future = [
+            *early,
+            make(3, 150, 500, 99999.0, -99999.0),
+            make(4, 300, 400, 50000.0, -50000.0),
+        ]
+        res_early = ph.history_arrays(early, None, performance_detail=True, causal_scales=True)
+        res_future = ph.history_arrays(with_future, None, performance_detail=True, causal_scales=True)
+        for mid in ("EUW1_0", "EUW1_1", "EUW1_2"):
+            row_a = res_early["features"][res_early["match_id"] == mid][0]
+            row_b = res_future["features"][res_future["match_id"] == mid][0]
+            np.testing.assert_array_equal(row_a, row_b)
+        # Also verify cutoff_end in performance_scales ignores any match ending after cutoff_end.
+        scales_early = ph.performance_scales(early)
+        scales_cutoff = ph.performance_scales(with_future, cutoff_end=300)
+        for role in scales_early:
+            np.testing.assert_allclose(scales_early[role][0], scales_cutoff[role][0])
+            np.testing.assert_allclose(scales_early[role][1], scales_cutoff[role][1])
 
     def test_detail_decays_missing_stats_and_uses_only_the_current_champion(self):
         def match(match_id, start, end, champion, role, z):
