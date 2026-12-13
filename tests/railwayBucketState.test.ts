@@ -1930,6 +1930,9 @@ async function writeContentAddressedFixture(publicDir: string, generationId: str
   delete rootManifest.teamHistoryUrl
   delete rootManifest.regionHistoryUrl
   delete rootManifest.matchHistoryIndexUrl
+  delete rootManifest.scoutingIndexUrl
+  delete rootManifest.tournamentReportIndexUrl
+  delete rootManifest.replayPredictionsUrl
   delete rootManifest.fullSnapshotUrl
   shard.generatedAt = generatedAt
   shard.modelVersion = rootManifest.model.version
