@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-//go:embed all:web/dist
+//go:embed web/dist
 var assets embed.FS
 
 type Problem struct {
