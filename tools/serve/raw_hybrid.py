@@ -1,0 +1,221 @@
+"""Common model inputs for raw reviews, simulated reviews and chronological fitting."""
+
+import json
+from hashlib import sha256
+
+import numpy as np
+
+from tools.soloq.world_model import extract_causal_lobby_ranks
+
+from .review_features import DAMAGE, ECON, STATS, loadout, roster, timeline_features
+from .shared_entities import lookup
+
+
+def difference(values):
+    return values[:, :5].sum(1) - values[:, 5:].sum(1)
+
+
+def history_contrast(hist):
+    # Riot's final lane assignment is unavailable before play.
+    return np.column_stack(
+        [
+            np.delete(difference(hist), [4, 5], axis=1),
+            difference((hist[:, :, 0] > 0).astype(np.float32)),
+        ]
+    )
+
+
+def draft_features(tables, players, bans):
+    champs = difference(lookup(tables["champion"], players[:, :, 0]))
+    runes = difference(lookup(tables["rune"], players[:, :, 1:10]).sum(2))
+    spells = difference(lookup(tables["spell"], players[:, :, 10:12]).sum(2))
+    blocked = lookup(tables["champion"], bans).sum(2)
+    return np.column_stack(
+        [champs, runes, spells, blocked[:, 0] - blocked[:, 1]]
+    ).astype(np.float32)
+
+
+def item_features(table, changes, n):
+    x = np.zeros((n, table.shape[1]), np.float32)
+    if changes:
+        at, item, sign = np.asarray(changes, dtype=np.int64).T
+        np.add.at(x, at, lookup(table, item) * sign[:, None])
+    return x.cumsum(0)
+
+
+def state_features(raw, items):
+    # Drop postgame role-indexed gold and XP. Team totals are already in the first block.
+    k = 1 + len(ECON) + len(STATS) + len(DAMAGE)
+    return np.column_stack([raw[:, :k], raw[:, k + 10 :], items]).astype(np.float32)
+
+
+def mirror(x):
+    other = -x
+    other[..., 0] = x[..., 0]
+    return other
+
+
+def calibrate(logit, knots):
+    magnitude = np.interp(np.abs(logit), knots[0], knots[1])
+    return 0.5 + np.sign(logit) * (magnitude - 0.5)
+
+
+def player_key(mid, creation, puuid):
+    return sha256(f"{mid}/{creation}/{puuid}".encode()).digest()[:16]
+
+
+def pregame(params, champions, hist):
+    base = params["champion"][champions]
+    champ = difference(base)
+    adjusted = champ + (history_contrast(hist) @ params["history"])
+    return 1 / (1 + np.exp(-np.column_stack([champ, adjusted])))
+
+
+class RawHybrid:
+    def __init__(self, root, meta):
+        from .hybrid_runtime import HybridRuntime
+
+        folder = root / meta["sha256"]
+        if (
+            len(meta["sha256"]) != 64
+            or sha256((folder / "onnx.json").read_bytes()).hexdigest() != meta["sha256"]
+        ):
+            raise ValueError("Invalid hybrid manifest")
+        self.runtime = HybridRuntime(folder)
+        self.manifest = json.loads((folder / "onnx.json").read_bytes())
+        for name in ("features.npz", "prior.npy"):
+            if (
+                sha256((folder / name).read_bytes()).hexdigest()
+                != self.manifest["files"][name]
+            ):
+                raise ValueError("Invalid review features")
+        with np.load(folder / "features.npz", allow_pickle=False) as arrays:
+            self.params = dict(arrays)
+        self.prior = np.load(folder / "prior.npy", mmap_mode="r", allow_pickle=False)
+        self.patches = self.manifest["patches"]
+
+    def analogs(self, patch, champion):
+        """Compare play patterns only. Similarity does not estimate a win effect."""
+        patch = ".".join(str(patch).split(".")[:2])
+        if patch not in self.patches:
+            return []
+        names = self.manifest["names"][patch]
+        cid = (
+            int(champion)
+            if str(champion).isdigit()
+            else names.get(str(champion).lower())
+        )
+        table = self.params[patch + "/champion"]
+        if not cid or cid >= len(table):
+            return []
+        norm = np.linalg.norm(table, axis=1)
+        if not norm[cid]:
+            return []
+        sim = table @ table[cid] / np.maximum(norm * norm[cid], 1e-12)
+        return [
+            {"championId": int(i), "similarity": round(float(sim[i]), 4)}
+            for i in np.argsort(-sim)
+            if i != cid and norm[i] > 0
+        ][:3]
+
+    def histories(self, record, players):
+        info = record["match"].get("info", record["match"])
+        start = info.get("gameCreation", 0)
+        mid = record["match"].get("metadata", {}).get("matchId")
+        hist = np.zeros((10, 18), np.float32)
+        ids = [p.get("puuid") for p in players]
+        for i, p in enumerate(players):
+            if mid and ids[i]:
+                key = player_key(mid, start, ids[i])
+                idx = self.prior["key"].searchsorted(key)
+                if (
+                    idx < len(self.prior)
+                    and self.prior["key"][idx : idx + 1].tobytes() == key
+                ):
+                    hist[i] = self.prior["history"][idx]
+                    if self.prior["champion"][idx] != p.get("championId"):
+                        hist[i, 2:4] = 0
+            stats = p.get("history", {})
+            if stats.get("games"):
+                n = stats["games"]
+                hist[i, 0:2] = [np.log1p(n), (stats["wins"] - 0.5 * n) / (n + 20)]
+        if record.get("lobbyRanks"):
+            mmr, seen = extract_causal_lobby_ranks(record["lobbyRanks"], ids, start)
+            hist[seen, -2] = (mmr[seen] - 2000) / 1000
+            hist[seen, -1] = 1
+        return hist
+
+    def predict(self, record):
+        info = record["match"].get("info", record["match"])
+        players = roster(info)
+        patch = ".".join(info.get("gameVersion", "").split(".")[:2])
+        if patch not in self.patches:
+            from .schemas import Invalid
+
+            raise Invalid("No hybrid feature catalog for this patch", 422)
+        tables = {
+            name: self.params[patch + "/" + name]
+            for name in ("champion", "item", "rune", "spell")
+        }
+        frames = record["timeline"].get("info", record["timeline"])["frames"]
+        hist = self.histories(record, players)
+        from .schemas import check
+
+        names = self.manifest["names"][patch]
+        inputs = [loadout(p) for p in players]
+        for player, page in zip(players, inputs, strict=True):
+            if not page[0]:
+                page[0] = names.get(
+                    str(player.get("champion", player.get("championName", ""))).lower()
+                )
+            check(page[0] in names.values(), "Unknown champion for this patch")
+        lineup = np.asarray(inputs, dtype=int)[None]
+        bans = np.zeros((1, 2, 5), int)
+        for team in info.get("teams", []):
+            if team.get("teamId") in (100, 200):
+                ids = [max(0, b["championId"]) for b in team.get("bans", [])[:5]]
+                bans[0, team["teamId"] // 100 - 1, : len(ids)] = ids
+        context = np.column_stack(
+            [draft_features(tables, lineup, bans), history_contrast(hist[None])]
+        )
+        champions = lineup[:, :, 0]
+        champs, prior = pregame(
+            self.params,
+            np.where(champions < len(self.params["champion"]), champions, 0),
+            hist[None],
+        )[0]
+        raw, changes = timeline_features(players, frames)
+        minutes = np.array(
+            [f.get("timestamp", i * 60000) / 60000 for i, f in enumerate(frames)]
+        )
+        state = state_features(
+            np.column_stack([minutes, raw]),
+            item_features(tables["item"], changes, len(raw)),
+        )
+        x = np.column_stack(
+            [state, np.broadcast_to(context, (len(raw), context.shape[1]))]
+        ).astype(np.float32)
+        paired = np.stack([x, mirror(x)])
+        logits = self.runtime.logits({"v5": paired})
+        prob = calibrate(logits, self.manifest["knots"])
+        if minutes[0] == 0:
+            prob[0] = prior
+
+        def curve(values):
+            return [
+                {"minute": round(float(m), 3), "winProbability": round(float(p), 6)}
+                for m, p in zip(minutes, values, strict=True)
+            ]
+
+        return {
+            "championOnly": curve(np.full(len(raw), champs)),
+            "pregameWithHistory": curve(np.full(len(raw), prior)),
+            "timeline": curve(prob),
+            "source": "live-model",
+            "adapter": "raw-hybrid-v1",
+            "missingHistory": [
+                p["participantId"]
+                for p, h in zip(players, hist, strict=True)
+                if not h[0] and not h[-1]
+            ],
+        }

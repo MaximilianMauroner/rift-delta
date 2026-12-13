@@ -12,6 +12,28 @@ import pyarrow.parquet as pq
 from .schemas import ROLES, read_json
 
 
+def exclusion(match):
+    info = match["info"]
+    if info.get("queueId") != 420 or info.get("mapId") != 11:
+        return "queue"
+    region = match["metadata"]["matchId"].split("_")[0]
+    patch = ".".join(info["gameVersion"].split(".")[:2])
+    if (region, patch) == ("EUW1", "16.24") or info["gameCreation"] > 1797070329045:
+        return "holdout"
+    if region != "EUW1" and any(
+        1797033600000 <= (info.get(k) or 0) < 1797120000000 for k in ("gameCreation", "gameStartTimestamp")
+    ):
+        return "holdout"
+    players = info["participants"]
+    if len(players) != 10 or any(p.get("gameEndedInEarlySurrender") for p in players):
+        return "roster"
+    if any({p.get("teamPosition") for p in players if p["teamId"] == t} != set(ROLES) for t in (100, 200)):
+        return "roles"
+    if (info.get("gameEndTimestamp") or 0) <= info["gameCreation"]:
+        return "duration"
+    return None
+
+
 def retained(archives, limit=None, rank_paths=()):
     ranks = defaultdict(list)
     for path in rank_paths:
@@ -29,23 +51,10 @@ def retained(archives, limit=None, rank_paths=()):
             match = record.get("match", record)
             info = match["info"]
             mid = match["metadata"]["matchId"]
-            if mid in seen or info.get("queueId") != 420 or info.get("mapId") != 11:
+            if mid in seen or exclusion(match):
                 continue
             region = mid.split("_")[0]
             patch = ".".join(info["gameVersion"].split(".")[:2])
-            if (region, patch) == ("EUW1", "16.24") or info["gameCreation"] > 1797070329045:
-                continue
-            if region != "EUW1" and any(
-                1797033600000 <= info[k] < 1797120000000 for k in ("gameCreation", "gameStartTimestamp")
-            ):
-                continue
-            players = info["participants"]
-            if len(players) != 10 or any(p.get("gameEndedInEarlySurrender") for p in players):
-                continue
-            if any({p.get("teamPosition") for p in players if p["teamId"] == t} != set(ROLES) for t in (100, 200)):
-                continue
-            if not info.get("gameEndTimestamp", 0) > info["gameCreation"]:
-                continue
             seen.add(mid)
             selected.append((info["gameCreation"], mid, path, region, patch))
             if limit and len(selected) >= limit:

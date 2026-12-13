@@ -1,0 +1,9 @@
+-r ../soloq/nn/requirements.txt
+-r ../analytics/requirements-ml.txt
+onnx
+onnxmltools
+onnxruntime
+orjson
+pyarrow
+scikit-learn
+scipy

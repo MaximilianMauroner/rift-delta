@@ -48,3 +48,39 @@ These are hypothetical scenarios. They do not model league-specific tiebreak rul
 ## Check calibration over time
 
 Run `python -m tools.serve.rolling_timeline --soloq "$WORK/lake/soloq.parquet" --ddragon "$DATA/raw/ddragon" --patch 16.21 --out "$WORK/rolling.json"` for each patch. The first sixth initializes the model. Each subsequent fold fits the raw-match head on games that ended before the fold started. Player and champion priors update as games finish, including earlier results in the same fold. The report gives every match equal weight and also shows unweighted frame loss. It breaks down calibration by region and game minute. A missing bucket means the sample had no frames in that bucket.
+
+## Train the multi-region review model
+
+Use a private working directory and install [the model dependencies](requirements.txt) with Python 3.12. Set `DATA` to the retained data directory. The shared encoder tests read patches 16.22 and 16.23 from `DDRAGON`. No command collects new matches.
+
+```sh
+WORK=.agents/artifacts/coach-scale
+export DDRAGON="$DATA/raw/ddragon"
+export OPENBLAS_NUM_THREADS=1
+python -m tools.serve.archive_index --data "$DATA" --out "$WORK"
+python -m tools.serve.prepare_review --out "$WORK"
+python -m tools.serve.review_corpus --data "$DATA" --out "$WORK"
+python tools/soloq/nn/train_review.py --root "$WORK" --ddragon "$DDRAGON" --out "$WORK/models"
+python -m tools.serve.inference_server --data-dir "$DATA" --models-dir "$WORK/models"
+```
+
+The index reads the SoloQ mirror, tower copies, regional Riot archives and champion archives. It applies the same exclusions as the single-patch lake, prefers copies with timelines and sorts by match creation. Rerun the first three commands after the archive changes. The index reuses unchanged files. Parquet chunks depend on their inputs and extractor version. Assembly replays all histories because late arrivals can change later priors. Keep the cache, model bundle and lookup keys private. Run one writer per directory.
+
+The fit uses completed games before the 96th percentile of creation times. It drops games that cross a split. The following 2% supplies separate windows for blend weights and a monotone calibration curve. The final 2% measures forward performance. Set `--split 0.8 0.9` for different boundaries. Each evaluated patch needs a matching catalog and training examples. The report distinguishes regions with match data from those with timelines.
+
+The shared encoder learns champion, item, rune, shard and spell associations from training loadouts. Only this fitting step reads final inventory. Review inputs replay purchases and removals from the timeline. Prior games must end before the next game starts. Rank snapshots must predate creation. The service looks up precomputed histories for retained games. Other reviews can supply partial pregame histories and lobby ranks.
+
+The raw review model uses a compact causal Transformer and LightGBM with the same feature extractor for training and serving. The neural network learns the match outcome, a three-frame bootstrap and next-frame changes in gold, kills, dragons and towers. Both branches score both sides. The opening point uses the pregame estimate. The final partial frame is shown in reviews and excluded from scoring. A simulated purchase or champion swap holds recorded combat statistics and subsequent play fixed. Treat the difference as model sensitivity.
+
+The manifest selects the raw model for match review. Other checkpoints in the directory keep their own training scope. Draft and build responses can include similar champions by loadout. Similarity does not change win forecasts.
+
+### Evaluate the checkpoint
+
+```sh
+python -m tools.serve.validate_entities --root "$WORK" --ddragon "$DDRAGON" --out "$WORK/entity-validation.json"
+python -m tools.serve.review_values --root "$WORK" --models "$WORK/models" --out "$WORK/values.json" --limit 100
+python -m tools.serve.role_gold --root "$WORK" --models "$WORK/models" --out "$WORK/role-gold.json"
+python -m tools.serve.compare_reviews --root "$WORK" --models "$WORK/models" --reference "$REFERENCE" --out "$WORK/comparison.json"
+```
+
+Set `REFERENCE` to an earlier fitted service directory. The comparison uses matched timestamps and equal game weights. Check the training patches before interpreting the result. The entity diagnostic holds out entire games containing Ezreal, Kai'Sa or Yunara. It scores player choices, not wins. The role study uses recorded lane assignments for postgame analysis only. The hybrid excludes those lane assignments from its forecasts.

@@ -90,6 +90,16 @@ class HttpTests(unittest.TestCase):
                 self.assertTrue(result["error"]["message"])
             return result
 
+    def test_lookup_prefers_cross_region_timeline_over_match_only_copy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            tower = root / "derived/soloq/tower-copy/riot-archive-euw1"
+            tower.mkdir(parents=True)
+            record = fixture()
+            (root / "KR_123.json").write_text(json.dumps({"match": record["match"]}))
+            (tower / "KR_123.json").write_text(json.dumps(record))
+            self.assertEqual(s.find_match(root, "KR_123"), record)
+
     def test_health(self):
         health = self.call(s.HEALTH)
         self.assertEqual(health["capabilities"], list(s.ROUTES))
