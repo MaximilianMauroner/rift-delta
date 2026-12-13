@@ -25,40 +25,100 @@
   justify-content: space-between;
   padding: 16px var(--page-x) 0;
 }
-.champion-heading .ch-view { padding: 0; }
-.champion-heading .ch-view h1 { font-size: 23px; font-weight: 650; }
+.champion-heading { container: champion-filters / inline-size; }
+.champion-heading h1 { font-size: 23px; font-weight: 650; letter-spacing: -.025em; }
 .champion-period { display: grid; gap: 6px; min-width: 0; margin-left: auto; }
 .period-controls, .period-coverage { justify-content: flex-end; }
-.period-controls > span select { min-width: 76px; }
 .period-coverage { font-size: 12px; color: var(--muted); gap: 4px 12px; }
 .period-unavailable { justify-items: start; gap: 10px; }
 .period-unavailable .period-coverage { justify-content: flex-start; }
 .ch-list-tools { margin-bottom: 6px; }
-.ch-role-tabs {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  max-width: 100%;
+.ch-filters {
+  display: grid;
+  width: 100%;
+  grid-template-columns: auto repeat(3, max-content) minmax(160px, 1fr);
+  gap: 6px;
+  padding: 6px;
   border-radius: 14px;
-  padding: 4px;
   background: var(--rail);
 }
-.ch-role-tabs button {
-  flex: 1;
-  padding: 0 12px;
+.ch-role-tabs { display: flex; gap: 2px; margin-right: 6px; }
+.ch-role-tabs button, .ch-filter-trigger, .ch-filter-popup button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
   min-height: var(--control-h);
-  border-radius: 10px;
-  font-size: 14px;
+  border-radius: 9px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--muted);
+  white-space: nowrap;
 }
-.ch-role-tabs button:hover { background: var(--raised); }
-.ch-role-tabs button[aria-pressed=true] { background: var(--active); color: var(--text); }
-.ch-role-tabs small { margin-left: 6px; font-weight: 500; }
-.champion-heading + .ch-role-tabs { margin: 12px var(--page-x) 0; width: fit-content; }
-.ch-tier .ch-toolbar { justify-content: space-between; margin-bottom: 6px; }
-.ch-tier .ch-body { padding-top: 12px; }
-.ch-tier .ch-toolbar .ch-search-box { flex-grow: 1; max-width: 400px; }
+.ch-role-tabs svg, .ch-col-role svg { width: 16px; height: 16px; }
+.ch-role-tabs button:hover, .ch-filter-popup button:enabled:hover { background: var(--raised); color: var(--text); }
+.ch-role-tabs button[aria-pressed=true], .ch-filter-popup button:enabled[aria-pressed=true] {
+  background: var(--active);
+  color: var(--text);
+}
+.ch-filter-trigger { background: var(--raised); color: var(--text); }
+.ch-filter-trigger svg { color: var(--muted); flex-shrink: 0; }
+.ch-filter-trigger:hover, .ch-filter-trigger[aria-expanded=true] { background: var(--active); }
+.ch-filter-trigger[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.ch-filters .ch-search-box { min-width: 0; margin-left: auto; width: min(100%, 360px); }
+.ch-filters input { height: 36px; font-size: 13px; border-radius: 9px; }
+.ch-filter-position { z-index: 60; }
+.ch-filter-popup {
+  max-width: min(calc(100vw - 20px), var(--available-width));
+  max-height: var(--available-height);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--line);
+  background: var(--rail);
+  border-radius: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.ch-filter-popup :is(h3, p) { color: var(--muted); font-size: 12px; padding: 4px 6px; }
+.ch-filter-popup h3 { font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
+.ch-filter-popup .ch-filter-grid + h3 { margin-top: 8px; }
+.ch-filter-popup p { margin-top: 4px; }
+.ch-filter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; min-width: min(280px, 86vw); }
+.ch-filter-grid button { background: var(--surface); padding: 0 8px; }
+.ch-filter-grid button:disabled { opacity: .53; cursor: help; }
+.ch-filter-grid.ch-days button { border-radius: 99px; }
+.ch-all-ranks, .ch-region-list button:first-child { grid-column: 1/-1; }
+.ch-region-list button { justify-content: flex-start; gap: 10px; }
+.ch-region-list svg { margin-left: auto; }
+.ch-region-list span { font-weight: 450; }
+.ch-col-role span { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
+.ch-tier-table .ch-mobile-role { display: none; }
+@container champion-filters (max-width: 1000px) {
+  .ch-filters { grid-template-columns: repeat(3, max-content) 1fr; }
+  .ch-role-tabs { grid-column: 1/-1; margin: 0; }
+  .ch-role-tabs button { flex: 1; padding-inline: 4px; }
+  .ch-filters .ch-search-box { width: 100%; }
+}
+@container champion-filters (max-width: 560px) {
+  .champion-heading h1 { font-size: 19px; }
+  .period-coverage { justify-content: flex-start; }
+  .ch-filters { grid-template-columns: 1.25fr 1fr 1.1fr; gap: 4px; }
+  .ch-role-tabs button { flex-direction: column; font-size: 12px; gap: 2px; padding: 4px 0; }
+  .ch-filters .ch-search-box { grid-column: 1/-1; }
+  .ch-filter-trigger { gap: 4px; padding: 0 4px; font-size: 12px; }
+  .ch-filter-trigger:first-of-type svg:first-child { display: none; }
+}
+@container champion-filters (max-width: 360px) {
+  .ch-filter-trigger:last-of-type svg:first-child { display: none; }
+  .ch-role-tabs button { font-size: 11px; }
+}
+@media (max-width: 375px) {
+  .ch-filter-grid button { font-size: 12px; padding: 0 2px; }
+}
+@media (pointer: coarse) {
+  .ch-filters input { font-size: 16px; }
+}
+.ch-tier .ch-body { padding-top: 8px; }
 .ch-tier .ch-sort-note { font-size: 12px; }
 .ch-tier .ch-sort-btn[data-active=true] { color: var(--curve); }
 .ch-tier th.ch-col-bar { text-align: center; }
@@ -86,25 +146,14 @@
 .ch-guide > div { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 10px; }
 .ch-guide > div > span { display: inline-flex; gap: 6px; align-items: center; }
 @media (max-width: 1023px) {
-  .champion-period, .ch-role-tabs, .champion-heading .ch-view { width: 100%; }
+  .champion-period { width: 100%; }
   .period-controls, .period-coverage { justify-content: flex-start; }
-  .ch-role-tabs small { display: none; }
-  .ch-role-tabs button { padding: 0 4px; font-size: 13px; }
-  .ch-tier .ch-toolbar .ch-search-box { max-width: none; }
   .ch-list-tools { justify-content: space-between; gap: 2px 6px; }
   .ch-sort-note { order: 1; flex-basis: 100%; }
 }
 @media (max-width: 640px) {
-  .champion-heading .ch-view { justify-content: space-between; gap: 4px; }
-  .champion-heading .ch-view h1 { font-size: 18px; }
-  .champion-heading .ch-view button { padding-inline: 6px; font-size: 12px; }
   .champion-heading { padding-top: 10px; }
-  .period-controls { gap: 4px; }
-  .period-controls .time-scope { flex: 1 1 270px; }
-  .period-controls:has(> span) .time-scope { flex-basis: 230px; }
-  .period-controls > span select { padding-left: 6px; padding-right: 22px; min-width: 0; width: 62px; font-size: 12px; }
-  .ch-role-tabs button { font-size: 12px; }
-  .ch-tier .ch-toolbar, .ch-tier .ch-list-tools { margin-bottom: 2px; }
+  .ch-tier .ch-list-tools { margin-bottom: 2px; }
   .ch-tier .ch-list-tools > button { font-size: 12px; }
   .ch-tier .ch-sort-note { font-size: 11px; }
 }
@@ -184,7 +233,6 @@
 }
 
 /* Toolbar: search and the low-sample switch. */
-.ch-toolbar,
 .ch-panel-controls {
   display: flex;
   flex-wrap: wrap;
@@ -633,6 +681,8 @@
   .ch-tier[data-expanded=false] .ch-col-bar { min-width: 112px; width: auto; }
 }
 @container tiers (max-width: 760px) {
+  .ch-tier[data-expanded=false] .ch-col-role { display: none; }
+  .ch-tier[data-expanded=false] .ch-mobile-role { display: block; }
   .ch-tier[data-expanded=false] tr:not(.ch-row-empty) { grid-template-columns: minmax(0,1fr) 36px repeat(3, 15%); column-gap: 4px; padding-inline: 8px; }
   .ch-tier[data-expanded=false] td.ch-col-bar { grid-row: 2; }
   .ch-tier[data-expanded=false] .ch-rate-label { display: none; }
@@ -665,6 +715,8 @@
 .ch-tier[data-expanded=true] :is(.md-verdict, .ch-champ-name, .ch-subline) { white-space: normal; max-width: 100%; }
 .ch-tier[data-expanded=true] .ch-col-bar { min-width: 110px; }
 @container tiers (max-width: 1100px) {
+  .ch-tier[data-expanded=true] .ch-col-role { display: none; }
+  .ch-tier[data-expanded=true] .ch-mobile-role { display: block; }
   .ch-tier[data-expanded=true] .ch-tier-table thead th { padding: 0; }
   .ch-tier[data-expanded=true] :is(table, thead) { display: block; width: 100%; }
   .ch-tier[data-expanded=true] thead tr { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 4px; }

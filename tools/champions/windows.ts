@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
+import { PLATFORMS } from '../../src/domains/champions/personal.ts'
 import {
   convertArchiveToChampions, extractMatchFromArchiveFile, normalizeArchiveMatch, parsePatchMajorMinor,
   type RawMatch,
@@ -11,7 +12,7 @@ import {
 import { publishChampions } from './publish.ts'
 
 const inputSchema = z.strictObject({
-  platform: z.enum(['EUW1', 'NA1', 'KR', 'SG2']),
+  platform: z.enum(PLATFORMS),
   archives: z.array(z.string().min(1)).min(1),
   samplesDir: z.string().optional(),
 })

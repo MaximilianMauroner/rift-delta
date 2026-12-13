@@ -1,10 +1,10 @@
 import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
 import { ChampionAvatar } from './ChampionAvatar'
-import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { HazeAxis, StatePlate, VerdictPlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
-import { Input } from '../../components/ui/input'
+import { RoleMark } from './ChampionFilters'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import {
@@ -12,46 +12,46 @@ import {
   championCatalogEntry,
   type PublishedChampionsIndex,
 } from '../../domains/champions/published'
-import type { Role } from '../../domains/champions/types'
+import { ROLES, type Role } from '../../domains/champions/types'
 import { BlindPickCell, DamageSplitBar, TierMark, WhiskerTrack } from './ChampionVisuals'
 import { RATE_AXIS, formatInt, formatInterval, formatPct } from './format'
-import { sortTierRows, TIER_BANDS, type ChampionTier, type TierSortKey } from './ranking'
+import { gameTiers, sortTierRows, TIER_BANDS, type TierSortKey } from './ranking'
 import { RATE_WORDS, tierVerdict } from './verdict'
 
 export function RoleTierTable({
-  roleTabs,
+  search,
+  clearSearch,
   index,
   role,
-  tiers,
   onSelectChampion,
 }: {
-  roleTabs: ReactNode
+  search: string
+  clearSearch: () => void
   index: PublishedChampionsIndex
-  role: Role
-  tiers: ReadonlyMap<number, ChampionTier>
+  role: Role | '*'
   onSelectChampion: (role: Role, championId: number) => void
 }) {
-  const [search, setSearch] = useState(() => queryParam('find') ?? '')
+  const all = role === '*'
+  const roleLabel = all ? 'all roles' : ROLE_LABELS[role]
+  const tiers = useMemo(() => new Map(ROLES.map(lane => [lane, gameTiers(index.tierRows, lane)])), [index.tierRows])
   const [showLowSample, setShowLowSample] = useState(() => queryParam('low') === '1')
   const [expanded, setExpanded] = useState(() => queryParam('more') === '1')
   const [showGuide, setShowGuide] = useState(false)
-  const adjusted = index.tierRows.some(row => row.role === role && row.supported && Number.isFinite(row.adjustedWinRate))
+  const adjusted = index.tierRows.some(row => (all || row.role === role) && row.supported && Number.isFinite(row.adjustedWinRate))
   const tierSort = adjusted ? 'adjusted' : 'lowerCi'
   const [sortKey, setSortKey] = useState<TierSortKey>(() => queryEnum('sort', ['games', 'winRate', 'lowerCi', 'pickShare', 'banRate', 'blindRisk', 'name'] as const, tierSort))
   const [sortDir, setSortDir] = useState(() => queryEnum('dir', ['asc', 'desc'] as const, 'desc'))
   useQuerySync('champions', {
-    find: search, low: showLowSample ? '1' : '', more: expanded ? '1' : '',
+    low: showLowSample ? '1' : '', more: expanded ? '1' : '',
     sort: sortKey === tierSort ? '' : sortKey, dir: sortDir === 'asc' ? 'asc' : '',
   })
 
-  const roleSummary = index.roles.find(r => r.role === role)
-  const laneSpread = roleSummary?.laneSpread ?? null
-  const separates = laneSpread?.separatesChampions ?? false
+  const separates = index.roles.find(r => r.role === role)?.laneSpread?.separatesChampions
   const bestBlind = sortKey === 'blindRisk' && sortDir === 'asc'
   const patch = index.meta.scope.patch
   const minRoleGames = index.meta.thresholds.minRoleGames
 
-  const roleRows = useMemo(() => index.tierRows.filter(row => row.role === role), [index.tierRows, role])
+  const roleRows = useMemo(() => all ? index.tierRows : index.tierRows.filter(row => row.role === role), [all, index.tierRows, role])
   const lowSampleCount = useMemo(() => roleRows.filter(row => !row.supported).length, [roleRows])
 
   const filteredRows = useMemo(() => {
@@ -96,19 +96,6 @@ export function RoleTierTable({
   return (
     <div className="ch-tier" data-expanded={expanded}>
       <div className="ch-body">
-        <div className="ch-toolbar">
-          {roleTabs}
-          <label className="ch-search-box">
-            <span className="sr-only">Filter champions</span>
-            <Search size={14} aria-hidden="true" />
-            <Input
-              type="search"
-              value={search}
-              placeholder={`Search ${ROLE_LABELS[role]} champions`}
-              onChange={event => setSearch(event.target.value)}
-            />
-          </label>
-        </div>
         <div className="ch-list-tools">
           <label className="ch-check">
             <input
@@ -127,7 +114,8 @@ export function RoleTierTable({
 
         {showGuide && (
           <div className="ch-guide">
-            <p>We rank {ROLE_LABELS[role]} champions in this region and period by {adjusted ? 'win chance against the same opponents at the same experience levels.' : 'the low end of their observed 95% win-rate range.'} Fewer than {minRoleGames} games means no tier.</p>
+            <p>We assign tiers within {all ? 'each role' : roleLabel} for the selected region and period by {adjusted ? 'win chance against the same opponents at the same experience levels.' : 'the low end of their observed 95% win-rate range.'} Fewer than {minRoleGames} games means no tier.</p>
+            {index.meta.scope.platform === 'ALL' && <p>{index.meta.methods.winRate} Choose a region for matchup and damage data.</p>}
             <div>
               {TIER_BANDS.map(({ tier, through }, i) => (
                 <span key={tier}><TierMark tier={tier} />{i ? `${TIER_BANDS[i - 1].through}–${through}%` : `Top ${through}%`}</span>
@@ -149,9 +137,10 @@ export function RoleTierTable({
                   Champion {renderSortIcon('name')}
                 </button>
               </TableHead>
+              {all && <TableHead className="ch-col-role">Role</TableHead>}
               <TableHead className="ch-col-tier" aria-sort={sortKey === tierSort ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
                 <button type="button" className="ch-sort-btn" data-active={sortKey === tierSort} onClick={() => toggleSort(tierSort)}>
-                  Tier {renderSortIcon('lowerCi')}
+                  Tier {renderSortIcon(tierSort)}
                 </button>
               </TableHead>
               <TableHead className="text-right ch-extra" aria-sort={sortKey === 'blindRisk' ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
@@ -217,17 +206,17 @@ export function RoleTierTable({
           <TableBody>
             {filteredRows.length === 0 ? (
               <TableRow className="ch-row-empty">
-                <TableCell colSpan={13}>
+                <TableCell colSpan={all ? 14 : 13}>
                   <StatePlate
-                    title={search.trim() ? `No ${ROLE_LABELS[role]} champion matches “${search}”` : `No ${ROLE_LABELS[role]} champion has ${minRoleGames} games yet`}
+                    title={search.trim() ? `No ${all ? '' : roleLabel + ' '}champion matches “${search}”` : `No ${all ? '' : roleLabel + ' '}champion has ${minRoleGames} games yet`}
                     actions={
                       <>
-                        {search.trim() ? <Button type="button" onClick={() => setSearch('')}>Clear the search</Button> : null}
+                        {search.trim() ? <Button type="button" onClick={clearSearch}>Clear the search</Button> : null}
                         {!showLowSample && lowSampleCount > 0 ? <Button type="button" variant="outline" onClick={() => setShowLowSample(true)}>Include {lowSampleCount} low-sample picks</Button> : null}
                       </>
                     }
                   >
-                    {formatInt(roleRows.length)} champions were observed in {ROLE_LABELS[role]} on patch {patch}.
+                    {formatInt(roleRows.length)} champion picks were observed in {roleLabel} on patch {patch}.
                   </StatePlate>
                 </TableCell>
               </TableRow>
@@ -246,6 +235,7 @@ export function RoleTierTable({
                       <ChampionAvatar champion={champ} patch={patch} size="md" />
                       <span>
                         <span className="ch-champ-name">{champ.name}</span>
+                        {all && <span className="ch-subline ch-mobile-role">{ROLE_LABELS[row.role]}</span>}
                         <span className="ch-subline ch-mobile-games">{formatInt(row.distinctGames)} games</span>
                         {!row.supported ? (
                           <span className="ch-subline">Low sample</span>
@@ -253,9 +243,12 @@ export function RoleTierTable({
                       </span>
                     </button>
                   </TableCell>
-                  <TableCell className="ch-col-tier"><TierMark tier={tiers.get(row.championId)} />{adjusted && <small className="ch-subline">{formatPct(row.adjustedWinRate ?? null)} adj.</small>}</TableCell>
+                  {all && <TableCell className="ch-col-role">
+                    <span><RoleMark role={row.role} />{ROLE_LABELS[row.role]}</span>
+                  </TableCell>}
+                  <TableCell className="ch-col-tier"><TierMark tier={tiers.get(row.role)?.get(row.championId)} />{adjusted && <small className="ch-subline">{formatPct(row.adjustedWinRate ?? null)} adj.</small>}</TableCell>
                   <TableCell className="ch-num-cell ch-extra ch-risk" data-label="Blind-pick risk">
-                    <BlindPickCell row={row} laneSpread={laneSpread} />
+                    <BlindPickCell row={row} laneSpread={index.roles.find(r => r.role === row.role)?.laneSpread ?? null} />
                   </TableCell>
                   <TableCell className="ch-wr-big ch-num-cell">{formatPct(row.winRate)}</TableCell>
                   <TableCell className="ch-col-bar">

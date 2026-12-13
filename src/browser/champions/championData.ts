@@ -4,6 +4,9 @@ import {
   type PublishedChampionDetail,
   type PublishedChampionsIndex,
 } from '../../domains/champions/published'
+import type { Role } from '../../domains/champions/types'
+
+export type WindowIndex = PublishedChampionsIndex & { regionalIndexes?: PublishedChampionsIndex[] }
 
 const details = new WeakMap<PublishedChampionsIndex, Map<number, PublishedChampionDetail>>()
 let previewIndex: { url: string; until: number; index: PublishedChampionsIndex } | undefined
@@ -28,7 +31,20 @@ export function cachedChampionDetail(index: PublishedChampionsIndex, championId:
   return details.get(index)?.get(championId)
 }
 
-export async function loadChampionDetail(index: PublishedChampionsIndex, championId: number, signal: AbortSignal) {
+export async function loadChampionDetail(index: WindowIndex, championId: number, signal: AbortSignal, role?: Role): Promise<PublishedChampionDetail> {
+  if (index.regionalIndexes) {
+    const observed = index.regionalIndexes.filter(source => source.tierRows.some(row => row.championId === championId))
+    const preferred = (source: PublishedChampionsIndex) => source.tierRows.some(row => row.championId === championId && row.role === role)
+    if (role) observed.sort((a, b) => Number(preferred(b)) - Number(preferred(a)))
+    for (const source of observed) {
+      try {
+        return await loadChampionDetail(source, championId, signal)
+      } catch (error) {
+        if (!(error instanceof Error && 'status' in error && error.status === 404)) throw error
+      }
+    }
+    throw Object.assign(new Error('No regional champion detail available.'), { status: 404 })
+  }
   const cached = cachedChampionDetail(index, championId)
   if (cached) return cached
   const base = index.detailBaseUrl.replace(/\/$/, '')
