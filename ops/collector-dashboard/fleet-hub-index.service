@@ -1,0 +1,9 @@
+# Updates the Rift Delta all-time index for the dashboard (unique games, accounts, tier mix).
+[Unit]
+Description=Update the Fleet Hub Rift Delta index
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/rift-delta/dashboard index
+Nice=10
+IOSchedulingClass=idle
