@@ -8,7 +8,17 @@ It needs no separate HTTP server or Tailscale port.
 
 Install a Fleet Hub release with hosted application support first.
 Run `ops/collector-dashboard/deploy.sh coding` from the Mac.
-The script installs the package, enables the index timer and restarts Fleet Hub.
+The script registers the four collector instances, the five-minute index and
+the daily pre-registration counter with Fleet Hub. It installs missing unit
+files, adopts existing definitions and preserves local overrides and enabled
+states. Only the Hub restarts. On a new machine, provision the collector
+environment and enable the collection target as described in the collector
+guide before enabling the desired instances and schedules in Services.
+
+Open [Services](https://coding.tailbc92d.ts.net/services?project=rift-delta)
+for instance metrics, searchable logs, run history and lifecycle controls.
+Edit app.json to change the registered platforms. Removing an instance
+from the registry does not stop the underlying collector.
 
 Fleet calls `run snapshot` every minute. It stores the latest report in its local
 database. The dashboard reads that snapshot through the sandbox bridge.
