@@ -1,119 +1,639 @@
 #!/usr/bin/env python3
-"""Rank a player's champion pool using sampled completions of a draft."""
+"""Coach Draft & Ban Recommendation Engine (pure Python + NumPy).
+
+Capabilities:
+- 45-pair FactorizedDraftModel scoring (10 ally synergies + 5 lane matchups + 20 cross-role matchups + comp)
+- Soft flex/hover role inference via causal_roles.RolePrior + manual role overrides
+- Calibrated ConditionalPickPolicy P(c_next | board, bans, role)
+- Exact Ban EV scoring: BanEV(c) = P(enemy picks c | board, bans) * dV_threat(c) -> Best Overall Ban & Best Lane Ban
+- Blind-Pick Risk: E[V] + CVaR_20% tail risk against policy-weighted lane & cross-role enemy counters
+- Pick-Order Swap EV: expected win-probability gain from trading pick order with an ally
+- Personal champion pool with EB-shrunk mastery & recency, promoting outside-pool picks ONLY when #1 overall or sparse history
+"""
+from __future__ import annotations
+
 import argparse
 import json
 import math
 import pickle
 from pathlib import Path
+from typing import Any, Mapping, Sequence
 
 import numpy as np
-from draft_model import ROLES, features
+
+from causal_roles import ROLES, RolePrior
+from draft_model import ConditionalPickPolicy, FactorizedDraftModel, infer_team_roles_soft
 
 
-def slot(pick):
-    if pick['side'] not in ('blue', 'red') or pick['role'] not in ROLES:
-        raise ValueError('Each pick needs side blue or red and a Riot role')
-    return (0 if pick['side'] == 'blue' else 5) + ROLES.index(pick['role'])
+SPARSE_HISTORY_MIN_GAMES = 10
 
 
-def main():
+def _sigmoid(z: float) -> float:
+    z = max(-35.0, min(35.0, float(z)))
+    return 1.0 / (1.0 + math.exp(-z))
+
+
+def _logit(p: float) -> float:
+    q = min(1.0 - 1e-8, max(1e-8, float(p)))
+    return math.log(q / (1.0 - q))
+
+
+def slot(pick: Mapping[str, str]) -> int:
+    if pick["side"] not in ("blue", "red") or pick["role"] not in ROLES:
+        raise ValueError("Each pick needs side blue or red and a Riot role")
+    return (0 if pick["side"] == "blue" else 5) + ROLES.index(pick["role"])
+
+
+def eb_personal_mastery_logit(
+    games: int,
+    wins: int,
+    *,
+    recent_games: int = 0,
+    recent_wins: int = 0,
+    days_since_played: float = 0.0,
+    prior_games: float = 12.0,
+    max_abs_logit: float = 0.35,
+) -> float:
+    """Empirical-Bayes shrunk personal mastery + recency log-odds adjustment relative to 50% baseline."""
+    if games < 0 or wins < 0 or wins > games:
+        raise ValueError("Pool wins must be between 0 and games")
+    if recent_games < 0 or recent_wins < 0 or recent_wins > recent_games:
+        raise ValueError("Recent wins must be between 0 and recent_games")
+    if games == 0:
+        return 0.0
+    # Empirical Bayes posterior win rate shrunk toward 0.50.
+    post_wr = (wins + 0.5 * prior_games) / (games + prior_games)
+    # Blend recent form when provided.
+    if recent_games > 0:
+        recent_wr = (recent_wins + 0.5 * 6.0) / (recent_games + 6.0)
+        recency_blend = min(0.45, recent_games / (recent_games + 8.0))
+        post_wr = (1.0 - recency_blend) * post_wr + recency_blend * recent_wr
+    # Rust decay for champions not played recently (half-life ~90 days).
+    rust_decay = math.exp(-max(0.0, float(days_since_played)) / 130.0)
+    # Small familiarity comfort bonus for well-practiced mains.
+    comfort = 0.03 * math.log1p(games) / math.log1p(50.0)
+    raw_logit = (_logit(post_wr) + comfort) * rust_decay
+    return float(np.clip(raw_logit, -max_abs_logit, max_abs_logit))
+
+
+def _team_win_prob(model: Any, champs: np.ndarray, side: str) -> np.ndarray:
+    """Score `(N, 10)` or `(10,)` drafts from `side`'s perspective."""
+    arr = np.asarray(champs, dtype=np.int64)
+    single = arr.ndim == 1
+    if single:
+        arr = arr[None, :]
+    p_blue = model.predict_proba(arr)[:, 1]
+    p = p_blue if side == "blue" else 1.0 - p_blue
+    return float(p[0]) if single else p
+
+
+def _expected_win_prob_for_partial(
+    model: Any,
+    policy: ConditionalPickPolicy,
+    partial: np.ndarray,
+    side: str,
+    banned: set[int],
+    *,
+    remaining_slots: Sequence[int] | None = None,
+    samples: int = 32,
+    rng: np.random.Generator | None = None,
+) -> float:
+    """Estimate E[V] for a partial draft using native partial-draft evaluation blended with policy rollouts."""
+    native_p = float(_team_win_prob(model, partial, side))
+    rem = list(remaining_slots) if remaining_slots is not None else [i for i in range(10) if partial[i] == 0]
+    if not rem or samples <= 0:
+        return native_p
+    gen = rng if rng is not None else np.random.default_rng(42)
+    try:
+        completions = policy.sample_completions(partial, rem, banned, samples, gen)
+        rollout_p = float(np.mean(_team_win_prob(model, completions, side)))
+        return 0.5 * native_p + 0.5 * rollout_p
+    except ValueError:
+        return native_p
+
+
+def score_bans(
+    model: Any,
+    policy: ConditionalPickPolicy,
+    partial: Sequence[int],
+    side: str,
+    own_slot: int,
+    banned: Sequence[int] | set[int] = (),
+    *,
+    top_k_candidates: int = 25,
+) -> dict[str, list[dict[str, Any]]]:
+    """Compute exact Ban EV: BanEV(c) = P(enemy picks c | board, bans) * dV_threat(c).
+
+    Returns BOTH `best_overall_bans` (all open enemy slots) and `best_lane_bans` (enemy lane opponent).
+    """
+    board = np.asarray(partial, dtype=np.int64)
+    banned_set = {int(c) for c in banned if int(c) > 0}
+    used = {int(c) for c in board if int(c) > 0} | banned_set
+    enemy_offset = 5 if side == "blue" else 0
+    enemy_open_slots = [enemy_offset + r for r in range(5) if board[enemy_offset + r] == 0]
+    enemy_lane_slot = enemy_offset + (own_slot % 5)
+
+    base_v = float(_team_win_prob(model, board, side))
+    overall_ev: dict[int, float] = {}
+    overall_prob: dict[int, float] = {}
+    overall_max_threat: dict[int, float] = {}
+    overall_worst_role: dict[int, str] = {}
+    lane_entries: list[dict[str, Any]] = []
+
+    for e_slot in enemy_open_slots:
+        try:
+            ids, probs = policy.distribution(board, e_slot, banned_set)
+        except ValueError:
+            continue
+        top_idx = np.argsort(-probs)[:top_k_candidates]
+        cand_ids = ids[top_idx]
+        cand_probs = probs[top_idx]
+        test_boards = np.tile(board, (len(cand_ids), 1))
+        test_boards[:, e_slot] = cand_ids
+        v_if_picked = _team_win_prob(model, test_boards, side)
+        threats = np.maximum(0.0, base_v - v_if_picked)
+        evs = cand_probs * threats
+
+        for cid, prob, threat, ev in zip(cand_ids.tolist(), cand_probs.tolist(), threats.tolist(), evs.tolist()):
+            if cid in used:
+                continue
+            # Union probability across enemy roles (1 - prod(1 - p_r)) and additive expected threat.
+            prev_p = overall_prob.get(cid, 0.0)
+            overall_prob[cid] = 1.0 - (1.0 - prev_p) * (1.0 - prob)
+            overall_ev[cid] = overall_ev.get(cid, 0.0) + ev
+            if threat >= overall_max_threat.get(cid, -1.0):
+                overall_max_threat[cid] = threat
+                overall_worst_role[cid] = ROLES[e_slot % 5]
+            if e_slot == enemy_lane_slot:
+                lane_entries.append({
+                    "champion": int(cid),
+                    "role": ROLES[e_slot % 5],
+                    "enemy_pick_prob": float(prob),
+                    "threat_delta_v": float(threat),
+                    "ban_ev": float(ev),
+                    "ban_ev_pct": float(100.0 * ev),
+                    "reason": (
+                        f"Enemy {ROLES[e_slot % 5]} pick prob {100 * prob:.1f}% "
+                        f"with -{100 * threat:.2f}pp matchup threat"
+                    ),
+                })
+
+    overall_entries = [
+        {
+            "champion": int(cid),
+            "primary_enemy_role": overall_worst_role[cid],
+            "enemy_pick_prob": float(overall_prob[cid]),
+            "max_threat_delta_v": float(overall_max_threat[cid]),
+            "ban_ev": float(ev),
+            "ban_ev_pct": float(100.0 * ev),
+            "reason": (
+                f"Threatens team across open slots (pick prob {100 * overall_prob[cid]:.1f}%, "
+                f"peak -{100 * overall_max_threat[cid]:.2f}pp as enemy {overall_worst_role[cid]})"
+            ),
+        }
+        for cid, ev in overall_ev.items()
+    ]
+    overall_entries.sort(key=lambda row: row["ban_ev"], reverse=True)
+    lane_entries.sort(key=lambda row: row["ban_ev"], reverse=True)
+    return {
+        "best_overall_bans": overall_entries[:10],
+        "best_lane_bans": lane_entries[:10],
+    }
+
+
+def evaluate_blind_pick_risk(
+    model: Any,
+    policy: ConditionalPickPolicy,
+    partial: Sequence[int],
+    own_slot: int,
+    candidate: int,
+    banned: Sequence[int] | set[int] = (),
+    *,
+    side: str | None = None,
+    cvar_alpha: float = 0.20,
+    top_k_responses: int = 20,
+) -> dict[str, Any]:
+    """Compute Blind-Pick Risk: policy-weighted E[V] and tail CVaR_20% against lane & cross-role counters."""
+    board = np.asarray(partial, dtype=np.int64).copy()
+    board[own_slot] = int(candidate)
+    resolved_side = side or ("blue" if own_slot < 5 else "red")
+    banned_set = {int(c) for c in banned if int(c) > 0}
+    enemy_offset = 5 if resolved_side == "blue" else 0
+    enemy_lane_slot = enemy_offset + (own_slot % 5)
+    open_enemy_slots = [enemy_offset + r for r in range(5) if board[enemy_offset + r] == 0]
+
+    if not open_enemy_slots:
+        v = float(_team_win_prob(model, board, resolved_side))
+        return {
+            "champion": int(candidate),
+            "is_blind_pick": False,
+            "expected_win_prob": v,
+            "cvar_20": v,
+            "downside_risk": 0.0,
+            "worst_counters": [],
+        }
+
+    # Collect weighted counter responses across lane opponent (primary weight 0.65) and cross-role open slots (0.35).
+    outcomes: list[tuple[float, float, int, str]] = []  # (win_prob, weight, enemy_champ, role)
+    has_open_lane = enemy_lane_slot in open_enemy_slots
+    other_open = [s for s in open_enemy_slots if s != enemy_lane_slot]
+
+    def _add_slot_responses(e_slot: int, slot_weight: float) -> None:
+        try:
+            ids, probs = policy.distribution(board, e_slot, banned_set)
+        except ValueError:
+            return
+        top_idx = np.argsort(-probs)[:top_k_responses]
+        cand_ids = ids[top_idx]
+        cand_probs = probs[top_idx]
+        cand_probs = cand_probs / cand_probs.sum()
+        test_boards = np.tile(board, (len(cand_ids), 1))
+        test_boards[:, e_slot] = cand_ids
+        vs = _team_win_prob(model, test_boards, resolved_side)
+        for cid, prob, v in zip(cand_ids.tolist(), cand_probs.tolist(), vs.tolist()):
+            outcomes.append((float(v), float(slot_weight * prob), int(cid), ROLES[e_slot % 5]))
+
+    if has_open_lane:
+        lane_w = 0.65 if other_open else 1.0
+        _add_slot_responses(enemy_lane_slot, lane_w)
+        for s in other_open:
+            _add_slot_responses(s, (1.0 - lane_w) / len(other_open))
+    else:
+        for s in other_open:
+            _add_slot_responses(s, 1.0 / len(other_open))
+
+    if not outcomes:
+        v = float(_team_win_prob(model, board, resolved_side))
+        return {
+            "champion": int(candidate),
+            "is_blind_pick": has_open_lane,
+            "expected_win_prob": v,
+            "cvar_20": v,
+            "downside_risk": 0.0,
+            "worst_counters": [],
+        }
+
+    outcomes.sort(key=lambda row: row[0])  # ascending win_prob (worst counters first)
+    weights = np.array([row[1] for row in outcomes], dtype=np.float64)
+    weights /= weights.sum()
+    vs_arr = np.array([row[0] for row in outcomes], dtype=np.float64)
+    expected_v = float(np.dot(weights, vs_arr))
+
+    # Weighted CVaR at alpha = 20%: average win probability over the worst 20% probability mass.
+    mass = 0.0
+    cvar_num = 0.0
+    for v_i, w_i in zip(vs_arr.tolist(), weights.tolist()):
+        take = min(w_i, max(0.0, cvar_alpha - mass))
+        if take <= 0.0:
+            break
+        cvar_num += v_i * take
+        mass += take
+    cvar = float(cvar_num / max(mass, 1e-12))
+
+    worst_counters = [
+        {
+            "enemy_champion": cid,
+            "enemy_role": role,
+            "kind": "lane_counter" if role == ROLES[own_slot % 5] else "cross_role_counter",
+            "win_prob_if_picked": float(v_i),
+            "response_weight": float(w_i),
+        }
+        for (v_i, _, cid, role), w_i in zip(outcomes[:5], weights[:5].tolist())
+    ]
+    return {
+        "champion": int(candidate),
+        "is_blind_pick": has_open_lane,
+        "expected_win_prob": expected_v,
+        "cvar_20": cvar,
+        "downside_risk": float(max(0.0, expected_v - cvar)),
+        "worst_counters": worst_counters,
+    }
+
+
+def evaluate_pick_order_swap(
+    model: Any,
+    policy: ConditionalPickPolicy,
+    partial: Sequence[int],
+    pick_order: Sequence[int],
+    own_pos: int,
+    target_pos: int,
+    candidate_pool: Sequence[int],
+    banned: Sequence[int] | set[int] = (),
+    *,
+    side: str | None = None,
+    top_k_enemy: int = 12,
+) -> dict[str, Any]:
+    """Compute Pick-Order Swap EV: value of trading pick slot `own_pos` with ally slot `target_pos`.
+
+    When trading from an earlier pick (before enemy lane opponent) to a later pick (after enemy lane opponent),
+    the user gains counter-pick flexibility (`E_e[max_c V(c, e)] - max_c E_e[V(c, e)] >= 0`, Jensen's value
+    of information!), offset by any counter-pick exposure transferred to the ally slot.
+    """
+    board = np.asarray(partial, dtype=np.int64)
+    own_slot = int(pick_order[own_pos])
+    target_slot = int(pick_order[target_pos])
+    resolved_side = side or ("blue" if own_slot < 5 else "red")
+    if (own_slot // 5) != (target_slot // 5):
+        raise ValueError("Can only trade pick order with a teammate on the same side")
+    if target_pos == own_pos:
+        return {
+            "own_slot": own_slot,
+            "target_slot": target_slot,
+            "swap_ev": 0.0,
+            "swap_ev_pct": 0.0,
+            "recommended": False,
+            "reason": "Same pick slot; no order change.",
+        }
+
+    banned_set = {int(c) for c in banned if int(c) > 0}
+    used = {int(c) for c in board if int(c) > 0} | banned_set
+    pool = [int(c) for c in candidate_pool if int(c) > 0 and int(c) not in used]
+    if not pool:
+        raise ValueError("Candidate pool has no available champions for swap evaluation")
+
+    enemy_offset = 5 if resolved_side == "blue" else 0
+    own_enemy_slot = enemy_offset + (own_slot % 5)
+    ally_enemy_slot = enemy_offset + (target_slot % 5)
+    own_enemy_pos = list(pick_order).index(own_enemy_slot)
+    ally_enemy_pos = list(pick_order).index(ally_enemy_slot)
+
+    def _info_value(slot_idx: int, enemy_slot_idx: int, cands: Sequence[int]) -> float:
+        """Jensen's value of seeing `enemy_slot_idx` before choosing from `cands`: E_e[max_c V] - max_c E_e[V]."""
+        if board[enemy_slot_idx] > 0 or len(cands) < 2:
+            return 0.0
+        try:
+            e_ids, e_probs = policy.distribution(board, enemy_slot_idx, banned_set)
+        except ValueError:
+            return 0.0
+        top = np.argsort(-e_probs)[:top_k_enemy]
+        e_ids, e_probs = e_ids[top], e_probs[top]
+        e_probs = e_probs / e_probs.sum()
+        # Matrix M[c_i, e_j] = V(c_i vs e_j)
+        M = np.zeros((len(cands), len(e_ids)), dtype=np.float64)
+        for ci, cand in enumerate(cands):
+            rows = np.tile(board, (len(e_ids), 1))
+            rows[:, slot_idx] = cand
+            rows[:, enemy_slot_idx] = e_ids
+            M[ci] = _team_win_prob(model, rows, resolved_side)
+        blind_best = float(np.max(M @ e_probs))
+        counter_expected = float(np.dot(e_probs, np.max(M, axis=0)))
+        return max(0.0, counter_expected - blind_best)
+
+    # User's value of information if moving from before enemy lane to after enemy lane (or losing it if moving earlier).
+    own_was_blind = own_pos < own_enemy_pos
+    own_after_swap_blind = target_pos < own_enemy_pos
+    user_voi = _info_value(own_slot, own_enemy_slot, pool)
+    user_delta = (user_voi if (own_was_blind and not own_after_swap_blind)
+                  else (-user_voi if (not own_was_blind and own_after_swap_blind) else 0.0))
+
+    # Ally's corresponding change in counter-pick exposure (using top policy picks as ally proxy pool).
+    ally_was_blind = target_pos < ally_enemy_pos
+    ally_after_swap_blind = own_pos < ally_enemy_pos
+    ally_delta = 0.0
+    if ally_was_blind != ally_after_swap_blind:
+        try:
+            a_ids, a_probs = policy.distribution(board, target_slot, banned_set)
+            ally_pool = a_ids[np.argsort(-a_probs)[: min(6, len(a_ids))]].tolist()
+            ally_voi = _info_value(target_slot, ally_enemy_slot, ally_pool)
+            ally_delta = ally_voi if (ally_was_blind and not ally_after_swap_blind) else -ally_voi
+        except ValueError:
+            ally_delta = 0.0
+
+    swap_ev = float(user_delta + ally_delta)
+    direction = "later" if target_pos > own_pos else "earlier"
+    if swap_ev > 0.002:
+        reason = (
+            f"Trading {direction} with {ROLES[target_slot % 5]} gains +{100 * swap_ev:.2f}pp EV "
+            f"(user counter-pick shift {100 * user_delta:+.2f}pp, ally shift {100 * ally_delta:+.2f}pp)."
+        )
+    elif swap_ev < -0.002:
+        reason = (
+            f"Keep current order: trading {direction} with {ROLES[target_slot % 5]} loses "
+            f"{100 * swap_ev:.2f}pp EV."
+        )
+    else:
+        reason = f"Trading {direction} with {ROLES[target_slot % 5]} is roughly EV-neutral ({100 * swap_ev:+.2f}pp)."
+
+    return {
+        "own_slot": own_slot,
+        "own_role": ROLES[own_slot % 5],
+        "target_slot": target_slot,
+        "target_role": ROLES[target_slot % 5],
+        "own_pick_index": int(own_pos),
+        "target_pick_index": int(target_pos),
+        "user_info_delta": float(user_delta),
+        "ally_info_delta": float(ally_delta),
+        "swap_ev": swap_ev,
+        "swap_ev_pct": float(100.0 * swap_ev),
+        "recommended": bool(swap_ev > 0.002),
+        "reason": reason,
+    }
+
+
+def recommend_draft(
+    model: Any,
+    policy: ConditionalPickPolicy,
+    *,
+    side: str,
+    own_role: str,
+    pick_order: Sequence[int],
+    own_pos: int,
+    picks: Mapping[int, int] | Sequence[int],
+    pool: Mapping[int, Mapping[str, Any]],
+    banned: Sequence[int] = (),
+    role_prior: RolePrior | None = None,
+    unordered_blue: Sequence[int] | None = None,
+    unordered_red: Sequence[int] | None = None,
+    blue_hovers: Mapping[int, float] | None = None,
+    red_hovers: Mapping[int, float] | None = None,
+    blue_overrides: Mapping[int, int] | None = None,
+    red_overrides: Mapping[int, int] | None = None,
+    samples: int = 32,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Full Coach Draft Recommendation combining 45-pair scoring, role inference, personal pool, bans, blind risk, and swap EV."""
+    if side not in ("blue", "red") or own_role not in ROLES:
+        raise ValueError("Invalid side or own_role")
+    own_slot = (0 if side == "blue" else 5) + ROLES.index(own_role)
+    banned_set = {int(c) for c in banned if int(c) > 0}
+
+    role_uncertainty: dict[str, Any] | None = None
+    if role_prior is not None and (unordered_blue is not None or unordered_red is not None):
+        b_inf = infer_team_roles_soft(
+            role_prior, unordered_blue or (), hovers=blue_hovers, manual_overrides=blue_overrides
+        )
+        r_inf = infer_team_roles_soft(
+            role_prior, unordered_red or (), hovers=red_hovers, manual_overrides=red_overrides
+        )
+        board = np.concatenate([b_inf.map_assignment, r_inf.map_assignment])
+        role_uncertainty = {
+            "blue_map_roles": b_inf.map_assignment.tolist(),
+            "red_map_roles": r_inf.map_assignment.tolist(),
+            "blue_entropy": b_inf.entropy,
+            "red_entropy": r_inf.entropy,
+            "blue_posteriors": [(a.tolist(), p) for a, p in b_inf.posteriors[:3]],
+            "red_posteriors": [(a.tolist(), p) for a, p in r_inf.posteriors[:3]],
+        }
+    elif isinstance(picks, Mapping):
+        board = np.zeros(10, dtype=np.int64)
+        for s_idx, cid in picks.items():
+            board[int(s_idx)] = int(cid)
+    else:
+        board = np.zeros(10, dtype=np.int64)
+        for i, cid in enumerate(picks):
+            board[int(pick_order[i])] = int(cid)
+
+    used = {int(c) for c in board if int(c) > 0} | banned_set
+    pool_map = {int(k): v for k, v in pool.items() if int(k) > 0}
+    total_pool_games = sum(int(stats.get("games", 0)) for stats in pool_map.values())
+    sparse_history = total_pool_games < SPARSE_HISTORY_MIN_GAMES
+
+    # Evaluate pool candidates AND top policy outside-pool candidates to rank overall vs pool!
+    pool_cands = [c for c in pool_map if c not in used]
+    try:
+        role_ids, role_probs = policy.distribution(board, own_slot, banned_set)
+        top_meta = role_ids[np.argsort(-role_probs)[:20]].tolist()
+    except ValueError:
+        top_meta = []
+    all_candidates = list(dict.fromkeys([*pool_cands, *[int(c) for c in top_meta if int(c) not in used]]))
+    if not all_candidates:
+        raise ValueError("No eligible champions available for recommendation")
+
+    remaining = [int(s) for s in pick_order[own_pos + 1 :] if board[int(s)] == 0]
+    rng = np.random.default_rng(seed)
+    ranked: list[dict[str, Any]] = []
+
+    for cid in all_candidates:
+        in_pool = cid in pool_map
+        stats = pool_map.get(cid, {"games": 0, "wins": 0})
+        games = int(stats.get("games", 0))
+        wins = int(stats.get("wins", 0))
+        recent_games = int(stats.get("recent_games", 0))
+        recent_wins = int(stats.get("recent_wins", 0))
+        days_since = float(stats.get("days_since_played", 0.0))
+
+        partial = board.copy()
+        partial[own_slot] = cid
+        base_ev = _expected_win_prob_for_partial(
+            model, policy, partial, side, banned_set, remaining_slots=remaining, samples=samples, rng=rng
+        )
+        mastery_logit = eb_personal_mastery_logit(
+            games, wins, recent_games=recent_games, recent_wins=recent_wins, days_since_played=days_since
+        )
+        personalized_ev = _sigmoid(_logit(base_ev) + mastery_logit)
+        blind_risk = evaluate_blind_pick_risk(model, policy, board, own_slot, cid, banned_set, side=side)
+
+        explanations = model.explain_draft(partial, side=side, focus_slot=own_slot)[:4] if hasattr(model, "explain_draft") else []
+        reason_parts = [t["reason"] for t in explanations[:2]]
+        if in_pool and games > 0:
+            reason_parts.append(f"personal pool ({wins}W-{games - wins}L, {mastery_logit:+.2f} mastery logit)")
+        elif sparse_history:
+            reason_parts.append("recommended from draft strength (sparse personal history)")
+
+        ranked.append({
+            "champion": int(cid),
+            "in_pool": in_pool,
+            "draft_win_percent": float(100.0 * base_ev),
+            "personalized_win_percent": float(100.0 * personalized_ev),
+            "personal_mastery_logit": float(mastery_logit),
+            "pool_games": games,
+            "pool_wins": wins,
+            "blind_pick_risk": blind_risk,
+            "main_terms": explanations,
+            "reason": "; ".join(reason_parts) if reason_parts else "Balanced draft fit.",
+        })
+
+    overall_ranking = sorted(ranked, key=lambda r: r["draft_win_percent"], reverse=True)
+    pool_ranking = sorted([r for r in ranked if r["in_pool"]], key=lambda r: r["personalized_win_percent"], reverse=True)
+
+    best_overall = overall_ranking[0]
+    best_pool = pool_ranking[0] if pool_ranking else None
+
+    # Highlight outside-pool pick ONLY when it ranks #1 overall OR when the user has sparse history!
+    outside_pool_highlight = None
+    if not best_overall["in_pool"]:
+        outside_pool_highlight = {
+            **best_overall,
+            "promotion_reason": (
+                "Ranks #1 overall in this draft"
+                if not sparse_history
+                else "Sparse personal history (<10 ranked pool games); showing strongest overall draft pick"
+            ),
+        }
+    elif sparse_history:
+        outside_candidates = [r for r in overall_ranking if not r["in_pool"]]
+        if outside_candidates:
+            outside_pool_highlight = {
+                **outside_candidates[0],
+                "promotion_reason": "Sparse personal history (<10 ranked pool games); consider strongest meta option",
+            }
+
+    bans = score_bans(model, policy, board, side, own_slot, banned_set)
+
+    # Evaluate pick-order swap EV with every unpicked teammate slot in pick_order.
+    swaps: list[dict[str, Any]] = []
+    swap_pool = pool_cands if len(pool_cands) >= 2 else [r["champion"] for r in overall_ranking[:5]]
+    for pos_i, slot_i in enumerate(pick_order):
+        if pos_i == own_pos or (int(slot_i) // 5) != (own_slot // 5) or board[int(slot_i)] > 0:
+            continue
+        swaps.append(
+            evaluate_pick_order_swap(
+                model, policy, board, pick_order, own_pos, pos_i, swap_pool, banned_set, side=side
+            )
+        )
+    swaps.sort(key=lambda s: s["swap_ev"], reverse=True)
+
+    return {
+        "best_overall_pick": best_overall,
+        "best_pool_pick": best_pool,
+        "outside_pool_highlight": outside_pool_highlight,
+        "sparse_history": sparse_history,
+        "sparse_history_note": (
+            f"Only {total_pool_games} pool games recorded (<{SPARSE_HISTORY_MIN_GAMES}); personal adjustments are strongly shrunk toward draft priors."
+            if sparse_history
+            else None
+        ),
+        "recommendations": overall_ranking,
+        "pool_recommendations": pool_ranking,
+        "best_overall_bans": bans["best_overall_bans"],
+        "best_lane_bans": bans["best_lane_bans"],
+        "pick_order_swaps": swaps,
+        "role_uncertainty": role_uncertainty,
+    }
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--model', type=Path, required=True)
-    parser.add_argument('--draft', type=Path, required=True)
-    parser.add_argument('--samples', type=int, default=64)
-    parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--draft", type=Path, required=True)
+    parser.add_argument("--samples", type=int, default=32)
+    parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
     if args.samples < 1:
-        parser.error('--samples must be positive')
-    with args.model.open('rb') as f:
-        bundle = pickle.load(f)
-    draft = json.loads(args.draft.read_text())
-    order = [slot(p) for p in draft['pick_order']]
-    own = draft['own_slot']
-    picks = draft['picks']
-    if len(order) != 10 or len(set(order)) != 10 or not 0 <= own < 10 or len(picks) != own:
-        raise ValueError('Pick order must contain all ten slots; picks must cover the slots before own_slot')
-    side = draft['side']
-    if side not in ('blue', 'red') or order[own] // 5 != (0 if side == 'blue' else 1):
-        raise ValueError('side must match own_slot')
-    champs = np.zeros(10, dtype=int)
-    for i, champion in enumerate(picks):
-        champs[order[i]] = int(champion)
-    if np.any(champs < 0) or len(set(champs[champs > 0])) != own or np.any(np.asarray(picks) <= 0):
-        raise ValueError('Picks must contain distinct positive champion IDs')
-    banned = {int(c) for c in draft.get('bans', []) if int(c) > 0}
-    if banned.intersection(champs):
-        raise ValueError('A picked champion cannot be banned')
-    pool = {int(k): v for k, v in draft['pool'].items()}
-    candidates = [champion for champion in pool if champion > 0 and champion not in champs and champion not in banned]
-    if not candidates:
-        raise ValueError('The pool has no available champions')
-    policy, vectorizer, value = bundle['policy'], bundle['history_vectorizer'], bundle['history_value']
-    total_games = sum(int(stats['games']) for stats in pool.values())
-    if any(int(stats['games']) < 0 or not 0 <= int(stats['wins']) <= int(stats['games']) for stats in pool.values()):
-        raise ValueError('Pool wins must be between zero and games')
-    rng = np.random.default_rng(args.seed)
-    results = []
-    for candidate in candidates:
-        history = bundle['history_mean'].copy()
-        games, wins = int(pool[candidate]['games']), int(pool[candidate]['wins'])
-        history[order[own], :4] = [math.log1p(total_games), math.log1p(games), (wins + 2) / (games + 4), float(total_games >= 10 and games == 0)]
-        partial = champs.copy()
-        partial[order[own]] = candidate
-        trials = policy.sample_features(partial, order[own + 1:], banned, args.samples, rng, history)
-        p = value.predict_proba(vectorizer.transform(trials))[:, 1]
-        expected = float(np.mean(p if side == 'blue' else 1 - p))
-        contributions = features(partial)
-        sign = 1 if side == 'blue' else -1
-        terms = []
-        for name, amount in contributions.items():
-            parts = name.split(':')
-            participants = (parts[2], parts[4]) if parts[0] == 'a' else (parts[2], parts[3]) if parts[0] == 'm' else ()
-            if str(candidate) in participants:
-                index = vectorizer.vocabulary_.get(name)
-                if index is not None:
-                    terms.append((sign * amount * float(value.coef_[0, index]), name))
-        terms.sort(key=lambda term: abs(term[0]), reverse=True)
-        def explain(term):
-            effect, name = term
-            parts = name.split(':')
-            if parts[0] == 'a':
-                _, role_a, champion_a, role_b, champion_b = parts
-                relation = 'ally pairing'
-            else:
-                _, role_a, champion_a, champion_b = parts
-                role_b = role_a
-                relation = 'same-role matchup'
-            return {'reason': f'{relation}: {ROLES[int(role_a)]} champion {champion_a} and {ROLES[int(role_b)]} champion {champion_b}',
-                    'log_odds': effect}
-        results.append({'champion': candidate, 'expected_win_percent': 100 * expected,
-                        'role_games_in_training': policy.counts[order[own] % 5][candidate],
-                        'pool_games': pool[candidate]['games'], 'pool_wins': pool[candidate]['wins'],
-                        'main_terms': [explain(term) for term in terms[:3]],
-                        'reason': 'Largest supported ally and matchup terms are listed.' if terms else 'No supported ally or matchup terms for the picks shown.'})
-    results.sort(key=lambda result: result['expected_win_percent'], reverse=True)
-    # Compare supported enemy champions against the best available pool response.
-    enemy_slot = order[own] + (5 if side == 'blue' else -5)
-    gaps = []
-    if champs[enemy_slot] == 0:
-        enemy_options = policy.counts[enemy_slot % 5].most_common(30)
-        for enemy, support in enemy_options:
-            if enemy in champs or enemy in banned:
-                continue
-            matchups = []
-            for candidate in candidates:
-                if candidate == enemy:
-                    continue
-                partial = champs.copy()
-                partial[order[own]], partial[enemy_slot] = candidate, enemy
-                matchups.append(features(partial))
-            if matchups:
-                p = bundle['value'].predict_proba(bundle['vectorizer'].transform(matchups))[:, 1]
-                choices = p if side == 'blue' else 1 - p
-                gaps.append({'enemy_champion': enemy, 'best_pool_win_percent': 100 * max(choices), 'role_games_in_training': support})
-        gaps.sort(key=lambda gap: gap['best_pool_win_percent'])
-    print(json.dumps({'recommendations': results, 'pool_gaps': gaps[:5], 'ban_suggestions': [gap for gap in gaps if gap['enemy_champion'] not in candidates][:5], 'samples_per_candidate': args.samples,
-                      'note': 'Other players use average history. Estimates describe observational drafts, not the causal effect of a pick.'}, indent=2))
+        parser.error("--samples must be positive")
+    with args.model.open("rb") as handle:
+        bundle = pickle.load(handle)
+    draft = json.loads(args.draft.read_text(encoding="utf8"))
+    order = [slot(p) for p in draft["pick_order"]]
+    own = int(draft["own_slot"])
+    side = draft["side"]
+    own_role = ROLES[order[own] % 5]
+    result = recommend_draft(
+        bundle["value"],
+        bundle["policy"],
+        side=side,
+        own_role=own_role,
+        pick_order=order,
+        own_pos=own,
+        picks=draft["picks"],
+        pool={int(k): v for k, v in draft["pool"].items()},
+        banned=draft.get("bans", []),
+        role_prior=bundle.get("role_prior"),
+        samples=args.samples,
+        seed=args.seed,
+    )
+    print(json.dumps(result, indent=2))
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()

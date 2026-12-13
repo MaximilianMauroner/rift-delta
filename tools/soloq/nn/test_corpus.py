@@ -18,7 +18,8 @@ import compare
 import player_history as ph
 import testing
 import views
-from corpus import E_HAS_POSITION, E_ITEM, E_TIME, E_TYPE, EVENT_CODES, EVENT_TYPES, FIRST_ITEM_EVENT, _moments, fit_scales, load_corpus, load_history
+from corpus import (E_HAS_POSITION, E_ITEM, E_TIME, E_TYPE, EVENT_CODES, EVENT_TYPES, FIRST_ITEM_EVENT,
+                    _moments, epoch_batches, fit_scales, load_corpus, load_history)
 from pack_shards import pack
 
 
@@ -153,6 +154,26 @@ class CorpusTest(unittest.TestCase):
         chosen = values[rows].reshape(-1, 3).astype(np.float64)
         np.testing.assert_allclose(mean, chosen.mean(axis=0), rtol=1e-12)
         np.testing.assert_allclose(std, chosen.std(axis=0), rtol=1e-10)
+
+    def test_epoch_batches_defaults_to_strict_random_match_batching(self):
+        rng = np.random.default_rng(123)
+        n = 512
+        matches = np.arange(n)
+        lengths = np.arange(1, n + 1, dtype=np.int64)
+        batches = epoch_batches(lengths, matches, batch_size=32, rng=rng)
+        self.assertEqual(len(batches), n // 32)
+        seen = np.concatenate(batches)
+        np.testing.assert_array_equal(np.sort(seen), matches)
+        # Under unbiased random batching, within-batch length variance is close to the global variance
+        # (whereas length-grouped bucketing collapses within-batch variance by >95%).
+        global_var = float(np.var(lengths))
+        within_vars = [float(np.var(lengths[batch])) for batch in batches]
+        self.assertGreater(np.mean(within_vars), 0.70 * global_var)
+        # Explicit opt-in bucketing still groups similar-length matches when requested.
+        bucketed = epoch_batches(lengths, matches, batch_size=32, rng=np.random.default_rng(123), group=16, bucketing=True)
+        np.testing.assert_array_equal(np.sort(np.concatenate(bucketed)), matches)
+        bucket_vars = [float(np.var(lengths[batch])) for batch in bucketed]
+        self.assertLess(np.mean(bucket_vars), 0.05 * global_var)
 
 
 class HistoryTest(unittest.TestCase):

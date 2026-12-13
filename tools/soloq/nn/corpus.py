@@ -242,9 +242,20 @@ def _moments(values: np.ndarray, rows: np.ndarray, chunk: int = 1 << 16,
 
 
 def epoch_batches(lengths: np.ndarray, matches: np.ndarray, batch_size: int, rng: np.random.Generator,
-                  group: int = 64) -> list[np.ndarray]:
-    """Shuffled batches of matches of similar length, so little of a batch is padding."""
+                  group: int = 1, *, bucketing: bool = False) -> list[np.ndarray]:
+    """Strictly random-match shuffled batches by default so gradients are not biased by game length.
+
+    Optional padding-aware bucketing is disabled by default (`bucketing=False`). When explicitly
+    enabled with `bucketing=True` and `group > 1`, chunks of `batch_size * group` matches are
+    length-grouped before shuffling batch order.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be positive")
     order = rng.permutation(matches)
+    if len(order) == 0:
+        return []
+    if not bucketing or group <= 1:
+        return [order[first:first + batch_size] for first in range(0, len(order), batch_size)]
     batches: list[np.ndarray] = []
     for start in range(0, len(order), batch_size * group):
         chunk = order[start:start + batch_size * group]
