@@ -25,6 +25,17 @@ def history_contrast(hist, inferred_roles=False):
     )
 
 
+def timeline_history(hist, params, supplied):
+    features = history_contrast(hist[None], params.get("inferred_roles", False))
+    # Natural archive sparsity was observed during training. Only caller-supplied
+    # one-sided inputs need the whole-history dropout behavior.
+    if supplied and "one_side" in params:
+        known = (hist[:, 0] > 0) | (hist[:, -1] > 0)
+        if known[:5].any() != known[5:].any():
+            features.fill(0)
+    return features
+
+
 def draft_features(tables, players, bans):
     champs = difference(lookup(tables["champion"], players[:, :, 0]))
     runes = difference(lookup(tables["rune"], players[:, :, 1:10]).sum(2))
@@ -223,13 +234,8 @@ class RawHybrid:
             if team.get("teamId") in (100, 200):
                 ids = [max(0, b["championId"]) for b in team.get("bans", [])[:5]]
                 bans[0, team["teamId"] // 100 - 1, : len(ids)] = ids
-        features = history_contrast(
-            hist[None], self.params.get("inferred_roles", False)
-        )
-        known = (hist[:, 0] > 0) | (hist[:, -1] > 0)
-        if "one_side" in self.params and known[:5].any() != known[5:].any():
-            # The timeline branch was fitted with entire histories masked, not a missing enemy treated as beginners.
-            features.fill(0)
+        supplied = bool(record.get("lobbyRanks")) or any(p.get("history") for p in players)
+        features = timeline_history(hist, self.params, supplied)
         context = np.column_stack([draft_features(tables, lineup, bans), features])
         champions = lineup[:, :, 0]
         champs, prior = pregame(

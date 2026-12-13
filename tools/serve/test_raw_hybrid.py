@@ -21,6 +21,7 @@ from tools.serve.raw_hybrid import (
     mirror,
     player_key,
     state_features,
+    timeline_history,
 )
 from tools.serve.review_features import loadout, roster, timeline_features
 
@@ -58,6 +59,18 @@ class ReviewInputTests(unittest.TestCase):
         np.testing.assert_array_equal(swapped[:4], [1, 1, 0, 0])
         info["gameCreation"] += 1
         np.testing.assert_array_equal(model.histories(record, players)[1], np.zeros(18))
+
+    def test_archive_sparsity_matches_training_and_partial_input_uses_dropout(self):
+        params = {"inferred_roles": True, "one_side": np.ones(19)}
+        history = np.zeros((10, 18))
+        history[0, 0] = 2
+        expected = history_contrast(history[None], True)
+        np.testing.assert_array_equal(timeline_history(history, params, False), expected)
+        np.testing.assert_array_equal(timeline_history(history, params, True), 0)
+        history[5, 0] = 1
+        np.testing.assert_array_equal(
+            timeline_history(history, params, True), history_contrast(history[None], True)
+        )
 
     def test_exact_cutoff_excludes_unfinished_matches_and_same_time_ranks(self):
         rows = [
