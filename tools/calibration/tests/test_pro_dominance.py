@@ -9,6 +9,7 @@ from pro_dominance import (
     antisymmetric_ensemble,
     dominance_features,
     dominance_target,
+    mackay_attenuate,
     roster_overlap_weight,
     solve_damped_linear_ridge,
 )
@@ -121,6 +122,18 @@ class ProDominanceTest(unittest.TestCase):
         )
         self.assertTrue(np.isfinite(r).all())
         self.assertGreater(np.corrcoef(r[:6], true_r)[0, 1], 0.995)
+
+    def test_mackay_attenuate_preserves_antisymmetry_and_shrinks_high_uncertainty(self):
+        z = np.array([1.2, -0.7, 0.0])
+        v_low = np.array([0.2, 0.2, 0.2])
+        v_high = np.array([2.5, 2.5, 2.5])
+        p_ab = mackay_attenuate(z, v_high, k_var=0.4, temperature=1.1)
+        p_ba = mackay_attenuate(-z, v_high, k_var=0.4, temperature=1.1)
+        np.testing.assert_allclose(p_ab + p_ba, np.ones_like(p_ab), atol=1e-12)
+        p_low = mackay_attenuate(z, v_low, k_var=0.4, temperature=1.0)
+        p_hi = mackay_attenuate(z, v_high, k_var=0.4, temperature=1.0)
+        self.assertGreater(abs(p_low[0] - 0.5), abs(p_hi[0] - 0.5))
+        self.assertGreater(abs(p_low[1] - 0.5), abs(p_hi[1] - 0.5))
 
 
 if __name__ == "__main__":

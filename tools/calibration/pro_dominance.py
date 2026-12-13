@@ -25,6 +25,22 @@ def logit(p: np.ndarray | float, eps: float = 1e-6) -> np.ndarray:
     return np.log(arr) - np.log1p(-arr)
 
 
+def mackay_attenuate(
+    logits: np.ndarray | float,
+    variance: np.ndarray | float,
+    k_var: float,
+    temperature: float = 1.0,
+) -> np.ndarray:
+    """Apply MacKay Bayesian logistic uncertainty attenuation preserving exact antisymmetry."""
+    z = np.asarray(logits, dtype=np.float64)
+    v = np.asarray(variance, dtype=np.float64)
+    if (v < 0.0).any() or not np.isfinite(v).all():
+        raise ValueError("Expected finite non-negative posterior variance")
+    if k_var < 0.0 or temperature <= 0.0:
+        raise ValueError("Expected k_var >= 0 and temperature > 0")
+    return sigmoid((temperature * z) / np.sqrt(1.0 + k_var * v))
+
+
 def antisymmetric_ensemble(
     probabilities: list[np.ndarray] | tuple[np.ndarray, ...],
     weights: list[float] | tuple[float, ...] | None = None,
