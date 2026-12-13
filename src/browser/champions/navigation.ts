@@ -4,6 +4,8 @@ import { currentAddress, currentQuery, readMode, routeHref, writeAddress } from 
 
 export interface ChampionsRouteState {
   role: Role
+  allRoles?: boolean
+  find?: string
   championId: number | null
   blind?: boolean
   view?: string
@@ -17,12 +19,16 @@ export function readChampionsRouteState(): ChampionsRouteState {
   const rawChamp = Number(params.get('champion'))
   const championId = Number.isInteger(rawChamp) && rawChamp > 0 ? rawChamp : null
   const view = params.get('view') ?? 'games'
-  return { role, championId, blind: view === 'blind', view, rank: params.get('rank') ?? '' }
+  return {
+    role, allRoles: rawRole === '*' && view === 'games' && !championId,
+    championId, blind: view === 'blind', view, rank: params.get('rank') ?? '', find: params.get('find') ?? '',
+  }
 }
 
 export function championsHref(state: Partial<ChampionsRouteState> & { role: Role }): string {
   const params = new URLSearchParams()
-  params.set('role', state.role)
+  params.set('role', state.allRoles ? '*' : state.role)
+  if (state.find) params.set('find', state.find)
   if (state.blind) params.set('view', 'blind')
   else if (state.view && state.view !== 'games') params.set('view', state.view)
   if (state.rank) params.set('rank', state.rank)

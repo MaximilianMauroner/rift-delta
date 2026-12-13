@@ -3,7 +3,6 @@ import { queryParam, useQuerySync } from '../../browser/navigation'
 import { useResource } from '../../browser/useResource'
 import { loadChampionDetail } from '../../browser/champions/championData'
 import { Button } from '../../components/ui/button'
-import { Input } from '../../components/ui/input'
 import { blindPickEstimate, replyEstimate, championCatalogEntry, ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
 import { ChampionAvatar } from './ChampionAvatar'
@@ -40,15 +39,14 @@ async function loadBoard(index: PublishedChampionsIndex, role: Role, includeCros
   return board.sort((a, b) => b.tough - a.tough || b.games - a.games || a.id - b.id)
 }
 
-type Props = { index: PublishedChampionsIndex; role: Role; onSelectChampion: (role: Role, id: number) => void }
+type Props = { query: string; index: PublishedChampionsIndex; role: Role; onSelectChampion: (role: Role, id: number) => void }
 
-export function BlindPicks({ index, role, onSelectChampion }: Props) {
+export function BlindPicks({ query, index, role, onSelectChampion }: Props) {
   const [includeCross, setIncludeCross] = useState(false)
   const load = useCallback((signal: AbortSignal) => loadBoard(index, role, includeCross, signal), [index, role, includeCross])
   const { state, retry } = useResource(load, 'Could not load matchup estimates.')
-  const [query, setQuery] = useState(() => queryParam('find') ?? '')
   const [reverse, setReverse] = useState(() => queryParam('order') === 'worst')
-  useQuerySync('champions', { find: query, order: reverse ? 'worst' : '' })
+  useQuerySync('champions', { order: reverse ? 'worst' : '' })
   const champ = (id: number) => championCatalogEntry(index.champions, id)
   const patch = index.meta.scope.patch
   if (state.status === 'loading') return <p className="ch-body" role="status">Comparing {ROLE_LABELS[role]} matchups…</p>
@@ -79,7 +77,6 @@ export function BlindPicks({ index, role, onSelectChampion }: Props) {
     <div className="blind-tools">
       <h2>{ROLE_LABELS[role]} blind picks <small>{board.length}</small></h2>
       {!includeCross && board.some(row => !row.cross) && <Button variant="outline" onClick={() => setIncludeCross(true)}>Compare cross-role counters</Button>}
-      <Input type="search" aria-label="Find a blind pick" placeholder="Find a champion" value={query} onChange={e => setQuery(e.target.value)} />
       <div role="group" aria-label="Blind pick order">
         {['Best first', 'Worst first'].map((label, i) => <Button key={label} variant="tab" aria-pressed={reverse === Boolean(i)} onClick={() => setReverse(Boolean(i))}>{label}</Button>)}
       </div>

@@ -1,16 +1,16 @@
-import { regionLabel } from '../../domains/champions/personal'
+import { regionLabel, regionName } from '../../domains/champions/personal'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { RefreshCw } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { navigateChampions, readChampionsRouteState, type ChampionsRouteState } from '../../browser/champions/navigation'
 import { useChampionPeriod } from './ChampionPeriod'
 import { CurrentChampionsIndex, useChampionDetail } from '../../browser/champions/useChampionsData'
-import { backToOpener, readMode, readScope, subscribeToAddress, subscribeToVisits } from '../../browser/navigation'
+import { addressWithParam, writeAddress, backToOpener, readMode, readScope, subscribeToAddress, subscribeToVisits } from '../../browser/navigation'
 import { HeadToHeadSkeleton, SectionHead, StatePlate } from '../../components/matchday'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { Button } from '../../components/ui/button'
-import { ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
-import { ROLES, type Role } from '../../domains/champions/types'
+import { ROLE_LABELS } from '../../domains/champions/published'
+import type { Role } from '../../domains/champions/types'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
 import { ChampionDetailView } from './ChampionDetailView'
@@ -18,7 +18,8 @@ import { formatInt } from './format'
 import { BlindPicks } from './BlindPicks'
 import { RoleTierTable } from './RoleTierTable'
 import { ResearchTiers } from './ResearchTiers'
-import { Select } from '../../components/ui/select'
+import type { WindowIndex } from '../../browser/champions/championData'
+import { ChampionFilterSearch, RankFilter, RoleFilter } from './ChampionFilters'
 import { gameTiers, tierLists, type TierList } from './ranking'
 import './champions.css'
 
@@ -27,25 +28,25 @@ function ChampionsContent({
   rolling,
   controls,
   routeState,
-  onSelectRole,
   onSelectChampion,
   onBack,
 }: {
-  index: PublishedChampionsIndex
+  index: WindowIndex
   rolling?: boolean
   controls: ReactNode
   routeState: ChampionsRouteState
-  onSelectRole: (role: Role) => void
   onSelectChampion: (role: Role, championId: number) => void
   onBack: (role: Role) => void
 }) {
-  const { state: detailState, retry } = useChampionDetail(index, routeState.championId)
+  const { state: detailState, retry } = useChampionDetail(index, routeState.championId, routeState.role)
   const championId = routeState.championId
-  const tiers = useMemo(() => gameTiers(index.tierRows, routeState.role), [index.tierRows, routeState.role])
   const detail = championId !== null && detailState.status === 'ready' ? detailState.data : null
   const activeDetailRole = detail ? detail.roles.find(entry => entry.role === routeState.role)?.role : undefined
 
+  const source = index.regionalIndexes?.find(entry => entry.meta.scope.platform === detail?.scope.platform)
+  const detailIndex = source ?? index
   const view = currentList(routeState)
+  const search = routeState.find ?? ''
   const roleTabs = detail && championId !== null ? (
     <div className="setup-roles" role="group" aria-label="Observed roles for champion">
       {detail.roles.map(entry => (
@@ -61,37 +62,31 @@ function ChampionsContent({
         </button>
       ))}
     </div>
-  ) : championId === null ? (
-    <div className="ch-role-tabs" role="group" aria-label="Role filter">
-      {ROLES.map(role => (
-        <button key={role} type="button" className="ch-num" aria-pressed={routeState.role === role} onClick={() => onSelectRole(role)}>
-          <span>{ROLE_LABELS[role]}</span>
-          <small>{index.tierRows.filter(row => row.role === role && row.supported).length}</small>
-        </button>
-      ))}
-    </div>
   ) : null
 
   return (
     <>
-      {championId === null && view !== 'games' && roleTabs}
-      {championId === null && view !== 'games' && view !== 'blind' ? (
-        <ResearchTiers view={view} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+      {championId === null && view !== 'games' && index.regionalIndexes ? (
+        <p className="ch-body" role="status">Choose one region to see these estimates. Regional models are fitted separately.</p>
+      ) : championId === null && view !== 'games' && view !== 'blind' ? (
+        <ResearchTiers search={search} view={view} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
       ) : championId === null && view === 'blind' ? (
-        <BlindPicks key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+        <BlindPicks query={search} key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
       ) : championId === null ? (
         <TooltipProvider>
-          <RoleTierTable roleTabs={roleTabs} key={routeState.role + routeState.rank} index={index} role={routeState.role} tiers={tiers} onSelectChampion={onSelectChampion} />
+          <RoleTierTable key={(routeState.allRoles ? '*' : routeState.role) + routeState.rank} index={index}
+            role={routeState.allRoles ? '*' : routeState.role} search={search}
+            clearSearch={() => writeAddress(addressWithParam('find', null), 'replace')} onSelectChampion={onSelectChampion} />
         </TooltipProvider>
       ) : detailState.status === 'loading' ? (
         <ChampionDetailSkeleton />
       ) : detailState.status === 'ready' ? (
         <ChampionDetailView
-          index={index}
+          index={detailIndex}
           rolling={rolling}
-          controls={controls}
+          controls={<>{controls}{source && <strong>Showing {regionName(source.meta.scope.platform)} detail</strong>}</>}
           detail={detailState.data}
-          tier={tiers.get(detailState.data.championId)}
+          tier={gameTiers(detailIndex.tierRows, routeState.role).get(detailState.data.championId)}
           roleTabs={roleTabs}
           role={routeState.role}
           onSelectChampion={onSelectChampion}
@@ -177,7 +172,7 @@ function currentList({ view }: ChampionsRouteState): TierList {
 
 export function ChampionsRoute() {
   const scope = readScope() ?? currentSeasonScope()
-  const { state: indexState, retry, controls, unavailable, rolling } = useChampionPeriod()
+  const { state: indexState, retry, controls, coverage, hasInventory, unavailable, rolling } = useChampionPeriod()
   const [visit, setVisit] = useState(0)
   const [routeState, setRouteState] = useState<ChampionsRouteState>(readChampionsRouteState)
 
@@ -196,14 +191,16 @@ export function ChampionsRoute() {
   }, [])
 
   const index = indexState.status === 'ready' ? indexState.data : undefined
-  const rank = routeState.rank ?? ''
+  const available = Object.keys(index?.rankTiers ?? {})
+  const rank = routeState.rank && available.includes(routeState.rank) ? routeState.rank : ''
   const scoped = useMemo(() => {
     const tierRows = rank && index?.rankTiers?.[rank]
     return index && Array.isArray(tierRows) ? { ...index, tierRows } : index
   }, [index, rank])
 
-  function selectRole(role: Role) {
-    navigateChampions({ ...routeState, role, championId: null }, 'push')
+  function selectRole(role: Role | '*') {
+    navigateChampions(role === '*' ? { role: routeState.role, allRoles: true, rank, find: routeState.find }
+      : { ...routeState, role, allRoles: false, championId: null })
   }
 
   function selectChampion(role: Role, championId: number) {
@@ -223,30 +220,30 @@ export function ChampionsRoute() {
       </CurrentChampionsIndex>
       <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
         <RouteErrorBoundary>
-          {(indexState.status === 'ready' && routeState.championId === null) || unavailable ? <header className="champion-heading">
-            {routeState.championId === null && (
-              <div className="ch-view" role="group" aria-label="Champion view">
-                <h1>Champion stats</h1>
-                <Select aria-label="Rank tier" value={rank} onChange={event => navigateChampions({ ...routeState, rank: event.target.value })}>
-                  <option value="">{index?.meta.scope.rankSnapshotLabel ?? 'All ranks'}</option>
-                  {Object.keys(index?.rankTiers ?? {}).map(name => <option key={name}>{name}</option>)}
-                </Select>
-              </div>
-            )}
-            {controls}
-            {routeState.championId === null && <div className="ch-questions" role="group" aria-label="Patch tier lists">
+          {(index || hasInventory) && routeState.championId === null ? <header className="champion-heading">
+            <h1>Champion stats</h1>
+            {coverage}
+            <div className="ch-filters">
+              <RoleFilter value={routeState.allRoles ? '*' : routeState.role} onChange={selectRole} />
+              <RankFilter value={rank} available={available} onChange={next => navigateChampions({ ...routeState, rank: next })} />
+              {controls}
+              <ChampionFilterSearch value={routeState.find ?? ''} />
+            </div>
+            <div className="ch-questions" role="group" aria-label="Patch tier lists">
               {Object.entries(tierLists).map(([view, label]) => <Button key={view} variant="tab"
-                aria-pressed={currentList(routeState) === view} onClick={() => navigateChampions({ role: routeState.role, view, rank })}>{label}</Button>)}
-            </div>}
-          </header> : null}
+                aria-pressed={currentList(routeState) === view} onClick={() => navigateChampions({
+                  role: routeState.role, allRoles: view === 'games' && routeState.allRoles, view, rank, find: routeState.find,
+                })}>{label}</Button>)}
+            </div>
+          </header> : unavailable && <div className="period-controls">{controls}</div>}
           {unavailable || (indexState.status === 'loading' ? (
             <>
-              <ModeHeader mode="champions" />
+              {!hasInventory && <ModeHeader mode="champions" />}
               <ChampionsSkeleton />
             </>
           ) : indexState.status === 'missing' ? (
             <>
-              <ModeHeader mode="champions" />
+              {!hasInventory && <ModeHeader mode="champions" />}
               <section className="ch-body">
                 <StatePlate title="Champion evidence has not been generated yet">
                   Run <code>pnpm champions:build</code> locally to generate the ranked champion aggregate into <code>public/data/champions/</code>.
@@ -255,7 +252,7 @@ export function ChampionsRoute() {
             </>
           ) : indexState.status === 'error' ? (
             <>
-              <ModeHeader mode="champions" />
+              {!hasInventory && <ModeHeader mode="champions" />}
               <section className="ch-body">
                 <StatePlate
                   role="alert"
@@ -275,10 +272,9 @@ export function ChampionsRoute() {
             <ChampionsContent
               key={visit}
               rolling={rolling}
-              controls={controls}
+              controls={<div className="champion-period"><div className="period-controls">{controls}</div>{coverage}</div>}
               index={scoped!}
               routeState={routeState}
-              onSelectRole={selectRole}
               onSelectChampion={selectChampion}
               onBack={goBack}
             />

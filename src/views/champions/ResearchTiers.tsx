@@ -7,7 +7,8 @@ import { TierMark } from './ChampionVisuals'
 import { formatInt, formatPct, formatSignedPp } from './format'
 import { researchRanking, tierLists, type ResearchKey, type TierList } from './ranking'
 
-export function ResearchTiers({ index, role, view, onSelectChampion }: {
+export function ResearchTiers({ search, index, role, view, onSelectChampion }: {
+  search: string
   index: PublishedChampionsIndex
   role: Role
   view: Exclude<TierList, 'games' | 'blind'>
@@ -15,6 +16,7 @@ export function ResearchTiers({ index, role, view, onSelectChampion }: {
 }) {
   const { state } = useResource(index.rankTiers ? undefined : loadTierEvidence, 'No additional patch data')
   const rows = index.tierRows.filter(row => row.role === role)
+  const matches = (id: number) => championCatalogEntry(index.champions, id).name.toLowerCase().includes(search.trim().toLowerCase())
   const opponent = role === 'JUNGLE' ? 'each jungler against the opposing jungler, including camp income'
     : role === 'UTILITY' ? 'each bot and support pair against the opposing pair' : 'each champion against their lane opponent'
   const method = {
@@ -37,7 +39,7 @@ export function ResearchTiers({ index, role, view, onSelectChampion }: {
       : key === 'mains' ? 'At least ten earlier observed games.' : 'Earlier history may be incomplete.'
     return <>
       <p>Descriptive · {note}</p>
-      {results.map(row => {
+      {results.filter(row => matches(row.championId)).map(row => {
         const champ = championCatalogEntry(index.champions, row.championId)
         return <button key={row.championId} type="button" onClick={() => onSelectChampion(role, row.championId)}>
           <ChampionAvatar champion={champ} patch={scope.patch} /><b>{champ.name}</b>
@@ -51,7 +53,7 @@ export function ResearchTiers({ index, role, view, onSelectChampion }: {
     return <section>
       <h3>{label}</h3>
       {!ranked.length && (observed(key) ?? <p>No supported estimates for this group in the selected sample.</p>)}
-      {ranked.map(({ id, row, score, tier }) => {
+      {ranked.filter(row => matches(row.id)).map(({ id, row, score, tier }) => {
         const champ = championCatalogEntry(index.champions, id)
         return <button key={id} type="button" onClick={() => onSelectChampion(role, id)}>
           <TierMark tier={tier} /><ChampionAvatar champion={champ} patch={index.meta.scope.patch} />
