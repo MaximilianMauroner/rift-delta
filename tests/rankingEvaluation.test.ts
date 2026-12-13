@@ -164,7 +164,9 @@ test('schema2 identity survives JSON and normalized-reader reparsing and admits 
   const next = { ...normalized, modelVersion: 'different-model', modelConfigHash: 'different-config' }
   const result = compareEvaluationExports(normalized, next, 100)
   assert.equal(result.replayInputs, base.schemaVersion === 2 && base.replayInputs)
-  assert.equal(result.passed, true)
+  assert.equal(result.passed, false)
+  assert.equal(result.superiority.promotionEligible, false)
+  assert.deepEqual(result.failures, ['global log-loss upper bound must be below zero'])
   for (const replayInputs of [undefined, null, '', 'replay-inputs/v2:' + 'a'.repeat(64), 'replay-inputs/v1:abc', 'replay-inputs/v1:' + 'A'.repeat(64)]) {
     assert.throws(() => readEvaluationExport({ ...base, replayInputs }), /Invalid replay-input identity/)
   }

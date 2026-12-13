@@ -10,7 +10,7 @@ import {
 } from '../src/domains/rankings/internal/replay/eventWeighting.ts'
 import { ensureLeague, updateLeagueStrengthForSeries } from '../src/domains/rankings/internal/replay/leagueRatings.ts'
 import { buildPlayerModel, buildRankingModel, createRatingEventContext, createRatingReplayContext } from '../src/domains/rankings/internal/replay/model.ts'
-import { publishedLeagueAnchorContextAdjustment, publishedRosterPriorOffset, publishedTeamStableOffset } from '../src/domains/rankings/internal/replay/ratingCalculations.ts'
+import { publishedLeagueAnchorContextAdjustment, publishedRosterPriorOffset } from '../src/domains/rankings/internal/replay/ratingCalculations.ts'
 import { compactPlayerRecentMatches } from '../src/domains/rankings/internal/projections/snapshot.ts'
 import type { LeagueStrength, MatchRecord, PlayerProfile, Region, Role, Side, TeamProfile } from '../src/domains/rankings/types.ts'
 
@@ -46,7 +46,8 @@ test('team latent strength is result-only and allocates evidence across stable a
   const bo5Alpha = standingFor(bo5Win, 'Alpha')
 
   assert.equal(dominantAlpha.baseRating, narrowAlpha.baseRating)
-  assert.equal(dominantAlpha.rating, narrowAlpha.rating)
+  assert.ok(dominantAlpha.rating > narrowAlpha.rating)
+  assert.equal(dominantAlpha.rating, dominantAlpha.predictiveRating)
   assert.ok(bo5Alpha.baseRating > dominantAlpha.baseRating)
   assert.ok(bo5Alpha.baseRating > 1500)
   assert.equal(dominantAlpha.ratingUpdate.teamStableShare, 0.9)
@@ -497,7 +498,7 @@ test('same-day series permutations produce identical rating artifacts', () => {
   assert.deepEqual(modelInvariantFingerprint(permuted), modelInvariantFingerprint(baseline))
   assert.equal(alpha.baseRating, 1500 + alphaStableDelta)
   assert.equal(lastAlphaPoint?.baseRating, alpha.baseRating)
-  assert.equal(lastAlphaPoint?.ratingComponents.momentum, alpha.ratingComponents.momentum)
+  assert.equal(lastAlphaPoint?.ratingComponents.momentum, Number(alpha.ratingComponents.momentum.toFixed(1)))
   assert.equal(lastAlphaPoint?.ratingComponents.uncertainty, alpha.ratingComponents.uncertainty)
   assert.equal(alphaSameDayHistory.length, 2)
   assert.notEqual(alphaSameDayHistory[0]?.ratingUpdate.momentumDelta, 0)
@@ -661,11 +662,13 @@ test('published roster prior caps positive player signal for sustained losing re
   assert.equal(publishedRosterPriorOffset(-24, 9, 21), -24)
 })
 
-test('published team stable offset compresses only the elite positive tail', () => {
-  assert.equal(publishedTeamStableOffset(45), 45)
-  assert.equal(publishedTeamStableOffset(70), 70)
-  assert.equal(publishedTeamStableOffset(100), 79)
-  assert.equal(publishedTeamStableOffset(-40), -40)
+test('leaderboard ratings match the pregame scale even for elite teams', () => {
+  const games = Array.from({ length: 60 }, (_, i) => ({
+    ...matchFixture({}), id: String(i), date: new Date(Date.UTC(2025, 0, i + 1)).toISOString().slice(0, 10),
+  }))
+  const { standings } = buildRankingModel(games, teams)
+  assert.ok(standings.some(row => row.baseRating > 1570))
+  for (const row of standings) assert.equal(row.rating, row.predictiveRating)
 })
 
 test('post-Worlds preseason games are discounted except Demacia Cup, which keeps EWC weight', () => {
@@ -883,8 +886,8 @@ test('league adjustment preserves same-league base-rating gaps before momentum',
   assert.equal(alpha.leagueAdjustment, beta.leagueAdjustment)
   assert.equal(alpha.ratingComponents.leagueAnchor, beta.ratingComponents.leagueAnchor)
   assert.equal(alpha.ratingComponents.teamStableOffset - beta.ratingComponents.teamStableOffset, alpha.baseRating - beta.baseRating)
-  assert.equal(alpha.rating, componentRating(alpha))
-  assert.equal(beta.rating, componentRating(beta))
+  assert.equal(Math.round(alpha.rating), componentRating(alpha))
+  assert.equal(Math.round(beta.rating), componentRating(beta))
   assert.equal(typeof alpha.ratingUpdate.teamStableDelta, 'number')
   assert.equal(typeof alpha.ratingUpdate.leagueGameDelta, 'number')
   assert.equal(typeof alpha.ratingUpdate.leaguePlacementDelta, 'number')

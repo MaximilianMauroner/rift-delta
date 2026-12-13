@@ -1,3 +1,4 @@
+import { posteriorStandings, type ProPublication } from './proPosterior.ts'
 import { gameDateRange, matchHistorySeries, seriesImpactKey, type SeriesImpact } from './matchHistory.ts'
 import { createReplayEvidence } from './replayEvidence.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
@@ -22,7 +23,7 @@ import { gameNumberFor, resolveCanonicalSeries } from '../evidence/seriesResolve
 import { canonicalTeamNameFor, regionForLeague } from '../evidence/teamIdentity.ts'
 import { isCompetitionOnlyLeague, isUnknownLeague } from '../evidence/teamProfiles.ts'
 import { leagueTierFor } from '../policy/leagueTiers.ts'
-import { publishedRatingScale } from '../policy/modelConfig.ts'
+import { publishedRatingScale, winProbabilityEloScale } from '../policy/modelConfig.ts'
 import { playerModelParameters } from '../policy/playerPolicy.ts'
 import {
   PUBLIC_ARTIFACT_SCHEMA_VERSION,
@@ -766,7 +767,7 @@ export function createStaticRankingSummaryData(
   const snapshots = Object.fromEntries(
     Object.entries(data.snapshots)
       .filter(([key, snapshot]) => shouldPublishPublicScope(key, snapshot, data.defaultSnapshotKey))
-      .map(([key, snapshot]) => [key, compactSnapshot(snapshot, data.generatedAt, ratingScale, data.teams)]),
+      .map(([key, snapshot]) => [key, compactSnapshot(snapshot, data.generatedAt, ratingScale, data.teams, data.model.version)]),
   )
   const snapshotIndex = Object.fromEntries(
     Object.entries(snapshots).map(([key, snapshot]) => [
@@ -831,6 +832,7 @@ function compactSnapshot(
   generatedAt: string,
   ratingScale: PublishedRatingScale,
   teams: Record<string, TeamProfile>,
+  currentVersion: string,
 ): RankingSummarySnapshot {
   const {
     artifactKind: _artifactKind,
@@ -864,10 +866,16 @@ function compactSnapshot(
     scoreFamilies: [...publicScoreFamilies],
     leagues: leagues.map((league) => toPublishedLeagueStrength(league, ratingScale)),
     regions: regions.map((region) => toPublishedRegionStrength(region, ratingScale)),
-    standings: standings.map((standing, index) => compactPublicStanding(toPublishedTeamStanding(standing, ratingScale), {
-      includeRecentMatches: index < 100,
-      includeRatingUpdate: false,
-    })),
+    standings: standings.map((standing, index) => {
+      const row = compactPublicStanding(toPublishedTeamStanding(standing, ratingScale), {
+        includeRecentMatches: index < 100,
+        includeRatingUpdate: false,
+      })
+      if (currentVersion !== summary.modelVersion) {
+        row.replayModel = { version: summary.modelVersion, configHash: summary.modelConfigHash }
+      }
+      return row
+    }),
   }
 }
 
@@ -1006,6 +1014,7 @@ export function createStaticRankingData({
   tournamentScheduleReferences = [],
   pipelineAudit,
   precomputedGlobalRanking,
+  pro,
   materializeSnapshotKeys,
   materializeTournamentIds,
   compactPlayerDirectory = false,
@@ -1023,6 +1032,7 @@ export function createStaticRankingData({
   pipelineAudit?: { importedMatchCount: number }
   /** A rating-checkpoint replay may provide the authoritative global model. */
   precomputedGlobalRanking?: RankingModelOutput
+  pro?: ProPublication
   /** Incremental publication may materialize only public scopes selected by the dependency graph. */
   materializeSnapshotKeys?: ReadonlySet<string>
   /** Incremental publication may materialize only tournament shards selected by the dependency graph. */
@@ -1067,7 +1077,15 @@ export function createStaticRankingData({
   )
   const regions = ['All', ...currentTopTierRegions.filter((region) => observedCurrentRegions.has(region))] as Array<Region | 'All'>
   const snapshots: Record<string, ComputedRankingSnapshot> = {}
-  const globalRanking = precomputedGlobalRanking ?? buildRankingModel(matches, teams, rankingOptions)
+  const replay = precomputedGlobalRanking ?? buildRankingModel(matches, teams, rankingOptions)
+  const globalRanking = pro ? { ...replay, standings: rankedScopedStandings(posteriorStandings(replay.standings, pro, generatedAt)) } : replay
+  const model = pro ? {
+    ...transparentGprModelMetadata, name: 'Pro state space', version: pro.modelVersion, configHash: pro.modelConfigHash,
+    parameters: { winProbabilityEloScale, winProbabilityUncertaintyScale: winProbabilityEloScale, winProbabilityUncertaintyFloor: 0,
+      meta: pro.meta, edge: pro.edge, quadrature: pro.quadrature,
+      teams: Object.fromEntries(globalRanking.standings.map(({ team }) => [team, pro.teams[team]])) },
+  } : transparentGprModelMetadata
+  const style = pro?.styleMatchups
   const globalRankingScope: RankingScope = { ranking: globalRanking, teams }
   const seasonRankingCache = new Map<string, RankingScope>()
   const rankingScopeForFilter = (filter: SnapshotFilter): RankingScope => {
@@ -1174,10 +1192,10 @@ export function createStaticRankingData({
       contextStandings: dssContextStandings,
       useCheckpointBaseline: Boolean(checkpoint),
     })
-    const rolling = rollingMovementForScope({
-      filteredMatches,
-      currentStandings: standingsWithDss,
-    })
+    // A P1 movement needs two dated P1 snapshots. Replay history uses a different estimator.
+    const rolling = pro && snapshotScope === globalRankingScope
+      ? { standings: standingsWithDss, window: undefined }
+      : rollingMovementForScope({ filteredMatches, currentStandings: standingsWithDss })
     const snapshotLeagueHistory = leagueHistoryForFilter(snapshotScope.ranking.leagueHistory, filteredMatches, snapshotScope.teams, filter)
     const snapshotRegions = withDeservedStandingRegionComparison(
       deriveRegionStrength(snapshotLeagues, standingsWithDss),
@@ -1191,8 +1209,8 @@ export function createStaticRankingData({
     const snapshot: ComputedRankingSnapshot = {
       artifactKind: 'full-ranking-snapshot',
       filter,
-      modelVersion: transparentGprModelMetadata.version,
-      modelConfigHash: transparentGprModelMetadata.configHash,
+      modelVersion: snapshotScope === globalRankingScope ? model.version : transparentGprModelMetadata.version,
+      modelConfigHash: snapshotScope === globalRankingScope ? model.configHash : transparentGprModelMetadata.configHash,
       matchCount: filteredMatches.length,
       sourceBreakdown: sourceBreakdown(filteredMatches),
       ...(rolling.window ? { rollingWindow: rolling.window } : {}),
@@ -1303,7 +1321,9 @@ export function createStaticRankingData({
         status: 'reference-only',
       },
     ],
-    model: transparentGprModelMetadata,
+    model,
+    ...(style && style.heldOut.games > 0 && style.heldOut.styleLogLoss < style.heldOut.baselineLogLoss
+      ? { styleMatchups: style } : {}),
     coverage: coverageFor(matches),
     dataQuality: dataQualityFor(matches, teams, pipelineAudit),
     playerData: {
@@ -2445,7 +2465,7 @@ function rollingRankingFromStandingHistory(standings: readonly ComputedTeamStand
     teams: new Map(standings.map((standing) => {
       const point = standing.history.findLast((entry) => entry.date <= date)
       return [standing.team, {
-        rating: point?.rating ?? standing.rating,
+        rating: point?.predictiveRating ?? point?.rating ?? standing.rating,
         eligible: standing.eligibility.eligible,
         hasHistory: Boolean(point),
       }]

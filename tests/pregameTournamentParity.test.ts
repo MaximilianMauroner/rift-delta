@@ -20,7 +20,7 @@ const cutoff = Date.parse('2026-07-20T10:00:00Z')
 const matches: MatchRecord[] = Array.from({ length: 3 }, (_, index) => ({ ...sampleMatches[0],
   id: `final-${index}`, sourceGameId: `final-${index}`, sourceMatchId: 'ewc-final', officialMatchId: 'ewc-final',
   gameCompletedAtUtc: '2026-07-19T12:30:00Z', sourceProvider: 'leaguepedia-cargo', date: '2026-07-19', event: 'EWC 2026', league: 'EWC',
-  region: 'International', tier: 'minor-international', phase: 'Final', bestOf: 5, bestOfBasis: 'official', winner: 'Gen.G', teamB: 'G2 Esports',
+  region: 'International', tier: 'minor-international', phase: 'Final', bestOf: 5, bestOfBasis: 'official', winner: 'G2 Esports', teamB: 'G2 Esports',
 }))
 const request: PregameSeriesRequest = {
   seriesId: 'next', eventId: 'next-event', homeTeamId: 'gen', awayTeamId: 't1', homeSourceTeam: 'Gen.G', awaySourceTeam: 'G2 Esports',

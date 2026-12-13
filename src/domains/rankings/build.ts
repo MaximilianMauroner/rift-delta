@@ -37,8 +37,6 @@ export {
   buildRankingModel,
   createRatingEventContext,
   createRatingReplayContext,
-  makeDirectHeadToHeadContextAdjustments,
-  makeDisplayRatings,
   materializeRankingModel,
   replayRatingDates,
 } from './internal/replay/model.ts'

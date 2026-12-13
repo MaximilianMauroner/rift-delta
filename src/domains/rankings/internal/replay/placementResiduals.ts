@@ -15,6 +15,7 @@ import {
   worldsPlacementResidualCap,
   worldsPlacementResidualK,
   tournamentPlacementStagePoints,
+  winProbabilityEloScale,
 } from '../policy/modelConfig.ts'
 import {
   clamp,
@@ -301,7 +302,7 @@ function expectedStagePointsByLeague(
   if (powers.length === 0) return new Map<string, number>()
 
   const maxPower = Math.max(...powers.map((entry) => entry.power))
-  const softmaxWeights = powers.map((entry) => Math.exp((entry.power - maxPower) / 400))
+  const softmaxWeights = powers.map((entry) => Math.exp((entry.power - maxPower) * Math.LN10 / winProbabilityEloScale))
   const totalWeight = softmaxWeights.reduce((total, value) => total + value, 0) || 1
   const byLeague = new Map<string, number>()
 

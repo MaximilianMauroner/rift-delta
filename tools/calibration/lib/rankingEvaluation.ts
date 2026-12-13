@@ -150,7 +150,7 @@ function comparePairs(pairs: Pair[], iterations: number) {
       failures.push(`${label}: ${summary.confidence95.reason}`)
     } else {
       if (summary.confidence95.brier.high > 0.0005) failures.push(`${label} Brier upper bound exceeds 0.0005`)
-      if (label === 'global' && summary.confidence95.logLoss.high > 0.001) failures.push('global log-loss upper bound exceeds 0.001')
+      if (label === 'global' && !(summary.confidence95.logLoss.high < 0)) failures.push('global log-loss upper bound must be below zero')
     }
   }
   limits('global', global)
@@ -171,7 +171,7 @@ function comparePairs(pairs: Pair[], iterations: number) {
   return { pairedPredictions: pairs.length, global, crossRegion, slices, leagues, events,
     superiority: { status: logLossImproved ? 'supported-on-this-cohort' : 'inconclusive',
       publishedAccuracyClaim: false,
-      promotionEligible: failures.length === 0 && global.logLossDelta !== null && global.logLossDelta <= 0 },
+      promotionEligible: failures.length === 0 && logLossImproved },
     passed: failures.length === 0, failures }
 }
 

@@ -49,16 +49,6 @@ export const publishedLeagueAnchorReliefConfig = {
   maxAdjustment: 20,
   leagueGapShare: 0.35,
 } as const
-export const directHeadToHeadContextPolicy = 'recent-same-league-close-rating-tiebreak-v1'
-export const directHeadToHeadContextConfig = {
-  minimumGames: 20,
-  maxUncertainty: 50,
-  maxDays: 30,
-  minimumBestOf: 3,
-  maxRatingGap: 6,
-  maxAdjustment: 3,
-  overtakeMargin: 0.8,
-} as const
 export const recencyHalfLifeDays = 454.1791071114875
 export const normalPatchTeamRetention = 0.985
 export const splitBreakTeamRetention = 0.92
@@ -104,11 +94,8 @@ export const domesticStableTransferWeightsByTier = {
   emerging: 0.25,
   unknown: 0.15,
 } as const
-export const publishedTeamStableOffsetPolicy = 'elite-tail-compressed-stable-offset-v1'
-export const publishedTeamStableOffsetConfig = {
-  positiveSoftCap: 70,
-  positiveOverflowScale: 0.3,
-} as const
+export const publishedTeamStableOffsetPolicy = 'predictive-linear-v1'
+export const publishedTeamStableOffsetConfig = { positiveSoftCap: 0, positiveOverflowScale: 1 } as const
 export const publishedRosterPriorPolicy = 'current-record-capped-positive-player-prior-v1'
 export const publishedRosterPriorConfig = {
   minimumGames: 12,
@@ -177,8 +164,6 @@ export const transparentGprModelParameters = {
   publishedSparseStandingPolicy,
   publishedSparseStandingConfig,
   publishedLeagueAnchorReliefConfig,
-  directHeadToHeadContextPolicy,
-  directHeadToHeadContextConfig,
   recencyHalfLifeDays,
   normalPatchTeamRetention,
   splitBreakTeamRetention,

@@ -1,0 +1,341 @@
+"""Chronological Pro replay. Outcome updates are ordered by finish time."""
+
+import math
+from collections import Counter, defaultdict
+from heapq import heappop, heappush
+from typing import ClassVar
+
+import numpy as np
+import pyarrow.parquet as pq
+from scipy.special import expit, logit
+
+DAY = 86400000
+NODES, WEIGHTS = np.polynomial.hermite.hermgauss(12)
+NODES *= math.sqrt(2)
+WEIGHTS /= math.sqrt(math.pi)
+COLUMNS = [
+    "gameid",
+    "series_id",
+    "creation_ms",
+    "end_ms",
+    "date",
+    "league",
+    "home_leagues",
+    "patch",
+    "best_of",
+    "lineup_confirmed_preplay",
+    "side_known_preplay",
+    "teamname",
+    "teamid",
+    "playerid",
+    "playername",
+    "position",
+    "result",
+    "firstPick",
+    "champion",
+    "damageshare",
+    "vspm",
+    "golddiffat15",
+    "xpdiffat15",
+    "ckpm",
+    "dpm",
+    "dragons",
+    "towers",
+]
+
+
+def read_games(lake):
+    columns = COLUMNS + [
+        f"{action}{i}" for action in ("pick", "ban") for i in range(1, 6)
+    ]
+    rows = pq.read_table(lake / "pro_games.parquet", columns=columns).to_pylist()
+    for row in rows:
+        row["year"] = int(row["date"][:4])
+    return sorted(rows, key=lambda g: g["creation_ms"])
+
+
+def chronology(games, observe):
+    pending = []
+    for i, g in enumerate(games):
+        while pending and pending[0][0] < g["creation_ms"]:
+            observe(heappop(pending)[1])
+        yield i, g
+        heappush(pending, (g["end_ms"], i))
+    while pending:
+        observe(heappop(pending)[1])
+
+
+def played(g, s):
+    return [
+        f"{g['position'][i]}:{g['playerid'][i] or g['playername'][i]}"
+        for i in range(s * 5, s * 5 + 5)
+    ]
+
+
+def newton(x, y, offset=0, penalty=30):
+    """Odd features only, no intercept. Ridge is in RMS-standardized units."""
+    scale = np.sqrt(np.mean(x * x, axis=0))
+    scale[scale < 1e-8] = 1
+    x = x / scale
+    beta = np.zeros(x.shape[1])
+    for _ in range(40):
+        p = expit(offset + x @ beta)
+        grad = x.T @ (p - y) + penalty * beta
+        h = x.T @ ((p * (1 - p))[:, None] * x) + penalty * np.eye(len(beta))
+        step = np.linalg.solve(h, grad)
+        beta -= step
+        if np.max(abs(step)) < 1e-8:
+            return beta / scale
+    raise ValueError("Newton fit did not converge")
+
+
+def dominance(g):
+    return np.array([g[k][10] or 0 for k in ("golddiffat15", "xpdiffat15")], float)
+
+
+def calibrate(history):
+    # Fit xWin on earlier games, then estimate its linear observation equation
+    # against frozen pregame margins on later games. Precision is on logit scale.
+    data = np.asarray(history)
+    x, y, z = data[:, :2], data[:, 2], data[:, 3]
+    split = len(y) * 2 // 3
+    held = expit(x[split:] @ newton(x[:split], y[:split])) - 0.5
+    margin = z[split:]
+    slope = margin @ held / (margin @ margin + 1)
+    variance = np.mean((held - slope * margin) ** 2)
+    return newton(x, y), float(slope), float(slope**2 / max(variance, 1e-8))
+
+
+def series_probability(z, best_of, edge=0, game1_side_known=False, shock=0.42):
+    """Gauss-Hermite integration over a common matchday shock and loser choice."""
+    if best_of not in (1, 3, 5):
+        raise ValueError("Expected a decisive format")
+    blue = expit(z + shock * NODES + edge)
+    red = expit(z + shock * NODES - edge)
+    target = best_of // 2 + 1
+    mass = {(0, 0, 0): np.ones_like(blue)}
+    total = 0.0
+    for _ in range(best_of):
+        next_mass = defaultdict(float)
+        for (a, b, choice), w in mass.items():
+            p = (
+                (blue if game1_side_known else (blue + red) / 2)
+                if not choice
+                else (np.maximum(blue, red) if choice > 0 else np.minimum(blue, red))
+            )
+            if a + 1 == target:
+                total += WEIGHTS @ (w * p)
+            else:
+                next_mass[a + 1, b, -1] += w * p
+            if b + 1 < target:
+                next_mass[a, b + 1, 1] += w * (1 - p)
+        mass = next_mass
+    return float(total)
+
+
+class StateSpace:
+    # stationary variance and OU half-life in days
+    priors: ClassVar = {
+        "league": (0.35, 365),
+        "team": (0.55, 135),
+        "player": (0.12, 200),
+        "side": (0.025, 40),
+        "pick": (0.025, 40),
+    }
+
+    def __init__(self):
+        self.states = {}
+        self.rosters = {}
+        self.leagues = {}
+        self.records = defaultdict(Counter)
+        self.pick_counts = defaultdict(Counter)
+        self.meta = np.zeros(3)
+        self.mapping = np.zeros(2)
+        self.slope = self.precision = 0.0
+
+    def state(self, key, t):
+        var, half = self.priors[key.split("/", 1)[0]]
+        mu, v, last = self.states.get(key, (0, var, t))
+        if not math.isfinite(t) or t < last:
+            raise ValueError("Invalid snapshot time")
+        decay = 2 ** ((last - t) / half)
+        return mu * decay, var + (v - var) * decay**2
+
+    def snapshot(self, team, t_days, league=None, players=None):
+        league = league or self.leagues.get(team, "unknown")
+        if players is None:
+            players = self.rosters.get(team, [])
+        keys = [f"league/{league}", f"team/{team}", *(f"player/{p}" for p in players)]
+        means, variances = zip(*(self.state(k, t_days) for k in keys))
+        record = self.records[team]
+        raw = (record["wins"] + 1) / (record["games"] + 2)
+        return (
+            keys,
+            sum(means),
+            sum(variances) + (5 - len(players)) * self.priors["player"][0],
+            logit(raw),
+        )
+
+    def edge(self, patch, t, first=None):
+        counts = self.pick_counts[patch]
+        sign = (
+            (counts[1] - counts[0]) / (sum(counts.values()) + 2)
+            if first is None
+            else 2 * first - 1
+        )
+        return {f"side/{patch}": 1, f"pick/{patch}": sign}
+
+    def design(self, g, t, after=False):
+        teams = g["teamname"][-2:]
+        snapshots = [
+            self.snapshot(
+                team,
+                t,
+                g["home_leagues"][s] or g["league"],
+                played(g, s) if after or g["lineup_confirmed_preplay"] else None,
+            )
+            for s, team in enumerate(teams)
+        ]
+        a, b = snapshots
+        weights = Counter(a[0])
+        weights.subtract(b[0])
+        var = a[2] + b[2]
+        if a[0][0] == b[0][0]:
+            var -= 2 * self.state(a[0][0], t)[1]
+        z = a[1] - b[1]
+        raw = a[3] - b[3]
+        return weights, np.array([z / math.sqrt(1 + math.pi * var / 8), raw, z])
+
+    def predict(self, g):
+        t = g["creation_ms"] / DAY
+        _, x = self.design(g, t)
+        z = x[0] + x @ self.meta
+        edge = sum(w * self.state(k, t)[0] for k, w in self.edge(g["patch"], t).items())
+        known = g["side_known_preplay"]
+        p = expit(z + edge) if known else (expit(z + edge) + expit(z - edge)) / 2
+        pick_edge = self.state(f"pick/{g['patch']}", t)[0]
+        blue_edge = self.state(f"side/{g['patch']}", t)[0]
+        return {
+            "blue": blue_edge,
+            "pick": pick_edge,
+            "x": x.tolist(),
+            "p": float(p),
+            "raw": float(expit(x[1])),
+            "z": float(z),
+            "edge": float(edge),
+            "rosters": [
+                played(g, s)
+                if g["lineup_confirmed_preplay"]
+                else self.rosters.get(team, [])
+                for s, team in enumerate(g["teamname"][-2:])
+            ],
+        }
+
+    def observe(self, g):
+        t = g["end_ms"] / DAY
+        weights, _ = self.design(g, t, True)
+        first = g["firstPick"][10]
+        weights.update(self.edge(g["patch"], t, first))
+        if first is not None:
+            self.pick_counts[g["patch"]][first] += 1
+        states = {k: self.state(k, t) for k, w in weights.items() if w}
+        z = sum(weights[k] * m for k, (m, v) in states.items())
+        var = sum(weights[k] ** 2 * v for k, (m, v) in states.items())
+        p = expit(z)
+        y = g["result"][10]
+        score = y - p
+        info = p * (1 - p)
+        if self.slope and g["golddiffat15"][10] is not None:
+            target = (expit(dominance(g) @ self.mapping) - 0.5) / self.slope
+            score += self.precision * (target - z)
+            info += self.precision
+        for k, (m, v) in states.items():
+            gain = weights[k] * v / (1 + var * info)
+            self.states[k] = (m + gain * score, v * (1 - gain * weights[k] * info), t)
+        for s, team in enumerate(g["teamname"][-2:]):
+            self.rosters[team] = played(g, s)
+            self.leagues[team] = g["home_leagues"][s] or g["league"]
+            self.records[team].update(games=1, wins=g["result"][10 + s])
+
+
+def metrics(p, y):
+    p, y = np.asarray(p), np.asarray(y)
+    return {
+        "count": len(y),
+        "logLoss": float(-np.log(np.where(y, p, 1 - p)).mean()),
+        "ece": float(
+            abs(np.bincount(np.minimum((10 * p).astype(int), 9), weights=p - y)).sum()
+            / len(y)
+        ),
+    }
+
+
+def replay(games):
+    model = StateSpace()
+    rows = []
+    history = []
+    residual = []
+    series = defaultdict(list)
+
+    def observe(i):
+        g, r = games[i], rows[i]
+        model.observe(g)
+        y = g["result"][10]
+        residual.append([*r["x"], y])
+        if g["golddiffat15"][10] is not None:
+            history.append([*dominance(g), y, r["x"][2]])
+        r["target"] = (
+            (expit(dominance(g) @ model.mapping) - 0.5) / model.slope
+            if model.slope
+            else 0
+        )
+        r["precision"] = model.precision if g["golddiffat15"][10] is not None else 0
+
+    refit = 500
+    for i, g in chronology(games, observe):
+        if len(history) >= refit:
+            model.mapping, model.slope, model.precision = calibrate(history)
+            data = np.array(residual)
+            model.meta = newton(data[:, :3], data[:, 3], data[:, 0], 200)
+            refit += 500
+        rows.append(model.predict(g))
+        series[g["series_id"]].append(i)
+    report = {}
+    for year in sorted({g["year"] for g in games}):
+        idx = [i for i, g in enumerate(games) if g["year"] == year]
+        unknown = [i for i in idx if not games[i]["lineup_confirmed_preplay"]]
+
+        def score(ids, key):
+            return (
+                metrics(
+                    [rows[i][key] for i in ids], [games[i]["result"][10] for i in ids]
+                )
+                if ids
+                else None
+            )
+
+        ps, ys = [], []
+        for ids in series.values():
+            i = ids[0]
+            g, r = games[i], rows[i]
+            n = g["best_of"]
+            if g["year"] != year or n not in (1, 3, 5):
+                continue
+            wins = sum(
+                games[j]["teamname"][10 + (1 - games[j]["result"][10])]
+                == g["teamname"][10]
+                for j in ids
+            )
+            if max(wins, len(ids) - wins) != n // 2 + 1 or len(ids) > n:
+                continue
+            ps.append(series_probability(r["z"], n, r["edge"], g["side_known_preplay"]))
+            ys.append(wins > len(ids) - wins)
+        report[str(year)] = {
+            "confirmedLineups": sum(games[i]["lineup_confirmed_preplay"] for i in idx),
+            "knownSides": sum(games[i]["side_known_preplay"] for i in idx),
+            "game": score(idx, "p"),
+            "unknown": score(unknown, "p"),
+            "raw": score(unknown, "raw"),
+            "series": metrics(ps, ys) if ps else None,
+        }
+    return model, rows, report
