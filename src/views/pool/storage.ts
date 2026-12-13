@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PLATFORMS, POOL_QUEUES, type PersonalHistory } from '../../domains/champions/personal'
+import { formatRiotId, PLATFORMS, POOL_QUEUES, type PersonalHistory } from '../../domains/champions/personal'
 import { ROLES } from '../../domains/champions/types'
 
 const team = z.union([z.literal(100), z.literal(200)])
@@ -17,6 +17,7 @@ const historySchema = z.object({
     matchId: z.string(), patch: z.string(), startedAt: z.iso.datetime(), durationSeconds: z.number(),
     winnerTeamId: team, selfIndex: z.int().min(0).max(9),
     participants: z.array(z.object({
+      playerKey: z.string().optional(), duo: z.boolean().optional(), deaths: z.int().nonnegative().optional(),
       teamId: team, championId: z.int(), role: z.enum(ROLES).nullable(), won: z.boolean(),
     })).length(10),
   })).max(100),
@@ -43,13 +44,39 @@ export function readDraft() {
 }
 
 export function readHistory(): PersonalHistory | undefined {
-  return import.meta.env.DEV ? historySchema.safeParse(read('pool.history')).data : undefined
+  return historySchema.safeParse(read('pool.history')).data
 }
 
 export function remember(key: 'pool.draft' | 'pool.history', data: PoolDraft | PersonalHistory | null) {
   try {
     if (data === null) localStorage.removeItem(key)
     else localStorage.setItem(key, JSON.stringify(data))
+    return true
+  } catch {
+    return false
+  }
+}
+
+const poolSchema = z.array(z.int().positive()).refine(ids => new Set(ids).size === ids.length)
+export type ChampionPool = { championId: number; pinned: boolean }[]
+
+export function poolKey(history?: PersonalHistory, draft = readDraft()) {
+  const account = history ? formatRiotId(history.account) : draft?.riotId
+  return JSON.stringify(['coach.pool', history?.account.platform ?? draft?.platform, account, history?.queue ?? draft?.queue ?? 'Solo'])
+}
+
+export function readChampionPool(key: string): ChampionPool {
+  const rows = poolSchema.safeParse(read(key)).data ?? []
+  const pins = z.array(z.int()).safeParse(read(key + '.pins')).data ?? []
+  return rows.map(championId => ({ championId, pinned: pins.includes(championId) }))
+}
+
+export function saveChampionPool(key: string, pool: ChampionPool) {
+  const rows = pool.map(row => row.championId)
+  if (!poolSchema.safeParse(rows).success) return false
+  try {
+    localStorage.setItem(key, JSON.stringify(rows))
+    localStorage.setItem(key + '.pins', JSON.stringify(pool.filter(row => row.pinned).map(row => row.championId)))
     return true
   } catch {
     return false

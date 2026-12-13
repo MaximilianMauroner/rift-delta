@@ -80,6 +80,9 @@ export function formatRiotId(riotId: RiotId): string {
 }
 
 export interface PersonalParticipant {
+  playerKey?: string
+  duo?: boolean
+  deaths?: number
   teamId: 100 | 200
   championId: number
   /** Riot teamPosition; null when absent or duplicated within the team. */

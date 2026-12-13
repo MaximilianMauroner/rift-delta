@@ -1,0 +1,196 @@
+import { z } from 'zod'
+import type { PublishedChampionsIndex } from '../../domains/champions/published'
+import { popular, type Asset, type Catalog, type Selection, type Setup } from './setup'
+
+export const slotLabels = {
+  runes: 'Runes', shards: 'Stat shards', spells: 'Summoner spells', starters: 'Starting items',
+  boots: 'Boots', core1: 'Core slot 1', core2: 'Core slot 2', core3: 'Core slot 3', builds: 'Build paths',
+}
+export type Slot = keyof typeof slotLabels
+export const slots = Object.keys(slotLabels) as Slot[]
+export const threats = ['Fed AP mage', 'Fed AD assassin', 'Fed tank'] as const
+export type Context = {
+  laneOpponent: number | null
+  enemyTeam: number[]
+  allyTeam: number[]
+  fedThreat: typeof threats[number] | ''
+  aheadEnemy?: number
+}
+export const emptyContext: Context = { laneOpponent: null, enemyTeam: [], allyTeam: [], fedThreat: '' }
+
+const recommendation = z.object({
+  slot: z.enum(slots), option: z.string().min(1), mostPlayed: z.string().optional(),
+  confidence: z.enum(['Strong', 'Lean', 'Transferred', 'Descriptive']),
+  adjustedPp: z.number().optional(), effectiveGames: z.number().nonnegative().optional(),
+  interval90Pp: z.tuple([z.number(), z.number()]).refine(([low, high]) => low <= high).optional(),
+  analogs: z.array(z.string()).optional(), reason: z.string().optional(),
+  includesUnfinished: z.boolean().optional(), firstDifference: z.int().positive().optional(),
+})
+export type Recommendation = z.infer<typeof recommendation> & { interval95Pp?: [number, number] }
+const responseSchema = z.object({ recommendations: z.array(recommendation) })
+
+export function evaluateBuilds(body: string, signal: AbortSignal) {
+  return fetch('/api/coach/builds/evaluate', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body, signal,
+  }).then(async response => {
+    if (!response.ok) return
+    return await response.json() as unknown
+  })
+}
+
+export function evidenceLabel(pick: Recommendation) {
+  if (pick.slot === 'builds' && (!pick.includesUnfinished || !pick.firstDifference)) return 'Descriptive'
+  if (pick.adjustedPp == null || !(pick.interval90Pp || pick.interval95Pp)) return 'Descriptive'
+  if (pick.confidence === 'Transferred' && !pick.analogs?.length) return 'Descriptive'
+  return pick.confidence
+}
+
+export type PublishedSetup = { data: Setup; catalog: Catalog }
+
+export function setupChoices({ data, catalog }: PublishedSetup) {
+  const names = (ids: number[], assets: Record<number, Asset>, separator = ' + ') =>
+    ids.map(id => assets[id]?.name ?? '#' + id).join(separator)
+  const items = (ids: number[]) => names(ids, catalog.items)
+  const core = (slot: number) => popular(data.items.completed.filter(row => row.slot === slot))
+  const options = {
+    runes: popular(data.runes.pages).map(row => ({ ...row, name: names(row.perks, catalog.perks) })),
+    shards: popular(data.runes.shards).map(row => ({ ...row, name: names([row.offense, row.flex, row.defense], catalog.statShards) })),
+    spells: popular(data.spells).map(row => ({ ...row, name: names(row.ids, catalog.summonerSpells) })),
+    starters: popular(data.items.starterSets).map(row => ({ ...row, name: items(row.ids) })),
+    boots: popular(data.items.boots).map(row => ({ ...row, name: items([row.itemId]) })),
+    core1: core(1).map(row => ({ ...row, name: items([row.itemId]) })),
+    core2: core(2).map(row => ({ ...row, name: items([row.itemId]) })),
+    core3: core(3).map(row => ({ ...row, name: items([row.itemId]) })),
+    builds: popular(data.builds.filter(row => row.keystone == null))
+      .map(row => ({ ...row, name: names([row.ids[0], row.boots, ...row.ids.slice(1)].filter(Boolean), catalog.items, ' → ') })),
+  }
+  const picks: Recommendation[] = []
+  for (const decision of data.decisions) {
+    const pick = decision.recommendation
+    if (!pick || pick.referenceOption !== decision.mostPlayed) continue
+    const slot = decision.table === 'completed' ? 'core' + decision.slot
+      : decision.table === 'pages' ? 'runes' : decision.table === 'starterSets' ? 'starters' : decision.table
+    if (!slots.includes(slot as Slot) || slot === 'builds') continue
+    const ids = pick.option.split('-').map(Number)
+    const option = slot === 'runes' ? names(ids.filter(id => catalog.perks[id]), catalog.perks)
+      : slot === 'shards' ? names(ids, catalog.statShards)
+      : slot === 'spells' ? names(ids, catalog.summonerSpells) : items(ids)
+    if (option) picks.push({ slot: slot as Slot, option, confidence: 'Strong', adjustedPp: pick.differencePp, interval95Pp: pick.interval95Pp })
+  }
+  return { options, picks }
+}
+
+export function localThreat(context: Context, index: PublishedChampionsIndex, role: Selection['role']) {
+  if (context.fedThreat) return context.fedThreat
+  function damage(id: number) {
+    const rows = index.tierRows.filter(row => row.championId === id)
+    return (id === context.laneOpponent && rows.find(row => row.role === role) || rows.sort((a, b) => b.distinctGames - a.distinctGames)[0])?.damage
+  }
+  const enemies = context.aheadEnemy ? [context.aheadEnemy] : [...context.enemyTeam, ...(context.laneOpponent ? [context.laneOpponent] : [])]
+  const mix = enemies.flatMap(id => {
+    const row = damage(id)
+    return row?.magicShare != null && row.physicalShare != null ? [row.magicShare - row.physicalShare] : []
+  })
+  const edge = mix.reduce((sum, value) => sum + value, 0)
+  return Math.abs(edge) <= .2 * mix.length ? '' : edge > 0 ? 'Magic-heavy opponents' : 'Physical-heavy opponents'
+}
+
+export function localAlternative(slot: Slot, choices: string[], threat: string): Recommendation | undefined {
+  if (!threat) return
+  const tank = threat === 'Fed tank'
+  const magic = threat === 'Fed AP mage' || threat === 'Magic-heavy opponents'
+  const pattern = tank ? /Liandry|Ruined King|Lord Dominik|Black Cleaver|Void Staff/i
+    : magic ? /Mercury|Hexdrinker|Malmortius|Banshee|Kaenic|Spirit Visage|Magic Resist/i
+    : /Steelcaps|Zhonya|Death.s Dance|Randuin|Frozen Heart|Exhaust|Armor/i
+  const option = choices.find(name => pattern.test(name))
+  if (!option) return
+  const aim = tank ? 'damage against durable targets' : magic ? 'magic resistance' : 'physical damage protection'
+  return { slot, option, confidence: 'Descriptive', reason: threat + ' · local option for ' + aim }
+}
+
+const ids = z.array(z.union([z.number(), z.string()]))
+const pageSchema = z.object({
+  items: ids.optional(), runes: ids.optional(), statShards: ids.optional(), summonerSpells: ids.optional(),
+  buildPath: ids.optional(), startingItems: ids.optional(), boots: ids.optional(),
+})
+const analog = z.union([z.string(), z.object({ name: z.string() }).transform(value => value.name)])
+const interval = z.tuple([z.number(), z.number()]).refine(([low, high]) => low <= high)
+const tier = z.enum(['Strong', 'Lean', 'Transferred', 'Descriptive'])
+const decision = z.object({
+  slot: z.int().min(1).max(3), coldStart: z.boolean().optional(), analogs: z.array(analog).optional(),
+  mostPlayed: z.object({ optionName: z.string() }).nullish(),
+  modelBest: z.object({
+    optionName: z.string(), adjustedPp: z.number(), ci90: interval, effectiveN: z.number().nonnegative(),
+    confidenceTier: tier, contextShiftPp: z.number().optional(), analogs: z.array(analog).optional(),
+  }).nullable(),
+})
+const evaluation = z.object({
+  mostPlayed: pageSchema.nullish(), modelBest: pageSchema, decisions: z.array(decision).optional(),
+  changedChoices: z.array(z.object({ choice: z.string(), reason: z.string() })).optional(),
+  pathComparison: z.object({
+    pathANames: z.array(z.string()), pathBNames: z.array(z.string()), forkSlot: z.int().positive(),
+    survivalAwarePp: z.number(), ci90: interval, effectiveN: z.number(), confidenceTier: tier, unfinishedGamesRetained: z.int(),
+  }).optional(),
+})
+
+const bootIds = new Set([1001, 3006, 3009, 3020, 3047, 3111, 3117, 3158])
+
+function describe(page: z.infer<typeof pageSchema>, catalog?: Catalog) {
+  function names(values?: (string | number)[], assets?: Record<number, Asset>, separator = ' + ') {
+    return values?.map(id => typeof id === 'string' ? id : assets?.[id]?.name ?? '#' + id).join(separator)
+  }
+  const boots = page.boots ?? page.items?.filter(id => bootIds.has(Number(id)))
+  const core = page.items?.filter(id => !bootIds.has(Number(id)))
+  return {
+    runes: names(page.runes, catalog?.perks), spells: names(page.summonerSpells, catalog?.summonerSpells),
+    shards: names(page.statShards, catalog?.statShards), starters: names(page.startingItems, catalog?.items),
+    boots: names(boots, catalog?.items), builds: names(page.buildPath, catalog?.items, ' → '),
+    core1: names(core?.slice(0, 1), catalog?.items), core2: names(core?.slice(1, 2), catalog?.items),
+    core3: names(core?.slice(2, 3), catalog?.items),
+  }
+}
+
+export function readRecommendations(raw: unknown, catalog?: Catalog): Recommendation[] {
+  const direct = responseSchema.safeParse(raw)
+  if (direct.success) return direct.data.recommendations
+  const result = evaluation.safeParse(raw)
+  if (!result.success) return []
+  const { mostPlayed, modelBest, decisions, changedChoices, pathComparison } = result.data
+  const common = describe(mostPlayed ?? {}, catalog)
+  const best = describe(modelBest, catalog)
+  const picks: Recommendation[] = []
+  for (const row of decisions ?? []) {
+    const choice = row.modelBest
+    if (!choice) continue
+    picks.push({
+      slot: ('core' + row.slot) as Slot, option: choice.optionName,
+      mostPlayed: row.coldStart ? undefined : row.mostPlayed?.optionName,
+      confidence: choice.confidenceTier, analogs: choice.analogs?.length ? choice.analogs : row.analogs,
+      adjustedPp: choice.adjustedPp, interval90Pp: choice.ci90, effectiveGames: choice.effectiveN,
+      reason: choice.contextShiftPp ? 'Draft adjustment ' + choice.contextShiftPp.toFixed(2) + ' pp' : undefined,
+    })
+  }
+  if (pathComparison) {
+    const path = pathComparison
+    picks.push({ slot: 'builds', option: path.pathANames.join(' → '), mostPlayed: path.pathBNames.join(' → '),
+      firstDifference: path.forkSlot, includesUnfinished: path.unfinishedGamesRetained >= 0,
+      adjustedPp: path.survivalAwarePp, interval90Pp: path.ci90, effectiveGames: path.effectiveN, confidence: path.confidenceTier })
+  }
+  for (const slot of slots) {
+    const option = best[slot]
+    if (!option || picks.some(row => row.slot === slot)) continue
+    const field = slot === 'builds' ? 'buildPath' : slot === 'boots' || slot.startsWith('core') ? 'items' : slot
+    const reason = changedChoices?.find(change => change.choice === field)?.reason
+    picks.push({ slot, option, mostPlayed: common[slot], confidence: 'Descriptive', reason })
+  }
+  return picks
+}
+
+export function buildRequest(selection: Selection, context: Context, pins: Partial<Record<Slot, string>>) {
+  const pinnedChoices = {
+    runes: pins.runes?.split(' + '), statShards: pins.shards?.split(' + '),
+    summonerSpells: pins.spells?.split(' + '), buildPath: pins.builds?.split(' → '),
+  }
+  return { ...context, champion: selection.championId, region: selection.platform, patch: selection.patch,
+    role: selection.role, pinnedChoices, pins }
+}

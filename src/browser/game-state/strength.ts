@@ -1,26 +1,26 @@
-import type { GameRole } from '../../domains/game-state/artifacts'
+import { z } from 'zod'
+import { GAME_ROLES, type GameStateDatasetSummary } from '../../domains/game-state/artifacts'
 
-type Estimate = { minute: number; low: number; high: number }
-type Reliability = { status: string; validated: boolean }
-type Entry = {
-  reliability?: Reliability
-  championId: number
-  championName: string
-  role: GameRole
-  matches: number
-  strength: (Estimate & { value: number; games: number })[]
-  win: (Estimate & { p: number; running: number })[]
-}
-export type StrengthData = { version: string; status: string; patch: string; platform: string; games: number; entries: Entry[] }
+const point = z.object({ minute: z.int().positive(), low: z.number(), high: z.number() })
+const entries = z.array(z.object({
+  reliability: z.object({ status: z.string(), validated: z.boolean() }).optional(),
+  championId: z.int().positive(), championName: z.string(), role: z.enum(GAME_ROLES), matches: z.int().nonnegative(),
+  strength: z.array(point.extend({ value: z.number(), games: z.number() })),
+  win: z.array(point.extend({ p: z.number().min(0).max(1), running: z.number() })),
+})).min(1)
+const strengthSchema = z.object({
+  version: z.literal('strength-2'), status: z.enum(['exploratory', 'published']), patch: z.string(),
+  platform: z.string(), games: z.number(), entries,
+  strata: z.object({ behind: entries.optional(), even: entries.optional(), ahead: entries.optional() }).optional(),
+})
+export type StrengthData = z.infer<typeof strengthSchema>
+type Entry = StrengthData['entries'][number]
 
-export async function loadStrength(signal: AbortSignal) {
-  const response = await fetch('/data/game-state/euw1-16.23/preview-strength.json', { signal })
-  if (!response.ok) throw new Error('Strength data is unavailable.')
-  const data: StrengthData = await response.json()
-  if (data.version !== 'strength-2' || data.status !== 'exploratory' || data.platform !== 'EUW1' || data.patch !== '16.23' || !data.entries.length) {
-    throw new Error('Strength requires the EUW 16.23 preview.')
-  }
-  return data
+export async function loadStrength(signal: AbortSignal, dataset: Pick<GameStateDatasetSummary, 'datasetId' | 'patch' | 'platform'>) {
+  const response = await fetch('/data/game-state/' + encodeURIComponent(dataset.datasetId) + '/preview-strength.json', { signal })
+  if (!response.ok) return
+  const data = strengthSchema.parse(await response.json())
+  if (data.platform === dataset.platform && data.patch === dataset.patch) return data
 }
 
 export function strengthStatus(entry: Pick<Entry, 'reliability'>) {

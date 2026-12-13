@@ -403,7 +403,6 @@ export function ChampionDetailView({
   const positive = lane.filter(c => c.shrunkAssociation > 0).sort((a, b) => b.shrunkAssociation - a.shrunkAssociation)
   const negative = lane.filter(c => c.shrunkAssociation < 0).sort((a, b) => a.shrunkAssociation - b.shrunkAssociation)
   const thin = roleDetail.enemyInsufficient.filter(c => c.otherRole === role).sort((a, b) => b.distinctGames - a.distinctGames)
-  const setup = import.meta.env.DEV && import.meta.env.VITE_SETUP_PREVIEW
   const matchups = <div className="setup-matchups">
     <p>{regionName(index.meta.scope.platform)} · {patch} · {ROLE_LABELS[role]} · {champ.name} win chance vs expected · 95% range</p>
     {[positive, negative].map((rows, i) => <section key={i} id={i ? 'countered-by' : 'counters'}>
@@ -442,16 +441,16 @@ export function ChampionDetailView({
         {controls}
         {roleTabs}
         <nav className="setup-jumps" aria-label="Champion sections">
-          {setup && !rolling && <><a href="#items">Items</a><a href="#runes">Runes</a></>}
+          {!rolling && <><a href="#items">Items</a><a href="#runes">Runes</a></>}
           <a href="#counters">Counters</a>
           <a href="#countered-by">Countered by</a>
         </nav>
       </div>
-      {setup && !rolling ? (
-        <SetupView platform={index.meta.scope.platform} patch={patch} role={role} championId={detail.championId} matchups={matchups} />
+      {!rolling ? (
+        <SetupView index={index} platform={index.meta.scope.platform} patch={patch} role={role} championId={detail.championId} matchups={matchups} />
       ) : (
         <>
-          {setup && <p className="setup-unavailable">Select a patch to see builds and runes.</p>}
+          <p className="setup-unavailable">Select a patch to see builds and runes.</p>
           {matchups}
         </>
       )}

@@ -411,3 +411,5 @@ function comparePatch(a: string, b: string): number {
   const [bMajor = 0, bMinor = 0] = b.split('.').map(Number)
   return aMajor - bMajor || aMinor - bMinor
 }
+
+export { analyzeProfile, sessionResults, suggestPool } from './internal/profile.ts'

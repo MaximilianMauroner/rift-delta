@@ -245,3 +245,27 @@
 .setup-rune-tables th { background: var(--raised); }
 .setup-rune-tables th:first-child { white-space: normal; }
 .setup-rune-tables td:first-child span { align-items: flex-start; }
+
+.build-context { clear: both; display: flex; flex-wrap: wrap; align-items: start; gap: 12px; margin: 12px 0; }
+.build-context label { display: grid; gap: 4px; font-size: 13px; font-weight: 550; }
+.build-context button { color: var(--curve); padding: 6px; font-size: 13px; }
+.build-context > button { align-self: end; }
+.build-comparison { margin-block: 10px; font-size: 14px; border-block: 1px solid var(--line); }
+.build-comparison > div { display: grid; grid-template-columns: minmax(110px, .55fr) 1fr 1.3fr; gap: 14px; padding: 12px; align-items: start; }
+.build-comparison > div:first-child { background: var(--rail); }
+.build-comparison > div + div { border-top: 1px solid var(--line); }
+.build-comparison > div > div { min-width: 0; overflow-wrap: anywhere; }
+.build-comparison small, .build-comparison > div > div:first-child > span { display: block; margin-top: 4px; }
+.build-comparison select { min-width: 0; width: 100%; font-size: 13px; height: 32px; }
+.build-confidence { display: inline-block; font-size: 11px; font-weight: 600; background: var(--rail); border-radius: 6px; margin-left: 6px; padding: 2px 6px; }
+.build-confidence[data-level=Strong] { color: var(--up); }
+.build-confidence:is([data-level=Transferred],[data-level=Lean]), .build-comparison strong { color: var(--curve); }
+.build-comparison [data-changed=true] { background: color-mix(in srgb, var(--curve) 8%, transparent); }
+@container setup (max-width: 620px) {
+  .build-context > :is(label, div) { width: calc(50% - 6px); min-width: 0; }
+  .build-context select { min-width: 0; width: 100%; }
+  .build-comparison > div { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px 0; font-size: 13px; }
+  .build-comparison > div > :first-child { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+  .build-comparison > div:first-child > :first-child { display: none; }
+  .build-comparison > div > div:first-child > span { width: 48%; margin: 0 0 0 auto; }
+}

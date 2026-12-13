@@ -17,7 +17,9 @@ import { ChampionDetailView } from './ChampionDetailView'
 import { formatInt } from './format'
 import { BlindPicks } from './BlindPicks'
 import { RoleTierTable } from './RoleTierTable'
-import { championTiers } from './ranking'
+import { ResearchTiers } from './ResearchTiers'
+import { Select } from '../../components/ui/select'
+import { gameTiers, tierLists, type TierList } from './ranking'
 import './champions.css'
 
 function ChampionsContent({
@@ -39,10 +41,11 @@ function ChampionsContent({
 }) {
   const { state: detailState, retry } = useChampionDetail(index, routeState.championId)
   const championId = routeState.championId
-  const tiers = useMemo(() => championTiers(index.tierRows, routeState.role), [index.tierRows, routeState.role])
+  const tiers = useMemo(() => gameTiers(index.tierRows, routeState.role), [index.tierRows, routeState.role])
   const detail = championId !== null && detailState.status === 'ready' ? detailState.data : null
   const activeDetailRole = detail ? detail.roles.find(entry => entry.role === routeState.role)?.role : undefined
 
+  const view = currentList(routeState)
   const roleTabs = detail && championId !== null ? (
     <div className="setup-roles" role="group" aria-label="Observed roles for champion">
       {detail.roles.map(entry => (
@@ -63,7 +66,7 @@ function ChampionsContent({
       {ROLES.map(role => (
         <button key={role} type="button" className="ch-num" aria-pressed={routeState.role === role} onClick={() => onSelectRole(role)}>
           <span>{ROLE_LABELS[role]}</span>
-          <small>{index.roles.find(entry => entry.role === role)?.supportedChampions ?? 0}</small>
+          <small>{index.tierRows.filter(row => row.role === role && row.supported).length}</small>
         </button>
       ))}
     </div>
@@ -71,12 +74,14 @@ function ChampionsContent({
 
   return (
     <>
-      {championId === null && routeState.blind && roleTabs}
-      {championId === null && routeState.blind ? (
+      {championId === null && view !== 'games' && roleTabs}
+      {championId === null && view !== 'games' && view !== 'blind' ? (
+        <ResearchTiers view={view} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+      ) : championId === null && view === 'blind' ? (
         <BlindPicks key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
       ) : championId === null ? (
         <TooltipProvider>
-          <RoleTierTable roleTabs={roleTabs} key={routeState.role} index={index} role={routeState.role} tiers={tiers} onSelectChampion={onSelectChampion} />
+          <RoleTierTable roleTabs={roleTabs} key={routeState.role + routeState.rank} index={index} role={routeState.role} tiers={tiers} onSelectChampion={onSelectChampion} />
         </TooltipProvider>
       ) : detailState.status === 'loading' ? (
         <ChampionDetailSkeleton />
@@ -166,6 +171,10 @@ function ChampionsSkeleton() {
   )
 }
 
+function currentList({ view }: ChampionsRouteState): TierList {
+  return view && Object.hasOwn(tierLists, view) ? view as TierList : 'games'
+}
+
 export function ChampionsRoute() {
   const scope = readScope() ?? currentSeasonScope()
   const { state: indexState, retry, controls, unavailable, rolling } = useChampionPeriod()
@@ -186,13 +195,19 @@ export function ChampionsRoute() {
     }
   }, [])
 
+  const index = indexState.status === 'ready' ? indexState.data : undefined
+  const rank = routeState.rank ?? ''
+  const scoped = useMemo(() => {
+    const tierRows = rank && index?.rankTiers?.[rank]
+    return index && Array.isArray(tierRows) ? { ...index, tierRows } : index
+  }, [index, rank])
+
   function selectRole(role: Role) {
-    navigateChampions({ role, championId: null, blind: routeState.blind }, 'push')
+    navigateChampions({ ...routeState, role, championId: null }, 'push')
   }
 
   function selectChampion(role: Role, championId: number) {
-    setRouteState({ role, championId })
-    navigateChampions({ role, championId }, championId === routeState.championId ? 'replace' : 'push')
+    navigateChampions({ role, championId, rank }, championId === routeState.championId ? 'replace' : 'push')
     window.scrollTo({ top: 0, behavior: 'auto' })
   }
 
@@ -212,13 +227,17 @@ export function ChampionsRoute() {
             {routeState.championId === null && (
               <div className="ch-view" role="group" aria-label="Champion view">
                 <h1>Champion stats</h1>
-                <div>
-                  <Button variant="tab" aria-pressed={!routeState.blind} onClick={() => navigateChampions({ role: routeState.role })}>All stats</Button>
-                  <Button variant="tab" aria-pressed={Boolean(routeState.blind)} onClick={() => navigateChampions({ role: routeState.role, blind: true })}>Blind picks</Button>
-                </div>
+                <Select aria-label="Rank tier" value={rank} onChange={event => navigateChampions({ ...routeState, rank: event.target.value })}>
+                  <option value="">{index?.meta.scope.rankSnapshotLabel ?? 'All ranks'}</option>
+                  {Object.keys(index?.rankTiers ?? {}).map(name => <option key={name}>{name}</option>)}
+                </Select>
               </div>
             )}
             {controls}
+            {routeState.championId === null && <div className="ch-questions" role="group" aria-label="Patch tier lists">
+              {Object.entries(tierLists).map(([view, label]) => <Button key={view} variant="tab"
+                aria-pressed={currentList(routeState) === view} onClick={() => navigateChampions({ role: routeState.role, view, rank })}>{label}</Button>)}
+            </div>}
           </header> : null}
           {unavailable || (indexState.status === 'loading' ? (
             <>
@@ -257,7 +276,7 @@ export function ChampionsRoute() {
               key={visit}
               rolling={rolling}
               controls={controls}
-              index={indexState.data}
+              index={scoped!}
               routeState={routeState}
               onSelectRole={selectRole}
               onSelectChampion={selectChampion}

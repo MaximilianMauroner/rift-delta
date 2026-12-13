@@ -48,6 +48,18 @@ test('champion detail caches only valid shards and blind picks render from the i
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
     await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
+    await page.route('**/api/champion-setup/**', route => route.fulfill({ status: 404 }))
+    await page.route('**/data/champions/setup/*/setup.json', route => route.fulfill({ json: {
+      items: { 3111: { name: 'Mercury’s Treads' } },
+    } }))
+    await page.route('**/api/coach/builds/evaluate', route => {
+      const { fedThreat } = route.request().postDataJSON()
+      return route.fulfill({ json: { modelBest: { items: [3111] }, decisions: [{
+        slot: 1, coldStart: true, analogs: [{ name: 'Poppy' }, { name: 'Ornn' }],
+        modelBest: { optionName: fedThreat ? 'Spirit Visage' : 'Sunfire Aegis',
+          confidenceTier: 'Transferred', adjustedPp: 1.1, ci90: [-.2, 2.4], effectiveN: 123 },
+      }] } })
+    })
     const url = 'http://127.0.0.1:' + address.port + '/coach/champions?role=TOP&champion=1'
     const mismatch = page.getByText(/mismatch: expected 1, got 6/)
     await page.goto(url)
@@ -55,6 +67,15 @@ test('champion detail caches only valid shards and blind picks render from the i
     await page.getByRole('button', { name: 'Retry', exact: true }).click()
     const detail = page.getByRole('group', { name: 'Observed roles for champion' })
     await detail.waitFor()
+    await page.getByText('Estimated from similar champions · Poppy, Ornn').waitFor()
+    const planner = page.locator('.build-comparison')
+    await planner.getByLabel('Pin Boots').locator('option', { hasText: 'Mercury’s Treads' }).waitFor({ state: 'attached' })
+    await page.getByLabel('Fed enemy threat', { exact: true }).selectOption('Fed AP mage')
+    await planner.locator('[data-changed=true]').filter({ hasText: 'Spirit Visage' }).waitFor()
+    await page.getByLabel('Pin Core slot 1').selectOption('Spirit Visage')
+    await page.getByLabel('Fed enemy threat', { exact: true }).selectOption('')
+    await planner.getByText('Pinned ·', { exact: false }).first().waitFor()
+    assert.equal(await page.getByLabel('Pin Core slot 1').inputValue(), 'Spirit Visage')
     const tier = await page.locator('.setup-top [data-tier]').innerText()
     assert.match(tier, /^(S\+|S|A|B|C|D)$/)
     const role = details.get(1)!.roles.find(row => row.role === 'TOP')!
@@ -106,8 +127,25 @@ test('champion detail caches only valid shards and blind picks render from the i
     await page.locator('button.blind-line').first().waitFor()
     assert.equal(await page.locator('button.blind-line').count(), top.length)
     assert.equal(detailRequests, beforeBlind)
+    const questions = page.getByRole('group', { name: 'Patch tier lists' })
+    assert.equal(await questions.getByRole('button').count(), 5)
+    for (const label of ['Who wins lane?', 'First-timers vs. mains', 'Who rewards practice most?']) {
+      await questions.getByRole('button', { name: label }).click()
+      await page.getByRole('heading', { name: label, exact: true }).waitFor()
+    }
     const opener = new URL(url).origin + '/coach/scaling?role=JUNGLE'
+    const entry = { championId: 1, championName: 'Annie', role: 'JUNGLE', matches: 50, win: [] }
+    const curve = (value: number) => [{ ...entry, strength: [{ minute: 1, value, low: -1, high: 1, games: 50 }] }]
+    await page.route('**/preview-strength.json', route => route.fulfill({ json: {
+      version: 'strength-2', platform: 'EUW1', patch: '16.23', status: 'published', games: 50,
+      entries: curve(0), strata: { behind: curve(-.5), ahead: curve(.75) },
+    } }))
     await page.goto(opener)
+    const band = page.getByRole('group', { name: 'Game state' })
+    for (const [label, expected] of [['Behind', '−0.50'], ['Ahead', '+0.75'], ['Even', '0.00']]) {
+      await band.getByRole('button', { name: label }).click()
+      await page.locator('.scale-reading strong').filter({ hasText: expected }).first().waitFor()
+    }
     await page.goto(url)
     await detail.waitFor()
     await back.click()
