@@ -74,23 +74,40 @@ def recipe(kit, item, inventory=()):
     return counts
 
 
+def _consume(kit, item, bag):
+    """Apply buying `item` to `bag` in place, removing consumed subcomponents."""
+
+    def discount(part):
+        if part in bag:
+            bag.remove(part)
+            return kit.items[part].gold_total
+        return sum(discount(c) for c in kit.items[part].build_from if c in kit.items)
+
+    paid = kit.items[item].gold_total - sum(
+        discount(c) for c in kit.items[item].build_from if c in kit.items
+    )
+    bag.append(item)
+    return paid
+
+
 def _first_divergence(row, alt_id, kit):
     """Find the earliest history purchase exceeding the alternative's remaining recipe."""
     own_id = row.action[0]
-    same_ts = []
+    bag = None
+    spent = 0
     last_ts = None
     for p in row.history:
         if p.ts != last_ts:
-            same_ts = []
+            bag = list(p.inventory)
+            spent = 0
             last_ts = p.ts
-        bag = (*p.inventory, *same_ts)
         bought = p.action[0]
-        own_rem = recipe(kit, own_id, bag)
-        alt_rem = recipe(kit, alt_id, bag)
+        state = tuple(bag)
+        own_rem = recipe(kit, own_id, state)
+        alt_rem = recipe(kit, alt_id, state)
         if own_rem[bought] > 0 and alt_rem[bought] == 0:
-            spent = sum(cost(kit, x, p.inventory) for x in same_ts)
-            return p, bag, p.available_gold - spent, own_rem, alt_rem
-        same_ts.append(bought)
+            return p, state, p.available_gold - spent, own_rem, alt_rem
+        spent += _consume(kit, bought, bag)
     return None
 
 
@@ -110,6 +127,8 @@ def decision_point(row, options, kit):
         return None
 
     fork = None
+    fork_bag = ()
+    fork_cash = 0
     for alt in alternatives:
         hit = _first_divergence(row, alt[0], kit)
         if hit is None:
@@ -120,15 +139,22 @@ def decision_point(row, options, kit):
             or cash < cost(kit, first.action[0], bag)
         ):
             return None
-        if fork is not None and first.ts != fork.ts:
+        if fork is not None and (first.ts != fork.ts or bag != fork_bag or cash != fork_cash):
             return None
         if cost(kit, alt[0], bag) > cash and not any(
             kit.items[i].purchasable and cost(kit, i, bag) <= cash
             for i in (alt_rem - own_rem)
         ):
             return None
-        fork = first
-    return replace(fork, kind=row.kind, action=row.action, slot=row.slot)
+        fork, fork_bag, fork_cash = first, bag, cash
+    return replace(
+        fork,
+        kind=row.kind,
+        action=row.action,
+        slot=row.slot,
+        inventory=fork_bag,
+        available_gold=fork_cash,
+    )
 
 
 def common_support(rows, kit):

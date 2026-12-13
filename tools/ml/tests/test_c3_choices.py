@@ -559,3 +559,55 @@ def test_recipe_multiplicity_eclipse_vs_cleaver():
     poor_ls2 = replace(ls2, available_gold=350)
     poor_eclipse = replace(eclipse, history=(ls1, poor_ls2, warhammer))
     assert decision_point(poor_eclipse, ((6692,), (3071,)), kit) is None
+
+
+def test_same_timestamp_upgrade_consumes_subcomponents():
+    from types import SimpleNamespace
+
+    from rift_ml.choices.serve import decision_point
+
+    def item(gold, *parts):
+        return SimpleNamespace(gold_total=gold, build_from=parts, purchasable=True)
+
+    # Patch 16.21 recipes: Unending Despair (Chain Vest + Kindlegem + Ruby Crystal)
+    # vs Protoplasm Harness (Kindlegem + Giant's Belt). Upgrading Ruby Crystal -> Kindlegem
+    # (400g) and buying Chain Vest (800g) at the same ts consumes the Ruby Crystal, so
+    # Giant's Belt still costs 900g (> 800g remaining cash) and cannot double-credit Ruby Crystal.
+    kit = SimpleNamespace(
+        items={
+            2502: item(2800, 1031, 3067, 1028),  # Unending Despair
+            2508: item(2800, 3067, 1011),        # Protoplasm Harness
+            3067: item(800, 1028, 2022),         # Kindlegem (400 + 250 + 150 combine)
+            1011: item(900, 1028),               # Giant's Belt (Ruby Crystal + 500)
+            1031: item(800, 1029),               # Chain Vest
+            1029: item(300),                     # Cloth Armor
+            1028: item(400),                     # Ruby Crystal
+            2022: item(250),                     # Glowing Mote
+        }
+    )
+    kindlegem = Decision(
+        "m", "p", 54, "TOP", 98, "16.21", 1, "component", (3067,),
+        ts=300000, available_gold=1200, inventory=(1028,), z0=0.2, lead=0,
+    )
+    chain_vest = Decision(
+        "m", "p", 54, "TOP", 98, "16.21", 1, "component", (1031,),
+        ts=300000, available_gold=1200, inventory=(1028,), z0=0.2, lead=0,
+    )
+    despair = Decision(
+        "m", "p", 54, "TOP", 98, "16.21", 1, "legendary", (2502,),
+        slot=1, ts=660000, available_gold=1200, inventory=(3067, 1031), z0=0.6, lead=300,
+        history=(kindlegem, chain_vest),
+    )
+    # 1200 - 400 (Kindlegem upgrade) = 800g left; Giant's Belt costs 900g -> must reject.
+    assert decision_point(despair, ((2502,), (2508,)), kit) is None
+
+    # With 1300g pre-batch cash (900g left after Kindlegem upgrade), Giant's Belt IS affordable
+    # and the returned state reflects post-Kindlegem inventory=(3067,) and cash=900.
+    rich_despair = replace(
+        despair,
+        history=(replace(kindlegem, available_gold=1300), replace(chain_vest, available_gold=1300)),
+    )
+    point = decision_point(rich_despair, ((2502,), (2508,)), kit)
+    assert point is not None
+    assert point.inventory == (3067,)
+    assert point.available_gold == 900
