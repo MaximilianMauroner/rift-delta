@@ -1,0 +1,52 @@
+.coach {
+  container-type: inline-size;
+  max-width: 1540px;
+  margin-inline: auto;
+  line-height: 1.45;
+}
+.coach label, .coach-label {
+  display: grid;
+  gap: 4px;
+  font-size: var(--type-xs);
+  color: var(--muted);
+  min-width: 0;
+}
+.coach select, .coach-label select { min-width: 0; width: 100%; max-width: none; }
+.coach summary { cursor: pointer; font-weight: 600; padding-block: 10px; }
+.coach summary:hover { color: var(--focus); }
+.coach summary:focus-visible { outline-offset: -2px; }
+.coach table { width: 100%; white-space: nowrap; text-align: left; }
+.coach th, .coach td { padding: 9px 10px; border-bottom: 1px solid var(--line); }
+.coach thead th { color: var(--muted); font-size: var(--type-xs); font-weight: 500; }
+.coach .coach-block { background: var(--ground); padding: 16px; }
+.coach-pair, .draft-layout, .coach-triple { display: grid; gap: 14px; align-items: start; grid-template-columns: minmax(0, 1fr); }
+.coach .coach-value { font-size: var(--type-xl); font-weight: 720; letter-spacing: -.025em; }
+.draft-slot {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: center;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 4px;
+  min-height: 64px;
+  width: 100%;
+  cursor: pointer;
+}
+.draft-slot:hover { background: var(--raised); }
+.draft-slot[data-own="true"] { background: var(--focus-wash); box-shadow: var(--focus-box); border-radius: var(--radius); }
+.draft-slot small { font-size: var(--type-xs); line-height: 1.3; color: var(--muted); display: block; }
+.draft-bans { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.draft-bans button { min-width: 0; padding: 3px; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 36px; }
+@container (min-width: 660px) {
+  .coach-triple { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 830px) {
+  .coach-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .draft-layout { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
+}
+@container (max-width: 490px) {
+  .coach .coach-block { padding: 10px; }
+  .draft-slot { grid-template-columns: 1fr; min-height: 88px; }
+  .draft-bans { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .draft-bans button { min-height: 44px; }
+}
