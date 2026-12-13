@@ -18,7 +18,7 @@ import { createTournamentFeedService } from './scripts/leaguepedia-tournament-fe
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [dpsApiPlugin(), setupPreviewPlugin(), championWindowsPlugin(), scalingPreviewPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
+  plugins: [dpsApiPlugin(), modelApiPlugin(), setupPreviewPlugin(), championWindowsPlugin(), scalingPreviewPlugin(), poolLookupPlugin(), rankingManifestPreloadPlugin(), homepagePrerenderPlugin(), liveTournamentFeedPlugin(), react(), tailwindcss()],
   // Each browser journey adds its own fixture plugin, and plugin names change the dependency
   // optimizer hash. Journeys run in parallel, so each test process needs its own optimizer cache.
   cacheDir: process.env.RIFT_TEST_VITE_CACHE_ROOT ? join(process.env.RIFT_TEST_VITE_CACHE_ROOT, String(process.pid)) : undefined,
@@ -33,6 +33,62 @@ export default defineConfig({
   },
 })
 
+function modelApiPlugin(): Plugin {
+  return {
+    name: 'model-api',
+    apply: 'serve',
+    config(config, { mode }) {
+      const env = loadEnv(mode, config.root ?? process.cwd(), 'MODEL_')
+      return {
+        server: {
+          proxy: {
+            '^/api/(models|coach|pro)/': {
+              target: env.MODEL_INFERENCE_ORIGIN || 'http://127.0.0.1:4175',
+              changeOrigin: true,
+              proxyTimeout: 15_000,
+              configure(proxy) {
+                proxy.on('proxyReq', outgoing => {
+                  outgoing.removeHeader('cookie')
+                  outgoing.removeHeader('authorization')
+                  outgoing.removeHeader('origin')
+                })
+                proxy.on('error', (_, __, response) => {
+                  if ('writeHead' in response && !response.headersSent) {
+                    response.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+                    response.end(JSON.stringify({ ok: false, error: { code: 'unavailable', message: 'Model inference unavailable.' } }))
+                  }
+                })
+              },
+            },
+          },
+        },
+      }
+    },
+    configureServer(server) {
+      const root = loadEnv(server.config.mode, server.config.root, 'MODEL_').MODEL_ARTIFACTS_DIR
+      server.middlewares.use(async (request, response, next) => {
+        const url = new URL(request.url ?? '/', 'http://localhost')
+        const origin = request.headers.origin
+        if (/^\/api\/(models|coach|pro)\//.test(url.pathname)
+          && origin && (!URL.canParse(origin) || new URL(origin).host !== request.headers.host)) {
+          response.writeHead(403).end()
+          return
+        }
+        if (!root || !/^(?:\/data\/(?:champions|game-state|pro)|\/api\/champion-setup)\/[a-zA-Z0-9._/-]+\.(?:json|png)$/.test(url.pathname)) return next()
+        const path = url.pathname.replace('/api/champion-setup/', '/data/champions/setup/').slice(6)
+        try {
+          const content = await readFile(join(root, path))
+          response.setHeader('content-type', path.endsWith('.png') ? 'image/png' : 'application/json')
+          response.setHeader('cache-control', 'private, no-store')
+          response.end(content)
+        } catch {
+          next()
+        }
+      })
+    },
+  }
+}
+
 function championWindowsPlugin(): Plugin {
   return {
     name: 'champion-windows-preview',
@@ -41,6 +97,7 @@ function championWindowsPlugin(): Plugin {
       const root = join(server.config.root, '.agents/artifacts/models/champion-windows')
       server.middlewares.use('/data/champions', async (request, response, next) => {
         const path = request.url?.slice(1) ?? ''
+        if (existsSync(join(server.config.publicDir, 'data/champions', path)) && !existsSync(join(root, path))) return next()
         if (path !== 'inventory.json' && !/^[A-Z0-9]+\/(?:7d|30d|\d+\.\d+)\/(?:index|champions\/\d+)\.json$/.test(path)) return next()
         response.setHeader('cache-control', 'private, no-store')
         try {

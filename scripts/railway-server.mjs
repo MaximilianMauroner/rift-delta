@@ -1,5 +1,6 @@
 import { modeForPath } from '../src/shared/routes.ts'
 import { handleDpsRequest, isPrivateDataPath, PRIVATE_DATA_CACHE_CONTROL } from './dps/http.ts'
+import { SESSION_COOKIE, verifySessionToken } from './dps/auth/session.ts'
 import { createReadStream } from 'node:fs'
 import { access, readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -32,6 +33,8 @@ const port = Number(process.env.PORT ?? 4173)
 const host = process.env.HOST ?? '0.0.0.0'
 const distDir = resolve(process.env.RAILWAY_DIST_DIR ?? 'dist')
 const publicDataDir = resolve(process.env.RANKING_PUBLIC_DATA_DIR ?? 'public/data')
+const artifactsDir = resolve(process.env.MODEL_ARTIFACTS_DIR ?? publicDataDir)
+const inferenceOrigin = process.env.MODEL_INFERENCE_ORIGIN ?? 'http://127.0.0.1:4175'
 const tournamentDataDir = resolve(process.env.TOURNAMENT_PUBLIC_DATA_DIR ?? 'public/tournament-data')
 const refreshMode = process.env.RANKING_REFRESH_MODE === 'shadow' ? 'shadow' : 'gated'
 const dataCacheControl = process.env.RANKING_DATA_CACHE_CONTROL ?? 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800, stale-if-error=604800'
@@ -61,6 +64,20 @@ const server = createServer(async (request, response) => {
 
     if (await handleDpsRequest(request, response)) return
 
+    const setup = url.pathname.startsWith('/api/champion-setup/')
+    if (setup || url.pathname.startsWith('/api/coach/')) {
+      const prefix = SESSION_COOKIE + '='
+      const token = request.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(prefix))
+      if (!await verifySessionToken(token?.slice(prefix.length))) {
+        sendJson(response, 401, { ok: false, error: { code: 'unauthorized', message: 'Coach sign-in required.' } })
+        return
+      }
+    }
+    if (/^\/api\/(models|coach|pro)\//.test(url.pathname)) {
+      await proxyInference(request, response, url)
+      return
+    }
+
     if (url.pathname === '/api/live') {
       sendJson(response, 200, { ok: true, commit: process.env.RAILWAY_GIT_COMMIT_SHA ?? null })
       return
@@ -80,6 +97,18 @@ const server = createServer(async (request, response) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       sendJson(response, 405, { ok: false, error: 'Method not allowed' })
       return
+    }
+
+    if (setup || isPrivateDataPath(url.pathname) || url.pathname.startsWith('/data/pro/')) {
+      const relativePath = setup ? 'champions/setup/' + url.pathname.slice('/api/champion-setup/'.length) : url.pathname.slice(6)
+      const cacheControl = url.pathname.startsWith('/data/pro/') ? dataManifestCacheControl : PRIVATE_DATA_CACHE_CONTROL
+      if (await tryServeFile(response, artifactsDir, relativePath, {
+        cacheControl, headOnly: request.method === 'HEAD', requestHeaders: request.headers,
+      })) return
+      if (setup) {
+        sendJson(response, 404, { ok: false, error: 'Not found' })
+        return
+      }
     }
 
     if (url.pathname.startsWith('/tournament-data/')) {
@@ -130,8 +159,45 @@ const server = createServer(async (request, response) => {
 })
 
 server.listen(port, host, () => {
-  console.log(`Railway server listening on ${host}:${port}`)
+  console.log(`Railway server listening on ${host}:${server.address().port}`)
 })
+
+async function proxyInference(request, response, url) {
+  if (!['GET', 'POST', 'HEAD', 'OPTIONS'].includes(request.method)) {
+    sendJson(response, 405, { ok: false, error: { code: 'method_not_allowed', message: 'Method not allowed.' } })
+    return
+  }
+  const origin = request.headers.origin
+  if (origin && (!URL.canParse(origin) || new URL(origin).host !== url.host)) {
+    sendJson(response, 403, { ok: false, error: { code: 'forbidden', message: 'Same-origin request required.' } })
+    return
+  }
+  const chunks = []
+  let size = 0
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    size += chunk.length
+    if (size > 4 * 1024 * 1024) {
+      request.resume()
+      sendJson(response, 413, { ok: false, error: { code: 'too_large', message: 'Request is too large.' } })
+      return
+    }
+    chunks.push(chunk)
+  }
+  try {
+    const upstream = await fetch(new URL(url.pathname + url.search, inferenceOrigin), {
+      method: request.method,
+      headers: { 'content-type': request.headers['content-type'] ?? 'application/octet-stream' },
+      body: request.method === 'POST' ? Buffer.concat(chunks) : undefined,
+      signal: AbortSignal.timeout(15_000),
+      redirect: 'error',
+    })
+    const body = await upstream.arrayBuffer()
+    response.writeHead(upstream.status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'private, no-store' })
+    response.end(Buffer.from(body))
+  } catch {
+    sendJson(response, 503, { ok: false, error: { code: 'unavailable', message: 'Model inference unavailable.' } })
+  }
+}
 
 async function readinessStatus() {
   try {
