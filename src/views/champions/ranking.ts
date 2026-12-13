@@ -1,6 +1,6 @@
-import type { PublishedSupportedCell, PublishedTierRow } from '../../domains/champions/published'
+import type { PublishedBlindPickMatchups, PublishedSupportedCell, PublishedTierRow } from '../../domains/champions/published'
 
-export type TierSortKey = 'winRate' | 'lowerCi' | 'games' | 'pickShare' | 'banRate' | 'blindRisk' | 'name'
+export type TierSortKey = 'adjusted' | 'winRate' | 'lowerCi' | 'games' | 'pickShare' | 'banRate' | 'blindRisk' | 'name'
 
 export const TIER_BANDS = [
   { tier: 'S+', through: 5 },
@@ -16,12 +16,17 @@ type TierInput = Pick<PublishedTierRow, 'championId' | 'role' | 'supported' | 'w
 
 export function championTiers(rows: readonly TierInput[], role: TierInput['role']) {
   const ranked = rows.flatMap(row => row.role === role && row.supported && row.wilson95
-    ? [{ id: row.championId, lower: row.wilson95[0] }]
-    : []).sort((a, b) => b.lower - a.lower)
+    ? [{ id: row.championId, score: row.wilson95[0] }]
+    : [])
+  return scoreTiers(ranked)
+}
+
+export function scoreTiers(rows: { id: number; score: number }[]) {
+  const ranked = rows.toSorted((a, b) => b.score - a.score)
   const tiers = new Map<number, ChampionTier>()
   for (let first = 0; first < ranked.length;) {
     let end = first + 1
-    while (end < ranked.length && ranked[end].lower === ranked[first].lower) end++
+    while (end < ranked.length && ranked[end].score === ranked[first].score) end++
     // Use the midpoint of a tie so neither game count nor champion ID can split a tier.
     const midpoint = 100 * (first + end) / (2 * ranked.length)
     const { tier } = TIER_BANDS.find(band => midpoint <= band.through)!
@@ -54,6 +59,10 @@ export function sortTierRows(
     let cmp = 0
     if (sortKey === 'name') {
       cmp = nameOf(a.championId).localeCompare(nameOf(b.championId))
+    } else if (sortKey === 'adjusted') {
+      const x = a.adjustedWinRate, y = b.adjustedWinRate
+      if (x == null || y == null) return Number(x == null) - Number(y == null)
+      cmp = x - y
     } else if (sortKey === 'winRate') {
       cmp = (a.winRate ?? -1) - (b.winRate ?? -1)
     } else if (sortKey === 'lowerCi') {
@@ -85,4 +94,42 @@ export function clearExtremes(supported: readonly PublishedSupportedCell[], limi
     .sort((a, b) => a.shrunkAssociation - b.shrunkAssociation || b.distinctGames - a.distinctGames || a.otherChampionId - b.otherChampionId)
     .slice(0, limit)
   return { best, worst }
+}
+
+export const tierLists = {
+  games: 'Who wins games?',
+  lane: 'Who wins lane?',
+  blind: 'Who is best to pick blind?',
+  experience: 'First-timers vs. mains',
+  practice: 'Who rewards practice most?',
+}
+export type TierList = keyof typeof tierLists
+export type ResearchKey = 'lane' | 'practice' | 'firstAttempt' | 'firstObserved' | 'mains'
+
+export function researchRanking(rows: PublishedTierRow[], key: ResearchKey) {
+  const ranked = rows.flatMap(row => {
+    if (!row.supported) return []
+    let score: number | undefined
+    if (key === 'lane') {
+      if (row.lane14) score = row.lane14.gold + row.lane14.xp
+    } else if (key === 'practice') {
+      if (row.practice?.dropoutAdjusted && row.practice.players > 1) score = row.practice.withinPlayerPp
+    } else if (row[key]?.games) score = row[key].winRate
+    return score !== undefined && Number.isFinite(score) ? [{ id: row.championId, score, row }] : []
+  }).sort((a, b) => b.score - a.score)
+  const tiers = scoreTiers(ranked)
+  return ranked.map(entry => ({ ...entry, tier: tiers.get(entry.id) }))
+}
+
+export function gameTiers(rows: PublishedTierRow[], role: PublishedTierRow['role']) {
+  const adjusted = rows.filter(row => row.role === role && row.supported && Number.isFinite(row.adjustedWinRate))
+  return adjusted.length
+    ? scoreTiers(adjusted.map(row => ({ id: row.championId, score: row.adjustedWinRate! })))
+    : championTiers(rows, role)
+}
+
+export function blindOutlook(lane: PublishedBlindPickMatchups, cross?: NonNullable<PublishedTierRow['blindPick']['crossRole']>) {
+  const worst = cross && cross.tough < lane.tough ? cross : lane
+  const typical = cross ? (lane.typical + cross.typical) / 2 : lane.typical
+  return { ...worst, typical, drop: typical - worst.tough, cross, hardestRole: worst === cross ? cross.hardestRole : undefined }
 }

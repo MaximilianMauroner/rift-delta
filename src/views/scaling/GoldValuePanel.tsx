@@ -1,3 +1,5 @@
+import type { Strata } from '../../browser/game-state/strata'
+import { useStateFilter } from './StateFilter'
 import { Select } from '../../components/ui/select'
 import { Fragment } from 'react'
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -10,11 +12,13 @@ import { interval, niceTicks, percent, points, VIZ } from './format'
 
 const TABLE_MINUTES = [5, 10, 15, 20, 25, 30, 35]
 
-export function GoldValuePanel({ gold, minute = 30, onMinute = () => {} }: {
+export function GoldValuePanel({ gold: base, strata, minute = 30, onMinute = () => {} }: {
   gold: GoldValue
+  strata?: Strata<GoldValue>
   minute?: number
   onMinute?: (minute: number) => void
 }) {
+  const { data: gold, filter } = useStateFilter(base, strata)
   const available = [...new Set(gold.series.flatMap(series => series.points.map(p => p.minute)))].sort((a, b) => a - b)
   const selected = available.includes(minute) ? minute : available.find(m => m > minute) ?? available.at(-1)
   const rows = GAME_ROLES.map(role => {
@@ -25,10 +29,11 @@ export function GoldValuePanel({ gold, minute = 30, onMinute = () => {} }: {
   const ticks = TABLE_MINUTES.filter(t => t >= 10)
   return (
     <div>
+      {filter}
       <div className="scale-layout">
         <section>
           <div className="scale-heading"><h2>Who holds the extra 1,000 gold?</h2></div>
-          <p>Win chance above 50%</p>
+          <p>Change in win chance by role and minute · observed association</p>
           <div className="scale-heat">
             <span />
             {ticks.map(t => <button key={t} type="button" disabled={!available.includes(t)} onClick={() => onMinute(t)} aria-pressed={t === selected}>{t}′</button>)}
@@ -75,6 +80,7 @@ export function GoldValuePanel({ gold, minute = 30, onMinute = () => {} }: {
 }
 
 function GoldEvidence({ gold }: { gold: GoldValue }) {
+  const minutes = [...new Set(gold.series.flatMap(series => series.points.map(point => point.minute)))].sort((a, b) => a - b)
   const byRole = new Map<GameRole, GoldValue['series'][number]>(gold.series.map((series) => [series.role, series]))
   const extremes = gold.series.flatMap((series) => series.points.flatMap((point) => [point.low, point.high]))
   const top = Math.max(0.01, ...extremes)
@@ -133,18 +139,19 @@ function GoldEvidence({ gold }: { gold: GoldValue }) {
             <TableHeader>
               <TableRow>
                 <TableHead>Role</TableHead>
-                {TABLE_MINUTES.map((minute) => <TableHead key={minute} className="text-right">{minute} min</TableHead>)}
+                {minutes.map((minute) => <TableHead key={minute} className="text-right">{minute} min</TableHead>)}
               </TableRow>
             </TableHeader>
             <TableBody>
               {gold.series.map((series) => (
                 <TableRow key={series.role}>
                   <TableHead scope="row" className="font-normal">{ROLE_LABELS[series.role]}</TableHead>
-                  {TABLE_MINUTES.map((minute) => {
+                  {minutes.map((minute) => {
                     const point = series.points.find((row) => row.minute === minute)
                     return (
                       <TableCell key={minute} className="text-right tabular-nums" title={point ? `95% interval ${interval(point.low, point.high)}` : undefined}>
-                        {point ? points(point.deltaWinProbability) : '—'}
+                        {point ? <>{points(point.deltaWinProbability)}<small className="block text-muted">{interval(point.low, point.high)}</small>
+                          <small className="block text-muted">{percent(point.leadShare)} of frames</small></> : '—'}
                       </TableCell>
                     )
                   })}

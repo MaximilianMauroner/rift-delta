@@ -555,3 +555,16 @@
   .pool-matches li { gap: 8px; }
   .pool-switch summary strong { font-size: 16px; }
 }
+
+.pool-editor, .pool-insights section { display: grid; align-content: start; gap: 10px; background: var(--raised); padding: 18px; border-radius: 16px; }
+.pool-editor h2, .pool-insights h2 { font-size: 18px; font-weight: 650; letter-spacing: -.02em; }
+.pool-insights h3 { font-weight: 600; }
+.pool-editor :is(p, small), .pool-insights :is(p, small) { display: block; color: var(--muted); font-size: 13px; }
+.pool-editor :is(div, ul, li) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pool-editor li { background: var(--rail); padding: 4px 6px; border-radius: 12px; font-size: 14px; }
+.pool-insights { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 12px; }
+.pool-insights li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; font-size: 14px; }
+.pool-insights li b { overflow-wrap: anywhere; }
+.pool-insights li span { text-align: right; }
+.pool-session { background: var(--rail); flex: 1; }
+.pool-session i { background: var(--curve); display: block; height: 6px; }

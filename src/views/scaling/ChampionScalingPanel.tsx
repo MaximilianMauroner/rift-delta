@@ -35,6 +35,7 @@ const ROLE_PATHS: Record<GameRole, string> = {
 }
 
 interface ChampionProps {
+  band?: string
   scaling: ChampionScaling
   role: RoleFilter
   onRoleChange: (role: RoleFilter) => void
@@ -42,7 +43,7 @@ interface ChampionProps {
   onMinute?: (minute: number) => void
 }
 
-export function ChampionScalingPanel({ scaling, role, onRoleChange, minute = 30, onMinute = () => {} }: ChampionProps) {
+export function ChampionScalingPanel({ band = 'even', scaling, role, onRoleChange, minute = 30, onMinute = () => {} }: ChampionProps) {
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortKey>(() => queryEnum('sort', ['later', 'earlier', 'games'] as const, scaling.entries.some(entry => entry.ranked) ? 'later' : 'games'))
   const entries = useMemo(() => scaling.entries.map(entry => ({ ...entry, championName: championLabel(entry.championName) }))
@@ -66,7 +67,8 @@ export function ChampionScalingPanel({ scaling, role, onRoleChange, minute = 30,
       .filter(entry => !SORTS[sort].ranked || entry.ranked)
       .sort(SORTS[sort].compare)
   }, [entries, role, query, sort])
-  const pair = selection ?? visible.slice(0, 2)
+  const selected = selection?.flatMap(choice => entries.filter(entry => entryKey(choice) === entryKey(entry)))
+  const pair = selected?.length ? selected : visible.slice(0, 2)
   const { shapeFrom, shapeTo } = scaling.method
   const firstMinute = scaling.overallRunning[0]?.minute ?? 2
 
@@ -130,7 +132,7 @@ export function ChampionScalingPanel({ scaling, role, onRoleChange, minute = 30,
           <p className="scale-hint">Gain · {shapeFrom}–{shapeTo} min</p>
         </section>
         <div ref={chart}>
-          {pair.length ? <ScalingComparison first={firstMinute} pair={pair} entries={entries} patch={scaling.patch} reference={shapeFrom}
+          {pair.length ? <ScalingComparison band={band} first={firstMinute} pair={pair} entries={entries} patch={scaling.patch} reference={shapeFrom}
             minute={minute} onMinute={onMinute} onPick={(slot, entry) => {
               pick(slot, entry)
               onRoleChange(entry.role)

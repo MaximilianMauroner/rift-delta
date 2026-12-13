@@ -1,7 +1,8 @@
 import { regionLabel } from '../../domains/champions/personal'
 import { AlertTriangle, Database, RefreshCw } from 'lucide-react'
-import { Activity, useState } from 'react'
+import { Activity, useCallback, useState } from 'react'
 import { queryEnum, queryInt, queryParam, readScope, routeHref, useQuerySync, writeAddress } from '../../browser/navigation'
+import { bands, inBand, type Band } from '../../browser/game-state/strata'
 import { loadStrength } from '../../browser/game-state/strength'
 import { useResource } from '../../browser/useResource'
 import { useGameStateProducts } from '../../browser/game-state/useGameStateProducts'
@@ -20,11 +21,12 @@ import { count, dateSpan } from './format'
 import { GoldValuePanel } from './GoldValuePanel'
 import { ModelCardPanel } from './ModelCardPanel'
 import { ObjectiveValuePanel } from './ObjectiveValuePanel'
+import { ObservedScaling } from './ObservedScaling'
 import './scaling.css'
 import './workspace.css'
 import './strength.css'
 
-const hasStrength = import.meta.env.DEV && import.meta.env.VITE_STRENGTH_PREVIEW === true
+const defaultDataset = { datasetId: 'euw1-16.23', platform: 'EUW1', patch: '16.23' }
 const views = ['Champions', 'Gold', 'Objectives'] as const
 
 export function ScalingRoute({ methodology = false }: { methodology?: boolean }) {
@@ -33,21 +35,41 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
   const [datasetId, setDatasetId] = useState(() => queryParam('dataset'))
   const [role, setRole] = useState<RoleFilter>(() => queryEnum('role', ['ALL', ...GAME_ROLES] as const, 'ALL'))
   const [view, setView] = useState(() => queryEnum('view', views, 'Champions'))
+  const [band, setBand] = useState<Band>(() => queryEnum('state', bands, 'even'))
   const [minute, setMinute] = useState(() => queryParam('minute') ? Math.min(queryInt('minute', 30), 60) : undefined)
   useQuerySync('scaling', {
-    preview: undefined,
+    state: band === 'even' ? '' : band,
     role: role === 'ALL' ? '' : role,
     view: view === 'Champions' ? '' : view,
     minute: minute?.toString(),
   })
   const { state, retry } = useGameStateProducts(datasetId)
-  const strength = hasStrength && !methodology && state.status === 'ready' && state.datasetId === 'euw1-16.23'
-  const preview = useResource(strength ? loadStrength : undefined, 'Unable to load Strength.')
-  const source = preview.state.status === 'ready'
-    ? `${preview.state.data.version.replace('strength-', 'Strength ')} · ${preview.state.data.status}`
-    : 'Research preview'
+  const ready = state.status === 'ready' ? state : undefined
+  const standalone = state.status === 'missing' && (!datasetId || datasetId === defaultDataset.datasetId)
+  const dataset = standalone ? defaultDataset : ready?.datasets.find(row => row.datasetId === ready.datasetId)
+  const load = useCallback((signal: AbortSignal) => loadStrength(signal, dataset!), [dataset])
+  const preview = useResource(!methodology && dataset ? load : undefined, 'Unable to load Strength.')
+  const strength = preview.state.status === 'ready' ? preview.state.data : undefined
+  const entries = strength && inBand(strength.entries, strength.strata, band)
+  const scaling = ready && inBand(ready.products.champions, ready.strata.champions, band)
+  const source = strength && 'Strength 2 · ' + strength.status
+  const available = (value: Band) => !!(ready?.strata.champions?.[value] || strength?.strata?.[value] || value === 'even')
+  const championPanel = <>
+    <div className="scale-heading">
+      <div role="group" aria-label="Game state" className="scale-options">
+        {bands.map(value => <button key={value} type="button" aria-pressed={band === value}
+          disabled={!available(value)} onClick={() => setBand(value)}>{value[0].toUpperCase() + value.slice(1)}</button>)}
+      </div>
+      <small>Compare the same game states across champions. Disabled states have no published curve.</small>
+    </div>
+    {strength && entries
+      ? <StrengthPreview data={{ ...strength, entries }} band={band} role={role === 'ALL' ? 'BOTTOM' : role} onRoleChange={setRole} minute={minute ?? 1} onMinute={setMinute} />
+      : scaling ? <ChampionScalingPanel band={band} scaling={scaling} role={role} onRoleChange={setRole} minute={minute ?? 30} onMinute={setMinute} />
+      : <p role="status">No curve for this state. Choose another game state.</p>}
+  </>
   const chooseDataset = (next: string) => {
     setDatasetId(next)
+    setBand('even')
     setRole('ALL')
     setMinute(undefined)
     setView('Champions')
@@ -61,8 +83,13 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
         {methodology && state.status === 'ready' ? <ScopeLine datasets={state.datasets} datasetId={state.datasetId} meta={state.products.modelCard} scope={state.products.modelCard.card.scope} onChoose={chooseDataset} /> : null}
         {methodology ? <ModeHeader mode={mode} /> : null}
         <RouteErrorBoundary>
-          {state.status === 'loading' ? <LoadingState presentation="page" layout={methodology ? 'board' : 'scaling'} label="Loading game-state model" />
-            : state.status === 'missing' ? (
+          {state.status === 'loading' || (standalone && !methodology && preview.state.status === 'loading') ? <LoadingState presentation="page" layout={methodology ? 'board' : 'scaling'} label="Loading game-state model" />
+            : standalone && strength ? (
+              <div className="scaling-sheet">
+                <header className="scale-header"><h1>Scaling</h1><p>{regionLabel(strength.platform)} · Patch {strength.patch} · {source}</p></header>
+                {championPanel}
+              </div>
+            ) : state.status === 'missing' ? (
               <section className="scaling-page"><Panel>
                 <DataState icon={<Database size={26} aria-hidden="true" />} title="No game-state data is published" />
               </Panel></section>
@@ -77,7 +104,7 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
                 <div className="scaling-sheet" key={state.datasetId}>
                   <header className="scale-header">
                     <div><h1>Scaling</h1>
-                      <p>{regionLabel(state.products.champions.platform)} · Patch {state.products.champions.patch} · {strength && view === 'Champions' ? source : count(state.products[view === 'Gold' ? 'gold' : view === 'Objectives' ? 'objectives' : 'champions'].matches) + ' games'}</p>
+                      <p>{regionLabel(state.products.champions.platform)} · Patch {state.products.champions.patch} · {entries && view === 'Champions' ? source : count(state.products[view === 'Gold' ? 'gold' : view === 'Objectives' ? 'objectives' : 'champions'].matches) + ' games'}</p>
                     </div>
                     {state.datasets.length > 1 ? <Select value={state.datasetId} onChange={event => chooseDataset(event.target.value)} aria-label="Dataset">
                       {state.datasets.map(dataset => <option key={dataset.datasetId} value={dataset.datasetId}>{regionLabel(dataset.platform)}, patch {dataset.patch}</option>)}
@@ -86,20 +113,19 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
                       {views.map(name => <button key={name} type="button" aria-pressed={name === view} onClick={() => setView(name)}>{name}</button>)}
                     </div>
                   </header>
-                  {(!strength || view !== 'Champions') && <p className="scale-unit flex flex-wrap items-center justify-between gap-2">
+                  {(!entries || view !== 'Champions') && <p className="scale-unit flex flex-wrap items-center justify-between gap-2">
                     <span><b>pp</b> = percentage points</span>
                     {view !== 'Champions' && <a className="hover:text-text underline underline-offset-4" href={routeHref('methodology', { dataset: state.datasetId })}>Model accuracy</a>}
                   </p>}
                   <Activity mode={view === 'Champions' ? 'visible' : 'hidden'}>
-                    {import.meta.env.DEV && strength
-                      ? <StrengthPreview {...preview} role={role === 'ALL' ? 'BOTTOM' : role} onRoleChange={setRole} minute={minute ?? 1} onMinute={setMinute} />
-                      : <ChampionScalingPanel scaling={state.products.champions} role={role} onRoleChange={setRole} minute={minute ?? 30} onMinute={setMinute} />}
+                    {championPanel}
+                    <ObservedScaling key={role} role={role} scaling={state.products.champions} />
                   </Activity>
                   <Activity mode={view === 'Gold' ? 'visible' : 'hidden'}>
-                    <GoldValuePanel gold={state.products.gold} minute={minute ?? 30} onMinute={setMinute} />
+                    <GoldValuePanel strata={state.strata.gold} gold={state.products.gold} minute={minute ?? 30} onMinute={setMinute} />
                   </Activity>
                   <Activity mode={view === 'Objectives' ? 'visible' : 'hidden'}>
-                    <ObjectiveValuePanel objectives={state.products.objectives} />
+                    <ObjectiveValuePanel strata={state.strata.objectives} objectives={state.products.objectives} />
                   </Activity>
 
                 </div>
