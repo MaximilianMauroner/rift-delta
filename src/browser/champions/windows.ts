@@ -76,7 +76,7 @@ function combinedWindow(group: RegionalSet[]): ChampionSet {
 }
 
 export function selectWindow(sets: ChampionSet[], region: string | null, period: string | null) {
-  const regions = [...new Set(sets.map(set => regionName(set.platform)))]
+  const regions = [...new Set(sets.filter(set => set.available).map(set => regionName(set.platform)))]
   const selectedRegion = region ?? regions[0]
   const choices = selectedRegion === 'ALL'
     ? [...groupBy(sets, windowKey).values()].map(combinedWindow)

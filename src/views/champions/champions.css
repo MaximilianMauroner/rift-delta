@@ -87,8 +87,7 @@
 .ch-filter-grid button { background: var(--surface); padding: 0 8px; }
 .ch-filter-grid button:disabled { opacity: .53; cursor: help; }
 .ch-filter-grid.ch-days button { border-radius: 99px; }
-.ch-all-ranks { grid-column: 1/-1; }
-.ch-region-list { display: grid; gap: 3px; min-width: 172px; }
+.ch-all-ranks, .ch-region-list button:first-child { grid-column: 1/-1; }
 .ch-region-list button { justify-content: flex-start; gap: 10px; }
 .ch-region-list svg { margin-left: auto; }
 .ch-region-list span { font-weight: 450; }

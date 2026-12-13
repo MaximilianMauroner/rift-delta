@@ -26,6 +26,15 @@ test('champions keep withheld periods visible without selecting them by default'
   assert.equal(selectWindow(sets, 'EUW', '30d').selected, undefined)
 })
 
+test('regions need a published window before they contribute to All regions', () => {
+  const br = { ...base, platform: 'BR1', indexUrl: '/data/champions/BR1/7d/index.json' }
+  const unseen = { ...inventory.sets[2], platform: 'EUN1' }
+  const sets = parseInventory({ ...inventory, sets: [unseen, base, br] })
+  assert.deepEqual(selectWindow(sets, null, null).regions, ['ALL', 'EUW', 'BR'])
+  assert.equal(selectWindow(sets, 'BR', '7d').selected?.indexUrl, br.indexUrl)
+  assert.equal(selectWindow(sets, 'ALL', '7d').selected?.eligibleGames, 4000)
+})
+
 test('inventory rejects an unrelated URL, a future game and insufficient coverage', () => {
   for (const patch of [{ indexUrl: '/other.json' }, { lastStart: '2026-12-15T12:00:00Z' }, { eligibleGames: 1 }]) {
     assert.throws(() => parseInventory({ ...inventory, sets: [{ ...base, ...patch }] }))

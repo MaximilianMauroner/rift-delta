@@ -4,6 +4,7 @@ import type { KeyboardEvent, ReactNode } from 'react'
 import { periodName } from '../../browser/champions/windows'
 import { addressWithParam, writeAddress } from '../../browser/navigation'
 import { Input } from '../../components/ui/input'
+import { PLATFORMS, regionName } from '../../domains/champions/personal'
 import { ROLE_LABELS } from '../../domains/champions/published'
 import { ROLES, type Role } from '../../domains/champions/types'
 import type { Role as Lane } from '../../domains/rankings/types'
@@ -30,8 +31,8 @@ function moveFocus(event: KeyboardEvent, columns: number) {
   }
 }
 
-function Filter({ label, icon, value, children, columns = 3 }: {
-  label: string; icon: ReactNode; value: string; children: ReactNode; columns?: number
+function Filter({ label, icon, value, children }: {
+  label: string; icon: ReactNode; value: string; children: ReactNode
 }) {
   return <Popover.Root>
     <Popover.Trigger className="ch-filter-trigger" aria-label={label + ', ' + value}>
@@ -39,7 +40,7 @@ function Filter({ label, icon, value, children, columns = 3 }: {
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Positioner sideOffset={6} align="start" className="ch-filter-position">
-        <Popover.Popup aria-label={label} className="ch-filter-popup" onKeyDown={event => moveFocus(event, columns)}>
+        <Popover.Popup aria-label={label} className="ch-filter-popup" onKeyDown={event => moveFocus(event, 3)}>
           {children}
         </Popover.Popup>
       </Popover.Positioner>
@@ -83,12 +84,14 @@ export function RankFilter({ value, available, onChange }: {
 export function RegionFilter({ value, regions, onChange }: {
   value: string; regions: string[]; onChange: (region: string) => void
 }) {
-  return <Filter label="Region" value={value} columns={1} icon={<Globe2 size={16} aria-hidden />}>
-    <div className="ch-region-list">
-      {regions.map(region => <Popover.Close key={region} aria-pressed={value === region} onClick={() => onChange(region)}>
+  const options = [...new Set([...regions, ...PLATFORMS.map(regionName)])]
+  return <Filter label="Region" value={value} icon={<Globe2 size={16} aria-hidden />}>
+    <div className="ch-filter-grid ch-region-list">
+      {options.map(region => <Popover.Close key={region} disabled={!regions.includes(region)} aria-pressed={value === region} onClick={() => onChange(region)}>
         {region}{region === 'ALL' && <span>All regions</span>}{value === region && <Check size={15} aria-hidden />}
       </Popover.Close>)}
     </div>
+    {options.length > regions.length && <p>Dimmed regions have no published games.</p>}
   </Filter>
 }
 
