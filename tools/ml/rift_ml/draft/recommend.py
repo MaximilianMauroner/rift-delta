@@ -19,7 +19,7 @@ def policy_counts(games):
         np.add.at(counts, (game, np.arange(10) % 5), 1)
         replies[np.ix_(game[:5], game[5:])] += 1
         replies[np.ix_(game[5:], game[:5])] += 1
-    return dict(ids=ids.tolist(), counts=counts.tolist(), replies=replies.tolist())
+    return {"ids": ids.tolist(), "counts": counts.tolist(), "replies": replies.tolist()}
 
 
 class RolePrior:
@@ -128,11 +128,11 @@ def recommend(model, request, samples=32, seed=18):
     inference = []
     for j in range(10):
         inference.append(
-            dict(
-                side=(side if j < 5 else other),
-                slot=j % 5 + 1,
-                probabilities=dict(zip(ROLES, marginals[j].clip(0, 1).tolist())),
-            )
+            {
+                "side": (side if j < 5 else other),
+                "slot": j % 5 + 1,
+                "probabilities": dict(zip(ROLES, marginals[j].clip(0, 1).tolist())),
+            }
         )
 
     weights = np.array([pool.get(c, 0) for c in candidates], float)
@@ -167,16 +167,16 @@ def recommend(model, request, samples=32, seed=18):
         if not legal:
             return None
         i = max(legal, key=lambda k: ev[group, k])
-        return dict(
-            championId=int(prior.ids[i]),
-            threat=f"Replacement gain {100 * ev[group, i]:+.3f} pp",
-            pickRate=float(min(1, rate[group, i])),
-            games=int(prior.counts[i].sum()),
-            confidence="Low",
-        )
+        return {
+            "championId": int(prior.ids[i]),
+            "threat": f"Replacement gain {100 * ev[group, i]:+.3f} pp",
+            "pickRate": float(min(1, rate[group, i])),
+            "games": int(prior.counts[i].sum()),
+            "confidence": "Low",
+        }
 
     order = request.get("pickOrder") or [
-        dict(side=s, slot=sum(t == s for t in ORDER[:i]) + 1) for i, s in enumerate(ORDER)
+        {"side": s, "slot": sum(t == s for t in ORDER[:i]) + 1} for i, s in enumerate(ORDER)
     ]
     sequence = [p["slot"] - 1 + 5 * int(p["side"].lower() != side) for p in order]
     if sorted(sequence) != list(range(10)):
@@ -224,7 +224,7 @@ def recommend(model, request, samples=32, seed=18):
             changed = [j if t == own else own if t == j else t for t in sequence]
             delta = float(100 * (expected(*rollout(changed)) - expected(values, valid, at_pick)))
             if swap is None or delta > swap["deltaPp"]:
-                swap = dict(slot=j + 1, deltaPp=delta, recommended=delta > 0, isSimulatedOrder=True)
+                swap = {"slot": j + 1, "deltaPp": delta, "recommended": delta > 0, "isSimulatedOrder": True}
     ranking = []
     for k, c in enumerate(candidates):
         v = values[valid[:, k], k]
@@ -242,28 +242,28 @@ def recommend(model, request, samples=32, seed=18):
         counter = (model.predict(partial) - model.predict(solo)).mean()
         mix = model.kits[partial[:, :5], :2].sum(1).numpy()
         ranking.append(
-            dict(
-                championId=c,
-                score=float(v.mean() * 100),
-                synergy=float(100 * synergy),
-                counter=float(100 * counter),
-                damageMix=float(np.mean(np.abs(mix[:, 0] - mix[:, 1]))),
-                reason=f"{len(v)} legal simulated drafts including uncertain roles and hovers",
-                blindCvarPp=float(100 * (v.mean() - np.sort(v)[: max(1, len(v) // 5)].mean())),
-                games=int(prior.counts[prior.index[c], role]),
-                confidence="Low",
-            )
+            {
+                "championId": c,
+                "score": float(v.mean() * 100),
+                "synergy": float(100 * synergy),
+                "counter": float(100 * counter),
+                "damageMix": float(np.mean(np.abs(mix[:, 0] - mix[:, 1]))),
+                "reason": f"{len(v)} legal simulated drafts including uncertain roles and hovers",
+                "blindCvarPp": float(100 * (v.mean() - np.sort(v)[: max(1, len(v) // 5)].mean())),
+                "games": int(prior.counts[prior.index[c], role]),
+                "confidence": "Low",
+            }
         )
     ranking.sort(key=lambda r: -r["score"])
-    return dict(
-        scope="C4 · simulated responses",
-        roleInference=inference,
-        ranking=ranking,
-        swap=swap,
-        bestOverallBan=best(0),
-        bestLaneBan=best(1),
-        postLock=None,
-        bestOverallPick=ranking[0]["championId"] if ranking else None,
-        bestPoolPick=next((r["championId"] for r in ranking if r["championId"] in pool), None),
-        sparseHistory=sum(pool.values()) - len(pool) < 10,
-    )
+    return {
+        "scope": "C4 · simulated responses",
+        "roleInference": inference,
+        "ranking": ranking,
+        "swap": swap,
+        "bestOverallBan": best(0),
+        "bestLaneBan": best(1),
+        "postLock": None,
+        "bestOverallPick": ranking[0]["championId"] if ranking else None,
+        "bestPoolPick": next((r["championId"] for r in ranking if r["championId"] in pool), None),
+        "sparseHistory": sum(pool.values()) - len(pool) < 10,
+    }
