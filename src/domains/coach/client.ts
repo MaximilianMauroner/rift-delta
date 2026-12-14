@@ -11,6 +11,15 @@ import {
 export interface CoachResult<T> {
   source: 'Local preview' | 'Untrained preview' | 'Live model'
   data: T
+  unavailableCode?: string
+}
+
+export interface CoachCapabilities {
+  defaultPatch: string
+  supportedPatches: string[]
+  reviewEnabled: boolean
+  release: string | null
+  mode: string | null
 }
 
 const DRAFT_ORDER = ['blue', 'red', 'red', 'blue', 'blue', 'red', 'red', 'blue', 'blue', 'red'] as const
@@ -119,7 +128,7 @@ function eligiblePool(board: DraftBoardState) {
   return members
 }
 
-export function toServerDraftRequest(board: DraftBoardState) {
+export function toServerDraftRequest(board: DraftBoardState, defaultPatch = DEFAULT_PATCH) {
   const blueSlots = board.side === 'Blue' ? board.pickOrder : [1, 2, 3, 4, 5]
   const redSlots = board.side === 'Red' ? board.pickOrder : [1, 2, 3, 4, 5]
   let bIdx = 0
@@ -136,7 +145,7 @@ export function toServerDraftRequest(board: DraftBoardState) {
   }))
   return {
     version: 1,
-    patch: board.patch ?? DEFAULT_PATCH,
+    patch: board.patch ?? defaultPatch,
     ...(board.rank !== undefined ? { rank: board.rank } : {}),
     ...(board.asOfMs ? { asOfMs: board.asOfMs } : {}),
     ...(board.personalMatches ? { personalMatches: board.personalMatches } : {}),
@@ -588,6 +597,48 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
 }
 
 export function coachClient(request: (url: string, init: RequestInit) => Promise<Response>) {
+  let cachedCapabilities: CoachCapabilities | null = null
+  let resolvedDefaultPatch = DEFAULT_PATCH
+
+  async function capabilities(signal?: AbortSignal): Promise<CoachCapabilities> {
+    if (cachedCapabilities) return cachedCapabilities
+    signal?.throwIfAborted()
+    const timeout = AbortSignal.timeout(2000)
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
+    const fallback: CoachCapabilities = {
+      defaultPatch: DEFAULT_PATCH,
+      supportedPatches: [DEFAULT_PATCH],
+      reviewEnabled: false,
+      release: null,
+      mode: null,
+    }
+    try {
+      const response = await request('/api/models/capabilities', { method: 'GET', signal: combined })
+      if (!response.ok) return fallback
+      const raw = await response.json()
+      if (!isRecord(raw) || typeof raw.defaultPatch !== 'string' || !/^\d+\.\d+$/.test(raw.defaultPatch)) {
+        return fallback
+      }
+      const supportedPatches = Array.isArray(raw.supportedPatches)
+        ? raw.supportedPatches.filter((entry): entry is string => typeof entry === 'string' && /^\d+\.\d+$/.test(entry))
+        : [raw.defaultPatch]
+      const parsed: CoachCapabilities = {
+        defaultPatch: raw.defaultPatch,
+        supportedPatches: supportedPatches.length > 0 ? supportedPatches : [raw.defaultPatch],
+        reviewEnabled: raw.reviewEnabled === true,
+        release: typeof raw.release === 'string' ? raw.release : null,
+        mode: typeof raw.mode === 'string' ? raw.mode : null,
+      }
+      cachedCapabilities = parsed
+      resolvedDefaultPatch = parsed.defaultPatch
+      return parsed
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (!(error instanceof TypeError) && !timeout.aborted) return fallback
+      return fallback
+    }
+  }
+
   async function post<T>(
     path: string,
     body: unknown,
@@ -611,7 +662,22 @@ export function coachClient(request: (url: string, init: RequestInit) => Promise
     }
     signal?.throwIfAborted()
     if (!response || [404, 405, 502, 503, 504].includes(response.status)) {
-      return { source: 'Local preview', data: schema.parse(preview()) }
+      let unavailableCode: string | undefined
+      if (response && response.status === 503) {
+        try {
+          const payload = await response.json()
+          if (isRecord(payload) && isRecord(payload.error) && typeof payload.error.code === 'string') {
+            unavailableCode = payload.error.code
+          }
+        } catch {
+          // Empty or non-JSON 503 body falls back cleanly.
+        }
+      }
+      return {
+        source: 'Local preview',
+        data: schema.parse(preview()),
+        ...(unavailableCode ? { unavailableCode } : {}),
+      }
     }
     if (!response.ok) throw new Error(`Coach request failed (HTTP ${response.status}). Please retry.`)
     const raw = await response.json()
@@ -622,9 +688,10 @@ export function coachClient(request: (url: string, init: RequestInit) => Promise
     return { source: untrained ? 'Untrained preview' : 'Live model', data: result.data }
   }
   return {
+    capabilities,
     async recommend(board: DraftBoardState, signal?: AbortSignal) {
       const body = draftBoardSchema.parse(board)
-      const wireBody = toServerDraftRequest(body)
+      const wireBody = toServerDraftRequest(body, resolvedDefaultPatch)
       const result = await post(
         'draft/recommend',
         wireBody,

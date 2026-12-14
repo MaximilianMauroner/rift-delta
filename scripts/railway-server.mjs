@@ -28,6 +28,7 @@ import {
 } from './seo-prerender.ts'
 import { collectLeaguepediaTournamentFeed, createTournamentFeedService } from './leaguepedia-tournament-feed.ts'
 import { proxyNativeData } from './native-data-proxy.mjs'
+import { classifyInferenceRoute, createModelInferenceSupervisor } from './model-inference-supervisor.mjs'
 
 const port = Number(process.env.PORT ?? 4173)
 const host = process.env.HOST ?? '0.0.0.0'
@@ -53,6 +54,23 @@ const tournamentFeedService = createTournamentFeedService({
 const bucketConfig = bucketConfigFromEnv()
 const bucketClient = createBucketClient(bucketConfig)
 const bucketStorage = { config: bucketConfig, client: bucketClient }
+const modelSupervisor = createModelInferenceSupervisor({
+  env: process.env,
+  externalOrigin: inferenceOrigin,
+})
+const modelSyncIntervalMs = positiveIntegerOrDefault(process.env.MODEL_ARTIFACT_SYNC_INTERVAL_MS, 15 * 60 * 1000)
+let modelSyncTimer
+if (modelSupervisor.artifactManager.bucketEnabled) {
+  void modelSupervisor.artifactManager.sync().catch((error) => {
+    console.warn(`Initial model artifact sync failed: ${error instanceof Error ? error.message : String(error)}`)
+  })
+  modelSyncTimer = setInterval(() => {
+    void modelSupervisor.artifactManager.sync().catch((error) => {
+      console.warn(`Periodic model artifact sync failed: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  }, modelSyncIntervalMs)
+  modelSyncTimer.unref?.()
+}
 let crawlerSnapshotCache
 
 const server = createServer(async (request, response) => {
@@ -162,41 +180,79 @@ server.listen(port, host, () => {
   console.log(`Railway server listening on ${host}:${server.address().port}`)
 })
 
-async function proxyInference(request, response, url) {
-  if (!['GET', 'POST', 'HEAD', 'OPTIONS'].includes(request.method)) {
-    sendJson(response, 405, { ok: false, error: { code: 'method_not_allowed', message: 'Method not allowed.' } })
-    return
+let shuttingDownServer = false
+async function handleShutdownSignal(signal) {
+  if (shuttingDownServer) return
+  shuttingDownServer = true
+  if (modelSyncTimer) clearInterval(modelSyncTimer)
+  console.log(`Railway server received ${signal}, shutting down`)
+  server.close()
+  try {
+    await modelSupervisor.shutdown()
+  } catch (error) {
+    console.error(`Model supervisor shutdown failed: ${error instanceof Error ? error.message : String(error)}`)
   }
+  process.exit(0)
+}
+process.on('SIGTERM', () => { void handleShutdownSignal('SIGTERM') })
+process.on('SIGINT', () => { void handleShutdownSignal('SIGINT') })
+
+function requestClientIp(request) {
+  const forwarded = request.headers['x-forwarded-for']
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim()
+  }
+  return request.socket?.remoteAddress ?? 'unknown'
+}
+
+async function proxyInference(request, response, url) {
   const origin = request.headers.origin
   if (origin && (!URL.canParse(origin) || new URL(origin).host !== url.host)) {
     sendJson(response, 403, { ok: false, error: { code: 'forbidden', message: 'Same-origin request required.' } })
     return
   }
+  const caps = modelSupervisor.artifactManager.capabilities()
+  const preflight = classifyInferenceRoute(url.pathname, request.method, { reviewEnabled: caps.reviewEnabled })
+  if (preflight.action === 'reject') {
+    sendJson(response, preflight.status, { ok: false, error: { code: preflight.code, message: preflight.message } })
+    return
+  }
   const chunks = []
   let size = 0
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    size += chunk.length
-    if (size > 4 * 1024 * 1024) {
-      request.resume()
-      sendJson(response, 413, { ok: false, error: { code: 'too_large', message: 'Request is too large.' } })
-      return
+  if (request.method === 'POST') {
+    for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+      size += chunk.length
+      if (size > 4 * 1024 * 1024) {
+        request.resume()
+        sendJson(response, 413, { ok: false, error: { code: 'too_large', message: 'Request is too large.' } })
+        return
+      }
+      chunks.push(chunk)
     }
-    chunks.push(chunk)
   }
-  try {
-    const upstream = await fetch(new URL(url.pathname + url.search, inferenceOrigin), {
-      method: request.method,
-      headers: { 'content-type': request.headers['content-type'] ?? 'application/octet-stream' },
-      body: request.method === 'POST' ? Buffer.concat(chunks) : undefined,
-      signal: AbortSignal.timeout(15_000),
-      redirect: 'error',
-    })
-    const body = await upstream.arrayBuffer()
-    response.writeHead(upstream.status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'private, no-store' })
-    response.end(Buffer.from(body))
-  } catch {
-    sendJson(response, 503, { ok: false, error: { code: 'unavailable', message: 'Model inference unavailable.' } })
+  const result = await modelSupervisor.forwardRequest({
+    pathname: url.pathname,
+    search: url.search,
+    method: request.method ?? 'GET',
+    contentType: request.headers['content-type'] ?? 'application/json',
+    bodyBuffer: request.method === 'POST' ? Buffer.concat(chunks) : undefined,
+    clientIp: requestClientIp(request),
+  })
+  const headers = {
+    'content-type': result.contentType ?? 'application/json; charset=utf-8',
+    'cache-control': 'private, no-store',
+    ...(result.headers ?? {}),
   }
+  response.writeHead(result.status, headers)
+  if (request.method === 'HEAD') {
+    response.end()
+    return
+  }
+  if (result.rawBody) {
+    response.end(result.rawBody)
+    return
+  }
+  response.end(`${JSON.stringify(result.body ?? { ok: false })}\n`)
 }
 
 async function readinessStatus() {

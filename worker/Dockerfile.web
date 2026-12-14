@@ -1,3 +1,10 @@
+ARG ML_RUNTIME_IMAGE=ml-runtime-empty
+
+FROM node:24-bookworm-slim AS ml-runtime-empty
+RUN mkdir -p /opt/rift-ml
+
+FROM ${ML_RUNTIME_IMAGE} AS ml-runtime
+
 FROM node:24-bookworm-slim AS web-build
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@11.16.0 --activate
@@ -23,5 +30,6 @@ COPY --from=web-build /app/src ./src
 COPY --from=web-build /app/package.json ./package.json
 COPY --from=native-build /app/worker/target/release/platform-api /usr/local/bin/platform-api
 COPY worker/THIRD_PARTY_NOTICES.md /usr/local/share/platform-api/THIRD_PARTY_NOTICES.md
+COPY --from=ml-runtime /opt/rift-ml /opt/rift-ml
 USER node
 CMD ["node", "scripts/start-serving.mjs"]
