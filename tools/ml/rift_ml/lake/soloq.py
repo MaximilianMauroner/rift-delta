@@ -1,7 +1,9 @@
 """Build ranked SoloQ tables from local Riot archives."""
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 import gzip
+import os
 from collections import defaultdict
 from contextlib import ExitStack
 from pathlib import Path
@@ -57,7 +59,14 @@ def eligible(mid, info):
     )
 
 
-def index(root, limit):
+def _scan_one(path):
+    mid, info, frames, _ = read(path)
+    if not eligible(mid, info):
+        return None
+    return mid, info["gameCreation"], path, len(frames)
+
+
+def index(root, limit, workers=None):
     paths = defaultdict(list)
     for pattern in SOURCES:
         for folder in sorted(root.glob(pattern)):
@@ -65,15 +74,36 @@ def index(root, limit):
                 if path.name.endswith((".json", ".json.gz")):
                     paths[path.name.split(".")[0]].append(path)
     chosen = {}
-    for copies in paths.values():
-        for path in copies:
-            mid, info, frames, _ = read(path)
-            if not eligible(mid, info):
-                continue
-            if mid not in chosen or len(frames) > chosen[mid][2]:
-                chosen[mid] = (info["gameCreation"], path, len(frames))
-        if limit and len(chosen) >= limit:
-            break
+    if limit:
+        for copies in paths.values():
+            for path in copies:
+                hit = _scan_one(path)
+                if hit is None:
+                    continue
+                mid, creation, p, nframes = hit
+                if mid not in chosen or nframes > chosen[mid][2]:
+                    chosen[mid] = (creation, p, nframes)
+            if len(chosen) >= limit:
+                break
+    else:
+        all_files = [p for copies in paths.values() for p in copies]
+        n_workers = workers or min(6, os.cpu_count() or 1)
+        if n_workers > 1 and len(all_files) >= 64:
+            with ProcessPoolExecutor(max_workers=n_workers) as pool:
+                for hit in pool.map(_scan_one, all_files, chunksize=64):
+                    if hit is None:
+                        continue
+                    mid, creation, p, nframes = hit
+                    if mid not in chosen or nframes > chosen[mid][2]:
+                        chosen[mid] = (creation, p, nframes)
+        else:
+            for path in all_files:
+                hit = _scan_one(path)
+                if hit is None:
+                    continue
+                mid, creation, p, nframes = hit
+                if mid not in chosen or nframes > chosen[mid][2]:
+                    chosen[mid] = (creation, p, nframes)
     return [p for _, _, p in sorted((t, mid, p) for mid, (t, p, _) in chosen.items())]
 
 
@@ -105,9 +135,37 @@ def match_row(mid, info, players, timeline):
     )
 
 
-def build(data_dir, out_dir, limit=None):
+_WORKER_DDRAGON = None
+_WORKER_CATALOGS = {}
+
+
+def _init_worker(ddragon_dir):
+    global _WORKER_DDRAGON, _WORKER_CATALOGS
+    _WORKER_DDRAGON = Path(ddragon_dir)
+    _WORKER_CATALOGS = {}
+
+
+def _parse_one(path):
+    mid, info, frames, local = read(path)
+    players = sorted(info["participants"], key=lambda p: p["participantId"])
+    match = match_row(mid, info, players, len(frames) > 1)
+    snapshots, events = [], []
+    if match["has_timeline"]:
+        patch = match["patch"]
+        if patch not in _WORKER_CATALOGS:
+            try:
+                folder = resolve_ddragon_patch_dir(_WORKER_DDRAGON, patch)
+            except FileNotFoundError:
+                _WORKER_CATALOGS[patch] = {}
+            else:
+                _WORKER_CATALOGS[patch] = orjson.loads((folder / "item.json").read_bytes())["data"]
+        snapshots, events = replay(mid, frames, _WORKER_CATALOGS[patch])
+    return match, players, local, snapshots, events
+
+
+def build(data_dir, out_dir, limit=None, workers=None):
     out_dir.mkdir(parents=True, exist_ok=True)
-    paths = index(data_dir, limit)
+    paths = index(data_dir, limit, workers=workers)
     ranks = defaultdict(list)
     for path in sorted(data_dir.glob("raw/*/lobby-ranks/*.jsonl")):
         with path.open("rb") as f:
@@ -115,41 +173,40 @@ def build(data_dir, out_dir, limit=None):
                 rec = orjson.loads(line)
                 ranks[rec["puuid"]].append(rec)
     history = HistoryStream()
-    catalogs = {}
     counts = dict.fromkeys(SCHEMAS, 0)
     batch = defaultdict(list)
+    n_workers = workers or min(6, os.cpu_count() or 1)
+    ddragon = data_dir / "raw/ddragon"
     with ExitStack() as stack:
         writers = {
             k: stack.enter_context(pq.ParquetWriter(out_dir / (k + ".parquet"), s, compression="zstd"))
             for k, s in SCHEMAS.items()
         }
-        for n, path in enumerate(paths, 1):
-            mid, info, frames, local = read(path)
-            players = sorted(info["participants"], key=lambda p: p["participantId"])
-            match = match_row(mid, info, players, len(frames) > 1)
+        if n_workers > 1 and len(paths) >= 64:
+            pool = stack.enter_context(
+                ProcessPoolExecutor(max_workers=n_workers, initializer=_init_worker, initargs=(ddragon,))
+            )
+            stream = pool.map(_parse_one, paths, chunksize=16)
+        else:
+            _init_worker(ddragon)
+            stream = map(_parse_one, paths)
+        for n, (match, players, local, snapshots, events) in enumerate(stream, 1):
             batch["matches"].append(match)
             ids = match["puuids"]
             observations = causal_ranks(
                 local + [r for pid in ids for r in ranks.get(pid, [])], ids, match["creation_ms"]
             )
             batch["history"].extend(history.observe(match, players, observations))
-            if match["has_timeline"]:
-                patch = match["patch"]
-                if patch not in catalogs:
-                    try:
-                        folder = resolve_ddragon_patch_dir(data_dir / "raw/ddragon", patch)
-                    except FileNotFoundError:
-                        catalogs[patch] = {}
-                    else:
-                        catalogs[patch] = orjson.loads((folder / "item.json").read_bytes())["data"]
-                snapshots, events = replay(mid, frames, catalogs[patch])
+            if snapshots:
                 batch["frames"].extend(snapshots)
                 batch["events"].extend(events)
-            if n % 32 == 0 or n == len(paths):
+            if n % 128 == 0 or n == len(paths):
                 for key, rows in batch.items():
                     writers[key].write_table(pa.Table.from_pylist(rows, schema=SCHEMAS[key]))
                     counts[key] += len(rows)
                 batch.clear()
+                if n % 5120 == 0 or n == len(paths):
+                    print(f"[soloq] {n}/{len(paths)} matches -> {counts}", flush=True)
     return counts
 
 

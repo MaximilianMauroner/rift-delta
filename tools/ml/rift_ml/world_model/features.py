@@ -2,8 +2,11 @@
 
 from bisect import bisect_left
 from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from itertools import permutations
+import multiprocessing
+import os
 
 import numpy as np
 import pyarrow.parquet as pq
@@ -139,43 +142,87 @@ def assign_roles(game, prior):
         game.x[:, start : start + 5, ROLE_COLUMNS] = np.eye(5)[best]
 
 
-def encode(match, frames, history, data, prior=None):
-    p = data["patches"].tolist().index(match["patch"])
+NON_STAT_PLAYER = tuple(k for k in PLAYER if k not in CHAMPION_STATS)
+OBJECTIVE_COUNT_KEYS = tuple(k + "_count" for k in OBJECTIVES)
+IDX_TOTAL_GOLD = INDEX["total_gold"]
+IDX_TURRET0 = INDEX["turret0"]
+INV_SCALE = (1.0 / SCALE).astype(np.float32)
+
+
+def _encode_fast(match, frames, history, data, patch_map, champ_map, items, champ_avail, prior=None):
+    p = patch_map[match["patch"]]
     x = np.zeros((1 + len(frames), 10, len(FIELDS)), np.float32)
-    ids = data["champions_ids"]
+    n_champs = len(data["champions_ids"])
+    n_items = len(items)
+    max_item = n_items - 1
+    p_champ_base = p * n_champs
+    p_item_base = p * n_items
     for s, c in enumerate(match["champions"]):
-        i = ids.tolist().index(c)
-        if not data["champions_raw"][p, i].any():
+        i = champ_map.get(c)
+        if i is None or not champ_avail[p, i]:
             raise ValueError("Champion absent on patch")
-        x[:, s, 2] = p * len(ids) + i
+        x[:, s, 2] = p_champ_base + i
     for row in history:
         x[:, row["player_slot"], HISTORY:] = history_vector(row, match["creation_ms"])
-    items = data["items_ids"]
     for t, f in enumerate(frames, 1):
         a = x[t]
         a[:, 0] = f["timestamp_ms"] / 60000
         a[:, 1] = 1
-        raw = np.array(f["items"])
-        i = np.searchsorted(items, raw).clip(max=len(items) - 1)
-        a[:, 3:9] = np.where((items[i] == raw) & (raw != 0), p * len(items) + i, 0)
-        values = [f[k] for k in PLAYER if k not in CHAMPION_STATS]
-        values.extend(
-            [[(stats or {}).get(k) or 0 for stats in f["champion_stats"]] for k in CHAMPION_STATS]
-        )
-        a[:, INDEX["total_gold"] : INDEX["turret0"]] = (
-            np.nan_to_num(np.asarray(values, np.float32)).T / SCALE
-        )
+        raw = np.asarray(f["items"], dtype=np.int64)
+        i = np.searchsorted(items, raw).clip(max=max_item)
+        a[:, 3:9] = np.where((items[i] == raw) & (raw != 0), p_item_base + i, 0)
+        values = [f[k] for k in NON_STAT_PLAYER]
+        cstats = f["champion_stats"]
+        for k in CHAMPION_STATS:
+            values.append([(stats.get(k) or 0) if stats else 0 for stats in cstats])
+        a[:, IDX_TOTAL_GOLD:IDX_TURRET0] = np.nan_to_num(np.asarray(values, np.float32)).T * INV_SCALE
+        turrets = f["turrets_remaining"]
+        inhibs = f["inhibitor_respawn_s"]
+        baron_s = f["baron_buff_s"]
+        elder_s = f["elder_buff_s"]
+        objs = [f[k] for k in OBJECTIVE_COUNT_KEYS]
         for side in range(2):
-            a[5 * side : 5 * side + 5, INDEX["turret0"] : HISTORY] = [
-                *f["turrets_remaining"][side],
-                *(v / 300 for v in f["inhibitor_respawn_s"][side]),
-                *(f[k + "_count"][side] for k in OBJECTIVES),
-                f["baron_buff_s"][side] / 180,
-                f["elder_buff_s"][side] / 150,
+            a[5 * side : 5 * side + 5, IDX_TURRET0:HISTORY] = [
+                *turrets[side],
+                *(v / 300 for v in inhibs[side]),
+                *(obj[side] for obj in objs),
+                baron_s[side] / 180,
+                elder_s[side] / 150,
             ]
     game = Game(match, [f["frame_idx"] for f in frames], x)
     assign_roles(game, prior or {})
     return game
+
+
+def encode(match, frames, history, data, prior=None):
+    patch_map = {p: i for i, p in enumerate(data["patches"].tolist())}
+    champ_map = {int(c): i for i, c in enumerate(data["champions_ids"].tolist())}
+    champ_avail = data["champions_raw"].any(-1)
+    return _encode_fast(
+        match, frames, history, data, patch_map, champ_map, data["items_ids"], champ_avail, prior
+    )
+
+
+_ENCODE_STATE = None
+
+
+def _init_encode_worker(data):
+    global _ENCODE_STATE
+    _ENCODE_STATE = (
+        data,
+        {p: i for i, p in enumerate(data["patches"].tolist())},
+        {int(c): i for i, c in enumerate(data["champions_ids"].tolist())},
+        data["items_ids"],
+        data["champions_raw"].any(-1),
+    )
+
+
+def _encode_chunk(chunk):
+    data, patch_map, champ_map, items, champ_avail = _ENCODE_STATE
+    return [
+        _encode_fast(match, frames, hist, data, patch_map, champ_map, items, champ_avail)
+        for match, frames, hist in chunk
+    ]
 
 
 def read_games(lake, data):
@@ -187,25 +234,47 @@ def read_games(lake, data):
     for row in pq.read_table(lake / "history.parquet").to_pylist():
         history[row["match_id"]].append(row)
     by_id = {m["match_id"]: m for m in matches}
+    pf = pq.ParquetFile(lake / "frames.parquet")
+    n_workers = min(8, os.cpu_count() or 1) if pf.metadata.num_rows > 50_000 else 1
+
+    def iter_chunks(chunk_matches=512):
+        chunk = []
+        frames = []
+        for batch in pf.iter_batches(batch_size=4096):
+            for f in batch.to_pylist():
+                if f["is_terminal_partial"]:
+                    continue
+                if frames and frames[0]["match_id"] != f["match_id"]:
+                    mid = frames[0]["match_id"]
+                    chunk.append((by_id[mid], frames, history.pop(mid, [])))
+                    frames = []
+                    if len(chunk) >= chunk_matches:
+                        yield chunk
+                        chunk = []
+                if frames and f["frame_idx"] <= frames[-1]["frame_idx"]:
+                    raise ValueError("Unordered frames")
+                frames.append(f)
+        if frames:
+            mid = frames[0]["match_id"]
+            chunk.append((by_id[mid], frames, history.pop(mid, [])))
+        if chunk:
+            yield chunk
+
     games = []
-    frames = []
+    if n_workers > 1:
+        with ProcessPoolExecutor(
+            max_workers=n_workers,
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=_init_encode_worker,
+            initargs=(data,),
+        ) as pool:
+            for encoded in pool.map(_encode_chunk, iter_chunks(256)):
+                games.extend(encoded)
+    else:
+        _init_encode_worker(data)
+        for chunk in iter_chunks(512):
+            games.extend(_encode_chunk(chunk))
 
-    def finish():
-        mid = frames[0]["match_id"]
-        games.append(encode(by_id[mid], frames, history[mid], data))
-        frames.clear()
-
-    for batch in pq.ParquetFile(lake / "frames.parquet").iter_batches(batch_size=512):
-        for f in batch.to_pylist():
-            if f["is_terminal_partial"]:
-                continue
-            if frames and frames[0]["match_id"] != f["match_id"]:
-                finish()
-            if frames and f["frame_idx"] <= frames[-1]["frame_idx"]:
-                raise ValueError("Unordered frames")
-            frames.append(f)
-    if frames:
-        finish()
     if len({g.match["match_id"] for g in games}) != len(games):
         raise ValueError("Expected contiguous matches")
     return sorted(games, key=lambda g: g.match["creation_ms"])

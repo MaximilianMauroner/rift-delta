@@ -341,73 +341,120 @@ def extract_match(m, frames, events, catalog, root, store, skills, series=()):
                 yield opportunity(i, t + 1, "shop", tuple(choices[:1]))
 
 
+def _iter_groups(path, columns, predicate=None):
+    """Yield (match_id, rows) for contiguous match blocks in a Parquet table."""
+    source = pq.ParquetFile(path)
+    current = None
+    group = []
+    for batch in source.iter_batches(columns=columns, batch_size=8192):
+        for row in batch.to_pylist():
+            if predicate and not predicate(row):
+                continue
+            mid = row["match_id"]
+            if current is not None and mid != current:
+                yield current, group
+                group = []
+            current = mid
+            group.append(row)
+    if current is not None and group:
+        yield current, group
+
+
+def _event_needed(row):
+    kind = row["event_type"]
+    return (
+        kind.startswith("ITEM_")
+        or kind in ("CHAMPION_KILL", "ELITE_MONSTER_KILL", "TURRET_PLATE_DESTROYED")
+        or bool(row["gold_delta"])
+    )
+
+
 def extract(lake, ddragon, oof_c2=None):
     """C2 covers chronological held-out games only. Exclude its training period."""
+    lake = Path(lake)
+    frame_cols = "match_id frame_idx timestamp_ms items current_gold total_gold pos_x pos_y living".split()
+    event_cols = "match_id timestamp_ms event_idx event_type participant_id killer_id team_id gold_delta item_id before_id after_id raw_json".split()
+    matches = pq.read_table(lake / "matches.parquet").to_pylist()
+    match_by_id = {m["match_id"]: m for m in matches}
+    oof_rows = defaultdict(list)
+    if oof_c2:
+        for r in pq.read_table(oof_c2).to_pylist():
+            oof_rows[r["match_id"]].append(r)
+        wanted = set(oof_rows)
+    else:
+        wanted = set(match_by_id)
 
-    def grouped(name):
-        out = defaultdict(list)
-        columns = (
-            "match_id frame_idx timestamp_ms items current_gold total_gold pos_x pos_y living"
-            if name == "frames"
-            else "match_id timestamp_ms event_idx event_type participant_id killer_id team_id gold_delta item_id before_id after_id raw_json"
-        )
-        source = pq.ParquetFile(Path(lake) / f"{name}.parquet")
-        for batch in source.iter_batches(columns=columns.split(), batch_size=8192):
-            for row in batch.to_pylist():
-                if name == "events" and not (
-                    row["event_type"].startswith("ITEM_")
-                    or row["event_type"]
-                    in ("CHAMPION_KILL", "ELITE_MONSTER_KILL", "TURRET_PLATE_DESTROYED")
-                    or row["gold_delta"]
-                ):
-                    continue
-                out[row["match_id"]].append(row)
-        return out
-
-    frames, events = grouped("frames"), grouped("events")
     skills = {
         (r["match_id"], r["player_slot"]): r["skill"]
         for r in pq.read_table(
-            Path(lake) / "history.parquet", columns=["match_id", "player_slot", "skill"]
+            lake / "history.parquet", columns=["match_id", "player_slot", "skill"]
         ).to_pylist()
+        if r["match_id"] in wanted
     }
-    offsets = defaultdict(list)
-    if oof_c2:
-        times = {
-            (mid, f["frame_idx"]): f["timestamp_ms"]
-            for mid, game in frames.items()
-            for f in game
-        }
-        for r in pq.read_table(oof_c2).to_pylist():
-            mid = r["match_id"]
-            if mid not in frames:
-                continue
-            if not offsets[mid]:
-                offsets[mid].append((-1, r["with_history"]))
-            offsets[mid].append((times[mid, r["frame_idx"]], r["probability"]))
-        for series in offsets.values():
-            series.sort()
+
     kits, stores = {}, {}
     decisions = []
-    for m in pq.read_table(Path(lake) / "matches.parquet").to_pylist():
+
+    def run_one(m, match_frames, match_events):
         mid, patch = m["match_id"], m["patch"]
-        if oof_c2 and mid not in offsets:
-            continue
         if patch not in kits:
             kits[patch] = load_kit_catalog(ddragon, patch)
             stores[patch] = orjson.loads(
                 (resolve_ddragon_patch_dir(ddragon, patch) / "item.json").read_bytes()
             )["data"]
+        series = []
+        if oof_c2 and mid in oof_rows:
+            times = {f["frame_idx"]: f["timestamp_ms"] for f in match_frames}
+            rows_m = oof_rows[mid]
+            series.append((-1, rows_m[0]["with_history"]))
+            for r in rows_m:
+                if r["frame_idx"] in times:
+                    series.append((times[r["frame_idx"]], r["probability"]))
+            series.sort()
         decisions.extend(
             extract_match(
                 m,
-                frames[mid],
-                events[mid],
+                match_frames,
+                match_events,
                 kits[patch],
                 ddragon,
                 stores[patch],
                 skills,
-                offsets.get(mid, ()),
+                series,
             )
         )
+
+    # Stream contiguous matches when the lake is large; keep in-memory grouping for small unordered fixtures.
+    if pq.ParquetFile(lake / "events.parquet").metadata.num_rows > 500_000:
+        f_iter = _iter_groups(lake / "frames.parquet", frame_cols)
+        e_iter = _iter_groups(lake / "events.parquet", event_cols, _event_needed)
+        f_next = next(f_iter, None)
+        e_next = next(e_iter, None)
+        for m in matches:
+            mid = m["match_id"]
+            mf = []
+            if f_next is not None and f_next[0] == mid:
+                mf = f_next[1]
+                f_next = next(f_iter, None)
+            me = []
+            if e_next is not None and e_next[0] == mid:
+                me = e_next[1]
+                e_next = next(e_iter, None)
+            if mid not in wanted:
+                continue
+            run_one(m, mf, me)
+        return decisions, kits
+
+    frames = defaultdict(list)
+    for mid, grp in _iter_groups(lake / "frames.parquet", frame_cols):
+        if mid in wanted:
+            frames[mid].extend(grp)
+    events = defaultdict(list)
+    for mid, grp in _iter_groups(lake / "events.parquet", event_cols, _event_needed):
+        if mid in wanted:
+            events[mid].extend(grp)
+    for m in matches:
+        if m["match_id"] not in wanted:
+            continue
+        run_one(m, frames[m["match_id"]], events[m["match_id"]])
     return decisions, kits

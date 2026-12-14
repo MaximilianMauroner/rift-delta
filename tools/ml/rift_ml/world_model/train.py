@@ -1,4 +1,5 @@
 from copy import deepcopy
+import os
 
 import lightgbm as lgb
 import numpy as np
@@ -128,10 +129,11 @@ def train_trees(train, valid, rng, trees):
             "objective": "binary",
             "metric": "binary_logloss",
             "max_bin": 255,
-            "bin_construct_sample_cnt": 30000,
-            "num_threads": 2,
+            "bin_construct_sample_cnt": 200000,
+            "num_threads": os.cpu_count() or 2,
+            "force_col_wise": True,
             "verbosity": -1,
-            "num_leaves": 15,
+            "num_leaves": 31 if trees >= 300 else 15,
             "learning_rate": 0.05,
             "feature_fraction": 0.5,
         },
