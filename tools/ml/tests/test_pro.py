@@ -4,8 +4,10 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+import pyarrow as pa
 import pytest
 from rift_ml.contracts.manifest import verify_manifest
+from rift_ml.lake import pro as lake
 from rift_ml.pro import draft_and_style as ds
 from rift_ml.pro import rapm
 from rift_ml.pro import state_space as ss
@@ -114,15 +116,13 @@ def test_bans_and_flex():
 
 
 def test_style_attribution():
-    drivers = ds.drivers(
-        ["Left", "Right"], [2, 1, 0, 0], [1, 1, 0, 0], [1, 0, 0, 0, 0, 0]
-    )
+    pairs = [(0, 1), (0, 2)]
+    left, right = [2, 1, 0, 0, 0, 0], [1, 1, 0, 0, 0, 0]
+    drivers = ds.drivers(["Left", "Right"], left, right, [1, 0], pairs)
     assert [
         (d["contrib"], d["beneficiary"], d["axis"], d["opponent"]) for d in drivers
     ] == [(2, "Left", "Fight tempo", "Right"), (-1, "Right", "Fight tempo", "Left")]
-    reversed_driver = ds.drivers(
-        ["Left", "Right"], [2, 1, 0, 0], [1, 1, 0, 0], [-1, 0, 0, 0, 0, 0]
-    )[0]
+    reversed_driver = ds.drivers(["Left", "Right"], left, right, [-1, 0], pairs)[0]
     assert (
         reversed_driver["beneficiary"],
         reversed_driver["axis"],
@@ -130,35 +130,158 @@ def test_style_attribution():
     ) == ("Right", "Damage", "Fight tempo")
 
 
+def test_style_gate_keeps_profiles_descriptive():
+    model = {
+        "profiles": {"A": [0, 0, 0, 0, 2, 0], "B": [0, 0, 0, 0, 0, 1]},
+        "pairs": [[4, 5]],
+        "beta": [0.5],
+        "blendWeight": 0.0,
+    }
+    gated = ds.upset(model, "A", "B", 0.4)
+    assert gated["probability"] == pytest.approx(0.4) and gated["upsetDeltaPp"] == 0
+    assert gated["drivers"][0]["axis"] == "Early leads"
+    assert gated["drivers"][0]["opponentAxis"] == "Late scaling"
+    assert ds.upset(dict(model, blendWeight=1.0), "A", "B", 0.4)["probability"] > 0.4
+    # v0.1 checkpoints have four axes, every pair and no blend weight.
+    legacy = {"profiles": {"A": [1, 0, 0, 0], "B": [0, 1, 0, 0]}, "beta": [1] + [0] * 5}
+    assert ds.upset(legacy, "A", "B", 0.5)["probability"] > 0.5
+
+
+def test_late_scaling_axis():
+    g = {
+        "ckpm": [0] * 12,
+        "dpm": [0] * 12,
+        "dragons": [0] * 12,
+        "towers": [0] * 12,
+        "golddiffat15": [0] * 10 + [1000, -1000],
+        "totalgold": [0] * 10 + [60000, 55000],
+        "gamelength": [2100] * 12,
+    }
+    # The blue team grew a 1,000 gold lead at 15 into 5,000 over 20 more minutes.
+    assert ds.axis_values(g, 0)[4:] == pytest.approx([1000, 200])
+    assert ds.axis_values(g, 1)[4:] == pytest.approx([-1000, -200])
+
+
+def test_fearless_pool_context():
+    d = ds.Draft()
+    for champ in "AB":
+        d.observe_pick(champ, 0)
+    d.experience["mid:x"].update({"A": 5, "B": 5})
+    d.experience["mid:y"].update({"A": 5})
+    rosters = [["mid:x"], ["mid:y"]]
+    open_pool = d.context(rosters, set(), 1)
+    assert (
+        open_pool["pool/coverage"] == pytest.approx(5)
+        and "fearless/burned" not in open_pool
+    )
+    burned = d.context(rosters, {"A"}, 1)
+    # Both lose A. Red's only champion is gone, blue keeps B.
+    assert burned["pool/coverage"] == open_pool["pool/coverage"]
+    assert burned["fearless/burned"] == pytest.approx(0)
+    assert d.context(rosters, {"B"}, 1)["fearless/burned"] == pytest.approx(5)
+    assert ds.Draft().context(rosters, {"A"}, 1) == {}
+    broken, check = ds.fearless_rules([])
+    check({"league": "L", "year": 2025, "champion": ["A"] * 10}, {"B"})
+    assert not broken
+    check({"league": "L", "year": 2025, "champion": ["A"] * 10}, {"A"})
+    assert broken == {("L", 2025)}
+
+
+def test_lobby_provenance():
+    def game(gid, start, number, length=1800):
+        return {
+            "gameid": gid,
+            "league": "LCK",
+            "year": 2025,
+            "split": "Spring",
+            "playoffs": False,
+            "date": start,
+            "game": number,
+            "participantid": [*range(1, 11), 100, 200],
+            "teamname": ["x"] * 10 + ["Blue", "Red"],
+            "gamelength": [length] * 12,
+            "result": [1] * 10 + [1, 0],
+        }
+
+    rows, series = lake.enrich(
+        pa.Table.from_pylist(
+            [
+                game("g1", "2025-01-01 10:00:00", 1),
+                game("g2", "2025-01-01 11:00:00", 2),
+                # Starts before game 2 ends, so its lobby cannot be confirmed.
+                game("g3", "2025-01-01 11:10:00", 3),
+                game("b1", "2025-01-03 10:00:00", 1),
+            ]
+        ),
+        {},
+        {},
+        {},
+    )
+    assert [r["side_known_preplay"] for r in rows] == [False, True, False, False]
+    assert [r["lineup_confirmed_preplay"] for r in rows] == [False, True, False, False]
+    assert not any(s["side_known_preplay"] for s in series)
+
+
+def test_online_rapm_roster_delta():
+    online = rapm.Online()
+    g = fixture()
+    for i in range(30):
+        online.observe(dict(g, result=[1] * 11 + [0]), i, 0, 0)
+    online.refit()
+    blue = ss.played(g, 0)
+    assert online.delta("Blue", blue) == pytest.approx(0, abs=1e-9)
+    swapped = [*blue[:4], "sup:z"]
+    assert online.delta("Blue", swapped) < 0
+    assert online.delta("New", blue) == pytest.approx(
+        sum(online.player[p] for p in blue)
+    )
+
+
 def test_retained_stack(tmp_path):
-    common = Path(
-        subprocess.check_output(
-            ["git", "rev-parse", "--git-common-dir"], text=True
-        ).strip()
-    )
-    lake = Path(
-        os.getenv(
-            "RIFT_PRO_LAKE", common.resolve().parent / ".agents/artifacts/ml-lake-smoke"
+    common = (
+        Path(
+            subprocess.check_output(
+                ["git", "rev-parse", "--git-common-dir"], text=True
+            ).strip()
         )
+        .resolve()
+        .parent
     )
-    if not (lake / "pro_games.parquet").exists():
-        pytest.skip("Retained Pro lake unavailable")
-    report = publish(lake, tmp_path, "a" * 64)
+    data = Path(os.getenv("RIFT_DATA_DIR", common / "data"))
+    if not any((data / "raw/oracles-elixir").glob("*.csv")):
+        pytest.skip("Retained Pro archive unavailable")
+    built = tmp_path / "lake"
+    assert lake.build(data, built)["pro_games"] >= 16154
+    out = tmp_path / "models"
+    report = publish(built, out, "a" * 64)
     print(json.dumps(report))
     assert sum(r["game"]["count"] for r in report["p1"].values()) >= 16154
     for row in report["p1"].values():
-        assert row["knownSides"] == row["confirmedLineups"] == 0
-        assert row["game"] == row["unknown"]
+        assert row["knownSides"] == row["confirmedLineups"] > 0
+        assert row["known"]["count"] + row["unknown"]["count"] == row["game"]["count"]
+        assert row["knownWithoutLobby"]["count"] == row["known"]["count"]
         assert row["unknown"]["logLoss"] < row["raw"]["logLoss"]
         assert row["series"]["count"] > 0
     for slot in ("p1_state_space", "p2_rapm", "p3_pro_draft", "p4_style"):
-        verify_manifest(tmp_path / slot, slot)
-    for cohort in report["p2"].values():
+        verify_manifest(out / slot, slot)
+    for cohort in ("all", "transfers"):
         for baseline in ("team", "teamAndRole"):
-            assert cohort[baseline]["ci95"][0] > 0
-    web = json.loads((tmp_path / "pro.json").read_text())
-    restored = restore_state(tmp_path / "p1_state_space")
-    assert leaderboard(restored, web["asOfMs"]) == web["teams"]
-    assert ("styleMatchups" in web) == (
-        report["p4"]["styleLogLoss"] < report["p4"]["baselineLogLoss"]
+            assert report["p2"][cohort][baseline]["ci95"][0] > 0
+    assert report["p1Gate"]["rapmDelta"] == all(
+        v > 0 for v in report["p1Gate"]["rapmDeltaLift"].values()
     )
+    for year in ("2025", "2026"):
+        p3 = report["p3"][year]
+        assert p3["logLoss"] < p3["baselineLogLoss"]
+        assert report["p3"][year + "/fearlessLater"]["games"] > 0
+    lift = report["p4"]["lift"]
+    assert report["p4BlendWeight"] == float(
+        all(v["ci95"][0] > 0 for v in lift.values())
+    )
+    web = json.loads((out / "pro.json").read_text())
+    assert web["modelVersion"] == "p1-state-space-v1" and len(web["meta"]) == 3
+    restored = restore_state(out / "p1_state_space")
+    assert leaderboard(restored, web["asOfMs"]) == web["teams"]
+    assert ("styleMatchups" in web) == bool(report["p4BlendWeight"])
+    style = json.loads((out / "p4_style/model.json").read_text())
+    assert style["profiles"] and style["blendWeight"] == report["p4BlendWeight"]

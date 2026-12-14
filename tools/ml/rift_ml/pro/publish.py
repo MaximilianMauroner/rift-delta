@@ -66,10 +66,45 @@ def leaderboard(model, as_of_ms):
     return output
 
 
+def p1_gate(games):
+    """Keep the online P2 roster delta only if it lowers P1 game log loss in every year."""
+    plain = state_space.replay(games)
+    rapm_fit = state_space.replay(games, rapm_delta=True)
+    years = plain[2].keys()
+    lift = {
+        year: plain[2][year]["game"]["logLoss"] - rapm_fit[2][year]["game"]["logLoss"]
+        for year in years
+    }
+    passed = all(value > 0 for value in lift.values())
+    chosen = rapm_fit if passed else plain
+    return chosen, {
+        "rule": "Use the online P2 roster delta only if P1 game log loss falls in every year",
+        "rapmDeltaLift": lift,
+        "rapmDeltaSeries": {
+            year: plain[2][year]["series"]["logLoss"]
+            - rapm_fit[2][year]["series"]["logLoss"]
+            for year in years
+        },
+        "rapmDelta": passed,
+    }
+
+
+def transfer_check(games, rows, ratings):
+    """P1 log loss on the P2 transfer cohort, for the same games P2 scores."""
+    cohort = ratings["validation"].pop("transferGames")
+    y = np.array([games[i]["result"][10] for i in cohort])
+    p = np.array([rows[i]["p"] for i in cohort])
+    return {
+        "games": len(cohort),
+        "p1LogLoss": float(-np.log(np.where(y, p, 1 - p)).mean()),
+        "p2LogLoss": ratings["validation"].pop("transferLogLoss"),
+    }
+
+
 def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
     with threadpool_limits(limits=1):
         games = state_space.read_games(lake)
-        model, rows, report = state_space.replay(games)
+        (model, rows, report), gate = p1_gate(games)
         cutoff = max(g["end_ms"] for g in games)
         when = cutoff if as_of_ms is None else as_of_ms
         if when < cutoff:
@@ -88,6 +123,7 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
                 "mapping": model.mapping.tolist(),
                 "slope": model.slope,
                 "precision": model.precision,
+                "rapmDelta": gate["rapmDelta"],
                 "validation": report,
                 "throughMs": cutoff,
             },
@@ -95,6 +131,7 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
             gameIds=np.array([g["gameid"] for g in games]),
         )
         ratings, cov = rapm.train(games, rows)
+        ratings["validation"]["transfersP1"] = transfer_check(games, rows, ratings)
         columns = {k: j for j, k in enumerate(ratings["names"])}
         beta = np.array(ratings["beta"])
         dependencies = {}
@@ -125,9 +162,12 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
             "modelVersion": "p1-state-space-v1",
             "modelConfigHash": p1["model.json"],
             "teams": board,
-            "meta": model.meta.tolist(),
+            # The web contract reads three coefficients. The fourth rescales a
+            # lobby-known side edge, which the web does not yet apply.
+            "meta": model.meta[:3].tolist(),
+            "lobbyEdgeScale": float(1 + model.meta[3]),
         }
-        if style["rows"] and style_source:
+        if style["blendWeight"] and style["rows"] and style_source:
             web["styleMatchups"] = {
                 "modelVersion": "p4-style-v1",
                 "sourceSha256": style_source,
@@ -150,11 +190,15 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
         )
         return {
             "p1": report,
+            "p1Gate": gate,
             "p2": ratings["validation"],
             "draftGames": count,
             "p2LogLoss": ratings["walkForward"],
             "p3": draft.validation,
+            "p3Ablation": draft.ablation,
+            "fearlessExceptions": draft.fearless_exceptions,
             "p4": style["validation"],
+            "p4BlendWeight": style["blendWeight"],
         }
 
 

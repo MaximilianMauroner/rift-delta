@@ -53,6 +53,61 @@ def transfer(beta, cov, new, old):
     return contrast(beta, cov, {new: 1, old: -1} if new != old else {})
 
 
+class Online:
+    """Chronological P2 refits that feed roster changes into P1.
+
+    Only finished games enter a fit. Each team keeps a time-decayed record of
+    which players produced its results. P1's team state absorbed those players,
+    so a lineup change moves the team by the RAPM ratings of the incoming
+    players minus that record. A team without history receives its full lineup.
+    """
+
+    def __init__(self, half_life=90, penalty=16):
+        self.half_life = half_life
+        self.penalty = penalty
+        self.rows = []
+        self.labels = []
+        self.player = {}
+        self.composition = {}
+        self.seen = {}
+
+    def observe(self, g, t, target, precision):
+        x = Counter(blue=1)
+        for s, team in enumerate(g["teamname"][-2:]):
+            sign = 1 - 2 * s
+            x["team/" + team] += sign
+            x["league/" + (g["home_leagues"][s] or g["league"])] += sign
+            lineup = played(g, s)
+            for p in lineup:
+                x["player/" + p] += sign
+            # Time-decayed share of the team's games each player started.
+            decay = 2 ** ((self.seen.get(team, t) - t) / self.half_life)
+            games, starts = self.composition.get(team, (0.0, {}))
+            starts = {p: w * decay for p, w in starts.items() if w * decay > 1e-3}
+            for p in lineup:
+                starts[p] = starts.get(p, 0) + 1
+            self.composition[team] = (games * decay + 1, starts)
+            self.seen[team] = t
+        self.rows.append(x)
+        self.labels.append((g["result"][10], target, precision))
+
+    def refit(self):
+        vectorizer = DictVectorizer()
+        x = vectorizer.fit_transform(self.rows)
+        y, target, precision = map(np.array, zip(*self.labels))
+        names = vectorizer.feature_names_
+        penalty = np.array(
+            [self.penalty if k.startswith("player/") else 3 for k in names]
+        )
+        beta = fit(x, y, target, precision, penalty)
+        self.player = {k[7:]: b for k, b in zip(names, beta) if k.startswith("player/")}
+
+    def delta(self, team, lineup):
+        games, starts = self.composition.get(team, (0.0, {}))
+        before = sum(w * self.player.get(p, 0) for p, w in starts.items())
+        return sum(self.player.get(p, 0) for p in lineup) - before / max(games, 1e-9)
+
+
 def role_scores(games, rows):
     """Standardize each observed stat within role, using only earlier finishes."""
     totals = defaultdict(lambda: np.zeros((3, 2)))
@@ -182,7 +237,11 @@ def train(games, rows):
             years[str(games[i]["year"])].append(value)
         losses.append(np.array(fold).T)
     loss = np.vstack(losses)
-    report = {}
+    order = np.concatenate([ids for ids in np.array_split(np.arange(len(y)), 6)[1:]])
+    report = {
+        "transferGames": order[np.array(transfers)].tolist(),
+        "transferLogLoss": float(loss[np.array(transfers), 2].mean()),
+    }
     for group, idx in (
         ("all", np.ones(len(loss), bool)),
         ("transfers", np.array(transfers)),

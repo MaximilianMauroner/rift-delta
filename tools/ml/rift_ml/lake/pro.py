@@ -1,15 +1,25 @@
-"""Preserve OE outcomes as labels. Only prior domestic games establish home leagues."""
+"""Preserve OE outcomes as labels. Only prior domestic games establish home leagues.
+
+Pre-play provenance. Game 1 of a series, and every Bo1, is forecast before the
+series starts. The archive keeps no publication times for lineups or sides, and
+schedule snapshots list placeholder sides for unstarted games, so both stay
+unknown. Later games are forecast at their own draft lobby. The previous game
+of the series has finished by then, and the competition rules fix the side
+choice and both five-player lineups before the first ban. These games mark the
+side and lineup as known before play. Each flag requires the previous game of
+the same reconstructed series to end before this game starts.
+"""
 
 import argparse
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from heapq import heappop, heappush
 from pathlib import Path
 
 import orjson
 import pyarrow as pa
-import pyarrow.csv as csv
 import pyarrow.parquet as pq
+from pyarrow import csv
 
 from rift_ml.contracts.pro_schema import (
     OE_COLUMNS,
@@ -177,7 +187,7 @@ def infer_pre_series_format(
 
 def ms(date):
     dt = datetime.fromisoformat(date)
-    return int((dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).timestamp() * 1000)
+    return int((dt if dt.tzinfo else dt.replace(tzinfo=UTC)).timestamp() * 1000)
 
 
 def key(date, teams):
@@ -278,7 +288,8 @@ def enrich(games, rounds, schedules, calendar):
             stage = next(iter(labels))
         pair = lg, g["year"], g["split"], tuple(sorted(teams))
         prev = active.get(pair)
-        if not prev or g["game"] <= prev[0] or start - prev[1] > 64800000:
+        fresh = not prev or g["game"] <= prev[0] or start - prev[1] > 64800000
+        if fresh:
             sid = g["gameid"]
             asof, explicit = max(
                 (x for x in schedules.get(match_key, []) if x[0] < start), default=(None, None)
@@ -292,31 +303,35 @@ def enrich(games, rounds, schedules, calendar):
                 stage=stage,
                 swiss_record=swiss[teams[0]] if lg == "WLDs" and "Main Event_Round" in stage else None,
             )
-            series[sid] = dict(
-                series_id=sid,
-                league=lg,
-                year=g["year"],
-                split=g["split"],
-                teams=sorted(teams),
-                game_ids=[],
-                creation_ms=start,
-                end_ms=end,
-                tier=classify_league_tier(lg),
-                best_of=best,
-                stage=stage,
-                schedule_as_of_ms=asof,
-                lineup_confirmed_preplay=False,
-                side_known_preplay=False,
-            )
+            series[sid] = {
+                "series_id": sid,
+                "league": lg,
+                "year": g["year"],
+                "split": g["split"],
+                "teams": sorted(teams),
+                "game_ids": [],
+                "creation_ms": start,
+                "end_ms": end,
+                "tier": classify_league_tier(lg),
+                "best_of": best,
+                "stage": stage,
+                "schedule_as_of_ms": asof,
+                "lineup_confirmed_preplay": False,
+                "side_known_preplay": False,
+            }
         else:
             sid = prev[2]
         active[pair] = g["game"], start, sid
         s = series[sid]
+        # Lobby inputs for a later game are fixed once the previous game has ended.
+        lobby = not fresh and s["end_ms"] < start
         s["game_ids"].append(g["gameid"])
         s["end_ms"] = max(s["end_ms"], end)
         row = {k: s[k] for k in PROVENANCE}
         prior = [homes.get(t, (None, None)) for t in teams]
         row.update(
+            lineup_confirmed_preplay=lobby,
+            side_known_preplay=lobby,
             creation_ms=start,
             end_ms=end,
             leaguepedia_id=lp,

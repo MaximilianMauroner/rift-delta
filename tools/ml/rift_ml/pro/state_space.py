@@ -41,6 +41,8 @@ COLUMNS = [
     "dpm",
     "dragons",
     "towers",
+    "totalgold",
+    "gamelength",
 ]
 
 
@@ -134,10 +136,12 @@ def series_probability(z, best_of, edge=0, game1_side_known=False, shock=0.42):
 
 
 class StateSpace:
-    # stationary variance and OU half-life in days
+    # Stationary variance and OU half-life in days. League variance carries the
+    # cross-region bridge: only games between home leagues identify it, so a
+    # tight prior kept international results from moving regional strength.
     priors: ClassVar = {
-        "league": (0.35, 365),
-        "team": (0.55, 135),
+        "league": (2.0, 365),
+        "team": (0.55, 300),
         "player": (0.12, 200),
         "side": (0.025, 40),
         "pick": (0.025, 40),
@@ -149,7 +153,7 @@ class StateSpace:
         self.leagues = {}
         self.records = defaultdict(Counter)
         self.pick_counts = defaultdict(Counter)
-        self.meta = np.zeros(3)
+        self.meta = np.zeros(4)
         self.mapping = np.zeros(2)
         self.slope = self.precision = 0.0
 
@@ -206,12 +210,27 @@ class StateSpace:
         raw = a[3] - b[3]
         return weights, np.array([z / math.sqrt(1 + math.pi * var / 8), raw, z])
 
-    def predict(self, g):
+    def lineups(self, g):
+        if g["lineup_confirmed_preplay"]:
+            return [played(g, s) for s in range(2)]
+        return [self.rosters.get(team, []) for team in g["teamname"][-2:]]
+
+    def predict(self, g, extra=None):
         t = g["creation_ms"] / DAY
         _, x = self.design(g, t)
-        z = x[0] + x @ self.meta
-        edge = sum(w * self.state(k, t)[0] for k, w in self.edge(g["patch"], t).items())
         known = g["side_known_preplay"]
+        # The lobby fixes the side and the draft order before the first ban.
+        first = g["firstPick"][10] if known else None
+        edge = sum(
+            w * self.state(k, t)[0] for k, w in self.edge(g["patch"], t, first).items()
+        )
+        if extra is None:
+            extra = np.zeros(max(0, len(self.meta) - len(x) - 1))
+        # The meta layer recalibrates the lobby edge only where it is known.
+        x = np.concatenate([x, [edge if known else 0.0], extra])
+        # A v0.1 checkpoint has three coefficients and no lobby term.
+        meta = np.pad(self.meta, (0, len(x) - len(self.meta)))
+        z = x[0] + x @ meta
         p = expit(z + edge) if known else (expit(z + edge) + expit(z - edge)) / 2
         pick_edge = self.state(f"pick/{g['patch']}", t)[0]
         blue_edge = self.state(f"side/{g['patch']}", t)[0]
@@ -223,12 +242,7 @@ class StateSpace:
             "raw": float(expit(x[1])),
             "z": float(z),
             "edge": float(edge),
-            "rosters": [
-                played(g, s)
-                if g["lineup_confirmed_preplay"]
-                else self.rosters.get(team, [])
-                for s, team in enumerate(g["teamname"][-2:])
-            ],
+            "rosters": self.lineups(g),
         }
 
     def observe(self, g):
@@ -270,12 +284,35 @@ def metrics(p, y):
     }
 
 
-def replay(games):
+def cross_league(g):
+    homes = [g["home_leagues"][s] or g["league"] for s in range(2)]
+    return float(homes[0] != homes[1])
+
+
+def replay(games, rapm_delta=False):
+    """Walk forward. Meta inputs only use finished games and lobby inputs.
+
+    With rapm_delta, the meta layer also receives the online P2 roster delta,
+    and learns its weight from earlier residuals.
+    """
+    from .rapm import Online
+
     model = StateSpace()
+    model.meta = np.zeros(4 + rapm_delta)
+    online = Online()
     rows = []
+    projected = {}
     history = []
     residual = []
     series = defaultdict(list)
+
+    def forecast(g):
+        extra = []
+        if rapm_delta:
+            lineups = model.lineups(g)
+            a, b = g["teamname"][-2:]
+            extra.append(online.delta(a, lineups[0]) - online.delta(b, lineups[1]))
+        return model.predict(g, np.array(extra))
 
     def observe(i):
         g, r = games[i], rows[i]
@@ -290,29 +327,43 @@ def replay(games):
             else 0
         )
         r["precision"] = model.precision if g["golddiffat15"][10] is not None else 0
+        if rapm_delta:
+            online.observe(g, g["end_ms"] / DAY, r["target"], r["precision"])
 
     refit = 500
+    k = len(model.meta)
     for i, g in chronology(games, observe):
         if len(history) >= refit:
             model.mapping, model.slope, model.precision = calibrate(history)
+            if rapm_delta:
+                online.refit()
             data = np.array(residual)
-            model.meta = newton(data[:, :3], data[:, 3], data[:, 0], 200)
+            # Column 3 holds the lobby edge, which the forecast already adds.
+            model.meta = newton(data[:, :k], data[:, k], data[:, 0] + data[:, 3], 200)
             refit += 500
-        rows.append(model.predict(g))
+        rows.append(forecast(g))
+        if g["side_known_preplay"] or g["lineup_confirmed_preplay"]:
+            # The same forecast without lobby inputs, for the paired comparison.
+            blind = dict(g, side_known_preplay=False, lineup_confirmed_preplay=False)
+            projected[i] = forecast(blind)["p"]
         series[g["series_id"]].append(i)
+    return model, rows, evaluate(games, rows, series, projected)
+
+
+def evaluate(games, rows, series, projected):
     report = {}
+    y = np.array([g["result"][10] for g in games])
     for year in sorted({g["year"] for g in games}):
         idx = [i for i, g in enumerate(games) if g["year"] == year]
-        unknown = [i for i in idx if not games[i]["lineup_confirmed_preplay"]]
+        known = [i for i in idx if i in projected]
+        unknown = [i for i in idx if i not in projected]
+        cross = [i for i in idx if cross_league(games[i])]
 
-        def score(ids, key):
-            return (
-                metrics(
-                    [rows[i][key] for i in ids], [games[i]["result"][10] for i in ids]
-                )
-                if ids
-                else None
-            )
+        def score(ids, key="p"):
+            if not ids:
+                return None
+            p = [projected[i] if key == "projected" else rows[i][key] for i in ids]
+            return metrics(p, y[ids])
 
         ps, ys = [], []
         for ids in series.values():
@@ -333,9 +384,12 @@ def replay(games):
         report[str(year)] = {
             "confirmedLineups": sum(games[i]["lineup_confirmed_preplay"] for i in idx),
             "knownSides": sum(games[i]["side_known_preplay"] for i in idx),
-            "game": score(idx, "p"),
-            "unknown": score(unknown, "p"),
+            "game": score(idx),
+            "known": score(known),
+            "knownWithoutLobby": score(known, "projected"),
+            "unknown": score(unknown),
             "raw": score(unknown, "raw"),
+            "crossLeague": score(cross),
             "series": metrics(ps, ys) if ps else None,
         }
-    return model, rows, report
+    return report
