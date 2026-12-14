@@ -1,7 +1,10 @@
 """Train once, serve cell summaries and finite-dimensional contrasts."""
 
 import json
+import multiprocessing
+import os
 from collections import Counter, defaultdict
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
@@ -11,7 +14,7 @@ from rift_ml.contracts.manifest import verify_manifest, write_manifest
 from scipy.special import expit
 from threadpoolctl import threadpool_limits
 
-from .build_paths import BuildPathObservation, compare_paths
+from .build_paths import BuildPathObservation, compare_paths, first_differing_slot
 from .estimator import estimate, shrink
 from .extract import composition, extract
 from .runes import matchup_effect
@@ -249,11 +252,20 @@ def rune_adjustments(rows, pairs, kit):
     groups = defaultdict(list)
     for r in rows:
         groups[r.champion, r.role, r.opponent].append(r)
+    by_action_keys = defaultdict(set)
+    for key, group in groups.items():
+        ac = Counter(r.action for r in group)
+        for a, cnt in ac.items():
+            if cnt >= 2:
+                by_action_keys[a].add(key)
     result = defaultdict(dict)
     for a, b in {(a, b) for _, a, b in pairs}:
+        candidate_keys = by_action_keys.get(a, set()) & by_action_keys.get(b, set())
+        if not candidate_keys:
+            continue
         cells, support = {}, {}
-        for key, group in groups.items():
-            if fit := direct(group, a, b, kit):
+        for key in candidate_keys:
+            if fit := direct(groups[key], a, b, kit):
                 cells[key] = fit[:2]
                 support[key] = fit[2:]
         for c, left, right in pairs:
@@ -292,9 +304,22 @@ def path_rank(rows):
     ref = counts.most_common(1)[0][0]
     if len({r.player_id for r in paths}) < 40:
         return summary(ref, ref, 0, None, 0, 0, [], "Descriptive")
+    prefix_players = defaultdict(set)
+    prefix_counts = Counter()
+    for r in paths:
+        for k in range(1, len(r.items) + 1):
+            pref = r.items[:k]
+            prefix_counts[pref] += 1
+            prefix_players[pref].add(r.player_id)
     scores = []
     for path in counts:
         if path == ref:
+            continue
+        fork = first_differing_slot(path, ref)
+        # Mathematically impossible to reach tier() threshold (n >= 40 with cap=10.0)
+        # without >= 40 distinct players at the fork and >= 4 full-path continuations.
+        fork_pref = path if fork == len(path) else path[: fork + 1]
+        if len(prefix_players.get(fork_pref, ())) < 40 or prefix_counts[path] < 4:
             continue
         try:
             fit = compare_paths(paths, path, ref)
@@ -474,36 +499,38 @@ class ChoiceModel:
         return result | stats
 
 
-@threadpool_limits.wrap(limits=1, user_api="blas")
-def fit_choices(rows, kits, embeddings=None):
-    entities = Entities(kits, embeddings)
-    cells, arrays = {}, {}
-    for patch, kit in kits.items():
-        cells[patch] = {
-            str(c): [entities.champion(patch, c).tolist(), composition(kit, [c])]
-            for c in kit.champions
-        }
-    groups, builds = defaultdict(list), defaultdict(list)
-    for r in rows:
-        groups[r.patch, r.role, r.kind, r.slot].append(r)
-        if r.kind == "legendary":
-            builds[r.patch, r.role, r.champion].append(r)
-    for (patch, role, c), game in builds.items():
-        if paths := path_rank(game):
-            cells.setdefault(f"{patch}/{role}/path/0", {})[str(c)] = paths
-    for (patch, role, kind, slot), group in groups.items():
-        key = f"{patch}/{role}/{kind}/{slot}"
-        kit = kits[patch]
+_FIT_CONTEXT = None
+
+
+def _init_fit_worker(kits, embeddings):
+    global _FIT_CONTEXT
+    _FIT_CONTEXT = (Entities(kits, embeddings), kits)
+
+
+def _path_rank_worker(item):
+    key_tuple, game = item
+    with threadpool_limits(limits=1, user_api="blas"):
+        return key_tuple, path_rank(game)
+
+
+def _fit_group_worker(item):
+    key_tuple, group = item
+    entities, kits = _FIT_CONTEXT
+    patch, role, kind, slot = key_tuple
+    key = f"{patch}/{role}/{kind}/{slot}"
+    kit = kits[patch]
+    local_arrays = {}
+    with threadpool_limits(limits=1, user_api="blas"):
         actions = by_action(group)
         options = sorted(actions, key=lambda a: -len(actions[a]))
-        arrays[key] = np.array([entities.action(patch, kind, a) for a in options], "f")
+        local_arrays[key] = np.array([entities.action(patch, kind, a) for a in options], "f")
         models, local = {}, {}
         eligible = defaultdict(lambda: defaultdict(set))
         for fold in range(5):
             train = common_support([r for r in group if r.champion % 5 != fold], kit)
             if len({r.action for r in train}) < 2:
                 continue
-            if model := transfer_fit(train, entities, key + f"/{fold}", arrays):
+            if model := transfer_fit(train, entities, key + f"/{fold}", local_arrays):
                 buyers = defaultdict(Counter)
                 for r in train:
                     buyers[r.action][r.player] += 1
@@ -539,7 +566,7 @@ def fit_choices(rows, kits, embeddings=None):
                 effect,
                 adjustments.get((c, a, b), {}),
             )
-        cells[key] = {
+        cell_entry = {
             "options": options,
             "ref": 0,
             "cells": local,
@@ -547,6 +574,79 @@ def fit_choices(rows, kits, embeddings=None):
             "donors": donors,
             "popularity": len(actions[options[0]]) / len(group),
         }
+    return key, cell_entry, local_arrays
+
+
+def _run_bounded(pool, fn, items, max_inflight):
+    it = iter(items)
+    pending = set()
+    for _ in range(max_inflight):
+        try:
+            pending.add(pool.submit(fn, next(it)))
+        except StopIteration:
+            break
+    while pending:
+        done, pending = wait(pending, return_when=FIRST_COMPLETED)
+        for fut in done:
+            yield fut.result()
+            try:
+                pending.add(pool.submit(fn, next(it)))
+            except StopIteration:
+                pass
+
+
+@threadpool_limits.wrap(limits=1, user_api="blas")
+def fit_choices(rows, kits, embeddings=None):
+    global _FIT_CONTEXT
+    entities = Entities(kits, embeddings)
+    cells, arrays = {}, {}
+    for patch, kit in kits.items():
+        cells[patch] = {
+            str(c): [entities.champion(patch, c).tolist(), composition(kit, [c])]
+            for c in kit.champions
+        }
+    groups, builds = defaultdict(list), defaultdict(list)
+    for r in rows:
+        groups[r.patch, r.role, r.kind, r.slot].append(r)
+        if r.kind == "legendary":
+            builds[r.patch, r.role, r.champion].append(r)
+
+    n_workers = min(6, os.cpu_count() or 1) if len(rows) > 50_000 else 1
+    build_items = sorted(builds.items(), key=lambda kv: -len(kv[1]))
+    group_items = sorted(groups.items(), key=lambda kv: -len(kv[1]))
+    if n_workers > 1:
+        with ProcessPoolExecutor(
+            max_workers=n_workers,
+            mp_context=multiprocessing.get_context("spawn"),
+            initializer=_init_fit_worker,
+            initargs=(kits, embeddings),
+        ) as pool:
+            for done, ((patch, role, c), paths) in enumerate(
+                _run_bounded(pool, _path_rank_worker, build_items, n_workers * 2), 1
+            ):
+                if paths:
+                    cells.setdefault(f"{patch}/{role}/path/0", {})[str(c)] = paths
+                if done % 250 == 0 or done == len(build_items):
+                    print(f"[c3] path_rank {done}/{len(build_items)} done", flush=True)
+            build_items.clear()
+            builds.clear()
+            for done, (key, cell_entry, local_arrays) in enumerate(
+                _run_bounded(pool, _fit_group_worker, group_items, n_workers), 1
+            ):
+                cells[key] = cell_entry
+                arrays.update(local_arrays)
+                if done % 10 == 0 or done == len(group_items):
+                    print(f"[c3] fit_choices {done}/{len(group_items)} groups done", flush=True)
+    else:
+        for (patch, role, c), game in build_items:
+            if paths := path_rank(game):
+                cells.setdefault(f"{patch}/{role}/path/0", {})[str(c)] = paths
+        _FIT_CONTEXT = (entities, kits)
+        for item in group_items:
+            key, cell_entry, local_arrays = _fit_group_worker(item)
+            cells[key] = cell_entry
+            arrays.update(local_arrays)
+        _FIT_CONTEXT = None
     return ChoiceModel(cells, arrays)
 
 
