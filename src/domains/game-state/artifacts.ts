@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 /**
- * Published game-state products (tools/analytics/game_state_products.py). One dataset is one
+ * Published game-state products (tools/ml/rift_ml/serve/publish.py). One dataset is one
  * platform, population and patch; the index lists every published dataset.
  */
 export const GAME_STATE_PRODUCTS_VERSION = 'game-state-products-v5'

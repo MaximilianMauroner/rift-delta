@@ -14,7 +14,7 @@ For supported mid and bottom windows, show **Descriptive** performance by minute
 
 ### Current item guidance
 
-Show **Most played** alongside **Model best** with calibrated confidence tiers (**Strong**, **Lean**, **Transferred**, **Descriptive**), effective sample size, and player-clustered 90% credible intervals. Replace the legacy simultaneous-interval, 23-of-24 split-half, and 9,812 effective-buyers-per-arm deadlocks with hierarchical doubly-robust logit-offset estimation grounded in patch-exact Data Dragon kit and item features (`tools/soloq/choices/`).
+Show **Most played** alongside **Model best** with calibrated confidence tiers (**Strong**, **Lean**, **Transferred**, **Descriptive**), effective sample size, and player-clustered 90% credible intervals. Replace the legacy simultaneous-interval, 23-of-24 split-half, and 9,812 effective-buyers-per-arm deadlocks with hierarchical doubly-robust logit-offset estimation grounded in patch-exact Data Dragon kit and item features (`tools/ml/rift_ml/choices/`).
 
 When a champion, role, or matchup is sparse or unseen, borrow strength through the kit-grounded champion-item encoder (with champion-ID dropout) and surface the top analog champions alongside the **Transferred** tier label. Compare multi-item build paths sequentially from the first differing purchase while retaining unfinished games via survival-aware IPW valuation.
 
