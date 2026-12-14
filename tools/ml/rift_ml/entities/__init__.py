@@ -327,7 +327,7 @@ def pretrain(rows, catalog_data, epochs=10, seed=0, batch_size=512, device=None)
 
 
 @torch.no_grad()
-def evaluate_cold_start(rows, data, epochs=10, batch_size=1024):
+def evaluate_cold_start(rows, data, epochs=10, batch_size=1024, eval_batch_size=4096):
     folds = []
     for hidden in np.array_split(data["champions_ids"][1:], 5):
         ids = set(hidden.tolist())
@@ -337,10 +337,23 @@ def evaluate_cold_start(rows, data, epochs=10, batch_size=1024):
             model = pretrain(train, data, epochs, batch_size=batch_size)
         if test:
             packed = _pack_rows(test, model.data)
-            losses = _packed_loss(model, packed)
+            sums, counts = {}, {}
+            n = len(test)
+            for start in range(0, n, eval_batch_size):
+                end = min(n, start + eval_batch_size)
+                chunk = {
+                    "p": packed["p"][start:end],
+                    "c": packed["c"][start:end],
+                    "role": packed["role"][start:end],
+                    "target": packed["target"][start:end],
+                    "choices": {k: v[start:end] for k, v in packed["choices"].items()},
+                }
+                w = end - start
+                for k, v in _packed_loss(model, chunk).items():
+                    sums[k] = sums.get(k, 0.0) + float(v) * w
+                    counts[k] = counts.get(k, 0) + w
+            losses = {k: sums[k] / counts[k] for k in sums}
         else:
             losses = {}
-        folds.append(
-            {"hidden": hidden.tolist(), "n": len(test), "loss": {k: float(v) for k, v in losses.items()}}
-        )
+        folds.append({"hidden": hidden.tolist(), "n": len(test), "loss": losses})
     return folds
