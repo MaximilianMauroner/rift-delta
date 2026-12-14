@@ -37,7 +37,7 @@ def labels(games):
 
 def score(runtime, games):
     y = np.concatenate([np.full(len(g.frame_idx), g.y) for g in games])
-    p = np.concatenate([runtime.probability(g.x)[1:] for g in games])
+    p = np.concatenate([q[1:] for q in runtime.probability_many([g.x for g in games])])
     return {"log_loss": log_loss(y, p), "ece": ece(y, p), "frames": len(y)}
 
 
@@ -159,7 +159,7 @@ def fit(
     neural = train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device)
     runtime = Runtime(neural, train_trees(train, valid, rng, trees))
     runtime.role_prior = prior
-    z = np.concatenate([runtime.neutral(g.x) for g in cal])
+    z = np.concatenate(runtime.neutral_many([g.x for g in cal], device=device))
     minute = np.concatenate([g.x[:, 0, 0] for g in cal])
     runtime.calibrator = calibrate(z, minute, labels(cal))
     return runtime

@@ -1,5 +1,5 @@
 [workspace]
-members = ["ranking-contracts", "ranking-compute", "ranking-raw-source", "ranking-fetch", "ranking-storage", "ranking-refresh", "platform"]
+members = ["ranking-contracts", "ranking-compute", "ranking-raw-source", "ranking-fetch", "ranking-storage", "ranking-refresh", "platform", "ml-lake", "ml-encode", "ml-choices", "ml-serve"]
 resolver = "3"
 
 [workspace.package]
@@ -15,3 +15,7 @@ sha2 = "0.10"
 flate2 = "1.1"
 ryu-js = "1.0.3"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+arrow = { version = "57", default-features = false }
+parquet = { version = "57", default-features = false, features = ["arrow", "zstd", "snap"] }
+rayon = "1.10"
+anyhow = "1"

@@ -100,7 +100,7 @@ def recommend(model, request, samples=32, seed=18):
         if c not in unavailable and (prior.counts[prior.index[c], role] or c in pool)
     ]
     if locked:
-        candidates = [locked]
+        candidates = [int(picks[own]["championId"])]
     if not candidates:
         raise ValueError("No supported picks")
     if any(c and (c < 1 or c >= len(model.kits)) for c in unavailable):

@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import json
 from pathlib import Path
 
@@ -36,6 +37,24 @@ def calibrate(z, minute, y):
     if not fit.success:
         raise ValueError(fit.message)
     return {"bounds": bounds, "intercept": fit.x[:2].tolist(), "slope": fit.x[2:].tolist()}
+
+
+def length_batches(lengths, max_frames, max_padding=0.25):
+    """Group indices longest first so each padded batch holds at most max_frames rows.
+
+    A batch also closes once padding would exceed max_padding of its real rows.
+    """
+    batch, longest, real = [], 0, 0
+    for i in sorted(range(len(lengths)), key=lambda i: -lengths[i]):
+        longest = longest or lengths[i]
+        padded = longest * (len(batch) + 1)
+        if batch and (padded > max_frames or padded > (1 + max_padding) * (real + lengths[i])):
+            yield batch
+            batch, longest, real = [], lengths[i], 0
+        batch.append(i)
+        real += lengths[i]
+    if batch:
+        yield batch
 
 
 def session(path):
@@ -128,6 +147,84 @@ class Runtime:
             "timeline": p[1:],
         }
 
+    @contextmanager
+    def _device(self, device):
+        """Run a PyTorch network on device for the duration, then restore it to the CPU."""
+        if not isinstance(self.neural, torch.nn.Module):
+            yield "cpu"
+            return
+        device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+        if device == "cpu":
+            yield device
+            return
+        self.neural.to(device)
+        try:
+            yield device
+        finally:
+            self.neural.to("cpu")
+
+    @torch.no_grad()
+    def _padded_logits(self, xs, device):
+        """Logits for each sequence and its side swap. Right padding is invisible to causal attention."""
+        x = np.zeros((len(xs), max(map(len, xs)), *xs[0].shape[1:]), np.float32)
+        for row, a in zip(x, xs):
+            row[: len(a)] = a
+        pair = np.concatenate((x, swap(x)))
+        if isinstance(self.neural, torch.nn.Module):
+            z = self.neural(torch.from_numpy(pair).to(device)).float().cpu().numpy()
+        else:
+            z = self.neural.run(None, {"players": pair})[0]
+        n = len(xs)
+        return [np.stack((z[i, : len(a)], z[n + i, : len(a)])) for i, a in enumerate(xs)]
+
+    def neutral_many(self, xs, max_frames=None, device=None):
+        """Batched `neutral` over ragged sequences; the result order matches `xs`.
+
+        By default CUDA batches hold 16384 padded frames and CPU batches, which are cache bound,
+        1024. Without CUDA a PyTorch network runs batched on the CPU.
+        """
+        out = [None] * len(xs)
+        with self._device(device) as target:
+            max_frames = max_frames or (1024 if target == "cpu" else 16384)
+            for batch in length_batches([len(a) for a in xs], max_frames):
+                group = [xs[i] for i in batch]
+                logits = self._padded_logits(group, target)
+                pairs = [np.stack([a, swap(a)]) for a in group]
+                trees = self.trees.predict(
+                    np.concatenate([tree_features(p) for p in pairs]), raw_score=True, num_threads=1
+                )
+                start = 0
+                for i, a, z in zip(batch, group, logits):
+                    t = trees[start : start + 2 * len(a)].reshape(2, -1)
+                    start += 2 * len(a)
+                    z = z + t
+                    out[i] = (z[0] - z[1]) / 4
+        return out
+
+    def probability_many(self, xs, blue=True, **batching):
+        """Batched `probability`; equal to calling it once per sequence."""
+        cal = self.calibrator
+        result = []
+        for x, neutral in zip(xs, self.neutral_many(xs, **batching), strict=True):
+            side, slope = basis(x[:, 0, 0], cal["bounds"])
+            result.append(
+                expit(
+                    (1 if blue else -1) * (side @ cal["intercept"])
+                    + (slope @ cal["slope"]) * neutral
+                )
+            )
+        return result
+
+    def predict_many(self, xs, **batching):
+        """Batched `predict` over matches given as player tensors."""
+        drafts = [mask_history(x[:1], np.zeros(10)) for x in xs]
+        p = self.probability_many(list(xs) + drafts, **batching)
+        n = len(xs)
+        return [
+            {"champion_only": p[n + i], "with_history": p[i][:1], "timeline": p[i][1:]}
+            for i in range(n)
+        ]
+
     def export(self, directory, example, metadata):
         root = Path(directory)
         root.mkdir(exist_ok=True, parents=True)
@@ -162,7 +259,9 @@ class Runtime:
         self.trees.save_model(str(root / "c2_trees.lgb"))
         (root / "calibrator.json").write_text(json.dumps(self.calibrator))
         (root / "metadata.json").write_text(
-            json.dumps(dict(metadata, fields=FIELDS, role_prior=self.role_prior))
+            json.dumps(
+                dict(metadata, fields=FIELDS, role_prior=self.role_prior), separators=(",", ":")
+            )
         )
         write_manifest(root, "c2_world")
         restored = Runtime.load(root)

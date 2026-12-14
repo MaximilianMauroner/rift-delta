@@ -1,0 +1,386 @@
+"""Fast `read_games` back ends: the Rust encoder, a columnar NumPy reader and a loader
+for pre-materialized `games_x.f32` + `games_index.parquet`.
+
+All three return the same `Game` list as `features._read_games_legacy`. The columnar
+reader reads Parquet row groups straight into NumPy and keeps the float32 arithmetic
+of `_encode_fast` (float64 Python arithmetic rounded once to float32, float32 scaling).
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+
+from rift_ml import native
+from rift_ml.contracts.soloq_schema import CHAMPION_STATS
+from rift_ml.lake.history import RESIDUALS
+
+from . import features as F
+
+FORMAT_VERSION = 1
+MATCH_KEYS = ("match_id", "creation_ms", "end_ms", "patch", "blue_win", "champions")
+_ERRORS = {"ValueError": ValueError, "TypeError": TypeError, "KeyError": KeyError,
+           "IndexError": IndexError}
+
+
+# --- Native encoder -------------------------------------------------------------------
+
+
+def write_native_catalog(data, path):
+    """Dump exactly the catalog arrays `encode` reads for `rift-ml-encode --catalog`."""
+    payload = {
+        "version": 1,
+        "n_fields": len(F.FIELDS),
+        "fields": list(F.FIELDS),
+        "patches": [str(p) for p in data["patches"].tolist()],
+        "champions_ids": [int(c) for c in data["champions_ids"].tolist()],
+        "champions_available": data["champions_raw"].any(-1).tolist(),
+        "items_ids": [int(i) for i in data["items_ids"].tolist()],
+    }
+    Path(path).write_text(json.dumps(payload))
+    return path
+
+
+def _threads():
+    value = os.getenv("RIFT_ML_THREADS")
+    return int(value) if value else min(8, os.cpu_count() or 1)
+
+
+def materialize_games(lake, data, out, threads=None, prior=None, binary=None):
+    """Run `rift-ml-encode` and write `games_x.f32`, `games_index.parquet`, `games_x.json`."""
+    binary = binary or native.binary("ml-encode")
+    if binary is None:
+        raise FileNotFoundError("rift-ml-encode is not built")
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    catalog = write_native_catalog(data, out / "catalog.json")
+    args = [str(binary), "--lake", str(lake), "--catalog", str(catalog), "--out", str(out),
+            "--threads", str(threads or _threads())]
+    if prior is not None:
+        (out / "prior.json").write_text(json.dumps(prior))
+        args += ["--prior", str(out / "prior.json")]
+    result = subprocess.run(args, stderr=subprocess.PIPE, text=True, check=False)
+    if result.returncode:
+        lines = result.stderr.strip().splitlines() or ["RuntimeError: rift-ml-encode failed"]
+        kind, _, message = lines[-1].partition(": ")
+        if kind == "KeyError" and message.startswith("'") and message.endswith("'"):
+            message = message[1:-1]
+        raise _ERRORS.get(kind, RuntimeError)(message)
+    return out
+
+
+def load_games(directory, mmap=True):
+    """`Game` objects over a materialized directory.
+
+    With `mmap=True` each `Game.x` is a copy-on-write `np.memmap` view, so in-place edits
+    such as `assign_roles` never touch the file. Otherwise the tensor is read into RAM.
+    """
+    directory = Path(directory)
+    header = json.loads((directory / "games_x.json").read_text())
+    if header.get("format") != "rift-ml-encode/games_x" or header.get("version") != FORMAT_VERSION:
+        raise ValueError("Unsupported games_x format")
+    n_fields = header["n_fields"]
+    if n_fields != len(F.FIELDS) or header.get("fields") not in (None, list(F.FIELDS)):
+        raise ValueError("games_x fields differ from features.FIELDS")
+    shape = (header["n_rows"], header["players"], n_fields)
+    path = directory / "games_x.f32"
+    if mmap and header["n_rows"]:
+        x = np.memmap(path, dtype="<f4", mode="c", shape=shape)
+    else:
+        x = np.fromfile(path, dtype="<f4").reshape(shape)
+    index = pq.read_table(directory / "games_index.parquet")
+    matches = index.select(list(MATCH_KEYS)).to_pylist()
+    frame_idx = index["frame_idx"].to_pylist()
+    offsets = index["row_offset"].to_numpy()
+    rows = index["n_rows"].to_numpy()
+    return [
+        F.Game(m, f, x[o : o + n]) for m, f, o, n in zip(matches, frame_idx, offsets, rows)
+    ]
+
+
+def read_games_native(lake, data, binary=None, threads=None):
+    """`read_games` via `rift-ml-encode`; the tensor stays memory-mapped from an unlinked file."""
+    parent = os.getenv("RIFT_ML_ENCODE_TMP")
+    directory = Path(tempfile.mkdtemp(prefix="rift-ml-encode-", dir=parent))
+    try:
+        materialize_games(lake, data, directory, threads=threads, binary=binary)
+        return load_games(directory, mmap=True)
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+# --- Columnar Python reader -----------------------------------------------------------
+
+
+def _combine(column):
+    return column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
+
+
+def _values(arr, shape, nullable):
+    """Flatten nested fixed-size lists into float64 `shape`; nulls become NaN.
+
+    A null list (or a null element when `nullable` is False) raises TypeError like the
+    Python arithmetic in `_encode_fast` would.
+    """
+    arr = _combine(arr)
+    for width in shape[1:]:
+        if arr.null_count:
+            raise TypeError("'NoneType' object is not iterable")
+        if not pa.types.is_fixed_size_list(arr.type):
+            lengths = pc.list_value_length(arr).to_numpy(zero_copy_only=False)
+            if len(lengths) and (lengths != width).any():
+                raise ValueError("setting an array element with a sequence")
+        arr = arr.flatten()
+    if arr.null_count and not nullable:
+        raise TypeError("unsupported operand type(s) for /: 'NoneType' and 'int'")
+    out = pc.cast(arr, pa.float64()).to_numpy(zero_copy_only=False)
+    return out.reshape(shape)
+
+
+def _frame_block(table, p_items, data):
+    """Frame-dependent columns of `x[t]` for every row of `table` -> float32 (B, 10, F)."""
+    n = table.num_rows
+    a = np.zeros((n, 10, len(F.FIELDS)), np.float32)
+    ts = _combine(table["timestamp_ms"])
+    if ts.null_count:
+        raise TypeError("unsupported operand type(s) for /: 'NoneType' and 'int'")
+    a[:, :, 0] = (ts.to_numpy() / 60000).astype(np.float32)[:, None]
+    a[:, :, 1] = 1
+    items_arr = _combine(table["items"])
+    raw = _values(items_arr, (n, 10, 6), nullable=False).astype(np.int64)
+    items = data["items_ids"]
+    i = np.searchsorted(items, raw).clip(max=len(items) - 1)
+    a[:, :, 3:9] = np.where((items[i] == raw) & (raw != 0), p_items[:, None, None] + i, 0)
+
+    values = np.empty((n, len(F.NON_STAT_PLAYER) + len(CHAMPION_STATS), 10), np.float64)
+    for k, name in enumerate(F.NON_STAT_PLAYER):
+        values[:, k] = _values(table[name], (n, 10), nullable=True)
+    stats = _combine(table["champion_stats"])
+    if stats.null_count:
+        raise TypeError("'NoneType' object is not iterable")
+    structs = stats.flatten()
+    names = [structs.type.field(j).name for j in range(structs.type.num_fields)]
+    fields = dict(zip(names, structs.flatten()))
+    base = len(F.NON_STAT_PLAYER)
+    for k, name in enumerate(CHAMPION_STATS):
+        if name in fields:
+            v = pc.cast(fields[name], pa.float64()).to_numpy(zero_copy_only=False)
+            values[:, base + k] = np.nan_to_num(v, nan=0.0).reshape(n, 10)
+        else:
+            values[:, base + k] = 0
+    v32 = np.nan_to_num(values.astype(np.float32))
+    a[:, :, F.IDX_TOTAL_GOLD : F.IDX_TURRET0] = v32.transpose(0, 2, 1) * F.INV_SCALE
+
+    team = np.empty((n, 2, F.HISTORY - F.IDX_TURRET0), np.float64)
+    team[:, :, 0:3] = _values(table["turrets_remaining"], (n, 2, 3), nullable=True)
+    team[:, :, 3:6] = _values(table["inhibitor_respawn_s"], (n, 2, 3), nullable=False) / 300
+    for k, name in enumerate(F.OBJECTIVE_COUNT_KEYS):
+        team[:, :, 6 + k] = _values(table[name], (n, 2), nullable=True)
+    j = 6 + len(F.OBJECTIVE_COUNT_KEYS)
+    team[:, :, j] = _values(table["baron_buff_s"], (n, 2), nullable=False) / 180
+    team[:, :, j + 1] = _values(table["elder_buff_s"], (n, 2), nullable=False) / 150
+    team32 = team.astype(np.float32)
+    a[:, :5, F.IDX_TURRET0 : F.HISTORY] = team32[:, 0, None]
+    a[:, 5:, F.IDX_TURRET0 : F.HISTORY] = team32[:, 1, None]
+    return a
+
+
+def _int_column(table, name):
+    col = _combine(table[name])
+    out = pc.cast(col, pa.float64()).to_numpy(zero_copy_only=False)
+    return out, np.asarray(col.is_null().to_numpy(zero_copy_only=False), bool)
+
+
+def _history_arrays(lake, match_index, creation):
+    """Vectorized `history_vector` for every history row.
+
+    Returns `(match, slot, vectors, error)`: `error` holds 0, or the exception class a
+    Python `history_vector` call (or slot assignment) would raise for that row.
+    """
+    table = pq.read_table(lake / "history.parquet")
+    n = table.num_rows
+    mid = _combine(table["match_id"])
+    match = pc.index_in(mid, value_set=match_index).to_numpy(zero_copy_only=False)
+    match = np.where(np.isnan(match.astype(np.float64)), -1, match).astype(np.int64)
+    start = np.where(match >= 0, creation[np.maximum(match, 0)], 0).astype(np.float64)
+
+    col = {k: _int_column(table, k) for k in (
+        "player_slot", "games", "wins", "champ_games", "champ_wins", "recent_games",
+        "recent_wins", "session_games", "last_end_ms", "rank_as_of_ms")}
+    flt = {k: _int_column(table, k) for k in (
+        "skill", "skill_var", "pregame_rank_mmr", *(r + "_residual" for r in RESIDUALS))}
+    observed = _combine(table["pregame_rank_observed"])
+    ranked_null = np.asarray(observed.is_null().to_numpy(zero_copy_only=False), bool)
+    ranked = pc.fill_null(observed, False).to_numpy(zero_copy_only=False).astype(bool)
+    roles_arr = _combine(table["role_counts"])
+    roles_null = np.asarray(roles_arr.is_null().to_numpy(zero_copy_only=False), bool)
+    if pa.types.is_fixed_size_list(roles_arr.type):
+        flat = roles_arr.flatten()
+        role_vals = pc.cast(flat, pa.float64()).to_numpy(zero_copy_only=False)
+        role_vals = role_vals.reshape(n, 5)
+        role_bad = roles_null | np.isnan(role_vals).any(1)
+    else:
+        rows = roles_arr.to_pylist()
+        role_bad = np.array([r is None or len(r) != 5 or None in r for r in rows], bool)
+        role_vals = np.array([r if not b else [0] * 5 for r, b in zip(rows, role_bad)], np.float64)
+
+    games, games_null = col["games"]
+    g = np.nan_to_num(games)
+    games_truthy = ~games_null & (g != 0)
+    last_end, last_null = col["last_end_ms"]
+    as_of, as_of_null = col["rank_as_of_ms"]
+    error = np.zeros(n, object)
+    error[:] = None
+    other_null = games_null | role_bad | np.logical_or.reduce(
+        [col[k][1] for k in ("wins", "champ_games", "champ_wins", "recent_games",
+                             "recent_wins", "session_games")])
+    mmr, mmr_null = flt["pregame_rank_mmr"]
+    other_null |= ranked & mmr_null
+    slot, slot_null = col["player_slot"]
+    slot = np.nan_to_num(slot).astype(np.int64)
+    bad_slot = slot_null | (slot < -10) | (slot > 9)
+    # Precedence of the Python expression: future check, then list construction, then slot.
+    with np.errstate(invalid="ignore"):
+        stages = [
+            (games_truthy & last_null, TypeError),
+            (games_truthy & ~last_null & ~(last_end < start), ValueError),
+            (ranked & as_of_null, TypeError),
+            (ranked & ~as_of_null & ~(as_of < start), ValueError),
+            (other_null, TypeError),
+            (bad_slot, IndexError),
+        ]
+    for mask, kind in reversed(stages):
+        error[mask] = kind
+
+    def num(k):
+        return np.nan_to_num(col[k][0])
+
+    v = np.zeros((n, len(F.FIELDS) - F.HISTORY))
+    with np.errstate(all="ignore"):
+        v[:, 0] = g != 0
+        v[:, 1] = np.log1p(g)
+        v[:, 2] = (num("wins") + 5) / (g + 10)
+        cg = num("champ_games")
+        v[:, 3] = np.log1p(cg)
+        v[:, 4] = (num("champ_wins") + 5) / (10 + cg)
+        v[:, 5:10] = role_vals / np.maximum(1, g)[:, None]
+        rg = num("recent_games")
+        v[:, 10] = rg / 20
+        v[:, 11] = (num("recent_wins") + 5) / (10 + rg)
+        v[:, 12] = num("session_games") / 10
+        v[:, 13] = flt["skill"][0]
+        v[:, 14] = np.where(g != 0, flt["skill_var"][0], 0)
+        for k, r in enumerate(RESIDUALS):
+            v[:, 15 + k] = flt[r + "_residual"][0]
+        v[:, 20] = np.where(ranked_null, np.nan, ranked)
+        v[:, 21] = np.where(ranked, mmr / 3000, 0)
+    return match, np.where(slot < 0, slot + 10, slot), v.astype(np.float32), error
+
+
+_KEY_COLUMNS = ("match_id", "frame_idx", "is_terminal_partial")
+
+
+def read_games_columnar(lake, data):
+    """Columnar NumPy `read_games` (no per-frame Python rows)."""
+    lake = Path(lake)
+    matches = pq.read_table(lake / "matches.parquet", columns=list(MATCH_KEYS)).to_pylist()
+    by_id = {m["match_id"]: m for m in matches}
+    ids = list(by_id)
+    match_index = pa.array(ids, pa.string())
+    match_rows = [by_id[i] for i in ids]
+    creation = np.array([m["creation_ms"] for m in match_rows], np.int64)
+    patch_map = {p: i for i, p in enumerate(data["patches"].tolist())}
+    champ_map = {int(c): i for i, c in enumerate(data["champions_ids"].tolist())}
+    champ_avail = data["champions_raw"].any(-1)
+    n_champs = len(data["champions_ids"])
+    n_items = len(data["items_ids"])
+    patch_of = np.array([patch_map.get(m["patch"], -1) for m in match_rows], np.int64)
+
+    h_match, h_slot, h_vec, h_err = _history_arrays(lake, match_index, creation)
+    h_order = np.argsort(h_match, kind="stable")
+    h_sorted = h_match[h_order]
+    h_start = np.searchsorted(h_sorted, np.arange(len(ids)), "left")
+    h_end = np.searchsorted(h_sorted, np.arange(len(ids)), "right")
+    popped = np.zeros(len(ids), bool)
+
+    games = []
+
+    def finish(m, blocks, fidx):
+        match = match_rows[m]
+        p = patch_of[m]
+        if p < 0:
+            raise KeyError(match["patch"])
+        x = np.empty((1 + sum(len(b) for b in blocks), 10, len(F.FIELDS)), np.float32)
+        x[0] = 0
+        np.concatenate(blocks, out=x[1:])
+        for s, c in enumerate(match["champions"]):
+            i = champ_map.get(c)
+            if i is None or not champ_avail[p, i]:
+                raise ValueError("Champion absent on patch")
+            x[:, s, 2] = p * n_champs + i
+        if not popped[m]:
+            popped[m] = True
+            for r in h_order[h_start[m] : h_end[m]]:
+                if h_err[r] is not None:
+                    raise h_err[r]("Future history" if h_err[r] is ValueError else "history row")
+                x[:, h_slot[r], F.HISTORY :] = h_vec[r]
+        game = F.Game(match, fidx, x)
+        F.assign_roles(game, {})
+        games.append(game)
+
+    pf = pq.ParquetFile(lake / "frames.parquet")
+    names = set(pf.schema_arrow.names)
+    columns = [
+        *(c for c in _KEY_COLUMNS if c in names), "timestamp_ms", "items", *F.NON_STAT_PLAYER,
+        "champion_stats", "turrets_remaining", "inhibitor_respawn_s", *F.OBJECTIVE_COUNT_KEYS,
+        "baron_buff_s", "elder_buff_s",
+    ]
+    open_game = None  # (match index, [blocks], [frame_idx], last frame_idx)
+    for rg in range(pf.metadata.num_row_groups):
+        table = pf.read_row_group(rg, columns=columns)
+        if "is_terminal_partial" in names:
+            partial = pc.fill_null(_combine(table["is_terminal_partial"]), False)
+            table = table.filter(pc.invert(partial))
+        if not table.num_rows:
+            continue
+        mids = _combine(table["match_id"])
+        m = pc.index_in(mids, value_set=match_index)
+        if m.null_count:
+            missing = pc.filter(mids, m.is_null())[0].as_py()
+            # Earlier frames still form games before Python reaches the missing id.
+            raise KeyError(missing)
+        m = m.to_numpy().astype(np.int64)
+        fidx_col = _combine(table["frame_idx"])
+        if fidx_col.null_count:
+            raise TypeError("'<=' not supported between instances of 'NoneType' and 'int'")
+        fidx = fidx_col.to_numpy().astype(np.int64)
+        block = _frame_block(table, np.maximum(patch_of[m], 0) * n_items, data)
+        cuts = np.flatnonzero(m[1:] != m[:-1]) + 1
+        starts = np.concatenate(([0], cuts))
+        ends = np.concatenate((cuts, [len(m)]))
+        for s, e in zip(starts, ends):
+            run = fidx[s:e]
+            if (np.diff(run) <= 0).any():
+                raise ValueError("Unordered frames")
+            if open_game is not None and open_game[0] == m[s]:
+                if run[0] <= open_game[3]:
+                    raise ValueError("Unordered frames")
+                open_game[1].append(block[s:e])
+                open_game[2].extend(run.tolist())
+                open_game[3] = run[-1]
+                continue
+            if open_game is not None:
+                finish(*open_game[:3])
+            open_game = [m[s], [block[s:e]], run.tolist(), run[-1]]
+    if open_game is not None:
+        finish(*open_game[:3])
+    if len({g.match["match_id"] for g in games}) != len(games):
+        raise ValueError("Expected contiguous matches")
+    return sorted(games, key=lambda g: g.match["creation_ms"])

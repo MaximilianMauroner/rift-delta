@@ -8,7 +8,7 @@ import torch
 from . import entities
 from .contracts.manifest import verify_manifest
 from .contracts.metrics import ece, log_loss
-from .world_model.features import assign_roles, read_games
+from .world_model.features import assign_roles, read_games, role_prior_champions
 from .world_model.products import oof_predict
 from .world_model.train import fit, split
 
@@ -21,7 +21,7 @@ def evaluate_world(runtime, games):
         times.append(1000 * (perf_counter() - start))
     report = {
         "p95Ms": float(np.percentile(times, 95)),
-        "rolePriorChampions": len(runtime.role_prior),
+        "rolePriorChampions": role_prior_champions(runtime.role_prior),
     }
     for key in predictions[0]:
         p = np.concatenate([r[key] for r in predictions])

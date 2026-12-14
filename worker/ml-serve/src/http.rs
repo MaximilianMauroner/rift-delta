@@ -1,0 +1,229 @@
+//! HTTP layer: FastAPI's body parsing, error rendering and routing for `create_app`.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use serde_json::{Value, json};
+
+use tokio::sync::Semaphore;
+
+use crate::app::App;
+use crate::error::{ApiError, ApiResult};
+use crate::{py, pyjson};
+
+fn render(result: ApiResult<Value>) -> Response {
+    let result = result.and_then(|v| py::check_finite(&v).map(|_| v));
+    match result {
+        Ok(value) => json_response(StatusCode::OK, &value),
+        Err(error) => {
+            if let ApiError::Internal(message) = &error {
+                eprintln!("rift-ml-serve: internal error: {message}");
+            }
+            let status =
+                StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            match error.body() {
+                Some(body) => json_response(status, &body),
+                None => (
+                    status,
+                    [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+                    "Internal Server Error",
+                )
+                    .into_response(),
+            }
+        }
+    }
+}
+
+fn json_response(status: StatusCode, value: &Value) -> Response {
+    let body = serde_json::to_vec(value).unwrap_or_default();
+    (status, [(header::CONTENT_TYPE, "application/json")], body).into_response()
+}
+
+fn is_json(headers: &HeaderMap) -> bool {
+    let Some(ct) = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let main = ct
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let Some((kind, subtype)) = main.split_once('/') else {
+        return false;
+    };
+    kind == "application" && (subtype == "json" || subtype.ends_with("+json"))
+}
+
+/// `body: dict` as FastAPI parses it.
+pub fn parse_body(headers: &HeaderMap, bytes: &[u8]) -> ApiResult<Value> {
+    if bytes.is_empty() {
+        return Err(ApiError::Validation(
+            json!([{"type": "missing", "loc": ["body"], "msg": "Field required", "input": null}]),
+        ));
+    }
+    let value = if is_json(headers) {
+        let text = std::str::from_utf8(bytes).map_err(|_| bad_body())?;
+        pyjson::loads(text).map_err(|(pos, msg)| {
+            ApiError::Validation(json!([{"type": "json_invalid", "loc": ["body", pos], "msg": "JSON decode error", "input": {}, "ctx": {"error": msg}}]))
+        })?
+    } else {
+        Value::String(String::from_utf8_lossy(bytes).into_owned())
+    };
+    if !value.is_object() {
+        return Err(ApiError::Validation(
+            json!([{"type": "dict_type", "loc": ["body"], "msg": "Input should be a valid dictionary", "input": value}]),
+        ));
+    }
+    Ok(value)
+}
+
+fn bad_body() -> ApiError {
+    ApiError::Validation(Value::String("There was an error parsing the body".into()))
+}
+
+type Handler = fn(&App, &Value) -> ApiResult<Value>;
+
+/// Default for `RIFT_ML_MAX_CONCURRENCY`: inference calls running at once.
+pub const DEFAULT_CONCURRENCY: usize = 4;
+
+/// Router state: the app plus a bound on concurrent blocking inference calls, so a burst
+/// queues instead of thrashing CPU and memory with unbounded blocking threads.
+#[derive(Clone)]
+pub struct Shared {
+    pub app: Arc<App>,
+    pub permits: Arc<Semaphore>,
+}
+
+/// `RIFT_ML_MAX_CONCURRENCY`, clamped to at least one.
+pub fn concurrency_from_env() -> usize {
+    parse_concurrency(std::env::var("RIFT_ML_MAX_CONCURRENCY").ok().as_deref())
+}
+
+pub fn parse_concurrency(value: Option<&str>) -> usize {
+    value
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(DEFAULT_CONCURRENCY)
+        .max(1)
+}
+
+async fn dispatch(state: Shared, headers: HeaderMap, bytes: Bytes, handler: Handler) -> Response {
+    let Ok(_permit) = state.permits.clone().acquire_owned().await else {
+        return render(Err(ApiError::Internal("inference limiter closed".into())));
+    };
+    let app = state.app;
+    let result = tokio::task::spawn_blocking(move || {
+        let body = match parse_body(&headers, &bytes) {
+            Ok(body) => body,
+            Err(ApiError::Validation(Value::String(message))) => {
+                return Err(ApiError::Validation(Value::String(message)));
+            }
+            Err(e) => return Err(e),
+        };
+        handler(&app, &body)
+    })
+    .await
+    .unwrap_or_else(|e| Err(ApiError::Internal(format!("handler panicked: {e}"))));
+    if let Err(ApiError::Validation(Value::String(message))) = &result {
+        return (
+            StatusCode::BAD_REQUEST,
+            [(header::CONTENT_TYPE, "application/json")],
+            json!({"detail": message}).to_string(),
+        )
+            .into_response();
+    }
+    render(result)
+}
+
+macro_rules! route {
+    ($name:ident, $handler:path) => {
+        async fn $name(State(state): State<Shared>, headers: HeaderMap, bytes: Bytes) -> Response {
+            dispatch(state, headers, bytes, $handler).await
+        }
+    };
+}
+
+route!(draft_route, crate::routes::draft);
+route!(builds_route, crate::routes::builds);
+route!(grade_route, crate::routes::grade);
+route!(analyze_route, crate::routes::analyze);
+route!(match_route, crate::routes::review);
+
+async fn health_route(State(state): State<Shared>) -> Response {
+    let app = state.app;
+    let result = tokio::task::spawn_blocking(move || Ok(app.health()))
+        .await
+        .unwrap_or_else(|e| Err(ApiError::Internal(e.to_string())));
+    render(result)
+}
+
+/// `200` only when every required slot and catalog patch is loaded and verified, else `503`.
+async fn ready_route(State(state): State<Shared>) -> Response {
+    let app = state.app;
+    match tokio::task::spawn_blocking(move || app.ready()).await {
+        Ok((true, body)) => json_response(StatusCode::OK, &body),
+        Ok((false, body)) => json_response(StatusCode::SERVICE_UNAVAILABLE, &body),
+        Err(e) => render(Err(ApiError::Internal(e.to_string()))),
+    }
+}
+
+async fn not_found() -> Response {
+    json_response(StatusCode::NOT_FOUND, &json!({"detail": "Not Found"}))
+}
+
+async fn method_not_allowed() -> Response {
+    json_response(
+        StatusCode::METHOD_NOT_ALLOWED,
+        &json!({"detail": "Method Not Allowed"}),
+    )
+}
+
+pub fn router(app: Arc<App>) -> Router {
+    router_with_limit(app, concurrency_from_env())
+}
+
+pub fn router_with_limit(app: Arc<App>, limit: usize) -> Router {
+    let state = Shared {
+        app,
+        permits: Arc::new(Semaphore::new(limit.max(1))),
+    };
+    Router::new()
+        .route(
+            "/api/models/health",
+            get(health_route).fallback(method_not_allowed),
+        )
+        .route(
+            "/api/models/ready",
+            get(ready_route).fallback(method_not_allowed),
+        )
+        .route(
+            "/api/coach/draft/recommend",
+            post(draft_route).fallback(method_not_allowed),
+        )
+        .route(
+            "/api/coach/builds/evaluate",
+            post(builds_route).fallback(method_not_allowed),
+        )
+        .route(
+            "/api/coach/review/match",
+            post(match_route).fallback(method_not_allowed),
+        )
+        .route(
+            "/api/coach/profile/analyze",
+            post(analyze_route).fallback(method_not_allowed),
+        )
+        .route(
+            "/api/pro/draft/grade",
+            post(grade_route).fallback(method_not_allowed),
+        )
+        .fallback(not_found)
+        .with_state(state)
+}

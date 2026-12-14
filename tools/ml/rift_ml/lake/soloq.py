@@ -4,6 +4,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 import gzip
 import os
+import subprocess
 from collections import defaultdict
 from contextlib import ExitStack
 from pathlib import Path
@@ -16,6 +17,7 @@ from rift_ml.contracts.soloq_schema import ROLES, SCHEMAS
 from rift_ml.lake.ddragon import resolve_ddragon_patch_dir, rune_page
 from rift_ml.lake.history import HistoryStream, causal_ranks
 from rift_ml.lake.timeline import replay
+from rift_ml.native import binary
 
 SOURCES = (
     "derived/soloq/mirror/*/matches",
@@ -163,7 +165,22 @@ def _parse_one(path):
     return match, players, local, snapshots, events
 
 
+def _build_native(path, data_dir, out_dir, limit, workers):
+    """Run worker/ml-lake, which writes the same four tables."""
+    args = [str(path), "--data-dir", str(data_dir), "--out-dir", str(out_dir)]
+    if limit:
+        args += ["--limit", str(limit)]
+    if workers:
+        args += ["--workers", str(workers)]
+    stdout = subprocess.run(args, check=True, stdout=subprocess.PIPE).stdout
+    counts = orjson.loads(stdout.strip().splitlines()[-1])
+    return {k: counts[k] for k in SCHEMAS}
+
+
 def build(data_dir, out_dir, limit=None, workers=None):
+    native = binary("ml-lake")
+    if native is not None:
+        return _build_native(native, data_dir, out_dir, limit, workers)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = index(data_dir, limit, workers=workers)
     ranks = defaultdict(list)

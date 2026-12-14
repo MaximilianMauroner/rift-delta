@@ -1,0 +1,314 @@
+//! `create_app` state: verified slots, remount checks, retained review data and caches.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Map, Value, json};
+
+use crate::catalog::{Catalog, Kit};
+use crate::error::{ApiError, ApiResult};
+use crate::lake::MatchIndex;
+use crate::manifest::{self, MODEL_SLOTS};
+use crate::onnx::Onnx;
+use crate::{choices, draft, entities, pro, ratings, world};
+
+pub enum Model {
+    Entities(Arc<entities::Entities>),
+    World(Arc<world::Runtime>),
+    Choices(Arc<choices::ChoiceModel>),
+    ChoicesOnnx(Arc<Onnx>),
+    Draft(Arc<draft::Value>),
+    Ratings(Arc<ratings::Ratings>),
+    ProState(Arc<pro::StateSnapshot>),
+    ProRapm(Arc<pro::Players>),
+    ProDraft(Arc<pro::Draft>),
+    ProStyle(Arc<pro::Style>),
+}
+
+struct Slot {
+    model: Model,
+    manifest: Value,
+    stamp: Mutex<BTreeMap<String, i128>>,
+}
+
+pub struct Config {
+    pub root: PathBuf,
+    pub lake: PathBuf,
+    pub ddragon: PathBuf,
+    pub catalog: PathBuf,
+}
+
+impl Config {
+    /// `RIFT_MODELS`, `RIFT_LAKE`, `RIFT_DDRAGON` with the Python defaults, plus `RIFT_KIT_CATALOG`.
+    pub fn from_env() -> Self {
+        let var = |k: &str, d: &str| {
+            PathBuf::from(
+                std::env::var(k)
+                    .ok()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or_else(|| d.into()),
+            )
+        };
+        let ddragon = var("RIFT_DDRAGON", "data/raw/ddragon");
+        Config {
+            root: var("RIFT_MODELS", ".agents/artifacts/models"),
+            lake: var("RIFT_LAKE", ".agents/artifacts/ml-lake"),
+            catalog: var("RIFT_KIT_CATALOG", ".agents/artifacts/rust-ml/kit-catalog"),
+            ddragon,
+        }
+    }
+}
+
+/// Slots a route requires (`require(slot)` in `serve/app.py`): every model slot.
+pub const READY_SLOTS: [&str; 9] = MODEL_SLOTS;
+
+pub struct App {
+    pub root: PathBuf,
+    pub lake: PathBuf,
+    pub ddragon: PathBuf,
+    pub catalog: Catalog,
+    slots: HashMap<&'static str, Slot>,
+    pub replays: Map<String, Value>,
+    pub probabilities: HashMap<String, f64>,
+    index: Mutex<Option<Arc<MatchIndex>>>,
+    pub base_cache: Mutex<crate::lru::Lru<String, Arc<crate::review::Base>>>,
+    pub products_cache: Mutex<crate::lru::Lru<String, Arc<Map<String, Value>>>>,
+}
+
+fn load_slot(path: &Path, slot: &str, files: &Map<String, Value>) -> Result<Model> {
+    Ok(match slot {
+        "c1_entities" => Model::Entities(Arc::new(entities::Entities::load(path)?)),
+        "c2_world" => Model::World(Arc::new(world::Runtime::load(path)?)),
+        "c3_choices" if files.contains_key("cells.json") => {
+            Model::Choices(Arc::new(choices::ChoiceModel::load(path)?))
+        }
+        "p1_state_space" => Model::ProState(Arc::new(pro::StateSnapshot::load(path)?)),
+        "p2_rapm" => Model::ProRapm(Arc::new(pro::Players::load(path)?)),
+        "p3_pro_draft" => Model::ProDraft(Arc::new(pro::Draft::load(path)?)),
+        "p4_style" => Model::ProStyle(Arc::new(pro::Style::load(path)?)),
+        "c4_draft" => Model::Draft(Arc::new(draft::Value::load(path)?)),
+        "c5_ratings" => Model::Ratings(Arc::new(ratings::Ratings::load(path)?)),
+        _ => {
+            let graphs: Vec<&String> = files.keys().filter(|n| n.ends_with(".onnx")).collect();
+            if graphs.len() != 1 {
+                bail!("Expected one ONNX graph");
+            }
+            Model::ChoicesOnnx(Arc::new(Onnx::load(&path.join(graphs[0]))?))
+        }
+    })
+}
+
+impl App {
+    pub fn new(config: Config) -> Self {
+        let Config {
+            root,
+            lake,
+            ddragon,
+            catalog,
+        } = config;
+        let mut slots: HashMap<&'static str, Slot> = HashMap::new();
+        let mut replays = Map::new();
+        for slot in MODEL_SLOTS {
+            let dir = root.join(slot);
+            if !dir.join("manifest.json").is_file() {
+                continue;
+            }
+            let attempt = (|| -> Result<(Model, Value, Option<Map<String, Value>>)> {
+                let manifest = manifest::verify(&dir, Some(slot))?;
+                let files = manifest["sha256"].as_object().cloned().unwrap_or_default();
+                let model = load_slot(&dir, slot, &files)?;
+                if slot == "c2_world" {
+                    let entities = match &model {
+                        Model::World(runtime) => runtime.entities.clone(),
+                        _ => Value::Null,
+                    };
+                    let mounted = slots
+                        .get("c1_entities")
+                        .map(|s| s.manifest.clone())
+                        .unwrap_or(Value::Null);
+                    if !crate::py::eq(&entities, &mounted) {
+                        bail!("Mismatched C1 and C2 checkpoints");
+                    }
+                }
+                let mut loaded_replays = None;
+                let replay_path = dir.join("replays.json");
+                if slot == "c5_ratings" && replay_path.exists() {
+                    let data: Value = serde_json::from_slice(&std::fs::read(&replay_path)?)
+                        .context("replays.json")?;
+                    match data {
+                        Value::Object(map) => loaded_replays = Some(map),
+                        _ => bail!("Invalid replay data"),
+                    }
+                }
+                Ok((model, manifest, loaded_replays))
+            })();
+            match attempt {
+                Ok((model, manifest, loaded)) => {
+                    if let Some(map) = loaded {
+                        replays = map;
+                    }
+                    let stamp = manifest::signature(&dir).unwrap_or_default();
+                    slots.insert(
+                        slot,
+                        Slot {
+                            model,
+                            manifest,
+                            stamp: Mutex::new(stamp),
+                        },
+                    );
+                }
+                Err(error) => eprintln!("rift-ml-serve: Cannot load {slot}: {error:#}"),
+            }
+        }
+        let probabilities = match lake.parent() {
+            Some(parent) if parent.join("oof_c2.parquet").is_file() => {
+                crate::lake::read_probabilities(&parent.join("oof_c2.parquet")).unwrap_or_else(
+                    |e| {
+                        eprintln!("rift-ml-serve: cannot read oof_c2.parquet: {e:#}");
+                        HashMap::new()
+                    },
+                )
+            }
+            _ => HashMap::new(),
+        };
+        let app = App {
+            root,
+            lake,
+            ddragon,
+            catalog: Catalog::new(catalog),
+            slots,
+            replays,
+            probabilities,
+            index: Mutex::new(None),
+            base_cache: Mutex::new(crate::lru::Lru::new(32)),
+            products_cache: Mutex::new(crate::lru::Lru::new(64)),
+        };
+        if app.slots.contains_key("c5_ratings") {
+            match MatchIndex::build(&app.lake) {
+                Ok(index) => {
+                    let patches = index.patches().to_vec();
+                    *app.index.lock().unwrap() = Some(Arc::new(index));
+                    for patch in patches {
+                        if app.catalog.kit(Some(&Value::String(patch))).is_err() {
+                            eprintln!("rift-ml-serve: Retained review data incomplete");
+                            break;
+                        }
+                    }
+                }
+                Err(_) => eprintln!("rift-ml-serve: Retained review data incomplete"),
+            }
+        }
+        app
+    }
+
+    /// `mounted(slot)`: re-verify the manifest whenever the directory signature changes.
+    pub fn mounted(&self, slot: &str) -> bool {
+        let Some(entry) = self.slots.get(slot) else {
+            return false;
+        };
+        let dir = self.root.join(slot);
+        let Ok(current) = manifest::signature(&dir) else {
+            return false;
+        };
+        let mut stamp = entry.stamp.lock().unwrap();
+        if current != *stamp {
+            match manifest::verify(&dir, Some(slot)) {
+                Ok(data) if crate::py::eq(&data, &entry.manifest) => *stamp = current,
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    fn require(&self, slot: &str) -> ApiResult<&Model> {
+        if !self.mounted(slot) {
+            return Err(ApiError::Untrained(slot.into()));
+        }
+        Ok(&self.slots[slot].model)
+    }
+
+    pub fn loaded(&self, slot: &str) -> Option<&Model> {
+        self.slots.get(slot).map(|s| &s.model)
+    }
+
+    pub fn entities(&self) -> ApiResult<Arc<entities::Entities>> {
+        match self.require("c1_entities")? {
+            Model::Entities(m) => Ok(m.clone()),
+            _ => Err(ApiError::Internal("slot type".into())),
+        }
+    }
+
+    pub fn world(&self) -> ApiResult<Arc<world::Runtime>> {
+        match self.require("c2_world")? {
+            Model::World(m) => Ok(m.clone()),
+            _ => Err(ApiError::Internal("slot type".into())),
+        }
+    }
+
+    pub fn require_model(&self, slot: &str) -> ApiResult<&Model> {
+        self.require(slot)
+    }
+
+    pub fn health(&self) -> Value {
+        let mut slots = Map::new();
+        for slot in MODEL_SLOTS {
+            let ready = self.mounted(slot);
+            let sha = if ready {
+                self.slots[slot].manifest["sha256"].clone()
+            } else {
+                json!({})
+            };
+            slots.insert(slot.into(), json!({"checkpoint": ready, "sha256": sha}));
+        }
+        json!({"slots": slots})
+    }
+
+    /// Readiness: every slot a route requires is mounted and verified, and every catalog patch
+    /// loads. Unlike `health`, this fails closed so a load balancer never routes to a partial
+    /// server.
+    pub fn ready(&self) -> (bool, Value) {
+        let missing: Vec<&str> = READY_SLOTS
+            .iter()
+            .copied()
+            .filter(|slot| !self.mounted(slot))
+            .collect();
+        let catalog = self.catalog.patches().and_then(|patches| {
+            if patches.is_empty() {
+                return Err(ApiError::DataUnavailable("empty catalog".into()));
+            }
+            for patch in &patches {
+                self.catalog.kit(Some(&Value::String(patch.clone())))?;
+            }
+            Ok(patches)
+        });
+        let ok = missing.is_empty() && catalog.is_ok();
+        let body = json!({
+            "ready": ok,
+            "missingSlots": missing,
+            "catalogPatches": catalog.as_ref().map(|p| json!(p)).unwrap_or(json!([])),
+            "catalogReady": catalog.is_ok(),
+        });
+        (ok, body)
+    }
+
+    /// `catalog(patch)`.
+    pub fn kit(&self, patch: Option<&Value>) -> ApiResult<Arc<Kit>> {
+        self.catalog.kit(patch)
+    }
+
+    pub fn match_index(&self) -> ApiResult<Arc<MatchIndex>> {
+        let mut guard = self.index.lock().unwrap();
+        if let Some(index) = guard.as_ref() {
+            return Ok(index.clone());
+        }
+        // Without an index Python reads the lake on every request; a missing file is data_unavailable.
+        let index = Arc::new(
+            MatchIndex::build(&self.lake)
+                .map_err(|e| ApiError::DataUnavailable(format!("{e:#}")))?,
+        );
+        *guard = Some(index.clone());
+        Ok(index)
+    }
+}

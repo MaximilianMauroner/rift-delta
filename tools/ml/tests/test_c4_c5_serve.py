@@ -106,6 +106,25 @@ def test_rollouts(smoke):
     assert all(r["championId"] != 103 for r in result["ranking"])
 
 
+def test_locked_pick_simulates_locked_champion(smoke, monkeypatch):
+    # A locked pick once evaluated as `True`, so every simulated board held champion 1.
+    _, model, _ = smoke
+    req = board()
+    req["blue"][0] = dict(championId=98)
+    boards = []
+    predict = model.predict
+
+    def spy(state):
+        boards.append(np.asarray(state).copy())
+        return predict(state)
+
+    monkeypatch.setattr(model, "predict", spy)
+    result = recommend(model, req, samples=8)
+    assert result["ranking"] == [] and result["swap"] is None
+    seen = np.concatenate([b.reshape(-1, 10) for b in boards])
+    assert len(seen) and (seen[:, ROLES.index("TOP")] == 98).all()
+
+
 @pytest.fixture(scope="module")
 def ratings(smoke):
     rows, _, _ = smoke

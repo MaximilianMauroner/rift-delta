@@ -13,7 +13,9 @@ from .features import INDEX, PLAYER, ROLE_COLUMNS, SCALE, assign_roles, read_gam
 from .train import fit, split
 
 
-def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=None, **config):
+def oof_predict(
+    lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=None, chunk=4096, **config
+):
     if prepared is not None:
         rows, catalog, games = prepared
     else:
@@ -44,10 +46,13 @@ def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=Non
                 [r for r in rows if r["end_ms"] <= cutoff], catalog, c1_epochs
             ).arrays()
             runtime = fit(train, data, **config)
-            for i in future:
-                game = games[i]
+            future = [games[i] for i in future]
+            for game in future:
                 assign_roles(game, runtime.role_prior)
-                pred = runtime.predict({"players": game.x})
+            device = config.get("device")
+            for start in range(0, len(future), chunk):
+                group = future[start : start + chunk]
+                preds = runtime.predict_many([g.x for g in group], device=device)
                 out = [
                     {
                         "match_id": game.match["match_id"],
@@ -57,6 +62,7 @@ def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=Non
                         "with_history": pred["with_history"][0],
                         "probability": p,
                     }
+                    for game, pred in zip(group, preds, strict=True)
                     for t, p in zip(game.frame_idx, pred["timeline"], strict=True)
                 ]
                 writer.write_table(pa.Table.from_pylist(out, schema=schema))
