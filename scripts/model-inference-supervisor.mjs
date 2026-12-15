@@ -1,11 +1,12 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { accessSync, constants as fsConstants } from 'node:fs'
-import { createModelArtifactManager } from './model-artifacts.mjs'
+import { createModelArtifactManager, validateCandidateRelease } from './model-artifacts.mjs'
 
 export const DEFAULT_ML_BINARY_PATH = '/opt/rift-ml/bin/rift-ml-serve'
 export const DEFAULT_ORT_DYLIB_PATH = '/opt/rift-ml/lib/libonnxruntime.so'
 export const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60 * 1000
-export const DEFAULT_STARTUP_TIMEOUT_MS = 10_000
+// Counted from the moment the child is spawned, after artifacts are staged.
+export const DEFAULT_STARTUP_TIMEOUT_MS = 30_000
 export const DEFAULT_DRAIN_TIMEOUT_MS = 5_000
 export const DEFAULT_FAILURE_COOLDOWN_MS = 10_000
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
@@ -184,12 +185,17 @@ export function createModelInferenceSupervisor({
   drainTimeoutMs = positiveInt(env.MODEL_DRAIN_TIMEOUT_MS, DEFAULT_DRAIN_TIMEOUT_MS),
   failureCooldownMs = nonNegativeInt(env.MODEL_FAILURE_COOLDOWN_MS, DEFAULT_FAILURE_COOLDOWN_MS),
   requestTimeoutMs = positiveInt(env.MODEL_REQUEST_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS),
+  // How long shutdown waits for in-flight requests before it stops the child. Defaults to the request timeout,
+  // so any request that can still succeed gets to finish.
+  shutdownDrainTimeoutMs = positiveInt(env.MODEL_SHUTDOWN_DRAIN_TIMEOUT_MS, requestTimeoutMs),
   readinessPollIntervalMs = 50,
   maxConcurrency = positiveInt(env.RIFT_ML_MAX_CONCURRENCY, DEFAULT_MAX_CONCURRENCY),
   maxQueueSize = nonNegativeInt(env.MODEL_MAX_QUEUE_SIZE, DEFAULT_MAX_QUEUE_SIZE),
   ortThreads = positiveInt(env.RIFT_ML_ORT_THREADS, DEFAULT_ORT_THREADS),
   proRateLimitPerMinute = nonNegativeInt(env.MODEL_PRO_RATE_LIMIT_PER_MINUTE, DEFAULT_PRO_RATE_LIMIT_PER_MINUTE),
-  artifactManager = createModelArtifactManager({ env }),
+  artifactManager: providedArtifactManager,
+  // Boot each new release in a throwaway child and grade it before it can go live (lazy mode only).
+  validateReleases = true,
   extraChildEnv,
   spawnImpl = nodeSpawn,
   fetchImpl = fetch,
@@ -197,6 +203,13 @@ export function createModelInferenceSupervisor({
   logger = console,
 } = {}) {
   const mode = resolveMode(env, explicitMode, binaryPath)
+  const artifactManager = providedArtifactManager ?? createModelArtifactManager({
+    env,
+    logger,
+    validateCandidate: mode === 'lazy' && validateReleases ? validateGeneration : undefined,
+    // The running child keeps its release until it restarts, and loads catalog files lazily from it.
+    retainReleases: () => (activeRelease ? [activeRelease] : []),
+  })
   const proLimiter = createSlidingWindowRateLimiter({
     maxRequests: proRateLimitPerMinute,
     windowMs: 60_000,
@@ -218,6 +231,29 @@ export function createModelInferenceSupervisor({
   let lastError = null
   let cooldownUntil = 0
   let shuttingDown = false
+  const idleWaiters = new Set()
+
+  function notifyIfIdle() {
+    if (inFlight !== 0) return
+    for (const resolveIdle of idleWaiters) resolveIdle()
+    idleWaiters.clear()
+  }
+
+  function waitForInFlight(timeoutMs) {
+    if (inFlight === 0) return Promise.resolve(true)
+    return new Promise((resolveWait) => {
+      const done = () => {
+        clearTimeout(timer)
+        resolveWait(true)
+      }
+      const timer = setTimeout(() => {
+        idleWaiters.delete(done)
+        resolveWait(false)
+      }, timeoutMs)
+      timer.unref?.()
+      idleWaiters.add(done)
+    })
+  }
 
   // Bounded concurrency semaphore + queue in front of upstream calls.
   let activePermits = 0
@@ -355,105 +391,92 @@ export function createModelInferenceSupervisor({
     throw new Error(`Model inference did not become ready within ${startupTimeoutMs}ms (last status=${lastStatus ?? 'unreachable'})`)
   }
 
-  async function spawnAndWait() {
-    if (drainPromise) {
-      await drainPromise
-    }
-    if (state === 'FAILED' && now() < cooldownUntil) {
-      throw Object.assign(
-        new Error(`Model inference is in startup cooldown: ${lastError ?? 'previous startup failed'}`),
-        { status: 503, code: 'unavailable' },
-      )
-    }
-
-    state = 'STARTING'
-    lastError = null
-    clearIdleTimer()
-
+  // Spawns the inference binary for `generation` and resolves once it is listening and ready.
+  // The startup deadline starts here, after artifacts are staged, so a slow bucket sync cannot eat it.
+  async function launchChild(generation, { label, onSpawn }) {
     const deadlineMs = now() + startupTimeoutMs
-    let spawnedProc = null
     let stderrTail = ''
+    let stderrLine = ''
+    const args = Array.isArray(binaryArgs)
+      ? [...binaryArgs]
+      : ['--host', bindHost, '--port', String(label === 'validate' ? 0 : bindPort)]
+    const childEnv = buildChildEnv({
+      env,
+      generation,
+      ortDylibPath,
+      maxConcurrency,
+      ortThreads,
+      extraEnv: extraChildEnv,
+    })
 
-    try {
-      const generation = artifactManager.bucketEnabled
-        ? (artifactManager.activeGeneration() ?? await artifactManager.sync())
-        : artifactManager.activeGeneration()
+    const proc = spawnImpl(binaryPath, args, {
+      env: childEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    onSpawn?.(proc)
+    const prefix = `[rift-ml${label === 'validate' ? ' validate' : ''}]`
 
-      const args = Array.isArray(binaryArgs)
-        ? [...binaryArgs]
-        : ['--host', bindHost, '--port', String(bindPort)]
-      const childEnv = buildChildEnv({
-        env,
-        generation,
-        ortDylibPath,
-        maxConcurrency,
-        ortThreads,
-        extraEnv: extraChildEnv,
-      })
+    // The validation child binds an ephemeral port next to the live child and reports it on stderr.
+    let resolvedPort = bindPort > 0 && label !== 'validate' ? bindPort : null
+    let resolvePortWaiter = null
+    let rejectPortWaiter = null
+    const portWaiter = resolvedPort
+      ? Promise.resolve(resolvedPort)
+      : new Promise((res, rej) => {
+          resolvePortWaiter = res
+          rejectPortWaiter = rej
+        })
 
-      spawnCount += 1
-      spawnedProc = spawnImpl(binaryPath, args, {
-        env: childEnv,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-      child = spawnedProc
-
-      let resolvedPort = bindPort > 0 ? bindPort : null
-      let resolvePortWaiter = null
-      let rejectPortWaiter = null
-      const portWaiter = resolvedPort
-        ? Promise.resolve(resolvedPort)
-        : new Promise((res, rej) => {
-            resolvePortWaiter = res
-            rejectPortWaiter = rej
-          })
-
-      const inspectOutput = (chunk) => {
-        const text = String(chunk)
-        stderrTail = (stderrTail + text).slice(-4096)
-        if (!resolvedPort) {
-          const match = LISTENING_URL_PATTERN.exec(stderrTail)
-          if (match) {
-            const parsedPort = Number(match[2])
-            if (Number.isInteger(parsedPort) && parsedPort > 0) {
-              resolvedPort = parsedPort
-              resolvePortWaiter?.(parsedPort)
-              resolvePortWaiter = null
-              rejectPortWaiter = null
-            }
+    const inspectOutput = (chunk) => {
+      const text = String(chunk)
+      stderrTail = (stderrTail + text).slice(-4096)
+      if (!resolvedPort) {
+        const match = LISTENING_URL_PATTERN.exec(stderrTail)
+        if (match) {
+          const parsedPort = Number(match[2])
+          if (Number.isInteger(parsedPort) && parsedPort > 0) {
+            resolvedPort = parsedPort
+            resolvePortWaiter?.(parsedPort)
+            resolvePortWaiter = null
+            rejectPortWaiter = null
           }
         }
       }
+    }
+    // Child stderr stays visible for the child's whole life, not only during startup.
+    const forwardStderr = (chunk) => {
+      inspectOutput(chunk)
+      const lines = (stderrLine + String(chunk)).split(/\r?\n/)
+      stderrLine = lines.pop() ?? ''
+      if (stderrLine.length > 8192) {
+        lines.push(stderrLine)
+        stderrLine = ''
+      }
+      for (const line of lines) if (line.trim()) logger.info?.(`${prefix} ${line}`)
+    }
 
-      spawnedProc.stdout?.on('data', inspectOutput)
-      spawnedProc.stderr?.on('data', inspectOutput)
+    proc.stdout?.on('data', inspectOutput)
+    proc.stderr?.on('data', forwardStderr)
 
-      let spawnError = null
-      spawnedProc.once('error', (error) => {
-        spawnError = error
-        rejectPortWaiter?.(error)
-        resolvePortWaiter = null
-        rejectPortWaiter = null
-      })
+    let spawnError = null
+    // `.on`, not `.once`: a second 'error' event without a listener would crash the web process.
+    proc.on('error', (error) => {
+      spawnError = error
+      logger.warn?.(`${prefix} child process error: ${error instanceof Error ? error.message : String(error)}`)
+      rejectPortWaiter?.(error)
+      resolvePortWaiter = null
+      rejectPortWaiter = null
+    })
 
-      spawnedProc.once('close', (code, signal) => {
-        rejectPortWaiter?.(new Error(`Model inference exited before listening (code=${code}, signal=${signal})${stderrTail.trim() ? `: ${stderrTail.trim()}` : ''}`))
-        resolvePortWaiter = null
-        rejectPortWaiter = null
-        if (child === spawnedProc) {
-          child = null
-          activeOrigin = null
-          activeRelease = null
-          clearIdleTimer()
-          lastStoppedAt = new Date(now()).toISOString()
-          if (state === 'READY') {
-            lastError = `Model inference exited unexpectedly (code=${code}, signal=${signal})`
-            state = 'STOPPED'
-            logger.warn?.(lastError)
-          }
-        }
-      })
+    proc.once('close', (code, signal) => {
+      if (stderrLine.trim()) logger.info?.(`${prefix} ${stderrLine}`)
+      stderrLine = ''
+      rejectPortWaiter?.(new Error(`Model inference exited before listening (code=${code}, signal=${signal})${stderrTail.trim() ? `: ${stderrTail.trim()}` : ''}`))
+      resolvePortWaiter = null
+      rejectPortWaiter = null
+    })
 
+    try {
       if (spawnError) throw spawnError
 
       const portTimer = setTimeout(() => {
@@ -469,21 +492,93 @@ export function createModelInferenceSupervisor({
       }
 
       const origin = `http://${bindHost}:${listeningPort}`
-      const readyPayload = await waitForReadiness(origin, spawnedProc, deadlineMs, () => stderrTail)
+      const readyPayload = await waitForReadiness(origin, proc, deadlineMs, () => stderrTail)
+      return { proc, origin, readyPayload }
+    } catch (error) {
+      await terminateChildProcess(proc, label === 'validate' ? 'validation-startup-failure' : 'startup-failure')
+      throw error
+    }
+  }
+
+  // Release gate used by the artifact manager: boot the candidate on its own port and require the
+  // ready probe plus draft and builds requests at its default patch to succeed.
+  async function validateGeneration(generation) {
+    if (shuttingDown) return { ok: false, reason: 'Supervisor shutting down' }
+    let launched = null
+    try {
+      launched = await launchChild(generation, { label: 'validate' })
+      const result = await validateCandidateRelease({
+        origin: launched.origin,
+        defaultPatch: generation.defaultPatch,
+        timeoutMs: requestTimeoutMs,
+        fetchImpl,
+      })
+      return { ok: result.ok, reason: result.reason, checks: result.checks }
+    } catch (error) {
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) }
+    } finally {
+      if (launched) await terminateChildProcess(launched.proc, 'validation-complete')
+    }
+  }
+
+  async function spawnAndWait() {
+    if (drainPromise) {
+      await drainPromise
+    }
+    if (state === 'FAILED' && now() < cooldownUntil) {
+      throw Object.assign(
+        new Error(`Model inference is in startup cooldown: ${lastError ?? 'previous startup failed'}`),
+        { status: 503, code: 'unavailable' },
+      )
+    }
+
+    state = 'STARTING'
+    lastError = null
+    clearIdleTimer()
+
+    let spawnedProc = null
+
+    try {
+      const generation = artifactManager.bucketEnabled
+        ? (artifactManager.activeGeneration() ?? await artifactManager.sync())
+        : artifactManager.activeGeneration()
+      if (shuttingDown) throw new Error('Supervisor shutting down during startup')
+
+      spawnCount += 1
+      const launched = await launchChild(generation, {
+        label: 'serve',
+        onSpawn(proc) {
+          spawnedProc = proc
+          child = proc
+          proc.once('close', (code, signal) => {
+            if (child !== proc) return
+            child = null
+            activeOrigin = null
+            activeRelease = null
+            clearIdleTimer()
+            lastStoppedAt = new Date(now()).toISOString()
+            if (state === 'READY') {
+              lastError = `Model inference exited unexpectedly (code=${code}, signal=${signal})`
+              state = 'STOPPED'
+              logger.warn?.(lastError)
+            }
+          })
+        },
+      })
       if (child !== spawnedProc || shuttingDown) {
         await terminateChildProcess(spawnedProc, 'aborted-startup')
         throw new Error('Model inference startup superseded')
       }
 
-      activeOrigin = origin
+      activeOrigin = launched.origin
       activeRelease = generation?.release ?? 'local'
-      lastReadyPayload = readyPayload
+      lastReadyPayload = launched.readyPayload
       lastStartedAt = new Date(now()).toISOString()
       lastError = null
       cooldownUntil = 0
       state = 'READY'
       scheduleIdleShutdown()
-      return origin
+      return launched.origin
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       lastError = message
@@ -659,7 +754,10 @@ export function createModelInferenceSupervisor({
     } finally {
       inFlight = Math.max(0, inFlight - 1)
       release()
-      if (inFlight === 0) scheduleIdleShutdown()
+      if (inFlight === 0) {
+        notifyIfIdle()
+        scheduleIdleShutdown()
+      }
     }
   }
 
@@ -669,6 +767,10 @@ export function createModelInferenceSupervisor({
     while (waitQueue.length > 0) {
       const entry = waitQueue.shift()
       entry.reject(Object.assign(new Error('Model inference is shutting down.'), { status: 503, code: 'unavailable' }))
+    }
+    // Let running requests finish before SIGTERM reaches the child.
+    if (inFlight > 0 && !await waitForInFlight(shutdownDrainTimeoutMs)) {
+      logger.warn?.(`Model inference shutdown drain exceeded ${shutdownDrainTimeoutMs}ms with ${inFlight} request(s) in flight`)
     }
     if (startPromise) {
       await startPromise.catch(() => {})
@@ -702,5 +804,6 @@ export function createModelInferenceSupervisor({
     drainChild,
     shutdown,
     status,
+    validateGeneration,
   }
 }

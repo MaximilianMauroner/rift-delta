@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -10,6 +10,7 @@ import {
   createModelArtifactManager,
   parseModelReleaseManifest,
   validateCandidateRelease,
+  type ModelGeneration,
   type ModelObjectReader,
 } from '../scripts/model-artifacts.mjs'
 
@@ -201,4 +202,125 @@ test('validateCandidateRelease catches patch-coverage 422 even when /api/models/
   assert.equal(passed.ok, true)
   assert.equal(passed.checks.length, 3)
   assert.ok(passed.checks.every((check) => check.ok))
+})
+
+function releaseCatalog(objects: Map<string, string | Buffer>) {
+  return (release: string, defaultPatch = '16.24') => {
+    const bytes = `{"release":"${release}"}\n`
+    const hash = sha256(bytes)
+    const key = `checkpoints/${hash}/manifest.json`
+    objects.set(key, bytes)
+    objects.set(`releases/${release}.json`, JSON.stringify({
+      release, runtimeVersion: '1.0.0', checkpointDigest: hash, catalogDigest: hash,
+      supportedPatches: [defaultPatch], defaultPatch, review: { enabled: false },
+      files: [{ path: 'models/c1_entities/manifest.json', key, sha256: hash, bytes: Buffer.byteLength(bytes) }],
+    }))
+    objects.set('active.json', JSON.stringify({ release }))
+  }
+}
+
+test('a release that fails validation never becomes active, is not re-staged, and leaves no directory', async (t) => {
+  const stagingRoot = await mkdtemp(join(tmpdir(), 'rift-ml-validate-gate-'))
+  t.after(() => rm(stagingRoot, { recursive: true, force: true }))
+  const objects = new Map<string, string | Buffer>()
+  const publish = releaseCatalog(objects)
+  const reader = makeMemoryReader(objects)
+  const validated: Array<{ release: string; defaultPatch: string }> = []
+  let clock = 0
+  const manager = createModelArtifactManager({
+    env: {},
+    objectReader: reader,
+    stagingRoot,
+    now: () => clock,
+    rejectionRetryMs: 1_000,
+    validateCandidate: async (generation: ModelGeneration) => {
+      validated.push({ release: generation.release, defaultPatch: generation.defaultPatch })
+      return generation.release === 'release-bad'
+        ? { ok: false, reason: 'Patch 16.25 validation failed at /api/coach/draft/recommend (HTTP 422)' }
+        : { ok: true }
+    },
+    logger: { warn: () => {} },
+  })
+
+  // Without an active release, a rejected first candidate fails the sync outright.
+  publish('release-bad', '16.25')
+  await assert.rejects(manager.sync(), /release-bad failed validation: .*HTTP 422/)
+  assert.equal(manager.activeGeneration(), null)
+
+  publish('release-001')
+  assert.equal((await manager.sync())?.release, 'release-001')
+  // Re-syncing the active release does not boot another validation child.
+  assert.equal((await manager.sync())?.release, 'release-001')
+  assert.deepEqual(validated, [{ release: 'release-bad', defaultPatch: '16.25' }, { release: 'release-001', defaultPatch: '16.24' }])
+
+  publish('release-bad', '16.25')
+  const readsBefore = reader.reads.length
+  assert.equal((await manager.sync())?.release, 'release-001', 'The rejected release must not go live')
+  assert.match(manager.capabilities().lastError ?? '', /release-bad failed validation/)
+  assert.equal(manager.capabilities().defaultPatch, '16.24')
+  // Within the retry window, the rejected release is neither downloaded nor validated again.
+  assert.deepEqual(reader.reads.slice(readsBefore), ['active.json', 'releases/release-bad.json'])
+  assert.equal(validated.length, 2)
+  assert.deepEqual(await readdir(join(stagingRoot, 'releases')), ['release-001'])
+
+  // After the window it is retried (and rejected again).
+  clock += 1_001
+  assert.equal((await manager.sync())?.release, 'release-001')
+  assert.equal(validated.length, 3)
+
+  // A thrown validator counts as a rejection.
+  const throwing = createModelArtifactManager({
+    env: {}, objectReader: reader, stagingRoot: join(stagingRoot, 'throwing'),
+    validateCandidate: async () => { throw new Error('candidate child crashed') },
+    logger: { warn: () => {} },
+  })
+  publish('release-002')
+  await assert.rejects(throwing.sync(), /release-002 failed validation: candidate child crashed/)
+})
+
+test('staging keeps the active, previous and still-served releases and removes older releases and stale staging dirs', async (t) => {
+  const stagingRoot = await mkdtemp(join(tmpdir(), 'rift-ml-prune-'))
+  t.after(() => rm(stagingRoot, { recursive: true, force: true }))
+  const objects = new Map<string, string | Buffer>()
+  const publish = releaseCatalog(objects)
+  let served: string[] = []
+  const manager = createModelArtifactManager({
+    env: {}, objectReader: makeMemoryReader(objects), stagingRoot,
+    validateCandidate: async () => ({ ok: true }),
+    retainReleases: () => served,
+    logger: { warn: () => {} },
+  })
+  const releases = async () => (await readdir(join(stagingRoot, 'releases'))).sort()
+
+  publish('release-001')
+  await manager.sync()
+  // Leftovers from a crashed process: an abandoned staging download and an unrelated old release.
+  await mkdir(join(stagingRoot, 'staging', 'release-000-deadbeef'), { recursive: true })
+  await mkdir(join(stagingRoot, 'releases', 'release-000'), { recursive: true })
+  await writeFile(join(stagingRoot, 'releases', 'release-000', 'stale.bin'), 'stale')
+
+  publish('release-002')
+  await manager.sync()
+  assert.deepEqual(await releases(), ['release-001', 'release-002'])
+  assert.deepEqual(await readdir(join(stagingRoot, 'staging')), [])
+
+  publish('release-003')
+  await manager.sync()
+  assert.deepEqual(await releases(), ['release-002', 'release-003'])
+  assert.equal(manager.previousGeneration()?.release, 'release-002')
+
+  // A child still serving an older release keeps that directory until it restarts.
+  served = ['release-002']
+  publish('release-004')
+  await manager.sync()
+  assert.deepEqual(await releases(), ['release-002', 'release-003', 'release-004'])
+  served = []
+  publish('release-005')
+  await manager.sync()
+  assert.deepEqual(await releases(), ['release-004', 'release-005'])
+
+  // The retained previous release still backs rollback.
+  const rolledBack = manager.rollback()
+  assert.equal(rolledBack?.release, 'release-004')
+  assert.equal(await readFile(join(rolledBack!.modelsDir!, 'c1_entities/manifest.json'), 'utf8'), '{"release":"release-004"}\n')
 })

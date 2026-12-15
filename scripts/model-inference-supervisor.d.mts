@@ -1,5 +1,5 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import type { ModelArtifactManager, ModelGeneration } from './model-artifacts.mjs'
+import type { CandidateValidation, ModelArtifactManager, ModelGeneration } from './model-artifacts.mjs'
 
 export const DEFAULT_ML_BINARY_PATH: string
 export const DEFAULT_ORT_DYLIB_PATH: string
@@ -70,6 +70,8 @@ export interface ModelInferenceSupervisor {
   capabilitiesPayload(): Record<string, unknown>
   drainChild(reason: string): Promise<void>
   shutdown(): Promise<void>
+  /** Boots `generation` in a throwaway child and checks ready, draft and builds at its default patch. */
+  validateGeneration(generation: ModelGeneration): Promise<CandidateValidation>
   status(): {
     mode: 'lazy' | 'external'
     state: SupervisorState
@@ -100,12 +102,14 @@ export function createModelInferenceSupervisor(options?: {
   drainTimeoutMs?: number
   failureCooldownMs?: number
   requestTimeoutMs?: number
+  shutdownDrainTimeoutMs?: number
   readinessPollIntervalMs?: number
   maxConcurrency?: number
   maxQueueSize?: number
   ortThreads?: number
   proRateLimitPerMinute?: number
   artifactManager?: ModelArtifactManager
+  validateReleases?: boolean
   extraChildEnv?: Record<string, string | number | undefined | null>
   spawnImpl?: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess
   fetchImpl?: typeof fetch

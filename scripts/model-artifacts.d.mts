@@ -87,6 +87,12 @@ export interface ModelArtifactManager {
   capabilities(): ModelCapabilities
 }
 
+export interface CandidateValidation {
+  ok: boolean
+  reason?: string | null
+  checks?: Array<{ route: string; status: number; ok: boolean }>
+}
+
 export function isSafeRelativePath(relativePath: string): boolean
 export function mlBucketConfigFromEnv(env?: NodeJS.ProcessEnv): MlBucketConfig
 export function createMlBucketClient(config?: MlBucketConfig): S3Client | null
@@ -100,6 +106,10 @@ export function createModelArtifactManager(options?: {
   stagingRoot?: string
   downloadConcurrency?: number
   expectedRuntimeVersion?: string | null
+  validateCandidate?: (generation: ModelGeneration, manifest: ModelReleaseManifest) => Promise<CandidateValidation>
+  rejectionRetryMs?: number
+  retainReleases?: () => string[]
+  now?: () => number
   logger?: Pick<Console, 'warn'>
 }): ModelArtifactManager
 export function defaultValidationPayloads(patch?: string): {

@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { access, mkdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, normalize, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
@@ -351,6 +351,13 @@ export function createModelArtifactManager({
   stagingRoot = env.MODEL_STAGING_DIR ? resolve(env.MODEL_STAGING_DIR) : join(tmpdir(), 'rift-ml'),
   downloadConcurrency = 4,
   expectedRuntimeVersion = env.MODEL_RUNTIME_VERSION ? String(env.MODEL_RUNTIME_VERSION).trim() : null,
+  // Called with a staged candidate before it replaces the active generation. Resolve `{ ok: false }` to reject it.
+  validateCandidate,
+  // A rejected release id is not re-downloaded or re-validated until this long has passed.
+  rejectionRetryMs = 60 * 60 * 1000,
+  // Releases still in use elsewhere (a running child may lag the active release); pruning keeps them.
+  retainReleases = () => [],
+  now = () => Date.now(),
   logger = console,
 } = {}) {
   const fallbackPatch = PATCH_PATTERN.test(String(env.MODEL_DEFAULT_PATCH ?? '').trim())
@@ -376,6 +383,7 @@ export function createModelArtifactManager({
   let lastError = null
   let lastCheckedAt = null
   let inFlightSync = null
+  const rejectedReleases = new Map()
 
   async function resolveReader() {
     if (objectReader) return objectReader
@@ -404,6 +412,10 @@ export function createModelArtifactManager({
     }
     if (expectedRuntimeVersion && manifest.runtimeVersion !== expectedRuntimeVersion) {
       throw new Error(`Incompatible model runtimeVersion ${manifest.runtimeVersion} (expected ${expectedRuntimeVersion})`)
+    }
+    const rejected = rejectedReleases.get(manifest.release)
+    if (rejected && now() < rejected.retryAt) {
+      throw new Error(`Candidate release ${manifest.release} failed validation: ${rejected.reason}`)
     }
 
     const releasesRoot = join(stagingRoot, 'releases')
@@ -453,12 +465,56 @@ export function createModelArtifactManager({
       stagedAt: new Date().toISOString(),
     }
 
+    // The active release already passed validation; only a release that is about to go live is booted.
+    if (validateCandidate && current?.release !== nextGeneration.release) {
+      let verdict
+      try {
+        verdict = await validateCandidate(nextGeneration, manifest)
+      } catch (error) {
+        verdict = { ok: false, reason: error instanceof Error ? error.message : String(error) }
+      }
+      if (!verdict?.ok) {
+        const reason = verdict?.reason ?? 'validation failed'
+        rejectedReleases.set(manifest.release, { reason, retryAt: now() + rejectionRetryMs })
+        await rm(finalDir, { recursive: true, force: true }).catch(() => {})
+        if (previous?.release === manifest.release) previous = null
+        throw new Error(`Candidate release ${manifest.release} failed validation: ${reason}`)
+      }
+    }
+    rejectedReleases.delete(manifest.release)
+
     if (current && current.release !== nextGeneration.release) {
       previous = current
     }
     current = nextGeneration
     lastError = null
+    await pruneStagedReleases(releasesRoot, stagingBase)
     return current
+  }
+
+  // Keep the active release, one previous release for rollback and any release still being served;
+  // drop older ones and stale staging dirs.
+  async function pruneStagedReleases(releasesRoot, stagingBase) {
+    const keep = new Set([
+      current?.release,
+      previous?.source === 'bucket' ? previous.release : undefined,
+      ...retainReleases(),
+    ].filter(Boolean))
+    const removals = []
+    for (const [root, shouldRemove] of [
+      [releasesRoot, (name) => !keep.has(name)],
+      [stagingBase, () => true],
+    ]) {
+      const entries = await readdir(root).catch(() => [])
+      for (const name of entries) {
+        if (shouldRemove(name)) removals.push(rm(join(root, name), { recursive: true, force: true }))
+      }
+    }
+    const results = await Promise.allSettled(removals)
+    const failures = results.filter((result) => result.status === 'rejected')
+    if (failures.length > 0) {
+      logger.warn?.(`Model artifact cleanup could not remove ${failures.length} stale path(s)`)
+    }
   }
 
   async function sync() {

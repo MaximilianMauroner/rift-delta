@@ -10,7 +10,11 @@ import {
   buildChildEnv,
   classifyInferenceRoute,
   createModelInferenceSupervisor,
+  DEFAULT_STARTUP_TIMEOUT_MS,
 } from '../scripts/model-inference-supervisor.mjs'
+import { createModelArtifactManager, type ModelArtifactManager, type ModelGeneration } from '../scripts/model-artifacts.mjs'
+import { createHash } from 'node:crypto'
+import { readdir } from 'node:fs/promises'
 import { coachClient } from '../src/domains/coach/client.ts'
 import { emptyBoard } from '../src/domains/coach/draftPreview.ts'
 
@@ -18,7 +22,12 @@ async function writeFakeInferenceScript(dir: string, { readyDelayMs = 20, failSt
   const scriptPath = join(dir, 'fake-ml-serve.mjs')
   await writeFile(scriptPath, `
 import { createServer } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 const args = process.argv.slice(2)
+// A staged release may declare which patch its catalog covers; other patches get a Rust-style 422.
+let coveredPatch = null
+try { coveredPatch = readFileSync(join(process.env.RIFT_MODELS ?? '/nonexistent', 'covered-patch.txt'), 'utf8').trim() } catch {}
 let host = '127.0.0.1'
 let port = 0
 for (let i = 0; i < args.length; i += 2) {
@@ -41,6 +50,12 @@ const server = createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(Buffer.from(chunk))
   const raw = Buffer.concat(chunks).toString('utf8')
   const parsed = raw ? JSON.parse(raw) : {}
+  console.error('handled ' + req.url)
+  if (coveredPatch && parsed.patch !== coveredPatch) {
+    res.writeHead(422, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ detail: 'Unsupported patch ' + parsed.patch }))
+    return
+  }
   if (parsed.delayMs) await new Promise((r) => setTimeout(r, parsed.delayMs))
   if (parsed.crashSelf) {
     res.destroy()
@@ -410,6 +425,14 @@ test('railway-server integrates lazy ML supervisor with auth, zero-wake health/c
   assert.equal(JSON.parse(disabledReview.body).error.code, 'data_unavailable')
   assert.equal(JSON.parse((await sendHttp(server.port, '/api/models/health')).body).spawnCount, 0)
 
+  // Anonymous draft grading is refused before it can wake inference, with or without a forged cookie.
+  for (const headers of [{ 'content-type': 'application/json' }, { 'content-type': 'application/json', cookie: `${SESSION_COOKIE}=forged` }]) {
+    const anonymousGrade = await sendHttp(server.port, '/api/pro/draft/grade', { method: 'POST', headers, body: '{}' })
+    assert.equal(anonymousGrade.statusCode, 401)
+    assert.equal(JSON.parse(anonymousGrade.body).error.code, 'unauthorized')
+  }
+  assert.equal(JSON.parse((await sendHttp(server.port, '/api/models/health')).body).spawnCount, 0)
+
   // 2. Authenticated Coach request wakes ML once and succeeds.
   const draft = await sendHttp(server.port, '/api/coach/draft/recommend', {
     method: 'POST',
@@ -419,6 +442,25 @@ test('railway-server integrates lazy ML supervisor with auth, zero-wake health/c
   assert.equal(draft.statusCode, 200)
   assert.equal(JSON.parse(draft.body).route, '/api/coach/draft/recommend')
   assert.equal(JSON.parse((await sendHttp(server.port, '/api/models/health')).body).spawnCount, 1)
+
+  // Rotating a spoofed X-Forwarded-For prefix does not escape the per-client draft-grade limit (2/min).
+  const gradeStatuses = []
+  for (const spoof of ['1.1.1.1', '2.2.2.2', '3.3.3.3']) {
+    const grade = await sendHttp(server.port, '/api/pro/draft/grade', {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json', 'x-forwarded-for': `${spoof}, 198.51.100.7` },
+      body: '{}',
+    })
+    gradeStatuses.push(grade.statusCode)
+  }
+  assert.deepEqual(gradeStatuses, [200, 200, 429])
+  // A different real client (rightmost, proxy-appended entry) has its own budget.
+  const otherClient = await sendHttp(server.port, '/api/pro/draft/grade', {
+    method: 'POST',
+    headers: { cookie, 'content-type': 'application/json', 'x-forwarded-for': '198.51.100.7, 198.51.100.8' },
+    body: '{}',
+  })
+  assert.equal(otherClient.statusCode, 200)
 
   // 3. Crashing the ML child leaves /api/live healthy (200) and server recovers on next request.
   const crashRes = await sendHttp(server.port, '/api/coach/builds/evaluate', {
@@ -474,4 +516,280 @@ test('coachClient reads /api/models/capabilities to resolve defaultPatch and pre
   const review = await client.review({ lookup: 'DEMO_01' })
   assert.equal(review.source, 'Local preview')
   assert.equal(review.unavailableCode, 'data_unavailable')
+})
+
+function staticArtifactManager(generation: ModelGeneration | null, { syncDelayMs = 0 } = {}): ModelArtifactManager & { syncCalls: number } {
+  let active: ModelGeneration | null = null
+  const manager = {
+    bucketEnabled: true,
+    stagingRoot: '/unused',
+    syncCalls: 0,
+    async sync() {
+      manager.syncCalls += 1
+      await new Promise((r) => setTimeout(r, syncDelayMs))
+      active = generation
+      return active
+    },
+    rollback: () => null,
+    activeGeneration: () => active,
+    previousGeneration: () => null,
+    capabilities: () => ({
+      defaultPatch: generation?.defaultPatch ?? '16.24', supportedPatches: generation?.supportedPatches ?? ['16.24'],
+      reviewEnabled: false, release: generation?.release ?? 'local', runtimeVersion: 'test', source: 'bucket' as const,
+      staged: Boolean(active), lastCheckedAt: null, lastError: null,
+    }),
+  }
+  return manager
+}
+
+function fakeGeneration(release: string, modelsDir: string | null = null): ModelGeneration {
+  return {
+    source: 'bucket', release, runtimeVersion: 'test', modelsDir, kitCatalogDir: null, lakeDir: null,
+    defaultPatch: '16.25', supportedPatches: ['16.25'], reviewEnabled: false, stagedAt: null,
+  }
+}
+
+function captureLogger() {
+  const info: string[] = []
+  const warn: string[] = []
+  return { info, warn, logger: { info: (line: string) => { info.push(line) }, warn: (line: string) => { warn.push(line) } } }
+}
+
+test('cold start deadline begins after artifact sync, and the default allows a 30s model load', async (t) => {
+  assert.equal(DEFAULT_STARTUP_TIMEOUT_MS, 30_000)
+  const tempDir = await mkdtemp(join(tmpdir(), 'rift-ml-deadline-'))
+  t.after(() => rm(tempDir, { recursive: true, force: true }))
+  const scriptPath = await writeFakeInferenceScript(tempDir, { readyDelayMs: 20 })
+  const artifactManager = staticArtifactManager(fakeGeneration('release-slow-sync'), { syncDelayMs: 1_200 })
+  const supervisor = createModelInferenceSupervisor({
+    mode: 'lazy',
+    binaryPath: process.execPath,
+    binaryArgs: [scriptPath, '--host', '127.0.0.1', '--port', '0'],
+    artifactManager,
+    // Shorter than the sync: a deadline started before sync would expire before the child spawns.
+    startupTimeoutMs: 1_000,
+    idleTimeoutMs: 60_000,
+    logger: captureLogger().logger,
+  })
+  t.after(() => supervisor.shutdown())
+  const response = await supervisor.forwardRequest({ pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from('{}') })
+  assert.equal(response.status, 200, JSON.stringify(response.body))
+  assert.equal(artifactManager.syncCalls, 1)
+  assert.equal(supervisor.status().state, 'READY')
+  assert.equal(supervisor.status().activeRelease, 'release-slow-sync')
+})
+
+test('child stderr keeps reaching the supervisor log after startup', async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'rift-ml-stderr-'))
+  t.after(() => rm(tempDir, { recursive: true, force: true }))
+  const scriptPath = await writeFakeInferenceScript(tempDir, { readyDelayMs: 10 })
+  const capture = captureLogger()
+  const supervisor = createModelInferenceSupervisor({
+    mode: 'lazy',
+    binaryPath: process.execPath,
+    binaryArgs: [scriptPath, '--host', '127.0.0.1', '--port', '0'],
+    idleTimeoutMs: 60_000,
+    logger: capture.logger,
+  })
+  t.after(() => supervisor.shutdown())
+  for (const route of ['/api/coach/draft/recommend', '/api/coach/builds/evaluate']) {
+    assert.equal((await supervisor.forwardRequest({ pathname: route, method: 'POST', bodyBuffer: Buffer.from('{}') })).status, 200)
+  }
+  await new Promise((r) => setTimeout(r, 50))
+  assert.ok(capture.info.some((line) => /^\[rift-ml\] rift-ml-serve: listening on http:\/\/127\.0\.0\.1:\d+$/.test(line)), capture.info.join('\n'))
+  assert.ok(capture.info.includes('[rift-ml] handled /api/coach/draft/recommend'), capture.info.join('\n'))
+  assert.ok(capture.info.includes('[rift-ml] handled /api/coach/builds/evaluate'), capture.info.join('\n'))
+})
+
+test('repeated child error events are logged instead of crashing the web process', async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'rift-ml-error-'))
+  t.after(() => rm(tempDir, { recursive: true, force: true }))
+  const scriptPath = await writeFakeInferenceScript(tempDir, { readyDelayMs: 10 })
+  const capture = captureLogger()
+  let spawned: ChildProcess | undefined
+  const supervisor = createModelInferenceSupervisor({
+    mode: 'lazy',
+    binaryPath: process.execPath,
+    binaryArgs: [scriptPath, '--host', '127.0.0.1', '--port', '0'],
+    idleTimeoutMs: 60_000,
+    spawnImpl: (command, args, options) => {
+      spawned = spawn(command, args, options)
+      return spawned
+    },
+    logger: capture.logger,
+  })
+  t.after(() => supervisor.shutdown())
+  assert.equal((await supervisor.forwardRequest({ pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from('{}') })).status, 200)
+  assert.ok(spawned)
+  // With a once() listener the second emit has no handler and throws ERR_UNHANDLED_ERROR.
+  assert.doesNotThrow(() => {
+    spawned!.emit('error', new Error('kill EPERM (first)'))
+    spawned!.emit('error', new Error('kill EPERM (second)'))
+  })
+  assert.equal(capture.warn.filter((line) => line.includes('child process error')).length, 2)
+  assert.equal((await supervisor.forwardRequest({ pathname: '/api/coach/builds/evaluate', method: 'POST', bodyBuffer: Buffer.from('{}') })).status, 200)
+})
+
+test('shutdown waits for in-flight inference before it stops the child', async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'rift-ml-drain-'))
+  t.after(() => rm(tempDir, { recursive: true, force: true }))
+  const scriptPath = await writeFakeInferenceScript(tempDir, { readyDelayMs: 10 })
+  const supervisor = createModelInferenceSupervisor({
+    mode: 'lazy',
+    binaryPath: process.execPath,
+    binaryArgs: [scriptPath, '--host', '127.0.0.1', '--port', '0'],
+    idleTimeoutMs: 60_000,
+    requestTimeoutMs: 5_000,
+    logger: captureLogger().logger,
+  })
+  // Warm the child so the slow request below is purely in flight, not starting.
+  assert.equal((await supervisor.forwardRequest({ pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from('{}') })).status, 200)
+  const events: string[] = []
+  const slow = supervisor.forwardRequest({
+    pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from('{"delayMs":500}'),
+  }).then((result) => {
+    events.push('response')
+    return result
+  })
+  await new Promise((r) => setTimeout(r, 100))
+  assert.equal(supervisor.status().inFlight, 1)
+  await supervisor.shutdown().then(() => events.push('shutdown'))
+  const result = await slow
+  assert.equal(result.status, 200, 'The in-flight request must finish before SIGTERM reaches the child')
+  assert.deepEqual(events, ['response', 'shutdown'])
+  assert.equal(supervisor.status().state, 'STOPPED')
+  // New work is refused once shutdown has begun.
+  assert.equal((await supervisor.forwardRequest({ pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from('{}') })).status, 503)
+})
+
+test('shutdown drain is bounded when an in-flight request outlives it', async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'rift-ml-drain-bound-'))
+  t.after(() => rm(tempDir, { recursive: true, force: true }))
+  const scriptPath = await writeFakeInferenceScript(tempDir, { readyDelayMs: 10 })
+  const capture = captureLogger()
+  const supervisor = createModelInferenceSupervisor({
+    mode: 'lazy',
+    binaryPath: process.execPath,
+    binaryArgs: [scriptPath, '--host', '127.0.0.1', '--port', '0'],
+    idleTimeoutMs: 60_000,
+    shutdownDrainTimeoutMs: 150,
+    // The fake child holds SIGTERM until its open request ends, so SIGKILL follows after this.
+    drainTimeoutMs: 200,
+    logger: capture.logger,
+  })
+  assert.equal((await supervisor.forwardRequest({ pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from('{}') })).status, 200)
+  const slow = supervisor.forwardRequest({ pathname: '/api/coach/draft/recommend', method: 'POST', bodyBuffer: Buffer.from('{"delayMs":5000}') })
+  await new Promise((r) => setTimeout(r, 50))
+  const started = Date.now()
+  await supervisor.shutdown()
+  assert.ok(Date.now() - started < 3_000, 'shutdown must not wait for the whole request')
+  assert.equal((await slow).status, 503)
+  assert.ok(capture.warn.some((line) => /drain exceeded 150ms with 1 request/.test(line)), capture.warn.join('\n'))
+})
+
+test('a candidate release whose default patch returns 422 never replaces the active release', async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'rift-ml-validate-'))
+  t.after(() => rm(tempDir, { recursive: true, force: true }))
+  const scriptPath = await writeFakeInferenceScript(tempDir, { readyDelayMs: 10 })
+  const capture = captureLogger()
+  const supervisor = createModelInferenceSupervisor({
+    mode: 'lazy',
+    binaryPath: process.execPath,
+    binaryArgs: [scriptPath, '--host', '127.0.0.1', '--port', '0'],
+    idleTimeoutMs: 60_000,
+    logger: capture.logger,
+  })
+  t.after(() => supervisor.shutdown())
+
+  const sha = (content: string) => createHash('sha256').update(content).digest('hex')
+  const objects = new Map<string, string>()
+  const publish = (release: string, defaultPatch: string, coveredPatch: string) => {
+    const covered = `${coveredPatch}\n`
+    const key = `checkpoints/${release}/covered-patch.txt`
+    objects.set(key, covered)
+    objects.set(`releases/${release}.json`, JSON.stringify({
+      release, runtimeVersion: '1.0.0', checkpointDigest: sha(covered), catalogDigest: sha(covered),
+      supportedPatches: [defaultPatch], defaultPatch, review: { enabled: false },
+      files: [{ path: 'models/covered-patch.txt', key, sha256: sha(covered), bytes: Buffer.byteLength(covered) }],
+    }))
+    objects.set('active.json', JSON.stringify({ release }))
+  }
+  const stagingRoot = join(tempDir, 'staging-root')
+  const manager = createModelArtifactManager({
+    env: {},
+    stagingRoot,
+    objectReader: {
+      async readJson(key) {
+        const value = objects.get(key)
+        if (value === undefined) throw new Error(`Missing object: ${key}`)
+        return JSON.parse(value)
+      },
+      async readStream(key) {
+        const value = objects.get(key)
+        if (value === undefined) throw new Error(`Missing object: ${key}`)
+        return Buffer.from(value)
+      },
+    },
+    validateCandidate: (generation) => supervisor.validateGeneration(generation),
+    logger: capture.logger,
+  })
+
+  publish('release-001', '16.24', '16.24')
+  assert.equal((await manager.sync())?.release, 'release-001')
+
+  // The catalog covers 16.24 only, but the manifest advertises 16.25: ready is 200, draft is 422.
+  publish('release-002', '16.25', '16.24')
+  const kept = await manager.sync()
+  assert.equal(kept?.release, 'release-001', 'A 422 candidate must not go live')
+  assert.equal(manager.capabilities().defaultPatch, '16.24')
+  assert.match(manager.capabilities().lastError ?? '', /release-002 failed validation: Patch 16\.25 validation failed at \/api\/coach\/draft\/recommend \(HTTP 422\)/)
+  assert.deepEqual((await readdir(join(stagingRoot, 'releases'))).sort(), ['release-001'], 'The rejected release is not left on disk')
+  assert.ok(capture.info.some((line) => line.startsWith('[rift-ml validate] ')), 'validation child output is logged with its own prefix')
+})
+
+test('railway-server drains an open inference response on SIGTERM before it exits', async (t) => {
+  const tempDir = await mkdtemp(join(tmpdir(), 'rift-railway-drain-'))
+  t.after(() => rm(tempDir, { recursive: true, force: true }))
+  const distDir = join(tempDir, 'dist')
+  const dataDir = join(tempDir, 'data')
+  await mkdir(distDir, { recursive: true })
+  await mkdir(dataDir, { recursive: true })
+  await writeFile(join(distDir, 'index.html'), '<!doctype html><div id="root">ok</div>\n')
+  const fakeBin = join(tempDir, 'fake-rift-ml-serve')
+  const scriptPath = await writeFakeInferenceScript(tempDir, { readyDelayMs: 10 })
+  await writeFile(fakeBin, `#!/bin/sh\nexec "${process.execPath}" "${scriptPath}" "$@"\n`, { mode: 0o755 })
+  const secret = 'test-session-secret-for-railway-drain'
+  const originalSecret = process.env.PROTOTYPE_SESSION_SECRET
+  process.env.PROTOTYPE_SESSION_SECRET = secret
+  t.after(() => {
+    if (originalSecret === undefined) delete process.env.PROTOTYPE_SESSION_SECRET
+    else process.env.PROTOTYPE_SESSION_SECRET = originalSecret
+  })
+  const cookie = `${SESSION_COOKIE}=${await createSessionToken()}`
+  const server = await startRailwayServer({
+    RAILWAY_DIST_DIR: distDir,
+    RANKING_PUBLIC_DATA_DIR: dataDir,
+    PROTOTYPE_SESSION_SECRET: secret,
+    MODEL_INFERENCE_MODE: 'lazy',
+    MODEL_INFERENCE_BINARY: fakeBin,
+    MODEL_IDLE_TIMEOUT_MS: '60000',
+    // The fake child holds SIGTERM while the supervisor's keep-alive socket is open; bound its SIGKILL fallback.
+    MODEL_DRAIN_TIMEOUT_MS: '500',
+  })
+  t.after(() => server.close())
+  const headers = { cookie, 'content-type': 'application/json' }
+  // Warm the child so the drained request is purely in flight.
+  assert.equal((await sendHttp(server.port, '/api/coach/draft/recommend', { method: 'POST', headers, body: '{}' })).statusCode, 200)
+
+  const exited = new Promise<number | null>((resolve) => server.child.once('exit', (code) => resolve(code)))
+  const slow = sendHttp(server.port, '/api/coach/draft/recommend', { method: 'POST', headers, body: '{"delayMs":700}' })
+  await new Promise((r) => setTimeout(r, 200))
+  server.child.kill('SIGTERM')
+  const response = await slow
+  const respondedAt = Date.now()
+  assert.equal(response.statusCode, 200, 'SIGTERM must not cut an open response short')
+  assert.equal(JSON.parse(response.body).body.delayMs, 700)
+  assert.equal(await exited, 0)
+  // An idle keep-alive socket must not hold the exit for the 5s keep-alive timeout.
+  assert.ok(Date.now() - respondedAt < 2_500, `exited ${Date.now() - respondedAt}ms after the response`)
 })

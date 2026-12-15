@@ -51,6 +51,11 @@ test('Railway authenticates private routes before proxying or reading artifacts'
     assert.equal((await fetch(base + path, { headers: { cookie: 'rift_delta_session=forged' } })).status, 401)
   }
   assert.equal((await fetch(base + coach, post)).status, 401)
+  // Anonymous draft grading must not reach (or wake) inference.
+  const anonymousGrade = await fetch(base + '/api/pro/draft/grade', post)
+  assert.equal(anonymousGrade.status, 401)
+  assert.equal((await anonymousGrade.json()).error.code, 'unauthorized')
+  assert.equal((await fetch(base + '/api/pro/draft/grade', { ...post, headers: { ...post.headers, cookie: 'rift_delta_session=forged' } })).status, 401)
   assert.deepEqual(requests, [])
   const login = await fetch(base + '/api/dps/auth/login', post)
   assert.equal(login.status, 200)
@@ -63,8 +68,11 @@ test('Railway authenticates private routes before proxying or reading artifacts'
   assert.match(proxied.headers.get('cache-control')!, /no-store/)
   assert.deepEqual(await proxied.json(), { url: coach + '?x=2', method: 'POST', body: payload.body })
   assert.equal((await fetch(base + '/api/models/health')).status, 200)
-  assert.equal((await fetch(base + '/api/pro/draft/grade', post)).status, 200)
-  assert.equal((await fetch(base + '/api/pro/invalid', post)).status, 400)
+  assert.equal((await fetch(base + '/api/pro/draft/grade', payload)).status, 200)
+  // Unknown inference routes are refused by the allowlist before any upstream call.
+  const upstreamBefore = requests.length
+  assert.equal((await fetch(base + '/api/pro/invalid', post)).status, 404)
+  assert.equal(requests.length, upstreamBefore)
   for (const route of routes) {
     const path = route.replace(/^champions\/setup\//, '/api/champion-setup/')
     const asset = await fetch(base + (path.startsWith('/') ? path : '/data/' + path), { headers })

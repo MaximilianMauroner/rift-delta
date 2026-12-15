@@ -1,3 +1,4 @@
+import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
 import type {
   FactorBreakdown,
   LeagueStrengthHistoryPoint,
@@ -134,10 +135,15 @@ export function ensureMatchRunEntities(
   if (!state.uncertainties.has(match.teamB)) state.uncertainties.set(match.teamB, maximumUncertainty)
 }
 
+/**
+ * Ranks by rating, breaking exact ties by team name. Map order cannot be the tie-break: a full replay
+ * iterates teams in first-seen order, but a decoded checkpoint iterates them by key, so tied teams
+ * would swap ranks after a checkpoint resume.
+ */
 export function makeRankMap(ratings: Map<string, number>) {
   return new Map(
     Array.from(ratings.entries())
-      .sort((a, b) => b[1] - a[1])
+      .sort((a, b) => b[1] - a[1] || compareCodeUnits(a[0], b[0]))
       .map(([team], index) => [team, index + 1]),
   )
 }

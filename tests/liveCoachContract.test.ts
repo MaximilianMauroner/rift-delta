@@ -103,7 +103,11 @@ test('live Python inference server satisfies strict Zod contracts for all Coach 
   assert.ok(match, `Unexpected server startup line: ${readyLine}`)
   const base = `http://${match[1]}:${match[2]}`
 
-  const client = coachClient((path, init) => fetch(base + path, init))
+  // In production the Node web tier answers capabilities from the staged release; the model server never does.
+  // The retained fixture data is patch 16.24.
+  const client = coachClient((path, init) => path === '/api/models/capabilities'
+    ? Promise.resolve(Response.json({ ok: true, mode: 'external', defaultPatch: '16.24', supportedPatches: ['16.24'], reviewEnabled: true, release: 'fixture' }))
+    : fetch(base + path, init))
 
   // 1. Live Coach Draft Recommendation (unlocked + locked) -> strict draftRecommendationSchema
   const board = emptyBoard([{ championId: 98, games: 18, wins: 11 }])
