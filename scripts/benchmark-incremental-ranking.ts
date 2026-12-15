@@ -3,7 +3,7 @@ import { ensureReferencePublicData, referencePublicDataDir } from './reference-p
 import { createHash } from 'node:crypto'
 import { fork } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { copyFile, mkdir, readFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, cp, mkdir, readFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { availableParallelism, cpus, tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -338,9 +338,16 @@ async function runBenchmarkParent() {
     verifierSampledPeakRssBytes: number
     verifierSampleCount: number
   }> = []
-  for (let repeat = 0; repeat < repeats; repeat += 1) {
-    root = join(parentRoot, `isolated-${repeat + 1}`)
-    const fixturesSpan = diagnosticBegin('parent.fixtures', { repetition: repeat + 1 })
+  // Fixtures and the seeded baseline are deterministic, so build them once and restore a
+  // pristine copy before every repetition. Each repetition still measures a fresh refresh
+  // process against identical, untouched storage. The working root keeps one absolute path
+  // because the bucket index and provider manifests record absolute file paths.
+  const workRoot = join(parentRoot, 'isolated')
+  const pristineRoot = join(parentRoot, 'seeded-baseline')
+  root = workRoot
+  process.env.RANKING_BENCHMARK_REPETITION = '1'
+  {
+    const fixturesSpan = diagnosticBegin('parent.fixtures')
     await mkdir(root, { recursive: true })
     const baselineCsv = join(root, 'provider-baseline', 'oracle-current.csv')
     const nextCsv = join(root, 'provider-next', 'oracle-current.csv')
@@ -386,6 +393,16 @@ async function runBenchmarkParent() {
     await writeFile(join(root, 'benchmark-setup.json'), JSON.stringify({
       currentShape, benchmarkMatchCount, baselineGenerationId, baselineMatchCount, baselineRawDeltaCount, nextEnd: addedMatch.date, fixtureShape,
     } satisfies BenchmarkSetup))
+    await cp(workRoot, pristineRoot, { recursive: true })
+  }
+  for (let repeat = 0; repeat < repeats; repeat += 1) {
+    process.env.RANKING_BENCHMARK_REPETITION = String(repeat + 1)
+    if (repeat > 0) {
+      const restoreSpan = diagnosticBegin('parent.restore-seeded-baseline', { repetition: repeat + 1 })
+      await rm(workRoot, { recursive: true, force: true })
+      await cp(pristineRoot, workRoot, { recursive: true })
+      diagnosticEnd(restoreSpan)
+    }
     const calibrationSpan = diagnosticBegin('parent.calibration-process')
     const calibrationMs = await runCalibrationProcess()
     diagnosticEnd(calibrationSpan)
@@ -588,7 +605,7 @@ async function runBenchmarkWorker() {
   client.resetIo()
   globalThis.gc?.()
   process.send?.({ type: 'measurement-start' })
-  const cpuProfile = firstDiagnosticRepetition(root) ? await diagnosticProfile('cpu', 'refresh-cpu') : undefined
+  const cpuProfile = firstDiagnosticRepetition() ? await diagnosticProfile('cpu', 'refresh-cpu') : undefined
   const cpuStarted = process.cpuUsage()
   const started = performance.now()
   const refreshSpan = diagnosticBegin('worker.measured-refresh')
@@ -763,7 +780,7 @@ async function runBenchmarkVerifier() {
       return activeSource?.retrievedAt ? { ...source, retrievedAt: activeSource.retrievedAt } : source
     })
   }
-  const fullProfile = firstDiagnosticRepetition(root) ? await diagnosticProfile('allocation', 'verifier-full') : undefined
+  const fullProfile = firstDiagnosticRepetition() ? await diagnosticProfile('allocation', 'verifier-full') : undefined
   const fullSpan = diagnosticBegin('verifier.full-build')
   const full = await run('full', nextSource, generatedAt, {
     mode: 'gated', cause: 'daily-audit', enabled: false,
@@ -1045,7 +1062,7 @@ async function seedBaseline(
   const sourceSpan = diagnosticBegin('parent.baseline-source-import')
   const source = await importRankingSourceData({ manifestPath })
   diagnosticEnd(sourceSpan)
-  const baselineProfile = firstDiagnosticRepetition(root) ? await diagnosticProfile('allocation', 'parent-full') : undefined
+  const baselineProfile = firstDiagnosticRepetition() ? await diagnosticProfile('allocation', 'parent-full') : undefined
   const baselineSpan = diagnosticBegin('parent.full-baseline')
   const baseline = await run('baseline', source, '2026-07-21T00:00:00.000Z', {
     mode: 'gated', cause: 'daily-audit', enabled: true, sourceReceiptDigest: rawGeneration.sourceReceiptDigest,
