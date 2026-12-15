@@ -23,6 +23,8 @@ def load_pro(path, slot):
     model.weights = data["weights"]
     model.counts = Counter(data["counts"])
     model.experience = defaultdict(Counter, {k: Counter(v) for k, v in data["experience"].items()})
+    model.meta = data.get("meta", {})
+    model.meta_half_life = data.get("meta_half_life", 30)
     return model
 
 
@@ -59,9 +61,15 @@ def grade(body, draft, snapshot, players, style):
     sides = ("blue", "red")
     actions = [(sides.index(t["side"]), t["action"], t["champion"]) for t in turns]
     excluded = set(body.get("fearlessRestricted", []))
+    t = cutoff / DAY if cutoff is not None else None
     grades = []
     z = offset
-    for row in draft.grade(actions, rosters, excluded, offset):
+    if t is not None:
+        z += sum(
+            draft.weights.get(k, 0) * v
+            for k, v in draft.context(rosters, excluded, t).items()
+        )
+    for row in draft.grade(actions, rosters, excluded, offset, t=t):
         s, action, c = row["side"], row["action"], row["champion"]
         z += sum(
             draft.weights.get(k, 0) * v

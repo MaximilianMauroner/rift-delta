@@ -28,6 +28,16 @@ def bundle(lake, root, target):
         shutil.copy(path, target / "lake")
         with path.open("rb") as stream:
             hashes[path.name] = file_digest(stream, "sha256").hexdigest()
+    structure_path = target / "lake/structure.parquet"
+    if (lake / "structure.parquet").exists():
+        shutil.copy(lake / "structure.parquet", structure_path)
+    elif (lake / "events.parquet").exists():
+        from .world_model.features import write_structure
+
+        write_structure(lake, structure_path)
+    if structure_path.exists():
+        with structure_path.open("rb") as stream:
+            hashes[structure_path.name] = file_digest(stream, "sha256").hexdigest()
     (target / "lake/bundle.json").write_text(
         json.dumps(
             dict(lake=hashes, entities=verify_manifest(target / "c1_entities", "c1_entities")),

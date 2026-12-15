@@ -218,26 +218,66 @@ ROLE_COLUMNS = slice(9, 14)
 SHARES = slice(INDEX["share_" + ROLES[0]], INDEX["share_" + ROLES[-1]] + 1)
 
 
+ROLE_PRIOR_FORMAT = "role-prior-utc-day-v1"
+ROLE_PRIOR_BUCKET_MS = 86_400_000
+ROLE_PRIOR_DECIMALS = 4
+
+
 def fit_role_prior(games):
-    """Accumulate one soft vote per training pick with known pregame role history."""
-    prior = defaultdict(list)
+    """Accumulate soft votes per training pick with known pregame role history.
+
+    Votes are summed per champion and UTC day of lobby creation, then stored cumulatively.
+    A lobby created on day D reads only days strictly before D, so same-day picks never count.
+    """
+    daily = defaultdict(dict)
     for game in sorted(games, key=lambda g: g.match["creation_ms"]):
+        day = int(game.match["creation_ms"]) // ROLE_PRIOR_BUCKET_MS
         for c, shares in zip(game.match["champions"], game.x[0, :, SHARES]):
             if shares.any():
-                series = prior[str(c)]
-                counts = shares + (series[-1][1] if series else 0)
-                series.append([game.match["creation_ms"], counts.tolist()])
-    return dict(prior)
+                days = daily[str(int(c))]
+                days[day] = days.get(day, 0) + shares.astype(np.float64)
+    champions = {}
+    for c in sorted(daily, key=int):
+        days = sorted(daily[c])
+        totals = np.cumsum([daily[c][d] for d in days], axis=0)
+        champions[c] = {
+            "days": days,
+            "counts": np.round(totals, ROLE_PRIOR_DECIMALS).tolist(),
+        }
+    return {
+        "format": ROLE_PRIOR_FORMAT,
+        "bucket_ms": ROLE_PRIOR_BUCKET_MS,
+        "roles": list(ROLES),
+        "champions": champions,
+    }
+
+
+def role_prior_counts(prior, champion, creation_ms):
+    """Cumulative votes visible to a lobby, or None. Reads the daily and legacy per-pick formats."""
+    if "format" not in prior:
+        series = prior.get(str(champion), [])
+        j = bisect_left(series, [creation_ms])
+        return series[j - 1][1] if j else None
+    if prior["format"] != ROLE_PRIOR_FORMAT or list(prior["roles"]) != list(ROLES):
+        raise ValueError("Unsupported role prior format")
+    entry = prior["champions"].get(str(int(champion)))
+    if entry is None:
+        return None
+    j = bisect_left(entry["days"], int(creation_ms) // prior["bucket_ms"])
+    return entry["counts"][j - 1] if j else None
+
+
+def role_prior_champions(prior):
+    return len(prior["champions"]) if "format" in prior else len(prior)
 
 
 def assign_roles(game, prior):
     # At historical replay time even training picks must precede this lobby.
     scores = game.x[0, :, SHARES].copy() * 5 + 0.5
     for i, c in enumerate(game.match["champions"]):
-        series = prior.get(str(c), [])
-        j = bisect_left(series, [game.match["creation_ms"]])
-        if j:
-            scores[i] *= np.asarray(series[j - 1][1]) + 0.5
+        counts = role_prior_counts(prior, c, game.match["creation_ms"])
+        if counts is not None:
+            scores[i] *= np.asarray(counts) + 0.5
     for start in (0, 5):
         logp = np.log(scores[start : start + 5])
         best = ASSIGNMENTS[logp[np.arange(5), ASSIGNMENTS].sum(1).argmax()]

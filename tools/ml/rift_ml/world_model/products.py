@@ -16,6 +16,7 @@ from .features import (
     SCALE,
     assign_roles,
     legendary_lookup,
+    mask_history,
     read_games,
 )
 from .train import fit, split
@@ -52,22 +53,37 @@ def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=Non
                 [r for r in rows if r["end_ms"] <= cutoff], catalog, c1_epochs
             ).arrays()
             runtime = fit(train, data, **config)
-            for i in future:
-                game = games[i]
+            device = config.get("device")
+            future_games = [games[i] for i in future]
+            for game in future_games:
                 assign_roles(game, runtime.role_prior)
-                pred = runtime.predict({"players": game.x})
-                out = [
-                    {
-                        "match_id": game.match["match_id"],
-                        "frame_idx": t,
-                        "fold": fold,
-                        "champion_only": pred["champion_only"][0],
-                        "with_history": pred["with_history"][0],
-                        "probability": p,
-                    }
-                    for t, p in zip(game.frame_idx, pred["timeline"], strict=True)
-                ]
-                writer.write_table(pa.Table.from_pylist(out, schema=schema))
+            full_probs = runtime.probability_many([g.x for g in future_games], device=device)
+            champ_only_probs = runtime.probability_many(
+                [mask_history(g.x[:1], np.zeros(10)) for g in future_games], device=device
+            )
+            match_ids, frame_idxs, folds_col, champ_col, hist_col, prob_col = [], [], [], [], [], []
+            for game, full_p, champ_p in zip(future_games, full_probs, champ_only_probs, strict=True):
+                n_frames = len(game.frame_idx)
+                match_ids.extend([game.match["match_id"]] * n_frames)
+                frame_idxs.extend(game.frame_idx)
+                folds_col.extend([fold] * n_frames)
+                champ_col.extend([float(champ_p[0])] * n_frames)
+                hist_col.extend([float(full_p[0])] * n_frames)
+                prob_col.extend(float(p) for p in full_p[1:])
+            if match_ids:
+                writer.write_table(
+                    pa.table(
+                        {
+                            "match_id": match_ids,
+                            "frame_idx": frame_idxs,
+                            "fold": folds_col,
+                            "champion_only": champ_col,
+                            "with_history": hist_col,
+                            "probability": prob_col,
+                        },
+                        schema=schema,
+                    )
+                )
     return path
 
 

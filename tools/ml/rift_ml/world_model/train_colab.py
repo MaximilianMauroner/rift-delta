@@ -58,7 +58,7 @@ def main():
     runtime = fit(train, data, **config)
     for game in test:
         assign_roles(game, runtime.role_prior)
-    metrics = score(runtime, test)
+    metrics = score(runtime, test, device=config["device"])
     metadata = {
         "config": config,
         "metrics": metrics,

@@ -37,9 +37,9 @@ def labels(games):
     return np.concatenate([np.full(len(g.x), g.y) for g in games])
 
 
-def score(runtime, games):
+def score(runtime, games, device=None):
     y = np.concatenate([np.full(len(g.frame_idx), g.y) for g in games])
-    p = np.concatenate([runtime.probability(g.x)[1:] for g in games])
+    p = np.concatenate([q[1:] for q in runtime.probability_many([g.x for g in games], device=device)])
     return {"log_loss": log_loss(y, p), "ece": ece(y, p), "frames": len(y)}
 
 
@@ -169,33 +169,41 @@ class MatchRows(lgb.Sequence):
         return tree_features(swap(row) if index >= n else row, self.neural[index])[0].astype(np.float64)
 
 
-def residual_dataset(games, model, rng, augment_rows, reference=None, chunk=256):
+def residual_dataset(games, model, rng, augment_rows, reference=None, chunk=256, device="cpu"):
     rows, init = [], []
-    for start in range(0, len(games), chunk):
-        group = games[start : start + chunk]
-        settings, xs = [], []
-        for g in group:
-            known = sample_mask(rng) if augment_rows else np.ones(10)
-            drops = (
-                (rng.random() < SOURCE_DROPOUT, rng.random() < SOURCE_DROPOUT)
-                if augment_rows
-                else (False, False)
-            )
-            a = drop_sources(mask_history(g.x, known), *drops)
-            settings.append((known, drops))
-            xs.extend((a, swap(a)))
-        heads = outputs(model, xs, "cpu", batch=64)
-        for i, (g, (known, drops)) in enumerate(zip(group, settings, strict=True)):
-            neural = heads[2 * i : 2 * i + 2]
-            rows.append(MatchRows(g, known, drops, neural))
-            init.append(np.concatenate([neural[0][:, 0], neural[1][:, 0]]))
+    orig_device = next(model.parameters()).device
+    target = torch.device(device)
+    if orig_device != target:
+        model.to(target)
+    try:
+        for start in range(0, len(games), chunk):
+            group = games[start : start + chunk]
+            settings, xs = [], []
+            for g in group:
+                known = sample_mask(rng) if augment_rows else np.ones(10)
+                drops = (
+                    (rng.random() < SOURCE_DROPOUT, rng.random() < SOURCE_DROPOUT)
+                    if augment_rows
+                    else (False, False)
+                )
+                a = drop_sources(mask_history(g.x, known), *drops)
+                settings.append((known, drops))
+                xs.extend((a, swap(a)))
+            heads = outputs(model, xs, device, batch=64)
+            for i, (g, (known, drops)) in enumerate(zip(group, settings, strict=True)):
+                neural = heads[2 * i : 2 * i + 2]
+                rows.append(MatchRows(g, known, drops, neural))
+                init.append(np.concatenate([neural[0][:, 0], neural[1][:, 0]]))
+    finally:
+        if orig_device != target:
+            model.to(orig_device)
     y = np.concatenate([np.repeat([g.y, 1 - g.y], len(g.x)) for g in games])
     return lgb.Dataset(rows, label=y, init_score=np.concatenate(init), reference=reference)
 
 
-def train_trees(train, valid, rng, trees, model):
+def train_trees(train, valid, rng, trees, model, device="cpu"):
     """LightGBM boosts the residual of the Transformer logit, seeing its heads as features."""
-    train_set = residual_dataset(train, model, rng, True)
+    train_set = residual_dataset(train, model, rng, True, device=device)
     return lgb.train(
         {
             "objective": "binary",
@@ -212,7 +220,7 @@ def train_trees(train, valid, rng, trees, model):
         },
         train_set,
         num_boost_round=trees,
-        valid_sets=[residual_dataset(valid, model, rng, False, train_set)],
+        valid_sets=[residual_dataset(valid, model, rng, False, train_set, device=device)],
         callbacks=[lgb.early_stopping(25, verbose=False)],
     )
 
@@ -230,9 +238,9 @@ def fit(
     for game in games:
         assign_roles(game, prior)
     neural = train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device)
-    runtime = Runtime(neural, train_trees(train, valid, rng, trees, neural))
+    runtime = Runtime(neural, train_trees(train, valid, rng, trees, neural, device=device))
     runtime.role_prior = prior
-    z = np.concatenate([runtime.neutral(g.x) for g in cal])
+    z = np.concatenate(runtime.neutral_many([g.x for g in cal], device=device))
     minute = np.concatenate([g.x[:, 0, 0] for g in cal])
     runtime.calibrator = calibrate(z, minute, labels(cal))
     return runtime

@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import lightgbm as lgb
@@ -7,6 +8,7 @@ import onnxruntime as ort
 import torch
 from scipy.optimize import minimize
 from scipy.special import expit
+from torch.nn.utils.rnn import pad_sequence
 
 from rift_ml.contracts.manifest import verify_manifest, write_manifest
 
@@ -97,6 +99,72 @@ class Runtime:
         pair = np.stack([x, swap(x)])
         z = self.residual(pair, self.outputs(pair))
         return (z[0] - z[1]) / 2
+
+    @torch.no_grad()
+    def neutral_many(self, xs, device=None, batch=64):
+        """Batched equivalent of [self.neutral(x) for x in xs], optionally on GPU."""
+        if not xs:
+            return []
+        use_torch = isinstance(self.neural, torch.nn.Module)
+        target = None
+        orig_device = None
+        if use_torch and device is not None:
+            target = torch.device(device)
+            orig_device = next(self.neural.parameters()).device
+            if orig_device != target:
+                self.neural.to(target)
+            self.neural.eval()
+        threads = os.cpu_count() or 2
+        out = []
+        try:
+            for i in range(0, len(xs), batch):
+                group = [derive(x) for x in xs[i : i + batch]]
+                lengths = [len(a) for a in group]
+                seqs = []
+                for a in group:
+                    seqs.append(a)
+                    seqs.append(swap(a))
+                if use_torch:
+                    dev = target if target is not None else next(self.neural.parameters()).device
+                    padded = pad_sequence(
+                        [torch.from_numpy(np.ascontiguousarray(s, np.float32)) for s in seqs],
+                        batch_first=True,
+                    ).to(dev)
+                    heads_pad = self.neural(padded).float().cpu().numpy()
+                else:
+                    max_t = max(lengths)
+                    padded = np.zeros((len(seqs), max_t, *seqs[0].shape[1:]), np.float32)
+                    for idx, s in enumerate(seqs):
+                        padded[idx, : len(s)] = s
+                    heads_pad = self.outputs(padded)
+                cat_x = np.concatenate(seqs, axis=0)
+                cat_heads = np.concatenate(
+                    [heads_pad[idx, : len(s)] for idx, s in enumerate(seqs)], axis=0
+                )
+                trees = self.trees.predict(
+                    tree_features(cat_x, cat_heads), raw_score=True, num_threads=threads
+                )
+                z_all = cat_heads[:, 0] + trees
+                cursor = 0
+                for n in lengths:
+                    z0 = z_all[cursor : cursor + n]
+                    z1 = z_all[cursor + n : cursor + 2 * n]
+                    out.append((z0 - z1) / 2)
+                    cursor += 2 * n
+        finally:
+            if use_torch and orig_device is not None and orig_device != target:
+                self.neural.to(orig_device)
+        return out
+
+    def probability_many(self, xs, blue=True, device=None, batch=64):
+        cal = self.calibrator
+        sign = 1 if blue else -1
+        neutrals = self.neutral_many(xs, device=device, batch=batch)
+        out = []
+        for x, z in zip(xs, neutrals, strict=True):
+            side, slope = basis(x[:, 0, 0], cal["bounds"])
+            out.append(expit(sign * (side @ cal["intercept"]) + (slope @ cal["slope"]) * z))
+        return out
 
     def probability(self, x, blue=True):
         cal = self.calibrator

@@ -313,7 +313,7 @@ def create_app(root=None, lake=None, ddragon=None):
             if not 1 <= pid <= 10:
                 raise ValueError("Invalid participant")
             if game is None:
-                game = encode(rows[0], rows[1], rows[3], data, runtime.role_prior)
+                game = encode(rows[0], rows[1], rows[3], data, runtime.role_prior, events=rows[2])
             result["simulation"] = simulation(
                 runtime, game, data, change, pid, rows, catalog(rows[0]["patch"])
             )

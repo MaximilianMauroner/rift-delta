@@ -11,7 +11,7 @@ from .impact import OBJECTIVES, economic_interventions
 
 def replay(runtime, data, rows, store):
     match, frames, events, history = rows
-    game = encode(match, frames, history, data, runtime.role_prior)
+    game = encode(match, frames, history, data, runtime.role_prior, events=events)
     x = game.x
     economy = np.repeat(x[2:], 10, axis=0)
     economy[:, :, INDEX["total_gold"]] = (
@@ -65,7 +65,7 @@ def replay(runtime, data, rows, store):
         (
             mask_history(x[:1], np.zeros(10)),
             economy,
-            encode(match, points, history, data, runtime.role_prior).x[1:],
+            encode(match, points, history, data, runtime.role_prior, events=events).x[1:],
         )
     )
     lengths = [0, *np.repeat(np.arange(2, len(x)), 10), *prefixes]
