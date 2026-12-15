@@ -611,3 +611,224 @@ def test_same_timestamp_upgrade_consumes_subcomponents():
     assert point is not None
     assert point.inventory == (3067,)
     assert point.available_gold == 900
+
+
+def test_weighted_influence_against_refitting_case_weights():
+    rng = np.random.default_rng(7)
+    n = 80
+    matches, players = np.arange(n) // 2, np.arange(n) % 13
+    t, y = rng.integers(2, size=(2, n))
+    base = rng.choice([1.0, 0.5, 0.25], size=n)
+    folds = grouped_folds(matches)
+    fit = estimate(np.zeros((n, 0)), t, y, matches, players, weight=base)
+
+    def refit(weights):
+        p, m0, m1 = np.zeros((3, n))
+        for f in range(5):
+            train = folds != f
+            p[~train] = np.average(t[train], weights=weights[train])
+            for a, m in enumerate((m0, m1)):
+                ix = train & (t == a)
+                m[~train] = np.average(y[ix], weights=weights[ix])
+        h = p * (1 - p)
+        score = h * (m1 - m0) + t * (1 - p) * (y - m1) - (1 - t) * p * (y - m0)
+        return weights @ score / (weights @ h)
+
+    assert fit.delta == pytest.approx(refit(base))
+    phi = np.array(
+        [(refit(base * (1 + e)) - refit(base * (1 - e))) / 2e-5 for e in 1e-5 * np.eye(n)]
+    )
+    np.testing.assert_allclose(fit.phi, phi, atol=1e-9)
+    unit = estimate(np.zeros((n, 0)), t, y, matches, players)
+    assert unit.delta == pytest.approx(
+        estimate(np.zeros((n, 0)), t, y, matches, players, weight=np.ones(n)).delta
+    )
+
+
+def test_weighted_logistic_matches_duplicated_rows():
+    from rift_ml.choices.estimator import logistic
+
+    rng = np.random.default_rng(3)
+    x = np.column_stack((np.ones(300), rng.normal(size=(300, 2))))
+    y = (rng.random(300) < 0.5).astype(float)
+    w = rng.integers(1, 3, size=300).astype(float)
+    a = logistic(x, y, weight=w)[0]
+    b = logistic(np.repeat(x, w.astype(int), axis=0), np.repeat(y, w.astype(int)))[0]
+    np.testing.assert_allclose(a, b, atol=1e-8)
+
+
+def test_patch_diff_breaks_pooling_and_decays():
+    from rift_ml.choices.estimator import PatchPool
+    from rift_ml.choices.extract import diff_patches
+    from rift_ml.choices.serve import pooled_rows
+
+    def sig(champs, items):
+        return champs, {i: (s, parts) for i, (s, parts) in items.items()}
+
+    a = sig({1: b"c1", 2: b"c2"}, {10: (b"sword", ()), 20: (b"edge", (10,)), 30: (b"hat", ())})
+    b = sig({1: b"c1", 2: b"c2-buffed"}, {10: (b"sword-cheaper", ()), 20: (b"edge", (10,)), 30: (b"hat", ())})
+    c = sig({1: b"c1", 2: b"c2-buffed"}, {10: (b"sword-cheaper", ()), 20: (b"edge", (10,)), 30: (b"hat", ())})
+    ab, bc = diff_patches(a, b), diff_patches(b, c)
+    # The recipe tree carries the component change to the finished item.
+    assert ab.champions == {2} and ab.items == {10, 20}
+    assert not bc.champions and not bc.items
+    pool = PatchPool({("16.1", "16.2"): ab, ("16.2", "16.3"): bc}, decay=0.5)
+    assert pool.weight("16.2", "16.3", 1, (20,)) == 0.5
+    assert pool.weight("16.1", "16.3", 1, (30,)) == 0.25
+    assert pool.weight("16.1", "16.3", 2, (30,)) == 0
+    assert pool.weight("16.1", "16.3", 1, (20,)) == 0
+    assert pool.weight("16.3", "16.2", 1, (30,)) == 0
+    row = Decision("m", "p", 1, "TOP", 3, "16.3", 1, "legendary", (30,), 1, 600000)
+    earlier = [
+        replace(row, match="a", patch="16.2"),
+        replace(row, match="b", patch="16.1"),
+        replace(row, match="c", patch="16.1", champion=2),
+        replace(row, match="d", patch="16.1", action=(20,)),
+    ]
+    rows = pooled_rows([row], earlier, pool, "16.3", "legendary")
+    assert [(r.match, r.weight) for r in rows] == [("m", 1.0), ("a", 0.5), ("b", 0.25)]
+
+
+def _synthetic_world(effect, n=12000, seed=5, lead_bias=0.0, strength=0.0, shift=0.0):
+    from types import SimpleNamespace
+
+    rng = np.random.default_rng(seed)
+    marksmen, mages = range(10, 40), range(40, 70)
+
+    def champ(c):
+        mm = c < 40
+        return SimpleNamespace(
+            features={
+                "primary_marksman": float(mm),
+                "primary_mage": float(not mm),
+                "physical_damage_share": 0.9 if mm else 0.1,
+                "magic_damage_share": 0.1 if mm else 0.9,
+                "is_hybrid_scaler": 0.0,
+            }
+        )
+
+    def item(ad):
+        return SimpleNamespace(
+            features={"share_ad": float(ad), "share_ap": float(not ad)},
+            gold_total=0,
+            build_from=(),
+            purchasable=True,
+        )
+
+    kit = SimpleNamespace(
+        champions={c: champ(c) for c in [*marksmen, *mages]},
+        items={1: item(True), 2: item(False)},
+    )
+    direction = {c: (1.0 if c < 40 else -1.0) for c in kit.champions}
+    vectors = {c: np.r_[direction[c], rng.normal(scale=0.2, size=5)] for c in kit.champions}
+    entities = SimpleNamespace(
+        champion=lambda patch, c: vectors[c],
+        action=lambda patch, kind, a: np.r_[shift + (1.0 if a == (1,) else -1.0), np.zeros(5)],
+        context=lambda r: np.zeros(3),
+    )
+    rows = []
+    for i in range(n):
+        c = int(rng.choice(list(kit.champions)))
+        lead = rng.normal() * 1000
+        p_ad = expit(lead_bias * lead / 1000)
+        a = (1,) if rng.random() < p_ad else (2,)
+        sign = direction[c] * (1.0 if a == (1,) else -1.0)
+        logit = effect * sign + lead_bias * lead / 1000 + strength * vectors[c][1]
+        win = int(rng.random() < expit(logit))
+        rows.append(
+            Decision(str(i // 2), f"p{i % 1500}", c, "BOTTOM", 0, "16.22", win, "boot", a, 1, lead=int(lead))
+        )
+    return rows, entities, kit
+
+
+def test_transfer_gate_accepts_kit_aligned_transfer():
+    from rift_ml.choices.validation import transfer_gates
+
+    rows, entities, kit = _synthetic_world(0.6)
+    gate = transfer_gates(rows, entities, kit)
+    assert gate["passed"], gate
+    assert gate["gainVsZero"] > 0 and gate["gainVsOption"] > 0
+    assert gate["kitChecks"] > 0 and gate["kitInversions"] == 0
+    assert abs(gate["leadSmd"]) <= 0.10
+    assert max(gate["placeboGains"]) < gate["gainVsZero"]
+
+
+def test_transfer_gate_rejects_null_inverted_and_lead_biased_worlds():
+    from rift_ml.choices.validation import transfer_gates
+
+    null = transfer_gates(*_synthetic_world(0.0))
+    assert not null["passed"]
+    inverted = transfer_gates(*_synthetic_world(-0.6))
+    assert not inverted["passed"] and "kit inversion" in inverted["reasons"]
+    assert inverted["kitInversions"] > 0
+    biased = transfer_gates(*_synthetic_world(0.0, lead_bias=1.5))
+    assert not biased["passed"]
+
+
+def _transfer_model(gate=None, fed=0.0):
+    key = "16.20/BOTTOM/legendary/1"
+    info = {str(i): [[i] * 6, [1, 0, 0], ""] for i in range(1, 7)}
+    info["1"][2] = "marksman"
+    info["3"][1] = [0.9, 0.1, 0]
+    group = {
+        "cells": {},
+        "ref": 0,
+        "options": [[3031], [3089]],
+        "popularity": 0.7,
+        "models": {
+            "1": {"key": "fit", "support": [100, 90], "mean": [0] * 15, "tau": 0}
+        },
+        "donors": [{}, {"2": 30, "3": 30, "4": 30}],
+        "align": ["ad", "ap"],
+    }
+    if gate is not None:
+        group["gate"] = gate
+    width = 6 + 36 + 6 * 15
+    weights = np.zeros(width)
+    weights[0] = 3.0
+    weights[42 + 6 * 12] = fed
+    return ChoiceModel(
+        {"16.20": info, key: group},
+        {
+            key: np.array([[0] * 6, [1] + [0] * 5]),
+            "fit": weights,
+            "fiti": np.array([0, 42 + 6 * 12]),
+            "fitv": np.eye(2) * 0.01,
+        },
+    )
+
+
+def test_gated_transfer_tier_and_kit_inversion_guard():
+    args = "16.20", 6, "BOTTOM", "legendary", 1
+    passed = {"passed": True, "reasons": []}
+    assert _transfer_model(passed).recommend(*args)["confidence"] == "Transferred"
+    failed = _transfer_model({"passed": False, "reasons": ["kit inversion"]})
+    assert failed.recommend(*args)["confidence"] == "Descriptive"
+    # Champion 1 is a pure marksman; an AP option never transfers onto it.
+    result = _transfer_model(passed).recommend("16.20", 1, "BOTTOM", "legendary", 1)
+    assert result["confidence"] == "Descriptive" and result["modelBest"] == [3031]
+
+
+def test_fed_enemy_conditioning_is_optional_and_backwards_compatible():
+    model = _transfer_model({"passed": True, "reasons": []}, fed=-30.0)
+    args = "16.20", 6, "BOTTOM", "legendary", 1
+    base = model.recommend(*args)
+    assert base["modelBest"] == [3089] and base["confidence"] == "Transferred"
+    assert model.recommend(*args, ahead=3) == base
+    fed = model.recommend(*args, ahead=3, ahead_gold=2500)
+    assert fed["modelBest"] == [3031]
+    assert fed["changedChoices"][0]["context"]["ahead_gold"] == 2500
+    values = model.item_values(*args, ahead=3, ahead_gold=2500)
+    assert values[0]["option"] == [3089] and values[0]["deltaWRpp"] < 0
+    assert model.item_values(*args)[0]["deltaWRpp"] > 0
+
+
+def test_transfer_gate_does_not_credit_champion_strength_to_options():
+    from rift_ml.choices.validation import transfer_gates
+
+    # Champions differ in strength, options do nothing, and option vectors are
+    # not centered, so champion x option terms could carry champion strength.
+    rows, entities, kit = _synthetic_world(0.0, strength=4.0, shift=2.0)
+    gate = transfer_gates(rows, entities, kit, draws=2)
+    assert not gate["passed"]
+    assert gate["gainVsZero"] < 5e-4
