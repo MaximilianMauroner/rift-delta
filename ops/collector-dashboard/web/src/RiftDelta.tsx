@@ -33,7 +33,8 @@ function KeyDialog({ info, close }: { info?: Rift['key']; close: () => void }) {
           {info && (
             <p>
               {info.expiresAt
-                ? 'Saved ' + stamp(info.savedAt) + '. Expires ' + stamp(info.expiresAt) + '.'
+                ? 'Saved ' + stamp(info.savedAt) + '. ' +
+                  (info.expired ? 'Expired ' : 'Expires ') + stamp(info.expiresAt) + '.'
                 : 'No saved key.'}
             </p>
           )}

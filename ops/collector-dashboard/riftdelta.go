@@ -168,7 +168,7 @@ func (m *Module) Status(ctx context.Context) Status {
 	if expires := snapshot.Key.ExpiresAt; expires != nil && time.Until(*expires) < 2*time.Hour {
 		status.Level = Worst(status.Level, LevelWarn)
 		status.Attention = append(status.Attention, Attention{Level: LevelWarn,
-			Message: "Riot key expires " + expires.Format("15:04 UTC"), Link: "/rift-delta?key=1"})
+			Message: "Riot key expires", At: expires, Link: "/rift-delta?key=1"})
 	}
 	return status
 }

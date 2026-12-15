@@ -1,5 +1,7 @@
 package main
 
+import "time"
+
 // Level is the health of a module, a machine, or one item inside a module.
 type Level string
 
@@ -42,6 +44,8 @@ type Attention struct {
 	Message string `json:"message"`
 	// Link is a web app path, for example /services?unit=foo.service.
 	Link string `json:"link,omitempty"`
+	// At is a time the message refers to. Fleet Hub appends it in the viewer's time zone.
+	At *time.Time `json:"at,omitempty"`
 }
 
 type Activity struct {
