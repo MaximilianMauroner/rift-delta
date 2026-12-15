@@ -162,6 +162,8 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
             "modelVersion": "p1-state-space-v1",
             "modelConfigHash": p1["model.json"],
             "teams": board,
+            "history": model.daily_history,
+            "leagueHistory": model.league_daily_history,
             # The web contract reads three coefficients. The fourth rescales a
             # lobby-known side edge, which the web does not yet apply.
             "meta": model.meta[:3].tolist(),

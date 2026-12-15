@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { replaceDirectory } from './replace-directory.ts'
@@ -11,7 +11,7 @@ import type { RankingModelOutput } from '../src/domains/rankings/build.ts'
 import type { MatchRecord } from '../src/domains/rankings/types.ts'
 import type { TournamentInstanceId } from '../src/domains/rankings/evidence.ts'
 import { createPublicArtifactWritePlan, PUBLIC_ARTIFACT_PATHS } from '../src/domains/rankings/artifact-write.ts'
-import { resolveCanonicalSeries } from '../src/domains/rankings/evidence.ts'
+import { canonicalTeamNameFor, resolveCanonicalSeries } from '../src/domains/rankings/evidence.ts'
 import { scoutingFamily } from '../src/domains/scouting/build.ts'
 import { appendRefreshStages, createRefreshMetrics } from './refresh-metrics.mjs'
 import { importRankingSourceData, type RankingSourceImport } from './rankings/source-input.ts'
@@ -41,6 +41,8 @@ export type StaticSnapshotBuildOptions = {
   releaseImportAuditBeforeSnapshot?: boolean
   compactPlayerDirectory?: boolean
   silent?: boolean
+  pro?: Parameters<typeof createStaticRankingData>[0]['pro']
+  proJsonPath?: string
 }
 
 export type FullSnapshotDescriptor = {
@@ -83,6 +85,22 @@ if (options.releaseImportAuditBeforeSnapshot) {
   if (importedMatches !== matches) importedMatches.length = 0
   sourceData.mergedTeams = {}
 }
+let pro = options.pro
+if (!pro && options.proJsonPath) {
+  pro = JSON.parse(await readFile(resolve(options.proJsonPath), 'utf8'))
+}
+if (pro) {
+  for (const [name, posterior] of Object.entries(pro.teams)) {
+    const canonical = canonicalTeamNameFor(name)
+    if (name !== canonical && !Object.hasOwn(pro.teams, canonical)) pro.teams[canonical] = posterior
+  }
+  if (pro.history) {
+    for (const [name, series] of Object.entries(pro.history)) {
+      const canonical = canonicalTeamNameFor(name)
+      if (name !== canonical && !Object.hasOwn(pro.history, canonical)) pro.history[canonical] = series
+    }
+  }
+}
 const snapshot = createStaticRankingData({
   matches,
   teams,
@@ -93,6 +111,7 @@ const snapshot = createStaticRankingData({
   tournamentScheduleReferences: sourceData.tournamentScheduleReferences,
   pipelineAudit: { importedMatchCount },
   generatedAt,
+  ...(pro ? { pro } : {}),
   ...(options.precomputedGlobalRanking ? { precomputedGlobalRanking: options.precomputedGlobalRanking } : {}),
   ...(options.affectedSnapshotKeys ? { materializeSnapshotKeys: options.affectedSnapshotKeys } : {}),
   ...(options.affectedTournamentIds ? { materializeTournamentIds: options.affectedTournamentIds } : {}),
@@ -236,6 +255,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     leaguepediaJsonPaths: readArgList('leaguepedia-json'),
     lolEsportsJsonPaths: readArgList('lolesports-json'),
     generatedAt: readArg('generated-at'),
+    proJsonPath: readArg('pro-json'),
   })
 }
 
