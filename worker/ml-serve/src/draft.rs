@@ -28,15 +28,65 @@ pub struct Policy {
 }
 
 pub struct Value {
-    /// `ids(c)[role] + project(kits[c]) * role_weights[role]` for every champion and role.
-    embedding: Vec<[[f32; WIDTH]; 5]>,
+    kind: Kind,
     kits: Vec<f32>,
     kit_width: usize,
     roles: Vec<usize>,
-    scale: f32,
     pub n_kits: usize,
     pub policy: Policy,
 }
+
+enum Kind {
+    /// v0.1 `LegacyValue`: `ids(c)[role] + project(kits[c]) * role_weights[role]` per champion
+    /// and role.
+    Legacy {
+        embedding: Vec<[[f32; WIDTH]; 5]>,
+        scale: f32,
+    },
+    /// v0.2 kit-factorized `Value` with the `_build_eval_tables()` lookups precomputed.
+    Factorized(Box<Factorized>),
+}
+
+/// `Value._build_eval_tables()` evaluated once at load: `(n, 5, rank)` factor tables with the
+/// unrevealed champion zeroed, the profile rows and the symmetrized and skewed forms.
+struct Factorized {
+    rank: usize,
+    width: usize,
+    table: Vec<f64>,
+    ally: Vec<f64>,
+    counter: Vec<f64>,
+    lane: Vec<f64>,
+    profile: Vec<f64>,
+    ally_form: Vec<f64>,
+    counter_form: Vec<f64>,
+    lane_form: Vec<f64>,
+    profile_team: Vec<f64>,
+    profile_cross: Vec<f64>,
+    scale: f64,
+    mix: f64,
+    ally_self: Vec<f64>,
+    lane_applied: Vec<f64>,
+}
+
+const FACTORIZED_KEYS: [&str; 17] = [
+    "kits",
+    "layout",
+    "roles",
+    "scale",
+    "mix",
+    "table",
+    "ally_kit",
+    "counter_kit",
+    "lane_kit",
+    "ally_free",
+    "counter_free",
+    "lane_free",
+    "ally_form",
+    "counter_form",
+    "lane_form",
+    "profile_team",
+    "profile_cross",
+];
 
 fn shape2(v: &serde_json::Value, rows: usize, cols: usize) -> Result<Vec<Vec<f64>>> {
     let a = v
@@ -56,31 +106,316 @@ fn shape2(v: &serde_json::Value, rows: usize, cols: usize) -> Result<Vec<Vec<f64
         .collect()
 }
 
+fn legacy_kind(
+    arrays: &HashMap<String, crate::npz::Array>,
+    kit_values: &[f32],
+    n_kits: usize,
+    kit_width: usize,
+) -> Result<Kind> {
+    let expected = [
+        "kits",
+        "scale",
+        "roles",
+        "ids.weight",
+        "project.weight",
+        "role_weights",
+    ];
+    if arrays.len() != expected.len() || expected.iter().any(|k| !arrays.contains_key(*k)) {
+        bail!("Error(s) in loading state_dict for LegacyValue");
+    }
+    let ids = &arrays["ids.weight"];
+    if ids.shape != [n_kits, 5 * WIDTH]
+        || arrays["project.weight"].shape != [WIDTH, kit_width]
+        || arrays["role_weights"].shape != [5, WIDTH]
+    {
+        bail!("size mismatch in LegacyValue state_dict");
+    }
+    let ids_weight = ids.f32()?;
+    let project = arrays["project.weight"].f32()?;
+    let role_weights = arrays["role_weights"].f32()?;
+    let embedding = (0..n_kits)
+        .map(|id| {
+            let kit = &kit_values[id * kit_width..(id + 1) * kit_width];
+            let mut table = [[0f32; WIDTH]; 5];
+            for (r, row) in table.iter_mut().enumerate() {
+                for (k, x) in row.iter_mut().enumerate() {
+                    let w = &project[k * kit_width..(k + 1) * kit_width];
+                    let mut proj = 0f32;
+                    for (a, b) in kit.iter().zip(w) {
+                        proj += a * b;
+                    }
+                    *x = ids_weight[id * 5 * WIDTH + r * WIDTH + k]
+                        + proj * role_weights[r * WIDTH + k];
+                }
+            }
+            table
+        })
+        .collect();
+    Ok(Kind::Legacy {
+        embedding,
+        scale: arrays["scale"].f32()?[0],
+    })
+}
+
+fn factorized_kind(
+    arrays: &HashMap<String, crate::npz::Array>,
+    kit_values: &[f32],
+    n: usize,
+    d: usize,
+) -> Result<Kind> {
+    if arrays.len() != FACTORIZED_KEYS.len()
+        || FACTORIZED_KEYS.iter().any(|k| !arrays.contains_key(*k))
+    {
+        bail!("Error(s) in loading state_dict for Value");
+    }
+    let shape = |k: &str| arrays[k].shape.clone();
+    let form = shape("ally_form");
+    if form.len() != 2 || form[0] != form[1] {
+        bail!("size mismatch for ally_form");
+    }
+    let rank = form[0];
+    let layout = arrays["layout"].i64()?;
+    if layout.len() != 2 || layout[0] < 0 || layout[1] < layout[0] || layout[1] as usize > d {
+        bail!("Invalid profile layout");
+    }
+    let (start, stop) = (layout[0] as usize, layout[1] as usize);
+    let width = stop - start;
+    let checks: [(&str, Vec<usize>); 13] = [
+        ("table", vec![n, 5]),
+        ("ally_kit", vec![5, d, rank]),
+        ("counter_kit", vec![5, d, rank]),
+        ("lane_kit", vec![5, d, rank]),
+        ("ally_free", vec![n, 5, rank]),
+        ("counter_free", vec![n, 5, rank]),
+        ("lane_free", vec![n, 5, rank]),
+        ("counter_form", vec![rank, rank]),
+        ("lane_form", vec![5, rank, rank]),
+        ("profile_team", vec![width, width]),
+        ("profile_cross", vec![width, width]),
+        ("scale", vec![]),
+        ("mix", vec![]),
+    ];
+    for (k, want) in checks {
+        if shape(k) != want {
+            bail!("size mismatch for {k}: {:?} != {:?}", shape(k), want);
+        }
+    }
+    let f = |k: &str| -> Result<Vec<f64>> { arrays[k].f64() };
+    // `einsum("nd,rdk->nrk", kits, kit) + free`, masked for the unrevealed champion 0.
+    let factor = |kit: &str, free: &str| -> Result<Vec<f64>> {
+        let (kit, free) = (f(kit)?, f(free)?);
+        let mut out = vec![0f64; n * 5 * rank];
+        for c in 1..n {
+            let row = &kit_values[c * d..(c + 1) * d];
+            for r in 0..5 {
+                for k in 0..rank {
+                    let mut v = 0f64;
+                    for (j, &x) in row.iter().enumerate() {
+                        v += f64::from(x) * kit[(r * d + j) * rank + k];
+                    }
+                    out[(c * 5 + r) * rank + k] = v + free[(c * 5 + r) * rank + k];
+                }
+            }
+        }
+        Ok(out)
+    };
+    let sym = |m: &[f64], k: usize| -> Vec<f64> {
+        let mut out = vec![0f64; m.len()];
+        for b in 0..m.len() / (k * k) {
+            for i in 0..k {
+                for j in 0..k {
+                    out[b * k * k + i * k + j] =
+                        (m[b * k * k + i * k + j] + m[b * k * k + j * k + i]) / 2.0;
+                }
+            }
+        }
+        out
+    };
+    let skew = |m: &[f64], k: usize| -> Vec<f64> {
+        let mut out = vec![0f64; m.len()];
+        for b in 0..m.len() / (k * k) {
+            for i in 0..k {
+                for j in 0..k {
+                    out[b * k * k + i * k + j] =
+                        m[b * k * k + i * k + j] - m[b * k * k + j * k + i];
+                }
+            }
+        }
+        out
+    };
+    let mut profile = vec![0f64; n * width];
+    for c in 1..n {
+        for j in 0..width {
+            profile[c * width + j] = f64::from(kit_values[c * d + start + j]);
+        }
+    }
+    if rank > MAX_RANK || width > MAX_WIDTH {
+        bail!("C4 rank {rank} or profile width {width} exceeds the native limits");
+    }
+    let mut model = Factorized {
+        rank,
+        width,
+        table: f("table")?,
+        ally: factor("ally_kit", "ally_free")?,
+        counter: factor("counter_kit", "counter_free")?,
+        lane: factor("lane_kit", "lane_free")?,
+        profile,
+        ally_form: sym(&f("ally_form")?, rank),
+        counter_form: skew(&f("counter_form")?, rank),
+        lane_form: skew(&f("lane_form")?, rank),
+        profile_team: sym(&f("profile_team")?, width),
+        profile_cross: skew(&f("profile_cross")?, width),
+        scale: f("scale")?[0],
+        mix: f("mix")?[0],
+        ally_self: Vec::new(),
+        lane_applied: Vec::new(),
+    };
+    model.precompute();
+    Ok(Kind::Factorized(Box::new(model)))
+}
+
+/// `x^T m y` for a row-major `k x k` matrix.
+#[inline]
+fn bilinear(x: &[f64], m: &[f64], y: &[f64]) -> f64 {
+    let k = x.len();
+    let mut total = 0f64;
+    for i in 0..k {
+        let mut row = 0f64;
+        for j in 0..k {
+            row += m[i * k + j] * y[j];
+        }
+        total += x[i] * row;
+    }
+    total
+}
+
+impl Factorized {
+    /// Per (champion, role) terms that do not depend on the rest of the board: the ally self
+    /// term `z S z` and the lane form applied to the opposing row, `M[r] lane[c, r]`.
+    fn precompute(&mut self) {
+        let k = self.rank;
+        let rows = self.ally.len() / k;
+        self.ally_self = (0..rows)
+            .map(|i| {
+                let z = &self.ally[i * k..(i + 1) * k];
+                bilinear(z, &self.ally_form, z)
+            })
+            .collect();
+        self.lane_applied = vec![0f64; self.lane.len()];
+        for i in 0..rows {
+            let r = i % 5;
+            let m = &self.lane_form[r * k * k..(r + 1) * k * k];
+            let y = &self.lane[i * k..(i + 1) * k];
+            for a in 0..k {
+                let mut v = 0f64;
+                for b in 0..k {
+                    v += m[a * k + b] * y[b];
+                }
+                self.lane_applied[i * k + a] = v;
+            }
+        }
+    }
+
+    /// `Value.forward(board)` in float64 from the precomputed tables.
+    fn logit(&self, board: &[i64; 10]) -> f64 {
+        let mut main = 0f64;
+        for p in 0..10 {
+            if board[p] != 0 {
+                let v = self.table[board[p] as usize * 5 + p % 5];
+                main += if p < 5 { v } else { -v };
+            }
+        }
+        let mut result = main * self.scale;
+        if self.mix > 0.0 {
+            result += self.mix * self.interaction(board);
+        }
+        result
+    }
+
+    /// `side(BLUE, RED) - side(RED, BLUE)`. The skew counter, lane and profile-cross forms
+    /// make each halved cross term antisymmetric, so their difference is one full term, and
+    /// the symmetric forms difference as `(a - b)^T S (a + b)`.
+    fn interaction(&self, board: &[i64; 10]) -> f64 {
+        let (k, w) = (self.rank, self.width);
+        let mut ally = [[0f64; MAX_RANK]; 2];
+        let mut counter = [[0f64; MAX_RANK]; 2];
+        let mut profile = [[0f64; MAX_WIDTH]; 2];
+        let mut self_terms = [0f64; 2];
+        let mut lane = 0f64;
+        for p in 0..10 {
+            let s = p / 5;
+            let i = board[p] as usize * 5 + p % 5;
+            let o = i * k;
+            for (a, b) in ally[s][..k].iter_mut().zip(&self.ally[o..o + k]) {
+                *a += b;
+            }
+            for (a, b) in counter[s][..k].iter_mut().zip(&self.counter[o..o + k]) {
+                *a += b;
+            }
+            self_terms[s] += self.ally_self[i];
+            let o = board[p] as usize * w;
+            for (a, b) in profile[s][..w].iter_mut().zip(&self.profile[o..o + w]) {
+                *a += b;
+            }
+            if s == 0 {
+                let j = (board[p + 5] as usize * 5 + p) * k;
+                let x = &self.lane[i * k..(i + 1) * k];
+                lane += x
+                    .iter()
+                    .zip(&self.lane_applied[j..j + k])
+                    .map(|(a, b)| a * b)
+                    .sum::<f64>();
+            }
+        }
+        let (ad, at) = diff_rank(&ally, k);
+        let (pd, pt) = diff_width(&profile, w);
+        let allies =
+            0.5 * (bilinear(&ad[..k], &self.ally_form, &at[..k]) - (self_terms[0] - self_terms[1]));
+        allies
+            + bilinear(&counter[0][..k], &self.counter_form, &counter[1][..k])
+            + lane
+            + bilinear(&pd[..w], &self.profile_team, &pt[..w])
+            + bilinear(&profile[0][..w], &self.profile_cross, &profile[1][..w])
+    }
+}
+
+const MAX_RANK: usize = 32;
+const MAX_WIDTH: usize = 64;
+fn diff_rank(v: &[[f64; MAX_RANK]; 2], n: usize) -> ([f64; MAX_RANK], [f64; MAX_RANK]) {
+    let mut d = [0f64; MAX_RANK];
+    let mut t = [0f64; MAX_RANK];
+    for j in 0..n {
+        d[j] = v[0][j] - v[1][j];
+        t[j] = v[0][j] + v[1][j];
+    }
+    (d, t)
+}
+
+fn diff_width(v: &[[f64; MAX_WIDTH]; 2], n: usize) -> ([f64; MAX_WIDTH], [f64; MAX_WIDTH]) {
+    let mut d = [0f64; MAX_WIDTH];
+    let mut t = [0f64; MAX_WIDTH];
+    for j in 0..n {
+        d[j] = v[0][j] - v[1][j];
+        t[j] = v[0][j] + v[1][j];
+    }
+    (d, t)
+}
+
 impl Value {
     pub fn load(root: &Path) -> Result<Self> {
         crate::manifest::verify(root, Some("c4_draft"))?;
         let arrays = crate::npz::load(&root.join("value.npz")).context("value.npz")?;
-        let expected = [
-            "kits",
-            "scale",
-            "roles",
-            "ids.weight",
-            "project.weight",
-            "role_weights",
-        ];
-        if arrays.len() != expected.len() || expected.iter().any(|k| !arrays.contains_key(*k)) {
-            bail!("Error(s) in loading state_dict for Value");
+        let kits = arrays
+            .get("kits")
+            .ok_or_else(|| anyhow!("value.npz lacks kits"))?;
+        if kits.shape.len() != 2 {
+            bail!("Invalid kits");
         }
-        let kits = &arrays["kits"];
         let (n_kits, kit_width) = (kits.shape[0], kits.shape[1]);
-        let ids = &arrays["ids.weight"];
-        if ids.shape != [n_kits, 5 * WIDTH]
-            || arrays["project.weight"].shape != [WIDTH, kit_width]
-            || arrays["role_weights"].shape != [5, WIDTH]
-        {
-            bail!("size mismatch in Value state_dict");
-        }
-        let roles: Vec<usize> = arrays["roles"]
+        let kit_values = kits.f32()?;
+        let roles: Vec<usize> = arrays
+            .get("roles")
+            .ok_or_else(|| anyhow!("value.npz lacks roles"))?
             .i64()?
             .into_iter()
             .map(|r| r as usize)
@@ -88,6 +423,15 @@ impl Value {
         if roles.len() != 10 || roles.iter().any(|&r| r >= 5) {
             bail!("size mismatch for roles");
         }
+        let kind = if arrays.contains_key("ids.weight") {
+            legacy_kind(&arrays, &kit_values, n_kits, kit_width)?
+        } else {
+            // The precomputed lane terms index the form by role, which equals the in-team slot.
+            if roles.iter().enumerate().any(|(p, &r)| r != p % 5) {
+                bail!("C4 roles must be arange(5).repeat(2)");
+            }
+            factorized_kind(&arrays, &kit_values, n_kits, kit_width)?
+        };
         let policy: serde_json::Value =
             serde_json::from_slice(&std::fs::read(root.join("policy.json"))?)
                 .context("policy.json")?;
@@ -121,34 +465,11 @@ impl Value {
         let slots = (0..n_kits as i64)
             .map(|c| ids_list.binary_search(&c).ok().map(|i| i as u32))
             .collect();
-        let ids_weight = ids.f32()?;
-        let kit_values = kits.f32()?;
-        let project = arrays["project.weight"].f32()?;
-        let role_weights = arrays["role_weights"].f32()?;
-        let embedding = (0..n_kits)
-            .map(|id| {
-                let kit = &kit_values[id * kit_width..(id + 1) * kit_width];
-                let mut table = [[0f32; WIDTH]; 5];
-                for (r, row) in table.iter_mut().enumerate() {
-                    for (k, x) in row.iter_mut().enumerate() {
-                        let w = &project[k * kit_width..(k + 1) * kit_width];
-                        let mut proj = 0f32;
-                        for (a, b) in kit.iter().zip(w) {
-                            proj += a * b;
-                        }
-                        *x = ids_weight[id * 5 * WIDTH + r * WIDTH + k]
-                            + proj * role_weights[r * WIDTH + k];
-                    }
-                }
-                table
-            })
-            .collect();
         Ok(Value {
-            embedding,
+            kind,
             kits: kit_values,
             kit_width,
             roles,
-            scale: arrays["scale"].f32()?[0],
             n_kits,
             policy: Policy {
                 ids: ids_list,
@@ -160,11 +481,15 @@ impl Value {
         })
     }
 
-    fn row(&self, board: &[i64; 10]) -> [[f32; WIDTH]; 10] {
+    fn row(
+        embedding: &[[[f32; WIDTH]; 5]],
+        roles: &[usize],
+        board: &[i64; 10],
+    ) -> [[f32; WIDTH]; 10] {
         let mut x = [[0f32; WIDTH]; 10];
         for p in 0..10 {
             if board[p] != 0 {
-                x[p] = self.embedding[board[p] as usize][self.roles[p]];
+                x[p] = embedding[board[p] as usize][roles[p]];
             }
         }
         x
@@ -200,20 +525,25 @@ impl Value {
         allies + cross + lane
     }
 
-    /// `Value.predict(boards)`: float32 sigmoid of the scaled draft logit.
+    /// `Value.predict(boards)`: the float32 sigmoid of the draft logit.
     pub fn predict(&self, boards: &[[i64; 10]]) -> ApiResult<Vec<f64>> {
         let mut out = Vec::with_capacity(boards.len());
         for board in boards {
             if board.iter().any(|&c| c < 0 || c as usize >= self.n_kits) {
                 return Err(invalid("IndexError: index out of range in self"));
             }
-            let x = self.row(board);
-            let mut result = 0f32;
-            for p in 0..5 {
-                result += x[p][0] - x[p + 5][0];
-            }
-            result = result + Self::team(&x[..5], &x[5..]) - Self::team(&x[5..], &x[..5]);
-            let z = result * self.scale;
+            let z = match &self.kind {
+                Kind::Legacy { embedding, scale } => {
+                    let x = Self::row(embedding, &self.roles, board);
+                    let mut result = 0f32;
+                    for p in 0..5 {
+                        result += x[p][0] - x[p + 5][0];
+                    }
+                    result = result + Self::team(&x[..5], &x[5..]) - Self::team(&x[5..], &x[..5]);
+                    result * scale
+                }
+                Kind::Factorized(model) => model.logit(board) as f32,
+            };
             out.push(f64::from(1.0f32 / (1.0f32 + (-z).exp())));
         }
         Ok(out)

@@ -14,6 +14,7 @@ name = "rift-ml-serve"
 path = "src/main.rs"
 
 [dependencies]
+rift-ml-encode = { path = "../ml-encode" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

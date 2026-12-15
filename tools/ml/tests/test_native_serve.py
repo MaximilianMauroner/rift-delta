@@ -36,7 +36,8 @@ BINARY = Path(
     os.getenv("RIFT_ML_SERVE_BIN", WORKTREE / "worker/target/release/rift-ml-serve")
 )
 DDRAGON = ARTIFACTS.parent.parent / "data/raw/ddragon"
-LAKE = ARTIFACTS / "models-v2/work/soloq"
+# RIFT_ML_LAKE points the review routes at the lake a fresh RIFT_ML_EXTRA_ROOT was trained on.
+LAKE = Path(os.getenv("RIFT_ML_LAKE", ARTIFACTS / "models-v2/work/soloq"))
 OUTPUT = WORKTREE / ".agents/artifacts/rust-ml"
 CATALOG = OUTPUT / "kit-catalog"
 SLOTS = (
@@ -459,6 +460,30 @@ def test_pro_grade(pair):
         dict(blueTeam=dict(name="Unknown"), redTeam={}, turns=turns, fearlessRestricted=["Azir"]),
     )
     pair.check("POST", route, dict(blueTeam=dict(name="T1"), redTeam=dict(name="Gen.G")))
+    # Fearless exclusions outside the draft exercise the v0.2 pool context (coverage and burn).
+    fearless = ["Kalista", "Rumble", "Corki", "Yone", "Nautilus", "Skarner", "Varus"]
+    pair.check(
+        "POST",
+        route,
+        dict(blueTeam=dict(name="T1"), redTeam=dict(name="Gen.G"), turns=turns, fearlessRestricted=fearless),
+    )
+    pair.check(
+        "POST",
+        route,
+        dict(blueTeam=dict(name="Gen.G"), redTeam=dict(name="T1", rating=1550), turns=turns[:7], fearlessRestricted=fearless[:2]),
+    )
+    pair.check(
+        "POST",
+        route,
+        dict(
+            blueTeam=dict(name="T1", players=["unknown-a", "unknown-b"]),
+            redTeam=dict(name="Hanwha Life Esports", players=[]),
+            turns=turns,
+            fearlessRestricted=fearless[3:],
+        ),
+    )
+    pair.check("POST", route, dict(blueTeam=dict(name="T1"), redTeam=dict(name="Gen.G"), turns=turns, fearlessRestricted=[7, "Azir"]))
+    pair.check("POST", route, dict(blueTeam=dict(name="T1"), redTeam=dict(name="Gen.G"), turns=turns + [dict(turn=11, side="red", action="ban", champion=3)]))
     pair.check("POST", route, dict(turns=[dict(turn=1, side="blue", action="swap", champion="Jax")]))
     pair.check("POST", route, dict(turns=[dict(turn=1, side="green", action="ban", champion="Jax")]))
     pair.assert_clean()
@@ -471,9 +496,12 @@ def test_slim_serving_bundle(tmp_path):
     from rift_ml.serve.app import create_app
     from rift_ml.serve.export import export
 
-    if not (ARTIFACTS / "models-full/p2_rapm/parameters.npz").is_file():
-        pytest.skip("models-full is not retained")
-    full = combined_root()
+    # Both servers reject the retained v0.1 c2_world, so the bundle needs a v0.2 root.
+    if not os.getenv("RIFT_ML_EXTRA_ROOT"):
+        pytest.skip("RIFT_ML_EXTRA_ROOT (a full v0.2 root) is not set")
+    full = Path(os.environ["RIFT_ML_EXTRA_ROOT"])
+    if not (full / "p2_rapm/parameters.npz").is_file():
+        pytest.skip("RIFT_ML_EXTRA_ROOT has no p2_rapm/parameters.npz")
     slim = tmp_path / "serve"
     report = export(full, slim)
     assert report["p2_rapm"]["dropped"] == ["parameters.npz"]

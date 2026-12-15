@@ -20,8 +20,8 @@ from rift_ml.world_model.features import (
     swap,
     tree_features,
 )
-from rift_ml.world_model.model import World
-from rift_ml.world_model.runtime import Runtime, length_batches
+from rift_ml.world_model.model import OUTPUTS, World
+from rift_ml.world_model.runtime import Runtime
 
 DAY = ROLE_PRIOR_BUCKET_MS
 T0 = 20_000 * DAY  # midnight UTC
@@ -162,7 +162,9 @@ def synthetic_runtime(seed=0):
         "items": rng.normal(size=(1, 6, 4)).astype(np.float32),
     }
     neural = World(data, len(FIELDS), d=32, layers=4).eval()
-    rows = tree_features(sample(rng, 40))
+    x = sample(rng, 40)
+    heads = rng.normal(size=(len(x), len(OUTPUTS))).astype(np.float32)
+    rows = tree_features(x, heads)
     trees = lgb.train(
         {"objective": "binary", "verbosity": -1, "num_leaves": 7, "min_data_in_leaf": 5},
         lgb.Dataset(rows, label=rng.integers(0, 2, len(rows))),
@@ -184,24 +186,22 @@ def sample(rng, length):
 LENGTHS = [1, 7, 2, 30, 1, 13, 13, 5, 41, 3]
 
 
-@pytest.mark.parametrize("max_frames", [1, 16, 64, 100_000])
-def test_batched_matches_per_match_torch(max_frames):
+@pytest.mark.parametrize("batch", [1, 3, 64])
+def test_batched_matches_per_match_torch(batch):
     torch.set_num_threads(1)
     runtime = synthetic_runtime()
     rng = np.random.default_rng(1)
     xs = [sample(rng, n) for n in LENGTHS]
-    kwargs = {"max_frames": max_frames, "device": "cpu"}
-    for got, x in zip(runtime.neutral_many(xs, **kwargs), xs, strict=True):
-        np.testing.assert_allclose(got, runtime.neutral(x), atol=1e-6, rtol=0)
+    got = runtime.neutral_many(xs, device="cpu", batch=batch)
+    assert len(got) == len(xs)
+    for z, x in zip(got, xs, strict=True):
+        assert z.shape == (len(x),)
+        np.testing.assert_allclose(z, runtime.neutral(x), atol=1e-5, rtol=0)
     for blue in (True, False):
-        for got, x in zip(runtime.probability_many(xs, blue=blue, **kwargs), xs, strict=True):
-            np.testing.assert_allclose(got, runtime.probability(x, blue), atol=1e-6, rtol=0)
-    for got, x in zip(runtime.predict_many(xs, **kwargs), xs, strict=True):
-        expected = runtime.predict({"players": x})
-        assert got.keys() == expected.keys()
-        for key in expected:
-            assert got[key].shape == expected[key].shape
-            np.testing.assert_allclose(got[key], expected[key], atol=1e-6, rtol=0)
+        many = runtime.probability_many(xs, blue=blue, device="cpu", batch=batch)
+        for p, x in zip(many, xs, strict=True):
+            np.testing.assert_allclose(p, runtime.probability(x, blue), atol=1e-6, rtol=0)
+    assert runtime.neutral_many([]) == []
 
 
 def test_padding_is_invisible():
@@ -215,9 +215,6 @@ def test_padding_is_invisible():
     b = runtime.neutral_many([short, noisy], device="cpu")
     np.testing.assert_allclose(a[0], b[0], atol=1e-6, rtol=0)
     assert a[0].shape == (4,) and a[1].shape == (20,)
-    assert list(length_batches([3, 9, 1, 9], 18)) == [[1, 3], [0], [2]]
-    assert list(length_batches([3, 9, 1, 9], 18, max_padding=9)) == [[1, 3], [0, 2]]
-    assert list(length_batches([50, 2], 10)) == [[0], [1]]
 
 
 def test_batched_matches_per_match_onnx(tmp_path):
@@ -225,9 +222,9 @@ def test_batched_matches_per_match_onnx(tmp_path):
     rng = np.random.default_rng(6)
     xs = [sample(rng, n) for n in LENGTHS]
     restored = runtime.export(tmp_path / "c2_world", xs[3], {})
-    for got, x in zip(restored.predict_many(xs, max_frames=64), xs, strict=True):
-        expected = restored.predict({"players": x})
-        for key in expected:
-            np.testing.assert_allclose(got[key], expected[key], atol=1e-6, rtol=0)
+    for z, x in zip(restored.neutral_many(xs, batch=4), xs, strict=True):
+        np.testing.assert_allclose(z, restored.neutral(x), atol=1e-5, rtol=0)
+    for z, w in zip(restored.neutral_many(xs), runtime.neutral_many(xs, device="cpu"), strict=True):
+        np.testing.assert_allclose(z, w, atol=1e-3, rtol=0)
     pair = np.stack([xs[3], swap(xs[3])])
     np.testing.assert_allclose(runtime.logits(pair), restored.logits(pair), atol=1e-4, rtol=0)

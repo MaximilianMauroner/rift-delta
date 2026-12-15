@@ -87,6 +87,17 @@ pub fn replace_entity(
     for &r in &rows {
         x[offset(r, slot, col)] = value;
     }
+    if !champion {
+        // An item swap changes the completed-legendary count the DERIVED columns read.
+        let legendaries = crate::encode::LEGENDARIES;
+        for &r in &rows {
+            let mut flags = 0f32;
+            for k in 0..6 {
+                flags += data.legendary(x[offset(r, slot, 3 + k)] as usize);
+            }
+            x[offset(r, slot, legendaries)] = flags * x[offset(r, slot, 1)];
+        }
+    }
     if champion {
         for &r in &rows {
             for f in index("log_champion_games")..=index("champion_win_rate") {

@@ -3,14 +3,16 @@
 //! `_encode_fast`.
 
 use arrow::array::{
-    Array, ArrayRef, BooleanArray, FixedSizeListArray, Float32Array, Float64Array, Int32Array,
-    Int64Array, LargeListArray, LargeStringArray, ListArray, RecordBatch, StringArray,
+    Array, ArrayRef, BooleanArray, FixedSizeListArray, Float32Array, Float64Array, Int8Array,
+    Int32Array, Int64Array, LargeListArray, LargeStringArray, ListArray, RecordBatch, StringArray,
     StringViewArray, StructArray,
 };
 
+use crate::form::FormMatch;
+use crate::structure::EventRow;
 use crate::{
     CHAMPION_STATS, EncodeError, FrameRow, HistoryRow, MatchRow, N_CHAMPION_STATS, N_NON_STAT,
-    NON_STAT_PLAYER, OBJECTIVES, PLAYERS, Result,
+    NON_STAT_PLAYER, OBJECTIVES, PLAYERS, RECENT, Result,
 };
 
 fn schema_error(message: impl Into<String>) -> EncodeError {
@@ -23,6 +25,7 @@ fn none_error() -> EncodeError {
 
 /// Typed view of a numeric or boolean Arrow array.
 pub enum Num<'a> {
+    I8(&'a Int8Array),
     I32(&'a Int32Array),
     I64(&'a Int64Array),
     F32(&'a Float32Array),
@@ -33,6 +36,9 @@ pub enum Num<'a> {
 impl<'a> Num<'a> {
     pub fn new(a: &'a dyn Array) -> Result<Self> {
         let any = a.as_any();
+        if let Some(v) = any.downcast_ref::<Int8Array>() {
+            return Ok(Self::I8(v));
+        }
         if let Some(v) = any.downcast_ref::<Int32Array>() {
             return Ok(Self::I32(v));
         }
@@ -56,6 +62,7 @@ impl<'a> Num<'a> {
 
     fn array(&self) -> &dyn Array {
         match self {
+            Self::I8(a) => *a,
             Self::I32(a) => *a,
             Self::I64(a) => *a,
             Self::F32(a) => *a,
@@ -74,6 +81,7 @@ impl<'a> Num<'a> {
             return None;
         }
         Some(match self {
+            Self::I8(a) => a.value(i) as f64,
             Self::I32(a) => a.value(i) as f64,
             Self::I64(a) => a.value(i) as f64,
             Self::F32(a) => a.value(i) as f64,
@@ -88,6 +96,7 @@ impl<'a> Num<'a> {
             return None;
         }
         Some(match self {
+            Self::I8(a) => a.value(i) as i64,
             Self::I32(a) => a.value(i) as i64,
             Self::I64(a) => a.value(i),
             Self::F32(a) => a.value(i) as i64,
@@ -242,6 +251,130 @@ pub fn match_rows(batch: &RecordBatch) -> Result<Vec<MatchRow>> {
         .collect()
 }
 
+/// Decode the `read_form` columns of `matches.parquet`
+/// (`match_id, creation_ms, end_ms, puuids, champions, blue_win`).
+pub fn form_matches(batch: &RecordBatch) -> Result<Vec<FormMatch>> {
+    let ids = Strings::new(column(batch, "match_id")?.as_ref())?;
+    let creation = Num::new(column(batch, "creation_ms")?.as_ref())?;
+    let end = Num::new(column(batch, "end_ms")?.as_ref())?;
+    let blue = Num::new(column(batch, "blue_win")?.as_ref())?;
+    let champs = Lists::new(column(batch, "champions")?.as_ref())?;
+    let champ_values = Num::new(champs.values().as_ref())?;
+    let puuids = Lists::new(column(batch, "puuids")?.as_ref())?;
+    let puuid_values = Strings::new(puuids.values().as_ref())?;
+    (0..batch.num_rows())
+        .map(|i| {
+            let (cs, cl) = champs.slot(i).ok_or_else(none_error)?;
+            let (ps, pl) = puuids.slot(i).ok_or_else(none_error)?;
+            Ok(FormMatch {
+                match_id: ids
+                    .get(i)
+                    .ok_or_else(|| EncodeError::type_error("null match_id"))?
+                    .to_string(),
+                creation_ms: creation
+                    .i64(i)
+                    .ok_or_else(|| EncodeError::type_error("null creation_ms"))?,
+                end_ms: end.i64(i),
+                puuids: (ps..ps + pl)
+                    .map(|j| puuid_values.get(j).map(str::to_string))
+                    .collect(),
+                champions: (cs..cs + cl).map(|j| champ_values.i64(j)).collect(),
+                blue_win: blue.bool(i),
+            })
+        })
+        .collect()
+}
+
+/// `events.parquet` columns `read_structure` uses; absent columns read as nulls.
+pub const STRUCTURE_COLUMNS: [&str; 11] = [
+    "match_id",
+    "timestamp_ms",
+    "event_idx",
+    "event_type",
+    "team_id",
+    "killer_id",
+    "lane_type",
+    "building_type",
+    "monster_subtype",
+    "pos_x",
+    "pos_y",
+];
+
+/// Structure-coded events of one `events.parquet` batch: `(match_id, timestamp, event_idx,
+/// code)` for rows whose `event_type` is a `STRUCTURE_EVENTS` entry and that carry a code.
+pub fn structure_events<'a>(
+    batch: &'a RecordBatch,
+    mut keep: impl FnMut(&str) -> bool,
+) -> Result<Vec<(&'a str, i64, i64, i8)>> {
+    let strings = |name: &str| -> Result<Option<Strings<'a>>> {
+        opt_column(batch, name)
+            .map(|c| Strings::new(c.as_ref()))
+            .transpose()
+    };
+    let nums = |name: &str| -> Result<Option<Num<'a>>> {
+        opt_column(batch, name)
+            .map(|c| Num::new(c.as_ref()))
+            .transpose()
+    };
+    let ids = strings("match_id")?;
+    let kind = strings("event_type")?;
+    let lane = strings("lane_type")?;
+    let building = strings("building_type")?;
+    let subtype = strings("monster_subtype")?;
+    let stamp = nums("timestamp_ms")?;
+    let event_idx = nums("event_idx")?;
+    let team = nums("team_id")?;
+    let killer = nums("killer_id")?;
+    let (px, py) = (nums("pos_x")?, nums("pos_y")?);
+    let s = |c: &Option<Strings<'a>>, i| c.as_ref().and_then(|c| c.get(i));
+    let n = |c: &Option<Num<'a>>, i| c.as_ref().and_then(|c| c.i64(i));
+    let mut out = Vec::new();
+    for i in 0..batch.num_rows() {
+        let Some(k) = s(&kind, i) else { continue };
+        if !crate::structure::STRUCTURE_EVENTS.contains(&k) {
+            continue;
+        }
+        let Some(id) = s(&ids, i) else { continue };
+        if !keep(id) {
+            continue;
+        }
+        let row = EventRow {
+            event_type: Some(k),
+            team_id: n(&team, i),
+            killer_id: n(&killer, i),
+            lane_type: s(&lane, i),
+            building_type: s(&building, i),
+            monster_subtype: s(&subtype, i),
+            pos_x: n(&px, i),
+            pos_y: n(&py, i),
+        };
+        if let Some(code) = row.code() {
+            out.push((
+                id,
+                n(&stamp, i).unwrap_or(0),
+                n(&event_idx, i).unwrap_or(0),
+                code,
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// `structure.parquet` sidecar rows: `(match_id, timestamp_ms, code)`.
+pub fn sidecar_rows(batch: &RecordBatch) -> Result<Vec<(Option<&str>, i64, i8)>> {
+    let ids = Strings::new(column(batch, "match_id")?.as_ref())?;
+    let stamp = Num::new(column(batch, "timestamp_ms")?.as_ref())?;
+    let code = Num::new(column(batch, "code")?.as_ref())?;
+    (0..batch.num_rows())
+        .map(|i| {
+            let c = code
+                .i64(i)
+                .ok_or_else(|| EncodeError::type_error("null structure code"))?;
+            Ok((ids.get(i), stamp.i64(i).unwrap_or(0), c as i8))
+        })
+        .collect()
+}
+
 /// Decode `history.parquet` rows together with their `match_id`.
 pub fn history_rows(batch: &RecordBatch) -> Result<Vec<(Option<String>, HistoryRow)>> {
     let ids = Strings::new(column(batch, "match_id")?.as_ref())?;
@@ -291,6 +424,7 @@ pub fn history_rows(batch: &RecordBatch) -> Result<Vec<(Option<String>, HistoryR
                 pregame_rank_mmr: mmr.f64(i),
                 pregame_rank_observed: observed.bool(i),
                 rank_as_of_ms: as_of.i64(i),
+                form: None,
             };
             (ids.get(i).map(str::to_string), row)
         })
@@ -329,6 +463,11 @@ pub const FRAME_COLUMNS: [&str; 28] = [
     "elder_buff_s",
 ];
 
+/// `<objective>_last_ms` column names in `RECENT` order.
+pub fn recent_columns() -> [String; 3] {
+    RECENT.map(|o| format!("{o}_last_ms"))
+}
+
 /// `<objective>_count` column names in `OBJECTIVES` order.
 pub fn objective_columns() -> [String; 7] {
     OBJECTIVES.map(|o| format!("{o}_count"))
@@ -350,6 +489,11 @@ impl<'a> FrameKeys<'a> {
                 .map(|a| Num::new(a.as_ref()))
                 .transpose()?,
         })
+    }
+
+    /// The `match_id` column alone.
+    pub fn ids(batch: &'a RecordBatch) -> Result<Strings<'a>> {
+        Strings::new(column(batch, "match_id")?.as_ref())
     }
 
     pub fn match_id(&self, i: usize) -> Option<&'a str> {
@@ -389,6 +533,8 @@ pub struct FrameColumns<'a> {
     objectives: Vec<(Lists<'a>, Num<'a>)>,
     baron: (Lists<'a>, Num<'a>),
     elder: (Lists<'a>, Num<'a>),
+    /// `<objective>_last_ms` in `RECENT` order; absent columns read as `[None, None]`.
+    recent: Vec<Option<(Lists<'a>, Num<'a>)>>,
 }
 
 fn flat<'a>(batch: &'a RecordBatch, name: &str) -> Result<(Lists<'a>, Num<'a>)> {
@@ -447,6 +593,10 @@ impl<'a> FrameColumns<'a> {
             objectives,
             baron: flat(batch, "baron_buff_s")?,
             elder: flat(batch, "elder_buff_s")?,
+            recent: recent_columns()
+                .iter()
+                .map(|k| opt_column(batch, k).map(|_| flat(batch, k)).transpose())
+                .collect::<Result<_>>()?,
         })
     }
 
@@ -514,14 +664,30 @@ impl<'a> FrameColumns<'a> {
                 *slot = values.f64(start + side);
             }
         }
+        for (k, column) in self.recent.iter().enumerate() {
+            // `f.get(k + "_last_ms") or [None, None]`.
+            let Some((lists, values)) = column else {
+                continue;
+            };
+            let Some((start, len)) = lists.slot(i) else {
+                continue;
+            };
+            if len < 2 {
+                return Err(EncodeError::index("list index out of range"));
+            }
+            for side in 0..2 {
+                f.recent[k][side] = values.i64(start + side);
+            }
+        }
         Ok(f)
     }
 }
 
-/// Root column names [`FrameColumns`] reads.
-pub fn frame_projection() -> Vec<String> {
+/// Root column names [`FrameColumns`] reads; `has` filters the optional recency columns.
+pub fn frame_projection(has: impl Fn(&str) -> bool) -> Vec<String> {
     let mut names: Vec<String> = FRAME_COLUMNS.iter().map(|s| s.to_string()).collect();
     names.extend(objective_columns());
+    names.extend(recent_columns().into_iter().filter(|k| has(k)));
     names
 }
 

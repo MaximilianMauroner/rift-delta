@@ -152,6 +152,8 @@ pub struct LiveState<'a> {
     kda: [[f64; 10]; 3],
     items: Vec<Inventory>,
     count: [[f64; 2]; 7],
+    /// `last[objective][team]`: the timestamp of the latest take.
+    last: [[Option<f64>; 2]; 7],
     turrets: [[f64; 3]; 2],
     inhib: [[f64; 3]; 2],
 }
@@ -173,6 +175,7 @@ impl<'a> LiveState<'a> {
             kda: [[0.0; 10]; 3],
             items: vec![Inventory::new(); 10],
             count: [[0.0; 2]; 7],
+            last: [[None; 2]; 7],
             turrets: [[3.0; 3]; 2],
             inhib: [[0.0; 3]; 2],
         }
@@ -278,6 +281,7 @@ impl<'a> LiveState<'a> {
             return Ok(());
         };
         self.count[obj][team] += 1.0;
+        self.last[obj][team] = Some(t);
         if obj == BARON || obj == ELDER {
             let length = if obj == BARON { 180000.0 } else { 150000.0 };
             for i in team * 5..team * 5 + 5 {
@@ -317,6 +321,10 @@ impl<'a> LiveState<'a> {
             }
         }
         f.counts = self.count;
+        for (k, name) in crate::lake::RECENT.iter().enumerate() {
+            f.recent[k] = self.last[objective(name)];
+        }
+        f.structure = None;
         let max = |b: &[f64]| b.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         f.baron_buff_s = [
             remaining(max(&self.buff[BARON][..5])),

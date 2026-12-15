@@ -1751,6 +1751,7 @@ dependencies = [
  "axum",
  "ort",
  "parquet",
+ "rift-ml-encode",
  "serde",
  "serde_json",
  "sha2",

@@ -47,7 +47,14 @@ pub fn world_replay(
 ) -> ApiResult<(Game, Replay)> {
     let m = &rows.matches;
     let frames = &rows.frames;
-    let game = encode(m, frames, &rows.history, data, &runtime.role_prior)?;
+    let game = encode(
+        m,
+        frames,
+        &rows.history,
+        data,
+        &runtime.role_prior,
+        Some(&rows.events),
+    )?;
     let t = game.t;
     let stride = 10 * F;
     let interventions = ratings::economic_interventions(frames);
@@ -143,7 +150,14 @@ pub fn world_replay(
     let mut states = mask_history_row(&game.x[..stride], &[false; 10]);
     states.extend(economy);
     if !points.is_empty() {
-        let encoded = encode(m, &points, &rows.history, data, &runtime.role_prior)?;
+        let encoded = encode(
+            m,
+            &points,
+            &rows.history,
+            data,
+            &runtime.role_prior,
+            Some(&rows.events),
+        )?;
         states.extend_from_slice(&encoded.x[stride..]);
     }
     let mut lengths = vec![0usize];
@@ -719,6 +733,7 @@ pub fn route(app: &App, body: &Value) -> ApiResult<Value> {
                 &rows.history,
                 &data,
                 &runtime.role_prior,
+                Some(&rows.events),
             )?);
         }
         let catalog = app.kit(Some(&Value::String(rows.matches.patch.clone())))?;

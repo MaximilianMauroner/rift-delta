@@ -1,4 +1,6 @@
-//! `rift_ml.world_model.runtime.Runtime`: the C2 ONNX graphs, residual trees and calibrator.
+//! `rift_ml.world_model.runtime.Runtime` (c2-v0.2): the multi-head C2 ONNX graphs, the
+//! LightGBM residual head over rows and Transformer heads, and the calibrator. Every entry
+//! point rebuilds the DERIVED columns with `derive()` first, as Python does.
 
 use std::path::Path;
 
@@ -6,7 +8,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::encode::{self, F, FIELDS, RolePrior, swap_rows, tree_features};
+use crate::encode::{self, F, FIELDS, HEADS, OUTPUTS, RolePrior, derive, swap_rows, tree_features};
 use crate::error::{ApiResult, internal};
 use crate::lgb::Booster;
 use crate::onnx::{Onnx, Tensor};
@@ -24,6 +26,8 @@ struct Metadata {
     entities: Value,
     #[serde(default)]
     fields: Option<Vec<String>>,
+    #[serde(default)]
+    outputs: Option<Vec<String>>,
     #[serde(default)]
     role_prior: RolePrior,
 }
@@ -62,10 +66,14 @@ impl Runtime {
         }
         let file = std::io::BufReader::new(std::fs::File::open(root.join("metadata.json"))?);
         let metadata: Metadata = serde_json::from_reader(file).context("metadata.json")?;
-        if let Some(fields) = &metadata.fields
-            && !fields.iter().map(String::as_str).eq(FIELDS.iter().copied())
-        {
-            bail!("C2 fields differ from the native encoder");
+        // `metadata.get("fields") != FIELDS or metadata.get("outputs") != list(OUTPUTS)`:
+        // v0.1 checkpoints lack both and must be retrained.
+        let same = |v: &Option<Vec<String>>, want: &[&str]| {
+            v.as_ref()
+                .is_some_and(|v| v.iter().map(String::as_str).eq(want.iter().copied()))
+        };
+        if !same(&metadata.fields, &FIELDS) || !same(&metadata.outputs, &OUTPUTS) {
+            bail!("C2 artifact layout differs from c2-v0.2; retrain c2_world");
         }
         if trees.num_features != encode::TREE_WIDTH {
             bail!("C2 trees expect {} features", trees.num_features);
@@ -108,32 +116,49 @@ impl Runtime {
         expit(if blue { intercept } else { -intercept } + gain * neutral)
     }
 
-    fn tree_raw(&self, pair: &[f32]) -> Vec<f64> {
-        self.trees
-            .raw_rows_f32(&tree_features(pair), encode::TREE_WIDTH)
+    /// `residual(pair, heads)`: the win head plus the LightGBM residual on rows and heads.
+    fn residual(&self, pair: &[f32], heads: &[f32]) -> Vec<f64> {
+        let trees = self
+            .trees
+            .raw_rows_f32(&tree_features(pair, heads), encode::TREE_WIDTH);
+        heads
+            .chunks_exact(HEADS)
+            .zip(trees)
+            .map(|(h, t)| f64::from(h[0]) + t)
+            .collect()
     }
 
-    /// `self.neural.run(None, {"players": x})[0]` for `x` of shape `(b, t, 10, F)`.
-    fn logits(&self, x: Vec<f32>, b: usize, t: usize) -> ApiResult<Vec<f32>> {
+    fn check_heads(out: &[f32], rows: usize) -> ApiResult<()> {
+        if out.len() != rows * HEADS {
+            return Err(internal(format!(
+                "C2 graph returned {} values for {rows} rows of {HEADS} heads",
+                out.len()
+            )));
+        }
+        Ok(())
+    }
+
+    /// `outputs(x)`: every head for `x` of shape `(b, t, 10, F)`.
+    fn outputs(&self, x: Vec<f32>, b: usize, t: usize) -> ApiResult<Vec<f32>> {
         let (_, out) = self
             .neural
             .run_f32(vec![("players".into(), Tensor::F32(vec![b, t, 10, F], x))])
             .map_err(|e| internal(format!("c2_world: {e:#}")))?;
+        Self::check_heads(&out, b * t)?;
         Ok(out)
     }
 
-    /// `probability(x)` for one sequence of `t` rows.
+    /// `probability(x)` for one sequence of `t` rows: `neutral(x)` derives and averages both
+    /// side views; the basis reads the raw minute column.
     pub fn probability(&self, x: &[f32], t: usize, blue: bool) -> ApiResult<Vec<f64>> {
         let mut pair = x.to_vec();
-        pair.extend(swap_rows(x));
-        let trees = self.tree_raw(&pair);
-        let logits = self.logits(pair, 2, t)?;
+        derive(&mut pair);
+        let swapped = swap_rows(&pair);
+        pair.extend(swapped);
+        let heads = self.outputs(pair.clone(), 2, t)?;
+        let z = self.residual(&pair, &heads);
         Ok((0..t)
-            .map(|i| {
-                let z0 = f64::from(logits[i]) + trees[i];
-                let z1 = f64::from(logits[t + i]) + trees[t + i];
-                self.calibrate(x[i * 10 * F], (z0 - z1) / 4.0, blue)
-            })
+            .map(|i| self.calibrate(x[i * 10 * F], (z[i] - z[t + i]) / 2.0, blue))
             .collect())
     }
 
@@ -168,21 +193,22 @@ impl Runtime {
         }
         let mut x = base.to_vec();
         x.extend_from_slice(states);
+        derive(&mut x);
         let mut pair = x.clone();
         pair.extend(swap_rows(&x));
-        let trees = self.tree_raw(&pair);
-        let (_, logits) = branches
+        let (_, heads) = branches
             .run_f32(vec![
-                ("players".into(), Tensor::F32(vec![2, n, 10, F], pair)),
+                (
+                    "players".into(),
+                    Tensor::F32(vec![2, n, 10, F], pair.clone()),
+                ),
                 ("mask".into(), Tensor::Bool(vec![n, n], mask)),
             ])
             .map_err(|e| internal(format!("branches: {e:#}")))?;
+        Self::check_heads(&heads, 2 * n)?;
+        let z = self.residual(&pair, &heads);
         Ok((0..n)
-            .map(|i| {
-                let z0 = f64::from(logits[i]) + trees[i];
-                let z1 = f64::from(logits[n + i]) + trees[n + i];
-                self.calibrate(x[i * stride], (z0 - z1) / 4.0, true)
-            })
+            .map(|i| self.calibrate(x[i * stride], (z[i] - z[n + i]) / 2.0, true))
             .collect())
     }
 
@@ -199,10 +225,11 @@ impl Runtime {
         for (k, (path, len)) in paths.iter().enumerate() {
             x[k * t * stride..k * t * stride + len * stride].copy_from_slice(&path[..len * stride]);
         }
+        derive(&mut x);
         let mut pair = x.clone();
         pair.extend(swap_rows(&x));
-        let trees = self.tree_raw(&pair);
-        let logits = self.logits(pair, 2 * p, t)?;
+        let heads = self.outputs(pair.clone(), 2 * p, t)?;
+        let z = self.residual(&pair, &heads);
         let half = p * t;
         Ok(paths
             .iter()
@@ -211,9 +238,7 @@ impl Runtime {
                 (0..*len)
                     .map(|i| {
                         let r = k * t + i;
-                        let z0 = f64::from(logits[r]) + trees[r];
-                        let z1 = f64::from(logits[half + r]) + trees[half + r];
-                        self.calibrate(x[r * stride], (z0 - z1) / 4.0, true)
+                        self.calibrate(x[r * stride], (z[r] - z[half + r]) / 2.0, true)
                     })
                     .collect()
             })

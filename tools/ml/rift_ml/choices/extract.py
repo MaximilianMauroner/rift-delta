@@ -1,19 +1,24 @@
 """Decision-time replay. Cash between snapshots includes only recorded deltas."""
 
 from bisect import bisect_left
-from collections import defaultdict
+from collections import defaultdict, deque
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from itertools import groupby, pairwise
 from math import log
 import os
 from pathlib import Path
+import subprocess
+import tempfile
 
+import numpy as np
 import orjson
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
-from rift_ml.lake.ddragon import load_kit_catalog, resolve_ddragon_patch_dir
+from rift_ml import native
+from rift_ml.lake import catalog_export
+from rift_ml.lake.ddragon import load_kit_catalog, resolve_ddragon_patch_dir, rune_rows
 from rift_ml.lake.timeline import Inventory
 
 from .runes import page
@@ -473,13 +478,56 @@ NEEDED_EVENT_TYPES = pa.array(
     ],
     type=pa.string(),
 )
+FRAME_COLUMNS = [
+    "match_id",
+    "frame_idx",
+    "timestamp_ms",
+    "items",
+    "current_gold",
+    "total_gold",
+    "pos_x",
+    "pos_y",
+    "living",
+]
+EVENT_COLUMNS = [
+    "match_id",
+    "timestamp_ms",
+    "event_idx",
+    "event_type",
+    "participant_id",
+    "killer_id",
+    "team_id",
+    "gold_delta",
+    "item_id",
+    "before_id",
+    "after_id",
+    "raw_json",
+]
+MATCH_COLUMNS = [
+    "match_id",
+    "patch",
+    "duration_s",
+    "blue_win",
+    "puuids",
+    "champions",
+    "roles",
+    "runes",
+    "shards",
+    "spells",
+]
 
 
 def _iter_groups(path, columns, *, wanted_pa=None, filter_events=False):
-    """Yield (match_id, rows) for contiguous match blocks using C++ PyArrow prefiltering."""
+    """Yield (match_id, segments) for contiguous match blocks.
+
+    Each segment maps column name to a Python list for consecutive rows. PyArrow
+    prefilters in C++ and converts column by column, so no per-row dict exists
+    until a worker expands one match with ``_rows``. Only CHAMPION_KILL rows keep
+    ``raw_json``, the only rows that read it.
+    """
     source = pq.ParquetFile(path)
-    current = None
-    group = []
+    names = [c for c in columns if c != "match_id"]
+    current, group = None, []
     for batch in source.iter_batches(columns=columns, batch_size=32768):
         mask = None
         if wanted_pa is not None:
@@ -496,17 +544,34 @@ def _iter_groups(path, columns, *, wanted_pa=None, filter_events=False):
             mask = needed if mask is None else pc.and_kleene(mask, needed)
         if mask is not None:
             batch = batch.filter(mask)
-            if batch.num_rows == 0:
-                continue
-        for row in batch.to_pylist():
-            mid = row["match_id"]
+        if batch.num_rows == 0:
+            continue
+        if filter_events:
+            raw = batch.column("raw_json")
+            kill = pc.fill_null(pc.equal(batch.column("event_type"), "CHAMPION_KILL"), False)
+            raw = pc.if_else(kill, raw, pa.nulls(len(raw), raw.type))
+            batch = batch.set_column(batch.schema.get_field_index("raw_json"), "raw_json", raw)
+        ids = batch.column("match_id").to_numpy(zero_copy_only=False)
+        values = {c: batch.column(c).to_pylist() for c in names}
+        bounds = [0, *(np.flatnonzero(ids[1:] != ids[:-1]) + 1).tolist(), len(ids)]
+        for a, b in zip(bounds[:-1], bounds[1:]):
+            mid = ids[a]
             if current is not None and mid != current:
                 yield current, group
                 group = []
             current = mid
-            group.append(row)
+            group.append({c: v[a:b] for c, v in values.items()})
     if current is not None and group:
         yield current, group
+
+
+def _rows(segments):
+    """Expand columnar segments into the row dicts extract_match reads."""
+    out = []
+    for seg in segments:
+        names = list(seg)
+        out.extend(dict(zip(names, vals)) for vals in zip(*seg.values()))
+    return out
 
 
 _EXTRACT_CTX = None
@@ -515,15 +580,16 @@ _EXTRACT_CTX = None
 def _extract_chunk_worker(chunk):
     ddragon, kits, stores = _EXTRACT_CTX
     out = []
-    for m, mf, me, match_skills, oof_m in chunk:
+    for m, frame_segments, event_segments, match_skills, oof_m in chunk:
+        mf, me = _rows(frame_segments), _rows(event_segments)
         patch = m["patch"]
         series = []
         if oof_m:
             times = {f["frame_idx"]: f["timestamp_ms"] for f in mf}
-            series.append((-1, oof_m[0]["with_history"]))
-            for r in oof_m:
-                if r["frame_idx"] in times:
-                    series.append((times[r["frame_idx"]], r["probability"]))
+            series.append((-1, oof_m[0][1]))
+            for frame_idx, _, probability in oof_m:
+                if frame_idx in times:
+                    series.append((times[frame_idx], probability))
             series.sort()
         out.extend(
             extract_match(
@@ -533,52 +599,170 @@ def _extract_chunk_worker(chunk):
     return out
 
 
-def extract(lake, ddragon, oof_c2=None):
-    """C2 covers chronological held-out games only. Exclude its training period."""
+def _bounded_map(pool, fn, items, depth):
+    """Ordered pool.map that keeps at most ``depth`` chunks in flight."""
+    pending = deque()
+    for item in items:
+        pending.append(pool.submit(fn, item))
+        if len(pending) >= depth:
+            yield pending.popleft().result()
+    while pending:
+        yield pending.popleft().result()
+
+
+def _read_matches(lake):
+    table = pq.read_table(lake / "matches.parquet", columns=MATCH_COLUMNS)
+    columns = {c: table.column(c).to_pylist() for c in MATCH_COLUMNS}
+    return [dict(zip(MATCH_COLUMNS, vals)) for vals in zip(*columns.values())]
+
+
+def _read_oof(oof_c2):
+    """match_id -> [(frame_idx, with_history, probability)] in file order."""
+    rows = defaultdict(list)
+    table = pq.read_table(
+        oof_c2, columns=["match_id", "frame_idx", "with_history", "probability"]
+    )
+    for mid, *rest in zip(*(c.to_pylist() for c in table.columns)):
+        rows[mid].append(tuple(rest))
+    return rows
+
+
+def _wanted_patches(lake, oof_c2):
+    table = pq.read_table(lake / "matches.parquet", columns=["match_id", "patch"])
+    mids, patches = (c.to_pylist() for c in table.columns)
+    if oof_c2:
+        wanted = set(pq.read_table(oof_c2, columns=["match_id"]).column(0).to_pylist())
+    else:
+        wanted = set(mids)
+    return sorted({p for mid, p in zip(mids, patches) if mid in wanted})
+
+
+def _kits(lake, ddragon, oof_c2):
+    kits = {p: load_kit_catalog(ddragon, p) for p in _wanted_patches(lake, oof_c2)}
+    return Kits(kits, changes=patch_changes(ddragon, kits))
+
+
+DECISION_FIELDS = [f.name for f in fields(Decision) if f.name != "history"]
+_TUPLE_FIELDS = {"action", "inventory", "enemy", "ally"}
+
+
+def _pylist(column):
+    """Fast Arrow -> Python values: numpy for numbers, interned dictionary values for strings."""
+    column = column.combine_chunks() if isinstance(column, pa.ChunkedArray) else column
+    kind = column.type
+    if pa.types.is_string(kind) or pa.types.is_large_string(kind):
+        encoded = pc.dictionary_encode(column)
+        values = encoded.dictionary.to_pylist()
+        return [values[i] for i in encoded.indices.to_numpy().tolist()]
+    if pa.types.is_list(kind) or pa.types.is_large_list(kind):
+        offsets = pc.subtract(column.offsets, column.offsets[0]).to_numpy().tolist()
+        flat = column.flatten().to_numpy(zero_copy_only=False).tolist()
+        return [tuple(flat[a:b]) for a, b in zip(offsets[:-1], offsets[1:])]
+    return column.to_numpy(zero_copy_only=False).tolist()
+
+
+def _columns(table):
+    return [_pylist(table.column(name)) for name in DECISION_FIELDS]
+
+
+def load_decisions(path):
+    """Rebuild the Decision list from c3_decisions.parquet (rift-ml-choices output)."""
+    rows = []
+    for batch in pq.ParquetFile(path).iter_batches(batch_size=65536):
+        history = batch.column("history")
+        flat = pa.Table.from_struct_array(history.flatten())
+        parts = list(map(_decision, *_columns(flat))) if flat.num_rows else []
+        lengths = pc.list_value_length(history).to_numpy(zero_copy_only=False)
+        ends = np.cumsum(lengths).tolist()
+        starts = [0, *ends[:-1]]
+        histories = [tuple(parts[a:b]) for a, b in zip(starts, ends)]
+        top = map(_decision, *_columns(pa.Table.from_batches([batch])))
+        rows.extend(replace(d, history=h) for d, h in zip(top, histories))
+    return rows
+
+
+def _decision(*values):
+    return Decision(**dict(zip(DECISION_FIELDS, values)))
+
+
+def export_catalog(ddragon, kits, out):
+    """Write the rift_ml.lake.catalog_export layout for the patch dirs ``kits`` uses."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    for kit in {k.patch: k for k in kits.values()}.values():
+        folder = resolve_ddragon_patch_dir(ddragon, kit.patch)
+        doc = dict(
+            version=catalog_export.VERSION,
+            patch=kit.patch,
+            champions={str(k): catalog_export._profile(v) for k, v in kit.champions.items()},
+            items={str(k): catalog_export._profile(v) for k, v in kit.items.items()},
+            rune_rows={
+                str(k): catalog_export._plain(v)
+                for k, v in rune_rows(folder.name, ddragon).items()
+            },
+            store=orjson.loads((folder / "item.json").read_bytes())["data"],
+        )
+        (out / f"{kit.patch}.json").write_bytes(orjson.dumps(doc))
+    names = [p.name for p in catalog_export.patch_dirs(ddragon)]
+    (out / "index.json").write_bytes(
+        orjson.dumps(dict(version=catalog_export.VERSION, patches=names))
+    )
+    return out
+
+
+def extract_native(lake, ddragon, oof_c2=None, *, out, catalog=None, threads=None, kits=None):
+    """Run rift-ml-choices and write c3_decisions.parquet to ``out``."""
+    exe = native.binary("ml-choices")
+    if exe is None:
+        raise FileNotFoundError("rift-ml-choices is not built")
+    with tempfile.TemporaryDirectory(prefix="c3-catalog-") as tmp:
+        if catalog is None:
+            catalog = export_catalog(ddragon, kits or _kits(Path(lake), ddragon, oof_c2), tmp)
+        args = [exe, "--lake", lake, "--catalog", catalog, "--out", out]
+        if oof_c2:
+            args += ["--oof", oof_c2]
+        if threads:
+            args += ["--threads", threads]
+        subprocess.run([str(a) for a in args], check=True)
+    return Path(out)
+
+
+def extract(lake, ddragon, oof_c2=None, *, decisions=None, catalog=None, workers=None):
+    """C2 covers chronological held-out games only. Exclude its training period.
+
+    ``decisions`` loads a pre-materialized c3_decisions.parquet. Otherwise the
+    rift-ml-choices binary runs when built (RIFT_ML_NATIVE=0 forces Python).
+    """
+    lake = Path(lake)
+    if decisions is not None:
+        return load_decisions(decisions), _kits(lake, ddragon, oof_c2)
+    if native.binary("ml-choices") is not None:
+        kits = _kits(lake, ddragon, oof_c2)
+        with tempfile.TemporaryDirectory(prefix="c3-decisions-") as tmp:
+            out = Path(tmp) / "c3_decisions.parquet"
+            extract_native(
+                lake, ddragon, oof_c2, out=out, catalog=catalog, threads=workers, kits=kits
+            )
+            return load_decisions(out), kits
+    return extract_python(lake, ddragon, oof_c2, workers=workers)
+
+
+def extract_python(lake, ddragon, oof_c2=None, *, workers=None):
     global _EXTRACT_CTX
     lake = Path(lake)
-    frame_cols = [
-        "match_id",
-        "frame_idx",
-        "timestamp_ms",
-        "items",
-        "current_gold",
-        "total_gold",
-        "pos_x",
-        "pos_y",
-        "living",
-    ]
-    event_cols = [
-        "match_id",
-        "timestamp_ms",
-        "event_idx",
-        "event_type",
-        "participant_id",
-        "killer_id",
-        "team_id",
-        "gold_delta",
-        "item_id",
-        "before_id",
-        "after_id",
-        "raw_json",
-    ]
-    matches = pq.read_table(lake / "matches.parquet").to_pylist()
+    matches = _read_matches(lake)
     match_by_id = {m["match_id"]: m for m in matches}
-    oof_rows = defaultdict(list)
-    if oof_c2:
-        for r in pq.read_table(oof_c2).to_pylist():
-            oof_rows[r["match_id"]].append(r)
-        wanted = set(oof_rows)
-    else:
-        wanted = set(match_by_id)
+    oof_rows = _read_oof(oof_c2) if oof_c2 else defaultdict(list)
+    wanted = set(oof_rows) if oof_c2 else set(match_by_id)
 
     skills_by_match = defaultdict(dict)
-    for r in pq.read_table(
+    history = pq.read_table(
         lake / "history.parquet", columns=["match_id", "player_slot", "skill"]
-    ).to_pylist():
-        mid = r["match_id"]
+    )
+    for mid, slot, skill in zip(*(c.to_pylist() for c in history.columns)):
         if mid in wanted:
-            skills_by_match[mid][(mid, r["player_slot"])] = r["skill"]
+            skills_by_match[mid][(mid, slot)] = skill
+    del history
 
     kits, stores = {}, {}
     for patch in sorted({m["patch"] for m in matches if m["match_id"] in wanted}):
@@ -593,9 +777,9 @@ def extract(lake, ddragon, oof_c2=None):
     # Stream contiguous matches when the lake is large; keep in-memory grouping for small unordered fixtures.
     if pq.ParquetFile(lake / "events.parquet").metadata.num_rows > 500_000:
         wanted_pa = pa.array(sorted(wanted), type=pa.string())
-        f_iter = _iter_groups(lake / "frames.parquet", frame_cols, wanted_pa=wanted_pa)
+        f_iter = _iter_groups(lake / "frames.parquet", FRAME_COLUMNS, wanted_pa=wanted_pa)
         e_iter = _iter_groups(
-            lake / "events.parquet", event_cols, wanted_pa=wanted_pa, filter_events=True
+            lake / "events.parquet", EVENT_COLUMNS, wanted_pa=wanted_pa, filter_events=True
         )
         f_next = next(f_iter, None)
         e_next = next(e_iter, None)
@@ -631,12 +815,11 @@ def extract(lake, ddragon, oof_c2=None):
                 yield chunk
 
         _EXTRACT_CTX = (ddragon, kits, stores)
-        n_workers = min(8, os.cpu_count() or 1)
+        n_workers = workers or min(8, os.cpu_count() or 1)
         if n_workers > 1:
             with ProcessPoolExecutor(max_workers=n_workers) as pool:
-                for idx, batch_out in enumerate(
-                    pool.map(_extract_chunk_worker, iter_chunks(256)), 1
-                ):
+                results = _bounded_map(pool, _extract_chunk_worker, iter_chunks(256), 2 * n_workers)
+                for idx, batch_out in enumerate(results, 1):
                     decisions.extend(batch_out)
                     if idx % 40 == 0:
                         print(f"[c3] extracted {idx * 256} matches -> {len(decisions)} decisions", flush=True)
@@ -647,11 +830,11 @@ def extract(lake, ddragon, oof_c2=None):
         return decisions, kits
 
     frames = defaultdict(list)
-    for mid, grp in _iter_groups(lake / "frames.parquet", frame_cols):
+    for mid, grp in _iter_groups(lake / "frames.parquet", FRAME_COLUMNS):
         if mid in wanted:
             frames[mid].extend(grp)
     events = defaultdict(list)
-    for mid, grp in _iter_groups(lake / "events.parquet", event_cols, filter_events=True):
+    for mid, grp in _iter_groups(lake / "events.parquet", EVENT_COLUMNS, filter_events=True):
         if mid in wanted:
             events[mid].extend(grp)
     _EXTRACT_CTX = (ddragon, kits, stores)

@@ -11,24 +11,24 @@
 use std::collections::HashMap;
 use std::fmt;
 
+pub mod derive;
+pub mod form;
 pub mod rows;
+pub mod structure;
+
+pub use derive::{
+    FIELDS, HISTORY, IDX_EXTRA, IDX_LEGENDARIES, IDX_STRUCTURE, IDX_TOTAL_GOLD, IDX_TURRET0,
+    N_FIELDS, N_HISTORY, RECENT_MS, ROLE0, SHARES0, derive, set_off_role,
+};
+pub use form::{FormRow, form_vector};
+pub use structure::{STRUCTURE_SIZE, Timeline};
 
 /// Number of players per frame.
 pub const PLAYERS: usize = 10;
-/// `len(FIELDS)`.
-pub const N_FIELDS: usize = 94;
-/// `features.HISTORY`: first history column.
-pub const HISTORY: usize = 72;
-/// Length of `history_vector`.
-pub const N_HISTORY: usize = N_FIELDS - HISTORY;
-/// `INDEX["total_gold"]`.
-pub const IDX_TOTAL_GOLD: usize = 14;
-/// `INDEX["turret0"]`.
-pub const IDX_TURRET0: usize = 57;
-/// `ROLE_COLUMNS.start`.
-pub const ROLE0: usize = 9;
-/// `SHARES.start` (absolute column).
-pub const SHARES0: usize = HISTORY + 5;
+/// `features.RECENT`: objectives whose `<name>_last_ms` feeds a recency column.
+pub const RECENT: [&str; 3] = ["atakhan", "dragon", "herald"];
+/// Width of the team block written per side: `IDX_TURRET0..IDX_LEGENDARIES`.
+pub const TEAM_WIDTH: usize = IDX_LEGENDARIES - IDX_TURRET0;
 /// `NON_STAT_PLAYER` length (14 frame stats, living, respawn_s, has_baron, has_elder).
 pub const N_NON_STAT: usize = 18;
 /// `CHAMPION_STATS` length.
@@ -174,6 +174,9 @@ impl std::error::Error for EncodeError {}
 
 pub type Result<T> = std::result::Result<T, EncodeError>;
 
+/// `write_native_catalog` payload version (2 adds the legendary item flags).
+pub const CATALOG_VERSION: u32 = 2;
+
 /// The C1 catalog subset `encode` reads: `patches`, `champions_ids`,
 /// `champions_raw.any(-1)` and `items_ids`.
 #[derive(Debug, Clone)]
@@ -184,6 +187,8 @@ pub struct Catalog {
     pub champion_available: Vec<Vec<bool>>,
     /// Sorted ascending (as `np.searchsorted` assumes).
     pub item_ids: Vec<i64>,
+    /// `legendary_lookup(data)`: flat item feature -> completed legendary flag (0 or 1).
+    pub legendary: Vec<f32>,
     patch_map: HashMap<String, usize>,
     champ_map: HashMap<i64, usize>,
 }
@@ -216,14 +221,30 @@ impl Catalog {
             .enumerate()
             .map(|(i, &c)| (c, i))
             .collect();
+        let legendary = vec![0.0; patches.len() * item_ids.len()];
         Ok(Self {
             patches,
             champion_ids,
             champion_available,
             item_ids,
+            legendary,
             patch_map,
             champ_map,
         })
+    }
+
+    /// Set `legendary_lookup(data)` from `[patch][item]` flags; item 0 is never legendary.
+    pub fn with_legendary(mut self, flags: &[Vec<bool>]) -> Result<Self> {
+        let n = self.item_ids.len();
+        if flags.len() != self.patches.len() || flags.iter().any(|r| r.len() != n) {
+            return Err(EncodeError::value("legendary shape mismatch"));
+        }
+        for (p, row) in flags.iter().enumerate() {
+            for (i, &flag) in row.iter().enumerate() {
+                self.legendary[p * n + i] = if flag && i != 0 { 1.0 } else { 0.0 };
+            }
+        }
+        Ok(self)
     }
 
     /// Parse the JSON written by `rift_ml.world_model.features.write_native_catalog`.
@@ -236,9 +257,10 @@ impl Catalog {
             champions_ids: Vec<i64>,
             champions_available: Vec<Vec<bool>>,
             items_ids: Vec<i64>,
+            legendary: Vec<Vec<bool>>,
         }
         let raw: Raw = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        if raw.version != 1 {
+        if raw.version != CATALOG_VERSION {
             return Err(format!("unsupported catalog version {}", raw.version));
         }
         if let Some(n) = raw.n_fields
@@ -254,6 +276,7 @@ impl Catalog {
             raw.champions_available,
             raw.items_ids,
         )
+        .and_then(|c| c.with_legendary(&raw.legendary))
         .map_err(|e| e.to_string())
     }
 
@@ -270,6 +293,11 @@ impl Catalog {
 
     pub fn champion_index(&self, champion: i64) -> Option<usize> {
         self.champ_map.get(&champion).copied()
+    }
+
+    /// `legendary[int(feature)]` for an item feature column value.
+    pub fn legendary_of(&self, feature: f32) -> f32 {
+        self.legendary[feature as i64 as usize]
     }
 
     /// `np.searchsorted(items, raw).clip(max=len-1)` followed by the equality mask.
@@ -315,6 +343,8 @@ pub struct HistoryRow {
     pub pregame_rank_mmr: Option<f64>,
     pub pregame_rank_observed: Option<bool>,
     pub rank_as_of_ms: Option<i64>,
+    /// FormStream row merged by `read_games`; `None` encodes `has_form = 0`.
+    pub form: Option<FormRow>,
 }
 
 /// One non-partial `frames.parquet` row, already decoded with Python's null semantics:
@@ -335,6 +365,8 @@ pub struct FrameRow {
     pub objectives: [[f64; 2]; N_OBJECTIVES],
     pub baron_buff_s: [Option<f64>; 2],
     pub elder_buff_s: [Option<f64>; 2],
+    /// `<objective>_last_ms[side]` in `RECENT` order (missing column or null as `None`).
+    pub recent: [[Option<i64>; 2]; 3],
 }
 
 impl Default for FrameRow {
@@ -350,6 +382,7 @@ impl Default for FrameRow {
             objectives: [[0.0; 2]; N_OBJECTIVES],
             baron_buff_s: [Some(0.0); 2],
             elder_buff_s: [Some(0.0); 2],
+            recent: [[None; 2]; 3],
         }
     }
 }
@@ -409,6 +442,11 @@ pub fn history_vector(row: &HistoryRow, start: i64) -> Result<[f32; N_HISTORY]> 
     } else {
         0.0
     };
+    if let Some(form) = &row.form {
+        let form = form_vector(form, start, v[4])?;
+        v[22..37].copy_from_slice(&form);
+    }
+    // v[37] is off_role, set by derive().
     Ok(v.map(|x| x as f32))
 }
 
@@ -745,6 +783,9 @@ pub struct GameStatic {
     pub champion: [f32; PLAYERS],
     pub history: [[f32; N_HISTORY]; PLAYERS],
     pub roles: [usize; PLAYERS],
+    /// Structure events of the match when the lake has a structure source
+    /// (`structure.parquet` or `events.parquet`); `None` encodes `has_structure = 0`.
+    pub structure: Option<Timeline>,
 }
 
 impl GameStatic {
@@ -752,6 +793,7 @@ impl GameStatic {
     pub fn write_pregame(&self, out: &mut [f32]) {
         out.fill(0.0);
         self.write_static(out);
+        derive(out);
     }
 
     fn write_static(&self, out: &mut [f32]) {
@@ -771,6 +813,7 @@ pub fn prepare_game(
     history: &[HistoryRow],
     catalog: &Catalog,
     prior: Option<&RolePrior>,
+    structure: Option<Timeline>,
 ) -> Result<GameStatic> {
     let p = catalog.patch_index(m.patch.as_deref())?;
     let n_champs = catalog.champion_ids.len();
@@ -812,6 +855,7 @@ pub fn prepare_game(
         champion,
         history: hist,
         roles,
+        structure,
     })
 }
 
@@ -825,8 +869,10 @@ pub fn encode_frame(
 ) -> Result<()> {
     out.fill(0.0);
     game.write_static(out);
-    let minute = (need(f.timestamp_ms)? as f64 / 60000.0) as f32;
-    let mut team = [[0f32; 15]; 2];
+    let stamp = need(f.timestamp_ms)?;
+    let minute = (stamp as f64 / 60000.0) as f32;
+    let counts = game.structure.as_ref().map(|t| t.counts_at(stamp));
+    let mut team = [[0f32; TEAM_WIDTH]; 2];
     for (side, t) in team.iter_mut().enumerate() {
         for k in 0..3 {
             t[k] = f.turrets[side][k] as f32;
@@ -837,6 +883,26 @@ pub fn encode_frame(
         }
         t[13] = (need(f.baron_buff_s[side])? / 180.0) as f32;
         t[14] = (need(f.elder_buff_s[side])? / 150.0) as f32;
+        for (k, last) in f.recent.iter().enumerate() {
+            t[15 + k] = match last[side] {
+                Some(last) if last <= stamp => {
+                    (1.0 - (stamp - last) as f64 / RECENT_MS).max(0.0) as f32
+                }
+                _ => 0.0,
+            };
+        }
+        let s = &mut t[IDX_STRUCTURE - IDX_TURRET0..];
+        if let Some(c) = &counts {
+            let n = structure::DRAGON_TYPES.len();
+            s[0] = 1.0;
+            for lane in 0..3 {
+                s[1 + lane] = (f64::from(c[3 * side + lane]) / 10.0) as f32;
+            }
+            s[4] = (f64::from(c[6 + side]) / 2.0) as f32;
+            for k in 0..n {
+                s[5 + k] = c[8 + n * side + k] as f32;
+            }
+        }
     }
     for s in 0..PLAYERS {
         let a = &mut out[s * N_FIELDS..(s + 1) * N_FIELDS];
@@ -853,8 +919,14 @@ pub fn encode_frame(
             };
             a[IDX_TOTAL_GOLD + k] = nan_to_num(v) * inv_scale[k];
         }
-        a[IDX_TURRET0..HISTORY].copy_from_slice(&team[s / 5]);
+        a[IDX_TURRET0..IDX_LEGENDARIES].copy_from_slice(&team[s / 5]);
+        let mut legendaries = catalog.legendary_of(a[3]);
+        for &item in &a[4..9] {
+            legendaries += catalog.legendary_of(item);
+        }
+        a[IDX_LEGENDARIES] = legendaries;
     }
+    derive(out);
     Ok(())
 }
 
@@ -879,7 +951,8 @@ pub struct EncodedGame {
     pub frame_idx: Vec<i32>,
 }
 
-/// `features.encode(match, frames, history, data, prior)` for in-memory rows.
+/// `features.encode(match, frames, history, data, prior)` for in-memory rows; `structure`
+/// is the match's structure timeline (`attach_structure`), `None` without events.
 /// Like Python `encode`, frames are used as given (no partial filter, no ordering check).
 pub fn encode_match(
     m: &MatchRow,
@@ -887,8 +960,9 @@ pub fn encode_match(
     history: &[HistoryRow],
     catalog: &Catalog,
     prior: Option<&RolePrior>,
+    structure: Option<Timeline>,
 ) -> Result<EncodedGame> {
-    let game = prepare_game(m, history, catalog, prior)?;
+    let game = prepare_game(m, history, catalog, prior, structure)?;
     let inv = inv_scale();
     let n_rows = 1 + frames.len();
     let mut x = vec![0f32; n_rows * ROW];
@@ -1012,6 +1086,7 @@ mod tests {
     #[test]
     fn history_vector_semantics() {
         let row = HistoryRow {
+            form: None,
             player_slot: Some(3),
             games: Some(4),
             wins: Some(3),
@@ -1075,7 +1150,7 @@ mod tests {
         f.turrets[1] = [1.0, 2.0, 3.0];
         f.objectives[2] = [1.0, 2.0];
         f.baron_buff_s = [Some(90.0), Some(0.0)];
-        let g = encode_match(&m, &[f.clone()], &[], &c, None).unwrap();
+        let g = encode_match(&m, &[f.clone()], &[], &c, None, None).unwrap();
         assert_eq!(g.n_rows, 2);
         let x = |t: usize, s: usize, k: usize| g.x[t * ROW + s * N_FIELDS + k];
         assert_eq!(x(0, 0, 2), (11 + 2) as f32);
@@ -1103,7 +1178,7 @@ mod tests {
             ..m.clone()
         };
         assert_eq!(
-            encode_match(&absent, &[], &[], &c, None)
+            encode_match(&absent, &[], &[], &c, None, None)
                 .unwrap_err()
                 .message,
             "Champion absent on patch"
@@ -1113,7 +1188,9 @@ mod tests {
             ..m.clone()
         };
         assert_eq!(
-            encode_match(&unknown, &[], &[], &c, None).unwrap_err().kind,
+            encode_match(&unknown, &[], &[], &c, None, None)
+                .unwrap_err()
+                .kind,
             "KeyError"
         );
         let bad = FrameRow {
@@ -1121,7 +1198,9 @@ mod tests {
             ..f
         };
         assert_eq!(
-            encode_match(&m, &[bad], &[], &c, None).unwrap_err().kind,
+            encode_match(&m, &[bad], &[], &c, None, None)
+                .unwrap_err()
+                .kind,
             "TypeError"
         );
     }
@@ -1130,7 +1209,7 @@ mod tests {
     fn assign_roles_rewrites_every_row() {
         let c = catalog();
         let m = match_row();
-        let mut g = encode_match(&m, &[FrameRow::default()], &[], &c, None).unwrap();
+        let mut g = encode_match(&m, &[FrameRow::default()], &[], &c, None, None).unwrap();
         g.x[SHARES0 + 4] = 1.0;
         assign_roles(&mut g.x, &m.champions, m.creation_ms, None);
         assert_eq!(g.x[ROLE0 + 4], 1.0);

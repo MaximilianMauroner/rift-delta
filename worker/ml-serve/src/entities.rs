@@ -230,6 +230,8 @@ pub struct Entities {
     /// `champions` embeddings `(patch, champion, d)`.
     pub champions: Raw,
     champion_any: Vec<bool>,
+    /// `legendary_lookup(data)`: flat C2 item index -> completed legendary flag.
+    legendary: Vec<f32>,
 }
 
 fn raw(arrays: &std::collections::HashMap<String, npz::Array>, key: &str) -> Result<Raw> {
@@ -271,6 +273,17 @@ impl Entities {
         {
             bail!("C1 raw features do not match the kit feature names");
         }
+        let tier = ITEM_STAT_FEATURE_NAMES
+            .iter()
+            .position(|k| *k == "tier_legendary")
+            .ok_or_else(|| anyhow!("tier_legendary"))?;
+        let [n_patches, n_items, _] = items_raw.shape;
+        let mut legendary = vec![0f32; n_patches * n_items];
+        for p in 0..n_patches {
+            for i in 1..n_items {
+                legendary[p * n_items + i] = f32::from(u8::from(items_raw.row(p, i)[tier] > 0.0));
+            }
+        }
         Ok(Entities {
             patches,
             champions_ids,
@@ -279,7 +292,14 @@ impl Entities {
             items_raw,
             champions,
             champion_any,
+            legendary,
         })
+    }
+
+    /// `legendary_lookup(data)[code]` for an encoded item column value.
+    #[inline]
+    pub fn legendary(&self, code: usize) -> f32 {
+        self.legendary.get(code).copied().unwrap_or(0.0)
     }
 
     pub fn patch_index(&self, patch: &str) -> Option<usize> {

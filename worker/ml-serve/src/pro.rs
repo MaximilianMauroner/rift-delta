@@ -27,8 +27,8 @@ pub struct StateSnapshot {
 
 fn prior(key: &str) -> ApiResult<(f64, f64)> {
     Ok(match key.split('/').next().unwrap_or("") {
-        "league" => (0.35, 365.0),
-        "team" => (0.55, 135.0),
+        "league" => (2.0, 365.0),
+        "team" => (0.55, 300.0),
         "player" => (0.12, 200.0),
         "side" => (0.025, 40.0),
         "pick" => (0.025, 40.0),
@@ -132,8 +132,14 @@ pub struct Draft {
     embeddings: Map<String, Value>,
     weights: HashMap<String, f64>,
     counts: Vec<(String, f64)>,
-    experience: HashMap<String, HashMap<String, f64>>,
+    /// `{player: {champion: games}}` in JSON insertion order.
+    experience: HashMap<String, Vec<(String, f64)>>,
+    /// Recency-weighted pick mass `{champion: [mass, day]}` in insertion order.
+    meta: Vec<(String, f64, f64)>,
+    meta_half_life: f64,
 }
+
+const SATURATION: f64 = 1.791_759_469_228_055; // log1p(5)
 
 impl Draft {
     pub fn load(path: &Path) -> Result<Self> {
@@ -168,11 +174,29 @@ impl Draft {
                 .collect::<Result<_>>()?;
             experience.insert(p.clone(), row);
         }
+        // v0.1 checkpoints carry no meta and serve without pool context.
+        let mut meta = Vec::new();
+        if let Some(m) = data.get("meta").and_then(|m| m.as_object()) {
+            for (c, v) in m {
+                let pair = v
+                    .as_array()
+                    .filter(|a| a.len() == 2)
+                    .ok_or_else(|| anyhow!("meta"))?;
+                let f = |i: usize| pair[i].as_f64().ok_or_else(|| anyhow!("meta"));
+                meta.push((c.clone(), f(0)?, f(1)?));
+            }
+        }
+        let meta_half_life = match data.get("meta_half_life") {
+            Some(v) => v.as_f64().ok_or_else(|| anyhow!("meta_half_life"))?,
+            None => 30.0,
+        };
         Ok(Draft {
             embeddings,
             weights,
             counts,
             experience,
+            meta,
+            meta_half_life,
         })
     }
 
@@ -183,54 +207,132 @@ impl Draft {
             .map_or(0.0, |(_, n)| *n)
     }
 
-    /// `features(side, action, champ, rosters, excluded)` in insertion order.
+    /// `features(side, action, champ, rosters, excluded)` in insertion order. Bans carry no
+    /// features; their value comes from the denied opponent picks in `grade`.
     fn features(
         &self,
         side: usize,
         action: &str,
         champ: &Value,
         rosters: &[Vec<Value>],
-        excluded: usize,
     ) -> ApiResult<Vec<(String, f64)>> {
+        if action != "pick" {
+            return Ok(Vec::new());
+        }
         let champ = champ
             .as_str()
             .ok_or_else(|| invalid("TypeError: can only concatenate str"))?;
         let sign = 1.0 - 2.0 * side as f64;
-        let mut x: Vec<(String, f64)> = vec![(format!("{action}/{champ}"), sign)];
-        let set = |x: &mut Vec<(String, f64)>, k: String, v: f64| match x
-            .iter_mut()
-            .find(|(key, _)| *key == k)
-        {
-            Some(slot) => slot.1 = v,
-            None => x.push((k, v)),
-        };
-        if action == "pick" {
-            let mut total = 0.0;
-            for p in &rosters[side] {
-                if p.is_array() || p.is_object() {
-                    return Err(invalid("TypeError: unhashable"));
-                }
-                let n = p
-                    .as_str()
-                    .and_then(|p| self.experience.get(p))
-                    .and_then(|e| e.get(champ))
-                    .copied()
-                    .unwrap_or(0.0);
-                total += n.ln_1p();
+        let mut x: Vec<(String, f64)> = vec![(format!("pick/{champ}"), sign)];
+        let mut total = 0.0;
+        for p in &rosters[side] {
+            if p.is_array() || p.is_object() {
+                return Err(invalid("TypeError: unhashable"));
             }
-            set(&mut x, "proficiency".into(), sign * total / 5.0);
-            set(
-                &mut x,
-                format!("depth/{champ}"),
-                sign * excluded as f64 / 10.0,
-            );
-            if let Some(values) = self.embeddings.get(champ) {
-                for (i, v) in py::list(values)?.iter().enumerate() {
-                    set(&mut x, format!("embedding/{i}"), sign * py::num(v)?);
+            let n = p
+                .as_str()
+                .and_then(|p| self.experience.get(p))
+                .and_then(|e| e.iter().find(|(c, _)| c == champ))
+                .map_or(0.0, |(_, n)| *n);
+            total += n.ln_1p();
+        }
+        x.push(("proficiency".into(), sign * total / 5.0));
+        if let Some(values) = self.embeddings.get(champ) {
+            for (i, v) in py::list(values)?.iter().enumerate() {
+                let key = format!("embedding/{i}");
+                let value = sign * py::num(v)?;
+                match x.iter_mut().find(|(k, _)| *k == key) {
+                    Some(slot) => slot.1 = value,
+                    None => x.push((key, value)),
                 }
             }
         }
         Ok(x)
+    }
+
+    /// `shares(t)`: recency-weighted pick shares, or empty without pick mass.
+    fn shares(&self, t: f64) -> HashMap<&str, f64> {
+        let mass: Vec<(&str, f64)> = self
+            .meta
+            .iter()
+            .map(|(c, m, last)| (c.as_str(), m * 2f64.powf((last - t) / self.meta_half_life)))
+            .collect();
+        let total: f64 = mass.iter().map(|(_, m)| m).sum();
+        if total == 0.0 {
+            return HashMap::new();
+        }
+        mass.into_iter().map(|(c, m)| (c, m / total)).collect()
+    }
+
+    /// `coverage(player, shares, excluded)`.
+    fn coverage(
+        &self,
+        player: &Value,
+        shares: &HashMap<&str, f64>,
+        excluded: Option<&BTreeSet<String>>,
+    ) -> ApiResult<f64> {
+        if player.is_array() || player.is_object() {
+            return Err(invalid("TypeError: unhashable"));
+        }
+        let Some(row) = player.as_str().and_then(|p| self.experience.get(p)) else {
+            return Ok(0.0);
+        };
+        let mut total = 0.0;
+        for (c, n) in row {
+            if excluded.is_some_and(|e| e.contains(&format!("s{c}"))) {
+                continue;
+            }
+            total +=
+                shares.get(c.as_str()).copied().unwrap_or(0.0) * (n.ln_1p() / SATURATION).min(1.0);
+        }
+        Ok(total)
+    }
+
+    /// `weights . context(rosters, excluded, t)`: pre-draft pool coverage and Fearless burn.
+    fn context(
+        &self,
+        rosters: &[Vec<Value>],
+        excluded: &BTreeSet<String>,
+        t: f64,
+    ) -> ApiResult<f64> {
+        let shares = self.shares(t);
+        if shares.is_empty() {
+            return Ok(0.0);
+        }
+        let mut x: Vec<(&str, f64)> = Vec::new();
+        let mut add = |k: &'static str, v: f64| match x.iter_mut().find(|(key, _)| *key == k) {
+            Some(slot) => slot.1 += v,
+            None => x.push((k, v)),
+        };
+        for (side, roster) in rosters.iter().enumerate() {
+            if roster.is_empty() {
+                continue;
+            }
+            let sign = 1.0 - 2.0 * side as f64;
+            let n = roster.len() as f64;
+            let full = roster
+                .iter()
+                .map(|p| self.coverage(p, &shares, None))
+                .collect::<ApiResult<Vec<_>>>()?;
+            add("pool/coverage", sign * 10.0 * full.iter().sum::<f64>() / n);
+            if !excluded.is_empty() {
+                let mut burned = Vec::with_capacity(roster.len());
+                for (p, f) in roster.iter().zip(&full) {
+                    burned.push(f - self.coverage(p, &shares, Some(excluded))?);
+                }
+                add(
+                    "fearless/burned",
+                    sign * 10.0 * burned.iter().sum::<f64>() / n,
+                );
+                let most = burned.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                add("fearless/thinnest", sign * 10.0 * most);
+            }
+        }
+        let mut total = 0.0;
+        for (k, v) in x {
+            total += self.weights.get(k).copied().unwrap_or(0.0) * v;
+        }
+        Ok(total)
     }
 
     fn effect(
@@ -239,10 +341,9 @@ impl Draft {
         action: &str,
         champ: &Value,
         rosters: &[Vec<Value>],
-        excluded: usize,
     ) -> ApiResult<f64> {
         let mut total = 0.0;
-        for (k, v) in self.features(side, action, champ, rosters, excluded)? {
+        for (k, v) in self.features(side, action, champ, rosters)? {
             total += self.weights.get(&k).copied().unwrap_or(0.0) * v;
         }
         Ok(total)
@@ -253,6 +354,11 @@ impl Draft {
 pub struct Style {
     profiles: Map<String, Value>,
     beta: Vec<f64>,
+    /// Tested axis pairs; v0.1 models omit them and use every pair of their axes.
+    pairs: Option<Vec<(usize, usize)>>,
+    /// The gated forecast weight; v0.1 models omit it and always blend.
+    blend_weight: f64,
+    blend_value: Value,
 }
 
 impl Style {
@@ -264,18 +370,51 @@ impl Style {
             .iter()
             .map(|v| v.as_f64().unwrap_or(f64::NAN))
             .collect();
+        let pairs = match data.get("pairs") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let rows = v.as_array().ok_or_else(|| anyhow!("pairs"))?;
+                let mut out = Vec::new();
+                for row in rows {
+                    let ij = row
+                        .as_array()
+                        .filter(|a| a.len() == 2)
+                        .ok_or_else(|| anyhow!("pairs"))?;
+                    let f = |k: usize| {
+                        ij[k]
+                            .as_u64()
+                            .map(|x| x as usize)
+                            .ok_or_else(|| anyhow!("pairs"))
+                    };
+                    out.push((f(0)?, f(1)?));
+                }
+                // `model.get("pairs") or combinations(...)`: an empty list falls back too.
+                (!out.is_empty()).then_some(out)
+            }
+        };
+        let blend_value = data.get("blendWeight").cloned().unwrap_or(json!(1.0));
+        let blend_weight = blend_value.as_f64().ok_or_else(|| anyhow!("blendWeight"))?;
         Ok(Style {
             profiles: data["profiles"]
                 .as_object()
                 .cloned()
                 .ok_or_else(|| anyhow!("profiles"))?,
             beta,
+            pairs,
+            blend_weight,
+            blend_value,
         })
     }
 }
 
-const AXES: [&str; 4] = ["Fight tempo", "Damage", "Dragon control", "Tower pressure"];
-const PAIRS: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
+const AXES: [&str; 6] = [
+    "Fight tempo",
+    "Damage",
+    "Dragon control",
+    "Tower pressure",
+    "Early leads",
+    "Late scaling",
+];
 
 fn upset(style: &Style, team_a: &str, team_b: &str, baseline: f64) -> ApiResult<Value> {
     if !(0.0 < baseline && baseline < 1.0) {
@@ -286,8 +425,14 @@ fn upset(style: &Style, team_a: &str, team_b: &str, baseline: f64) -> ApiResult<
     };
     let (a, b) = (profile(team_a)?, profile(team_b)?);
     let teams = [team_a, team_b];
+    let pairs: Vec<(usize, usize)> = match &style.pairs {
+        Some(p) => p.clone(),
+        None => (0..a.len())
+            .flat_map(|i| (i + 1..a.len()).map(move |j| (i, j)))
+            .collect(),
+    };
     let mut terms: Vec<(f64, Value)> = Vec::new();
-    for (&(i, j), &weight) in PAIRS.iter().zip(&style.beta) {
+    for (&(i, j), &weight) in pairs.iter().zip(&style.beta) {
         let get = |v: &[f64], k: usize| v.get(k).copied().ok_or_else(|| invalid("IndexError"));
         let values = [
             weight * get(&a, i)? * get(&b, j)?,
@@ -303,10 +448,10 @@ fn upset(style: &Style, team_a: &str, team_b: &str, baseline: f64) -> ApiResult<
                     json!({
                         "contrib": float(value),
                         "beneficiary": teams[winner],
-                        "axis": AXES[own],
+                        "axis": *AXES.get(own).ok_or_else(|| invalid("IndexError"))?,
                         "axisValue": float(get(mine, own)?),
                         "opponent": teams[1 - winner],
-                        "opponentAxis": AXES[other],
+                        "opponentAxis": *AXES.get(other).ok_or_else(|| invalid("IndexError"))?,
                         "opponentValue": float(get(theirs, other)?),
                     }),
                 ));
@@ -322,11 +467,12 @@ fn upset(style: &Style, team_a: &str, team_b: &str, baseline: f64) -> ApiResult<
     for (c, _) in &terms {
         total += c;
     }
-    let p = expit((baseline / (1.0 - baseline)).ln() + total);
+    let p = expit((baseline / (1.0 - baseline)).ln() + style.blend_weight * total);
     Ok(json!({
         "probability": float(p),
         "underdog": if baseline < 0.5 { team_a } else { team_b },
         "upsetDeltaPp": float(100.0 * (p - baseline) * if baseline < 0.5 { 1.0 } else { -1.0 }),
+        "blendWeight": style.blend_value,
         "drivers": terms.into_iter().map(|(_, v)| v).collect::<Vec<_>>(),
     }))
 }
@@ -387,7 +533,10 @@ fn grade(
     for team in &teams {
         names.push(py::get(team, "name")?.cloned().unwrap_or(Value::Null));
     }
-    let cutoff = py::num(&snapshot.through)?;
+    let cutoff = match &snapshot.through {
+        Value::Null => None,
+        v => Some(py::num(v)?),
+    };
     let rating = |lineup: &[Value]| -> ApiResult<f64> {
         let mut total = 0.0;
         for p in lineup {
@@ -417,6 +566,7 @@ fn grade(
             None => current.clone(),
         };
         let mut baseline = if !current.is_empty() {
+            let cutoff = cutoff.ok_or_else(|| invalid("TypeError: None / float"))?;
             snapshot.mean(name.as_str().unwrap_or(""), cutoff / DAY)?
         } else {
             0.0
@@ -501,11 +651,15 @@ fn grade(
             excluded_keys.insert(py::key(&v));
         }
     }
-    let excluded = excluded_keys.len();
     let mut unavailable = excluded_keys.clone();
     let mut grades = Vec::new();
-    let mut z = offset;
-    let mut zg = offset;
+    // `t = cutoff / DAY`: the pool context enters both the posted logit and the grader's.
+    let context = match cutoff {
+        Some(c) => draft.context(&rosters, &excluded_keys, c / DAY)?,
+        None => 0.0,
+    };
+    let mut z = offset + context;
+    let mut zg = offset + context;
     for (side, action, champ) in &actions {
         if champ.is_array() || champ.is_object() {
             return Err(invalid("TypeError: unhashable"));
@@ -513,7 +667,7 @@ fn grade(
         if unavailable.contains(&py::key(champ)) {
             return Err(invalid(format!("Illegal {action}")));
         }
-        let change = draft.effect(*side, action, champ, &rosters, excluded)?;
+        let change = draft.effect(*side, action, champ, &rosters)?;
         let mut delta = expit(zg + change) - expit(zg);
         if action == "ban" {
             let champ_s = champ.as_str().unwrap_or("");
@@ -530,16 +684,13 @@ fn grade(
                 let mut with_ban = 0.0;
                 for (c, n) in sorted.iter().filter(|(c, _)| c != champ_s) {
                     with_ban += n * expit(
-                        zg + change
-                            + draft.effect(1 - side, "pick", &json!(c), &rosters, excluded)?,
+                        zg + change + draft.effect(1 - side, "pick", &json!(c), &rosters)?,
                     );
                 }
                 with_ban /= total - own;
                 let mut without = 0.0;
                 for (c, n) in &sorted {
-                    without += n * expit(
-                        zg + draft.effect(1 - side, "pick", &json!(c), &rosters, excluded)?,
-                    );
+                    without += n * expit(zg + draft.effect(1 - side, "pick", &json!(c), &rosters)?);
                 }
                 without /= total;
                 delta = with_ban - without;
@@ -548,7 +699,7 @@ fn grade(
         unavailable.insert(py::key(champ));
         zg += change;
         let delta_pp = 100.0 * delta * (1.0 - 2.0 * *side as f64);
-        z += draft.effect(*side, action, champ, &rosters, excluded)?;
+        z += draft.effect(*side, action, champ, &rosters)?;
         let signed = delta_pp * (1.0 - 2.0 * *side as f64);
         grades.push(json!({
             "side": if *side == 0 { "blue" } else { "red" },

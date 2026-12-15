@@ -14,6 +14,7 @@ import pyarrow.compute as pc
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
+from rift_ml import native
 from rift_ml.contracts.soloq_schema import (
     CHAMPION_STATS,
     FRAME_STATS,
@@ -602,6 +603,35 @@ def read_form(lake, wanted=None):
 
 
 def read_games(lake, data, *, structure=True, form=True):
+    """Encode every lake match with frames, sorted by creation_ms.
+
+    Uses `rift-ml-encode` when built (unless RIFT_ML_NATIVE=0), else the columnar NumPy
+    reader. RIFT_ML_READ_GAMES=legacy|columnar|native forces one back end. Lakes without
+    events (structure=False) or FormStream rows (form=False) always use the legacy reader.
+    """
+    from . import games_io
+
+    mode = os.getenv("RIFT_ML_READ_GAMES", "auto")
+    if mode == "legacy" or not (structure and form):
+        return _read_games_legacy(lake, data, structure=structure, form=form)
+    if mode == "columnar":
+        return games_io.read_games_columnar(lake, data)
+    binary = native.binary("ml-encode")
+    if binary is not None:
+        return games_io.read_games_native(lake, data, binary=binary)
+    if mode == "native":
+        raise FileNotFoundError("rift-ml-encode is not built")
+    return games_io.read_games_columnar(lake, data)
+
+
+def load_games(directory, mmap=True):
+    """Games from a `rift-ml-encode` output directory (games_x.f32 + games_index.parquet)."""
+    from . import games_io
+
+    return games_io.load_games(directory, mmap=mmap)
+
+
+def _read_games_legacy(lake, data, *, structure=True, form=True):
     matches = pq.read_table(
         lake / "matches.parquet",
         columns=["match_id", "creation_ms", "end_ms", "patch", "blue_win", "champions"],

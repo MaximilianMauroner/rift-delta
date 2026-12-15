@@ -5,7 +5,7 @@
 //! and `games_x.json`. Encode failures exit with status 3 and print
 //! `<PythonErrorClass>: <message>` as the last stderr line.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
@@ -25,13 +25,17 @@ use parquet::arrow::arrow_writer::ArrowWriter;
 use parquet::basic::{Compression, ZstdLevel};
 use parquet::file::properties::WriterProperties;
 use rayon::prelude::*;
-use rift_ml_encode::rows::{FrameColumns, FrameKeys, frame_projection, history_rows, match_rows};
+use rift_ml_encode::form::{FormRow, form_rows};
+use rift_ml_encode::rows::{
+    FrameColumns, FrameKeys, STRUCTURE_COLUMNS, form_matches, frame_projection, history_rows,
+    match_rows, sidecar_rows, structure_events,
+};
 use rift_ml_encode::{
     Catalog, EncodeError, GameStatic, HistoryRow, MatchRow, N_FIELDS, PLAYERS, ROW, RolePrior,
-    encode_frame, inv_scale, prepare_game,
+    Timeline, encode_frame, inv_scale, prepare_game,
 };
 
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 
 struct Args {
     lake: PathBuf,
@@ -127,6 +131,109 @@ fn read_batches(
     Ok(())
 }
 
+/// `row.update(forms[mid][row["player_slot"]])` for every history row of a match with
+/// FormStream rows, in `history` dict order; the first bad slot raises like Python indexing.
+fn merge_forms(
+    history: &mut HashMap<usize, Vec<HistoryRow>>,
+    first_seen: &[usize],
+    matches: &[MatchRow],
+    forms: &HashMap<String, Vec<FormRow>>,
+) -> std::result::Result<(), EncodeError> {
+    for m in first_seen {
+        let Some(rows) = forms.get(&matches[*m].match_id) else {
+            continue;
+        };
+        for row in history.get_mut(m).into_iter().flatten() {
+            let slot = row.player_slot.ok_or_else(|| {
+                EncodeError::type_error("list indices must be integers or slices, not NoneType")
+            })?;
+            let n = rows.len() as i64;
+            let i = if slot < 0 { slot + n } else { slot };
+            if !(0..n).contains(&i) {
+                return Err(EncodeError::index("list index out of range"));
+            }
+            row.form = Some(rows[i as usize].clone());
+        }
+    }
+    Ok(())
+}
+
+/// `read_structure(lake, timeline_ids)`: the `structure.parquet` sidecar, else the structure
+/// events of `events.parquet`, else `None` (no structure source).
+fn read_structure(
+    lake: &Path,
+    wanted: &HashSet<String>,
+) -> Result<Option<HashMap<String, Timeline>>> {
+    let sidecar = lake.join("structure.parquet");
+    if sidecar.exists() {
+        // Consecutive runs per match id; a later run of the same id replaces an earlier one.
+        let mut out: HashMap<String, Timeline> = HashMap::new();
+        let mut current: Option<(String, Timeline)> = None;
+        read_batches(
+            &sidecar,
+            &names(&["match_id", "timestamp_ms", "code"]),
+            |b| {
+                for (id, t, c) in sidecar_rows(b).map_err(encode_err)? {
+                    let Some(id) = id.filter(|id| wanted.contains(*id)) else {
+                        continue;
+                    };
+                    match &mut current {
+                        Some((cur, timeline)) if cur == id => {
+                            timeline.times.push(t);
+                            timeline.codes.push(c);
+                        }
+                        _ => {
+                            if let Some((cur, timeline)) = current.take() {
+                                out.insert(cur, timeline);
+                            }
+                            current = Some((
+                                id.to_string(),
+                                Timeline {
+                                    times: vec![t],
+                                    codes: vec![c],
+                                },
+                            ));
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )?;
+        if let Some((cur, timeline)) = current {
+            out.insert(cur, timeline);
+        }
+        return Ok(Some(out));
+    }
+    let path = lake.join("events.parquet");
+    if !path.exists() {
+        return Ok(None);
+    }
+    let (_, meta) = open_meta(&path)?;
+    let present: Vec<String> = STRUCTURE_COLUMNS
+        .iter()
+        .filter(|c| meta.schema().index_of(c).is_ok())
+        .map(|c| c.to_string())
+        .collect();
+    let mut events: HashMap<String, Vec<(i64, i64, i8)>> = HashMap::new();
+    read_batches(&path, &present, |b| {
+        for (id, t, idx, code) in
+            structure_events(b, |id| wanted.contains(id)).map_err(encode_err)?
+        {
+            events
+                .entry(id.to_string())
+                .or_default()
+                .push((t, idx, code));
+        }
+        Ok(())
+    })?;
+    Ok(Some(
+        events
+            .into_iter()
+            .map(|(id, e)| (id, Timeline::from_events(e)))
+            .collect(),
+    ))
+}
+
 /// One `Game` in stream order.
 struct GameRec {
     matched: usize,
@@ -194,8 +301,9 @@ fn run(args: Args) -> Result<()> {
         .map(|(i, m)| (m.match_id.clone(), i))
         .collect();
 
-    // History grouped per match id in file order.
+    // History grouped per match id in file order; `first_seen` is the dict insertion order.
     let mut history: HashMap<usize, Vec<HistoryRow>> = HashMap::new();
+    let mut first_seen: Vec<usize> = Vec::new();
     {
         let (_, meta) = open_meta(&lake.join("history.parquet"))?;
         let all: Vec<String> = meta
@@ -207,15 +315,58 @@ fn run(args: Args) -> Result<()> {
         read_batches(&lake.join("history.parquet"), &all, |b| {
             for (mid, row) in history_rows(b).map_err(encode_err)? {
                 if let Some(&m) = mid.as_ref().and_then(|id| by_id.get(id)) {
-                    history.entry(m).or_default().push(row);
+                    history
+                        .entry(m)
+                        .or_insert_with(|| {
+                            first_seen.push(m);
+                            Vec::new()
+                        })
+                        .push(row);
                 }
             }
             Ok(())
         })?;
     }
 
-    // Pass 1: group non-partial frames into games exactly like read_games.iter_chunks.
+    // Every match id with frames (partial frames included), as `timeline_ids`.
     let frames_path = lake.join("frames.parquet");
+    let mut timeline_ids: HashSet<String> = HashSet::new();
+    read_batches(&frames_path, &names(&["match_id"]), |b| {
+        let keys = FrameKeys::ids(b).map_err(encode_err)?;
+        for i in 0..b.num_rows() {
+            if let Some(id) = keys.get(i) {
+                timeline_ids.insert(id.to_string());
+            }
+        }
+        Ok(())
+    })?;
+
+    // read_form: FormStream replayed over every match in stable creation order.
+    let mut replay = Vec::new();
+    read_batches(
+        &lake.join("matches.parquet"),
+        &names(&[
+            "match_id",
+            "creation_ms",
+            "end_ms",
+            "puuids",
+            "champions",
+            "blue_win",
+        ]),
+        |b| {
+            replay.extend(form_matches(b).map_err(encode_err)?);
+            Ok(())
+        },
+    )?;
+    replay.sort_by_key(|m| m.creation_ms);
+    let forms = form_rows(&replay, |id| timeline_ids.contains(id)).map_err(encode_err)?;
+    drop(replay);
+    merge_forms(&mut history, &first_seen, &matches, &forms).map_err(encode_err)?;
+    drop(forms);
+
+    let structures = read_structure(lake, &timeline_ids)?;
+
+    // Pass 1: group non-partial frames into games exactly like read_games.iter_chunks.
     let (frames_file, frames_meta) = open_meta(&frames_path)?;
     let n_groups = frames_meta.metadata().num_row_groups();
     let group_rows = |rg: usize| (frames_meta.metadata().row_group(rg).num_rows() as usize).max(1);
@@ -299,7 +450,11 @@ fn run(args: Args) -> Result<()> {
                 } else {
                     &empty
                 };
-                prepare_game(&matches[g.matched], rows, &catalog, prior.as_ref())
+                let m = &matches[g.matched];
+                let structure = structures
+                    .as_ref()
+                    .map(|s| s.get(&m.match_id).cloned().unwrap_or_default());
+                prepare_game(m, rows, &catalog, prior.as_ref(), structure)
             })
             .collect()
     });
@@ -345,7 +500,11 @@ fn run(args: Args) -> Result<()> {
     })?;
 
     // Pass 2: decode and encode frames per row group in parallel.
-    let mask = projection(&frames_meta, &frame_projection())?;
+    let frame_schema = frames_meta.schema().clone();
+    let mask = projection(
+        &frames_meta,
+        &frame_projection(|k| frame_schema.index_of(k).is_ok()),
+    )?;
     let inv = inv_scale();
     let frame_errors: Vec<(usize, EncodeError)> = pool.install(|| {
         (0..n_groups)
@@ -447,6 +606,8 @@ fn run(args: Args) -> Result<()> {
         "n_rows": total_rows,
         "lake": args.lake.display().to_string(),
         "prior": args.prior.is_some(),
+        "structure": structures.is_some(),
+        "form": true,
     });
     std::fs::write(
         args.out.join("games_x.json.tmp"),

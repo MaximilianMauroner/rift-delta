@@ -38,6 +38,11 @@ pub struct Decision {
     pub z0: f64,
     pub skill: f64,
     pub history: Vec<Decision>,
+    /// Gold lead of the most-fed enemy over its own lane opponent at decision time.
+    pub ahead_gold: i64,
+    pub ahead_role: Arc<str>,
+    /// Patch-decay weight; extraction always writes 1.0.
+    pub weight: f64,
 }
 
 const NO_STORE: StoreItem = StoreItem {
@@ -475,6 +480,12 @@ impl Ctx<'_> {
         row.action = action;
         row.slot = slot;
         row.ahead = ahead;
+        row.ahead_gold = if ahead != 0 { best_adv } else { 0 };
+        row.ahead_role = if ahead != 0 {
+            self.base[best].role.clone()
+        } else {
+            "".into()
+        };
         row.damage = damage;
         row.z0 = self.offset(i, ts)?;
         row.ts = state.ts;
@@ -592,6 +603,9 @@ pub fn extract_match(input: MatchInput, kit: &Kit) -> Result<Vec<Decision>> {
             z0: ctx.offset(i, 0)?,
             skill: skills.get(&(i as i64)).copied().unwrap_or(0.0),
             history: Vec::new(),
+            ahead_gold: 0,
+            ahead_role: "".into(),
+            weight: 1.0,
         };
         let a = &row.action;
         if a.iter().all(|&s| s != 0) && a.iter().collect::<HashSet<_>>().len() == 2 {

@@ -56,6 +56,9 @@ fn flat_fields() -> Vec<Field> {
         list("ally", DataType::Float64),
         Field::new("z0", DataType::Float64, false),
         Field::new("skill", DataType::Float64, false),
+        int("ahead_gold"),
+        Field::new("ahead_role", DataType::Utf8, false),
+        Field::new("weight", DataType::Float64, false),
     ]
 }
 
@@ -121,6 +124,11 @@ fn flat_columns(rows: &[&Decision]) -> Vec<ArrayRef> {
         float_list(rows, |r| &r.ally),
         Arc::new(Float64Array::from_iter_values(rows.iter().map(|r| r.z0))),
         Arc::new(Float64Array::from_iter_values(rows.iter().map(|r| r.skill))),
+        ints(rows, |r| r.ahead_gold),
+        text(|r| &r.ahead_role),
+        Arc::new(Float64Array::from_iter_values(
+            rows.iter().map(|r| r.weight),
+        )),
     ]
 }
 
@@ -216,6 +224,9 @@ mod tests {
             z0: 0.5,
             skill: 0.0,
             history: Vec::new(),
+            ahead_gold: 0,
+            ahead_role: "".into(),
+            weight: 1.0,
         }
     }
 

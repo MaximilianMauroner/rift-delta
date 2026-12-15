@@ -96,7 +96,26 @@ pub struct Frame {
     pub counts: [[f64; 2]; 7],
     pub baron_buff_s: [f64; 2],
     pub elder_buff_s: [f64; 2],
+    /// `atakhan_last_ms`, `dragon_last_ms`, `herald_last_ms` per side (`RECENT` order).
+    pub recent: [[Option<f64>; 2]; 3],
+    /// `lake.timeline.structure_at` counters, attached from events when encoding.
+    pub structure: Option<[f64; STRUCTURE_SIZE]>,
 }
+
+/// `RECENT`: objectives whose recency decays to zero three minutes after a take.
+pub const RECENT: [&str; 3] = ["atakhan", "dragon", "herald"];
+/// Plates lost `[team][lane]`, nexus turrets down `[team]`, elemental dragons `[team][type]`.
+pub const STRUCTURE_SIZE: usize = 6 + 2 + 2 * DRAGON_TYPES.len();
+pub const DRAGON_TYPES: [&str; 6] = [
+    "FIRE_DRAGON",
+    "WATER_DRAGON",
+    "EARTH_DRAGON",
+    "AIR_DRAGON",
+    "HEXTECH_DRAGON",
+    "CHEMTECH_DRAGON",
+];
+pub const LANES: [&str; 3] = ["TOP_LANE", "MID_LANE", "BOT_LANE"];
+pub const NEXUS_RESPAWN_MS: i64 = 180000;
 
 impl Frame {
     pub fn gold(&self, slot: usize) -> f64 {
@@ -119,8 +138,96 @@ pub struct EventRow {
     pub building_type: Option<String>,
     pub monster_type: Option<String>,
     pub monster_subtype: Option<String>,
+    pub lane_type: Option<String>,
+    pub pos_x: Option<i64>,
+    pub pos_y: Option<i64>,
     pub gold_delta: Option<i64>,
     pub raw_json: Vec<u8>,
+}
+
+/// `lake.timeline.is_nexus_position`: nexus turrets sit in the base corners of mid lane.
+fn is_nexus_position(
+    team: Option<i64>,
+    lane: Option<&str>,
+    x: Option<i64>,
+    y: Option<i64>,
+) -> bool {
+    let (Some(x), Some(y)) = (x, y) else {
+        return false;
+    };
+    if lane != Some("MID_LANE") {
+        return false;
+    }
+    if team == Some(100) {
+        x + y < 5500
+    } else {
+        team == Some(200) && x + y > 24000
+    }
+}
+
+impl EventRow {
+    /// `lake.timeline.row_structure_code(row)`: the counter an event increments, if any.
+    pub fn structure_code(&self) -> Option<usize> {
+        let team = self.team_id.filter(|t| *t == 100 || *t == 200);
+        let side = |t: i64| (t / 100 - 1) as usize;
+        let lane = self.lane_type.as_deref();
+        match self.event_type.as_str() {
+            "TURRET_PLATE_DESTROYED" => {
+                let l = LANES.iter().position(|x| Some(*x) == lane)?;
+                Some(3 * side(team?) + l)
+            }
+            "BUILDING_KILL" => {
+                let team = team?;
+                (self.building_type.as_deref() == Some("TOWER_BUILDING")
+                    && is_nexus_position(Some(team), lane, self.pos_x, self.pos_y))
+                .then(|| 6 + side(team))
+            }
+            "ELITE_MONSTER_KILL" => {
+                let kind = DRAGON_TYPES
+                    .iter()
+                    .position(|d| Some(*d) == self.monster_subtype.as_deref())?;
+                let team = match team {
+                    Some(t) => t,
+                    None => {
+                        let k = self.killer_id.filter(|k| *k != 0)?;
+                        if k <= 5 { 100 } else { 200 }
+                    }
+                };
+                Some(8 + DRAGON_TYPES.len() * side(team) + kind)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `structure_timeline(events)` then `structure_at` for each timestamp (`attach_structure`).
+pub fn attach_structure(frames: &mut [Frame], events: &[EventRow]) {
+    let mut pairs: Vec<(i64, usize)> = events
+        .iter()
+        .filter_map(|e| e.structure_code().map(|c| (e.timestamp_ms, c)))
+        .collect();
+    pairs.sort();
+    for f in frames.iter_mut() {
+        f.structure = Some(structure_at(&pairs, f.timestamp_ms));
+    }
+}
+
+/// `structure_at(times, codes, timestamp_ms)`: nexus turrets respawn after three minutes.
+pub fn structure_at(pairs: &[(i64, usize)], timestamp_ms: i64) -> [f64; STRUCTURE_SIZE] {
+    let mut counts = [0f64; STRUCTURE_SIZE];
+    for &(t, c) in pairs {
+        if t > timestamp_ms {
+            break;
+        }
+        if (6..8).contains(&c) && t <= timestamp_ms - NEXUS_RESPAWN_MS {
+            continue;
+        }
+        counts[c] += 1.0;
+    }
+    for c in counts.iter_mut().take(8).skip(6) {
+        *c = c.min(2.0);
+    }
+    counts
 }
 
 #[derive(Debug, Clone)]
@@ -141,7 +248,41 @@ pub struct HistoryRow {
     pub pregame_rank_mmr: Option<f64>,
     pub pregame_rank_observed: bool,
     pub rank_as_of_ms: Option<i64>,
+    /// `FormStream` columns, when the lake carries every one of them.
+    pub form: Option<FormRow>,
 }
+
+/// `lake.history.FORM` values; `None` is a null cell.
+#[derive(Debug, Clone)]
+pub struct FormRow {
+    pub games_30d: Option<f64>,
+    pub wins_30d: Option<f64>,
+    pub champ_games_30d: Option<f64>,
+    pub champ_wins_30d: Option<f64>,
+    pub days_since_champ: Option<f64>,
+    pub hours_since_last: Option<f64>,
+    pub streak: Option<f64>,
+    pub session_losses: Option<f64>,
+    pub residual: Option<f64>,
+    pub rating: Option<f64>,
+    pub rated_games: Option<f64>,
+    pub last_end_ms: Option<i64>,
+}
+
+pub const FORM: [&str; 12] = [
+    "form_games_30d",
+    "form_wins_30d",
+    "form_champ_games_30d",
+    "form_champ_wins_30d",
+    "form_days_since_champ",
+    "form_hours_since_last",
+    "form_streak",
+    "form_session_losses",
+    "form_residual",
+    "form_rating",
+    "form_rated_games",
+    "form_last_end_ms",
+];
 
 pub struct MatchRows {
     pub matches: MatchRow,
@@ -513,6 +654,14 @@ fn read_frames(batch: &RecordBatch) -> Result<Vec<Frame>> {
         .collect::<Result<Vec<_>>>()?;
     let baron = float_lists(column(batch, "baron_buff_s")?)?;
     let elder = float_lists(column(batch, "elder_buff_s")?)?;
+    // `f.get(k + "_last_ms") or [None, None]`: older lakes lack the columns.
+    let recent = RECENT
+        .iter()
+        .map(|k| match batch.column_by_name(&format!("{k}_last_ms")) {
+            Some(c) => Ok(Some(float_lists(c)?)),
+            None => Ok(None),
+        })
+        .collect::<Result<Vec<_>>>()?;
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let mut p = [[f64::NAN; 10]; PLAYER_FIELDS];
@@ -560,6 +709,16 @@ fn read_frames(batch: &RecordBatch) -> Result<Vec<Frame>> {
             counts: c,
             baron_buff_s: fixed::<2>(&baron[i])?,
             elder_buff_s: fixed::<2>(&elder[i])?,
+            recent: [0, 1, 2].map(|k| {
+                let row = recent[k].as_ref().and_then(|c| c[i].as_ref());
+                match row {
+                    Some(v) if !v.is_empty() => {
+                        [v.first().copied().flatten(), v.get(1).copied().flatten()]
+                    }
+                    _ => [None, None],
+                }
+            }),
+            structure: None,
         });
     }
     Ok(out)
@@ -580,6 +739,21 @@ fn read_events(batch: &RecordBatch) -> Result<Vec<EventRow>> {
     let building = opt_strings("building_type")?;
     let monster = opt_strings("monster_type")?;
     let subtype = opt_strings("monster_subtype")?;
+    let optional_strings = |name: &str| -> Result<Vec<Option<String>>> {
+        match batch.column_by_name(name) {
+            Some(c) => strings(c),
+            None => Ok(vec![None; batch.num_rows()]),
+        }
+    };
+    let optional_ints = |name: &str| -> Result<Vec<Option<i64>>> {
+        match batch.column_by_name(name) {
+            Some(c) => ints(c),
+            None => Ok(vec![None; batch.num_rows()]),
+        }
+    };
+    let lane = optional_strings("lane_type")?;
+    let pos_x = optional_ints("pos_x")?;
+    let pos_y = optional_ints("pos_y")?;
     let gold = ints(column(batch, "gold_delta")?)?;
     let raw = column(batch, "raw_json")?;
     let raw_bytes: Vec<Vec<u8>> = if let Some(a) = raw.as_any().downcast_ref::<BinaryArray>() {
@@ -611,6 +785,9 @@ fn read_events(batch: &RecordBatch) -> Result<Vec<EventRow>> {
             building_type: building[i].clone(),
             monster_type: monster[i].clone(),
             monster_subtype: subtype[i].clone(),
+            lane_type: lane[i].clone(),
+            pos_x: pos_x[i],
+            pos_y: pos_y[i],
             gold_delta: gold[i],
             raw_json: raw_bytes[i].clone(),
         });
@@ -640,6 +817,16 @@ fn read_history(batch: &RecordBatch) -> Result<Vec<HistoryRow>> {
     let mmr = f64s("pregame_rank_mmr")?;
     let observed = bools(column(batch, "pregame_rank_observed")?)?;
     let as_of = i64s("rank_as_of_ms")?;
+    let has_form = FORM.iter().all(|k| batch.column_by_name(k).is_some());
+    let form = if has_form {
+        let values = FORM[..11]
+            .iter()
+            .map(|k| f64s(k))
+            .collect::<Result<Vec<_>>>()?;
+        Some((values, i64s("form_last_end_ms")?))
+    } else {
+        None
+    };
     let nan = f64::NAN;
     let mut out = Vec::new();
     for i in 0..batch.num_rows() {
@@ -665,6 +852,20 @@ fn read_history(batch: &RecordBatch) -> Result<Vec<HistoryRow>> {
             pregame_rank_mmr: mmr[i],
             pregame_rank_observed: observed[i].unwrap_or(false),
             rank_as_of_ms: as_of[i],
+            form: form.as_ref().map(|(v, last)| FormRow {
+                games_30d: v[0][i],
+                wins_30d: v[1][i],
+                champ_games_30d: v[2][i],
+                champ_wins_30d: v[3][i],
+                days_since_champ: v[4][i],
+                hours_since_last: v[5][i],
+                streak: v[6][i],
+                session_losses: v[7][i],
+                residual: v[8][i],
+                rating: v[9][i],
+                rated_games: v[10][i],
+                last_end_ms: last[i],
+            }),
         });
     }
     Ok(out)

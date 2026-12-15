@@ -196,6 +196,13 @@ impl ChoiceModel {
             &champion.rem_euclid(5).to_string(),
         )?
         .filter(|f| py::truthy(f));
+        // v0.2 cells carry a transfer validation gate; unvalidated transfer is neither served
+        // nor used as a prior. v0.1 cells have no gate and keep their transfer.
+        if let Some(gate) = py::get(group, "gate")?.filter(|g| !g.is_null())
+            && !py::get(gate, "passed")?.is_some_and(py::truthy)
+        {
+            fit = None;
+        }
         let options = py::array(py::item(group, "options")?)?;
         let popularity = py::item(local.unwrap_or(group), "popularity")?.clone();
         let has_pairs = match local {
@@ -238,7 +245,8 @@ impl ChoiceModel {
                 "Descriptive",
             ))));
         }
-        let champion_vector = floats(py::index(info_of(&champion_key)?, 0)?)?;
+        let champion_info = info_of(&champion_key)?;
+        let champion_vector = floats(py::index(champion_info, 0)?)?;
         let mut raw = Vec::new();
         let mut var = Vec::new();
         if let Some(f) = fit {
@@ -269,9 +277,12 @@ impl ChoiceModel {
             let actions = self.array(&key)?;
             let (n, width) = (actions.shape[0], actions.shape[1]);
             let values = f32s(actions)?;
-            if champion_vector.len() != 6 || ctx.len() != 12 || reference >= n {
+            // v0.1 fits hold 12 context means; v0.2 adds the fed-enemy state, which stays at
+            // its mean (zero after centring) because the route passes no enemy gold.
+            if champion_vector.is_empty() || ctx.len() < 12 || reference >= n {
                 return Err(invalid("ValueError: could not broadcast"));
             }
+            let (cw, mw) = (champion_vector.len(), ctx.len());
             let centered: Vec<f64> = ctx.iter().zip(&mean).map(|(a, b)| a - b).collect();
             let name = py::string(py::item(f, "key")?)?;
             let beta: Vec<f64> = f32s(self.array(name)?)?
@@ -284,7 +295,7 @@ impl ChoiceModel {
                 .map_err(|e| ApiError::Internal(e.to_string()))?;
             let covariance = f32s(self.array(&format!("{name}v"))?)?;
             let s = selected.len();
-            let columns = 19 * width;
+            let columns = (1 + cw + mw) * width;
             if beta.len() != columns
                 || covariance.len() != s * s
                 || selected.iter().any(|&k| k < 0 || k as usize >= columns)
@@ -325,7 +336,7 @@ impl ChoiceModel {
                 }
                 for (k, c) in centered.iter().enumerate() {
                     for a in 0..width {
-                        x[7 * width + k * width + a] = c * delta[a];
+                        x[(1 + cw) * width + k * width + a] = c * delta[a];
                     }
                 }
                 raw.push(x.iter().zip(&beta).map(|(a, b)| a * b).sum::<f64>());
@@ -350,6 +361,11 @@ impl ChoiceModel {
                 var.push(total);
             }
         }
+        let kit_class = match py::array(champion_info)?.get(2) {
+            Some(v) => py::string(v)?.to_string(),
+            None => String::new(),
+        };
+        let align = py::get(group, "align")?.filter(|a| py::truthy(a));
         let r = option(reference)?;
         let mut result = summary(r, r, 0.0, None, json!(0), json!(0), vec![], "Descriptive");
         let mut best_pp: Option<f64> = None;
@@ -425,7 +441,7 @@ impl ChoiceModel {
             }
             let d = d.unwrap_or(0.0);
             let se = variance.sqrt();
-            let confidence = tier(
+            let mut confidence = tier(
                 d,
                 se,
                 py::num(&n)?,
@@ -434,7 +450,22 @@ impl ChoiceModel {
                 imbalance,
                 transfer_value,
             );
-            if confidence != "Descriptive" && d * 100.0 > best_pp.unwrap_or(0.0) {
+            if confidence == "Transferred"
+                && let Some(align) = align
+                && !kit_class.is_empty()
+            {
+                // Never transfer an off-kit item onto a pure marksman or mage.
+                let inverted = match kit_class.as_str() {
+                    "marksman" => "ap",
+                    "mage" => "ad",
+                    other => return Err(invalid(format!("KeyError: {other}"))),
+                };
+                let at = |k: usize| -> ApiResult<Value> { Ok(py::index(align, k as i64)?.clone()) };
+                if at(i)? == json!(inverted) && at(reference)? != json!(inverted) {
+                    confidence = "Descriptive";
+                }
+            }
+            if confidence != "Descriptive" {
                 if transfer_value != 0.0 {
                     let donors = py::object(py::index(py::item(group, "donors")?, i as i64)?)?;
                     let mut distances = Vec::new();
@@ -458,8 +489,10 @@ impl ChoiceModel {
                     distances.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
                     analogs = distances.into_iter().take(3).map(|(_, k)| k).collect();
                 }
-                result = summary(r, action, d, Some(se), n, transfer, analogs, confidence);
-                best_pp = Some(100.0 * d);
+                if d * 100.0 > best_pp.unwrap_or(0.0) {
+                    result = summary(r, action, d, Some(se), n, transfer, analogs, confidence);
+                    best_pp = Some(100.0 * d);
+                }
             }
         }
         if !changes.is_empty() {

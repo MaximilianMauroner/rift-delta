@@ -11,110 +11,22 @@ use crate::entities::Entities;
 use crate::error::{ApiResult, invalid};
 use crate::lake::{CHAMPION_STATS, Frame, HistoryRow, MatchRow, PLAYER_FIELDS};
 
-pub const FIELDS: [&str; 94] = [
-    "minute",
-    "in_game",
-    "champion",
-    "item0",
-    "item1",
-    "item2",
-    "item3",
-    "item4",
-    "item5",
-    "TOP",
-    "JUNGLE",
-    "MIDDLE",
-    "BOTTOM",
-    "UTILITY",
-    "total_gold",
-    "current_gold",
-    "xp",
-    "level",
-    "cs",
-    "kills",
-    "deaths",
-    "assists",
-    "pos_x",
-    "pos_y",
-    "physical_damage_to_champions",
-    "magic_damage_to_champions",
-    "true_damage_to_champions",
-    "damage_taken",
-    "living",
-    "respawn_s",
-    "has_baron",
-    "has_elder",
-    "abilityHaste",
-    "abilityPower",
-    "armor",
-    "armorPen",
-    "armorPenPercent",
-    "attackDamage",
-    "attackSpeed",
-    "bonusArmorPenPercent",
-    "bonusMagicPenPercent",
-    "ccReduction",
-    "cooldownReduction",
-    "health",
-    "healthMax",
-    "healthRegen",
-    "lifesteal",
-    "magicPen",
-    "magicPenPercent",
-    "magicResist",
-    "movementSpeed",
-    "omnivamp",
-    "physicalVamp",
-    "power",
-    "powerMax",
-    "powerRegen",
-    "spellVamp",
-    "turret0",
-    "turret1",
-    "turret2",
-    "inhibitor0",
-    "inhibitor1",
-    "inhibitor2",
-    "baron",
-    "elder",
-    "dragon",
-    "soul",
-    "grub",
-    "herald",
-    "atakhan",
-    "baron_buff_s",
-    "elder_buff_s",
-    "has_history",
-    "log_games",
-    "win_rate",
-    "log_champion_games",
-    "champion_win_rate",
-    "share_TOP",
-    "share_JUNGLE",
-    "share_MIDDLE",
-    "share_BOTTOM",
-    "share_UTILITY",
-    "recent_games",
-    "recent_win_rate",
-    "session_games",
-    "skill",
-    "skill_var",
-    "gold_residual",
-    "xp_residual",
-    "dmg_residual",
-    "vision_residual",
-    "death_residual",
-    "pregame_rank_observed",
-    "pregame_rank_mmr",
-];
-pub const F: usize = FIELDS.len();
-pub const HISTORY: usize = 72;
-pub const TOTAL_GOLD: usize = 14;
-pub const TURRET0: usize = 57;
-pub const ROLE_COLUMNS: usize = 9;
-pub const SHARES: usize = 77;
-/// Width of `tree_features`: ten players plus the team difference from `total_gold` on.
-pub const TREE_WIDTH: usize = 10 * F + (F - TOTAL_GOLD);
+use rift_ml_encode::derive as layout;
+pub use rift_ml_encode::derive::{FIELDS, derive, set_off_role};
+
+pub const F: usize = layout::N_FIELDS;
+pub const HISTORY: usize = layout::HISTORY;
+pub const TOTAL_GOLD: usize = layout::IDX_TOTAL_GOLD;
+pub const TURRET0: usize = layout::IDX_TURRET0;
+pub const ROLE_COLUMNS: usize = layout::ROLE0;
+pub const SHARES: usize = layout::SHARES0;
+pub const LEGENDARIES: usize = layout::IDX_LEGENDARIES;
+/// `OUTPUTS`: the win logit and the auxiliary horizons of the C2 Transformer.
+pub const OUTPUTS: [&str; 3] = ["win_logit", "gold_delta_5m", "remaining_minutes"];
+pub const HEADS: usize = OUTPUTS.len();
+/// Width of `tree_features(x, heads)`: ten players, the team difference from `total_gold` on
+/// and the Transformer heads read by the residual trees.
+pub const TREE_WIDTH: usize = 10 * F + (F - TOTAL_GOLD) + HEADS;
 
 /// `SCALE` over `PLAYER` (frame stats, living..has_elder, champion stats).
 pub const SCALE: [f32; 43] = [
@@ -330,7 +242,41 @@ fn nan_to_num(v: f32) -> f32 {
     }
 }
 
-fn history_vector(row: &HistoryRow, start: i64) -> ApiResult<[f64; 22]> {
+/// `form_vector(row, start, champion_win_rate)`: zeros when the lake predates `FormStream`.
+fn form_vector(row: &HistoryRow, start: i64, champion_win_rate: f64) -> ApiResult<[f64; 15]> {
+    let Some(f) = &row.form else {
+        return Ok([0.0; 15]);
+    };
+    if f.last_end_ms.is_some_and(|last| last >= start) {
+        return Err(invalid("Future form"));
+    }
+    let need = |v: Option<f64>| v.ok_or_else(|| invalid("TypeError: NoneType"));
+    let games = need(f.games_30d)?;
+    let champ = need(f.champ_games_30d)?;
+    let days = need(f.days_since_champ)?;
+    let hours = need(f.hours_since_last)?;
+    let streak = need(f.streak)?;
+    let rate = (need(f.wins_30d)? + 5.0) / (games + 10.0);
+    Ok([
+        1.0,
+        games.ln_1p(),
+        rate,
+        champ.ln_1p(),
+        (need(f.champ_wins_30d)? + 5.0) / (champ + 10.0),
+        f64::from(u8::from(days >= 0.0)),
+        days.max(0.0).ln_1p() / 6.0,
+        hours.max(0.0).ln_1p() / 5.0,
+        streak.clamp(0.0, 10.0) / 5.0,
+        (-streak).clamp(0.0, 10.0) / 5.0,
+        need(f.session_losses)?.min(10.0) / 5.0,
+        need(f.residual)?,
+        need(f.rating)?,
+        need(f.rated_games)?.ln_1p() / 5.0,
+        champion_win_rate - rate,
+    ])
+}
+
+fn history_vector(row: &HistoryRow, start: i64) -> ApiResult<[f64; F - HISTORY]> {
     let games = row.games;
     let ranked = row.pregame_rank_observed;
     let before = |t: Option<i64>| -> ApiResult<bool> {
@@ -344,7 +290,7 @@ fn history_vector(row: &HistoryRow, start: i64) -> ApiResult<[f64; 22]> {
     if row.role_counts.len() != 5 {
         return Err(invalid("role_counts"));
     }
-    let mut v = [0.0f64; 22];
+    let mut v = [0.0f64; F - HISTORY];
     v[0] = f64::from(u8::from(games != 0));
     v[1] = g.ln_1p();
     v[2] = (row.wins + 5.0) / (g + 10.0);
@@ -367,17 +313,50 @@ fn history_vector(row: &HistoryRow, start: i64) -> ApiResult<[f64; 22]> {
     } else {
         0.0
     };
+    // off_role (the last column) is set by derive().
+    let form = form_vector(row, start, v[4])?;
+    v[22..37].copy_from_slice(&form);
     Ok(v)
 }
 
-/// `encode(match, frames, history, data, prior)`.
+/// `structure_values(counts, side)`: has_structure, own plates lost per lane, own nexus turrets
+/// down and own dragons by element.
+fn structure_values(counts: Option<&[f64; crate::lake::STRUCTURE_SIZE]>, side: usize) -> [f64; 11] {
+    let Some(c) = counts else {
+        return [0.0; 11];
+    };
+    let mut out = [0.0; 11];
+    out[0] = 1.0;
+    for lane in 0..3 {
+        out[1 + lane] = c[3 * side + lane] / 10.0;
+    }
+    out[4] = c[6 + side] / 2.0;
+    for k in 0..6 {
+        out[5 + k] = c[8 + 6 * side + k];
+    }
+    out
+}
+
+/// `encode(match, frames, history, data, prior, events=events)`. `events` attaches structure
+/// counters to frames that lack them.
 pub fn encode(
     m: &MatchRow,
     frames: &[Frame],
     history: &[HistoryRow],
     data: &Entities,
     prior: &RolePrior,
+    events: Option<&[crate::lake::EventRow]>,
 ) -> ApiResult<Game> {
+    let attached;
+    let frames = match events {
+        Some(events) if !frames.is_empty() && frames[0].structure.is_none() => {
+            let mut copy = frames.to_vec();
+            crate::lake::attach_structure(&mut copy, events);
+            attached = copy;
+            &attached[..]
+        }
+        _ => frames,
+    };
     let p = data
         .patch_index(&m.patch)
         .ok_or_else(|| invalid(format!("KeyError: patch {}", m.patch)))?;
@@ -442,20 +421,42 @@ pub fn encode(
                     nan_to_num(v as f32) * inv[PLAYER_FIELDS + k];
             }
         }
+        let stamp = f.timestamp_ms as f64;
         for side in 0..2 {
-            let mut team = Vec::with_capacity(HISTORY - TURRET0);
+            let mut team = Vec::with_capacity(LEGENDARIES - TURRET0);
             team.extend(f.turrets[side].iter().map(|&v| v as f32));
             team.extend(f.inhibitors[side].iter().map(|&v| (v / 300.0) as f32));
             team.extend(f.counts.iter().map(|c| c[side] as f32));
             team.push((f.baron_buff_s[side] / 180.0) as f32);
             team.push((f.elder_buff_s[side] / 150.0) as f32);
+            for last in &f.recent {
+                team.push(match last[side] {
+                    Some(t) if t <= stamp => {
+                        (1.0 - (stamp - t) / rift_ml_encode::derive::RECENT_MS).max(0.0) as f32
+                    }
+                    _ => 0.0,
+                });
+            }
+            team.extend(
+                structure_values(f.structure.as_ref(), side)
+                    .iter()
+                    .map(|&v| v as f32),
+            );
             for s in 5 * side..5 * side + 5 {
                 for (k, &v) in team.iter().enumerate() {
                     x[offset(r, s, TURRET0 + k)] = v;
                 }
             }
         }
+        for s in 0..10 {
+            let mut total = 0f32;
+            for k in 0..6 {
+                total += data.legendary(x[offset(r, s, 3 + k)] as usize);
+            }
+            x[offset(r, s, LEGENDARIES)] = total;
+        }
     }
+    derive(&mut x);
     let mut game = Game {
         creation_ms: m.creation_ms,
         champions: m.champions.clone(),
@@ -515,6 +516,7 @@ pub fn assign_roles(game: &mut Game, prior: &RolePrior) -> ApiResult<()> {
             }
         }
     }
+    set_off_role(&mut game.x);
     Ok(())
 }
 
@@ -537,6 +539,7 @@ pub fn mask_history_row(row: &[f32], known: &[bool; 10]) -> Vec<f32> {
             }
         }
     }
+    set_off_role(&mut a);
     a
 }
 
@@ -551,13 +554,13 @@ pub fn swap_rows(x: &[f32]) -> Vec<f32> {
     out
 }
 
-/// `tree_features(x)` for rows of ten players, as float32 columns.
-pub fn tree_features(x: &[f32]) -> Vec<f32> {
+/// `tree_features(x, heads)` for rows of ten players and their `HEADS` Transformer outputs.
+pub fn tree_features(x: &[f32], heads: &[f32]) -> Vec<f32> {
     let stride = 10 * F;
     let n = x.len() / stride;
     let mut out = Vec::with_capacity(n * TREE_WIDTH);
     let width = F - TOTAL_GOLD;
-    for row in x.chunks_exact(stride) {
+    for (row, head) in x.chunks_exact(stride).zip(heads.chunks_exact(HEADS)) {
         out.extend_from_slice(row);
         let mut teams = [vec![0f32; width], vec![0f32; width]];
         for (side, team) in teams.iter_mut().enumerate() {
@@ -573,6 +576,7 @@ pub fn tree_features(x: &[f32]) -> Vec<f32> {
             }
         }
         out.extend(teams[0].iter().zip(&teams[1]).map(|(a, b)| a - b));
+        out.extend_from_slice(head);
     }
     out
 }
@@ -588,7 +592,8 @@ mod tests {
         assert_eq!(index("has_history"), HISTORY);
         assert_eq!(index("share_TOP"), SHARES);
         assert_eq!(index("TOP"), ROLE_COLUMNS);
-        assert_eq!(TREE_WIDTH, 1020);
+        assert_eq!(index("legendaries"), LEGENDARIES);
+        assert_eq!(TREE_WIDTH, 1859);
         assert_eq!(scale("attackSpeed"), 100.0);
         assert_eq!(scale("total_gold"), 10000.0);
         assert_eq!(assignments()[1], [0, 1, 2, 4, 3]);
