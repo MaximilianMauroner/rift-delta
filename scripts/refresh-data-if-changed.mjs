@@ -5,7 +5,7 @@ import { access, cp, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:
 import { basename, dirname, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { manifestWithResolvedFiles } from './local-data-manifest.js'
-import { bucketConfigFromEnv, createBucketClient, readActiveContentAddressedGeneration, readActiveRawSourceAuthority, uploadRankingArtifacts } from './railway-bucket.mjs'
+import { bucketConfigFromEnv, createBucketClient, readActiveContentAddressedGeneration, readActiveRawSourceAuthority, readBucketJson, uploadRankingArtifacts } from './railway-bucket.mjs'
 import { completeRefreshMetrics, createRefreshMetrics, mergeRefreshMetrics, readRefreshMetrics, writeRefreshMetrics } from './refresh-metrics.mjs'
 import { readActiveIncrementalState } from './incremental-state-storage.mjs'
 import { buildRankingIncrementally, persistIncrementalStateBuild, RANKING_INCREMENTAL_IMPORTER_VERSION, releasePersistedIncrementalInputs } from './incremental-ranking-orchestrator.ts'
@@ -19,6 +19,7 @@ import {
   prepareRankingSourceAuthorityEvidence,
 } from './ranking-source-authority.mjs'
 import { materializePublicArtifactPatch } from './public-artifact-materialization.mjs'
+import { canonicalJsonFor } from './public-artifact-storage.mjs'
 import { compareCodeUnits } from '../src/shared/codeUnitOrder.mjs'
 
 const wrapperOnlyArgs = new Set([
@@ -74,7 +75,8 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
   const bucketRequired = booleanArg(args.bucketRequired) || env.RANKING_BUCKET_REQUIRED === 'true'
   const bucketConfig = options.bucketConfig ?? bucketConfigFromEnv(env)
   const bucketClient = options.bucketClient ?? createBucketClient(bucketConfig)
-  const readRawAuthority = options.readActiveRawSourceAuthority ?? readActiveRawSourceAuthority
+  const authorityProof = createRunAuthorityProof(options.readActiveRawSourceAuthority ?? readActiveRawSourceAuthority)
+  const readRawAuthority = authorityProof.read
   const publishRankingArtifacts = options.uploadRankingArtifacts ?? uploadRankingArtifacts
   const stageAuditSnapshot = options.stageFullAuditSnapshot ?? stageFullAuditSnapshot
   const publishAuditReceipt = options.publishFullAuditDayReceipt ?? publishFullAuditDayReceipt
@@ -511,7 +513,14 @@ export async function refreshDataIfChanged(rawArgs = [], options = {}) {
         try {
           let [activeState, activePublic] = await Promise.all([
             readActiveIncrementalState({ config: bucketConfig, client: bucketClient, checkpointLimit: 1 }),
-            readActiveContentAddressedGeneration({ config: bucketConfig, client: bucketClient, verifyArtifacts: false }),
+            authorityProof.unchangedPointer({ config: bucketConfig, client: bucketClient }).then((pointer) =>
+              readActiveContentAddressedGeneration({
+                config: bucketConfig,
+                client: bucketClient,
+                verifyArtifacts: false,
+                // This run already downloaded and verified this exact publication closure.
+                ...(pointer ? { activeAuthority: pointer, verifyPublicationClosure: false } : {}),
+              })),
           ])
           if (activeState.found && activePublic.found
             && activeState.manifest.generationId === activePublic.active.generationId) {
@@ -1166,6 +1175,38 @@ export function refreshDateWindow({
     bootstrapStart,
     mode: 'full-window',
   }
+}
+
+// Verifying the active publication closure downloads every member (~7 minutes in production),
+// and one refresh reads the same authority up to three times. Keep the first verified result
+// for this run only, and reuse it only while active-generation.json still has the same ETag
+// and content, so a promotion by another writer always forces a fresh full verification.
+export function createRunAuthorityProof(readRawAuthority) {
+  let proof
+  const readPointer = async ({ config, client }) => {
+    try {
+      const pointer = await readBucketJson('active-generation.json', { config, client })
+      return pointer.found && typeof pointer.etag === 'string' ? pointer : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const unchangedPointer = async ({ config, client }) => {
+    if (!proof || proof.config !== config || proof.client !== client) return undefined
+    const pointer = await readPointer({ config, client })
+    return pointer && pointer.etag === proof.etag && canonicalJsonFor(pointer.value) === proof.value ? pointer : undefined
+  }
+  const read = async ({ config, client }) => {
+    if (await unchangedPointer({ config, client })) return proof.result
+    proof = undefined
+    const pointer = await readPointer({ config, client })
+    const result = await readRawAuthority({ config, client })
+    if (pointer && result?.found && canonicalJsonFor(result.active) === canonicalJsonFor(pointer.value)) {
+      proof = { config, client, etag: pointer.etag, value: canonicalJsonFor(pointer.value), result }
+    }
+    return result
+  }
+  return { read, unchangedPointer }
 }
 
 async function attemptOptionalRawRestore(options) {
