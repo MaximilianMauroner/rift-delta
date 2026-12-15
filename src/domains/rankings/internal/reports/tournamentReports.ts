@@ -108,9 +108,8 @@ export function buildTournamentReports(
     const identity = reportIdentity(matches[0]!)!
     const since = matches[0]!.date
     const through = matches.at(-1)!.date
-    const teams = observedTeams(matches, profiles)
+    const { teams, teamIds } = observedTeams(matches, profiles)
     const rated = matches.filter((match) => ratedIds.has(match.id))
-    const teamIds = new Map(teams.map((team) => [team.name, team.id]))
     const report: TournamentReport = {
       artifactKind: 'tournament-report',
       version: 2,
@@ -124,7 +123,7 @@ export function buildTournamentReports(
         ratedGames: rated.length,
         observedTeams: teams.length,
         ratedTeams: new Set(
-          rated.flatMap((match) => [match.teamA, match.teamB]),
+          rated.flatMap((match) => [teamIds.get(match.teamA), teamIds.get(match.teamB)]),
         ).size,
         participants: teams.reduce((count, team) => count + team.participants.length, 0),
         scoredParticipants: 0,
@@ -173,8 +172,11 @@ function reportMatch(
   const resultOnly = isResultOnlyGapFill(match)
   const side = (key: 'A' | 'B') => {
     const players = match[`team${key}Roster`]?.players ?? []
+    const name = match[`team${key}`]
+    const teamId = teamIds.get(name)
+    if (!teamId) throw new Error(`Tournament report game ${match.id} has unobserved team ${JSON.stringify(name)}`)
     return {
-      teamId: teamIds.get(match[`team${key}`])!,
+      teamId,
       side:
         match[`team${key}Side`] ??
         players.find((player) => player.stats?.side)?.stats?.side ??
@@ -205,7 +207,7 @@ function reportMatch(
 function observedTeams(
   matches: MatchRecord[],
   profiles: Record<string, TeamProfile>,
-): TournamentReportTeam[] {
+): { teams: TournamentReportTeam[]; teamIds: Map<string, string> } {
   const teams = new Map<string, TournamentReportTeam>()
   const byName = new Map<string, TournamentReportTeam>()
   const teamsByPlayerRole = new Map<string, Set<string>>()
@@ -313,7 +315,11 @@ function observedTeams(
         compareCodeUnits(a.key, b.key),
     )
   }
-  return [...teams.values()].sort((a, b) => compareCodeUnits(a.name, b.name))
+  return {
+    teams: [...teams.values()].sort((a, b) => compareCodeUnits(a.name, b.name)),
+    // Every observed spelling, so alias names merged into one team still resolve.
+    teamIds: new Map([...byName].map(([name, team]) => [name, team.id])),
+  }
 }
 
 export function tournamentReportFamily(
