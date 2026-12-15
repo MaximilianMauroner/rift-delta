@@ -504,7 +504,7 @@ def test_slim_serving_bundle(tmp_path):
         pytest.skip("RIFT_ML_EXTRA_ROOT has no p2_rapm/parameters.npz")
     slim = tmp_path / "serve"
     report = export(full, slim)
-    assert report["p2_rapm"]["dropped"] == ["parameters.npz"]
+    assert report["slots"]["p2_rapm"]["dropped"] == ["parameters.npz"]
     assert not (slim / "p2_rapm/parameters.npz").exists()
     size = sum(p.stat().st_size for p in slim.rglob("*") if p.is_file())
     before = sum(

@@ -17,7 +17,7 @@ from threadpoolctl import threadpool_limits
 from .build_paths import BuildPathObservation, compare_paths, first_differing_slot
 from .estimator import PatchPool, estimate, shrink
 from .extract import composition, extract
-from .runes import matchup_effect
+from .runes import CellIndex, matchup_effect
 from .transfer import (
     COMPOSITION_WIDTH,
     INVERTED,
@@ -396,16 +396,19 @@ def covariance(z, h, residual, rows, width):
     weight = np.array([r.weight for r in rows])
     influence = np.linalg.solve(h, (z.T * (weight * residual))).T[:, 1 : 1 + width]
 
-    def meat(keys):
-        groups = defaultdict(lambda: np.zeros(influence.shape[1]))
-        for key, row in zip(keys, influence):
-            groups[key] += row
-        matrix = np.stack(list(groups.values()))
-        return matrix.T @ matrix * len(groups) / (len(groups) - 1)
+    def codes(keys):
+        return np.unique(np.array(keys, dtype=object).astype(str), return_inverse=True)[1]
 
-    m = meat(r.match for r in rows)
-    p = meat(r.player for r in rows)
-    return m + p - meat((r.match, r.player) for r in rows)
+    def meat(index):
+        groups = int(index.max()) + 1 if len(index) else 0
+        matrix = np.zeros((groups, influence.shape[1]))
+        np.add.at(matrix, index, influence)
+        return matrix.T @ matrix * groups / (groups - 1)
+
+    match = codes([r.match for r in rows])
+    player = codes([r.player for r in rows])
+    pair = np.unique(match * (int(player.max()) + 1) + player, return_inverse=True)[1]
+    return meat(match) + meat(player) - meat(pair)
 
 
 def transfer_fit(rows, entities, key, arrays, context=True):
@@ -459,6 +462,9 @@ def rune_adjustments(rows, pairs, kit):
         for a, cnt in ac.items():
             if cnt >= 2:
                 by_action_keys[a].add(key)
+    champions = defaultdict(list)
+    for c, a, b in pairs:
+        champions[a, b].append(c)
     result = defaultdict(dict)
     for a, b in {(a, b) for _, a, b in pairs}:
         candidate_keys = by_action_keys.get(a, set()) & by_action_keys.get(b, set())
@@ -469,11 +475,14 @@ def rune_adjustments(rows, pairs, kit):
             if fit := direct(groups[key], a, b, kit):
                 cells[key] = fit[:2]
                 support[key] = fit[2:]
-        for c, left, right in pairs:
-            if (left, right) != (a, b):
-                continue
-            for _, r, o in cells:
-                value = matchup_effect(cells, c, r, o)
+        if not cells:
+            continue
+        index = CellIndex(cells)
+        # Each (role, opponent) once, in first-cell order; repeats computed the same value.
+        targets = list(dict.fromkeys((r, o) for _, r, o in cells))
+        for c in champions[a, b]:
+            for r, o in targets:
+                value = matchup_effect(cells, c, r, o, index=index)
                 if value:
                     result[c, a, b][str(o)] = (
                         *value,
@@ -898,6 +907,10 @@ def _fit_group_worker(item):
             if c not in own_by_champion:
                 continue
             sample = list(values)
+            # Row indices per action, so each pair reads only its own two actions' rows.
+            rows_by_action = defaultdict(list)
+            for i, r in enumerate(sample):
+                rows_by_action[r.action].append(i)
             counts = Counter(r.action for r in own_by_champion[c])
             ref = counts.most_common(1)[0][0]
             local[str(c)] = {
@@ -911,7 +924,7 @@ def _fit_group_worker(item):
                 items = _items(kind, a) + _items(kind, ref)
                 pair = [
                     r
-                    for r in sample
+                    for r in map(sample.__getitem__, sorted(rows_by_action[a] + rows_by_action[ref]))
                     if r.patch == patch or pool.weight(r.patch, patch, c, items) > 0
                 ]
                 if effect := direct(pair, a, ref, kit):

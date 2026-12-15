@@ -12,7 +12,7 @@ from torch.nn.utils.rnn import pad_sequence
 
 from rift_ml.contracts.manifest import verify_manifest, write_manifest
 
-from .features import FIELDS, derive, mask_history, swap, tree_features
+from .features import FIELDS, INDEX, derive, mask_history, swap, tree_features
 from .model import OUTPUTS
 
 VERSION = "c2-v0.2"
@@ -24,23 +24,62 @@ def basis(minute, bounds):
 
 
 def calibrate(z, minute, y):
+    """Side intercept and minute-varying slope on the neutral logit z.
+
+    The loss is the mean log loss and the ridge is divided by n, so the optimum matches the
+    summed objective while L-BFGS line searches stay well scaled at millions of frames.
+    """
     values, counts = np.unique(np.floor(minute), return_counts=True)
     bounds = [float(values[counts >= min(n, counts.max() / 2)].max()) for n in (400, 50)]
     side, slope = basis(minute, bounds)
     design = np.column_stack([side, slope * z[:, None]])
+    n = max(len(y), 1)
 
     def objective(w):
         logits = design @ w
         penalty = w.copy()
         penalty[0] = 0
-        return (np.logaddexp(0, logits) - y * logits).sum() + penalty @ penalty / 2, design.T @ (
-            expit(logits) - y
-        ) + penalty
+        loss = (np.logaddexp(0, logits) - y * logits).sum() + penalty @ penalty / 2
+        return loss / n, (design.T @ (expit(logits) - y) + penalty) / n
 
     fit = minimize(objective, np.zeros(6), jac=True, method="L-BFGS-B")
     if not fit.success:
         raise ValueError(fit.message)
     return {"bounds": bounds, "intercept": fit.x[:2].tolist(), "slope": fit.x[2:].tolist()}
+
+
+def fit_blend(parts, y, ridge=1e-3):
+    """Non-negative weights of the neutral Transformer and LightGBM logits, fit on held-out games.
+
+    parts: (n, 2) columns (neural, tree), each (blue - red) / 2. A free intercept absorbs the
+    side advantage during the fit and is dropped: the calibrator owns the side intercept.
+    """
+    parts = np.asarray(parts, np.float64)
+    y = np.asarray(y, np.float64)
+    if len(parts) != len(y) or not len(y):
+        raise ValueError("Blend needs held-out rows")
+    design = np.column_stack([np.ones(len(y)), parts])
+    n = len(y)
+
+    def objective(w):
+        logits = design @ w
+        penalty = w.copy()
+        penalty[0] = 0
+        loss = (np.logaddexp(0, logits) - y * logits).mean() + ridge * penalty @ penalty / 2
+        return loss, design.T @ (expit(logits) - y) / n + ridge * penalty
+
+    fit = minimize(
+        objective, np.array([0.0, 1.0, 1.0]), jac=True, method="L-BFGS-B",
+        bounds=[(None, None), (0, None), (0, None)],
+    )
+    if not fit.success:
+        raise ValueError(fit.message)
+    return {"neural": float(fit.x[1]), "tree": float(fit.x[2])}
+
+
+def tree_width(heads=False):
+    """LightGBM input width: 10 player rows, blue-minus-red team sums and optionally the heads."""
+    return 10 * len(FIELDS) + len(FIELDS) - INDEX["total_gold"] + (len(OUTPUTS) if heads else 0)
 
 
 def session(path):
@@ -64,10 +103,20 @@ class Runtime:
         metadata = json.loads((root / "metadata.json").read_text())
         if metadata.get("fields") != FIELDS or metadata.get("outputs") != list(OUTPUTS):
             raise ValueError(f"C2 artifact layout differs from {VERSION}; retrain c2_world")
+        calibrator = json.loads((root / "calibrator.json").read_text())
+        trees = lgb.Booster(model_file=str(root / "c2_trees.lgb"))
+        blend = calibrator.get("blend")
+        if blend is not None and not (
+            set(blend) == {"neural", "tree"} and all(np.isfinite(v) for v in blend.values())
+        ):
+            raise ValueError("Invalid C2 blend")
+        width = tree_width(heads=blend is None)
+        if trees.num_feature() != width:
+            raise ValueError(f"C2 trees expect {trees.num_feature()} features, layout has {width}")
         return cls(
             session(root / "c2_world.onnx"),
-            lgb.Booster(model_file=str(root / "c2_trees.lgb")),
-            json.loads((root / "calibrator.json").read_text()),
+            trees,
+            calibrator,
             metadata.get("role_prior"),
             session(root / "branches.onnx") if (root / "branches.onnx").exists() else None,
         )
@@ -88,11 +137,31 @@ class Runtime:
     def logits(self, x):
         return self.outputs(x)[..., 0]
 
+    @property
+    def blend(self):
+        """{"neural": w_n, "tree": w_t} for an independent tree model, or None (legacy residual)."""
+        return (self.calibrator or {}).get("blend")
+
+    def parts(self, rows, heads, threads=1):
+        """(Transformer win logit, LightGBM logit) for rows (..., 10, F) and heads (..., H).
+
+        Blended checkpoints' trees read rows only; legacy residual trees also read the heads.
+        The booster's input width tells them apart (`Runtime.load` checks it against the blend).
+        """
+        lead = heads.shape[:-1]
+        flat = heads.reshape(-1, heads.shape[-1])
+        independent = self.trees.num_feature() == tree_width(heads=False)
+        features = tree_features(rows) if independent else tree_features(rows, flat)
+        trees = self.trees.predict(features, raw_score=True, num_threads=threads)
+        return heads[..., 0], trees.reshape(lead)
+
+    def combine(self, neural, trees):
+        blend = self.blend or {"neural": 1.0, "tree": 1.0}
+        return blend["neural"] * neural + blend["tree"] * trees
+
     def residual(self, pair, heads):
-        """Transformer logit plus the LightGBM residual that reads the same rows and heads."""
-        features = tree_features(pair, heads.reshape(-1, heads.shape[-1]))
-        trees = self.trees.predict(features, raw_score=True, num_threads=1)
-        return heads[..., 0] + trees.reshape(heads.shape[:-1])
+        """Combined raw logit of both learners for the same rows."""
+        return self.combine(*self.parts(pair, heads))
 
     def neutral(self, x):
         x = derive(x)
@@ -100,9 +169,13 @@ class Runtime:
         z = self.residual(pair, self.outputs(pair))
         return (z[0] - z[1]) / 2
 
-    @torch.no_grad()
     def neutral_many(self, xs, device=None, batch=64):
         """Batched equivalent of [self.neutral(x) for x in xs], optionally on GPU."""
+        return [self.combine(n, t) for n, t in self.neutral_parts_many(xs, device, batch)]
+
+    @torch.no_grad()
+    def neutral_parts_many(self, xs, device=None, batch=64):
+        """Per match (neural, tree) side-neutral logits, each (blue view - red view) / 2."""
         if not xs:
             return []
         use_torch = isinstance(self.neural, torch.nn.Module)
@@ -141,15 +214,15 @@ class Runtime:
                 cat_heads = np.concatenate(
                     [heads_pad[idx, : len(s)] for idx, s in enumerate(seqs)], axis=0
                 )
-                trees = self.trees.predict(
-                    tree_features(cat_x, cat_heads), raw_score=True, num_threads=threads
-                )
-                z_all = cat_heads[:, 0] + trees
+                neural, trees = self.parts(cat_x, cat_heads, threads)
                 cursor = 0
                 for n in lengths:
-                    z0 = z_all[cursor : cursor + n]
-                    z1 = z_all[cursor + n : cursor + 2 * n]
-                    out.append((z0 - z1) / 2)
+                    out.append(
+                        tuple(
+                            (v[cursor : cursor + n] - v[cursor + n : cursor + 2 * n]) / 2
+                            for v in (neural, trees)
+                        )
+                    )
                     cursor += 2 * n
         finally:
             if use_torch and orig_device is not None and orig_device != target:

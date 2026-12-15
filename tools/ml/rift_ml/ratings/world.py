@@ -1,17 +1,17 @@
 """Replay observed C2 prefixes for individual event and gold interventions."""
 
 import numpy as np
-import orjson
 
-from ..lake.timeline import LiveState
+from ..lake.timeline import LiveState, event_json
 from ..world_model.features import INDEX, PLAYER, SCALE, encode, mask_history
 from ..world_model.products import counterfactual_path
 from .impact import OBJECTIVES, economic_interventions
 
 
-def replay(runtime, data, rows, store):
+def replay(runtime, data, rows, store, form=None):
+    """form: FormStream rows per slot (`features.match_form`), as `read_games` merges in training."""
     match, frames, events, history = rows
-    game = encode(match, frames, history, data, runtime.role_prior, events=events)
+    game = encode(match, frames, history, data, runtime.role_prior, events=events, form=form)
     x = game.x
     economy = np.repeat(x[2:], 10, axis=0)
     economy[:, :, INDEX["total_gold"]] = (
@@ -41,7 +41,7 @@ def replay(runtime, data, rows, store):
 
     for event in events:
         idx = event["frame_idx"]
-        raw = orjson.loads(event["raw_json"])
+        raw = event_json(event)
         if idx != previous and idx:
             anchor = frames[idx - 1]
             gold = anchor["total_gold"].copy()
@@ -65,7 +65,9 @@ def replay(runtime, data, rows, store):
         (
             mask_history(x[:1], np.zeros(10)),
             economy,
-            encode(match, points, history, data, runtime.role_prior, events=events).x[1:],
+            encode(
+                match, points, history, data, runtime.role_prior, events=events, form=form
+            ).x[1:],
         )
     )
     lengths = [0, *np.repeat(np.arange(2, len(x)), 10), *prefixes]

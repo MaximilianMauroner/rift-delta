@@ -21,7 +21,7 @@ from .features import (
     tree_features,
 )
 from .model import AUX, World
-from .runtime import Runtime, calibrate
+from .runtime import Runtime, calibrate, fit_blend
 
 
 def split(games, fraction):
@@ -122,7 +122,11 @@ def train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device,
             if aux_weight:
                 for k in range(len(AUX)):
                     known = torch.isfinite(aux[..., k])
-                    loss = loss + aux_weight * F.smooth_l1_loss(z[..., 1 + k][known], aux[..., k][known])
+                    # An empty selection averages to NaN (e.g. a batch of short games).
+                    if known.any():
+                        loss = loss + aux_weight * F.smooth_l1_loss(
+                            z[..., 1 + k][known], aux[..., k][known]
+                        )
             scaler.scale(loss).backward()
             scaler.step(opt)
             scaler.update()
@@ -143,16 +147,12 @@ def train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device,
 
 
 class MatchRows(lgb.Sequence):
-    """Materialize swapped features a match at a time during LightGBM binning.
+    """Materialize one match's (x, swap(x)) tree rows under its sampled mask during binning."""
 
-    neural holds the Transformer heads for (x, swap(x)) under this match's sampled mask.
-    """
-
-    def __init__(self, game, known, drops, neural):
+    def __init__(self, game, known, drops):
         self.game = game
         self.known = known
         self.drops = drops
-        self.neural = np.concatenate(neural)
 
     def rows(self):
         return drop_sources(mask_history(self.game.x, self.known), *self.drops)
@@ -163,47 +163,33 @@ class MatchRows(lgb.Sequence):
     def __getitem__(self, index):
         x = self.rows()
         if isinstance(index, slice):
-            return tree_features(np.concatenate([x, swap(x)])[index], self.neural[index])
+            return tree_features(np.concatenate([x, swap(x)])[index])
         n = len(x)
         row = x[index % n]
-        return tree_features(swap(row) if index >= n else row, self.neural[index])[0].astype(np.float64)
+        return tree_features(swap(row) if index >= n else row)[0].astype(np.float64)
 
 
-def residual_dataset(games, model, rng, augment_rows, reference=None, chunk=256, device="cpu"):
-    rows, init = [], []
-    orig_device = next(model.parameters()).device
-    target = torch.device(device)
-    if orig_device != target:
-        model.to(target)
-    try:
-        for start in range(0, len(games), chunk):
-            group = games[start : start + chunk]
-            settings, xs = [], []
-            for g in group:
-                known = sample_mask(rng) if augment_rows else np.ones(10)
-                drops = (
-                    (rng.random() < SOURCE_DROPOUT, rng.random() < SOURCE_DROPOUT)
-                    if augment_rows
-                    else (False, False)
-                )
-                a = drop_sources(mask_history(g.x, known), *drops)
-                settings.append((known, drops))
-                xs.extend((a, swap(a)))
-            heads = outputs(model, xs, device, batch=64)
-            for i, (g, (known, drops)) in enumerate(zip(group, settings, strict=True)):
-                neural = heads[2 * i : 2 * i + 2]
-                rows.append(MatchRows(g, known, drops, neural))
-                init.append(np.concatenate([neural[0][:, 0], neural[1][:, 0]]))
-    finally:
-        if orig_device != target:
-            model.to(orig_device)
+def tree_dataset(games, rng, augment_rows, reference=None):
+    rows = []
+    for g in games:
+        known = sample_mask(rng) if augment_rows else np.ones(10)
+        drops = (
+            (rng.random() < SOURCE_DROPOUT, rng.random() < SOURCE_DROPOUT)
+            if augment_rows
+            else (False, False)
+        )
+        rows.append(MatchRows(g, known, drops))
     y = np.concatenate([np.repeat([g.y, 1 - g.y], len(g.x)) for g in games])
-    return lgb.Dataset(rows, label=y, init_score=np.concatenate(init), reference=reference)
+    return lgb.Dataset(rows, label=y, reference=reference)
 
 
-def train_trees(train, valid, rng, trees, model, device="cpu"):
-    """LightGBM boosts the residual of the Transformer logit, seeing its heads as features."""
-    train_set = residual_dataset(train, model, rng, True, device=device)
+def train_trees(train, valid, rng, trees):
+    """Independent LightGBM on the rows alone, early stopped on later games.
+
+    The v0.2 residual variant boosted the Transformer logit on the games it had just fit, so the
+    in-sample residual was near zero and early stopping kept about ten trees.
+    """
+    train_set = tree_dataset(train, rng, True)
     return lgb.train(
         {
             "objective": "binary",
@@ -220,9 +206,14 @@ def train_trees(train, valid, rng, trees, model, device="cpu"):
         },
         train_set,
         num_boost_round=trees,
-        valid_sets=[residual_dataset(valid, model, rng, False, train_set, device=device)],
+        valid_sets=[tree_dataset(valid, rng, False, train_set)],
         callbacks=[lgb.early_stopping(25, verbose=False)],
     )
+
+
+def blend_rows(runtime, games, device=None):
+    parts = runtime.neutral_parts_many([g.x for g in games], device=device)
+    return np.concatenate([np.stack(p, -1) for p in parts]), labels(games)
 
 
 def fit(
@@ -238,9 +229,13 @@ def fit(
     for game in games:
         assign_roles(game, prior)
     neural = train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device)
-    runtime = Runtime(neural, train_trees(train, valid, rng, trees, neural, device=device))
+    runtime = Runtime(neural, train_trees(train, valid, rng, trees))
     runtime.role_prior = prior
+    # valid is disjoint from train (both learners only early stop on it), so the weights are
+    # learned there; the later cal games fit the calibrator on the blended logit.
+    blend = fit_blend(*blend_rows(runtime, valid, device))
+    runtime.calibrator = {"blend": blend}
     z = np.concatenate(runtime.neutral_many([g.x for g in cal], device=device))
     minute = np.concatenate([g.x[:, 0, 0] for g in cal])
-    runtime.calibrator = calibrate(z, minute, labels(cal))
+    runtime.calibrator = dict(calibrate(z, minute, labels(cal)), blend=blend)
     return runtime

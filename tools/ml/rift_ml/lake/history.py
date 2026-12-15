@@ -266,4 +266,6 @@ def form_rows(matches, wanted=None):
         )
         if wanted is None or m["match_id"] in wanted:
             out[m["match_id"]] = rows
+            if wanted is not None and len(out) == len(wanted):
+                break
     return out

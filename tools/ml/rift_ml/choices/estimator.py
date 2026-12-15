@@ -57,15 +57,22 @@ def logistic(x, y, offset=0.0, penalty=1.0, weight=None):
     for _ in range(80):
         p = expit(offset + x @ beta)
         h = (x.T * (w * p * (1 - p))) @ x + np.diag(reg)
-        step = np.linalg.solve(h, x.T @ (w * (y - p)) - reg * beta)
+        gradient = x.T @ (w * (y - p)) - reg * beta
+        step = np.linalg.solve(h, gradient)
         if abs(step).max() < 1e-9:
             return beta, h, y - p
         initial = loss(beta)
         tol = 1e-12 * max(1.0, abs(initial))
+        # Squared Newton decrement: twice the decrease a full Newton step would predict.
+        decrement = abs(gradient @ step)
         while loss(beta + step) > initial + tol:
             step *= 0.5
             if abs(step).max() < 1e-12:
-                return beta, h, y - p
+                # Halving ran out. Converged only if the predicted decrease is negligible
+                # against the loss; otherwise the fit stalled away from the optimum.
+                if decrement <= 1e-8 * max(1.0, abs(initial)):
+                    return beta, h, y - p
+                raise ValueError("Logistic line search stalled away from the optimum")
         beta += step
     raise ValueError("Unidentified logistic fit")
 

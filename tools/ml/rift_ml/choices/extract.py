@@ -19,7 +19,7 @@ import pyarrow.parquet as pq
 from rift_ml import native
 from rift_ml.lake import catalog_export
 from rift_ml.lake.ddragon import load_kit_catalog, resolve_ddragon_patch_dir, rune_rows
-from rift_ml.lake.timeline import Inventory
+from rift_ml.lake.timeline import RAW_EVENT_TYPES, Inventory
 
 from .runes import page
 
@@ -478,6 +478,7 @@ NEEDED_EVENT_TYPES = pa.array(
     ],
     type=pa.string(),
 )
+RAW_TYPES = pa.array(RAW_EVENT_TYPES, type=pa.string())
 FRAME_COLUMNS = [
     "match_id",
     "frame_idx",
@@ -522,8 +523,9 @@ def _iter_groups(path, columns, *, wanted_pa=None, filter_events=False):
 
     Each segment maps column name to a Python list for consecutive rows. PyArrow
     prefilters in C++ and converts column by column, so no per-row dict exists
-    until a worker expands one match with ``_rows``. Only CHAMPION_KILL rows keep
-    ``raw_json``, the only rows that read it.
+    until a worker expands one match with ``_rows``. Only RAW_EVENT_TYPES rows keep
+    ``raw_json``: CHAMPION_KILL shutdown bounties, and the objective payloads
+    ``lake.timeline.event_json`` would otherwise rebuild from typed columns.
     """
     source = pq.ParquetFile(path)
     names = [c for c in columns if c != "match_id"]
@@ -548,8 +550,8 @@ def _iter_groups(path, columns, *, wanted_pa=None, filter_events=False):
             continue
         if filter_events:
             raw = batch.column("raw_json")
-            kill = pc.fill_null(pc.equal(batch.column("event_type"), "CHAMPION_KILL"), False)
-            raw = pc.if_else(kill, raw, pa.nulls(len(raw), raw.type))
+            keep = pc.fill_null(pc.is_in(batch.column("event_type"), value_set=RAW_TYPES), False)
+            raw = pc.if_else(keep, raw, pa.nulls(len(raw), raw.type))
             batch = batch.set_column(batch.schema.get_field_index("raw_json"), "raw_json", raw)
         ids = batch.column("match_id").to_numpy(zero_copy_only=False)
         values = {c: batch.column(c).to_pylist() for c in names}

@@ -26,7 +26,7 @@ from ..ratings.review import MatchIndex, load_match, review
 from ..ratings.world import replay as world_replay
 from ..ratings.world import simulation
 from ..world_model import Runtime
-from ..world_model.features import encode
+from ..world_model.features import encode, has_form, match_form
 from ..world_model.products import review_products
 from .builds import evaluate, setup
 from .pro import grade as grade_pro
@@ -210,16 +210,18 @@ def create_app(root=None, lake=None, ddragon=None):
                     p["championId"] for p in body[team] if p.get("championId") and p is not locked
                 ]
 
-            loadout = builds(
-                dict(
-                    patch=body["patch"],
-                    role=body["userRole"],
-                    champion=champion,
-                    allyTeam=picks(side),
-                    enemyTeam=picks("red" if side == "blue" else "blue"),
-                )
+            request = dict(
+                patch=body["patch"],
+                role=body["userRole"],
+                champion=champion,
+                allyTeam=picks(side),
+                enemyTeam=picks("red" if side == "blue" else "blue"),
             )
-            result["postLock"] = setup(loadout, champion)
+            try:
+                result["postLock"] = setup(builds(request), champion)
+            except (KeyError, ValueError, IndexError) as exc:
+                # No C3 cell for this champion, role or setup slot: keep the draft, postLock null.
+                logging.info("postLock omitted for champion %s: %r", champion, exc)
         return result
 
     @app.post("/api/coach/builds/evaluate")
@@ -253,8 +255,27 @@ def create_app(root=None, lake=None, ddragon=None):
             for patch in patches.to_pylist():
                 catalog(patch)
                 store(patch)
+            if "c1_entities" in models:
+                known = set(models["c1_entities"]["patches"].tolist())
+                outside = sorted(set(patches.to_pylist()) - known)
+                if outside:
+                    # Reviews on these patches answer 422 unsupported_patch instead of a KeyError.
+                    logging.warning("Retained matches on patches outside C1: %s", outside)
         except FileNotFoundError:
             logging.warning("Retained review data incomplete")
+
+    @lru_cache(maxsize=64)
+    def retained_form(mid):
+        return match_form(lake, mid)
+
+    def form(rows):
+        """FormStream rows as in training, unless history.parquet already carries them."""
+        return None if has_form(rows[3]) else retained_form(rows[0]["match_id"])
+
+    def supported(match):
+        patches = models["c1_entities"]["patches"].tolist()
+        if match["patch"] not in patches:
+            raise UnsupportedPatch(match["patch"])
 
     @lru_cache(maxsize=32)
     def base_review(mid, checkpoint_digest):
@@ -265,8 +286,13 @@ def create_app(root=None, lake=None, ddragon=None):
         if replay is None:
             if models["c2_world"].branches is None:
                 raise HTTPException(503, dict(code="model_untrained", slot="c2_world"))
+            supported(rows[0])
             game, replay = world_replay(
-                models["c2_world"], models["c1_entities"], rows, store(rows[0]["patch"])
+                models["c2_world"],
+                models["c1_entities"],
+                rows,
+                store(rows[0]["patch"]),
+                form=form(rows),
             )
         result = review(
             models["c5_ratings"],
@@ -313,7 +339,11 @@ def create_app(root=None, lake=None, ddragon=None):
             if not 1 <= pid <= 10:
                 raise ValueError("Invalid participant")
             if game is None:
-                game = encode(rows[0], rows[1], rows[3], data, runtime.role_prior, events=rows[2])
+                supported(rows[0])
+                game = encode(
+                    rows[0], rows[1], rows[3], data, runtime.role_prior, events=rows[2],
+                    form=form(rows),
+                )
             result["simulation"] = simulation(
                 runtime, game, data, change, pid, rows, catalog(rows[0]["patch"])
             )

@@ -1,5 +1,6 @@
 """One row layout for streamed snapshots, Parquet replay and interventions."""
 
+import logging
 import multiprocessing
 import os
 from bisect import bisect_left
@@ -7,6 +8,7 @@ from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from itertools import permutations
+from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
@@ -21,7 +23,7 @@ from rift_ml.contracts.soloq_schema import (
     OBJECTIVES,
     ROLES,
 )
-from rift_ml.lake.ddragon import ITEM_STAT_FEATURE_NAMES
+from rift_ml.lake.ddragon import ITEM_STAT_FEATURE_NAMES, UnsupportedPatch
 from rift_ml.lake.history import FORM, RESIDUALS, form_rows
 from rift_ml.lake.timeline import (
     DRAGON_TYPES,
@@ -149,14 +151,23 @@ SCALE = np.array(
 
 
 def form_vector(row, start, champion_win_rate):
-    """Zeros with has_form=0 when a lake predates FormStream (e.g. serve reads history.parquet)."""
+    """FormStream features; zeros with has_form=0 without a FormStream row or a prior game.
+
+    A player with no completed earlier match (form_last_end_ms is None, form_hours_since_last
+    is -1) gets the same all-zero vector as a lake without FormStream rows, so "no previous
+    game" never reads as a game that ended zero hours ago.
+    """
     if any(k not in row for k in FORM):
         return [0.0] * len(FORM_FIELDS)
     last = row["form_last_end_ms"]
-    if last is not None and not last < start:
+    if last is None:
+        return [0.0] * len(FORM_FIELDS)
+    if not last < start:
         raise ValueError("Future form")
     games, champ = row["form_games_30d"], row["form_champ_games_30d"]
     days, hours, streak = row["form_days_since_champ"], row["form_hours_since_last"], row["form_streak"]
+    if hours < 0:
+        raise ValueError("Form row has a previous game but no elapsed hours")
     rate = (row["form_wins_30d"] + 5) / (games + 10)
     return [
         1.0,
@@ -166,7 +177,7 @@ def form_vector(row, start, champion_win_rate):
         (row["form_champ_wins_30d"] + 5) / (champ + 10),
         float(days >= 0),
         np.log1p(max(days, 0)) / 6,
-        np.log1p(max(hours, 0)) / 5,
+        np.log1p(hours) / 5,
         min(max(streak, 0), 10) / 5,
         min(max(-streak, 0), 10) / 5,
         min(row["form_session_losses"], 10) / 5,
@@ -319,10 +330,51 @@ def structure_values(counts, side):
     ]
 
 
+def patch_index(patch_map, patch):
+    """C1 patch index; a patch outside the C1 catalog is UnsupportedPatch, not a bare KeyError."""
+    p = patch_map.get(patch)
+    if p is None:
+        raise UnsupportedPatch(
+            f"{patch} is not a C1 patch ({', '.join(sorted(patch_map)) or 'none'}); retrain C1/C2"
+        )
+    return p
+
+
+class Games(list):
+    """`read_games` result. skipped_patches counts timeline matches whose patch C1 lacks."""
+
+    skipped_patches: dict = {}
+
+
+def finish_games(games, skipped):
+    out = Games(sorted(games, key=lambda g: g.match["creation_ms"]))
+    out.skipped_patches = dict(sorted(skipped.items()))
+    if skipped:
+        logging.getLogger(__name__).warning(
+            "read_games skipped %d matches on patches outside C1: %s",
+            sum(skipped.values()),
+            out.skipped_patches,
+        )
+    return out
+
+
+def unknown_patches(lake, data):
+    """{patch: timeline match count} for patches outside C1, without encoding anything."""
+    known = set(data["patches"].tolist())
+    ids = pq.read_table(lake / "frames.parquet", columns=["match_id"])["match_id"].unique()
+    matches = pq.read_table(lake / "matches.parquet", columns=["match_id", "patch"])
+    patches = matches.filter(pc.is_in(matches["match_id"], value_set=ids))["patch"].to_pylist()
+    counts = defaultdict(int)
+    for patch in patches:
+        if patch not in known:
+            counts[patch] += 1
+    return dict(counts)
+
+
 def _encode_fast(
     match, frames, history, data, patch_map, champ_map, items, champ_avail, prior=None, legendary=None
 ):
-    p = patch_map[match["patch"]]
+    p = patch_index(patch_map, match["patch"])
     x = np.zeros((1 + len(frames), 10, len(FIELDS)), np.float32)
     n_champs = len(data["champions_ids"])
     n_items = len(items)
@@ -602,6 +654,20 @@ def read_form(lake, wanted=None):
     return form_rows(table.take(pa.array(order)).to_pylist(), wanted)
 
 
+def has_form(history):
+    """True when retained history rows already carry FormStream columns."""
+    return bool(history) and all(k in row for row in history for k in FORM)
+
+
+def match_form(lake, match_id):
+    """FormStream rows (one per slot) for one match, replayed exactly as `read_games` does.
+
+    Serving and replay pass these to `encode(form=...)` so a C2 trained on FormStream features
+    never scores the same match with has_form=0. Raises KeyError if the match is not retained.
+    """
+    return read_form(Path(lake), {match_id})[match_id]
+
+
 def read_games(lake, data, *, structure=True, form=True):
     """Encode every lake match with frames, sorted by creation_ms.
 
@@ -618,7 +684,13 @@ def read_games(lake, data, *, structure=True, form=True):
         return games_io.read_games_columnar(lake, data)
     binary = native.binary("ml-encode")
     if binary is not None:
-        return games_io.read_games_native(lake, data, binary=binary)
+        skipped = unknown_patches(lake, data)
+        if not skipped:
+            return finish_games(games_io.read_games_native(lake, data, binary=binary), {})
+        if mode == "native":
+            raise UnsupportedPatch(f"rift-ml-encode cannot skip patches outside C1: {skipped}")
+        # The native encoder fails on the first unknown patch; the columnar reader skips them.
+        return games_io.read_games_columnar(lake, data)
     if mode == "native":
         raise FileNotFoundError("rift-ml-encode is not built")
     return games_io.read_games_columnar(lake, data)
@@ -652,8 +724,15 @@ def _read_games_legacy(lake, data, *, structure=True, form=True):
     empty = (np.zeros(0, np.int64), np.zeros(0, np.int8))
     pf = pq.ParquetFile(lake / "frames.parquet")
     n_workers = min(8, os.cpu_count() or 1) if pf.metadata.num_rows > 50_000 else 1
+    known = set(data["patches"].tolist())
+    skipped = defaultdict(int)
 
     def item(mid, frames):
+        patch = by_id[mid]["patch"]
+        if patch not in known:
+            skipped[patch] += 1
+            history.pop(mid, None)
+            return None
         if structures is not None:
             counts = structure_counts(
                 structures.get(mid, empty), [f["timestamp_ms"] for f in frames]
@@ -670,7 +749,8 @@ def _read_games_legacy(lake, data, *, structure=True, form=True):
                 if f["is_terminal_partial"]:
                     continue
                 if frames and frames[0]["match_id"] != f["match_id"]:
-                    chunk.append(item(frames[0]["match_id"], frames))
+                    if (encoded := item(frames[0]["match_id"], frames)) is not None:
+                        chunk.append(encoded)
                     frames = []
                     if len(chunk) >= chunk_matches:
                         yield chunk
@@ -678,8 +758,8 @@ def _read_games_legacy(lake, data, *, structure=True, form=True):
                 if frames and f["frame_idx"] <= frames[-1]["frame_idx"]:
                     raise ValueError("Unordered frames")
                 frames.append(f)
-        if frames:
-            chunk.append(item(frames[0]["match_id"], frames))
+        if frames and (encoded := item(frames[0]["match_id"], frames)) is not None:
+            chunk.append(encoded)
         if chunk:
             yield chunk
 
@@ -700,7 +780,7 @@ def _read_games_legacy(lake, data, *, structure=True, form=True):
 
     if len({g.match["match_id"] for g in games}) != len(games):
         raise ValueError("Expected contiguous matches")
-    return sorted(games, key=lambda g: g.match["creation_ms"])
+    return finish_games(games, skipped)
 
 
 def mask_history(x, known):
@@ -740,7 +820,7 @@ def swap(x):
 
 
 def tree_features(x, neural=None):
-    """Flattened rows, blue-minus-red team sums and, for the residual head, Transformer outputs."""
+    """Flattened rows, blue-minus-red team sums and, for legacy residual trees, Transformer heads."""
     a = x.reshape(-1, 10, x.shape[-1])
     teams = a[:, :, INDEX["total_gold"] :].reshape(len(a), 2, 5, -1).sum(2)
     parts = [a.reshape(len(a), -1), teams[:, 0] - teams[:, 1]]

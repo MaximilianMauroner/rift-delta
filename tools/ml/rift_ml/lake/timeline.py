@@ -239,13 +239,68 @@ def replay(mid, frames, catalog=None):
     return rows, log
 
 
+# Event types whose raw Riot payload LiveState or gold replay reads beyond the typed columns.
+RAW_EVENT_TYPES = ("CHAMPION_KILL", "BUILDING_KILL", "ELITE_MONSTER_KILL", "DRAGON_SOUL_GIVEN")
+
+
+def event_json(row):
+    """The Riot event behind a lake event row.
+
+    Rows whose raw_json was dropped (slim lakes keep it only for RAW_EVENT_TYPES) are rebuilt
+    from the typed columns with every key LiveState reads. Lake rows lack towerType, so nexus
+    turrets come from the turret position, and a rebuilt CHAMPION_KILL has no shutdownBounty.
+    """
+    raw = row.get("raw_json")
+    if raw:
+        event = orjson.loads(raw)
+        if "timestamp" in event and "type" in event:
+            return event
+    if row.get("timestamp_ms") is None or not row.get("event_type"):
+        raise ValueError(
+            f"Event {row.get('match_id')}/{row.get('event_idx')} has neither raw_json nor "
+            "timestamp_ms and event_type"
+        )
+    kind = row["event_type"]
+    event = {"timestamp": row["timestamp_ms"], "type": kind}
+    keys = {
+        "participant_id": "participantId",
+        "item_id": "itemId",
+        "before_id": "beforeId",
+        "after_id": "afterId",
+        "killer_id": "killerId",
+        "victim_id": "victimId",
+        "building_type": "buildingType",
+        "lane_type": "laneType",
+        "monster_type": "monsterType",
+        "monster_subtype": "monsterSubType",
+        "ward_type": "wardType",
+        "level": "level",
+    }
+    for column, key in keys.items():
+        if row.get(column) is not None:
+            event[key] = row[column]
+    if row.get("assisting_ids"):
+        event["assistingParticipantIds"] = list(row["assisting_ids"])
+    if row.get("team_id") is not None:
+        event["killerTeamId" if kind == "ELITE_MONSTER_KILL" else "teamId"] = row["team_id"]
+    if kind == "ITEM_UNDO" and row.get("gold_delta") is not None:
+        event["goldGain"] = row["gold_delta"]
+    if row.get("pos_x") is not None and row.get("pos_y") is not None:
+        event["position"] = {"x": row["pos_x"], "y": row["pos_y"]}
+    if kind == "BUILDING_KILL" and row.get("building_type") == "TOWER_BUILDING":
+        nexus = is_nexus_position(row.get("team_id"), row.get("lane_type"), row.get("pos_x"),
+                                  row.get("pos_y"))
+        event["towerType"] = "NEXUS_TURRET" if nexus else "LANE_TURRET"
+    return event
+
+
 def state_before(events, timestamp_ms, catalog=None):
     """Replay one match's event rows through timestamp_ms - 1, excluding the entire transaction."""
     state = LiveState(catalog)
     for row in sorted(events, key=lambda e: (e["timestamp_ms"], e["event_idx"])):
         if row["timestamp_ms"] >= timestamp_ms:
             break
-        state.apply(orjson.loads(row["raw_json"]))
+        state.apply(event_json(row))
     return state.snapshot(timestamp_ms - 1)
 
 

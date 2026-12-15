@@ -372,12 +372,15 @@ def read_games_columnar(lake, data):
     popped = np.zeros(len(ids), bool)
 
     games = []
+    skipped = {}
 
     def finish(m, blocks, fidx):
         match = match_rows[m]
         p = patch_of[m]
         if p < 0:
-            raise KeyError(match["patch"])
+            # Outside C1 (e.g. a patch newer than training): skip and count, like the legacy reader.
+            skipped[match["patch"]] = skipped.get(match["patch"], 0) + 1
+            return
         x = np.empty((1 + sum(len(b) for b, _ in blocks), 10, len(F.FIELDS)), np.float32)
         x[0] = 0
         np.concatenate([b for b, _ in blocks], out=x[1:])
@@ -459,4 +462,4 @@ def read_games_columnar(lake, data):
         finish(*open_game[:3])
     if len({g.match["match_id"] for g in games}) != len(games):
         raise ValueError("Expected contiguous matches")
-    return sorted(games, key=lambda g: g.match["creation_ms"])
+    return F.finish_games(games, skipped)

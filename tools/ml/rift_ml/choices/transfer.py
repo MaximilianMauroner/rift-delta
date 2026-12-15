@@ -232,7 +232,8 @@ def fit_transfer(x, win, z0, cells, controls=None, weight=None, splits=(6, 42)):
             ) @ (w * diagonal[j])
     # Solve the constrained quadratic in the identifiable eigenspace.
     values, vectors = np.linalg.eigh(gram)
-    keep = values > 1e-10
+    # Relative cutoff: the Gram scale grows with rows, so an absolute floor keeps noise at large N.
+    keep = values > values.max() * 1e-10 if len(values) and values.max() > 0 else values > 1e-10
     root = np.sqrt(values[keep])
     tau = (
         nnls(root[:, None] * vectors[:, keep].T, (vectors[:, keep].T @ rhs) / root)[0]
