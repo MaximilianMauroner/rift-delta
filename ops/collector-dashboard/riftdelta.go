@@ -63,16 +63,17 @@ type Platform struct {
 
 // Totals are fleet-wide collector numbers.
 type Totals struct {
-	UniqueGames    int64 `json:"uniqueGames"`
-	BackfillGames  int64 `json:"backfillGames"`
-	RegionalGames  int64 `json:"regionalGames"`
-	Duplicates     int64 `json:"duplicates"`
-	Accounts       int64 `json:"accounts"`
-	LastHour       int64 `json:"lastHour"`
-	Last24h        int64 `json:"last24h"`
-	Last5m         int64 `json:"last5m"`
-	SeedsEnrolled  int64 `json:"seedsEnrolled"`
-	OffloadedBytes int64 `json:"offloadedBytes"`
+	UniqueGames    int64            `json:"uniqueGames"`
+	BackfillOnly   map[string]int64 `json:"backfillOnly,omitempty"`
+	BackfillGames  int64            `json:"backfillGames"`
+	RegionalGames  int64            `json:"regionalGames"`
+	Duplicates     int64            `json:"duplicates"`
+	Accounts       int64            `json:"accounts"`
+	LastHour       int64            `json:"lastHour"`
+	Last24h        int64            `json:"last24h"`
+	Last5m         int64            `json:"last5m"`
+	SeedsEnrolled  int64            `json:"seedsEnrolled"`
+	OffloadedBytes int64            `json:"offloadedBytes"`
 }
 
 // Snapshot is the Rift Delta read model.
@@ -232,6 +233,7 @@ func (m *Module) collect(ctx context.Context) (Snapshot, error) {
 	}
 	sort.Slice(snapshot.Platforms, func(i, j int) bool { return snapshot.Platforms[i].Platform < snapshot.Platforms[j].Platform })
 	snapshot.Totals.UniqueGames, snapshot.Totals.BackfillGames, snapshot.Totals.RegionalGames = index.UniqueGames, index.BackfillGames, index.RegionalGames
+	snapshot.Totals.BackfillOnly = index.BackfillOnly
 	snapshot.Totals.Duplicates = index.BackfillGames + index.RegionalGames - index.UniqueGames
 	snapshot.Totals.Accounts = index.Accounts
 	m.remember(sample)

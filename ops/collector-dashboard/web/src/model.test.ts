@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 import { bytes, duration, num, regionalFlow, type Rift } from './model'
 import rift from '../fixtures/rift-delta.json'
 
-
 test('byte and duration labels use binary units and whole time components', () => {
   expect(bytes(0)).toBe('0 B')
   expect(bytes(1024 ** 3 * 1.5)).toBe('1.5 GiB')
@@ -19,7 +18,15 @@ test('regional tiers sum to the hourly and daily totals while speeds use the sam
   expect(day.total).toBe(data.totals.last24h)
   expect(hour.recent).toBe(data.totals.last5m)
   expect(day.tiers.map((t) => t.recent)).toEqual(hour.tiers.map((t) => t.recent))
-  expect(regionalFlow(data, 'all', null).total).toBe(data.totals.regionalGames)
+  const all = regionalFlow(data, 'all', null)
+  expect(all.total).toBe(data.totals.uniqueGames)
+  expect(all.sources.reduce((n, source) => n + source.gamesInPeriod, 0)).toBe(all.total)
+  const archive = regionalFlow(data, 'all', 'Backfill')
+  expect(archive.total).toBe(data.totals.backfillGames - data.totals.duplicates)
+  expect(archive.tiers.find((t) => t.name === 'UNKNOWN')?.count).toBe(archive.total)
+  expect(archive.recent).toBe(0)
+  expect(regionalFlow(data, 'all', 'KR').tiers.some((t) => t.name === 'UNKNOWN')).toBe(false)
+  expect(day.sources.some((s) => s.platform === 'Backfill')).toBe(false)
 })
 test('isolation excludes other regions from tier counts and motion, with absent tiers at zero', () => {
   const data = rift as Rift

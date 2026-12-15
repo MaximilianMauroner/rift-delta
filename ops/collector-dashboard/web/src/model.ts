@@ -37,6 +37,7 @@ export type Rift = {
   totals: {
     uniqueGames: number
     backfillGames: number
+    backfillOnly?: Record<string, number>
     regionalGames: number
     duplicates: number
     accounts: number
@@ -77,9 +78,16 @@ export function stamp(value?: string | null) {
 }
 
 export const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
-export function regionalFlow(data: Pick<Rift, 'platforms' | 'tiers'>, period: Period, region: string | null) {
+export function regionalFlow(
+  data: Pick<Rift, 'platforms' | 'tiers' | 'totals'>,
+  period: Period,
+  region: string | null,
+) {
+  // Regional samples supply the tier for games found in both archives.
+  const backfill = period === 'all' ? Math.max(0, data.totals.uniqueGames - data.totals.regionalGames) : 0
+  const archiveOnly = backfill > 0 && region === 'Backfill'
   const selected = data.platforms.find((p) => p.platform === region)
-  const included = selected ? [selected] : data.platforms
+  const included = archiveOnly ? [] : selected ? [selected] : data.platforms
   const sources = data.platforms.map((p) => ({
     platform: p.platform,
     level: p.level,
@@ -88,17 +96,28 @@ export function regionalFlow(data: Pick<Rift, 'platforms' | 'tiers'>, period: Pe
     gamesInPeriod: sum(data.tiers.map((t) => p.tiers[period][t] ?? 0)),
     recent: sum(data.tiers.map((t) => p.tiers['5m'][t] ?? 0)),
   }))
+  if (backfill) {
+    sources.push({
+      platform: 'Backfill',
+      level: 'unknown',
+      pending: 0,
+      hourly: [],
+      gamesInPeriod: backfill,
+      recent: 0,
+    })
+  }
   const tiers = data.tiers.map((name) => ({
     name,
     count: sum(included.map((p) => p.tiers[period][name] ?? 0)),
     recent: sum(included.map((p) => p.tiers['5m'][name] ?? 0)),
   }))
+  if (backfill && !selected) tiers.push({ name: 'UNKNOWN', count: backfill, recent: 0 })
   return {
     sources,
     tiers,
     total: sum(tiers.map((t) => t.count)),
     recent: sum(tiers.map((t) => t.recent)),
-    selected: selected?.platform,
+    selected: archiveOnly ? region : selected?.platform,
   }
 }
 

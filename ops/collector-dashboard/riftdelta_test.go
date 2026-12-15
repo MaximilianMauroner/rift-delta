@@ -71,7 +71,7 @@ func TestIndexIsIncremental(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if index.BackfillGames != 2 || index.RegionalGames != 3 || index.UniqueGames != 4 || index.Accounts != 3 {
+	if index.BackfillOnly["EUW1"] != 1 || index.BackfillGames != 2 || index.RegionalGames != 3 || index.UniqueGames != 4 || index.Accounts != 3 {
 		t.Fatalf("index = %+v", index)
 	}
 	if p := index.Platforms["EUW1"]; p.Accounts != 2 || p.Tiers["GOLD"] != 1 || p.Regimes["retrospective_stratified"] != 1 {
@@ -84,6 +84,16 @@ func TestIndexIsIncremental(t *testing.T) {
 	index, err = BuildIndex(root, cache, out)
 	if err != nil || index.UniqueGames != 5 || index.Platforms["EUW1"].Tiers["GOLD"] != 1 {
 		t.Fatalf("second run = %+v %v", index, err)
+	}
+	file, err = os.OpenFile(matches, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = file.WriteString("EUW1_9\n")
+	file.Close()
+	index, err = BuildIndex(root, cache, out)
+	if err != nil || len(index.BackfillOnly) != 0 || index.UniqueGames != 5 {
+		t.Fatal(index, err)
 	}
 }
 
