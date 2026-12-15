@@ -205,8 +205,16 @@ pub fn form_rows(
 
 /// `form_vector(row, start, champion_win_rate)` in float64.
 pub fn form_vector(f: &FormRow, start: i64, champion_win_rate: f64) -> Result<[f64; 15]> {
-    if f.last_end_ms.is_some_and(|last| last >= start) {
+    let Some(last) = f.last_end_ms else {
+        return Ok([0.0; 15]);
+    };
+    if last >= start {
         return Err(EncodeError::value("Future form"));
+    }
+    if f.hours_since_last < 0.0 {
+        return Err(EncodeError::value(
+            "Form row has a previous game but no elapsed hours",
+        ));
     }
     let games = f.games_30d;
     let champ = f.champ_games_30d;
@@ -219,7 +227,7 @@ pub fn form_vector(f: &FormRow, start: i64, champion_win_rate: f64) -> Result<[f
         (f.champ_wins_30d + 5) as f64 / (champ + 10) as f64,
         f64::from(u8::from(f.days_since_champ >= 0.0)),
         f.days_since_champ.max(0.0).ln_1p() / 6.0,
-        f.hours_since_last.max(0.0).ln_1p() / 5.0,
+        f.hours_since_last.ln_1p() / 5.0,
         f.streak.clamp(0, 10) as f64 / 5.0,
         (-f.streak).clamp(0, 10) as f64 / 5.0,
         f.session_losses.min(10) as f64 / 5.0,

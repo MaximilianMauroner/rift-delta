@@ -13,11 +13,19 @@ use crate::error::{ApiResult, internal};
 use crate::lgb::Booster;
 use crate::onnx::{Onnx, Tensor};
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Blend {
+    pub neural: f64,
+    pub tree: f64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Calibrator {
     pub bounds: Vec<f64>,
     pub intercept: Vec<f64>,
     pub slope: Vec<f64>,
+    #[serde(default)]
+    pub blend: Option<Blend>,
 }
 
 #[derive(Deserialize)]
@@ -75,8 +83,22 @@ impl Runtime {
         if !same(&metadata.fields, &FIELDS) || !same(&metadata.outputs, &OUTPUTS) {
             bail!("C2 artifact layout differs from c2-v0.2; retrain c2_world");
         }
-        if trees.num_features != encode::TREE_WIDTH {
-            bail!("C2 trees expect {} features", trees.num_features);
+        if let Some(b) = calibrator.blend
+            && !(b.neural.is_finite() && b.tree.is_finite())
+        {
+            bail!("Invalid C2 blend");
+        }
+        let expected_width = if calibrator.blend.is_some() {
+            encode::TREE_WIDTH_BASE
+        } else {
+            encode::TREE_WIDTH
+        };
+        if trees.num_features != expected_width {
+            bail!(
+                "C2 trees expect {} features, layout has {}",
+                trees.num_features,
+                expected_width
+            );
         }
         let branches_path = root.join("branches.onnx");
         let branches = if branches_path.exists() {
@@ -116,15 +138,28 @@ impl Runtime {
         expit(if blue { intercept } else { -intercept } + gain * neutral)
     }
 
-    /// `residual(pair, heads)`: the win head plus the LightGBM residual on rows and heads.
+    /// Combined neural + LightGBM logit per view: blended independent trees when `blend` is
+    /// present, or legacy residual (`win_head + trees(rows + heads)`).
     fn residual(&self, pair: &[f32], heads: &[f32]) -> Vec<f64> {
-        let trees = self
-            .trees
-            .raw_rows_f32(&tree_features(pair, heads), encode::TREE_WIDTH);
+        let (feats, width, w_n, w_t) = match self.calibrator.blend {
+            Some(b) => (
+                tree_features(pair, None),
+                encode::TREE_WIDTH_BASE,
+                b.neural,
+                b.tree,
+            ),
+            None => (
+                tree_features(pair, Some(heads)),
+                encode::TREE_WIDTH,
+                1.0,
+                1.0,
+            ),
+        };
+        let trees = self.trees.raw_rows_f32(&feats, width);
         heads
             .chunks_exact(HEADS)
             .zip(trees)
-            .map(|(h, t)| f64::from(h[0]) + t)
+            .map(|(h, t)| w_n * f64::from(h[0]) + w_t * t)
             .collect()
     }
 

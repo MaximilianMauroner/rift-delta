@@ -149,6 +149,8 @@ export function buildChildEnv({
     RIFT_ML_MAX_CONCURRENCY: String(Math.max(1, maxConcurrency)),
     RIFT_ML_ORT_THREADS: String(Math.min(2, Math.max(1, ortThreads))),
   }
+  if (env.RIFT_ML_QUEUE_TIMEOUT_MS) allowed.RIFT_ML_QUEUE_TIMEOUT_MS = String(env.RIFT_ML_QUEUE_TIMEOUT_MS)
+  if (env.RIFT_ML_DRAIN_TIMEOUT_MS) allowed.RIFT_ML_DRAIN_TIMEOUT_MS = String(env.RIFT_ML_DRAIN_TIMEOUT_MS)
   if (generation?.modelsDir) allowed.RIFT_MODELS = generation.modelsDir
   if (generation?.kitCatalogDir) allowed.RIFT_KIT_CATALOG = generation.kitCatalogDir
   if (generation?.reviewEnabled && generation?.lakeDir) allowed.RIFT_LAKE = generation.lakeDir

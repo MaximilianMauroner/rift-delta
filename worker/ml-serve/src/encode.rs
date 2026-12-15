@@ -24,9 +24,10 @@ pub const LEGENDARIES: usize = layout::IDX_LEGENDARIES;
 /// `OUTPUTS`: the win logit and the auxiliary horizons of the C2 Transformer.
 pub const OUTPUTS: [&str; 3] = ["win_logit", "gold_delta_5m", "remaining_minutes"];
 pub const HEADS: usize = OUTPUTS.len();
-/// Width of `tree_features(x, heads)`: ten players, the team difference from `total_gold` on
-/// and the Transformer heads read by the residual trees.
-pub const TREE_WIDTH: usize = 10 * F + (F - TOTAL_GOLD) + HEADS;
+/// Width of `tree_features(x, None)`: ten players and the team difference from `total_gold` on.
+pub const TREE_WIDTH_BASE: usize = 10 * F + (F - TOTAL_GOLD);
+/// Width of `tree_features(x, Some(heads))`: `TREE_WIDTH_BASE` plus the `HEADS` Transformer outputs.
+pub const TREE_WIDTH: usize = TREE_WIDTH_BASE + HEADS;
 
 /// `SCALE` over `PLAYER` (frame stats, living..has_elder, champion stats).
 pub const SCALE: [f32; 43] = [
@@ -241,12 +242,15 @@ fn nan_to_num(v: f32) -> f32 {
     }
 }
 
-/// `form_vector(row, start, champion_win_rate)`: zeros when the lake predates `FormStream`.
+/// `form_vector(row, start, champion_win_rate)`: zeros without a `FormStream` row or prior game.
 fn form_vector(row: &HistoryRow, start: i64, champion_win_rate: f64) -> ApiResult<[f64; 15]> {
     let Some(f) = &row.form else {
         return Ok([0.0; 15]);
     };
-    if f.last_end_ms.is_some_and(|last| last >= start) {
+    let Some(last) = f.last_end_ms else {
+        return Ok([0.0; 15]);
+    };
+    if last >= start {
         return Err(invalid("Future form"));
     }
     let need = |v: Option<f64>| v.ok_or_else(|| invalid("TypeError: NoneType"));
@@ -254,6 +258,9 @@ fn form_vector(row: &HistoryRow, start: i64, champion_win_rate: f64) -> ApiResul
     let champ = need(f.champ_games_30d)?;
     let days = need(f.days_since_champ)?;
     let hours = need(f.hours_since_last)?;
+    if hours < 0.0 {
+        return Err(invalid("Form row has a previous game but no elapsed hours"));
+    }
     let streak = need(f.streak)?;
     let rate = (need(f.wins_30d)? + 5.0) / (games + 10.0);
     Ok([
@@ -264,7 +271,7 @@ fn form_vector(row: &HistoryRow, start: i64, champion_win_rate: f64) -> ApiResul
         (need(f.champ_wins_30d)? + 5.0) / (champ + 10.0),
         f64::from(u8::from(days >= 0.0)),
         days.max(0.0).ln_1p() / 6.0,
-        hours.max(0.0).ln_1p() / 5.0,
+        hours.ln_1p() / 5.0,
         streak.clamp(0.0, 10.0) / 5.0,
         (-streak).clamp(0.0, 10.0) / 5.0,
         need(f.session_losses)?.min(10.0) / 5.0,
@@ -553,13 +560,18 @@ pub fn swap_rows(x: &[f32]) -> Vec<f32> {
     out
 }
 
-/// `tree_features(x, heads)` for rows of ten players and their `HEADS` Transformer outputs.
-pub fn tree_features(x: &[f32], heads: &[f32]) -> Vec<f32> {
+/// `tree_features(x, heads)` for rows of ten players and optional `HEADS` Transformer outputs.
+pub fn tree_features(x: &[f32], heads: Option<&[f32]>) -> Vec<f32> {
     let stride = 10 * F;
     let n = x.len() / stride;
-    let mut out = Vec::with_capacity(n * TREE_WIDTH);
+    let row_width = if heads.is_some() {
+        TREE_WIDTH
+    } else {
+        TREE_WIDTH_BASE
+    };
+    let mut out = Vec::with_capacity(n * row_width);
     let width = F - TOTAL_GOLD;
-    for (row, head) in x.chunks_exact(stride).zip(heads.chunks_exact(HEADS)) {
+    for (idx, row) in x.chunks_exact(stride).enumerate() {
         out.extend_from_slice(row);
         let mut teams = [vec![0f32; width], vec![0f32; width]];
         for (side, team) in teams.iter_mut().enumerate() {
@@ -575,7 +587,9 @@ pub fn tree_features(x: &[f32], heads: &[f32]) -> Vec<f32> {
             }
         }
         out.extend(teams[0].iter().zip(&teams[1]).map(|(a, b)| a - b));
-        out.extend_from_slice(head);
+        if let Some(all_heads) = heads {
+            out.extend_from_slice(&all_heads[idx * HEADS..(idx + 1) * HEADS]);
+        }
     }
     out
 }
