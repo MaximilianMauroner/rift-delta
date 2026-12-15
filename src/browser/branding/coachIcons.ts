@@ -1,0 +1,178 @@
+import { championName, itemNames } from '../../domains/coach/catalog'
+import { gameVersion } from '../../shared/patch'
+import { championIconUrl, championInitials } from './championIcons'
+
+export const DEFAULT_ICON_PATCH = '16.24'
+const DDRAGON_CDN = 'https://ddragon.leagueoflegends.com/cdn'
+
+export interface CoachAsset {
+  name: string
+  iconUrl?: string
+  initials?: string
+}
+
+// Retained Data Dragon 16.24.1 runesReforged.json id -> [name, icon path under /cdn/img/].
+const RUNES: Record<number, readonly [name: string, icon: string]> = {
+  8005: ['Press the Attack', 'perk-images/Styles/Precision/PressTheAttack/PressTheAttack.png'],
+  8008: ['Lethal Tempo', 'perk-images/Styles/Precision/LethalTempo/LethalTempoTemp.png'],
+  8009: ['Presence of Mind', 'perk-images/Styles/Precision/PresenceOfMind/PresenceOfMind.png'],
+  8010: ['Conqueror', 'perk-images/Styles/Precision/Conqueror/Conqueror.png'],
+  8014: ['Coup de Grace', 'perk-images/Styles/Precision/CoupDeGrace/CoupDeGrace.png'],
+  8017: ['Cut Down', 'perk-images/Styles/Precision/CutDown/CutDown.png'],
+  8021: ['Fleet Footwork', 'perk-images/Styles/Precision/FleetFootwork/FleetFootwork.png'],
+  8105: ['Relentless Hunter', 'perk-images/Styles/Domination/RelentlessHunter/RelentlessHunter.png'],
+  8106: ['Ultimate Hunter', 'perk-images/Styles/Domination/UltimateHunter/UltimateHunter.png'],
+  8112: ['Electrocute', 'perk-images/Styles/Domination/Electrocute/Electrocute.png'],
+  8126: ['Cheap Shot', 'perk-images/Styles/Domination/CheapShot/CheapShot.png'],
+  8128: ['Dark Harvest', 'perk-images/Styles/Domination/DarkHarvest/DarkHarvest.png'],
+  8135: ['Treasure Hunter', 'perk-images/Styles/Domination/TreasureHunter/TreasureHunter.png'],
+  8137: ['Sixth Sense', 'perk-images/Styles/Domination/SixthSense/SixthSense.png'],
+  8139: ['Taste of Blood', 'perk-images/Styles/Domination/TasteOfBlood/GreenTerror_TasteOfBlood.png'],
+  8140: ['Grisly Mementos', 'perk-images/Styles/Domination/GrislyMementos/GrislyMementos.png'],
+  8141: ['Deep Ward', 'perk-images/Styles/Domination/DeepWard/DeepWard.png'],
+  8143: ['Sudden Impact', 'perk-images/Styles/Domination/SuddenImpact/SuddenImpact.png'],
+  8210: ['Transcendence', 'perk-images/Styles/Sorcery/Transcendence/Transcendence.png'],
+  8214: ['Summon Aery', 'perk-images/Styles/Sorcery/SummonAery/SummonAery.png'],
+  8224: ['Axiom Arcanist', 'perk-images/Styles/Sorcery/NullifyingOrb/Axiom_Arcanist.png'],
+  8226: ['Manaflow Band', 'perk-images/Styles/Sorcery/ManaflowBand/ManaflowBand.png'],
+  8229: ['Arcane Comet', 'perk-images/Styles/Sorcery/ArcaneComet/ArcaneComet.png'],
+  8230: ['Phase Rush', 'perk-images/Styles/Sorcery/PhaseRush/StormraidersSurgeRuneIcon2.png'],
+  8232: ['Waterwalking', 'perk-images/Styles/Sorcery/Waterwalking/Waterwalking.png'],
+  8233: ['Absolute Focus', 'perk-images/Styles/Sorcery/AbsoluteFocus/AbsoluteFocus.png'],
+  8234: ['Celerity', 'perk-images/Styles/Sorcery/Celerity/CelerityTemp.png'],
+  8236: ['Gathering Storm', 'perk-images/Styles/Sorcery/GatheringStorm/GatheringStorm.png'],
+  8237: ['Scorch', 'perk-images/Styles/Sorcery/Scorch/Scorch.png'],
+  8242: ['Unflinching', 'perk-images/Styles/Sorcery/Unflinching/Unflinching.png'],
+  8275: ['Nimbus Cloak', 'perk-images/Styles/Sorcery/NimbusCloak/6361.png'],
+  8299: ['Last Stand', 'perk-images/Styles/Sorcery/LastStand/LastStand.png'],
+  8304: ['Magical Footwear', 'perk-images/Styles/Inspiration/MagicalFootwear/MagicalFootwear.png'],
+  8306: ['Hextech Flashtraption', 'perk-images/Styles/Inspiration/HextechFlashtraption/HextechFlashtraption.png'],
+  8313: ['Triple Tonic', 'perk-images/Styles/Inspiration/PerfectTiming/AlchemistCabinet.png'],
+  8316: ['Jack Of All Trades', 'perk-images/Styles/Inspiration/JackOfAllTrades/JackofAllTrades2.png'],
+  8321: ['Cash Back', 'perk-images/Styles/Inspiration/CashBack/CashBack2.png'],
+  8345: ['Biscuit Delivery', 'perk-images/Styles/Inspiration/BiscuitDelivery/BiscuitDelivery.png'],
+  8347: ['Cosmic Insight', 'perk-images/Styles/Inspiration/CosmicInsight/CosmicInsight.png'],
+  8351: ['Glacial Augment', 'perk-images/Styles/Inspiration/GlacialAugment/GlacialAugment.png'],
+  8352: ['Time Warp Tonic', 'perk-images/Styles/Inspiration/TimeWarpTonic/TimeWarpTonic.png'],
+  8360: ['Unsealed Spellbook', 'perk-images/Styles/Inspiration/UnsealedSpellbook/UnsealedSpellbook.png'],
+  8369: ['First Strike', 'perk-images/Styles/Inspiration/FirstStrike/FirstStrike.png'],
+  8401: ['Shield Bash', 'perk-images/Styles/Resolve/MirrorShell/MirrorShell.png'],
+  8410: ['Approach Velocity', 'perk-images/Styles/Resolve/ApproachVelocity/ApproachVelocity.png'],
+  8429: ['Conditioning', 'perk-images/Styles/Resolve/Conditioning/Conditioning.png'],
+  8437: ['Grasp of the Undying', 'perk-images/Styles/Resolve/GraspOfTheUndying/GraspOfTheUndying.png'],
+  8439: ['Aftershock', 'perk-images/Styles/Resolve/VeteranAftershock/VeteranAftershock.png'],
+  8444: ['Second Wind', 'perk-images/Styles/Resolve/SecondWind/SecondWind.png'],
+  8446: ['Demolish', 'perk-images/Styles/Resolve/Demolish/Demolish.png'],
+  8451: ['Overgrowth', 'perk-images/Styles/Resolve/Overgrowth/Overgrowth.png'],
+  8453: ['Revitalize', 'perk-images/Styles/Resolve/Revitalize/Revitalize.png'],
+  8463: ['Font of Life', 'perk-images/Styles/Resolve/FontOfLife/FontOfLife.png'],
+  8465: ['Guardian', 'perk-images/Styles/Resolve/Guardian/Guardian.png'],
+  8473: ['Bone Plating', 'perk-images/Styles/Resolve/BonePlating/BonePlating.png'],
+  8992: ['Deathfire Touch', 'perk-images/Styles/Sorcery/DeathfireTouch/DEATHFIRE_TOUCH_KEYSTONE.png'],
+  9101: ['Absorb Life', 'perk-images/Styles/Precision/AbsorbLife/AbsorbLife.png'],
+  9103: ['Legend: Bloodline', 'perk-images/Styles/Precision/LegendBloodline/LegendBloodline.png'],
+  9104: ['Legend: Alacrity', 'perk-images/Styles/Precision/LegendAlacrity/LegendAlacrity.png'],
+  9105: ['Legend: Haste', 'perk-images/Styles/Precision/LegendHaste/LegendHaste.png'],
+  9111: ['Triumph', 'perk-images/Styles/Precision/Triumph.png'],
+  9923: ['Hail of Blades', 'perk-images/Styles/Domination/HailOfBlades/HailOfBlades.png'],
+}
+
+const STAT_SHARDS: Record<number, readonly [name: string, file: string]> = {
+  5001: ['Scaling Health', 'StatModsHealthScalingIcon.png'],
+  5002: ['Armor', 'StatModsArmorIcon.png'],
+  5003: ['Magic Resist', 'StatModsMagicResIcon.png'],
+  5005: ['Attack Speed', 'StatModsAttackSpeedIcon.png'],
+  5007: ['Ability Haste', 'StatModsCDRScalingIcon.png'],
+  5008: ['Adaptive Force', 'StatModsAdaptiveForceIcon.png'],
+  5010: ['Move Speed', 'StatModsMovementSpeedIcon.png'],
+  5011: ['Health', 'StatModsHealthPlusIcon.png'],
+  5013: ['Tenacity & Slow Resist', 'StatModsTenacityIcon.png'],
+}
+
+const SUMMONER_SPELLS: Record<number, readonly [name: string, file: string]> = {
+  1: ['Cleanse', 'SummonerBoost.png'],
+  3: ['Exhaust', 'SummonerExhaust.png'],
+  4: ['Flash', 'SummonerFlash.png'],
+  6: ['Ghost', 'SummonerHaste.png'],
+  7: ['Heal', 'SummonerHeal.png'],
+  11: ['Smite', 'SummonerSmite.png'],
+  12: ['Teleport', 'SummonerTeleport.png'],
+  13: ['Clarity', 'SummonerMana.png'],
+  14: ['Ignite', 'SummonerDot.png'],
+  21: ['Barrier', 'SummonerBarrier.png'],
+  32: ['Mark', 'SummonerSnowball.png'],
+}
+
+const normalize = (value: string) => value.trim().toLowerCase()
+
+const RUNE_BY_NAME = new Map<string, readonly [string, string]>([
+  ...Object.values(RUNES).map((entry) => [normalize(entry[0]), entry] as const),
+  ["stormraider's surge", RUNES[8230]],
+])
+
+const SHARD_BY_NAME = new Map<string, readonly [string, string]>([
+  ...Object.values(STAT_SHARDS).map((entry) => [normalize(entry[0]), entry] as const),
+  ['health scaling', STAT_SHARDS[5001]],
+  ['tenacity', STAT_SHARDS[5013]],
+  ['movement speed', STAT_SHARDS[5010]],
+  ['flat health', STAT_SHARDS[5011]],
+])
+
+const SPELL_BY_NAME = new Map<string, readonly [string, string]>(
+  Object.values(SUMMONER_SPELLS).map((entry) => [normalize(entry[0]), entry] as const),
+)
+
+const ITEM_ID_BY_NAME = new Map<string, number>(
+  Object.entries(itemNames).map(([id, name]) => [normalize(name), Number(id)]),
+)
+
+function parseNumericId(value: string): number | null {
+  const match = /^(?:(?:Rune|Shard|Spell|Item)\s*)?#?(\d+)$/i.exec(value.trim())
+  return match ? Number(match[1]) : null
+}
+
+function dataDragonVersion(patch?: string | null): string {
+  const parsed = gameVersion(patch ?? DEFAULT_ICON_PATCH) ?? gameVersion(DEFAULT_ICON_PATCH)!
+  return `${parsed.major}.${parsed.minor}.1`
+}
+
+export function championAsset(championId: number, patch?: string | null): CoachAsset {
+  const name = championName(championId)
+  const resolvedPatch = patch?.trim() || DEFAULT_ICON_PATCH
+  return {
+    name,
+    iconUrl: championIconUrl(name, resolvedPatch),
+    initials: championInitials(name),
+  }
+}
+
+export function runeAsset(value: string): CoachAsset {
+  const id = parseNumericId(value)
+  const entry = id !== null ? RUNES[id] : RUNE_BY_NAME.get(normalize(value))
+  if (!entry) return { name: value.trim() || 'Rune' }
+  return { name: entry[0], iconUrl: `${DDRAGON_CDN}/img/${entry[1]}` }
+}
+
+export function shardAsset(value: string): CoachAsset {
+  const id = parseNumericId(value)
+  const entry = id !== null ? STAT_SHARDS[id] : SHARD_BY_NAME.get(normalize(value))
+  if (!entry) return { name: value.trim() || 'Shard' }
+  return { name: entry[0], iconUrl: `${DDRAGON_CDN}/img/perk-images/StatMods/${entry[1]}` }
+}
+
+export function spellAsset(value: string, patch?: string | null): CoachAsset {
+  const id = parseNumericId(value)
+  const entry = id !== null ? SUMMONER_SPELLS[id] : SPELL_BY_NAME.get(normalize(value))
+  if (!entry) return { name: value.trim() || 'Spell' }
+  return { name: entry[0], iconUrl: `${DDRAGON_CDN}/${dataDragonVersion(patch)}/img/spell/${entry[1]}` }
+}
+
+export function itemAsset(value: string, patch?: string | null): CoachAsset {
+  const parsedId = parseNumericId(value)
+  const id = parsedId ?? ITEM_ID_BY_NAME.get(normalize(value)) ?? null
+  if (id === null) return { name: value.trim() || 'Item' }
+  return {
+    name: itemNames[id] ?? `Item #${id}`,
+    iconUrl: `${DDRAGON_CDN}/${dataDragonVersion(patch)}/img/item/${id}.png`,
+  }
+}

@@ -23,11 +23,12 @@
 .coach .coach-value { font-size: var(--type-xl); font-weight: 720; letter-spacing: -.025em; }
 .draft-slot {
   display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr);
+  grid-template-columns: 1.5rem 32px minmax(0, 1fr);
+  gap: 8px;
   align-items: center;
   text-align: left;
   border-bottom: 1px solid var(--line);
-  padding: 9px 4px;
+  padding: 9px 6px;
   min-height: 64px;
   width: 100%;
   cursor: pointer;
@@ -37,6 +38,128 @@
 .draft-slot small { font-size: var(--type-xs); line-height: 1.3; color: var(--muted); display: block; }
 .draft-bans { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .draft-bans button { min-width: 0; padding: 3px; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 36px; }
+.draft-ban-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+.draft-ban-pill s {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.draft-entity-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.draft-champ-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.draft-champ-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.draft-champ-icon-xs { width: 18px; height: 18px; border-radius: 4px; }
+.draft-champ-icon-sm { width: 24px; height: 24px; border-radius: 5px; }
+.draft-champ-icon-md { width: 32px; height: 32px; border-radius: 6px; }
+.draft-champ-icon-lg { width: 38px; height: 38px; border-radius: 8px; }
+.draft-champ-icon-empty {
+  border-style: dashed;
+  background: transparent;
+  opacity: 0.45;
+}
+.draft-champ-icon-muted {
+  filter: grayscale(0.75);
+  opacity: 0.72;
+}
+.draft-setup-group {
+  display: grid;
+  gap: 6px;
+}
+.draft-choice-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.draft-choice-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.draft-choice-arrow {
+  color: var(--muted);
+  font-size: var(--type-xs);
+  user-select: none;
+}
+.draft-choice-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px 3px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  font-size: var(--type-xs);
+  font-weight: 600;
+  line-height: 1.25;
+}
+.draft-choice-chip-keystone {
+  border-color: color-mix(in srgb, var(--focus) 45%, var(--line));
+}
+.draft-choice-label {
+  white-space: nowrap;
+}
+.draft-asset-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+  background: var(--ground);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+.draft-asset-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.draft-asset-icon-round { border-radius: 9999px; }
+.draft-asset-icon-square { border-radius: 5px; }
+.draft-asset-icon-rune { width: 22px; height: 22px; }
+.draft-asset-icon-keystone { width: 28px; height: 28px; }
+.draft-asset-icon-shard { width: 18px; height: 18px; padding: 1px; }
+.draft-asset-icon-spell { width: 24px; height: 24px; }
+.draft-asset-icon-item { width: 26px; height: 26px; }
+.draft-icon-fallback {
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
 @container (min-width: 660px) {
   .coach-triple { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -46,7 +169,7 @@
 }
 @container (max-width: 490px) {
   .coach .coach-block { padding: 10px; }
-  .draft-slot { grid-template-columns: 1fr; min-height: 88px; }
+  .draft-slot { grid-template-columns: 1.25rem 28px minmax(0, 1fr); min-height: 72px; }
   .draft-bans { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .draft-bans button { min-height: 44px; }
 }

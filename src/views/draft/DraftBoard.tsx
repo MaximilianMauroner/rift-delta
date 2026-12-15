@@ -9,6 +9,7 @@ import { ROLES, type Role } from '../../domains/champions/types'
 import { championName, champions, flexFor, roleNames } from '../../domains/coach/catalog'
 import { pickTurn } from '../../domains/coach/draftPreview'
 import { sides, type DraftBoardState, type DraftPick, type Side } from '../../domains/coach/types'
+import { ChampionIcon } from './DraftIcons'
 import { percent } from './useCoach'
 
 type Edit = { kind: 'pool' } | { kind: 'ban', index: number } | { kind: 'pick', side: Side, index: number }
@@ -17,6 +18,7 @@ type Props = {
   update: (patch: Partial<DraftBoardState>) => void
   togglePool: (id: number) => void
   account?: string
+  patch?: string
 }
 
 const slots = [1, 2, 3, 4, 5]
@@ -56,7 +58,7 @@ export function DraftBoard(props: Props) {
             const id = board.bans[index]
             return <Button key={index} size="xs" variant="secondary" onClick={() => setEdit({ kind: 'ban', index })}
               aria-label={`${team} ban ${slot}${id ? ' ' + championName(id) : ''}`}>
-              {id ? <s>{championName(id)}</s> : 'Ban ' + slot}
+              {id ? <span className="draft-ban-pill"><ChampionIcon championId={id} patch={props.patch} size="xs" muted /><s>{championName(id)}</s></span> : 'Ban ' + slot}
             </Button>
           })}
         </div>
@@ -66,6 +68,7 @@ export function DraftBoard(props: Props) {
           const order = team === side ? pickOrder : slots
           return <button className="draft-slot" key={index} data-own={mine} onClick={() => setEdit({ kind: 'pick', side: team, index })}>
             <span className="text-muted"><span className="sr-only">{team} slot {index + 1}, turn </span>{pickTurn(team, order, index + 1)}</span>
+            <ChampionIcon championId={row.championId} patch={props.patch} size="md" />
             <span className="min-w-0">
               <strong>{row.championId ? championName(row.championId) : 'Choose pick'}</strong>
               {mine && <span className="text-focus"> · You</span>}
@@ -86,7 +89,7 @@ export function DraftBoard(props: Props) {
   </Sheet>
 }
 
-function BoardEditor({ edit, board, update, close, togglePool, account }: Props & { edit: Edit, close: () => void }) {
+function BoardEditor({ edit, board, update, close, togglePool, account, patch }: Props & { edit: Edit, close: () => void }) {
   const [search, setSearch] = useState('')
   const pick = edit.kind === 'pick' ? board[edit.side][edit.index] : undefined
   const [hover, setHover] = useState(pick?.hover ?? false)
@@ -139,7 +142,11 @@ function BoardEditor({ edit, board, update, close, togglePool, account }: Props 
       {options.map(c => <Button key={c.id} variant="tab" className="w-full justify-between" size="tab"
         aria-pressed={edit.kind === 'pool' ? inPool(c.id) : current === c.id} disabled={!!invalid}
         onClick={() => edit.kind === 'pool' ? togglePool(c.id) : apply(c.id)}>
-        {c.name}{edit.kind === 'pool' && inPool(c.id) && <Check />}
+        <span className="draft-entity-row">
+          <ChampionIcon championId={c.id} patch={patch} size="sm" />
+          <span>{c.name}</span>
+          {edit.kind === 'pool' && inPool(c.id) && <Check />}
+        </span>
         <span className="ml-auto text-xs">{c.roles.map(r => roleNames[r]).join(' / ')}</span>
       </Button>)}
     </div>
