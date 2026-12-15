@@ -664,6 +664,7 @@ export type TeamStanding = {
   ratingComponents: RatingComponents
   ratingUpdate: RatingUpdateLedger
   rating: number
+  replayModel?: { version: string; configHash: string }
   predictiveRating?: number
   predictiveUncertainty?: number
   previousRating: number
