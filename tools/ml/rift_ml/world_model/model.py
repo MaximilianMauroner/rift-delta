@@ -21,7 +21,13 @@ class Block(nn.Module):
         return x + self.down(F.silu(gate) * value)
 
 
+AUX = ("gold_delta_5m", "remaining_minutes")
+OUTPUTS = ("win_logit", *AUX)
+
+
 class World(nn.Module):
+    """Causal Transformer. Output channel 0 is the win logit, the rest are auxiliary horizons."""
+
     def __init__(self, data, features, d=128, layers=4):
         super().__init__()
         if layers not in (4, 5, 6) or d % 4:
@@ -35,7 +41,8 @@ class World(nn.Module):
         self.pool = nn.Linear(2 * player_width, d)
         self.register_buffer("freq", torch.exp(torch.arange(0, d, 2) * (-9.21 / d)))
         self.temporal = nn.ModuleList(Block(d) for _ in range(layers))
-        self.head = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, 1))
+        self.norm = nn.LayerNorm(d)
+        self.head = nn.Linear(d, len(OUTPUTS))
 
     def forward(self, x, mask=None):
         b, t = x.shape[:2]
@@ -50,4 +57,4 @@ class World(nn.Module):
             mask = torch.ones((t, t), device=x.device, dtype=torch.bool).tril()
         for layer in self.temporal:
             h = layer(h, mask)
-        return self.head(h).squeeze(-1)
+        return self.head(self.norm(h))

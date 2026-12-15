@@ -9,7 +9,15 @@ from rift_ml.contracts.metrics import purged_splits
 from rift_ml.contracts.soloq_schema import OBJECTIVES, ROLES
 from rift_ml.lake.ddragon import CHAMPION_KIT_FEATURE_NAMES, ITEM_STAT_FEATURE_NAMES
 
-from .features import INDEX, PLAYER, ROLE_COLUMNS, SCALE, assign_roles, read_games
+from .features import (
+    INDEX,
+    PLAYER,
+    ROLE_COLUMNS,
+    SCALE,
+    assign_roles,
+    legendary_lookup,
+    read_games,
+)
 from .train import fit, split
 
 
@@ -78,6 +86,9 @@ def replace_entity(x, data, slot, start, new_id, item_slot=None):
     if np.all(old == new):
         return
     a[:, col] = patch * len(ids) + new if new else 0
+    if not champion:
+        flags = legendary_lookup(data)[a[:, 3:9].astype(int)].sum(1)
+        a[:, INDEX["legendaries"]] = flags * a[:, INDEX["in_game"]]
     names = CHAMPION_KIT_FEATURE_NAMES if champion else ITEM_STAT_FEATURE_NAMES
     delta = raw[new] - raw[old]
     if champion:

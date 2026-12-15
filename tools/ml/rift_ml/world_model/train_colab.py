@@ -31,7 +31,15 @@ def main():
         spec = json.loads(bundle.read_text())
         if spec["entities"] != json.loads((args.entities / "manifest.json").read_text()):
             raise ValueError("Bundle C1 mismatch")
-        for table in ("matches", "history", "frames"):
+        # structure.parquet (features.write_structure) or events.parquet supply v0.2 structure
+        # counters; bundles without either train without them.
+        tables = ["matches", "history", "frames"]
+        for extra in ("structure", "events"):
+            if extra + ".parquet" in spec["lake"]:
+                tables.append(extra)
+            elif (args.lake / (extra + ".parquet")).exists():
+                raise ValueError(f"Bundle lacks a {extra} digest")
+        for table in tables:
             name = table + ".parquet"
             with (args.lake / name).open("rb") as stream:
                 if file_digest(stream, "sha256").hexdigest() != spec["lake"][name]:

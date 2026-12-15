@@ -177,3 +177,208 @@ def test_pregame_roles_and_packed_prefixes(world):
     for i, t in enumerate(lengths):
         prefix = np.concatenate((x[:t], states[i : i + 1]))
         assert packed[len(x) + i] == pytest.approx(model.probability(prefix)[-1], abs=1e-6)
+
+
+def _smoke_match(mid=None):
+    from rift_ml.ratings.review import load_match
+
+    if mid is None:
+        frames = pq.read_table(LAKE / "frames.parquet", columns=["match_id"])["match_id"]
+        mid = max(set(frames.to_pylist()), key=frames.to_pylist().count)
+    return load_match(LAKE, mid)
+
+
+def test_structure_counters_agree():
+    import orjson
+    import pyarrow.compute as pc
+    import pyarrow.dataset as ds
+    from rift_ml.lake.timeline import (
+        STRUCTURE_COLUMNS,
+        STRUCTURE_EVENTS,
+        structure_at,
+        structure_codes,
+        structure_timeline,
+    )
+    from rift_ml.world_model.features import structure_counts
+
+    table = ds.dataset(LAKE / "events.parquet").to_table(
+        columns=[*STRUCTURE_COLUMNS, "raw_json"],
+        filter=pc.field("event_type").isin(list(STRUCTURE_EVENTS)),
+    )
+    vectorized = structure_codes(table)
+    by_match = {}
+    for row in table.to_pylist():
+        by_match.setdefault(row["match_id"], []).append(row)
+    assert vectorized and set(vectorized) <= set(by_match)
+    nexus = dragons = plates = 0
+    for mid, rows in by_match.items():
+        times, codes = structure_timeline(rows)
+        raw_times, raw_codes = structure_timeline([orjson.loads(r["raw_json"]) for r in rows])
+        assert (times, codes) == (raw_times, raw_codes)
+        got = vectorized.get(mid, (np.zeros(0), np.zeros(0)))
+        assert sorted(zip(times, codes)) == sorted(zip(got[0].tolist(), got[1].tolist()))
+        final = structure_at(times, codes, max(times, default=0))
+        plates += sum(final[:6])
+        nexus += sum(final[6:8])
+        dragons += sum(final[8:])
+        assert all(v <= 2 for v in final[6:8]) and all(v <= 15 for v in final[:6])
+        stamps = sorted({0, *times, *(t + 1 for t in times), *(t + 180000 for t in times)})
+        np.testing.assert_array_equal(
+            structure_counts(got, stamps), [structure_at(times, codes, t) for t in stamps]
+        )
+    assert plates and nexus and dragons
+
+
+def test_timeline_features_strictly_causal(world):
+    from rift_ml.world_model.features import (
+        DERIVED,
+        EXTRA,
+        INDEX,
+        derive,
+        encode,
+    )
+
+    runtime, model, _, data = world
+    match, frames, events, history = _smoke_match()
+    x = encode(match, frames, history, data, model.role_prior, events=events).x
+    assert x[1:, :, INDEX["has_structure"]].all()
+    cut = len(frames) // 2
+    t_ms = frames[cut - 1]["timestamp_ms"]
+    # Rewrite the future: extra plates, nexus kills, dragons and kills after the cut,
+    # and every later frame's raw state.
+    future = [dict(e) for e in events if e["timestamp_ms"] <= t_ms]
+    for k, (kind, extra) in enumerate(
+        [
+            ("TURRET_PLATE_DESTROYED", {"team_id": 100, "lane_type": "TOP_LANE"}),
+            (
+                "BUILDING_KILL",
+                {
+                    "team_id": 200,
+                    "lane_type": "MID_LANE",
+                    "building_type": "TOWER_BUILDING",
+                    "pos_x": 12611,
+                    "pos_y": 13084,
+                },
+            ),
+            ("ELITE_MONSTER_KILL", {"team_id": 100, "monster_subtype": "FIRE_DRAGON"}),
+        ]
+    ):
+        future.append(dict(dict.fromkeys(events[0]), event_type=kind, timestamp_ms=t_ms + 1 + k,
+                           event_idx=10**6 + k, **extra))
+    later = []
+    for f in frames:
+        if f["timestamp_ms"] > t_ms:
+            f = dict(f, total_gold=[g * 3 for g in f["total_gold"]], living=[False] * 10,
+                     respawn_s=[40.0] * 10, items=[[3031] * 6] * 10,
+                     baron_buff_s=[180.0, 0.0], dragon_count=[4, 0])
+        later.append(f)
+    changed = encode(match, later, history, data, model.role_prior, events=future).x
+    np.testing.assert_array_equal(x[: cut + 1], changed[: cut + 1])
+    assert np.any(x[cut + 1 :] != changed[cut + 1 :])
+    for key in ("plates_lost0", "nexus_lost", "dragon_fire", "alive_own", "soul_own", "gold_diff"):
+        assert np.any(x[cut + 1 :, :, INDEX[key]] != changed[cut + 1 :, :, INDEX[key]]), key
+    for m in (runtime, model):
+        np.testing.assert_array_equal(m.probability(x)[: cut + 1], m.probability(changed)[: cut + 1])
+    # Derived columns are row-local: they commute with side swaps and recomputation is idempotent.
+    np.testing.assert_array_equal(derive(swap(x)), swap(derive(x)))
+    np.testing.assert_array_equal(derive(x), x)
+    assert len(set(EXTRA) | set(DERIVED)) == len(EXTRA) + len(DERIVED)
+    # Pregame rows carry no in-game state.
+    assert not x[0, :, INDEX[EXTRA[0]] : INDEX[DERIVED[-1]] + 1].any()
+
+
+def test_form_is_strictly_pregame():
+    from rift_ml.lake.history import FormStream, form_rows
+    from rift_ml.world_model.features import form_vector
+
+    players = [str(i) for i in range(10)]
+    champs = list(range(1, 11))
+
+    def match(mid, start, end, blue_win):
+        return {
+            "match_id": mid,
+            "creation_ms": start,
+            "end_ms": end,
+            "puuids": players,
+            "champions": champs,
+            "blue_win": blue_win,
+        }
+
+    day = 86400000
+    games = [match("a", 0, 1000, True), match("b", 500, 2000, False), match("c", 3000, 4000, True),
+             match("d", 30 * day + 2500, 30 * day + 4000, True)]
+    rows = form_rows(games)
+    # "a" ends after "b" starts, so b sees no form; c sees both.
+    assert rows["b"][0]["form_games_30d"] == 0
+    assert rows["c"][0]["form_games_30d"] == 2 and rows["c"][0]["form_streak"] == -1
+    assert rows["c"][5]["form_streak"] == 1 and rows["c"][0]["form_session_losses"] == 1
+    assert rows["c"][0]["form_hours_since_last"] == pytest.approx(1000 / 3600000)
+    # The 30-day window drops a and b but keeps c.
+    assert rows["d"][0]["form_games_30d"] == 1 and rows["d"][0]["form_session_losses"] == 0
+    flipped = form_rows(games[:3] + [dict(games[3], blue_win=False)])
+    for mid in "abc":
+        assert rows[mid] == flipped[mid]
+    stream = FormStream()
+    stream.observe("x", 5, 6, players, champs, True)
+    with pytest.raises(ValueError, match="chronological"):
+        stream.observe("y", 4, 5, players, champs, True)
+    future = dict(rows["c"][0], form_last_end_ms=3000)
+    with pytest.raises(ValueError, match="Future form"):
+        form_vector(future, 3000, 0.5)
+    assert form_vector({}, 0, 0.5) == [0.0] * len(form_vector(rows["c"][0], 3000, 0.5))
+
+
+def test_lakes_without_new_sources(tmp_path, prepared):
+    import shutil
+
+    from rift_ml.world_model.features import FORM_FIELDS, INDEX
+    from rift_ml.world_model.features import read_games as read
+
+    _, _, _, data = prepared
+    for name in ("matches", "history", "frames"):
+        shutil.copy(LAKE / f"{name}.parquet", tmp_path / f"{name}.parquet")
+    legacy = read(tmp_path, data, form=False)
+    full = read(LAKE, data)
+    assert len(legacy) == len(full)
+    for a, b in zip(legacy, full):
+        assert not a.x[..., INDEX["has_structure"]].any() and b.x[1:, :, INDEX["has_structure"]].all()
+        assert not a.x[..., INDEX["has_form"]].any()
+        assert not a.x[..., INDEX[FORM_FIELDS[-1]]].any()
+        same = [i for i, k in enumerate(INDEX) if k.startswith(("item", "total_gold", "turret", "win_rate"))]
+        np.testing.assert_array_equal(a.x[..., same], b.x[..., same])
+
+
+def test_heads_antisymmetry_and_onnx_parity(world):
+    from rift_ml.world_model.model import OUTPUTS
+    from rift_ml.world_model.train import aux_targets
+
+    runtime, restored, test, _ = world
+    for g in test[:5]:
+        pair = np.stack([g.x, swap(g.x)])
+        heads = runtime.outputs(pair)
+        assert heads.shape == (2, len(g.x), len(OUTPUTS))
+        np.testing.assert_allclose(heads, restored.outputs(pair), rtol=0, atol=1e-4)
+        for m in (runtime, restored):
+            np.testing.assert_allclose(m.probability(g.x), 1 - m.probability(swap(g.x), blue=False),
+                                       rtol=0, atol=1e-6)
+            np.testing.assert_allclose(m.neutral(g.x), -m.neutral(swap(g.x)), rtol=0, atol=1e-6)
+        targets = aux_targets(g.x)
+        swapped = aux_targets(swap(g.x))
+        np.testing.assert_allclose(targets[:, 0], -swapped[:, 0], equal_nan=True)
+        np.testing.assert_array_equal(targets[:, 1], swapped[:, 1])
+        assert np.isnan(targets[-5:, 0]).all() and np.isfinite(targets[:-5, 0]).all()
+
+
+def test_structure_sidecar_matches_events(tmp_path):
+    import shutil
+
+    from rift_ml.world_model.features import read_structure, write_structure
+
+    for name in ("matches", "history", "frames"):
+        shutil.copy(LAKE / f"{name}.parquet", tmp_path / f"{name}.parquet")
+    write_structure(LAKE, tmp_path / "structure.parquet")
+    a, b = read_structure(LAKE), read_structure(tmp_path)
+    assert a.keys() == b.keys() and a
+    for mid in a:
+        np.testing.assert_array_equal(a[mid][0], b[mid][0])
+        np.testing.assert_array_equal(a[mid][1], b[mid][1])
