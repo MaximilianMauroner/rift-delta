@@ -60,7 +60,7 @@ PROFILE = (
     "pct_hp_damage_score",
     "tag_marksman",
 )
-MAIN_GRID = (0.0007, 0.0015, 0.003, 0.006)
+MAIN_GRID = (1.0,)
 # Interaction ridge penalties, traversed weak to strong with warm starts.
 INTERACTION_GRID = (1e-3, 3e-3, 1e-2, 3e-2, 1e-1)
 RANK = 6
@@ -133,6 +133,45 @@ class Value(nn.Module):
         self.lane_form = small(5, rank, rank, std=0.1)
         self.profile_team = nn.Parameter(torch.zeros(p, p))
         self.profile_cross = nn.Parameter(torch.zeros(p, p))
+        self._eval_cache = None
+
+    def train(self, mode=True):
+        self._eval_cache = None
+        return super().train(mode)
+
+    def load_state_dict(self, state_dict, strict=True, assign=False):
+        self._eval_cache = None
+        return super().load_state_dict(state_dict, strict=strict, assign=assign)
+
+    def _build_eval_tables(self):
+        kits = self.kits
+        mask = torch.ones(len(kits), 1, 1, dtype=kits.dtype, device=kits.device)
+        mask[0] = 0
+        ally = (torch.einsum("nd,rdk->nrk", kits, self.ally_kit) + self.ally_free) * mask
+        counter = (torch.einsum("nd,rdk->nrk", kits, self.counter_kit) + self.counter_free) * mask
+        lane = (torch.einsum("nd,rdk->nrk", kits, self.lane_kit) + self.lane_free) * mask
+        start, stop = self.layout.tolist()
+        prof = kits[:, start:stop].clone()
+        if len(prof):
+            prof[0] = 0
+        return (
+            ally,
+            counter,
+            lane,
+            prof,
+            _sym(self.ally_form),
+            _skew(self.counter_form),
+            _skew(self.lane_form),
+            _sym(self.profile_team),
+            _skew(self.profile_cross),
+        )
+
+    def _get_eval_cache(self):
+        if self.training:
+            return self._build_eval_tables()
+        if self._eval_cache is None:
+            self._eval_cache = self._build_eval_tables()
+        return self._eval_cache
 
     @property
     def interactions(self):
@@ -162,24 +201,31 @@ class Value(nn.Module):
         return z * (board != 0).unsqueeze(-1)
 
     def interaction(self, board):
-        seen = (board != 0).unsqueeze(-1)
-        kits = self.kits[board] * seen
-        z = self._factor(board, kits, self.ally_kit, self.ally_free)
-        s = _sym(self.ally_form)
+        if not torch.is_grad_enabled():
+            ally, counter, lane_t, prof_t, s, k, m, q, c = self._get_eval_cache()
+            z = ally[board, self.roles]
+            u = counter[board, self.roles]
+            lane = lane_t[board, self.roles]
+            prof = prof_t[board]
+        else:
+            seen = (board != 0).unsqueeze(-1)
+            kits = self.kits[board] * seen
+            z = self._factor(board, kits, self.ally_kit, self.ally_free)
+            s = _sym(self.ally_form)
+            u = self._factor(board, kits, self.counter_kit, self.counter_free)
+            k = _skew(self.counter_form)
+            lane = self._factor(board, kits, self.lane_kit, self.lane_free)
+            m = _skew(self.lane_form)
+            start, stop = self.layout.tolist()
+            prof = kits[..., start:stop]
+            q, c = _sym(self.profile_team), _skew(self.profile_cross)
 
         def allies(z):
             # Half the off-diagonal Gram sum counts each ally pair once.
             t = z.sum(1)
             return 0.5 * (((t @ s) * t).sum(-1) - torch.einsum("bpk,kl,bpl->b", z, s, z))
 
-        u = self._factor(board, kits, self.counter_kit, self.counter_free)
-        k = _skew(self.counter_form)
-        lane = self._factor(board, kits, self.lane_kit, self.lane_free)
-        m = _skew(self.lane_form)
-        start, stop = self.layout.tolist()
-        prof = kits[..., start:stop]
         pb, pr = prof[:, :5].sum(1), prof[:, 5:].sum(1)
-        q, c = _sym(self.profile_team), _skew(self.profile_cross)
 
         def side(a, b, pa, pe):
             # Skew counter, lane and profile-cross forms make each cross term antisymmetric;
@@ -437,7 +483,9 @@ def fit(
     for penalty in sorted(interaction_grid):
         # Ridge on factor pairs has a zero basin above a threshold penalty; walking the path
         # from weak to strong shrinkage keeps each fit in the learned basin while it exists.
+        model.train()
         fit_interactions(model, x[train], y[train], m[train], penalty, free, iterations)
+        model.eval()
         i = _logits(model.interaction, x)
         scale, mix = blend(m[cal], i[cal], y[cal])
         cal_loss = log_loss(y[cal], expit(scale * m[cal] + mix * i[cal]))
@@ -449,8 +497,10 @@ def fit(
         for p in model.free_parameters():
             # Residuals of (champion, role) slots never seen in training stay at the kit prior.
             p[torch.as_tensor(picks == 0)] = 0
+    model._eval_cache = None
     model.scale.fill_(scale)
     model.mix.fill_(mix)
+    model.eval()
     p = model.predict(x[test])
     scores["draft"] = log_loss(y[test], p)
     scores["diagnostics"] = {
