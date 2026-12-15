@@ -8,7 +8,7 @@ import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
 import { CoachPage } from './CoachPage'
 import { DraftBoard } from './DraftBoard'
-import { ChampionIcon, SetupChoiceStrip, type SetupAssetKind } from './DraftIcons'
+import { ChampionIcon, RunePageTree, SetupChoiceStrip } from './DraftIcons'
 import { profilePool } from './pool'
 import { client, percent, signed, useCoach } from './useCoach'
 
@@ -65,20 +65,6 @@ export function DraftRoute() {
 
 type AdviceProps = { data: DraftRecommendationResponse, board: DraftBoardState, patch: string }
 
-const POST_LOCK_ROWS: readonly {
-  label: string
-  key: 'primary' | 'secondary' | 'shards' | 'spells' | 'build'
-  kind: SetupAssetKind
-  keystoneFirst?: boolean
-  sequential?: boolean
-}[] = [
-  { label: 'Primary runes', key: 'primary', kind: 'rune', keystoneFirst: true },
-  { label: 'Secondary runes', key: 'secondary', kind: 'rune' },
-  { label: 'Stat shards', key: 'shards', kind: 'shard' },
-  { label: 'Summoner spells', key: 'spells', kind: 'spell' },
-  { label: 'Build plan', key: 'build', kind: 'item', sequential: true },
-]
-
 function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: number) => void, live: boolean }) {
   const { postLock, swap, ranking } = data
   const best = ranking[0]
@@ -93,18 +79,15 @@ function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: n
           <Badge variant={live ? 'secondary' : 'preview'} className="w-fit">{live ? 'C3 setup' : 'Setup preview'}</Badge>
         </div>
       </div>
-      {POST_LOCK_ROWS.map((row) => (
-        <div key={row.label} className="draft-setup-group">
-          <p className="text-xs text-muted">{row.label}</p>
-          <SetupChoiceStrip
-            kind={row.kind}
-            choices={postLock[row.key]}
-            patch={patch}
-            keystoneFirst={row.keystoneFirst}
-            sequential={row.sequential}
-          />
-        </div>
-      ))}
+      <RunePageTree primary={postLock.primary} secondary={postLock.secondary} shards={postLock.shards} />
+      <div className="draft-setup-group">
+        <p className="text-xs text-muted">Summoner spells</p>
+        <SetupChoiceStrip kind="spell" choices={postLock.spells} patch={patch} />
+      </div>
+      <div className="draft-setup-group">
+        <p className="text-xs text-muted">Build plan</p>
+        <SetupChoiceStrip kind="item" choices={postLock.build} patch={patch} sequential />
+      </div>
       <p className="text-xs text-muted">{postLock.reason}</p>
     </section> : <>
       {([['Best pool pick', pool], ['Best overall pick', best]] as const).map(([label, row]) => <section key={label} className="mb-2 rounded-md bg-raised p-3">

@@ -11,6 +11,83 @@ export interface CoachAsset {
   initials?: string
 }
 
+export interface RuneTreeDef {
+  id: number
+  name: string
+  accent: string
+  iconUrl: string
+  slots: readonly (readonly number[])[]
+}
+
+export const RUNE_TREES: readonly RuneTreeDef[] = [
+  {
+    id: 8000,
+    name: 'Precision',
+    accent: '#c8aa6e',
+    iconUrl: `${DDRAGON_CDN}/img/perk-images/Styles/7201_Precision.png`,
+    slots: [
+      [8005, 8008, 8021, 8010],
+      [9101, 9111, 8009],
+      [9104, 9105, 9103],
+      [8014, 8017, 8299],
+    ],
+  },
+  {
+    id: 8100,
+    name: 'Domination',
+    accent: '#d44242',
+    iconUrl: `${DDRAGON_CDN}/img/perk-images/Styles/7200_Domination.png`,
+    slots: [
+      [8112, 8128, 9923],
+      [8126, 8139, 8143],
+      [8137, 8140, 8141],
+      [8135, 8105, 8106],
+    ],
+  },
+  {
+    id: 8200,
+    name: 'Sorcery',
+    accent: '#8b8df8',
+    iconUrl: `${DDRAGON_CDN}/img/perk-images/Styles/7202_Sorcery.png`,
+    slots: [
+      [8214, 8229, 8230, 8992],
+      [8224, 8226, 8275],
+      [8210, 8234, 8233],
+      [8237, 8232, 8236],
+    ],
+  },
+  {
+    id: 8400,
+    name: 'Resolve',
+    accent: '#59c173',
+    iconUrl: `${DDRAGON_CDN}/img/perk-images/Styles/7204_Resolve.png`,
+    slots: [
+      [8437, 8439, 8465],
+      [8446, 8463, 8401],
+      [8429, 8444, 8473],
+      [8451, 8453, 8242],
+    ],
+  },
+  {
+    id: 8300,
+    name: 'Inspiration',
+    accent: '#49aab9',
+    iconUrl: `${DDRAGON_CDN}/img/perk-images/Styles/7203_Whimsy.png`,
+    slots: [
+      [8351, 8360, 8369],
+      [8306, 8304, 8321],
+      [8313, 8352, 8345],
+      [8347, 8410, 8316],
+    ],
+  },
+]
+
+export const STAT_SHARD_ROWS: readonly (readonly number[])[] = [
+  [5008, 5005, 5007],
+  [5008, 5010, 5001],
+  [5011, 5013, 5001],
+]
+
 // Retained Data Dragon 16.24.1 runesReforged.json id -> [name, icon path under /cdn/img/].
 const RUNES: Record<number, readonly [name: string, icon: string]> = {
   8005: ['Press the Attack', 'perk-images/Styles/Precision/PressTheAttack/PressTheAttack.png'],
@@ -144,6 +221,46 @@ export function championAsset(championId: number, patch?: string | null): CoachA
     iconUrl: championIconUrl(name, resolvedPatch),
     initials: championInitials(name),
   }
+}
+
+const RUNE_ID_BY_NAME = new Map<string, number>([
+  ...Object.entries(RUNES).map(([id, entry]) => [normalize(entry[0]), Number(id)] as const),
+  ["stormraider's surge", 8230],
+])
+
+const SHARD_ID_BY_NAME = new Map<string, number>([
+  ...Object.entries(STAT_SHARDS).map(([id, entry]) => [normalize(entry[0]), Number(id)] as const),
+  ['health scaling', 5001],
+  ['tenacity', 5013],
+  ['movement speed', 5010],
+  ['flat health', 5011],
+])
+
+const TREE_BY_RUNE_ID = new Map<number, RuneTreeDef>(
+  RUNE_TREES.flatMap((tree) => tree.slots.flat().map((id) => [id, tree] as const)),
+)
+
+export function runeIdFromValue(value: string): number | null {
+  const id = parseNumericId(value)
+  if (id !== null && RUNES[id]) return id
+  return RUNE_ID_BY_NAME.get(normalize(value)) ?? null
+}
+
+export function shardIdFromValue(value: string): number | null {
+  const id = parseNumericId(value)
+  if (id !== null && STAT_SHARDS[id]) return id
+  return SHARD_ID_BY_NAME.get(normalize(value)) ?? null
+}
+
+export function runeTreeForRunes(values: readonly string[]): RuneTreeDef | null {
+  for (const value of values) {
+    const id = runeIdFromValue(value)
+    if (id !== null) {
+      const tree = TREE_BY_RUNE_ID.get(id)
+      if (tree) return tree
+    }
+  }
+  return null
 }
 
 export function runeAsset(value: string): CoachAsset {

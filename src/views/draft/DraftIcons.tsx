@@ -1,11 +1,16 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import {
   championAsset,
   itemAsset,
   runeAsset,
+  runeIdFromValue,
+  runeTreeForRunes,
   shardAsset,
+  shardIdFromValue,
   spellAsset,
+  STAT_SHARD_ROWS,
   type CoachAsset,
+  type RuneTreeDef,
 } from '../../browser/branding/coachIcons'
 
 type IconSize = 'xs' | 'sm' | 'md' | 'lg'
@@ -150,5 +155,170 @@ export function SetupChoiceStrip({
         )
       })}
     </ul>
+  )
+}
+
+function TreeGlyph({
+  asset,
+  selected,
+  keystone = false,
+  shard = false,
+}: {
+  asset: CoachAsset
+  selected: boolean
+  keystone?: boolean
+  shard?: boolean
+}) {
+  const [failedUrl, setFailedUrl] = useState('')
+  const showImage = Boolean(asset.iconUrl && asset.iconUrl !== failedUrl)
+  const px = keystone ? 36 : shard ? 20 : 28
+
+  return (
+    <span
+      className={`rune-node${keystone ? ' rune-node-keystone' : ''}${shard ? ' rune-node-shard' : ''}${selected ? ' rune-node-selected' : ' rune-node-dim'}`}
+      title={asset.name}
+      aria-label={selected ? `${asset.name} (selected)` : asset.name}
+      data-selected={selected ? 'true' : 'false'}
+    >
+      {showImage ? (
+        <img
+          src={asset.iconUrl}
+          alt=""
+          width={px}
+          height={px}
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailedUrl(asset.iconUrl ?? '')}
+        />
+      ) : (
+        <span className="draft-icon-fallback">
+          {asset.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase()}
+        </span>
+      )}
+    </span>
+  )
+}
+
+function TreeHeader({ tree, role }: { tree: RuneTreeDef; role: string }) {
+  return (
+    <div className="rune-tree-header">
+      <span className="rune-tree-emblem" aria-hidden="true">
+        <img src={tree.iconUrl} alt="" width={20} height={20} loading="lazy" decoding="async" />
+      </span>
+      <span className="rune-tree-name">{tree.name}</span>
+      <span className="rune-tree-role">{role}</span>
+    </div>
+  )
+}
+
+export function RunePageTree({
+  primary,
+  secondary,
+  shards,
+}: {
+  primary: readonly string[]
+  secondary: readonly string[]
+  shards: readonly string[]
+}) {
+  const primaryTree = runeTreeForRunes(primary)
+  const secondaryTree = runeTreeForRunes(secondary)
+  const primaryIds = new Set(primary.map(runeIdFromValue).filter((id): id is number => id !== null))
+  const secondaryIds = new Set(secondary.map(runeIdFromValue).filter((id): id is number => id !== null))
+  const pickedShardIds = shards.map(shardIdFromValue)
+
+  if (!primaryTree || !secondaryTree) {
+    return (
+      <div className="grid gap-3">
+        <div className="draft-setup-group">
+          <p className="text-xs text-muted">Primary runes</p>
+          <SetupChoiceStrip kind="rune" choices={primary} keystoneFirst />
+        </div>
+        <div className="draft-setup-group">
+          <p className="text-xs text-muted">Secondary runes</p>
+          <SetupChoiceStrip kind="rune" choices={secondary} />
+        </div>
+        <div className="draft-setup-group">
+          <p className="text-xs text-muted">Stat shards</p>
+          <SetupChoiceStrip kind="shard" choices={shards} />
+        </div>
+      </div>
+    )
+  }
+
+  const primaryNames = primary.map((v) => runeAsset(v).name)
+  const secondaryNames = secondary.map((v) => runeAsset(v).name)
+  const shardNames = shards.map((v) => shardAsset(v).name)
+
+  return (
+    <div className="rune-page" aria-label="Recommended rune page">
+      <div
+        className="rune-tree-card"
+        style={{ '--tree-accent': primaryTree.accent } as CSSProperties}
+      >
+        <TreeHeader tree={primaryTree} role="Primary" />
+        <div className="rune-tree-rows">
+          {primaryTree.slots.map((slot, rowIndex) => (
+            <div
+              key={`${primaryTree.id}-${rowIndex}`}
+              className={`rune-row${rowIndex === 0 ? ' rune-row-keystone' : ''}`}
+            >
+              {slot.map((id) => (
+                <TreeGlyph
+                  key={id}
+                  asset={runeAsset(String(id))}
+                  selected={primaryIds.has(id)}
+                  keystone={rowIndex === 0}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
+        <p className="rune-tree-summary">{primaryNames.join(' · ')}</p>
+      </div>
+
+      <div className="rune-side-stack">
+        <div
+          className="rune-tree-card"
+          style={{ '--tree-accent': secondaryTree.accent } as CSSProperties}
+        >
+          <TreeHeader tree={secondaryTree} role="Secondary" />
+          <div className="rune-tree-rows">
+            {secondaryTree.slots.slice(1).map((slot, rowIndex) => (
+              <div key={`${secondaryTree.id}-${rowIndex + 1}`} className="rune-row">
+                {slot.map((id) => (
+                  <TreeGlyph
+                    key={id}
+                    asset={runeAsset(String(id))}
+                    selected={secondaryIds.has(id)}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+          <p className="rune-tree-summary">{secondaryNames.join(' · ')}</p>
+        </div>
+
+        <div className="rune-tree-card rune-shards-card">
+          <div className="rune-tree-header">
+            <span className="rune-tree-name">Stat shards</span>
+          </div>
+          <div className="rune-shard-rows">
+            {STAT_SHARD_ROWS.map((row, rowIndex) => (
+              <div key={`shard-row-${rowIndex}`} className="rune-row rune-row-shards">
+                {row.map((id) => (
+                  <TreeGlyph
+                    key={`${rowIndex}-${id}`}
+                    asset={shardAsset(String(id))}
+                    selected={pickedShardIds[rowIndex] === id}
+                    shard
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+          <p className="rune-tree-summary">{shardNames.join(' · ')}</p>
+        </div>
+      </div>
+    </div>
   )
 }
