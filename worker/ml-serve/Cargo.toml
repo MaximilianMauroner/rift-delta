@@ -22,7 +22,7 @@ sha2.workspace = true
 arrow = { workspace = true }
 parquet = { workspace = true }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
 zip = { version = "4", default-features = false, features = ["deflate"] }
 # load-dynamic: the ONNX Runtime library is opened at runtime from ORT_DYLIB_PATH,
 # so builds and tests never download or link a system library.

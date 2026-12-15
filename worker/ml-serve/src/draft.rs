@@ -1277,8 +1277,64 @@ pub fn route(app: &App, body: &serde_json::Value) -> ApiResult<serde_json::Value
             "allyTeam": picks(&side)?,
             "enemyTeam": picks(enemy)?,
         });
-        let built = crate::routes::builds(app, &loadout)?;
-        result.insert("postLock".into(), crate::choices::setup(&built, &champion)?);
+        let plan = post_lock(&champion, || crate::routes::builds(app, &loadout));
+        result.insert("postLock".into(), plan.unwrap_or(serde_json::Value::Null));
     }
     Ok(serde_json::Value::Object(result))
+}
+
+/// The C3 setup for a locked champion, or `None` when C3 cannot produce one: the slot is not
+/// mounted, the champion, role or setup cell is missing, or the evaluation lacks a full page.
+/// The post-lock plan is an add-on, so its failure leaves `postLock` null instead of failing the
+/// draft recommendation the user asked for.
+fn post_lock(
+    champion: &serde_json::Value,
+    evaluate: impl FnOnce() -> ApiResult<serde_json::Value>,
+) -> Option<serde_json::Value> {
+    match evaluate().and_then(|built| crate::choices::setup(&built, champion)) {
+        Ok(plan) => Some(plan),
+        Err(error) => {
+            eprintln!("rift-ml-serve: postLock omitted for champion {champion}: {error}");
+            None
+        }
+    }
+}
+
+#[cfg(test)]
+mod post_lock_tests {
+    use super::*;
+
+    #[test]
+    fn locked_champion_missing_from_c3_omits_post_lock() {
+        let champion = json!(266);
+        for failure in [
+            ApiError::Untrained("c3_choices".into()),
+            ApiError::Invalid("KeyError: 266".into()),
+            ApiError::DataUnavailable("cells.json".into()),
+            ApiError::Internal("slot type".into()),
+        ] {
+            assert!(post_lock(&champion, || Err(failure.clone())).is_none());
+        }
+        // An evaluation without a setup page (no `modelBest`, or one missing `shards`).
+        assert!(post_lock(&champion, || Ok(json!({"ok": true}))).is_none());
+        let partial = json!({"modelBest": {"runes": ["8005"], "spells": ["4"], "core1": []}});
+        assert!(post_lock(&champion, || Ok(partial.clone())).is_none());
+    }
+
+    #[test]
+    fn locked_champion_in_c3_returns_setup() {
+        let built = json!({"modelBest": {
+            "runes": ["8005", "9111", "9104", "8014", "8139", "8135"],
+            "shards": ["5005", "5008", "5011"],
+            "spells": ["4", "14"],
+            "builds": [],
+            "core1": ["3031", "3006"],
+        }});
+        let plan = post_lock(&json!(266), || Ok(built.clone())).unwrap();
+        assert_eq!(plan["championId"], 266);
+        assert_eq!(plan["primary"], json!(["8005", "9111", "9104", "8014"]));
+        assert_eq!(plan["secondary"], json!(["8139", "8135"]));
+        assert_eq!(plan["shards"].as_array().unwrap().len(), 3);
+        assert_eq!(plan["build"], json!(["3031", "3006"]));
+    }
 }

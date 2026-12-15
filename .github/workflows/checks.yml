@@ -81,7 +81,8 @@ jobs:
     needs: checks
     if: github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && needs.checks.outputs.full-validation == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Clippy and tests over the ML crates (arrow/parquet 57) plus the image steps outgrew 20 min.
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -231,7 +232,8 @@ jobs:
     needs: checks
     if: github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && needs.checks.outputs.full-validation == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # The image now also compiles rift-ml-serve (arrow/parquet) in release mode.
+    timeout-minutes: 50
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -256,11 +258,25 @@ jobs:
         env:
           DOCKER_BUILD_SUMMARY: 'false'
           DOCKER_BUILD_RECORD_UPLOAD: 'false'
+      - name: Verify bundled model runtime
+        run: |
+          docker run --rm --entrypoint sh rift-delta-web -c '
+            set -e
+            test -x /opt/rift-ml/bin/rift-ml-serve
+            test -r /opt/rift-ml/lib/libonnxruntime.so
+            ls -l /opt/rift-ml/bin /opt/rift-ml/lib
+            test "$MODEL_INFERENCE_BINARY" = /opt/rift-ml/bin/rift-ml-serve
+            test "$ORT_DYLIB_PATH" = /opt/rift-ml/lib/libonnxruntime.so
+            /opt/rift-ml/bin/rift-ml-serve --help
+            cat /opt/rift-ml/runtime.json'
       - name: Verify image data delivery and shutdown
         run: |
           docker run -d --name rift-delta-web-check -e PORT=8080 -p 127.0.0.1:4174:8080 rift-delta-web
           trap 'docker logs rift-delta-web-check; docker rm -f rift-delta-web-check' EXIT
           curl --fail --connect-timeout 2 --max-time 5 --retry 20 --retry-all-errors --retry-delay 1 http://127.0.0.1:4174/api/live
+          curl --fail --silent --show-error --output "$RUNNER_TEMP/model-capabilities.json" http://127.0.0.1:4174/api/models/capabilities
+          cat "$RUNNER_TEMP/model-capabilities.json"
+          grep -q '"mode":"lazy"' "$RUNNER_TEMP/model-capabilities.json"
           curl --fail --dump-header "$RUNNER_TEMP/native-headers" --output /dev/null http://127.0.0.1:4174/data/ranking-summary.json
           grep -i '^x-ranking-runtime: rust' "$RUNNER_TEMP/native-headers"
           docker stop --time 15 rift-delta-web-check

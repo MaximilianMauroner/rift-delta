@@ -115,25 +115,24 @@ impl<'de> Deserialize<'de> for RolePrior {
                 let mut roles: Option<Vec<String>> = None;
                 let mut champions: Option<HashMap<String, DailyEntry>> = None;
                 let mut other = false;
+                let mut malformed = false;
+                // Every value is read whole as JSON first, then typed. Typing straight off a
+                // streaming deserializer and discarding the error would leave the stream
+                // mid-value, and a shape error would silently become an empty prior.
                 while let Some(key) = map.next_key::<String>()? {
+                    let value = map.next_value::<serde_json::Value>()?;
                     match key.as_str() {
-                        "format" => {
-                            format = Some(
-                                map.next_value::<serde_json::Value>()?
-                                    .as_str()
-                                    .unwrap_or("")
-                                    .to_string(),
-                            )
-                        }
-                        "bucket_ms" => bucket = map.next_value::<serde_json::Value>()?.as_i64(),
-                        "roles" => roles = map.next_value()?,
-                        "champions" => {
-                            champions = Some(
-                                map.next_value::<HashMap<String, DailyEntry>>()
-                                    .unwrap_or_default(),
-                            );
-                        }
-                        _ => match map.next_value::<Vec<(i64, Vec<f64>)>>() {
+                        "format" => format = Some(value.as_str().unwrap_or("").to_string()),
+                        "bucket_ms" => bucket = value.as_i64(),
+                        "roles" => match serde_json::from_value(value) {
+                            Ok(r) => roles = r,
+                            Err(_) => malformed = true,
+                        },
+                        "champions" => match serde_json::from_value(value) {
+                            Ok(c) => champions = Some(c),
+                            Err(_) => malformed = true,
+                        },
+                        _ => match serde_json::from_value::<Vec<(i64, Vec<f64>)>>(value) {
                             Ok(series) => {
                                 legacy.insert(key, series);
                             }
@@ -145,7 +144,7 @@ impl<'de> Deserialize<'de> for RolePrior {
                     let roles_ok = roles
                         .as_deref()
                         .is_some_and(|r| r.iter().map(String::as_str).eq(crate::lake::ROLES));
-                    if format != DAILY_FORMAT || !roles_ok {
+                    if format != DAILY_FORMAT || !roles_ok || malformed {
                         return Ok(RolePrior::Unsupported);
                     }
                     let (Some(bucket_ms), Some(champions)) = (bucket, champions) else {
@@ -159,7 +158,7 @@ impl<'de> Deserialize<'de> for RolePrior {
                             .collect(),
                     });
                 }
-                if other {
+                if other || malformed {
                     return Ok(RolePrior::Unsupported);
                 }
                 if legacy.is_empty() {
@@ -617,5 +616,42 @@ mod tests {
         let bad: RolePrior =
             serde_json::from_str(r#"{"format": "v9", "roles": [], "champions": {}}"#).unwrap();
         assert!(bad.counts(5, 1).is_err());
+    }
+
+    #[test]
+    fn malformed_daily_champions_are_unsupported_not_empty() {
+        let roles = r#"["TOP","JUNGLE","MIDDLE","BOTTOM","UTILITY"]"#;
+        // A bad entry mid-object, with keys after it: the stream must stay in sync and the
+        // prior must refuse to answer rather than report "no prior" for every champion.
+        for champions in [
+            r#"{"5": {"days": [1], "counts": [[1,0,0,0,0]]}, "6": {"days": "x", "counts": []}}"#,
+            r#"{"5": {"days": [1]}}"#,
+            r#"[1, 2, 3]"#,
+            r#"null"#,
+        ] {
+            for text in [
+                format!(
+                    r#"{{"format": "{DAILY_FORMAT}", "bucket_ms": 86400000, "roles": {roles}, "champions": {champions}}}"#
+                ),
+                format!(
+                    r#"{{"champions": {champions}, "format": "{DAILY_FORMAT}", "roles": {roles}, "bucket_ms": 86400000}}"#
+                ),
+            ] {
+                let prior: RolePrior =
+                    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
+                assert!(matches!(prior, RolePrior::Unsupported), "{text}");
+                assert!(prior.counts(5, 2 * 86_400_000).is_err(), "{text}");
+            }
+        }
+        let bad_roles: RolePrior = serde_json::from_str(&format!(
+            r#"{{"format": "{DAILY_FORMAT}", "bucket_ms": 1, "roles": "TOP", "champions": {{}}}}"#
+        ))
+        .unwrap();
+        assert!(matches!(bad_roles, RolePrior::Unsupported));
+        let legacy_bad_series: RolePrior = serde_json::from_str(
+            r#"{"5": [[10, [1,0,0,0,0]]], "6": {"x": 1}, "7": [[1, [0,0,0,0,1]]]}"#,
+        )
+        .unwrap();
+        assert!(matches!(legacy_bad_series, RolePrior::Unsupported));
     }
 }

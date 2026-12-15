@@ -129,6 +129,35 @@ fn retained_draft_value_loads_and_recommends() {
     assert!(!out["ranking"].as_array().unwrap().is_empty());
 }
 
+/// A locked champion with C3 unmounted: the recommendation still returns, with `postLock` null.
+#[test]
+fn retained_draft_route_omits_post_lock_without_c3() {
+    let dir = artifacts().join("models-v2/c4_draft");
+    if !dir.join("manifest.json").is_file() {
+        return skip("no retained c4_draft");
+    }
+    let root = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(&dir, root.path().join("c4_draft")).unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    let app = rift_ml_serve::app::App::new(rift_ml_serve::app::Config {
+        root: root.path().to_path_buf(),
+        lake: empty.path().to_path_buf(),
+        ddragon: empty.path().to_path_buf(),
+        catalog: empty.path().to_path_buf(),
+    });
+    let body = serde_json::json!({
+        "patch": null, "userSide": "blue", "userPickSlot": 1, "userRole": "TOP",
+        "blue": [{"championId": 266}, {}, {}, {}, {}],
+        "red": [{}, {"championId": 103, "hover": true}, {}, {}, {}],
+        "pool": [], "mastery": {},
+    });
+    let out =
+        rift_ml_serve::routes::draft(&app, &body).unwrap_or_else(|e| panic!("{:?}", e.body()));
+    assert!(out["postLock"].is_null(), "{}", out["postLock"]);
+    assert_eq!(out["roleInference"].as_array().unwrap().len(), 10);
+    assert!(out["personalization"].is_object());
+}
+
 #[test]
 fn retained_manifests_verify() {
     let root = artifacts().join("models-v2");
