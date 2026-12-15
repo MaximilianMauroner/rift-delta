@@ -1,2 +1,0 @@
-lightgbm>=4.0
-numpy

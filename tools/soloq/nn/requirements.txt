@@ -1,3 +1,0 @@
-# Timeline Transformer (tools/soloq/nn). score_v5.py also needs tools/analytics/requirements-ml.txt.
-numpy
-torch>=2.4

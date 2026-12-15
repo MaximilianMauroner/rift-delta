@@ -73,7 +73,7 @@ if (mode === 'prepare') {
   }
   const rows = data.rows.filter(target).map(annotate)
   if (neural) {
-    throw new Error('Legacy pro_neural.py was retired; use tools/calibration/pro_state_space.py + pro_dominance.py')
+    throw new Error('Legacy pro_neural.py was retired; use tools/ml/rift_ml/pro/')
   }
   const adjust = (id: string) => {
     const x = features.get(id)!
