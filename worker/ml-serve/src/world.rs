@@ -1,0 +1,227 @@
+//! `rift_ml.world_model.runtime.Runtime`: the C2 ONNX graphs, residual trees and calibrator.
+
+use std::path::Path;
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::encode::{self, F, FIELDS, RolePrior, swap_rows, tree_features};
+use crate::error::{ApiResult, internal};
+use crate::lgb::Booster;
+use crate::onnx::{Onnx, Tensor};
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Calibrator {
+    pub bounds: Vec<f64>,
+    pub intercept: Vec<f64>,
+    pub slope: Vec<f64>,
+}
+
+#[derive(Deserialize)]
+struct Metadata {
+    #[serde(default)]
+    entities: Value,
+    #[serde(default)]
+    fields: Option<Vec<String>>,
+    #[serde(default)]
+    role_prior: RolePrior,
+}
+
+pub struct Runtime {
+    pub neural: Onnx,
+    pub branches: Option<Onnx>,
+    pub trees: Booster,
+    pub calibrator: Calibrator,
+    pub role_prior: RolePrior,
+    pub entities: Value,
+}
+
+pub fn expit(x: f64) -> f64 {
+    if x >= 0.0 {
+        1.0 / (1.0 + (-x).exp())
+    } else {
+        let e = x.exp();
+        e / (1.0 + e)
+    }
+}
+
+impl Runtime {
+    pub fn load(root: &Path) -> Result<Self> {
+        crate::manifest::verify(root, Some("c2_world"))?;
+        let neural = Onnx::load(&root.join("c2_world.onnx"))?;
+        let trees = Booster::load(&root.join("c2_trees.lgb"))?;
+        let calibrator: Calibrator =
+            serde_json::from_slice(&std::fs::read(root.join("calibrator.json"))?)
+                .context("calibrator.json")?;
+        if calibrator.bounds.len() != 2
+            || calibrator.intercept.len() != 2
+            || calibrator.slope.len() != 4
+        {
+            bail!("Invalid calibrator");
+        }
+        let file = std::io::BufReader::new(std::fs::File::open(root.join("metadata.json"))?);
+        let metadata: Metadata = serde_json::from_reader(file).context("metadata.json")?;
+        if let Some(fields) = &metadata.fields
+            && !fields.iter().map(String::as_str).eq(FIELDS.iter().copied())
+        {
+            bail!("C2 fields differ from the native encoder");
+        }
+        if trees.num_features != encode::TREE_WIDTH {
+            bail!("C2 trees expect {} features", trees.num_features);
+        }
+        let branches_path = root.join("branches.onnx");
+        let branches = if branches_path.exists() {
+            Some(Onnx::load(&branches_path)?)
+        } else {
+            None
+        };
+        Ok(Runtime {
+            neural,
+            branches,
+            trees,
+            calibrator,
+            role_prior: metadata.role_prior,
+            entities: metadata.entities,
+        })
+    }
+
+    /// `basis(minute, bounds)` evaluated in float32 like NumPy, combined with the calibrator.
+    fn calibrate(&self, minute: f32, neutral: f64, blue: bool) -> f64 {
+        let cal = &self.calibrator;
+        // np.clip with a weak Python float bound casts the bound to float32.
+        let clip = |limit: f64| -> f32 { minute.max(0.0).min(limit as f32) };
+        let side = (clip(cal.bounds[0]) - 15.0) / 10.0;
+        let slope = (clip(cal.bounds[1]) - 15.0) / 10.0;
+        let powers = [
+            1.0f32,
+            slope,
+            slope * slope,
+            (f64::from(slope).powi(3)) as f32,
+        ];
+        let intercept = cal.intercept[0] + f64::from(side) * cal.intercept[1];
+        let gain: f64 = powers
+            .iter()
+            .zip(&cal.slope)
+            .map(|(p, w)| f64::from(*p) * w)
+            .sum();
+        expit(if blue { intercept } else { -intercept } + gain * neutral)
+    }
+
+    fn tree_raw(&self, pair: &[f32]) -> Vec<f64> {
+        self.trees
+            .raw_rows_f32(&tree_features(pair), encode::TREE_WIDTH)
+    }
+
+    /// `self.neural.run(None, {"players": x})[0]` for `x` of shape `(b, t, 10, F)`.
+    fn logits(&self, x: Vec<f32>, b: usize, t: usize) -> ApiResult<Vec<f32>> {
+        let (_, out) = self
+            .neural
+            .run_f32(vec![("players".into(), Tensor::F32(vec![b, t, 10, F], x))])
+            .map_err(|e| internal(format!("c2_world: {e:#}")))?;
+        Ok(out)
+    }
+
+    /// `probability(x)` for one sequence of `t` rows.
+    pub fn probability(&self, x: &[f32], t: usize, blue: bool) -> ApiResult<Vec<f64>> {
+        let mut pair = x.to_vec();
+        pair.extend(swap_rows(x));
+        let trees = self.tree_raw(&pair);
+        let logits = self.logits(pair, 2, t)?;
+        Ok((0..t)
+            .map(|i| {
+                let z0 = f64::from(logits[i]) + trees[i];
+                let z1 = f64::from(logits[t + i]) + trees[t + i];
+                self.calibrate(x[i * 10 * F], (z0 - z1) / 4.0, blue)
+            })
+            .collect())
+    }
+
+    /// `branch_probabilities(base, states, prefixes)`.
+    pub fn branch_probabilities(
+        &self,
+        base: &[f32],
+        states: &[f32],
+        prefixes: &[usize],
+    ) -> ApiResult<Vec<f64>> {
+        let branches = self
+            .branches
+            .as_ref()
+            .ok_or_else(|| crate::error::invalid("Review requires a C2 branch graph"))?;
+        let stride = 10 * F;
+        let nb = base.len() / stride;
+        let n = nb + states.len() / stride;
+        let mut mask = vec![false; n * n];
+        for i in 0..n {
+            mask[i * n + i] = true;
+        }
+        for i in 0..nb {
+            for j in 0..=i {
+                mask[i * n + j] = true;
+            }
+        }
+        for (k, &prefix) in prefixes.iter().enumerate() {
+            let i = nb + k;
+            for j in 0..nb.min(prefix) {
+                mask[i * n + j] = true;
+            }
+        }
+        let mut x = base.to_vec();
+        x.extend_from_slice(states);
+        let mut pair = x.clone();
+        pair.extend(swap_rows(&x));
+        let trees = self.tree_raw(&pair);
+        let (_, logits) = branches
+            .run_f32(vec![
+                ("players".into(), Tensor::F32(vec![2, n, 10, F], pair)),
+                ("mask".into(), Tensor::Bool(vec![n, n], mask)),
+            ])
+            .map_err(|e| internal(format!("branches: {e:#}")))?;
+        Ok((0..n)
+            .map(|i| {
+                let z0 = f64::from(logits[i]) + trees[i];
+                let z1 = f64::from(logits[n + i]) + trees[n + i];
+                self.calibrate(x[i * stride], (z0 - z1) / 4.0, true)
+            })
+            .collect())
+    }
+
+    /// `trajectories(paths)`: right-padded batch through the causal graph.
+    pub fn trajectories(&self, paths: &[(Vec<f32>, usize)]) -> ApiResult<Vec<Vec<f64>>> {
+        let stride = 10 * F;
+        let p = paths.len();
+        let t = paths
+            .iter()
+            .map(|(_, len)| *len)
+            .max()
+            .ok_or_else(|| internal("no paths"))?;
+        let mut x = vec![0f32; p * t * stride];
+        for (k, (path, len)) in paths.iter().enumerate() {
+            x[k * t * stride..k * t * stride + len * stride].copy_from_slice(&path[..len * stride]);
+        }
+        let mut pair = x.clone();
+        pair.extend(swap_rows(&x));
+        let trees = self.tree_raw(&pair);
+        let logits = self.logits(pair, 2 * p, t)?;
+        let half = p * t;
+        Ok(paths
+            .iter()
+            .enumerate()
+            .map(|(k, (_, len))| {
+                (0..*len)
+                    .map(|i| {
+                        let r = k * t + i;
+                        let z0 = f64::from(logits[r]) + trees[r];
+                        let z1 = f64::from(logits[half + r]) + trees[half + r];
+                        self.calibrate(x[r * stride], (z0 - z1) / 4.0, true)
+                    })
+                    .collect()
+            })
+            .collect())
+    }
+}
+
+#[allow(dead_code)]
+fn _unused() -> anyhow::Error {
+    anyhow!("")
+}

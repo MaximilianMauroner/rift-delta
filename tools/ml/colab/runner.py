@@ -1,0 +1,601 @@
+#!/usr/bin/env python3
+"""Run Coach training stages on a Colab GPU from a local bundle, keeping finished work safe.
+
+Usage (from the repo root; always start with --dry-run, which prints the command plan):
+
+    python tools/ml/colab/runner.py --bundle .agents/artifacts/colab-bundle \
+        --out .agents/artifacts/colab-runs/coach --gpu A100 --dry-run
+    python tools/ml/colab/runner.py --bundle ... --out ... --resume   # spends compute
+
+Lessons encoded here:
+
+* Transfer: the bundle and resumed stage outputs stream as `tar -cf - | colab ssh -- tar -xf -`
+  and downloads as `colab ssh -- tar -czf - ... > stage.tar.gz`. `colab upload` and
+  `colab download` are never used; they are unreliable above about 20 MB. Remote SHA-256 is
+  checked for every bundled file larger than --large-mb.
+* Liveness: SSH traffic does not reset Colab's idle reaper (about 3 hours), so a background
+  thread sends `colab exec` kernel heartbeats every --heartbeat-s seconds from session start
+  until shutdown.
+* Disconnects: each stage runs detached on the VM (`setsid nohup`, exit code written to
+  `.runner/<stage>.exit`), so a dropped SSH connection does not kill it. The runner polls
+  and tolerates --max-poll-failures consecutive failed polls.
+* Incremental downloads: after each stage succeeds, its outputs are downloaded as
+  `<out>/<stage>.tar.gz` with a `.sha256` sidecar, then extracted into `<out>/extracted`.
+  --resume skips stages that have a verified tarball. If the VM lacks those outputs, it streams
+  them back up. With --attach --resume, a stage that already finished remotely is downloaded
+  without rerunning it, and a stage that is still running is awaited.
+* Cost: `colab stop -s <session>` runs on success, on any error and on SIGINT, SIGTERM or
+  SIGHUP (try/finally plus signal handlers). --keep-session disables this.
+
+Colab CLI assumptions (checked against colab 0.8.1 on this machine; override with --colab):
+`colab new -s NAME --gpu GPU [--high-mem]`, `colab stop -s NAME`, `colab exec -s NAME
+--timeout SECONDS` reading Python from stdin, and `colab ssh -s NAME [-i KEY] -- LINE`. The last
+runs one remote shell line in /content and exits with its status. `colab ssh` only finds default
+key names in ~/.ssh, so pass --ssh-identity (or COLAB_SSH_IDENTITY) for a dedicated key.
+
+Stage commands, outputs and setup lines come from --plan (JSON with optional keys
+`remote_root`, `setup` and `stages`, a list of {name, command, outputs}). Commands run in the
+remote root with PYTHONPATH set to it. The default plan expects the bundle layout of
+`pipeline --colab-bundle` (rift_ml/, lake/, c1_entities/) plus ddragon/ for the specialist
+stages. Stage c1 reuses the bundled c1_entities when present, because train_colab checks
+lake/bundle.json against that manifest. Default order: c1, c2, oof, c4, c5, c3.
+"""
+
+import argparse
+from hashlib import file_digest
+import json
+import os
+from pathlib import Path
+import shlex
+import signal
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+
+
+def _py(code):
+    return "python -c " + shlex.quote(code)
+
+
+_SPECIALIST = (
+    "from pathlib import Path; import pyarrow.parquet as pq; from rift_ml import entities; "
+    "from rift_ml import specialists as s; r = Path('models'); lake = Path('lake'); "
+    "dd = Path('ddragon'); oof = Path('work/oof_c2.parquet'); "
+)
+_MATCHES = "m = pq.read_table(lake / 'matches.parquet').to_pylist(); "
+_DATA = "d = entities.load(r / 'c1_entities'); "
+
+DEFAULT_PLAN = {
+    "remote_root": "/content/rift",
+    "setup": [
+        "pip install -q lightgbm onnx onnxruntime pyarrow scipy orjson",
+        _py(
+            "import torch; assert torch.cuda.is_available(), 'GPU runtime required'; "
+            "print(torch.cuda.get_device_name())"
+        ),
+    ],
+    "stages": [
+        {
+            "name": "c1",
+            "command": "mkdir -p models && if [ -f c1_entities/manifest.json ]; then "
+            "cp -r c1_entities models/; else python -m rift_ml.entities --lake lake "
+            "--ddragon ddragon --output models/c1_entities; fi",
+            "outputs": ["models/c1_entities"],
+        },
+        {
+            "name": "c2",
+            "command": "python -m rift_ml.world_model.train_colab --lake lake "
+            "--entities models/c1_entities --output models/c2_world --width 128 --layers 4 "
+            "--batch-size 32 --epochs 20 --trees 1000",
+            "outputs": ["models/c2_world"],
+        },
+        {
+            "name": "oof",
+            "command": _py(
+                "from pathlib import Path; from rift_ml.world_model import oof_predict; "
+                "oof_predict(Path('lake'), Path('ddragon'), Path('work'), device='cuda')"
+            ),
+            "outputs": ["work/oof_c2.parquet"],
+        },
+        {
+            "name": "c4",
+            "command": _py(_SPECIALIST + _MATCHES + _DATA + "s.draft_model(m, dd, r, d)"),
+            "outputs": ["models/c4_draft"],
+        },
+        {
+            "name": "c5",
+            "command": _py(_SPECIALIST + _MATCHES + _DATA + "s.ratings(lake, dd, r, oof, m, d)"),
+            "outputs": ["models/c5_ratings"],
+        },
+        {
+            "name": "c3",
+            "command": _py(_SPECIALIST + "s.choices(lake, dd, r, oof)"),
+            "outputs": ["models/c3_choices"],
+        },
+    ],
+}
+
+
+class Interrupted(Exception):
+    def __init__(self, signum):
+        super().__init__(f"received signal {signal.Signals(signum).name}")
+        self.signum = signum
+
+
+class StageFailed(Exception):
+    pass
+
+
+def log(message):
+    print(time.strftime("[%H:%M:%S] ") + message, file=sys.stderr, flush=True)
+
+
+def sha256(path):
+    with open(path, "rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+class Heartbeat:
+    """Send `colab exec` kernel heartbeats from a background thread until stopped."""
+
+    def __init__(self, argv, interval, timeout):
+        self.argv, self.interval, self.timeout = argv, interval, timeout
+        self.stopped = threading.Event()
+        self.lock = threading.Lock()
+        self.process = None
+        self.thread = threading.Thread(target=self._loop, name="colab-heartbeat", daemon=True)
+        self.sent = 0
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def _beat(self):
+        with self.lock:
+            if self.stopped.is_set():
+                return
+            self.process = subprocess.Popen(
+                self.argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+        try:
+            self.process.communicate(f"print('rift-heartbeat {time.time():.0f}')\n", self.timeout)
+            if self.process.returncode:
+                log(f"heartbeat exited {self.process.returncode}")
+            self.sent += 1
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+            log("heartbeat timed out")
+        except OSError as error:
+            log(f"heartbeat failed: {error}")
+
+    def _loop(self):
+        while not self.stopped.is_set():
+            self._beat()
+            if self.stopped.wait(self.interval):
+                break
+
+    def stop(self):
+        self.stopped.set()
+        with self.lock:
+            if self.process is not None and self.process.poll() is None:
+                self.process.kill()
+        if self.thread.is_alive():
+            self.thread.join(self.timeout + 5)
+
+
+class Runner:
+    def __init__(self, args, plan):
+        self.args = args
+        self.plan = plan
+        self.root = args.remote_root or plan["remote_root"]
+        self.dry = args.dry_run
+        self.out = args.out
+        self.started = False
+        self.stopped = False
+        self.heartbeat = None
+        self.state_path = self.out / "runner-state.json"
+        names = [s["name"] for s in plan["stages"]]
+        wanted = args.stages.split(",") if args.stages else names
+        unknown = set(wanted) - set(names)
+        if unknown:
+            raise SystemExit(f"Unknown stages: {sorted(unknown)}")
+        self.stages = [s for s in plan["stages"] if s["name"] in wanted]
+
+    # Command construction ------------------------------------------------------------------
+
+    def colab(self, sub, *rest):
+        return [self.args.colab, sub, "-s", self.args.session, *rest]
+
+    def ssh(self, line):
+        identity = ["-i", str(self.args.ssh_identity)] if self.args.ssh_identity else []
+        return self.colab("ssh", *identity, "--", line)
+
+    def in_root(self, line):
+        return f"cd {shlex.quote(self.root)} && {line}"
+
+    # Execution ----------------------------------------------------------------------------
+
+    def show(self, text):
+        print(text, flush=True) if self.dry else log("$ " + text)
+
+    def call(self, argv, *, check=True, capture=False, stdin=None, timeout=None):
+        self.show(shlex.join(argv) + (f" < {stdin}" if stdin else ""))
+        if self.dry:
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        with open(stdin or os.devnull, "rb") as source:
+            result = subprocess.run(
+                argv, stdin=source, capture_output=capture, timeout=timeout, check=False
+            )
+        if capture:
+            result.stdout = result.stdout.decode(errors="replace")
+            result.stderr = result.stderr.decode(errors="replace")
+        if check and result.returncode:
+            detail = result.stderr[-2000:] if capture else ""
+            raise StageFailed(f"{shlex.join(argv)} exited {result.returncode} {detail}".strip())
+        return result
+
+    def pipe(self, producer, consumer):
+        """Run `producer | consumer`, failing if either side fails."""
+        self.show(f"{shlex.join(producer)} | {shlex.join(consumer)}")
+        if self.dry:
+            return
+        first = subprocess.Popen(producer, stdout=subprocess.PIPE)
+        try:
+            second = subprocess.Popen(consumer, stdin=first.stdout)
+            first.stdout.close()
+            try:
+                codes = second.wait(), first.wait()
+            finally:
+                for p in (first, second):
+                    if p.poll() is None:
+                        p.kill()
+                        p.wait()
+        finally:
+            if first.poll() is None:
+                first.kill()
+                first.wait()
+        if any(codes):
+            raise StageFailed(f"transfer failed with exit codes {codes}")
+
+    def stream_to_file(self, argv, path):
+        self.show(f"{shlex.join(argv)} > {shlex.quote(str(path))}")
+        if self.dry:
+            return
+        with open(path, "wb") as sink:
+            result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=sink, check=False)
+        if result.returncode:
+            raise StageFailed(f"download exited {result.returncode}")
+
+    # Steps --------------------------------------------------------------------------------
+
+    def start_session(self):
+        if self.args.attach:
+            log(f"attaching to existing session {self.args.session}")
+            self.started = True
+            return
+        extra = ["--high-mem"] if self.args.high_mem else []
+        self.started = True  # A partially created session must still be stopped.
+        self.call(self.colab("new", "--gpu", self.args.gpu, *extra))
+
+    def start_heartbeat(self):
+        argv = self.colab("exec", "--timeout", str(self.args.heartbeat_timeout))
+        if self.dry:
+            self.show(
+                f"every {self.args.heartbeat_s:g}s in background: "
+                f"echo \"print('rift-heartbeat')\" | {shlex.join(argv)}"
+            )
+            return
+        self.heartbeat = Heartbeat(argv, self.args.heartbeat_s, self.args.heartbeat_timeout)
+        self.heartbeat.start()
+
+    def upload_bundle(self):
+        bundle = self.args.bundle
+        if bundle is None:
+            log("no --bundle given; assuming the remote root is already populated")
+            return
+        entries = sorted(p.name for p in bundle.iterdir())
+        consumer = self.ssh(f"mkdir -p {shlex.quote(self.root)} && " + self.in_root("tar -xf -"))
+        self.pipe(["tar", "-C", str(bundle), "-cf", "-", "--", *entries], consumer)
+        large = sorted(
+            p
+            for p in bundle.rglob("*")
+            if p.is_file() and p.stat().st_size > self.args.large_mb * 1_000_000
+        )
+        if not large:
+            return
+        names = [str(p.relative_to(bundle)) for p in large]
+        result = self.call(
+            self.ssh(self.in_root("sha256sum -- " + shlex.join(names))), capture=True
+        )
+        if self.dry:
+            return
+        remote = dict(
+            reversed(line.split(maxsplit=1)) for line in result.stdout.splitlines() if line.strip()
+        )
+        for name, path in zip(names, large):
+            if remote.get(name, "").strip() != sha256(path):
+                raise StageFailed(f"remote digest mismatch for {name}")
+        log(f"verified {len(large)} large files remotely")
+
+    def setup(self):
+        for line in self.plan.get("setup", []):
+            self.call(self.ssh(self.in_root(line)))
+
+    def tarball(self, stage):
+        return self.out / f"{stage['name']}.tar.gz"
+
+    def downloaded(self, stage):
+        path = self.tarball(stage)
+        digest = path.with_name(path.name + ".sha256")
+        if not (path.exists() and digest.exists()):
+            return False
+        if sha256(path) != digest.read_text().split()[0]:
+            log(f"{path.name} fails its digest; it will be fetched again")
+            return False
+        return True
+
+    def restore(self, stage):
+        """Stream a previously downloaded stage back to a VM that lacks its outputs."""
+        test = " && ".join(f"test -e {shlex.quote(o)}" for o in stage["outputs"])
+        present = self.call(self.ssh(self.in_root(test)), check=False, capture=True)
+        if not self.dry and present.returncode == 0:
+            return
+        consumer = self.ssh(f"mkdir -p {shlex.quote(self.root)} && " + self.in_root("tar -xzf -"))
+        self.show(f"{shlex.join(consumer)} < {self.tarball(stage)}")
+        if self.dry:
+            return
+        with open(self.tarball(stage), "rb") as source:
+            if subprocess.run(consumer, stdin=source, check=False).returncode:
+                raise StageFailed(f"could not restore {stage['name']} outputs")
+
+    def status(self, name):
+        """One of ("exit", code), ("running", None) or ("absent", None); None if the poll failed."""
+        exit_file = shlex.quote(f".runner/{name}.exit")
+        pid_file = shlex.quote(f".runner/{name}.pid")
+        line = (
+            f"cd {shlex.quote(self.root)} 2>/dev/null || {{ echo ABSENT; exit 0; }}; "
+            f"if [ -f {exit_file} ]; then echo EXIT $(cat {exit_file}); "
+            f'elif [ -f {pid_file} ] && kill -0 "$(cat {pid_file})" 2>/dev/null; '
+            "then echo RUNNING; else echo ABSENT; fi"
+        )
+        try:
+            result = self.call(
+                self.ssh(line), check=False, capture=True, timeout=self.args.poll_timeout
+            )
+        except subprocess.TimeoutExpired:
+            return None
+        if self.dry:
+            return ("exit", 0)
+        words = result.stdout.split()
+        if result.returncode or not words:
+            return None
+        if words[0] == "EXIT" and len(words) > 1:
+            return ("exit", int(words[1]))
+        return ("running", None) if words[0] == "RUNNING" else ("absent", None)
+
+    def launch(self, stage):
+        name = stage["name"]
+        runner_dir = ".runner"
+        body = (
+            f"export PYTHONPATH={shlex.quote(self.root)}; ( {stage['command']}\n); "
+            f"echo $? > {runner_dir}/{name}.exit.tmp && "
+            f"mv {runner_dir}/{name}.exit.tmp {runner_dir}/{name}.exit"
+        )
+        line = self.in_root(
+            f"mkdir -p {runner_dir} && rm -f {runner_dir}/{name}.exit && "
+            f"(setsid nohup bash -c {shlex.quote(body)} > {runner_dir}/{name}.log 2>&1 "
+            f"< /dev/null & echo $! > {runner_dir}/{name}.pid)"
+        )
+        self.call(self.ssh(line))
+
+    def wait(self, stage):
+        name = stage["name"]
+        failures, began = 0, time.monotonic()
+        absent = 0
+        while True:
+            state = self.status(name)
+            if state is None:
+                failures += 1
+                log(f"{name}: poll failed ({failures}/{self.args.max_poll_failures})")
+                if failures >= self.args.max_poll_failures:
+                    raise StageFailed(f"{name}: lost contact with the session")
+            else:
+                failures = 0
+                kind, code = state
+                if kind == "exit":
+                    if code:
+                        self.call(
+                            self.ssh(self.in_root(f"tail -n 60 .runner/{name}.log")), check=False
+                        )
+                        raise StageFailed(f"{name} exited {code}")
+                    return
+                absent = absent + 1 if kind == "absent" else 0
+                if absent >= 2:
+                    raise StageFailed(f"{name} stopped without an exit code (killed?)")
+            limit = self.args.stage_timeout_h
+            if limit and time.monotonic() - began > limit * 3600:
+                raise StageFailed(f"{name} exceeded {limit} hours")
+            time.sleep(self.args.poll_s)
+
+    def run_stage(self, stage):
+        name = stage["name"]
+        if self.args.resume and not self.dry:
+            state = self.status(name)
+            if state == ("exit", 0):
+                log(f"{name}: already finished on the VM; downloading")
+                return
+            if state == ("running", None):
+                log(f"{name}: already running on the VM; waiting")
+                return self.wait(stage)
+        log(f"{name}: launching")
+        self.launch(stage)
+        if self.dry:
+            self.show(
+                f"every {self.args.poll_s:g}s until .runner/{name}.exit exists: "
+                + shlex.join(self.ssh(f"cd {self.root} && cat .runner/{name}.exit"))
+            )
+            return
+        self.wait(stage)
+
+    def download(self, stage):
+        path = self.tarball(stage)
+        part = path.with_name(path.name + ".part")
+        argv = self.ssh(self.in_root("tar -czf - -- " + shlex.join(stage["outputs"])))
+        for attempt in range(1, 4):
+            try:
+                self.stream_to_file(argv, part)
+                if self.dry:
+                    return
+                with tarfile.open(part, "r:gz") as archive:
+                    names = archive.getnames()
+                    missing = [o for o in stage["outputs"] if o.rstrip("/") not in names]
+                    if missing:
+                        raise StageFailed(f"{stage['name']} archive lacks {missing}")
+                    archive.extractall(self.out / "extracted", filter="data")
+                break
+            except (StageFailed, tarfile.TarError, EOFError, OSError) as error:
+                log(f"{stage['name']}: download attempt {attempt} failed: {error}")
+                if attempt == 3:
+                    raise
+                time.sleep(min(30, self.args.poll_s))
+        os.replace(part, path)
+        path.with_name(path.name + ".sha256").write_text(f"{sha256(path)}  {path.name}\n")
+        log(f"{stage['name']}: saved {path} ({path.stat().st_size} bytes)")
+
+    def record(self, name, status):
+        if self.dry:
+            return
+        state = json.loads(self.state_path.read_text()) if self.state_path.exists() else {}
+        state[name] = {"status": status, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        self.state_path.write_text(json.dumps(state, indent=2) + "\n")
+
+    def stop_session(self):
+        if self.stopped or not self.started:
+            return
+        self.stopped = True
+        if self.args.keep_session:
+            log(f"--keep-session: session {self.args.session} is still running and billing")
+            return
+        for attempt in range(3):
+            try:
+                if self.call(self.colab("stop"), check=False, timeout=120).returncode == 0:
+                    return
+            except (subprocess.TimeoutExpired, OSError) as error:
+                log(f"colab stop failed: {error}")
+        log(f"WARNING: could not confirm that session {self.args.session} stopped")
+
+    # Driver -------------------------------------------------------------------------------
+
+    def run(self):
+        def handler(signum, frame):
+            raise Interrupted(signum)
+
+        watched = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP]
+        previous = {s: signal.signal(s, handler) for s in watched}
+        try:
+            if not self.dry:
+                self.out.mkdir(parents=True, exist_ok=True)
+            pending = []
+            for stage in self.stages:
+                if self.args.resume and self.downloaded(stage):
+                    log(f"{stage['name']}: already downloaded; skipping")
+                    pending.append(stage)
+                else:
+                    break
+            remaining = self.stages[len(pending) :]
+            if not remaining:
+                log("every requested stage is already downloaded")
+                return 0
+            self.start_session()
+            self.start_heartbeat()
+            self.upload_bundle()
+            self.setup()
+            for stage in pending:
+                self.restore(stage)
+            for stage in remaining:
+                if self.args.resume and self.downloaded(stage):
+                    log(f"{stage['name']}: already downloaded; skipping")
+                    self.restore(stage)
+                    continue
+                self.record(stage["name"], "running")
+                self.run_stage(stage)
+                self.download(stage)
+                self.record(stage["name"], "downloaded")
+            log("all stages complete")
+            return 0
+        finally:
+            # Block further signals from interrupting cleanup.
+            for s in watched:
+                signal.signal(s, signal.SIG_IGN)
+            try:
+                if self.heartbeat is not None:
+                    self.heartbeat.stop()
+                self.stop_session()
+            finally:
+                for s, h in previous.items():
+                    signal.signal(s, h)
+
+
+def load_plan(path):
+    plan = json.loads(json.dumps(DEFAULT_PLAN))
+    if path:
+        plan.update(json.loads(Path(path).read_text()))
+    names = [s["name"] for s in plan["stages"]]
+    if len(names) != len(set(names)) or not all(s.get("outputs") for s in plan["stages"]):
+        raise SystemExit("Each stage needs a unique name and at least one output")
+    return plan
+
+
+def parse(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--bundle", type=Path, help="local bundle directory to stream to the VM")
+    p.add_argument("--out", type=Path, required=True, help="local directory for stage tarballs")
+    p.add_argument("--session", default="rift-coach")
+    p.add_argument("--gpu", default="A100")
+    p.add_argument("--high-mem", action="store_true")
+    p.add_argument("--attach", action="store_true", help="use an existing session")
+    p.add_argument("--keep-session", action="store_true", help="do not stop the session")
+    p.add_argument("--resume", action="store_true", help="skip stages already downloaded")
+    p.add_argument("--stages", help="comma-separated subset, run in plan order")
+    p.add_argument("--plan", type=Path, help="JSON overriding remote_root, setup or stages")
+    p.add_argument("--colab", default="colab", help="colab executable")
+    p.add_argument(
+        "--ssh-identity",
+        type=Path,
+        default=os.getenv("COLAB_SSH_IDENTITY"),
+        help="SSH key for `colab ssh -i` when it is not a default ~/.ssh name",
+    )
+    p.add_argument("--remote-root")
+    p.add_argument("--heartbeat-s", type=float, default=600)
+    p.add_argument("--heartbeat-timeout", type=float, default=90)
+    p.add_argument("--poll-s", type=float, default=60)
+    p.add_argument("--poll-timeout", type=float, default=120)
+    p.add_argument("--max-poll-failures", type=int, default=10)
+    p.add_argument("--stage-timeout-h", type=float)
+    p.add_argument("--large-mb", type=float, default=20)
+    p.add_argument("--dry-run", action="store_true", help="print the command plan only")
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse(argv)
+    runner = Runner(args, load_plan(args.plan))
+    try:
+        return runner.run()
+    except Interrupted as error:
+        log(f"aborted: {error}; session stopped")
+        return 128 + error.signum
+    except (StageFailed, subprocess.SubprocessError, OSError) as error:
+        log(f"failed: {error}; session stopped")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
