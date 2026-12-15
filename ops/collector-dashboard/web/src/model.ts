@@ -30,7 +30,7 @@ export type Collector = {
 
 export type Rift = {
   healthy: number
-  key: { savedAt: string | null; expiresAt: string | null }
+  key: { savedAt: string | null; expiresAt: string | null; expired?: boolean }
   tiers: string[]
   budgetPerMinute: number
   platforms: Collector[]

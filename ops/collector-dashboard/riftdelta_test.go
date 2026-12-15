@@ -98,6 +98,7 @@ func TestIndexIsIncremental(t *testing.T) {
 }
 
 func TestSnapshotAndKeyRotation(t *testing.T) {
+	keyRetryDelay = 0
 	now := time.Now().UTC()
 	root := writeFixture(t, now)
 	state := t.TempDir()
@@ -154,6 +155,28 @@ func TestSnapshotAndKeyRotation(t *testing.T) {
 	}
 	if info := m.keyInfo(); info.Fingerprint != fingerprint("RGAPI-11111111-1111-1111-1111-111111111111") || info.ExpiresAt == nil {
 		t.Fatalf("key info = %+v", info)
+	}
+}
+
+func TestNewKeyIsRetriedUntilRiotKnowsIt(t *testing.T) {
+	keyRetryDelay = 0
+	calls := 0
+	riot := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls++; calls < 3 {
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"status":{"message":"Unknown apikey","status_code":401}}`))
+		}
+	}))
+	defer riot.Close()
+	m := New(Config{Root: t.TempDir(), StateDir: t.TempDir()})
+	m.keyCheckURL = riot.URL
+	if err := m.checkKey(context.Background(), "RGAPI-33333333-3333-3333-3333-333333333333"); err != nil || calls != 3 {
+		t.Fatalf("err = %v after %d calls", err, calls)
+	}
+	calls = -10
+	err := m.checkKey(context.Background(), "RGAPI-33333333-3333-3333-3333-333333333333")
+	if err == nil || !strings.Contains(err.Error(), "HTTP 401: Unknown apikey") || calls != -6 {
+		t.Fatalf("err = %v after %d calls", err, calls+10)
 	}
 }
 

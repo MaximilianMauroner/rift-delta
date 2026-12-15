@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"regexp"
@@ -27,6 +28,7 @@ type KeyInfo struct {
 	Fingerprint string     `json:"fingerprint"`
 	SavedAt     *time.Time `json:"savedAt,omitempty"`
 	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+	Expired     bool       `json:"expired,omitempty"`
 }
 
 type keyRecord struct {
@@ -70,7 +72,7 @@ func (m *Module) keyInfo() KeyInfo {
 		saved = record.SavedAt
 	}
 	expires := saved.Add(devKeyLifetime)
-	out.SavedAt, out.ExpiresAt = &saved, &expires
+	out.SavedAt, out.ExpiresAt, out.Expired = &saved, &expires, time.Now().After(expires)
 	return out
 }
 
@@ -106,28 +108,63 @@ func (m *Module) rotateKey(ctx context.Context, in keyRequest) (any, error) {
 		"fingerprint": fingerprint(key)}, nil
 }
 
+// keyRetryDelay spaces the checks of a key Riot does not know yet: a newly
+// regenerated development key can take a few seconds to become valid.
+var keyRetryDelay = 4 * time.Second
+
 func (m *Module) checkKey(ctx context.Context, key string) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	var status int
+	var reason string
+	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(keyRetryDelay):
+			}
+		}
+		var err error
+		status, reason, err = m.askRiot(ctx, key)
+		if err != nil {
+			return Reject(http.StatusBadGateway, "Could not reach Riot. Key unchanged. Try again later.")
+		}
+		if status == http.StatusOK {
+			return nil
+		}
+		if status != http.StatusUnauthorized && status != http.StatusForbidden {
+			return Reject(http.StatusBadGateway, "Riot returned HTTP %d. Key unchanged. Try again later.", status)
+		}
+	}
+	if reason == "" {
+		reason = http.StatusText(status)
+	}
+	return Reject(http.StatusBadRequest, "Riot rejected the key (HTTP %d: %s). Key unchanged. "+
+		"Copy the newest key from developer.riotgames.com; after Regenerate, wait a minute and try again.", status, reason)
+}
+
+// askRiot makes one status request and returns the HTTP status and Riot's reason.
+func (m *Module) askRiot(ctx context.Context, key string) (int, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, m.keyCheckURL, nil)
 	if err != nil {
-		return err
+		return 0, "", err
 	}
 	request.Header.Set("X-Riot-Token", key)
 	// Riot blocks some default client user agents.
 	request.Header.Set("User-Agent", "fleet-hub/1")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return Reject(http.StatusBadGateway, "Could not reach Riot. Key unchanged. Try again later.")
+		return 0, "", err
 	}
-	response.Body.Close()
-	switch {
-	case response.StatusCode == http.StatusOK:
-		return nil
-	case response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden:
-		return Reject(http.StatusBadRequest, "Riot rejected the key (HTTP %d). Key unchanged.", response.StatusCode)
+	defer response.Body.Close()
+	var body struct {
+		Status struct {
+			Message string `json:"message"`
+		} `json:"status"`
 	}
-	return Reject(http.StatusBadGateway, "Riot returned HTTP %d. Key unchanged. Try again later.", response.StatusCode)
+	_ = json.NewDecoder(io.LimitReader(response.Body, 4<<10)).Decode(&body)
+	return response.StatusCode, strings.ReplaceAll(body.Status.Message, key, "<key>"), nil
 }
 
 // writeKey replaces the key line in .env, keeps every other line, and keeps the file private.
