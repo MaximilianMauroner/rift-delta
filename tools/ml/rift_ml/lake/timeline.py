@@ -247,3 +247,161 @@ def state_before(events, timestamp_ms, catalog=None):
             break
         state.apply(orjson.loads(row["raw_json"]))
     return state.snapshot(timestamp_ms - 1)
+
+
+
+
+DRAGON_TYPES = ("FIRE_DRAGON", "WATER_DRAGON", "EARTH_DRAGON", "AIR_DRAGON", "HEXTECH_DRAGON", "CHEMTECH_DRAGON")
+STRUCTURE_EVENTS = ("BUILDING_KILL", "TURRET_PLATE_DESTROYED", "ELITE_MONSTER_KILL")
+STRUCTURE_COLUMNS = (
+    "match_id",
+    "timestamp_ms",
+    "event_idx",
+    "event_type",
+    "team_id",
+    "killer_id",
+    "lane_type",
+    "building_type",
+    "monster_subtype",
+    "pos_x",
+    "pos_y",
+)
+# Lake event rows drop towerType. Nexus turrets are the mid-lane towers inside each base corner
+# (blue x+y ~ 4000, red ~ 25700); the mid base turrets sit at ~7350 and ~22340.
+
+
+def is_nexus_position(team_id, lane, x, y):
+    if lane != "MID_LANE" or x is None or y is None:
+        return False
+    return x + y < 5500 if team_id == 100 else team_id == 200 and x + y > 24000
+# Counters: plates lost [team][lane] (outer and inner turrets carry plates), nexus turrets down
+# [team] (they respawn), elemental dragons taken [team][type].
+STRUCTURE_SIZE = 6 + 2 + 2 * len(DRAGON_TYPES)
+NEXUS = slice(6, 8)
+NEXUS_RESPAWN_MS = 180000
+
+
+def structure_code(kind, team_id, lane=None, building=None, nexus=False, subtype=None, killer=None):
+    """Counter index an event increments, or None. teamId owns buildings and kills monsters."""
+    if kind == "TURRET_PLATE_DESTROYED" and team_id in (100, 200) and lane in LANES:
+        return 3 * (team_id // 100 - 1) + LANES.index(lane)
+    if kind == "BUILDING_KILL" and team_id in (100, 200) and building == "TOWER_BUILDING" and nexus:
+        return 6 + team_id // 100 - 1
+    if kind == "ELITE_MONSTER_KILL" and subtype in DRAGON_TYPES:
+        if team_id not in (100, 200) and killer:
+            team_id = 100 if killer <= 5 else 200
+        if team_id in (100, 200):
+            return 8 + len(DRAGON_TYPES) * (team_id // 100 - 1) + DRAGON_TYPES.index(subtype)
+    return None
+
+
+def raw_structure_code(e):
+    pos = e.get("position") or {}
+    return structure_code(
+        e["type"],
+        e.get("teamId", e.get("killerTeamId")),
+        e.get("laneType"),
+        e.get("buildingType"),
+        e["towerType"] == "NEXUS_TURRET"
+        if "towerType" in e
+        else is_nexus_position(e.get("teamId"), e.get("laneType"), pos.get("x"), pos.get("y")),
+        e.get("monsterSubType"),
+        e.get("killerId"),
+    )
+
+
+def row_structure_code(row):
+    return structure_code(
+        row["event_type"],
+        row.get("team_id"),
+        row.get("lane_type"),
+        row.get("building_type"),
+        is_nexus_position(row.get("team_id"), row.get("lane_type"), row.get("pos_x"), row.get("pos_y")),
+        row.get("monster_subtype"),
+        row.get("killer_id"),
+    )
+
+
+def structure_timeline(events):
+    """Sorted (timestamps, codes) from lake event rows or raw Riot events."""
+    pairs = []
+    for e in events:
+        if "event_type" in e:
+            code, t = row_structure_code(e), e["timestamp_ms"]
+        else:
+            code, t = raw_structure_code(e), e["timestamp"]
+        if code is not None:
+            pairs.append((t, code))
+    pairs.sort()
+    return [t for t, _ in pairs], [c for _, c in pairs]
+
+
+def structure_at(times, codes, timestamp_ms):
+    """Counters from events with timestamp <= timestamp_ms, matching frame replay order."""
+    counts = [0] * STRUCTURE_SIZE
+    for t, c in zip(times, codes):
+        if t > timestamp_ms:
+            break
+        if NEXUS.start <= c < NEXUS.stop and t <= timestamp_ms - NEXUS_RESPAWN_MS:
+            continue
+        counts[c] += 1
+    for c in range(NEXUS.start, NEXUS.stop):
+        counts[c] = min(counts[c], 2)
+    return counts
+
+
+def attach_structure(frames, events):
+    """Copy frames with the structure counters known at each frame timestamp."""
+    times, codes = structure_timeline(events)
+    return [dict(f, structure=structure_at(times, codes, f["timestamp_ms"])) for f in frames]
+
+
+def structure_codes(table):
+    """Vectorized structure_timeline for an Arrow table of STRUCTURE_COLUMNS rows.
+
+    Returns {match_id: (int64 timestamps, int8 codes)} sorted by (timestamp, event_idx).
+    """
+    import numpy as np
+    import pyarrow.compute as pc
+
+    def col(name, fill):
+        return np.asarray(pc.fill_null(table[name], fill).to_numpy(zero_copy_only=False))
+
+    kind = col("event_type", "")
+    team = col("team_id", 0).astype(np.int64)
+    killer = col("killer_id", 0).astype(np.int64)
+    lane = col("lane_type", "")
+    building = col("building_type", "")
+    subtype = col("monster_subtype", "")
+    px, py = col("pos_x", -1).astype(np.int64), col("pos_y", -1).astype(np.int64)
+    side = np.where(np.isin(team, (100, 200)), team // 100 - 1, -1)
+    code = np.full(len(kind), -1, np.int64)
+    lane_i = np.full(len(kind), -1, np.int64)
+    for i, name in enumerate(LANES):
+        lane_i[lane == name] = i
+    plate = (kind == "TURRET_PLATE_DESTROYED") & (side >= 0) & (lane_i >= 0)
+    code[plate] = 3 * side[plate] + lane_i[plate]
+    corner = np.where(side == 0, (px + py < 5500) & (px >= 0), (px + py > 24000) & (side == 1))
+    at_nexus = (lane == "MID_LANE") & corner & (py >= 0)
+    nexus = (kind == "BUILDING_KILL") & (side >= 0) & (building == "TOWER_BUILDING") & at_nexus
+    code[nexus] = 6 + side[nexus]
+    dragon_i = np.full(len(kind), -1, np.int64)
+    for i, name in enumerate(DRAGON_TYPES):
+        dragon_i[subtype == name] = i
+    taker = np.where(side >= 0, side, np.where(killer > 0, (killer > 5).astype(np.int64), -1))
+    dragon = (kind == "ELITE_MONSTER_KILL") & (dragon_i >= 0) & (taker >= 0)
+    code[dragon] = 8 + len(DRAGON_TYPES) * taker[dragon] + dragon_i[dragon]
+    keep = code >= 0
+    ids = np.asarray(table["match_id"].to_numpy(zero_copy_only=False))[keep]
+    stamp = col("timestamp_ms", 0).astype(np.int64)[keep]
+    order_idx = col("event_idx", 0).astype(np.int64)[keep]
+    code = code[keep].astype(np.int8)
+    order = np.lexsort((order_idx, stamp, ids))
+    ids, stamp, code = ids[order], stamp[order], code[order]
+    out = {}
+    if not len(ids):
+        return out
+    cuts = np.flatnonzero(ids[1:] != ids[:-1]) + 1
+    for lo, hi in zip(np.r_[0, cuts], np.r_[cuts, len(ids)]):
+        out[ids[lo]] = (stamp[lo:hi], code[lo:hi])
+    return out

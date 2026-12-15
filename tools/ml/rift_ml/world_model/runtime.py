@@ -10,7 +10,10 @@ from scipy.special import expit
 
 from rift_ml.contracts.manifest import verify_manifest, write_manifest
 
-from .features import FIELDS, mask_history, swap, tree_features
+from .features import FIELDS, derive, mask_history, swap, tree_features
+from .model import OUTPUTS
+
+VERSION = "c2-v0.2"
 
 
 def basis(minute, bounds):
@@ -56,27 +59,44 @@ class Runtime:
     def load(cls, directory):
         root = Path(directory)
         verify_manifest(root, "c2_world")
+        metadata = json.loads((root / "metadata.json").read_text())
+        if metadata.get("fields") != FIELDS or metadata.get("outputs") != list(OUTPUTS):
+            raise ValueError(f"C2 artifact layout differs from {VERSION}; retrain c2_world")
         return cls(
             session(root / "c2_world.onnx"),
             lgb.Booster(model_file=str(root / "c2_trees.lgb")),
             json.loads((root / "calibrator.json").read_text()),
-            json.loads((root / "metadata.json").read_text()).get("role_prior"),
+            metadata.get("role_prior"),
             session(root / "branches.onnx") if (root / "branches.onnx").exists() else None,
         )
 
     @torch.no_grad()
-    def logits(self, x):
+    def outputs(self, x, mask=None):
+        """Every head, channel 0 being the win logit, for (..., time, 10, fields) inputs."""
+        x = np.ascontiguousarray(x, np.float32)
         if isinstance(self.neural, torch.nn.Module):
-            return self.neural(torch.from_numpy(x)).numpy()
-        return self.neural.run(None, {"players": x})[0]
+            m = None if mask is None else torch.from_numpy(mask)
+            return self.neural(torch.from_numpy(x), m).numpy()
+        if mask is None:
+            return self.neural.run(None, {"players": x})[0]
+        if self.branches is None:
+            raise ValueError("Review requires a C2 branch graph")
+        return self.branches.run(None, {"players": x, "mask": mask})[0]
+
+    def logits(self, x):
+        return self.outputs(x)[..., 0]
+
+    def residual(self, pair, heads):
+        """Transformer logit plus the LightGBM residual that reads the same rows and heads."""
+        features = tree_features(pair, heads.reshape(-1, heads.shape[-1]))
+        trees = self.trees.predict(features, raw_score=True, num_threads=1)
+        return heads[..., 0] + trees.reshape(heads.shape[:-1])
 
     def neutral(self, x):
+        x = derive(x)
         pair = np.stack([x, swap(x)])
-        trees = self.trees.predict(tree_features(pair), raw_score=True, num_threads=1).reshape(
-            2, -1
-        )
-        z = self.logits(pair) + trees
-        return (z[0] - z[1]) / 4
+        z = self.residual(pair, self.outputs(pair))
+        return (z[0] - z[1]) / 2
 
     def probability(self, x, blue=True):
         cal = self.calibrator
@@ -88,35 +108,28 @@ class Runtime:
 
     def branch_probabilities(self, base, states, prefixes):
         """Each extra state attends only to its own prefix of the observed game and itself."""
-        x = np.concatenate((base, states))
+        x = derive(np.concatenate((base, states)))
         mask = np.eye(len(x), dtype=bool)
         mask[: len(base), : len(base)] = np.tri(len(base), dtype=bool)
         mask[len(base) :, : len(base)] = np.arange(len(base)) < np.asarray(prefixes)[:, None]
         pair = np.stack((x, swap(x)))
-        if self.branches is not None:
-            logits = self.branches.run(None, {"players": pair, "mask": mask})[0]
-        elif isinstance(self.neural, torch.nn.Module):
-            with torch.no_grad():
-                logits = self.neural(torch.from_numpy(pair), torch.from_numpy(mask)).numpy()
-        else:
-            raise ValueError("Review requires a C2 branch graph")
-        return self.calibrated(x, pair, logits)
+        return self.calibrated(x, pair, self.outputs(pair, mask))
 
-    def calibrated(self, x, pair, logits):
-        trees = self.trees.predict(tree_features(pair), raw_score=True, num_threads=1)
-        z = logits + trees.reshape(logits.shape)
+    def calibrated(self, x, pair, heads):
+        z = self.residual(pair, heads)
         cal = self.calibrator
         side, slope = basis(x[..., 0, 0], cal["bounds"])
-        return expit(side @ cal["intercept"] + (slope @ cal["slope"]) * (z[0] - z[1]) / 4)
+        return expit(side @ cal["intercept"] + (slope @ cal["slope"]) * (z[0] - z[1]) / 2)
 
     def trajectories(self, paths):
         """Right padding is invisible to causal attention."""
         x = np.zeros((len(paths), max(map(len, paths)), *paths[0].shape[1:]), np.float32)
         for row, path in zip(x, paths):
             row[: len(path)] = path
+        x = derive(x)
         pair = np.stack((x, swap(x)))
-        logits = self.logits(pair.reshape(-1, *x.shape[1:])).reshape(2, *x.shape[:2])
-        probs = self.calibrated(x, pair, logits)
+        heads = self.outputs(pair.reshape(-1, *x.shape[1:])).reshape(2, *x.shape[:2], -1)
+        probs = self.calibrated(x, pair, heads)
         return [p[: len(path)] for p, path in zip(probs, paths)]
 
     def predict(self, features):
@@ -162,12 +175,20 @@ class Runtime:
         self.trees.save_model(str(root / "c2_trees.lgb"))
         (root / "calibrator.json").write_text(json.dumps(self.calibrator))
         (root / "metadata.json").write_text(
-            json.dumps(dict(metadata, fields=FIELDS, role_prior=self.role_prior))
+            json.dumps(
+                dict(
+                    metadata,
+                    version=VERSION,
+                    fields=FIELDS,
+                    outputs=list(OUTPUTS),
+                    role_prior=self.role_prior,
+                )
+            )
         )
         write_manifest(root, "c2_world")
         restored = Runtime.load(root)
         pair = np.stack([example, swap(example)])
-        np.testing.assert_allclose(self.logits(pair), restored.logits(pair), atol=1e-4, rtol=0)
+        np.testing.assert_allclose(self.outputs(pair), restored.outputs(pair), atol=1e-4, rtol=0)
         np.testing.assert_allclose(
             self.probability(example), restored.probability(example), atol=1e-4, rtol=0
         )
