@@ -3,8 +3,12 @@ import {
   championAsset,
   itemAsset,
   runeAsset,
+  runeIdFromValue,
+  runeTreeForRunes,
   shardAsset,
+  shardIdFromValue,
   spellAsset,
+  STAT_SHARD_ROWS,
 } from '../src/browser/branding/coachIcons'
 
 describe('coachIcons', () => {
@@ -73,5 +77,23 @@ describe('coachIcons', () => {
     })
     expect(itemAsset('Eclipse', '16.24')).toEqual(itemAsset('6692', '16.24'))
     expect(itemAsset('Unknown Item', '16.24')).toEqual({ name: 'Unknown Item' })
+  })
+
+  it('maps primary, secondary, and stat shard ids to their League rune trees and rows', () => {
+    const primaryTree = runeTreeForRunes(['8010', '9111', '9105', '8299'])
+    expect(primaryTree?.name).toBe('Precision')
+    expect(primaryTree?.slots[0]).toContain(8010)
+    expect(runeIdFromValue('Conqueror')).toBe(8010)
+
+    const secondaryTree = runeTreeForRunes(['8453', '8473'])
+    expect(secondaryTree?.name).toBe('Resolve')
+    expect(secondaryTree?.slots.flat()).toContain(8453)
+    expect(secondaryTree?.slots.flat()).toContain(8473)
+
+    expect(shardIdFromValue('5008')).toBe(5008)
+    expect(shardIdFromValue('Scaling Health')).toBe(5001)
+    expect(STAT_SHARD_ROWS).toHaveLength(3)
+    expect(STAT_SHARD_ROWS[0]).toContain(5008)
+    expect(STAT_SHARD_ROWS[2]).toContain(5001)
   })
 })

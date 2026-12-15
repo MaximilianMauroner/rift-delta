@@ -160,6 +160,122 @@
   line-height: 1;
   letter-spacing: -0.02em;
 }
+.rune-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+.rune-side-stack {
+  display: grid;
+  gap: 10px;
+  align-content: space-between;
+}
+.rune-tree-card {
+  --tree-accent: var(--focus);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--tree-accent) 28%, var(--line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tree-accent) 8%, var(--raised)), var(--raised));
+}
+.rune-shards-card {
+  --tree-accent: #94a3b8;
+  padding: 10px 12px;
+  gap: 8px;
+}
+.rune-tree-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--type-xs);
+  font-weight: 600;
+}
+.rune-tree-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: var(--ground);
+  border: 1px solid color-mix(in srgb, var(--tree-accent) 50%, var(--line));
+}
+.rune-tree-emblem img { width: 16px; height: 16px; display: block; }
+.rune-tree-name { color: var(--ink, inherit); }
+.rune-tree-role {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 500;
+}
+.rune-tree-rows {
+  position: relative;
+  display: grid;
+  gap: 10px;
+  padding-block: 4px;
+}
+.rune-shard-rows {
+  display: grid;
+  gap: 6px;
+}
+.rune-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  gap: 6px;
+}
+.rune-row-keystone {
+  padding-bottom: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tree-accent) 22%, var(--line));
+}
+.rune-node {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: var(--ground);
+  border: 1.5px solid var(--line);
+  transition: transform 120ms ease, opacity 120ms ease;
+}
+.rune-node img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.rune-node-keystone {
+  width: 40px;
+  height: 40px;
+}
+.rune-node-shard {
+  width: 24px;
+  height: 24px;
+  padding: 2px;
+}
+.rune-node-selected {
+  border-color: var(--tree-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tree-accent) 32%, transparent);
+  opacity: 1;
+}
+.rune-node-dim {
+  filter: grayscale(1);
+  opacity: 0.24;
+}
+.rune-tree-summary {
+  margin: auto 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  text-align: center;
+}
+@container (max-width: 490px) {
+  .rune-page { grid-template-columns: 1fr; }
+}
 @container (min-width: 660px) {
   .coach-triple { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
