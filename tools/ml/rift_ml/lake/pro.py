@@ -46,16 +46,22 @@ TIER1_LEAGUES: frozenset[str] = frozenset(
 INTERNATIONAL_COMPETITIONS: frozenset[str] = frozenset(
     {
         "WLDs",
+        "WLRQ",
         "MSI",
         "FST",
         "EWC",
         "EM",
         "Asia Master",
+        "AM",
         "ASI",
         "AC",
         "IC",
         "DCup",
+        "DCGI",
         "KeSPA",
+        "KeSPA Cup",
+        "WSCI",
+        "CCWS",
     }
 )
 

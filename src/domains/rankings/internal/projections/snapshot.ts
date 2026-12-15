@@ -1,4 +1,4 @@
-import { posteriorStandings, type ProPublication } from './proPosterior.ts'
+import { posteriorLeagues, posteriorStandings, type ProPublication } from './proPosterior.ts'
 import { gameDateRange, matchHistorySeries, seriesImpactKey, type SeriesImpact } from './matchHistory.ts'
 import { createReplayEvidence } from './replayEvidence.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
@@ -1078,7 +1078,8 @@ export function createStaticRankingData({
   const regions = ['All', ...currentTopTierRegions.filter((region) => observedCurrentRegions.has(region))] as Array<Region | 'All'>
   const snapshots: Record<string, ComputedRankingSnapshot> = {}
   const replay = precomputedGlobalRanking ?? buildRankingModel(matches, teams, rankingOptions)
-  const globalRanking = pro ? { ...replay, standings: rankedScopedStandings(posteriorStandings(replay.standings, pro, generatedAt)) } : replay
+  const globalLeagueState = pro ? posteriorLeagues(replay.leagues, replay.leagueHistory, pro) : { leagues: replay.leagues, leagueHistory: replay.leagueHistory }
+  const globalRanking = pro ? { ...replay, ...globalLeagueState, standings: rankedScopedStandings(posteriorStandings(replay.standings, pro, generatedAt)) } : replay
   const model = pro ? {
     ...transparentGprModelMetadata, name: 'Pro state space', version: pro.modelVersion, configHash: pro.modelConfigHash,
     parameters: { winProbabilityEloScale, winProbabilityUncertaintyScale: winProbabilityEloScale, winProbabilityUncertaintyFloor: 0,
@@ -1101,7 +1102,16 @@ export function createStaticRankingData({
       return globalRankingScope
     }
     const scopeTeams = teamProfilesForRankingScope(scopeMatches, teams)
-    const scope = { ranking: buildRankingModel(scopeMatches, scopeTeams, rankingOptions), teams: scopeTeams }
+    const scopeReplay = buildRankingModel(scopeMatches, scopeTeams, rankingOptions)
+    const scopeAsOfDate = checkpoint?.endDate ?? scopeMatches.reduce((latest, m) => (m.date > latest ? m.date : latest), '')
+    const scopeRanking = pro?.history && scopeAsOfDate
+      ? {
+          ...scopeReplay,
+          ...posteriorLeagues(scopeReplay.leagues, scopeReplay.leagueHistory, pro, scopeAsOfDate),
+          standings: rankedScopedStandings(posteriorStandings(scopeReplay.standings, pro, generatedAt, { asOfDate: scopeAsOfDate })),
+        }
+      : scopeReplay
+    const scope = { ranking: scopeRanking, teams: scopeTeams }
     seasonRankingCache.set(cacheKey, scope)
     return scope
   }
@@ -1171,7 +1181,14 @@ export function createStaticRankingData({
     const snapshotScope = rankingScopeForFilter(filter)
     const filteredTeamNames = teamNamesForFilter(filteredMatches, snapshotScope.teams, filter)
     const snapshotLeagues = snapshotScope.ranking.leagues.filter((league) => filter.region === 'All' || currentTopTierRegionForLeague(league.league, league.region) === filter.region)
-    const checkpointBaselineStandings = checkpoint ? baselineRankingForCheckpoint(checkpoint, matches, teams, rankingOptions).standings : undefined
+    const checkpointBaselineStandings = checkpoint
+      ? (() => {
+          const base = baselineRankingForCheckpoint(checkpoint, matches, teams, rankingOptions)
+          if (!pro?.history) return base.standings
+          const baseAsOf = checkpoint.previousEndDate ?? checkpoint.startDate
+          return rankedScopedStandings(posteriorStandings(base.standings, pro, generatedAt, { asOfDate: baseAsOf }))
+        })()
+      : undefined
     const snapshotStandings = withCheckpointMovement(
       filteredStandings(snapshotScope.ranking.standings, filteredMatches, filteredTeamNames, filter, snapshotScope.teams),
       checkpointBaselineStandings,
@@ -1192,10 +1209,11 @@ export function createStaticRankingData({
       contextStandings: dssContextStandings,
       useCheckpointBaseline: Boolean(checkpoint),
     })
+    const usesProModel = Boolean(pro && (snapshotScope === globalRankingScope || pro.history))
     // A P1 movement needs two dated P1 snapshots. Replay history uses a different estimator.
-    const rolling = pro && snapshotScope === globalRankingScope
+    const rolling = pro && snapshotScope === globalRankingScope && !pro.history
       ? { standings: standingsWithDss, window: undefined }
-      : rollingMovementForScope({ filteredMatches, currentStandings: standingsWithDss })
+      : rollingMovementForScope({ filteredMatches, currentStandings: standingsWithDss, modelVersion: usesProModel ? model.version : undefined, modelConfigHash: usesProModel ? model.configHash : undefined })
     const snapshotLeagueHistory = leagueHistoryForFilter(snapshotScope.ranking.leagueHistory, filteredMatches, snapshotScope.teams, filter)
     const snapshotRegions = withDeservedStandingRegionComparison(
       deriveRegionStrength(snapshotLeagues, standingsWithDss),
@@ -1209,8 +1227,8 @@ export function createStaticRankingData({
     const snapshot: ComputedRankingSnapshot = {
       artifactKind: 'full-ranking-snapshot',
       filter,
-      modelVersion: snapshotScope === globalRankingScope ? model.version : transparentGprModelMetadata.version,
-      modelConfigHash: snapshotScope === globalRankingScope ? model.configHash : transparentGprModelMetadata.configHash,
+      modelVersion: usesProModel ? model.version : transparentGprModelMetadata.version,
+      modelConfigHash: usesProModel ? model.configHash : transparentGprModelMetadata.configHash,
       matchCount: filteredMatches.length,
       sourceBreakdown: sourceBreakdown(filteredMatches),
       ...(rolling.window ? { rollingWindow: rolling.window } : {}),
@@ -2382,9 +2400,13 @@ const ROLLING_MOVEMENT_DAYS = 30 as const
 function rollingMovementForScope({
   filteredMatches,
   currentStandings,
+  modelVersion = transparentGprModelMetadata.version,
+  modelConfigHash = transparentGprModelMetadata.configHash,
 }: {
   filteredMatches: MatchRecord[]
   currentStandings: ComputedTeamStanding[]
+  modelVersion?: string
+  modelConfigHash?: string
 }): { window?: PublicRollingWindow, standings: ComputedTeamStanding[] } {
   const completedSeries = resolveCanonicalSeries(filteredMatches).filter((series) => series.state === 'completed')
   const endDate = completedSeries.map((series) => series.finalMatch.date).sort().at(-1)
@@ -2453,8 +2475,8 @@ function rollingMovementForScope({
       days: ROLLING_MOVEMENT_DAYS,
       startDate,
       endDate,
-      modelVersion: transparentGprModelMetadata.version,
-      modelConfigHash: transparentGprModelMetadata.configHash,
+      modelVersion,
+      modelConfigHash,
     },
     standings,
   }

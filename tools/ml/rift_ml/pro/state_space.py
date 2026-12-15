@@ -156,6 +156,8 @@ class StateSpace:
         self.meta = np.zeros(4)
         self.mapping = np.zeros(2)
         self.slope = self.precision = 0.0
+        self.daily_history = {}
+        self.league_daily_history = {}
 
     def state(self, key, t):
         var, half = self.priors[key.split("/", 1)[0]]
@@ -305,6 +307,9 @@ def replay(games, rapm_delta=False):
     history = []
     residual = []
     series = defaultdict(list)
+    daily_history = defaultdict(dict)
+    league_daily_history = defaultdict(dict)
+    rating_scale = 130 / math.log(10)
 
     def forecast(g):
         extra = []
@@ -317,6 +322,15 @@ def replay(games, rapm_delta=False):
     def observe(i):
         g, r = games[i], rows[i]
         model.observe(g)
+        t_day = g["end_ms"] / DAY
+        day_label = g["date"][:10]
+        for team in g["teamname"][-2:]:
+            if team in model.rosters:
+                keys, mu, _, _ = model.snapshot(team, t_day)
+                daily_history[team][day_label] = round(1500.0 + rating_scale * mu, 2)
+                lg = model.leagues[team]
+                lg_mu, _ = model.state(keys[0], t_day)
+                league_daily_history[lg][day_label] = round(1500.0 + rating_scale * lg_mu, 2)
         y = g["result"][10]
         residual.append([*r["x"], y])
         if g["golddiffat15"][10] is not None:
@@ -347,6 +361,8 @@ def replay(games, rapm_delta=False):
             blind = dict(g, side_known_preplay=False, lineup_confirmed_preplay=False)
             projected[i] = forecast(blind)["p"]
         series[g["series_id"]].append(i)
+    model.daily_history = dict(daily_history)
+    model.league_daily_history = dict(league_daily_history)
     return model, rows, evaluate(games, rows, series, projected)
 
 

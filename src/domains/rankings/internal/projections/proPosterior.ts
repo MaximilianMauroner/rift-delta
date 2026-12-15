@@ -1,4 +1,5 @@
-import type { TeamStanding } from '../../types.ts'
+import type { LeagueStrength, LeagueStrengthHistoryPoint, TeamHistoryPoint, TeamStanding } from '../../types.ts'
+import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
 import { initialTeamRating, winProbabilityEloScale } from '../policy/modelConfig.ts'
 
 export type ProPosterior = {
@@ -16,6 +17,8 @@ export type ProPublication = {
   throughMs: number
   asOfMs: number
   teams: Record<string, ProPosterior>
+  history?: Record<string, Record<string, number>>
+  leagueHistory?: Record<string, Record<string, number>>
   meta: number[]
   edge: number
   quadrature: [number, number][]
@@ -27,21 +30,147 @@ export type ProPublication = {
   }
 }
 
-export function posteriorStandings(standings: TeamStanding[], pro: ProPublication, generatedAt: string) {
+function lookupDateRating(series: Record<string, number> | undefined, date: string): number | undefined {
+  if (!series) return undefined
+  const exact = series[date]
+  if (typeof exact === 'number' && Number.isFinite(exact)) return exact
+  let bestDate = ''
+  let bestValue: number | undefined
+  for (const [d, value] of Object.entries(series)) {
+    if (d <= date && d > bestDate && Number.isFinite(value)) {
+      bestDate = d
+      bestValue = value
+    }
+  }
+  return bestValue
+}
+
+function projectHistoryPoints(
+  history: TeamHistoryPoint[],
+  series: Record<string, number> | undefined,
+  fallbackRating: number,
+  uncertainty: number,
+): TeamHistoryPoint[] {
+  if (!series || history.length === 0) return history
+  let previous = initialTeamRating
+  return history.map((point) => {
+    const rating = lookupDateRating(series, point.date) ?? fallbackRating
+    const delta = Number((rating - previous).toFixed(2))
+    previous = rating
+    return {
+      ...point,
+      rating,
+      predictiveRating: rating,
+      baseRating: rating,
+      leagueAdjustment: 0,
+      delta,
+      ratingComponents: {
+        ...point.ratingComponents,
+        leagueAnchor: initialTeamRating,
+        teamStableOffset: rating - initialTeamRating,
+        rosterPriorOffset: 0,
+        momentum: 0,
+        contextAdjustment: 0,
+        uncertainty,
+      },
+    }
+  })
+}
+
+function recomputeHistoryRanks(standings: TeamStanding[]): TeamStanding[] {
+  const dates = new Set<string>()
+  for (const standing of standings) {
+    for (const point of standing.history) dates.add(point.date)
+  }
+  if (dates.size === 0) return standings
+  const sortedDates = [...dates].sort(compareCodeUnits)
+  const latestRating = new Map<string, number>()
+  const byTeamDate = new Map<string, Map<string, number>>()
+  for (const standing of standings) {
+    const map = new Map<string, number>()
+    for (const point of standing.history) map.set(point.date, point.predictiveRating ?? point.rating)
+    byTeamDate.set(standing.team, map)
+  }
+  const rankAtDate = new Map<string, Map<string, number>>()
+  for (const date of sortedDates) {
+    for (const [team, map] of byTeamDate) {
+      const value = map.get(date)
+      if (value !== undefined) latestRating.set(team, value)
+    }
+    const ranked = [...latestRating.entries()]
+      .sort(([leftTeam, left], [rightTeam, right]) => right - left || compareCodeUnits(leftTeam, rightTeam))
+    const map = new Map<string, number>()
+    ranked.forEach(([team], index) => map.set(team, index + 1))
+    rankAtDate.set(date, map)
+  }
+  return standings.map((standing) => ({
+    ...standing,
+    history: standing.history.map((point) => ({
+      ...point,
+      rank: rankAtDate.get(point.date)?.get(standing.team) ?? point.rank,
+    })),
+  }))
+}
+
+export function posteriorStandings(
+  standings: TeamStanding[],
+  pro: ProPublication,
+  generatedAt: string,
+  options?: { asOfDate?: string },
+) {
   if (pro.modelVersion !== 'p1-state-space-v1' || !(pro.throughMs <= pro.asOfMs && pro.asOfMs <= Date.parse(generatedAt))
     || pro.meta.length !== 3 || !pro.meta.every(Number.isFinite) || !Number.isFinite(pro.edge)
     || !pro.quadrature.length || !pro.quadrature.every(([shock, weight]) => Number.isFinite(shock) && weight > 0)
     || Math.abs(pro.quadrature.reduce((sum, [, w]) => sum + w, 0) - 1) > 1e-8) throw new Error('Invalid Pro snapshot')
-  return standings.map(standing => {
+  const asOfDate = options?.asOfDate
+  const mapped = standings.map(standing => {
     const row = pro.teams[standing.team]
     if (!row || ![row.predictiveRating, row.predictiveUncertainty, row.leagueVariance, row.rawLogit].every(Number.isFinite)
       || row.predictiveUncertainty < 0 || row.leagueVariance < 0) throw new Error(`Missing Pro posterior for ${standing.team}`)
-    const { predictiveRating: rating, predictiveUncertainty: uncertainty } = row
-    return { ...standing, rating, uncertainty, predictiveRating: rating, predictiveUncertainty: uncertainty,
-      delta: rating - standing.previousRating, baseRating: rating, leagueAdjustment: 0,
+    const series = pro.history?.[standing.team]
+    const rating = asOfDate
+      ? (lookupDateRating(series, asOfDate) ?? row.predictiveRating)
+      : row.predictiveRating
+    const uncertainty = row.predictiveUncertainty
+    const history = pro.history
+      ? projectHistoryPoints(standing.history, series, rating, uncertainty)
+      : standing.history
+    const priorPoint = history.length >= 2 ? history[history.length - 2] : undefined
+    const previousRating = pro.history ? (priorPoint?.rating ?? initialTeamRating) : standing.previousRating
+    return { ...standing, rating, previousRating, uncertainty, predictiveRating: rating, predictiveUncertainty: uncertainty,
+      delta: Number((rating - previousRating).toFixed(2)), baseRating: rating, leagueAdjustment: 0,
+      history,
       ratingComponents: { leagueAnchor: initialTeamRating, teamStableOffset: rating - initialTeamRating,
         rosterPriorOffset: 0, momentum: 0, contextAdjustment: 0, uncertainty } }
   })
+  return pro.history ? recomputeHistoryRanks(mapped) : mapped
+}
+
+export function posteriorLeagues(
+  leagues: LeagueStrength[],
+  leagueHistory: LeagueStrengthHistoryPoint[],
+  pro: ProPublication,
+  asOfDate?: string,
+): { leagues: LeagueStrength[]; leagueHistory: LeagueStrengthHistoryPoint[] } {
+  const seriesMap = pro.leagueHistory
+  if (!seriesMap) return { leagues, leagueHistory }
+  const updatedLeagues = leagues.map((entry) => {
+    const series = seriesMap[entry.league]
+    const latest = asOfDate
+      ? lookupDateRating(series, asOfDate)
+      : lookupDateRating(series, '9999-12-31')
+    if (latest === undefined) return entry
+    return { ...entry, score: latest }
+  })
+  const lastByLeague = new Map<string, number>()
+  const updatedHistory = leagueHistory.map((point) => {
+    const score = lookupDateRating(seriesMap[point.league], point.date)
+    if (score === undefined) return point
+    const prev = lastByLeague.get(point.league) ?? initialTeamRating
+    lastByLeague.set(point.league, score)
+    return { ...point, score, delta: Number((score - prev).toFixed(2)) }
+  })
+  return { leagues: updatedLeagues, leagueHistory: updatedHistory }
 }
 
 export function posteriorOdds(a: ProPosterior, b: ProPosterior, model: Pick<ProPublication, 'meta' | 'edge' | 'quadrature'>,
