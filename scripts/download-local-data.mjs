@@ -30,6 +30,14 @@ const lolEsportsRequired = args.lolesportsRequired === true
 const oracleDriveFolderUrl = args.oracleDriveFolderUrl ?? defaultOracleDriveFolderUrl
 const oracleDriveFolderId = args.oracleDriveFolderId ?? folderIdFromUrl(oracleDriveFolderUrl) ?? defaultOracleDriveFolderId
 const oracleUrls = readList(args.oracleCsvUrl ?? process.env.ORACLES_ELIXIR_CSV_URL)
+// Google Drive base, overridable so tests can serve folder listings and downloads locally.
+const driveBaseUrl = String(args.oracleDriveBaseUrl ?? 'https://drive.google.com').replace(/\/+$/, '')
+// A publicly shared folder holding same-named copies of the Oracle's Elixir CSVs. A Drive
+// "make a copy" is not subject to the shared file's download quota, and the copy gets little
+// traffic, so it is the fallback when the official file returns "Quota exceeded".
+const oracleMirrorFolderId = stringOrUndefined(args.oracleMirrorFolderId ?? process.env.ORACLES_ELIXIR_MIRROR_FOLDER_ID)
+const oracleMirrorDownloads = []
+let oracleMirrorListing
 const oracleCsvPaths = []
 const oracleFailures = []
 const leaguepediaFailures = []
@@ -64,6 +72,13 @@ if (!skipOracle) {
       oracleCsvPaths.push(outputPath)
     } catch (error) {
       const message = errorMessage(error)
+      const mirrored = await downloadOracleMirror(source.name, outputPath, message)
+      if (mirrored) {
+        oracleCsvPaths.push(outputPath)
+        oracleMirrorDownloads.push({ source: source.name, url: mirrored.url, primaryError: message })
+        warnings.push(`Oracle source ${source.name} came from the mirror folder because the official download failed: ${message}`)
+        continue
+      }
       oracleFailures.push({ source: source.name, url: source.url, error: message })
       warnings.push(`Oracle source ${source.name} was not downloaded: ${message}`)
     }
@@ -153,6 +168,11 @@ const manifest = {
       role: 'primary',
       status: oracleStatus({ skipOracle, downloaded: oracleCsvPaths, failures: oracleFailures }),
       folderUrl: oracleDriveFolderUrl,
+      ...(oracleMirrorFolderId ? {
+        mirrorFolderUrl: `${driveBaseUrl}/drive/folders/${oracleMirrorFolderId}`,
+        mirroredCount: oracleMirrorDownloads.length,
+        mirrored: oracleMirrorDownloads,
+      } : {}),
       discoveredCount: discoveredOracleFiles.length,
       downloadedCount: oracleCsvPaths.length,
       downloadedThisRun: oracleCsvPaths.length,
@@ -210,10 +230,42 @@ async function loadOracleSources() {
     return await discoverOracleDriveCsvs(oracleDriveFolderId)
   } catch (error) {
     const message = errorMessage(error)
+    if (oracleMirrorFolderId) {
+      const mirror = await listOracleMirror().catch(() => [])
+      if (mirror.length > 0) {
+        warnings.push(`Oracle Google Drive discovery failed (${message}); using the mirror folder listing.`)
+        return mirror
+      }
+    }
     oracleFailures.push({ source: 'Oracle Google Drive folder', url: oracleDriveFolderUrl, error: message })
     warnings.push(`Oracle Google Drive discovery failed: ${message}`)
     return []
   }
+}
+
+function listOracleMirror() {
+  oracleMirrorListing ??= discoverOracleDriveCsvs(oracleMirrorFolderId, 'google-drive-mirror')
+  return oracleMirrorListing
+}
+
+async function downloadOracleMirror(name, outputPath, primaryError) {
+  if (!oracleMirrorFolderId) return undefined
+  try {
+    const match = (await listOracleMirror()).find((file) => file.name === name)
+    if (!match) {
+      warnings.push(`Oracle mirror folder has no copy of ${name}.`)
+      return undefined
+    }
+    await downloadCsv(match.url, outputPath)
+    return match
+  } catch (error) {
+    warnings.push(`Oracle mirror download of ${name} failed after "${primaryError}": ${errorMessage(error)}`)
+    return undefined
+  }
+}
+
+function stringOrUndefined(value) {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
 
 function run(commandArgs) {
@@ -246,8 +298,8 @@ async function downloadCsv(url, outputPath) {
   console.log(`Wrote ${outputPath}`)
 }
 
-async function discoverOracleDriveCsvs(folderId) {
-  const url = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`
+async function discoverOracleDriveCsvs(folderId, source = 'google-drive-folder') {
+  const url = `${driveBaseUrl}/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`
   const response = await fetchWithRetry(url, {
     headers: {
       'user-agent': args.userAgent ?? 'lol-esports-power-index-local/0.1 (public data research)',
@@ -263,8 +315,8 @@ async function discoverOracleDriveCsvs(folderId) {
     .map((match) => ({
       id: match[1],
       name: decodeHtml(match[2]),
-      source: 'google-drive-folder',
-      url: `https://drive.google.com/uc?export=download&id=${encodeURIComponent(match[1])}`,
+      source,
+      url: `${driveBaseUrl}/uc?export=download&id=${encodeURIComponent(match[1])}`,
       viewUrl: `https://drive.google.com/file/d/${match[1]}/view`,
     }))
     .filter((file) => file.name.endsWith('.csv'))
