@@ -61,8 +61,11 @@ def logistic(x, y, offset=0.0, penalty=1.0, weight=None):
         if abs(step).max() < 1e-9:
             return beta, h, y - p
         initial = loss(beta)
-        while loss(beta + step) > initial + 1e-12:
+        tol = 1e-12 * max(1.0, abs(initial))
+        while loss(beta + step) > initial + tol:
             step *= 0.5
+            if abs(step).max() < 1e-12:
+                return beta, h, y - p
         beta += step
     raise ValueError("Unidentified logistic fit")
 

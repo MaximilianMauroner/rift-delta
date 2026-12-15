@@ -28,7 +28,7 @@ from .transfer import (
     item_alignment,
     nuisance_design,
 )
-from .validation import transfer_gates
+from .validation import prepare_transfer_folds, transfer_gates
 
 Z90 = 1.6448536269514722
 
@@ -43,40 +43,83 @@ def tier(delta, se, n, share, overlap, imbalance, transferred=0):
     return "Transferred" if n < 40 and transferred >= 40 else "Descriptive"
 
 
-def cost(kit, item, inventory):
-    bag = list(inventory)
+_KIT_CACHE = {}
+
+
+def _kit_tables(kit):
+    key = id(kit)
+    entry = _KIT_CACHE.get(key)
+    if entry is not None and entry[0] is kit:
+        return entry[1]
+    items = kit.items
+    gold = {i: item.gold_total for i, item in items.items()}
+    build = {i: tuple(c for c in item.build_from if c in items) for i, item in items.items()}
+    purchasable = {i: bool(getattr(item, "purchasable", True)) for i, item in items.items()}
+    parts = {}
+
+    def collect(i):
+        if i in parts:
+            return parts[i]
+        acc = set()
+        for c in build[i]:
+            acc.add(c)
+            acc.update(collect(c))
+        res = frozenset(acc)
+        parts[i] = res
+        return res
+
+    for i in items:
+        collect(i)
+    tables = (gold, build, purchasable, parts, {}, {})
+    if len(_KIT_CACHE) > 16:
+        _KIT_CACHE.clear()
+    _KIT_CACHE[key] = (kit, tables)
+    return tables
+
+
+def _cost_fast(tables, item, inventory):
+    if not item:
+        return 0
+    gold, build, _, parts, cost_cache, _ = tables
+    if not inventory:
+        return gold[item]
+    rp = parts[item]
+    if not rp:
+        return gold[item]
+    rel = tuple(sorted(x for x in inventory if x in rp))
+    if not rel:
+        return gold[item]
+    ckey = (item, rel)
+    hit = cost_cache.get(ckey)
+    if hit is not None:
+        return hit
+    bag = list(rel)
 
     def discount(i):
         if i in bag:
             bag.remove(i)
-            return kit.items[i].gold_total
-        return sum(discount(c) for c in kit.items[i].build_from if c in kit.items)
+            return gold[i]
+        return sum(discount(c) for c in build[i])
 
-    if not item:
-        return 0
-    return kit.items[item].gold_total - sum(
-        discount(c) for c in kit.items[item].build_from if c in kit.items
-    )
-
-
-def affordable(row, action, kit):
-    if row.kind == "shop" and not row.gold_exact:
-        return False
-    return cost(kit, action[0] if action else None, row.inventory) <= row.available_gold
+    val = gold[item] - sum(discount(c) for c in build[item])
+    if len(cost_cache) < 200_000:
+        cost_cache[ckey] = val
+    return val
 
 
-ITEM_CHOICES = ("legendary", "boot", "component", "shop")
-
-
-def recipe(kit, item, inventory=()):
-    """Outstanding recipe node counts, consuming each owned copy at most once."""
-    bag = list(inventory)
+def _recipe_fast(tables, item, inventory):
+    _, build, _, parts, _, recipe_cache = tables
+    rp = parts[item]
+    rel = tuple(sorted(x for x in inventory if x in rp)) if (inventory and rp) else ()
+    rkey = (item, rel)
+    hit = recipe_cache.get(rkey)
+    if hit is not None:
+        return hit
+    bag = list(rel)
     counts = Counter()
 
     def visit(parent):
-        for part in kit.items[parent].build_from:
-            if part not in kit.items:
-                continue
+        for part in build[parent]:
             if part in bag:
                 bag.remove(part)
             else:
@@ -84,27 +127,49 @@ def recipe(kit, item, inventory=()):
                 visit(part)
 
     visit(item)
+    if len(recipe_cache) < 200_000:
+        recipe_cache[rkey] = counts
     return counts
+
+
+def cost(kit, item, inventory):
+    if not item:
+        return 0
+    return _cost_fast(_kit_tables(kit), item, inventory)
+
+
+def affordable(row, action, kit):
+    if row.kind == "shop" and not row.gold_exact:
+        return False
+    return _cost_fast(_kit_tables(kit), action[0] if action else None, row.inventory) <= row.available_gold
+
+
+ITEM_CHOICES = ("legendary", "boot", "component", "shop")
+
+
+def recipe(kit, item, inventory=()):
+    """Outstanding recipe node counts, consuming each owned copy at most once."""
+    return Counter(_recipe_fast(_kit_tables(kit), item, inventory))
 
 
 def _consume(kit, item, bag):
     """Apply buying `item` to `bag` in place, removing consumed subcomponents."""
+    gold, build, *_ = _kit_tables(kit)
 
     def discount(part):
         if part in bag:
             bag.remove(part)
-            return kit.items[part].gold_total
-        return sum(discount(c) for c in kit.items[part].build_from if c in kit.items)
+            return gold[part]
+        return sum(discount(c) for c in build[part])
 
-    paid = kit.items[item].gold_total - sum(
-        discount(c) for c in kit.items[item].build_from if c in kit.items
-    )
+    paid = gold[item] - sum(discount(c) for c in build[item])
     bag.append(item)
     return paid
 
 
 def _first_divergence(row, alt_id, kit):
     """Find the earliest history purchase exceeding the alternative's remaining recipe."""
+    tables = _kit_tables(kit)
     own_id = row.action[0]
     bag = None
     spent = 0
@@ -116,50 +181,131 @@ def _first_divergence(row, alt_id, kit):
             last_ts = p.ts
         bought = p.action[0]
         state = tuple(bag)
-        own_rem = recipe(kit, own_id, state)
-        alt_rem = recipe(kit, alt_id, state)
+        own_rem = _recipe_fast(tables, own_id, state)
+        alt_rem = _recipe_fast(tables, alt_id, state)
         if own_rem[bought] > 0 and alt_rem[bought] == 0:
             return p, state, p.available_gold - spent, own_rem, alt_rem
         spent += _consume(kit, bought, bag)
     return None
 
 
-def decision_point(row, options, kit):
-    """Use one pre-purchase state for the entire contrast, including its offset."""
+def _row_trace(row, kit, tables):
+    """Precompute history states once per row for all alternative contrasts."""
+    own_id = row.action[0]
+    bag = None
+    spent = 0
+    last_ts = None
+    trace = []
+    for p in row.history:
+        if p.ts != last_ts:
+            bag = list(p.inventory)
+            spent = 0
+            last_ts = p.ts
+        bought = p.action[0]
+        state = tuple(bag)
+        own_rem = _recipe_fast(tables, own_id, state)
+        if own_rem[bought] > 0:
+            trace.append((p, state, p.available_gold - spent, own_rem, bought))
+        spent += _consume(kit, bought, bag)
+    return trace
+
+
+def _can_afford_fast(tables, item, inv, cash, inv_gold):
+    if not item:
+        return 0 <= cash
+    gold = tables[0][item]
+    if cash >= gold:
+        return True
+    if cash + inv_gold < gold:
+        return False
+    return _cost_fast(tables, item, inv) <= cash
+
+
+def _decision_point_fast(row, options, kit, tables, min_gold=None, max_gold=None):
+    """Exact fast path for decision_point with pre-extracted kit tables and option gold bounds."""
     if row.kind not in ITEM_CHOICES:
         return row
+    gold, _, purchasable, *_ = tables
+    cash = row.available_gold
+    inv = row.inventory
+    inv_gold = sum(gold.get(x, 0) for x in inv) if inv else 0
     if row.kind != "legendary":
-        return row if all(affordable(row, a, kit) for a in options) else None
+        if row.kind == "shop" and not row.gold_exact:
+            return None
+        if max_gold is not None and cash >= max_gold:
+            return row
+        if min_gold is not None and cash + inv_gold < min_gold:
+            return None
+        for a in options:
+            if not _can_afford_fast(tables, a[0] if a else None, inv, cash, inv_gold):
+                return None
+        return row
 
-    alternatives = [a for a in options if a != row.action]
-    funded = [affordable(row, a, kit) for a in alternatives]
-    if all(funded):
-        return row if affordable(row, row.action, kit) else None
-    if any(funded):
-        # A transfer row cannot mix completion controls and earlier controls.
+    own = row.action
+    if max_gold is not None and cash >= max_gold:
+        return row if _can_afford_fast(tables, own[0] if own else None, inv, cash, inv_gold) else None
+
+    if min_gold is not None and cash + inv_gold < min_gold:
+        # Mathematically impossible to afford ANY alternative at completion.
+        if not row.history:
+            return None
+        alternatives = [a for a in options if a != own]
+        if not alternatives:
+            return row if _can_afford_fast(tables, own[0] if own else None, inv, cash, inv_gold) else None
+    else:
+        has_true = False
+        has_false = False
+        alternatives = []
+        for a in options:
+            if a == own:
+                continue
+            alternatives.append(a)
+            if _can_afford_fast(tables, a[0] if a else None, inv, cash, inv_gold):
+                has_true = True
+            else:
+                has_false = True
+            if has_true and has_false:
+                # A transfer row cannot mix completion controls and earlier controls.
+                return None
+        if not has_false:
+            return row if _can_afford_fast(tables, own[0] if own else None, inv, cash, inv_gold) else None
+        if not row.history:
+            return None
+
+    trace = _row_trace(row, kit, tables)
+    if not trace:
         return None
 
     fork = None
     fork_bag = ()
     fork_cash = 0
+    fork_bag_gold = 0
     for alt in alternatives:
-        hit = _first_divergence(row, alt[0], kit)
+        alt_id = alt[0]
+        hit = None
+        for p, state, p_cash, own_rem, bought in trace:
+            alt_rem = _recipe_fast(tables, alt_id, state)
+            if alt_rem.get(bought, 0) == 0:
+                hit = (p, state, p_cash, own_rem, alt_rem)
+                break
         if hit is None:
             return None
-        first, bag, cash, own_rem, alt_rem = hit
-        if (
-            first.ts >= row.ts
-            or cash < cost(kit, first.action[0], bag)
-        ):
+        first, bag, p_cash, own_rem, alt_rem = hit
+        if fork is None:
+            bag_gold = sum(gold.get(x, 0) for x in bag) if bag else 0
+            if first.ts >= row.ts or not _can_afford_fast(tables, first.action[0], bag, p_cash, bag_gold):
+                return None
+            fork, fork_bag, fork_cash, fork_bag_gold = first, bag, p_cash, bag_gold
+        elif first.ts != fork.ts or bag != fork_bag or p_cash != fork_cash:
             return None
-        if fork is not None and (first.ts != fork.ts or bag != fork_bag or cash != fork_cash):
-            return None
-        if cost(kit, alt[0], bag) > cash and not any(
-            kit.items[i].purchasable and cost(kit, i, bag) <= cash
-            for i in (alt_rem - own_rem)
-        ):
-            return None
-        fork, fork_bag, fork_cash = first, bag, cash
+        if not _can_afford_fast(tables, alt_id, fork_bag, fork_cash, fork_bag_gold):
+            found = False
+            for i, cnt in alt_rem.items():
+                if cnt > own_rem.get(i, 0) and purchasable[i] and _can_afford_fast(tables, i, fork_bag, fork_cash, fork_bag_gold):
+                    found = True
+                    break
+            if not found:
+                return None
     return replace(
         fork,
         kind=row.kind,
@@ -171,6 +317,28 @@ def decision_point(row, options, kit):
     )
 
 
+def decision_point(row, options, kit):
+    """Use one pre-purchase state for the entire contrast, including its offset."""
+    if row.kind not in ITEM_CHOICES:
+        return row
+    return _decision_point_fast(row, options, kit, _kit_tables(kit))
+
+
+def _interleave_by_cost(options, kit):
+    """Order options alternating cheapest/most-expensive so decision_point short-circuits early."""
+    gold = _kit_tables(kit)[0]
+    ordered = sorted(options, key=lambda a: (gold[a[0]] if a and a[0] in gold else 0, a))
+    out = []
+    lo, hi = 0, len(ordered) - 1
+    while lo <= hi:
+        out.append(ordered[lo])
+        if lo != hi:
+            out.append(ordered[hi])
+        lo += 1
+        hi -= 1
+    return out
+
+
 def common_support(rows, kit):
     """Every donor must be able to fund every candidate in the fold's contrast."""
     if not rows or rows[0].kind not in ITEM_CHOICES:
@@ -179,10 +347,16 @@ def common_support(rows, kit):
     options = {a for a, group in by_action(rows).items() if players(group) >= 40}
     if len(options) < 2:
         return []
+    tables = _kit_tables(kit)
+    gold = tables[0]
+    ordered = _interleave_by_cost(options, kit)
+    costs = [gold[a[0]] if a and a[0] in gold else 0 for a in ordered]
+    min_gold, max_gold = min(costs), max(costs)
     return [
         point
         for r in rows
-        if r.action in options and (point := decision_point(r, options, kit))
+        if r.action in options
+        and (point := _decision_point_fast(r, ordered, kit, tables, min_gold, max_gold))
     ]
 
 
@@ -678,37 +852,41 @@ def _fit_group_worker(item):
         eligible = defaultdict(lambda: defaultdict(dict))
         gate, context = None, True
         if gates and len(mass) > 1:
-            # Validate the full hierarchy first; fall back to the kit level.
-            gate = transfer_gates(group, entities, kit)
+            # Validate the full hierarchy first; fall back to the kit level, reusing fold support.
+            prepared_folds = prepare_transfer_folds(group, kit)
+            gate = transfer_gates(group, entities, kit, prepared=prepared_folds)
             if not gate["passed"] and gate.get("logLoss"):
-                fallback = transfer_gates(group, entities, kit, context=False)
+                fallback = transfer_gates(
+                    group, entities, kit, context=False, prepared=prepared_folds
+                )
                 if fallback["passed"]:
                     fallback["rejected"] = _brief(gate)
                     gate, context = fallback, False
                 else:
                     gate["fallback"] = _brief(fallback)
-        for fold in range(5):
-            train = common_support([r for r in group if r.champion % 5 != fold], kit)
-            if len({r.action for r in train}) < 2:
-                continue
-            if model := transfer_fit(
-                train, entities, key + f"/{fold}", local_arrays, context
-            ):
-                buyers = defaultdict(lambda: defaultdict(float))
-                for r in train:
-                    buyers[r.action][r.player] += r.weight
-                    who = eligible[r.action][str(r.champion)]
-                    who[r.player] = max(who.get(r.player, 0.0), r.weight)
-                model["support"] = [
-                    sum(buyers[a].values()) ** 2
-                    / max(1, sum(n * n for n in buyers[a].values()))
-                    for a in options
-                ]
-                models[str(fold)] = model
+        if gate is None or gate["passed"]:
+            for fold in range(5):
+                train = common_support([r for r in group if r.champion % 5 != fold], kit)
+                if len({r.action for r in train}) < 2:
+                    continue
+                if model := transfer_fit(
+                    train, entities, key + f"/{fold}", local_arrays, context
+                ):
+                    buyers = defaultdict(lambda: defaultdict(float))
+                    for r in train:
+                        buyers[r.action][r.player] += r.weight
+                        who = eligible[r.action][str(r.champion)]
+                        who[r.player] = max(who.get(r.player, 0.0), r.weight)
+                    model["support"] = [
+                        sum(buyers[a].values()) ** 2
+                        / max(1, sum(n * n for n in buyers[a].values()))
+                        for a in options
+                    ]
+                    models[str(fold)] = model
         donors = [
             {c: sum(who.values()) for c, who in eligible[a].items()} for a in options
         ]
-        if not models:
+        if gate is not None and gate["passed"] and not models:
             gate = None
         pairs = {}
         own_by_champion = defaultdict(list)

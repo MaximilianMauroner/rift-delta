@@ -120,6 +120,40 @@ def _gain(base, model, matches):
     return mean, se
 
 
+def prepare_transfer_folds(rows, kit, seed=0):
+    """Precompute the 5 hidden-champion train/test common-support folds once."""
+    from .serve import _interleave_by_cost, common_support, decision_point
+
+    rows = list(rows)
+    folds = (
+        grouped_folds([r.match for r in rows], seed=seed)
+        if len({r.match for r in rows}) > 1
+        else np.zeros(len(rows), int)
+    )
+    prepared = []
+    for f in range(5):
+        train = common_support(
+            [r for r, m in zip(rows, folds) if r.champion % 5 != f and m != f], kit
+        )
+        options = {r.action for r in train}
+        if len(options) < 2 or len({r.win for r in train}) < 2:
+            continue
+        ordered = _interleave_by_cost(options, kit) if rows and rows[0].kind in ("legendary", "boot", "component", "shop") else options
+        test = [
+            p
+            for r, m in zip(rows, folds)
+            if r.champion % 5 == f
+            and m == f
+            and r.weight == 1
+            and r.action in options
+            and (p := decision_point(r, ordered, kit))
+        ]
+        if not test:
+            continue
+        prepared.append((train, test, options))
+    return prepared
+
+
 def transfer_gates(
     rows,
     entities,
@@ -132,6 +166,7 @@ def transfer_gates(
     max_smd=0.10,
     min_side=20,
     context=True,
+    prepared=None,
 ):
     """Five-fold hidden-champion validation of the transfer prior.
 
@@ -146,7 +181,7 @@ def transfer_gates(
     if not context:
         splits = (6, 42)
     report = _transfer_gates(
-        rows, entities, kit, splits, draws, seed, min_eval, max_smd, min_side, context
+        rows, entities, kit, splits, draws, seed, min_eval, max_smd, min_side, context, prepared
     )
     report["variant"] = "kit+context" if context else "kit"
     return _finite(report)
@@ -165,11 +200,10 @@ def _finite(value):
     return value
 
 
-def _transfer_gates(rows, entities, kit, splits, draws, seed, min_eval, max_smd, min_side, context):
-    from .serve import common_support, decision_point
-
+def _transfer_gates(
+    rows, entities, kit, splits, draws, seed, min_eval, max_smd, min_side, context, prepared=None
+):
     rows = list(rows)
-    folds = grouped_folds([r.match for r in rows], seed=seed) if len({r.match for r in rows}) > 1 else np.zeros(len(rows), int)
     rng = np.random.default_rng(seed)
     use_controls = bool(rows and rows[0].ts)
     losses = {k: [] for k in ("zero", "option", "transfer")}
@@ -179,24 +213,9 @@ def _transfer_gates(rows, entities, kit, splits, draws, seed, min_eval, max_smd,
     real_gain = 0.0
     placebo = np.zeros(draws)
     fitted = []
-    for f in range(5):
-        train = common_support(
-            [r for r, m in zip(rows, folds) if r.champion % 5 != f and m != f], kit
-        )
-        options = {r.action for r in train}
-        if len(options) < 2 or len({r.win for r in train}) < 2:
-            continue
-        test = [
-            p
-            for r, m in zip(rows, folds)
-            if r.champion % 5 == f
-            and m == f
-            and r.weight == 1
-            and r.action in options
-            and (p := decision_point(r, options, kit))
-        ]
-        if not test:
-            continue
+    if prepared is None:
+        prepared = prepare_transfer_folds(rows, kit, seed=seed)
+    for train, test, options in prepared:
         weight = np.array([r.weight for r in train])
         counts = defaultdict(float)
         for r in train:
