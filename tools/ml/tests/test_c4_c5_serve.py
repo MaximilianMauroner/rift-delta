@@ -9,8 +9,8 @@ import pyarrow.parquet as pq
 import pytest
 import torch
 from rift_ml.contracts.manifest import write_manifest
-from rift_ml.draft.model import ROLES, Value, fit, kit_matrix, optimizer
-from rift_ml.draft.recommend import RolePrior, ban_ev, recommend
+from rift_ml.draft.model import ROLES, LegacyValue, Value, fit, kit_matrix
+from rift_ml.draft.recommend import RolePrior, ban_ev, policy_counts, recommend
 from rift_ml.lake.ddragon import load_kit_catalog
 from rift_ml.personalization.engine import clamp_pool, composition, profile
 from rift_ml.ratings.impact import attribute, conversion, economic_drift
@@ -25,6 +25,8 @@ ROOT = (
 )
 LAKE = Path(os.getenv("RIFT_SMOKE_DIR", ROOT / ".agents/artifacts/ml-lake-smoke"))
 DDRAGON = Path(os.getenv("RIFT_DATA_DIR", ROOT / "data")) / "raw/ddragon"
+# Synthetic signals are strong, so they need weaker penalties than the default SoloQ path.
+GRID = (1e-4, 3e-4, 1e-3)
 
 
 @pytest.fixture(scope="module")
@@ -41,62 +43,140 @@ def smoke(catalog):
     return rows, model, scores
 
 
-def test_decay_and_synthetic():
+def game(i, blue, red, win=None):
+    return {
+        "roles": ROLES * 2,
+        "champions": [int(c) for c in (*blue, *red)],
+        "creation_ms": 2 * i,
+        "end_ms": 2 * i + 1,
+        "blue_win": win,
+    }
+
+
+def test_synthetic():
+    """Identity-only synergy: kits are blank, so only the free residual factors can learn it."""
     torch.set_num_threads(1)
     rng = np.random.default_rng(99)
-    kits = np.zeros((31, 8), np.float32)
-    model = Value(kits)
-    opt = optimizer(model)
-    before = model.ids.weight[30].detach().clone()
-    model(torch.arange(10)[None]).sum().backward()
-    opt.step()
-    torch.testing.assert_close(model.ids.weight[30], before * (1 - 0.015 * 0.05))
     rows = []
     for i in range(2500):
         ids = [rng.choice(np.arange(1, 7) + 6 * j, 2, replace=False) for j in range(5)]
         blue, red = np.array(ids).T
-        delta = (blue[0] % 2 == blue[1] % 2).astype(int) - (red[0] % 2 == red[1] % 2).astype(int)
-        rows.append(
-            dict(
-                roles=ROLES * 2,
-                champions=[*blue, *red],
-                creation_ms=2 * i,
-                end_ms=2 * i + 1,
-                blue_win=bool(delta > 0 or (delta == 0 and rng.random() < 0.5)),
-            )
-        )
-    _, scores = fit(rows, kits)
+        delta = int(blue[0] % 2 == blue[1] % 2) - int(red[0] % 2 == red[1] % 2)
+        rows.append(game(i, blue, red, bool(delta > 0 or (delta == 0 and rng.random() < 0.5))))
+    _, scores = fit(rows, np.zeros((31, 8), np.float32), interaction_grid=GRID)
     print("synthetic", scores)
-    assert scores["draft"] < min(scores["mainEffects"], scores["noInteractions"])
+    assert scores["draft"] < min(scores["mainEffects"], scores["noInteractions"]) - 0.05
+    assert scores["diagnostics"]["mix"] > 0
+
+
+def test_kit_lift():
+    """Balanced damage wins. No champion has a main effect; only kit composition matters."""
+    torch.set_num_threads(1)
+    rng = np.random.default_rng(5)
+    n = 30
+    kits = np.zeros((5 * n + 3, 8), np.float32)
+    kits[1:, 0] = rng.choice([-1.0, 1.0], len(kits) - 1)
+    # Two top laners that never appear in training, with opposite damage types.
+    unseen = 5 * n + 1, 5 * n + 2
+    kits[unseen, 0] = 1, -1
+    rows = []
+    for i in range(3000):
+        pairs = np.array([rng.choice(np.arange(1, n + 1) + n * r, 2, replace=False) for r in range(5)])
+        mix = kits[pairs, 0].sum(0)
+        logit = 0.6 * (abs(mix[1]) - abs(mix[0]))
+        rows.append(game(i, pairs[:, 0], pairs[:, 1], bool(rng.random() < 1 / (1 + np.exp(-logit)))))
+    model, kit = fit(rows, kits, interaction_grid=GRID)
+    blind_model, blind = fit(rows, np.zeros_like(kits), interaction_grid=GRID)
+    print("kit", kit, "blind", blind)
+    assert kit["draft"] < min(kit["mainEffects"], kit["noInteractions"]) - 0.01
+    assert kit["draft"] < blind["draft"]
+    # Allies sum to +2, so the unseen magic top laner balances the team and the physical one
+    # does not. Only the kit-projected factors can tell the two apart.
+    allies = [next(c for c in range(1 + n * r, 1 + n * (r + 1)) if kits[c, 0] == s) for r, s in zip(range(1, 5), (1, 1, 1, -1))]
+    boards = [[top, *allies] + [0] * 5 for top in unseen]
+    heavy, balanced = model.predict(boards)
+    assert balanced > heavy
+    assert np.ptp(blind_model.predict(boards)) == 0
+
+
+def random_value(catalog, seed=3):
+    rng = np.random.default_rng(seed)
+    kits = kit_matrix(catalog, rng.normal(size=(1000, 16)))
+    model = Value(kits)
+    generator = torch.Generator().manual_seed(seed)
+    with torch.no_grad():
+        for p in model.parameters():
+            p.copy_(torch.randn(p.shape, generator=generator) * 0.1)
+    ids = np.array(sorted(catalog.champions))
+    boards = rng.choice(ids, (64, 10))
+    boards[rng.random(boards.shape) < 0.3] = 0
+    model.policy = policy_counts(rng.choice(ids, (40, 10)))
+    return model, boards
+
+
+def test_antisymmetry(catalog):
+    model, boards = random_value(catalog)
+    assert model.layout.tolist() == [8, 19] and model.interactions
+    board = torch.as_tensor(boards)
+    logits = model(board)
+    assert logits.abs().min() > 0
+    torch.testing.assert_close(model(board[:, [*range(5, 10), *range(5)]]), -logits, rtol=0, atol=1e-6)
+    for block in (model.main, model.interaction):
+        torch.testing.assert_close(block(board[:, [*range(5, 10), *range(5)]]), -block(board), rtol=0, atol=1e-6)
+    # An unrevealed slot contributes nothing, so an empty board is exactly even.
+    assert model.predict(np.zeros((1, 10), int))[0] == 0.5
+
+
+def test_manifest_round_trip(catalog, tmp_path):
+    model, boards = random_value(catalog)
+    model.export(tmp_path / "v2")
+    loaded = Value.load(tmp_path / "v2")
+    assert type(loaded) is Value and loaded.policy == model.policy
+    assert np.array_equal(loaded.predict(boards), model.predict(boards))
+    assert {p.name for p in (tmp_path / "v2").iterdir()} == {"manifest.json", "policy.json", "value.npz"}
+    legacy = LegacyValue(kit_matrix(catalog))
+    legacy.policy = model.policy
+    legacy.export(tmp_path / "v1")
+    old = Value.load(tmp_path / "v1")
+    assert type(old) is LegacyValue
+    assert np.array_equal(old.predict(boards), legacy.eval().predict(boards))
+    with np.load(tmp_path / "v2/value.npz") as data:
+        state = dict(data)
+    state["mix"] = state["mix"] * 2
+    np.savez_compressed(tmp_path / "v2/value.npz", **state)
+    with pytest.raises(ValueError, match="digest"):
+        Value.load(tmp_path / "v2")
 
 
 def test_values(smoke):
     rows, model, scores = smoke
-    assert scores["draft"] < min(scores["mainEffects"], scores["noInteractions"])
+    # 127 training games: shrinkage must never let interactions cost calibration log loss.
+    assert scores["diagnostics"]["calibration"]["draft"] <= scores["diagnostics"]["calibration"]["noInteractions"]
+    assert scores["noInteractions"] < scores["mainEffects"]
     x = rows[0]["champions"]
     assert sum(model.predict([x, x[5:] + x[:5]])) == pytest.approx(1)
     prior = RolePrior(model.policy)
-    perms, w = prior.posterior([dict(championId=x[0])] + [{}] * 4)
+    perms, w = prior.posterior([{"championId": x[0]}] + [{}] * 4)
     assert len(perms) == 120 and np.all(w > 0) and sum(w) == pytest.approx(1)
     ev = ban_ev(np.array([0.5, 0.3, 0.2]), np.array([0.2, 0.7, 0.8]))
     assert ev[0] == pytest.approx(0.5 * (0.6 * 0.7 + 0.4 * 0.8 - 0.2))
 
 
 def board():
-    return dict(
-        userSide="blue",
-        userRole="TOP",
-        userPickSlot=1,
-        blue=[{} for _ in range(5)],
-        red=[{} for _ in range(5)],
-        pool=[dict(championId=98, games=8, wins=4, recentGames=45)],
-    )
+    return {
+        "userSide": "blue",
+        "userRole": "TOP",
+        "userPickSlot": 1,
+        "blue": [{} for _ in range(5)],
+        "red": [{} for _ in range(5)],
+        "pool": [{"championId": 98, "games": 8, "wins": 4, "recentGames": 45}],
+    }
 
 
 def test_rollouts(smoke):
     _, model, _ = smoke
     req = board()
-    req["red"][1] = dict(championId=103, hover=True)
+    req["red"][1] = {"championId": 103, "hover": True}
     result = recommend(model, req, samples=12)
     assert result["swap"]["deltaPp"] != 0
     assert result["swap"]["recommended"] == (result["swap"]["deltaPp"] > 0)
@@ -104,6 +184,22 @@ def test_rollouts(smoke):
     for key in ["bestOverallBan", "bestLaneBan"]:
         assert result[key]["championId"] not in (98, 103)
     assert all(r["championId"] != 103 for r in result["ranking"])
+
+
+def test_locked_picks(smoke):
+    _, model, _ = smoke
+    req = board()
+    req["blue"][0] = {"championId": 98}
+    req["red"][1] = {"championId": 103}
+    req["bans"] = [86]
+    result = recommend(model, req, samples=12)
+    assert result["ranking"] == [] and result["swap"] is None and result["bestOverallPick"] is None
+    for key in ["bestOverallBan", "bestLaneBan"]:
+        if result[key]:
+            assert result[key]["championId"] not in (98, 103, 86)
+    req["blue"][0] = {}
+    open_result = recommend(model, req, samples=12)
+    assert {r["championId"] for r in open_result["ranking"]}.isdisjoint({103, 86})
 
 
 @pytest.fixture(scope="module")
@@ -132,26 +228,26 @@ def test_performance(ratings, tmp_path):
 
 def test_impact():
     events = [
-        dict(
-            event_type="CHAMPION_KILL",
-            killer_id=1,
-            victim_id=6,
-            assisting_ids=[3],
-            before=0.4,
-            after=0.46,
-            timestamp_ms=30,
-        ),
-        dict(
-            event_type="TURRET_PLATE_DESTROYED",
-            killer_id=2,
-            before=0.46,
-            after=0.49,
-            timestamp_ms=31,
-        ),
+        {
+            "event_type": "CHAMPION_KILL",
+            "killer_id": 1,
+            "victim_id": 6,
+            "assisting_ids": [3],
+            "before": 0.4,
+            "after": 0.46,
+            "timestamp_ms": 30,
+        },
+        {
+            "event_type": "TURRET_PLATE_DESTROYED",
+            "killer_id": 2,
+            "before": 0.46,
+            "after": 0.49,
+            "timestamp_ms": 31,
+        },
     ]
-    shared = dict(
-        event_type="ELITE_MONSTER_KILL", team_id=200, before=0.49, after=0.43, timestamp_ms=70000
-    )
+    shared = {
+        "event_type": "ELITE_MONSTER_KILL", "team_id": 200, "before": 0.49, "after": 0.43, "timestamp_ms": 70000
+    }
     grid = np.linspace(-10, 10, 101)
     players, _, ledger = attribute(0.4, 0.45, [*events, shared], [], grid)
     assert players[6]["events"][0]["deltaPp"] < 0 < players[2]["events"][0]["deltaPp"]
@@ -159,7 +255,7 @@ def test_impact():
     assert ledger["individual"] == pytest.approx(0.09) and ledger["shared"] == pytest.approx(-0.06)
     assert players == attribute(0.4, 0.49, events, [], grid)[0]
     frames = [
-        dict(timestamp_ms=i * 60000, total_gold=[v] * 5 + [100] * 5)
+        {"timestamp_ms": i * 60000, "total_gold": [v] * 5 + [100] * 5}
         for i, v in enumerate([110, 95, 90])
     ]
     assert len(list(economic_drift(frames, lambda f: sum(f["total_gold"][:5]) / 1000))) == 20
@@ -168,44 +264,44 @@ def test_impact():
 
 
 def test_profile(catalog):
-    assert set(composition(catalog, [str(cid)]) for cid in catalog.champions) >= {
+    assert {composition(catalog, [str(cid)]) for cid in catalog.champions} >= {
         "heavy_ad",
         "heavy_ap",
     }
     rows = [
-        dict(
-            championId=98,
-            win=i % 2 == 0,
-            performance=50 + i,
-            pregameProb=0.4,
-            gameEndTimestamp=i + 1,
-        )
+        {
+            "championId": 98,
+            "win": i % 2 == 0,
+            "performance": 50 + i,
+            "pregameProb": 0.4,
+            "gameEndTimestamp": i + 1,
+        }
         for i in range(5)
     ]
     report = profile(rows, 5)
     assert report["matchCount"] == 4 and 90 < report["consistency"] < 100
     assert report["observedChange"]["sePp"] > 0
-    assert list(clamp_pool(board()["pool"]))[0]["recentGames"] == 8
+    assert next(iter(clamp_pool(board()["pool"])))["recentGames"] == 8
 
 
 def request(app, path, body=None):
     sent = []
 
     async def receive():
-        return dict(type="http.request", body=json.dumps(body).encode())
+        return {"type": "http.request", "body": json.dumps(body).encode()}
 
     async def send(message):
         sent.append(message)
 
     asyncio.run(
         app(
-            dict(
-                type="http",
-                method="GET" if body is None else "POST",
-                path="/api/" + path,
-                query_string=b"",
-                headers=[(b"content-type", b"application/json")],
-            ),
+            {
+                "type": "http",
+                "method": "GET" if body is None else "POST",
+                "path": "/api/" + path,
+                "query_string": b"",
+                "headers": [(b"content-type", b"application/json")],
+            },
             receive,
             send,
         )
@@ -222,7 +318,7 @@ def test_closed(tmp_path):
         ("coach/builds/evaluate", "c3_choices"),
         ("pro/draft/grade", "p3_pro_draft"),
     ]:
-        assert request(app, path, {}) == (503, dict(code="model_untrained", slot=slot))
+        assert request(app, path, {}) == (503, {"code": "model_untrained", "slot": slot})
 
 
 def test_serving(smoke, ratings, tmp_path):
@@ -246,14 +342,14 @@ def test_serving(smoke, ratings, tmp_path):
     ratings[0].export(root, {mid: replay})
     app = create_app(tmp_path, LAKE, DDRAGON)
     assert request(app, "models/health")[1]["slots"]["c5_ratings"]
-    personal = dict(matchId=mid, teamId=200, win=True, champion=98, gameEndTimestamp=1)
-    status, analysis = request(app, "coach/profile/analyze", dict(matches=[personal], asOfMs=2))
+    personal = {"matchId": mid, "teamId": 200, "win": True, "champion": 98, "gameEndTimestamp": 1}
+    status, analysis = request(app, "coach/profile/analyze", {"matches": [personal], "asOfMs": 2})
     assert status == 200 and analysis["championStrength"][0]["adjustedStrength"] == pytest.approx(
         0.98
     )
     for path, body, schema in [
         ("draft/recommend", board(), "draftRecommendationSchema"),
-        ("review/match", dict(matchId=mid), "matchReviewSchema"),
+        ("review/match", {"matchId": mid}, "matchReviewSchema"),
     ]:
         status, result = request(app, "coach/" + path, body)
         assert status == 200, result
@@ -309,9 +405,9 @@ def test_onnx(tmp_path):
         root / "choices.onnx",
     )
     write_manifest(root, "c3_choices")
-    assert request(create_app(tmp_path), "coach/builds/evaluate", dict(logits=[0])) == (
+    assert request(create_app(tmp_path), "coach/builds/evaluate", {"logits": [0]}) == (
         200,
-        dict(probability=[0.5]),
+        {"probability": [0.5]},
     )
 
 
