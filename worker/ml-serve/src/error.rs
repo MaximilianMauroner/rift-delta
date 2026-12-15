@@ -17,6 +17,8 @@ pub enum ApiError {
     NotFound,
     /// FastAPI request validation (`{"detail": [...]}`).
     Validation(Value),
+    /// Every inference permit stayed busy past `RIFT_ML_QUEUE_TIMEOUT_MS` → 503 `overloaded`.
+    Overloaded,
     /// Any exception without a registered handler (for example `AttributeError`).
     Internal(String),
 }
@@ -26,7 +28,7 @@ pub type ApiResult<T> = Result<T, ApiError>;
 impl ApiError {
     pub fn status(&self) -> u16 {
         match self {
-            ApiError::Untrained(_) | ApiError::DataUnavailable(_) => 503,
+            ApiError::Untrained(_) | ApiError::DataUnavailable(_) | ApiError::Overloaded => 503,
             ApiError::UnsupportedPatch(_) | ApiError::Invalid(_) | ApiError::Validation(_) => 422,
             ApiError::NotFound => 404,
             ApiError::Internal(_) => 500,
@@ -45,6 +47,7 @@ impl ApiError {
             }
             ApiError::Invalid(_) => json!({"code": "invalid_request"}),
             ApiError::NotFound => json!({"code": "match_not_found"}),
+            ApiError::Overloaded => json!({"ok": false, "error": {"code": "overloaded"}}),
             ApiError::Validation(detail) => json!({"detail": detail}),
             ApiError::Internal(_) => return None,
         })

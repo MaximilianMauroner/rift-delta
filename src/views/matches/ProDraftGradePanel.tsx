@@ -10,7 +10,7 @@ function shift(pp: number) { return (pp > 0 ? '+' : '') + pp.toFixed(1) + ' pp' 
 export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: DraftGame[] }) {
   const [blue, setBlue] = useState('')
   const [fearless, setFearless] = useState(false)
-  const [live, setLive] = useState<ReturnType<typeof readDraftGrade> | 'loading' | 'offline'>()
+  const [live, setLive] = useState<ReturnType<typeof readDraftGrade> | 'loading' | 'offline' | 'signin'>()
   const recorded = recordedDraft(game)
   const board = recorded ?? previewDraft(game, blue, series.filter(row => row.gameNumber < game.gameNumber), fearless)
   const grade = live && typeof live === 'object' ? live : recorded && readDraftGrade(recorded, game.draftGrade)
@@ -23,6 +23,10 @@ export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: 
         method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10000),
         body: JSON.stringify(draftRequest(game, board)),
       })
+      if (response.status === 401) {
+        setLive('signin')
+        return
+      }
       const result = response.ok && readDraftGrade(board, await response.json())
       setLive(result || 'offline')
     } catch { setLive('offline') }
@@ -40,7 +44,7 @@ export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: 
       </>}
       {board && game.patch ? <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" onClick={requestGrade} disabled={live === 'loading'}>Grade draft</Button>
-        <span role="status">{live === 'loading' ? 'Grading…' : live === 'offline' ? 'Live grade unavailable. Check draft coverage or retry.' : null}</span>
+        <span role="status">{live === 'loading' ? 'Grading…' : live === 'offline' ? 'Live grade unavailable. Check draft coverage or retry.' : live === 'signin' ? <>Live grading needs a signed-in session. <a className="underline" href="/login">Sign in</a></> : null}</span>
       </div> : (blue || !game.picks || !game.patch) && <p className="text-muted">Grading needs the patch, complete picks and a legal draft under the chosen restrictions.</p>}
       {grade && board && <>
         <p><Badge variant="preview">{live === grade ? 'Live estimate' : 'Published estimate'}</Badge> {grade.modelVersion ?? grade.confidenceTier ?? 'Model version unavailable'} · Same lineup assumptions before and after draft.

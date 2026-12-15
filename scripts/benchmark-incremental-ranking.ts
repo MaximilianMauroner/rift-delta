@@ -498,6 +498,10 @@ async function runBenchmarkParent() {
     appendedReconciliationStatus: repetitions.every((entry) => entry.appendedReconciliationStatus === 'exact') ? 'exact' : 'mixed',
     differingPaths: [...new Set(measurements.flatMap(({ output }) => Array.isArray(output.differingPaths) ? output.differingPaths : []))].sort(),
     differingIdentities: [...new Set(measurements.flatMap(({ output }) => Object.keys(output.differingIdentities ?? {})))].sort(),
+    // First differing value per path and repetition, so a parity failure can be diagnosed from the gate output alone.
+    differenceDetails: Object.fromEntries(measurements.flatMap(({ output }, index) => output.differenceDetails && typeof output.differenceDetails === 'object'
+      ? Object.entries(output.differenceDetails as Record<string, unknown>).map(([path, detail]) => [`repeat-${index + 1}:${path}`, detail])
+      : [])),
     rssSampling: {
       intervalMs: 10,
       sampleCount: measurements.reduce((sum, measurement) => sum + measurement.sampleCount, 0),
@@ -516,6 +520,9 @@ async function runBenchmarkParent() {
     pass,
   }
   process.stdout.write(`${JSON.stringify(result)}\n`)
+  if (!result.parity) {
+    process.stderr.write(`Incremental parity failed for ${result.differingPaths.length} path(s):\n${JSON.stringify(result.differenceDetails, null, 2)}\n`)
+  }
   if (process.argv.includes('--enforce-targets') && !pass) process.exitCode = 1
 }
 
@@ -1155,9 +1162,12 @@ function firstValueDifference(left: unknown, right: unknown, path = '$'): { path
   return undefined
 }
 
+// Compare the logical value before archive chunking, without the volatile metadata semantic identity excludes,
+// so a difference resolves to the field that changed rather than to an archive part digest.
 function semanticContent(value: unknown) {
+  const volatileArtifactKeys = new Set(['artifactMeta', 'generatedAt', 'modelVersion', 'modelConfigHash', 'schemaVersion'])
   return value && typeof value === 'object' && !Array.isArray(value)
-    ? prepareSemanticArtifact(value).semantic.content
+    ? Object.fromEntries(Object.entries(value).filter(([key]) => !volatileArtifactKeys.has(key)))
     : value
 }
 

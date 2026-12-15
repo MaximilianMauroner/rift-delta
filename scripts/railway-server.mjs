@@ -29,6 +29,7 @@ import {
 import { collectLeaguepediaTournamentFeed, createTournamentFeedService } from './leaguepedia-tournament-feed.ts'
 import { proxyNativeData } from './native-data-proxy.mjs'
 import { classifyInferenceRoute, createModelInferenceSupervisor } from './model-inference-supervisor.mjs'
+import { requestClientIp, requiresSession, sessionTokenFromCookie, trustedProxyHops } from './railway-request-guards.mjs'
 
 const port = Number(process.env.PORT ?? 4173)
 const host = process.env.HOST ?? '0.0.0.0'
@@ -41,6 +42,9 @@ const refreshMode = process.env.RANKING_REFRESH_MODE === 'shadow' ? 'shadow' : '
 const dataCacheControl = process.env.RANKING_DATA_CACHE_CONTROL ?? 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800, stale-if-error=604800'
 const dataManifestCacheControl = process.env.RANKING_DATA_MANIFEST_CACHE_CONTROL ?? 'public, max-age=0, s-maxage=300, stale-while-revalidate=3600, stale-if-error=86400'
 const htmlCacheControl = process.env.RANKING_HTML_CACHE_CONTROL ?? 'no-store'
+// Railway's edge appends one X-Forwarded-For entry. Set to 0 when the server is reached without a proxy.
+const proxyHops = trustedProxyHops(process.env.TRUSTED_PROXY_HOPS, 1)
+const serverDrainTimeoutMs = positiveIntegerOrDefault(process.env.SERVER_DRAIN_TIMEOUT_MS, 30_000)
 const presignedDeliveryThresholdBytes = positiveIntegerOrDefault(
   process.env.RANKING_PRESIGNED_DELIVERY_THRESHOLD_BYTES,
   65_536,
@@ -83,10 +87,9 @@ const server = createServer(async (request, response) => {
     if (await handleDpsRequest(request, response)) return
 
     const setup = url.pathname.startsWith('/api/champion-setup/')
-    if (setup || url.pathname.startsWith('/api/coach/')) {
-      const prefix = SESSION_COOKIE + '='
-      const token = request.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(prefix))
-      if (!await verifySessionToken(token?.slice(prefix.length))) {
+    // Checked before proxyInference so unauthenticated requests never wake the model child.
+    if (requiresSession(url.pathname)) {
+      if (!await verifySessionToken(sessionTokenFromCookie(request.headers.cookie, SESSION_COOKIE))) {
         sendJson(response, 401, { ok: false, error: { code: 'unauthorized', message: 'Coach sign-in required.' } })
         return
       }
@@ -186,23 +189,41 @@ async function handleShutdownSignal(signal) {
   shuttingDownServer = true
   if (modelSyncTimer) clearInterval(modelSyncTimer)
   console.log(`Railway server received ${signal}, shutting down`)
-  server.close()
+  // Stop accepting connections first; open responses keep running until they finish or the drain bound.
+  const serverClosed = closeServer(serverDrainTimeoutMs)
   try {
+    // Waits for in-flight inference before it stops the child, so those responses can still complete.
     await modelSupervisor.shutdown()
   } catch (error) {
     console.error(`Model supervisor shutdown failed: ${error instanceof Error ? error.message : String(error)}`)
   }
+  await serverClosed
   process.exit(0)
 }
 process.on('SIGTERM', () => { void handleShutdownSignal('SIGTERM') })
 process.on('SIGINT', () => { void handleShutdownSignal('SIGINT') })
 
-function requestClientIp(request) {
-  const forwarded = request.headers['x-forwarded-for']
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim()
-  }
-  return request.socket?.remoteAddress ?? 'unknown'
+function closeServer(timeoutMs) {
+  return new Promise((resolveClose) => {
+    const timer = setTimeout(() => {
+      console.warn(`Railway server drain exceeded ${timeoutMs}ms; closing remaining connections`)
+      clearInterval(reaper)
+      server.closeAllConnections()
+      resolveClose()
+    }, timeoutMs)
+    timer.unref()
+    // A keep-alive socket goes idle once its response ends. close() only drops sockets idle when it is
+    // called, so keep reaping until every open response has finished.
+    const reaper = setInterval(() => server.closeIdleConnections(), 100)
+    reaper.unref()
+    server.close((error) => {
+      clearTimeout(timer)
+      clearInterval(reaper)
+      if (error && error.code !== 'ERR_SERVER_NOT_RUNNING') console.error(`Railway server close failed: ${error.message}`)
+      resolveClose()
+    })
+    server.closeIdleConnections()
+  })
 }
 
 async function proxyInference(request, response, url) {
@@ -236,7 +257,7 @@ async function proxyInference(request, response, url) {
     method: request.method ?? 'GET',
     contentType: request.headers['content-type'] ?? 'application/json',
     bodyBuffer: request.method === 'POST' ? Buffer.concat(chunks) : undefined,
-    clientIp: requestClientIp(request),
+    clientIp: requestClientIp(request, { trustedHops: proxyHops }),
   })
   const headers = {
     'content-type': result.contentType ?? 'application/json; charset=utf-8',

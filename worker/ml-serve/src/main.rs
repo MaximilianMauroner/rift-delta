@@ -3,15 +3,20 @@
 //! Environment: `RIFT_MODELS`, `RIFT_LAKE`, `RIFT_DDRAGON`, `RIFT_KIT_CATALOG`, `ORT_DYLIB_PATH`,
 //! `HOST` (default `127.0.0.1`; `::` binds every IPv6 and, where the OS allows, IPv4 address),
 //! `PORT` (default `4175`, the `MODEL_INFERENCE_ORIGIN` default), `RIFT_ML_MAX_CONCURRENCY`
-//! (concurrent inference calls, default 4) and `RIFT_ML_ORT_THREADS` (ONNX Runtime intra-op
+//! (concurrent inference calls, default 4), `RIFT_ML_QUEUE_TIMEOUT_MS` (longest wait for a
+//! free inference slot before a 503 `overloaded`, default 5000), `RIFT_ML_DRAIN_TIMEOUT_MS`
+//! (shutdown drain deadline, default 10000) and `RIFT_ML_ORT_THREADS` (ONNX Runtime intra-op
 //! threads, clamped to 1–2, default 1).
 //!
-//! SIGINT and SIGTERM stop accepting connections and drain in-flight requests before exiting.
+//! SIGINT and SIGTERM stop accepting connections and drain in-flight requests for at most
+//! `RIFT_ML_DRAIN_TIMEOUT_MS`; past the deadline the process exits with an error instead of
+//! waiting on stuck requests.
 
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 use rift_ml_serve::app::{App, Config};
+use rift_ml_serve::http::{Drain, drain_timeout_from_env, serve_with_drain};
 
 fn main() -> Result<()> {
     let mut host = std::env::var("HOST")
@@ -48,7 +53,8 @@ fn main() -> Result<()> {
         .worker_threads(2)
         .enable_all()
         .build()?;
-    runtime.block_on(async move {
+    let drain_timeout = drain_timeout_from_env();
+    let drain = runtime.block_on(async move {
         let app = Arc::new(tokio::task::spawn_blocking(|| App::new(Config::from_env())).await?);
         let listener = tokio::net::TcpListener::bind((host.as_str(), port))
             .await
@@ -57,11 +63,24 @@ fn main() -> Result<()> {
             "rift-ml-serve: listening on http://{}",
             listener.local_addr()?
         );
-        axum::serve(listener, rift_ml_serve::http::router(app))
-            .with_graceful_shutdown(shutdown_signal())
-            .await?;
-        Ok(())
-    })
+        let router = rift_ml_serve::http::router(app);
+        anyhow::Ok(serve_with_drain(listener, router, shutdown_signal(), drain_timeout).await?)
+    })?;
+    // Dropping the runtime would wait indefinitely on blocking inference threads, including
+    // ones whose client disconnected mid-request, so every exit path bounds that wait.
+    match drain {
+        Drain::Clean => {
+            runtime.shutdown_timeout(drain_timeout);
+            Ok(())
+        }
+        Drain::DeadlineExceeded => {
+            runtime.shutdown_background();
+            bail!(
+                "drain deadline of {} ms passed with requests in flight",
+                drain_timeout.as_millis()
+            )
+        }
+    }
 }
 
 /// Resolve on SIGINT (Ctrl-C) or SIGTERM (container stop), whichever comes first.

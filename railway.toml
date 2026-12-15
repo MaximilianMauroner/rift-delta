@@ -1,3 +1,9 @@
+# worker/Dockerfile.web builds the native model sidecar (/opt/rift-ml/bin/rift-ml-serve) and the
+# pinned ONNX Runtime by default, and sets MODEL_INFERENCE_MODE=lazy, MODEL_INFERENCE_BINARY and
+# ORT_DYLIB_PATH, so no service variable or build arg is needed for lazy local inference.
+# Optional: set the service variable ML_RUNTIME_IMAGE to a prebuilt worker/Dockerfile.ml-runtime
+# image pinned by @sha256 digest to skip compiling it here. The image build fails if the
+# runtime is missing, so a deploy never ships without it.
 [build]
 builder = "DOCKERFILE"
 dockerfilePath = "worker/Dockerfile.web"

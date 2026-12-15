@@ -1,6 +1,7 @@
 //! HTTP layer: FastAPI's body parsing, error rendering and routing for `create_app`.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -10,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::app::App;
 use crate::error::{ApiError, ApiResult};
@@ -95,12 +96,22 @@ type Handler = fn(&App, &Value) -> ApiResult<Value>;
 /// Default for `RIFT_ML_MAX_CONCURRENCY`: inference calls running at once.
 pub const DEFAULT_CONCURRENCY: usize = 4;
 
+/// Default for `RIFT_ML_QUEUE_TIMEOUT_MS`: how long a request may wait for an inference permit
+/// before it is refused with 503 `overloaded`. Well under the supervisor's 15 s request timeout,
+/// so a burst sheds load instead of piling up requests that will time out anyway.
+pub const DEFAULT_QUEUE_TIMEOUT: Duration = Duration::from_millis(5_000);
+
+/// Default for `RIFT_ML_DRAIN_TIMEOUT_MS`: how long SIGINT/SIGTERM waits for in-flight requests.
+pub const DEFAULT_DRAIN_TIMEOUT: Duration = Duration::from_millis(10_000);
+
 /// Router state: the app plus a bound on concurrent blocking inference calls, so a burst
-/// queues instead of thrashing CPU and memory with unbounded blocking threads.
+/// queues briefly instead of thrashing CPU and memory with unbounded blocking threads.
 #[derive(Clone)]
 pub struct Shared {
     pub app: Arc<App>,
     pub permits: Arc<Semaphore>,
+    /// Longest wait for a permit before the request is refused as `overloaded`.
+    pub queue_timeout: Duration,
 }
 
 /// `RIFT_ML_MAX_CONCURRENCY`, clamped to at least one.
@@ -115,9 +126,85 @@ pub fn parse_concurrency(value: Option<&str>) -> usize {
         .max(1)
 }
 
+/// `RIFT_ML_QUEUE_TIMEOUT_MS`. `0` refuses any request that cannot start at once.
+pub fn queue_timeout_from_env() -> Duration {
+    parse_millis(
+        std::env::var("RIFT_ML_QUEUE_TIMEOUT_MS").ok().as_deref(),
+        DEFAULT_QUEUE_TIMEOUT,
+    )
+}
+
+/// `RIFT_ML_DRAIN_TIMEOUT_MS`. `0` exits as soon as the listener stops.
+pub fn drain_timeout_from_env() -> Duration {
+    parse_millis(
+        std::env::var("RIFT_ML_DRAIN_TIMEOUT_MS").ok().as_deref(),
+        DEFAULT_DRAIN_TIMEOUT,
+    )
+}
+
+/// Whole milliseconds, or `default` when unset or not a non-negative integer.
+pub fn parse_millis(value: Option<&str>, default: Duration) -> Duration {
+    value
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(Duration::from_millis)
+        .unwrap_or(default)
+}
+
+/// Wait at most `timeout` for an inference permit. A permit that is free now is always taken,
+/// even with a zero timeout.
+pub async fn acquire_permit(
+    permits: &Arc<Semaphore>,
+    timeout: Duration,
+) -> ApiResult<OwnedSemaphorePermit> {
+    match tokio::time::timeout(timeout, permits.clone().acquire_owned()).await {
+        Ok(Ok(permit)) => Ok(permit),
+        Ok(Err(_)) => Err(ApiError::Internal("inference limiter closed".into())),
+        Err(_) => Err(ApiError::Overloaded),
+    }
+}
+
+/// How a drained server stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drain {
+    /// Every in-flight request finished before the deadline.
+    Clean,
+    /// The drain deadline passed with requests still running; the caller should exit anyway.
+    DeadlineExceeded,
+}
+
+/// Serve `router` until `shutdown` resolves, then let in-flight requests finish for at most
+/// `drain_timeout`. Without the bound a stuck inference call would keep the process alive
+/// until the supervisor or container runtime kills it.
+pub async fn serve_with_drain(
+    listener: tokio::net::TcpListener,
+    router: Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    drain_timeout: Duration,
+) -> std::io::Result<Drain> {
+    let (signalled, on_signal) = tokio::sync::oneshot::channel::<()>();
+    let server = axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            shutdown.await;
+            let _ = signalled.send(());
+        })
+        .into_future();
+    let deadline = async move {
+        if on_signal.await.is_err() {
+            // The server finished without a shutdown signal; let it win the select.
+            std::future::pending::<()>().await;
+        }
+        tokio::time::sleep(drain_timeout).await;
+    };
+    tokio::select! {
+        result = server => result.map(|()| Drain::Clean),
+        () = deadline => Ok(Drain::DeadlineExceeded),
+    }
+}
+
 async fn dispatch(state: Shared, headers: HeaderMap, bytes: Bytes, handler: Handler) -> Response {
-    let Ok(_permit) = state.permits.clone().acquire_owned().await else {
-        return render(Err(ApiError::Internal("inference limiter closed".into())));
+    let _permit = match acquire_permit(&state.permits, state.queue_timeout).await {
+        Ok(permit) => permit,
+        Err(error) => return render(Err(error)),
     };
     let app = state.app;
     let result = tokio::task::spawn_blocking(move || {
@@ -187,14 +274,23 @@ async fn method_not_allowed() -> Response {
 }
 
 pub fn router(app: Arc<App>) -> Router {
-    router_with_limit(app, concurrency_from_env())
+    router_with_limits(app, concurrency_from_env(), queue_timeout_from_env())
 }
 
 pub fn router_with_limit(app: Arc<App>, limit: usize) -> Router {
-    let state = Shared {
+    router_with_limits(app, limit, DEFAULT_QUEUE_TIMEOUT)
+}
+
+pub fn router_with_limits(app: Arc<App>, limit: usize, queue_timeout: Duration) -> Router {
+    router_with_state(Shared {
         app,
         permits: Arc::new(Semaphore::new(limit.max(1))),
-    };
+        queue_timeout,
+    })
+}
+
+/// The router over caller-built state, so tests can hold permits themselves.
+pub fn router_with_state(state: Shared) -> Router {
     Router::new()
         .route(
             "/api/models/health",

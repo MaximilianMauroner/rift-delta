@@ -726,8 +726,15 @@ for (const { laterDays, demacia } of [
       assert.equal(alphaRating(actual), alphaRating(expected), 'published 2026 Alpha rating must include the completed December series')
       if (laterDays.length === 1) assert.equal(alphaRating(actual), 1921)
       await assertPublishedArtifactBytes(baseline, incremental, full, published)
-      for (const path of ['/data/scopes/season-2026.json', '/data/matches/pages/season-2026-2026000001.json',
-        ...(laterDays.length > 1 ? ['/data/history/team-series/2026__All__All.json'] : [])]) {
+      for (const path of ['/data/scopes/season-2026.json', '/data/matches/pages/season-2026-2026000001.json']) {
+        assert.ok(incremental.metrics.changedPaths.includes(path), `regenerated ${path}`)
+      }
+      // Every team history the late game changes must be regenerated, for one later day as for several.
+      // (With one later game, each 2026 series has a single point and stays omitted, so the all-time series changes.)
+      const changedHistories = await changedTeamSeriesPaths(baseline, full)
+      assert.ok(changedHistories.includes('/data/history/team-series/All__All__All.json'), changedHistories.join(', '))
+      if (laterDays.length > 1) assert.ok(changedHistories.includes('/data/history/team-series/2026__All__All.json'), changedHistories.join(', '))
+      for (const path of changedHistories) {
         assert.ok(incremental.metrics.changedPaths.includes(path), `regenerated ${path}`)
       }
       for (const path of ['/data/scopes/season-2024.json', '/data/history/team-series/2024__All__All.json',
@@ -739,6 +746,55 @@ for (const { laterDays, demacia } of [
     }
   })
 }
+
+test('a single-day checkpoint resume ranks rating-tied teams exactly like a full replay', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'incremental-tied-history-rank-'))
+  try {
+    // Zulu and Yankee play first, so a full replay meets them before Bravo and Alpha. A decoded checkpoint
+    // stores teams by name instead. Mirrored results keep Zulu and Bravo exactly tied, so only the tie-break
+    // decides which of them gets the better history rank.
+    const tieTeams: Record<string, TeamProfile> = Object.fromEntries(['Zulu', 'Yankee', 'Bravo', 'Alpha'].map((name) => [
+      name, { name, code: name.slice(0, 3).toUpperCase(), region: 'LCK', league: 'LCK' },
+    ]))
+    const pair = (id: string, date: string, hour: string, teamA: string, teamB: string) => match(id, date, 'Tie Cup', {
+      teamA, teamB, winner: teamA, datetimeUtc: `${date}T${hour}:00:00.000Z`,
+    })
+    const day = (date: string) => [pair(`${date}-zulu`, date, '10', 'Zulu', 'Yankee'), pair(`${date}-bravo`, date, '12', 'Bravo', 'Alpha')]
+    const source = (matches: MatchRecord[]) => ({ ...fixtureSource(structuredClone(matches)), teams: tieTeams, mergedTeams: tieTeams })
+    const baselineMatches = [...day('2025-03-01'), ...day('2025-03-02')]
+    const completeMatches = [...baselineMatches, ...day('2025-03-03')]
+
+    const baseline = await run(root, 'baseline', source(baselineMatches), { mode: 'gated', cause: 'daily-audit', enabled: true })
+    const incremental = await run(root, 'incremental', source(completeMatches), {
+      mode: 'gated', cause: 'pending-match', enabled: true, restored: restoreFrom(baseline),
+    })
+    const full = await run(root, 'full', source(completeMatches), { mode: 'gated', cause: 'daily-audit', enabled: false })
+    assert.equal(incremental.action, 'publish-incremental', incremental.metrics.fallbackReason)
+    assert.equal(incremental.metrics.classification, 'latest-append')
+    assert.equal(incremental.metrics.selectedBoundary, '2025-03-02')
+    assert.equal(incremental.metrics.replayedMatchCount, 2, 'only the appended day is replayed from the checkpoint')
+    if (incremental.action !== 'publish-incremental' || full.action !== 'publish-full' || baseline.action !== 'publish-full') {
+      throw new Error('baseline, incremental patch, and full publication required')
+    }
+
+    // The fixture really produces a tie on the appended day.
+    const history = JSON.parse(await readFile(join(full.build.publicDataDir, 'history/team-series/All__All__All.json'), 'utf8')) as {
+      series: Record<string, { team: string; points: [string, number, number][] }>
+    }
+    const lastPoint = (team: string) => Object.values(history.series).find((entry) => entry.team === team)!.points.at(-1)!
+    assert.equal(lastPoint('Zulu')[0], '2025-03-03')
+    assert.equal(lastPoint('Zulu')[1], lastPoint('Bravo')[1], 'Zulu and Bravo share a rating')
+    // Bravo is ranked after its own series, when it ties Zulu; the name tie-break, not first-seen order, decides.
+    assert.equal(lastPoint('Bravo')[2], 1)
+
+    const published = join(root, 'published')
+    await cp(baseline.build.publicDataDir, published, { recursive: true })
+    await materializePublicArtifactPatch(published, incremental.patch)
+    await assertPublishedArtifactBytes(baseline, incremental, full, published)
+  } finally {
+    if (process.env.KEEP_INCREMENTAL_TEST_TMP !== 'true') await rm(root, { recursive: true, force: true })
+  }
+})
 
 test('an April same-day insertion refreshes later scopes while retaining earlier checkpoints and movement', async () => {
   const root = await mkdtemp(join(tmpdir(), 'incremental-historical-insertion-'))
@@ -1259,6 +1315,23 @@ test('match-page contraction removes obsolete trailing page objects', async () =
     if (process.env.KEEP_INCREMENTAL_TEST_TMP !== 'true') await rm(root, { recursive: true, force: true })
   }
 })
+
+async function changedTeamSeriesPaths(
+  baseline: IncrementalRankingBuildResult,
+  full: Extract<IncrementalRankingBuildResult, { action: 'publish-full' }>,
+) {
+  if (baseline.action !== 'publish-full') throw new Error('full baseline required')
+  const changed: string[] = []
+  for (const write of full.build.publicPlan.writes) {
+    if (!/^history\/team-series\/.+__.+\.json$/.test(write.relativePath)) continue
+    const before = await readFile(join(baseline.build.publicDataDir, write.relativePath), 'utf8').catch(() => undefined)
+    const after = await readFile(join(full.build.publicDataDir, write.relativePath), 'utf8')
+    if (before === undefined || !prepareSemanticArtifact(JSON.parse(before)).canonicalBytes.equals(prepareSemanticArtifact(JSON.parse(after)).canonicalBytes)) {
+      changed.push(`/data/${write.relativePath}`)
+    }
+  }
+  return changed.sort()
+}
 
 async function assertPublishedArtifactBytes(
   baseline: IncrementalRankingBuildResult,

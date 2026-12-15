@@ -1,15 +1,19 @@
 # Standalone immutable ML runtime image for Option A lazy local inference.
-# Rebuilt only when worker/ml-serve or the pinned ONNX Runtime release changes,
-# then copied into worker/Dockerfile.web by immutable @sha256 digest via
+# worker/Dockerfile.web builds the same runtime by default (stage ml-runtime-local). Build this
+# image only to cache it: it is rebuilt when worker/ml-serve or the pinned ONNX Runtime release
+# changes, then copied into worker/Dockerfile.web by immutable @sha256 digest via
 # --build-arg ML_RUNTIME_IMAGE=<registry>/rift-ml-runtime@sha256:<digest>.
 #
-# Required build args:
-#   ORT_VERSION       ONNX Runtime Linux x64 release version (compatible with ort =2.0.0-rc.15, API >= 17)
-#   ORT_SHA256        Expected SHA-256 hex digest of onnxruntime-linux-x64-${ORT_VERSION}.tgz
-# Optional build args:
+# Build args (pins match worker/Dockerfile.web; keep them in sync):
+#   ORT_VERSION        ONNX Runtime release (compatible with ort =2.0.0-rc.15, API >= 17)
+#   ORT_SHA256_AMD64   SHA-256 of onnxruntime-linux-x64-${ORT_VERSION}.tgz
+#   ORT_SHA256_ARM64   SHA-256 of onnxruntime-linux-aarch64-${ORT_VERSION}.tgz
+#   ORT_SHA256         Optional override for the target architecture's digest
 #   ML_RUNTIME_VERSION Semantic version stamp written to /opt/rift-ml/runtime.json
 
 ARG ORT_VERSION=1.22.0
+ARG ORT_SHA256_AMD64=8344d55f93d5bc5021ce342db50f62079daf39aaafb5d311a451846228be49b3
+ARG ORT_SHA256_ARM64=bb76395092d150b52c7092dc6b8f2fe4d80f0f3bf0416d2f269193e347e24702
 ARG ORT_SHA256=
 ARG ML_RUNTIME_VERSION=1.0.0
 
@@ -19,18 +23,28 @@ COPY worker ./worker
 RUN cargo +1.98.0 build --manifest-path worker/Cargo.toml --release --locked --package rift-ml-serve --bin rift-ml-serve --jobs 2
 
 FROM debian:bookworm-slim AS ort-fetch
+ARG TARGETARCH
 ARG ORT_VERSION
+ARG ORT_SHA256_AMD64
+ARG ORT_SHA256_ARM64
 ARG ORT_SHA256
 RUN apt-get update && apt-get install --no-install-recommends -y ca-certificates curl && rm -rf /var/lib/apt/lists/*
-RUN test -n "${ORT_SHA256}" || (echo "ORT_SHA256 build-arg is required to verify ONNX Runtime download" >&2 && exit 1) \
-  && curl -fsSL "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz" -o /tmp/ort.tgz \
-  && echo "${ORT_SHA256}  /tmp/ort.tgz" | sha256sum -c - \
-  && mkdir -p /opt/rift-ml/lib /opt/rift-ml/notices \
-  && tar -xzf /tmp/ort.tgz -C /tmp \
-  && cp -a "/tmp/onnxruntime-linux-x64-${ORT_VERSION}"/lib/libonnxruntime.so* /opt/rift-ml/lib/ \
-  && cp -a "/tmp/onnxruntime-linux-x64-${ORT_VERSION}"/LICENSE /opt/rift-ml/notices/ONNXRUNTIME_LICENSE \
-  && cp -a "/tmp/onnxruntime-linux-x64-${ORT_VERSION}"/ThirdPartyNotices.txt /opt/rift-ml/notices/ONNXRUNTIME_THIRD_PARTY_NOTICES.txt \
-  && rm -rf /tmp/ort.tgz "/tmp/onnxruntime-linux-x64-${ORT_VERSION}"
+RUN set -eu; \
+  case "${TARGETARCH:-amd64}" in \
+    amd64) asset=x64; sha="${ORT_SHA256:-${ORT_SHA256_AMD64}}" ;; \
+    arm64) asset=aarch64; sha="${ORT_SHA256:-${ORT_SHA256_ARM64}}" ;; \
+    *) echo "unsupported TARGETARCH ${TARGETARCH} for ONNX Runtime" >&2; exit 1 ;; \
+  esac; \
+  test -n "${sha}" || { echo "ONNX Runtime SHA-256 pin is empty" >&2; exit 1; }; \
+  dir="onnxruntime-linux-${asset}-${ORT_VERSION}"; \
+  curl -fsSL --retry 3 "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/${dir}.tgz" -o /tmp/ort.tgz; \
+  echo "${sha}  /tmp/ort.tgz" | sha256sum -c -; \
+  mkdir -p /opt/rift-ml/lib /opt/rift-ml/notices; \
+  tar --no-same-owner -xzf /tmp/ort.tgz -C /tmp; \
+  cp -a "/tmp/${dir}"/lib/libonnxruntime.so* /opt/rift-ml/lib/; \
+  cp -a "/tmp/${dir}/LICENSE" /opt/rift-ml/notices/ONNXRUNTIME_LICENSE; \
+  cp -a "/tmp/${dir}/ThirdPartyNotices.txt" /opt/rift-ml/notices/ONNXRUNTIME_THIRD_PARTY_NOTICES.txt; \
+  rm -rf /tmp/ort.tgz "/tmp/${dir}"
 
 FROM node:24-bookworm-slim AS verify
 ARG ORT_VERSION
@@ -40,6 +54,9 @@ COPY --from=ort-fetch /opt/rift-ml/lib /opt/rift-ml/lib
 COPY --from=ort-fetch /opt/rift-ml/notices /opt/rift-ml/notices
 COPY worker/THIRD_PARTY_NOTICES.md /opt/rift-ml/notices/THIRD_PARTY_NOTICES.md
 RUN chmod 0755 /opt/rift-ml/bin/rift-ml-serve \
+  && test -x /opt/rift-ml/bin/rift-ml-serve \
+  && test -r /opt/rift-ml/lib/libonnxruntime.so \
+  && /opt/rift-ml/bin/rift-ml-serve --help > /dev/null \
   && ! ldd /opt/rift-ml/bin/rift-ml-serve | grep -q "not found" \
   && ! ldd /opt/rift-ml/lib/libonnxruntime.so | grep -q "not found" \
   && printf '{"runtimeVersion":"%s","ortVersion":"%s"}\n' "${ML_RUNTIME_VERSION}" "${ORT_VERSION}" > /opt/rift-ml/runtime.json \

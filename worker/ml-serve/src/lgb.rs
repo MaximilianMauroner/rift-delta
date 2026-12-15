@@ -67,6 +67,9 @@ impl Tree {
         }
     }
 
+    /// `Tree::CategoricalDecision` as of LightGBM 4.x: NaN always goes right, whatever the
+    /// node's missing type and even when category 0 is in the bitset, so NaN must not be
+    /// routed like category 0 (checked against `lightgbm==4.7.0`, see the tests).
     fn categorical(&self, fval: f64, n: usize) -> i32 {
         if fval.is_nan() {
             return self.right[n];
@@ -302,5 +305,27 @@ mod tests {
         assert!((b.raw(&[0.2, f64::NAN]) - 0.35).abs() < 1e-12);
         let p = b.predict(&[0.2, 1.0], false);
         assert!((p - 1.0 / (1.0 + (-0.15f64).exp())).abs() < 1e-12);
+    }
+
+    /// One categorical stump on feature 1 with category 0 in the bitset, for each missing type.
+    fn category_zero_stump(decision_type: i8) -> Booster {
+        Booster::parse(&format!(
+            "tree\nversion=v4\nmax_feature_idx=1\nobjective=regression\n\nTree=0\nnum_leaves=2\nnum_cat=1\nsplit_feature=1\nsplit_gain=1\nthreshold=0\ndecision_type={decision_type}\nleft_child=-1\nright_child=-2\nleaf_value=0.1 0.3\ncat_boundaries=0 1\ncat_threshold=1\nshrinkage=1\n\n\nend of trees\n"
+        ))
+        .unwrap()
+    }
+
+    /// Pinned against `lightgbm==4.7.0` `Booster(model_str=...).predict` on the same stumps:
+    /// `[[0, nan], [0, 0], [0, 1], [0, -1]] -> [0.3, 0.1, 0.3, 0.3]` for decision types 1
+    /// (None), 5 (Zero), 9 (NaN), 3 and 11 (default-left bit set).
+    #[test]
+    fn categorical_nan_goes_right_for_every_missing_type() {
+        for dt in [1, 3, 5, 9, 11] {
+            let b = category_zero_stump(dt);
+            assert_eq!(b.raw(&[0.0, f64::NAN]), 0.3, "decision_type={dt} NaN");
+            assert_eq!(b.raw(&[0.0, 0.0]), 0.1, "decision_type={dt} category 0");
+            assert_eq!(b.raw(&[0.0, 1.0]), 0.3, "decision_type={dt} category 1");
+            assert_eq!(b.raw(&[0.0, -1.0]), 0.3, "decision_type={dt} negative");
+        }
     }
 }

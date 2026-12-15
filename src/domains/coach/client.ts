@@ -16,7 +16,8 @@ export interface CoachResult<T> {
 }
 
 export interface CoachCapabilities {
-  defaultPatch: string
+  /** Null when capabilities are unknown; requests then omit the patch and the server picks its newest one. */
+  defaultPatch: string | null
   supportedPatches: string[]
   reviewEnabled: boolean
   release: string | null
@@ -24,7 +25,6 @@ export interface CoachCapabilities {
 }
 
 const DRAFT_ORDER = ['blue', 'red', 'red', 'blue', 'blue', 'red', 'red', 'blue', 'blue', 'red'] as const
-const DEFAULT_PATCH = '16.24'
 
 const RUNE_NAMES: Record<number, string> = {
   8005: 'Press the Attack', 8009: 'Presence of Mind', 8010: 'Conqueror', 8014: 'Coup de Grace',
@@ -100,7 +100,7 @@ function eligiblePool(board: DraftBoardState) {
   return members
 }
 
-export function toServerDraftRequest(board: DraftBoardState, defaultPatch = DEFAULT_PATCH) {
+export function toServerDraftRequest(board: DraftBoardState, defaultPatch?: string | null) {
   const blueSlots = board.side === 'Blue' ? board.pickOrder : [1, 2, 3, 4, 5]
   const redSlots = board.side === 'Red' ? board.pickOrder : [1, 2, 3, 4, 5]
   let bIdx = 0
@@ -115,9 +115,10 @@ export function toServerDraftRequest(board: DraftBoardState, defaultPatch = DEFA
     roleOverride: row.roleOverride ?? null,
     riotId: row.riotId ?? null,
   }))
+  const patch = board.patch ?? defaultPatch ?? undefined
   return {
     version: 1,
-    patch: board.patch ?? defaultPatch,
+    ...(patch ? { patch } : {}),
     ...(board.rank !== undefined ? { rank: board.rank } : {}),
     ...(board.asOfMs ? { asOfMs: board.asOfMs } : {}),
     ...(board.personalMatches ? { personalMatches: board.personalMatches } : {}),
@@ -172,7 +173,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function modelScope(model: Record<string, unknown>, patch: unknown, fallback: string) {
   const version = shortText(model.version, fallback)
   if (model.checkpoint === false) return version + ' · No fitted checkpoint'
-  const requested = shortText(patch, DEFAULT_PATCH)
+  const requested = shortText(patch, 'latest patch')
   const training = shortText(model.trainingPatch, '')
   if (!training) return version + ' · requested ' + requested
   return version + ' · trained on ' + training + (training === requested ? '' : ' · requested ' + requested)
@@ -575,22 +576,33 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
 
 export function coachClient(request: (url: string, init: RequestInit) => Promise<Response>) {
   let cachedCapabilities: CoachCapabilities | null = null
-  let resolvedDefaultPatch = DEFAULT_PATCH
+  let pendingCapabilities: Promise<CoachCapabilities> | null = null
 
-  async function capabilities(signal?: AbortSignal): Promise<CoachCapabilities> {
-    if (cachedCapabilities) return cachedCapabilities
+  function capabilities(signal?: AbortSignal): Promise<CoachCapabilities> {
+    if (cachedCapabilities) return Promise.resolve(cachedCapabilities)
     signal?.throwIfAborted()
+    // Concurrent callers share one lookup. Only a successful answer is cached, so a failed lookup is retried.
+    pendingCapabilities ??= loadCapabilities().finally(() => { pendingCapabilities = null })
+    const pending = pendingCapabilities
+    if (!signal) return pending
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(signal.reason)
+      signal.addEventListener('abort', onAbort, { once: true })
+      void pending.then(resolve).finally(() => signal.removeEventListener('abort', onAbort))
+    })
+  }
+
+  async function loadCapabilities(): Promise<CoachCapabilities> {
     const timeout = AbortSignal.timeout(2000)
-    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
     const fallback: CoachCapabilities = {
-      defaultPatch: DEFAULT_PATCH,
-      supportedPatches: [DEFAULT_PATCH],
+      defaultPatch: null,
+      supportedPatches: [],
       reviewEnabled: false,
       release: null,
       mode: null,
     }
     try {
-      const response = await request('/api/models/capabilities', { method: 'GET', signal: combined })
+      const response = await request('/api/models/capabilities', { method: 'GET', signal: timeout })
       if (!response.ok) return fallback
       const raw = await response.json()
       if (!isRecord(raw) || typeof raw.defaultPatch !== 'string' || !/^\d+\.\d+$/.test(raw.defaultPatch)) {
@@ -607,11 +619,8 @@ export function coachClient(request: (url: string, init: RequestInit) => Promise
         mode: typeof raw.mode === 'string' ? raw.mode : null,
       }
       cachedCapabilities = parsed
-      resolvedDefaultPatch = parsed.defaultPatch
       return parsed
-    } catch (error) {
-      signal?.throwIfAborted()
-      if (!(error instanceof TypeError) && !timeout.aborted) return fallback
+    } catch {
       return fallback
     }
   }
@@ -668,7 +677,9 @@ export function coachClient(request: (url: string, init: RequestInit) => Promise
     capabilities,
     async recommend(board: DraftBoardState, signal?: AbortSignal) {
       const body = draftBoardSchema.parse(board)
-      const wireBody = toServerDraftRequest(body, resolvedDefaultPatch)
+      // Resolve the served release's patch before the first request, so a patch rollover never pins an old one.
+      const { defaultPatch } = body.patch ? { defaultPatch: null } : await capabilities(signal)
+      const wireBody = toServerDraftRequest(body, defaultPatch)
       const result = await post(
         'draft/recommend',
         wireBody,
