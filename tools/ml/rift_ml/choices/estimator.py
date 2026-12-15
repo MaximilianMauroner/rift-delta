@@ -43,20 +43,21 @@ def design(x, train):
     )
 
 
-def logistic(x, y, offset=0.0, penalty=1.0):
-    """Newton fit with fixed offset and unpenalized intercept."""
+def logistic(x, y, offset=0.0, penalty=1.0, weight=None):
+    """Newton fit with fixed offset, optional case weights and unpenalized intercept."""
     reg = np.broadcast_to(penalty, x.shape[1]).astype(float).copy()
     reg[0] = 0
     beta = np.zeros(len(reg))
+    w = np.ones(len(y)) if weight is None else np.asarray(weight, float)
 
     def loss(b):
         logits = offset + x @ b
-        return np.sum(np.logaddexp(0, logits) - y * logits) + 0.5 * (reg * b) @ b
+        return np.sum(w * (np.logaddexp(0, logits) - y * logits)) + 0.5 * (reg * b) @ b
 
     for _ in range(80):
         p = expit(offset + x @ beta)
-        h = (x.T * (p * (1 - p))) @ x + np.diag(reg)
-        step = np.linalg.solve(h, x.T @ (y - p) - reg * beta)
+        h = (x.T * (w * p * (1 - p))) @ x + np.diag(reg)
+        step = np.linalg.solve(h, x.T @ (w * (y - p)) - reg * beta)
         if abs(step).max() < 1e-9:
             return beta, h, y - p
         initial = loss(beta)
@@ -78,10 +79,13 @@ class Effect:
     propensity: np.ndarray
 
 
-def estimate(x, treatment, win, matches, players, z0=0.0, k=5, seed=0):
+def estimate(x, treatment, win, matches, players, z0=0.0, k=5, seed=0, weight=None):
+    """Weighted overlap AIPW. Weights are fixed case weights such as patch decay;
+    the influence function is the derivative under multiplicative perturbation."""
     x, t, y = (np.asarray(v, float) for v in (x, treatment, win))
     if not np.isin([t, y], [0, 1]).all():
         raise ValueError("Expected binary treatment and outcome")
+    w = np.ones(len(y)) if weight is None else np.asarray(weight, float)
     folds = grouped_folds(matches, k, seed)
     offset = np.broadcast_to(z0, y.shape)
     e, m0, m1 = np.empty((3, len(y)))
@@ -95,15 +99,16 @@ def estimate(x, treatment, win, matches, players, z0=0.0, k=5, seed=0):
             base = np.zeros_like(y) if arm is None else offset
             if len(np.unique(label[idx])) < 2:
                 raise ValueError("Insufficient fold support")
-            beta, hessian, residual = logistic(z[idx], label[idx], base[idx])
+            beta, hessian, residual = logistic(z[idx], label[idx], base[idx], weight=w[idx])
             pred[test] = expit(base[test] + z[test] @ beta)
             fits.append((arm, idx, test, z, hessian, residual))
     e = e.clip(1e-6, 1 - 1e-6)
     h = e * (1 - e)
     w1, w0 = t * (1 - e), (1 - t) * e
     numerator = h * (m1 - m0) + w1 * (y - m1) - w0 * (y - m0)
-    delta = numerator.sum() / h.sum()
-    score = numerator - delta * h
+    mass = w @ h
+    delta = (w @ numerator) / mass
+    score = w * (numerator - delta * h)
     de = (1 - 2 * e) * (m1 - m0 - delta) - t * (y - m1) - (1 - t) * (y - m0)
     derivatives = {
         None: de * h * (e > 1e-6) * (e < 1 - 1e-6),
@@ -111,23 +116,24 @@ def estimate(x, treatment, win, matches, players, z0=0.0, k=5, seed=0):
         1: (1 - e) * (e - t) * m1 * (1 - m1),
     }
     for arm, idx, test, z, hessian, residual in fits:
-        gradient = z[test].T @ derivatives[arm][test]
-        score[idx] += residual * (z[idx] @ np.linalg.solve(hessian, gradient))
-    phi = (score - score.mean()) / h.sum()
+        gradient = z[test].T @ (w[test] * derivatives[arm][test])
+        score[idx] += w[idx] * residual * (z[idx] @ np.linalg.solve(hessian, gradient))
+    phi = (score - score.mean()) / mass
 
-    def moments(w):
-        mean = np.average(x, axis=0, weights=w)
-        return mean, np.average((x - mean) ** 2, axis=0, weights=w)
+    def moments(v):
+        mean = np.average(x, axis=0, weights=v)
+        return mean, np.average((x - mean) ** 2, axis=0, weights=v)
 
-    a, va = moments(w1)
-    b, vb = moments(w0)
+    a, va = moments(w * w1)
+    b, vb = moments(w * w0)
     imbalance = np.max(abs(a - b) / np.sqrt((va + vb) / 2 + 1e-16), initial=0.0)
+    share = np.average(t, weights=w)
     return Effect(
         float(delta),
         clustered_se(phi, matches, players),
-        min(effective_n(w, players) for w in (w1, w0)),
-        float(min(t.mean(), 1 - t.mean())),
-        float(4 * h.mean()),
+        min(effective_n(w * v, players) for v in (w1, w0)),
+        float(min(share, 1 - share)),
+        float(4 * np.average(h, weights=w)),
         float(imbalance),
         phi,
         e,
@@ -154,3 +160,39 @@ def shrink(value, variance, prior, prior_variance):
         return prior, 0.0
     weight = prior_variance / (prior_variance + variance)
     return prior + weight * (value - prior), weight * variance
+
+
+class PatchPool:
+    """Pool earlier adjacent patches with exponential decay, but only across
+    boundaries where neither the champion nor any compared item materially
+    changed. Pooling never looks forward in time."""
+
+    def __init__(self, changes, decay=0.5, max_lag=3):
+        self.changes = dict(changes or {})
+        order = sorted({p for pair in self.changes for p in pair}, key=_version)
+        self.order = {p: i for i, p in enumerate(order)}
+        self.decay, self.max_lag = float(decay), int(max_lag)
+
+    def weight(self, source, target, champion, items=()):
+        if source == target:
+            return 1.0
+        i, j = self.order.get(source), self.order.get(target)
+        if i is None or j is None or not 0 < j - i <= self.max_lag or self.decay <= 0:
+            return 0.0
+        names = list(self.order)
+        for a, b in zip(names[i:j], names[i + 1 : j + 1]):
+            change = self.changes[a, b]
+            if champion in change.champions or any(k in change.items for k in items):
+                return 0.0
+        return self.decay ** (j - i)
+
+    def sources(self, target):
+        j = self.order.get(target)
+        if j is None:
+            return []
+        names = list(self.order)
+        return names[max(0, j - self.max_lag) : j]
+
+
+def _version(patch):
+    return tuple(int(p) if p.isdigit() else 0 for p in str(patch).split("."))

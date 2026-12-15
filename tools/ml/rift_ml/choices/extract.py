@@ -4,7 +4,7 @@ from bisect import bisect_left
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
-from itertools import groupby
+from itertools import groupby, pairwise
 from math import log
 import os
 from pathlib import Path
@@ -48,6 +48,11 @@ class Decision:
     z0: float = 0.0
     skill: float = 0.0
     history: tuple["Decision", ...] = ()
+    # Gold lead of the most-fed enemy over its own lane opponent at decision time.
+    ahead_gold: int = 0
+    ahead_role: str = ""
+    # Exponential patch-decay weight for observations pooled from earlier patches.
+    weight: float = 1.0
 
     def controls(self):
         return (
@@ -269,6 +274,7 @@ def extract_match(m, frames, events, catalog, root, store, skills, series=()):
 
         j = max(opponents, key=advantage)
         ahead = champs[j] if advantage(j) > 0 else 0
+        fed = int(advantage(j)) if ahead else 0
         magic, physical, _ = composition(catalog, [ahead])
         damage = ("magic" if magic > physical else "physical") if ahead else "unknown"
         return replace(
@@ -277,6 +283,8 @@ def extract_match(m, frames, events, catalog, root, store, skills, series=()):
             action=action,
             slot=slot,
             ahead=ahead,
+            ahead_gold=fed,
+            ahead_role=roles[j] if ahead else "",
             damage=damage,
             z0=offset(i, ts),
             **state,
@@ -343,6 +351,114 @@ def extract_match(m, frames, events, catalog, root, store, skills, series=()):
                     if t < at <= t + 5000 and catalog.items[item].gold_total
                 ]
                 yield opportunity(i, t + 1, "shop", tuple(choices[:1]))
+
+
+def patch_key(patch):
+    return tuple(int(p) if p.isdigit() else 0 for p in str(patch).split("."))
+
+
+def _champion_signature(c):
+    spells = [
+        orjson.loads(
+            orjson.dumps(
+                {
+                f: s.get(f)
+                for f in (
+                    "cooldown",
+                    "cost",
+                    "range",
+                    "effect",
+                    "datavalues",
+                    "maxrank",
+                    "maxammo",
+                    "costType",
+                    "tooltip",
+                )
+            },
+                option=orjson.OPT_SORT_KEYS,
+            )
+        )
+        for s in c.get("spells", ())
+    ]
+    return orjson.dumps(
+        [c.get("stats"), c.get("partype"), spells, c.get("passive", {}).get("description")],
+        option=orjson.OPT_SORT_KEYS,
+    )
+
+
+def _item_signature(i):
+    return orjson.dumps(
+        [
+            i.get("stats"),
+            i.get("gold", {}).get("total"),
+            i.get("gold", {}).get("base"),
+            i.get("gold", {}).get("purchasable"),
+            sorted(i.get("from") or ()),
+            i.get("description"),
+            (i.get("maps") or {}).get("11"),
+        ],
+        option=orjson.OPT_SORT_KEYS,
+    )
+
+
+def patch_signatures(ddragon, patch):
+    """Material Data Dragon fields: champion stats and spell values, item stats,
+    costs, recipes and passive text. Lore, images and tips are ignored."""
+    root = resolve_ddragon_patch_dir(ddragon, patch)
+    champs = orjson.loads((root / "championFull.json").read_bytes())["data"]
+    items = orjson.loads((root / "item.json").read_bytes())["data"]
+    return (
+        {int(c["key"]): _champion_signature(c) for c in champs.values()},
+        {
+            int(k): (_item_signature(v), tuple(int(x) for x in v.get("from") or ()))
+            for k, v in items.items()
+            if k.isdigit()
+        },
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class PatchChange:
+    champions: frozenset
+    items: frozenset
+
+
+def diff_patches(old, new):
+    """Champions and items whose material fields differ. An item also changes
+    when any part of its recipe tree changes, because its cost and stats do."""
+    (c0, i0), (c1, i1) = old, new
+    champions = frozenset(c for c in c0.keys() | c1.keys() if c0.get(c) != c1.get(c))
+    direct = {
+        i for i in i0.keys() | i1.keys() if (i0.get(i) or (None,))[0] != (i1.get(i) or (None,))[0]
+    }
+    changed = set(direct)
+    tree = {i: v[1] for i, v in i1.items()}
+    grew = True
+    while grew:
+        grew = False
+        for item, parts in tree.items():
+            if item not in changed and any(p in changed for p in parts):
+                changed.add(item)
+                grew = True
+    return PatchChange(champions, frozenset(changed))
+
+
+def patch_changes(ddragon, patches):
+    """Adjacent-patch material changes for the sorted patch sequence."""
+    order = sorted(patches, key=patch_key)
+    signatures = {p: patch_signatures(ddragon, p) for p in order}
+    return {(a, b): diff_patches(signatures[a], signatures[b]) for a, b in pairwise(order)}
+
+
+class Kits(dict):
+    """Per-patch kit catalogs that also carry adjacent-patch Data Dragon diffs."""
+
+    def __init__(self, *args, changes=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.changes = changes
+
+    def __reduce__(self):
+        return (type(self), (dict(self),), {"changes": self.changes})
 
 
 NEEDED_EVENT_TYPES = pa.array(
@@ -470,6 +586,7 @@ def extract(lake, ddragon, oof_c2=None):
         stores[patch] = orjson.loads(
             (resolve_ddragon_patch_dir(ddragon, patch) / "item.json").read_bytes()
         )["data"]
+    kits = Kits(kits, changes=patch_changes(ddragon, kits))
 
     decisions = []
 

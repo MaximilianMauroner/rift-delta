@@ -15,10 +15,20 @@ from scipy.special import expit
 from threadpoolctl import threadpool_limits
 
 from .build_paths import BuildPathObservation, compare_paths, first_differing_slot
-from .estimator import estimate, shrink
+from .estimator import PatchPool, estimate, shrink
 from .extract import composition, extract
 from .runes import matchup_effect
-from .transfer import Entities, decision_controls, empirical_fit, features
+from .transfer import (
+    COMPOSITION_WIDTH,
+    INVERTED,
+    Entities,
+    champion_class,
+    empirical_fit,
+    features,
+    item_alignment,
+    nuisance_design,
+)
+from .validation import transfer_gates
 
 Z90 = 1.6448536269514722
 
@@ -157,6 +167,7 @@ def decision_point(row, options, kit):
         slot=row.slot,
         inventory=fork_bag,
         available_gold=fork_cash,
+        weight=row.weight,
     )
 
 
@@ -165,11 +176,7 @@ def common_support(rows, kit):
     if not rows or rows[0].kind not in ITEM_CHOICES:
         return rows
     # Actions below the transfer threshold cannot qualify even before filtering.
-    options = {
-        a
-        for a, group in by_action(rows).items()
-        if len({r.player for r in group}) >= 40
-    }
+    options = {a for a, group in by_action(rows).items() if players(group) >= 40}
     if len(options) < 2:
         return []
     return [
@@ -177,6 +184,14 @@ def common_support(rows, kit):
         for r in rows
         if r.action in options and (point := decision_point(r, options, kit))
     ]
+
+
+def players(rows):
+    """Distinct players, each counted at their largest patch-decay weight."""
+    best = {}
+    for r in rows:
+        best[r.player] = max(best.get(r.player, 0.0), r.weight)
+    return sum(best.values())
 
 
 def direct(rows, a, b, kit):
@@ -195,6 +210,7 @@ def direct(rows, a, b, kit):
             [r.match for r in pair],
             [r.player for r in pair],
             [r.z0 for r in pair],
+            **({"weight": [r.weight for r in pair]} if any(r.weight != 1 for r in pair) else {}),
         )
     except ValueError:
         return None
@@ -203,7 +219,8 @@ def direct(rows, a, b, kit):
 
 
 def covariance(z, h, residual, rows, width):
-    influence = np.linalg.solve(h, (z.T * residual)).T[:, 1 : 1 + width]
+    weight = np.array([r.weight for r in rows])
+    influence = np.linalg.solve(h, (z.T * (weight * residual))).T[:, 1 : 1 + width]
 
     def meat(keys):
         groups = defaultdict(lambda: np.zeros(influence.shape[1]))
@@ -217,7 +234,9 @@ def covariance(z, h, residual, rows, width):
     return m + p - meat((r.match, r.player) for r in rows)
 
 
-def transfer_fit(rows, entities, key, arrays):
+def transfer_fit(rows, entities, key, arrays, context=True):
+    """`context=False` fits the kit-only level of the hierarchy: the context
+    interactions are fixed at zero but keep their serving layout."""
     if (
         len({r.match for r in rows}) < 5
         or len({r.player for r in rows}) < 3
@@ -226,17 +245,25 @@ def transfer_fit(rows, entities, key, arrays):
         return None
     c = np.array([entities.champion(r.patch, r.champion) for r in rows])
     a = np.array([entities.action(r.patch, r.kind, r.action) for r in rows])
-    ctx = np.array([entities.context(r) for r in rows])
+    observed = np.array([entities.context(r) for r in rows], float)
+    ctx = observed if context else np.zeros_like(observed)
     mean = ctx.mean(axis=0)
     x = features(c, a, ctx - mean)
     cells = [str((r.champion, r.action)) for r in rows]
+    extra = {}
+    if any(r.weight != 1 for r in rows):
+        extra["weight"] = np.array([r.weight for r in rows])
+    if context and ctx.shape[1] > COMPOSITION_WIDTH:
+        # The fed-enemy state gets its own variance component.
+        extra["splits"] = (6, 42, 42 + 6 * COMPOSITION_WIDTH)
     try:
         beta, tau, z, h, errors, selected, _ = empirical_fit(
             x,
             np.array([r.win for r in rows]),
             np.array([r.z0 for r in rows]),
             cells,
-            controls=decision_controls(rows) if rows[0].ts else None,
+            controls=nuisance_design(rows, c, observed, bool(rows[0].ts)),
+            **extra,
         )
     except (ValueError, np.linalg.LinAlgError):
         return None
@@ -245,7 +272,7 @@ def transfer_fit(rows, entities, key, arrays):
     arrays[key] = beta.astype("f")
     arrays[key + "v"] = covariance(z, h, errors, rows, selected.sum()).astype("f")
     arrays[key + "i"] = np.flatnonzero(selected)
-    return {"key": key, "tau": tau, "mean": mean.tolist()}
+    return {"key": key, "tau": tau, "mean": mean.tolist(), "context": bool(context)}
 
 
 def rune_adjustments(rows, pairs, kit):
@@ -401,51 +428,137 @@ class ChoiceModel:
         ally=None,
         ahead=None,
         opponent=None,
+        ahead_gold=None,
+        ahead_role=None,
     ):
+        """Best supported option. `ahead`, `ahead_gold` and `ahead_role` describe
+        the most-fed enemy at the decision; all context arguments are optional."""
         key = f"{patch}/{role}/{kind}/{slot}"
         group = self.cells.get(key)
         if not group:
             return None
         if kind == "path":
             return group.get(str(champion))
+        evaluated = self._evaluate(
+            patch, champion, role, kind, slot, enemy, ally, ahead, opponent, ahead_gold, ahead_role
+        )
+        if evaluated is None:
+            return None
+        options, ref, stats, rows, context = evaluated
+        result = summary(options[ref], options[ref], 0, None, 0, 0, [], "Descriptive")
+        for row in rows:
+            if row["confidence"] != "Descriptive" and row["d"] * 100 > (result["deltaWRpp"] or 0):
+                result = summary(
+                    options[ref],
+                    row["option"],
+                    row["d"],
+                    row["se"],
+                    row["n"],
+                    row["transfer"],
+                    row["analogs"],
+                    row["confidence"],
+                )
+        changes = [k for k, v in context.items() if v is not None]
+        if changes:
+            original = self.recommend(patch, champion, role, kind, slot)
+            if original["modelBest"] != result["modelBest"]:
+                result["changedChoices"] = [
+                    {
+                        "previous": original["modelBest"],
+                        "current": result["modelBest"],
+                        "reason": "Adjusted for " + ", ".join(changes),
+                        "context": context,
+                    }
+                ]
+        return result | stats
+
+    def item_values(self, patch, champion, role, kind, slot=0, **context):
+        """Every supported option against the reference under the given enemy
+        state, for comparing how a purchase's value moves with who is fed."""
+        if kind == "path" or f"{patch}/{role}/{kind}/{slot}" not in self.cells:
+            return None
+        evaluated = self._evaluate(
+            patch,
+            champion,
+            role,
+            kind,
+            slot,
+            *(context.get(k) for k in ("enemy", "ally", "ahead", "opponent", "ahead_gold", "ahead_role")),
+        )
+        if evaluated is None:
+            return None
+        options, ref, _, rows, _ = evaluated
+        return [
+            {
+                "option": list(r["option"]),
+                "reference": list(options[ref]),
+                "deltaWRpp": 100 * r["d"],
+                "ci90pp": [100 * (r["d"] - Z90 * r["se"]), 100 * (r["d"] + Z90 * r["se"])],
+                "directN": r["n"],
+                "transferredN": r["transfer"],
+                "confidence": r["confidence"],
+            }
+            for r in rows
+        ]
+
+    def _evaluate(
+        self, patch, champion, role, kind, slot, enemy, ally, ahead, opponent, ahead_gold, ahead_role
+    ):
+        key = f"{patch}/{role}/{kind}/{slot}"
+        group = self.cells[key]
         info = self.cells[patch]
         if str(champion) not in info:
             return None
         local = group["cells"].get(str(champion))
         ref = local["ref"] if local else group["ref"]
         fit = group["models"].get(str(champion % 5))
+        gate = group.get("gate")
+        if gate is not None and not gate.get("passed"):
+            # Unvalidated transfer is neither served nor used as a prior.
+            fit = None
         options = group["options"]
         stats = {"popularity": (local or group)["popularity"]}
         context = {"enemy": enemy, "ally": ally, "ahead": ahead, "opponent": opponent}
-        changes = [k for k, v in context.items() if v is not None]
+        if ahead_gold is not None:
+            context["ahead_gold"] = ahead_gold
+        if ahead_role is not None:
+            context["ahead_role"] = ahead_role
         if fit and fit["support"][ref] < 40 and not (local and local["pairs"]):
             fit = None
         if not fit and not (local and local["pairs"]):
-            return (
-                summary(options[ref], options[ref], 0, None, 0, 0, [], "Descriptive")
-                | stats
-            )
+            return options, ref, stats, [], context
         if fit:
             mean = np.array(fit["mean"])
             ctx = mean.copy()
-            for j, ids in enumerate(context.values()):
+            for j, ids in enumerate((enemy, ally, ahead, opponent)):
                 if ids is not None:
                     ids = [ids] if j >= 2 else ids
                     ctx[3 * j : 3 * j + 3] = (
                         np.sum([info[str(i)][1] for i in ids], axis=0) if ids else 0
                     )
+            if len(mean) > COMPOSITION_WIDTH and ahead_gold is not None:
+                lead = max(float(ahead_gold), 0.0) / 1000 if ahead else 0.0
+                lane = ahead is not None and (ahead == opponent or ahead_role == role)
+                magic, physical, _ = info[str(ahead)][1] if ahead else (0, 0, 0)
+                ctx[COMPOSITION_WIDTH : COMPOSITION_WIDTH + 3] = (
+                    lead,
+                    lead * lane,
+                    lead * (magic - physical),
+                )
             c = np.array(info[str(champion)][0])
             actions = self.arrays[key]
             x = features(
-                np.broadcast_to(c, (len(actions), 6)),
+                np.broadcast_to(c, (len(actions), len(c))),
                 actions - actions[ref],
-                np.broadcast_to(ctx - mean, (len(actions), 12)),
+                np.broadcast_to(ctx - mean, (len(actions), len(mean))),
             )
             name = fit["key"]
             raw = np.einsum("ij,j->i", x, self.arrays[name])
             u = x[:, self.arrays[name + "i"]]
             var = np.einsum("ij,jk,ik->i", u, self.arrays[name + "v"], u)
-        result = summary(options[ref], options[ref], 0, None, 0, 0, [], "Descriptive")
+        kit_class = info[str(champion)][2] if len(info[str(champion)]) > 2 else ""
+        align = group.get("align")
+        rows = []
         for i, action in enumerate(options):
             if i == ref:
                 continue
@@ -473,38 +586,70 @@ class ChoiceModel:
                 continue
             se = float(np.sqrt(v))
             confidence = tier(d, se, n, share, overlap, imbalance, transfer)
-            if confidence != "Descriptive" and d * 100 > (result["deltaWRpp"] or 0):
-                if transfer:
-                    donors = group["donors"][i]
-                    distances = [
-                        (np.linalg.norm(c - np.array(info[k][0])), int(k))
-                        for k in donors
-                        if int(k) % 5 != champion % 5
-                    ]
-                    analogs = [k for _, k in sorted(distances)[:3]]
-                result = summary(
-                    options[ref], action, d, se, n, transfer, analogs, confidence
-                )
-        if changes:
-            original = self.recommend(patch, champion, role, kind, slot)
-            if original["modelBest"] != result["modelBest"]:
-                result["changedChoices"] = [
-                    {
-                        "previous": original["modelBest"],
-                        "current": result["modelBest"],
-                        "reason": "Adjusted for " + ", ".join(changes),
-                        "context": context,
-                    }
+            if (
+                confidence == "Transferred"
+                and align
+                and kit_class
+                and align[i] == INVERTED[kit_class]
+                and align[ref] != INVERTED[kit_class]
+            ):
+                # Never transfer an off-kit item onto a pure marksman or mage.
+                confidence = "Descriptive"
+            if confidence != "Descriptive" and transfer:
+                donors = group["donors"][i]
+                distances = [
+                    (np.linalg.norm(c - np.array(info[k][0])), int(k))
+                    for k in donors
+                    if int(k) % 5 != champion % 5
                 ]
-        return result | stats
+                analogs = [k for _, k in sorted(distances)[:3]]
+            rows.append(
+                {
+                    "option": action,
+                    "d": float(d),
+                    "se": se,
+                    "n": n,
+                    "transfer": transfer,
+                    "analogs": analogs,
+                    "confidence": confidence,
+                }
+            )
+        return options, ref, stats, rows, context
 
 
 _FIT_CONTEXT = None
 
+ITEM_KINDS = ("legendary", "boot", "component", "shop", "start")
 
-def _init_fit_worker(kits, embeddings):
+
+def _items(kind, action):
+    """Items whose patch changes break pooling for this decision kind."""
+    return tuple(action) if kind in ITEM_KINDS else ()
+
+
+def pooled_rows(own, earlier, pool, patch, kind):
+    """Current-patch rows plus decayed earlier-patch rows whose champion, own
+    option and the current-patch reference option are all unchanged since."""
+    if not earlier:
+        return list(own)
+    counts = Counter(r.action for r in own)
+    ref = counts.most_common(1)[0][0] if counts else ()
+    rows = list(own)
+    for r in earlier:
+        w = pool.weight(r.patch, patch, r.champion, _items(kind, r.action) + _items(kind, ref))
+        if w > 0:
+            rows.append(replace(r, weight=w))
+    return rows
+
+
+def _brief(gate):
+    keys = ("variant", "passed", "reasons", "evaluated", "gainVsZero", "gainVsOption")
+    return {k: gate[k] for k in keys if k in gate}
+
+
+def _init_fit_worker(kits, embeddings, pool=None, gates=True):
     global _FIT_CONTEXT
-    _FIT_CONTEXT = (Entities(kits, embeddings), kits)
+    _FIT_CONTEXT = (Entities(kits, embeddings), kits, pool, gates)
 
 
 def _path_rank_worker(item):
@@ -514,51 +659,84 @@ def _path_rank_worker(item):
 
 
 def _fit_group_worker(item):
-    key_tuple, group = item
-    entities, kits = _FIT_CONTEXT
+    key_tuple, own, earlier = item if len(item) == 3 else (*item, ())
+    entities, kits, pool, gates = _FIT_CONTEXT
+    pool = pool or PatchPool({})
     patch, role, kind, slot = key_tuple
     key = f"{patch}/{role}/{kind}/{slot}"
     kit = kits[patch]
+    group = pooled_rows(own, earlier, pool, patch, kind)
     local_arrays = {}
     with threadpool_limits(limits=1, user_api="blas"):
-        actions = by_action(group)
-        options = sorted(actions, key=lambda a: -len(actions[a]))
+        mass = defaultdict(float)
+        for r in group:
+            mass[r.action] += r.weight
+        current = Counter(r.action for r in own)
+        options = sorted(mass, key=lambda a: (-current[a], -mass[a]))
         local_arrays[key] = np.array([entities.action(patch, kind, a) for a in options], "f")
         models, local = {}, {}
-        eligible = defaultdict(lambda: defaultdict(set))
+        eligible = defaultdict(lambda: defaultdict(dict))
+        gate, context = None, True
+        if gates and len(mass) > 1:
+            # Validate the full hierarchy first; fall back to the kit level.
+            gate = transfer_gates(group, entities, kit)
+            if not gate["passed"] and gate.get("logLoss"):
+                fallback = transfer_gates(group, entities, kit, context=False)
+                if fallback["passed"]:
+                    fallback["rejected"] = _brief(gate)
+                    gate, context = fallback, False
+                else:
+                    gate["fallback"] = _brief(fallback)
         for fold in range(5):
             train = common_support([r for r in group if r.champion % 5 != fold], kit)
             if len({r.action for r in train}) < 2:
                 continue
-            if model := transfer_fit(train, entities, key + f"/{fold}", local_arrays):
-                buyers = defaultdict(Counter)
+            if model := transfer_fit(
+                train, entities, key + f"/{fold}", local_arrays, context
+            ):
+                buyers = defaultdict(lambda: defaultdict(float))
                 for r in train:
-                    buyers[r.action][r.player] += 1
-                    eligible[r.action][str(r.champion)].add(r.player)
+                    buyers[r.action][r.player] += r.weight
+                    who = eligible[r.action][str(r.champion)]
+                    who[r.player] = max(who.get(r.player, 0.0), r.weight)
                 model["support"] = [
                     sum(buyers[a].values()) ** 2
                     / max(1, sum(n * n for n in buyers[a].values()))
                     for a in options
                 ]
                 models[str(fold)] = model
-        donors = []
-        for a in options:
-            buyers = eligible[a]
-            donors.append({c: len(s) for c, s in buyers.items()})
+        donors = [
+            {c: sum(who.values()) for c, who in eligible[a].items()} for a in options
+        ]
+        if not models:
+            gate = None
         pairs = {}
+        own_by_champion = defaultdict(list)
+        for r in own:
+            own_by_champion[r.champion].append(r)
         for c, values in groupby(
             sorted(group, key=lambda r: r.champion), key=lambda r: r.champion
         ):
+            if c not in own_by_champion:
+                continue
             sample = list(values)
-            counts = Counter(r.action for r in sample)
+            counts = Counter(r.action for r in own_by_champion[c])
             ref = counts.most_common(1)[0][0]
             local[str(c)] = {
                 "ref": options.index(ref),
                 "pairs": {},
-                "popularity": counts[ref] / len(sample),
+                "popularity": counts[ref] / len(own_by_champion[c]),
             }
-            for a in counts:
-                if a != ref and (effect := direct(sample, a, ref, kit)):
+            for a in {r.action for r in sample}:
+                if a == ref:
+                    continue
+                items = _items(kind, a) + _items(kind, ref)
+                pair = [
+                    r
+                    for r in sample
+                    if r.patch == patch or pool.weight(r.patch, patch, c, items) > 0
+                ]
+                if effect := direct(pair, a, ref, kit):
                     pairs[c, a, ref] = effect
         adjustments = rune_adjustments(group, pairs, kit) if kind == "runes" else {}
         for (c, a, b), effect in pairs.items():
@@ -572,8 +750,16 @@ def _fit_group_worker(item):
             "cells": local,
             "models": models,
             "donors": donors,
-            "popularity": len(actions[options[0]]) / len(group),
+            "popularity": current[options[0]] / max(1, len(own)),
+            "pooled": {
+                "rows": len(group) - len(own),
+                "weight": float(sum(r.weight for r in group) - len(own)),
+            },
         }
+        if gate is not None:
+            cell_entry["gate"] = gate
+        if kind in ("legendary", "boot", "component", "shop"):
+            cell_entry["align"] = [item_alignment(kit, a) for a in options]
     return key, cell_entry, local_arrays
 
 
@@ -596,13 +782,22 @@ def _run_bounded(pool, fn, items, max_inflight):
 
 
 @threadpool_limits.wrap(limits=1, user_api="blas")
-def fit_choices(rows, kits, embeddings=None):
+def fit_choices(rows, kits, embeddings=None, *, changes=None, patch_decay=0.5, gates=True):
+    """`changes` defaults to the Data Dragon diffs carried by `extract` kits.
+    Without diffs, no patch is pooled."""
     global _FIT_CONTEXT
     entities = Entities(kits, embeddings)
+    if changes is None:
+        changes = getattr(kits, "changes", None)
+    pool = PatchPool(changes or {}, decay=patch_decay)
     cells, arrays = {}, {}
     for patch, kit in kits.items():
         cells[patch] = {
-            str(c): [entities.champion(patch, c).tolist(), composition(kit, [c])]
+            str(c): [
+                entities.champion(patch, c).tolist(),
+                composition(kit, [c]),
+                champion_class(kit, c),
+            ]
             for c in kit.champions
         }
     groups, builds = defaultdict(list), defaultdict(list)
@@ -611,18 +806,23 @@ def fit_choices(rows, kits, embeddings=None):
         if r.kind == "legendary":
             builds[r.patch, r.role, r.champion].append(r)
 
+    def donors(key):
+        patch, role, kind, slot = key
+        return [r for q in pool.sources(patch) for r in groups.get((q, role, kind, slot), ())]
+
     n_workers = min(6, os.cpu_count() or 1) if len(rows) > 50_000 else 1
     build_items = sorted(builds.items(), key=lambda kv: -len(kv[1]))
-    group_items = sorted(groups.items(), key=lambda kv: -len(kv[1]))
+    group_keys = sorted(groups, key=lambda k: -len(groups[k]))
+    group_items = ((k, groups[k], donors(k)) for k in group_keys)
     if n_workers > 1:
         with ProcessPoolExecutor(
             max_workers=n_workers,
             mp_context=multiprocessing.get_context("spawn"),
             initializer=_init_fit_worker,
-            initargs=(kits, embeddings),
-        ) as pool:
+            initargs=(kits, embeddings, pool, gates),
+        ) as pool_executor:
             for done, ((patch, role, c), paths) in enumerate(
-                _run_bounded(pool, _path_rank_worker, build_items, n_workers * 2), 1
+                _run_bounded(pool_executor, _path_rank_worker, build_items, n_workers * 2), 1
             ):
                 if paths:
                     cells.setdefault(f"{patch}/{role}/path/0", {})[str(c)] = paths
@@ -631,17 +831,17 @@ def fit_choices(rows, kits, embeddings=None):
             build_items.clear()
             builds.clear()
             for done, (key, cell_entry, local_arrays) in enumerate(
-                _run_bounded(pool, _fit_group_worker, group_items, n_workers), 1
+                _run_bounded(pool_executor, _fit_group_worker, group_items, n_workers), 1
             ):
                 cells[key] = cell_entry
                 arrays.update(local_arrays)
-                if done % 10 == 0 or done == len(group_items):
-                    print(f"[c3] fit_choices {done}/{len(group_items)} groups done", flush=True)
+                if done % 10 == 0 or done == len(group_keys):
+                    print(f"[c3] fit_choices {done}/{len(group_keys)} groups done", flush=True)
     else:
         for (patch, role, c), game in build_items:
             if paths := path_rank(game):
                 cells.setdefault(f"{patch}/{role}/path/0", {})[str(c)] = paths
-        _FIT_CONTEXT = (entities, kits)
+        _FIT_CONTEXT = (entities, kits, pool, gates)
         for item in group_items:
             key, cell_entry, local_arrays = _fit_group_worker(item)
             cells[key] = cell_entry
