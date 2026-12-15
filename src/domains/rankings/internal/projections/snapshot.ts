@@ -1088,6 +1088,10 @@ export function createStaticRankingData({
   } : transparentGprModelMetadata
   const style = pro?.styleMatchups
   const globalRankingScope: RankingScope = { ranking: globalRanking, teams }
+  const latestSeason = matches.reduce((latest, match) => {
+    const key = matchSeasonKey(match)
+    return key > latest ? key : latest
+  }, '')
   const seasonRankingCache = new Map<string, RankingScope>()
   const rankingScopeForFilter = (filter: SnapshotFilter): RankingScope => {
     if (filter.season === 'All') return globalRankingScope
@@ -1096,6 +1100,10 @@ export function createStaticRankingData({
     if (cached) return cached
 
     const checkpoint = checkpointForFilter(filter, checkpointByFilterKey)
+    if (!checkpoint && filter.season === latestSeason) {
+      seasonRankingCache.set(cacheKey, globalRankingScope)
+      return globalRankingScope
+    }
     const scopeMatches = checkpoint ? matchesThroughDate(matches, checkpoint.endDate) : matchesThroughSeason(matches, filter.season)
     if (scopeMatches.length === matches.length) {
       seasonRankingCache.set(cacheKey, globalRankingScope)
@@ -1209,11 +1217,19 @@ export function createStaticRankingData({
       contextStandings: dssContextStandings,
       useCheckpointBaseline: Boolean(checkpoint),
     })
-    const usesProModel = Boolean(pro && (snapshotScope === globalRankingScope || pro.history))
+    const isCurrentProScope = Boolean(pro && snapshotScope === globalRankingScope)
+    const scopeModelVersion = isCurrentProScope
+      ? model.version
+      : pro?.history
+        ? `${model.version}-checkpoint`
+        : transparentGprModelMetadata.version
+    const scopeModelConfigHash = isCurrentProScope || pro?.history
+      ? model.configHash
+      : transparentGprModelMetadata.configHash
     // A P1 movement needs two dated P1 snapshots. Replay history uses a different estimator.
     const rolling = pro && snapshotScope === globalRankingScope && !pro.history
       ? { standings: standingsWithDss, window: undefined }
-      : rollingMovementForScope({ filteredMatches, currentStandings: standingsWithDss, modelVersion: usesProModel ? model.version : undefined, modelConfigHash: usesProModel ? model.configHash : undefined })
+      : rollingMovementForScope({ filteredMatches, currentStandings: standingsWithDss, modelVersion: scopeModelVersion, modelConfigHash: scopeModelConfigHash })
     const snapshotLeagueHistory = leagueHistoryForFilter(snapshotScope.ranking.leagueHistory, filteredMatches, snapshotScope.teams, filter)
     const snapshotRegions = withDeservedStandingRegionComparison(
       deriveRegionStrength(snapshotLeagues, standingsWithDss),
@@ -1227,8 +1243,8 @@ export function createStaticRankingData({
     const snapshot: ComputedRankingSnapshot = {
       artifactKind: 'full-ranking-snapshot',
       filter,
-      modelVersion: usesProModel ? model.version : transparentGprModelMetadata.version,
-      modelConfigHash: usesProModel ? model.configHash : transparentGprModelMetadata.configHash,
+      modelVersion: scopeModelVersion,
+      modelConfigHash: scopeModelConfigHash,
       matchCount: filteredMatches.length,
       sourceBreakdown: sourceBreakdown(filteredMatches),
       ...(rolling.window ? { rollingWindow: rolling.window } : {}),
