@@ -84,6 +84,7 @@ COPY --from=web-build /app/public/data ./public/data
 COPY --from=web-build /app/scripts ./scripts
 COPY --from=web-build /app/src ./src
 COPY --from=web-build /app/package.json ./package.json
+RUN chmod -R a+rX /app/dist /app/public /app/scripts /app/src /app/package.json
 COPY --from=native-build /app/worker/target/release/platform-api /usr/local/bin/platform-api
 COPY worker/THIRD_PARTY_NOTICES.md /usr/local/share/platform-api/THIRD_PARTY_NOTICES.md
 # Root-owned whatever the source image did, so the runtime user cannot replace the runtime.

@@ -24,8 +24,10 @@
 !ops/**
 !public/
 !public/**
-!data/
-!data/raw/
+!data
+data/*
+!data/raw
+data/raw/*
 !data/raw/manifest.json
 worker/target/
 public/data/
