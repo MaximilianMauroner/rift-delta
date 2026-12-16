@@ -63,6 +63,7 @@ export function DraftRoute() {
   </CoachPage>
 }
 
+type RankingRow = DraftRecommendationResponse['ranking'][number]
 type AdviceProps = { data: DraftRecommendationResponse, board: DraftBoardState, patch: string }
 
 function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: number) => void, live: boolean }) {
@@ -131,13 +132,27 @@ function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: n
   </>
 }
 
+// Driver columns that are zero for every champion say nothing yet (an empty
+// board has no synergy or counter), so they are left out until they differ.
+const DRIVERS = [
+  { name: 'Synergy', value: (row: RankingRow) => row.synergy, unit: '' },
+  { name: 'Counter', value: (row: RankingRow) => row.counter, unit: '' },
+  { name: 'Damage mix', value: (row: RankingRow) => row.damageMix, unit: '' },
+  { name: 'Blind risk', value: (row: RankingRow) => row.blindCvarPp, unit: ' pp' },
+] as const
+
 function Ranking({ data, board, patch }: AdviceProps) {
+  const drivers = DRIVERS.filter(driver => data.ranking.some(row => Math.abs(driver.value(row)) >= 0.05))
+  const hidden = DRIVERS.filter(driver => !drivers.includes(driver)).map(driver => driver.name.toLowerCase())
   return <Panel className="coach-block"><details>
     <summary>Full pick ranking ({data.ranking.length})</summary>
-    <p className="text-xs text-muted">Fit score out of 100. Drivers show score contributions. Blind risk uses percentage points.</p>
+    <p className="text-xs text-muted">
+      Fit score out of 100. Drivers show score contributions. Blind risk uses percentage points.
+      {hidden.length ? ` ${hidden.join(' and ').replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion until picks are on the board.` : ''}
+    </p>
     <div className="overflow-auto">
       <table aria-label="Available champions ranked by fit">
-        <thead><tr>{['Rank', 'Champion', 'Fit', 'Synergy', 'Counter', 'Damage mix', 'Blind risk', 'Confidence', 'Games'].map(name =>
+        <thead><tr>{['Rank', 'Champion', 'Fit', ...drivers.map(driver => driver.name), 'Confidence', 'Games'].map(name =>
           <th key={name}>{name}</th>)}</tr></thead>
         <tbody>{data.ranking.map((row, i) => <tr key={row.championId}>
           <td>{i + 1}</td>
@@ -148,8 +163,9 @@ function Ranking({ data, board, patch }: AdviceProps) {
               {board.pool.some(p => p.championId === row.championId) && <Badge>Pool</Badge>}
             </span>
           </th>
-          <td>{row.score}</td><td>{signed(row.synergy)}</td><td>{signed(row.counter)}</td>
-          <td>{signed(row.damageMix)}</td><td>{signed(row.blindCvarPp)} pp</td><td>{row.confidence}</td><td>{row.games}</td>
+          <td className="tabular-nums">{row.score.toFixed(1)}</td>
+          {drivers.map(driver => <td className="tabular-nums" key={driver.name}>{signed(driver.value(row))}{driver.unit}</td>)}
+          <td>{row.confidence}</td><td className="tabular-nums">{row.games}</td>
         </tr>)}</tbody>
       </table>
     </div>

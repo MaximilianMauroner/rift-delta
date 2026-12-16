@@ -14,7 +14,7 @@ import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { SCOUTING_RULES, reportKey, scoutingField, scoutingMeasures, scoutingReport, type ScoutingIndex, type ScoutingPlayer } from '../../domains/scouting/report'
 import type { Role } from '../../domains/rankings/types'
-import { AppNavigation, LegalFooter, SkipLink } from '../AppShell'
+import { AppNavigation, LegalFooter, ModeHeader, PlayerViews, SkipLink } from '../AppShell'
 import { Facts } from './Facts'
 import { Consistency, TargetedBans } from './ScoutingEvidence'
 import { FormList } from './FormList'
@@ -115,9 +115,7 @@ function ScoutingDirectory({ index, scope, query, searchRef }: {
   }
   if (!data || !snapshot) return <LoadingState presentation="page" layout="board" label="Loading scouting board" />
   return <>
-    <header className="app-mode-header">
-      <h1>Scouting</h1>
-    </header>
+    <ModeHeader mode="scouting"><PlayerViews mode="scouting" scope={scope} /></ModeHeader>
     <PlayersView checkpointPlayers={snapshot.checkpointPlayers} searchRef={searchRef} state={playersState} manifest={data} filter={filter} scopeLabel={scopeLabel(effectiveScope)} addressQuery={query}
       standings={snapshot.standings} scouting={player => !filter.checkpoint && reports.has(reportKey(player)) ? scoutingHref(player) : undefined} />
   </>

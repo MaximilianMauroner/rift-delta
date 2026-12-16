@@ -6,7 +6,7 @@ import { compatibleMatchEvents } from '../domains/rankings/read'
 import type { PublicMatchHistorySeriesRef } from '../domains/rankings/types'
 import type { Role } from '../domains/champions/types'
 import { DataState } from '../components/ui'
-import { Button } from '../components/ui/button'
+import { Button, buttonVariants } from '../components/ui/button'
 import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { LoadingState, type PageLayout } from '../components/ui/loading'
@@ -80,6 +80,19 @@ export function LegalFooter() {
       <a className="inline-flex min-h-6 items-center hover:text-text hover:underline" href="/legal">Legal notice</a>
     </footer>
   )
+}
+
+const PLAYER_VIEWS = [['players', 'Players'], ['profiles', 'Style profiles'], ['scouting', 'Scouting']] as const
+
+/**
+ * Phones have no rail and their tab bar holds five pages, so the three player
+ * pages switch here, under their title. Wider screens use the rail.
+ */
+export function PlayerViews({ mode, scope }: { mode: Mode; scope: string }) {
+  return <nav aria-label="Player views" className="view-switch sm:hidden">
+    {PLAYER_VIEWS.map(([id, label]) => <a key={id} className={buttonVariants({ variant: 'tab', size: 'tab' })} href={scopedHref(id, scope)}
+      aria-current={mode === id ? 'page' : undefined} onPointerEnter={() => preloadView(id)} onFocus={() => preloadView(id)}>{label}</a>)}
+  </nav>
 }
 
 /** The page title. `children` are page-level view switches that sit on the title line. */
@@ -232,8 +245,6 @@ export function AppNavigation({
           </button>
         </>}
       </header>
-      {section === 'esports' && (mode === 'players' || mode === 'profiles' || mode === 'scouting') &&
-        <nav className="mobile-player-views" aria-label="Player views">{[pageLinks[1], ...pageLinks.slice(5)]}</nav>}
       {searchOpen && onSearch ? <div className="app-search-overlay">{searchControl}<Button variant="ghost" size="icon" aria-label="Close search" onClick={closeSearch}><X aria-hidden="true" /></Button></div> : null}
       {pages.length > 0 ? <nav className="app-tabbar" aria-label={pagesLabel}>{pageLinks.slice(0, 5)}</nav> : null}
     </>

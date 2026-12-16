@@ -8,7 +8,7 @@ import { useResource } from '../../browser/useResource'
 import { useGameStateProducts } from '../../browser/game-state/useGameStateProducts'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { DataState } from '../../components/ui'
-import { Button } from '../../components/ui/button'
+import { Button, buttonVariants } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
 import { Panel } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
@@ -91,7 +91,15 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
               </div>
             ) : state.status === 'missing' ? (
               <section className="scaling-page"><Panel>
-                <DataState icon={<Database size={26} aria-hidden="true" />} title="No game-state data is published" />
+                <DataState
+                  icon={<Database size={26} aria-hidden="true" />}
+                  title={methodology ? 'No model accuracy report yet' : 'No scaling data yet'}
+                  action={<a className={buttonVariants({ variant: 'outline' })} href={routeHref('champions')}>Open Champion stats</a>}
+                >
+                  {methodology
+                    ? 'The accuracy report comes from the game-state model, and no game-state dataset is published for this site yet. Champion stats and Draft work without it.'
+                    : 'Scaling shows how champions, gold and objectives change win chances over a game. It needs a published game-state dataset, and none is published yet. Champion stats and Draft work without it.'}
+                </DataState>
               </Panel></section>
             ) : state.status === 'error' ? (
               <section className="scaling-page"><Panel>

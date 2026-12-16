@@ -134,7 +134,7 @@ test('Railway server returns app shell only for known app routes', async () => {
     })
     assert.equal(missing.statusCode, 404)
     assert.equal(missing.headers['x-robots-tag'], 'noindex')
-    assert.match(missing.body, /<h1>Not found<\/h1>/)
+    assert.match(missing.body, /<h1>Page not found<\/h1>/)
     assert.doesNotMatch(missing.body, /app shell/)
 
     const missingAsset = await httpRequest(server.port, '/missing.js')

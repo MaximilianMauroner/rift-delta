@@ -29,7 +29,7 @@ import {
 import { cn } from '../../shared/utils'
 import { useCompareAddress } from '../../hooks/useCompareAddress'
 import { useHistoryDetail } from '../../hooks/useHistoryDetail'
-import { AppNavigation, ErrorScreen, LeagueFilter, ManifestRouteShell, ModeHeader, ScopedSnapshotState, SkipLink, TeamSearch } from '../AppShell'
+import { AppNavigation, ErrorScreen, LeagueFilter, ManifestRouteShell, ModeHeader, PlayerViews, ScopedSnapshotState, SkipLink, TeamSearch } from '../AppShell'
 import { MODE_TITLES, PAGE_LAYOUTS, type Mode } from '../shellConfig'
 import {
   REGION_COMPARE_ROWS,
@@ -466,7 +466,7 @@ export function RankingRoute() {
         tabIndex={-1}
         ref={mainRef}
       >
-        {!comparePage && mode !== 'rankings' ? <ModeHeader mode={mode}>{mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : null}</ModeHeader> : null}
+        {!comparePage && mode !== 'rankings' ? <ModeHeader mode={mode}>{mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={effectiveScope} /> : null}</ModeHeader> : null}
         {!comparePage && mode !== 'rankings' && (mode === 'matches' || mode === 'players' || mode === 'regions' ? <>
           <button type="button" className="mx-[var(--page-x)] my-1 flex min-h-9 items-center gap-2 text-sm text-muted lg:hidden"
             aria-expanded={scopeOpen} aria-controls="compact-scope" onClick={() => setScopeOpen(!scopeOpen)}>

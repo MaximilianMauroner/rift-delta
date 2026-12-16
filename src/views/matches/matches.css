@@ -179,18 +179,6 @@
   .sl-detail-context { display: none; }
 }
 
-/* Results / Upcoming switch on the title line. */
-.match-tabs {
-  display: inline-flex;
-  margin-left: auto;
-  padding: 2px;
-  gap: 2px;
-  border-radius: var(--r-md);
-  background: var(--raised);
-}
-.match-tabs > a { height: 2rem; padding-inline: 12px; }
-.app-mode-header:has(> .match-tabs) { align-items: center; }
-
 /* Large browser fonts on a phone leave under 19rem: the chance column goes
    (it is in the expanded series) and the event name takes its own line. */
 @container series-list (max-width: 19rem) {

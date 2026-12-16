@@ -1,4 +1,5 @@
 import { itemNames } from '../../domains/coach/catalog.ts'
+import { runeAsset, runeIdFromValue, shardAsset, shardIdFromValue, spellAsset } from '../../browser/branding/coachIcons'
 import { analogsSchema, personalizationSchema } from '../../domains/coach/types.ts'
 import { z } from 'zod'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
@@ -148,7 +149,8 @@ const bootIds = new Set([1001, 3006, 3009, 3020, 3047, 3111, 3117, 3158])
 
 function describe(page: z.infer<typeof pageSchema>, catalog?: Catalog) {
   function names(values?: (string | number)[], assets?: Record<number, Asset>, separator = ' + ') {
-    return values?.map(id => typeof id === 'string' ? id : assets?.[id]?.name ?? '#' + id).join(separator)
+    // Model pages send ids as numbers or as numeric strings; both resolve to the catalog name.
+    return values?.map(id => assets?.[Number(id)]?.name ?? (typeof id === 'string' ? id : '#' + id)).join(separator)
   }
   const boots = page.boots ?? page.items?.filter(id => bootIds.has(Number(id)))
   const core = page.items?.filter(id => !bootIds.has(Number(id)))
@@ -161,7 +163,25 @@ function describe(page: z.infer<typeof pageSchema>, catalog?: Catalog) {
   }
 }
 
+/**
+ * When the patch catalog is missing, the model's rune, shard and spell choices
+ * arrive as ids ("8437 + 8401"). The retained Data Dragon tables name them.
+ */
+const NAMERS: Partial<Record<Slot, (value: string) => { name: string }>> = { runes: runeOrShard, shards: shardAsset, spells: value => spellAsset(value) }
+function runeOrShard(value: string) {
+  return shardIdFromValue(value) !== null && runeIdFromValue(value) === null ? shardAsset(value) : runeAsset(value)
+}
+function readable(slot: Slot, option?: string) {
+  const namer = NAMERS[slot]
+  if (!option || !namer || !/\d/.test(option)) return option
+  return option.split(' + ').map(part => /^#?\d+$/.test(part.trim()) ? namer(part).name : part).join(' + ')
+}
+
 export function readRecommendations(raw: unknown, catalog?: Catalog): Recommendation[] {
+  return readRecommendationRows(raw, catalog).map(pick => ({ ...pick, option: readable(pick.slot, pick.option) ?? pick.option, mostPlayed: readable(pick.slot, pick.mostPlayed) }))
+}
+
+function readRecommendationRows(raw: unknown, catalog?: Catalog): Recommendation[] {
   const direct = responseSchema.safeParse(raw)
   if (direct.success) return direct.data.recommendations
   const result = evaluation.safeParse(raw)
