@@ -305,6 +305,7 @@ export function TeamDossier({
             standings={standings}
             historyState={historyState}
             seriesOnly={Boolean(tournament)}
+            currentRating={tournament ? undefined : score}
           />
           <a className="w-fit text-sm font-semibold text-focus underline-offset-2 hover:underline" href={matchesHref}>All {team.team} series in Matches</a>
         </section>

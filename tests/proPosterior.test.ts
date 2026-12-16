@@ -106,6 +106,19 @@ describe('proPosterior history and checkpoints', () => {
     expect(t1.history[1].rank).toBe(2)
   })
 
+  it('uses the per-game P1 update for match impact when the game is known', () => {
+    const first = makePoint('2026-11-14', 2100, 1)
+    const second = makePoint('2026-11-14', 2275, 1)
+    first.source = { ...first.source, gameId: 'G1' }
+    second.source = { ...second.source, gameId: 'G2' }
+    const standings = [makeStanding('Gen.G', [first, second]), makeStanding('T1', [makePoint('2026-11-14', 2080, 2)])]
+    const pro: ProPublication = { ...samplePro, gameHistory: { 'Gen.G': { G1: [1700, 1712], G2: [1712, 1706] } } }
+    const gen = posteriorStandings(standings, pro, '2026-12-15T21:00:00Z').find((s) => s.team === 'Gen.G')!
+    // Both games share a day, so the daily lookup alone would give both 1710 and hide the drop.
+    expect(gen.history.map((p) => p.rating)).toEqual([1712, 1706])
+    expect(gen.history.map((p) => p.delta)).toEqual([12, -6])
+  })
+
   it('projects historical checkpoint scopes using asOfDate', () => {
     const standings = [
       makeStanding('Gen.G', [makePoint('2026-03-01', 2100, 1)]),

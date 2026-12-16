@@ -61,6 +61,31 @@ def test_hidden_inputs_and_inactivity():
         ) == pytest.approx(1)
 
 
+def test_game_history_records_each_games_own_update(monkeypatch):
+    # The fixture has no full rows for the validation report; only the replay matters here.
+    monkeypatch.setattr(ss, "evaluate", lambda *args: {})
+    games = [
+        dict(
+            fixture(),
+            gameid=f"g{i}",
+            date="1970-01-02 00:00:00",
+            series_id="s",
+            creation_ms=ss.DAY + 10 * i,
+            end_ms=ss.DAY + 10 * i + 5,
+            golddiffat15=[None] * 12,
+            year=1970,
+        )
+        for i in range(2)
+    ]
+    model, _, _ = ss.replay(games)
+    for team, sign in (("Blue", 1), ("Red", -1)):
+        rows = model.game_history[team]
+        assert list(rows) == ["g0", "g1"]
+        assert all(sign * (after - before) > 0 for before, after in rows.values())
+    # The day's closing rating is the last game's post-game rating.
+    assert model.daily_history["Blue"]["1970-01-02"] == model.game_history["Blue"]["g1"][1]
+
+
 def test_no_overlapping_outcomes():
     g = fixture()
     first = dict(g, end_ms=10)

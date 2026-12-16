@@ -19,6 +19,8 @@ export type ProPublication = {
   teams: Record<string, ProPosterior>
   history?: Record<string, Record<string, number>>
   leagueHistory?: Record<string, Record<string, number>>
+  /** Per team and source game id: the rating just before and just after that game. */
+  gameHistory?: Record<string, Record<string, [number, number]>>
   meta: number[]
   edge: number
   quadrature: [number, number][]
@@ -48,14 +50,18 @@ function lookupDateRating(series: Record<string, number> | undefined, date: stri
 function projectHistoryPoints(
   history: TeamHistoryPoint[],
   series: Record<string, number> | undefined,
+  games: Record<string, [number, number]> | undefined,
   fallbackRating: number,
   uncertainty: number,
 ): TeamHistoryPoint[] {
   if (!series || history.length === 0) return history
   let previous = initialTeamRating
   return history.map((point) => {
-    const rating = lookupDateRating(series, point.date) ?? fallbackRating
-    const delta = Number((rating - previous).toFixed(2))
+    // Prefer this game's own P1 update. A daily lookup also folds in decay,
+    // roster changes, and the team's other games that day.
+    const game = point.source.gameId ? games?.[point.source.gameId] : undefined
+    const rating = game?.[1] ?? lookupDateRating(series, point.date) ?? fallbackRating
+    const delta = Number((game ? game[1] - game[0] : rating - previous).toFixed(2))
     previous = rating
     return {
       ...point,
@@ -133,7 +139,7 @@ export function posteriorStandings(
       : row.predictiveRating
     const uncertainty = row.predictiveUncertainty
     const history = pro.history
-      ? projectHistoryPoints(standing.history, series, rating, uncertainty)
+      ? projectHistoryPoints(standing.history, series, pro.gameHistory?.[standing.team], rating, uncertainty)
       : standing.history
     const priorPoint = history.length >= 2 ? history[history.length - 2] : undefined
     const previousRating = pro.history ? (priorPoint?.rating ?? initialTeamRating) : standing.previousRating
