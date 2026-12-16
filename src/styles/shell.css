@@ -316,6 +316,8 @@
   text-align: left;
   cursor: pointer;
 }
+/* Inside the player list (Scouting) the section already pads to the page edge. */
+.r8-players .filter-summary-toggle { margin-inline: 0; }
 .filter-summary-toggle:hover, .filter-summary-toggle[aria-expanded="true"] { background: var(--raised); }
 .filter-summary-action { color: var(--muted); font-weight: 400; }
 
