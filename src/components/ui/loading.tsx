@@ -106,7 +106,7 @@ function Rows({ count, height }: { count: number; height: string }) {
   return (
     <div className="flex flex-col gap-1.5">
       {Array.from({ length: count }, (_, index) => (
-        <div className={cn('flex items-center gap-3 rounded-lg bg-[color-mix(in_srgb,var(--raised)_32%,transparent)] px-4', height)} key={index}>
+        <div className={cn('flex items-center gap-3 rounded-lg bg-raised/32 px-4', height)} key={index}>
           <Skeleton className="size-7 shrink-0" />
           <span className="grid min-w-0 flex-1 gap-2"><Skeleton className="h-3 w-[min(220px,70%)]" /><Skeleton className="h-2.5 w-[min(140px,45%)]" /></span>
           <Skeleton className="h-3 w-16 shrink-0" />

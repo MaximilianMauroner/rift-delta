@@ -239,7 +239,7 @@ function IntervalBar({ rate }: { rate: Rate }) {
         <span className="absolute inset-x-0 top-1/2 border-t border-line" />
         <span className="absolute inset-y-0 left-1/2 border-l border-dashed border-line" />
         <span
-          className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-md bg-[color-mix(in_srgb,var(--muted)_40%,transparent)]"
+          className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-md bg-muted/40"
           style={{
             left: `${rate.interval.low * 100}%`,
             width: `${(rate.interval.high - rate.interval.low) * 100}%`,

@@ -15,6 +15,7 @@ import type { CompactPlayer } from '../../domains/rankings/types'
 import { formatNumber } from '../../shared/display'
 import { formatMetric } from './playerMetricFormat'
 import { playerLeague } from './playerData'
+import { BELOW_XL_QUERY } from '../../shared/breakpoints'
 
 export function PlayerRoleProfile({
   players,
@@ -36,7 +37,7 @@ export function PlayerRoleProfile({
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     heading.current?.focus({ preventScroll: true })
-    if (window.matchMedia('(max-width: 79.9375em)').matches) window.scrollTo({ top: 0, behavior: 'instant' })
+    if (window.matchMedia(BELOW_XL_QUERY).matches) window.scrollTo({ top: 0, behavior: 'instant' })
   }, [])
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {

@@ -78,7 +78,7 @@
   gap: 12px;
 }
 .setup-columns { grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr); gap: 20px; }
-.setup section, .setup-picks, .setup-overview, .setup-table, .setup-matchups section {
+.setup section, .setup-overview, .setup-table, .setup-matchups section {
   border-radius: var(--r-lg);
   background: var(--raised);
   padding: 12px;
@@ -130,7 +130,6 @@
 .setup-table td:first-child span { display: flex; align-items: center; gap: 6px; }
 .setup-matchups { margin-block: 12px; }
 .setup-matchups h2 { margin-bottom: 6px; }
-.setup-loading { min-height: 22.5rem; }
 @container setup (max-width: 61.25rem) {
   .setup-columns { grid-template-columns: minmax(0,1fr); }
   .setup-scope { float: none; display: flex; flex-wrap: wrap; margin-bottom: 8px; }
@@ -152,7 +151,7 @@
   .setup-roles small { font-size: var(--type-2xs); }
   .setup-recipe, .setup-inspect { overflow-wrap: anywhere; }
 }
-@media (max-width: 50em) {
+@media (max-width: 47.9375em) {
   .setup-matchups { grid-template-columns: minmax(0,1fr); gap: 0; }
 }
 
@@ -232,7 +231,7 @@
 .setup-opponent[data-verdict=loss] > span:last-child { color: var(--down); }
 .setup-opponent small { display: block; color: var(--muted); font-size: var(--type-caption); }
 .setup-thin button { display: inline-flex; color: var(--muted); font-size: var(--type-xs); }
-@media (max-width: 50em) {
+@media (max-width: 47.9375em) {
   .setup-matchups { gap: 8px; }
   .setup-opponent { font-size: var(--type-xs); }
   .setup-opponent small { font-size: var(--type-2xs); }

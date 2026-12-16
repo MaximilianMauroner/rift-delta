@@ -479,7 +479,7 @@ export function RankingRoute() {
         </> : scopeBar)}
         {mode === 'rankings' && snapshotState.status !== 'ready' && <ModeHeader mode={mode} />}
         {hasCompareTray ? (
-          <div ref={reserveTrayHeight} className={cn('compare-tray fixed inset-x-0 bottom-0 z-40 border-t border-line bg-[color-mix(in_srgb,var(--surface)_94%,var(--ground))] px-[var(--page-x)] py-2 max-sm:bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] max-sm:px-3', compareEntities.length === 0 && 'max-sm:hidden')}>
+          <div ref={reserveTrayHeight} className={cn('compare-tray fixed inset-x-0 bottom-0 z-40 border-t border-line bg-[var(--surface-sunk)] px-[var(--page-x)] py-2 max-sm:bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] max-sm:px-3', compareEntities.length === 0 && 'max-sm:hidden')}>
             <CompareDock
               subject={mode === 'regions' ? 'regions' : 'teams'}
               limit={COMPARE_LIMIT}

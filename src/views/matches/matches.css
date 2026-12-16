@@ -3,7 +3,7 @@
 }
 
 .matches-heading {
-  scroll-margin-top: calc(var(--app-nav-h) + 12px);
+  scroll-margin-top: 12px;
   font-size: var(--type-lg);
   font-weight: 700;
   line-height: 1.2;
@@ -25,13 +25,6 @@
 
 .matches-ledger {
   overflow: hidden;
-}
-
-.matches-archive-note {
-  grid-column: 1 / -1;
-  color: var(--muted);
-  font-size: var(--type-caption);
-  line-height: 1.5;
 }
 
 @media (max-width: 63.9375em) {

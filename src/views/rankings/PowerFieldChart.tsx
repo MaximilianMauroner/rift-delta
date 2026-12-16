@@ -7,6 +7,7 @@ import { formatNumber, formatRating, teamKey } from '../../shared/display'
 import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
 import { fieldAxis, swarmOffsets, tierZones } from './powerField'
+import { PHONE_QUERY } from '../../shared/breakpoints'
 
 const WIDE = { height: 148, top: 20, inset: 20, radius: 17 }
 const COMPACT = { height: 100, top: 0, inset: 18, radius: 15 }
@@ -39,7 +40,7 @@ export function PowerField({
     if (!plot) return
     const measure = () => {
       if (!plot.clientWidth) return
-      setPhone(window.matchMedia('(max-width: 39.9375em)').matches)
+      setPhone(window.matchMedia(PHONE_QUERY).matches)
       const style = getComputedStyle(plot)
       setWidth(plot.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
     }

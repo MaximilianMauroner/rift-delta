@@ -31,12 +31,12 @@
 .r8-player-profile-facts dt { color: var(--muted); font-size: var(--type-caption); }
 .r8-player-profile-facts dd { color: var(--text); font-size: var(--type-base); font-weight: 600; }
 .r8-players a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-.r8-players :is(button, a, summary):focus-visible { outline: var(--focus-outline); outline-offset: 3px; border-radius: var(--radius); }
+.r8-players :is(button, a, summary):focus-visible { outline: var(--focus-outline); outline-offset: 3px; border-radius: var(--r-md); }
 .r8-players .players-count { margin: 0; }
 @media (min-width: 80em) {
   .r8-player-profile-back { display: none; }
   .r8-players[data-profile-open="true"] .r8-player-layout { grid-template-columns: minmax(0, 1.35fr) minmax(21.25rem, 1fr); }
-  .r8-player-profile { position: sticky; top: calc(var(--bug-h) + 12px); max-height: calc(100dvh - var(--bug-h) - 1.5rem); overflow-y: auto; scrollbar-gutter: stable; }
+  .r8-player-profile { position: sticky; top: 12px; max-height: calc(100dvh - 1.5rem); overflow-y: auto; scrollbar-gutter: stable; }
 }
 @media (max-width: 79.9375em) {
   .r8-player-profile-close { display: none; }
@@ -150,7 +150,7 @@
 .leader-ranking span:nth-child(n+3) { text-align: right; }
 .leader-ranking small { display: block; }
 .r8-players[data-profile-open=true] .r8-player-layout[data-expanded=true] { grid-template-columns: 1fr; }
-@media (max-width: 33.75em) {
+@media (max-width: 39.9375em) {
   .leader-ranking button, .leader-columns { grid-template-columns: 1.5rem minmax(0,1.3fr) repeat(3,minmax(0,1fr)); gap: 4px; padding: 8px 2px; font-size: var(--type-xs); }
   .leader-ranking small, .leader-columns { font-size: var(--type-2xs); }
 }
@@ -223,7 +223,7 @@
 
 /* Large browser fonts on a phone: search and league each take the full line,
    so neither is cut to a few letters. */
-@media (max-width: 22.5em) {
+@media (max-width: 23.9375em) {
   .r8-player-filters { grid-template-columns: minmax(0, 1fr); }
   .r8-player-filters select { width: 100%; max-width: none; }
 }

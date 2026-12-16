@@ -10,6 +10,7 @@ import { Input } from '../components/ui/input'
 import { ROLE_LABELS } from '../domains/champions/published'
 import type { Role } from '../domains/champions/types'
 import type { Mode } from './shellConfig'
+import { LG_UP_QUERY } from '../shared/breakpoints'
 
 export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
   const [query, setQuery] = useState('')
@@ -33,7 +34,7 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
       event.preventDefault()
-      if (!window.matchMedia('(min-width: 64em)').matches) setNarrowOpen(true)
+      if (!window.matchMedia(LG_UP_QUERY).matches) setNarrowOpen(true)
       else inputRef.current?.focus()
     }
     window.addEventListener('keydown', onKeyDown)
@@ -44,7 +45,7 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
     setQuery('')
     setNarrowOpen(false)
     if (restoreFocus) {
-      if (!window.matchMedia('(min-width: 64em)').matches) triggerRef.current?.focus()
+      if (!window.matchMedia(LG_UP_QUERY).matches) triggerRef.current?.focus()
       else inputRef.current?.focus()
     }
   }

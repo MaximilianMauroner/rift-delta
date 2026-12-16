@@ -7,30 +7,49 @@
   src: url('@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2') format('woff2-variations');
 }
 
-/* Matchday tokens.
+/* Design tokens. This file is the only place a colour, radius or breakpoint
+   value is written down; `pnpm lint` rejects raw colours anywhere else.
 
    Colour roles:
-   - ground, surface, raised, line: the stage and its plates.
+   - rail, ground, surface, raised, active, line: the stage and its plates.
+     Coach (blue) is the default theme, so boot, login, legal and route-failure
+     screens match the app; Pro (purple) swaps the stage below.
    - own / other: the row's own side of a result and the other side. Blue never
      means map side. A fill appears only where the interval supports it.
-   - Focus and selection follow the workspace accent.
-   - up / down are the text tones of own / other, bright enough for small type. */
+   - Focus, selection and the chart curve follow the workspace accent.
+   - up / down: better and worse. Green and pink, so they never read as a side,
+     a league or the Coach accent.
+
+   Breakpoints (Tailwind --breakpoint-* in index.css uses the same numbers):
+     xs 24em · sm 40em · md 48em · lg 64em · xl 80em · 2xl 100em
+   @media uses em: `(min-width: 40em)` for sm and up, `(max-width: 39.9375em)`
+   below sm (the phone layout, ≡ Tailwind `max-sm`). Container queries keep
+   their own content-fitted rem widths. */
 :root {
   color-scheme: dark;
 
-  --ground: #060B18;
-  --surface: #0F1830;
-  --raised: #19254B;
-  --line: #27376A;
+  --coach-rail: #091325;
+  --pro-rail: #20162E;
+  --rail: var(--coach-rail);
+  --ground: var(--rail);
+  /* The sunken track behind the Pro / Coach switch. */
+  --rail-well: color-mix(in srgb, var(--rail), black 20%);
+  --surface: #101C35;
+  --raised: #192B4D;
+  --active: #234683;
+  --line: #30496F;
   --text: #F4F7FD;
-  --muted: #A8B5D4;
+  --muted: #B3C5E1;
   --own: #3D85FF;
   --other: #FF4D5E;
   --own-ink: #04122E;
   --other-ink: #2C0409;
-  --focus: #8dbeff;
+  --focus: #8DBEFF;
   --focus-outline: 1px solid var(--focus);
-  --up: #7FB0FF;
+  /* Chart series: the first follows the workspace accent, the second is gold. */
+  --curve: var(--focus);
+  --second: #FFDA78;
+  --up: #7EE28F;
   --down: #FF8791;
   --live: var(--text);
   --warn: var(--text);
@@ -51,11 +70,60 @@
   /* Tints of the roles above. They keep the meaning of their role. */
   --focus-wash: color-mix(in srgb, var(--focus) 12%, transparent);
   --focus-box: inset 0 0 0 1px var(--focus);
-  --up-wash: color-mix(in srgb, var(--own) 26%, transparent);
+  --up-wash: color-mix(in srgb, var(--up) 22%, transparent);
   --down-wash: color-mix(in srgb, var(--other) 24%, transparent);
+  /* Edges and faint fills for a card that went up or down. */
+  --up-edge: color-mix(in srgb, var(--up) 45%, var(--line));
+  --down-edge: color-mix(in srgb, var(--down) 45%, var(--line));
+  --up-tint: color-mix(in srgb, var(--up) 6%, var(--surface));
+  --down-tint: color-mix(in srgb, var(--down) 6%, var(--surface));
+  --up-plate: color-mix(in srgb, var(--up) 16%, var(--raised));
+  /* A neutral card lifted off the surface (bracket champion card). */
+  --lit-edge: color-mix(in srgb, var(--text), var(--line) 50%);
+  --lit-plate: color-mix(in srgb, var(--text) 9%, var(--surface));
+  /* A sticky bar a shade under the surface. */
+  --surface-sunk: color-mix(in srgb, var(--surface) 94%, var(--ground));
+
+  /* Chart series for SVG and canvas. JS passes these as var() strings. */
+  --series-1: var(--text);
+  --series-2: #8C97B3;
+
+  /* Ranking board (Pro). The board draws on the purple stage. */
+  --board-hover: #433159;
+  --board-hover-edge: #805F99;
+  --board-wave: #C499F8;
+  --rank-ink: #C099E4;
+  --podium-ink: #E0BFFF;
+  --mark-plate: #191524;
+  --board-halo: #261732;
+  --power-plate: #342345C9;
+  --power-ink: #FFF0FF;
+
+  /* Scaling workspace (Coach). */
+  --scale-board: #10213E;
+  --scale-row: #172846;
+  --scale-row-on: #193965;
+  --scale-caption: #172E52;
+  --scale-edge: #5889CC;
+  --scale-switch: #405478;
+  --scale-switch-on: #3975CC;
+  --scale-grid: #B1CEFF24;
+  --scale-midline: #DCEAFFAA;
+  --scale-cursor: #BFD7FF80;
+  --scale-tag: #D6E8FF;
+  --scale-ink: #D8EAFF;
+
+  /* Rune trees use their in-game colours. */
+  --rune-precision: #C8AA6E;
+  --rune-domination: #D44242;
+  --rune-sorcery: #8B8DF8;
+  --rune-resolve: #59C173;
+  --rune-inspiration: #49AAB9;
+  --rune-shards: #94A3B8;
 
   /* Overlays only: sheets, popovers and their backdrop. */
   --overlay-shadow: 0 16px 48px rgb(0 0 0 / 0.6);
+  --lift-shadow: 0 12px 40px rgb(0 0 0 / 35%);
   --scrim: rgb(3 6 14 / 0.76);
 
   /* Type: Archivo on its width axis. Text runs at 98%, labels condensed,
@@ -85,13 +153,6 @@
   --cap-stretch: 74%;
   --num-stretch: 90%;
 
-  --active: #234683;
-  --radius: 0px;
-  --panel-radius: 0px;
-
-  /* Height of the sticky scorebug. Views offset sticky heads by it. */
-  --bug-h: 48px;
-  --app-nav-h: var(--bug-h);
   /* Bottom tab bar on phones and the fixed compare tray. Main content pads
      by these so the last rows are never hidden behind them. */
   --tabbar-h: 56px;
@@ -116,7 +177,17 @@
   accent-color: var(--text);
 }
 
-:root:has(.site-rail[data-section="esports"]) { --focus: #dcbbff; }
+/* Pro theme: the purple stage. The rail marks the section, so the theme
+   follows it without script. */
+:root:has(.site-rail[data-section="esports"]) {
+  --rail: var(--pro-rail);
+  --surface: var(--rail);
+  --raised: #352747;
+  --active: #53417E;
+  --line: #4A365F;
+  --muted: #CAB9DB;
+  --focus: #DCBBFF;
+}
 
 ::selection {
   background: var(--focus);
@@ -140,26 +211,6 @@ body {
   margin: 0;
   font-size: var(--type-sm);
   background: var(--ground);
-}
-
-.dps-surface {
-  --bg: var(--ground);
-  --header: var(--surface);
-  --widget: var(--surface);
-  --inset: var(--raised);
-  --border: var(--line);
-  --t1: var(--text);
-  --t2: var(--text);
-  --t3: var(--muted);
-  --acc: var(--text);
-  --acc-ink: var(--ground);
-  --acc-ring: var(--focus);
-  --acc-wash: var(--raised);
-  --ice: var(--muted);
-  --gold: var(--muted);
-  --dn: var(--down);
-  --danger: var(--down);
-  --font: var(--sans);
 }
 
 /* Element defaults live in the base layer. Unlayered element rules beat every
@@ -213,7 +264,7 @@ body {
   }
 }
 
-@media (max-width: 40em), (pointer: coarse) {
+@media (max-width: 39.9375em), (pointer: coarse) {
   :root {
     --control-h: 2.75rem;
   }
@@ -228,7 +279,7 @@ body {
   }
 }
 
-@media (max-width: 56.25em), (pointer: coarse) {
+@media (max-width: 63.9375em), (pointer: coarse) {
   button,
   [role="button"],
   [data-slot="button"],
@@ -305,29 +356,6 @@ body {
   white-space: normal;
 }
 
-@media (max-width: 39.9375em) {
-  :is(.team-detail-sheet, .compare-sheet)[data-side="right"] { width: 100%; max-width: 100%; }
-}
-
-@media (max-width: 39.9375em) {
-  .stat-ribbon-compact { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(3, auto); }
-  .stat-ribbon-compact > div { grid-row: span 3; grid-template-rows: subgrid; padding: 12px; }
-  .stat-ribbon-compact > div > span { display: block; line-height: 1rem; }
-  .stat-ribbon-compact > div > span > svg { display: inline; margin-right: 4px; vertical-align: text-bottom; }
-  .stat-ribbon-compact > div > b,
-  .stat-ribbon-compact > div > small { overflow: visible; white-space: normal; }
-  .stat-ribbon-compact > div > small { line-height: 1rem; }
-  .regions-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(3, auto) auto; }
-  .regions-summary > div { grid-row: 1 / 4; grid-template-rows: subgrid; gap: 4px; padding: 12px; }
-  .regions-summary > div > span { display: block; font-size: var(--type-sm); line-height: 1.4; }
-  .regions-summary > div > span > svg { display: inline; margin-right: 4px; vertical-align: text-bottom; }
-  .regions-summary > div > b,
-  .regions-summary > div > small { overflow: visible; white-space: normal; }
-  .regions-summary > div > small { font-size: var(--type-sm); line-height: 1.4; }
-  .regions-summary > div:nth-child(2) { grid-column: 1 / -1; grid-row: 4; grid-template-columns: auto auto 1fr; grid-template-rows: none; align-items: center; gap: 12px; }
-  .regions-summary > div:nth-child(2) > small { text-align: right; }
-}
-
 .league-label {
   display: inline-flex;
   align-items: center;
@@ -344,7 +372,7 @@ body {
   border-radius: 50%;
   background: var(--league-color, var(--league-other));
 }
-.tier-chip, .tier-badge {
+.tier-chip {
   border: 0;
   background: var(--tier-color);
   color: var(--ground);
@@ -393,8 +421,8 @@ body {
   line-height: 1.15;
   text-transform: none;
 }
-.page-subtitle { margin-top: 4px; color: var(--muted); font-size: var(--type-xs); font-weight: 600; line-height: 1.4; }
 @media (max-width: 39.9375em) {
+  .compare-sheet[data-side="right"] { width: 100%; max-width: 100%; }
   .app-main h1:not(:where(.sr-only, #sc-player-name, .compact-title)), .page-title { font-size: var(--type-xl); }
 }
 

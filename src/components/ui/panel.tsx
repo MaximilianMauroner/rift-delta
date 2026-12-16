@@ -15,7 +15,7 @@ import { cn } from '@/shared/utils'
  * so a header, a full-bleed table and a footer can sit flush against the edges.
  */
 export function Panel({ className, league, style, ...props }: React.ComponentProps<'div'> & { league?: string }) {
-  return <Card className={cn('gap-0 rounded-[var(--panel-radius)] py-0', className)} data-league={league} style={style} {...props} />
+  return <Card className={cn('gap-0 rounded-lg py-0', className)} data-league={league} style={style} {...props} />
 }
 
 /**

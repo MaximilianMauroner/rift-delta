@@ -86,7 +86,7 @@ export function RecentMatches({
   }
 
   return (
-    <section className="mt-4 overflow-hidden rounded-md border border-line bg-[var(--detail-surface,var(--surface))]" aria-label="Recent form matches">
+    <section className="mt-4 overflow-hidden rounded-md border border-line bg-surface" aria-label="Recent form matches">
       <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-2 text-xs font-semibold text-muted [&>span:last-child]:text-right max-sm:hidden" aria-hidden="true">
         <span>Result</span>
         <span>Opponent</span>
@@ -122,7 +122,7 @@ export function RecentMatches({
                     {opponent ? <span className="whitespace-nowrap text-xs font-semibold text-muted tabular-nums" title="Current opponent rank and power score in this scope">{formatOpponentContext(opponent)}</span> : null}
                   </span>
                   <small className="mt-0.5 block break-words text-xs text-muted">{formatTeamMatchMeta(match)}</small>
-                  <span className="mt-1.5 flex flex-wrap items-center gap-1 [&>span]:inline-flex [&>span]:min-h-[18px] [&>span]:max-w-full [&>span]:items-center [&>span]:whitespace-nowrap [&>span]:rounded-full [&>span]:border [&>span]:border-line [&>span]:bg-[color-mix(in_srgb,var(--detail-surface-2,var(--raised))_72%,transparent)] [&>span]:px-1.5 [&>span]:py-0.5 [&>span]:text-xs [&>span]:font-bold [&>span]:leading-none [&>span]:text-muted [&>span.miss]:border-[color-mix(in_srgb,var(--down)_44%,var(--line))] [&>span.miss]:text-down [&>span.upset]:border-transparent [&>span.upset]:bg-raised [&>span.upset]:text-text" aria-label="Match context">
+                  <span className="mt-1.5 flex flex-wrap items-center gap-1 [&>span]:inline-flex [&>span]:min-h-[18px] [&>span]:max-w-full [&>span]:items-center [&>span]:whitespace-nowrap [&>span]:rounded-full [&>span]:border [&>span]:border-line [&>span]:bg-raised/72 [&>span]:px-1.5 [&>span]:py-0.5 [&>span]:text-xs [&>span]:font-bold [&>span]:leading-none [&>span]:text-muted [&>span.miss]:border-[var(--down-edge)] [&>span.miss]:text-down [&>span.upset]:border-transparent [&>span.upset]:bg-raised [&>span.upset]:text-text" aria-label="Match context">
                     {tierChip ? <span title={tierChip.title}>{tierChip.label}</span> : null}
                     {typeof match.expectedWinProbability === 'number' ? (
                       <span title="Pregame expected series win probability for this team">
@@ -174,7 +174,7 @@ export function RecentMatches({
           pageCount={totalPages}
           onPage={updatePage}
           rangeLabel={resultSummary}
-          className="border-t border-line bg-[color-mix(in_srgb,var(--detail-surface-2,var(--raised))_64%,transparent)] px-4 py-3"
+          className="border-t border-line bg-raised/64 px-4 py-3"
         />
       ) : null}
     </section>

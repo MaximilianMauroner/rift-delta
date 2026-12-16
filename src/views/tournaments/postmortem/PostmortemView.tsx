@@ -199,7 +199,7 @@ function ReportBody({ report }: { report: TournamentReport }) {
           Choose a team to continue.
         </Alert>
       ) : selection.team ? (
-        <div className="grid min-w-0 items-start gap-3 [&_[data-slot=card]]:rounded-[var(--panel-radius)] xl:grid-cols-2 xl:grid-rows-[auto_auto_1fr]">
+        <div className="grid min-w-0 items-start gap-3 [&_[data-slot=card]]:rounded-lg xl:grid-cols-2 xl:grid-rows-[auto_auto_1fr]">
           <TeamReportCard
             team={selection.team}
             selected={selection.player?.key}

@@ -50,6 +50,7 @@ import { leagueColor } from '../../shared/teamColor'
 import { REPEAT_COLORS } from './compareAnalysisData'
 import { assignLeagueColorSlots, sameColorSlots } from '../../shared/colorSlots'
 import { useEscape } from '../../browser/useEscape'
+import { BELOW_XL_QUERY } from '../../shared/breakpoints'
 
 const TEAM_PAGE_SIZES = [10, 25, 50, 100]
 const LEGACY_PAGE_SIZES = [14, 15, 80]
@@ -59,8 +60,7 @@ const DEFAULT_FOCUS_TEAMS = 5
 const boardDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' })
 
 /** Below this width the dossier is its own screen rather than a column beside the board. */
-const TEAM_PAGE_QUERY = '(max-width: 79.9375em)'
-const isTeamPageWidth = () => window.matchMedia(TEAM_PAGE_QUERY).matches
+const isTeamPageWidth = () => window.matchMedia(BELOW_XL_QUERY).matches
 
 
 /**

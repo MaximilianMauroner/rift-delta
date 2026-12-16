@@ -41,6 +41,7 @@ import { RegionPowerHistory } from './RegionPowerHistory'
 import { CompareToggle } from '../rankings/CompareToggle'
 import { seriesWinner } from '../matches/seriesOutcome'
 import './regions.css'
+import { BELOW_XL_QUERY } from '../../shared/breakpoints'
 
 export function RegionsView({
   regions,
@@ -72,7 +73,7 @@ export function RegionsView({
   useEffect(() => {
     const previous = previousRegionId.current
     previousRegionId.current = selectedRegionId
-    const ownPage = window.matchMedia('(max-width: 79.9375em)').matches
+    const ownPage = window.matchMedia(BELOW_XL_QUERY).matches
     if (selectedRegionId && !previous && ownPage) window.scrollTo({ top: 0, behavior: 'auto' })
     if (!selectedRegionId && previous) {
       if (ownPage) window.scrollTo({ top: boardScroll.current, behavior: 'auto' })
@@ -336,7 +337,7 @@ function RegionPowerTrend({ series, region, league }: { series?: PublicRegionHis
 
   return (
     <section className="min-w-0 border-t border-line" aria-label={`${region} power trajectory`}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pt-3 max-[560px]:px-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pt-3 max-sm:px-3">
         <h3 className="text-base font-semibold text-text">Power trajectory</h3>
         {first && last && chartSeries.length > 0 ? (
           <span className="text-sm text-muted tabular-nums">
@@ -348,7 +349,7 @@ function RegionPowerTrend({ series, region, league }: { series?: PublicRegionHis
       {chartSeries.length > 0 ? (
         <LineChart series={chartSeries} height={240} yLabel="Region power" yFormat={formatRating} />
       ) : (
-        <p className="px-4 pt-2 pb-4 text-sm text-muted max-[560px]:px-3">History pending</p>
+        <p className="px-4 pt-2 pb-4 text-sm text-muted max-sm:px-3">History pending</p>
       )}
     </section>
   )
@@ -428,7 +429,7 @@ function RegionDossier({
               <span>{formatCountWithUnit(region.teamCount, 'flagship team')}</span>
             </p>
           </div>
-          <strong className="grid justify-items-end gap-1 text-3xl leading-none text-text tabular-nums max-[560px]:justify-items-start">
+          <strong className="grid justify-items-end gap-1 text-3xl leading-none text-text tabular-nums max-sm:justify-items-start">
             {formatRating(displayRegionPowerScore(region))}
             <span className="text-sm font-semibold text-muted">Region power</span>
           </strong>
@@ -500,9 +501,9 @@ function RegionDossier({
           <div className="grid max-h-[min(420px,42vh)] overflow-y-auto pr-1.5 [scrollbar-gutter:stable]">
             {displayedTeams.length > 0 ? (
               displayedTeams.map((team, index) => (
-                <div className="grid grid-cols-[52px_36px_minmax(0,1fr)_auto] items-center gap-3 border-t border-line py-3 first:border-t-0 max-[560px]:grid-cols-[38px_32px_minmax(0,1fr)_auto] max-[560px]:gap-2" key={team.team}>
+                <div className="grid grid-cols-[52px_36px_minmax(0,1fr)_auto] items-center gap-3 border-t border-line py-3 first:border-t-0 max-sm:grid-cols-[38px_32px_minmax(0,1fr)_auto] max-sm:gap-2" key={team.team}>
                   <span className="text-sm text-muted">{team.rank ? `#${team.rank}` : `#${index + 1}`}</span>
-                  <TeamMark team={team.team} code={team.code} className="size-9 max-[560px]:size-8" />
+                  <TeamMark team={team.team} code={team.code} className="size-9 max-sm:size-8" />
                   <div>
                     <b className="block text-sm text-text [overflow-wrap:anywhere]"><TeamLink team={team.team}>{team.team}</TeamLink></b>
                     {team.code ? <small className="mt-0.5 block text-sm text-muted">{team.code}</small> : null}
@@ -573,7 +574,7 @@ function RegionMatchHistory({
 
   return (
     <section className="overflow-hidden rounded-md border border-line bg-surface" aria-label={`${region.region} match and score history`}>
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-4 max-[560px]:p-3">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-4 max-sm:p-3">
         <h3 className="text-base font-semibold text-text">Matches</h3>
       </div>
 
@@ -604,7 +605,7 @@ function RegionMatchHistory({
             <p className="px-4 py-5 text-sm text-text" role="alert">{pageFailure.message}</p>
           ) : null}
           {pageCount > 1 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-sm text-muted max-[560px]:px-3" aria-label={`${region.region} match history pagination`}>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-sm text-muted max-sm:px-3" aria-label={`${region.region} match history pagination`}>
               <span>{formatNumber(pageStart + 1)}–{formatNumber(pageStart + visibleRefs.length)} of {formatNumber(refs.length)}</span>
               <div className="flex items-center gap-2">
                 <Button type="button" variant="outline" size="icon" onClick={() => setPage(Math.max(1, currentPage - 1))} disabled={currentPage === 1} aria-label={`Previous ${region.region} match history page`}><ChevronLeft /></Button>

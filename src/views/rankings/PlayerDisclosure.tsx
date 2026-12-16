@@ -100,7 +100,7 @@ export function PlayerRankingCard({
         <CountBadge>{players.length} players</CountBadge>
       </div>
 
-        <Table containerClassName="player-rank-table mt-4 max-h-[360px] overflow-auto rounded-md border border-line max-sm:max-h-none max-sm:overflow-visible [&_.right]:text-right [&_.ent_b]:block [&_.ent_b]:overflow-hidden [&_.ent_b]:text-ellipsis [&_.ent_b]:whitespace-nowrap [&_.ent_small]:block [&_.ent_small]:overflow-hidden [&_.ent_small]:text-ellipsis [&_.ent_small]:whitespace-nowrap [&_table]:w-full [&_table]:table-fixed [&_table]:border-collapse [&_table]:max-sm:block [&_tbody]:max-sm:block [&_td]:border-b [&_td]:border-line [&_td]:px-2 [&_td]:py-3 [&_td]:text-left [&_td]:align-middle [&_td]:text-sm [&_th]:sticky [&_th]:top-0 [&_th]:z-[1] [&_th]:border-b [&_th]:border-line [&_th]:bg-[var(--detail-surface-3,var(--line))] [&_th]:py-3 [&_tr:last-child_td]:border-b-0">
+        <Table containerClassName="player-rank-table mt-4 max-h-[360px] overflow-auto rounded-md border border-line max-sm:max-h-none max-sm:overflow-visible [&_.right]:text-right [&_.ent_b]:block [&_.ent_b]:overflow-hidden [&_.ent_b]:text-ellipsis [&_.ent_b]:whitespace-nowrap [&_.ent_small]:block [&_.ent_small]:overflow-hidden [&_.ent_small]:text-ellipsis [&_.ent_small]:whitespace-nowrap [&_table]:w-full [&_table]:table-fixed [&_table]:border-collapse [&_table]:max-sm:block [&_tbody]:max-sm:block [&_td]:border-b [&_td]:border-line [&_td]:px-2 [&_td]:py-3 [&_td]:text-left [&_td]:align-middle [&_td]:text-sm [&_th]:sticky [&_th]:top-0 [&_th]:z-[1] [&_th]:border-b [&_th]:border-line [&_th]:bg-line [&_th]:py-3 [&_tr:last-child_td]:border-b-0">
           <TableHeader>
             <TableRow>
               <TableHead>Player</TableHead>
@@ -175,7 +175,7 @@ export function ComponentBreakdown({ team }: { team: RankingSummaryStanding }) {
         <span>{formatRating(team.rating)} {formatUncertaintyBand(components.uncertainty)}</span>
       </div>
       <div className="grid gap-px overflow-hidden rounded-md border border-line bg-line">
-        <div className={cn(componentLedgerRowClassName, 'bg-[var(--detail-surface-3,var(--line))]')} title="League anchor baseline before team-specific adjustments.">
+        <div className={cn(componentLedgerRowClassName, 'bg-line')} title="League anchor baseline before team-specific adjustments.">
           <span>{POWER_COMPONENT_LABELS.league}</span>
           <b>{formatRating(components.leagueAnchor)}</b>
           <ComponentBar value={components.leagueAnchor} max={maxComponentMagnitude} />
@@ -187,7 +187,7 @@ export function ComponentBreakdown({ team }: { team: RankingSummaryStanding }) {
             <ComponentBar value={row.value} max={maxComponentMagnitude} />
           </div>
         ))}
-        <div className={cn(componentLedgerRowClassName, 'border-t border-line bg-[var(--detail-surface-3,var(--line))]')}>
+        <div className={cn(componentLedgerRowClassName, 'border-t border-line bg-line')}>
           <span>Power score</span>
           <b>{formatRating(team.rating)}</b>
         </div>
@@ -199,8 +199,8 @@ export function ComponentBreakdown({ team }: { team: RankingSummaryStanding }) {
 function ComponentBar({ value, max }: { value: number; max: number }) {
   const width = max > 0 ? clampNumber((Math.abs(value) / max) * 100, 2, 100) : 0
   return (
-    <span className="relative col-span-full block h-1 overflow-hidden rounded-full bg-[color-mix(in_srgb,var(--line)_68%,transparent)]" aria-hidden="true">
-      <span className={cn('absolute inset-y-0 left-0 block min-w-0.5 rounded-[inherit]', value < 0 ? 'bg-[color-mix(in_srgb,var(--down)_82%,transparent)]' : 'bg-[color-mix(in_srgb,var(--up)_76%,var(--focus))]')} style={{ width: `${width}%` }} />
+    <span className="relative col-span-full block h-1 overflow-hidden rounded-full bg-line/68" aria-hidden="true">
+      <span className={cn('absolute inset-y-0 left-0 block min-w-0.5 rounded-[inherit]', value < 0 ? 'bg-down/82' : 'bg-up/80')} style={{ width: `${width}%` }} />
     </span>
   )
 }

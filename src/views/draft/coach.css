@@ -34,7 +34,7 @@
   cursor: pointer;
 }
 .draft-slot:hover { background: var(--raised); }
-.draft-slot[data-own="true"] { background: var(--focus-wash); box-shadow: var(--focus-box); border-radius: var(--radius); }
+.draft-slot[data-own="true"] { background: var(--focus-wash); box-shadow: var(--focus-box); border-radius: var(--r-md); }
 .draft-slot small { font-size: var(--type-xs); line-height: 1.3; color: var(--muted); display: block; }
 .draft-bans { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .draft-bans button { min-width: 0; padding: 4px; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 2.25rem; }
@@ -182,7 +182,7 @@
   background: linear-gradient(180deg, color-mix(in srgb, var(--tree-accent) 8%, var(--raised)), var(--raised));
 }
 .rune-shards-card {
-  --tree-accent: #94a3b8;
+  --tree-accent: var(--rune-shards);
   padding: 12px 12px;
   gap: 8px;
 }

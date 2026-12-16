@@ -38,7 +38,7 @@ export function RegionMovement({ state, standings, left, right, colors }: {
     </header>
     <p className="text-xs text-muted">Top three · {formatDate(from)} – {formatDate(days.at(-1)!.date)}</p>
     <div className="grid grid-cols-2 gap-2">
-      {changes.map((row, i) => <div key={row.region} className="rounded-[var(--panel-radius)] bg-raised p-3" style={{ color: lines[i].color }}>
+      {changes.map((row, i) => <div key={row.region} className="rounded-lg bg-raised p-3" style={{ color: lines[i].color }}>
         <strong>{row.region} {formatSigned(row.change)}</strong>
         <p className="text-sm">{formatRating(row.first)} → {formatRating(row.last)}</p>
       </div>)}

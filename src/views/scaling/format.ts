@@ -1,7 +1,8 @@
-/** Chart series: ink for the first, grey for the second. Blue and red are kept for a side of a result. */
+/** Chart series: ink for the first, grey for the second. Blue and red are kept for a side of a result.
+ * The values are CSS variables from src/styles/base.css; SVG attributes resolve them. */
 export const VIZ = {
-  primary: '#f4f7fd',
-  secondary: '#8c97b3',
+  primary: 'var(--series-1)',
+  secondary: 'var(--series-2)',
 } as const
 
 export const MODEL_LABELS: Record<string, string> = {

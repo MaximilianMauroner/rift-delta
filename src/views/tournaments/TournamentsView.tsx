@@ -227,7 +227,7 @@ function SeriesList({ series, ...props }: ScheduleProps & { series: TournamentSe
   return <div className="grid gap-3">
     {days.map((day) => <div key={day.label} className="grid gap-1">
       <h4 className="text-xs font-semibold text-muted">{day.label}</h4>
-      <ol className="divide-y divide-line rounded-[var(--panel-radius)] bg-raised">
+      <ol className="divide-y divide-line rounded-lg bg-raised">
         {day.series.map((entry) => <SeriesRow key={entry.id} series={entry} {...props} />)}
       </ol>
     </div>)}
@@ -252,7 +252,7 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
   const scored = first?.gameWins != null || second?.gameWins != null
   const live = series.status === 'live'
   const historical = series.status === 'completed' || series.status === 'cancelled'
-  return <li className={cn('grid rounded-[var(--panel-radius)] gap-x-4 gap-y-1.5 px-3 py-3 sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-baseline xl:grid-cols-[8rem_minmax(0,1fr)_minmax(0,auto)]', live && 'shadow-[inset_2px_0_0_var(--live)]')}>
+  return <li className={cn('grid rounded-lg gap-x-4 gap-y-1.5 px-3 py-3 sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-baseline xl:grid-cols-[8rem_minmax(0,1fr)_minmax(0,auto)]', live && 'shadow-[inset_2px_0_0_var(--live)]')}>
     <div className="flex flex-wrap gap-x-2 text-xs text-muted sm:grid sm:gap-0.5">
       <span className="text-text tabular-nums">{series.startTime ? formatClock(series.startTime, timezone) : 'Time not supplied'}</span>
       <span>{series.stage ?? 'Stage not supplied'}</span>

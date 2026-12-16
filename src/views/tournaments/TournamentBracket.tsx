@@ -8,6 +8,7 @@ import {
   seriesWinner, teamKey, tournamentSections,
   type BracketMatch, type EliminationSection, type GroupSection, type Standing, type SwissSection, type TournamentSection,
 } from '../../domains/tournaments/read'
+import { PHONE_QUERY } from '../../shared/breakpoints'
 
 /** Bracket geometry in rem, so cards and connectors scale with the root font size together. */
 const CARD_W = 13.25
@@ -111,16 +112,15 @@ function layoutElimination(section: EliminationSection) {
   }
 }
 
-const PHONE = '(max-width: 40em)'
 
 function subscribeToWidth(notify: () => void) {
-  const media = window.matchMedia(PHONE)
+  const media = window.matchMedia(PHONE_QUERY)
   media.addEventListener('change', notify)
   return () => media.removeEventListener('change', notify)
 }
 
 function useStackedRounds() {
-  return useSyncExternalStore(subscribeToWidth, () => window.matchMedia(PHONE).matches, () => false)
+  return useSyncExternalStore(subscribeToWidth, () => window.matchMedia(PHONE_QUERY).matches, () => false)
 }
 
 function EliminationView({ section, trace, timezone }: { section: EliminationSection; trace: Trace; timezone: string }) {
@@ -180,7 +180,7 @@ function Connector({ from, toX, toY, lit }: { from: Placed; toX: number; toY: nu
 function ChampionCard({ team, trace, x, y }: { team: TournamentSeries['teams'][number]; trace: Trace; x?: number; y?: number }) {
   const key = teamKey(team)
   const dimmed = trace.active !== null && key !== trace.active
-  return <div className={cn('flex items-center gap-3 rounded-[var(--panel-radius)] border border-[color-mix(in_srgb,var(--text),var(--line)_50%)] bg-[color-mix(in_srgb,var(--text)_9%,var(--surface))] px-3 py-3 motion-safe:transition-opacity', dimmed && 'opacity-40')}
+  return <div className={cn('flex items-center gap-3 rounded-lg border border-[var(--lit-edge)] bg-[var(--lit-plate)] px-3 py-3 motion-safe:transition-opacity', dimmed && 'opacity-40')}
     style={x === undefined || y === undefined ? undefined : { position: 'absolute', left: rem(x), top: rem(y - 1.5), width: rem(CARD_W) }}>
     {team.name ? <TeamMark team={team.name} className="size-7" /> : null}
     <div className="grid min-w-0">
@@ -251,7 +251,7 @@ function SeriesCard({ series, trace, timezone, compact = false }: { series: Tour
   // Compact Swiss cards skip dates to stay dense, but still say when a series is live, postponed, cancelled or missing its result.
   const flagged = live || unresolved || series.status === 'postponed' || series.status === 'cancelled'
   return <article aria-label={seriesLabel(series)} data-first-answer="tournaments"
-    className={cn('grid overflow-hidden rounded-[var(--panel-radius)] border bg-surface motion-safe:transition-[opacity,border-color]',
+    className={cn('grid overflow-hidden rounded-lg border bg-surface motion-safe:transition-[opacity,border-color]',
       live ? 'border-[var(--live)]' : 'border-line',
       traced && 'border-focus', dimmed && 'opacity-40', compact ? 'py-1' : 'pb-1')}
     style={compact ? undefined : { height: rem(CARD_H) }}>
@@ -299,7 +299,7 @@ function SwissView({ section, trace, timezone }: { section: SwissSection; trace:
             <span className="shrink-0 text-xs text-muted tabular-nums">{dateRange(round.series, timezone)}</span>
           </div>
           {round.pools.some((pool) => pool.pending) ? <p className="px-1 text-xs text-muted">{index === 0 ? 'Waiting for the opening draw' : `Drawn after ${section.rounds[index - 1]!.title}`}</p> : null}
-          {round.pools.map((pool) => <div key={pool.label} className="grid gap-1.5 rounded-[var(--panel-radius)] border border-line bg-[color-mix(in_srgb,var(--raised)_40%,transparent)] p-1.5">
+          {round.pools.map((pool) => <div key={pool.label} className="grid gap-1.5 rounded-lg border border-line bg-raised/40 p-1.5">
             <p className="flex items-baseline justify-between px-1 text-xs"><span className="font-semibold tabular-nums text-text">{pool.label}</span>
               <span className="text-xs text-muted">{poolNote(pool.label, section.winsToAdvance)}</span></p>
             {pool.series.map((entry) => <SeriesCard key={entry.id} series={entry} trace={trace} timezone={timezone} compact />)}

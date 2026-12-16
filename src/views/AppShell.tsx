@@ -15,6 +15,7 @@ import { LoadingState, type PageLayout } from '../components/ui/loading'
 import { preloadView } from './rankings/routeLoading'
 import { ChampionSearch } from './ChampionSearch'
 import { MODE_TITLES, MODES, PAGE_LAYOUTS, SOLOQ_PAGES, sectionOf, type Mode } from './shellConfig'
+import { LG_UP_QUERY } from '../shared/breakpoints'
 
 export function SkipLink({ onActivate }: { onActivate?: () => void }) {
   return (
@@ -77,7 +78,6 @@ export function ManifestRouteShell({
 }
 
 /** Matches the `lg` breakpoint (64rem), which follows the browser font size. */
-const WIDE_QUERY = '(min-width: 64em)'
 
 export function LegalFooter() {
   return (
@@ -139,7 +139,7 @@ export function AppNavigation({
   const ownRef = useRef<HTMLInputElement | null>(null)
   const inputRef = leagueCounts ? ownRef : searchRef ?? ownRef
   const [searchOpen, setSearchOpen] = useState(() => {
-    if (!onSearch || window.matchMedia(WIDE_QUERY).matches) return false
+    if (!onSearch || window.matchMedia(LG_UP_QUERY).matches) return false
     return currentQuery().get('find') === 'team'
   })
   const section = sectionOf(mode)
@@ -169,7 +169,7 @@ export function AppNavigation({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (!onSearch || window.matchMedia(WIDE_QUERY).matches || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (!onSearch || window.matchMedia(LG_UP_QUERY).matches || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
       event.preventDefault()

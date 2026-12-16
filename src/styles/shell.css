@@ -250,54 +250,7 @@
   border-radius: 50%;
   background: currentColor;
 }
-.scope-note {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  min-height: 2.25rem;
-  margin: 0 16px 0 6px;
-  color: var(--muted);
-  font-size: var(--type-sm);
-}
-.scope-note b {
-  color: var(--text);
-  font-weight: 600;
-}
-.scope-end {
-  display: flex;
-  margin-left: auto;
-}
-.scope-end .plate::before {
-  inset: 0;
-  background: none;
-  transform: none;
-}
-.scope-end .plate:is([aria-pressed="true"], [aria-current])::before {
-  background: var(--text);
-}
-.scope-end .plate small {
-  font-stretch: 98%;
-  font-weight: 400;
-  letter-spacing: 0;
-  opacity: 0.8;
-}
 /* A scope strip with page tabs at its end, such as the champion roles. */
-.scope-bar {
-  display: flex;
-  align-items: stretch;
-  border-bottom: 2px solid var(--surface);
-  background: var(--ground);
-}
-.scope-bar > .scope {
-  flex: 1 1 auto;
-  min-width: 0;
-  border-bottom: 0;
-}
-.scope-bar > .scope-end {
-  flex: none;
-  margin-left: 0;
-  padding-right: var(--page-x);
-}
 .scope-leagues {
   display: flex;
   flex: none;
@@ -344,9 +297,6 @@
 }
 
 @media (max-width: 63.9375em) {
-  :root {
-    --bug-h: 5.5rem;
-  }
   .bug-find-wide,
   .scope-leagues {
     display: none;
@@ -384,7 +334,6 @@
 
 @media (max-width: 39.9375em) {
   :root {
-    --bug-h: 3rem;
     --page-x: 14px;
   }
   .bug-find {
@@ -442,24 +391,8 @@
     padding-right: 0;
     scrollbar-width: none;
   }
-  .scope .plate,
-  .scope-note {
+  .scope .plate {
     min-height: 2.75rem;
-  }
-  .scope-note {
-    flex: none;
-    padding-right: var(--page-x);
-    white-space: nowrap;
-  }
-  .scope-end {
-    margin-left: 0;
-  }
-  .scope-bar {
-    flex-direction: column;
-  }
-  .scope-bar > .scope-end {
-    padding: 0;
-    background: var(--surface);
   }
   .app-main {
     padding-bottom: calc(var(--tabbar-h) + 24px + env(safe-area-inset-bottom));
@@ -467,37 +400,13 @@
 }
 
 /* Five tab labels still fit on the narrowest phones. */
-@media (max-width: 22.5em) {
+@media (max-width: 23.9375em) {
   .app-tabbar .app-view-link {
     font-size: var(--type-2xs);
     letter-spacing: 0;
   }
 }
 
-/* Both workspaces share their frame. The section controls the palette. */
-body:has(.site-rail), .login-header {
-  --surface: #101c35;
-  --rail: #091325;
-  --ground: var(--rail);
-  --raised: #192b4d;
-  --active: #234683;
-  --line: #30496f;
-  --muted: #b3c5e1;
-  --curve: var(--focus);
-  --second: #ffda78;
-  --bug-h: 0px;
-  --radius: 10px;
-  --panel-radius: 15px;
-  background: var(--rail);
-}
-body:has(.site-rail[data-section="esports"]) {
-  --rail: #20162e;
-  --surface: var(--rail);
-  --raised: #352747;
-  --line: #4a365f;
-  --muted: #cab9db;
-  --active: #53417e;
-}
 div:has(> .site-rail) {
   display: grid;
   grid-template-columns: var(--rail-width) minmax(0, 1fr);
@@ -532,7 +441,7 @@ div:has(> .site-rail) {
   border-radius: var(--r-lg);
 }
 .rail-profiles {
-  background: color-mix(in srgb, var(--rail), black 20%);
+  background: var(--rail-well);
   border: 1px solid var(--line);
   padding: 4px;
   gap: 2px;
@@ -669,7 +578,7 @@ div:has(> .site-rail) {
 
 /* Large browser fonts on a phone: narrow the tab labels further, and never let
    one push past the screen edge. */
-@media (max-width: 22.5em) {
+@media (max-width: 23.9375em) {
   .app-tabbar .app-view-link { font-stretch: 72%; }
   .app-tabbar .app-view-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 }

@@ -1,9 +1,11 @@
-.ch-view, .blind-tools, .blind-tools > div, .ch-view > div, .blind-highlights button, .blind-line > span,
+.blind-tools,
+.blind-tools > div,
+.blind-highlights button,
+.blind-line > span,
 .blind-drop { display: flex; align-items: center; gap: 12px; }
-.ch-view, .blind-tools { flex-wrap: wrap; }
-.ch-view { padding: 16px var(--page-x) 0; gap: 20px; }
-.ch-view h1, .blind-tools h2 { font-size: var(--type-lg); letter-spacing: -.03em; font-weight: 700; }
-.ch-view > div, .blind-tools > div { background: var(--rail); padding: 4px; border-radius: var(--r-lg); gap: 4px; }
+.blind-tools { flex-wrap: wrap; }
+.blind-tools h2 { font-size: var(--type-lg); letter-spacing: -.03em; font-weight: 700; }
+.blind-tools > div { background: var(--rail); padding: 4px; border-radius: var(--r-lg); gap: 4px; }
 .ch-body.blind-board { container: blind / inline-size; font-variant-numeric: tabular-nums; gap: 6px; }
 .blind-highlights { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .blind-highlights button {

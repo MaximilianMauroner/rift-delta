@@ -122,7 +122,7 @@ function TooltipModelDetail({ detail }: { detail?: ChartPointDetail }) {
       {attribution.length > 0 ? (
         <div className="flex flex-wrap gap-1">
           {attribution.map((entry) => (
-            <span className="inline-flex w-fit items-center rounded-md border border-[color-mix(in_srgb,var(--line),transparent_20%)] bg-[color-mix(in_srgb,var(--surface),transparent_55%)] px-1 py-0.5 text-xs text-muted tabular-nums" key={entry.key}>{formatChartAttribution(entry)} Power points</span>
+            <span className="inline-flex w-fit items-center rounded-md border border-line/80 bg-surface/45 px-1 py-0.5 text-xs text-muted tabular-nums" key={entry.key}>{formatChartAttribution(entry)} Power points</span>
           ))}
         </div>
       ) : null}
