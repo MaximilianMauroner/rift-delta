@@ -92,21 +92,6 @@ function Line({ size, className }: { size: 'xs' | 'sm' | 'base' | 'lg'; classNam
   return <span className={cn('flex items-center', box)}><Skeleton className={cn(bar, className)} /></span>
 }
 
-/** Same box as `StatRibbon` and `StatCell`. */
-function RibbonSkeleton({ details }: { details: boolean[] }) {
-  return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2 overflow-hidden">
-      {details.map((detail, index) => (
-        <div className="grid min-w-0 gap-0.5 rounded-lg bg-surface px-4 py-3" key={index}>
-          <Line size="xs" className="w-24" />
-          <Line size="lg" className="w-16" />
-          {detail ? <Line size="xs" className="w-28" /> : null}
-        </div>
-      ))}
-    </div>
-  )
-}
-
 /** Same box as `MatchdayHeader`: picture, name and sentence, then the rail. */
 function HeadSkeleton({ media = true }: { media?: boolean }) {
   return (
@@ -207,17 +192,29 @@ function PageSkeleton({ layout }: { layout: PageLayout }) {
   }
 
   if (layout === 'ledger') {
-    // MatchesView: summary ribbon, then the series ledger with filters and rows.
+    // MatchesView: count line, filters, then event groups of two-line series rows.
     return (
-      <div className="flex min-w-0 flex-col gap-6 px-[var(--page-x)] pt-6" aria-hidden="true">
-        <RibbonSkeleton details={[true, false, false]} />
-        <PanelSkeleton titleWidth="w-32">
-          <div className="grid items-end gap-2 px-4 py-4 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1fr)_180px_220px_auto]">
-            <Control /><Control /><Control /><Control className="max-lg:hidden" />
-          </div>
-          <div className="h-9 bg-ground" />
-          <Rows count={8} height="h-[58px]" />
-        </PanelSkeleton>
+      <div className="flex min-w-0 flex-col gap-3 px-[var(--page-x)] pt-2" aria-hidden="true">
+        <div className="flex items-baseline gap-3 max-lg:order-1"><Line size="lg" className="w-28" /><Line size="xs" className="w-48" /></div>
+        <div className="grid items-end gap-2 lg:grid-cols-[minmax(7.5rem,.7fr)_minmax(11.25rem,1fr)_minmax(12.5rem,1.3fr)]">
+          <Control className="max-lg:hidden" /><Control /><Control className="max-lg:hidden" />
+        </div>
+        <div className="grid rounded-md bg-surface max-lg:order-2">
+          {[3, 2].map((count, group) => (
+            <div className="grid" key={group}>
+              <div className="px-4 pt-3 pb-1"><Line size="xs" className="w-32" /></div>
+              {Array.from({ length: count }, (_, index) => (
+                <div className="grid gap-1 border-t border-line/60 px-4 py-2 first:border-0 lg:grid-cols-[6.5rem_minmax(18rem,30rem)_1fr] lg:gap-x-4" key={index}>
+                  <Line size="xs" className="w-20" />
+                  <div className="grid gap-1">
+                    {[0, 1].map((line) => <div className="flex h-6 items-center gap-2" key={line}><Skeleton className="size-6 shrink-0" /><Skeleton className="h-3 w-1/2" /><Skeleton className="ml-auto h-3 w-20" /></div>)}
+                  </div>
+                  <Line size="xs" className="w-56 self-center max-lg:hidden" />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
       </div>
     )
   }

@@ -466,8 +466,7 @@ export function RankingRoute() {
         tabIndex={-1}
         ref={mainRef}
       >
-        {!comparePage && mode !== 'rankings' ? <ModeHeader mode={mode} /> : null}
-        {mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : null}
+        {!comparePage && mode !== 'rankings' ? <ModeHeader mode={mode}>{mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : null}</ModeHeader> : null}
         {!comparePage && mode !== 'rankings' && (mode === 'matches' || mode === 'players' || mode === 'regions' ? <>
           <button type="button" className="mx-[var(--page-x)] my-1 flex min-h-9 items-center gap-2 text-sm text-muted lg:hidden"
             aria-expanded={scopeOpen} aria-controls="compact-scope" onClick={() => setScopeOpen(!scopeOpen)}>

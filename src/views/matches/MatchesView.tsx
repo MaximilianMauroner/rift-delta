@@ -1,5 +1,5 @@
 import { TooltipProvider } from '../../components/ui/tooltip'
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react'
 import { History, Search } from 'lucide-react'
 import type { PublicMatchHistoryEntry, PublicMatchHistorySeriesRef } from '../../domains/rankings/types'
 import type { MatchHistoryState } from '../../browser/rankings/usePublicArtifacts'
@@ -18,22 +18,10 @@ import { LoadingState } from '../../components/ui/loading'
 import { currentQuery, queryInt, queryParam, useQuerySync } from '../../browser/navigation'
 import { compatibleMatchEvents, matchEventFilterLabels } from '../../domains/rankings/read'
 import { groupedMatchEvents, leagueDisplayName } from '../../domains/rankings/read'
-import { SeriesCards, SeriesTable, type MatchSeries } from './SeriesLedger'
+import { SeriesList, type MatchSeries } from './SeriesLedger'
 import './matches.css'
 
 const PAGE_SIZES = [25, 50] as const
-const DESKTOP_LEDGER_QUERY = '(min-width: 64rem)'
-
-function subscribeToLedgerLayout(onChange: () => void) {
-  const media = window.matchMedia(DESKTOP_LEDGER_QUERY)
-  media.addEventListener('change', onChange)
-  return () => media.removeEventListener('change', onChange)
-}
-
-function desktopLedgerLayout() {
-  return window.matchMedia(DESKTOP_LEDGER_QUERY).matches
-}
-
 type ViewState = {
   scopeKey?: string
   search: string
@@ -54,7 +42,6 @@ export function MatchesView({ addressQuery, state, onRequestPages, searchRef, ar
   const [resultsHeight, setResultsHeight] = useState(0)
   const resultsRef = useRef<HTMLDivElement | null>(null)
   const headingId = useId()
-  const desktop = useSyncExternalStore(subscribeToLedgerLayout, desktopLedgerLayout, () => true)
   const catalog = state.status === 'ready' ? state.data.catalog : undefined
   const refs = useMemo(() => catalog?.series ?? [], [catalog])
   const leagues = useMemo(() => unique(refs.map((match) => match.league)), [refs])
@@ -190,9 +177,9 @@ export function MatchesView({ addressQuery, state, onRequestPages, searchRef, ar
   return (
     <PageShell aria-label="Match history results" className="matches-view">
       <div className="matches-ledger-heading">
-        <h2 id={headingId} className="matches-heading">Series ledger</h2>
+        <h2 id={headingId} className="matches-heading">{formatNumber(filtered.length)} series</h2>
         <p className="text-xs text-muted">
-          Series {formatNumber(filtered.length)} · Games {formatNumber(filteredGameCount)} · Leagues {formatNumber(filteredLeagueCount)} · Events {formatNumber(filteredEventCount)}
+          {formatNumber(filteredGameCount)} games · {formatNumber(filteredLeagueCount)} {filteredLeagueCount === 1 ? 'league' : 'leagues'} · {formatNumber(filteredEventCount)} {filteredEventCount === 1 ? 'event' : 'events'}
         </p>
       </div>
       <div className="matches-filters" data-filtered={view.league !== 'All' || view.event !== 'All' || Boolean(archiveYear && archiveYear !== 'All')}>
@@ -233,9 +220,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, searchRef, ar
         ) : (
           <TooltipProvider>
             {visible.length > 0 ? (
-              desktop
-                ? <SeriesTable series={visible} expanded={expanded} onToggle={toggleSeries} publication={publication} />
-                : <SeriesCards series={visible} expanded={expanded} onToggle={toggleSeries} publication={publication} />
+              <SeriesList series={visible} expanded={expanded} onToggle={toggleSeries} publication={publication} />
             ) : null}
             {pageLoading ? <LoadingState presentation="rows" className="m-4" label="Loading matches" /> : null}
             {pageFailure?.status === 'error' || pageFailure?.status === 'missing' ? (

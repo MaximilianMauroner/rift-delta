@@ -1,20 +1,19 @@
-import { Fragment, type MouseEvent } from 'react'
+import type { MouseEvent } from 'react'
 import { ChevronDown, Info } from 'lucide-react'
-import type { PublicMatchHistoryEntry, PublicMatchHistoryTeam } from '../../domains/rankings/types'
+import type { ChampionPicks as RolePicks, PublicMatchHistoryEntry, PublicMatchHistoryTeam } from '../../domains/rankings/types'
 import { formatDate, formatDecimal, formatRatio } from '../../shared/display'
 import { matchEventLabel } from '../../domains/rankings/read'
 import { impactReportUrl } from '../../browser/rankings/impactReport'
 import { cn } from '../../shared/utils'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
-import { RegionBadge } from '../../components/ui'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
+import { LeagueDot } from '../../components/ui'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { TeamMark } from '../../components/TeamMark'
 import { ChampionPicks } from './ChampionPicks'
 import { ProDraftGradePanel } from './ProDraftGradePanel'
 import { patchLabel } from '../../shared/patch'
-import { deltaBarWidth, seriesRatingChange, seriesWinner, isUnresolvedSeries, type SeriesRatingChange, type SeriesSide } from './seriesOutcome'
+import { seriesRatingChange, seriesWinner, isUnresolvedSeries, type SeriesRatingChange, type SeriesSide } from './seriesOutcome'
 
 export type MatchSeries = {
   id: string
@@ -31,8 +30,13 @@ type SeriesListProps = {
 
 type TeamResult = 'won' | 'lost' | 'level'
 
-const DELTA_BAR_WIDTH = 36
 const MISSING_NOTE = 'Power changes for this series do not reconcile.'
+
+function byEvent(series: MatchSeries[]) {
+  const groups = new Map<string, MatchSeries[]>()
+  for (const entry of series) groups.set(entry.summary.event, [...(groups.get(entry.summary.event) ?? []), entry])
+  return groups
+}
 
 function byDay(series: MatchSeries[]) {
   const groups = new Map<string, MatchSeries[]>()
@@ -44,252 +48,161 @@ function byDay(series: MatchSeries[]) {
   return groups
 }
 
-export function SeriesTable({ series, expanded, onToggle, publication }: SeriesListProps) {
+export function SeriesList({ series, expanded, onToggle, publication }: SeriesListProps) {
   return (
-    <Table className="matches-table table-fixed">
-      <TableHeader>
-        <TableRow className="hover:bg-transparent">
-          <TableHead className="matches-date-column">Date</TableHead>
-          <TableHead className="matches-event-column">Event</TableHead>
-          <TableHead className="text-center">Result</TableHead>
-          <TableHead className="matches-impact-column">Power change</TableHead>
-          <TableHead className="matches-expand-column"><span className="sr-only">Games</span></TableHead>
-        </TableRow>
-      </TableHeader>
-      {Array.from(byDay(series), ([date, entries]) => <TableBody key={date}>
-        {entries.map((entry, index) => (
-          <SeriesTableRows
-            day={index === 0 ? date : undefined}
-            series={entry}
-            expanded={expanded.has(entry.id)}
-            onToggle={() => onToggle(entry.id)}
-            publication={publication}
-            key={entry.id}
-          />
-        ))}
-      </TableBody>)}
-    </Table>
-  )
-}
-
-function SeriesTableRows({ day, series, expanded, onToggle, publication }: { day?: string; series: MatchSeries; expanded: boolean; onToggle: () => void; publication: string }) {
-  const match = series.summary
-  const winner = seriesWinner(match)
-  const change = seriesRatingChange(match)
-  return (
-    <Fragment>
-      <TableRow league={match.league} data-first-answer="matches" className="matches-series-row cursor-pointer" onClick={onToggle}>
-        <TableCell className="whitespace-normal">
-          <div className="matches-date">
-            <time className={day ? undefined : 'sr-only'} dateTime={match.datetimeUtc ?? match.date}>{day ?? formatDate(match.datetimeUtc ?? match.date)}</time>
-            <RegionBadge region={match.league} size="sm" />
-          </div>
-        </TableCell>
-        <TableCell className="whitespace-normal">
-          <EventLine match={match} />
-          <span className="mt-1 block text-xs text-muted">{seriesContext(series)}</span>
-        </TableCell>
-        <TableCell>
-          <div className="matches-result grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
-            <TeamName team={match.teamA} result={teamResult(winner, 'A')} align="end" mark />
-            <Score a={match.seriesWinsA} b={match.seriesWinsB} />
-            <TeamName team={match.teamB} result={teamResult(winner, 'B')} align="start" mark />
-          </div>
-          {change.kind === 'applied' && change.upset ? <div className="mt-1 text-center"><UpsetTag change={change} match={match} /></div> : null}
-          <UnresolvedTag match={match} className="mx-auto mt-1 flex w-fit" />
-        </TableCell>
-        <TableCell className="whitespace-normal">
-          {change.kind === 'applied' ? (
-            <div className="grid gap-1">
-              <div className="grid grid-cols-[3rem_auto] items-center justify-start gap-x-2 gap-y-0.5">
-                <span className="truncate text-xs text-muted" aria-label={match.teamA.name}>{match.teamA.code}</span>
-                <RatingDelta delta={change.teamA} />
-                <span className="truncate text-xs text-muted" aria-label={match.teamB.name}>{match.teamB.code}</span>
-                <RatingDelta delta={change.teamB} />
-              </div>
-              <ChanceLine change={change} match={match} />
-            </div>
-          ) : <RatingChangeNote change={change} match={match} publication={publication} />}
-        </TableCell>
-        <TableCell className="pr-3 text-right">
-          <ExpandButton expanded={expanded} onToggle={onToggle} match={match} />
-        </TableCell>
-      </TableRow>
-      {expanded ? series.games.map((game) => <GameTableRow game={game} series={series} key={game.id} />) : null}
-    </Fragment>
-  )
-}
-
-function GameTableRow({ game, series }: { game: PublicMatchHistoryEntry; series: MatchSeries }) {
-  const gameWinner: SeriesSide = game.winnerId === game.teamA.id ? 'A' : 'B'
-  return (
-    <TableRow className="border-dotted border-line bg-[color-mix(in_srgb,var(--raised)_62%,transparent)] hover:bg-raised">
-      <TableCell className="text-xs text-muted">
-        Game {game.gameNumber}
-        <span className="block text-xs">{game.patch ? `Patch ${patchLabel(game.patch)}` : 'Patch unknown'}</span>
-      </TableCell>
-      <TableCell />
-      <TableCell>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 text-sm">
-          <TeamName team={game.teamA} result={teamResult(gameWinner, 'A')} align="end" />
-          <span className="text-sm text-muted tabular-nums" aria-label={`Series score after game ${game.gameNumber}`}>
-            {game.seriesWinsA}–{game.seriesWinsB}
-          </span>
-          <TeamName team={game.teamB} result={teamResult(gameWinner, 'B')} align="start" />
-          {game.picks ? (
-            <>
-              <ChampionPicks teamName={game.teamA.name} picks={game.picks.teamA} patch={game.patch} align="end" />
+    <div className="sl">
+      {eventRuns(series).map((run) => (
+        <section key={run.key} className="sl-event" aria-label={matchEventLabel(run.event)}>
+          <h3 className="sl-event-head">
+            <span className="sl-event-name">
+              <LeagueDot league={run.entries[0].series.summary.league} />
+              <span className="truncate">{matchEventLabel(run.event)}</span>
+            </span>
+            <span className="sl-event-cols" aria-hidden="true">
               <span />
-              <ChampionPicks teamName={game.teamB.name} picks={game.picks.teamB} patch={game.patch} align="start" />
-            </>
-          ) : null}
-        </div>
-        <ProDraftGradePanel game={game} series={series.games} />
-      </TableCell>
-      <TableCell />
-      <TableCell />
-    </TableRow>
-  )
-}
-
-export function SeriesCards({ series, expanded, onToggle, publication }: SeriesListProps) {
-  return (
-    <div className="matches-cards">
-      {Array.from(byDay(series), ([date, entries]) => <section key={date} className="grid gap-2">
-        <h3 className="mt-1 text-sm font-semibold">{date}</h3>
-        {entries.map((entry) => (
-          <SeriesCard
-            series={entry}
-            expanded={expanded.has(entry.id)}
-            onToggle={() => onToggle(entry.id)}
-            publication={publication}
-            key={entry.id}
-          />
-        ))}
-      </section>)}
+              <span className="sl-col-label" title="The model's chance to win the series, before it was played">Chance</span>
+              <span />
+              <span className="sl-col-label">Power</span>
+            </span>
+          </h3>
+          <ul className="sl-rows">
+            {run.entries.map(({ series: entry, day, firstOfDay }) => (
+              <SeriesRow
+                series={entry}
+                day={day}
+                firstOfDay={firstOfDay}
+                expanded={expanded.has(entry.id)}
+                onToggle={() => onToggle(entry.id)}
+                publication={publication}
+                key={entry.id}
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
     </div>
   )
 }
 
-function SeriesCard({ series, expanded, onToggle, publication }: { series: MatchSeries; expanded: boolean; onToggle: () => void; publication: string }) {
+/**
+ * Consecutive series of one event form one group, so a run of Worlds days
+ * shares one heading. Within a day, series are ordered by event so each league
+ * plays out as one block. Every row knows its day; the first of each day in a
+ * group shows it.
+ */
+function eventRuns(series: MatchSeries[]) {
+  const runs: { key: string; event: string; entries: { series: MatchSeries; day: string; firstOfDay: boolean }[] }[] = []
+  for (const [day, entries] of byDay(series)) {
+    for (const [event, list] of byEvent(entries)) {
+      let run = runs.at(-1)
+      if (run?.event !== event) runs.push(run = { key: `${day}:${event}`, event, entries: [] })
+      list.forEach((entry, index) => run.entries.push({ series: entry, day, firstOfDay: index === 0 }))
+    }
+  }
+  return runs
+}
+
+function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication }: { series: MatchSeries; day: string; firstOfDay: boolean; expanded: boolean; onToggle: () => void; publication: string }) {
   const match = series.summary
   const winner = seriesWinner(match)
   const change = seriesRatingChange(match)
+  // Whole percents that add up to 100, so the two lines never read 52% and 49%.
+  const chanceA = change.kind === 'applied' && change.chance !== undefined ? Math.round((change.chanceSide === 'A' ? change.chance : 1 - change.chance) * 100) : undefined
+  const flags = <>
+    {change.kind === 'applied' && change.upset ? <UpsetTag change={change} match={match} /> : null}
+    <UnresolvedTag match={match} />
+    {change.kind === 'held' ? <Badge variant="secondary">Power held until the series ends</Badge> : null}
+  </>
   return (
-    <div data-first-answer="matches" className="matches-series-card">
-      <div className="matches-mobile-score">
-        <TeamName team={match.teamA} result={teamResult(winner, 'A')} align="end" mark useCode />
-        <Score a={match.seriesWinsA} b={match.seriesWinsB} />
-        <TeamName team={match.teamB} result={teamResult(winner, 'B')} align="start" mark useCode />
+    <li className="sl-series" data-expanded={expanded}>
+      {/* The whole row toggles for pointer users; the chevron is the control for keyboards and screen readers. */}
+      <div className="sl-row" data-first-answer="matches" data-first-of-day={firstOfDay} onClick={onToggle}>
+        <time className="sl-date" dateTime={match.datetimeUtc ?? match.date}>{day}</time>
+        <div className="sl-teams">
+          <TeamLine team={match.teamA} result={teamResult(winner, 'A')} score={match.seriesWinsA} chance={chanceA} delta={change.kind === 'applied' ? change.teamA : undefined} />
+          <TeamLine team={match.teamB} result={teamResult(winner, 'B')} score={match.seriesWinsB} chance={chanceA === undefined ? undefined : 100 - chanceA} delta={change.kind === 'applied' ? change.teamB : undefined} />
+        </div>
+        <div className="sl-aside">
+          <div className="sl-flags">{flags}</div>
+          <p className="sl-meta">{seriesContext(series)}{change.kind === 'applied' && change.eventWeight !== undefined ? ` · ${formatDecimal(change.eventWeight)}× event weight` : ''}</p>
+        </div>
         <ExpandButton expanded={expanded} onToggle={onToggle} match={match} />
       </div>
-      <div className="matches-mobile-event">
-        <RegionBadge region={match.league} size="sm" />
-        <EventLine match={match} />
-        <UnresolvedTag match={match} />
-      </div>
-      <details className="matches-impact">
-        <summary>Power change</summary>
-        <div className="flex flex-wrap items-center justify-center gap-2">
-          {change.kind === 'applied' ? <>
-            {match.teamA.code} <RatingDelta delta={change.teamA} />
-            {match.teamB.code} <RatingDelta delta={change.teamB} />
-            <ChanceLine change={change} match={match} />
-            {change.upset ? <UpsetTag change={change} match={match} /> : null}
-          </> : <RatingChangeNote change={change} match={match} publication={publication} />}
-          <span className="text-xs text-muted">{seriesContext(series)}</span>
-        </div>
-      </details>
-      {expanded ? (
-        <div className="border-t border-line bg-[color-mix(in_srgb,var(--raised)_62%,transparent)] px-4 py-1">
-          {series.games.map((game) => {
-            const gameWinner: SeriesSide = game.winnerId === game.teamA.id ? 'A' : 'B'
-            return (
-              <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1 border-t border-dotted border-line py-2 text-sm first:border-0" key={game.id}>
-                <span className="text-xs text-muted">G{game.gameNumber}</span>
-                <TeamName team={game.teamA} result={teamResult(gameWinner, 'A')} align="end" useCode />
-                <span className="text-xs text-muted tabular-nums" aria-label={`Series score after game ${game.gameNumber}`}>{game.seriesWinsA}–{game.seriesWinsB}</span>
-                <TeamName team={game.teamB} result={teamResult(gameWinner, 'B')} align="start" useCode />
-                <span className="col-span-4 text-xs text-muted">{game.patch ? `Patch ${patchLabel(game.patch)}` : 'Patch unknown'}</span>
-                {game.picks ? (
-                  <>
-                    <span />
-                    <ChampionPicks teamName={game.teamA.name} picks={game.picks.teamA} patch={game.patch} align="end" />
-                    <span />
-                    <ChampionPicks teamName={game.teamB.name} picks={game.picks.teamB} patch={game.patch} align="start" />
-                  </>
-                ) : null}
-                <ProDraftGradePanel game={game} series={series.games} />
-              </div>
-            )
-          })}
-        </div>
-      ) : null}
-    </div>
+      {expanded ? <SeriesDetail series={series} change={change} publication={publication} /> : null}
+    </li>
   )
 }
 
-function EventLine({ match, className }: { match: PublicMatchHistoryEntry; className?: string }) {
+/** `chance` is a whole percent. */
+function TeamLine({ team, result, score, chance, delta }: { team: PublicMatchHistoryTeam; result: TeamResult; score: number; chance?: number; delta?: number }) {
   return (
-    <span className={cn('block text-xs leading-[1.45] font-semibold text-text', className)}>{matchEventLabel(match.event)}</span>
-  )
-}
-
-function TeamName({ team, result, align, mark = false, useCode = false }: {
-  team: PublicMatchHistoryTeam
-  result: TeamResult
-  align: 'start' | 'end'
-  mark?: boolean
-  useCode?: boolean
-}) {
-  return (
-    <span className={cn('flex min-w-0 items-center gap-2', align === 'end' && 'flex-row-reverse text-right')}>
-      {mark ? <TeamMark team={team.name} code={team.code} className="size-7" imageClassName="p-0.5" /> : null}
-      <span
-        className={cn(
-          'matches-team-name',
-          result === 'won' && 'font-semibold text-text',
-          result === 'lost' && 'font-normal text-muted',
-          result === 'level' && 'font-normal text-text',
-        )}
-      >
-        {useCode ? <abbr title={team.name}>{team.code || team.name}</abbr> : team.name}
-      </span>
+    <span className="sl-team" data-result={result}>
+      <TeamMark team={team.name} code={team.code} className="size-6" imageClassName="p-0.5" />
+      <span className="sl-team-name">{team.name}{result === 'won' ? <span className="sr-only"> (won)</span> : null}</span>
+      <span className="sl-team-chance" aria-label={chance === undefined ? undefined : `${chance}% pre-match chance`}>{chance === undefined ? '' : `${chance}%`}</span>
+      <b className="sl-team-score">{score}</b>
+      {delta === undefined ? <span className="sl-team-delta text-muted" aria-label="No Power change">–</span> : <RatingDelta delta={delta} />}
     </span>
   )
 }
 
-function Score({ a, b }: { a: number; b: number }) {
-  return <span className="matches-score"><b data-leading={a > b}>{a}</b>–<b data-leading={b > a}>{b}</b></span>
+function SeriesDetail({ series, change, publication }: { series: MatchSeries; change: SeriesRatingChange; publication: string }) {
+  const match = series.summary
+  return (
+    <div className="sl-detail">
+      <p className="sl-detail-meta">
+        {change.kind === 'applied' ? <ChanceLine change={change} match={match} /> : <RatingChangeNote change={change} match={match} publication={publication} />}
+        <span className="sl-detail-context">{seriesContext(series)}</span>
+      </p>
+      <ol className="sl-games">
+        {series.games.map((game) => {
+          const gameWinner: SeriesSide = game.winnerId === game.teamA.id ? 'A' : 'B'
+          return (
+            <li className="sl-game" key={game.id}>
+              <p className="sl-game-head">
+                <span>Game {game.gameNumber} <span className="sl-game-score" aria-label={`Series score after game ${game.gameNumber}`}>{game.seriesWinsA}–{game.seriesWinsB}</span></span>
+                {game.patch !== match.patch ? <span>{game.patch ? `Patch ${patchLabel(game.patch)}` : 'Patch unknown'}</span> : null}
+              </p>
+              <GameSide team={game.teamA} won={gameWinner === 'A'} picks={game.picks?.teamA} patch={game.patch} />
+              <GameSide team={game.teamB} won={gameWinner === 'B'} picks={game.picks?.teamB} patch={game.patch} />
+              <div className="sl-game-grade"><ProDraftGradePanel game={game} series={series.games} /></div>
+            </li>
+          )
+        })}
+      </ol>
+    </div>
+  )
+}
+
+function GameSide({ team, won, picks, patch }: { team: PublicMatchHistoryTeam; won: boolean; picks?: RolePicks; patch: string }) {
+  return (
+    <span className="sl-game-side" data-result={won ? 'won' : 'lost'}>
+      <abbr title={team.name}>{team.code || team.name}</abbr>
+      <span className="sl-game-result">{won ? 'Win' : 'Loss'}</span>
+      {picks ? <ChampionPicks teamName={team.name} picks={picks} patch={patch} align="start" className="flex-nowrap" /> : <span />}
+    </span>
+  )
 }
 
 function RatingDelta({ delta }: { delta: number }) {
   const rounded = Math.round(delta)
-  const tone = rounded > 0 ? 'var(--up)' : rounded < 0 ? 'var(--down)' : 'var(--muted)'
+  const tone = rounded > 0 ? 'up' : rounded < 0 ? 'down' : 'flat'
   const label = rounded > 0 ? `+${rounded}` : rounded < 0 ? `−${Math.abs(rounded)}` : '0'
-  return (
-    <span className="inline-flex items-center gap-1.5" aria-label={`${label} Power`}>
-      <b className="w-8 text-right text-sm font-bold tabular-nums" style={{ color: tone }}>{label}</b>
-      <span className="h-1.5 rounded-full" style={{ width: DELTA_BAR_WIDTH }} aria-hidden="true">
-        <span className="block h-full rounded-full" style={{ width: deltaBarWidth(delta, DELTA_BAR_WIDTH), background: tone }} />
-      </span>
-    </span>
-  )
+  return <span className="sl-team-delta" data-tone={tone} aria-label={`${label} Power`}>{label}</span>
 }
 
 function ChanceLine({ change, match }: { change: Extract<SeriesRatingChange, { kind: 'applied' }>; match: PublicMatchHistoryEntry }) {
   const team = change.chanceSide === 'A' ? match.teamA : match.teamB
   const parts = [
-    change.chance !== undefined ? `${team.code} ${formatRatio(change.chance)} pre-match` : '',
-    change.eventWeight !== undefined ? `${formatDecimal(change.eventWeight)}× event weight` : '',
+    change.chance !== undefined ? `${team.name} won from a ${formatRatio(change.chance)} pre-match chance` : '',
+    change.eventWeight !== undefined ? `this event counts ${formatDecimal(change.eventWeight)}× toward Power` : '',
   ].filter(Boolean)
   if (parts.length === 0) return null
   return (
     <span
       className="text-xs text-muted"
-      aria-label={change.chance !== undefined ? `Model's pre-match chance for ${team.name}: ${parts.join(', ')}` : undefined}
     >
-      {parts.join(' · ')}
+      {capitalise(parts.join('; '))}.
     </span>
   )
 }
@@ -304,7 +217,7 @@ function UpsetTag({ change, match }: { change: Extract<SeriesRatingChange, { kin
   const chance = formatRatio(change.chance)
   return (
     <Badge variant="secondary" className="shrink-0" aria-label={`${team.name} won with a ${chance} pre-match chance`}>
-      Upset · {chance}
+      Upset
     </Badge>
   )
 }
@@ -367,4 +280,8 @@ function seriesContext(series: MatchSeries) {
   const match = series.summary
   const games = `${series.games.length} ${series.games.length === 1 ? 'game' : 'games'}`
   return [`Bo${match.bestOf}`, games, match.patch ? `Patch ${patchLabel(match.patch)}` : 'Patch unknown'].join(' · ')
+}
+
+function capitalise(text: string) {
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }

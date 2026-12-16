@@ -27,79 +27,6 @@
   overflow: hidden;
 }
 
-.matches-table th,
-.matches-table td {
-  padding: 12px 12px;
-}
-
-.matches-table th {
-  height: 2.25rem;
-  padding-block: 6px;
-}
-
-.matches-date-column {
-  width: 7.25rem;
-}
-
-.matches-event-column {
-  width: 19%;
-}
-
-.matches-impact-column {
-  width: 11rem;
-}
-
-.matches-expand-column {
-  width: 2.75rem;
-}
-
-.matches-table .matches-expand-column,
-.matches-table td:last-child {
-  padding-inline: 4px;
-}
-
-.matches-date {
-  display: grid;
-  gap: 4px;
-  font-size: var(--type-caption);
-  font-weight: 600;
-  line-height: 1.45;
-}
-
-.matches-team-name {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  font-size: var(--type-sm);
-  line-height: 1.4;
-}
-
-.matches-score { display: flex; align-items: center; gap: 6px; font-size: var(--type-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
-.matches-score b { border-radius: var(--r-md); background: var(--ground); color: var(--text); font-size: var(--type-lg); padding: 4px 8px; }
-.matches-score b[data-leading=true] { background: color-mix(in srgb, var(--up) 20%, var(--raised)); color: var(--up); }
-.matches-cards { display: grid; gap: 8px; }
-.matches-series-card { min-width: 0; background: var(--raised); border-radius: var(--r-lg); overflow: hidden; padding-block: 8px 6px; }
-.matches-mobile-score { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 8px; position: relative; padding-inline: 32px; }
-.matches-mobile-score > button { position: absolute; right: 4px; }
-.matches-mobile-score abbr { text-decoration: none; }
-.matches-mobile-event { display: flex; justify-content: center; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 4px 8px 0; }
-.matches-mobile-event > span, .matches-series-card .matches-date { color: var(--muted); font-size: var(--type-2xs); font-weight: 400; text-align: center; }
-.matches-impact { text-align: center; color: var(--muted); font-size: var(--type-caption); }
-.matches-impact summary { cursor: pointer; line-height: 1.625rem; }
-.matches-impact > div { padding: 6px 12px; }
-.matches-table { border-spacing: 0 6px; border-collapse: separate; }
-.matches-series-row td { background: var(--raised); border: none; }
-.matches-series-row:hover td { background: var(--active); }
-.matches-series-row td:first-child { border-radius: var(--r-lg) 0 0 var(--r-lg); }
-.matches-series-row td:last-child { border-radius: 0 var(--r-lg) var(--r-lg) 0; }
-
-.matches-series-card .matches-date {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  align-items: center;
-}
-
 .matches-archive-note {
   grid-column: 1 / -1;
   color: var(--muted);
@@ -127,18 +54,133 @@
 }
 
 @media (max-width: 63.9375em) {
-  .matches-ledger-heading:not(:focus-within) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .matches-mobile-score > span:not(.matches-score) { flex-direction: column; gap: 2px; }
-  .matches-mobile-score .matches-team-name { font-size: var(--type-caption); }
+  .matches-filters { order: -1; }
+  .matches-ledger-heading { padding-inline: 4px; }
+  .matches-ledger-heading .matches-heading { font-size: var(--type-xs); }
+  .matches-ledger-heading p { font-size: var(--type-caption); }
   .matches-filters label > span:first-child { position: absolute; clip-path: inset(50%); }
   .matches-filters select { font-size: var(--type-caption); }
 }
-.matches-table tbody + tbody .matches-series-row:first-child td { border-top: 6px solid var(--surface); }
-.matches-table .matches-date time { font-weight: 700; }
 @media (max-width: 63.9375em) {
   .matches-view { gap: 6px; padding-top: 0; }
 }
 @media (max-width: 63.9375em) {
   main:has(#compact-scope.hidden) .matches-filters[data-filtered=false] label:not(.matches-search) { display: none; }
   main:has(#compact-scope.hidden) .matches-filters[data-filtered=false] .matches-search { grid-column: 1/-1; }
+}
+
+/* Series list: one scoreboard for every width. Each series is two team lines
+   that read across as team, the model's pre-match chance, series score and
+   Power change. An event heads each run of its series, and the day shows on
+   the first series of that day. */
+.sl { container: series-list / inline-size; }
+.sl-event { --sl-chance: 2.75rem; --sl-score: 1.25rem; --sl-delta: 2.75rem; --sl-teams: minmax(0, 1fr); }
+.sl-event + .sl-event { border-top: 1px solid var(--line); }
+.sl-team {
+  display: grid;
+  grid-template-columns: 1.5rem minmax(0, 1fr) var(--sl-chance) var(--sl-score) var(--sl-delta);
+  align-items: center;
+  column-gap: 8px;
+  min-height: 1.5rem;
+  font-size: var(--type-sm);
+}
+/* The event head shares the row grid, so its column labels sit over the
+   team-line columns and the name runs underneath them on the left. */
+.sl-event-head,
+.sl-row {
+  display: grid;
+  grid-template-columns: var(--sl-teams) 2rem;
+  align-items: center;
+  column-gap: 8px;
+  padding: 8px 16px;
+}
+.sl-event-head { padding-block: 12px 4px; font-size: var(--type-xs); font-weight: 700; }
+.sl-event-head > * { grid-row: 1; grid-column: 1; }
+.sl-event-name { display: flex; min-width: 0; max-width: calc(100% - var(--sl-chance) - var(--sl-score) - var(--sl-delta) - 24px); align-items: center; gap: 8px; }
+.sl-event-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--sl-chance) var(--sl-score) var(--sl-delta);
+  column-gap: 8px;
+}
+.sl-col-label { color: var(--muted); text-align: right; font-size: var(--type-2xs); font-weight: 600; }
+.sl-col-label[title] { cursor: help; }
+.sl-rows { display: grid; }
+.sl-series + .sl-series { border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+.sl-row { grid-template-areas: "date date" "teams chevron" "flags flags"; cursor: pointer; }
+.sl-row:hover, .sl-series[data-expanded=true] > .sl-row { background: var(--raised); }
+.sl-date { grid-area: date; padding-bottom: 4px; color: var(--muted); font-size: var(--type-caption); font-weight: 600; }
+.sl-row[data-first-of-day=false] .sl-date { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.sl-teams { grid-area: teams; display: grid; gap: 4px; min-width: 0; }
+.sl-row > button { grid-area: chevron; justify-self: end; }
+.sl-aside { grid-area: flags; display: grid; gap: 4px; min-width: 0; }
+.sl-aside:not(:has(.sl-flags > *)) { display: none; }
+.sl-flags { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; padding-left: calc(1.5rem + 8px); }
+.sl-flags:empty { display: none; }
+.sl-flags > * { box-shadow: inset 0 0 0 1px var(--line); }
+.sl-meta { display: none; }
+.sl-team-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-team-chance { color: var(--muted); font-size: var(--type-caption); text-align: right; font-variant-numeric: tabular-nums; }
+.sl-team-score { text-align: right; font-size: var(--type-base); font-weight: 700; font-variant-numeric: tabular-nums; }
+.sl-team-delta { text-align: right; font-size: var(--type-xs); font-weight: 700; font-variant-numeric: tabular-nums; }
+.sl-team-delta[data-tone=up] { color: var(--up); }
+.sl-team-delta[data-tone=down] { color: var(--down); }
+.sl-team-delta[data-tone=flat] { color: var(--muted); }
+.sl-team[data-result=won] .sl-team-name { font-weight: 700; }
+.sl-team[data-result=lost] :is(.sl-team-name, .sl-team-score) { color: var(--muted); }
+.sl-team[data-result=lost] .sl-team-score { font-weight: 600; }
+
+.sl-detail { display: grid; gap: 8px; padding: 4px 16px 12px calc(16px + 1.5rem + 8px); background: var(--raised); }
+.sl-detail-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: var(--type-caption); line-height: 1.5; }
+.sl-games { display: grid; }
+.sl-game { display: grid; gap: 4px; padding-block: 8px; border-top: 1px dotted var(--line); }
+.sl-game-head { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--type-caption); }
+.sl-game-head > span:first-child { color: var(--text); font-weight: 700; }
+.sl-game-score { margin-left: 4px; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.sl-game-side { display: grid; grid-template-columns: 2.75rem 2.25rem minmax(0, 1fr); align-items: center; column-gap: 8px; font-size: var(--type-sm); }
+.sl-game-side[data-result=won] abbr { font-weight: 700; }
+.sl-game-side[data-result=lost] abbr { color: var(--muted); }
+.sl-game-result { font-size: var(--type-2xs); font-weight: 700; color: var(--muted); }
+.sl-game-side[data-result=won] .sl-game-result { color: var(--up); }
+.sl-game-grade:empty { display: none; }
+.sl-game abbr { text-decoration: none; }
+
+@container series-list (min-width: 40rem) {
+  .sl-event { --sl-chance: 3.25rem; --sl-score: 1.5rem; --sl-delta: 3.25rem; --sl-teams: minmax(18rem, 30rem); }
+  .sl-event-head,
+  .sl-row {
+    grid-template-columns: 6.5rem var(--sl-teams) minmax(0, 1fr) 2rem;
+    column-gap: 16px;
+  }
+  .sl-event-name { grid-column: 1 / 3; max-width: calc(6.5rem + 16px + 18rem - var(--sl-chance) - var(--sl-score) - var(--sl-delta) - 24px); }
+  .sl-event-cols { grid-column: 2; }
+  .sl-row { grid-template-areas: "date teams flags chevron"; }
+  .sl-aside, .sl-aside:not(:has(.sl-flags > *)) { display: grid; align-content: center; padding-left: 8px; border-left: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+  .sl-date { align-self: start; padding: 4px 0 0; }
+  .sl-flags { padding: 0; }
+  .sl-meta { display: block; color: var(--muted); font-size: var(--type-caption); line-height: 1.5; }
+  .sl-detail { padding-left: calc(16px + 6.5rem + 16px + 1.5rem + 8px); padding-right: 16px; }
+  .sl-games { max-width: 40rem; }
+  .sl-detail-context { display: none; }
+}
+
+/* Results / Upcoming switch on the title line. */
+.match-tabs {
+  display: inline-flex;
+  margin-left: auto;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+.match-tabs > a { height: 2rem; padding-inline: 12px; }
+.app-mode-header:has(> .match-tabs) { align-items: center; }
+
+/* Large browser fonts on a phone leave under 19rem: the chance column goes
+   (it is in the expanded series) and the event name takes its own line. */
+@container series-list (max-width: 19rem) {
+  .sl-team { grid-template-columns: 1.5rem minmax(0, 1fr) var(--sl-score) var(--sl-delta); }
+  .sl-event-cols { grid-template-columns: minmax(0, 1fr) var(--sl-score) var(--sl-delta); }
+  .sl-team-chance, .sl-col-label[title] { display: none; }
+  .sl-event-head > * { grid-row: auto; }
+  .sl-event-name { max-width: none; }
 }

@@ -1,5 +1,5 @@
 import { AlertTriangle, ChartSpline, Globe, Headphones, PanelLeftClose, PanelLeftOpen, Radar, RefreshCw, ScanSearch, Search, Trophy, X } from 'lucide-react'
-import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { currentAddress, currentQuery, routeHref, routes, scopedHref, subscribeToAddress, writeAddress } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
 import { compatibleMatchEvents } from '../domains/rankings/read'
@@ -82,10 +82,12 @@ export function LegalFooter() {
   )
 }
 
-export function ModeHeader({ mode }: { mode: Mode }) {
+/** The page title. `children` are page-level view switches that sit on the title line. */
+export function ModeHeader({ mode, children }: { mode: Mode; children?: ReactNode }) {
   return (
     <div className="app-mode-header">
       <h1>{MODE_TITLES[mode].title}</h1>
+      {children}
     </div>
   )
 }

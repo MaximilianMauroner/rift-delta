@@ -6,7 +6,7 @@ import { appendForecastReceipt, createPreMatchReceipt, emptyForecastLedger, pinP
 import type { TournamentSeries } from '../src/domains/tournaments/read'
 import type { GameRow } from '../src/domains/scouting/report'
 import { draftRequest, previewDraft, readDraftGrade, recordedDraft, upsetAlert, type DraftGame } from '../src/views/matches/draft'
-import { SeriesCards, SeriesTable } from '../src/views/matches/SeriesLedger'
+import { SeriesList } from '../src/views/matches/SeriesLedger'
 import { ProDraftGradePanel } from '../src/views/matches/ProDraftGradePanel'
 import { TeamDependencies } from '../src/views/rankings/TeamDossier'
 import { laneVariation, targetedBanDepletion } from '../src/views/scouting/performance'
@@ -157,7 +157,7 @@ test('draft grading preserves sides and restrictions, excludes results and refus
     impact: { unit: 'held' }, source: { provider: 'leaguepedia-cargo' },
   }
   const single = { ...match, bestOf: 1, gameNumber: 1, seriesWinsA: 1 }
-  for (const layout of [SeriesCards, SeriesTable]) {
+  for (const layout of [SeriesList]) {
     const props = { series: [{ id: 's', games: [single], summary: single }], onToggle() {}, publication: 'fixture' }
     assert.match(renderToStaticMarkup(createElement(layout, { ...props, expanded: new Set<string>() })), /Show games in Alpha versus Beta/)
     assert.match(renderToStaticMarkup(createElement(layout, { ...props, expanded: new Set(['s']) })), /forecast comparison/)
