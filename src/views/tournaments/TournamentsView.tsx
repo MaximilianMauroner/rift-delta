@@ -5,6 +5,7 @@ import { eventAddress, resolveEventLink } from '../../browser/tournaments/eventA
 import { useTournamentResources, type ForecastArtifacts } from '../../browser/tournaments/resources'
 import { worldsFeedEventKey } from '../../browser/tournaments/worldsArtifacts'
 import { TeamMark } from '../../components/TeamMark'
+import { TeamLink } from '../../components/TeamLink'
 import { Alert } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
@@ -133,7 +134,8 @@ export function TournamentsView({ view, onAvailabilityChange }: {
         <>
           <h2 className="sr-only">{selected.label}</h2>
           <div className={cn('grid min-w-0 items-start gap-4', selected.competition === 'worlds' && 'lg:grid-cols-[minmax(0,1fr)_20rem]')}>
-            {selected.series.every((series) => series.status === 'upcoming')
+            {/* Worlds keeps its bracket before play: teams can be traced through it beside the outlook. */}
+            {selected.competition !== 'worlds' && selected.series.every((series) => series.status === 'upcoming')
               ? <NotStarted event={selected} timezone={timezone} />
               : <TournamentBracket key={selected.id} series={selected.series} timezone={timezone} />}
             {worldsPanel}
@@ -263,7 +265,7 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
           : <span key={index} className="size-6 shrink-0 rounded-md border border-dashed border-line" />)}
       </span>
       <p className="min-w-0 text-base text-text">
-        <span className={winner === 0 && winningTeam?.name ? 'font-bold' : undefined}>{first?.name ?? 'TBD'}</span> {scored ? <span className="whitespace-nowrap font-semibold tabular-nums">{score(first?.gameWins)}–{score(second?.gameWins)}</span> : <span className="text-muted">vs</span>} <span className={winner === 1 && winningTeam?.name ? 'font-bold' : undefined}>{second?.name ?? 'TBD'}</span>
+        <span className={winner === 0 && winningTeam?.name ? 'font-bold' : undefined}>{first?.name ? <TeamLink team={first.name}>{first.name}</TeamLink> : 'TBD'}</span> {scored ? <span className="whitespace-nowrap font-semibold tabular-nums">{score(first?.gameWins)}–{score(second?.gameWins)}</span> : <span className="text-muted">vs</span>} <span className={winner === 1 && winningTeam?.name ? 'font-bold' : undefined}>{second?.name ? <TeamLink team={second.name}>{second.name}</TeamLink> : 'TBD'}</span>
       </p>
     </div>
     <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted sm:col-start-2 xl:col-start-auto xl:justify-end">
@@ -332,7 +334,7 @@ function NotStarted({ event, timezone }: { event: TournamentEvent; timezone: str
               {series.teams.map((team, index) => <span key={team.name ?? index} className="inline-flex min-w-0 items-center gap-2">
                 {index ? <span className="text-muted">vs</span> : null}
                 <TeamMark team={team.name ?? 'TBD'} code={team.code ?? undefined} className="size-5" />
-                <span className="truncate">{team.name ?? 'TBD'}</span>
+                {team.name ? <TeamLink team={team.name} className="truncate">{team.name}</TeamLink> : <span className="truncate">TBD</span>}
               </span>)}
             </span>
           </li>)}

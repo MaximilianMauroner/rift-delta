@@ -160,8 +160,8 @@
   white-space: nowrap;
   background: var(--line);
 }
-.series-scores [data-result=W] { color: #80e7c8; background: #1b4848; }
-.series-scores [data-result=L] { color: #ffacbf; background: #592e4b; }
+.series-scores [data-result=W] { color: var(--up); background: var(--up-wash); }
+.series-scores [data-result=L] { color: var(--down); background: var(--down-wash); }
 .board-col-record b { font-size: var(--type-sm); font-weight: 600; }
 .board-col-record small { display: block; font-size: var(--type-caption); font-weight: 400; margin-top: 2px; color: var(--muted); }
 .board-col-action svg { margin-left: 4px; color: var(--muted); }

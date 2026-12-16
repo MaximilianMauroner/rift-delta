@@ -20,7 +20,7 @@ export function PageShell({
   className?: string
 } & Omit<React.ComponentProps<'div'>, 'children'>) {
   return (
-    <div className={cn('flex min-w-0 flex-col gap-4 px-[var(--page-x)] pt-4', className)} {...props}>
+    <div className={cn('flex min-w-0 flex-col gap-4 px-[var(--page-x)] pt-[var(--page-top)]', className)} {...props}>
       {ribbon}
       {children}
     </div>

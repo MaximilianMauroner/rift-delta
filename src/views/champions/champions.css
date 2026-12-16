@@ -150,7 +150,7 @@
   .ch-sort-note { order: 1; flex-basis: 100%; }
 }
 @media (max-width: 40em) {
-  .champion-heading { padding-top: 0.75rem; }
+  .champion-heading { padding-top: 12px; }
   .ch-tier .ch-list-tools { margin-bottom: 2px; }
   .ch-tier .ch-list-tools > button { font-size: var(--type-caption); }
   .ch-tier .ch-sort-note { font-size: var(--type-2xs); }
@@ -708,6 +708,12 @@
   .ch-tier[data-expanded] tr.ch-row-empty { padding: 0; }
   .ch-tier[data-expanded] .ch-row-empty td { grid-column: 1/-1; }
   .ch-tier[data-expanded] .md-haze { background: linear-gradient(var(--muted),var(--muted)) center/1px 100% no-repeat, linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat; }
+}
+/* Large browser fonts on a phone: the name gets the full column, with the
+   portrait above it, so names never break mid-word. */
+@container tiers (max-width: 20rem) {
+  .ch-tier[data-expanded=false] .ch-champ-btn { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .ch-tier[data-expanded=false] .ch-champ-name { overflow-wrap: break-word; }
 }
 .ch-tier[data-expanded=true] .ch-tier-table :is(td,th) { padding-inline: 6px; }
 .ch-tier[data-expanded=true] :is(.md-verdict, .ch-champ-name, .ch-subline) { white-space: normal; max-width: 100%; }

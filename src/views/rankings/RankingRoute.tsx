@@ -508,7 +508,7 @@ export function RankingRoute() {
         ) : null}
 
         {seeded ? (
-          <div className="flex min-w-0 flex-col px-[var(--page-x)] pt-6 pb-0">
+          <div className="flex min-w-0 flex-col px-[var(--page-x)] pt-[var(--page-top)] pb-0">
             <Alert variant="warning" className="flex items-center gap-3" role="status">
               <AlertTriangle size={17} aria-hidden="true" />
               Seeded sample data is loaded. These are not official LoL Esports rankings.

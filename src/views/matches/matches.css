@@ -180,11 +180,15 @@
 }
 
 /* Large browser fonts on a phone leave under 19rem: the chance column goes
-   (it is in the expanded series) and the event name takes its own line. */
+   (it is in the expanded series, and an upset keeps its icon) and the event name takes its own line. */
 @container series-list (max-width: 19rem) {
-  .sl-team { grid-template-columns: 1.5rem minmax(0, 1fr) var(--sl-score) var(--sl-delta); }
+  .sl-team { grid-template-columns: 1.5rem minmax(0, 1fr) auto var(--sl-score) var(--sl-delta); }
+  .sl-team-score { grid-column: -3; }
+  .sl-team-delta { grid-column: -2; }
   .sl-event-cols { grid-template-columns: minmax(0, 1fr) var(--sl-score) var(--sl-delta); }
-  .sl-team-chance, .sl-col-label[title] { display: none; }
+  .sl-team-chance:not([data-upset]), .sl-col-label[title] { display: none; }
+  /* An upset keeps its mark, as the icon alone; its label still names the chance. */
+  .sl-team-chance[data-upset] { font-size: 0; gap: 0; padding: 2px; }
   .sl-event-head > * { grid-row: auto; }
   .sl-event-name { max-width: none; }
 }

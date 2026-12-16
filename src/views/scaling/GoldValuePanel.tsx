@@ -45,7 +45,7 @@ export function GoldValuePanel({ gold: base, strata, minute = 30, onMinute = () 
                   const label = value === undefined ? '—' : points(value)
                   return <button type="button" key={t} disabled={value === undefined} aria-pressed={t === selected} onClick={() => onMinute(t)}
                     aria-label={`${ROLE_LABELS[role]}, ${t} minutes, ${label}`}
-                    style={{ backgroundColor: `color-mix(in srgb, ${(value ?? 0) < 0 ? 'var(--down)' : '#488df6'} ${Math.abs(value ?? 0) / limit * 58}%, var(--raised))` }}>
+                    style={{ backgroundColor: `color-mix(in srgb, ${(value ?? 0) < 0 ? 'var(--down)' : 'var(--up)'} ${Math.abs(value ?? 0) / limit * 58}%, var(--raised))` }}>
                     {label.replace(' pp', '')}
                   </button>
                 })}

@@ -4,7 +4,7 @@
   align-items: start;
   gap: 40px;
   min-width: 0;
-  padding: 8px var(--page-x);
+  padding: var(--page-top) var(--page-x) 8px;
 }
 
 .scaling-scope {

@@ -110,7 +110,7 @@
 .setup-choice > i i { display: block; height: 100%; background: var(--curve); border-radius: inherit; }
 .setup-choice small { font-size: var(--type-2xs); }
 .setup-choice > span[aria-label], .setup [data-tone=uncertain] { color: var(--muted); }
-.setup [data-tone=up] { color: var(--league-lcs); }
+.setup [data-tone=up] { color: var(--up); }
 .setup [data-tone=down] { color: var(--down); }
 .setup-extras section:first-child .setup-choice { flex-basis: 45%; }
 

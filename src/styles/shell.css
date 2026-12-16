@@ -563,7 +563,7 @@ div:has(> .site-rail) {
   .site-rail[data-collapsed="true"] .bug-find:focus-within { width: 15rem; }
 }
 .site-rail .champion-search-results { left: 0; right: auto; border-radius: var(--r-lg); }
-.site-rail ~ .app-main :is(.ranking-board, .pool-lookup) > [data-slot="panel-header"] {
+.site-rail ~ .app-main .ranking-board > [data-slot="panel-header"] {
   border-radius: var(--r-lg);
   padding: 12px 16px;
   background: var(--raised);
@@ -645,9 +645,9 @@ div:has(> .site-rail) {
 }
 .site-rail ~ .app-main:focus-visible { outline: none; }
 .site-rail ~ .app-main:focus-visible h1:first-of-type { text-decoration: underline var(--curve); text-underline-offset: 5px; }
-.site-rail ~ .app-main { --page-x: 18px; }
+.site-rail ~ .app-main { --page-x: 20px; }
 @media (max-width: 39.9375em) {
-  .site-rail ~ .app-main { --page-x: 7px; }
+  .site-rail ~ .app-main { --page-x: 8px; }
 }
 
 /* A page-level view switch on the title line (Results / Upcoming, player views). */
@@ -665,4 +665,11 @@ div:has(> .site-rail) {
   /* Three labels do not fit beside the title on a phone; they take the full line below it. */
   .app-mode-header > .view-switch:has(> a:nth-child(3)) { flex: 1 0 100%; margin-left: 0; }
   .view-switch:has(> a:nth-child(3)) > a { flex: 1; padding-inline: 4px; justify-content: center; font-size: var(--type-xs); }
+}
+
+/* Large browser fonts on a phone: narrow the tab labels further, and never let
+   one push past the screen edge. */
+@media (max-width: 22.5em) {
+  .app-tabbar .app-view-link { font-stretch: 72%; }
+  .app-tabbar .app-view-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 }

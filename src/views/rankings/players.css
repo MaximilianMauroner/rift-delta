@@ -2,7 +2,7 @@
   display: grid;
   min-width: 0;
   gap: 12px;
-  padding: 16px var(--page-x) 0;
+  padding: var(--page-top) var(--page-x) 0;
 }
 .r8-player-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 .r8-player-filters label, .r8-player-profile-picker { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: var(--type-caption); }
@@ -44,7 +44,6 @@
   .r8-players[data-profile-open="true"] .r8-player-list { display: none; }
 }
 @media (max-width: 39.9375em) {
-  .r8-players { padding-top: 0.75rem; }
   .r8-player-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
   .r8-player-search { grid-row: 2; }
   .r8-player-identity { gap: 6px; }
@@ -97,7 +96,7 @@
 .r8-player-table :is(td,th):first-child { padding-left: 16px; }
 .r8-player-table :is(td,th):last-child { padding-right: 16px; }
 @media (max-width: 39.9375em) {
-  .r8-players { gap: 8px; padding-top: 6px; }
+  .r8-players { gap: 8px; }
   .r8-player-discovery button { padding: 8px; font-size: var(--type-caption); }
   .r8-player-filters { gap: 8px; }
   .r8-player-table :is(td,th):first-child { padding-left: 8px; }
@@ -190,7 +189,7 @@
   .player-roles { grid-column: 1/-1; }
   .player-roles label { flex: 1; flex-direction: column; justify-content: center; font-size: var(--type-2xs); padding: 4px 0; gap: 2px; }
   .r8-player-filters { grid-template-columns: minmax(0,1fr) minmax(6.5rem,37%); gap: 6px; }
-  .r8-players { gap: 8px; padding-top: 4px; }
+  .r8-players { gap: 8px; }
   .r8-player-filters > button { grid-column: 1/-1; justify-self: start; height: 1.5rem; }
 }
 
@@ -220,4 +219,11 @@
   .r8-player-table .player-col-score strong { font-size: var(--type-base); }
   .r8-player-table:has(.player-col-score) .player-col-games { display: none; }
   .r8-player-table:has(.player-col-score) .r8-player-games { display: inline; }
+}
+
+/* Large browser fonts on a phone: search and league each take the full line,
+   so neither is cut to a few letters. */
+@media (max-width: 22.5em) {
+  .r8-player-filters { grid-template-columns: minmax(0, 1fr); }
+  .r8-player-filters select { width: 100%; max-width: none; }
 }

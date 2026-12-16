@@ -10,6 +10,7 @@ import { Button } from '../../components/ui/button'
 import { LeagueDot } from '../../components/ui'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { TeamMark } from '../../components/TeamMark'
+import { TeamLink } from '../../components/TeamLink'
 import { ChampionPicks } from './ChampionPicks'
 import { ProDraftGradePanel } from './ProDraftGradePanel'
 import { patchLabel } from '../../shared/patch'
@@ -116,7 +117,7 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication }:
   return (
     <li className="sl-series" data-expanded={expanded}>
       {/* The whole row toggles for pointer users; the chevron is the control for keyboards and screen readers. */}
-      <div className="sl-row" data-first-answer="matches" data-first-of-day={firstOfDay} onClick={onToggle}>
+      <div className="sl-row" data-first-answer="matches" data-first-of-day={firstOfDay} onClick={(event) => { if (!(event.target as Element).closest('a')) onToggle() }}>
         <time className="sl-date" dateTime={match.datetimeUtc ?? match.date}>{day}</time>
         <div className="sl-teams">
           <TeamLine team={match.teamA} result={teamResult(winner, 'A')} score={match.seriesWinsA} chance={chanceA} upset={upset && winner === 'A'} delta={change.kind === 'applied' ? change.teamA : undefined} />
@@ -138,7 +139,7 @@ function TeamLine({ team, result, score, chance, delta, upset = false }: { team:
   return (
     <span className="sl-team" data-result={result}>
       <TeamMark team={team.name} code={team.code} className="size-6" imageClassName="p-0.5" />
-      <span className="sl-team-name">{team.name}{result === 'won' ? <span className="sr-only"> (won)</span> : null}</span>
+      <span className="sl-team-name"><TeamLink team={team.id}>{team.name}</TeamLink>{result === 'won' ? <span className="sr-only"> (won)</span> : null}</span>
       {upset && chance !== undefined ? (
         <span className="sl-team-chance" data-upset title={`Upset: won from a ${chance}% pre-match chance`} aria-label={`Upset: won from a ${chance}% pre-match chance`}>
           <Zap aria-hidden="true" />{chance}%

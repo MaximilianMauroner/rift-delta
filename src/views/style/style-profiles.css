@@ -271,8 +271,8 @@
 .style-meter strong { text-align: right; }
 .style-scale { position: relative; height: 7px; background: var(--line); border-radius: var(--r-md); }
 .style-scale::after { content: ''; position: absolute; top: -4px; bottom: -4px; left: 50%; width: 1px; background: var(--text); }
-.style-scale i { display: block; height: 100%; background: var(--curve); border-radius: inherit; }
-.style-meter > div:last-child i { background: #ffce91; }
+.style-scale i { display: block; height: 100%; background: var(--style-a); border-radius: inherit; }
+.style-meter > div:last-child i { background: var(--style-b); }
 @media (max-width: 42.5em) {
   .style-meter { padding: 0.75rem; font-size: var(--type-xs); }
   .style-meter > div { grid-template-columns: minmax(3.125rem,22%) 1fr 4.0625rem; gap: 6px; }

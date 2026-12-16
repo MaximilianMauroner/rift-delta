@@ -10,8 +10,8 @@ export function CoachPage({ title, children }: { title: string, children: ReactN
     <SkipLink />
     <AppNavigation mode={readMode()} scope={readScope() ?? currentSeasonScope()} />
     <main id="main-content" className="app-main pb-6" tabIndex={-1}>
+      <div className="app-mode-header"><h1>{title}</h1></div>
       <PageShell className="coach">
-        <h1>{title}</h1>
         {children}
         <p className="text-xs text-muted">Riot Games does not endorse or sponsor Rift Delta.</p>
       </PageShell>

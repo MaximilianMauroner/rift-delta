@@ -168,8 +168,8 @@ export function StyleProfileRoute() {
       <ModeHeader mode="profiles"><PlayerViews mode="profiles" scope={scope} /></ModeHeader>
       <RouteErrorBoundary>
         {state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading style profiles" />
-          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-6"><Panel><DataState icon={null} title="Style profiles are not published">Style profiles are not available yet. Use Rankings to view the available data.</DataState></Panel></section>
-          : state.status === 'error' ? <section className="px-[var(--page-x)] pt-6"><Panel><DataState icon={null} title="Style profiles could not be loaded"
+          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles are not published">Style profiles are not available yet. Use Rankings to view the available data.</DataState></Panel></section>
+          : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles could not be loaded"
             action={<Button onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
             : comparing
               ? <Profiles artifact={state.data} query={query} />

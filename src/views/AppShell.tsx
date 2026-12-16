@@ -52,7 +52,7 @@ export function ManifestRouteShell({
           {mode === 'matches' ? <MatchTabs scope={scope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={scope} /> : null}
         </ModeHeader>}
         {error ? (
-          <section className="px-[var(--page-x)] pt-6">
+          <section className="px-[var(--page-x)] pt-[var(--page-top)]">
             <Card role="alert">
               <DataState
                 icon={<AlertTriangle size={26} aria-hidden="true" />}
@@ -351,7 +351,7 @@ export function ScopedSnapshotState({ state, scope, layout }: { state: Exclude<P
     return <LoadingState presentation="page" layout={layout} label={`Loading ${scope}`} />
   }
   return (
-    <section className="flex min-w-0 flex-col px-[var(--page-x)] pt-6">
+    <section className="flex min-w-0 flex-col px-[var(--page-x)] pt-[var(--page-top)]">
       <Card>
         <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title={`Snapshot unavailable for ${scope}`}>
           {plainError(state.message)}

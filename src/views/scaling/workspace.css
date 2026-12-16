@@ -19,7 +19,7 @@
 }
 
 .scaling-sheet {
-  padding: 24px var(--page-x) 0;
+  padding: var(--page-top) var(--page-x) 0;
   font-variant-numeric: tabular-nums;
 }
 

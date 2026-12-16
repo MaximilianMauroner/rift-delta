@@ -6,14 +6,15 @@ import type { PublicTeamStanding } from '../../domains/rankings/types'
 import { formatDate, formatRating, formatSigned } from '../../shared/display'
 import { RegionPowerHistory } from './RegionPowerHistory'
 
-export function RegionMovement({ state, standings, left, right }: {
+export function RegionMovement({ state, standings, left, right, colors }: {
   state: RegionHistoryScopeState
   standings: Pick<PublicTeamStanding, 'team' | 'code'>[]
   left: string
   right: string
+  colors: [string, string]
 }) {
   const [month, setMonth] = useState('')
-  const lines = [{ region: left, color: '#dcbbff' }, { region: right, color: '#ffce91' }]
+  const lines = [{ region: left, color: colors[0] }, { region: right, color: colors[1] }]
   if (state.status !== 'ready') return <RegionPowerHistory state={state} standings={standings} lines={lines} />
   const series = regionRatingHistory(state.data, [left, right])
   if (series.some(row => !row.points.length)) return <p>No shared history for this pair.</p>
