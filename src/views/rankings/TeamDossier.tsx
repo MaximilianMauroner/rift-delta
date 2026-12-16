@@ -259,7 +259,7 @@ export function TeamDossier({
               <div><dt>Likely rank</dt><dd><b>{rankEvidence?.label ?? 'Unavailable'}</b><small>{rankEvidence?.range ?? 'range its results support'}</small></dd></div>
               <div><dt>Last 30 days</dt><dd><b className={cn(movement && (movement.rankMovement ?? 0) > 0 && 'text-up!', movement && (movement.rankMovement ?? 0) < 0 && 'text-down!')}>{movement ? formatRankMovementLabel(movement.rankMovement) : 'No series'}</b><small>{movement ? `${formatRatingMovement(movement.ratingDelta ?? 0)} Power, #${movement.baselineRank} to #${movement.currentRank} over ${formatNumber(movement.scoredSeries)} series` : 'no scored matches'}</small></dd></div>
               <div><dt>Record</dt><dd><b>{formatRecord(team.wins, team.losses)}</b><small>{formatRatio(totalGames > 0 ? team.wins / totalGames : undefined)} of series won</small></dd></div>
-              {nearTie ? <div><dt>Near tie</dt><dd><b>{nearTie.label}</b><small>{nearTie.detail}</small></dd></div> : null}
+              {nearTie ? <div><dt>Nearest team</dt><dd><b>{nearTie.label}</b><small>{nearTie.detail}</small></dd></div> : null}
             </>
           )}
         </dl>
@@ -391,10 +391,13 @@ function nearTieFact(team: RankingSummaryStanding, ranked: readonly RankingSumma
   const name = (entry: RankingSummaryStanding) => entry.code ?? entry.team
   const gap = (higher: RankingSummaryStanding, lower: RankingSummaryStanding) => formatRating(Math.abs(higher.rating - lower.rating))
   const neighbour = tied[0] ?? above ?? below
-  const detail = neighbour ? `${gap(team, neighbour)} ${neighbour === above ? 'behind' : 'ahead of'} ${name(neighbour)}` : 'no ranked neighbour'
+  if (!neighbour) return { label: 'None', detail: 'No ranked team above or below' }
+  // Plain words: the gap to the nearest ranked team, then whether it is close enough to call a tie.
   return {
-    label: tied.length > 0 ? `With ${tied.map(name).join(' and ')}` : 'None',
-    detail: tied.length > 0 ? `${detail}, under ${Math.round(NEAR_TIE_WIN_PROBABILITY * 100)}% per game` : detail,
+    label: `${gap(team, neighbour)} Power ${neighbour === above ? 'behind' : 'ahead of'} ${name(neighbour)}`,
+    detail: tied.length > 0
+      ? `Too close to call with ${tied.map(name).join(' and ')}: the stronger side wins under ${Math.round(NEAR_TIE_WIN_PROBABILITY * 100)}% of games`
+      : 'A clear gap, not a near tie',
   }
 }
 

@@ -40,11 +40,11 @@
 .ranking-table.board-grid {
   table-layout: fixed;
   border-collapse: separate;
-  border-spacing: 0 5px;
+  border-spacing: 0 4px;
   font-variant-numeric: tabular-nums;
   letter-spacing: -.01em;
 }
-.ranking-table col.board-col-rank { width: 5.25rem; }
+.ranking-table col.board-col-rank { width: 4.25rem; }
 .ranking-table col.board-col-score { width: 4.3125rem; }
 .ranking-table col.board-col-form { width: 9.6875rem; }
 .ranking-table col.board-col-record { width: 4.3125rem; }
@@ -85,7 +85,7 @@
 .board-row:is(:hover, :focus-within) td:first-child::before { background: var(--board-hover); border-color: var(--board-hover-edge); }
 .board-row:is(.is-selected, .is-picked) td:first-child::before { background: var(--active); border-color: var(--curve); }
 .ranking-table .board-row td {
-  height: 4.375rem;
+  height: 3.25rem;
   padding: 0;
   vertical-align: middle;
   text-align: center;
@@ -106,23 +106,26 @@
   mask-image: linear-gradient(to right, transparent, black 24%, black 36%, color-mix(in srgb, black 20%, transparent) 55%, color-mix(in srgb, black 33%, transparent) 100%);
 }
 @container board (width >= 49.375rem) {
+  /* A trend mark, not a chart: it stays narrow so the row reads as name,
+     Power and results rather than a wide decoration. */
   .power-wave {
-    left: 15.3125rem;
-    width: calc(100% - 32.8125rem);
+    left: 14.3125rem;
+    width: min(16rem, calc(100% - 32.8125rem));
     mask-image: linear-gradient(to right, transparent, black 13%, black 86%, transparent);
   }
 }
 .board-row .board-rank:not(.board-rank--excluded) {
   display: block;
-  font-size: var(--type-display);
+  font-size: var(--type-2xl);
   line-height: 1;
   font-weight: 800;
   font-stretch: 83%;
-  color: transparent;
-  -webkit-text-stroke: 1.5px var(--rank-ink);
-  letter-spacing: -.055em;
+  color: var(--rank-ink);
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
 }
-.board-row .board-rank.podium:not(.board-rank--excluded) { color: var(--podium-ink); -webkit-text-stroke: 0; }
+/* Every rank is a filled numeral; the podium keeps its brighter ink. */
+.board-row .board-rank.podium:not(.board-rank--excluded) { color: var(--podium-ink); }
 .board-row .team-cell {
   display: flex;
   align-items: center;
@@ -159,8 +162,9 @@
   white-space: nowrap;
   background: var(--line);
 }
+/* Wins are filled, losses are outlined, so the result reads without colour. */
 .series-scores [data-result=W] { color: var(--up); background: var(--up-wash); }
-.series-scores [data-result=L] { color: var(--down); background: var(--down-wash); }
+.series-scores [data-result=L] { color: var(--down); background: transparent; box-shadow: inset 0 0 0 1px var(--down-edge); font-weight: 600; }
 .board-col-record b { font-size: var(--type-sm); font-weight: 600; }
 .board-col-record small { display: block; font-size: var(--type-caption); font-weight: 400; margin-top: 2px; color: var(--muted); }
 .board-col-action svg { margin-left: 4px; color: var(--muted); }
@@ -171,7 +175,7 @@
   .ranking-table col.board-col-rank { width: 3.875rem; }
   .ranking-table col.board-col-form { width: 8.25rem; }
   .ranking-table col.board-col-score, .ranking-table col.board-col-record { width: 3.75rem; }
-  .board-row .board-rank:not(.board-rank--excluded) { font-size: var(--type-3xl); }
+  .board-row .board-rank:not(.board-rank--excluded) { font-size: var(--type-xl); }
   .series-scores { gap: 2px; }
   .series-scores span { width: 1.5rem; }
   .board-row .team-cell { gap: 8px; }
@@ -203,7 +207,7 @@
   .board-row:has([data-slot=compare-toggle]) .board-col-action { display: block; grid-area: rank; align-self: end; }
   .board-row:has([data-slot=compare-toggle]) .board-col-rank { align-self: start; }
   .board-row:has([data-slot=compare-toggle]) .board-rank-stack span + span { display: none; }
-  .board-row .board-rank:not(.board-rank--excluded) { font-size: var(--type-2xl); -webkit-text-stroke-width: 1px; }
+  .board-row .board-rank:not(.board-rank--excluded) { font-size: var(--type-xl); }
   .board-row.is-excluded .board-rank-stack { max-width: 2.4375rem; }
   .board-row.is-excluded .board-rank-stack span { font-size: var(--type-2xs); font-stretch: 76%; }
   .board-row .board-power { min-width: auto; background: none; font-size: var(--type-sm); }
@@ -616,10 +620,15 @@
     overscroll-behavior: contain;
   }
   .compare-tray ~ .rankings-view { --dossier-tray: var(--tray-h); }
+  /* Opaque over the panel's gap too, with an edge, so rows scrolling under
+     the pager never show through it. */
   .team-dossier__nav {
     position: sticky;
     top: 0;
     z-index: 3;
+    margin-bottom: -8px;
+    padding-block: 4px 8px;
+    border-bottom: 1px solid var(--line);
     background: var(--surface);
   }
   .team-dossier__back { display: none; }

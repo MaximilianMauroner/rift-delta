@@ -38,7 +38,8 @@
 .app-search input {
   width: 12.5rem;
   min-width: 0;
-  padding-left: 32px;
+  /* Clears the icon, which is rem-sized, at any browser text size. */
+  padding-left: calc(8px + 1.5rem);
   border-color: transparent;
   background: var(--ground);
   font-size: var(--type-xs);
@@ -593,4 +594,42 @@ div:has(> .site-rail) {
 @media (max-width: 23.9375em) {
   .app-tabbar .app-view-link { font-stretch: 72%; }
   .app-tabbar .app-view-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* Rows that scroll sideways on phones (segmented switches, scope plates,
+   Players role chips) fade at the edge that has more content, so the reader
+   can see the row continues. A scroll-driven animation moves the fade: none
+   at rest when the row fits, the end edge at the start, both in the middle,
+   the start edge at the end. Browsers without scroll timelines keep no fade. */
+@property --edge-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --edge-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes edge-scroll {
+  0% { --edge-start: 0px; --edge-end: 2rem; }
+  8% { --edge-start: 2rem; }
+  92% { --edge-end: 2rem; }
+  100% { --edge-start: 2rem; --edge-end: 0px; }
+}
+@media (max-width: 39.9375em) {
+  .segmented:not([data-wrap]), .scope, .player-roles {
+    mask-image: linear-gradient(to right, transparent, black var(--edge-start), black calc(100% - var(--edge-end)), transparent);
+    /* Driven by scrolling, not time, so it stays on under reduced motion. */
+    animation: edge-scroll linear both !important;
+    animation-timeline: scroll(self inline) !important;
+  }
+}
+
+/* Large browser text: rail icons follow the text size, and the rail's links
+   scroll above the collapse button with a shade at the edge that hides more. */
+.rail-pages svg, .app-tabbar svg { width: 1.125rem; height: 1.125rem; }
+.rail-profiles svg, .app-search > svg, .rail-toggle svg { width: 1rem; height: 1rem; }
+.rail-toggle svg { width: 1.125rem; height: 1.125rem; }
+.rail-leagues :is(img, svg) { width: 1.1875rem; height: 1.1875rem; }
+.rail-links {
+  flex: 0 1 auto;
+  scrollbar-color: var(--line) transparent;
+  background:
+    linear-gradient(var(--rail) 30%, transparent) top / 100% 2rem no-repeat local,
+    linear-gradient(transparent, var(--rail) 70%) bottom / 100% 2rem no-repeat local,
+    linear-gradient(var(--line), transparent) top / 100% 0.75rem no-repeat scroll,
+    linear-gradient(transparent, var(--line)) bottom / 100% 0.75rem no-repeat scroll;
 }

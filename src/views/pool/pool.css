@@ -531,7 +531,7 @@
 }
 .pool-matches li > span:last-child { text-align: right; }
 .pool-matches b { overflow-wrap: anywhere; }
-.pool-matches [data-win=true] { color: var(--up); }
+.pool-matches [data-win=true] { color: var(--up); font-weight: 700; }
 .pool-matches [data-win=false] { color: var(--down); }
 .pool-empty { display: grid; gap: 12px; padding-block: 16px; justify-items: start; color: var(--muted); }
 @media (max-width: 63.9375em) {

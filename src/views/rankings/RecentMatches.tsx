@@ -145,7 +145,7 @@ export function RecentMatches({
                   ) : <small>Match impact unavailable</small>}
                   {typeof match.otherMovement === 'number' ? (
                     <small title="Rating change since the previous match that this match did not cause: the league's strength moving with other teams' results, rating decay over a break, or a roster change.">
-                      Other changes {formatRatingMovement(match.otherMovement)}
+                      {formatRatingMovement(match.otherMovement)} not from this match
                     </small>
                   ) : null}
                 </div>

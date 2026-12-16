@@ -144,7 +144,7 @@ function PointChange({ detail }: { detail?: ChartPointDetail }) {
   if (typeof change?.match === 'number') {
     return <span className="text-xs text-muted tabular-nums" title="Recorded match impact. Match and model details show other changes since the previous point.">{formatPreciseSignedDelta(change.match)} match impact</span>
   }
-  return change ? <span className="text-xs text-muted tabular-nums" title="Change since the previous recorded point">{formatPreciseSignedDelta(change.total)} Power</span> : null
+  return change ? <span className="text-xs text-muted tabular-nums" title="Change since the previous recorded point">{formatPreciseSignedDelta(change.total)} since last point</span> : null
 }
 
 function formatPowerChange(change: PowerChange) {

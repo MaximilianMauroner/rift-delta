@@ -97,6 +97,8 @@ export function TournamentsView({ view, onAvailabilityChange }: {
   const stale = Boolean(state.error) || (state.health
     ? !state.health.complete || !Number.isFinite(sourceAge) || sourceAge > STALE_MS
     : !state.healthPending)
+  const fixture = state.feed.dataMode === 'synthetic-fixture'
+  const refreshButton = <Button variant="outline" size="sm" onClick={() => void refresh()}>Refresh</Button>
   const sourceNotice = forecastSourceUnavailable(state.feed.source)
   const worldsPanel = selected?.competition === 'worlds' ? <WorldsTournamentPanel
     key={JSON.stringify([state.feed.source, worldsFeedEventKey(selected), forecastArtifacts.basis?.snapshotId, forecastArtifacts.basis?.model.version,
@@ -113,15 +115,18 @@ export function TournamentsView({ view, onAvailabilityChange }: {
           {!selected ? <option value="">{events.length === 0 ? 'No supported events' : 'Choose a competition'}</option> : null}
           {events.map((event) => <option key={event.id} value={event.id}>{event.label}{events.some((other) => other !== event && other.label === event.label) ? ` · ${event.sourceTournamentId}` : ''}</option>)}
         </Select>
-        {state.feed.dataMode === 'synthetic-fixture' ? <p role="status" className="min-w-[7.5rem] flex-1 text-xs leading-snug text-[var(--warn)]"><TriangleAlert aria-hidden="true" className="mr-1 inline size-4 align-text-bottom" />Test fixture data. Not official LoL Esports results.</p> : null}
       </div>
       {link.kind === 'absent' && requestedEdition && !editionEvent ? <p role="status" className="text-sm text-muted">
         No matching competition is available in this schedule.
       </p> : null}
-      {stale ? <Alert variant="warning" role="status"><TriangleAlert aria-hidden="true" /><div className="min-w-0">
-        Schedule may be stale. Feed changed {formatFeedAge(state.feed.fetchedAt, now)}, last checked {state.health ? formatFeedAge(state.health.checkedAt, now) : 'unknown'}.
-        {[state.error, ...(state.health?.warnings ?? [])].filter(Boolean).map((warning) => ` ${warning}`).join('')}
-        <Button variant="outline" size="sm" className="ml-2" onClick={() => void refresh()}>Retry</Button>
+      {/* One notice for everything that makes this schedule less than live and official, with the page's one Refresh. */}
+      {fixture || stale ? <Alert variant="warning" role="status"><TriangleAlert aria-hidden="true" /><div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="grid min-w-0 flex-1 gap-0.5">
+          {fixture ? <p>Test fixture data. Not official LoL Esports results.</p> : null}
+          {stale ? <p className={fixture ? 'text-muted' : undefined}>Schedule may be stale. Feed changed {formatFeedAge(state.feed.fetchedAt, now)}, last checked {state.health ? formatFeedAge(state.health.checkedAt, now) : 'unknown'}.
+            {[state.error, ...(state.health?.warnings ?? [])].filter(Boolean).map((warning) => ` ${warning}`).join('')}</p> : null}
+        </div>
+        {refreshButton}
       </div></Alert> : null}
       {!state.feed.coverage.complete || state.feed.coverage.warnings.length ? (
         <details className="text-xs text-[var(--warn)]">
@@ -152,7 +157,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
       ) : (
         <>
           <h2 className="sr-only">{selected.label}</h2>
-          {forecastArtifacts.ledgerWarning ? <p role="status" className="text-xs text-[var(--warn)]"><TriangleAlert aria-hidden="true" className="mr-1 inline size-4 align-text-bottom" />{forecastArtifacts.ledgerWarning}</p> : null}
+          {forecastArtifacts.ledgerWarning ? <Alert variant="warning" role="status"><TriangleAlert aria-hidden="true" /><div className="min-w-0">{forecastArtifacts.ledgerWarning}</div></Alert> : null}
           <div className="flex flex-wrap items-center gap-1">
             <Segmented ariaLabel="Series shown" value={savedOnly ? 'saved' : 'all'} onChange={value => setSavedOnly(value === 'saved')}
               options={[{ value: 'all', label: 'All' }, { value: 'saved', label: 'Saved' }]} />
@@ -178,7 +183,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>Times in {timezone}.</span>
           <span className="min-w-[30ch]">Checked {state.health ? formatTournamentTime(state.health.checkedAt, timezone) : state.healthPending ? 'checking…' : 'unknown'}.</span>
-          <Button variant="outline" size="sm" onClick={() => void refresh()}>Refresh</Button>
+          {fixture || stale ? null : refreshButton}
         </div>
         <p><SourceNote feed={state.feed} event={selected} /></p>
       </footer>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { TeamMark } from '../../components/TeamMark'
@@ -12,14 +12,49 @@ import { PHONE_QUERY } from '../../shared/breakpoints'
 
 /** Bracket geometry in rem, so cards and connectors scale with the root font size together. */
 const CARD_W = 13.25
+/** The widest a card grows when a short bracket has room to fill its frame. */
+const CARD_W_MAX = 22
 /** Meta row (1.25) + two team rows (2.25 each) + bottom padding (0.25). */
 const CARD_H = 6
+/** Team rows in a roomy card (2.75 each), for a short bracket in a wide frame. */
+const CARD_H_ROOMY = 7
 const COL_GAP = 2.75
 const ROW_GAP = 0.75
 const HEADER_H = 2
 const LANE_LABEL_H = 1.875
-const COLUMN_W = CARD_W + COL_GAP
 const FADE_W = 2.5
+/** Frame padding and the border the cards sit inside. */
+const FRAME_INSET = 0.75
+type Geometry = { cardW: number; cardH: number; columnW: number; roomy: boolean }
+const BASE_GEOMETRY: Geometry = { cardW: CARD_W, cardH: CARD_H, columnW: CARD_W + COL_GAP, roomy: false }
+
+/**
+ * A bracket that fits its frame widens its cards to fill it (up to CARD_W_MAX),
+ * and a few-round bracket gets taller team rows, so a three-series final does
+ * not sit in a thin strip with the rest of the page empty.
+ */
+function fitGeometry(columns: number, availableRem: number | undefined): Geometry {
+  if (!availableRem || columns < 1) return BASE_GEOMETRY
+  const fill = (availableRem - FRAME_INSET - (columns - 1) * COL_GAP) / columns
+  if (fill <= CARD_W) return BASE_GEOMETRY
+  const cardW = Math.min(CARD_W_MAX, fill)
+  const roomy = cardW >= CARD_W * 1.25
+  return { cardW, cardH: roomy ? CARD_H_ROOMY : CARD_H, columnW: cardW + COL_GAP, roomy }
+}
+
+function useWidthRem(ref: RefObject<HTMLElement | null>) {
+  const [width, setWidth] = useState<number>()
+  useLayoutEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const measure = () => setWidth(element.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize))
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [ref])
+  return width
+}
 const rem = (value: number) => `${value}rem`
 
 type Trace = { active: string | null; pinned: string | null; hover: (team: string | null) => void; toggle: (team: string) => void }
@@ -68,7 +103,8 @@ function sectionTitle(section: TournamentSection, all: TournamentSection[]) {
 type Placed = { match: BracketMatch; x: number; y: number }
 
 /** Each series sits level with the series that feed it, so connectors stay short and straight. */
-function layoutElimination(section: EliminationSection) {
+function layoutElimination(section: EliminationSection, geometry: Geometry = BASE_GEOMETRY) {
+  const { cardH: CARD_H, columnW: COLUMN_W } = geometry
   const placed = new Map<string, Placed>()
   const place = (side: 'upper' | 'lower', top: number) => {
     let bottom = top
@@ -124,7 +160,12 @@ function useStackedRounds() {
 }
 
 function EliminationView({ section, trace, timezone }: { section: EliminationSection; trace: Trace; timezone: string }) {
-  const layout = useMemo(() => layoutElimination(section), [section])
+  const frame = useRef<HTMLDivElement>(null)
+  const available = useWidthRem(frame)
+  const base = useMemo(() => layoutElimination(section), [section])
+  const geometry = fitGeometry(section.columns.length + (base.champion ? 1 : 0), available)
+  const layout = useMemo(() => geometry === BASE_GEOMETRY ? base : layoutElimination(section, geometry), [base, geometry, section])
+  const { cardW, cardH, columnW } = geometry
   const byId = new Map(layout.placed.map((entry) => [entry.match.series.id, entry]))
   const focusColumn = currentColumn(section.columns.map((_, column) => section.matches.filter((match) => match.column === column).map((match) => match.series)))
   const stacked = useStackedRounds()
@@ -141,12 +182,12 @@ function EliminationView({ section, trace, timezone }: { section: EliminationSec
     })}
     {layout.champion && <ChampionCard team={layout.champion.team} trace={trace} />}
   </div>
-  return <BracketScroller columns={layout.champion ? [...section.columns, 'Winner'] : section.columns}
-    focusColumn={focusColumn} columnWidth={COLUMN_W}>
+  return <div ref={frame} className="min-w-0"><BracketScroller columns={layout.champion ? [...section.columns, 'Winner'] : section.columns}
+    focusColumn={focusColumn} columnWidth={columnW}>
     <div className="relative" style={{ width: rem(layout.width), height: rem(layout.height) }}>
-      {section.columns.map((title, column) => <ColumnHeader key={title} x={column * COLUMN_W} title={title} current={column === focusColumn}
+      {section.columns.map((title, column) => <ColumnHeader key={title} x={column * columnW} width={cardW} title={title} current={column === focusColumn}
         series={section.matches.filter((match) => match.column === column).map((match) => match.series)} timezone={timezone} />)}
-      {layout.champion ? <ColumnHeader x={section.columns.length * COLUMN_W} title="Winner" series={[]} timezone={timezone} /> : null}
+      {layout.champion ? <ColumnHeader x={section.columns.length * columnW} width={cardW} title="Winner" series={[]} timezone={timezone} /> : null}
       {layout.lowerTop !== null ? <p className="absolute left-0 text-xs font-semibold text-muted" style={{ top: rem(layout.lowerTop - LANE_LABEL_H + 0.375) }}>Lower bracket</p> : null}
       {layout.thirdLabel ? <p className="absolute text-xs font-semibold text-muted" style={{ left: rem(layout.thirdLabel.x), top: rem(layout.thirdLabel.top - LANE_LABEL_H + 0.375) }}>Third place</p> : null}
       <svg className="pointer-events-none absolute inset-0 overflow-visible" style={{ width: rem(layout.width), height: rem(layout.height) }}
@@ -155,33 +196,33 @@ function EliminationView({ section, trace, timezone }: { section: EliminationSec
           const from = byId.get(id)
           if (!from) return null
           const lit = trace.active !== null && winnerKey(from.match.series) === trace.active && target.match.series.teams.some((team) => teamKey(team) === trace.active)
-          return <Connector key={`${id}>${target.match.series.id}`} from={from} toX={target.x} toY={target.y + CARD_H / 2} lit={lit} />
+          return <Connector key={`${id}>${target.match.series.id}`} from={from} toX={target.x} toY={target.y + cardH / 2} lit={lit} geometry={geometry} />
         }))}
-        {layout.champion ? <Connector from={layout.champion.from} toX={section.columns.length * COLUMN_W} toY={layout.champion.from.y + CARD_H / 2}
-          lit={trace.active !== null && teamKey(layout.champion.team) === trace.active} /> : null}
+        {layout.champion ? <Connector from={layout.champion.from} toX={section.columns.length * columnW} toY={layout.champion.from.y + cardH / 2}
+          lit={trace.active !== null && teamKey(layout.champion.team) === trace.active} geometry={geometry} /> : null}
       </svg>
-      {layout.placed.map(({ match, x, y }) => <div key={match.series.id} className="absolute" style={{ left: rem(x), top: rem(y), width: rem(CARD_W) }}>
-        <SeriesCard series={match.series} trace={trace} timezone={timezone} />
+      {layout.placed.map(({ match, x, y }) => <div key={match.series.id} className="absolute" style={{ left: rem(x), top: rem(y), width: rem(cardW) }}>
+        <SeriesCard series={match.series} trace={trace} timezone={timezone} height={cardH} roomy={geometry.roomy} />
       </div>)}
       {layout.champion ? <ChampionCard team={layout.champion.team} trace={trace}
-        x={section.columns.length * COLUMN_W} y={layout.champion.from.y + CARD_H / 2} /> : null}
+        x={section.columns.length * columnW} y={layout.champion.from.y + cardH / 2} width={cardW} /> : null}
     </div>
-  </BracketScroller>
+  </BracketScroller></div>
 }
 
-function Connector({ from, toX, toY, lit }: { from: Placed; toX: number; toY: number; lit: boolean }) {
-  const x1 = from.x + CARD_W
-  const y1 = from.y + CARD_H / 2
+function Connector({ from, toX, toY, lit, geometry }: { from: Placed; toX: number; toY: number; lit: boolean; geometry: Geometry }) {
+  const x1 = from.x + geometry.cardW
+  const y1 = from.y + geometry.cardH / 2
   const xm = toX - COL_GAP / 2
   return <path d={`M ${x1} ${y1} H ${xm} V ${toY} H ${toX}`} fill="none" strokeWidth={lit ? 2 : 1} vectorEffect="non-scaling-stroke"
     className={cn('motion-safe:transition-[stroke]', lit ? 'stroke-focus' : 'stroke-line')} />
 }
 
-function ChampionCard({ team, trace, x, y }: { team: TournamentSeries['teams'][number]; trace: Trace; x?: number; y?: number }) {
+function ChampionCard({ team, trace, x, y, width = CARD_W }: { team: TournamentSeries['teams'][number]; trace: Trace; x?: number; y?: number; width?: number }) {
   const key = teamKey(team)
   const dimmed = trace.active !== null && key !== trace.active
   return <div className={cn('flex items-center gap-3 rounded-lg border border-[var(--lit-edge)] bg-[var(--lit-plate)] px-3 py-3 motion-safe:transition-opacity', dimmed && 'opacity-40')}
-    style={x === undefined || y === undefined ? undefined : { position: 'absolute', left: rem(x), top: rem(y - 1.5), width: rem(CARD_W) }}>
+    style={x === undefined || y === undefined ? undefined : { position: 'absolute', left: rem(x), top: rem(y - 1.5), width: rem(width) }}>
     {team.name ? <TeamMark team={team.name} className="size-7" /> : null}
     <div className="grid min-w-0">
       <span className="text-xs font-semibold text-text">Event winner</span>
@@ -190,8 +231,8 @@ function ChampionCard({ team, trace, x, y }: { team: TournamentSeries['teams'][n
   </div>
 }
 
-function ColumnHeader({ x, title, series, timezone, current = false }: { x?: number; title: string; series: TournamentSeries[]; timezone: string; current?: boolean }) {
-  return <div className={cn('flex items-baseline justify-between gap-2 border-b pb-1.5', current ? 'border-text' : 'border-line')} style={x === undefined ? undefined : { position: 'absolute', top: 0, left: rem(x), width: rem(CARD_W) }}
+function ColumnHeader({ x, width = CARD_W, title, series, timezone, current = false }: { x?: number; width?: number; title: string; series: TournamentSeries[]; timezone: string; current?: boolean }) {
+  return <div className={cn('flex items-baseline justify-between gap-2 border-b pb-1.5', current ? 'border-text' : 'border-line')} style={x === undefined ? undefined : { position: 'absolute', top: 0, left: rem(x), width: rem(width) }}
     aria-current={current ? 'step' : undefined}>
     <span className={cn('truncate text-xs font-semibold', current ? 'text-text' : 'text-muted')}>{title}{current ? <span className="sr-only"> (current round)</span> : null}</span>
     <span className="shrink-0 text-xs text-muted tabular-nums">{dateRange(series, timezone)}</span>
@@ -240,7 +281,7 @@ function BracketScroller({ columns, focusColumn, columnWidth, children }: {
   </div>
 }
 
-function SeriesCard({ series, trace, timezone, compact = false }: { series: TournamentSeries; trace: Trace; timezone: string; compact?: boolean }) {
+function SeriesCard({ series, trace, timezone, compact = false, height = CARD_H, roomy = false }: { series: TournamentSeries; trace: Trace; timezone: string; compact?: boolean; height?: number; roomy?: boolean }) {
   const winner = seriesWinner(series)
   const live = series.status === 'live'
   const traced = trace.active !== null && series.teams.some((team) => teamKey(team) === trace.active)
@@ -254,16 +295,16 @@ function SeriesCard({ series, trace, timezone, compact = false }: { series: Tour
     className={cn('grid overflow-hidden rounded-lg border bg-surface motion-safe:transition-[opacity,border-color]',
       live ? 'border-[var(--live)]' : 'border-line',
       traced && 'border-focus', dimmed && 'opacity-40', compact ? 'py-1' : 'pb-1')}
-    style={compact ? undefined : { height: rem(CARD_H) }}>
+    style={compact ? undefined : { height: rem(height) }}>
     {!compact ? <div className="flex h-5 items-center justify-between gap-2 px-3 pt-0.5 text-xs text-muted tabular-nums">
       {status}
       {series.bestOf ? <span className="shrink-0">Bo{series.bestOf}</span> : null}
     </div> : flagged ? <div className="flex h-5 items-center px-3 text-xs text-muted">{status}</div> : null}
-    {teams.slice(0, 2).map((team, index) => <TeamLine key={index} team={team} won={winner === null ? null : winner === index} trace={trace} />)}
+    {teams.slice(0, 2).map((team, index) => <TeamLine key={index} team={team} won={winner === null ? null : winner === index} trace={trace} roomy={roomy} />)}
   </article>
 }
 
-function TeamLine({ team, won, trace }: { team: TournamentSeries['teams'][number] | undefined; won: boolean | null; trace: Trace }) {
+function TeamLine({ team, won, trace, roomy = false }: { team: TournamentSeries['teams'][number] | undefined; won: boolean | null; trace: Trace; roomy?: boolean }) {
   const key = teamKey(team)
   const score = team?.gameWins
   const body = <>
@@ -274,7 +315,7 @@ function TeamLine({ team, won, trace }: { team: TournamentSeries['teams'][number
     </span>
     <span className={cn('w-4 shrink-0 text-right text-xs tabular-nums', won === true ? 'font-bold text-up' : 'text-muted')}>{score ?? ''}</span>
   </>
-  const row = 'flex h-9 min-w-0 items-center gap-2 px-3 text-sm'
+  const row = cn('flex min-w-0 items-center gap-2 px-3', roomy ? 'h-11 text-base' : 'h-9 text-sm')
   if (!key) return <div className={row}>{body}</div>
   return <button type="button" data-slot="bracket-team" className={cn(row, 'w-full rounded-md outline-none hover:bg-raised focus-visible:bg-raised focus-visible:ring-1 focus-visible:ring-focus',
     trace.pinned === key && 'bg-[var(--focus-wash)]')}

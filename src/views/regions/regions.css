@@ -246,6 +246,10 @@
 .seed-gap i { background: var(--left); height: 8px; border-radius: var(--r-lg); }
 .seed-gap i[data-right=true] { background: var(--right); }
 .seed-gap small { position: relative; padding: 4px 6px; background: var(--raised); border-radius: var(--r-md); }
+/* The lead's size beside the seed number, on the side that leads. */
+.seed-lead { position: absolute; right: calc(50% + 1.75rem); padding: 0 4px; border-radius: var(--r-sm); background: var(--raised); color: var(--text); font-size: var(--type-caption); font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
+.seed-lead[data-right=true] { right: auto; left: calc(50% + 1.75rem); }
+.region-pair-note { margin: -4px 0 2px; color: var(--muted); font-size: var(--type-caption); text-align: center; }
 @container (max-width: 46.5625rem) {
   .region-seed { grid-template-columns: 30% 1fr 30%; gap: 4px; font-size: var(--type-caption); }
   .region-seed > span:not(.seed-gap) { gap: 4px; }
@@ -268,7 +272,8 @@
 .intl-grid td { color: var(--muted); }
 .intl-grid td button { display: block; width: 100%; border-radius: var(--r-md); min-height: 3rem; font-weight: 700; cursor: pointer; background: var(--raised); }
 .intl-grid [data-outcome=win] { background: color-mix(in srgb,var(--up) 14%,var(--surface)); color: var(--up); }
-.intl-grid [data-outcome=loss] { background: color-mix(in srgb,var(--down) 12%,var(--surface)); color: var(--down); }
+/* Losing records are outlined and lighter, so the grid reads without colour. */
+.intl-grid [data-outcome=loss] { background: transparent; color: var(--down); font-weight: 600; box-shadow: inset 0 0 0 1px var(--down-edge); }
 .intl-grid button:hover, .intl-grid button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--curve); }
 .intl-grid small { display: block; font-size: var(--type-caption); color: var(--muted); }
 .intl-grid h3 { margin-top: 12px; font-size: var(--type-lg); font-weight: 600; }
@@ -300,4 +305,5 @@
   .region-seed { grid-template-columns: minmax(0, 1fr) 2.5rem minmax(0, 1fr); }
   .region-seed > span:not(.seed-gap) { white-space: nowrap; overflow-wrap: normal; }
   .region-seed > span:not(.seed-gap) > :first-child:not(a, b) { display: none; }
+  .seed-lead { display: none; }
 }
