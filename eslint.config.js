@@ -38,7 +38,7 @@ export default defineConfig([
   },
   {
     // Design-system guard: class strings must use the token scales from
-    // src/styles/base.css through their Tailwind names.
+    // src/styles/base.css through their Tailwind names (the @theme block in src/index.css).
     files: ['src/**/*.tsx', 'scripts/seo-prerender.ts'],
     rules: {
       'no-restricted-syntax': ['error', ...designSystemClassRules()],
@@ -63,6 +63,17 @@ export default defineConfig([
     },
   },
   {
+    // tools/dev/run-tests.mjs runs these files with node:test, where vitest crashes on import.
+    files: ['**/*.{ts,tsx,mjs}'],
+    ignores: ['tests/dps/**', 'tools/dps/**'],
+    rules: {
+      'no-restricted-imports': ['error', {
+        paths: [{ name: 'vitest', message: 'Use node:test and node:assert/strict. Only tests/dps/ and tools/dps/ run under vitest.' }],
+        patterns: [{ group: ['vitest/*'], message: 'Only tests/dps/ and tools/dps/ run under vitest.' }],
+      }],
+    },
+  },
+  {
     files: ['src/components/ui/**/*.{ts,tsx}'],
     rules: {
       'react-refresh/only-export-components': 'off',
@@ -74,10 +85,10 @@ export default defineConfig([
 
 function designSystemClassRules() {
   const patterns = [
-    [String.raw`\btext-\[[0-9.]+(px|rem|em)\]`, 'Use a type-scale class (text-2xs to text-2xl), not an arbitrary font size.'],
-    [String.raw`\b(rounded(-[a-z]{1,2})?-\[var\(--r-[0-9]\)\]|text-\[length:var\(--t-[0-9]\)\]|(bg|text|border(-[a-z])?|fill|stroke|divide|ring|outline)-\[var\(--(bg|background|line|border|text|foreground|muted|surface)\)\])`, 'Use the mapped Tailwind name (rounded-md, text-sm, *-background for --bg, *-border for --line, *-foreground for --text, *-muted-foreground for --muted, *-card for --surface).'],
+    [String.raw`\btext-\[[0-9.]+(px|rem|em)\]`, 'Use a type-scale class (text-2xs, text-caption, text-xs to text-3xl, text-display), not an arbitrary font size.'],
+    [String.raw`\b(rounded(-[a-z]{1,2})?-\[var\(--r-[0-9]\)\]|text-\[length:var\(--t-[0-9]\)\]|(bg|text|border(-[a-z])?|fill|stroke|divide|ring|outline)-\[var\(--(bg|background|ground|raised|line|border|text|foreground|muted|surface)\)\])`, 'Use the mapped Tailwind name (rounded-md, text-sm, bg-ground for --bg or --ground, bg-surface for --surface, bg-raised for --raised, border-line for --line, text-text for --text, text-muted for --muted).'],
     [String.raw`\b(p[xytrbl]?|m[xytrbl]?|gap(-[xy])?)-\[[0-9.]+(px|rem|em)(_[0-9.]+(px|rem|em))*\]`, 'Use a spacing step on the 4px grid, not an arbitrary px, rem, or em value.'],
-    [String.raw`\btracking-\[[0-9.]+em\]`, 'Use tracking-label for uppercase labels.'],
+    [String.raw`\btracking-\[[0-9.]+em\]`, 'Use a Tailwind tracking step (tracking-tight, tracking-normal, tracking-wide, tracking-wider), not an arbitrary em value.'],
     [String.raw`oklch\(`, 'Use a colour token from base.css, not a raw oklch() value.'],
   ]
   return patterns.flatMap(([pattern, message]) => [

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest'
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
 import {
   posteriorLeagues,
   posteriorStandings,
@@ -94,16 +95,16 @@ describe('proPosterior history and checkpoints', () => {
     const gen = projected.find((s) => s.team === 'Gen.G')!
     const t1 = projected.find((s) => s.team === 'T1')!
 
-    expect(gen.rating).toBe(1710)
-    expect(gen.previousRating).toBe(1620)
-    expect(gen.delta).toBe(90)
-    expect(gen.history.map((p) => p.rating)).toEqual([1620, 1710])
-    expect(t1.history.map((p) => p.rating)).toEqual([1660, 1650])
+    assert.equal(gen.rating, 1710)
+    assert.equal(gen.previousRating, 1620)
+    assert.equal(gen.delta, 90)
+    assert.deepEqual(gen.history.map((p) => p.rating), [1620, 1710])
+    assert.deepEqual(t1.history.map((p) => p.rating), [1660, 1650])
     // On 2026-03-01 T1 (1660) led Gen.G (1620); by 2026-11-14 Gen.G (1710) led T1 (1650).
-    expect(t1.history[0].rank).toBe(1)
-    expect(gen.history[0].rank).toBe(2)
-    expect(gen.history[1].rank).toBe(1)
-    expect(t1.history[1].rank).toBe(2)
+    assert.equal(t1.history[0].rank, 1)
+    assert.equal(gen.history[0].rank, 2)
+    assert.equal(gen.history[1].rank, 1)
+    assert.equal(t1.history[1].rank, 2)
   })
 
   it('uses the per-game P1 update for match impact when the game is known', () => {
@@ -115,8 +116,8 @@ describe('proPosterior history and checkpoints', () => {
     const pro: ProPublication = { ...samplePro, gameHistory: { 'Gen.G': { G1: [1700, 1712], G2: [1712, 1706] } } }
     const gen = posteriorStandings(standings, pro, '2026-12-15T21:00:00Z').find((s) => s.team === 'Gen.G')!
     // Both games share a day, so the daily lookup alone would give both 1710 and hide the drop.
-    expect(gen.history.map((p) => p.rating)).toEqual([1712, 1706])
-    expect(gen.history.map((p) => p.delta)).toEqual([12, -6])
+    assert.deepEqual(gen.history.map((p) => p.rating), [1712, 1706])
+    assert.deepEqual(gen.history.map((p) => p.delta), [12, -6])
   })
 
   it('projects historical checkpoint scopes using asOfDate', () => {
@@ -125,8 +126,8 @@ describe('proPosterior history and checkpoints', () => {
       makeStanding('T1', [makePoint('2026-03-01', 2000, 2)]),
     ]
     const checkpoint = posteriorStandings(standings, samplePro, '2026-12-15T21:00:00Z', { asOfDate: '2026-03-15' })
-    expect(checkpoint.find((s) => s.team === 'Gen.G')!.rating).toBe(1620)
-    expect(checkpoint.find((s) => s.team === 'T1')!.rating).toBe(1660)
+    assert.equal(checkpoint.find((s) => s.team === 'Gen.G')!.rating, 1620)
+    assert.equal(checkpoint.find((s) => s.team === 'T1')!.rating, 1660)
   })
 
   it('overlays P1 league strength history onto leagues and leagueHistory', () => {
@@ -137,8 +138,8 @@ describe('proPosterior history and checkpoints', () => {
     ] as unknown as LeagueStrengthHistoryPoint[]
 
     const res = posteriorLeagues(leagues, leagueHistory, samplePro)
-    expect(res.leagues[0].score).toBe(1615)
-    expect(res.leagueHistory.map((p) => p.score)).toEqual([1580, 1615])
-    expect(res.leagueHistory[1].delta).toBe(35)
+    assert.equal(res.leagues[0].score, 1615)
+    assert.deepEqual(res.leagueHistory.map((p) => p.score), [1580, 1615])
+    assert.equal(res.leagueHistory[1].delta, 35)
   })
 })

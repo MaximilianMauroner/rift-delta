@@ -6,7 +6,7 @@ import { delimiter, dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-test('local verification reuses success for the same inputs and reruns after a change or failure', {
+test('local verification reuses success for the same inputs and reruns after an input change or failure', {
   skip: process.platform === 'win32',
 }, (t) => {
   const cwd = mkdtempSync(join(tmpdir(), 'rift-verify-receipt-'))
@@ -26,11 +26,6 @@ test('local verification reuses success for the same inputs and reruns after a c
   const major = Number(process.versions.node.split('.')[0])
   write('package.json', JSON.stringify({ packageManager: 'pnpm@1.0.0', engines: { node: `>=${major} <${major + 1}` } }))
   write('pnpm-lock.yaml', 'lock\n')
-  write('scripts/reference-public-data.mjs', 'export const referencePublicDataDir = ""; export async function verifyReferencePublicData() {}\n')
-  write('node_modules/playwright-core/package.json', JSON.stringify({ exports: { '.': './index.cjs', './lib/coreBundle': './coreBundle.cjs' } }))
-  write('node_modules/playwright-core/coreBundle.cjs', 'exports.registry = { registry: { findExecutable: (name) => ({ executablePath: () => `.cache/${name}` }) } };\n')
-  write('.cache/chromium-headless-shell', 'headless shell', 0o755)
-  write('node_modules/playwright-core/index.cjs', 'exports.chromium = { executablePath: () => process.execPath };\n')
   write('node_modules/.modules.yaml', 'modules\n')
   write('node_modules/.pnpm/lock.yaml', 'lock\n')
   write('bin/pnpm', `#!/bin/sh
@@ -69,9 +64,23 @@ exit "$(cat .cache/test-exit)"
   write('.cache/test-exit', '0\n')
   assert.equal(verify().status, 0)
   assert.match(verify().stdout, /^Reused successful verification/u)
-  rmSync(join(cwd, '.cache/chromium-headless-shell'))
+  // Machine state the checks never read leaves the key alone.
+  assert.match(verify([], { UNRELATED_SETTING: 'changed' }).stdout, /^Reused successful verification/u)
+  write('.gitignore', '.cache/\nnode_modules/\ndist/\n__pycache__/\n')
   assert.match(verify().stdout, /^Full run/u)
-  write('.cache/chromium-headless-shell', 'headless shell', 0o755)
+  write('dist/index.html', 'build output\n')
+  write('tools/ml/__pycache__/x.pyc', 'bytecode\n')
+  assert.match(verify().stdout, /^Reused successful verification/u)
+  // Settings the checks read are part of the key.
+  assert.match(verify([], { TZ: 'Pacific/Auckland' }).stdout, /^Full run/u)
+  // A dirty tree caches on its content, so an edit reruns and the same edit then reuses.
+  write('src/new.ts', 'export {}\n')
+  assert.match(verify().stdout, /^Full run/u)
+  assert.match(verify().stdout, /^Reused successful verification/u)
+  write('src/ignored.ts', 'export {}\n')
+  write('.gitignore', '.cache/\nnode_modules/\ndist/\n__pycache__/\nsrc/ignored.ts\n')
+  assert.match(verify().stdout, /^Full run/u)
+  write('src/ignored.ts', 'export const changed = 1\n')
   assert.match(verify().stdout, /^Full run/u)
   write('node_modules/.pnpm/lock.yaml', 'changed lock\n')
   const stale = verify()
