@@ -1,11 +1,12 @@
 import { regionLabel } from '../../domains/champions/personal'
 import { Segmented } from '../../components/ui/segmented'
 import { AlertTriangle, Database, RefreshCw } from 'lucide-react'
-import { Activity, useCallback, useState } from 'react'
+import { Activity, useCallback, useEffect, useState } from 'react'
 import { queryEnum, queryInt, queryParam, readScope, routeHref, useQuerySync, writeAddress } from '../../browser/navigation'
 import { bands, inBand, type Band } from '../../browser/game-state/strata'
 import { loadStrength } from '../../browser/game-state/strength'
 import { useResource } from '../../browser/useResource'
+import { rememberScalingEmpty } from '../../browser/game-state/availability'
 import { useGameStateProducts } from '../../browser/game-state/useGameStateProducts'
 import { DataState } from '../../components/ui/data-state'
 import { Button, buttonVariants } from '../../components/ui/button'
@@ -54,6 +55,10 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
   const entries = strength && inBand(strength.entries, strength.strata, band)
   const scaling = ready && inBand(ready.products.champions, ready.strata.champions, band)
   const source = strength && 'Strength 2 · ' + strength.status
+  // Remember an empty result for the navigation hint; any published data clears it.
+  const empty = !methodology && state.status === 'missing' && !(standalone && (strength || preview.state.status === 'loading'))
+  const found = state.status === 'ready' || !!strength
+  useEffect(() => { if (empty || found) rememberScalingEmpty(empty) }, [empty, found])
   const available = (value: Band) => !!(ready?.strata.champions?.[value] || strength?.strata?.[value] || value === 'even')
   const championPanel = <>
     <div className="scale-heading">

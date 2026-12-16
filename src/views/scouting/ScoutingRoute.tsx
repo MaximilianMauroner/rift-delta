@@ -15,6 +15,7 @@ import { SCOUTING_RULES, reportKey, scoutingField, scoutingMeasures, scoutingRep
 import type { Role } from '../../domains/rankings/types'
 import { FilterSummary, LeagueFilter, ModeHeader, PlayerViews, RouteFrame } from '../AppShell'
 import { playerLeague } from '../rankings/playerData'
+import { Freshness } from '../rankings/ScopeBar'
 import { Facts } from './Facts'
 import { Consistency, TargetedBans } from './ScoutingEvidence'
 import { FormList } from './FormList'
@@ -116,11 +117,12 @@ function ScoutingDirectory({ index, scope, query, searchRef, search, onSearchCha
   if (manifestState.status === 'error' || snapshotState.status === 'error' || snapshotState.status === 'missing') {
     return <DataState icon={<AlertTriangle size={26} />} title="Scouting board unavailable" action={<Button variant="outline" onClick={() => window.location.reload()}>Retry</Button>}>The player and team data could not be loaded.</DataState>
   }
-  if (!data || !snapshot) return <LoadingState presentation="page" layout="board" label="Loading scouting board" />
+  if (!data || !snapshot) return <LoadingState presentation="page" layout="players" label="Loading scouting board" />
   const players = snapshot.checkpointPlayers ?? []
   const league = query.get('region')
   // The same scope summary as Players; Scouting reads one season, so only the league changes here.
-  const scopeControls = <FilterSummary summary={`${scopeLabel(effectiveScope)} · ${league || 'All leagues'}`}>
+  const scopeControls = <FilterSummary summary={`${scopeLabel(effectiveScope)} · ${league || 'All leagues'}`}
+    note={<Freshness through={snapshot.rollingWindow?.endDate} published={data.generatedAt} />}>
     <div className="ranking-period" role="group" aria-label="Scouting scope">
       <LeagueFilter mode="scouting" leagues={players.map(playerLeague)} />
     </div>

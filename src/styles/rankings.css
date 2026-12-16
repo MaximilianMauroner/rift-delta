@@ -26,6 +26,12 @@
 .board-tools button:hover { background: var(--raised); }
 .board-tools button:is([aria-pressed=true],[aria-expanded=true]) { color: var(--text); background: var(--active); }
 .board-period-toggle { min-height: 1.375rem; text-align: left; }
+/* One line: the period control keeps its line, and the publish date shows
+   only where it fits whole. The empty, line-tall ::before starts its flex line, so a date
+   that does not fit wraps to a second line that the 1lh height clips. */
+.board-period-line { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.board-updated { display: flex; flex: 1 1 0; flex-wrap: wrap; min-width: 0; height: 1lh; overflow: hidden; color: var(--muted); font-weight: 400; white-space: nowrap; }
+.board-updated::before { content: ''; height: 1lh; }
 .board-period-toggle:hover { color: var(--text); }
 .board-period-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
 #board-period .ranking-period { padding-inline: 0; }

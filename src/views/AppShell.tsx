@@ -20,6 +20,7 @@ import { preloadView } from './rankings/routeLoading'
 import { ChampionSearch } from './ChampionSearch'
 import { MODE_TITLES, MODES, PAGE_LAYOUTS, SOLOQ_PAGES, sectionOf, type Mode } from './shellConfig'
 import { LG_UP_QUERY } from '../shared/breakpoints'
+import { scalingKnownEmpty } from '../browser/game-state/availability'
 import { useEscape } from '../browser/useEscape'
 
 export function SkipLink({ onActivate }: { onActivate?: () => void }) {
@@ -49,7 +50,7 @@ export function ManifestRouteShell({
   error?: string
 }) {
   return (
-    <RouteFrame mode={mode} scope={scope} mainClassName="flex min-w-0 flex-col" header={
+    <RouteFrame mode={mode} scope={scope} nav={{ leaguesPending: mode === 'rankings' && !error }} mainClassName="flex min-w-0 flex-col" header={
       // The same title line as the loaded page, so it does not shift when data arrives.
       mode !== 'scaling' && <ModeHeader mode={mode}>
         {mode === 'matches' ? <MatchTabs scope={scope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={scope} /> : null}
@@ -193,6 +194,7 @@ export function AppNavigation({
   onIntent,
   championRole,
   leagueCounts,
+  leaguesPending,
 }: {
   mode: Mode | 'login'
   scope: string
@@ -208,6 +210,8 @@ export function AppNavigation({
   onIntent?: (mode: Mode) => void
   championRole?: Role
   leagueCounts?: ReadonlyMap<string, number>
+  /** Rankings while its data loads: the league list in place, without counts. */
+  leaguesPending?: boolean
 }) {
   const [collapsed, setCollapsed] = useState(() => {
     try { return window.localStorage.getItem('sidebar') === 'compact' } catch { return false }
@@ -277,22 +281,27 @@ export function AppNavigation({
       { id: 'scaling' as const, label: 'Scaling', icon: ChartSpline, href: routes.scaling },
       ...SOLOQ_PAGES.filter(entry => entry.id === 'profile').map(entry => ({ ...entry, href: routes.profile })),
     ] : []
+  const noScalingData = section === 'soloq' && scalingKnownEmpty()
   const pageLinks = pages.map(entry => {
     const Icon = entry.icon
+    // Model accuracy is reached from Scaling and has no item of its own, so Scaling stays marked.
+    const current = mode === entry.id ? 'page' : entry.id === 'scaling' && mode === 'methodology' ? 'true' : undefined
+    const empty = entry.id === 'scaling' && noScalingData
     return (
       <a
         key={entry.id}
         href={entry.href}
         className="app-view-link"
-        aria-label={entry.label}
-        title={entry.label}
-        aria-current={mode === entry.id ? 'page' : undefined}
+        aria-label={empty ? `${entry.label}, no data yet` : entry.label}
+        title={empty ? `${entry.label} · No data published yet` : entry.label}
+        aria-current={current}
         onPointerEnter={() => intent(entry.id)}
         onFocus={() => intent(entry.id)}
         onTouchStart={() => intent(entry.id)}
       >
         <Icon size={18} aria-hidden="true" />
         <span className="app-view-label">{entry.label}</span>
+        {empty && <small className="app-view-hint" aria-hidden="true">No data</small>}
       </a>
     )
   })
@@ -323,7 +332,8 @@ export function AppNavigation({
         {pages.length > 0 && <>
           <div className="rail-links">
             <nav className="rail-pages" aria-label={pagesLabel}>{pageLinks}</nav>
-            {leagueCounts && <LeagueFilter mode="rankings" counts={leagueCounts} leagues={[...leagueCounts.keys()]} />}
+            {leagueCounts ? <LeagueFilter mode="rankings" counts={leagueCounts} leagues={[...leagueCounts.keys()]} />
+              : leaguesPending ? <LeagueFilter mode="rankings" counts={new Map()} pending /> : null}
           </div>
           <button type="button" className="rail-toggle" aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} aria-expanded={!collapsed} onClick={toggleRail}>
             {collapsed ? <PanelLeftOpen /> : <PanelLeftClose />}<span>Collapse sidebar</span>
@@ -357,20 +367,24 @@ export function TeamSearch({ searchRef, search, label = 'Find a team', onSearch,
 /**
  * The one filter pattern for list pages (Players, Scouting, Matches, Regions)
  * at every width: a single summary line that names the current scope, such as
- * "2026 · Full year · All leagues", and opens the scope controls below it. The
+ * "2026 · Full year · All leagues", and opens the scope controls below it.
+ * `note` sits beside it on the same line (the data freshness). The
  * page's own sort, role and search stay on one compact row under it, so the
  * first result sits high on the screen even at large browser text.
  */
-export function FilterSummary({ summary, children }: { summary: string; children: ReactNode }) {
+export function FilterSummary({ summary, note, children }: { summary: string; note?: ReactNode; children: ReactNode }) {
   const id = useId()
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   useEscape(open, close, `[aria-controls="${CSS.escape(id)}"]`)
   return <div className="filter-summary">
-    <button type="button" className="filter-summary-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-      <span className="filter-summary-scope">{summary}</span>
-      <span className="filter-summary-action">Filters <span aria-hidden="true">{open ? '−' : '+'}</span></span>
-    </button>
+    <div className="filter-summary-row">
+      <button type="button" className="filter-summary-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+        <span className="filter-summary-scope">{summary}</span>
+        <span className="filter-summary-action">Filters <span aria-hidden="true">{open ? '−' : '+'}</span></span>
+      </button>
+      {note}
+    </div>
     <div id={id} hidden={!open}>{children}</div>
   </div>
 }
@@ -384,10 +398,13 @@ export function LeagueFilter({
   leagues = LEAGUES,
   leagueEvents,
   counts,
+  pending,
 }: {
   mode: 'rankings' | 'players' | 'scouting' | 'matches'
   leagues?: readonly string[]
   counts?: ReadonlyMap<string, number>
+  /** Counts are not known yet. */
+  pending?: boolean
   leagueEvents?: readonly Pick<PublicMatchHistorySeriesRef, 'league' | 'event'>[]
 }) {
   const address = useSyncExternalStore(subscribeToAddress, currentAddress, () => '')
@@ -416,11 +433,11 @@ export function LeagueFilter({
           const count = counts.get(league) ?? 0
           return (
             <a key={league} href={leagueHref(league)} aria-current={activeLeague === league ? 'true' : undefined}
-              aria-label={league === 'All' ? 'All leagues' : league} title={`${label} · ${count} teams`}>
+              aria-label={league === 'All' ? 'All leagues' : league} title={pending ? label : `${label} · ${count} teams`}>
               {LEAGUES.includes(league)
                 ? <img src={`/league-icons/${league.toLowerCase()}.png`} width="19" height="19" alt="" />
                 : <Globe size={19} aria-hidden="true" />}
-              <span>{label}</span><small>{count}</small>
+              <span>{label}</span>{!pending && <small>{count}</small>}
             </a>
           )
         })}

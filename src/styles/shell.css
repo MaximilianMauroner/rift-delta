@@ -299,6 +299,15 @@
 /* The scope summary line (FilterSummary): the current season, period and
    league in text, and a Filters toggle that opens the scope plates. */
 .filter-summary { display: grid; min-width: 0; }
+.filter-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 4px var(--page-x) 0;
+}
+.filter-summary-row .scope-freshness { color: var(--muted); font-size: var(--type-xs); }
+.filter-summary-row .scope-freshness b { color: var(--text); font-weight: 600; }
 .filter-summary-toggle {
   display: flex;
   flex-wrap: wrap;
@@ -306,7 +315,6 @@
   gap: 4px 12px;
   justify-self: start;
   min-height: 2.25rem;
-  margin: 4px var(--page-x) 0;
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
@@ -317,7 +325,7 @@
   cursor: pointer;
 }
 /* Inside the player list (Scouting) the section already pads to the page edge. */
-.r8-players .filter-summary-toggle { margin-inline: 0; }
+.r8-players .filter-summary-row { margin-inline: 0; }
 .filter-summary-toggle:hover, .filter-summary-toggle[aria-expanded="true"] { background: var(--raised); }
 .filter-summary-action { color: var(--muted); font-weight: 400; }
 
@@ -394,7 +402,7 @@
     text-transform: uppercase;
     white-space: nowrap;
   }
-  .app-tabbar .app-view-link[aria-current="page"] {
+  .app-tabbar .app-view-link[aria-current] {
     color: var(--text);
     box-shadow: inset 0 3px 0 var(--text);
   }
@@ -482,6 +490,9 @@ div:has(> .site-rail) {
 .rail-toggle svg { width: 1.125rem; }
 .rail-pages a:hover, .rail-toggle:hover, .rail-profiles a:not([aria-current]):hover { background: var(--raised); }
 .rail-pages a[aria-current] { background: var(--active); font-weight: 600; color: var(--text); }
+/* A page known to have nothing to show yet (Scaling without a dataset). */
+.app-view-hint { margin-left: auto; color: var(--muted); font-size: var(--type-2xs); font-weight: 400; }
+.app-tabbar .app-view-hint, .site-rail[data-collapsed="true"] .app-view-hint { display: none; }
 .site-rail .bug-find { margin: 0; border: 0; padding: 0; }
 .site-rail :is(.bug-find-wide,.app-search,.app-search input) { min-width: 0; width: 100%; }
 .site-rail .app-search input, .site-rail .app-search-button {
@@ -491,6 +502,9 @@ div:has(> .site-rail) {
   min-height: 2.4375rem;
   width: 100%;
 }
+/* Without a page search (while a page loads, or on Tournaments) the rail
+   button wears the search field's look, so the rail does not change shape. */
+.site-rail .app-search-button { justify-content: flex-start; padding-inline: 8px 12px; font-size: var(--type-xs); font-weight: 400; }
 @media (min-width: 64em) {
   .site-rail .champion-find-control { width: 100%; }
   .site-rail[data-collapsed="true"] .bug-find:focus-within { width: 15rem; }
@@ -521,7 +535,7 @@ div:has(> .site-rail) {
   .rail-profiles { width: 10.5rem; }
   .rail-links, .rail-toggle { display: none; }
   .app-tabbar .app-view-link { font-stretch: 83%; text-transform: none; font-weight: 600; }
-  .app-tabbar .app-view-link[aria-current="page"] { color: var(--curve); box-shadow: inset 0 3px 0 var(--curve); }
+  .app-tabbar .app-view-link[aria-current] { color: var(--curve); box-shadow: inset 0 3px 0 var(--curve); }
   .site-rail ~ .app-main { padding-bottom: calc(var(--tabbar-h) + 28px); }
 }
 

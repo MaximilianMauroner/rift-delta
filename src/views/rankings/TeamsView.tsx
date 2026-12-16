@@ -92,6 +92,7 @@ function defaultSortDirection(key: SortKey): SortDirection {
 
 export function TeamsView({
   periodControls,
+  publishedAt,
   periodLabel,
   universe,
   regions,
@@ -120,6 +121,8 @@ export function TeamsView({
   onRetryTournamentMovements,
 }: {
   periodControls: ReactNode
+  /** Publication date, shown beside the period so freshness stays in view. */
+  publishedAt?: string
   periodLabel?: string
   universe: RankingUniverse
   regions: RegionStrength[]
@@ -442,13 +445,14 @@ export function TeamsView({
   return (
     <PageShell className="rankings-view">
       <div className="board-chrome">
-        <ModeHeader mode="rankings" className="board-heading" description={
+        <ModeHeader mode="rankings" className="board-heading" description={<span className="board-period-line">
           <button type="button" className="board-period-toggle" title="Season and checkpoints" aria-label="Season and checkpoints" aria-describedby="board-period-label"
             aria-expanded={periodOpen} aria-controls="board-period" onClick={() => setPeriodOpen(!periodOpen)}>
             <span id="board-period-label">{[region === 'All' ? 'World' : region, periodLabel, dateLabel].filter(Boolean).join(' · ')}</span>
             <ChevronDown size={14} aria-hidden="true" />
           </button>
-        }>
+          {publishedAt && <span className="board-updated"><span>Updated {formatDate(publishedAt)}</span></span>}
+        </span>}>
           <div className="board-tools">
             <button type="button" aria-pressed={comparing} onClick={() => setComparing(!comparing)}
               aria-label="Compare teams" title="Compare teams">

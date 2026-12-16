@@ -41,7 +41,7 @@ import { ComparePage } from './ComparePage'
 import { MatchesView, PlayersView, preloadComparison, preloadView, RegionCompareAnalysis, RegionsView } from './routeLoading'
 import { MatchTabs } from '../matches/MatchTabs'
 import { playerLeague } from './playerData'
-import { ScopeBar } from './ScopeBar'
+import { Freshness, ScopeBar } from './ScopeBar'
 import { checkpointName, nextCheckpoint } from '../../browser/rankings/checkpointLabels'
 import { TeamsView } from './TeamsView'
 import type { PlayerLoadState } from './types'
@@ -432,6 +432,7 @@ export function RankingRoute() {
       seasonOnly={mode === 'players' && !checkpointTabs.length}
       scopeThroughDate={snapshot?.rollingWindow?.endDate}
       publishedAt={loadedData.generatedAt}
+      freshness={!(mode === 'matches' || mode === 'players' || mode === 'regions')}
       onSelectSeason={(season) => selectScopeFromControl(scopeForSeasonTab(season))}
       onSelectCheckpoint={(checkpointId) =>
         selectScopeFromControl(checkpointId && activeSeason ? checkpointScope(activeSeason, checkpointId) : `season:${activeSeason}`)
@@ -482,7 +483,7 @@ export function RankingRoute() {
     >
         {!comparePage && mode !== 'rankings' ? <ModeHeader mode={mode}>{mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={effectiveScope} /> : null}</ModeHeader> : null}
         {!comparePage && mode !== 'rankings' && (mode === 'matches' || mode === 'players' || mode === 'regions'
-          ? <FilterSummary summary={scopeSummary}>{scopeBar}</FilterSummary>
+          ? <FilterSummary summary={scopeSummary} note={<Freshness through={snapshot?.rollingWindow?.endDate} published={loadedData.generatedAt} />}>{scopeBar}</FilterSummary>
           : scopeBar)}
         {mode === 'rankings' && snapshotState.status !== 'ready' && <ModeHeader mode={mode} />}
         {hasCompareTray ? (
@@ -562,6 +563,7 @@ export function RankingRoute() {
                 <>
                   <TeamsView
                     periodControls={scopeBar}
+                    publishedAt={loadedData.generatedAt}
                     periodLabel={checkpoint ? checkpointName(checkpoint) : effectiveScope === 'all' ? 'All seasons' : undefined}
                     universe={universe}
                     regions={regions}
