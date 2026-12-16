@@ -46,6 +46,7 @@ import { ScopeBar } from './ScopeBar'
 import { checkpointName, nextCheckpoint } from '../../browser/rankings/checkpointLabels'
 import { TeamsView } from './TeamsView'
 import type { PlayerLoadState } from './types'
+import { useEscape } from '../../browser/useEscape'
 
 type MovementBaseline = {
   label: string
@@ -149,6 +150,8 @@ export function RankingRoute() {
   }
 
   const [scopeOpen, setScopeOpen] = useState(false)
+  const closeScope = useCallback(() => setScopeOpen(false), [])
+  useEscape(scopeOpen, closeScope, '[aria-controls="compact-scope"]')
   const searchRef = useRef<HTMLInputElement | null>(null)
   const boardScrollRef = useRef(0)
   function searchTeams(value: string) {

@@ -49,6 +49,7 @@ import { WhatChanged } from './WhatChanged'
 import { leagueColor } from '../../shared/teamColor'
 import { REPEAT_COLORS } from './compareAnalysisData'
 import { assignLeagueColorSlots, sameColorSlots } from '../../shared/colorSlots'
+import { useEscape } from '../../browser/useEscape'
 
 const TEAM_PAGE_SIZES = [10, 25, 50, 100]
 const LEGACY_PAGE_SIZES = [14, 15, 80]
@@ -182,6 +183,10 @@ export function TeamsView({
   const [comparing, setComparing] = useState(false)
   const [periodOpen, setPeriodOpen] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const closePeriod = useCallback(() => setPeriodOpen(false), [])
+  const closeFilters = useCallback(() => setFiltersOpen(false), [])
+  useEscape(periodOpen, closePeriod, '[aria-controls="board-period"]')
+  useEscape(filtersOpen, closeFilters, '[aria-controls="board-filters"]')
   const boardRef = useRef<HTMLDivElement | null>(null)
   const [historyRequested, setHistoryRequested] = useState(false)
   const history = historyState.status === 'ready' ? historyState.data.series : undefined

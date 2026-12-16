@@ -20,6 +20,8 @@ export function DraftRoute() {
     return { ...emptyBoard(pool), personalMatches: pool.length ? profile.personalMatches : undefined }
   }
   const [board, setBoard] = useState<DraftBoardState>(() => freshBoard(profile.pool))
+  // A reset can be undone until the board changes again.
+  const [undo, setUndo] = useState<DraftBoardState>()
   const response = useCoach(board, client.recommend)
   const result = response?.result
   const iconPatch = board.patch ?? defaultPatch
@@ -32,6 +34,7 @@ export function DraftRoute() {
     return () => { active = false }
   }, [])
   function update(patch: Partial<DraftBoardState>) {
+    setUndo(undefined)
     setBoard({ ...board, ...patch })
   }
   function togglePool(championId: number) {
@@ -48,7 +51,9 @@ export function DraftRoute() {
   return <CoachPage title="Draft adviser">
     <div className="draft-layout">
       <Panel className="coach-block">
-        <PanelHeader title="Draft board" actions={<Button variant="ghost" onClick={() => setBoard(freshBoard(board.pool))}>Reset board</Button>} />
+        <PanelHeader title="Draft board" actions={undo
+          ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button variant="outline" onClick={() => { setBoard(undo); setUndo(undefined) }}>Undo</Button></span>
+          : <Button variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { setUndo(board); setBoard(freshBoard(board.pool)) }}>Reset board</Button>} />
         <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
@@ -56,12 +61,20 @@ export function DraftRoute() {
         <PanelHeader title="Recommendations" actions={result && <Badge variant={result.source === 'Local preview' ? 'preview' : 'secondary'}>{result.source}</Badge>} />
         {!response && <p role="status">Updating advice…</p>}
         {response?.error && <p role="alert">{response.error} <Button onClick={() => update({})}>Retry</Button></p>}
+        {result?.source === 'Local preview' && <p className="mb-3 rounded-md border border-line p-3 text-sm" role="status">
+          <strong className="block">The live model is not reachable</strong>
+          <span className="text-muted">These picks come from a built-in preview with illustrative matchups, not from the model. Reload the page to try the model again.</span>
+        </p>}
         {result && <Advice data={result.data} board={board} lock={lock} patch={iconPatch} live={result.source === 'Live model'} />}
       </Panel>
     </div>
     {result && <Ranking data={result.data} board={board} patch={iconPatch} />}
     {result && <NextPick data={result.data} lock={lock} patch={iconPatch} />}
   </CoachPage>
+}
+
+function isEmptyBoard(board: DraftBoardState) {
+  return board.bans.every(id => !id) && [...board.Blue, ...board.Red].every(row => !row.championId)
 }
 
 /**
