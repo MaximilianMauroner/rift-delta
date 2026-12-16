@@ -26,7 +26,6 @@
   padding: 16px var(--page-x) 0;
 }
 .champion-heading { container: champion-filters / inline-size; }
-.champion-heading h1 { font-size: var(--type-xl); font-weight: 700; letter-spacing: -.025em; }
 .champion-period { display: grid; gap: 6px; min-width: 0; margin-left: auto; }
 .period-controls, .period-coverage { justify-content: flex-end; }
 .period-coverage { font-size: var(--type-caption); color: var(--muted); gap: 4px 12px; }
@@ -100,7 +99,6 @@
   .ch-filters .ch-search-box { width: 100%; }
 }
 @container champion-filters (max-width: 35rem) {
-  .champion-heading h1 { font-size: var(--type-lg); }
   .period-coverage { justify-content: flex-start; }
   .ch-filters { grid-template-columns: 1.25fr 1fr 1.1fr; gap: 4px; }
   .ch-role-tabs button { flex-direction: column; font-size: var(--type-caption); gap: 2px; padding: 4px 0; }

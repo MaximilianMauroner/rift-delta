@@ -111,7 +111,7 @@ function layoutElimination(section: EliminationSection) {
   }
 }
 
-const PHONE = '(max-width: 640px)'
+const PHONE = '(max-width: 40em)'
 
 function subscribeToWidth(notify: () => void) {
   const media = window.matchMedia(PHONE)

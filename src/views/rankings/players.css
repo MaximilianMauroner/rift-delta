@@ -23,7 +23,7 @@
 .r8-player-profile { min-width: 0; overflow: hidden; }
 .r8-player-profile-heading { display: flex; align-items: center; gap: 12px; padding: 16px; border-bottom: 2px solid var(--ground); }
 .r8-player-profile-heading > div:first-of-type { flex: 1; min-width: 0; }
-.r8-player-profile-heading h2 { color: var(--text); font-size: 1.75rem; font-stretch: 118%; font-weight: 800; line-height: 1; overflow-wrap: anywhere; text-transform: uppercase; }
+.r8-player-profile-heading h2 { color: var(--text); font-size: var(--type-2xl); font-stretch: 118%; font-weight: 800; line-height: 1; overflow-wrap: anywhere; text-transform: uppercase; }
 .r8-player-profile-heading > div > span { display: flex; flex-wrap: wrap; gap: 4px 8px; color: var(--muted); font-size: var(--type-caption); }
 .r8-player-profile-nav { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
 .r8-player-profile-nav > :first-child { margin-right: auto; }

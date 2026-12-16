@@ -35,13 +35,13 @@ export const MODE_TITLES: Record<Mode, { title: string }> = {
     title: 'Model accuracy',
   },
   scaling: {
-    title: 'Game-state scaling',
+    title: 'Scaling',
   },
   profile: {
     title: 'My pool',
   },
   champions: {
-    title: 'Champion evidence',
+    title: 'Champion stats',
   },
   draft: {
     title: 'Draft adviser',
@@ -53,16 +53,16 @@ export const MODE_TITLES: Record<Mode, { title: string }> = {
     title: 'Style profiles',
   },
   scouting: {
-    title: 'Scouting report',
+    title: 'Scouting',
   },
   rankings: {
     title: 'Team rankings',
   },
   players: {
-    title: 'Player statistics',
+    title: 'Players',
   },
   regions: {
-    title: 'Region power',
+    title: 'Regions',
   },
   matches: {
     title: 'Matches',

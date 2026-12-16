@@ -52,7 +52,7 @@ export function ComparePage({
           <ChevronLeft size={16} aria-hidden="true" />
           Rankings
         </Button>
-        <h1 ref={headingRef} tabIndex={-1} className="text-sm font-normal text-muted outline-none">Comparison</h1>
+        <h1 ref={headingRef} tabIndex={-1} className="compact-title text-sm font-normal text-muted outline-none">Comparison</h1>
         <span className="ml-auto text-xs text-muted">{scopeLabel}</span>
       </div>
       {teams.length === 0 ? (

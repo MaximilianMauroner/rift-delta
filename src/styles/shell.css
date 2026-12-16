@@ -166,14 +166,6 @@
   gap: 2px 16px;
   padding: 16px var(--page-x) 12px;
 }
-.app-mode-header h1 {
-  font-size: var(--type-lg);
-  font-stretch: var(--cap-stretch);
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  line-height: 1.15;
-  text-transform: uppercase;
-}
 .app-mode-header p {
   color: var(--muted);
   font-size: var(--type-sm);
@@ -440,9 +432,6 @@
     padding-top: 12px;
     padding-bottom: 12px;
   }
-  .app-mode-header h1 {
-    font-size: var(--type-base);
-  }
   .app-mode-header p {
     font-size: var(--type-xs);
   }
@@ -594,8 +583,7 @@ div:has(> .site-rail) {
 .login-header { padding: 12px; }
 .login-header .rail-profiles { max-width: 12.625rem; }
 .mobile-player-views { display: none; }
-.site-rail ~ .app-main :is(.md-panel-title, .md-section-head h2, .md-section-head h3, .md-section-head h4),
-.site-rail ~ .app-main .app-mode-header h1 { font-stretch: 108%; font-weight: 700; letter-spacing: -.035em; text-transform: none; }
+.site-rail ~ .app-main :is(.md-panel-title, .md-section-head h2, .md-section-head h3, .md-section-head h4) { font-stretch: 108%; font-weight: 700; letter-spacing: -.035em; text-transform: none; }
 @media (min-width: 40em) {
   div:has(> .site-rail[data-collapsed="true"]) { --rail-width: 4.25rem; }
   .site-rail[data-collapsed="true"] .rail-profiles { flex-direction: column; }

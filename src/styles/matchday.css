@@ -81,7 +81,7 @@
   overflow-wrap: anywhere;
 }
 .md-head-title .md-tag {
-  font-size: 1rem;
+  font-size: var(--type-base);
 }
 .md-head-say {
   max-width: 62ch;
@@ -114,14 +114,14 @@
 }
 .md-rail-stat dd {
   margin: 0;
-  font-size: 2.1rem;
+  font-size: var(--type-3xl);
   font-stretch: var(--num-stretch);
   font-weight: 800;
   line-height: 1;
   white-space: nowrap;
 }
 .md-rail-stat[data-lead] dd {
-  font-size: 3rem;
+  font-size: var(--type-display);
 }
 .md-rail-stat dt {
   margin-top: 6px;
@@ -332,7 +332,7 @@
   flex: none;
   width: 2.2ch;
   color: var(--text);
-  font-size: 1.5rem;
+  font-size: var(--type-xl);
   font-stretch: var(--num-stretch);
   font-weight: 800;
   text-align: right;
@@ -341,7 +341,7 @@
   flex: none;
   width: 2.4ch;
   color: var(--muted);
-  font-size: 1.05rem;
+  font-size: var(--type-base);
   font-weight: 700;
 }
 /* A number takes its side's colour only in a row whose interval is clear. */
@@ -460,10 +460,10 @@
     font-size: var(--type-sm);
   }
   .md-rail-stat dd {
-    font-size: 1.5rem;
+    font-size: var(--type-xl);
   }
   .md-rail-stat[data-lead] dd {
-    font-size: 2.1rem;
+    font-size: var(--type-3xl);
   }
   .md-rail-stat dt {
     margin-top: 4px;
@@ -480,7 +480,7 @@
     gap: 8px;
   }
   .md-h2h-own {
-    font-size: 1.3rem;
+    font-size: var(--type-lg);
   }
   .md-h2h-row .md-split {
     flex-basis: 6rem;

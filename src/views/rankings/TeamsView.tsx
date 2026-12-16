@@ -58,7 +58,7 @@ const DEFAULT_FOCUS_TEAMS = 5
 const boardDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' })
 
 /** Below this width the dossier is its own screen rather than a column beside the board. */
-const TEAM_PAGE_QUERY = '(max-width: 1279px)'
+const TEAM_PAGE_QUERY = '(max-width: 79.9375em)'
 const isTeamPageWidth = () => window.matchMedia(TEAM_PAGE_QUERY).matches
 
 

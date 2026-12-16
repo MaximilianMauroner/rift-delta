@@ -332,7 +332,7 @@
 .scaling-facts dd {
   margin: 0;
   color: var(--text);
-  font-size: 1.75rem;
+  font-size: var(--type-2xl);
   font-stretch: var(--num-stretch);
   font-weight: 800;
   line-height: 1.05;

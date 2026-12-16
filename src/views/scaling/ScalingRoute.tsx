@@ -80,8 +80,8 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
       <SkipLink />
       <AppNavigation mode={mode} scope={scope} championRole={role === 'ALL' ? strength ? 'BOTTOM' : undefined : role} />
       <main id="main-content" tabIndex={-1} className={methodology ? 'app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]' : 'app-main scaling-canvas'}>
+        {methodology || state.status === 'missing' || state.status === 'error' ? <ModeHeader mode={mode} /> : null}
         {methodology && state.status === 'ready' ? <ScopeLine datasets={state.datasets} datasetId={state.datasetId} meta={state.products.modelCard} scope={state.products.modelCard.card.scope} onChoose={chooseDataset} /> : null}
-        {methodology ? <ModeHeader mode={mode} /> : null}
         <RouteErrorBoundary>
           {state.status === 'loading' || (standalone && !methodology && preview.state.status === 'loading') ? <LoadingState presentation="page" layout={methodology ? 'board' : 'scaling'} label="Loading game-state model" />
             : standalone && strength ? (

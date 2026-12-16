@@ -7,12 +7,6 @@
   gap: 6px;
   padding: 0 0 4px;
 }
-.site-rail ~ .app-main .board-heading h1 {
-  font-size: var(--type-2xl);
-  font-stretch: 111%;
-  letter-spacing: -.055em;
-  font-weight: 700;
-}
 .board-heading p { margin-top: 4px; font-size: var(--type-xs); font-weight: 600; }
 .board-tools, .board-tools button, .board-period-toggle { display: flex; align-items: center; gap: 6px; }
 .board-tools button, .board-period-toggle { color: var(--muted); cursor: pointer; }
@@ -39,7 +33,6 @@
 }
 @media (max-width: 39.9375em) {
   .rankings-view { padding-top: 6px; }
-  .site-rail ~ .app-main .board-heading h1 { font-size: clamp(1.25rem, 6vw, 1.5rem); }
   .board-heading p { font-size: var(--type-caption); }
   .board-tools button { min-width: 2.4375rem; padding: 0 6px; }
   .board-tools button span { position: absolute; clip-path: inset(50%); }
@@ -115,7 +108,7 @@
 }
 @container board (width >= 49.375rem) {
   .power-wave {
-    left: 245px;
+    left: 15.3125rem;
     width: calc(100% - 32.8125rem);
     mask-image: linear-gradient(to right, transparent, black 13%, black 86%, transparent);
   }
@@ -695,7 +688,7 @@
   border-left: 1px dashed color-mix(in srgb, var(--tier-color) 45%, transparent);
   background: color-mix(in srgb, var(--tier-color) 5%, transparent);
   color: var(--tier-color);
-  font-size: 0.75rem;
+  font-size: var(--type-caption);
   font-weight: 600;
   line-height: 1.4;
   white-space: nowrap;
@@ -737,7 +730,7 @@
   position: relative;
   height: 1rem;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--type-caption);
   line-height: 1rem;
   font-variant-numeric: tabular-nums;
 }
@@ -763,7 +756,7 @@
 .power-field__leagues i { width: 8px; height: 8px; border-radius: 50%; }
 .power-field__caption {
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: var(--type-caption);
   line-height: 1.45;
 }
 

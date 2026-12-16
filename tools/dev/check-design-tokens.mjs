@@ -29,12 +29,14 @@ for (const file of walk(join(root, 'src'))) {
       if (/font-size:\s*-?[0-9.]+px/.test(line)) problems.push(`${at} px font size; use a --type-* token`)
       for (const [, w] of line.matchAll(/font-weight:\s*([0-9]+)\b(?!\s+[0-9])/g)) if (!WEIGHTS.has(+w)) problems.push(`${at} font-weight ${w}; use 400, 600, 700 or 800`)
       if (/border(?:-[a-z]+)*-radius:[^;]*[0-9]px/.test(line)) problems.push(`${at} px radius; use a --r-* token`)
-      const spacing = line.match(/(?:^|[\s;{])(?:padding|margin)(?:-[a-z-]+)?:\s*([^;}]+)|(?:^|[\s;{])(?:row-|column-)?gap:\s*([^;}]+)/)
-      const value = spacing?.[1] ?? spacing?.[2]
-      if (value) for (const [, n] of value.matchAll(/(-?[0-9.]+)px/g)) if (Math.abs(+n) <= 96 && !SPACING.has(Math.abs(+n))) problems.push(`${at} spacing ${n}px is off the 4px scale`)
+      for (const [, , value] of line.matchAll(/(?:^|[\s;{])((?:padding|margin)(?:-[a-z-]+)?|(?:row-|column-)?gap):\s*([^;}]+)/g)) {
+        for (const [, n] of value.matchAll(/(-?[0-9.]+)px/g)) if (Math.abs(+n) <= 96 && !SPACING.has(Math.abs(+n))) problems.push(`${at} spacing ${n}px is off the 4px scale`)
+      }
+      if (/font-size:\s*-?[0-9.]+rem/.test(line)) problems.push(`${at} raw rem font size; use a --type-* token`)
     } else {
       if (/\btext-\[[0-9.]+px\]/.test(line)) problems.push(`${at} arbitrary px text size`)
       if (/\brounded(?:-[a-z]{1,2})?-\[[0-9.]+px\]/.test(line)) problems.push(`${at} arbitrary px radius; use rounded-xs/sm/md/lg/xl/pill`)
+      if (/style=\{\{[^}]*\b(?:fontSize|padding|margin|gap|borderRadius):\s*['"]?\d/.test(line)) problems.push(`${at} inline style bypasses the tokens`)
       if (/\bfont-medium\b/.test(line)) problems.push(`${at} font-medium does not exist in the theme`)
       if (/(?<![\w-])-?(?:p|px|py|pt|pb|pl|pr|ps|pe|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y|space-[xy])-(?:[2-9]|\d\d)\.5\b/.test(line)) problems.push(`${at} spacing class off the 4px scale`)
     }

@@ -33,7 +33,7 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
       event.preventDefault()
-      if (window.innerWidth < 1024) setNarrowOpen(true)
+      if (!window.matchMedia('(min-width: 64em)').matches) setNarrowOpen(true)
       else inputRef.current?.focus()
     }
     window.addEventListener('keydown', onKeyDown)
@@ -44,7 +44,7 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
     setQuery('')
     setNarrowOpen(false)
     if (restoreFocus) {
-      if (window.innerWidth < 1024) triggerRef.current?.focus()
+      if (!window.matchMedia('(min-width: 64em)').matches) triggerRef.current?.focus()
       else inputRef.current?.focus()
     }
   }

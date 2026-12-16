@@ -26,7 +26,7 @@
 .scale-header, .scale-heading, .scale-key, .scale-track { justify-content: space-between; }
 .scale-header, .scale-heading, .scale-links { flex-wrap: wrap; }
 .scale-header { padding-bottom: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); }
-.scale-header h1, .scale-heading h2 {
+.scale-heading h2 {
   font-size: var(--type-2xl);
   font-weight: 700;
   font-stretch: 110%;
@@ -201,7 +201,6 @@
 @container scaling (max-width: 45.9375rem) {
   .scaling-sheet { padding: 1rem 0.75rem 0; }
   .scale-header { border: 0; padding: 0; margin-bottom: 16px; }
-  .scale-header h1 { font-size: var(--type-xl); }
   .scale-header > div:first-child { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 12px; }
   .scale-header p { font-size: var(--type-caption); }
   .scale-header .scale-options { width: 100%; }

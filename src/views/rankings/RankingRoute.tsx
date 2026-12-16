@@ -466,6 +466,7 @@ export function RankingRoute() {
         tabIndex={-1}
         ref={mainRef}
       >
+        {!comparePage && mode !== 'rankings' ? <ModeHeader mode={mode} /> : null}
         {mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : null}
         {!comparePage && mode !== 'rankings' && (mode === 'matches' || mode === 'players' || mode === 'regions' ? <>
           <button type="button" className="mx-[var(--page-x)] my-1 flex min-h-9 items-center gap-2 text-sm text-muted lg:hidden"
@@ -473,8 +474,7 @@ export function RankingRoute() {
             {checkpoint ? checkpointName(checkpoint) : activeSeason ?? 'All seasons'} · Filters <span aria-hidden="true">{scopeOpen ? '−' : '+'}</span>
           </button>
           <div id="compact-scope" className={scopeOpen ? '' : 'hidden lg:block'}>{scopeBar}</div>
-          <div className={mode === 'regions' ? 'max-lg:sr-only' : 'sr-only'}><ModeHeader mode={mode} /></div>
-        </> : <>{scopeBar}<ModeHeader mode={mode} /></>)}
+        </> : scopeBar)}
         {mode === 'rankings' && snapshotState.status !== 'ready' && <ModeHeader mode={mode} />}
         {hasCompareTray ? (
           <div ref={reserveTrayHeight} className={cn('compare-tray fixed inset-x-0 bottom-0 z-40 border-t border-line bg-[color-mix(in_srgb,var(--surface)_94%,var(--ground))] px-[var(--page-x)] py-2 max-sm:bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] max-sm:px-3', compareEntities.length === 0 && 'max-sm:hidden')}>

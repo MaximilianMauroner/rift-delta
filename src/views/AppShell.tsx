@@ -2,9 +2,6 @@ import { AlertTriangle, ChartSpline, Globe, Headphones, PanelLeftClose, PanelLef
 import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { currentAddress, currentQuery, routeHref, routes, scopedHref, subscribeToAddress, writeAddress } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
-import {
-  scopeLabel
-} from '../browser/rankings/usePublicArtifacts'
 import { compatibleMatchEvents } from '../domains/rankings/read'
 import type { PublicMatchHistorySeriesRef } from '../domains/rankings/types'
 import type { Role } from '../domains/champions/types'
@@ -48,9 +45,6 @@ export function ManifestRouteShell({
       <SkipLink />
       <AppNavigation mode={mode} scope={scope} />
       <main id="main-content" className="app-main flex min-w-0 flex-col" tabIndex={-1}>
-        {sectionOf(mode) === 'esports' && mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' ? <div className="scope">
-          <span className="scope-note">Requested scope: <b className="ml-2 text-text">{scopeLabel(scope)}</b></span>
-        </div> : null}
         {mode !== 'scaling' && <ModeHeader mode={mode} />}
         {error ? (
           <section className="px-[var(--page-x)] pt-6">
@@ -76,6 +70,9 @@ export function ManifestRouteShell({
     </div>
   )
 }
+
+/** Matches the `lg` breakpoint (64rem), which follows the browser font size. */
+const WIDE_QUERY = '(min-width: 64em)'
 
 export function LegalFooter() {
   return (
@@ -122,11 +119,16 @@ export function AppNavigation({
   const ownRef = useRef<HTMLInputElement | null>(null)
   const inputRef = leagueCounts ? ownRef : searchRef ?? ownRef
   const [searchOpen, setSearchOpen] = useState(() => {
-    if (!onSearch || window.innerWidth >= 1024) return false
+    if (!onSearch || window.matchMedia(WIDE_QUERY).matches) return false
     return currentQuery().get('find') === 'team'
   })
   const section = sectionOf(mode)
   const home = scopedHref('rankings', scope)
+
+  // Each page names itself in the browser tab and history.
+  useEffect(() => {
+    document.title = mode === 'login' ? 'Sign in · Rift Delta' : `${MODE_TITLES[mode].title} · Rift Delta`
+  }, [mode])
 
   useEffect(() => {
     if (searchOpen) inputRef.current?.focus()
@@ -147,7 +149,7 @@ export function AppNavigation({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (!onSearch || window.innerWidth >= 1024 || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (!onSearch || window.matchMedia(WIDE_QUERY).matches || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
       event.preventDefault()

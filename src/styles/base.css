@@ -378,3 +378,19 @@ body {
   background: transparent;
 }
 
+
+/* One page title. Every page's h1 uses this rule; views never size their own,
+   so Rankings, Matches, Champion stats and Draft read as one product. */
+.app-main h1:not(:where(.sr-only, #sc-player-name, .compact-title)),
+.page-title {
+  font-size: var(--type-2xl);
+  font-weight: 700;
+  font-stretch: 108%;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+  text-transform: none;
+}
+.page-subtitle { margin-top: 4px; color: var(--muted); font-size: var(--type-xs); font-weight: 600; line-height: 1.4; }
+@media (max-width: 39.9375em) {
+  .app-main h1:not(:where(.sr-only, #sc-player-name, .compact-title)), .page-title { font-size: var(--type-xl); }
+}

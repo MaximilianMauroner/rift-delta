@@ -35,7 +35,7 @@ export function PlayerRoleProfile({
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     heading.current?.focus({ preventScroll: true })
-    if (window.matchMedia('(max-width: 1279px)').matches) window.scrollTo({ top: 0, behavior: 'instant' })
+    if (window.matchMedia('(max-width: 79.9375em)').matches) window.scrollTo({ top: 0, behavior: 'instant' })
   }, [])
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {

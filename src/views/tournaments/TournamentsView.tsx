@@ -102,8 +102,8 @@ export function TournamentsView({ view, onAvailabilityChange }: {
   return (
     <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2 pb-5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-        <label htmlFor="tournament-event" className="sr-only">Competition</label>
-        <Select id="tournament-event" className="h-auto max-w-full border-transparent max-sm:text-base bg-transparent py-1 pl-0 text-xl font-semibold text-text sm:text-2xl" value={selected?.id ?? ''} onChange={(event) => {
+        <label htmlFor="tournament-event" className="text-sm font-semibold text-muted">Competition</label>
+        <Select id="tournament-event" className="max-w-full text-sm font-semibold text-text" value={selected?.id ?? ''} onChange={(event) => {
           const picked = events.find((candidate) => candidate.id === event.target.value)
           if (picked) selectEvent(picked, setRequestedEvent)
         }}>

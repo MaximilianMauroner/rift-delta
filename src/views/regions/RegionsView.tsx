@@ -71,7 +71,7 @@ export function RegionsView({
   useEffect(() => {
     const previous = previousRegionId.current
     previousRegionId.current = selectedRegionId
-    const ownPage = window.matchMedia('(max-width: 1279px)').matches
+    const ownPage = window.matchMedia('(max-width: 79.9375em)').matches
     if (selectedRegionId && !previous && ownPage) window.scrollTo({ top: 0, behavior: 'auto' })
     if (!selectedRegionId && previous) {
       if (ownPage) window.scrollTo({ top: boardScroll.current, behavior: 'auto' })
