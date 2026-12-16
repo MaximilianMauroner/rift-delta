@@ -27,7 +27,7 @@ import { CONTENT_ADDRESSED_STORAGE_MODE, canonicalJsonFor, canonicalPublicLogica
 import { assertStateManifestAuthority, parseIncrementalStateManifest, readStoredJsonStateObject } from './incremental-state-storage.mjs'
 import { decodeRawObject, parseRawSourceReceipt, rawObjectReferenceFor } from './raw-source-storage.mjs'
 import { compareCodeUnits } from '../src/shared/codeUnitOrder.mjs'
-import { BUCKET_OBJECT_CONCURRENCY, mapBucketObjects } from './bucket-object-concurrency.mjs'
+import { BUCKET_OBJECT_CONCURRENCY, mapBucketObjects, mapBucketObjectsWithinBytes } from './bucket-object-concurrency.mjs'
 
 export const PRESIGNED_URL_EXPIRY_SECONDS = 3600
 const IMMUTABLE_PUBLIC_CACHE_CONTROL = 'public, max-age=31536000, immutable'
@@ -1110,11 +1110,13 @@ export async function readActiveGenerationPublication({
     const matching = cached && Object.entries(binding).every(([key, value]) => cached[key] === value)
     // Keep this read's proofs separate from concurrent reads of another receipt.
     const scope = { ...binding, verifiedObjects: new Map(matching ? cached.verifiedObjects : undefined) }
-    // A cold cache buffers and decompresses each member, including full checkpoints, so check one at a time.
-    for (const member of receipt.objects) {
-      const proof = await assertPublicationMember(client, binding, member, scope.verifiedObjects)
+    // A cold cache buffers and decompresses each member, including full checkpoints, so
+    // the in-flight compressed bytes are capped and an oversized member runs alone.
+    const known = new Map(scope.verifiedObjects)
+    await mapBucketObjectsWithinBytes(receipt.objects, (member) => member.bytes, async (member) => {
+      const proof = await assertPublicationMember(client, binding, member, known)
       scope.verifiedObjects.set(proof.key, proof)
-    }
+    })
     verifiedPublicationClosureCache.set(client, scope)
   }
   return { found: true, receipt }
@@ -1260,9 +1262,10 @@ export async function uploadContentAddressedRawSourceGeneration(client, config, 
   const unchanged = []
   const unique = new Map()
   for (const prepared of [...generation.objects, generation.receiptPrepared]) unique.set(prepared.digest, prepared)
-  // An existing raw object is fully decoded, so sync one at a time to bound worker memory.
-  for (const prepared of unique.values()) {
-    const result = await syncContentAddressedRawObject(client, config, prepared)
+  // Existing objects are recognized by metadata alone, so syncs can run concurrently. Their
+  // content is decoded and digest-checked by assertRawSourceGenerationAuthority before promotion.
+  const results = await mapBucketObjects(unique.values(), (prepared) => syncContentAddressedRawObject(client, config, prepared))
+  for (const result of results) {
     if (result.status === 'uploaded') uploaded.push(result)
     else unchanged.push(result)
   }
@@ -1283,6 +1286,11 @@ export async function uploadContentAddressedRawSourceGeneration(client, config, 
 async function syncContentAddressedRawObject(client, config, prepared) {
   const reference = rawObjectReferenceFor(prepared)
   const key = bucketKey(config, reference.key)
+  // A HEAD avoids re-sending the whole body only to have IfNoneMatch reject it.
+  const existingBytes = await storedRawObjectBytes(client, config, key, reference)
+  if (existingBytes !== undefined) {
+    return { status: 'unchanged', key, bytes: existingBytes, contentType: 'application/json; charset=utf-8', digest: prepared.digest }
+  }
   try {
     await sendPutWithRetry({
       client,
@@ -1304,6 +1312,22 @@ async function syncContentAddressedRawObject(client, config, prepared) {
     const compressed = await readRawObjectBytes(client, config, reference)
     return { status: 'unchanged', key, bytes: compressed.byteLength, contentType: 'application/json; charset=utf-8', digest: prepared.digest }
   }
+}
+
+async function storedRawObjectBytes(client, config, key, reference) {
+  let head
+  try {
+    head = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: key }))
+  } catch (error) {
+    if (isMissingObjectError(error)) return undefined
+    throw error
+  }
+  const length = Number(head.ContentLength)
+  const metadataMatches = head.ContentEncoding === 'gzip' && head.Metadata?.sha256 === reference.sha256
+    && head.Metadata?.['semantic-bytes'] === String(reference.bytes) && head.Metadata?.encoding === 'gzip'
+    && Number.isSafeInteger(length) && length > 0
+  // Let the full read report a mismatched object exactly as before.
+  return metadataMatches ? length : (await readRawObjectBytes(client, config, reference)).byteLength
 }
 
 function verifiedFileBackedRawBody(prepared) {
@@ -1702,25 +1726,30 @@ export async function uploadContentAddressedPublicArtifacts(client, config, dir,
   }
   const rootManifest = JSON.parse(await readFile(join(root, 'ranking-summary.json'), 'utf8'))
   createGenerationManifest({ generationId, rootManifest, entries: [] })
-  // Bound prepared buffers as well as storage requests.
-  for (let offset = 0; offset < files.length; offset += BUCKET_OBJECT_CONCURRENCY) {
-    const artifacts = []
-    for (const file of files.slice(offset, offset + BUCKET_OBJECT_CONCURRENCY)) {
-      const relativePath = relative(root, file).split(sep).join('/')
-      const value = JSON.parse(await readFile(file, 'utf8'))
-      const logicalPath = canonicalPublicLogicalPath(`/data/${relativePath}`)
-      const artifact = prepareSemanticArtifact(value)
-      entries.push({ logicalPath, digest: artifact.digest, bytes: artifact.bytes })
-      references.set(logicalPath, artifactReferences(value))
-      artifacts.push(artifact)
-    }
-    const results = await syncContentAddressedArtifacts(client, config, artifacts, onVerifiedStored, seen)
+  // The window bounds prepared buffers; the shared sync bounds storage requests.
+  const syncWindow = createArtifactSyncWindow(createContentAddressedArtifactSync(client, config, onVerifiedStored, seen))
+  const collect = (results) => {
     for (const result of results) {
       if (result.status === 'unchanged') unchanged.push(result)
       else uploaded.push(result)
       semanticLogicalBytes += result.semanticBytes
       compressedLogicalBytes += result.bytes
     }
+  }
+  try {
+    for (const file of files) {
+      const relativePath = relative(root, file).split(sep).join('/')
+      const value = JSON.parse(await readFile(file, 'utf8'))
+      const logicalPath = canonicalPublicLogicalPath(`/data/${relativePath}`)
+      const artifact = prepareSemanticArtifact(value)
+      entries.push({ logicalPath, digest: artifact.digest, bytes: artifact.bytes })
+      references.set(logicalPath, artifactReferences(value))
+      await syncWindow.submit([artifact], collect)
+    }
+    await syncWindow.finish()
+  } catch (error) {
+    await syncWindow.settle()
+    throw error
   }
   if (!rootManifest) throw new Error('Content-addressed publication requires ranking-summary.json')
   assertReferenceClosure(references, paths)
@@ -1869,18 +1898,20 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
   const changedSeen = new Set()
   const changedValues = [...changedByPath.values()]
   let compressedLogicalBytes = 0
-  for (let offset = 0; offset < changedValues.length; offset += BUCKET_OBJECT_CONCURRENCY) {
-    const changedPrepared = []
-    for (const artifact of changedValues.slice(offset, offset + BUCKET_OBJECT_CONCURRENCY)) {
+  const syncWindow = createArtifactSyncWindow(createContentAddressedArtifactSync(client, config, onVerifiedStored, changedSeen))
+  const collect = (results) => {
+    for (const result of results) {
+      if (result.status === 'unchanged') unchanged.push(result)
+      else uploaded.push(result)
+    }
+  }
+  try {
+    for (const artifact of changedValues) {
       const prepared = prepareSemanticArtifact(artifact.value)
       compressedLogicalBytes += prepared.compressedBytes
       const existing = uniqueChanged.get(prepared.digest)
-      if (existing) {
-        if (prepareSemanticArtifact(existing.value).canonicalJson !== prepared.canonicalJson) {
-          throw new Error(`Local semantic SHA-256 collision: ${prepared.digest}`)
-        }
-      } else {
-        changedPrepared.push(prepared)
+      if (existing && prepareSemanticArtifact(existing.value).canonicalJson !== prepared.canonicalJson) {
+        throw new Error(`Local semantic SHA-256 collision: ${prepared.digest}`)
       }
       const metadata = existing ?? { ...artifact, digest: prepared.digest, bytes: prepared.bytes, compressedBytes: prepared.compressedBytes }
       uniqueChanged.set(prepared.digest, metadata)
@@ -1889,12 +1920,12 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
         digest: prepared.digest,
         bytes: prepared.bytes,
       })
+      if (!existing) await syncWindow.submit([prepared], collect)
     }
-    const changedResults = await syncContentAddressedArtifacts(client, config, changedPrepared, onVerifiedStored, changedSeen)
-    for (const result of changedResults) {
-      if (result.status === 'unchanged') unchanged.push(result)
-      else uploaded.push(result)
-    }
+    await syncWindow.finish()
+  } catch (error) {
+    await syncWindow.settle()
+    throw error
   }
   diagnosticEnd(changedSpan, { changedPaths: changedByPath.size })
   const manifest = createGenerationManifest({
@@ -2022,32 +2053,105 @@ async function assertGenerationManifestAuthority(client, config, authority) {
 }
 
 async function syncContentAddressedArtifacts(client, config, artifacts, onVerifiedStored, seen = new Set()) {
-  const jobs = new Map()
-  const levels = []
-  for (const artifact of artifacts) {
+  const sync = createContentAddressedArtifactSync(client, config, onVerifiedStored, seen)
+  return (await Promise.all(artifacts.map(sync))).flat()
+}
+
+/**
+ * Returns sync(artifact) -> Promise<results>. Each object starts once the objects it
+ * references are stored, so archive parents still follow their children, while
+ * unrelated objects share one bounded request pool rather than waiting on batch barriers.
+ * Only the first artifact to contain a digest reports a result for it.
+ */
+function createContentAddressedArtifactSync(client, config, onVerifiedStored, seen = new Set()) {
+  const stored = new Map()
+  const limit = createRequestLimiter(BUCKET_OBJECT_CONCURRENCY)
+  return (artifact) => {
+    const members = []
     for (const member of [...(artifact.children ?? []), artifact]) {
       if (seen.has(member.digest)) continue
       seen.add(member.digest)
       const dependencies = archiveReferences(member.semantic.content)
-      const level = dependencies.reduce((depth, reference) => Math.max(depth, (jobs.get(reference.sha256)?.level ?? -1) + 1), 0)
-      const job = { member, level, index: jobs.size }
-      jobs.set(member.digest, job)
-      const batch = levels[level] ?? []
-      levels[level] = batch
-      batch.push(job)
+        .map((reference) => stored.get(reference.sha256))
+        .filter(Boolean)
+      const result = Promise.all(dependencies)
+        .then(() => limit(() => syncContentAddressedObject(client, config, member, onVerifiedStored)))
+      stored.set(member.digest, result)
+      members.push(result)
+    }
+    return Promise.all(members)
+  }
+}
+
+function createRequestLimiter(concurrency) {
+  let active = 0
+  const queue = []
+  const release = () => {
+    active -= 1
+    queue.shift()?.()
+  }
+  return async (operation) => {
+    if (active >= concurrency) await new Promise((resolveSlot) => queue.push(resolveSlot))
+    active += 1
+    try {
+      return await operation()
+    } finally {
+      release()
     }
   }
-  const results = new Array(jobs.size)
-  const proofs = Array.from({ length: jobs.size }, () => [])
-  // Archive parents must wait for all referenced child objects.
-  for (const level of levels) {
-    await mapBucketObjects(level, async ({ member, index }) => {
-      results[index] = await syncContentAddressedObject(client, config, member,
-        onVerifiedStored ? (proof) => proofs[index].push(proof) : undefined)
-    })
+}
+
+/**
+ * Keeps at most `window` artifacts in flight, which bounds their prepared buffers. A slow
+ * artifact holds only its own slot; results are still handed back in submission order.
+ * After the first failure no new work is accepted, and the error surfaces only once
+ * in-flight requests settle, as with mapBucketObjects.
+ */
+function createArtifactSyncWindow(sync, window = BUCKET_OBJECT_CONCURRENCY * 2) {
+  const inFlight = new Set()
+  const ordered = []
+  let failure
+  const settle = () => Promise.allSettled([...inFlight])
+  const fail = async (error) => {
+    failure ??= { error }
+    await settle()
+    throw failure.error
   }
-  for (const batch of proofs) for (const proof of batch) onVerifiedStored(proof)
-  return results
+  const flush = () => {
+    while (ordered[0]?.done) {
+      const entry = ordered.shift()
+      entry.onResults(entry.results)
+    }
+  }
+  const waitBelow = async (size) => {
+    while (inFlight.size > size && !failure) await Promise.race(inFlight)
+    if (failure) await fail(failure.error)
+    flush()
+  }
+  return {
+    async submit(artifacts, onResults) {
+      if (failure) await fail(failure.error)
+      let synced
+      try {
+        synced = Promise.all(artifacts.map(sync))
+      } catch (error) {
+        await fail(error)
+      }
+      const entry = { done: false, results: undefined, onResults }
+      ordered.push(entry)
+      const tracked = synced
+        .then((batches) => {
+          entry.results = batches.flat()
+          entry.done = true
+        }, (error) => { failure ??= { error } })
+        .finally(() => inFlight.delete(tracked))
+      inFlight.add(tracked)
+      await waitBelow(window - 1)
+    },
+    finish: () => waitBelow(0),
+    /** Waits for in-flight requests after a caller-side failure, without reporting results. */
+    settle,
+  }
 }
 
 async function syncContentAddressedObject(client, config, artifact, onVerifiedStored) {

@@ -27,6 +27,8 @@ import {
   assertRefreshCadence,
   duePendingMatchIds,
   emptyTriggerState,
+  expireStalePending,
+  PENDING_EXPIRY_MS,
   parseTriggerState,
   recordPendingAttempt,
   refreshTriggerCause,
@@ -89,7 +91,7 @@ export async function runRefreshOnce(options = {}) {
     }
   }
 
-  const intervalMinutes = numberEnv(env, 'RANKING_REFRESH_INTERVAL_MINUTES', 360)
+  const intervalMinutes = numberEnv(env, 'RANKING_REFRESH_INTERVAL_MINUTES', 60)
   const resolveGateReference = options.readBucketJson ?? readBucketJson
   try {
     const rolloutGateReceipt = intervalMinutes <= 5
@@ -243,6 +245,14 @@ export async function runRefreshOnce(options = {}) {
         requestTimeoutMs: numberEnv(env, 'RANKING_SCHEDULE_REQUEST_TIMEOUT_MS', 15_000),
       })
       state = applyScheduleProbe(state, { ...probe, mode })
+      const expiry = expireStalePending(state, {
+        now: now(),
+        maxAgeMs: numberEnv(env, 'RANKING_PENDING_EXPIRY_MS', PENDING_EXPIRY_MS),
+      })
+      state = expiry.state
+      if (expiry.expiredIds.length > 0) {
+        logger.warn(`Expired ${expiry.expiredIds.length} pending match(es) still unreconciled after the retry window; any later refresh still imports their scored data if it appears.`)
+      }
       tracker.recordStage('probe', {
         durationMs: monotonicNow() - probeStarted,
         result: 'completed',
@@ -713,10 +723,16 @@ function successfulDailyAudit(metrics) {
   if (!metrics || metrics.result !== 'completed') return false
   const stages = new Map((metrics.stages ?? []).map((stage) => [stage.name, stage]))
   const parity = stages.get('semantic-parity')
-  return stages.get('promotion')?.result === 'completed'
+  const crunch = stages.get('crunch')
+  const published = stages.get('promotion')?.result === 'completed'
     && stages.get('full-audit-receipt')?.result === 'completed'
-    && parity?.result === 'completed'
+  const incrementalParityPassed = parity?.result === 'completed'
     && parity.output?.parity === true && parity.output?.stateParity === true && parity.output?.checkpointParity === true
+  // With no usable checkpoint the audit falls back to a full rebuild. That publication is the
+  // reference the parity check compares against, so it satisfies the audit by construction.
+  const fullRebuildPublished = parity?.result === 'not-applicable'
+    && crunch?.output?.incremental === false && crunch.output?.fullSnapshotWritten === true
+  return published && (incrementalParityPassed || fullRebuildPublished)
 }
 
 function refreshMode(value) {

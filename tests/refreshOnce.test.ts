@@ -8,6 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { Readable } from 'node:stream'
 import { defaultRunChild, isDailyAuditDue, publishRefreshRolloutEvidence, runChildProcess, runRefreshOnce, startLeaseHeartbeat } from '../scripts/refresh-once.mjs'
+import { emptyTriggerState } from '../scripts/refresh-trigger-state.mjs'
 import { completeRefreshMetrics, createRefreshMetrics, readRefreshMetrics, writeRefreshMetrics } from '../scripts/refresh-metrics.mjs'
 import type { RefreshRunMetrics } from '../scripts/refresh-metrics.mjs'
 import { writeBucketJson } from '../scripts/railway-bucket.mjs'
@@ -294,7 +295,12 @@ test('daily audit success timestamp requires clean parity, promotion, and full-a
     { name: 'semantic-mismatch', semantic: false, state: false, checkpoint: false, expected: false },
     { name: 'earlier-checkpoint-mismatch', semantic: true, state: false, checkpoint: false, expected: false },
     { name: 'committed-warning', semantic: true, state: true, checkpoint: true, result: 'committed-with-operational-warnings', expected: false },
-  ]) {
+    // No usable checkpoint: the audit publishes a full rebuild, which is the parity reference itself.
+    { name: 'full-rebuild', parityNotApplicable: true, crunch: { incremental: false, fullSnapshotWritten: true }, expected: true },
+    { name: 'parity-skipped-incremental', parityNotApplicable: true, crunch: { incremental: true, fullSnapshotWritten: false }, expected: false },
+    { name: 'parity-skipped-no-crunch', parityNotApplicable: true, expected: false },
+  ] as Array<{ name: string; semantic?: boolean; state?: boolean; checkpoint?: boolean; result?: string
+    parityNotApplicable?: boolean; crunch?: Record<string, boolean>; expected: boolean }>) {
     const root = await mkdtemp(join(tmpdir(), `daily-audit-${auditCase.name}-`))
     const metricsPath = join(root, 'metrics.json')
     try {
@@ -310,14 +316,17 @@ test('daily audit success timestamp requires clean parity, promotion, and full-a
           assert.equal(childEnv.RANKING_REFRESH_MODE, 'gated')
           assert.equal(childEnv.RANKING_REFRESH_FENCING_TOKEN, '1')
           const child = createRefreshMetrics({ runId: `audit-${auditCase.name}`, mode: 'gated', cause: 'daily-audit' })
-          child.recordStage('semantic-parity', {
-            result: auditCase.semantic && auditCase.state && auditCase.checkpoint ? 'completed' : 'failed',
-            output: {
-              parity: auditCase.semantic,
-              stateParity: auditCase.state,
-              checkpointParity: auditCase.checkpoint,
-            },
-          })
+          child.recordStage('semantic-parity', auditCase.parityNotApplicable
+            ? { result: 'not-applicable', output: { parity: null, stateParity: null, checkpointParity: null } }
+            : {
+                result: auditCase.semantic && auditCase.state && auditCase.checkpoint ? 'completed' : 'failed',
+                output: {
+                  parity: auditCase.semantic,
+                  stateParity: auditCase.state,
+                  checkpointParity: auditCase.checkpoint,
+                },
+              })
+          if (auditCase.crunch) child.recordStage('crunch', { result: 'completed', output: auditCase.crunch })
           child.recordStage('promotion', { result: 'completed', output: { promotedAt: '2026-07-22T00:00:00Z' } })
           child.recordStage('full-audit-receipt', { result: 'completed' })
           await writeRefreshMetrics(metricsPath, {
@@ -1051,3 +1060,39 @@ async function streamText(value: unknown) {
   for await (const chunk of value as AsyncIterable<Uint8Array>) chunks.push(Buffer.from(chunk))
   return Buffer.concat(chunks).toString('utf8')
 }
+
+test('stale never-reconciled pending matches expire instead of forcing a full refresh every run', async () => {
+  let childRuns = 0
+  const warnings: string[] = []
+  const written: Record<string, unknown>[] = []
+  const stale = (detectedAt: string) => ({
+    completedAt: detectedAt, detectedAt, attempts: 327, nextAttemptAt: '2026-07-21T00:00:00Z',
+    lastReason: 'scored-source-not-yet-visible', reconciliation: { status: 'unresolved', candidates: [] },
+  })
+  const logs: string[] = []
+  const options = baseOptions(logs)
+  const result = await runRefreshOnce({
+    ...options,
+    runId: 'stale-pending',
+    readBucketJson: async (key: string) => key === 'raw/refresh-trigger-state.json'
+      ? { found: true, etag: 'trigger-1', value: {
+          ...emptyTriggerState('gated'),
+          lastSuccessfulDailyAuditAt: '2026-07-21T12:00:00Z',
+          pending: { 'old-1': stale('2026-07-01T00:00:00Z'), 'old-2': stale('2026-07-10T00:00:00Z') },
+        } }
+      : { found: false },
+    writeBucketJson: async (_key: string, value: Record<string, unknown>) => {
+      written.push(value)
+      return { written: true, etag: `state-${written.length}` }
+    },
+    runChild: async () => { childRuns += 1 },
+    logger: { ...options.logger, warn: (value: string) => warnings.push(value) },
+  })
+  assert.equal(result.status, 'completed')
+  assert.equal(childRuns, 0)
+  assert.equal(result.metrics?.cause, 'unchanged-scheduled-probe')
+  const persisted = written.at(-1) as { pending: Record<string, unknown>; expired: Record<string, unknown> }
+  assert.deepEqual(Object.keys(persisted.pending), [])
+  assert.deepEqual(Object.keys(persisted.expired).sort(), ['old-1', 'old-2'])
+  assert.ok(warnings.some((line) => line.startsWith('Expired 2 pending match(es)')))
+})
