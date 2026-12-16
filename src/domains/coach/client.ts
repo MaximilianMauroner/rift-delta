@@ -574,7 +574,15 @@ function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknow
   }
 }
 
-export function coachClient(request: (url: string, init: RequestInit) => Promise<Response>) {
+/**
+ * `requestTimeoutMs` is how long a model request may take before the client
+ * falls back to the local preview. Tests that run the real model server on a
+ * busy machine pass a longer budget.
+ */
+export function coachClient(
+  request: (url: string, init: RequestInit) => Promise<Response>,
+  { requestTimeoutMs = 6000 }: { requestTimeoutMs?: number } = {},
+) {
   let cachedCapabilities: CoachCapabilities | null = null
   let pendingCapabilities: Promise<CoachCapabilities> | null = null
 
@@ -634,7 +642,7 @@ export function coachClient(request: (url: string, init: RequestInit) => Promise
     signal?: AbortSignal,
   ): Promise<CoachResult<T>> {
     signal?.throwIfAborted()
-    const timeout = AbortSignal.timeout(6000)
+    const timeout = AbortSignal.timeout(requestTimeoutMs)
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
     let response: Response | undefined
     try {
