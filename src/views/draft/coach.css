@@ -286,6 +286,29 @@
 @container (max-width: 30.625rem) {
   .coach .coach-block { padding: 0.75rem; }
   .draft-slot { grid-template-columns: 1.25rem 1.75rem minmax(0, 1fr); min-height: 4.5rem; }
-  .draft-bans { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .draft-bans button { min-height: 2.75rem; }
+  /* Five bans stay on one line: a number until filled, an icon after. */
+  .draft-bans button { min-height: 2.75rem; padding: 2px; font-size: var(--type-caption); }
+  .draft-bans .draft-ban-pill s { display: none; }
+  .draft-slot { min-height: 3.5rem; }
+}
+
+.draft-next { display: none; }
+@media (max-width: 39.9375em) {
+  .draft-next {
+    position: fixed;
+    inset: auto 8px calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 8px);
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    box-shadow: var(--overlay-shadow);
+  }
+  .draft-next-pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; color: var(--text); text-decoration: none; }
+  .draft-next-pick small { display: block; color: var(--muted); font-size: var(--type-2xs); font-weight: 600; }
+  .draft-next-pick strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-sm); }
+  .coach:has(.draft-next) { padding-bottom: 5rem; }
 }

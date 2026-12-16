@@ -58,7 +58,7 @@ export function DraftBoard(props: Props) {
             const id = board.bans[index]
             return <Button key={index} size="xs" variant="secondary" onClick={() => setEdit({ kind: 'ban', index })}
               aria-label={`${team} ban ${slot}${id ? ' ' + championName(id) : ''}`}>
-              {id ? <span className="draft-ban-pill"><ChampionIcon championId={id} patch={props.patch} size="xs" muted /><s>{championName(id)}</s></span> : 'Ban ' + slot}
+              {id ? <span className="draft-ban-pill"><ChampionIcon championId={id} patch={props.patch} size="xs" muted /><s>{championName(id)}</s></span> : <><span className="max-sm:hidden">Ban </span>{slot}</>}
             </Button>
           })}
         </div>

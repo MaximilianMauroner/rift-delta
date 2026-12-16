@@ -52,7 +52,7 @@ export function DraftRoute() {
         <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
-      <Panel className="coach-block">
+      <Panel className="coach-block" id="draft-recommendations">
         <PanelHeader title="Recommendations" actions={result && <Badge variant={result.source === 'Local preview' ? 'preview' : 'secondary'}>{result.source}</Badge>} />
         {!response && <p role="status">Updating advice…</p>}
         {response?.error && <p role="alert">{response.error} <Button onClick={() => update({})}>Retry</Button></p>}
@@ -60,7 +60,25 @@ export function DraftRoute() {
       </Panel>
     </div>
     {result && <Ranking data={result.data} board={board} patch={iconPatch} />}
+    {result && <NextPick data={result.data} lock={lock} patch={iconPatch} />}
   </CoachPage>
+}
+
+/**
+ * On phones the board fills the screen and the recommendation sits below it,
+ * so the best pick stays on a bar above the tab bar while the board changes.
+ */
+function NextPick({ data, lock, patch }: { data: DraftRecommendationResponse; lock: (id: number) => void; patch: string }) {
+  const best = data.postLock ? undefined : data.ranking[0]
+  if (!best) return null
+  const name = championName(best.championId)
+  return <aside className="draft-next" aria-label="Best pick">
+    <a href="#draft-recommendations" className="draft-next-pick">
+      <ChampionIcon championId={best.championId} patch={patch} size="md" />
+      <span className="min-w-0"><small>Best pick</small><strong>{name}</strong></span>
+    </a>
+    <Button onClick={() => lock(best.championId)}>Lock<span className="sr-only"> {name}</span></Button>
+  </aside>
 }
 
 type RankingRow = DraftRecommendationResponse['ranking'][number]

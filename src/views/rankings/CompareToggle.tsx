@@ -21,7 +21,7 @@ export function CompareToggle({
   return (
     <label
       className={cn(
-        'inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-semibold whitespace-nowrap select-none max-sm:h-auto max-sm:flex-col max-sm:gap-0.5 max-sm:px-1 max-sm:py-1 max-sm:text-xs',
+        'inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-semibold whitespace-nowrap select-none max-sm:[&>span]:sr-only',
         picked
           ? 'border-focus bg-[var(--focus-wash)] text-text'
           : 'border-line text-muted hover:text-text',
@@ -30,7 +30,7 @@ export function CompareToggle({
       data-slot="compare-toggle"
       data-row-click-exclude
     >
-      <input type="checkbox" className="size-3.5 accent-[var(--focus)]" checked={picked} onChange={onToggle} aria-label={`Compare ${label}`} />
+      <input type="checkbox" className="size-4 accent-[var(--focus)]" checked={picked} onChange={onToggle} aria-label={`Compare ${label}`} />
       <span>Compare</span>
     </label>
   )

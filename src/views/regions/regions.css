@@ -262,15 +262,19 @@
   .region-duel button { font-size: var(--type-caption); padding-inline: 8px; }
   .region-seed [data-slot=team-mark] { width: 1.125rem; height: 1.125rem; }
 }
+/* The three views are a compact switch, the same as other page-level views. */
 .region-tabs {
-  display: flex;
-  padding: 4px;
-  background: var(--ground);
-  border-radius: var(--r-lg);
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px;
+  gap: 2px;
+  background: var(--raised);
+  border-radius: var(--r-md);
 }
-.region-tabs button { flex: 1; padding: 12px 4px; border-radius: var(--r-lg); font-size: var(--type-sm); cursor: pointer; }
-.region-tabs button:hover { background: var(--raised); }
-.region-tabs button[aria-pressed=true] { background: var(--active); }
+.region-tabs button { height: 2rem; padding: 0 12px; border-radius: var(--r-sm); color: var(--muted); font-size: var(--type-sm); font-weight: 600; cursor: pointer; }
+.region-tabs button:hover { color: var(--text); }
+.region-tabs button[aria-pressed=true] { background: var(--active); color: var(--text); }
 .intl-grid { min-width: 0; display: grid; gap: 12px; }
 .intl-grid header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .intl-grid h2 { font-size: clamp(1.125rem, 2vw, 1.625rem); font-weight: 700; }
@@ -292,7 +296,8 @@
   .intl-grid table { border-spacing: 2px; font-size: var(--type-caption); }
   .intl-grid th { font-size: clamp(0.5625rem, 2.7vw, 0.75rem); }
   .intl-grid td button { min-height: 2.625rem; border-radius: var(--r-md); }
-  .region-tabs button { font-size: var(--type-caption); }
+  .region-tabs { width: 100%; }
+  .region-tabs button { flex: 1; padding: 0 4px; font-size: var(--type-xs); }
 }
 .region-movement { display: grid; min-width: 0; gap: 12px; }
 @media (max-width: 39.9375em) {
@@ -306,3 +311,4 @@
   .region-movement h2 { font-size: var(--type-base); }
   .region-movement .chart-shell > :first-child { display: none; }
 }
+

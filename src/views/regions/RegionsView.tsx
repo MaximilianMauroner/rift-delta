@@ -132,6 +132,8 @@ export function RegionsView({
         </details>
         <Panel>
           <PanelHeader title="Regional standings" />
+          {/* Phones show the compare box without its word, so the row hint says what it does. */}
+          <p className="px-4 pb-2 text-xs text-muted sm:hidden">Tick two regions to compare them side by side.</p>
           <div className="regions-scale" aria-hidden="true">
             <span>Rank / League</span><span>Power</span><span>{formatRating(laneMin)} to {formatRating(laneMax)}</span>
           </div>
