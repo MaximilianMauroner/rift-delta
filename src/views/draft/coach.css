@@ -19,6 +19,11 @@
 .coach th, .coach td { padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .coach thead th { color: var(--muted); font-size: var(--type-xs); font-weight: 600; }
 .coach .coach-block { background: var(--ground); padding: 16px; }
+/* Numbers in tables line up on the right. */
+.coach :is(th, td).coach-num { text-align: right; font-variant-numeric: tabular-nums; }
+.draft-fit { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.draft-fit-bar { display: block; width: 3.5rem; height: 4px; border-radius: var(--r-sm); background: var(--line); }
+.draft-fit-bar i { display: block; height: 100%; border-radius: inherit; background: var(--curve); }
 .coach-pair, .draft-layout, .coach-triple { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 1fr); }
 .coach .coach-value { font-size: var(--type-xl); font-weight: 700; letter-spacing: -.025em; }
 .draft-slot {
@@ -36,6 +41,7 @@
 .draft-slot:hover { background: var(--raised); }
 .draft-slot[data-own="true"] { background: var(--focus-wash); box-shadow: var(--focus-box); border-radius: var(--r-md); }
 .draft-slot small { font-size: var(--type-xs); line-height: 1.3; color: var(--muted); display: block; }
+.draft-bans-caption { margin-bottom: 4px; color: var(--muted); font-size: var(--type-caption); font-weight: 600; }
 .draft-bans { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .draft-bans button { min-width: 0; padding: 4px; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 2.25rem; }
 .draft-ban-pill {
@@ -310,5 +316,6 @@
   .draft-next-pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; color: var(--text); text-decoration: none; }
   .draft-next-pick small { display: block; color: var(--muted); font-size: var(--type-2xs); font-weight: 600; }
   .draft-next-pick strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-sm); }
-  .coach:has(.draft-next) { padding-bottom: 5rem; }
+  /* The page ends above the best-pick bar and the tab bar, so nothing stays covered. */
+  .site-rail ~ .app-main:has(.draft-next) { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 5.5rem); }
 }

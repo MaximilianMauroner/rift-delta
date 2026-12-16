@@ -52,6 +52,7 @@ export function DraftBoard(props: Props) {
     <div className="grid grid-cols-2 gap-3">
       {sides.map(team => <section key={team} aria-label={team + ' team'}>
         <h2 className="mb-2 text-base font-semibold">{team} {side === team && <span className="text-sm text-focus">· Your side</span>}</h2>
+        <p className="draft-bans-caption sm:hidden" aria-hidden="true">Bans</p>
         <div className="draft-bans">
           {slots.map(slot => {
             const index = slot - 1 + (team === 'Blue' ? 0 : 5)
@@ -71,8 +72,8 @@ export function DraftBoard(props: Props) {
             <ChampionIcon championId={row.championId} patch={props.patch} size="md" />
             <span className="min-w-0">
               <strong>{row.championId ? championName(row.championId) : 'Choose pick'}</strong>
-              {mine && <span className="text-focus"> · You</span>}
-              <small>{row.championId && (row.hover ? 'Hover · ' : 'Locked · ')}
+              {/* "You" goes on the role line, so the name line stays one line in a narrow column. */}
+              <small>{mine && <span className="text-focus">You · </span>}{row.championId && (row.hover ? 'Hover · ' : 'Locked · ')}
                 {role ? roleNames[role] : row.flex.map(f => roleNames[f.role] + ' ' + percent(f.probability)).join(' / ') || 'Auto role'}
               </small>
               {team === side && row.riotId && <small className="truncate">{row.riotId}</small>}

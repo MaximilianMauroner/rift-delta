@@ -104,8 +104,13 @@ function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: n
   const { postLock, swap, ranking } = data
   const best = ranking[0]
   const pool = ranking.find(row => row.championId === data.bestPoolPick)
+  // A level every card shares says nothing per card, so it is stated once.
+  const shown = [...(postLock ? [] : [pool, best]), data.bestOverallBan, data.bestLaneBan]
+    .flatMap(row => row ? [row.confidence] : [])
+  const sharedConfidence = shown.length > 1 && shown.every(level => level === shown[0]) ? shown[0] : undefined
+  const confidence = (level: string, games: number) => sharedConfidence ? `${games.toLocaleString('en')} games` : `${level} confidence · ${games.toLocaleString('en')} games`
   return <>
-    <p className="mb-3 text-xs text-muted">{data.scope}</p>
+    <p className="mb-3 text-xs text-muted">{data.scope}{sharedConfidence && ` · ${sharedConfidence} confidence for every pick and ban below`}</p>
     {postLock ? <section className="grid gap-3">
       <div className="draft-entity-row">
         <ChampionIcon championId={postLock.championId} patch={patch} size="lg" />
@@ -137,7 +142,7 @@ function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: n
               <Button size="sm" variant={row === (pool ?? best) ? 'default' : 'outline'} onClick={() => lock(row.championId)}>Lock {championName(row.championId)}</Button>
             </div>
             <p>{row.reason}</p>
-            <Badge>{row.confidence} confidence · {row.games} games</Badge>
+            <Badge>{confidence(row.confidence, row.games)}</Badge>
             {row === best && pool !== best && <Badge>Outside pool</Badge>}
           </> : <p>{best ? 'Add available champions for this role to your pool.' : 'No eligible pick remains.'}</p>}
         </section>)}
@@ -160,7 +165,7 @@ function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: n
           </span>
           <p>{percent(ban.pickRate)} pick rate</p>
           <p className="text-xs text-muted">{ban.threat}</p>
-          <p className="text-xs">{ban.confidence} confidence · {ban.games} games</p>
+          <p className="text-xs">{confidence(ban.confidence, ban.games)}</p>
         </> : 'Unavailable'}
       </section>)}
     </div>
@@ -179,18 +184,28 @@ const DRIVERS = [
 function Ranking({ data, board, patch }: AdviceProps) {
   const drivers = DRIVERS.filter(driver => data.ranking.some(row => Math.abs(driver.value(row)) >= 0.05))
   const hidden = DRIVERS.filter(driver => !drivers.includes(driver)).map(driver => driver.name.toLowerCase())
+  // Confidence gets a column only when it differs between champions.
+  const levels = new Set(data.ranking.map(row => row.confidence))
+  const sharedConfidence = levels.size === 1 ? [...levels][0] : undefined
+  // Fit bars span the shown range, so a spread of a point or two is still visible.
+  const scores = data.ranking.map(row => row.score)
+  const low = Math.min(...scores), high = Math.max(...scores)
+  const fit = (score: number) => high > low ? 8 + 92 * (score - low) / (high - low) : 100
+  const numeric = new Set(['Rank', 'Fit', ...drivers.map(driver => driver.name), 'Games'])
+  const columns = ['Rank', 'Champion', 'Fit', ...drivers.map(driver => driver.name), ...(sharedConfidence ? [] : ['Confidence']), 'Games']
   return <Panel className="coach-block"><details>
     <summary>Full pick ranking ({data.ranking.length})</summary>
     <p className="text-xs text-muted">
-      Fit score out of 100. Drivers show score contributions. Blind risk uses percentage points.
+      Fit score out of 100{data.ranking.length > 1 && high > low ? `; bars span the shown range, ${low.toFixed(1)} to ${high.toFixed(1)}` : ''}. Drivers show score contributions. Blind risk uses percentage points.
       {hidden.length ? ` ${hidden.join(' and ').replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion until picks are on the board.` : ''}
+      {sharedConfidence ? ` ${sharedConfidence} confidence for every champion.` : ''}
     </p>
     <div className="overflow-auto">
-      <table aria-label="Available champions ranked by fit">
-        <thead><tr>{['Rank', 'Champion', 'Fit', ...drivers.map(driver => driver.name), 'Confidence', 'Games'].map(name =>
-          <th key={name}>{name}</th>)}</tr></thead>
+      <table className="draft-ranking" aria-label="Available champions ranked by fit">
+        <thead><tr>{columns.map(name =>
+          <th key={name} className={numeric.has(name) ? 'coach-num' : undefined}>{name}</th>)}</tr></thead>
         <tbody>{data.ranking.map((row, i) => <tr key={row.championId}>
-          <td>{i + 1}</td>
+          <td className="coach-num">{i + 1}</td>
           <th scope="row">
             <span className="draft-entity-row">
               <ChampionIcon championId={row.championId} patch={patch} size="sm" />
@@ -198,9 +213,12 @@ function Ranking({ data, board, patch }: AdviceProps) {
               {board.pool.some(p => p.championId === row.championId) && <Badge>Pool</Badge>}
             </span>
           </th>
-          <td className="tabular-nums">{row.score.toFixed(1)}</td>
-          {drivers.map(driver => <td className="tabular-nums" key={driver.name}>{signed(driver.value(row))}{driver.unit}</td>)}
-          <td>{row.confidence}</td><td className="tabular-nums">{row.games}</td>
+          <td className="coach-num">
+            <span className="draft-fit">{row.score.toFixed(1)}<span className="draft-fit-bar" aria-hidden="true"><i style={{ width: `${fit(row.score)}%` }} /></span></span>
+          </td>
+          {drivers.map(driver => <td className="coach-num" key={driver.name}>{signed(driver.value(row))}{driver.unit}</td>)}
+          {!sharedConfidence && <td>{row.confidence}</td>}
+          <td className="coach-num">{row.games.toLocaleString('en')}</td>
         </tr>)}</tbody>
       </table>
     </div>
