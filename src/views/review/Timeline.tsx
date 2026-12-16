@@ -33,7 +33,7 @@ export function Timeline({ review }: { review: MatchReviewResponse }) {
       <Select aria-label="Win probability perspective" value={side} onChange={e => setSide(e.target.value as Side)}>
         {sides.map(s => <option key={s}>{s}</option>)}
       </Select>
-      <Button variant="secondary" aria-expanded={table} onClick={() => showTable(!table)}>{table ? 'Hide table' : 'Show table'}</Button>
+      <Button variant="outline" aria-expanded={table} onClick={() => showTable(!table)}>{table ? 'Hide table' : 'Show table'}</Button>
     </>} />
     <div className="coach-triple mb-3">
       <div><h3 className="text-muted">Pregame · 10 champions</h3>

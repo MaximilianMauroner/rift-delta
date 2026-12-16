@@ -530,7 +530,7 @@ export function TeamsView({
                   </label>
                 ) : null}
                 {search.trim() ? (
-                  <Button type="button" variant="secondary" size="tab" className="gap-1.5" onClick={() => onSearchChange('')} aria-label={`Clear search for ${search.trim()}`}>
+                  <Button type="button" variant="outline" size="tab" className="gap-1.5" onClick={() => onSearchChange('')} aria-label={`Clear search for ${search.trim()}`}>
                     Search: {search.trim()}
                     <X size={14} aria-hidden="true" />
                   </Button>

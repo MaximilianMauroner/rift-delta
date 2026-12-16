@@ -23,7 +23,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
         titleId="scaling-model-title"
         title="Win-probability model"
         description={`${modelLabel(card.selected)} · ${card.featureCount} features · ${count(test.matches)} matches · ${dateSpan(test.firstGameCreation, test.lastGameCreation)}`}
-        actions={<Badge variant="secondary">Held-out test, reused</Badge>}
+        actions={<Badge>Held-out test, reused</Badge>}
       />
       <PanelBody className="scaling-model-grid">
         <figure className="scaling-figure">
@@ -93,7 +93,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
                       <TableHead scope="row" className="font-semibold text-text">
                         <span className="inline-flex items-center gap-2">
                           {modelLabel(family)}
-                          {family === card.selected ? <Badge variant="rank">Selected</Badge> : null}
+                          {family === card.selected ? <Badge variant="emphasis">Selected</Badge> : null}
                         </span>
                       </TableHead>
                       <TableCell data-label="Log loss" className="text-right tabular-nums">{decimal(metrics.logLoss)}</TableCell>

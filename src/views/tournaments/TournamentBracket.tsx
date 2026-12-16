@@ -247,7 +247,7 @@ function SeriesCard({ series, trace, timezone, compact = false }: { series: Tour
   const dimmed = trace.active !== null && !traced
   const teams = series.teams.length ? series.teams : [undefined, undefined]
   const unresolved = hasUnresolvedResult(series)
-  const status = <span className={cn('flex min-w-0 items-center gap-1.5 truncate', unresolved && 'text-text')}>{live ? <Badge variant="live" className="px-1.5 py-0">Live</Badge> : null}{statusText(series, timezone)}</span>
+  const status = <span className={cn('flex min-w-0 items-center gap-1.5 truncate', unresolved && 'text-text')}>{live ? <Badge variant="emphasis" className="px-1.5 py-0">Live</Badge> : null}{statusText(series, timezone)}</span>
   // Compact Swiss cards skip dates to stay dense, but still say when a series is live, postponed, cancelled or missing its result.
   const flagged = live || unresolved || series.status === 'postponed' || series.status === 'cancelled'
   return <article aria-label={seriesLabel(series)} data-first-answer="tournaments"

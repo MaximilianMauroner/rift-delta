@@ -71,7 +71,7 @@ function ObjectiveEvidence({ objectives }: { objectives: ObjectiveValue }) {
       <PanelHeader
         titleId="scaling-objectives-title"
         title="Win probability around objectives"
-        actions={<Badge variant="secondary">Observed association</Badge>}
+        actions={<Badge>Observed association</Badge>}
       />
       <PanelBody className="px-0 py-0">
         <Table aria-label="Change in win probability for the taking team, by objective and minute" containerClassName="scaling-objective-table">

@@ -61,7 +61,7 @@ export function ManifestRouteShell({
               icon={<AlertTriangle size={26} aria-hidden="true" />}
               title={`${MODE_TITLES[mode].title} could not be loaded`}
               action={
-                <Button type="button" variant="default" onClick={() => window.location.reload()}>
+                <Button type="button" variant="outline" onClick={() => window.location.reload()}>
                   <RefreshCw size={15} aria-hidden="true" />
                   Retry
                 </Button>
@@ -441,7 +441,7 @@ export function ErrorScreen({ message }: { message: string }) {
           icon={<AlertTriangle size={26} aria-hidden="true" />}
           title="Snapshot unavailable"
           action={
-            <Button type="button" variant="default" onClick={() => window.location.reload()}>
+            <Button type="button" variant="outline" onClick={() => window.location.reload()}>
               <RefreshCw size={15} aria-hidden="true" />
               Retry
             </Button>

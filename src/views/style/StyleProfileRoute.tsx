@@ -37,7 +37,7 @@ export function EntityStyle({ id, role, scope }: { id: string; role?: string; sc
     ? { scope, view: 'player', role, pa: `${id}|${role}` }
     : { scope, view: 'team', ta: id }))
   if (state.status === 'loading') return <p role="status">Loading style…</p>
-  if (state.status !== 'ready') return <p>Style data unavailable. <Button onClick={retry}>Retry</Button></p>
+  if (state.status !== 'ready') return <p>Style data unavailable. <Button variant="outline" onClick={retry}>Retry</Button></p>
   return <Profiles artifact={state.data} query={query} onChange={params => {
     const next = new URLSearchParams(query)
     for (const [key, value] of Object.entries(params)) next.set(key, value)
@@ -166,7 +166,7 @@ export function StyleProfileRoute() {
         {state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading style profiles" />
           : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles are not published">Style profiles are not available yet. Use Rankings to view the available data.</DataState></Panel></section>
           : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles could not be loaded"
-            action={<Button onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
+            action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
             : comparing
               ? <Profiles artifact={state.data} query={query} />
               : <StyleDiscovery searchRef={searchRef} artifact={state.data} query={query} />}

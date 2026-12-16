@@ -22,7 +22,7 @@ export class RouteErrorBoundary extends Component<{ children: ReactNode }, { fai
 export function RouteLoadFailure() {
   return (
     <section className="mx-auto w-full max-w-xl px-4 py-12">
-      <Alert variant="destructive">
+      <Alert variant="warning">
         <AlertTitle>This page could not load</AlertTitle>
         <AlertDescription>
           <p>Reload the page to try again.</p>

@@ -187,7 +187,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
         <LoadingState label="Loading player statistics" presentation="rows" rowCount={6} />
       ) : !checkpointPlayers && (state.status === 'error' || state.status === 'missing') ? (
         <Card role="alert">
-          <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Player statistics unavailable" action={<Button onClick={() => window.location.reload()}>Retry</Button>}>
+          <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Player statistics unavailable" action={<Button variant="outline" onClick={() => window.location.reload()}>Retry</Button>}>
             {state.message}
           </DataState>
         </Card>

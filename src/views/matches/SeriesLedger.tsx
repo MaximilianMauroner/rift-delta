@@ -112,7 +112,7 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication }:
   const upset = change.kind === 'applied' && change.upset
   const flags = <>
     <UnresolvedTag match={match} />
-    {change.kind === 'held' ? <Badge variant="secondary">Power held until the series ends</Badge> : null}
+    {change.kind === 'held' ? <Badge>Power held until the series ends</Badge> : null}
   </>
   return (
     <li className="sl-series" data-expanded={expanded}>
@@ -217,7 +217,7 @@ function ChanceLine({ change, match }: { change: Extract<SeriesRatingChange, { k
 
 function UnresolvedTag({ match, className }: { match: PublicMatchHistoryEntry; className?: string }) {
   if (!isUnresolvedSeries(match)) return null
-  return <Badge variant="warning" className={className}>Result incomplete</Badge>
+  return <Badge className={className}>Result incomplete</Badge>
 }
 
 function RatingChangeNote({ change, match, publication }: { change: Exclude<SeriesRatingChange, { kind: 'applied' }>; match: PublicMatchHistoryEntry; publication: string }) {

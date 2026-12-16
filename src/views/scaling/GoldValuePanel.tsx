@@ -92,7 +92,7 @@ function GoldEvidence({ gold }: { gold: GoldValue }) {
       <PanelHeader
         titleId="scaling-gold-title"
         title="Gold leads and win probability"
-        actions={<Badge variant="secondary">Observed association</Badge>}
+        actions={<Badge>Observed association</Badge>}
       />
       <PanelBody>
         <p className="scaling-legend scaling-legend-block">

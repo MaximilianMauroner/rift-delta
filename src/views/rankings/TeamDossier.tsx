@@ -237,7 +237,7 @@ export function TeamDossier({
               <RegionBadge region={team.league} />
               {tier ? <TierChip tier={tier} /> : null}
               <span className="tabular-nums">{team.eligibility?.eligible === false ? 'Unranked' : `Rank ${typeof rank === 'number' ? formatNumber(rank) : '—'}`}</span>
-              {seeded ? <Badge variant="warning">Sample data</Badge> : null}
+              {seeded ? <Badge>Sample data</Badge> : null}
             </span>
           </div>
           <div className="grid shrink-0 justify-items-end leading-none">

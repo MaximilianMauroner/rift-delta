@@ -47,10 +47,10 @@ const TREND_WORDS: Record<Trend, string> = {
 /** The only place a verdict becomes words. The verdict itself comes from `verdict()` in the domain. */
 export function verdictBadge(value: Verdict) {
   switch (value) {
-    case 'small-sample': return { label: 'Small sample', arrow: '', variant: 'warning' as const }
-    case 'above': return { label: 'Above average', arrow: '▲', variant: 'secondary' as const }
-    case 'below': return { label: 'Below average', arrow: '▼', variant: 'secondary' as const }
-    case 'close': return { label: 'Close to average', arrow: '', variant: 'secondary' as const }
+    case 'small-sample': return { label: 'Small sample', arrow: '', variant: 'neutral' as const }
+    case 'above': return { label: 'Above average', arrow: '▲', variant: 'neutral' as const }
+    case 'below': return { label: 'Below average', arrow: '▼', variant: 'neutral' as const }
+    case 'close': return { label: 'Close to average', arrow: '', variant: 'neutral' as const }
   }
 }
 

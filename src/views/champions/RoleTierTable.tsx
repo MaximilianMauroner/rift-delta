@@ -211,7 +211,7 @@ export function RoleTierTable({
                     title={search.trim() ? `No ${all ? '' : roleLabel + ' '}champion matches “${search}”` : `No ${all ? '' : roleLabel + ' '}champion has ${minRoleGames} games yet`}
                     actions={
                       <>
-                        {search.trim() ? <Button type="button" onClick={clearSearch}>Clear the search</Button> : null}
+                        {search.trim() ? <Button type="button" variant="outline" onClick={clearSearch}>Clear the search</Button> : null}
                         {!showLowSample && lowSampleCount > 0 ? <Button type="button" variant="outline" onClick={() => setShowLowSample(true)}>Include {lowSampleCount} low-sample picks</Button> : null}
                       </>
                     }

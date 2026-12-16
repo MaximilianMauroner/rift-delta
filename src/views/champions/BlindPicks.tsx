@@ -51,7 +51,7 @@ export function BlindPicks({ query, index, role, onSelectChampion }: Props) {
   const champ = (id: number) => championCatalogEntry(index.champions, id)
   const patch = index.meta.scope.patch
   if (state.status === 'loading') return <p className="ch-body" role="status">Comparing {ROLE_LABELS[role]} matchups…</p>
-  if (state.status !== 'ready') return <div className="ch-body" role="alert">Could not load the full ranking. <Button onClick={retry}>Try again</Button>{includeCross && <Button onClick={() => setIncludeCross(false)}>Use published rows</Button>}</div>
+  if (state.status !== 'ready') return <div className="ch-body" role="alert">Could not load the full ranking. <Button variant="outline" onClick={retry}>Try again</Button>{includeCross && <Button variant="outline" onClick={() => setIncludeCross(false)}>Use published rows</Button>}</div>
   const board = state.data
   if (board.length < 2) return <p className="ch-body">Too few champions have enough matchup data to compare in this role.</p>
   const tiers = scoreTiers(board.map(row => ({ id: row.id, score: row.tough })))

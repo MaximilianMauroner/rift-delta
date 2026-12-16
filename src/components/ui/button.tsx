@@ -4,17 +4,22 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/shared/utils"
 
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-sm whitespace-nowrap transition-[background-color,border-color,color] duration-150 select-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-sm whitespace-nowrap transition-[background-color,border-color,color] duration-150 select-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:border-line disabled:bg-transparent disabled:text-muted disabled:opacity-60 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
+    // Four looks, one meaning each. Primary: the one filled action a screen
+    // commits with (at most one per screen). Secondary (`outline`): every other
+    // action, Retry and Refresh included. Ghost: low-emphasis actions inside a
+    // row or toolbar. Disabled: the same muted, unfilled look for every variant,
+    // so a disabled primary never reads as the main action (ghost-like
+    // variants keep no border).
     variants: {
       variant: {
         default: "bg-text font-bold text-ground hover:bg-text/85",
         outline: "border-muted bg-transparent text-text hover:bg-raised aria-expanded:bg-raised",
-        secondary: "bg-raised text-text hover:bg-line aria-expanded:bg-line",
-        ghost: "text-muted hover:bg-raised hover:text-text aria-expanded:bg-raised aria-expanded:text-text",
+        ghost: "disabled:border-transparent text-muted hover:bg-raised hover:text-text aria-expanded:bg-raised aria-expanded:text-text",
         // The one selected treatment, shared by nav, scope rows and filter strips.
-        tab: "rounded-md border-transparent font-semibold text-muted hover:bg-raised hover:text-text aria-pressed:bg-[var(--active)] aria-pressed:text-text aria-[current=page]:bg-[var(--active)] aria-[current=page]:text-text",
-        link: "text-text underline underline-offset-2",
+        tab: "rounded-md border-transparent disabled:border-transparent font-semibold text-muted hover:bg-raised hover:text-text aria-pressed:bg-[var(--active)] aria-pressed:text-text aria-[current=page]:bg-[var(--active)] aria-[current=page]:text-text",
+        link: "disabled:border-transparent text-text underline underline-offset-2",
       },
       size: {
         default:

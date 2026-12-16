@@ -160,8 +160,8 @@ function ChampionDetail({ entry, scaling }: { entry: ChampionScalingEntry; scali
     <section className="scaling-champion-detail" aria-label={label}>
       <header className="scaling-detail-head">
         <h3>{entry.championName} <span className="text-muted">{ROLE_LABELS[entry.role]}</span></h3>
-        {entry.lowSample ? <Badge variant="warning">Low sample</Badge> : null}
-        {entry.fewPlayers ? <Badge variant="warning">Few players</Badge> : null}
+        {entry.lowSample ? <Badge>Low sample</Badge> : null}
+        {entry.fewPlayers ? <Badge>Few players</Badge> : null}
         <p className="scaling-verdict" data-clear={verdict.clear}><b>{verdict.lead}</b> · {verdict.detail}</p>
       </header>
       {entry.fewPlayers ? (

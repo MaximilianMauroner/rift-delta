@@ -56,7 +56,7 @@ export function DraftBoard(props: Props) {
           {slots.map(slot => {
             const index = slot - 1 + (team === 'Blue' ? 0 : 5)
             const id = board.bans[index]
-            return <Button key={index} size="xs" variant="secondary" onClick={() => setEdit({ kind: 'ban', index })}
+            return <Button key={index} size="xs" variant="outline" onClick={() => setEdit({ kind: 'ban', index })}
               aria-label={`${team} ban ${slot}${id ? ' ' + championName(id) : ''}`}>
               {id ? <span className="draft-ban-pill"><ChampionIcon championId={id} patch={props.patch} size="xs" muted /><s>{championName(id)}</s></span> : <><span className="max-sm:hidden">Ban </span>{slot}</>}
             </Button>
@@ -82,7 +82,7 @@ export function DraftBoard(props: Props) {
       </section>)}
     </div>
     <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-      <Button variant="secondary" onClick={() => setEdit({ kind: 'pool' })}><Plus />Edit pool ({board.pool.length})</Button>
+      <Button variant="outline" onClick={() => setEdit({ kind: 'pool' })}><Plus />Edit pool ({board.pool.length})</Button>
       <span className="text-xs text-muted">Numbers show pick turns</span>
     </div>
     {edit && <BoardEditor {...props} edit={edit} close={() => setEdit(undefined)} />}

@@ -271,8 +271,8 @@ function PairTableSection({
           title={q ? `No ${relation === 'enemy' ? 'opponent' : 'ally'} matches “${search}” in this filter` : `No ${relation === 'enemy' ? 'opponent' : 'ally'} has ${minCellGames} games with ${focalName} in this filter yet`}
           actions={
             <>
-              {q ? <Button type="button" onClick={() => setSearch('')}>Clear the search</Button> : null}
-              {!showInsufficient && scopedInsufficient.length > 0 ? <Button type="button" variant={q ? 'outline' : 'default'} onClick={() => setShowInsufficient(true)}>Show {formatInt(scopedInsufficient.length)} cells under {minCellGames} games</Button> : null}
+              {q ? <Button type="button" variant="outline" onClick={() => setSearch('')}>Clear the search</Button> : null}
+              {!showInsufficient && scopedInsufficient.length > 0 ? <Button type="button" variant="outline" onClick={() => setShowInsufficient(true)}>Show {formatInt(scopedInsufficient.length)} cells under {minCellGames} games</Button> : null}
             </>
           }
         >
@@ -374,7 +374,7 @@ export function ChampionDetailView({
       <div className="ch-body">
         {controls}
         {roleTabs}
-        <StatePlate title={`No ${ROLE_LABELS[role]} games for ${champ.name}`} actions={<Button type="button" onClick={onBack}>Back</Button>}>
+        <StatePlate title={`No ${ROLE_LABELS[role]} games for ${champ.name}`} actions={<Button type="button" variant="outline" onClick={onBack}>Back</Button>}>
           {champ.name} has no {ROLE_LABELS[role]} games on patch {patch}.
         </StatePlate>
       </div>

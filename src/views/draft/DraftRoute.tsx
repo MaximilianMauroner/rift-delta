@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { TriangleAlert } from 'lucide-react'
+import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { DEFAULT_ICON_PATCH } from '../../browser/branding/coachIcons'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
@@ -58,13 +60,14 @@ export function DraftRoute() {
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
       <Panel className="coach-block" id="draft-recommendations">
-        <PanelHeader title="Recommendations" actions={result && <Badge variant={result.source === 'Local preview' ? 'preview' : 'secondary'}>{result.source}</Badge>} />
+        <PanelHeader title="Recommendations" actions={result && <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>} />
         {!response && <p role="status">Updating advice…</p>}
-        {response?.error && <p role="alert">{response.error} <Button onClick={() => update({})}>Retry</Button></p>}
-        {result?.source === 'Local preview' && <p className="mb-3 rounded-md border border-line p-3 text-sm" role="status">
-          <strong className="block">The live model is not reachable</strong>
-          <span className="text-muted">These picks come from a built-in preview with illustrative matchups, not from the model. Reload the page to try the model again.</span>
-        </p>}
+        {response?.error && <p role="alert">{response.error} <Button variant="outline" onClick={() => update({})}>Retry</Button></p>}
+        {result?.source === 'Local preview' && <Alert variant="warning" className="mb-3" role="status">
+          <TriangleAlert aria-hidden="true" />
+          <AlertTitle>The live model is not reachable</AlertTitle>
+          <AlertDescription>These picks come from a built-in preview with illustrative matchups, not from the model. Reload the page to try the model again.</AlertDescription>
+        </Alert>}
         {result && <Advice data={result.data} board={board} lock={lock} patch={iconPatch} live={result.source === 'Live model'} />}
       </Panel>
     </div>
@@ -108,7 +111,7 @@ function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: n
         <ChampionIcon championId={postLock.championId} patch={patch} size="lg" />
         <div className="grid gap-1">
           <h3 className="coach-value">{championName(postLock.championId)} · Locked</h3>
-          <Badge variant={live ? 'secondary' : 'preview'} className="w-fit">{live ? 'C3 setup' : 'Setup preview'}</Badge>
+          <Badge variant={live ? 'neutral' : 'preview'} className="w-fit">{live ? 'C3 setup' : 'Setup preview'}</Badge>
         </div>
       </div>
       <RunePageTree primary={postLock.primary} secondary={postLock.secondary} shards={postLock.shards} />
@@ -130,11 +133,12 @@ function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: n
                 <ChampionIcon championId={row.championId} patch={patch} size="md" />
                 <strong className="coach-value">{championName(row.championId)}</strong>
               </span>
-              <Button size="sm" onClick={() => lock(row.championId)}>Lock {championName(row.championId)}</Button>
+              {/* One primary: the first recommendation shown (the pool pick when there is one). */}
+              <Button size="sm" variant={row === (pool ?? best) ? 'default' : 'outline'} onClick={() => lock(row.championId)}>Lock {championName(row.championId)}</Button>
             </div>
             <p>{row.reason}</p>
             <Badge>{row.confidence} confidence · {row.games} games</Badge>
-            {row === best && pool !== best && <Badge variant="warning">Outside pool</Badge>}
+            {row === best && pool !== best && <Badge>Outside pool</Badge>}
           </> : <p>{best ? 'Add available champions for this role to your pool.' : 'No eligible pick remains.'}</p>}
         </section>)}
       {data.sparseHistory && <p className="text-xs text-muted">Sparse history. Pool experience has limited weight.</p>}

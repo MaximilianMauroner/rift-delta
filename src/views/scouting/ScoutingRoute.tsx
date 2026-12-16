@@ -28,7 +28,7 @@ import { plainError } from '../../shared/errors'
 export function PlayerScouting({ id, role }: { id: string; role: Role }) {
   const { state, retry } = useScoutingIndex()
   if (state.status === 'loading') return <p role="status">Loading scouting report…</p>
-  if (state.status !== 'ready') return <p>Scouting data unavailable. <Button onClick={retry}>Retry</Button></p>
+  if (state.status !== 'ready') return <p>Scouting data unavailable. <Button variant="outline" onClick={retry}>Retry</Button></p>
   const player = state.data.players.find(row => row.id === id && row.role === role)
   if (!player || player.games < SCOUTING_RULES.minGames) return <p>A report needs {SCOUTING_RULES.minGames} recorded games in this role.</p>
   return <div className="sc-page"><div className="sc-body">
@@ -44,7 +44,7 @@ function PlayerReportView({ index, player, role }: { index: ScoutingIndex; playe
   const baseline = index.roles[role]
   if (state.status === 'loading') return <LoadingState presentation="page" layout="board" label={`Loading the report for ${player.name}`} />
   if (state.status !== 'ready' || !report || !index.through) return <Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title={`The report for ${player.name} could not be loaded`}
-    action={<Button onClick={retry}>Retry</Button>}>{state.status === 'error' ? state.message : 'The published data has no games for this player.'}</DataState></Panel>
+    action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.status === 'error' ? state.message : 'The published data has no games for this player.'}</DataState></Panel>
   return <>
     <ScoutingHero player={report} roles={index.roles} through={index.through} measures={measures} />
     <RankStrips role={role} measures={measures} />
@@ -111,7 +111,7 @@ function ScoutingDirectory({ index, scope, query, searchRef }: {
   const { data, effectiveScope, filter, playersState, snapshot, manifestState, snapshotState } = usePublicArtifacts(scope, { loadPlayers: true, playerBoard: true })
   const reports = useMemo(() => new Set(index?.players.filter(player => player.games >= SCOUTING_RULES.minGames).map(reportKey)), [index])
   if (manifestState.status === 'error' || snapshotState.status === 'error' || snapshotState.status === 'missing') {
-    return <DataState icon={<AlertTriangle size={26} />} title="Scouting board unavailable" action={<Button onClick={() => window.location.reload()}>Retry</Button>}>The player and team data could not be loaded.</DataState>
+    return <DataState icon={<AlertTriangle size={26} />} title="Scouting board unavailable" action={<Button variant="outline" onClick={() => window.location.reload()}>Retry</Button>}>The player and team data could not be loaded.</DataState>
   }
   if (!data || !snapshot) return <LoadingState presentation="page" layout="board" label="Loading scouting board" />
   return <>
@@ -143,7 +143,7 @@ export function ScoutingRoute() {
           : state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading scouting reports" />
           : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<Users size={26} aria-hidden="true" />} title="Scouting reports are not published">Scouting reports are not available yet. Use Players to see the available data.</DataState></Panel></section>
           : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Scouting reports could not be loaded"
-            action={<Button onClick={retry}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
+            action={<Button variant="outline" onClick={retry}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
             : <Report index={state.data} query={query} />}
   </RouteFrame>
 }

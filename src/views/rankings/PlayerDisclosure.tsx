@@ -122,7 +122,7 @@ export function PlayerRankingCard({
                   </div>
                 </TableCell>
                 <TableCell>
-                  <Badge variant="secondary" className="whitespace-nowrap text-xs">{player.role}</Badge>
+                  <Badge className="whitespace-nowrap text-xs">{player.role}</Badge>
                 </TableCell>
                 <TableCell className="right">{formatTeamGames(player)}</TableCell>
               </TableRow>

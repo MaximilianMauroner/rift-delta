@@ -57,7 +57,7 @@ export function Consistency({ games, index, player }: { games: GameRow[]; index:
         </Select>
       </label>
       {peer && <div role="status">{state.status === 'ready' ? <Variation name={peer.name} games={state.data.games} />
-        : state.status === 'loading' ? 'Loading comparison…' : <>Comparison unavailable. <Button onClick={retry}>Retry</Button></>}</div>}
+        : state.status === 'loading' ? 'Loading comparison…' : <>Comparison unavailable. <Button variant="outline" onClick={retry}>Retry</Button></>}</div>}
       {wins * 2 < games.length && brightSpots.length > 0 && <details>
         <summary className="cursor-pointer font-semibold">Lane leads in losses · {brightSpots.length} games</summary>
         <p className="sc-source">Teams won {percent(wins / games.length)} with {player.name}. These leads of at least {SCOUTING_RULES.laneBin} gold are observed across rosters, without teammate or opponent adjustments.</p>

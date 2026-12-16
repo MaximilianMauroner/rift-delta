@@ -101,12 +101,12 @@ function ChampionsContent({
             actions={
               <>
                 {detailState.status === 'error' ? (
-                  <Button type="button" onClick={retry}>
+                  <Button type="button" variant="outline" onClick={retry}>
                     <RefreshCw size={15} aria-hidden="true" />
                     Retry
                   </Button>
                 ) : null}
-                <Button type="button" variant={detailState.status === 'error' ? 'outline' : 'default'} onClick={() => onBack(routeState.role)}>
+                <Button type="button" variant="outline" onClick={() => onBack(routeState.role)}>
                   Back
                 </Button>
               </>
@@ -254,7 +254,7 @@ export function ChampionsRoute() {
                   role="alert"
                   title="Champion evidence could not be loaded"
                   actions={
-                    <Button type="button" onClick={retry}>
+                    <Button type="button" variant="outline" onClick={retry}>
                       <RefreshCw size={15} aria-hidden="true" />
                       Retry
                     </Button>
