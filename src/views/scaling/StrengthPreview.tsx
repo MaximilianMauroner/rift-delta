@@ -1,4 +1,5 @@
 import { Select } from '../../components/ui/select'
+import { Segmented } from '../../components/ui/segmented'
 import { ChevronDown } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { queryParam, useQuerySync } from '../../browser/navigation'
@@ -79,11 +80,9 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
             {pair.map((entry, i) => <option key={entry.championId} value={i}>Keep {entry.championName}</option>)}
           </Select>
         </div>
-        <div className="scale-options" role="group" aria-label="Role">
-          {GAME_ROLES.map(value => <button key={value} aria-pressed={role === value} onClick={() => {
-            onRoleChange(value); setIds(undefined); setHeld(0); setQuery('')
-          }}>{ROLE_LABELS[value]}</button>)}
-        </div>
+        <Segmented ariaLabel="Role" fill value={role} onChange={value => {
+          onRoleChange(value); setIds(undefined); setHeld(0); setQuery('')
+        }} options={GAME_ROLES.map(value => ({ value, label: ROLE_LABELS[value] }))} />
         <div className="scale-filters">
           <input type="search" aria-label="Filter champions" placeholder="Find a champion" value={query} onChange={e => setQuery(e.target.value)} />
           <Select aria-label="Sort champions" value={order} onChange={e => (win ? setWinOrder : setStrengthOrder)(e.target.value)}>
@@ -123,10 +122,8 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
       <section className="scale-comparison" ref={chart}>
         <div className="scale-heading">
           <h2>{(win ? 'Win chance' : 'Next-minute advantage') + ' · ' + band}</h2>
-          <div className="scale-options" role="group" aria-label="Chart measure">
-            <button aria-pressed={!win} onClick={() => setWin(false)}>Strength</button>
-            <button aria-pressed={win} onClick={() => setWin(true)}>Win chance</button>
-          </div>
+          <Segmented ariaLabel="Chart measure" fill="phone" value={win ? 'win' : 'strength'} onChange={value => setWin(value === 'win')}
+            options={[{ value: 'strength', label: 'Strength' }, { value: 'win', label: 'Win chance' }]} />
         </div>
         <div className="scale-board">
           <div className="scale-pair">

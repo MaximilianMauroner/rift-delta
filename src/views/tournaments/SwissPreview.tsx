@@ -1,4 +1,5 @@
 import { TriangleAlert } from 'lucide-react'
+import { Segmented } from '../../components/ui/segmented'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Alert } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
@@ -205,13 +206,8 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
         ) : null}
         <div className="grid gap-1">
           <span id="swiss-scenario-label" className="text-sm font-semibold">Scenario</span>
-          <div role="group" aria-labelledby="swiss-scenario-label" className="flex gap-1.5">
-            {SLOTS.map((entry) => (
-              <Button key={entry} variant="tab" size="tab" aria-pressed={slot === entry} onClick={() => { setSlot(entry); setNotice(null) }}>
-                {entry.toUpperCase()}
-              </Button>
-            ))}
-          </div>
+          <Segmented ariaLabelledBy="swiss-scenario-label" className="w-fit" value={slot} onChange={entry => { setSlot(entry); setNotice(null) }}
+            options={SLOTS.map((entry) => ({ value: entry, label: entry.toUpperCase() }))} />
         </div>
         <Button className="px-2 lg:hidden" size="sm" variant="outline" onClick={() => statsPanel.current?.focus()}>Stats</Button>
         <Button className="px-2 sm:hidden" size="sm" variant="outline" aria-expanded={setupOpen} onClick={() => setSetupOpen(!setupOpen)}>Setup</Button>

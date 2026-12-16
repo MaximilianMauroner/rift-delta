@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Segmented } from '../../components/ui/segmented'
 import { z } from 'zod'
 import { bands, type Band } from '../../browser/game-state/strata'
 import { useResource } from '../../browser/useResource'
@@ -41,9 +42,8 @@ export function ObservedScaling({ scaling, role }: { scaling: ChampionScaling; r
         {active && !ids.includes(active) && <option value={active}>{picks.get(active)} · No games</option>}
         {ids.map(id => <option key={id} value={id}>{picks.get(id)}</option>)}
       </Select>
-      <div role="group" aria-label="Observed gold lead" className="scale-options">
-        {bands.map(key => <button key={key} aria-pressed={band === key} onClick={() => setBand(key)}>{key[0].toUpperCase() + key.slice(1)}</button>)}
-      </div>
+      <Segmented ariaLabel="Observed gold lead" fill="phone" value={band} onChange={setBand}
+        options={bands.map(key => ({ value: key, label: key[0].toUpperCase() + key.slice(1) }))} />
     </div>
     {points.length ? <table className="w-full text-left text-sm">
       <caption>{picks.get(active)} · {band}</caption>

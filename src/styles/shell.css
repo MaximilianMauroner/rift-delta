@@ -166,7 +166,7 @@
   gap: 2px 16px;
   padding: 16px var(--page-x) 12px;
 }
-.app-mode-header p {
+.app-mode-title > p {
   color: var(--muted);
   font-size: var(--type-sm);
   line-height: 1.4;
@@ -381,7 +381,7 @@
     padding-top: 12px;
     padding-bottom: 12px;
   }
-  .app-mode-header p {
+  .app-mode-title > p {
     font-size: var(--type-xs);
   }
   /* One row of plates that scrolls sideways; each plate is a 44px target. */
@@ -472,26 +472,8 @@ div:has(> .site-rail) {
   .site-rail[data-collapsed="true"] .bug-find:focus-within { width: 15rem; }
 }
 .site-rail .champion-search-results { left: 0; right: auto; border-radius: var(--r-lg); }
-.site-rail ~ .app-main .ranking-board > [data-slot="panel-header"] {
-  border-radius: var(--r-lg);
-  padding: 12px 16px;
-  background: var(--raised);
-}
-.site-rail ~ .app-main :is(.style-discovery-filters, #board-filters) button[aria-pressed] {
-  border-radius: var(--r-md);
-  font-size: var(--type-xs);
-  font-weight: 600;
-  font-stretch: normal;
-  letter-spacing: normal;
-  text-transform: none;
-}
-.site-rail ~ .app-main :is(.style-discovery-filters, #board-filters) button[aria-pressed="true"] {
-  background: var(--active);
-  color: var(--text);
-}
 .login-header { padding: 12px; }
 .login-header .rail-profiles { max-width: 12.625rem; }
-.site-rail ~ .app-main :is(.md-panel-title, .md-section-head h2, .md-section-head h3, .md-section-head h4) { font-stretch: 108%; font-weight: 700; letter-spacing: -.035em; text-transform: none; }
 @media (min-width: 40em) {
   div:has(> .site-rail[data-collapsed="true"]) { --rail-width: 4.25rem; }
   .site-rail[data-collapsed="true"] .rail-profiles { flex-direction: column; }
@@ -502,10 +484,6 @@ div:has(> .site-rail) {
   .site-rail[data-collapsed="true"] .app-search input::placeholder { color: transparent; }
   .site-rail[data-collapsed="true"] .app-search > svg { left: 16px; }
   .site-rail[data-collapsed="true"] .app-search:focus-within input { padding-left: 40px; }
-  .site-rail ~ .app-main .compare-tray {
-    left: calc(var(--rail-width) + 8px);
-    right: 8px;
-  }
 }
 @media (min-width: 40em) and (max-width: 63.9375em) {
   div:has(> .site-rail) { --rail-width: 10.3125rem; }
@@ -553,28 +531,41 @@ div:has(> .site-rail) {
   .site-rail[data-collapsed=true] .rail-leagues a { justify-content: center; }
 }
 .site-rail ~ .app-main:focus-visible { outline: none; }
-.site-rail ~ .app-main:focus-visible h1:first-of-type { text-decoration: underline var(--curve); text-underline-offset: 5px; }
+.site-rail ~ .app-main:focus-visible .page-title:first-of-type { text-decoration: underline var(--curve); text-underline-offset: 5px; }
 .site-rail ~ .app-main { --page-x: 20px; }
 @media (max-width: 39.9375em) {
   .site-rail ~ .app-main { --page-x: 8px; }
 }
 
-/* A page-level view switch on the title line (Results / Upcoming, player views). */
-.view-switch {
-  display: inline-flex;
-  margin-left: auto;
-  padding: 2px;
-  gap: 2px;
-  border-radius: var(--r-md);
-  background: var(--raised);
-}
-.view-switch > a { height: 2rem; padding-inline: 12px; }
-.app-mode-header:has(> .view-switch) { align-items: center; }
+/* A page-level switch on the title line (Results / Upcoming, player views). */
+.app-mode-header:has(> .segmented) { align-items: center; }
+.app-mode-header > .segmented { margin-left: auto; }
 @media (max-width: 39.9375em) {
-  /* Three labels do not fit beside the title on a phone; they take the full line below it. */
-  .app-mode-header > .view-switch:has(> a:nth-child(3)) { flex: 1 0 100%; margin-left: 0; }
-  .view-switch:has(> a:nth-child(3)) > a { flex: 1; padding-inline: 4px; justify-content: center; font-size: var(--type-xs); }
+  /* A switch that fills on phones takes the full line below the title. */
+  .app-mode-header > .segmented[data-fill="phone"]:has(> :nth-child(3)) { flex: 1 0 100%; margin-left: 0; }
 }
+
+/* The shared footer at the end of every page. */
+.app-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 28px var(--page-x) 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--type-xs);
+  line-height: 1.55;
+}
+.app-footer a {
+  display: inline-flex;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  align-items: center;
+  text-underline-offset: 2px;
+}
+.app-footer a:hover { color: var(--text); text-decoration: underline; }
+.app-footer-note { flex-basis: 100%; }
 
 /* Large browser fonts on a phone: narrow the tab labels further, and never let
    one push past the screen edge. */

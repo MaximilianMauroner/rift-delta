@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Segmented } from '../../components/ui/segmented'
 import { useTimeFilter } from '../../browser/useTimeFilter'
 import { TimeScope } from '../../components/TimeScope'
 import { gameDates, periodLabel } from '../../components/periodFormat'
@@ -20,11 +21,8 @@ export function PoolHistory({ history, index, pool }: { pool: ChampionPool; hist
   const last = matches[0]
   return <>
     <div className="pool-filters">
-      <div className="pool-queues" role="group" aria-label="Loaded queues">
-        {POOL_QUEUES.map(option => <button key={option} type="button" aria-pressed={option === queue}
-          disabled={loaded !== 'Both' && option !== loaded}
-          onClick={() => setPeriod(value, option)}>{option}</button>)}
-      </div>
+      <Segmented ariaLabel="Loaded queues" fill="phone" value={queue} onChange={option => setPeriod(value, option)}
+        options={POOL_QUEUES.map(option => ({ value: option, label: option, disabled: loaded !== 'Both' && option !== loaded }))} />
       <TimeScope options={options} value={value} onChange={next => setPeriod(next, queue)} />
     </div>
     <div className="pool-window" role="status">

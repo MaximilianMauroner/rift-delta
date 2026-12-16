@@ -2,7 +2,7 @@ import type { SnapshotCheckpointOption } from '../../domains/rankings/types'
 import { rankingScopePeriod } from '../../domains/rankings/read'
 import { formatDate } from '../../shared/display'
 import type { ReactNode } from 'react'
-import type { SegmentedOption } from '../../components/ui'
+import type { SegmentedOption } from '../../components/ui/segmented'
 import { checkpointName } from '../../browser/rankings/checkpointLabels'
 import './scopeBar.css'
 

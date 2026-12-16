@@ -7,12 +7,12 @@ import { useChampionPeriod } from './ChampionPeriod'
 import { CurrentChampionsIndex, useChampionDetail } from '../../browser/champions/useChampionsData'
 import { addressWithParam, writeAddress, backToOpener, readMode, readScope, subscribeToAddress, subscribeToVisits } from '../../browser/navigation'
 import { HeadToHeadSkeleton, SectionHead, StatePlate } from '../../components/matchday'
-import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { Button } from '../../components/ui/button'
 import { ROLE_LABELS } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
 import { currentSeasonScope } from '../../domains/rankings/read'
-import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
+import { AppNavigation, ModeHeader, RouteFrame } from '../AppShell'
+import { Segmented } from '../../components/ui/segmented'
 import { ChampionDetailView } from './ChampionDetailView'
 import { formatInt } from './format'
 import { BlindPicks } from './BlindPicks'
@@ -213,15 +213,12 @@ export function ChampionsRoute() {
   }
 
   return (
-    <div className="flex min-h-full flex-col">
-      <SkipLink />
+    <RouteFrame mode="champions" scope={scope} navigation={
       <CurrentChampionsIndex value={indexState.status === 'ready' && !unavailable ? indexState.data : undefined}>
         <AppNavigation mode="champions" scope={scope} />
       </CurrentChampionsIndex>
-      <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-        <RouteErrorBoundary>
-          {(index || hasInventory) && routeState.championId === null ? <header className="champion-heading">
-            <h1>Champion stats</h1>
+    }>
+          {(index || hasInventory) && routeState.championId === null ? <ModeHeader mode="champions" className="champion-heading">
             {coverage}
             <div className="ch-filters">
               <RoleFilter value={routeState.allRoles ? '*' : routeState.role} onChange={selectRole} />
@@ -229,13 +226,12 @@ export function ChampionsRoute() {
               {controls}
               <ChampionFilterSearch value={routeState.find ?? ''} />
             </div>
-            <div className="ch-questions" role="group" aria-label="Patch tier lists">
-              {Object.entries(tierLists).map(([view, label]) => <Button key={view} variant="tab"
-                aria-pressed={currentList(routeState) === view} onClick={() => navigateChampions({
-                  role: routeState.role, allRoles: view === 'games' && routeState.allRoles, view, rank, find: routeState.find,
-                })}>{label}</Button>)}
-            </div>
-          </header> : unavailable && <div className="period-controls">{controls}</div>}
+            <Segmented ariaLabel="Patch tier lists" className="ch-questions" value={currentList(routeState)}
+              options={(Object.entries(tierLists) as [TierList, string][]).map(([value, label]) => ({ value, label }))}
+              onChange={view => navigateChampions({
+                role: routeState.role, allRoles: view === 'games' && routeState.allRoles, view, rank, find: routeState.find,
+              })} />
+          </ModeHeader> : unavailable && <div className="period-controls">{controls}</div>}
           {unavailable || (indexState.status === 'loading' ? (
             <>
               {!hasInventory && <ModeHeader mode="champions" />}
@@ -279,9 +275,6 @@ export function ChampionsRoute() {
               onBack={goBack}
             />
           ))}
-        </RouteErrorBoundary>
-        <LegalFooter />
-      </main>
-    </div>
+    </RouteFrame>
   )
 }

@@ -141,11 +141,10 @@
 }
 .md-section-head :is(h2, h3, h4) {
   font-size: var(--type-xl);
-  font-stretch: 72%;
-  font-weight: 800;
-  letter-spacing: 0.03em;
+  font-stretch: 108%;
+  font-weight: 700;
+  letter-spacing: -0.035em;
   line-height: 1.1;
-  text-transform: uppercase;
 }
 .md-section-head h4 {
   font-size: var(--type-lg);
@@ -426,11 +425,10 @@
 .md-panel-title {
   color: var(--text);
   font-size: var(--type-xl);
-  font-stretch: 72%;
-  font-weight: 800;
-  letter-spacing: 0.03em;
+  font-stretch: 108%;
+  font-weight: 700;
+  letter-spacing: -0.035em;
   line-height: 1.1;
-  text-transform: uppercase;
 }
 .md-panel-foot {
   color: var(--muted);

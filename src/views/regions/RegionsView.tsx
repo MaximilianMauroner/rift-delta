@@ -1,4 +1,5 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
+import { Segmented } from '../../components/ui/segmented'
 import { ArrowRight, ChevronLeft, ChevronRight, Globe2, X } from 'lucide-react'
 import {
   displayRegionPowerScore,
@@ -18,7 +19,8 @@ import {
   formatRecord,
   formatSigned,
 } from '../../shared/display'
-import { DataState, RegionBadge } from '../../components/ui'
+import { DataState } from '../../components/ui/data-state'
+import { RegionBadge } from '../../components/ui/league'
 import { FieldStrip, FieldStripKey } from '../../components/FieldStrip'
 import { fieldPosition, type Better } from '../../domains/rankings/field-statistics'
 import { LoadingState } from '../../components/ui/loading'
@@ -120,10 +122,8 @@ export function RegionsView({
   return (
     <PageShell className={cn('regions-view', selectedRegion && 'regions-view--selected')}>
       <div ref={boardRef} className="regions-board">
-        <div className="region-tabs" role="group" aria-label="Regional comparison">
-          {['Depth', 'Movement', 'International'].map(name => <button key={name} type="button" aria-pressed={section === name}
-            onClick={() => setSection(name)}>{name}</button>)}
-        </div>
+        <Segmented ariaLabel="Regional comparison" fill="phone" className="sm:w-fit" value={section} onChange={value => setSection(value)}
+          options={['Depth', 'Movement', 'International'].map(name => ({ value: name, label: name }))} />
         {section === 'International'
           ? <International regions={regions} standings={standings} state={matchHistoryState} request={onRequestMatchHistoryPages} />
           : <RegionDuel regions={regions} standings={standings} pair={pair} setPair={setPair} movement={section === 'Movement' ? regionHistoryState : undefined} />}
@@ -299,11 +299,8 @@ function RegionDuel({ regions, standings, pair, setPair, movement }: {
     </>}
   </span>
   return <section className="region-duel" data-first-answer="regions" aria-label="League depth">
-    <div role="group" aria-label="Teams counted">
-      {[1, 3, 4, 0].map(n => <button key={n} type="button" aria-pressed={depth === n} onClick={() => setDepth(n)}>
-        {n === 1 ? 'Best team' : n ? 'Top ' + n : 'All teams'}
-      </button>)}
-    </div>
+    <Segmented ariaLabel="Teams counted" className="w-fit" value={String(depth)} onChange={value => setDepth(Number(value))}
+      options={[1, 3, 4, 0].map(n => ({ value: String(n), label: n === 1 ? 'Best team' : n ? 'Top ' + n : 'All teams' }))} />
     <h2>{gap ? (gap > 0 ? left : right).name + ' leads by ' + formatRating(Math.abs(gap)) + ' Power' : 'Equal Power'}</h2>
     <div className="region-pair" style={sideColors}>
       {selectors}

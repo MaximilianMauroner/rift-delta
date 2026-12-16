@@ -3,16 +3,16 @@ import { backToOpener, currentQuery, profileScope, readMode, routeHref, subscrib
 import { canonicalProfileQuery, changeProfileQuery, profileSelection } from '../../browser/style/navigation'
 import { useStyleProfiles } from '../../browser/style/useStyleProfiles'
 import { Button } from '../../components/ui/button'
-import { DataState, Segmented, type SegmentedOption } from '../../components/ui'
+import { DataState } from '../../components/ui/data-state'
+import { Segmented, type SegmentedOption } from '../../components/ui/segmented'
 import { LoadingState } from '../../components/ui/loading'
 import { Panel } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
-import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import {
   buildStyleCohorts, MIN_GAMES, STYLE_SCOPES, playerKey, styleMeasures, stylePeers, stylePopulation,
   type StyleEntity, type StyleProfileArtifact,
 } from '../../domains/style/profile'
-import { AppNavigation, LegalFooter, ModeHeader, PlayerViews, SkipLink } from '../AppShell'
+import { ModeHeader, PlayerViews, RouteFrame } from '../AppShell'
 import { StyleAxisInspector } from './StyleAxisInspector'
 import { StyleMeasuresTable } from './StyleMeasuresTable'
 import { StyleDiscovery } from './StyleDiscovery'
@@ -80,7 +80,7 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
     <div className="style-controls" data-scope={scope}>
       {onChange ? null : <>
       <div className="style-field style-field-view"><span aria-hidden="true">View</span>
-        <Segmented ariaLabel="Profile view" value={view} options={VIEW_OPTIONS} onChange={next => change({ view: next })} /></div>
+        <Segmented fill="phone" ariaLabel="Profile view" value={view} options={VIEW_OPTIONS} onChange={next => change({ view: next })} /></div>
       <label className="style-field"><span>Scope</span><Select data-wrap aria-label="Scope" value={scope} onChange={e => change({ scope: e.target.value })}>
         {STYLE_SCOPES.map(scope => <option key={scope} value={scope}>{scope === 'all' ? 'All recorded years' : scope.slice(7)}</option>)}
       </Select></label>
@@ -161,12 +161,8 @@ export function StyleProfileRoute() {
     return subscribeToAddress(restore)
   }, [])
   const scope = profileScope(query.get('scope'))
-  return <div className="flex min-h-full flex-col">
-    <SkipLink />
-    <AppNavigation mode="profiles" scope={scope} searchRef={comparing ? undefined : searchRef} />
-    <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-      <ModeHeader mode="profiles"><PlayerViews mode="profiles" scope={scope} /></ModeHeader>
-      <RouteErrorBoundary>
+  return <RouteFrame mode="profiles" scope={scope} nav={{ searchRef: comparing ? undefined : searchRef }}
+    header={<ModeHeader mode="profiles"><PlayerViews mode="profiles" scope={scope} /></ModeHeader>}>
         {state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading style profiles" />
           : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles are not published">Style profiles are not available yet. Use Rankings to view the available data.</DataState></Panel></section>
           : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles could not be loaded"
@@ -174,8 +170,5 @@ export function StyleProfileRoute() {
             : comparing
               ? <Profiles artifact={state.data} query={query} />
               : <StyleDiscovery searchRef={searchRef} artifact={state.data} query={query} />}
-      </RouteErrorBoundary>
-      <LegalFooter />
-    </main>
-  </div>
+  </RouteFrame>
 }

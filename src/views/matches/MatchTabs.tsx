@@ -1,12 +1,11 @@
 import { currentAddress, scopedHref } from '../../browser/navigation'
-import { buttonVariants } from '../../components/ui/button'
+import { Segmented } from '../../components/ui/segmented'
 
+/** Results / Upcoming, on the Matches title line. */
 export function MatchTabs({ scope, upcoming = false }: { scope: string; upcoming?: boolean }) {
   const results = scopedHref('matches', scope)
-  const tab = buttonVariants({ variant: 'tab', size: 'tab' })
-  // Sits on the page title line as a two-way switch.
-  return <nav aria-label="Match views" className="view-switch">
-    <a className={tab} href={results} aria-current={upcoming ? undefined : 'page'}>Results</a>
-    <a className={tab} href={upcoming ? currentAddress() : `${results}&view=schedule`} aria-current={upcoming ? 'page' : undefined}>Upcoming</a>
-  </nav>
+  return <Segmented ariaLabel="Match views" value={upcoming ? 'upcoming' : 'results'} options={[
+    { value: 'results', label: 'Results', href: results },
+    { value: 'upcoming', label: 'Upcoming', href: upcoming ? currentAddress() : `${results}&view=schedule` },
+  ]} />
 }

@@ -1,4 +1,5 @@
 import { regionName } from '../../domains/champions/personal'
+import { Segmented } from '../../components/ui/segmented'
 import { SetupView } from './SetupView'
 import { MatchupSpread } from './MatchupSpread'
 import { GameLengthChart } from './GameLengthChart'
@@ -231,30 +232,16 @@ function PairTableSection({
 
       <div className="ch-panel-controls">
         {relation === 'enemy' ? (
-          <div className="ch-subtabs" role="group" aria-label="Matchup scope">
-            <button type="button" className="ch-subtab" aria-pressed={scope === 'lane'} onClick={() => { setScope('lane'); setRoleFilter('ALL') }}>
-              Lane (vs {ROLE_LABELS[focalRole]})
-            </button>
-            <button type="button" className="ch-subtab" aria-pressed={scope === 'cross'} onClick={() => { setScope('cross'); setRoleFilter('ALL') }}>
-              Cross-role
-            </button>
-            <button type="button" className="ch-subtab" aria-pressed={scope === 'all'} onClick={() => { setScope('all'); setRoleFilter('ALL') }}>
-              All enemy roles
-            </button>
-          </div>
+          <Segmented ariaLabel="Matchup scope" fill="phone" value={scope} onChange={value => { setScope(value); setRoleFilter('ALL') }} options={[
+            { value: 'lane', label: `Lane (vs ${ROLE_LABELS[focalRole]})` },
+            { value: 'cross', label: 'Cross-role' },
+            { value: 'all', label: 'All enemy roles' },
+          ]} />
         ) : null}
 
         {(relation === 'ally' || scope !== 'lane') ? (
-          <div className="ch-subtabs" role="group" aria-label={`${relation === 'enemy' ? 'Enemy' : 'Ally'} role filter`}>
-            <button type="button" className="ch-subtab" aria-pressed={roleFilter === 'ALL'} onClick={() => setRoleFilter('ALL')}>
-              All roles
-            </button>
-            {selectableRoles.map(r => (
-              <button key={r} type="button" className="ch-subtab" aria-pressed={roleFilter === r} onClick={() => setRoleFilter(r)}>
-                {ROLE_LABELS[r]}
-              </button>
-            ))}
-          </div>
+          <Segmented ariaLabel={`${relation === 'enemy' ? 'Enemy' : 'Ally'} role filter`} fill="phone" value={roleFilter} onChange={value => setRoleFilter(value)}
+            options={[{ value: 'ALL' as const, label: 'All roles' }, ...selectableRoles.map(r => ({ value: r, label: ROLE_LABELS[r] }))]} />
         ) : null}
 
         <label className="ch-search-box">
@@ -436,7 +423,7 @@ export function ChampionDetailView({
           <ArrowLeft size={16} aria-hidden="true" /><span>Back</span>
         </button>
         <ChampionAvatar champion={champ} patch={patch} eager />
-        <h1>{champ.name}</h1>
+        <h1 className="page-title">{champ.name}</h1>
         {tier ? <TierMark tier={tier} /> : <span className="text-sm text-muted">Unrated</span>}
         {controls}
         {roleTabs}
@@ -477,11 +464,11 @@ export function ChampionDetailView({
       </MatchdayHeader>
 
       <div className="ch-body">
-        <div className="ch-subtabs ch-relations" role="group" aria-label="Champion pairings">
-          <button type="button" className="ch-subtab" aria-pressed={relation === 'enemy'} onClick={() => setRelation('enemy')}>Matchups</button>
-          <button type="button" className="ch-subtab" aria-pressed={relation === 'ally'} onClick={() => setRelation('ally')}>Synergies</button>
-          <button type="button" className="ch-subtab" aria-pressed={relation === 'blind'} onClick={() => setRelation('blind')}>Blind pick</button>
-        </div>
+        <Segmented ariaLabel="Champion pairings" fill="phone" className="ch-relations" value={relation} onChange={value => setRelation(value)} options={[
+          { value: 'enemy', label: 'Matchups' },
+          { value: 'ally', label: 'Synergies' },
+          { value: 'blind', label: 'Blind pick' },
+        ]} />
         {relation === 'blind' ? <MatchupSpread detail={roleDetail} index={index} /> : <PairTableSection
           key={`${relation}:${activeRole}:${detail.championId}`}
           title={relation === 'enemy' ? 'Enemy matchups' : 'Ally synergies'}

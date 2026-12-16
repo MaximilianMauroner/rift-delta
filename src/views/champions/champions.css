@@ -21,8 +21,10 @@
   flex-wrap: wrap;
   gap: 6px 12px;
 }
-.champion-heading {
+.app-mode-header.champion-heading {
+  align-items: center;
   justify-content: space-between;
+  gap: 6px 12px;
   padding: 16px var(--page-x) 0;
 }
 .champion-heading { container: champion-filters / inline-size; }
@@ -150,7 +152,7 @@
   .ch-sort-note { order: 1; flex-basis: 100%; }
 }
 @media (max-width: 39.9375em) {
-  .champion-heading { padding-top: 12px; }
+  .app-mode-header.champion-heading { padding-top: 12px; }
   .ch-tier .ch-list-tools { margin-bottom: 2px; }
   .ch-tier .ch-list-tools > button { font-size: var(--type-caption); }
   .ch-tier .ch-sort-note { font-size: var(--type-2xs); }
@@ -273,30 +275,6 @@
   margin-left: auto;
   color: var(--muted);
   font-size: var(--type-sm);
-}
-.ch-subtabs {
-  display: inline-flex;
-  flex-wrap: wrap;
-  background: var(--surface);
-}
-.ch-subtab {
-  min-height: var(--control-h);
-  padding: 0 16px;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font-size: var(--type-sm);
-  font-weight: 600;
-  border-radius: var(--r-lg);
-  white-space: nowrap;
-  cursor: pointer;
-}
-.ch-subtab:hover {
-  color: var(--text);
-}
-.ch-subtab[aria-pressed="true"] {
-  background: var(--active);
-  color: var(--text);
 }
 
 /* Tier table. */
@@ -501,8 +479,7 @@
 .ch-pair-stats[open] { grid-column: 1/-1; }
 .ch-pair-stats[open] summary { padding-top: 0; }
 .ch-pair-stats div, .ch-scale-note { color: var(--muted); font-size: var(--type-caption); }
-.ch-relations { margin-block: 12px 6px; border-radius: var(--r-lg); }
-.ch-relations .ch-subtab { padding-inline: clamp(6px, 2vw, 16px); }
+.ch-relations { margin-block: 12px 6px; }
 .ch-scale-note { margin: 12px 0; }
 .ch-pair[data-thin] .ch-champ-name {
   color: var(--muted);
@@ -626,13 +603,6 @@
     margin-left: 0;
   }
   .ch-check {
-    min-height: 2.75rem;
-  }
-  .ch-subtabs {
-    width: 100%;
-  }
-  .ch-subtab {
-    flex: 1 0 auto;
     min-height: 2.75rem;
   }
   /* The champion stays in view while the numbers scroll sideways. */
@@ -762,8 +732,7 @@
   .ch-pairs .md-section-head { margin: 8px 0; }
 }
 
-.ch-questions { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; margin-top: 6px; }
-.ch-questions button { white-space: normal; height: auto; min-height: 2.25rem; }
+.app-mode-header > .ch-questions { flex-wrap: wrap; margin: 6px 0 0; }
 .ch-body.ch-research { gap: 8px; }
 .ch-research h2 { font-size: var(--type-lg); font-weight: 700; }
 .ch-research :is(small, p) { display: block; color: var(--muted); font-size: var(--type-xs); }
@@ -778,6 +747,5 @@
 .ch-filter-trigger[data-static]:hover { background: transparent; }
 /* Phones: the five tier-list questions are one row that scrolls sideways. */
 @media (max-width: 39.9375em) {
-  .ch-questions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: calc(var(--page-x) * -1); padding-inline: var(--page-x); }
-  .ch-questions button { flex: none; white-space: nowrap; min-height: 2rem; }
+  .app-mode-header > .ch-questions { flex-wrap: nowrap; }
 }

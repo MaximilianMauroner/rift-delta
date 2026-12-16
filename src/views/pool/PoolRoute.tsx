@@ -1,9 +1,9 @@
 import { AlertTriangle, RefreshCw, Search, Swords, UserPlus, X } from 'lucide-react'
+import { Segmented } from '../../components/ui/segmented'
 import { type FormEvent, useState } from 'react'
 import { currentQuery, readScope, routes, writeAddress } from '../../browser/navigation'
 import { useChampionsIndex } from '../../browser/champions/useChampionsData'
-import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
-import { DataState } from '../../components/ui'
+import { DataState } from '../../components/ui/data-state'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { LoadingState } from '../../components/ui/loading'
@@ -11,7 +11,7 @@ import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { PLATFORMS, POOL_QUEUES, regionName, formatRiotId, isPlatform, parseRiotId, type Platform } from '../../domains/champions/personal'
 import { currentSeasonScope } from '../../domains/rankings/read'
-import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
+import { ModeHeader, RouteFrame } from '../AppShell'
 import { PoolHistory } from './PoolHistory'
 import { usePoolLookup, type LookupState } from './usePoolLookup'
 import { PoolEditor } from './ChampionPool'
@@ -39,12 +39,7 @@ export function PoolRoute() {
   const pool = edited?.key === key ? edited.pool : readChampionPool(key)
 
   return (
-    <div className="flex min-h-full flex-col">
-      <SkipLink />
-      <AppNavigation mode="profile" scope={scope} />
-      <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-        <ModeHeader mode="profile" />
-        <RouteErrorBoundary>
+    <RouteFrame mode="profile" scope={scope} header={<ModeHeader mode="profile" />}>
           <div className="pool-page" data-loaded={state.status === 'ready'}>
             <details className="pool-switch" open={state.status !== 'ready'}>
               <summary hidden={state.status !== 'ready'}>
@@ -80,10 +75,7 @@ export function PoolRoute() {
                 </>
               )}
           </div>
-        </RouteErrorBoundary>
-        <LegalFooter />
-      </main>
-    </div>
+    </RouteFrame>
   )
 }
 
@@ -194,10 +186,8 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
           </label>}
           <fieldset className="pool-field">
             <legend>Queue</legend>
-            <div className="pool-queues">
-              {POOL_QUEUES.map(value => <button key={value} type="button" aria-pressed={queue === value}
-                onClick={() => update({ queue: value })}>{value}</button>)}
-            </div>
+            <Segmented ariaLabel="Queue" fill value={queue} onChange={value => update({ queue: value })}
+              options={POOL_QUEUES.map(value => ({ value, label: value }))} />
           </fieldset>
           <label className="pool-field">
             <span>Load up to</span>

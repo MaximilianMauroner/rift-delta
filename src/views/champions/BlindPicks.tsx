@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { Segmented } from '../../components/ui/segmented'
 import { queryParam, useQuerySync } from '../../browser/navigation'
 import { useResource } from '../../browser/useResource'
 import { loadChampionDetail } from '../../browser/champions/championData'
@@ -77,9 +78,8 @@ export function BlindPicks({ query, index, role, onSelectChampion }: Props) {
     <div className="blind-tools">
       <h2>{ROLE_LABELS[role]} blind picks <small>{board.length}</small></h2>
       {!includeCross && board.some(row => !row.cross) && <Button variant="outline" onClick={() => setIncludeCross(true)}>Compare cross-role counters</Button>}
-      <div role="group" aria-label="Blind pick order">
-        {['Best first', 'Worst first'].map((label, i) => <Button key={label} variant="tab" aria-pressed={reverse === Boolean(i)} onClick={() => setReverse(Boolean(i))}>{label}</Button>)}
-      </div>
+      <Segmented ariaLabel="Blind pick order" value={reverse ? 'worst' : 'best'} onChange={value => setReverse(value === 'worst')}
+        options={[{ value: 'best', label: 'Best first' }, { value: 'worst', label: 'Worst first' }]} />
     </div>
     <div className="blind-line blind-labels" aria-hidden="true">
       <span>Tier</span><span>Champion</span><span>Tough matchups</span><span>Drop (pp)</span><span>Usual</span><span>Hardest opponent</span>

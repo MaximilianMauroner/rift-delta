@@ -1,4 +1,5 @@
 import * as React from 'react'
+import type { CSSProperties, ReactNode } from 'react'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '../../shared/utils'
 
@@ -38,6 +39,18 @@ const badgeVariants = cva(
 
 function Badge({ className, variant, size, ...props }: React.ComponentProps<'span'> & VariantProps<typeof badgeVariants>) {
   return <span data-slot="badge" className={cn(badgeVariants({ variant, size, className }))} {...props} />
+}
+
+export function CountBadge({ children, variant = 'secondary' }: { children: ReactNode; variant?: 'secondary' | 'warning' }) {
+  return (
+    <Badge variant={variant} className="w-fit justify-self-start text-xs text-muted tabular-nums">
+      {children}
+    </Badge>
+  )
+}
+
+export function TierChip({ tier }: { tier: 'S' | 'A' | 'B' | 'C' }) {
+  return <span className="tier-chip inline-grid h-[22px] min-w-7 place-items-center px-1.5 text-xs" aria-label={`${tier} tier`} style={{ '--tier-color': `var(--tier-${tier.toLowerCase()})` } as CSSProperties}>{tier}</span>
 }
 
 export { Badge }

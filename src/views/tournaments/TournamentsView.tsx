@@ -1,4 +1,5 @@
 import { Bookmark, TriangleAlert } from 'lucide-react'
+import { Segmented } from '../../components/ui/segmented'
 import { useEffect, useMemo, useState } from 'react'
 import { currentQuery, queryParam, readMode, routeHref, routes, subscribeToVisits, writeAddress } from '../../browser/navigation'
 import { eventAddress, resolveEventLink } from '../../browser/tournaments/eventAddress'
@@ -153,8 +154,8 @@ export function TournamentsView({ view, onAvailabilityChange }: {
           <h2 className="sr-only">{selected.label}</h2>
           {forecastArtifacts.ledgerWarning ? <p role="status" className="text-xs text-[var(--warn)]"><TriangleAlert aria-hidden="true" className="mr-1 inline size-4 align-text-bottom" />{forecastArtifacts.ledgerWarning}</p> : null}
           <div className="flex flex-wrap items-center gap-1">
-            <Button variant="tab" aria-pressed={!savedOnly} onClick={() => setSavedOnly(false)}>All</Button>
-            <Button variant="tab" aria-pressed={savedOnly} onClick={() => setSavedOnly(true)}>Saved</Button>
+            <Segmented ariaLabel="Series shown" value={savedOnly ? 'saved' : 'all'} onChange={value => setSavedOnly(value === 'saved')}
+              options={[{ value: 'all', label: 'All' }, { value: 'saved', label: 'Saved' }]} />
             <Select className="ml-auto w-auto max-w-full" aria-label="Time zone" value={zone} onChange={event => setZone(event.target.value)}>
               <option value="">Local time</option>
               <option value="UTC">UTC</option>

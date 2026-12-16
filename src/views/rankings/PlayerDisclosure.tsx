@@ -1,4 +1,4 @@
-import { CountBadge } from '../../components/ui'
+import { CountBadge } from '../../components/ui/badge'
 import { Badge } from '../../components/ui/badge'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { POWER_COMPONENT_LABELS } from '../../domains/rankings/read'

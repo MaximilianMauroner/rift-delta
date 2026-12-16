@@ -1,7 +1,7 @@
 import { memo, useId } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { TeamMark } from '../../components/TeamMark'
-import { SortHeader } from '../../components/ui'
+import { SortHeader } from '../../components/ui/table'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { SortDirection, SortKey } from '../../domains/rankings/read'
 import type { RankingSummaryStanding, TeamHistorySeries } from '../../domains/rankings/types'

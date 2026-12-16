@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { Plus, X } from 'lucide-react'
-import { DataState } from '../../components/ui'
+import { DataState } from '../../components/ui/data-state'
 import { Button } from '../../components/ui/button'
 import { Select } from '../../components/ui/select'
 import { Sheet, SheetClose, SheetContent, SheetHeader, SheetTitle } from '../../components/ui/sheet'

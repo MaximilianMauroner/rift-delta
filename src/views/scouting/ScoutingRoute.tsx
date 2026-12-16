@@ -5,16 +5,15 @@ import { canonicalScoutingQuery, changeScoutingQuery, scoutingHref, scoutingSele
 import { scopeLabel, usePublicArtifacts } from '../../browser/rankings/usePublicArtifacts'
 import { PlayersView } from '../rankings/PlayersView'
 import { usePlayerGames, useScoutingIndex } from '../../browser/scouting/useScouting'
-import { DataState } from '../../components/ui'
+import { DataState } from '../../components/ui/data-state'
 import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
 import { Panel } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
-import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { SCOUTING_RULES, reportKey, scoutingField, scoutingMeasures, scoutingReport, type ScoutingIndex, type ScoutingPlayer } from '../../domains/scouting/report'
 import type { Role } from '../../domains/rankings/types'
-import { AppNavigation, LegalFooter, ModeHeader, PlayerViews, SkipLink } from '../AppShell'
+import { ModeHeader, PlayerViews, RouteFrame } from '../AppShell'
 import { Facts } from './Facts'
 import { Consistency, TargetedBans } from './ScoutingEvidence'
 import { FormList } from './FormList'
@@ -133,25 +132,18 @@ export function ScoutingRoute() {
     return subscribeToVisits(restore)
   }, [])
   const scope = readScope() ?? currentSeasonScope()
-  return <div className="flex min-h-full flex-col">
-    <SkipLink />
-    <AppNavigation mode="scouting" scope={scope} searchRef={query.has('player') ? undefined : searchRef} />
-    <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-      {query.has('player') && <nav className="sc-crumb" aria-label="Breadcrumb">
-        <a href={scopedHref('scouting', scope)} onClick={event => {
-          if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && backToOpener()) event.preventDefault()
-        }}><ArrowLeft size={15} aria-hidden="true" />Back</a>
-        <span aria-hidden="true">/</span><span aria-current="page">Scouting report</span>
-      </nav>}
-      <RouteErrorBoundary>
+  return <RouteFrame mode="scouting" scope={scope} nav={{ searchRef: query.has('player') ? undefined : searchRef }}
+    header={query.has('player') && <nav className="sc-crumb" aria-label="Breadcrumb">
+      <a href={scopedHref('scouting', scope)} onClick={event => {
+        if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && backToOpener()) event.preventDefault()
+      }}><ArrowLeft size={15} aria-hidden="true" />Back</a>
+      <span aria-hidden="true">/</span><span aria-current="page">Scouting report</span>
+    </nav>}>
         {!query.has('player') ? <ScoutingDirectory searchRef={searchRef} scope={scope} query={query} index={state.status === 'ready' ? state.data : undefined} />
           : state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading scouting reports" />
           : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<Users size={26} aria-hidden="true" />} title="Scouting reports are not published">Scouting reports are not available yet. Use Players to see the available data.</DataState></Panel></section>
           : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Scouting reports could not be loaded"
             action={<Button onClick={retry}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
             : <Report index={state.data} query={query} />}
-      </RouteErrorBoundary>
-      <LegalFooter />
-    </main>
-  </div>
+  </RouteFrame>
 }

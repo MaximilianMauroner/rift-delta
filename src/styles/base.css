@@ -410,9 +410,9 @@ body {
 }
 
 
-/* One page title. Every page's h1 uses this rule; views never size their own,
-   so Rankings, Matches, Champion stats and Draft read as one product. */
-.app-main h1:not(:where(.sr-only, #sc-player-name, .compact-title)),
+/* One page title. ModeHeader and the entity headers (champion, player,
+   comparison) put it on their h1; views never size their own, so Rankings,
+   Matches, Champion stats and Draft read as one product. */
 .page-title {
   font-size: var(--type-2xl);
   font-weight: 700;
@@ -423,7 +423,7 @@ body {
 }
 @media (max-width: 39.9375em) {
   .compare-sheet[data-side="right"] { width: 100%; max-width: 100%; }
-  .app-main h1:not(:where(.sr-only, #sc-player-name, .compact-title)), .page-title { font-size: var(--type-xl); }
+  .page-title { font-size: var(--type-xl); }
 }
 
 /* A team name that opens the team on Team rankings. It reads as the name until

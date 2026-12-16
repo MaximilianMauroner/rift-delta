@@ -31,7 +31,7 @@
 .sc-hero-top { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 16px 20px; padding: 20px 24px; }
 .sc-hero-mark { width: 4rem; height: 4rem; font-size: var(--type-sm); }
 .sc-hero-id { min-width: 0; }
-.sc-hero h1 { font-size: var(--type-3xl); line-height: 1.1; letter-spacing: -0.03em; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.sc-hero h1 { color: var(--text); overflow-wrap: anywhere; }
 .sc-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; color: var(--muted); }
 .sc-reading { grid-column: 1 / -1; max-width: 62ch; color: var(--text); }
 .sc-hero > .sc-alert { margin: 0 24px 16px; }
@@ -166,7 +166,6 @@ i[data-part="ahead"] { background: var(--up); }
 @media (max-width: 39.9375em) {
   .sc-hero-top { padding: 1rem; }
   .sc-hero-mark { width: 3.25rem; height: 3.25rem; }
-  .sc-hero h1 { font-size: var(--type-2xl); }
   .sc-hero > .sc-alert { margin: 0 16px 16px; }
   .sc-poolblock { padding: 2px 16px 20px; }
   .sc-strip { height: 3.5rem; }

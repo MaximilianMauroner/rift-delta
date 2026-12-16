@@ -4,6 +4,7 @@
   gap: 12px;
   padding: var(--page-top) var(--page-x) 0;
 }
+.r8-player-discovery { flex-wrap: wrap; width: fit-content; }
 .r8-player-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 .r8-player-filters label, .r8-player-profile-picker { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: var(--type-caption); }
 .r8-player-search { flex: 1 1 220px; }
@@ -58,10 +59,6 @@
 .r8-player-profile ol > li > span:first-child > span:first-child { font-size: var(--type-base); }
 .r8-player-profile ol > li > span:first-child { padding-top: 2px; }
 
-.r8-player-discovery { display: flex; width: fit-content; flex-wrap: wrap; padding: 4px; border-radius: var(--r-lg); background: var(--raised); }
-.r8-player-discovery button { padding: 8px 12px; border-radius: var(--r-md); color: var(--muted); font-size: var(--type-xs); font-weight: 600; cursor: pointer; }
-.r8-player-discovery button:hover { color: var(--text); }
-.r8-player-discovery button[aria-pressed="true"] { color: var(--text); background: var(--active); }
 .r8-player-list { container-type: inline-size; }
 .r8-player-table .player-col-team { width: 8.625rem; }
 .r8-player-table .player-col-score { width: clamp(5.5rem, 17%, 10.875rem); font-variant-numeric: tabular-nums; }
@@ -97,7 +94,6 @@
 .r8-player-table :is(td,th):last-child { padding-right: 16px; }
 @media (max-width: 39.9375em) {
   .r8-players { gap: 8px; }
-  .r8-player-discovery button { padding: 8px; font-size: var(--type-caption); }
   .r8-player-filters { gap: 8px; }
   .r8-player-table :is(td,th):first-child { padding-left: 8px; }
 }
@@ -196,7 +192,8 @@
 /* Phones: the list leads. View and role are one-line chip rows that scroll
    sideways, rows are tighter, and the role score shows in every view. */
 @media (max-width: 39.9375em) {
-  .r8-player-discovery, .player-roles {
+  .r8-player-discovery { flex-wrap: nowrap; width: auto; }
+  .player-roles {
     flex-wrap: nowrap;
     width: auto;
     max-width: 100%;
@@ -205,7 +202,6 @@
     padding: 2px;
     border-radius: var(--r-md);
   }
-  .r8-player-discovery button { flex: none; height: 2rem; padding: 0 12px; }
   .player-roles label { flex: none; flex-direction: row; height: 2rem; padding: 0 12px; font-size: var(--type-xs); }
   .player-roles svg { display: none; }
   .r8-player-filters { grid-template-columns: minmax(0, 1fr) minmax(6.5rem, 37%); }

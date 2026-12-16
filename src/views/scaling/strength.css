@@ -1,5 +1,4 @@
-.strength-layout .scale-explorer .scale-options { display: grid; grid-template-columns: repeat(5, 1fr); }
-.strength-layout .scale-explorer .scale-options button { padding-inline: 1px; }
+.strength-layout .scale-explorer .segmented-item { padding-inline: 1px; }
 .strength-layout .scale-row { grid-template-columns: minmax(6.25rem, 1fr) minmax(3rem, 1fr) 4rem; }
 .strength-layout .scale-row > :nth-child(2) { display: block; }
 .strength-layout .scale-row[data-slot="1"] .mini-curve { color: var(--second); }

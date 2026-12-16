@@ -4,7 +4,6 @@
   container: setup / inline-size;
 }
 .setup-top { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding-block: 16px; }
-.setup-top h1 { font-size: var(--type-xl); font-weight: 700; letter-spacing: -.03em; }
 .setup-top .ch-back-link { margin: 0; }
 .setup-top .champion-period { flex: 1 1 55%; }
 .setup-top .setup-roles { flex-basis: 60%; }
@@ -18,7 +17,6 @@
   .setup-top .champion-period { flex-basis: 100%; }
   .setup-top { gap: 6px 12px; padding-block: 12px; }
   .setup-top .setup-roles { flex-basis: 100%; }
-  .setup-top h1 { font-size: var(--type-lg); }
 }
 
 .setup-roles { display: flex; gap: 4px; background: var(--rail); padding: 4px; border-radius: var(--r-lg); flex: 1 1 500px; }

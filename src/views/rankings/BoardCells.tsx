@@ -1,41 +1,9 @@
 import { useMemo } from 'react'
-import { LeagueDot } from '../../components/ui'
-import { Button } from '../../components/ui/button'
+import { LeagueDot } from '../../components/ui/league'
 import { displayRegionPowerScore, type RegionStrength } from '../../domains/rankings/read'
 import type { RankingSummaryStanding } from '../../domains/rankings/types'
 import { formatNumber, formatRating } from '../../shared/display'
 import { cn } from '../../shared/utils'
-
-export function ChipGroup<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string
-  value: T
-  options: { value: T; label: string; disabled?: boolean }[]
-  onChange: (value: T) => void
-}) {
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label={label}>
-      {options.map((option) => (
-        <Button
-          key={option.value}
-          type="button"
-          variant="tab"
-          size="tab"
-          aria-pressed={value === option.value}
-          disabled={option.disabled}
-          onClick={() => onChange(option.value)}
-          className="border-transparent bg-transparent px-3 disabled:opacity-50"
-        >
-          {option.label}
-        </Button>
-      ))}
-    </div>
-  )
-}
 
 export function TeamBoardRank({
   team,

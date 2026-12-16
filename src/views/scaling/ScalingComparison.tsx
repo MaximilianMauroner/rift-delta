@@ -1,4 +1,5 @@
 import { ChevronDown } from 'lucide-react'
+import { Segmented } from '../../components/ui/segmented'
 import { memo, useId, useState } from 'react'
 import { queryParam, useQuerySync } from '../../browser/navigation'
 import { championIconUrl, championInitials } from '../../browser/branding/championIcons'
@@ -83,10 +84,8 @@ export function ScalingComparison({ band, first, pair, entries, patch, reference
     <section className="scale-comparison">
       <div className="scale-heading">
         <h2>{band === 'even' ? 'When the game is even' : 'When your team is ' + band}</h2>
-        <div className="scale-options" role="group" aria-label="Chart measure">
-          <button type="button" aria-pressed={!relative} onClick={() => setRelative(false)}>Win chance</button>
-          <button type="button" aria-pressed={relative} onClick={() => setRelative(true)}>Change since {reference}′</button>
-        </div>
+        <Segmented ariaLabel="Chart measure" fill="phone" value={relative ? 'change' : 'win'} onChange={value => setRelative(value === 'change')}
+          options={[{ value: 'win', label: 'Win chance' }, { value: 'change', label: `Change since ${reference}′` }]} />
       </div>
       <div className="scale-board">
         <div className="scale-pair">

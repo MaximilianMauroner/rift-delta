@@ -1,9 +1,11 @@
 import { AlertTriangle, Search, Users } from 'lucide-react'
+import { Segmented } from '../../components/ui/segmented'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { addressWithParam, backToOpener, currentQuery, queryEnum, queryParam, useQuerySync, writeAddress } from '../../browser/navigation'
 import type { PlayerDirectoryState } from '../../browser/rankings/usePublicArtifacts'
 import { TeamMark } from '../../components/TeamMark'
-import { DataState, RegionBadge } from '../../components/ui'
+import { DataState } from '../../components/ui/data-state'
+import { RegionBadge } from '../../components/ui/league'
 import { Button } from '../../components/ui/button'
 import { Card } from '../../components/ui/card'
 import { Input } from '../../components/ui/input'
@@ -152,11 +154,9 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
 
   return (
     <section className="r8-players" data-profile-open={profileOpen} aria-label="Player directory">
-      {signals.size > 0 && <div className="r8-player-discovery" role="group" aria-label="Player list">
-        {viewKeys.filter(key => key !== 'losing' || hasContext).map(key =>
-          <button type="button" key={key} aria-pressed={key === view} onClick={() => setFilters({ ...filters, view: key, profile: '' })}>{VIEWS[key]}</button>
-        )}
-      </div>}
+      {signals.size > 0 && <Segmented ariaLabel="Player list" className="r8-player-discovery" value={view}
+        onChange={key => setFilters({ ...filters, view: key, profile: '' })}
+        options={viewKeys.filter(key => key !== 'losing' || hasContext).map(key => ({ value: key, label: VIEWS[key] }))} />}
       <div className="r8-player-filters">
         <div className="player-roles" role="radiogroup" aria-label="Role">
           {ROLE_FILTERS.map(role => <label key={role}>

@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from 'react'
 import { TeamMark } from '../../components/TeamMark'
-import { RegionBadge, Segmented } from '../../components/ui'
+import { RegionBadge } from '../../components/ui/league'
+import { Segmented } from '../../components/ui/segmented'
 import { Lane } from '../../components/ui/lane'
 import { estimatePublicMatchup, type PublicMatchupModel } from '../../domains/rankings/read'
 import type { RankingSummaryStanding } from '../../domains/rankings/types'
@@ -34,6 +35,7 @@ export function HeadToHead({ home, away, colors, model }: { home: RankingSummary
       <div className="head-to-head__teams">
         <MatchSide team={home} />
         <Segmented
+          fill="phone"
           className="head-to-head__format"
           value={format}
           options={FORMATS.map((value) => ({ value, label: `Bo${value}` }))}

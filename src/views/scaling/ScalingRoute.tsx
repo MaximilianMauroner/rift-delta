@@ -1,4 +1,5 @@
 import { regionLabel } from '../../domains/champions/personal'
+import { Segmented } from '../../components/ui/segmented'
 import { AlertTriangle, Database, RefreshCw } from 'lucide-react'
 import { Activity, useCallback, useState } from 'react'
 import { queryEnum, queryInt, queryParam, readScope, routeHref, useQuerySync, writeAddress } from '../../browser/navigation'
@@ -6,15 +7,14 @@ import { bands, inBand, type Band } from '../../browser/game-state/strata'
 import { loadStrength } from '../../browser/game-state/strength'
 import { useResource } from '../../browser/useResource'
 import { useGameStateProducts } from '../../browser/game-state/useGameStateProducts'
-import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
-import { DataState } from '../../components/ui'
+import { DataState } from '../../components/ui/data-state'
 import { Button, buttonVariants } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
 import { Panel } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { GAME_ROLES, type GameStateDatasetSummary, type GameStateScope } from '../../domains/game-state/artifacts'
 import { currentSeasonScope } from '../../domains/rankings/read'
-import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
+import { ModeHeader, RouteFrame } from '../AppShell'
 import { StrengthPreview } from './StrengthPreview'
 import { ChampionScalingPanel, type RoleFilter } from './ChampionScalingPanel'
 import { count, dateSpan } from './format'
@@ -57,10 +57,8 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
   const available = (value: Band) => !!(ready?.strata.champions?.[value] || strength?.strata?.[value] || value === 'even')
   const championPanel = <>
     <div className="scale-heading">
-      <div role="group" aria-label="Game state" className="scale-options">
-        {bands.map(value => <button key={value} type="button" aria-pressed={band === value}
-          disabled={!available(value)} onClick={() => setBand(value)}>{value[0].toUpperCase() + value.slice(1)}</button>)}
-      </div>
+      <Segmented ariaLabel="Game state" fill="phone" value={band} onChange={setBand}
+        options={bands.map(value => ({ value, label: value[0].toUpperCase() + value.slice(1), disabled: !available(value) }))} />
       <small>Compare the same game states across champions. Disabled states have no published curve.</small>
     </div>
     {strength && entries
@@ -77,17 +75,16 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
     writeAddress(routeHref(mode, { dataset: next }), 'replace')
   }
   return (
-    <div className="flex min-h-full flex-col">
-      <SkipLink />
-      <AppNavigation mode={mode} scope={scope} championRole={role === 'ALL' ? strength ? 'BOTTOM' : undefined : role} />
-      <main id="main-content" tabIndex={-1} className={methodology ? 'app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]' : 'app-main scaling-canvas'}>
+    <RouteFrame mode={mode} scope={scope} nav={{ championRole: role === 'ALL' ? strength ? 'BOTTOM' : undefined : role }}
+      mainClassName={methodology ? undefined : 'scaling-canvas'}
+      header={<>
         {methodology || state.status === 'missing' || state.status === 'error' ? <ModeHeader mode={mode} /> : null}
         {methodology && state.status === 'ready' ? <ScopeLine datasets={state.datasets} datasetId={state.datasetId} meta={state.products.modelCard} scope={state.products.modelCard.card.scope} onChoose={chooseDataset} /> : null}
-        <RouteErrorBoundary>
+      </>}>
           {state.status === 'loading' || (standalone && !methodology && preview.state.status === 'loading') ? <LoadingState presentation="page" layout={methodology ? 'board' : 'scaling'} label="Loading game-state model" />
             : standalone && strength ? (
               <div className="scaling-sheet">
-                <header className="scale-header"><h1>Scaling</h1><p>{regionLabel(strength.platform)} · Patch {strength.patch} · {source}</p></header>
+                <ModeHeader mode="scaling" className="scale-header" description={`${regionLabel(strength.platform)} · Patch ${strength.patch} · ${source}`} />
                 {championPanel}
               </div>
             ) : state.status === 'missing' ? (
@@ -111,17 +108,13 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
             ) : (
               methodology ? <div className="scaling-page"><ModelCardPanel modelCard={state.products.modelCard} /></div> : (
                 <div className="scaling-sheet" key={state.datasetId}>
-                  <header className="scale-header">
-                    <div><h1>Scaling</h1>
-                      <p>{regionLabel(state.products.champions.platform)} · Patch {state.products.champions.patch} · {entries && view === 'Champions' ? source : count(state.products[view === 'Gold' ? 'gold' : view === 'Objectives' ? 'objectives' : 'champions'].matches) + ' games'}</p>
-                    </div>
+                  <ModeHeader mode="scaling" className="scale-header"
+                    description={`${regionLabel(state.products.champions.platform)} · Patch ${state.products.champions.patch} · ${entries && view === 'Champions' ? source : count(state.products[view === 'Gold' ? 'gold' : view === 'Objectives' ? 'objectives' : 'champions'].matches) + ' games'}`}>
                     {state.datasets.length > 1 ? <Select value={state.datasetId} onChange={event => chooseDataset(event.target.value)} aria-label="Dataset">
                       {state.datasets.map(dataset => <option key={dataset.datasetId} value={dataset.datasetId}>{regionLabel(dataset.platform)}, patch {dataset.patch}</option>)}
                     </Select> : null}
-                    <div role="group" aria-label="Scaling view" className="scale-options">
-                      {views.map(name => <button key={name} type="button" aria-pressed={name === view} onClick={() => setView(name)}>{name}</button>)}
-                    </div>
-                  </header>
+                    <Segmented ariaLabel="Scaling view" fill value={view} onChange={setView} options={views.map(name => ({ value: name, label: name }))} />
+                  </ModeHeader>
                   {(!entries || view !== 'Champions') && <p className="scale-unit flex flex-wrap items-center justify-between gap-2">
                     <span><b>pp</b> = percentage points</span>
                     {view !== 'Champions' && <a className="hover:text-text underline underline-offset-4" href={routeHref('methodology', { dataset: state.datasetId })}>Model accuracy</a>}
@@ -140,10 +133,7 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
                 </div>
               )
             )}
-        </RouteErrorBoundary>
-        <LegalFooter />
-      </main>
-    </div>
+    </RouteFrame>
   )
 }
 

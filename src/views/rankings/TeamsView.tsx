@@ -7,7 +7,8 @@ import type {
   TournamentMovementState,
 } from '../../browser/rankings/usePublicArtifacts'
 import type { ChartSeries } from '../../components/LineChart'
-import { DataState, Segmented } from '../../components/ui'
+import { DataState } from '../../components/ui/data-state'
+import { Segmented } from '../../components/ui/segmented'
 import { Alert } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
@@ -32,7 +33,8 @@ import { useTeamDetailAddress } from '../../hooks/useTeamDetailAddress'
 import type { ChartPoint } from '../../shared/chartPoints'
 import { formatDate, formatNumber, formatRating, formatSigned, teamKey } from '../../shared/display'
 import { cn } from '../../shared/utils'
-import { ChipGroup, RegionalStrengthTeaser } from './BoardCells'
+import { RegionalStrengthTeaser } from './BoardCells'
+import { ModeHeader } from '../AppShell'
 import { rankAxisForSeries } from './boardFormat'
 import { boardHeadline, headlineScope } from './boardHeadline'
 import { boardChanges, tournamentTrajectoryInsight } from './boardHistory'
@@ -89,7 +91,6 @@ function defaultSortDirection(key: SortKey): SortDirection {
 }
 
 export function TeamsView({
-  disclaimer,
   periodControls,
   periodLabel,
   searchControl,
@@ -119,7 +120,6 @@ export function TeamsView({
   onPrefetchTournament,
   onRetryTournamentMovements,
 }: {
-  disclaimer: ReactNode
   periodControls: ReactNode
   periodLabel?: string
   searchControl: ReactNode
@@ -444,17 +444,13 @@ export function TeamsView({
   return (
     <PageShell className="rankings-view">
       <div className="board-chrome">
-        <div className="app-mode-header board-heading">
-          <div>
-            <h1>Team rankings</h1>
-            <p>
-              <button type="button" className="board-period-toggle" title="Season and checkpoints" aria-label="Season and checkpoints" aria-describedby="board-period-label"
-                aria-expanded={periodOpen} aria-controls="board-period" onClick={() => setPeriodOpen(!periodOpen)}>
-                <span id="board-period-label">{[region === 'All' ? 'World' : region, periodLabel, dateLabel].filter(Boolean).join(' · ')}</span>
-                <ChevronDown size={14} aria-hidden="true" />
-              </button>
-            </p>
-          </div>
+        <ModeHeader mode="rankings" className="board-heading" description={
+          <button type="button" className="board-period-toggle" title="Season and checkpoints" aria-label="Season and checkpoints" aria-describedby="board-period-label"
+            aria-expanded={periodOpen} aria-controls="board-period" onClick={() => setPeriodOpen(!periodOpen)}>
+            <span id="board-period-label">{[region === 'All' ? 'World' : region, periodLabel, dateLabel].filter(Boolean).join(' · ')}</span>
+            <ChevronDown size={14} aria-hidden="true" />
+          </button>
+        }>
           <div className="board-tools">
             <button type="button" aria-pressed={comparing} onClick={() => setComparing(!comparing)}
               aria-label="Compare teams" title="Compare teams">
@@ -468,7 +464,7 @@ export function TeamsView({
             </button>
             {searchControl}
           </div>
-        </div>
+        </ModeHeader>
         <div id="board-period" hidden={!periodOpen}>{periodControls}</div>
       </div>
       {detail.missing ? (
@@ -488,17 +484,19 @@ export function TeamsView({
             <div id="board-filters" hidden={!filtersOpen}>
               {headline && <p className="text-sm text-muted">{headline}</p>}
               <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Board filters">
-                <ChipGroup
-                  label="Region"
+                <Segmented
+                  ariaLabel="Region"
+                  wrap
                   value={region}
                   options={universe.regionOptions.map((option) => ({ value: option, label: option === 'All' ? 'All regions' : formatCompetitionRegionLabel(option) }))}
-                  onChange={setRegion}
+                  onChange={(value) => setRegion(value)}
                 />
-                <ChipGroup
-                  label="Tier"
+                <Segmented
+                  ariaLabel="Tier"
+                  wrap
                   value={tierFilter}
                   options={[{ value: 'All', label: 'All tiers' }, ...tierCounts.map(({ tier, count }) => ({ value: tier, label: `${tier} · ${count}`, disabled: count === 0 }))]}
-                  onChange={setTierFilter}
+                  onChange={(value) => setTierFilter(value)}
                 />
                 {universe.tournamentOptions.length > 1 || tournamentMovementIndexState.status === 'loading' ? (
                   <label className="inline-flex min-w-0 max-w-full items-center [&_[data-slot=select]]:max-w-full max-sm:w-full max-sm:[&>span]:w-full max-sm:[&_[data-slot=select]]:w-full">
@@ -657,6 +655,7 @@ export function TeamsView({
                 }
                 actions={
                   <Segmented
+                    fill="phone"
                     value={metric}
                     options={[
                       { value: 'rating', label: 'Power' },
@@ -770,7 +769,6 @@ export function TeamsView({
             onShow={(team) => detail.replace(teamKey(team))}
           />
         ) : null}
-        {disclaimer}
       </div>
     </PageShell>
   )

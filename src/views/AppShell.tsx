@@ -7,8 +7,12 @@ import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts
 import { compatibleMatchEvents } from '../domains/rankings/read'
 import type { PublicMatchHistorySeriesRef } from '../domains/rankings/types'
 import type { Role } from '../domains/champions/types'
-import { DataState } from '../components/ui'
-import { Button, buttonVariants } from '../components/ui/button'
+import { DataState } from '../components/ui/data-state'
+import { Segmented } from '../components/ui/segmented'
+import { RouteErrorBoundary } from '../components/RouteErrorBoundary'
+import { PROJECT_FEEDBACK_URL, PROJECT_REPOSITORY_URL } from '../data/legal'
+import { cn } from '../shared/utils'
+import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { LoadingState, type PageLayout } from '../components/ui/loading'
@@ -44,45 +48,100 @@ export function ManifestRouteShell({
   error?: string
 }) {
   return (
-    <div className="flex min-h-full flex-col">
-      <SkipLink />
-      <AppNavigation mode={mode} scope={scope} />
-      <main id="main-content" className="app-main flex min-w-0 flex-col" tabIndex={-1}>
-        {/* The same title line as the loaded page, so it does not shift when data arrives. */}
-        {mode !== 'scaling' && <ModeHeader mode={mode}>
-          {mode === 'matches' ? <MatchTabs scope={scope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={scope} /> : null}
-        </ModeHeader>}
-        {error ? (
-          <section className="px-[var(--page-x)] pt-[var(--page-top)]">
-            <Card role="alert">
-              <DataState
-                icon={<AlertTriangle size={26} aria-hidden="true" />}
-                title={`${MODE_TITLES[mode].title} could not be loaded`}
-                action={
-                  <Button type="button" variant="default" onClick={() => window.location.reload()}>
-                    <RefreshCw size={15} aria-hidden="true" />
-                    Retry
-                  </Button>
-                }
-              >
-                {plainError(error)}
-              </DataState>
-            </Card>
-          </section>
-        ) : (
-          <LoadingState presentation="page" layout={PAGE_LAYOUTS[mode]} label={`Loading ${MODE_TITLES[mode].title}`} />
-        )}
+    <RouteFrame mode={mode} scope={scope} mainClassName="flex min-w-0 flex-col" header={
+      // The same title line as the loaded page, so it does not shift when data arrives.
+      mode !== 'scaling' && <ModeHeader mode={mode}>
+        {mode === 'matches' ? <MatchTabs scope={scope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={scope} /> : null}
+      </ModeHeader>
+    }>
+      {error ? (
+        <section className="px-[var(--page-x)] pt-[var(--page-top)]">
+          <Card role="alert">
+            <DataState
+              icon={<AlertTriangle size={26} aria-hidden="true" />}
+              title={`${MODE_TITLES[mode].title} could not be loaded`}
+              action={
+                <Button type="button" variant="default" onClick={() => window.location.reload()}>
+                  <RefreshCw size={15} aria-hidden="true" />
+                  Retry
+                </Button>
+              }
+            >
+              {plainError(error)}
+            </DataState>
+          </Card>
+        </section>
+      ) : (
+        <LoadingState presentation="page" layout={PAGE_LAYOUTS[mode]} label={`Loading ${MODE_TITLES[mode].title}`} />
+      )}
+    </RouteFrame>
+  )
+}
+
+type NavigationProps = Omit<Parameters<typeof AppNavigation>[0], 'mode' | 'scope'>
+
+/**
+ * The frame every app route sits in: skip link, rail and tab bar, one <main>,
+ * and the shared footer at its end. `header` (the page title and view tabs)
+ * sits outside the route error boundary and `children` inside it, so a failing
+ * view keeps its title, navigation and footer; `boundaryKey` resets the
+ * boundary when the view changes, and `boundary={false}` is for a route that
+ * places its own. `navigation` replaces the rail, for a page that wraps it in
+ * a provider; `after` renders beside <main>, for drawers.
+ */
+export function RouteFrame({
+  mode,
+  scope,
+  nav,
+  navigation,
+  mainRef,
+  mainClassName = 'min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]',
+  className,
+  header,
+  boundary = true,
+  boundaryKey,
+  after,
+  children,
+}: {
+  mode: Mode
+  scope: string
+  nav?: NavigationProps
+  navigation?: ReactNode
+  mainRef?: RefObject<HTMLElement | null>
+  mainClassName?: string
+  className?: string
+  header?: ReactNode
+  boundary?: boolean
+  boundaryKey?: string
+  after?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div className={cn('flex min-h-full flex-col', className)}>
+      <SkipLink onActivate={mainRef ? () => { mainRef.current?.focus(); mainRef.current?.scrollIntoView({ block: 'start' }) } : undefined} />
+      {navigation ?? <AppNavigation mode={mode} scope={scope} {...nav} />}
+      <main id="main-content" tabIndex={-1} ref={mainRef} className={cn('app-main', mainClassName)}>
+        {header}
+        {boundary ? <RouteErrorBoundary key={boundaryKey}>{children}</RouteErrorBoundary> : children}
+        <LegalFooter />
       </main>
+      {after}
     </div>
   )
 }
 
 /** Matches the `lg` breakpoint (64rem), which follows the browser font size. */
 
+/** One footer for every app page, at the end of <main>. */
 export function LegalFooter() {
   return (
-    <footer className="px-[var(--page-x)] pt-4 text-xs text-muted">
-      <a className="inline-flex min-h-6 items-center hover:text-text hover:underline" href="/legal">Legal notice</a>
+    <footer aria-label="Project disclaimer" className="app-footer">
+      <a href={PROJECT_REPOSITORY_URL}>Source code</a>
+      <a href={PROJECT_FEEDBACK_URL}>Report feedback</a>
+      <a href="/legal">Legal notice</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/licenses">Licenses</a>
+      <span className="app-footer-note">Riot Games does not endorse or sponsor Rift Delta.</span>
     </footer>
   )
 }
@@ -94,17 +153,30 @@ const PLAYER_VIEWS = [['players', 'Players'], ['profiles', 'Style profiles'], ['
  * pages switch here, under their title. Wider screens use the rail.
  */
 export function PlayerViews({ mode, scope }: { mode: Mode; scope: string }) {
-  return <nav aria-label="Player views" className="view-switch sm:hidden">
-    {PLAYER_VIEWS.map(([id, label]) => <a key={id} className={buttonVariants({ variant: 'tab', size: 'tab' })} href={scopedHref(id, scope)}
-      aria-current={mode === id ? 'page' : undefined} onPointerEnter={() => preloadView(id)} onFocus={() => preloadView(id)}>{label}</a>)}
-  </nav>
+  return <Segmented ariaLabel="Player views" className="sm:hidden" fill="phone" value={mode}
+    options={PLAYER_VIEWS.map(([id, label]) => ({ value: id, label, href: scopedHref(id, scope) }))} onIntent={preloadView} />
 }
 
-/** The page title. `children` are page-level view switches that sit on the title line. */
-export function ModeHeader({ mode, children }: { mode: Mode; children?: ReactNode }) {
+/**
+ * The page title. `title` overrides the mode's name, `description` is one line
+ * under it, `back` sits before it, and `children` are page-level switches or
+ * actions on the trailing end of the title line.
+ */
+export function ModeHeader({ mode, title, description, back, headingRef, className, children }: {
+  mode?: Mode
+  title?: ReactNode
+  description?: ReactNode
+  back?: ReactNode
+  /** Focus target after an in-page view change; makes the title focusable. */
+  headingRef?: RefObject<HTMLHeadingElement | null>
+  className?: string
+  children?: ReactNode
+}) {
+  const heading = <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="page-title">{title ?? (mode ? MODE_TITLES[mode].title : null)}</h1>
   return (
-    <div className="app-mode-header">
-      <h1>{MODE_TITLES[mode].title}</h1>
+    <div className={cn('app-mode-header', className)}>
+      {back}
+      {description ? <div className="app-mode-title">{heading}<p>{description}</p></div> : heading}
       {children}
     </div>
   )

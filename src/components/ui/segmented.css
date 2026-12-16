@@ -1,0 +1,64 @@
+/* The one segmented switch. See segmented.tsx. In the components layer, so a
+   Tailwind utility at the call site (such as `sm:hidden`) still applies. */
+@layer components {
+.segmented {
+  display: inline-flex;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px;
+  gap: 2px;
+  border-radius: var(--r-md);
+  background: var(--raised);
+}
+.segmented-item {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 2rem;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--muted);
+  font-size: var(--type-sm);
+  font-weight: 600;
+  font-stretch: normal;
+  letter-spacing: normal;
+  line-height: 1.15;
+  text-decoration: none;
+  text-transform: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.segmented-item:focus-visible { outline-offset: -2px; }
+.segmented-item:hover { color: var(--text); }
+.segmented-item:is([aria-pressed="true"], [aria-current]) {
+  background: var(--active);
+  color: var(--text);
+}
+.segmented-item:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.segmented-item:disabled:hover { color: var(--muted); }
+.segmented-item svg { width: 1rem; height: 1rem; flex: none; }
+
+.segmented[data-size="sm"] .segmented-item {
+  height: 1.75rem;
+  padding-inline: 8px;
+  font-size: var(--type-xs);
+}
+.segmented[data-wrap] { flex-wrap: wrap; }
+.segmented[data-fill="always"] { display: flex; width: 100%; }
+.segmented[data-fill="always"] > .segmented-item { flex: 1 1 0; min-width: 0; }
+
+@media (max-width: 39.9375em) {
+  /* Phones: a long row scrolls sideways rather than pushing past the screen. */
+  .segmented:not([data-wrap]) { overflow-x: auto; scrollbar-width: none; }
+  .segmented-item { padding-inline: 8px; }
+  .segmented[data-fill="phone"] { display: flex; width: 100%; }
+  .segmented[data-fill] > .segmented-item { flex: 1 1 0; min-width: 0; padding-inline: 4px; font-size: var(--type-xs); }
+}
+}

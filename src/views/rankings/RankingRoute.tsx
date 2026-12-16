@@ -12,11 +12,10 @@ import {
   seasonFromScope,
   usePublicArtifacts,
 } from '../../browser/rankings/usePublicArtifacts'
-import { LeagueDot } from '../../components/ui'
+import { LeagueDot } from '../../components/ui/league'
 import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { Alert } from '../../components/ui/alert'
 import { LoadingState } from '../../components/ui/loading'
-import { PROJECT_FEEDBACK_URL, PROJECT_REPOSITORY_URL } from '../../data/legal'
 import { tournamentIdFromFilter, type TournamentFilterValue } from '../../domains/rankings/evidence'
 import type { RegionStrength } from '../../domains/rankings/read'
 import { currentSeasonScope, createRankingBoard, emptyPlayerScope, resolvePlayerScope } from '../../domains/rankings/read'
@@ -29,7 +28,7 @@ import {
 import { cn } from '../../shared/utils'
 import { useCompareAddress } from '../../hooks/useCompareAddress'
 import { useHistoryDetail } from '../../hooks/useHistoryDetail'
-import { AppNavigation, ErrorScreen, LeagueFilter, ManifestRouteShell, ModeHeader, PlayerViews, ScopedSnapshotState, SkipLink, TeamSearch } from '../AppShell'
+import { ErrorScreen, LeagueFilter, ManifestRouteShell, ModeHeader, PlayerViews, RouteFrame, ScopedSnapshotState, TeamSearch } from '../AppShell'
 import { MODE_TITLES, PAGE_LAYOUTS, type Mode } from '../shellConfig'
 import {
   REGION_COMPARE_ROWS,
@@ -433,42 +432,42 @@ export function RankingRoute() {
     />
   )
 
-  const showBoard = snapshotReady && mode === 'rankings' && !comparePage
-  const disclaimer = (
-    <footer aria-label="Project disclaimer" className="flex flex-wrap gap-x-3 gap-y-1 border-t border-line pt-4 text-xs leading-[1.55] text-muted [&>a]:inline-flex [&>a]:min-h-6 [&>a]:min-w-6 [&>a]:items-center">
-      <a className="text-muted underline-offset-2 hover:text-text hover:underline" href={PROJECT_REPOSITORY_URL}>Source code</a>
-      <a className="text-muted underline-offset-2 hover:text-text hover:underline" href={PROJECT_FEEDBACK_URL}>Report feedback</a>
-      <a className="text-muted underline-offset-2 hover:text-text hover:underline" href="/legal">Legal notice</a>
-      <a className="text-muted underline-offset-2 hover:text-text hover:underline" href="/privacy">Privacy</a>
-      <a className="text-muted underline-offset-2 hover:text-text hover:underline" href="/licenses">Licenses</a>
-    </footer>
-  )
-
   return (
-    <div className="flex min-h-full flex-col">
-      <SkipLink onActivate={() => { mainRef.current?.focus(); mainRef.current?.scrollIntoView({ block: 'start' }) }} />
-      <AppNavigation
-        mode={mode}
-        scope={effectiveScope}
-        search={teamSearch}
-        onSearch={mode === 'matches' || mode === 'players' ? undefined : searchTeams}
-        searchRef={searchRef}
-        leagueCounts={mode === 'rankings' && !comparePage ? leagueCounts : undefined}
-        onIntent={prepareMode}
-      />
-
-      {/* Space is reserved for the fixed compare tray on the two views that have
-          one, and for the bottom tab bar on phones. */}
-      <main
-        id="main-content"
-        className={cn(
-          'app-main flex min-w-0 flex-col pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px+env(safe-area-inset-bottom))]',
-          hasCompareTray && 'pb-[calc(var(--tray-h)+24px)]',
-          hasCompareTray && compareEntities.length > 0 && 'max-sm:pb-[calc(var(--tabbar-h)+var(--tray-h)+24px+env(safe-area-inset-bottom))]',
-        )}
-        tabIndex={-1}
-        ref={mainRef}
-      >
+    // Space is reserved for the fixed compare tray on the two views that have
+    // one, and for the bottom tab bar on phones. The view below has its own
+    // error boundary, keyed by mode, so the scope bar and tray stay mounted.
+    <RouteFrame
+      mode={mode}
+      scope={effectiveScope}
+      nav={{
+        search: teamSearch,
+        onSearch: mode === 'matches' || mode === 'players' ? undefined : searchTeams,
+        searchRef,
+        leagueCounts: mode === 'rankings' && !comparePage ? leagueCounts : undefined,
+        onIntent: prepareMode,
+      }}
+      mainRef={mainRef}
+      boundary={false}
+      mainClassName={cn(
+        'flex min-w-0 flex-col pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px+env(safe-area-inset-bottom))]',
+        hasCompareTray && 'pb-[calc(var(--tray-h)+24px)]',
+        hasCompareTray && compareEntities.length > 0 && 'max-sm:pb-[calc(var(--tabbar-h)+var(--tray-h)+24px+env(safe-area-inset-bottom))]',
+      )}
+      after={regionDrawerOpen && snapshotReady ? (
+        <RegionCompareDrawer
+          open
+          title="Region comparison"
+          regions={regions}
+          onChange={compareRegions}
+          entities={activeRegionPicks}
+          columns={regionColumns}
+          rows={REGION_COMPARE_ROWS}
+          after={regionCompareAfter}
+          onClose={regionComparison.close}
+          onRemove={(id) => compareRegions(activeRegionPicks.filter((region) => regionKey(region) !== id))}
+        />
+      ) : null}
+    >
         {!comparePage && mode !== 'rankings' ? <ModeHeader mode={mode}>{mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={effectiveScope} /> : null}</ModeHeader> : null}
         {!comparePage && mode !== 'rankings' && (mode === 'matches' || mode === 'players' || mode === 'regions' ? <>
           <button type="button" className="mx-[var(--page-x)] my-1 flex min-h-9 items-center gap-2 text-sm text-muted lg:hidden"
@@ -554,7 +553,6 @@ export function RankingRoute() {
               ) : mode === 'rankings' ? (
                 <>
                   <TeamsView
-                    disclaimer={disclaimer}
                     periodControls={scopeBar}
                     periodLabel={checkpoint ? checkpointName(checkpoint) : effectiveScope === 'all' ? 'All seasons' : undefined}
                     searchControl={<TeamSearch search={teamSearch} searchRef={searchRef} onSearch={searchTeams} onClose={() => searchTeams('')} />}
@@ -605,24 +603,7 @@ export function RankingRoute() {
             </Suspense>
           </RouteErrorBoundary>
         )}
-        {!showBoard && <div className="mx-[var(--page-x)] mt-7">{disclaimer}</div>}
-      </main>
-
-      {regionDrawerOpen && snapshotReady ? (
-        <RegionCompareDrawer
-          open
-          title="Region comparison"
-          regions={regions}
-          onChange={compareRegions}
-          entities={activeRegionPicks}
-          columns={regionColumns}
-          rows={REGION_COMPARE_ROWS}
-          after={regionCompareAfter}
-          onClose={regionComparison.close}
-          onRemove={(id) => compareRegions(activeRegionPicks.filter((region) => regionKey(region) !== id))}
-        />
-      ) : null}
-    </div>
+    </RouteFrame>
   )
 }
 

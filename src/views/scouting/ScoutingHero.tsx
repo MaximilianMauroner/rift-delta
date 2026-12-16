@@ -34,7 +34,7 @@ export function ScoutingHero({ player, roles, through, measures }: { player: Pla
     <div className="sc-hero-top">
       <TeamMark team={player.team} className="sc-hero-mark" />
       <div className="sc-hero-id">
-        <h1 id="sc-player-name">{player.name}</h1>
+        <h1 id="sc-player-name" className="page-title">{player.name}</h1>
         <p className="sc-chips"><Badge>{player.role}</Badge><TeamLink team={player.team}>{player.team}</TeamLink></p>
       </div>
       <details className="sc-reading"><summary>Recent form</summary>{readingSentence(player, roles)}</details>

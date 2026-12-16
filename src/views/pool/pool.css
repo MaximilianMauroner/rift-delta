@@ -503,19 +503,6 @@
 .pool-saved li > button:first-child:hover { color: var(--curve); }
 .pool-saved small { margin-left: 8px; color: var(--muted); }
 
-.pool-queues {
-  display: flex;
-  padding: 4px;
-  background: var(--ground);
-  border-radius: var(--r-md);
-}
-.pool-queues button { flex: 1; padding-inline: 12px; min-height: 1.875rem; border-radius: var(--r-md); }
-.pool-queues button:hover { color: var(--text); }
-.pool-queues button[aria-pressed=true] { color: var(--text); background: var(--active); }
-@media (max-width: 39.9375em) {
-  .pool-queues button { min-height: 2.75rem; }
-}
-
 .pool-switch summary:not([hidden]), .pool-filters, .pool-window, .pool-jumps {
   display: flex;
   align-items: center;
@@ -525,9 +512,6 @@
 }
 .pool-switch summary strong, .pool-evidence-title { font-size: var(--type-lg); font-weight: 700; }
 .pool-switch summary small, .pool-matches small { display: block; color: var(--muted); font-weight: 600; font-size: var(--type-caption); }
-.pool-filters .pool-queues { padding: 4px; background: var(--rail); border-radius: var(--r-lg); }
-.pool-filters .pool-queues button { min-height: var(--control-h); font-size: var(--type-xs); font-weight: 600; border-radius: var(--r-md); }
-.pool-queues button:disabled { color: var(--muted); opacity: .55; cursor: not-allowed; }
 .pool-window { justify-content: flex-start; font-size: var(--type-xs); color: var(--muted); }
 .pool-window strong { color: var(--text); }
 .pool-history-columns { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 24px; }
@@ -556,7 +540,6 @@
   .pool-history-columns { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 39.9375em) {
-  .pool-filters .pool-queues { width: 100%; }
   .pool-matches li { gap: 8px; }
   .pool-switch summary strong { font-size: var(--type-base); }
 }
