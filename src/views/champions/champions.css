@@ -639,7 +639,8 @@
 @container tiers (max-width: 47.5rem) {
   .ch-tier[data-expanded=false] .ch-col-role { display: none; }
   .ch-tier[data-expanded=false] .ch-mobile-role { display: block; }
-  .ch-tier[data-expanded=false] tr:not(.ch-row-empty) { grid-template-columns: minmax(0,1fr) 2.25rem repeat(3, 15%); column-gap: 4px; padding-inline: 8px; }
+  /* The lead column widens for its value and label at large text sizes. */
+  .ch-tier[data-expanded=false] tr:not(.ch-row-empty) { grid-template-columns: minmax(0,1fr) 2.25rem minmax(15%, max-content) repeat(2, 15%); column-gap: 4px; padding-inline: 8px; }
   .ch-tier[data-expanded=false] td.ch-col-bar { grid-row: 2; }
   .ch-tier[data-expanded=false] .ch-rate-label { display: none; }
   .ch-tier[data-expanded=false] .ch-sort-btn { font-size: var(--type-caption); gap: 2px; }

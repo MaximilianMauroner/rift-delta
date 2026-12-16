@@ -19,6 +19,9 @@
 
 /* The role switch is the shared Segmented row; the game count rides along, quieter. */
 .setup-roles { flex: 0 1 auto; }
+/* Filled on phones, but a tab never narrows below its label: at large text
+   sizes the row scrolls sideways instead of overlapping. */
+.setup-roles > .segmented-item { min-width: max-content; }
 .setup-roles small { color: var(--muted); font-size: var(--type-caption); font-weight: 400; }
 .setup-roles [aria-pressed=true] small { color: inherit; }
 .setup { padding-bottom: 12px; }
