@@ -219,3 +219,6 @@
   .r8-player-table:has(.player-col-score) .player-col-games { display: none; }
   .r8-player-table:has(.player-col-score) .r8-player-games { display: inline; }
 }
+
+/* Numbers line up on the right: the role score (its bar keeps the full width) and the team record. */
+.r8-player-table :is(th, td):is(.player-col-score, .player-col-team) { text-align: right; }
