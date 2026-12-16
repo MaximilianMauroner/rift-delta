@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { requestClientIp, requiresSession, sessionTokenFromCookie, trustedProxyHops } from '../scripts/railway-request-guards.mjs'
 
-test('draft grading, Coach and champion setup require a session; public inference status does not', () => {
-  for (const path of ['/api/pro/draft/grade', '/api/coach/draft/recommend', '/api/coach/review/match', '/api/champion-setup/regions.json']) {
+test('draft grading, Coach, pool lookup and champion setup require a session; public inference status does not', () => {
+  for (const path of ['/api/pro/draft/grade', '/api/coach/draft/recommend', '/api/coach/review/match', '/api/champion-setup/regions.json', '/api/pool/lookup']) {
     assert.equal(requiresSession(path), true, path)
   }
   for (const path of ['/api/models/health', '/api/models/capabilities', '/api/models/ready', '/api/live', '/data/ranking-summary.json']) {

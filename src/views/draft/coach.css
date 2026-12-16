@@ -19,6 +19,54 @@
 .coach th, .coach td { padding: 9px 10px; border-bottom: 1px solid var(--line); }
 .coach thead th { color: var(--muted); font-size: var(--type-xs); font-weight: 500; }
 .coach .coach-block { background: var(--ground); padding: 16px; }
+.draft-account {
+  display: grid;
+  gap: 8px;
+}
+.draft-account-summary,
+.draft-account-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+.draft-account-summary {
+  align-items: center;
+}
+.draft-account-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.draft-account-id {
+  flex: 1 1 16rem;
+}
+.draft-account-region {
+  flex: 0 1 8rem;
+}
+.draft-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.draft-account-status {
+  display: grid;
+  gap: 4px;
+}
+.draft-account-status progress {
+  width: 100%;
+  height: 6px;
+}
+.draft-account-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--danger, var(--focus));
+}
 .coach-pair, .draft-layout, .coach-triple { display: grid; gap: 14px; align-items: start; grid-template-columns: minmax(0, 1fr); }
 .coach .coach-value { font-size: var(--type-xl); font-weight: 720; letter-spacing: -.025em; }
 .draft-slot {

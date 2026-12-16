@@ -5,6 +5,7 @@ export function requiresSession(pathname) {
   return pathname.startsWith('/api/champion-setup/')
     || pathname.startsWith('/api/coach/')
     || pathname === '/api/pro/draft/grade'
+    || pathname === '/api/pool/lookup'
 }
 
 export function sessionTokenFromCookie(cookieHeader, cookieName) {

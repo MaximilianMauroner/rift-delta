@@ -289,6 +289,59 @@ def test_ranking_shrinks_sparse_picks_and_requires_role_support():
     assert "sparse role sample" not in tiny_outlier["reason"]
 
 
+def test_best_pool_pick_personalizes_by_experience_wins_and_recency():
+    kits = np.zeros((32, 8), np.float32)
+    model = Value(kits, interactions=False)
+    ids = list(range(1, 31))
+    bot = ROLES.index("BOTTOM")
+    counts = np.zeros((len(ids), 5), int)
+    for r in range(5):
+        if r != bot:
+            counts[12:, r] = 1000
+    counts[0, bot] = 4000  # champ 1 (strongest population pick)
+    counts[1, bot] = 3000  # champ 2
+    counts[2, bot] = 3000  # champ 3 (slightly weaker population pick, but player's 40g 65% WR main)
+    with torch.no_grad():
+        model.table.zero_()
+        model.table[1, bot] = 0.15
+        model.table[2, bot] = 0.0
+        model.table[3, bot] = -0.05
+    model.policy = {
+        "ids": ids,
+        "counts": counts.tolist(),
+        "replies": np.zeros((len(ids), len(ids)), int).tolist(),
+    }
+    model.eval()
+    req = {
+        "userSide": "blue",
+        "userRole": "BOTTOM",
+        "userPickSlot": 1,
+        "blue": [{} for _ in range(5)],
+        "red": [{} for _ in range(5)],
+        "pool": [
+            {"championId": 1, "games": 2, "wins": 0, "daysSincePlayed": 90},
+            {"championId": 3, "games": 40, "wins": 26, "daysSincePlayed": 1},
+        ],
+    }
+    result = recommend(model, req, samples=8)
+    assert result["bestOverallPick"] == 1
+    assert result["bestPoolPick"] == 3
+    assert result["sparseHistory"] is False
+
+    # When opponent-adjusted mastery favors champ 2 over champ 3, mastery takes precedence.
+    with_mastery = dict(
+        req,
+        pool=[
+            {"championId": 2, "games": 25, "wins": 12, "daysSincePlayed": 2},
+            {"championId": 3, "games": 25, "wins": 15, "daysSincePlayed": 2},
+        ],
+        mastery={2: 0.62, 3: 0.44},
+    )
+    adjusted = recommend(model, with_mastery, samples=8)
+    assert adjusted["bestOverallPick"] == 1
+    assert adjusted["bestPoolPick"] == 2
+
+
 @pytest.fixture(scope="module")
 def ratings(smoke):
     rows, _, _ = smoke

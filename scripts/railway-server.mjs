@@ -4,7 +4,9 @@ import { SESSION_COOKIE, verifySessionToken } from './dps/auth/session.ts'
 import { createReadStream } from 'node:fs'
 import { access, readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
 import { normalize, resolve, sep } from 'node:path'
+import { createPoolLookupHandler, POOL_LOOKUP_PATH } from './pool/http.ts'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip, createGzip } from 'node:zlib'
@@ -75,6 +77,10 @@ if (modelSupervisor.artifactManager.bucketEnabled) {
   }, modelSyncIntervalMs)
   modelSyncTimer.unref?.()
 }
+const handlePoolLookup = createPoolLookupHandler({
+  apiKey: process.env.RIOT_API_KEY || undefined,
+  cacheDir: process.env.POOL_CACHE_DIR ? resolve(process.env.POOL_CACHE_DIR) : resolve(tmpdir(), 'rift-delta-pool-cache'),
+})
 let crawlerSnapshotCache
 
 const server = createServer(async (request, response) => {
@@ -93,6 +99,10 @@ const server = createServer(async (request, response) => {
         sendJson(response, 401, { ok: false, error: { code: 'unauthorized', message: 'Coach sign-in required.' } })
         return
       }
+    }
+    if (url.pathname === POOL_LOOKUP_PATH) {
+      await handlePoolLookup(request, response)
+      return
     }
     if (/^\/api\/(models|coach|pro)\//.test(url.pathname)) {
       await proxyInference(request, response, url)
