@@ -24,6 +24,7 @@ import { RankStrips } from './RankStrips'
 import { PoolStrip, ScoutingHero } from './ScoutingHero'
 import { fullDate, gameCount, roleWord } from './presentation'
 import './scouting.css'
+import { plainError } from '../../shared/errors'
 
 export function PlayerScouting({ id, role }: { id: string; role: Role }) {
   const { state, retry } = useScoutingIndex()
@@ -147,7 +148,7 @@ export function ScoutingRoute() {
           : state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading scouting reports" />
           : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-4"><Panel><DataState icon={<Users size={26} aria-hidden="true" />} title="Scouting reports are not published">Scouting reports are not available yet. Use Players to see the available data.</DataState></Panel></section>
           : state.status === 'error' ? <section className="px-[var(--page-x)] pt-4"><Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Scouting reports could not be loaded"
-            action={<Button onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
+            action={<Button onClick={retry}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
             : <Report index={state.data} query={query} />}
       </RouteErrorBoundary>
       <LegalFooter />

@@ -1,5 +1,7 @@
 import { AlertTriangle, ChartSpline, Globe, Headphones, PanelLeftClose, PanelLeftOpen, Radar, RefreshCw, ScanSearch, Search, Trophy, X } from 'lucide-react'
 import { type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { MatchTabs } from './matches/MatchTabs'
+import { plainError } from '../shared/errors'
 import { currentAddress, currentQuery, routeHref, routes, scopedHref, subscribeToAddress, writeAddress } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
 import { compatibleMatchEvents } from '../domains/rankings/read'
@@ -45,13 +47,16 @@ export function ManifestRouteShell({
       <SkipLink />
       <AppNavigation mode={mode} scope={scope} />
       <main id="main-content" className="app-main flex min-w-0 flex-col" tabIndex={-1}>
-        {mode !== 'scaling' && <ModeHeader mode={mode} />}
+        {/* The same title line as the loaded page, so it does not shift when data arrives. */}
+        {mode !== 'scaling' && <ModeHeader mode={mode}>
+          {mode === 'matches' ? <MatchTabs scope={scope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={scope} /> : null}
+        </ModeHeader>}
         {error ? (
           <section className="px-[var(--page-x)] pt-6">
             <Card role="alert">
               <DataState
                 icon={<AlertTriangle size={26} aria-hidden="true" />}
-                title="Rankings could not be loaded"
+                title={`${MODE_TITLES[mode].title} could not be loaded`}
                 action={
                   <Button type="button" variant="default" onClick={() => window.location.reload()}>
                     <RefreshCw size={15} aria-hidden="true" />
@@ -59,7 +64,7 @@ export function ManifestRouteShell({
                   </Button>
                 }
               >
-                {error}
+                {plainError(error)}
               </DataState>
             </Card>
           </section>
@@ -349,7 +354,7 @@ export function ScopedSnapshotState({ state, scope, layout }: { state: Exclude<P
     <section className="flex min-w-0 flex-col px-[var(--page-x)] pt-6">
       <Card>
         <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title={`Snapshot unavailable for ${scope}`}>
-          {state.message}
+          {plainError(state.message)}
         </DataState>
       </Card>
     </section>

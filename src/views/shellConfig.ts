@@ -28,7 +28,7 @@ export function sectionOf(mode: Mode | 'login'): Section {
 }
 
 /** The skeleton each view shows while its data loads. */
-export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'board', players: 'board', profiles: 'board', scouting: 'board', methodology: 'board', scaling: 'scaling', champions: 'board', draft: 'board', review: 'board', profile: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
+export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'ranking', players: 'board', profiles: 'board', scouting: 'board', methodology: 'board', scaling: 'scaling', champions: 'board', draft: 'board', review: 'board', profile: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
 
 export const MODE_TITLES: Record<Mode, { title: string }> = {
   methodology: {

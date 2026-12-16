@@ -21,6 +21,7 @@ import { TeamReportCard } from './TeamReportCard'
 import { PlayerEvidence } from './PlayerEvidence'
 import { EventOverview } from './EventOverview'
 import { TeamFieldPosition, TeamGameSwings } from './TeamFieldPosition'
+import { plainError } from '../../../shared/errors'
 
 export function PostmortemView({ onEditionChange }: { onEditionChange: (edition: string | undefined) => void }) {
   const { state, retry } = useTournamentReports()
@@ -48,7 +49,7 @@ export function PostmortemView({ onEditionChange }: { onEditionChange: (edition:
         </Alert>
       ) : state.status === 'error' ? (
         <Alert data-first-answer="tournament-reports" variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">
-          Report catalog could not be loaded. {state.message}{' '}
+          Report catalog could not be loaded. {plainError(state.message)}{' '}
           <Button variant="outline" onClick={retry}>
             Retry catalog
           </Button>
@@ -127,7 +128,7 @@ function ReportCatalog({
         </Alert>
       ) : state.status === 'error' ? (
         <Alert data-first-answer="tournament-reports" variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">
-          This report could not be loaded. {state.message}{' '}
+          This report could not be loaded. {plainError(state.message)}{' '}
           <Button variant="outline" onClick={retry}>
             Retry report
           </Button>

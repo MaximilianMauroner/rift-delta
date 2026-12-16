@@ -20,6 +20,7 @@ import { compatibleMatchEvents, matchEventFilterLabels } from '../../domains/ran
 import { groupedMatchEvents, leagueDisplayName } from '../../domains/rankings/read'
 import { SeriesList, type MatchSeries } from './SeriesLedger'
 import './matches.css'
+import { plainError } from '../../shared/errors'
 
 const PAGE_SIZES = [25, 50] as const
 type ViewState = {
@@ -161,7 +162,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, searchRef, ar
             title="Match ledger unavailable"
             action={<Button type="button" variant="outline" onClick={() => onRequestPages([1])}>Retry</Button>}
           >
-            {state.message}
+            {plainError(state.message)}
           </DataState>
         </Card>
       </PageShell>
@@ -225,7 +226,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, searchRef, ar
             {pageLoading ? <LoadingState presentation="rows" className="m-4" label="Loading matches" /> : null}
             {pageFailure?.status === 'error' || pageFailure?.status === 'missing' ? (
               <Alert className="m-4 w-auto">
-                {pageFailure.message}
+                {plainError(pageFailure.message)}
                 {pageFailure.status === 'error' ? <Button type="button" variant="outline" className="mt-2 w-fit" onClick={() => onRequestPages(neededPages)}>Retry</Button> : null}
               </Alert>
             ) : null}

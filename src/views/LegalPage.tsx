@@ -18,10 +18,10 @@ export function LegalPage({ page }: { page: LegalPageName }) {
 
   return (
     <main className="min-h-screen bg-ground px-[var(--page-x)] py-8 text-text">
-      <div className="mx-auto grid w-full max-w-[900px] gap-6">
+      <div className="mx-auto grid w-full max-w-[46rem] gap-6">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
           <div>
-            <a className="text-base font-bold no-underline" href="/">rift-delta</a>
+            <a className="inline-flex min-h-6 items-center gap-1 text-sm font-semibold text-muted no-underline hover:text-text" href="/"><span aria-hidden="true">←</span> Back to Rift Delta</a>
             <h1 className="page-title mt-2 text-text">{title}</h1>
             <p className="mt-1 text-sm text-muted">Last updated: {UPDATED_AT}</p>
           </div>

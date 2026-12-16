@@ -25,6 +25,7 @@ import { ObservedScaling } from './ObservedScaling'
 import './scaling.css'
 import './workspace.css'
 import './strength.css'
+import { plainError } from '../../shared/errors'
 
 const defaultDataset = { datasetId: 'euw1-16.23', platform: 'EUW1', patch: '16.23' }
 const views = ['Champions', 'Gold', 'Objectives'] as const
@@ -104,7 +105,7 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
             ) : state.status === 'error' ? (
               <section className="scaling-page"><Panel>
                 <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Game-state data could not be loaded" action={<Button variant="outline" onClick={retry}><RefreshCw aria-hidden="true" />Try again</Button>}>
-                  {state.message}
+                  {plainError(state.message)}
                 </DataState>
               </Panel></section>
             ) : (
