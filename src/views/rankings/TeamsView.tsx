@@ -715,9 +715,9 @@ export function TeamsView({
                   </Table>
                 </PanelBody>
               ) : metric !== 'rank' && insights.length > 0 ? (
-                <PanelBody className="grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-2.5 pt-1 pb-4">
+                <PanelBody className="grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-3 pt-1 pb-4">
                   {insights.map(({ team, color, insight }) => (
-                    <article className="grid gap-2 rounded-md border border-line bg-raised px-3.5 py-3" key={teamKey(team)}>
+                    <article className="grid gap-2 rounded-md border border-line bg-raised px-4 py-3" key={teamKey(team)}>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="size-2.5 shrink-0 rounded-md" style={{ background: color }} aria-hidden="true" />
                         <b className="mr-auto text-sm font-semibold text-text">{team.code ?? team.team}</b>

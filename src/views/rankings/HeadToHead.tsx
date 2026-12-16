@@ -100,7 +100,7 @@ export function PowerScale({ teams }: { teams: readonly RankingSummaryStanding[]
   const colors = compareSeriesColors(teams.map((team) => team.league))
 
   return (
-    <section className="power-scale grid gap-2.5 rounded-[10px] border border-line bg-surface px-4 py-3.5" aria-label="On one Power scale">
+    <section className="power-scale grid gap-3 rounded-md border border-line bg-surface px-4 py-4" aria-label="On one Power scale">
       <h2 className="text-sm font-semibold text-text">On one Power scale</h2>
       <ul className="grid gap-2">
         {lanes.map(({ team, low, high }, index) => (

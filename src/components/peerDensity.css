@@ -1,4 +1,4 @@
-.peer-density { position: relative; display: block; width: 100%; height: 20px; color: var(--curve); pointer-events: none; }
+.peer-density { position: relative; display: block; width: 100%; height: 1.25rem; color: var(--curve); pointer-events: none; }
 .peer-density svg { display: block; width: 100%; height: 100%; overflow: visible; }
 .peer-density i {
   position: absolute;

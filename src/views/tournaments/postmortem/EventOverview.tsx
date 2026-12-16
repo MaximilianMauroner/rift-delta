@@ -89,7 +89,7 @@ export function EventOverview({
                       type="number"
                       dataKey="gold"
                       name="Average gold lead at 15"
-                      fontSize={12}
+                      fontSize="0.75rem"
                       tickLine={false}
                       tick={{ fill: 'var(--muted)' }}
                       tickFormatter={(value: number) => signedGold(value)}
@@ -97,7 +97,7 @@ export function EventOverview({
                         value: 'Average gold lead at 15',
                         position: 'insideBottom',
                         offset: -12,
-                        fontSize: 12,
+                        fontSize: '0.75rem',
                         fill: 'var(--muted)',
                       }}
                     />
@@ -107,7 +107,7 @@ export function EventOverview({
                       name="Win rate"
                       domain={[0, 100]}
                       width={40}
-                      fontSize={12}
+                      fontSize="0.75rem"
                       tickLine={false}
                       tick={{ fill: 'var(--muted)' }}
                       tickFormatter={(value: number) => `${value}%`}
@@ -142,7 +142,7 @@ export function EventOverview({
                       onClick={(point) => onSelectTeam((point as unknown as { id: string }).id)}
                     >
                       {points.map((point) => <Cell key={point.id} fill={leagueColor(teams.get(point.id)?.league ?? '')} />)}
-                      <LabelList dataKey="code" position="top" fontSize={12} fill="var(--text)" />
+                      <LabelList dataKey="code" position="top" fontSize="0.75rem" fill="var(--text)" />
                     </Scatter>
                   </ScatterChart>
                 </ResponsiveContainer>
@@ -213,7 +213,7 @@ export function EventOverview({
 
 function Tile({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
-    <li className="min-w-0 bg-surface px-3 py-2.5">
+    <li className="min-w-0 bg-surface px-3 py-3">
       <p className="text-xs text-muted">{label}</p>
       <p className="mt-0.5 text-lg font-bold tabular-nums sm:text-2xl">{value}</p>
       <p className="mt-0.5 text-xs text-muted">{detail}</p>

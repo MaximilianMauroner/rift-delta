@@ -13,15 +13,15 @@ const buttonVariants = cva(
         secondary: "bg-raised text-text hover:bg-line aria-expanded:bg-line",
         ghost: "text-muted hover:bg-raised hover:text-text aria-expanded:bg-raised aria-expanded:text-text",
         // The one selected treatment, shared by nav, scope rows and filter strips.
-        tab: "rounded-[10px] border-transparent font-semibold text-muted hover:bg-raised hover:text-text aria-pressed:bg-[var(--active)] aria-pressed:text-text aria-[current=page]:bg-[var(--active)] aria-[current=page]:text-text",
+        tab: "rounded-md border-transparent font-semibold text-muted hover:bg-raised hover:text-text aria-pressed:bg-[var(--active)] aria-pressed:text-text aria-[current=page]:bg-[var(--active)] aria-[current=page]:text-text",
         link: "text-text underline underline-offset-2",
       },
       size: {
         default:
-          "h-8 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+          "h-8 gap-1.5 px-3 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
         xs: "h-6 gap-1 rounded-md px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-7 gap-1 px-2.5 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-9 gap-1.5 px-2.5 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+        sm: "h-7 gap-1 px-3 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-9 gap-1.5 px-3 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
         // The shared height for every control that sits in a filter or scope
         // bar, so tabs, selects and inputs line up on one baseline.
         tab: "h-[var(--control-h)] gap-1.5 px-3 text-sm",

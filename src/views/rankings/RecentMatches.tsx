@@ -86,14 +86,14 @@ export function RecentMatches({
   }
 
   return (
-    <section className="mt-3.5 overflow-hidden rounded-md border border-line bg-[var(--detail-surface,var(--surface))]" aria-label="Recent form matches">
-      <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-2.5 border-b border-line px-3.5 py-2 text-xs font-semibold text-muted [&>span:last-child]:text-right max-sm:hidden" aria-hidden="true">
+    <section className="mt-4 overflow-hidden rounded-md border border-line bg-[var(--detail-surface,var(--surface))]" aria-label="Recent form matches">
+      <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-2 text-xs font-semibold text-muted [&>span:last-child]:text-right max-sm:hidden" aria-hidden="true">
         <span>Result</span>
         <span>Opponent</span>
         <span>Rating after / match impact</span>
       </div>
       {showSinceNewest ? (
-        <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-2.5 px-3.5 py-2.5 max-sm:grid-cols-[26px_minmax(0,1fr)_auto]">
+        <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 max-sm:grid-cols-[26px_minmax(0,1fr)_auto]">
           <span aria-hidden="true" />
           <span className="min-w-0 text-xs text-muted">
             <b className="font-semibold text-text">Since last match</b> · {formatDate(newestMatch.date)} to now
@@ -112,7 +112,7 @@ export function RecentMatches({
             const tierChip = matchTierChip(match)
             return (
               <div
-                className={cn('grid min-h-16 grid-cols-[44px_minmax(0,1fr)_auto] items-start gap-2.5 border-t border-dotted border-line px-3.5 py-3 first:border-t-0 max-sm:grid-cols-[26px_minmax(0,1fr)]', outcomeSignal?.tone === 'upset' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--text)_72%,transparent)]', outcomeSignal?.tone === 'miss' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--down)_72%,transparent)]')}
+                className={cn('grid min-h-16 grid-cols-[44px_minmax(0,1fr)_auto] items-start gap-3 border-t border-dotted border-line px-4 py-3 first:border-t-0 max-sm:grid-cols-[26px_minmax(0,1fr)]', outcomeSignal?.tone === 'upset' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--text)_72%,transparent)]', outcomeSignal?.tone === 'miss' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--down)_72%,transparent)]')}
                 key={`${match.date}-${match.event}-${match.opponent}-${index}`}
               >
                 <span className={cn('grid size-[22px] place-items-center rounded-full text-xs font-bold', match.result === 'W' ? 'bg-[var(--up-wash)] text-up' : match.result === 'L' ? 'bg-[var(--down-wash)] text-down' : 'bg-line text-muted')}>{match.result}</span>
@@ -157,14 +157,14 @@ export function RecentMatches({
       {historyPending ? (
         <MatchHistorySkeleton rowCount={Math.max(0, RECENT_MATCH_PAGE_SIZE - recentMatches.length)} compact={recentMatches.length > 0} />
       ) : recentMatches.length === 0 ? (
-        <p className="px-3.5 py-4 text-xs text-muted">
+        <p className="px-4 py-4 text-xs text-muted">
           {historyState.status === 'missing' || historyState.status === 'error'
             ? historyState.message
             : 'No matches in this scope.'}
         </p>
       ) : null}
       {(historyState.status === 'missing' || historyState.status === 'error') && recentMatches.length > 0 ? (
-        <p className="border-t border-line px-3.5 py-2.5 text-xs leading-[1.4] text-muted">{historyState.message}</p>
+        <p className="border-t border-line px-4 py-3 text-xs leading-[1.4] text-muted">{historyState.message}</p>
       ) : null}
       {totalMatches > RECENT_MATCH_PAGE_SIZE ? (
         <Pager
@@ -174,7 +174,7 @@ export function RecentMatches({
           pageCount={totalPages}
           onPage={updatePage}
           rangeLabel={resultSummary}
-          className="border-t border-line bg-[color-mix(in_srgb,var(--detail-surface-2,var(--raised))_64%,transparent)] px-3.5 py-2.5"
+          className="border-t border-line bg-[color-mix(in_srgb,var(--detail-surface-2,var(--raised))_64%,transparent)] px-4 py-3"
         />
       ) : null}
     </section>

@@ -14,7 +14,7 @@ export function DataSourcesDisclosure({ model, data }: { model?: Pick<ModelInfo,
       <summary>
         <span className="text-base font-semibold">Data and sources</span>
       </summary>
-      <div className="mx-3 mt-3.5 grid grid-cols-2 gap-px bg-line last:mb-3 [&>span]:grid [&>span]:min-w-0 [&>span]:gap-1 [&>span]:bg-ground [&>span]:px-3 [&>span]:py-2.5 [&_b]:wrap-anywhere [&_b]:text-sm [&_b]:text-text [&_b]:tabular-nums [&_small]:text-xs [&_small]:text-muted">
+      <div className="mx-3 mt-4 grid grid-cols-2 gap-px bg-line last:mb-3 [&>span]:grid [&>span]:min-w-0 [&>span]:gap-1 [&>span]:bg-ground [&>span]:px-3 [&>span]:py-3 [&_b]:wrap-anywhere [&_b]:text-sm [&_b]:text-text [&_b]:tabular-nums [&_small]:text-xs [&_small]:text-muted">
         <span>
           <small>Model</small>
           <b title={`Model ${formatModelVersion(model?.version)}${model?.configHash ? ` · config ${model.configHash}` : ''}`}>{formatModelVersion(model?.version)}</b>

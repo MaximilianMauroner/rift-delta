@@ -79,7 +79,7 @@ const DIRECT_LABEL_MIN_GAP_PX = 24
 const CHART_VERTICAL_CHROME_PX = 92
 /** Lines take their colours from the series, and the tooltip takes names from its payload. */
 const CHART_CONFIG: ChartConfig = {}
-const AXIS_TICK_STYLE = { fill: 'var(--muted)', fontSize: 12 }
+const AXIS_TICK_STYLE = { fill: 'var(--muted)', fontSize: '0.75rem' }
 
 export function LineChart({
   series,
@@ -219,7 +219,7 @@ export function LineChart({
                     const target = directLabels.get(entry.id)
                     if (!target || props.index !== target.index || typeof props.x !== 'number') return <g />
                     return (
-                      <text x={props.x + 7} y={target.y(Number(props.y))} dy="0.32em" fill="var(--text)" fontSize={12} fontWeight={700}>
+                      <text x={props.x + 7} y={target.y(Number(props.y))} dy="0.32em" fill="var(--text)" fontSize="0.75rem" fontWeight={700}>
                         {entry.label}
                       </text>
                     )
@@ -254,7 +254,7 @@ function ChartFrame({ children, series, data, details, yFormat, interactiveLegen
   const selected = activeRow(series, t)
   return (
     <div className="chart-shell">
-      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 px-4 pt-3" role={interactiveLegend ? 'group' : undefined} aria-label={interactiveLegend ? 'Highlight a team' : undefined}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-3" role={interactiveLegend ? 'group' : undefined} aria-label={interactiveLegend ? 'Highlight a team' : undefined}>
         {interactiveLegend && <Button variant="ghost" size="tab" aria-pressed={!focusedId} onClick={() => onFocusSeries()}>All teams</Button>}
         {series.map(entry => {
           const point = selected.points.find(item => item.series === entry)?.point
@@ -296,7 +296,7 @@ function EventLabels({ events }: { events: ChartEvent[] }) {
   return (
     <g aria-hidden="true">
       {placeEventLabels(events, scale, plot).map(({ key, x, label }) => (
-        <text key={key} x={x} y={plot.y - 20} textAnchor="middle" fill="var(--muted)" fontSize={12} fontWeight={600}>{label}</text>
+        <text key={key} x={x} y={plot.y - 20} textAnchor="middle" fill="var(--muted)" fontSize="0.75rem" fontWeight={600}>{label}</text>
       ))}
     </g>
   )

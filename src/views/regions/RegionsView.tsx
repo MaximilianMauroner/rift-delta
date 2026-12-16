@@ -417,7 +417,7 @@ function RegionDossier({
         <section className="flex flex-wrap items-start justify-between gap-4 p-1" aria-label={`${region.region} summary`}>
           <div>
             <h2 ref={headingRef} tabIndex={-1} className="region-dossier-heading text-xl leading-tight font-semibold text-text">{region.region}</h2>
-            <p className="mt-2 flex max-w-[72ch] flex-wrap gap-x-2.5 gap-y-1 text-sm text-muted [&>span]:inline-flex [&>span]:min-w-0 [&>span]:items-center [&>span:not(:last-child)::after]:ml-2.5 [&>span:not(:last-child)::after]:text-muted [&>span:not(:last-child)::after]:content-['·']">
+            <p className="mt-2 flex max-w-[72ch] flex-wrap gap-x-3 gap-y-1 text-sm text-muted [&>span]:inline-flex [&>span]:min-w-0 [&>span]:items-center [&>span:not(:last-child)::after]:ml-3 [&>span:not(:last-child)::after]:text-muted [&>span:not(:last-child)::after]:content-['·']">
               <span>Rank {region.rank}</span>
               <span>{region.flagshipLeague ?? 'Multiple flagship leagues'}</span>
               <span>{formatTier(region.tier)}</span>
@@ -431,7 +431,7 @@ function RegionDossier({
         </section>
 
         {regions.length > 1 ? (
-          <label className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm font-medium">
+          <label className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm font-semibold">
             Compare with
             <Select
               aria-label={`Compare ${region.region} with`}
@@ -653,7 +653,7 @@ function RegionMatchRow({
     : undefined
 
   return (
-    <article className="grid gap-3 border-t border-line px-4 py-3.5 first:border-t-0 max-sm:px-3">
+    <article className="grid gap-3 border-t border-line px-4 py-4 first:border-t-0 max-sm:px-3">
       <div className="text-sm text-muted">
         <span className="block">{formatDate(summary.datetimeUtc ?? summary.date)}</span>
         <span className="mt-1 block">Bo{summary.bestOf} · {match.games.length} {match.games.length === 1 ? 'game' : 'games'}</span>
@@ -677,7 +677,7 @@ function RegionMatchRow({
           {impactParts.length > 0 ? `Team Power ${impactParts.join(' · ')}` : '—'}
         </p>
       </div>
-      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-t border-line pt-2.5">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-t border-line pt-3">
         <ArrowRight className="size-4 text-muted" aria-hidden="true" />
         <div>
           <span className="block text-xs text-muted">Series</span>
@@ -748,7 +748,7 @@ function flagshipTeamsForRegion(region: RegionStrength, standings: RegionStandin
 
 function DetailStat({ label, value, description }: { label: string; value: string; description?: string }) {
   return (
-    <div className="grid min-w-0 gap-1 px-4 py-3.5">
+    <div className="grid min-w-0 gap-1 px-4 py-4">
       <span className="text-sm font-semibold text-muted">{label}</span>
       <strong className="text-base text-text tabular-nums [overflow-wrap:anywhere]">{value}</strong>
       {description ? <p className="text-sm leading-relaxed text-muted">{description}</p> : null}

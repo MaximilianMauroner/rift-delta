@@ -105,18 +105,18 @@ export function PlayerEvidence({
               >
                 <XAxis
                   dataKey="game"
-                  fontSize={12}
+                  fontSize="0.75rem"
                   tickLine={false}
                   tick={{ fill: 'var(--muted)' }}
                   label={{
                     value: 'Game',
                     position: 'insideBottom',
                     offset: -5,
-                    fontSize: 12,
+                    fontSize: '0.75rem',
                     fill: 'var(--muted)',
                   }}
                 />
-                <YAxis width={48} fontSize={12} tickLine={false} tick={{ fill: 'var(--muted)' }} />
+                <YAxis width={48} fontSize="0.75rem" tickLine={false} tick={{ fill: 'var(--muted)' }} />
                 <ReferenceLine y={0} stroke="var(--line)" />
                 <Tooltip
                   labelFormatter={(value) => `Game ${value}`}
@@ -124,7 +124,7 @@ export function PlayerEvidence({
                   contentStyle={{
                     background: 'var(--raised)',
                     borderColor: 'var(--line)',
-                    fontSize: 12,
+                    fontSize: '0.75rem',
                   }}
                 />
                 <Line

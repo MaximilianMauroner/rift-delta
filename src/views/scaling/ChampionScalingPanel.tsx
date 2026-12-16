@@ -204,8 +204,8 @@ function ChampionCurves({ entry, scaling, label }: { entry: ChampionScalingEntry
           <ResponsiveContainer width="100%" height="100%" minWidth={0}>
             <LineChart data={data} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
               <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} vertical={false} />
-              <XAxis dataKey="minute" type="number" domain={minutes} ticks={minuteTicks(minutes)} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12 }} />
-              <YAxis domain={[0, 1]} ticks={[0, 0.5, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={44} tick={{ fill: 'var(--muted)', fontSize: 12 }} />
+              <XAxis dataKey="minute" type="number" domain={minutes} ticks={minuteTicks(minutes)} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} />
+              <YAxis domain={[0, 1]} ticks={[0, 0.5, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={44} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} />
               <Tooltip cursor={{ stroke: 'var(--muted)', strokeOpacity: 0.5 }} content={({ payload }) => {
                 const point = payload?.[0]?.payload as (typeof data)[number] | undefined
                 return point ? <ChartTooltip title={`Minute ${point.minute}`} rows={[

@@ -201,7 +201,7 @@ function SeriesCard({ series, expanded, onToggle, publication }: { series: Match
         </div>
       </details>
       {expanded ? (
-        <div className="border-t border-line bg-[color-mix(in_srgb,var(--raised)_62%,transparent)] px-3.5 py-1">
+        <div className="border-t border-line bg-[color-mix(in_srgb,var(--raised)_62%,transparent)] px-4 py-1">
           {series.games.map((game) => {
             const gameWinner: SeriesSide = game.winnerId === game.teamA.id ? 'A' : 'B'
             return (

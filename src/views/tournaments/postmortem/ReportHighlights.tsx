@@ -54,7 +54,7 @@ export function ReportHighlights({ report }: { report: TournamentReport }) {
           const format = FORMATS[highlight.unit]
           const { label, date, phase } = describe(highlight.subject, report)
           return (
-            <li key={highlight.measure} className="grid min-w-0 content-start gap-0.5 border-l-2 border-line bg-surface px-3 py-2.5">
+            <li key={highlight.measure} className="grid min-w-0 content-start gap-0.5 border-l-2 border-line bg-surface px-3 py-3">
               <span className="text-xs text-muted">{highlight.title}</span>
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
                 <span className="text-lg leading-tight font-bold text-text tabular-nums sm:text-2xl">

@@ -18,11 +18,11 @@ html[data-sheet] .workspace-thumb {
   position: absolute;
   inset: 4px auto 4px 4px;
   width: calc(50% - 5px);
-  border-radius: 24px;
+  border-radius: var(--r-xl);
   background: var(--curve);
 }
 html[data-sheet] .site-rail[data-section=soloq] .workspace-thumb { left: calc(50% + 1px); }
-@media (min-width: 640px) {
+@media (min-width: 40em) {
   html[data-sheet] .site-rail[data-collapsed=true] .workspace-thumb {
     inset: 4px 4px auto;
     width: auto;

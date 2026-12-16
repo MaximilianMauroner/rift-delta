@@ -226,7 +226,7 @@ function FieldTrack({
       ) : null}
       {current ? (
         <span
-          className="pointer-events-none absolute bottom-full z-20 mb-1 grid w-max max-w-56 -translate-x-1/2 gap-0.5 rounded-md border border-line bg-raised px-2.5 py-1.5 text-xs text-text shadow-[var(--overlay-shadow)]"
+          className="pointer-events-none absolute bottom-full z-20 mb-1 grid w-max max-w-56 -translate-x-1/2 gap-0.5 rounded-md border border-line bg-raised px-3 py-1.5 text-xs text-text shadow-[var(--overlay-shadow)]"
           style={{ left: `clamp(5rem, ${at(current.value)}%, calc(100% - 5rem))` }}
           aria-hidden="true"
         >
