@@ -9,6 +9,9 @@ from ..contracts.soloq_schema import ROLES
 
 ORDER = ("blue", "red", "red", "blue", "blue", "red", "red", "blue", "blue", "red")
 PERMS = np.array(list(permutations(range(5))))
+SHRINKAGE_GAMES = 500.0
+MIN_ROLE_GAMES = 50
+MIN_ROLE_SHARE_DENOM = 200  # 0.5% of observed games in the role
 
 
 def policy_counts(games):
@@ -225,7 +228,10 @@ def recommend(model, request, samples=32, seed=18):
             delta = float(100 * (expected(*rollout(changed)) - expected(values, valid, at_pick)))
             if swap is None or delta > swap["deltaPp"]:
                 swap = {"slot": j + 1, "deltaPp": delta, "recommended": delta > 0, "isSimulatedOrder": True}
+    role_total = int(prior.counts[:, role].sum())
+    min_games = max(MIN_ROLE_GAMES, role_total // MIN_ROLE_SHARE_DENOM)
     ranking = []
+    sim_counts = []
     for k, c in enumerate(candidates):
         v = values[valid[:, k], k]
         if locked or not len(v):
@@ -254,7 +260,31 @@ def recommend(model, request, samples=32, seed=18):
                 "confidence": "Low",
             }
         )
-    ranking.sort(key=lambda r: -r["score"])
+        sim_counts.append(len(v))
+    if ranking:
+        total_games = sum(row["games"] for row in ranking)
+        if total_games > 0:
+            role_mean = sum(row["games"] * row["score"] for row in ranking) / total_games
+        else:
+            role_mean = sum(row["score"] for row in ranking) / len(ranking)
+        has_supported = any(row["games"] >= min_games for row in ranking)
+        for row, sim_n in zip(ranking, sim_counts):
+            games = row["games"]
+            row["score"] = float(
+                (games * row["score"] + SHRINKAGE_GAMES * role_mean) / (games + SHRINKAGE_GAMES)
+            )
+            if has_supported and games < min_games:
+                row["reason"] = (
+                    f"{sim_n} simulated drafts; sparse role sample ({games} < {min_games} games)"
+                )
+        ranking.sort(
+            key=lambda r: (
+                0 if (not has_supported or r["games"] >= min_games) else 1,
+                -r["score"],
+                -r["games"],
+                r["championId"],
+            )
+        )
     return {
         "scope": "C4 · simulated responses",
         "roleInference": inference,

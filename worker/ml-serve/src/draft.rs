@@ -17,6 +17,9 @@ const ORDER: [&str; 10] = [
     "blue", "red", "red", "blue", "blue", "red", "red", "blue", "blue", "red",
 ];
 const WIDTH: usize = 17;
+const SHRINKAGE_GAMES: f64 = 500.0;
+const MIN_ROLE_GAMES: i64 = 50;
+const MIN_ROLE_SHARE_DENOM: i64 = 200; // 0.5% of observed games in the role
 
 pub struct Policy {
     pub ids: Vec<i64>,
@@ -1108,7 +1111,19 @@ pub fn recommend(
             }
         }
     }
-    let mut ranking: Vec<(f64, serde_json::Value)> = Vec::new();
+    struct RankedRow {
+        champion_id: i64,
+        score: f64,
+        synergy: f64,
+        counter: f64,
+        damage_mix: f64,
+        sim_count: usize,
+        blind_cvar_pp: f64,
+        games: i64,
+    }
+    let role_total: i64 = prior.counts.iter().map(|c| c[role] as i64).sum();
+    let min_games = MIN_ROLE_GAMES.max(role_total / MIN_ROLE_SHARE_DENOM);
+    let mut rows: Vec<RankedRow> = Vec::new();
     for (k, &c) in candidates.iter().enumerate() {
         let v: Vec<f64> = (0..samples)
             .filter(|&s| valid[s * n + k])
@@ -1169,24 +1184,66 @@ pub fn recommend(
         sorted_v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let tail = (v.len() / 5).max(1);
         let vm = mean(&v);
-        let score = vm * 100.0;
-        ranking.push((
-            score,
-            json!({
-                "championId": c,
-                "score": float(score),
-                "synergy": float(100.0 * synergy),
-                "counter": float(100.0 * counter),
-                "damageMix": float(damage),
-                "reason": format!("{} legal simulated drafts including uncertain roles and hovers", v.len()),
-                "blindCvarPp": float(100.0 * (vm - mean(&sorted_v[..tail]))),
-                "games": prior.counts[prior.index[&c]][role] as i64,
-                "confidence": "Low",
-            }),
-        ));
+        rows.push(RankedRow {
+            champion_id: c,
+            score: vm * 100.0,
+            synergy: 100.0 * synergy,
+            counter: 100.0 * counter,
+            damage_mix: damage,
+            sim_count: v.len(),
+            blind_cvar_pp: 100.0 * (vm - mean(&sorted_v[..tail])),
+            games: prior.counts[prior.index[&c]][role] as i64,
+        });
     }
-    ranking.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    let ranking: Vec<serde_json::Value> = ranking.into_iter().map(|(_, r)| r).collect();
+    let total_games: i64 = rows.iter().map(|r| r.games).sum();
+    let role_mean = if rows.is_empty() {
+        0.0
+    } else if total_games > 0 {
+        rows.iter().map(|r| (r.games as f64) * r.score).sum::<f64>() / (total_games as f64)
+    } else {
+        rows.iter().map(|r| r.score).sum::<f64>() / (rows.len() as f64)
+    };
+    let has_supported = rows.iter().any(|r| r.games >= min_games);
+    for row in &mut rows {
+        let g = row.games as f64;
+        row.score = (g * row.score + SHRINKAGE_GAMES * role_mean) / (g + SHRINKAGE_GAMES);
+    }
+    rows.sort_by(|a, b| {
+        let a_sup = !has_supported || a.games >= min_games;
+        let b_sup = !has_supported || b.games >= min_games;
+        b_sup
+            .cmp(&a_sup)
+            .then_with(|| b.score.total_cmp(&a.score))
+            .then_with(|| b.games.cmp(&a.games))
+            .then_with(|| a.champion_id.cmp(&b.champion_id))
+    });
+    let ranking: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|row| {
+            let reason = if has_supported && row.games < min_games {
+                format!(
+                    "{} simulated drafts; sparse role sample ({} < {} games)",
+                    row.sim_count, row.games, min_games
+                )
+            } else {
+                format!(
+                    "{} legal simulated drafts including uncertain roles and hovers",
+                    row.sim_count
+                )
+            };
+            json!({
+                "championId": row.champion_id,
+                "score": float(row.score),
+                "synergy": float(row.synergy),
+                "counter": float(row.counter),
+                "damageMix": float(row.damage_mix),
+                "reason": reason,
+                "blindCvarPp": float(row.blind_cvar_pp),
+                "games": row.games,
+                "confidence": "Low",
+            })
+        })
+        .collect();
     let best_overall = ranking
         .first()
         .map(|r| r["championId"].clone())
