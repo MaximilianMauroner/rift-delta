@@ -55,6 +55,11 @@ export function PoolRoute() {
             <LookupStatus state={state} />
             <PoolEditor storageKey={key} index={indexState.status === 'ready' ? indexState.data : undefined}
               history={history} pool={pool} onChange={pool => setEdited({ key, pool })} />
+            {state.status === 'idle' && !pool.length && <section className="pool-intro" aria-label="About your pool">
+              <h2>What your pool is for</h2>
+              <p>Your pool is the short list of champions you play. Draft names the best pool pick for your turn and marks pool champions in its ranking. Add champions with Add champion above.</p>
+              <p>Load games to fill this page for your Riot ID: results per champion and role, recent matches, a comparison with solo queue players, and insights such as hardest matchups and suggested bans. The champions you play most are then suggested for the pool.</p>
+            </section>}
             {state.status !== 'ready' ? null
               : indexState.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading population evidence" />
               : indexState.status === 'ready' ? <PoolHistory pool={pool} key={`${state.history.account.gameName}#${state.history.account.tagLine}:${state.history.fetchedAt}`} history={state.history} index={indexState.data} />
@@ -161,8 +166,8 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
   return (
     <Panel className="pool-lookup">
       <PanelHeader
-        title="Add a summoner"
-        description="Saved on this browser"
+        title="Load your games"
+        description="Your recent ranked games, read from Riot. Saved on this browser."
       />
       <PanelBody>
         <form className="pool-form" onSubmit={submit} noValidate>
@@ -195,8 +200,9 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
               {GAME_COUNTS.map((value) => <option key={value} value={value}>{value} games</option>)}
             </Select>
           </label>
+          {/* One primary action. Saving an ID without loading is the quiet alternative. */}
           <Button type="submit" value="lookup" disabled={running}><Search aria-hidden="true" />{running ? 'Loading…' : 'Load games'}</Button>
-          <Button type="submit" variant="outline"><UserPlus aria-hidden="true" />Add summoner</Button>
+          <Button type="submit" variant="ghost"><UserPlus aria-hidden="true" />Save for later</Button>
         </form>
         {error ? <p id="pool-riot-id-error" className="pool-form-error" role="alert">{error}</p> : null}
         {additions.length > 0 && (

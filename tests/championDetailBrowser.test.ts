@@ -152,7 +152,7 @@ test('champion detail caches only valid shards and blind picks render from the i
     await page.waitForURL(opener)
     await page.goto('http://127.0.0.1:' + address.port + '/coach/pool')
     const id = page.getByLabel('Riot ID', { exact: true })
-    const save = page.getByRole('button', { name: 'Add summoner' })
+    const save = page.getByRole('button', { name: 'Save for later' })
     let lookups = 0
     page.on('request', request => { if (request.url().includes('/api/pool/lookup')) lookups++ })
     await id.fill('In progress')

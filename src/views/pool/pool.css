@@ -557,3 +557,8 @@
 .pool-insights li span { text-align: right; }
 .pool-session { background: var(--rail); flex: 1; }
 .pool-session i { background: var(--curve); display: block; height: 6px; }
+
+/* First visit: what the pool does and what loading games adds. */
+.pool-intro { display: grid; gap: 8px; padding: 16px; border: 1px dashed var(--line); border-radius: var(--r-lg); }
+.pool-intro h2 { font-size: var(--type-base); font-weight: 700; }
+.pool-intro p { max-width: 70ch; color: var(--muted); font-size: var(--type-sm); }
