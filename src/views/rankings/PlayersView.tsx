@@ -204,8 +204,8 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
             selectProfile(id)
           }} />
           {!byMeasure && <p className="players-count flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted" role="status">
-            <span>{formatNumber(visible.length)} of {formatNumber(selectedPlayers.length)} {filters.role === 'All' ? 'players' : `${filters.role} players`} in {scopeLabel}.</span>
-            <span>{view === 'directory' ? 'Alphabetical directory · descriptive player stats' : sortByDifference ? 'Descriptive role-stat points above team-record expectation' : 'Descriptive role-stat percentiles · 50 is typical · includes team context'}</span>
+            <span><b className="font-semibold text-text">{formatNumber(visible.length)}</b>{visible.length === selectedPlayers.length ? '' : ` of ${formatNumber(selectedPlayers.length)}`} {filters.role === 'All' ? 'players' : `${filters.role} players`} · {scopeLabel}</span>
+            <span>{view === 'directory' ? 'A–Z by name. Role score: 50 is a typical player in the role.' : sortByDifference ? 'Ranked by how far role stats beat what the team record predicts.' : 'Ranked by role score. 50 is typical; team context is included.'}</span>
           </p>}
           <div className="r8-player-layout" data-expanded={byMeasure || (profileOpen && visible.length === 1)}>
             {!byMeasure && <div ref={list} tabIndex={-1} className="r8-player-list">
@@ -255,6 +255,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
                                     {player.teamCode ?? player.team}
                                     <span>{player.role}</span>
                                     <RegionBadge region={league} size="sm" />
+                                    <span className="r8-player-games">{formatNumber(player.teamGames ?? player.games)} games</span>
                                   </span>
                                   {signal && <span className="r8-player-compact">
                                     <PlayerMetric signal={signal} />

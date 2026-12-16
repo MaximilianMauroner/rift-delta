@@ -71,7 +71,7 @@
 .r8-player-table .player-col-score strong, .r8-player-signal-details strong { font-size: var(--type-lg); color: var(--curve); font-weight: 700; }
 .r8-player-meter { display: block; width: 100%; height: 4px; background: var(--line); border-radius: var(--r-sm); margin-top: 6px; }
 .r8-player-meter i { display: block; height: 100%; border-radius: inherit; background: var(--curve); }
-.r8-player-compact { display: none; }
+.r8-player-compact, .r8-player-games { display: none; }
 .r8-player-metric, .r8-player-context span { display: block; color: var(--muted); font-size: var(--type-caption); }
 .r8-player-context, .r8-player-metric strong { font-variant-numeric: tabular-nums; }
 .r8-player-metric strong { display: block; font-size: var(--type-sm); color: var(--text); }
@@ -192,4 +192,32 @@
   .r8-player-filters { grid-template-columns: minmax(0,1fr) minmax(6.5rem,37%); gap: 6px; }
   .r8-players { gap: 8px; padding-top: 4px; }
   .r8-player-filters > button { grid-column: 1/-1; justify-self: start; height: 1.5rem; }
+}
+
+/* Phones: the list leads. View and role are one-line chip rows that scroll
+   sideways, rows are tighter, and the role score shows in every view. */
+@media (max-width: 39.9375em) {
+  .r8-player-discovery, .player-roles {
+    flex-wrap: nowrap;
+    width: auto;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 2px;
+    border-radius: var(--r-md);
+  }
+  .r8-player-discovery button { flex: none; height: 2rem; padding: 0 12px; }
+  .player-roles label { flex: none; flex-direction: row; height: 2rem; padding: 0 12px; font-size: var(--type-xs); }
+  .player-roles svg { display: none; }
+  .r8-player-filters { grid-template-columns: minmax(0, 1fr) minmax(6.5rem, 37%); }
+  .player-roles { grid-row: 1; }
+  .r8-player-search { grid-row: 2; }
+  .r8-players .players-count { display: grid; gap: 2px; }
+  .r8-player-table :is(th, td) { padding-block: 8px; }
+}
+@container (max-width: 42.1875rem) {
+  .r8-player-table[data-view="directory"] .player-col-score { display: table-cell; width: 4.5rem; }
+  .r8-player-table .player-col-score strong { font-size: var(--type-base); }
+  .r8-player-table:has(.player-col-score) .player-col-games { display: none; }
+  .r8-player-table:has(.player-col-score) .r8-player-games { display: inline; }
 }
