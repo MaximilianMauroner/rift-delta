@@ -7,6 +7,7 @@ export {
 } from './internal/policy/modelConfig.ts'
 export {
   createStaticRankingData,
+  rankingSourceList,
 } from './internal/projections/snapshot.ts'
 export {
   CAUSAL_PREFIX_SCHEMA_VERSION,

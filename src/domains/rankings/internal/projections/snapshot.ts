@@ -1005,6 +1005,78 @@ function tournamentEndpointLabel(status: 'ongoing' | 'completed' | 'unknown') {
   return 'latest data'
 }
 
+/**
+ * The public source list: provider entries first, then the fixed reference entries. A
+ * metadata-only refresh rebuilds it from the previous root, so both paths must share it.
+ */
+export function rankingSourceList({ externalSources, seedSource, hasOracleSource, hasLeaguepediaSource }: {
+  externalSources: DataSourceInfo[]
+  seedSource?: DataSourceInfo
+  hasOracleSource: boolean
+  hasLeaguepediaSource: boolean
+}): DataSourceInfo[] {
+  return [
+    ...externalSources,
+    ...(seedSource ? [seedSource] : []),
+    ...(externalSources.some((source) => source.name.toLowerCase().includes('lol esports schedule api'))
+      ? []
+      : [{
+          name: 'LoL Esports schedule API',
+          kind: 'official-reference' as const,
+          url: 'https://esports-api.lolesports.com/persisted/gw/getSchedule',
+          description: 'Planned cached reference layer for schedule windows, event states, series results, match IDs, game IDs, sides, and VOD references. It uses public LoL Esports site endpoints and must remain unsupported/reference-only.',
+          status: 'planned' as const,
+          warnings: [{
+            kind: 'source-policy' as const,
+            severity: 'warning' as const,
+            message: 'LoL Esports persisted APIs are public site endpoints, not a supported official data API; cache responses and keep them reference-only.',
+          }],
+        }]),
+    {
+      name: 'Leaguepedia Cargo API',
+      kind: 'match-data',
+      url: 'https://lol.fandom.com/wiki/Help:Leaguepedia_API',
+      description: 'Throttled backup and audit source for broad historical events, team aliases, match metadata, and result gap-fill when Oracle stats are unavailable.',
+      status: hasLeaguepediaSource ? 'active' : 'planned',
+    },
+    {
+      name: "Oracle's Elixir CSVs",
+      kind: 'game-stats',
+      url: 'https://oracleselixir.com/tools/downloads',
+      description: 'Primary rich stats source for game-level and player-level model inputs from yearly CSV snapshots.',
+      status: hasOracleSource ? 'active' : 'planned',
+    },
+    {
+      name: 'Data Dragon static data',
+      kind: 'static-metadata',
+      url: 'https://ddragon.leagueoflegends.com/api/versions.json',
+      description: 'Reference-only static Riot metadata and assets for champions, items, runes, spells, and patch-pinned images. Not an esports schedule/result source.',
+      status: 'reference-only',
+    },
+    {
+      name: 'CommunityDragon static data',
+      kind: 'static-metadata',
+      url: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/',
+      description: 'Reference-only supplemental static metadata/assets when Data Dragon does not expose the needed path. Not an esports schedule/result source.',
+      status: 'reference-only',
+    },
+    {
+      name: 'PandaScore LoL API experiment',
+      kind: 'experimental-api',
+      url: 'https://www.pandascore.co/pricing',
+      description: 'Limited free-tier vendor experiment for fixture/context coverage comparison only. Not part of default model provenance or raw ranking inputs.',
+      status: 'reference-only',
+    },
+    {
+      name: 'Cito LoL API experiment',
+      kind: 'experimental-api',
+      url: 'https://citoapi.com/lol-esports-api/',
+      description: 'Limited free-tier vendor experiment for endpoint ergonomics and low-volume coverage comparison only. Not part of default model provenance or raw ranking inputs.',
+      status: 'reference-only',
+    },
+  ]
+}
+
 export function createStaticRankingData({
   matches,
   teams,
@@ -1063,7 +1135,6 @@ export function createStaticRankingData({
   const rankingOptions = { tournamentLifecycles }
   const hasOracleSource = matches.some((match) => match.sourceProvider === 'oracles-elixir')
   const hasLeaguepediaSource = matches.some((match) => match.sourceProvider === 'leaguepedia-cargo')
-  const hasExternalSource = (sourceName: string) => externalSources.some((source) => source.name.toLowerCase().includes(sourceName))
   const seasons = ['All', ...Array.from(new Set(matches.filter(isCalendarAlignedSeasonMatch).map(matchSeasonKey))).sort().reverse()]
   const events = ['All', ...Array.from(new Set(matches.map((match) => match.event))).sort()]
   const checkpointOptions = buildSeasonCheckpointOptions(matches, tournamentLifecycles)
@@ -1292,10 +1363,10 @@ export function createStaticRankingData({
     schemaVersion: PUBLIC_ARTIFACT_SCHEMA_VERSION,
     generatedAt,
     source,
-    sources: [
-      ...externalSources,
-      ...(seedMatches.length > 0
-        ? [{
+    sources: rankingSourceList({
+      externalSources,
+      seedSource: seedMatches.length > 0
+        ? {
             name: 'Seeded sample match records',
             kind: 'seed' as const,
             description: 'Checked-in sample matches used only when seeded sample mode is explicitly enabled.',
@@ -1303,65 +1374,11 @@ export function createStaticRankingData({
             retrievedAt: generatedAt,
             ...seedCoverage,
             rowCount: seedMatches.length,
-          }]
-        : []),
-      ...(hasExternalSource('lol esports schedule api')
-        ? []
-        : [{
-            name: 'LoL Esports schedule API',
-            kind: 'official-reference' as const,
-            url: 'https://esports-api.lolesports.com/persisted/gw/getSchedule',
-            description: 'Planned cached reference layer for schedule windows, event states, series results, match IDs, game IDs, sides, and VOD references. It uses public LoL Esports site endpoints and must remain unsupported/reference-only.',
-            status: 'planned' as const,
-            warnings: [{
-              kind: 'source-policy' as const,
-              severity: 'warning' as const,
-              message: 'LoL Esports persisted APIs are public site endpoints, not a supported official data API; cache responses and keep them reference-only.',
-            }],
-          }]),
-      {
-        name: 'Leaguepedia Cargo API',
-        kind: 'match-data',
-        url: 'https://lol.fandom.com/wiki/Help:Leaguepedia_API',
-        description: 'Throttled backup and audit source for broad historical events, team aliases, match metadata, and result gap-fill when Oracle stats are unavailable.',
-        status: hasLeaguepediaSource ? 'active' : 'planned',
-      },
-      {
-        name: "Oracle's Elixir CSVs",
-        kind: 'game-stats',
-        url: 'https://oracleselixir.com/tools/downloads',
-        description: 'Primary rich stats source for game-level and player-level model inputs from yearly CSV snapshots.',
-        status: hasOracleSource ? 'active' : 'planned',
-      },
-      {
-        name: 'Data Dragon static data',
-        kind: 'static-metadata',
-        url: 'https://ddragon.leagueoflegends.com/api/versions.json',
-        description: 'Reference-only static Riot metadata and assets for champions, items, runes, spells, and patch-pinned images. Not an esports schedule/result source.',
-        status: 'reference-only',
-      },
-      {
-        name: 'CommunityDragon static data',
-        kind: 'static-metadata',
-        url: 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/',
-        description: 'Reference-only supplemental static metadata/assets when Data Dragon does not expose the needed path. Not an esports schedule/result source.',
-        status: 'reference-only',
-      },
-      {
-        name: 'PandaScore LoL API experiment',
-        kind: 'experimental-api',
-        url: 'https://www.pandascore.co/pricing',
-        description: 'Limited free-tier vendor experiment for fixture/context coverage comparison only. Not part of default model provenance or raw ranking inputs.',
-        status: 'reference-only',
-      },
-      {
-        name: 'Cito LoL API experiment',
-        kind: 'experimental-api',
-        url: 'https://citoapi.com/lol-esports-api/',
-        description: 'Limited free-tier vendor experiment for endpoint ergonomics and low-volume coverage comparison only. Not part of default model provenance or raw ranking inputs.',
-        status: 'reference-only',
-      },
-    ],
+          }
+        : undefined,
+      hasOracleSource,
+      hasLeaguepediaSource,
+    }),
     model,
     ...(style && style.heldOut.games > 0 && style.heldOut.styleLogLoss < style.heldOut.baselineLogLoss
       ? { styleMatchups: style } : {}),
