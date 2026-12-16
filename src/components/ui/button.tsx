@@ -3,7 +3,7 @@ import { cva, type VariantProps } from "class-variance-authority"
 
 import { cn } from "@/shared/utils"
 
-const buttonVariants = cva(
+const baseVariants = cva(
   "group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-sm whitespace-nowrap transition-[background-color,border-color,color] duration-150 select-none disabled:pointer-events-none disabled:cursor-not-allowed disabled:border-line disabled:bg-transparent disabled:text-muted disabled:opacity-60 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     // Four looks, one meaning each. Primary: the one filled action a screen
@@ -43,16 +43,21 @@ const buttonVariants = cva(
   }
 )
 
+/** The variant classes, merged so a variant's border or colour replaces the base one. */
+function buttonVariants(props?: Parameters<typeof baseVariants>[0]) {
+  return cn(baseVariants(props))
+}
+
 function Button({
   className,
   variant = "default",
   size = "default",
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonPrimitive.Props & VariantProps<typeof baseVariants>) {
   return (
     <ButtonPrimitive
       data-slot="button"
-      className={cn(buttonVariants({ variant, size, className }))}
+      className={cn(baseVariants({ variant, size, className }))}
       {...props}
     />
   )
