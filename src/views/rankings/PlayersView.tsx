@@ -1,6 +1,6 @@
 import { AlertTriangle, Search, Users } from 'lucide-react'
 import { Segmented } from '../../components/ui/segmented'
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { addressWithParam, backToOpener, currentQuery, queryEnum, queryParam, useQuerySync, writeAddress } from '../../browser/navigation'
 import type { PlayerDirectoryState } from '../../browser/rankings/usePublicArtifacts'
 import { TeamMark } from '../../components/TeamMark'
@@ -8,9 +8,7 @@ import { DataState } from '../../components/ui/data-state'
 import { RegionBadge } from '../../components/ui/league'
 import { Button } from '../../components/ui/button'
 import { Card } from '../../components/ui/card'
-import { Input } from '../../components/ui/input'
 import { LoadingState } from '../../components/ui/loading'
-import { Select } from '../../components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { providerFreshness } from '../../domains/rankings/evidence'
 import { losingStandout, playerDiscovery, playersForScope } from '../../domains/rankings/read'
@@ -30,17 +28,21 @@ const VIEWS = { directory: 'A–Z', standouts: 'Standouts', losing: 'On losing t
 type View = keyof typeof VIEWS
 const viewKeys = Object.keys(VIEWS) as View[]
 
-function readFilters(query: URLSearchParams, searchKey: string, defaultView: View) {
+function readFilters(query: URLSearchParams, defaultView: View) {
   return {
     view: queryEnum('view', viewKeys, defaultView, query),
-    search: queryParam(searchKey, query) ?? '',
     role: queryEnum('role', ROLE_FILTERS, 'All', query),
     region: queryParam('region', query) ?? 'All',
     profile: queryParam('profile', query) ?? '',
   }
 }
 
-export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeLabel, addressQuery, searchRef, standings, scouting }: {
+/**
+ * The player list for Players and Scouting. Season, period and league sit in
+ * the page's scope summary; sort and role are the one row here; the search is
+ * the app's search (rail or app bar), passed in as `search`.
+ */
+export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeLabel, addressQuery, searchRef, search: searchText, onSearchChange, standings, scouting, scopeControls }: {
   state: PlayerDirectoryState
   checkpointPlayers?: CompactPlayer[]
   standings: readonly PublicTeamStanding[]
@@ -50,10 +52,14 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   scopeLabel: string
   addressQuery: URLSearchParams
   searchRef?: RefObject<HTMLInputElement | null>
+  search: string
+  onSearchChange: (value: string) => void
+  /** The page's scope summary, for a page whose route does not place it (Scouting). */
+  scopeControls?: ReactNode
 }) {
   const searchKey = scouting ? 'search' : 'player'
   const defaultView: View = scouting ? 'losing' : 'directory'
-  const [filters, setFilters] = useState(() => readFilters(currentQuery(), searchKey, defaultView))
+  const [filters, setFilters] = useState(() => readFilters(currentQuery(), defaultView))
   const [batch, setBatch] = useState({ filterKey: '', count: PLAYER_BATCH_SIZE })
   const list = useRef<HTMLDivElement>(null)
   const leaderOpener = useRef<HTMLButtonElement | null>(null)
@@ -62,12 +68,18 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   const [appliedQuery, setAppliedQuery] = useState(addressQuery)
   if (addressQuery !== appliedQuery) {
     setAppliedQuery(addressQuery)
-    setFilters(readFilters(addressQuery, searchKey, defaultView))
+    setFilters(readFilters(addressQuery, defaultView))
+  }
+  // A new search closes the open profile, as typing in the list used to.
+  const [appliedSearch, setAppliedSearch] = useState(searchText)
+  if (searchText !== appliedSearch) {
+    setAppliedSearch(searchText)
+    if (filters.profile) setFilters({ ...filters, profile: '' })
   }
   useQuerySync(scouting ? 'scouting' : 'players', {
     view: filters.view === defaultView ? '' : filters.view,
     region: filters.region === 'All' ? '' : filters.region,
-    [searchKey]: filters.search,
+    [searchKey]: searchText,
     role: filters.role === 'All' ? '' : filters.role,
     profile: filters.profile,
   })
@@ -80,11 +92,14 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   const view = !signals.size ? 'directory' : filters.view === 'losing' && !hasContext ? 'standouts' : filters.view
   const sortByDifference = view === 'losing' && [...signals.values()].some(signal => signal.expected !== undefined)
   const selectedPlayers = players.filter(player => filters.role === 'All' || player.role === filters.role)
-  const clearFilters = () => setFilters({ view: defaultView, search: '', role: 'All', region: 'All', profile: '' })
+  const clearFilters = () => {
+    onSearchChange('')
+    setFilters({ view: defaultView, role: 'All', region: 'All', profile: '' })
+  }
   const seeded = manifest.dataMode === 'seeded-sample' || manifest.coverage.seededSample || manifest.playerData.status === 'seeded-demo-rosters'
   const statSource = providerFreshness([], manifest.sources.filter((source) => source.kind !== 'seed'))
     .find((provider) => provider.label === "Oracle's Elixir")
-  const search = filters.search.trim().toLowerCase()
+  const search = searchText.trim().toLowerCase()
   const visible = selectedPlayers.filter((player) =>
     (view !== 'losing' || losingStandout(signals.get(player.id))) &&
     (filters.region === 'All' || playerLeague(player) === filters.region) &&
@@ -100,7 +115,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
     visible.sort((a, b) => sortScore(b) - sortScore(a) || a.name.localeCompare(b.name))
   }
   const sortLabel = view === 'directory' ? 'name' : sortByDifference ? 'descriptive points above expectation' : 'descriptive role-stat percentile'
-  const filterKey = JSON.stringify([filter, view, filters.search, filters.role, filters.region])
+  const filterKey = JSON.stringify([filter, view, searchText, filters.role, filters.region])
   const groups = !scouting && view === 'standouts' && !search ? roleGroups(visible) : []
   const [measure, setMeasure] = useState({ filterKey: '', selection: '' })
   const defaultMeasure = filters.role !== 'All' && groups.length ? filters.role + groups[0].cards[0].stat : ''
@@ -154,10 +169,11 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
 
   return (
     <section className="r8-players" data-profile-open={profileOpen} aria-label="Player directory">
-      {signals.size > 0 && <Segmented ariaLabel="Player list" className="r8-player-discovery" value={view}
-        onChange={key => setFilters({ ...filters, view: key, profile: '' })}
-        options={viewKeys.filter(key => key !== 'losing' || hasContext).map(key => ({ value: key, label: VIEWS[key] }))} />}
+      {scopeControls}
       <div className="r8-player-filters">
+        {signals.size > 0 && <Segmented ariaLabel="Player list" className="r8-player-discovery" value={view}
+          onChange={key => setFilters({ ...filters, view: key, profile: '' })}
+          options={viewKeys.filter(key => key !== 'losing' || hasContext).map(key => ({ value: key, label: VIEWS[key] }))} />}
         <div className="player-roles" role="radiogroup" aria-label="Role">
           {ROLE_FILTERS.map(role => <label key={role}>
             <input type="radio" name="player-role" className="sr-only" checked={filters.role === role}
@@ -166,21 +182,8 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
             {role}
           </label>)}
         </div>
-        <label className="r8-player-search">
-          <span className="sr-only">Find a player or team</span>
-          <span className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
-            <Input ref={searchRef} type="search" className="pl-9" value={filters.search} placeholder="Player or team name" aria-keyshortcuts="/" onChange={(event) => setFilters({ ...filters, search: event.target.value, profile: '' })} />
-          </span>
-        </label>
-        <label data-league-filter={scouting ? undefined : true}>
-          <span className="max-sm:sr-only">League</span>
-          <Select aria-label="League" value={filters.region} onChange={(event) => setFilters({ ...filters, region: event.target.value, profile: '' })}>
-            <option value="All">All leagues</option>
-            {[...new Set([...players.map(playerLeague), ...(filters.region === 'All' ? [] : [filters.region])])].sort().map((league) => <option key={league}>{league}</option>)}
-          </Select>
-        </label>
-        {visible.length > 0 && (filters.search || filters.role !== 'All' || filters.region !== 'All') ? <Button variant="ghost" onClick={clearFilters}>Clear filters</Button> : null}
+        {searchText.trim() ? <span className="r8-player-search-note text-xs text-muted">Matching “{searchText.trim()}”</span> : null}
+        {visible.length > 0 && (searchText || filters.role !== 'All' || filters.region !== 'All') ? <Button variant="ghost" onClick={clearFilters}>Clear filters</Button> : null}
       </div>
 
       {!checkpointPlayers && (state.status === 'idle' || state.status === 'loading') ? (
@@ -280,7 +283,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
                   </Table>
                   {visibleCount < visible.length ? (
                     <div className="p-3">
-                      <Button variant="outline" onClick={() => {
+                      <Button variant="outline" className="h-auto min-h-8 max-w-full py-1 whitespace-normal" onClick={() => {
                         firstNewPlayer.current = visible[visibleCount].id
                         setBatch({ filterKey, count: visibleCount + PLAYER_BATCH_SIZE })
                       }}>

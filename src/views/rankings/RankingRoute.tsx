@@ -28,7 +28,7 @@ import {
 import { cn } from '../../shared/utils'
 import { useCompareAddress } from '../../hooks/useCompareAddress'
 import { useHistoryDetail } from '../../hooks/useHistoryDetail'
-import { ErrorScreen, LeagueFilter, ManifestRouteShell, ModeHeader, PlayerViews, RouteFrame, ScopedSnapshotState, TeamSearch } from '../AppShell'
+import { ErrorScreen, FilterSummary, LeagueFilter, ManifestRouteShell, ModeHeader, PlayerViews, RouteFrame, ScopedSnapshotState } from '../AppShell'
 import { MODE_TITLES, PAGE_LAYOUTS, type Mode } from '../shellConfig'
 import {
   REGION_COMPARE_ROWS,
@@ -45,7 +45,6 @@ import { ScopeBar } from './ScopeBar'
 import { checkpointName, nextCheckpoint } from '../../browser/rankings/checkpointLabels'
 import { TeamsView } from './TeamsView'
 import type { PlayerLoadState } from './types'
-import { useEscape } from '../../browser/useEscape'
 
 type MovementBaseline = {
   label: string
@@ -99,7 +98,6 @@ export function RankingRoute() {
     tournamentMovementState,
     matchHistoryState,
     requestMatchHistoryPages,
-    matchHistoryYears,
     selectedMatchYear,
     retryTournamentMovements,
     prefetchScope,
@@ -118,6 +116,9 @@ export function RankingRoute() {
   })
   const [regionPicks, setRegionPicks] = useState<RegionStrength[]>([])
   const [teamSearch, setTeamSearch] = useState(() => queryParam('team') ?? '')
+  // Matches and Players own their search text too; the app's search control (rail or app bar) edits it.
+  const [matchSearch, setMatchSearch] = useState(() => readMode() === 'matches' ? queryParam('team') ?? '' : '')
+  const [playerSearch, setPlayerSearch] = useState(() => readMode() === 'players' ? queryParam('player') ?? '' : '')
   const [matchesQuery, setMatchesQuery] = useState(currentQuery)
   const [playersQuery, setPlayersQuery] = useState(currentQuery)
   const mainRef = useRef<HTMLElement | null>(null)
@@ -148,9 +149,6 @@ export function RankingRoute() {
     setMatchYear(nextYear)
   }
 
-  const [scopeOpen, setScopeOpen] = useState(false)
-  const closeScope = useCallback(() => setScopeOpen(false), [])
-  useEscape(scopeOpen, closeScope, '[aria-controls="compact-scope"]')
   const searchRef = useRef<HTMLInputElement | null>(null)
   const boardScrollRef = useRef(0)
   function searchTeams(value: string) {
@@ -181,10 +179,16 @@ export function RankingRoute() {
       if (nextMode === 'regions') setLoadRegionHistory(true)
       if (nextMode === 'players') setLoadPlayers(true)
       if (nextMode === 'matches' || nextMode === 'regions') setLoadMatchHistory(true)
-      if (nextMode === 'matches') setMatchesQuery(currentQuery())
+      if (nextMode === 'matches') {
+        setMatchesQuery(currentQuery())
+        setMatchSearch(queryParam('team') ?? '')
+      }
       const nextScope = readScope()
       if (nextScope) selectScope(nextScope)
-      if (nextMode === 'players') setPlayersQuery(currentQuery())
+      if (nextMode === 'players') {
+        setPlayersQuery(currentQuery())
+        setPlayerSearch(queryParam('player') ?? '')
+      }
       // Every board filter is read in this one listener. React renders after
       // each navigation listener, and that render would write the old board
       // filters back to the address before a second listener could read them.
@@ -404,6 +408,13 @@ export function RankingRoute() {
       leagueCounts.set('All', (leagueCounts.get('All') ?? 0) + 1)
     }
   }
+  const activeLeague = mode === 'players' ? playersQuery.get('region') : mode === 'matches' ? matchesQuery.get('league') : null
+  // One line naming the scope, read before the controls open: season, period, league.
+  const scopeSummary = [
+    !activeSeason || activeSeason === 'All' ? 'All seasons' : activeSeason,
+    activeSeason && activeSeason !== 'All' ? (checkpoint ? checkpointName(checkpoint) : 'Full year') : null,
+    mode === 'regions' ? null : activeLeague || 'All leagues',
+  ].filter(Boolean).join(' · ')
   const scopeBar = (
     <ScopeBar
       leagues={mode === 'players' || mode === 'matches' ? (
@@ -440,8 +451,9 @@ export function RankingRoute() {
       mode={mode}
       scope={effectiveScope}
       nav={{
-        search: teamSearch,
-        onSearch: mode === 'matches' || mode === 'players' ? undefined : searchTeams,
+        search: mode === 'matches' ? matchSearch : mode === 'players' ? playerSearch : teamSearch,
+        onSearch: mode === 'matches' ? setMatchSearch : mode === 'players' ? setPlayerSearch : searchTeams,
+        searchLabel: mode === 'players' ? 'Find a player or team' : 'Find a team',
         searchRef,
         leagueCounts: mode === 'rankings' && !comparePage ? leagueCounts : undefined,
         onIntent: prepareMode,
@@ -469,13 +481,9 @@ export function RankingRoute() {
       ) : null}
     >
         {!comparePage && mode !== 'rankings' ? <ModeHeader mode={mode}>{mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={effectiveScope} /> : null}</ModeHeader> : null}
-        {!comparePage && mode !== 'rankings' && (mode === 'matches' || mode === 'players' || mode === 'regions' ? <>
-          <button type="button" className="mx-[var(--page-x)] my-1 flex min-h-9 items-center gap-2 text-sm text-muted lg:hidden"
-            aria-expanded={scopeOpen} aria-controls="compact-scope" onClick={() => setScopeOpen(!scopeOpen)}>
-            {checkpoint ? checkpointName(checkpoint) : activeSeason ?? 'All seasons'} · Filters <span aria-hidden="true">{scopeOpen ? '−' : '+'}</span>
-          </button>
-          <div id="compact-scope" className={scopeOpen ? '' : 'hidden lg:block'}>{scopeBar}</div>
-        </> : scopeBar)}
+        {!comparePage && mode !== 'rankings' && (mode === 'matches' || mode === 'players' || mode === 'regions'
+          ? <FilterSummary summary={scopeSummary}>{scopeBar}</FilterSummary>
+          : scopeBar)}
         {mode === 'rankings' && snapshotState.status !== 'ready' && <ModeHeader mode={mode} />}
         {hasCompareTray ? (
           <div ref={reserveTrayHeight} className={cn('compare-tray fixed inset-x-0 bottom-0 z-40 border-t border-line bg-[var(--surface-sunk)] px-[var(--page-x)] py-2 max-sm:bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] max-sm:px-3', compareEntities.length === 0 && 'max-sm:hidden')}>
@@ -521,7 +529,7 @@ export function RankingRoute() {
           <RouteErrorBoundary key={mode}>
             <Suspense fallback={<LoadingState presentation="page" layout={PAGE_LAYOUTS[mode]} label={`Loading ${MODE_TITLES[mode].title}`} />}>
               {mode === 'players' ? (
-                <PlayersView checkpointPlayers={snapshot?.checkpointPlayers} state={playersState} standings={standings} manifest={loadedData} filter={filter} scopeLabel={scopeLabel(effectiveScope)} addressQuery={playersQuery} searchRef={searchRef} />
+                <PlayersView checkpointPlayers={snapshot?.checkpointPlayers} state={playersState} standings={standings} manifest={loadedData} filter={filter} scopeLabel={scopeLabel(effectiveScope)} addressQuery={playersQuery} searchRef={searchRef} search={playerSearch} onSearchChange={setPlayerSearch} />
               ) : null}
               {mode === 'regions' ? (
                 <RegionsView
@@ -555,7 +563,6 @@ export function RankingRoute() {
                   <TeamsView
                     periodControls={scopeBar}
                     periodLabel={checkpoint ? checkpointName(checkpoint) : effectiveScope === 'all' ? 'All seasons' : undefined}
-                    searchControl={<TeamSearch search={teamSearch} searchRef={searchRef} onSearch={searchTeams} onClose={() => searchTeams('')} />}
                     universe={universe}
                     regions={regions}
                     model={loadedData.model}
@@ -598,7 +605,9 @@ export function RankingRoute() {
                 </>
               ) : null}
               {mode === 'matches' ? (
-                <MatchesView addressQuery={matchesQuery} archiveYears={matchHistoryYears} archiveYear={selectedMatchYear} onYearChange={selectMatchYearFromControl} searchRef={searchRef} state={matchHistoryState} onRequestPages={requestMatchHistoryPages} />
+                <MatchesView addressQuery={matchesQuery} archiveYear={selectedMatchYear} onYearChange={selectMatchYearFromControl} search={matchSearch} onSearchChange={setMatchSearch}
+                  periodLabel={`${!activeSeason || activeSeason === 'All' ? 'all seasons' : activeSeason}${checkpoint ? `, ${checkpointName(checkpoint)} period` : ''}`}
+                  state={matchHistoryState} onRequestPages={requestMatchHistoryPages} />
               ) : null}
             </Suspense>
           </RouteErrorBoundary>

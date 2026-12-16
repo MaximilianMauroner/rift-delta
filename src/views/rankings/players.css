@@ -1,14 +1,17 @@
 .r8-players {
   display: grid;
+  /* One shrinkable column, so a sideways-scrolling chip row cannot widen the page. */
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 12px;
   padding: var(--page-top) var(--page-x) 0;
 }
+/* Sort and role on one row (search is the app's search, scope is the summary
+   line above), so the list starts right under them. */
 .r8-player-discovery { flex-wrap: wrap; width: fit-content; }
-.r8-player-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-.r8-player-filters label, .r8-player-profile-picker { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: var(--type-caption); }
-.r8-player-search { flex: 1 1 220px; }
-.r8-player-filters [data-slot="select"] { width: 100%; }
+.r8-player-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.r8-player-profile-picker { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: var(--type-caption); }
+.r8-player-filters > button { margin-left: auto; }
 .r8-player-layout { display: grid; min-width: 0; align-items: start; gap: 16px; }
 .r8-player-list { min-width: 0; }
 .r8-player-table { width: 100%; table-layout: fixed; font-size: var(--type-sm); }
@@ -45,8 +48,6 @@
   .r8-players[data-profile-open="true"] .r8-player-list { display: none; }
 }
 @media (max-width: 39.9375em) {
-  .r8-player-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-  .r8-player-search { grid-row: 2; }
   .r8-player-identity { gap: 6px; }
   .r8-player-identity [data-slot="team-mark"] { width: 1.5rem; height: 1.5rem; }
   .r8-player-profile-heading { flex-wrap: wrap; padding: 12px; }
@@ -175,18 +176,17 @@
   .r8-player-profile-nav[data-single=true] { display: none; }
 }
 
-.player-roles { display: flex; padding: 4px; background: var(--raised); border-radius: var(--r-lg); }
+.player-roles { display: flex; min-width: 0; max-width: 100%; padding: 4px; background: var(--raised); border-radius: var(--r-lg); }
 .player-roles label { display: flex; position: relative; align-items: center; gap: 6px; padding: 8px 12px; font-size: var(--type-xs); font-weight: 600; cursor: pointer; border-radius: var(--r-md); }
 .player-roles svg { width: 1.0625rem; height: 1.0625rem; }
 .player-roles label:has(:checked) { color: var(--text); background: var(--active); }
 .player-roles label:hover { color: var(--text); }
 .player-roles label:has(:focus-visible) { outline: var(--focus-outline); }
 @media (max-width: 39.9375em) {
-  .player-roles { grid-column: 1/-1; }
   .player-roles label { flex: 1; flex-direction: column; justify-content: center; font-size: var(--type-2xs); padding: 4px 0; gap: 2px; }
-  .r8-player-filters { grid-template-columns: minmax(0,1fr) minmax(6.5rem,37%); gap: 6px; }
   .r8-players { gap: 8px; }
-  .r8-player-filters > button { grid-column: 1/-1; justify-self: start; height: 1.5rem; }
+  .r8-player-filters { gap: 6px; }
+  .r8-player-filters > button { margin-left: 0; height: 1.5rem; }
 }
 
 /* Phones: the list leads. View and role are one-line chip rows that scroll
@@ -204,9 +204,6 @@
   }
   .player-roles label { flex: none; flex-direction: row; height: 2rem; padding: 0 12px; font-size: var(--type-xs); }
   .player-roles svg { display: none; }
-  .r8-player-filters { grid-template-columns: minmax(0, 1fr) minmax(6.5rem, 37%); }
-  .player-roles { grid-row: 1; }
-  .r8-player-search { grid-row: 2; }
   .r8-players .players-count { display: grid; gap: 2px; }
   .r8-player-table :is(th, td) { padding-block: 8px; }
 }
@@ -215,11 +212,4 @@
   .r8-player-table .player-col-score strong { font-size: var(--type-base); }
   .r8-player-table:has(.player-col-score) .player-col-games { display: none; }
   .r8-player-table:has(.player-col-score) .r8-player-games { display: inline; }
-}
-
-/* Large browser fonts on a phone: search and league each take the full line,
-   so neither is cut to a few letters. */
-@media (max-width: 23.9375em) {
-  .r8-player-filters { grid-template-columns: minmax(0, 1fr); }
-  .r8-player-filters select { width: 100%; max-width: none; }
 }

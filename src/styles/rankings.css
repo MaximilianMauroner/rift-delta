@@ -28,21 +28,8 @@
 .board-period-toggle { min-height: 1.375rem; text-align: left; }
 .board-period-toggle:hover { color: var(--text); }
 .board-period-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
-.board-tools .app-search input {
-  width: 13.125rem;
-  height: 2.4375rem;
-  padding-left: 36px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--raised);
-}
-.board-tools .app-search input::placeholder { color: var(--muted); }
-.board-tools .app-search svg { left: 12px; }
 #board-period .ranking-period { padding-inline: 0; }
 #board-filters:not([hidden]) { display: grid; gap: 12px; padding-block: 12px; }
-@media (max-width: 63.9375em) {
-  .board-tools .app-search { display: none; }
-}
 @media (max-width: 39.9375em) {
   .rankings-view { padding-top: 6px; }
   .board-heading p { font-size: var(--type-caption); }

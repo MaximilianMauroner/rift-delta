@@ -93,7 +93,6 @@ function defaultSortDirection(key: SortKey): SortDirection {
 export function TeamsView({
   periodControls,
   periodLabel,
-  searchControl,
   universe,
   regions,
   model,
@@ -122,7 +121,6 @@ export function TeamsView({
 }: {
   periodControls: ReactNode
   periodLabel?: string
-  searchControl: ReactNode
   universe: RankingUniverse
   regions: RegionStrength[]
   model?: PublicMatchupModel
@@ -462,7 +460,6 @@ export function TeamsView({
               <SlidersHorizontal size={17} aria-hidden="true" />
               <span className="sr-only">Filters</span>{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
             </button>
-            {searchControl}
           </div>
         </ModeHeader>
         <div id="board-period" hidden={!periodOpen}>{periodControls}</div>

@@ -47,7 +47,7 @@
   .ranking-period {
     padding-block: 8px;
   }
-  .ranking-period .scope-group {
+  .ranking-period :is(.scope-group, .scope-leagues) {
     width: 100%;
   }
   .ranking-period .plate {

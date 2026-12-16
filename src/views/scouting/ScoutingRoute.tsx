@@ -13,7 +13,8 @@ import { Select } from '../../components/ui/select'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { SCOUTING_RULES, reportKey, scoutingField, scoutingMeasures, scoutingReport, type ScoutingIndex, type ScoutingPlayer } from '../../domains/scouting/report'
 import type { Role } from '../../domains/rankings/types'
-import { ModeHeader, PlayerViews, RouteFrame } from '../AppShell'
+import { FilterSummary, LeagueFilter, ModeHeader, PlayerViews, RouteFrame } from '../AppShell'
+import { playerLeague } from '../rankings/playerData'
 import { Facts } from './Facts'
 import { Consistency, TargetedBans } from './ScoutingEvidence'
 import { FormList } from './FormList'
@@ -102,11 +103,13 @@ function Report({ index, query }: { index: ScoutingIndex; query: URLSearchParams
   </div>
 }
 
-function ScoutingDirectory({ index, scope, query, searchRef }: {
+function ScoutingDirectory({ index, scope, query, searchRef, search, onSearchChange }: {
   index?: ScoutingIndex
   scope: string
   query: URLSearchParams
   searchRef: RefObject<HTMLInputElement | null>
+  search: string
+  onSearchChange: (value: string) => void
 }) {
   const { data, effectiveScope, filter, playersState, snapshot, manifestState, snapshotState } = usePublicArtifacts(scope, { loadPlayers: true, playerBoard: true })
   const reports = useMemo(() => new Set(index?.players.filter(player => player.games >= SCOUTING_RULES.minGames).map(reportKey)), [index])
@@ -114,9 +117,18 @@ function ScoutingDirectory({ index, scope, query, searchRef }: {
     return <DataState icon={<AlertTriangle size={26} />} title="Scouting board unavailable" action={<Button variant="outline" onClick={() => window.location.reload()}>Retry</Button>}>The player and team data could not be loaded.</DataState>
   }
   if (!data || !snapshot) return <LoadingState presentation="page" layout="board" label="Loading scouting board" />
+  const players = snapshot.checkpointPlayers ?? []
+  const league = query.get('region')
+  // The same scope summary as Players; Scouting reads one season, so only the league changes here.
+  const scopeControls = <FilterSummary summary={`${scopeLabel(effectiveScope)} · ${league || 'All leagues'}`}>
+    <div className="ranking-period" role="group" aria-label="Scouting scope">
+      <LeagueFilter mode="scouting" leagues={players.map(playerLeague)} />
+    </div>
+  </FilterSummary>
   return <>
     <ModeHeader mode="scouting"><PlayerViews mode="scouting" scope={scope} /></ModeHeader>
-    <PlayersView checkpointPlayers={snapshot.checkpointPlayers} searchRef={searchRef} state={playersState} manifest={data} filter={filter} scopeLabel={scopeLabel(effectiveScope)} addressQuery={query}
+    <PlayersView checkpointPlayers={snapshot.checkpointPlayers} searchRef={searchRef} search={search} onSearchChange={onSearchChange} scopeControls={scopeControls}
+      state={playersState} manifest={data} filter={filter} scopeLabel={scopeLabel(effectiveScope)} addressQuery={query}
       standings={snapshot.standings} scouting={player => !filter.checkpoint && reports.has(reportKey(player)) ? scoutingHref(player) : undefined} />
   </>
 }
@@ -125,21 +137,25 @@ export function ScoutingRoute() {
   const { state, retry } = useScoutingIndex()
   const [query, setQuery] = useState(currentQuery)
   const searchRef = useRef<HTMLInputElement>(null)
+  const [search, setSearch] = useState(() => currentQuery().get('search') ?? '')
   useEffect(() => {
     const restore = () => {
-      if (readMode() === 'scouting') setQuery(currentQuery())
+      if (readMode() !== 'scouting') return
+      setQuery(currentQuery())
+      setSearch(currentQuery().get('search') ?? '')
     }
     return subscribeToVisits(restore)
   }, [])
   const scope = readScope() ?? currentSeasonScope()
-  return <RouteFrame mode="scouting" scope={scope} nav={{ searchRef: query.has('player') ? undefined : searchRef }}
+  const directory = !query.has('player')
+  return <RouteFrame mode="scouting" scope={scope} nav={directory ? { search, onSearch: setSearch, searchLabel: 'Find a player or team', searchRef } : undefined}
     header={query.has('player') && <nav className="sc-crumb" aria-label="Breadcrumb">
       <a href={scopedHref('scouting', scope)} onClick={event => {
         if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && backToOpener()) event.preventDefault()
       }}><ArrowLeft size={15} aria-hidden="true" />Back</a>
       <span aria-hidden="true">/</span><span aria-current="page">Scouting report</span>
     </nav>}>
-        {!query.has('player') ? <ScoutingDirectory searchRef={searchRef} scope={scope} query={query} index={state.status === 'ready' ? state.data : undefined} />
+        {directory ? <ScoutingDirectory searchRef={searchRef} search={search} onSearchChange={setSearch} scope={scope} query={query} index={state.status === 'ready' ? state.data : undefined} />
           : state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading scouting reports" />
           : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<Users size={26} aria-hidden="true" />} title="Scouting reports are not published">Scouting reports are not available yet. Use Players to see the available data.</DataState></Panel></section>
           : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Scouting reports could not be loaded"

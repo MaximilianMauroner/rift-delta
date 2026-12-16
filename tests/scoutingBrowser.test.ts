@@ -120,12 +120,17 @@ test('Scouting report loads its index and one player file from the published gen
     const directory = page.getByRole('table', { name: 'Player statistics' })
     await directory.waitFor()
     assert.equal(await page.getByRole('combobox', { name: 'Player', exact: true }).count(), 0)
-    await page.getByRole('searchbox', { name: 'Find a player or team', exact: true }).fill('Focal')
+    // The page's search is the app's search: on a phone it sits behind the app bar's Search button.
+    const search = page.getByRole('searchbox', { name: 'Find a player or team', exact: true })
+    const openSearch = async () => { if (!await search.isVisible()) await page.getByRole('button', { name: 'Search', exact: true }).click() }
+    await openSearch()
+    await search.fill('Focal')
     await directory.getByRole('button', { name: 'Open profile for Focal' }).click()
     await heading('Focal')
     await page.getByRole('link', { name: 'Back', exact: true }).click()
     await directory.waitFor()
-    assert.equal(await page.getByRole('searchbox', { name: 'Find a player or team', exact: true }).inputValue(), 'Focal')
+    await openSearch()
+    assert.equal(await search.inputValue(), 'Focal')
     assert.deepEqual(errors, [])
   } finally {
     await browser?.close()

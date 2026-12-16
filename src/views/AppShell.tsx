@@ -1,5 +1,5 @@
 import { AlertTriangle, ChartSpline, Globe, Headphones, PanelLeftClose, PanelLeftOpen, Radar, RefreshCw, ScanSearch, Search, Trophy, X } from 'lucide-react'
-import { type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { MatchTabs } from './matches/MatchTabs'
 import { plainError } from '../shared/errors'
 import { currentAddress, currentQuery, routeHref, routes, scopedHref, subscribeToAddress, writeAddress } from '../browser/navigation'
@@ -20,6 +20,7 @@ import { preloadView } from './rankings/routeLoading'
 import { ChampionSearch } from './ChampionSearch'
 import { MODE_TITLES, MODES, PAGE_LAYOUTS, SOLOQ_PAGES, sectionOf, type Mode } from './shellConfig'
 import { LG_UP_QUERY } from '../shared/breakpoints'
+import { useEscape } from '../browser/useEscape'
 
 export function SkipLink({ onActivate }: { onActivate?: () => void }) {
   return (
@@ -187,6 +188,7 @@ export function AppNavigation({
   scope,
   search,
   onSearch,
+  searchLabel = 'Find a team',
   searchRef,
   onIntent,
   championRole,
@@ -194,8 +196,14 @@ export function AppNavigation({
 }: {
   mode: Mode | 'login'
   scope: string
+  /**
+   * The page's one search. With `onSearch` the rail (wide screens) and the
+   * app-bar overlay (narrow screens) hold the real input, and no page repeats
+   * it in-page. Without it, the rail button opens the Rankings team search.
+   */
   search?: string
   onSearch?: (value: string) => void
+  searchLabel?: string
   searchRef?: RefObject<HTMLInputElement | null>
   onIntent?: (mode: Mode) => void
   championRole?: Role
@@ -209,7 +217,7 @@ export function AppNavigation({
     try { window.localStorage.setItem('sidebar', collapsed ? 'expanded' : 'compact') } catch { /* Storage is optional. */ }
   }
   const ownRef = useRef<HTMLInputElement | null>(null)
-  const inputRef = leagueCounts ? ownRef : searchRef ?? ownRef
+  const inputRef = searchRef ?? ownRef
   const [searchOpen, setSearchOpen] = useState(() => {
     if (!onSearch || window.matchMedia(LG_UP_QUERY).matches) return false
     return currentQuery().get('find') === 'team'
@@ -291,8 +299,8 @@ export function AppNavigation({
   const pagesLabel = section === 'soloq' ? 'Coach' : 'Primary'
 
   const searchControl = onSearch ? (
-    <TeamSearch searchRef={inputRef} search={search} onSearch={onSearch} onClose={closeSearch} />
-  ) : <Button variant="ghost" className="app-search-button" onClick={openSearch}><Search aria-hidden="true" /><span>{searchRef && mode === 'profiles' ? 'Search styles' : searchRef && (mode === 'players' || mode === 'scouting') ? 'Find a player or team' : 'Find a team'}</span></Button>
+    <TeamSearch searchRef={inputRef} search={search} label={searchLabel} onSearch={onSearch} onClose={closeSearch} />
+  ) : <Button variant="ghost" className="app-search-button" onClick={openSearch}><Search aria-hidden="true" /><span>{searchRef && mode === 'profiles' ? 'Search styles' : 'Find a team'}</span></Button>
 
   return (
     <>
@@ -307,8 +315,8 @@ export function AppNavigation({
           </a>
         </nav>
         {section === 'soloq' && mode !== 'login' ? <ChampionSearch key={mode} mode={mode} role={championRole} /> : section === 'esports' ? (
-          <div className={leagueCounts ? 'bug-find board-mobile-search' : 'bug-find'}>
-            <span className="bug-find-wide">{!searchOpen && !leagueCounts ? searchControl : null}</span>
+          <div className="bug-find">
+            <span className="bug-find-wide">{!searchOpen ? searchControl : null}</span>
             <Button variant="ghost" size="icon" className="bug-find-narrow" aria-label="Search" onClick={openSearch}><Search aria-hidden="true" /></Button>
           </div>
         ) : null}
@@ -328,21 +336,43 @@ export function AppNavigation({
   )
 }
 
-export function TeamSearch({ searchRef, search, onSearch, onClose }: {
+export function TeamSearch({ searchRef, search, label = 'Find a team', onSearch, onClose }: {
   searchRef?: RefObject<HTMLInputElement | null>
   search?: string
+  label?: string
   onSearch: (value: string) => void
   onClose: () => void
 }) {
   return (
     <label className="app-search">
-      <span className="sr-only">Find a team</span>
+      <span className="sr-only">{label}</span>
       <Search size={15} aria-hidden="true" />
-      <Input ref={searchRef} type="search" value={search ?? ''} placeholder="Find a team" aria-keyshortcuts="/"
+      <Input ref={searchRef} type="search" value={search ?? ''} placeholder={label} aria-keyshortcuts="/"
         onChange={(event) => onSearch(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Escape') onClose() }} />
     </label>
   )
+}
+
+/**
+ * The one filter pattern for list pages (Players, Scouting, Matches, Regions)
+ * at every width: a single summary line that names the current scope, such as
+ * "2026 · Full year · All leagues", and opens the scope controls below it. The
+ * page's own sort, role and search stay on one compact row under it, so the
+ * first result sits high on the screen even at large browser text.
+ */
+export function FilterSummary({ summary, children }: { summary: string; children: ReactNode }) {
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  const close = useCallback(() => setOpen(false), [])
+  useEscape(open, close, `[aria-controls="${CSS.escape(id)}"]`)
+  return <div className="filter-summary">
+    <button type="button" className="filter-summary-toggle" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      <span className="filter-summary-scope">{summary}</span>
+      <span className="filter-summary-action">Filters <span aria-hidden="true">{open ? '−' : '+'}</span></span>
+    </button>
+    <div id={id} hidden={!open}>{children}</div>
+  </div>
 }
 
 /**
@@ -355,7 +385,7 @@ export function LeagueFilter({
   leagueEvents,
   counts,
 }: {
-  mode: 'rankings' | 'players' | 'matches'
+  mode: 'rankings' | 'players' | 'scouting' | 'matches'
   leagues?: readonly string[]
   counts?: ReadonlyMap<string, number>
   leagueEvents?: readonly Pick<PublicMatchHistorySeriesRef, 'league' | 'event'>[]

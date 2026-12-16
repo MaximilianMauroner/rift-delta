@@ -288,17 +288,38 @@
   background: var(--text);
 }
 
-/* The league plates replace the in-page league controls on wide screens. */
+/* The rail's league list replaces the board's in-page league control on wide screens. */
 @media (min-width: 64em) {
-  .app-main [role="group"][aria-label="Region"],
-  .app-main [data-league-filter] {
+  .app-main [role="group"][aria-label="Region"] {
     display: none;
   }
 }
 
+/* The scope summary line (FilterSummary): the current season, period and
+   league in text, and a Filters toggle that opens the scope plates. */
+.filter-summary { display: grid; min-width: 0; }
+.filter-summary-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  justify-self: start;
+  min-height: 2.25rem;
+  margin: 4px var(--page-x) 0;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  color: var(--text);
+  font-size: var(--type-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.filter-summary-toggle:hover, .filter-summary-toggle[aria-expanded="true"] { background: var(--raised); }
+.filter-summary-action { color: var(--muted); font-weight: 400; }
+
 @media (max-width: 63.9375em) {
-  .bug-find-wide,
-  .scope-leagues {
+  .bug-find-wide {
     display: none;
   }
   .bug-find-narrow {
@@ -503,7 +524,6 @@ div:has(> .site-rail) {
 
 .rail-leagues { display: none; }
 @media (min-width: 64em) {
-  .site-rail .board-mobile-search { display: none; }
   .rail-leagues {
     display: grid;
     margin-top: 16px;
@@ -541,8 +561,9 @@ div:has(> .site-rail) {
 .app-mode-header:has(> .segmented) { align-items: center; }
 .app-mode-header > .segmented { margin-left: auto; }
 @media (max-width: 39.9375em) {
-  /* A switch that fills on phones takes the full line below the title. */
-  .app-mode-header > .segmented[data-fill="phone"]:has(> :nth-child(3)) { flex: 1 0 100%; margin-left: 0; }
+  /* On phones every page-level switch takes the full line below the title,
+     whether it has two options (Results / Upcoming) or more (player views). */
+  .app-mode-header > .segmented { flex: 1 0 100%; margin-left: 0; }
 }
 
 /* The shared footer at the end of every page. */

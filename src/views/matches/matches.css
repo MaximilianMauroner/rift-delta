@@ -16,50 +16,32 @@
   gap: 2px 12px;
 }
 
+/* One compact row: the event (the only in-page filter), a calendar-year chip
+   from an old link, the search being applied, and Clear filters. */
 .matches-filters {
-  display: grid;
-  grid-template-columns: minmax(7.5rem, .7fr) minmax(11.25rem, 1fr) minmax(12.5rem, 1.3fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: end;
-  gap: 8px;
+  gap: 8px 12px;
 }
+.matches-event-filter { flex: 0 1 22rem; }
+.matches-search-note { align-self: center; }
+.matches-clear { margin-left: auto; }
 
 .matches-ledger {
   overflow: hidden;
 }
 
 @media (max-width: 63.9375em) {
-  .matches-filters {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .matches-search {
-    grid-column: span 2;
-  }
-
-  .matches-event-filter {
-    grid-column: span 2;
-  }
-
-  .matches-clear {
-    grid-column: 1 / -1;
-    justify-self: start;
-  }
-}
-
-@media (max-width: 63.9375em) {
-  .matches-filters { order: -1; }
   .matches-ledger-heading { padding-inline: 4px; }
   .matches-ledger-heading .matches-heading { font-size: var(--type-xs); }
   .matches-ledger-heading p { font-size: var(--type-caption); }
-  .matches-filters label > span:first-child { position: absolute; clip-path: inset(50%); }
   .matches-filters select { font-size: var(--type-caption); }
-}
-@media (max-width: 63.9375em) {
   .matches-view { gap: 6px; padding-top: 0; }
 }
-@media (max-width: 63.9375em) {
-  main:has(#compact-scope.hidden) .matches-filters[data-filtered=false] label:not(.matches-search) { display: none; }
-  main:has(#compact-scope.hidden) .matches-filters[data-filtered=false] .matches-search { grid-column: 1/-1; }
+@media (max-width: 39.9375em) {
+  .matches-event-filter { flex: 1 1 100%; }
+  .matches-filters label > span:first-child { position: absolute; clip-path: inset(50%); }
 }
 
 /* Series list: one scoreboard for every width. Each series is two team lines
