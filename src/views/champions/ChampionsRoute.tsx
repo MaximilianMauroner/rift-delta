@@ -13,6 +13,7 @@ import type { Role } from '../../domains/champions/types'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { AppNavigation, ModeHeader, RouteFrame } from '../AppShell'
 import { Segmented } from '../../components/ui/segmented'
+import { TierListSkeleton } from '../../components/ui/loading'
 import { ChampionDetailView } from './ChampionDetailView'
 import { formatInt } from './format'
 import { BlindPicks } from './BlindPicks'
@@ -48,20 +49,13 @@ function ChampionsContent({
   const view = currentList(routeState)
   const search = routeState.find ?? ''
   const roleTabs = detail && championId !== null ? (
-    <div className="setup-roles" role="group" aria-label="Observed roles for champion">
-      {detail.roles.map(entry => (
-        <button
-          key={entry.role}
-          type="button"
-          data-low={!entry.summary.supported}
-          aria-pressed={entry.role === activeDetailRole}
-          onClick={() => onSelectChampion(entry.role, championId)}
-        >
-          <span>{ROLE_LABELS[entry.role]}</span>
-          <small>{formatInt(entry.summary.distinctGames)}{!entry.summary.supported && <sup aria-label="Low sample">*</sup>}</small>
-        </button>
-      ))}
-    </div>
+    <Segmented ariaLabel="Observed roles for champion" className="setup-roles" fill="phone" value={activeDetailRole}
+      onChange={role => onSelectChampion(role, championId)}
+      options={detail.roles.map(entry => ({
+        value: entry.role,
+        title: entry.summary.supported ? undefined : 'Low sample',
+        label: <>{ROLE_LABELS[entry.role]}<small>{formatInt(entry.summary.distinctGames)}{!entry.summary.supported && <sup aria-label="Low sample">*</sup>}</small></>,
+      }))} />
   ) : null
 
   return (
@@ -141,27 +135,12 @@ function ChampionDetailSkeleton() {
   )
 }
 
-/** The champions page before the index arrives. */
-function ChampionsSkeleton() {
+/** The champions page before the index arrives: the filter bar (unless it is already shown) and the tier rows. */
+function ChampionsSkeleton({ filters }: { filters: boolean }) {
   return (
     <div role="status" aria-busy="true">
       <span className="sr-only">Loading champion evidence</span>
-      <div className="md-head loading-reveal" aria-hidden="true">
-        <div className="md-head-media" />
-        <div className="md-head-main"><i className="md-sk ch-sk-title" /><i className="md-sk ch-sk-say" /></div>
-      </div>
-      <div className="ch-body loading-reveal" aria-hidden="true">
-        <div className="ch-sk-rows">
-          {Array.from({ length: 10 }, (_, row) => (
-            <div className="ch-sk-row" key={row}>
-              <i className="md-sk" style={{ width: 34, height: 34 }} />
-              <i className="md-sk" style={{ width: `${[18, 12, 15, 10, 14][row % 5]}%` }} />
-              <i className="md-sk md-sk-bar" />
-              <i className="md-sk" style={{ width: 70, marginLeft: 'auto' }} />
-            </div>
-          ))}
-        </div>
-      </div>
+      <div className="loading-reveal"><TierListSkeleton filters={filters} /></div>
     </div>
   )
 }
@@ -235,7 +214,7 @@ export function ChampionsRoute() {
           {unavailable || (indexState.status === 'loading' ? (
             <>
               {!hasInventory && <ModeHeader mode="champions" />}
-              <ChampionsSkeleton />
+              <ChampionsSkeleton filters={!hasInventory} />
             </>
           ) : indexState.status === 'missing' ? (
             <>

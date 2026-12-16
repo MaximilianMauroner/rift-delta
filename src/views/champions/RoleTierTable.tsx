@@ -143,6 +143,17 @@ export function RoleTierTable({
                   Tier {renderSortIcon(tierSort)}
                 </button>
               </TableHead>
+              {/* The ranked value leads the row, so the order reads from the numbers. */}
+              <TableHead className="text-right ch-lead" aria-sort={sortKey === tierSort ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
+                <Tooltip>
+                  <TooltipTrigger render={
+                    <button type="button" className="ch-sort-btn" data-active={sortKey === tierSort} onClick={() => toggleSort(tierSort)}>
+                      {adjusted ? 'Adj. win' : 'Low end'} {renderSortIcon(tierSort)}
+                    </button>
+                  } />
+                  <TooltipContent>{adjusted ? 'Win chance against the same opponents and experience mix. Tiers follow it.' : 'Low end of the 95% win-rate range. Tiers follow it.'}</TooltipContent>
+                </Tooltip>
+              </TableHead>
               <TableHead className="text-right ch-extra" aria-sort={sortKey === 'blindRisk' ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
                 <Tooltip>
                   <TooltipTrigger render={
@@ -167,8 +178,7 @@ export function RoleTierTable({
                 95% win-rate range
                 <HazeAxis ticks={[0.4, 0.5, 0.6]} min={RATE_AXIS.min} max={RATE_AXIS.max} format={tick => `${Math.round(tick * 100)}%`} />
               </TableHead>
-              <TableHead className="ch-bounds">95% CI</TableHead>
-              <TableHead className="text-right ch-extra">Lower 95%</TableHead>
+              <TableHead className="text-right ch-bounds">95% CI</TableHead>
               <TableHead className="text-right ch-games">
                 <Tooltip>
                   <TooltipTrigger render={
@@ -246,18 +256,19 @@ export function RoleTierTable({
                   {all && <TableCell className="ch-col-role">
                     <span><RoleMark role={row.role} />{ROLE_LABELS[row.role]}</span>
                   </TableCell>}
-                  <TableCell className="ch-col-tier"><TierMark tier={tiers.get(row.role)?.get(row.championId)} />{adjusted && <small className="ch-subline">{formatPct(row.adjustedWinRate ?? null)} adj.</small>}</TableCell>
+                  <TableCell className="ch-col-tier"><TierMark tier={tiers.get(row.role)?.get(row.championId)} /></TableCell>
+                  <TableCell className="ch-num-cell ch-lead" data-label={adjusted ? 'Adj. win' : 'Low end'}>
+                    <span className="ch-lead-value">{adjusted ? formatPct(row.adjustedWinRate ?? null) : row.wilson95 ? formatPct(row.wilson95[0]) : '—'}</span>
+                    <span className="ch-subline ch-lead-win">{formatPct(row.winRate)} win</span>
+                  </TableCell>
                   <TableCell className="ch-num-cell ch-extra ch-risk" data-label="Blind-pick risk">
                     <BlindPickCell row={row} laneSpread={index.roles.find(r => r.role === row.role)?.laneSpread ?? null} />
                   </TableCell>
-                  <TableCell className="ch-wr-big ch-num-cell">{formatPct(row.winRate)}</TableCell>
+                  <TableCell className="ch-wr ch-num-cell" data-label="Win rate">{formatPct(row.winRate)}</TableCell>
                   <TableCell className="ch-col-bar">
                     <WhiskerTrack winRate={row.winRate} wilson95={row.wilson95} insufficient={!row.supported} plain={!expanded || !row.versusHalf?.verdict} />
                   </TableCell>
-                  <TableCell className="ch-num text-muted ch-bounds" data-label="95% CI">{formatInterval(row.wilson95)}</TableCell>
-                  <TableCell className="ch-num-cell text-muted ch-extra" data-label="Lower 95%">
-                    {row.wilson95 ? formatPct(row.wilson95[0]) : '—'}
-                  </TableCell>
+                  <TableCell className="ch-num ch-num-cell text-muted ch-bounds" data-label="95% CI">{formatInterval(row.wilson95)}</TableCell>
                   <TableCell className="ch-num-cell font-semibold text-text ch-games" data-label="Games">
                     {formatInt(row.distinctGames)}
                     {row.designEffect >= 1.05 ? (

@@ -293,3 +293,19 @@ export function itemAsset(value: string, patch?: string | null): CoachAsset {
     iconUrl: `${DDRAGON_CDN}/${dataDragonVersion(patch)}/img/item/${id}.png`,
   }
 }
+
+export type SetupAssetKind = 'rune' | 'shard' | 'spell' | 'item'
+
+/** The icon for one build choice, by the kind of slot it fills. */
+export function resolveSetupAsset(kind: SetupAssetKind, value: string, patch?: string | null): CoachAsset {
+  switch (kind) {
+    case 'rune':
+      return runeAsset(value)
+    case 'shard':
+      return shardAsset(value)
+    case 'spell':
+      return spellAsset(value, patch)
+    case 'item':
+      return itemAsset(value, patch)
+  }
+}
