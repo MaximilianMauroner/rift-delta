@@ -74,7 +74,7 @@
    Power change. An event heads each run of its series, and the day shows on
    the first series of that day. */
 .sl { container: series-list / inline-size; }
-.sl-event { --sl-chance: 2.75rem; --sl-score: 1.25rem; --sl-delta: 2.75rem; --sl-teams: minmax(0, 1fr); }
+.sl-event { --sl-chance: 3rem; --sl-score: 1.25rem; --sl-delta: 2.75rem; --sl-teams: minmax(0, 1fr); }
 .sl-event + .sl-event { border-top: 1px solid var(--line); }
 .sl-team {
   display: grid;
@@ -120,6 +120,20 @@
 .sl-meta { display: none; }
 .sl-team-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sl-team-chance { color: var(--muted); font-size: var(--type-caption); text-align: right; font-variant-numeric: tabular-nums; }
+/* An upset lights the winner's chance: the number they beat. */
+.sl-team-chance[data-upset] {
+  display: inline-flex;
+  justify-self: end;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border-radius: var(--r-xs);
+  background: color-mix(in srgb, var(--up) 16%, transparent);
+  color: var(--up);
+  font-weight: 700;
+  cursor: help;
+}
+.sl-team-chance[data-upset] svg { width: 0.75rem; height: 0.75rem; flex: none; fill: currentColor; }
 .sl-team-score { text-align: right; font-size: var(--type-base); font-weight: 700; font-variant-numeric: tabular-nums; }
 .sl-team-delta { text-align: right; font-size: var(--type-xs); font-weight: 700; font-variant-numeric: tabular-nums; }
 .sl-team-delta[data-tone=up] { color: var(--up); }
@@ -145,7 +159,7 @@
 .sl-game abbr { text-decoration: none; }
 
 @container series-list (min-width: 40rem) {
-  .sl-event { --sl-chance: 3.25rem; --sl-score: 1.5rem; --sl-delta: 3.25rem; --sl-teams: minmax(18rem, 30rem); }
+  .sl-event { --sl-chance: 3.5rem; --sl-score: 1.5rem; --sl-delta: 3.25rem; --sl-teams: minmax(18rem, 30rem); }
   .sl-event-head,
   .sl-row {
     grid-template-columns: 6.5rem var(--sl-teams) minmax(0, 1fr) 2rem;
