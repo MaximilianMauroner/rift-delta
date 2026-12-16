@@ -647,11 +647,11 @@ export async function readPreviousGenerationAuthorities({
     const receipt = parseRawSourceReceipt(decodeRawObject(reference, compressed))
     if (receipt.generationId !== previous.generationId) throw new Error('Previous raw receipt generation mismatch')
     if (verifyArtifacts) {
-      for (const child of [
+      await mapBucketObjectsWithinBytes([
         ...receipt.oracle.flatMap((source) => [source.baseline, ...source.deltas]),
         ...receipt.leaguepedia.map((source) => source.object),
         ...receipt.lolesports.map((source) => source.object),
-      ]) await readRawObjectBytes(client, config, child)
+      ], (child) => child.compressedBytes ?? child.bytes, (child) => readRawObjectBytes(client, config, child))
     }
     raw = { receipt, receiptReference: reference }
   }
@@ -1123,6 +1123,16 @@ export async function readActiveGenerationPublication({
 }
 
 async function assertPublicationMember(client, config, member, verifiedObjects) {
+  const proof = verifiedObjects?.get(member.key)
+  if (proof?.etag && proof.digest === member.digest && proof.compressedBytes === member.bytes) {
+    // This run already downloaded and hashed this object. An unchanged ETag, size and digest
+    // show the stored bytes are still the verified ones, so the body is not fetched again.
+    // Anything else falls through to the full download and hash check below.
+    const head = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: member.key }))
+    if (head.ETag === proof.etag && Number(head.ContentLength) === member.bytes && head.Metadata?.sha256 === member.digest) {
+      return proof
+    }
+  }
   const object = await client.send(new GetObjectCommand({ Bucket: config.bucket, Key: member.key }))
   const stored = await bodyBytes(object.Body)
   if (Number(object.ContentLength) !== member.bytes || stored.byteLength !== member.bytes
@@ -1131,7 +1141,6 @@ async function assertPublicationMember(client, config, member, verifiedObjects) 
   }
   const relative = relativeBucketKeyAny(config, member.key)
   const compressedSha256 = createHash('sha256').update(stored).digest('hex')
-  const proof = verifiedObjects?.get(member.key)
   if (proof?.digest === member.digest && proof.compressedBytes === member.bytes
     && compressedSha256 === proof.compressedSha256) return proof
   let semantic = stored
@@ -1350,26 +1359,41 @@ function verifiedFileBackedRawBody(prepared) {
   return createReadStream(prepared.compressedPath).pipe(verify)
 }
 
+function rawObjectProof(key, digest, compressed, etag) {
+  return {
+    key, digest, bytes: compressed.byteLength, compressedBytes: compressed.byteLength,
+    compressedSha256: createHash('sha256').update(compressed).digest('hex'),
+    ...(etag ? { etag } : {}),
+  }
+}
+
 export async function assertRawSourceGenerationAuthority(client, config, authority) {
-  const compressed = await readRawObjectBytes(client, config, authority.reference)
+  const { compressed, etag: receiptEtag } = await readVerifiedRawObject(client, config, authority.reference)
   const receipt = parseRawSourceReceipt(decodeRawObject(authority.reference, compressed))
   const references = [
     ...receipt.oracle.flatMap((source) => [source.baseline, ...source.deltas]),
     ...receipt.leaguepedia.map((source) => source.object),
     ...receipt.lolesports.map((source) => source.object),
   ]
-  const verifiedObjects = [{ key: authority.key, digest: authority.reference.sha256, bytes: compressed.byteLength,
-    compressedBytes: compressed.byteLength, compressedSha256: createHash('sha256').update(compressed).digest('hex') }]
-  // Decode one raw source object at a time to bound worker memory.
-  for (const reference of references) {
-    const objectBytes = await readRawObjectBytes(client, config, reference)
-    verifiedObjects.push({ key: bucketKey(config, reference.key), digest: reference.sha256, bytes: objectBytes.byteLength,
-      compressedBytes: objectBytes.byteLength, compressedSha256: createHash('sha256').update(objectBytes).digest('hex') })
-  }
+  const verifiedObjects = [rawObjectProof(authority.key, authority.reference.sha256, compressed, receiptEtag)]
+  // Objects are fetched concurrently, but the compressed bytes in flight stay under the byte
+  // budget and each one is released after hashing, which bounds worker memory.
+  const proofs = new Array(references.length)
+  await mapBucketObjectsWithinBytes(references.map((reference, index) => ({ reference, index })),
+    ({ reference }) => reference.compressedBytes ?? reference.bytes,
+    async ({ reference, index }) => {
+      const object = await readVerifiedRawObject(client, config, reference)
+      proofs[index] = rawObjectProof(bucketKey(config, reference.key), reference.sha256, object.compressed, object.etag)
+    })
+  verifiedObjects.push(...proofs)
   return { ...authority, reference: { ...authority.reference, compressedBytes: compressed.byteLength }, receipt, verifiedObjects }
 }
 
 async function readRawObjectBytes(client, config, reference) {
+  return (await readVerifiedRawObject(client, config, reference)).compressed
+}
+
+async function readVerifiedRawObject(client, config, reference) {
   const key = bucketKey(config, reference.key)
   let object
   try {
@@ -1387,7 +1411,7 @@ async function readRawObjectBytes(client, config, reference) {
     throw new Error(`Referenced raw source object metadata mismatch: ${reference.key}`)
   }
   decodeRawObject(reference, compressed)
-  return compressed
+  return { compressed, etag: typeof object.ETag === 'string' && object.ETag ? object.ETag : undefined }
 }
 
 async function streamRawObjectToFile(client, config, reference, destinationPath) {
@@ -1840,6 +1864,7 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
         compressedBytes: verified.compressed.byteLength,
       }, publicContentAddressedMetadata(entry.digest, entry.bytes), {
         reason: 'content-addressed-object-metadata-upgraded',
+        onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined,
       })
     } else {
       result = {
@@ -1873,7 +1898,8 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
       })
       if (!hasImmutablePublicMetadata(child)) results.push(await putContentAddressedObject(client, config,
         bucketKey(config, `objects/sha256/${reference.sha256}`), { digest: reference.sha256, bytes: reference.bytes,
-          compressed: child.compressed, compressedBytes: child.compressed.byteLength }, publicContentAddressedMetadata(reference.sha256, reference.bytes)))
+          compressed: child.compressed, compressedBytes: child.compressed.byteLength }, publicContentAddressedMetadata(reference.sha256, reference.bytes),
+        { onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined }))
       else results.push({ status: 'reused', reason: 'inherited-archive-node-verified', key: bucketKey(config, `objects/sha256/${reference.sha256}`),
         bytes: child.compressed.byteLength, semanticBytes: reference.bytes, contentType: PUBLIC_JSON_CONTENT_TYPE, contentEncoding: 'gzip', digest: reference.sha256 })
       return JSON.parse(gunzipSync(child.compressed).toString('utf8')).content
@@ -2177,11 +2203,12 @@ async function syncContentAddressedObject(client, config, artifact, onVerifiedSt
   if (existing) {
     return putContentAddressedObject(client, config, key, artifact, expectedMetadata, {
       reason: 'content-addressed-object-metadata-upgraded',
+      onVerifiedStored,
     })
   }
 
   try {
-    return await putContentAddressedObject(client, config, key, artifact, expectedMetadata, { ifNoneMatch: '*' })
+    return await putContentAddressedObject(client, config, key, artifact, expectedMetadata, { ifNoneMatch: '*', onVerifiedStored })
   } catch (error) {
     if (!isPreconditionError(error)) throw error
     const raced = await assertReferencedContentAddressedIntegrity(client, config, {
@@ -2191,6 +2218,7 @@ async function syncContentAddressedObject(client, config, artifact, onVerifiedSt
     if (!hasImmutablePublicMetadata(raced)) {
       return putContentAddressedObject(client, config, key, artifact, expectedMetadata, {
         reason: 'content-addressed-object-metadata-upgraded',
+        onVerifiedStored,
       })
     }
     return {
@@ -2209,6 +2237,7 @@ async function syncContentAddressedObject(client, config, artifact, onVerifiedSt
 async function putContentAddressedObject(client, config, key, artifact, metadata, {
   ifNoneMatch,
   reason,
+  onVerifiedStored,
 } = {}) {
   const result = await client.send(new PutObjectCommand({
     Bucket: config.bucket,
@@ -2221,6 +2250,9 @@ async function putContentAddressedObject(client, config, key, artifact, metadata
     Metadata: metadata,
     ...(ifNoneMatch ? { IfNoneMatch: ifNoneMatch } : {}),
   }))
+  // Replaces any proof read before this write. It carries the ETag only when the bucket's
+  // ETag is the MD5 of the bytes sent, which confirms it stored exactly those bytes.
+  onVerifiedStored?.(uploadProof(key, artifact, result.ETag))
   return {
     status: 'uploaded',
     ...(reason ? { reason } : {}),
@@ -2231,6 +2263,17 @@ async function putContentAddressedObject(client, config, key, artifact, metadata
     contentEncoding: 'gzip',
     digest: artifact.digest,
     etag: result.ETag,
+  }
+}
+
+function uploadProof(key, artifact, etag) {
+  const body = Buffer.from(artifact.compressed)
+  const md5 = createHash('md5').update(body).digest('hex')
+  const confirmed = typeof etag === 'string' && etag.replaceAll('"', '').toLowerCase() === md5
+  return {
+    key, digest: artifact.digest, compressedBytes: body.byteLength,
+    compressedSha256: createHash('sha256').update(body).digest('hex'),
+    ...(confirmed ? { etag } : {}),
   }
 }
 
@@ -2291,7 +2334,10 @@ async function assertReferencedContentAddressedIntegrity(client, config, identit
     || semanticBytes !== identity.bytes || digest.digest('hex') !== identity.sha256) {
     throw new Error(`Referenced content-addressed object digest mismatch: ${logicalPath}`)
   }
-  onVerifiedStored?.({ key, digest: identity.sha256, compressedBytes, compressedSha256: compressedDigest.digest('hex') })
+  onVerifiedStored?.({
+    key, digest: identity.sha256, compressedBytes, compressedSha256: compressedDigest.digest('hex'),
+    ...(typeof remote.ETag === 'string' && remote.ETag ? { etag: remote.ETag } : {}),
+  })
   return {
     compressed: Buffer.concat(compressedChunks),
     contentType: remote.ContentType,

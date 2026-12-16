@@ -618,6 +618,8 @@ test('manifest authority exposes compressed-byte proof only after full object ve
     key: `${config.prefix}/state/objects/sha256/${object.digest}`,
     digest: object.digest, compressedBytes: object.compressedBytes,
     compressedSha256: createHash('sha256').update(object.compressed).digest('hex'),
+    // The ETag seen during that verification lets promotion confirm the object by HEAD.
+    etag: `"${createHash('md5').update(object.compressed).digest('hex')}"`,
   })))
   const unverified = await assertStateManifestAuthority(client, config, callerAuthority, { verifyObjects: false })
   assert.equal(Object.hasOwn(unverified, 'verifiedObjects'), false)
@@ -649,12 +651,14 @@ test('promotion reuses verified state bytes but rechecks alternate gzip bytes wi
   syncBuiltinESMExports()
   let finalCheck = false
   const finalGets = new Map<string, number>()
+  const finalHeads = new Map<string, number>()
   const client = {
     objects: backing.objects,
     async send(command: unknown) {
       const { name, input } = commandDetails(command)
       const key = String(input.Key)
       if (finalCheck && name === 'GetObjectCommand' && stateKeys.has(key)) finalGets.set(key, (finalGets.get(key) ?? 0) + 1)
+      if (finalCheck && name === 'HeadObjectCommand' && stateKeys.has(key)) finalHeads.set(key, (finalHeads.get(key) ?? 0) + 1)
       return backing.send(command)
     },
   }
@@ -665,8 +669,10 @@ test('promotion reuses verified state bytes but rechecks alternate gzip bytes wi
       beforePromotionWrite: () => { finalCheck = true },
     })
     assert.equal(stateInflates, 0)
-    assert.deepEqual([...finalGets.keys()].sort(), [...stateKeys].sort())
-    assert.ok([...finalGets.values()].every((count) => count === 1))
+    // Unchanged state objects verified earlier in this run are confirmed by HEAD, not re-downloaded.
+    assert.deepEqual([...finalGets.keys()], [])
+    assert.deepEqual([...finalHeads.keys()].sort(), [...stateKeys].sort())
+    assert.ok([...finalHeads.values()].every((count) => count === 1))
 
     finalCheck = false
     finalGets.clear()
@@ -1021,7 +1027,7 @@ function memoryS3() {
         if (!object) throw Object.assign(new Error(`missing ${key}`), { name: 'NoSuchKey' })
         return {
           Body: Readable.from([object.bytes]),
-          ETag: object.etag,
+          ETag: storedEtag(key, object),
           ContentLength: object.bytes.byteLength,
           ContentType: object.contentType,
           ContentEncoding: object.contentEncoding,
@@ -1032,7 +1038,7 @@ function memoryS3() {
         const object = objects.get(key)
         if (!object) throw Object.assign(new Error(`missing ${key}`), { name: 'NotFound' })
         return {
-          ETag: object.etag,
+          ETag: storedEtag(key, object),
           ContentLength: object.bytes.byteLength,
           ContentType: object.contentType,
           ContentEncoding: object.contentEncoding,
@@ -1043,7 +1049,7 @@ function memoryS3() {
         const bytes = await streamBytes(input.Body)
         const current = objects.get(key)
         if (input.IfNoneMatch === '*' && current) throw Object.assign(new Error('conflict'), { name: 'PreconditionFailed' })
-        if (input.IfMatch && input.IfMatch !== current?.etag) throw Object.assign(new Error('conflict'), { name: 'PreconditionFailed' })
+        if (input.IfMatch && input.IfMatch !== (current && storedEtag(key, current))) throw Object.assign(new Error('conflict'), { name: 'PreconditionFailed' })
         const etag = `"${++version}"`
         objects.set(key, {
           body: bytes.toString('utf8'),
@@ -1053,11 +1059,18 @@ function memoryS3() {
           contentEncoding: typeof input.ContentEncoding === 'string' ? input.ContentEncoding : undefined,
           metadata: isStringRecord(input.Metadata) ? input.Metadata : {},
         })
-        return { ETag: etag }
+        return { ETag: storedEtag(key, objects.get(key)!) }
       }
       throw new Error(`Unsupported command ${name}`)
     },
   }
+}
+
+// Like S3, a content-addressed object's ETag is the MD5 of its current bytes, so rewriting
+// its body always changes the ETag. Mutable JSON keys keep versioned ETags for CAS tests.
+function storedEtag(key: string, object: { etag: string; bytes?: Buffer; body?: string }) {
+  if (!key.includes('/objects/sha256/')) return object.etag
+  return `"${createHash('md5').update(object.bytes ?? Buffer.from(object.body ?? '')).digest('hex')}"`
 }
 
 function commandDetails(value: unknown) {

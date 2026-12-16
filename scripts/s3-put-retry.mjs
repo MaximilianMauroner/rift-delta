@@ -34,9 +34,26 @@ export async function sendPutWithRetry({
   throw lastError
 }
 
+// A dropped connection surfaces as a plain Node error ("socket hang up" is ECONNRESET) with no
+// HTTP status. The SDK cannot resend a consumed stream body itself, so these are retried here.
+const RETRYABLE_NETWORK_CODES = new Set([
+  'ECONNRESET',
+  'EPIPE',
+  'ETIMEDOUT',
+  'ECONNREFUSED',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'UND_ERR_SOCKET',
+  'UND_ERR_CONNECT_TIMEOUT',
+])
+
 export function isRetryableS3Error(error) {
   const status = Number(error?.$metadata?.httpStatusCode ?? error?.statusCode ?? error?.status)
   return RETRYABLE_NAMES.has(error?.name)
+    || error?.name === 'TimeoutError'
+    || RETRYABLE_NETWORK_CODES.has(error?.code)
+    || RETRYABLE_NETWORK_CODES.has(error?.cause?.code)
     || status === 429
     || (status >= 500 && status <= 599)
 }
