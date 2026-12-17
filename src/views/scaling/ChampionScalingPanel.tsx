@@ -1,4 +1,5 @@
 import { Select } from '../../components/ui/select'
+import { TextSummary } from '../../components/ui/text-toggle'
 import { AlertTriangle, ChevronRight, ChartSpline, UsersRound } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
@@ -146,7 +147,7 @@ export function ChampionScalingPanel({ band = 'even', scaling, role, onRoleChang
       </div>
       {pair.map(entry => (
         <details key={entryKey(entry)} className="scale-more">
-          <summary>{entry.championName} · {ROLE_LABELS[entry.role]} · Estimates and samples</summary>
+          <TextSummary>{entry.championName} · {ROLE_LABELS[entry.role]} · Estimates and samples</TextSummary>
           <ChampionDetail entry={entry} scaling={scaling} />
         </details>
       ))}

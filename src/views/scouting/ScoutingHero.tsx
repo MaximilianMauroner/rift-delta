@@ -1,3 +1,4 @@
+import { TextSummary } from '../../components/ui/text-toggle'
 import { ordinal } from '../../components/fieldFormat'
 import { TeamMark } from '../../components/TeamMark'
 import { TeamLink } from '../../components/TeamLink'
@@ -37,7 +38,7 @@ export function ScoutingHero({ player, roles, through, since, measures }: { play
         <h1 id="sc-player-name" className="page-title">{player.name}</h1>
         <p className="sc-chips"><Badge>{player.role}</Badge><TeamLink team={player.team}>{player.team}</TeamLink></p>
       </div>
-      <details className="sc-reading"><summary>Recent form</summary>{readingSentence(player, roles)}</details>
+      <details className="sc-reading"><TextSummary>Recent form</TextSummary>{readingSentence(player, roles)}</details>
     </div>
     {stale > STALE_DAYS ? <p className="sc-alert" role="status"><b>Last game {fullDate(player.last)}.</b> {stale} days before the newest record, so recent numbers may be old.</p> : null}
     <dl className="sc-ribbon">

@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
 import { providerFreshness, type ProviderFreshness } from '../../domains/rankings/evidence'
 import type { ModelInfo } from '../../domains/rankings/types'
 import { formatDate, formatDateRange, formatModelVersion, formatNumber } from '../../shared/display'
@@ -11,9 +12,9 @@ export function DataSourcesDisclosure({ model, data }: { model?: Pick<ModelInfo,
 
   return (
     <details className="board-disclosure w-full rounded-lg">
-      <summary>
+      <SectionSummary>
         <span className="text-base font-semibold">Data and sources</span>
-      </summary>
+      </SectionSummary>
       <div className="mx-3 mt-4 grid grid-cols-2 gap-px bg-line last:mb-3 [&>span]:grid [&>span]:min-w-0 [&>span]:gap-1 [&>span]:bg-ground [&>span]:px-3 [&>span]:py-3 [&_b]:wrap-anywhere [&_b]:text-sm [&_b]:text-text [&_b]:tabular-nums [&_small]:text-xs [&_small]:text-muted">
         <span>
           <small>Model</small>

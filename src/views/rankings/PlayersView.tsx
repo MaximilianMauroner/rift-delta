@@ -1,3 +1,4 @@
+import { TextToggle } from '../../components/ui/text-toggle'
 import { AlertTriangle, Search, Users } from 'lucide-react'
 import { Segmented } from '../../components/ui/segmented'
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
@@ -292,12 +293,12 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
                   </Table>
                   {visibleCount < visible.length ? (
                     <div className="p-3">
-                      <Button variant="outline" className="h-auto min-h-8 max-w-full py-1 whitespace-normal" onClick={() => {
+                      <TextToggle onClick={() => {
                         firstNewPlayer.current = visible[visibleCount].id
                         setBatch({ filterKey, count: visibleCount + PLAYER_BATCH_SIZE })
                       }}>
                         Show more players ({formatNumber(Math.min(visibleCount, visible.length))} of {formatNumber(visible.length)} shown)
-                      </Button>
+                      </TextToggle>
                     </div>
                   ) : null}
                 </Card>

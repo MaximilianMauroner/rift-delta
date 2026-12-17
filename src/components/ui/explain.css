@@ -6,22 +6,7 @@
   font-size: var(--type-xs);
   color: var(--muted);
 }
-.explain > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 1.5rem;
-  padding-block: 2px;
-  color: var(--focus);
-  font-weight: 600;
-  cursor: pointer;
-  list-style: none;
-  border-radius: var(--r-xs);
-}
-.explain > summary::-webkit-details-marker { display: none; }
-.explain > summary:hover { color: var(--text); }
-.explain > summary > svg { flex: none; }
-.explain[open] > summary { color: var(--text); }
+/* The summary is the shared help TextSummary (text-toggle.css). */
 .explain-body {
   display: grid;
   gap: 8px;

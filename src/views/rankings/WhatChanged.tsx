@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
 import { Badge } from '../../components/ui/badge'
 import { formatSigned } from '../../shared/display'
 import { matchEventLabel } from '../../domains/rankings/read'
@@ -42,10 +43,10 @@ export function WhatChanged({
   if (!riser && !faller && !upset) return null
   return (
     <details className="board-disclosure">
-      <summary>
+      <SectionSummary>
         <span className="text-base font-semibold">What changed</span>
         <span className="text-xs text-muted">{period}</span>
-      </summary>
+      </SectionSummary>
       <ul className="grid gap-px bg-line">
         {riser ? <MovementRow movement={riser} /> : null}
         {faller ? <MovementRow movement={faller} /> : null}

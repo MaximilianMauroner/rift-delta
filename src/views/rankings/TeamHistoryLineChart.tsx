@@ -1,3 +1,4 @@
+import { TextSummary } from '../../components/ui/text-toggle'
 import { LineChart, type ChartActiveRow, type LineChartProps } from '../../components/LineChart'
 import {
   formatChartAttribution,
@@ -64,7 +65,7 @@ function TeamHistoryDetails({ active, yFormat }: { active: ChartActiveRow; yForm
       </div>
       {rows.some((row) => row.detail) ? (
         <details className="mt-1 text-xs text-muted">
-          <summary className="w-fit cursor-pointer rounded-md py-1 hover:text-text focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-focus">Match and model details</summary>
+          <TextSummary>Match and model details</TextSummary>
           <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-x-5 gap-y-3">
             {rows.filter((row) => row.detail).map((row) => (
               <div className="grid min-w-0 content-start gap-1" key={row.key}>

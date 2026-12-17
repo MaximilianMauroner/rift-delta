@@ -1,4 +1,5 @@
 import { Panel } from "../ui/panel.tsx";
+import { TextSummary } from "../ui/text-toggle.tsx";
 import {
   AWAITING_EVIDENCE_HEADLINE,
   DEFAULT_NON_CAUSAL_DISCLAIMER,
@@ -101,7 +102,7 @@ function PublishedEvidence({ artifact }: { artifact: BuildEvidenceArtifact }) {
       </div>
       <p className="note">Dominant overlap context: {targetPopulation.dominantContext}</p>
       <details>
-        <summary>Exclusion breakdown</summary>
+        <TextSummary>Exclusion breakdown</TextSummary>
         {Object.keys(targetPopulation.exclusionCounts).length === 0 ? (
           <p className="note">No exclusions recorded.</p>
         ) : (
@@ -163,7 +164,7 @@ function PublishedEvidence({ artifact }: { artifact: BuildEvidenceArtifact }) {
       )}
 
       <details>
-        <summary>Provenance and falsification</summary>
+        <TextSummary>Provenance and falsification</TextSummary>
         <div className="prov">
           <span>Patch {provenance.patch}</span>
           <span>Sampling regime {provenance.samplingRegime}</span>

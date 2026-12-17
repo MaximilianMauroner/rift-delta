@@ -1,4 +1,5 @@
 import { ChevronDown } from 'lucide-react'
+import { TextSwitch } from '../../components/ui/text-toggle'
 import { Segmented } from '../../components/ui/segmented'
 import { memo, useId, useState } from 'react'
 import { queryParam, useQuerySync } from '../../browser/navigation'
@@ -110,7 +111,7 @@ export function ScalingComparison({ band, first, pair, entries, patch, reference
         </div>
         <div className="scale-key">
           {relative ? <>Change in percentage points <span>Zero at {reference}′</span></> : <>Team win chance
-            <button type="button" aria-pressed={bands} onClick={() => setBands(!bands)}>95% range</button></>}
+            <TextSwitch pressed={bands} onClick={() => setBands(!bands)}>95% range</TextSwitch></>}
         </div>
         <ScalingPlot first={first} last={last} selected={selected} hover={hover} setHover={setHover} onMinute={onMinute}
           limit={limit} lines={lines} reference={relative ? reference : undefined} showRange={showRange}

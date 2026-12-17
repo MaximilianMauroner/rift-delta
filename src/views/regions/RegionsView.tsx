@@ -1,3 +1,4 @@
+import { SectionSummary, TextSummary } from '../../components/ui/text-toggle'
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
 import { Segmented } from '../../components/ui/segmented'
 import { ArrowRight, ChevronLeft, ChevronRight, Globe2, X } from 'lucide-react'
@@ -128,7 +129,7 @@ export function RegionsView({
           ? <International regions={regions} standings={standings} state={matchHistoryState} request={onRequestMatchHistoryPages} />
           : <RegionDuel regions={regions} standings={standings} pair={pair} setPair={setPair} movement={section === 'Movement' ? regionHistoryState : undefined} />}
         <details className="regions-scope-summary">
-          <summary>{regions.length} regions in this scope</summary>
+          <TextSummary>{regions.length} regions in this scope</TextSummary>
           <p>{regions.map((region) => region.region).join(', ')}.</p>
           {bestRecord && <p>Best international record by wins vs expected, {bestRecord.region} with {formatSignedDecimal(bestRecord.winsOverExpected)}.</p>}
         </details>
@@ -182,7 +183,7 @@ export function RegionsView({
                         </span>
                       </Button>
                       <details className="regions-row-facts">
-                        <summary>View teams and record ({region.teamCount} teams)</summary>
+                        <TextSummary>View teams and record ({region.teamCount} teams)</TextSummary>
                         <dl>
                           <div><dt>International record</dt><dd>{formatRecord(region.internationalWins, region.internationalLosses)} · {formatRatio(region.internationalWinRate)}</dd></div>
                           <div><dt>Wins vs expected</dt><dd>{formatSignedDecimal(region.winsOverExpected)}</dd></div>
@@ -464,7 +465,7 @@ function RegionDossier({
           />
         </div>
         <details className="border-t border-line p-3">
-          <summary className="cursor-pointer text-sm font-semibold">Compared with other regions</summary>
+          <SectionSummary>Compared with other regions</SectionSummary>
           <div className="mt-2 grid gap-2">
             <ol className="grid min-w-0 divide-y divide-line" aria-label={`${region.region} compared with other regions`}>
               {REGION_STATS.map((stat) => (
@@ -493,7 +494,7 @@ function RegionDossier({
         </details>
 
         <details className="border-t border-line p-3">
-          <summary className="cursor-pointer text-sm font-semibold">Matches and score history</summary>
+          <SectionSummary>Matches and score history</SectionSummary>
           <RegionMatchHistory key={region.region} region={region} teams={displayedTeams} series={series} state={matchHistoryState} onRequestPages={onRequestMatchHistoryPages} />
         </details>
 

@@ -9,6 +9,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { HazeBar, MatchdayHeader, RailStat, SectionHead, StatePlate, TagPlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
+import { TextToggle } from '../../components/ui/text-toggle'
 import {
   ROLE_LABELS,
   championCatalogEntry,
@@ -298,9 +299,9 @@ function PairTableSection({
               <SectionHead level={3} title="Inconclusive" note={formatInt(groups.open.length)} />
               <ul className="md-h2h ch-pair-grid">{openRows.map(row)}</ul>
               {groups.open.length > openRows.length ? (
-                <button type="button" className="ch-more" onClick={() => setShowAllOpen(true)}>
+                <TextToggle onClick={() => setShowAllOpen(true)}>
                   Show {formatInt(groups.open.length - openRows.length)} more
-                </button>
+                </TextToggle>
               ) : null}
             </>
           ) : null}

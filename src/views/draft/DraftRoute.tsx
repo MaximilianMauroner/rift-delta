@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
@@ -221,7 +222,7 @@ function Ranking({ data, board, patch, local }: AdviceProps & { local: boolean }
   const columns = ['Rank', 'Champion', 'Fit', ...drivers.map(driver => driver.name), ...(sharedConfidence ? [] : ['Confidence']), 'Games']
   const [scroller, offscreen] = useOffscreenColumns(columns.join())
   return <Panel className="coach-block"><details>
-    <summary>Full pick ranking ({data.ranking.length})</summary>
+    <SectionSummary>Full pick ranking ({data.ranking.length})</SectionSummary>
     <p className="text-xs text-muted">
       {local ? 'Fit is a rule-of-thumb score out of 100' : 'Fit is the average win chance over simulated drafts, out of 100'}{data.ranking.length > 1 && high > low ? `; bars span the shown range, ${low.toFixed(1)} to ${high.toFixed(1)}` : ''}. The other columns are separate readings, not parts of Fit{local ? '' : ': synergy and counter in pp from the picks on the board, damage mix as a balance index, blind risk in pp'}.
       {hidden.length ? ` ${hidden.join(' and ').replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion until picks are on the board.` : ''}

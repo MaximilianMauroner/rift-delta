@@ -1,4 +1,5 @@
 import { Select } from '../../components/ui/select'
+import { TextSummary, TextSwitch } from '../../components/ui/text-toggle'
 import { Segmented } from '../../components/ui/segmented'
 import { ChevronDown } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
@@ -144,10 +145,10 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
             </div>)}
           </div>
           <div className="scale-key">
-            {win ? <button className="change-toggle" aria-pressed={relative} onClick={() => setChange(!change)}>Change since 15′</button>
+            {win ? <TextSwitch pressed={relative} onClick={() => setChange(!change)}>Change since 15′</TextSwitch>
               : 'pp · 0 = role average'}
             {relative ? <span>pp · 15′ = 0</span>
-              : <button aria-pressed={range} onClick={() => setRange(!range)}>95% range</button>}
+              : <TextSwitch pressed={range} onClick={() => setRange(!range)}>95% range</TextSwitch>}
           </div>
           <ScalingPlot first={1} last={last} selected={selected} hover={hover} setHover={setHover} onMinute={onMinute}
             limit={limit} lines={lines} reference={relative ? 15 : undefined} showRange={showRange}
@@ -163,7 +164,7 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
       </section>
     </div>
     <details className="scale-more">
-      <summary>Values by minute · {band}</summary>
+      <TextSummary>Values by minute · {band}</TextSummary>
       <table className="w-full text-left text-sm">
         <caption>{win ? 'Win chance' : 'Strength'} · {band}{relative && ' · change since 15′'}</caption>
         <thead><tr><th>Minute</th>{pair.map(entry => <th key={entry.championId}>{entry.championName}</th>)}</tr></thead>

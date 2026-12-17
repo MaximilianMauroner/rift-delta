@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { TextSummary } from '../../components/ui/text-toggle'
 import { Segmented } from '../../components/ui/segmented'
 import { z } from 'zod'
 import { bands, type Band } from '../../browser/game-state/strata'
@@ -35,7 +36,7 @@ export function ObservedScaling({ scaling, role }: { scaling: ChampionScaling; r
   const points = matches.filter(row => row.championId + row.role === active).sort((a, b) => a.minute - b.minute)
   if (!bands.some(key => data[key].some(row => row.region === scaling.platform && row.patch === scaling.patch))) return null
   return <details className="scale-more">
-    <summary>Observed win rates by team gold lead</summary>
+    <TextSummary>Observed win rates by team gold lead</TextSummary>
     <p>Descriptive · Even is within {count(data.goldBoundary)} gold. Games must reach the minute shown. State distributions can differ between champions.</p>
     <div className="scale-heading">
       <Select aria-label="Observed champion" value={active ?? ''} onChange={event => setSelected(event.target.value)}>

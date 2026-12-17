@@ -1,3 +1,4 @@
+import { SectionSummary, TextSummary } from '../../components/ui/text-toggle'
 import { z } from 'zod'
 import { useMemo, useState } from 'react'
 import { Select } from '../../components/ui/select'
@@ -45,7 +46,7 @@ function PublishedLeverage({ event, snapshotId, now }: { event: TournamentEvent;
     : []
   const teams = [...names.keys()].filter(id => fixtures.some(row => row.outcomes.every(outcome => Object.hasOwn(outcome, id))))
   return <details className="min-w-0 py-3">
-    <summary className="cursor-pointer font-semibold">Match importance leverage</summary>
+    <SectionSummary>Match importance leverage</SectionSummary>
     {projection && teams.length ? <>
       <p className="my-2 text-xs text-muted">{projection.milestone} · {projection.rules} · {fixtures.length}/{upcoming.length} upcoming fixtures with conditional estimates</p>
       <MatchImportance teams={teams} fixtures={fixtures} name={id => names.get(id) ?? id} />
@@ -59,7 +60,7 @@ export function CompetitionEvidence({ event, forecasts, source, now }: { now: nu
   const accuracy = useMemo(() => forecastAccuracy(event.series, ledger, source), [event, ledger, source])
   return <div className="grid min-w-0 divide-y divide-line text-sm">
     <details className="min-w-0 py-3">
-      <summary className="cursor-pointer font-semibold">Schedule difficulty · Reference-team standardized</summary>
+      <SectionSummary>Schedule difficulty · Reference-team standardized</SectionSummary>
       {schedule?.length && basis ? <>
         <p className="my-2 text-xs text-muted">Higher is harder. Mean chance each opponent beats the same team with average published Power and uncertainty. Neutral side, scheduled format, current ratings through {basis.ratingDataAsOf.slice(0, 10)} · {basis.model.version}. Counts show covered series.</p>
         <Table>
@@ -74,14 +75,14 @@ export function CompetitionEvidence({ event, forecasts, source, now }: { now: nu
     </details>
     {event.competition !== 'worlds' && <PublishedLeverage event={event} snapshotId={basis?.snapshotId} now={now} />}
     <details className="min-w-0 py-3">
-      <summary className="cursor-pointer font-semibold">Forecast accuracy ledger · {event.label}</summary>
+      <SectionSummary>Forecast accuracy ledger · {event.label}</SectionSummary>
       <p className="my-2 text-xs text-muted">Published before scheduled play while the source listed the series as upcoming. Historical reconstructions are excluded. Receipts lack independent certification of actual start times. A 50% call earns half credit. Calibration shows mean absolute error across ten probability bands, weighted by series count.</p>
       {forecasts.ledgerWarning ? <p>Coverage is unknown because the receipt ledger could not be refreshed.</p> : accuracy.length ? accuracy.map(row =>
         <section key={row.month} className="grid gap-1 border-t border-line py-2 tabular-nums">
           <h4 className="font-semibold">{row.month} · Coverage {row.forecasts.length}/{row.total} decisive series · {row.missing.length} missing</h4>
           <p>Accuracy {percent(row.accuracy)} · Log loss {row.logLoss?.toFixed(3) ?? '—'} · Calibration error {percent(row.calibration)}</p>
           {[...new Set(row.missing)].map(reason => <p className="text-xs text-muted" key={reason}>{reason}</p>)}
-          {!!row.forecasts.length && <details><summary className="cursor-pointer">Published receipts</summary>
+          {!!row.forecasts.length && <details><TextSummary>Published receipts</TextSummary>
             {row.forecasts.map(({ receipt, p, result }) => <p className="py-1 text-xs" key={receipt.receiptKey}>
               {receipt.teams[0].name} vs {receipt.teams[1].name} · {percent(p)} for {receipt.teams[0].name} · {receipt.teams[1 - result].name} won · {receipt.publishedAt} · {receipt.modelVersion}
             </p>)}

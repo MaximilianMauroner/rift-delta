@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronDown, SlidersHorizontal, Users, X } from 'lucide-react'
+import { ArrowLeftRight, SlidersHorizontal, Users, X } from 'lucide-react'
 import { type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { currentQuery, queryEnum, queryInt, queryParam, routeHref, useQuerySync } from '../../browser/navigation'
 import type {
@@ -18,6 +18,7 @@ import { Pager } from '../../components/ui/pager'
 import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
+import { TextToggle } from '../../components/ui/text-toggle'
 import {
   formatCompetitionRegionLabel, tournamentBoundaryLabel,
   tournamentIdFromFilter, type TournamentFilterValue, type TournamentInstanceId
@@ -455,11 +456,10 @@ export function TeamsView({
     <PageShell className="rankings-view">
       <div className="board-chrome">
         <ModeHeader mode="rankings" className="board-heading" description={<span className="board-period-line">
-          <button type="button" className="board-period-toggle" title="Season and checkpoints" aria-label="Season and checkpoints" aria-describedby="board-period-label"
-            aria-expanded={periodOpen} aria-controls="board-period" onClick={() => setPeriodOpen(!periodOpen)}>
+          <TextToggle title="Season and checkpoints" aria-label="Season and checkpoints" aria-describedby="board-period-label"
+            expanded={periodOpen} aria-controls="board-period" onClick={() => setPeriodOpen(!periodOpen)}>
             <span id="board-period-label">{[region === 'All' ? 'World' : region, periodLabel, dateLabel].filter(Boolean).join(' · ')}</span>
-            <ChevronDown size={14} aria-hidden="true" />
-          </button>
+          </TextToggle>
           {publishedAt && <span className="board-updated"><span>Updated {formatDate(publishedAt)}</span></span>}
         </span>}>
           <div className="board-tools">

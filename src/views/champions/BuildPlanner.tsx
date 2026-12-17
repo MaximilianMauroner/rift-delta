@@ -2,6 +2,7 @@ import { activeHistory, coachMatches } from '../pool/storage'
 import { useCallback, useMemo, useState } from 'react'
 import { useResource } from '../../browser/useResource'
 import { Select } from '../../components/ui/select'
+import { TextButton } from '../../components/ui/text-toggle'
 import { championCatalogEntry, type PublishedChampionsIndex } from '../../domains/champions/published'
 import { formatInt, formatPct } from './format'
 import type { Selection, useSetup } from './setup'
@@ -51,7 +52,7 @@ function ContextBar({ context, change, index, championId }: {
         {threats.map(threat => <option key={threat}>{threat}</option>)}
       </Select>
     </label>
-    <button type="button" onClick={() => change(emptyContext)}>Reset context</button>
+    <TextButton onClick={() => change(emptyContext)}>Reset context</TextButton>
   </div>
 }
 

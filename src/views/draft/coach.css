@@ -12,9 +12,7 @@
   min-width: 0;
 }
 .coach select, .coach-label select { min-width: 0; width: 100%; max-width: none; }
-.coach summary { cursor: pointer; font-weight: 600; padding-block: 12px; }
-.coach summary:hover { color: var(--focus); }
-.coach summary:focus-visible { outline-offset: -2px; }
+.coach .section-summary:focus-visible { outline-offset: -2px; }
 .coach table { width: 100%; white-space: nowrap; text-align: left; }
 .coach th, .coach td { padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .coach thead th { color: var(--muted); font-size: var(--type-xs); font-weight: 600; }

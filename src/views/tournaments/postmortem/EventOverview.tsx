@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../../components/ui/text-toggle'
 import {
   CartesianGrid,
   Cell,
@@ -148,7 +149,7 @@ export function EventOverview({
                 </ResponsiveContainer>
               </div>
               <details className="min-w-0 text-sm">
-                <summary className="cursor-pointer font-semibold">Team chart values</summary>
+                <SectionSummary>Team chart values</SectionSummary>
                 <Table aria-label="Win rate and gold at 15 values">
                   <TableHeader><TableRow><TableHead>Team</TableHead><TableHead className="text-right">Games</TableHead><TableHead className="text-right">Win rate</TableHead><TableHead className="text-right">Gold at 15</TableHead></TableRow></TableHeader>
                   <TableBody>{points.map((point) => <TableRow key={point.id}>

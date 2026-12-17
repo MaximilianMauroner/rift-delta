@@ -1,4 +1,5 @@
 import { regionLabel } from '../../domains/champions/personal'
+import { TextSummary } from '../../components/ui/text-toggle'
 import { Segmented } from '../../components/ui/segmented'
 import { AlertTriangle, Database, RefreshCw } from 'lucide-react'
 import { Activity, useCallback, useEffect, useState } from 'react'
@@ -152,7 +153,7 @@ function ScopeLine({ datasets, datasetId, meta, scope, onChoose }: {
   return (
     <div className="scope scaling-scope">
       <details>
-        <summary className="cursor-pointer text-xs">{regionLabel(meta.platform)} · Patch {meta.patch} · {count(meta.matches)} matches</summary>
+        <TextSummary>{regionLabel(meta.platform)} · Patch {meta.patch} · {count(meta.matches)} matches</TextSummary>
         <p className="mt-1 text-xs text-muted">{meta.population} · Observed association</p>
         <p className="text-xs text-muted tabular-nums">{count(meta.frames)} minute frames · {dateSpan(scope.firstGameCreation, scope.lastGameCreation)}</p>
       </details>

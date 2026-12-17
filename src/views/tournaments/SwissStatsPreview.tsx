@@ -1,3 +1,4 @@
+import { TextSummary } from '../../components/ui/text-toggle'
 import { TriangleAlert } from 'lucide-react'
 import { createContext, use, useId, useMemo, type ReactNode } from 'react'
 import { Alert } from '../../components/ui/alert'
@@ -116,7 +117,7 @@ function StatsResults({ result }: { result: SwissStatsResult }) {
       <p>{result.trials.toLocaleString()} trials · {result.fixedDraws} drawn rounds and {result.fixedResults} observed results or picks stay fixed.</p>
       <p>95% intervals show sampling error, not model confidence.</p>
       <details>
-        <summary className="cursor-pointer">Ratings through {result.provenance.ratingDataAsOf} · {result.provenance.dataMode}</summary>
+        <TextSummary>Ratings through {result.provenance.ratingDataAsOf} · {result.provenance.dataMode}</TextSummary>
         <p>{result.drawModel} · Seed {result.seed} · {result.modelledDraws} simulated draws</p>
         <p>Snapshot {result.provenance.snapshotId} · Model {result.provenance.modelVersion} · Config {result.provenance.modelConfigHash}</p>
       </details>

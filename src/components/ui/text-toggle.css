@@ -1,0 +1,87 @@
+/* Text controls and section summaries. See text-toggle.tsx. */
+@layer components {
+.text-toggle,
+.text-switch,
+.section-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: var(--control-h);
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: none;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  list-style: none;
+}
+:is(.text-toggle, .text-switch, .section-summary)::-webkit-details-marker {
+  display: none;
+}
+:is(.text-toggle, .text-switch, .section-summary) > svg {
+  flex: none;
+}
+
+.text-toggle {
+  width: fit-content;
+  color: var(--focus);
+  font-size: var(--type-xs);
+}
+.text-toggle:hover,
+.text-toggle[aria-expanded="true"],
+details[open] > .text-toggle {
+  color: var(--text);
+}
+
+/* A switch shows a state that stays on, so it carries a track, and its label
+   stays muted like the key it sits in until it is on. */
+.text-switch {
+  width: fit-content;
+  color: var(--muted);
+  font-size: var(--type-xs);
+  gap: 8px;
+}
+.text-switch:hover,
+.text-switch[aria-pressed="true"] {
+  color: var(--text);
+}
+.text-switch::before {
+  content: '';
+  flex: none;
+  width: 1.375rem;
+  height: 0.75rem;
+  border-radius: var(--r-md);
+  background: radial-gradient(circle at 6px 6px, var(--muted) 4px, transparent 4.5px), var(--scale-switch);
+}
+.text-switch[aria-pressed="true"]::before {
+  background: radial-gradient(circle at 16px 6px, var(--text) 4px, transparent 4.5px), var(--scale-switch-on);
+}
+
+/* A section title reads as a heading: full width, body size, text colour,
+   with the chevron at the row's end. */
+.section-summary {
+  display: flex;
+  width: 100%;
+  color: var(--text);
+  font-size: var(--type-sm);
+}
+.section-summary > .text-chevron {
+  margin-left: auto;
+  color: var(--muted);
+}
+.section-summary:hover,
+.section-summary:hover > .text-chevron {
+  color: var(--focus);
+}
+
+.text-chevron {
+  transition: transform 150ms;
+}
+[aria-expanded="true"] > .text-chevron,
+details[open] > summary > .text-chevron {
+  transform: rotate(180deg);
+}
+}

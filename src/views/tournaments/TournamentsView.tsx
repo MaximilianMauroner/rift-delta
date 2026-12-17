@@ -1,3 +1,4 @@
+import { TextSummary } from '../../components/ui/text-toggle'
 import { Bookmark, TriangleAlert } from 'lucide-react'
 import { Segmented } from '../../components/ui/segmented'
 import { useEffect, useMemo, useState } from 'react'
@@ -130,7 +131,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
       </div></Alert> : null}
       {!state.feed.coverage.complete || state.feed.coverage.warnings.length ? (
         <details className="text-xs text-[var(--warn)]">
-          <summary className="cursor-pointer">Coverage {state.feed.coverage.complete ? 'warnings' : 'incomplete'} · {state.feed.coverage.start.slice(0, 10)} to {state.feed.coverage.end.slice(0, 10)}</summary>
+          <TextSummary className="text-[var(--warn)]">Coverage {state.feed.coverage.complete ? 'warnings' : 'incomplete'} · {state.feed.coverage.start.slice(0, 10)} to {state.feed.coverage.end.slice(0, 10)}</TextSummary>
           {state.feed.coverage.warnings.join(' ')}
         </details>
       ) : null}
@@ -170,7 +171,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
           </div>
           {SECTION_ORDER.some((group) => grouped[group].length > 0) ? null : <p className="text-sm text-muted">{savedOnly ? 'No saved series in this competition.' : 'No series in the schedule window.'}</p>}
           {sourceNotice && SECTION_ORDER.some(group => grouped[group].length) ? <details className="text-xs text-muted">
-            <summary className="cursor-pointer">Forecast unavailable</summary>
+            <TextSummary>Forecast unavailable</TextSummary>
             <p>{sourceNotice.detail}</p>
           </details> : null}
           {(['live', 'upcoming'] as const).map((group) => <ScheduleSection saved={saved} toggleSaved={toggleSaved} key={group} group={group} series={grouped[group]} timezone={timezone} now={now} seriesSource={state.feed.source} forecasts={forecastArtifacts} />)}
