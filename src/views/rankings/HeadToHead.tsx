@@ -8,6 +8,7 @@ import type { RankingSummaryStanding } from '../../domains/rankings/types'
 import { formatModelVersion, formatRating, teamKey } from '../../shared/display'
 import { cn } from '../../shared/utils'
 import { compareSeriesColors } from './compareAnalysisData'
+import { leadReading, NEAR_TIE_PERCENT } from './leadReading'
 
 const FORMATS = ['1', '3', '5'] as const
 type Format = typeof FORMATS[number]
@@ -87,7 +88,7 @@ function Chance({ team, chance, color, end = false }: { team: RankingSummaryStan
  * Every picked team on one Power axis, each with its evidence band, so the
  * overlap between bands is visible rather than implied by the ranks.
  */
-export function PowerScale({ teams }: { teams: readonly RankingSummaryStanding[] }) {
+export function PowerScale({ teams, model }: { teams: readonly RankingSummaryStanding[]; model?: PublicMatchupModel }) {
   const lanes = teams.map((team) => {
     const band = Math.max(0, team.ratingComponents?.uncertainty ?? team.uncertainty ?? 0)
     return { team, low: team.rating - band, high: team.rating + band }
@@ -99,6 +100,7 @@ export function PowerScale({ teams }: { teams: readonly RankingSummaryStanding[]
   const max = highest + pad
   const [first, second] = lanes
   const overlap = lanes.length === 2 && first.low <= second.high && second.low <= first.high
+  const reading = lanes.length === 2 ? leadReading(first.team, second.team, model) : undefined
   const colors = compareSeriesColors(teams.map((team) => team.league))
 
   return (
@@ -126,11 +128,14 @@ export function PowerScale({ teams }: { teams: readonly RankingSummaryStanding[]
         <span>{formatRating(min)}</span>
         <span>{formatRating(max)}</span>
       </div>
-      {lanes.length === 2 ? (
+      {reading ? (
         <p className="text-xs text-muted">
+          {reading.nearTie
+            ? `${shortName(reading.higher)} win ${reading.chance}% of games against ${shortName(reading.lower)}: a near tie (under ${NEAR_TIE_PERCENT}%). `
+            : `${shortName(reading.higher)} win ${reading.chance}% of games against ${shortName(reading.lower)}: not a near tie. `}
           {overlap
-            ? `The Power bands of ${shortName(first.team)} and ${shortName(second.team)} overlap, so the gap is inside the model's uncertainty.`
-            : `The Power bands of ${shortName(first.team)} and ${shortName(second.team)} do not overlap.`}
+            ? 'Their Power bands still overlap. The chance is the edge on today\'s ratings; the bands show how far each rating could still move.'
+            : 'Their Power bands do not overlap.'}
         </p>
       ) : null}
     </section>

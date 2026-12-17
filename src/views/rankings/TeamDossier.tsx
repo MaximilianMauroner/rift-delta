@@ -1,3 +1,5 @@
+import { leadReading } from './leadReading'
+import { isStateSpacePower } from './powerModel'
 import { ChevronLeft, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useMemo, useRef, type CSSProperties } from 'react'
 import type {
@@ -182,7 +184,9 @@ export function TeamDossier({
   const rank = teamRankFor(team)
   const uncertainty = team.ratingComponents?.uncertainty ?? team.uncertainty
   const rankEvidence = useMemo(() => summarizeRankEvidence(team, standings), [team, standings])
-  const weightSummary = useMemo(() => summarizeTeamMatchWeights(series), [series])
+  // P1 Power applies no event multiplier, so stored legacy event weights stay off this page.
+  const stateSpace = isStateSpacePower(model?.version)
+  const weightSummary = useMemo(() => stateSpace ? null : summarizeTeamMatchWeights(series), [series, stateSpace])
   const nearTie = useMemo(() => nearTieFact(team, rankedStandings, model), [model, rankedStandings, team])
   const movement = activeMovement(team)
   const opponents = useMemo(() => wouldBeatOdds(team, rankedStandings, model), [team, rankedStandings, model])
@@ -308,6 +312,7 @@ export function TeamDossier({
             historyState={historyState}
             seriesOnly={Boolean(tournament)}
             currentRating={tournament ? undefined : score}
+            eventWeights={!stateSpace}
           />
           <a className="w-fit text-sm font-semibold text-focus underline-offset-2 hover:underline" href={matchesHref}>All {team.team} series in Matches</a>
         </section>
@@ -337,11 +342,11 @@ export function TeamDossier({
           <summary>How the score is built</summary>
           <p className="mt-3 text-sm text-muted">League strength plus this team's results, roster and form. Evidence band {formatUncertaintyBand(uncertainty ?? 0)}{rankEvidence ? `, so its likely rank is ${rankEvidence.label}` : ''}. Score family {scoreFamilyLabel(team.scoreFamily)}. The record counts the {recordBasisLabel(team.recordBasis)}.</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 [&_small]:block [&_small]:text-xs [&_small]:text-muted [&_b]:block [&_em]:block [&_em]:text-xs [&_em]:not-italic [&_em]:text-muted">
-            <span>
+            {stateSpace ? null : <span>
               <small>Most important events</small>
               <b>{weightSummary?.label ?? 'Pending'}</b>
               <em>{weightSummary ? `${weightSummary.detail}. ${weightSummary.title}` : 'match rows show each event weight'}</em>
-            </span>
+            </span>}
             {!tournament ? (
               <span>
                 <small>Schedule strength</small>
@@ -397,8 +402,13 @@ function nearTieFact(team: RankingSummaryStanding, ranked: readonly RankingSumma
     label: `${gap(team, neighbour)} Power ${neighbour === above ? 'behind' : 'ahead of'} ${name(neighbour)}`,
     detail: tied.length > 0
       ? `Too close to call with ${tied.map(name).join(' and ')}: the stronger side wins under ${Math.round(NEAR_TIE_WIN_PROBABILITY * 100)}% of games`
-      : 'A clear gap, not a near tie',
+      : notNearTie(leadReading(team, neighbour, model)),
   }
+}
+
+function notNearTie({ higher, lower, chance }: ReturnType<typeof leadReading>) {
+  const name = (entry: RankingSummaryStanding) => entry.code ?? entry.team
+  return `Not a near tie: ${name(higher)} win ${chance}% of games against ${name(lower)}`
 }
 
 /** Best-of-three chances against the top five ranked teams other than this one. */

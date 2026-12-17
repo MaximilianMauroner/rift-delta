@@ -37,7 +37,8 @@ import { cn } from '../../shared/utils'
 import { RegionalStrengthTeaser } from './BoardCells'
 import { ModeHeader } from '../AppShell'
 import { rankAxisForSeries } from './boardFormat'
-import { boardHeadline, headlineScope } from './boardHeadline'
+import { boardHeadline, boardLead, headlineScope } from './boardHeadline'
+import { isStateSpacePower } from './powerModel'
 import { boardChanges, tournamentTrajectoryInsight } from './boardHistory'
 import { BoardList } from './BoardList'
 import { DataSourcesDisclosure } from './DataSourcesDisclosure'
@@ -245,7 +246,11 @@ export function TeamsView({
     () => activeTournament ? undefined : boardHeadline(board.rankedRows, model, headlineScope({ region, tier: tierFilter, search, tournament: tournamentLabel })),
     [activeTournament, board.rankedRows, model, region, search, tierFilter, tournamentLabel],
   )
-  const gapExample = useMemo(() => gameWinChanceForGap(model), [model])
+  // The P1 model's odds also use each team's record, so a gap-only figure would
+  // disagree with the headline. The explainer quotes the leading pair instead.
+  const stateSpace = isStateSpacePower(model?.version)
+  const gapExample = useMemo(() => stateSpace ? undefined : gameWinChanceForGap(model), [model, stateSpace])
+  const lead = useMemo(() => boardLead(board.rankedRows, model), [board.rankedRows, model])
 
   const detailTeam = useMemo(
     () => {
@@ -456,14 +461,14 @@ export function TeamsView({
         </span>}>
           <div className="board-tools">
             <button type="button" aria-pressed={comparing} onClick={() => setComparing(!comparing)}
-              aria-label="Compare teams" title="Compare teams">
+              aria-label={comparing ? 'Done comparing' : 'Compare teams'} title="Compare teams">
               <ArrowLeftRight size={17} aria-hidden="true" />
               <span>{comparing ? 'Done' : 'Compare'}</span>
             </button>
             <button type="button" aria-expanded={filtersOpen} aria-controls="board-filters" title="Filters"
               onClick={() => setFiltersOpen(!filtersOpen)}>
               <SlidersHorizontal size={17} aria-hidden="true" />
-              <span>Filters</span>{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+              <span>Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
             </button>
           </div>
         </ModeHeader>
@@ -471,9 +476,16 @@ export function TeamsView({
         <div className="board-intro">
           {headline && <p>{headline}</p>}
           <Explain summary="What is Power?">
-            <p><b>Power</b> is a team rating built from match results. Beating a strong team earns more than beating a weak one, and big international events count for more than regular season games.</p>
-            <p>The gap between two teams sets the chance that one wins a game: a 100 Power lead is about a {gapExample}% chance.</p>
-            <p><b>How sure it is:</b> the small ± under each score is the rating's uncertainty. Teams whose ranges overlap could swap places. Open a team for its likely rank, its Power over the season and the series behind it.</p>
+            {stateSpace
+              ? <p><b>Power</b> is a team rating built from game results. It adds up ratings for the team's league, the team itself and the players in its lineup. Each game moves them by how far the result beat or missed the forecast, so beating a strong team earns more than beating a weak one.</p>
+              : <p><b>Power</b> is a team rating built from match results. Beating a strong team earns more than beating a weak one, and big international events count for more than regular season games.</p>}
+            <p>
+              The chance that one team wins a game comes from the Power gap, how sure both ratings are (less sure pulls it toward 50%){stateSpace ? ' and each team\'s win–loss record' : ''}.
+              {lead ? ` For example, ${lead.leader.team} lead ${lead.runnerUp.team} by ${lead.gap} Power: about a ${lead.chance}% chance to win a game against them.` : ''}
+            </p>
+            {activeTournament
+              ? <p><b>How sure it is:</b> this event board shows Power when the event ended. No uncertainty is published for that date, so it has no ± band. Open a team for its Power over the event and the series behind it.</p>
+              : <p><b>How sure it is:</b> the small ± next to each score is the rating's uncertainty. Teams whose ranges overlap could swap places. Open a team for its likely rank, its Power over the season and the series behind it.</p>}
           </Explain>
         </div>
       </div>

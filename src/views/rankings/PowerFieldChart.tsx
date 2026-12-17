@@ -27,7 +27,8 @@ export function PowerField({
   tierFor: (team: RankingSummaryStanding) => RankingTierLabel | undefined
   selectedKey?: string
   /** Game win chance for a 100-point gap, from the model. */
-  gapExample: number
+  /** Gap-only win chance for +100 Power; absent when the model's odds also use other inputs. */
+  gapExample?: number
   onOpen: (team: RankingSummaryStanding) => void
   onPrepare: () => void
 }) {
@@ -176,7 +177,7 @@ export function PowerField({
             </Select>
           </label>
         ) : null}
-        <p className="power-field__caption">+100 Power ≈ {gapExample}% win chance</p>
+        {gapExample === undefined ? null : <p className="power-field__caption">+100 Power ≈ {gapExample}% win chance</p>}
         <div className="power-field__leagues" aria-label="League colours">
           {[...new Set(byPower.map((team) => team.league))].sort().map((league) => (
             <span key={league}><i style={{ background: leagueColor(league) }} aria-hidden="true" />{league}</span>

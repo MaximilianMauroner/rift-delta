@@ -39,6 +39,7 @@ export function RecentMatches({
   historyState,
   seriesOnly = false,
   currentRating,
+  eventWeights = true,
 }: {
   matches?: PublicRecentMatch[]
   series?: TeamHistorySeries
@@ -47,6 +48,8 @@ export function RecentMatches({
   seriesOnly?: boolean
   /** The team's Power now, so the list explains any drift after its newest match. */
   currentRating?: number
+  /** False when the publication's Power applies no event multiplier: the chip then names the event tier only. */
+  eventWeights?: boolean
 }) {
   const [pageState, setPageState] = useState({ scopeKey: '', page: 1 })
   const opponentLookup = useMemo(() => opponentContextLookup(standings), [standings])
@@ -109,7 +112,7 @@ export function RecentMatches({
           {recentMatches.map((match, index) => {
             const opponent = opponentLookup.get(normalizeOpponentLookupKey(match.opponent))
             const outcomeSignal = matchOutcomeSignal(match)
-            const tierChip = matchTierChip(match)
+            const tierChip = matchTierChip(match, eventWeights)
             return (
               <div
                 className={cn('grid min-h-16 grid-cols-[44px_minmax(0,1fr)_auto] items-start gap-3 border-t border-dotted border-line px-4 py-3 first:border-t-0 max-sm:grid-cols-[26px_minmax(0,1fr)]', outcomeSignal?.tone === 'upset' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--text)_72%,transparent)]', outcomeSignal?.tone === 'miss' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--down)_72%,transparent)]')}
@@ -285,9 +288,10 @@ function formatOpponentContext(opponent: OpponentContext) {
   ].filter(Boolean).join(' · ')
 }
 
-function matchTierChip(match: RecentMatchSource) {
+function matchTierChip(match: RecentMatchSource, eventWeights: boolean) {
   if (!match.tier) return undefined
   const config = eventTierConfig[match.tier]
+  if (!eventWeights) return { label: config.label, title: config.description }
   const weight = typeof match.eventWeight === 'number' ? match.eventWeight : config.weight
   return {
     label: `${config.label} ${formatEventWeight(weight)}`,

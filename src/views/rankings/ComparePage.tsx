@@ -69,7 +69,7 @@ export function ComparePage({
           ) : (
             <p className="text-sm text-muted">Pick one more team on the board to see who would win.</p>
           )}
-          {teams.length >= 2 ? <PowerScale teams={teams} /> : null}
+          {teams.length >= 2 ? <PowerScale teams={teams} model={model} /> : null}
           <CompareTable entities={teams} columns={columns} rows={TEAM_COMPARE_ROWS} onRemove={onRemove} />
           <Suspense fallback={<LoadingState label="Loading team comparison" />}>
             <TeamCompareAnalysis teams={teams} historyState={historyState} />

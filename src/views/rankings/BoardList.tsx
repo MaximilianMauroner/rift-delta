@@ -36,6 +36,8 @@ export function BoardList({
   const sorting = { sortKey, descending: sortDirection === 'descending', onSort, align: 'center' as const }
   return (
     <Table containerClassName="board-list @container/board" className="ranking-table board-grid">
+      {/* Card rows (narrow boards) drop the column headings, so this line names the parts. */}
+      <caption className="board-legend">{tournament ? 'Power at the event’s end' : 'Power ± uncertainty'} · series won–lost and win rate · last five series, newest on the right</caption>
       <colgroup>
         <col className="board-col-rank" />
         <col />
@@ -63,7 +65,9 @@ export function BoardList({
           const excluded = team.eligibility?.eligible === false
           const picked = pickedKeys.has(key)
           const uncertainty = team.ratingComponents?.uncertainty ?? team.uncertainty
-          const band = typeof uncertainty === 'number' && Number.isFinite(uncertainty) && uncertainty > 0 ? uncertainty : undefined
+          // One rule for the eye and the screen reader. Unranked teams show no band, and
+          // an event board shows Power at the event's end, a date with no published uncertainty.
+          const band = !tournament && !excluded && typeof uncertainty === 'number' && Number.isFinite(uncertainty) && uncertainty > 0 ? uncertainty : undefined
           const activate = () => comparing ? onToggle(team) : onOpen(team)
           return (
             <TableRow
@@ -94,7 +98,7 @@ export function BoardList({
               </TableCell>
               <TableCell className="board-col-score" aria-label={`Power ${formatRating(team.rating)}${band === undefined ? '' : `, plus or minus ${formatRating(band)}`}`}>
                 <span className="board-power">{formatRating(team.rating)}</span>
-                {band === undefined || excluded ? null : <small className="board-power-band" title="Uncertainty: the rating is likely within this many Power of the score">{formatUncertaintyBand(band)}</small>}
+                {band === undefined ? null : <small className="board-power-band" title="Uncertainty: the rating is likely within this many Power of the score">{formatUncertaintyBand(band)}</small>}
               </TableCell>
               <TableCell className="board-col-form">
                 <SeriesScores team={team} series={series} />

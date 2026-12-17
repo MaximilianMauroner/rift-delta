@@ -17,11 +17,26 @@ export function boardHeadline(ranked: readonly RankingSummaryStanding[], model?:
   const prefix = scope ? `${scope}: ` : ''
   if (!runnerUp) return scope ? `${prefix}${leader.team} is the only ranked team.` : `${leader.team} lead the ranking.`
 
-  const leaderChance = Math.round(estimatePublicMatchup(leader, runnerUp, model, { bestOf: 1 }).homeGameWinProbability * 100)
-  const gap = Math.round(leader.rating - runnerUp.rating)
+  const { chance: leaderChance, gap } = boardLead(ranked, model)!
   return leaderChance / 100 < NEAR_TIE_WIN_PROBABILITY
     ? `${prefix}${leader.team} lead, but ${runnerUp.team} are close to level: ${leaderChance}% per game.`
     : `${prefix}${leader.team} lead ${runnerUp.team} by ${gap} Power with a ${leaderChance}% chance to win a game against them.`
+}
+
+/**
+ * The top two ranked teams, their whole-Power gap and the leader's neutral
+ * single-game chance against the runner-up. The headline and the Power
+ * explainer both read it, so they always quote the same numbers.
+ */
+export function boardLead(ranked: readonly RankingSummaryStanding[], model?: PublicMatchupModel) {
+  const [leader, runnerUp] = ranked
+  if (!leader || !runnerUp) return undefined
+  return {
+    leader,
+    runnerUp,
+    gap: Math.round(leader.rating - runnerUp.rating),
+    chance: Math.round(estimatePublicMatchup(leader, runnerUp, model, { bestOf: 1 }).homeGameWinProbability * 100),
+  }
 }
 
 /** The board filters as a short label, or undefined when the board shows the whole scope. */
