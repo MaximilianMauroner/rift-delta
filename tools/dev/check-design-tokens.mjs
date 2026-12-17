@@ -10,13 +10,21 @@
 // (1.75-2.75rem) on a rule whose selector ends at a control (button, select,
 // input, textarea, summary, a, label, a control role or data-slot, or a class
 // named like a control: -btn, -button, -toggle, -tab, -chip, -pager, -select,
-// -input, -trigger, -plate, -check, -link, -summary, segmented-item) must use
-// --control-h, --control-h-sm or --touch-target. In TSX, a control opened on
-// the line (<Button, <button, <Select, <select, <Input, <input, <summary) and
-// every line of the shared control components must use h-control, h-control-sm,
-// h-touch (min-h-*, size-*) rather than h-7 … h-11 or an arbitrary height in
-// that range. A height that is not a control's (a cell in a heat grid, a chart
-// hit area) says so on its line with `height-ok: <reason>` in a comment.
+// -input, -trigger, -plate, -check, -link, segmented-item, each with an
+// optional --modifier) must use --control-h, --control-h-sm or --touch-target.
+// The properties are height, min-height, block-size and min-block-size.
+// Pseudo-elements on a control (::before, ::after) are not the control.
+// In TSX, a control opened on the line (<Button, <button, <Select,
+// <SelectTrigger, <select, <Input, <input, <summary, <a, <Link) and every line
+// of the shared control components must use h-control, h-control-sm or h-touch
+// (min-h-*, size-control, size-control-sm) rather than h-7 … h-11 or an
+// arbitrary px, rem or em height in that range. A height that is not a
+// control's (a cell in a heat grid, a chart hit area) says so on its line with
+// `height-ok: <reason>` in a comment.
+//
+// Known limits: the TSX check reads one line, so a className on a later line
+// than its tag, or in a constant, is not checked; the CSS check does not see
+// nested rules, calc() heights or values on a line after their property.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
@@ -43,14 +51,14 @@ const CONTROL_MIN_PX = 28
 const CONTROL_MAX_PX = 44
 const HEIGHT_PROPS = new Set(['height', 'min-height', 'block-size', 'min-block-size'])
 const CONTROL_TYPE = new Set(['button', 'select', 'input', 'textarea', 'summary', 'a', 'label'])
-const CONTROL_CLASS = /(?:^|[-_])(?:btn|button|toggle|tab|tabs|chip|pager|select|input|trigger|plate|check|link|summary)$|^segmented-item$/
+const CONTROL_CLASS = /(?:(?:^|[-_])(?:btn|button|toggle|tab|chip|pager|select|input|trigger|plate|check|link)|^segmented-item)(?:--[\w-]+)?$/
 const CONTROL_ATTR = /^\[(?:role=["']?(?:button|tab|switch|checkbox|radio)["']?|data-slot=["']?(?:button|select|input|toggle|toggle-group-item|compare-toggle|tab)["']?)\]$/
 const CONTROL_FILES = new Set(['src/components/ui/button.tsx', 'src/components/ui/select.tsx', 'src/components/ui/input.tsx', 'src/components/ui/pager.tsx'])
-const CONTROL_OPENER = /<(?:Button|button|Select|select|Input|input|summary)\b/
+const CONTROL_OPENER = /<(?:Button|button|Select|SelectTrigger|select|Input|input|summary|a|Link)\b/
 const HEIGHT_CLASS = /(?<![\w-])(?:min-h|h|size)-(?:7|8|9|10|11)(?![\w.-])/
-const ARBITRARY_HEIGHT_CLASS = /(?<![\w-])(?:min-h|h|size)-\[([0-9.]+)(px|rem)\]/g
+const ARBITRARY_HEIGHT_CLASS = /(?<![\w-])(?:min-h|h|size)-\[([0-9.]+)(px|rem|em)\]/g
 
-/** Splits on `sep` at the top level, outside brackets and parentheses. */
+/** Splits where `test(ch)` holds, at the top level, outside brackets and parentheses. */
 function splitTop(text, test) {
   const parts = []
   let depth = 0
@@ -66,6 +74,7 @@ function splitTop(text, test) {
 
 /** Whether one compound selector (no combinators) names a control. */
 function compoundIsControl(compound) {
+  if (/::(?!-webkit-details-marker)[a-z-]/.test(compound)) return false
   // :is()/:where() list alternatives of the same element; :not(), :has() and
   // structural pseudo-classes describe other elements or positions.
   for (const [, inner] of compound.matchAll(/:(?:is|where)\(([^()]*)\)/g)) {
@@ -199,10 +208,10 @@ for (const file of walk(join(root, 'src'))) {
       if (REM_SPACING_CLASS.test(line)) problems.push(`${at} arbitrary rem/em spacing class; use the 4px scale, or a named width (var(--…)) for the column it aligns to`)
       if ((CONTROL_FILES.has(rel) || CONTROL_OPENER.test(line)) && !/height-ok:/.test(line)) {
         const fixed = line.match(HEIGHT_CLASS)?.[0]
-        if (fixed) problems.push(`${at} raw control height ${fixed}; use h-control, h-control-sm or h-touch (min-h-*, size-*)`)
+        if (fixed) problems.push(`${at} raw control height ${fixed}; use h-control, h-control-sm or h-touch (min-h-*, size-control, size-control-sm)`)
         for (const [match, n, unit] of line.matchAll(ARBITRARY_HEIGHT_CLASS)) {
           const px = unit === 'px' ? +n : +n * 16
-          if (px >= CONTROL_MIN_PX && px <= CONTROL_MAX_PX) problems.push(`${at} raw control height ${match}; use h-control, h-control-sm or h-touch (min-h-*, size-*)`)
+          if (px >= CONTROL_MIN_PX && px <= CONTROL_MAX_PX) problems.push(`${at} raw control height ${match}; use h-control, h-control-sm or h-touch (min-h-*, size-control, size-control-sm)`)
         }
       }
       for (const [, query] of line.matchAll(/matchMedia\(\s*['"`]([^'"`]*width[^'"`]*)['"`]/g)) problems.push(`${at} inline media query "${query}"; use src/shared/breakpoints.ts`)

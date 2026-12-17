@@ -164,16 +164,18 @@
   /* Control heights. Every button, select, input, summary, tab, segmented
      item, chip and pager control takes its height from one of these, so a row
      of controls shares a baseline. Tailwind has them as h-control,
-     h-control-sm and h-touch (min-h-* and size-* too). `pnpm lint` rejects a
-     raw height on a control.
+     h-control, h-control-sm and h-touch, with min-h-* for all three and
+     size-control / size-control-sm. `pnpm lint` rejects a raw height on a
+     control. They are rem, so controls grow with the reader's font size.
      - control-h: the standard control. 36px; 44px on phones and touch screens.
      - control-h-sm: the compact control in a dense row, table header or panel
-       toolbar (Button size sm, sort headers, row toggles). 28px.
+       toolbar (Button size sm, ranking-table sort buttons, row toggles). 28px.
+       The shared SortHeader takes control-h.
      - touch-target: the 44px minimum a control grows to on touch layouts.
      A segmented item sits 4px under its row height: the track adds 2px each
      side. */
-  --control-h: 36px;
-  --control-h-sm: 28px;
+  --control-h: 2.25rem;
+  --control-h-sm: 1.75rem;
   --touch-target: 2.75rem;
 
   font-family: var(--sans);

@@ -21,8 +21,7 @@
 }
 .board-heading p { margin-top: 4px; font-size: var(--type-xs); font-weight: 600; }
 .board-tools, .board-tools button { display: flex; align-items: center; gap: 6px; }
-.board-tools button { color: var(--muted); cursor: pointer; }
-.board-tools button { justify-content: center; min-width: var(--control-h); height: var(--control-h); padding: 0 8px; border-radius: var(--r-lg); font-size: var(--type-xs); }
+.board-tools button { justify-content: center; color: var(--muted); cursor: pointer; min-width: var(--control-h); height: var(--control-h); padding: 0 8px; border-radius: var(--r-lg); font-size: var(--type-xs); }
 .board-tools button:hover { background: var(--raised); }
 .board-tools button:is([aria-pressed=true],[aria-expanded=true]) { color: var(--text); background: var(--active); }
 /* One line: the period control keeps its line, and the publish date shows

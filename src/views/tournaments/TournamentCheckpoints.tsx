@@ -149,7 +149,7 @@ function RoleLeaders({ from, to, before, after }: { from: Period; to: Period; be
 }
 
 function Leader({ player, period }: { player?: CompactPlayer; period: Period }) {
-  return <td>{player ? <a className="flex min-h-11 flex-wrap items-center gap-x-2 py-1 pr-1 wrap-anywhere hover:underline"
+  return <td>{player ? <a className="flex min-h-touch flex-wrap items-center gap-x-2 py-1 pr-1 wrap-anywhere hover:underline"
     href={`${scopedHref('players', period.scope)}&profile=${encodeURIComponent(player.id)}`}>
     <strong>{player.name}</strong><span className="text-xs text-muted">{player.teamCode ?? player.team}</span>
   </a> : '—'}</td>
