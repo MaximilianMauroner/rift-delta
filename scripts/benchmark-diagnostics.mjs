@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { join, relative } from 'node:path'
 import { cpus, platform } from 'node:os'
 import { getHeapStatistics } from 'node:v8'
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
@@ -63,7 +63,7 @@ if (diagnosticsEnabled && isMainThread) {
   event({ type: 'identity', ...stamp(process.pid), executable: process.execPath, argv: argumentIdentity(process.argv), execArgv: argumentIdentity(process.execArgv), node: process.version, platform: platform(), cpuModel: cpus()[0]?.model, heapSizeLimit: getHeapStatistics().heap_size_limit,
     environment: Object.fromEntries(environmentKeys.map((key) => [key, process.env[key] === undefined ? null : { sha256: sha256(process.env[key]), bytes: Buffer.byteLength(process.env[key]) }])),
     nodeOptions: process.env.NODE_OPTIONS === undefined ? null : { sha256: sha256(process.env.NODE_OPTIONS), bytes: Buffer.byteLength(process.env.NODE_OPTIONS) },
-    repetition: basename(process.env.RANKING_BENCHMARK_ROOT ?? '') })
+    repetition: process.env.RANKING_BENCHMARK_REPETITION ?? null })
   // Calibration has no diagnostic timer during its fixed timed workload.
   if (mode !== '--calibration-worker') {
     const timer = setInterval(() => event({ type: 'sample', activeSpans: spans.map(({ id, name }) => ({ id, name })), memory: memory() }), 250)
@@ -104,8 +104,9 @@ export function diagnosticFiles(paths, root) {
   }
 }
 
-export function firstDiagnosticRepetition(root) {
-  return diagnosticsEnabled && basename(root) === 'isolated-1'
+// Repetitions share one working root, so the parent names the repetition explicitly.
+export function firstDiagnosticRepetition() {
+  return diagnosticsEnabled && process.env.RANKING_BENCHMARK_REPETITION === '1'
 }
 
 // Main-thread Inspector work happens from a separate thread so profile deadlines

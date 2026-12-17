@@ -19,19 +19,32 @@ env:
   PNPM_VERSION: "11.16.0"
 
 jobs:
-  checks:
-    name: Install, verify, and bundle
+  # Classify paths in a tiny job so the heavy jobs below start in parallel instead of in series.
+  changes:
+    name: Classify affected paths
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 5
     outputs:
       full-validation: ${{ steps.changes.outputs.full-validation }}
-
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Compare the synthetic PR merge to its first parent. Missing parents fail open.
           fetch-depth: 2
+      - name: Classify affected paths
+        id: changes
+        run: node tools/dev/ci-affected-paths.mjs >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: Install, verify, and bundle
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up pnpm
         uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6
@@ -50,10 +63,6 @@ jobs:
 
       - name: Install Chromium for browser tests
         run: pnpm exec playwright-core install --with-deps chromium
-
-      - name: Classify affected paths
-        id: changes
-        run: node tools/dev/ci-affected-paths.mjs >> "$GITHUB_OUTPUT"
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -76,13 +85,13 @@ jobs:
         run: pnpm run bundle
 
       - name: Incremental production-shaped gate
-        if: github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && steps.changes.outputs.full-validation == 'true')
+        if: github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && needs.changes.outputs.full-validation == 'true')
         run: pnpm run benchmark:incremental:gate
 
   rust-contracts:
     name: Rust contracts and model config parity
-    needs: checks
-    if: github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && needs.checks.outputs.full-validation == 'true')
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && needs.changes.outputs.full-validation == 'true')
     runs-on: ubuntu-latest
     # Clippy and tests over the ML crates (arrow/parquet 57) plus the image steps outgrew 20 min.
     timeout-minutes: 40
@@ -232,8 +241,8 @@ jobs:
 
   web-image:
     name: Native serving image
-    needs: checks
-    if: github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && needs.checks.outputs.full-validation == 'true')
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && needs.changes.outputs.full-validation == 'true')
     runs-on: ubuntu-latest
     # The image now also compiles rift-ml-serve (arrow/parquet) in release mode.
     timeout-minutes: 50
