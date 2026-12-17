@@ -105,6 +105,7 @@ export function ChampionScalingPanel({ band = 'even', scaling, role, onRoleChang
             {visible.map(entry => {
               const slot = pair.indexOf(entry)
               const gain = sort === 'games' ? entry.shape : entry.shapeShrunk
+              const verdict = shapeVerdict(entry)
               const probability = (minute: number) => {
                 const sample = entry.curve.find(p => p.minute === minute)
                 return sample ? percent(sample.p) : '—'
@@ -123,13 +124,13 @@ export function ChampionScalingPanel({ band = 'even', scaling, role, onRoleChang
                   <MiniCurve entry={entry} first={firstMinute} />
                   <span><span className="sr-only">{shapeFrom} min </span>{probability(shapeFrom)}</span>
                   <span><span className="sr-only">{shapeTo} min </span>{probability(shapeTo)}</span>
-                  <strong data-clear={shapeVerdict(entry).clear}><span className="sr-only">Change </span>{gain === null ? '—' : points(gain).replace(' pp', '')}</strong>
+                  <strong data-clear={verdict.clear}><span className="sr-only">Change </span>{gain === null ? '—' : points(gain).replace(' pp', '')}<VerdictMark verdict={verdict} /></strong>
                 </button>
               )
             })}
             {!visible.length && <p className="scaling-note">No published champion matches this filter.</p>}
           </div>
-          <p className="scale-hint"><b>{sort === 'games' ? 'Gain' : 'Adj. gain'}</b>: the change in team win chance from {shapeFrom}′ to {shapeTo}′, in percentage points{sort === 'games' ? '' : ', pulled toward zero when games are few'}. <span data-clear="up">Green</span> or <span data-clear="down">pink</span> when it is clearly above or below the usual change; white when it could be noise.</p>
+          <p className="scale-hint"><b>{sort === 'games' ? 'Gain' : 'Adj. gain'}</b>: the change in team win chance from {shapeFrom}′ to {shapeTo}′, in percentage points{sort === 'games' ? '' : ', pulled toward zero when games are few'}. <span data-key="up">↑ green</span> or <span data-key="down">↓ pink</span>: clearly above or below the usual change. ~ white: inconclusive, it could be noise. ○: not tested, too few games or players.</p>
         </section>
         <div ref={chart}>
           {pair.length ? <ScalingComparison band={band} first={firstMinute} pair={pair} entries={entries} patch={scaling.patch} reference={shapeFrom}
@@ -249,6 +250,14 @@ interface ShapeVerdict {
  * Words and colour for the 15→30 change. Both come from one test: Benjamini-Hochberg FDR control of
  * the raw change against the entry's no-scaling reference, over the ranked list.
  */
+const MARKS = { up: '↑', down: '↓', inconclusive: '~', untested: '○' } as const
+
+/** The verdict as a mark beside the gain, so it does not rest on colour alone. */
+function VerdictMark({ verdict }: { verdict: ShapeVerdict }) {
+  const kind = verdict.clear ?? (verdict.lead === 'Inconclusive' ? 'inconclusive' : 'untested')
+  return <><span className="scale-mark" data-kind={kind} aria-hidden="true">{MARKS[kind]}</span><span className="sr-only">, {verdict.lead.toLowerCase()}</span></>
+}
+
 function shapeVerdict(entry: ChampionScalingEntry): ShapeVerdict {
   if (entry.fewPlayers) return { clear: undefined, lead: 'No scaling estimate', detail: 'Too few players' }
   if (entry.shape === null || entry.shapeShrunk === null || entry.shapeShrunkLow === null || entry.shapeShrunkHigh === null) {

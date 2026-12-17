@@ -297,7 +297,7 @@
   box-shadow: 0 0 0 2px var(--raised);
 }
 .ch-tier-table .md-haze { background-size: 1px 100%; }
-.ch-tier-table .md-haze i:not(.md-haze-point) { top: 4px; bottom: 4px; }
+.ch-tier-table .md-haze i:not(.md-haze-point, .md-haze-clip) { top: 4px; bottom: 4px; }
 
 .ch-tier-table {
   font-size: var(--type-sm);

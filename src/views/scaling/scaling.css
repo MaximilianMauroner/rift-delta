@@ -285,13 +285,13 @@
 /* Clearly above or below the usual change: the shared better / worse pair. */
 .scaling-verdict[data-clear="up"] b,
 .scale-row strong[data-clear="up"],
-.scale-hint [data-clear="up"] {
+.scale-hint [data-key="up"] {
   color: var(--up);
 }
 
 .scaling-verdict[data-clear="down"] b,
 .scale-row strong[data-clear="down"],
-.scale-hint [data-clear="down"] {
+.scale-hint [data-key="down"] {
   color: var(--down);
 }
 
@@ -435,3 +435,7 @@
   .calibration-detail tbody th span { flex-wrap: wrap; }
   .calibration-detail td::before { content: attr(data-label); display: block; color: var(--muted); }
 }
+
+/* The verdict mark after each gain: ↑ ↓ significant, ~ inconclusive, ○ not tested. */
+.scale-mark { display: inline-block; width: 1ch; margin-left: 4px; text-align: center; font-weight: 700; }
+.scale-mark[data-kind="inconclusive"], .scale-mark[data-kind="untested"] { color: var(--muted); font-weight: 400; }

@@ -73,12 +73,18 @@ export function HazeBar({ value, low, high, min, max, reference = 0.5, thin = fa
   const at = (point: number) => max > min ? clamp(((point - min) / (max - min)) * 100) : 50
   const [a, b, mid] = [at(low), at(high), at(reference)]
   const state = thin ? 'thin' : plain ? 'open' : low > reference ? 'own' : high < reference ? 'other' : 'open'
+  // An end past the zoomed axis gets an arrow cap, so a cut bar is not read as the range's end.
+  const clipLow = low < min
+  const clipHigh = high > max
+  const clipped = clipLow || clipHigh ? ` The range runs past the ${clipLow && clipHigh ? 'both ends' : clipLow ? 'left end' : 'right end'} of the zoomed scale.` : ''
   return (
-    <span className={cn('md-haze', className)} data-state={state} role="img" aria-label={label} style={{ '--md-ref': `${mid}%` } as CSSProperties}>
+    <span className={cn('md-haze', className)} data-state={state} role="img" aria-label={label + clipped} style={{ '--md-ref': `${mid}%` } as CSSProperties}>
       {state === 'own' ? <><i className="md-haze-solid" style={{ left: `${mid}%`, width: `${a - mid}%` }} /><i className="md-haze-fade" style={{ left: `${a}%`, width: `${b - a}%` }} /></> : null}
       {state === 'other' ? <><i className="md-haze-fade" style={{ left: `${a}%`, width: `${b - a}%` }} /><i className="md-haze-solid" style={{ left: `${b}%`, width: `${mid - b}%` }} /></> : null}
       {state === 'open' || state === 'thin' ? <i className="md-haze-open" style={{ left: `${a}%`, width: `${Math.max(1, b - a)}%` }} /> : null}
       <i className="md-haze-point" style={{ left: `${at(value)}%` }} />
+      {clipLow ? <i className="md-haze-clip" data-end="low" /> : null}
+      {clipHigh ? <i className="md-haze-clip" data-end="high" /> : null}
     </span>
   )
 }

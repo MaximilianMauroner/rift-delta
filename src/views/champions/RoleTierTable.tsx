@@ -121,7 +121,7 @@ export function RoleTierTable({
                 ? <ExplainTerm term="Adj. win">Win chance against the same opponents at the same experience levels, so a champion played mostly into easy matchups is not flattered.</ExplainTerm>
                 : <ExplainTerm term="Low end">The bottom of the 95% range below. Order and tiers use it, so a champion needs both a high win rate and enough games to rank high.</ExplainTerm>}
               <ExplainTerm term="Win rate">Share of games won in this role.</ExplainTerm>
-              <ExplainTerm term="95% range">The dot is the win rate; the bar is where the true win rate most likely sits. A wide bar means few games, so less certainty. The thin line marks 50%.</ExplainTerm>
+              <ExplainTerm term="95% range">The dot is the win rate; the bar is where the true win rate most likely sits. A wide bar means few games, so less certainty. The thin line marks 50%. The scale is zoomed to {Math.round(RATE_AXIS.min * 100)}–{Math.round(RATE_AXIS.max * 100)}%, so an arrow at a bar's end means its range runs past the edge.</ExplainTerm>
               <ExplainTerm term="Pick, Ban">How often it was picked in this role, and how often it was banned.</ExplainTerm>
             </ExplainTerms>
             <p className="mt-3">We assign tiers within {all ? 'each role' : roleLabel} for the selected region and period by {adjusted ? 'win chance against the same opponents at the same experience levels.' : 'the low end of their observed 95% win-rate range.'} Fewer than {minRoleGames} games means no tier.</p>

@@ -18,6 +18,17 @@ function calibrationReading(bins: readonly ReliabilityBin[]) {
   return `On held-out games, observed win rates stay within ${points} percentage ${points === 1 ? 'point' : 'points'} of the predicted chance in every bin.`
 }
 
+/**
+ * A worked reading from one real bin: the counted bin whose mean prediction is
+ * nearest 70%, so the example quotes the chart rather than an invented figure.
+ */
+function binExample(bins: readonly ReliabilityBin[]) {
+  const bin = bins.filter((entry) => entry.frames > 0)
+    .reduce<ReliabilityBin | undefined>((best, entry) => !best || Math.abs(entry.meanPredicted - 0.7) < Math.abs(best.meanPredicted - 0.7) ? entry : best, undefined)
+  if (!bin) return ''
+  return ` For example, in the ${percent(bin.lower, 0)}–${percent(bin.upper, 0)} bin the model gave on average ${percent(bin.meanPredicted)}, and those teams won ${percent(bin.observed)}.`
+}
+
 export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard }) {
   const { card } = modelCard
   const selected = card.candidates[card.selected]
@@ -45,7 +56,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
             </span>
           </figcaption>
           <p className="scaling-reading">
-            {calibrationReading(selected.reliability)} Points on the diagonal mean the model's chances can be read at face value: of the moments it gave a team 70%, that team won about 70%.
+            {calibrationReading(selected.reliability)} Points on the diagonal mean the model's chances can be read at face value.{binExample(selected.reliability)}
           </p>
           <ReliabilityChart selected={selected} baseline={baseline} selectedLabel={modelLabel(card.selected)} />
           <p className="scaling-note">

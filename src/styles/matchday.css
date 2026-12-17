@@ -271,6 +271,17 @@
 .md-haze[data-state="thin"] .md-haze-point {
   background: var(--muted);
 }
+/* A range that runs past the zoomed axis: an arrow cap at the cut end. */
+.md-haze .md-haze-clip {
+  top: 50%;
+  bottom: auto;
+  width: 0;
+  height: 0;
+  border-block: 5px solid transparent;
+  transform: translateY(-50%);
+}
+.md-haze .md-haze-clip[data-end="high"] { right: -6px; border-left: 6px solid var(--text); }
+.md-haze .md-haze-clip[data-end="low"] { left: -6px; border-right: 6px solid var(--text); }
 .md-haze-axis {
   position: relative;
   display: block;
