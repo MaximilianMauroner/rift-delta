@@ -52,8 +52,8 @@ export function HeadToHead({ home, away, colors, model }: { home: RankingSummary
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5">
           <Chance team={home} chance={homeChance} color={homeColor} />
           <p className="col-start-2 row-start-1 pt-1.5 text-center text-xs leading-[1.45] text-muted max-sm:col-span-3 max-sm:col-start-1 max-sm:row-start-2 max-sm:pt-0 max-sm:text-left">
-            {shortName(home)} wins a Bo{bestOf} {homeChance}% of the time.
-            {low !== undefined && high !== undefined ? ` Range ${low}% to ${high}%,` : ''} neutral side, model {formatModelVersion(model?.version)}.
+            {shortName(home)} would win a Bo{bestOf} against {shortName(away)} {homeChance}% of the time
+            {low !== undefined && high !== undefined ? ` (likely ${low}% to ${high}%)` : ''}, with no side advantage. Model {formatModelVersion(model?.version)}.
           </p>
           <Chance team={away} chance={awayChance} color={awayColor} end />
         </div>

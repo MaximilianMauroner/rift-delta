@@ -14,8 +14,10 @@ export function FormDots({ form }: { form?: string[] }) {
             key={`${result}-${index}`}
             className={cn(
               'grid size-[17px] place-items-center text-xs font-bold not-italic',
-              tone === 'w' && 'bg-own text-[var(--own-ink)]',
-              tone === 'l' && 'bg-other text-[var(--other-ink)]',
+              // The shared win/loss pair: wins filled, losses outlined, so the result reads without colour.
+              'rounded-[var(--r-xs)]',
+              tone === 'w' && 'bg-[var(--up-wash)] text-[var(--up)]',
+              tone === 'l' && 'text-[var(--down)] shadow-[inset_0_0_0_1px_var(--down-edge)]',
               tone === 't' && 'bg-line text-muted',
               index === recent.length - 1 && 'underline decoration-2 underline-offset-2',
             )}

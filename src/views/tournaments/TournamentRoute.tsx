@@ -34,7 +34,9 @@ export function TournamentRoute() {
     mainClassName="min-w-0 flex-1 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px+env(safe-area-inset-bottom))]"
     header={<>
       <ModeHeader mode={mode}>{current === 'schedule' ? <MatchTabs scope={scope} upcoming /> : null}</ModeHeader>
-      <div className="px-[var(--page-x)] pt-[var(--page-top)] pb-1">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-[var(--page-x)] pt-[var(--page-top)] pb-1">
+        {/* On Matches, these tabs lead to the Tournaments page, so they say so. */}
+        {current === 'schedule' ? <span className="text-xs text-muted">This event in Tournaments</span> : null}
         <TournamentTabs current={current} tabs={tabs} context={{ schedule: availability.schedule, reportEdition }} />
       </div>
     </>}>

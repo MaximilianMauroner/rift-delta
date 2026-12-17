@@ -1,6 +1,6 @@
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { History } from 'lucide-react'
+import { History, Zap } from 'lucide-react'
 import type { PublicMatchHistoryEntry, PublicMatchHistorySeriesRef } from '../../domains/rankings/types'
 import type { MatchHistoryState } from '../../browser/rankings/usePublicArtifacts'
 import { formatNumber } from '../../shared/display'
@@ -8,6 +8,7 @@ import { Alert } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { Card } from '../../components/ui/card'
 import { DataState } from '../../components/ui/data-state'
+import { Explain, ExplainTerm, ExplainTerms } from '../../components/ui/explain'
 import { PageShell } from '../../components/ui/page-shell'
 import { Pager } from '../../components/ui/pager'
 import { canUseBackgroundPrefetch, scheduleIdleWork } from '../../browser/rankings/prefetch'
@@ -210,6 +211,15 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
         {search.trim() ? <p className="matches-search-note text-xs text-muted">Teams matching “{search.trim()}”</p> : null}
         {filtersActive ? <Button className="matches-clear" variant="ghost" onClick={clearFilters}>Clear filters</Button> : null}
       </div>
+      <Explain summary="How to read a series">
+        <ExplainTerms>
+          <ExplainTerm term="Chance">The model's chance for each team to win the series, set before it was played. A <Zap size={12} aria-label="lightning" className="inline align-[-1px]" /> marks an upset: the winner had less than an even chance.</ExplainTerm>
+          <ExplainTerm term="Score">Games won in the series. The winner is in bold.</ExplainTerm>
+          <ExplainTerm term="Power">How far each team's Power rating moved because of this result. Upsets move it most.</ExplainTerm>
+          <ExplainTerm term="Event weight">How much the event counts toward Power. 1× is a regular season game; Worlds playoffs count more.</ExplainTerm>
+        </ExplainTerms>
+        <p>Open a series for each game's draft and the forecast before it.</p>
+      </Explain>
 
       <Panel className="matches-ledger" aria-labelledby={headingId}>
         <div ref={resultsRef} style={pageLoading && resultsHeight ? { minHeight: resultsHeight } : undefined}>

@@ -47,7 +47,7 @@ function TeamHistoryDetails({ active, yFormat }: { active: ChartActiveRow; yForm
   return (
     <div className="grid min-w-0 gap-2 border-t border-line pt-3 text-sm whitespace-normal">
       <b className="mb-0.5 text-xs text-text">{formatChartTimestamp(active.t)}</b>
-      <div className="flex min-h-[76px] gap-4 overflow-x-auto">
+      <div className="flex min-h-[76px] flex-wrap gap-x-4 gap-y-3">
         {rows.map((row) => (
             <div className="grid min-w-0 flex-[1_0_min(100%,225px)] content-start gap-1" key={row.key}>
               <div className="grid grid-cols-[12px_minmax(0,1fr)_minmax(70px,auto)] items-center gap-2 text-muted">

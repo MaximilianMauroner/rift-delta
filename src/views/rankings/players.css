@@ -20,8 +20,8 @@
 .r8-player-table :is(th, td) { padding: 12px 8px; }
 .r8-player-table .player-col-name { width: auto; white-space: normal; }
 .r8-player-identity { display: flex; align-items: center; gap: 12px; }
-.r8-player-identity > div { display: grid; min-width: 0; gap: 4px; }
-.r8-player-identity button { width: fit-content; min-height: 1.25rem; text-align: left; font-weight: 600; color: var(--text); overflow-wrap: anywhere; cursor: pointer; }
+.r8-player-identity > div { display: grid; min-width: 0; gap: 2px; }
+.r8-player-identity button { width: fit-content; min-width: 1.5rem; min-height: 1.5rem; text-align: left; font-weight: 600; color: var(--text); overflow-wrap: anywhere; cursor: pointer; }
 .r8-player-affiliation { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; color: var(--muted); font-size: var(--type-caption); line-height: 1rem; overflow-wrap: anywhere; }
 .r8-player-table tr[data-selected="true"] { background: var(--raised); box-shadow: inset 0 0 0 2px var(--focus); }
 .r8-player-profile { min-width: 0; overflow: hidden; }

@@ -90,7 +90,7 @@ export function RecentMatches({
       <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-2 text-xs font-semibold text-muted [&>span:last-child]:text-right max-sm:hidden" aria-hidden="true">
         <span>Result</span>
         <span>Opponent</span>
-        <span>Rating after / match impact</span>
+        <span>Power after · change</span>
       </div>
       {showSinceNewest ? (
         <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 max-sm:grid-cols-[26px_minmax(0,1fr)_auto]">

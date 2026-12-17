@@ -1,8 +1,9 @@
+import { Radar } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { backToOpener, currentQuery, profileScope, readMode, routeHref, subscribeToAddress, writeAddress } from '../../browser/navigation'
 import { canonicalProfileQuery, changeProfileQuery, profileSelection } from '../../browser/style/navigation'
 import { useStyleProfiles } from '../../browser/style/useStyleProfiles'
-import { Button } from '../../components/ui/button'
+import { Button, buttonVariants } from '../../components/ui/button'
 import { DataState } from '../../components/ui/data-state'
 import { Segmented, type SegmentedOption } from '../../components/ui/segmented'
 import { LoadingState } from '../../components/ui/loading'
@@ -164,7 +165,7 @@ export function StyleProfileRoute() {
   return <RouteFrame mode="profiles" scope={scope} nav={{ searchRef: comparing ? undefined : searchRef }}
     header={<ModeHeader mode="profiles"><PlayerViews mode="profiles" scope={scope} /></ModeHeader>}>
         {state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading style profiles" />
-          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles are not published">Style profiles are not available yet. Use Rankings to view the available data.</DataState></Panel></section>
+          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<Radar size={26} aria-hidden="true" />} title="Style profiles are not published" action={<a className={buttonVariants({ variant: 'outline' })} href={routeHref('players')}>Open Players</a>}>Style profiles compare how each player and team plays: lane leads, farm, damage for gold, kill participation, survival and vision. None are published yet. Players and Scouting have the published player stats.</DataState></Panel></section>
           : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles could not be loaded"
             action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
             : comparing

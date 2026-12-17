@@ -306,7 +306,7 @@ function RegionDuel({ regions, standings, pair, setPair, movement }: {
       {selectors}
       {/* Each bar is the lead in one seed pairing, not a team's Power: it grows
           from the middle toward the stronger team and is labelled with the gap. */}
-      <p className="region-pair-note">Bars show each seed’s lead, toward the stronger team.</p>
+      <p className="region-pair-note">Each region’s score is the average Power of its {depth === 1 ? 'best team' : depth ? `top ${depth} teams` : 'flagship teams'}. Bars show each seed’s lead, toward the stronger team.</p>
       {rows.map(({ a, b, delta }, i) => <div key={i} className="region-seed">
         {club(a)}
         <span className="seed-gap" title={a && b ? `${formatRating(Math.abs(delta))} Power lead for ${(delta < 0 ? b : a).code ?? (delta < 0 ? b : a).team}` : undefined}>
