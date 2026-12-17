@@ -512,6 +512,11 @@ div:has(> .site-rail) {
   .site-rail[data-collapsed="true"] .bug-find:focus-within { width: 15rem; }
 }
 .site-rail .champion-search-results { left: 0; right: auto; border-radius: var(--r-lg); }
+/* The startup shell's stand-in for the search field (StartupShell.tsx). */
+.site-rail .startup-find { display: block; width: 100%; min-height: 2.4375rem; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+@media (max-width: 63.9375em) {
+  .site-rail .startup-find { display: none; }
+}
 .login-header { padding: 12px; }
 .login-header .rail-profiles { max-width: 12.625rem; }
 @media (min-width: 40em) {
