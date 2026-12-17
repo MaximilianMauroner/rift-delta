@@ -117,7 +117,7 @@ function Rows({ count, height }: { count: number; height: string }) {
 }
 
 function Control({ className }: { className?: string }) {
-  return <Skeleton className={cn('h-[var(--control-h)]', className)} />
+  return <Skeleton className={cn('h-control', className)} />
 }
 
 export function ScalingContentSkeleton() {

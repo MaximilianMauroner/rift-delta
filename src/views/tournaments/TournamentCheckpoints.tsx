@@ -71,7 +71,7 @@ function PeriodPicker({ label, periods, value, onChange }: {
 }) {
   return <label className="grid min-w-0 gap-1 text-sm font-semibold text-muted">
     {label}
-    <Select className="h-11 w-full min-w-0 max-w-none border-line font-semibold"
+    <Select className="w-full min-w-0 max-w-none border-line font-semibold"
       value={value.scope} onChange={event => onChange(periods[event.target.selectedIndex])}>
       {periods.map(period => <option value={period.scope} key={period.scope}>{period.label}</option>)}
     </Select>

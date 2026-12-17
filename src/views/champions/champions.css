@@ -68,7 +68,7 @@
 .ch-filter-trigger:hover, .ch-filter-trigger[aria-expanded=true] { background: var(--active); }
 .ch-filter-trigger[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
 .ch-filters .ch-search-box { min-width: 0; margin-left: auto; width: min(100%, 22.5rem); }
-.ch-filters input { height: 2.25rem; font-size: var(--type-xs); border-radius: var(--r-md); }
+.ch-filters input { height: var(--control-h); font-size: var(--type-xs); border-radius: var(--r-md); }
 .ch-filter-position { z-index: 60; }
 .ch-filter-popup {
   max-width: min(calc(100vw - 1.25rem), var(--available-width));
@@ -183,7 +183,7 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
-  min-height: 2.125rem;
+  min-height: 2.125rem; /* height-ok: as tall as the 34px avatar it holds, so tier rows keep their height */
   padding: 0;
   border: 0;
   background: none;
@@ -451,7 +451,7 @@
   align-items: center;
   gap: 6px;
   width: fit-content;
-  min-height: 2rem;
+  min-height: var(--control-h);
   margin: 0 var(--page-x) 12px;
   color: var(--curve);
   font-weight: 600;
@@ -586,7 +586,7 @@
 
 @media (max-width: 39.9375em) {
   .ch-body {
-    padding-top: 1rem;
+    padding-top: 16px;
   }
   .ch-search-box {
     flex-basis: 100%;
@@ -595,7 +595,7 @@
     margin-left: 0;
   }
   .ch-check {
-    min-height: 2.75rem;
+    min-height: var(--touch-target);
   }
   /* The champion stays in view while the numbers scroll sideways. */
   .ch-tier-table .ch-col-champ {
@@ -724,7 +724,7 @@
   .ch-pairs > .md-section-head:first-child { margin: 0; min-height: 0; }
   .ch-pairs > .md-section-head:first-child :is(h2,.md-section-note) { position: absolute; clip-path: inset(50%); }
   .ch-pairs .ch-panel-controls { gap: 6px 8px; }
-  .ch-pairs .ch-check { min-height: 1.75rem; }
+  .ch-pairs .ch-check { min-height: var(--control-h-sm); }
   .ch-pairs .ch-scale-note { margin: 4px 0; }
   .ch-pairs .md-section-head { margin: 8px 0; }
 }

@@ -14,7 +14,7 @@
 }
 .scaling-scope .plate {
   font-size: var(--type-caption);
-  min-height: 1.75rem;
+  min-height: var(--control-h-sm);
   text-transform: none;
   white-space: normal;
   flex-shrink: 1;
@@ -406,7 +406,7 @@
 
 @media (max-width: 39.9375em) {
   .scaling-page {
-    gap: 2rem;
+    gap: 32px;
   }
 
   .scaling-scope select {

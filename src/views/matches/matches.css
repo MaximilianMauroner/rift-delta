@@ -49,11 +49,14 @@
    Power change. An event heads each run of its series, and the day shows on
    the first series of that day. */
 .sl { container: series-list / inline-size; }
-.sl-event { --sl-chance: 3rem; --sl-score: 1.25rem; --sl-delta: 2.75rem; --sl-teams: minmax(0, 1fr); }
+/* Column widths. --sl-mark is the team-mark column and --sl-date the date
+   column; the flags and the opened games indent by them so they line up
+   under the team names. */
+.sl-event { --sl-mark: 1.5rem; --sl-date: 6.5rem; --sl-chance: 3rem; --sl-score: 1.25rem; --sl-delta: 2.75rem; --sl-teams: minmax(0, 1fr); }
 .sl-event + .sl-event { border-top: 1px solid var(--line); }
 .sl-team {
   display: grid;
-  grid-template-columns: 1.5rem minmax(0, 1fr) var(--sl-chance) var(--sl-score) var(--sl-delta);
+  grid-template-columns: var(--sl-mark) minmax(0, 1fr) var(--sl-chance) var(--sl-score) var(--sl-delta);
   align-items: center;
   column-gap: 8px;
   min-height: 1.5rem;
@@ -91,7 +94,7 @@
 .sl-row > button { grid-area: chevron; justify-self: end; }
 .sl-aside { grid-area: flags; display: grid; gap: 4px; min-width: 0; }
 .sl-aside:not(:has(.sl-flags > *)) { display: none; }
-.sl-flags { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; padding-left: calc(1.5rem + 8px); }
+.sl-flags { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; padding-left: calc(var(--sl-mark) + 8px); }
 .sl-flags:empty { display: none; }
 .sl-flags > * { box-shadow: inset 0 0 0 1px var(--line); }
 .sl-meta { display: none; }
@@ -120,7 +123,7 @@
 .sl-team[data-result=lost] :is(.sl-team-name, .sl-team-score) { color: var(--muted); }
 .sl-team[data-result=lost] .sl-team-score { font-weight: 600; }
 
-.sl-detail { display: grid; gap: 8px; padding: 4px 16px 12px calc(16px + 1.5rem + 8px); background: var(--raised); }
+.sl-detail { display: grid; gap: 8px; padding: 4px 16px 12px calc(16px + var(--sl-mark) + 8px); background: var(--raised); }
 .sl-detail-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--muted); font-size: var(--type-caption); line-height: 1.5; }
 .sl-games { display: grid; }
 .sl-game { display: grid; gap: 4px; padding-block: 8px; border-top: 1px dotted var(--line); }
@@ -141,17 +144,17 @@
   .sl-event { --sl-chance: 3.5rem; --sl-score: 1.5rem; --sl-delta: 3.25rem; --sl-teams: minmax(18rem, 30rem); }
   .sl-event-head,
   .sl-row {
-    grid-template-columns: 6.5rem var(--sl-teams) minmax(11rem, 1fr) 2.75rem;
+    grid-template-columns: var(--sl-date) var(--sl-teams) minmax(11rem, 1fr) 2.75rem;
     column-gap: 16px;
   }
-  .sl-event-name { grid-column: 1 / 3; max-width: calc(6.5rem + 16px + 18rem - var(--sl-chance) - var(--sl-score) - var(--sl-delta) - 24px); }
+  .sl-event-name { grid-column: 1 / 3; max-width: calc(var(--sl-date) + 16px + 18rem - var(--sl-chance) - var(--sl-score) - var(--sl-delta) - 24px); }
   .sl-event-cols { grid-column: 2; }
   .sl-row { grid-template-areas: "date teams flags chevron"; }
   .sl-aside, .sl-aside:not(:has(.sl-flags > *)) { display: grid; align-content: center; padding-left: 8px; border-left: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
   .sl-date { align-self: start; padding: 4px 0 0; }
   .sl-flags { padding: 0; }
   .sl-meta { display: block; color: var(--muted); font-size: var(--type-caption); line-height: 1.5; }
-  .sl-detail { padding-left: calc(16px + 6.5rem + 16px + 1.5rem + 8px); padding-right: 16px; }
+  .sl-detail { padding-left: calc(16px + var(--sl-date) + 16px + var(--sl-mark) + 8px); padding-right: 16px; }
   .sl-games { max-width: 40rem; }
   .sl-detail-context { display: none; }
 }
@@ -159,7 +162,7 @@
 /* Large browser fonts on a phone leave under 19rem: the chance column goes
    (it is in the expanded series, and an upset keeps its icon) and the event name takes its own line. */
 @container series-list (max-width: 19rem) {
-  .sl-team { grid-template-columns: 1.5rem minmax(0, 1fr) auto var(--sl-score) var(--sl-delta); }
+  .sl-team { grid-template-columns: var(--sl-mark) minmax(0, 1fr) auto var(--sl-score) var(--sl-delta); }
   .sl-team-score { grid-column: -3; }
   .sl-team-delta { grid-column: -2; }
   .sl-event-cols { grid-template-columns: minmax(0, 1fr) var(--sl-score) var(--sl-delta); }

@@ -40,8 +40,8 @@ export function Pager({
     <div
       className={cn(
         'flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted',
-        '[--pager-h:32px]',
-        density === 'compact' && '[--pager-h:28px] text-xs',
+        '[--pager-h:var(--control-h)]',
+        density === 'compact' && '[--pager-h:var(--control-h-sm)] text-xs',
         className,
       )}
       aria-label={label}

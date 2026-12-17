@@ -23,17 +23,20 @@ const baseVariants = cva(
       },
       size: {
         default:
-          "h-8 gap-1.5 px-3 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
-        xs: "h-6 gap-1 rounded-md px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-7 gap-1 px-3 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-9 gap-1.5 px-3 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
-        // The shared height for every control that sits in a filter or scope
-        // bar, so tabs, selects and inputs line up on one baseline.
-        tab: "h-[var(--control-h)] gap-1.5 px-3 text-sm",
-        icon: "size-8",
-        "icon-xs": "size-6 rounded-md [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-7",
-        "icon-lg": "size-9",
+          "h-control gap-1.5 px-3 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+        // Heights come from the control tokens in base.css: the standard
+        // control (default, lg, tab, icon, icon-lg) or the compact one in dense
+        // rows and toolbars (sm, xs, icon-sm, icon-xs). xs and icon-xs only
+        // tighten the padding, text and icon.
+        xs: "h-control-sm gap-1 rounded-md px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-control-sm gap-1 px-3 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+        lg: "h-control gap-1.5 px-3 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
+        // The tab look at the standard size, for filter and scope bars.
+        tab: "h-control gap-1.5 px-3 text-sm",
+        icon: "size-control",
+        "icon-xs": "size-control-sm rounded-md [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm": "size-control-sm",
+        "icon-lg": "size-control",
       },
     },
     defaultVariants: {

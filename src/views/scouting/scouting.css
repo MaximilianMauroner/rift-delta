@@ -164,7 +164,7 @@ i[data-part="ahead"] { background: var(--up); }
   .sc-strip li[data-size="low"] > * { display: block; }
 }
 @media (max-width: 39.9375em) {
-  .sc-hero-top { padding: 1rem; }
+  .sc-hero-top { padding: 16px; }
   .sc-hero-mark { width: 3.25rem; height: 3.25rem; }
   .sc-hero > .sc-alert { margin: 0 16px 16px; }
   .sc-poolblock { padding: 2px 16px 20px; }
@@ -201,7 +201,7 @@ i[data-part="ahead"] { background: var(--up); }
 .sc-rl small { display: block; color: var(--muted); font-size: var(--type-caption); font-weight: 400; margin-top: 4px; }
 .sc-col .sc-poolblock { background: var(--raised); border-radius: var(--r-lg); padding: 16px; }
 @media (max-width: 39.9375em) {
-  .sc-hero .sc-hero-top { padding: 0.75rem; gap: 8px; }
+  .sc-hero .sc-hero-top { padding: 12px; gap: 8px; }
   .sc-hero .sc-ribbon > div { padding: 8px; }
 }
 .sc-reading summary { cursor: pointer; color: var(--curve); padding-block: 4px; }

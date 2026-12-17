@@ -24,6 +24,9 @@
   display: none;
 }
 .app-search {
+  /* The search icon and its inset. Rem-sized, so the field clears the icon at
+     any browser text size. */
+  --search-icon-box: 1.5rem;
   position: relative;
   display: flex;
   min-width: 0;
@@ -38,8 +41,7 @@
 .app-search input {
   width: 12.5rem;
   min-width: 0;
-  /* Clears the icon, which is rem-sized, at any browser text size. */
-  padding-left: calc(8px + 1.5rem);
+  padding-left: calc(8px + var(--search-icon-box));
   border-color: transparent;
   background: var(--ground);
   font-size: var(--type-xs);
@@ -137,7 +139,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 2.5rem;
+  min-height: 2.5rem; /* height-ok: a result row in the search list */
   padding: 8px 12px;
   color: var(--text);
   text-decoration: none;
@@ -183,7 +185,7 @@
   flex-wrap: wrap;
   align-items: stretch;
   gap: 2px 0;
-  min-height: 2.25rem;
+  min-height: var(--control-h);
   padding: 0 var(--page-x);
   border-bottom: 2px solid var(--surface);
   background: var(--ground);
@@ -200,7 +202,7 @@
   flex: none;
   align-items: center;
   gap: 6px;
-  min-height: 2.25rem;
+  min-height: var(--control-h);
   padding: 0 16px;
   border: 0;
   background: none;
@@ -314,7 +316,7 @@
   align-items: center;
   gap: 4px 12px;
   justify-self: start;
-  min-height: 2.25rem;
+  min-height: var(--control-h);
   padding: 0 12px;
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
@@ -424,7 +426,7 @@
     scrollbar-width: none;
   }
   .scope .plate {
-    min-height: 2.75rem;
+    min-height: var(--touch-target);
   }
   .app-main {
     padding-bottom: calc(var(--tabbar-h) + 24px + env(safe-area-inset-bottom));
@@ -480,13 +482,13 @@ div:has(> .site-rail) {
   border-radius: var(--r-pill);
   color: var(--text);
 }
-.rail-profiles a { flex: 1; justify-content: center; gap: 6px; min-height: 2.25rem; border-radius: var(--r-xl); font-weight: 600; }
+.rail-profiles a { flex: 1; justify-content: center; gap: 6px; min-height: var(--control-h); border-radius: var(--r-xl); font-weight: 600; }
 .rail-profiles svg { width: 1rem; }
 .rail-profiles a[aria-current] { background: var(--curve); color: var(--rail); }
 .rail-links { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 /* The links scroll, which clips an outset ring at the sides; draw it inside. */
 .rail-links :focus-visible { outline-offset: -2px; }
-.rail-pages a, .rail-toggle { min-height: 2.4375rem; padding: 0 12px; }
+.rail-pages a, .rail-toggle { min-height: var(--control-h); padding: 0 12px; }
 .rail-pages a { margin-block: 4px; font-weight: 600; }
 .rail-toggle { flex-shrink: 0; margin-top: auto; cursor: pointer; }
 .rail-toggle svg { width: 1.125rem; }
@@ -501,7 +503,7 @@ div:has(> .site-rail) {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  min-height: 2.4375rem;
+  min-height: var(--control-h);
   width: 100%;
 }
 /* Without a page search (while a page loads, or on Tournaments) the rail
@@ -513,11 +515,11 @@ div:has(> .site-rail) {
 }
 .site-rail .champion-search-results { left: 0; right: auto; border-radius: var(--r-lg); }
 /* The startup shell's stand-in for the search field (StartupShell.tsx). */
-.site-rail .startup-find { display: block; width: 100%; min-height: 2.4375rem; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.site-rail .startup-find { display: block; width: 100%; min-height: var(--control-h); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
 /* Phones put search in the app bar. Tablets keep a search row as tall as the
    rail's narrow search button, so the links below do not move on mount. */
 @media (max-width: 63.9375em) {
-  .site-rail .startup-find { min-height: 2.75rem; }
+  .site-rail .startup-find { min-height: var(--touch-target); }
 }
 @media (max-width: 39.9375em) {
   .site-rail .startup-find { display: none; }
@@ -565,7 +567,7 @@ div:has(> .site-rail) {
     display: flex;
     align-items: center;
     gap: 12px;
-    min-height: 2.125rem;
+    min-height: var(--control-h);
     padding: 6px 12px;
     font-size: var(--type-xs);
     font-weight: 600;

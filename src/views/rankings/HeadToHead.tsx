@@ -103,12 +103,13 @@ export function PowerScale({ teams, model }: { teams: readonly RankingSummarySta
   const reading = lanes.length === 2 ? leadReading(first.team, second.team, model) : undefined
   const colors = compareSeriesColors(teams.map((team) => team.league))
 
+  // --h2h-name is the team-name column; the axis labels indent by it.
   return (
-    <section className="power-scale grid gap-3 rounded-md border border-line bg-surface px-4 py-4" aria-label="On one Power scale">
+    <section className="power-scale grid gap-3 rounded-md border border-line bg-surface px-4 py-4 [--h2h-name:3.5rem]" aria-label="On one Power scale">
       <h2 className="text-sm font-semibold text-text">On one Power scale</h2>
       <ul className="grid gap-2">
         {lanes.map(({ team, low, high }, index) => (
-          <li key={teamKey(team)} className="grid grid-cols-[minmax(3.5rem,auto)_minmax(0,1fr)_auto] items-center gap-3 text-sm" style={{ '--league-color': colors[index] } as CSSProperties}>
+          <li key={teamKey(team)} className="grid grid-cols-[minmax(var(--h2h-name),auto)_minmax(0,1fr)_auto] items-center gap-3 text-sm" style={{ '--league-color': colors[index] } as CSSProperties}>
             <b className="truncate font-semibold text-text">{shortName(team)}</b>
             <Lane
               league={team.league}
@@ -124,7 +125,7 @@ export function PowerScale({ teams, model }: { teams: readonly RankingSummarySta
           </li>
         ))}
       </ul>
-      <div className="flex justify-between pl-[calc(3.5rem+12px)] text-xs text-muted tabular-nums" aria-hidden="true">
+      <div className="flex justify-between pl-[calc(var(--h2h-name)+12px)] text-xs text-muted tabular-nums" aria-hidden="true">
         <span>{formatRating(min)}</span>
         <span>{formatRating(max)}</span>
       </div>

@@ -209,7 +209,7 @@ export function TeamDossier({
     >
       {dossierLoading ? <p className="sr-only" role="status" aria-live="polite">Loading {dossierLoading} for {team.team}.</p> : null}
       <nav className="team-dossier__nav" aria-label="Team pages">
-        <Button type="button" variant="ghost" size="sm" className="team-dossier__back -ml-2 h-8 min-h-8 gap-1 px-2 font-semibold text-focus" onClick={onClose} aria-label="Back to rankings">
+        <Button type="button" variant="ghost" size="sm" className="team-dossier__back -ml-2 h-control gap-1 px-2 font-semibold text-focus" onClick={onClose} aria-label="Back to rankings">
           <ChevronLeft size={16} aria-hidden="true" />
           Rankings
         </Button>
@@ -219,10 +219,10 @@ export function TeamDossier({
               <span className="sr-only">{team.team}, </span>{formatNumber(neighbours.position)} of {formatNumber(neighbours.count)}
             </span>
             <span className="ml-auto flex items-center gap-1">
-              <Button type="button" variant="ghost" size="sm" className="h-8 min-h-8 px-2" disabled={!neighbours.previous} onClick={() => neighbours.previous && onShow(neighbours.previous)} aria-label={neighbours.previous ? `Previous team, ${neighbours.previous.team}` : 'Previous team'}>
+              <Button type="button" variant="ghost" size="sm" className="h-control px-2" disabled={!neighbours.previous} onClick={() => neighbours.previous && onShow(neighbours.previous)} aria-label={neighbours.previous ? `Previous team, ${neighbours.previous.team}` : 'Previous team'}>
                 Previous
               </Button>
-              <Button type="button" variant="ghost" size="sm" className="h-8 min-h-8 px-2" disabled={!neighbours.next} onClick={() => neighbours.next && onShow(neighbours.next)} aria-label={neighbours.next ? `Next team, ${neighbours.next.team}` : 'Next team'}>
+              <Button type="button" variant="ghost" size="sm" className="h-control px-2" disabled={!neighbours.next} onClick={() => neighbours.next && onShow(neighbours.next)} aria-label={neighbours.next ? `Next team, ${neighbours.next.team}` : 'Next team'}>
                 Next
               </Button>
             </span>

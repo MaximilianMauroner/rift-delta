@@ -48,7 +48,7 @@ export function ComparePage({
   return (
     <PageShell className="compare-page gap-3" role="region" aria-label="Team comparison">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pt-3 text-sm">
-        <Button type="button" variant="ghost" size="sm" className="-ml-2 h-8 min-h-8 gap-1 px-2 font-semibold text-focus" onClick={onClose} aria-label="Back to rankings">
+        <Button type="button" variant="ghost" size="sm" className="-ml-2 h-control gap-1 px-2 font-semibold text-focus" onClick={onClose} aria-label="Back to rankings">
           <ChevronLeft size={16} aria-hidden="true" />
           Rankings
         </Button>

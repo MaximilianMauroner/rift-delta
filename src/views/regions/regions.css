@@ -259,7 +259,7 @@
   .region-sides strong { font-size: var(--type-lg); }
 }
 @media (max-width: 39.9375em) {
-  .region-pair { padding: 0.75rem; }
+  .region-pair { padding: 12px; }
   .region-duel button { font-size: var(--type-caption); padding-inline: 8px; }
   .region-seed [data-slot=team-mark] { width: 1.125rem; height: 1.125rem; }
 }
@@ -284,7 +284,7 @@
 @media (max-width: 39.9375em) {
   .intl-grid table { border-spacing: 2px; font-size: var(--type-caption); }
   .intl-grid th { font-size: clamp(0.5625rem, 2.7vw, 0.75rem); }
-  .intl-grid td button { min-height: 2.625rem; border-radius: var(--r-md); }
+  .intl-grid td button { min-height: 2.625rem; border-radius: var(--r-md); } /* height-ok: a cell in the head-to-head grid */
 }
 .region-movement { display: grid; min-width: 0; gap: 12px; }
 @media (max-width: 39.9375em) {

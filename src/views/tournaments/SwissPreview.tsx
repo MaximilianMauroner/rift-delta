@@ -405,7 +405,7 @@ function RoundColumn({ round, boxes, scenario, team, pools, canDraw, focus, onFo
         </div>
         {/* Next to the last pick, because on narrow screens the next column is out of view. */}
         {nextDraw?.round === round + 1 ? (
-          <Button size="sm" className="h-auto min-h-7 py-1 text-center whitespace-normal" disabled={!canDraw} onClick={() => edits.draw(round + 1, nextDraw.context)}>
+          <Button size="sm" className="h-auto min-h-control-sm py-1 text-center whitespace-normal" disabled={!canDraw} onClick={() => edits.draw(round + 1, nextDraw.context)}>
             Fill a valid draw for Round {round + 1}
           </Button>
         ) : null}
@@ -551,7 +551,7 @@ function SwapControl({ teamId, team, swap }: { teamId: string; team: TeamLookup;
   return (
     <div className="grid min-w-0 gap-0.5 text-xs">
       <label htmlFor={id} className="text-muted">Opponent for {team(teamId).code}</label>
-      <Select id={id} className="h-7 w-full text-xs" value={current} onChange={(event) => swap.onSwap(teamId, event.target.value)}>
+      <Select id={id} className="h-control-sm w-full text-xs" value={current} onChange={(event) => swap.onSwap(teamId, event.target.value)}>
         {opponentOptions(swap.pairs, teamId, swap.context).map((option) => (
           <option key={option.id} value={option.id} disabled={Boolean(option.reason)}>
             {team(option.id).name}{option.reason ? ` (${option.reason})` : ''}

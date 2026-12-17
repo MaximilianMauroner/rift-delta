@@ -538,12 +538,12 @@ export function TeamsView({
                   <LoadingState presentation="inline" label="Loading tournaments" className="text-xs" />
                 ) : null}
                 {unrankedOnTournamentBoard > 0 ? (
-                  <span className="inline-flex h-[var(--control-h)] items-center text-sm text-muted" title="A tournament board lists every participant. Unranked teams miss an eligibility check at the event endpoint.">
+                  <span className="inline-flex h-control items-center text-sm text-muted" title="A tournament board lists every participant. Unranked teams miss an eligibility check at the event endpoint.">
                     Includes {formatNumber(unrankedOnTournamentBoard)} unranked
                   </span>
                 ) : null}
                 {hiddenFromRankedCount > 0 && !exactTournamentId ? (
-                  <label className="inline-flex h-[var(--control-h)] cursor-pointer items-center gap-2 text-sm text-muted" title="Unranked teams miss an eligibility check, such as too few recent matches or an incomplete roster.">
+                  <label className="inline-flex h-control cursor-pointer items-center gap-2 text-sm text-muted" title="Unranked teams miss an eligibility check, such as too few recent matches or an incomplete roster.">
                     <input
                       type="checkbox"
                       className="size-4 accent-[var(--focus)]"

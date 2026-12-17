@@ -143,7 +143,7 @@ function SortHeader({
         variant="ghost"
         size="sm"
         className={cn(
-          "min-h-10 w-full cursor-pointer justify-start gap-1 border-0 bg-transparent px-4 py-3 text-xs font-[number:600] text-[inherit] hover:bg-transparent hover:text-text focus-visible:rounded-none focus-visible:text-text focus-visible:outline-1 focus-visible:-outline-offset-3 focus-visible:outline-focus max-sm:px-1 max-sm:leading-[1.15] max-sm:whitespace-normal",
+          "min-h-control w-full cursor-pointer justify-start gap-1 border-0 bg-transparent px-4 py-3 text-xs font-[number:600] text-[inherit] hover:bg-transparent hover:text-text focus-visible:rounded-none focus-visible:text-text focus-visible:outline-1 focus-visible:-outline-offset-3 focus-visible:outline-focus max-sm:px-1 max-sm:leading-[1.15] max-sm:whitespace-normal",
           align === "right" && "justify-end",
           align === "center" && "justify-center",
         )}

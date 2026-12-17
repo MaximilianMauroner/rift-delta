@@ -53,7 +53,7 @@
   .ranking-period .plate {
     flex-grow: 1;
     justify-content: center;
-    min-height: 2.5rem;
+    min-height: var(--control-h);
     padding: 0 6px;
   }
 }

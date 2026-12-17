@@ -464,7 +464,7 @@
 
   .pool-form :is(input, select, button) {
     width: 100%;
-    min-height: 2.75rem;
+    min-height: var(--touch-target);
   }
 
   .pool-stats {
@@ -477,7 +477,7 @@
   }
 
   .pool-opponent-actions button {
-    min-height: 2.75rem;
+    min-height: var(--touch-target);
   }
 
   /* Name on its own row; the shrunken estimate and the overall line stack under it and wrap. */

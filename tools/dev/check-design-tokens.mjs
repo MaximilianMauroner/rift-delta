@@ -3,7 +3,20 @@
 // px font sizes (they ignore the reader's browser font size), weights outside
 // 400/600/700/800, px radii, spacing off the 4px scale, raw colours outside
 // base.css, `font:` shorthands with px, @media widths off the breakpoint scale,
-// and Tailwind classes that do the same in TSX and TS class strings.
+// rem or em spacing, raw heights on controls, and Tailwind classes that do the
+// same in TSX and TS class strings.
+//
+// Control heights: a `height`, `min-height` or `block-size` of 28-44px
+// (1.75-2.75rem) on a rule whose selector ends at a control (button, select,
+// input, textarea, summary, a, label, a control role or data-slot, or a class
+// named like a control: -btn, -button, -toggle, -tab, -chip, -pager, -select,
+// -input, -trigger, -plate, -check, -link, -summary, segmented-item) must use
+// --control-h, --control-h-sm or --touch-target. In TSX, a control opened on
+// the line (<Button, <button, <Select, <select, <Input, <input, <summary) and
+// every line of the shared control components must use h-control, h-control-sm,
+// h-touch (min-h-*, size-*) rather than h-7 … h-11 or an arbitrary height in
+// that range. A height that is not a control's (a cell in a heat grid, a chart
+// hit area) says so on its line with `height-ok: <reason>` in a comment.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
@@ -23,6 +36,112 @@ const COLOUR_UTILITY = '(?:bg|text|border(?:-[trblxyse])?|fill|stroke|from|via|t
 const ARBITRARY_COLOUR = new RegExp(`(?<![\\w-])${COLOUR_UTILITY}-\\[(?:#|(?:rgba?|hsla?|color-mix)\\()`)
 const ARBITRARY_COLOUR_PROPERTY = /\[(?:color|background(?:-color)?|border(?:-[a-z]+)?-color|fill|stroke):(?:#|rgba?\(|hsla?\()/
 const ARBITRARY_BREAKPOINT = /(?<![\w@-])(?:min|max)-\[[^\]\s]+\]:/
+const REM_SPACING_CLASS = /(?<![\w-])-?(?:p[xytblrse]?|m[xytblrse]?|gap(?:-[xy])?|space-[xy])-\[[^\]]*?[0-9.](?:rem|em)\b/
+
+// Control heights. See the header comment.
+const CONTROL_MIN_PX = 28
+const CONTROL_MAX_PX = 44
+const HEIGHT_PROPS = new Set(['height', 'min-height', 'block-size', 'min-block-size'])
+const CONTROL_TYPE = new Set(['button', 'select', 'input', 'textarea', 'summary', 'a', 'label'])
+const CONTROL_CLASS = /(?:^|[-_])(?:btn|button|toggle|tab|tabs|chip|pager|select|input|trigger|plate|check|link|summary)$|^segmented-item$/
+const CONTROL_ATTR = /^\[(?:role=["']?(?:button|tab|switch|checkbox|radio)["']?|data-slot=["']?(?:button|select|input|toggle|toggle-group-item|compare-toggle|tab)["']?)\]$/
+// Raw control heights another pass owns: text toggles, "show more" buttons and
+// the champion sort headers. Each entry is [file, selector or class string].
+// Delete an entry once its control takes a height token.
+const PENDING_CONTROL_HEIGHTS = [
+  ['src/views/champions/champions.css', '.ch-sort-btn'],
+  ['src/views/champions/setup.css', '.setup-more'],
+  ['src/views/scaling/scaling.css', '.scaling-table-view summary'],
+  ['src/styles/rankings.css', '.power-field__summary'],
+  ['src/views/rankings/PlayersView.tsx', 'h-auto min-h-8 max-w-full py-1 whitespace-normal'],
+]
+const pending = (rel, text) => PENDING_CONTROL_HEIGHTS.some(([file, match]) => file === rel && text.includes(match))
+const CONTROL_FILES = new Set(['src/components/ui/button.tsx', 'src/components/ui/select.tsx', 'src/components/ui/input.tsx', 'src/components/ui/pager.tsx'])
+const CONTROL_OPENER = /<(?:Button|button|Select|select|Input|input|summary)\b/
+const HEIGHT_CLASS = /(?<![\w-])(?:min-h|h|size)-(?:7|8|9|10|11)(?![\w.-])/
+const ARBITRARY_HEIGHT_CLASS = /(?<![\w-])(?:min-h|h|size)-\[([0-9.]+)(px|rem)\]/g
+
+/** Splits on `sep` at the top level, outside brackets and parentheses. */
+function splitTop(text, test) {
+  const parts = []
+  let depth = 0
+  let part = ''
+  for (const ch of text) {
+    if (ch === '(' || ch === '[') depth++
+    else if (ch === ')' || ch === ']') depth--
+    if (depth === 0 && test(ch)) { parts.push(part); part = '' } else part += ch
+  }
+  parts.push(part)
+  return parts.map((p) => p.trim()).filter(Boolean)
+}
+
+/** Whether one compound selector (no combinators) names a control. */
+function compoundIsControl(compound) {
+  // :is()/:where() list alternatives of the same element; :not(), :has() and
+  // structural pseudo-classes describe other elements or positions.
+  for (const [, inner] of compound.matchAll(/:(?:is|where)\(([^()]*)\)/g)) {
+    if (splitTop(inner, (ch) => ch === ',').some((alt) => compoundIsControl(alt))) return true
+  }
+  const own = compound.replace(/::?[a-z-]+(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?/g, '')
+  const type = own.match(/^[a-z][a-z0-9-]*/)?.[0]
+  if (type && CONTROL_TYPE.has(type)) return true
+  for (const [, name] of own.matchAll(/\.([\w-]+)/g)) if (CONTROL_CLASS.test(name)) return true
+  for (const [attr] of own.matchAll(/\[[^\]]+\]/g)) if (CONTROL_ATTR.test(attr.replace(/\s+/g, ''))) return true
+  return false
+}
+
+/** Whether a selector list has a selector whose last compound is a control. */
+function selectorIsControl(selector) {
+  return splitTop(selector, (ch) => ch === ',').some((one) => {
+    const compounds = splitTop(one, (ch) => /[\s>+~]/.test(ch))
+    return compounds.length > 0 && compoundIsControl(compounds[compounds.length - 1])
+  })
+}
+
+/** Raw lengths in a height value that fall in the control range, in px (1rem = 1em = 16px). */
+function controlRangeLengths(value) {
+  const hits = []
+  for (const [match, n, unit] of value.matchAll(/(?<![\w.-])([0-9]*\.?[0-9]+)(px|rem|em)\b/g)) {
+    const px = unit === 'px' ? +n : +n * 16
+    if (px >= CONTROL_MIN_PX && px <= CONTROL_MAX_PX) hits.push(match)
+  }
+  return hits
+}
+
+/** Raw heights on controls in one stylesheet. Declarations are read with their selector. */
+function checkControlHeights(rel, text, problems) {
+  const allowed = new Set()
+  text.split('\n').forEach((line, index) => { if (/height-ok:/.test(line)) allowed.add(index + 1) })
+  const stack = []
+  let buffer = ''
+  let bufferLine = 1
+  let line = 1
+  const flush = () => {
+    const selector = stack[stack.length - 1]
+    const decl = buffer.match(/^\s*([a-z-]+)\s*:\s*([^]*)$/)
+    if (selector && !selector.startsWith('@') && decl && HEIGHT_PROPS.has(decl[1]) && !allowed.has(bufferLine) && !pending(rel, selector) && selectorIsControl(selector)) {
+      for (const length of controlRangeLengths(decl[2])) problems.push(`${rel}:${bufferLine} raw control height ${decl[1]}: ${length}; use --control-h, --control-h-sm or --touch-target`)
+    }
+  }
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]
+    if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2)
+      const stop = end === -1 ? text.length : end + 2
+      line += (text.slice(i, stop).match(/\n/g) ?? []).length
+      i = stop - 1
+      continue
+    }
+    if (ch === '{') { stack.push(buffer.trim()); buffer = '' }
+    else if (ch === '}') { flush(); stack.pop(); buffer = '' }
+    else if (ch === ';') { flush(); buffer = '' }
+    else {
+      if (!buffer.trim() && !/\s/.test(ch)) bufferLine = line
+      buffer += ch
+    }
+    if (ch === '\n') line++
+  }
+}
 
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
@@ -40,8 +159,10 @@ function declarations(line) {
 
 const problems = []
 for (const file of walk(join(root, 'src'))) {
-  const lines = readFileSync(file, 'utf8').split('\n')
+  const text = readFileSync(file, 'utf8')
+  const lines = text.split('\n')
   const rel = relative(root, file)
+  if (file.endsWith('.css')) checkControlHeights(rel, text, problems)
   let comment = false
   lines.forEach((raw, index) => {
     const at = `${rel}:${index + 1}`
@@ -58,6 +179,9 @@ for (const file of walk(join(root, 'src'))) {
       if (/border(?:-[a-z]+)*-radius:[^;]*[0-9]px/.test(line)) problems.push(`${at} px radius; use a --r-* token`)
       for (const [, , value] of line.matchAll(/(?:^|[\s;{])((?:padding|margin)(?:-[a-z-]+)?|(?:row-|column-)?gap):\s*([^;}]+)/g)) {
         for (const [, n] of value.matchAll(/(-?[0-9.]+)px/g)) if (Math.abs(+n) <= 96 && !SPACING.has(Math.abs(+n))) problems.push(`${at} spacing ${n}px is off the 4px scale`)
+        // rem and em spacing skips the scale. A calc() that clears a rem-sized
+        // column or icon names that width in a custom property instead.
+        for (const [length] of value.matchAll(/(?<![\w.-])-?[0-9]*\.?[0-9]+(?:rem|em)\b/g)) problems.push(`${at} spacing ${length} in rem/em; use px on the 4px scale, or a named width (var(--…)) for the column it aligns to`)
       }
       if (/font-size:\s*-?[0-9.]+rem/.test(line)) problems.push(`${at} raw rem font size; use a --type-* token`)
       if (/(?:^|[\s;{])font:[^;]*[0-9]px/.test(line)) problems.push(`${at} font shorthand with px; use a --type-* token`)
@@ -83,13 +207,22 @@ for (const file of walk(join(root, 'src'))) {
       if (/(?<![\w-])-?(?:p|px|py|pt|pb|pl|pr|ps|pe|m|mx|my|mt|mb|ml|mr|gap|gap-x|gap-y|space-[xy])-(?:[2-9]|\d\d)\.5\b/.test(line)) problems.push(`${at} spacing class off the 4px scale`)
       if (ARBITRARY_COLOUR.test(line) || ARBITRARY_COLOUR_PROPERTY.test(line)) problems.push(`${at} arbitrary colour class; use a theme colour, an opacity modifier (bg-raised/40) or a named token`)
       if (ARBITRARY_BREAKPOINT.test(line)) problems.push(`${at} arbitrary breakpoint variant; use xs/sm/md/lg/xl/2xl`)
+      if (REM_SPACING_CLASS.test(line)) problems.push(`${at} arbitrary rem/em spacing class; use the 4px scale, or a named width (var(--…)) for the column it aligns to`)
+      if ((CONTROL_FILES.has(rel) || CONTROL_OPENER.test(line)) && !/height-ok:/.test(line) && !pending(rel, line)) {
+        const fixed = line.match(HEIGHT_CLASS)?.[0]
+        if (fixed) problems.push(`${at} raw control height ${fixed}; use h-control, h-control-sm or h-touch (min-h-*, size-*)`)
+        for (const [match, n, unit] of line.matchAll(ARBITRARY_HEIGHT_CLASS)) {
+          const px = unit === 'px' ? +n : +n * 16
+          if (px >= CONTROL_MIN_PX && px <= CONTROL_MAX_PX) problems.push(`${at} raw control height ${match}; use h-control, h-control-sm or h-touch (min-h-*, size-*)`)
+        }
+      }
       for (const [, query] of line.matchAll(/matchMedia\(\s*['"`]([^'"`]*width[^'"`]*)['"`]/g)) problems.push(`${at} inline media query "${query}"; use src/shared/breakpoints.ts`)
     }
   })
 }
 
 if (problems.length) {
-  console.error(`Design tokens: ${problems.length} raw value(s)\n${problems.slice(0, 60).join('\n')}`)
+  console.error(`Design tokens: ${problems.length} raw value(s)\n${problems.slice(0, 200).join('\n')}`)
   process.exit(1)
 }
 console.log('Design tokens passed')

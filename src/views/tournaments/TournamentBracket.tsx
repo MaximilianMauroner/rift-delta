@@ -266,7 +266,7 @@ function BracketScroller({ columns, focusColumn, columnWidth, children }: {
       <p id={`${id}-hint`} className="text-xs text-muted">Scroll sideways or jump to a round.</p>
       <div className="flex min-w-0 flex-wrap gap-1">
         {columns.map((title, column) => <Button key={column} variant="outline" size="sm" aria-controls={id}
-          className="h-auto min-h-8 max-w-full py-1 whitespace-normal"
+          className="h-auto min-h-control max-w-full py-1 whitespace-normal"
           onClick={() => {
             const px = parseFloat(getComputedStyle(document.documentElement).fontSize)
             ref.current?.scrollTo({ left: Math.max(0, column * columnWidth - FADE_W) * px })

@@ -261,7 +261,6 @@ function ExpandButton({ expanded, onToggle, match }: { expanded: boolean; onTogg
       type="button"
       variant="ghost"
       size="icon-xs"
-      className="size-7"
       aria-expanded={expanded}
       aria-label={`${expanded ? 'Hide' : 'Show'} games in ${match.teamA.name} versus ${match.teamB.name}`}
       onClick={(event) => { event.stopPropagation(); onToggle() }}

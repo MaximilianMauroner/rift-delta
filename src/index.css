@@ -66,6 +66,14 @@
     --radius-xl: var(--r-xl);
     --radius-pill: var(--r-pill);
 
+    /* Control heights (src/styles/base.css): h-control, min-h-control,
+       size-control, h-control-sm, size-control-sm, h-touch, min-h-touch. */
+    --height-control: var(--control-h);
+    --height-control-sm: var(--control-h-sm);
+    --height-touch: var(--touch-target);
+    --size-control: var(--control-h);
+    --size-control-sm: var(--control-h-sm);
+
     --shadow-*: initial;
     --shadow-overlay: var(--overlay-shadow);
 

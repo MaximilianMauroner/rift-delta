@@ -161,9 +161,20 @@
   /* Space between the page header and the first thing on the page. The header
      already has 12px below its title, so content starts 16px under it. */
   --page-top: 4px;
-  /* One height for every control in a filter or scope row, so tabs,
-     selects, inputs and buttons share a baseline. */
+  /* Control heights. Every button, select, input, summary, tab, segmented
+     item, chip and pager control takes its height from one of these, so a row
+     of controls shares a baseline. Tailwind has them as h-control,
+     h-control-sm and h-touch (min-h-* and size-* too). `pnpm lint` rejects a
+     raw height on a control.
+     - control-h: the standard control. 36px; 44px on phones and touch screens.
+     - control-h-sm: the compact control in a dense row, table header or panel
+       toolbar (Button size sm, sort headers, row toggles). 28px.
+     - touch-target: the 44px minimum a control grows to on touch layouts.
+     A segmented item sits 4px under its row height: the track adds 2px each
+     side. */
   --control-h: 36px;
+  --control-h-sm: 28px;
+  --touch-target: 2.75rem;
 
   font-family: var(--sans);
   font-stretch: 98%;
@@ -266,7 +277,7 @@ body {
 
 @media (max-width: 39.9375em), (pointer: coarse) {
   :root {
-    --control-h: 2.75rem;
+    --control-h: var(--touch-target);
   }
 }
 
@@ -286,9 +297,10 @@ body {
   [data-slot="toggle"],
   [data-slot="toggle-group-item"],
   [data-slot="compare-toggle"],
+  .segmented-item,
   .team-cell__button {
-    min-width: 2.75rem;
-    min-height: 2.75rem;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
   }
 
   /* Bracket team rows are full card width and 24px tall, the WCAG 2.5.8
@@ -302,7 +314,7 @@ body {
   select,
   [data-slot="input"],
   [data-slot="select"] {
-    min-height: 2.75rem;
+    min-height: var(--touch-target);
   }
 
   /* The whole Compare label is the touch target. A 44px checkbox inside it
