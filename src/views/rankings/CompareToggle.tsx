@@ -21,7 +21,7 @@ export function CompareToggle({
   return (
     <label
       className={cn(
-        'inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-semibold whitespace-nowrap select-none max-sm:[&>span]:sr-only',
+        'inline-flex h-control-sm cursor-pointer items-center justify-center gap-1.5 rounded-md border px-2 text-xs font-semibold whitespace-nowrap select-none max-sm:[&>span]:sr-only',
         picked
           ? 'border-focus bg-[var(--focus-wash)] text-text'
           : 'border-line text-muted hover:text-text',

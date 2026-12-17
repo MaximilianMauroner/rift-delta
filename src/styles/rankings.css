@@ -1,5 +1,17 @@
 .rankings-view { gap: 0; padding-top: 16px; }
 .board-main > :is(.power-field, .board-extras) { margin-top: 16px; }
+.ranking-board > [data-slot="panel-header"] {
+  border-radius: var(--r-lg);
+  padding: 12px 16px;
+  background: var(--raised);
+}
+/* The fixed compare tray spans the content column, beside the rail. */
+@media (min-width: 40em) {
+  .compare-tray {
+    left: calc(var(--rail-width) + 8px);
+    right: 8px;
+  }
+}
 .rankings-view .board-heading {
   justify-content: space-between;
   align-items: center;
@@ -8,52 +20,46 @@
   padding: 0 0 4px;
 }
 .board-heading p { margin-top: 4px; font-size: var(--type-xs); font-weight: 600; }
-.board-tools, .board-tools button, .board-period-toggle { display: flex; align-items: center; gap: 6px; }
-.board-tools button, .board-period-toggle { color: var(--muted); cursor: pointer; }
-.board-tools button { justify-content: center; min-width: 2.4375rem; height: 2.4375rem; padding: 0 8px; border-radius: var(--r-lg); font-size: var(--type-xs); }
+.board-tools, .board-tools button { display: flex; align-items: center; gap: 6px; }
+.board-tools button { justify-content: center; color: var(--muted); cursor: pointer; min-width: var(--control-h); height: var(--control-h); padding: 0 8px; border-radius: var(--r-lg); font-size: var(--type-xs); }
 .board-tools button:hover { background: var(--raised); }
 .board-tools button:is([aria-pressed=true],[aria-expanded=true]) { color: var(--text); background: var(--active); }
-.board-period-toggle { min-height: 1.375rem; text-align: left; }
-.board-period-toggle:hover { color: var(--text); }
-.board-period-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
-.board-tools .app-search input {
-  width: 13.125rem;
-  height: 2.4375rem;
-  padding-left: 36px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--raised);
-}
-.board-tools .app-search input::placeholder { color: var(--muted); }
-.board-tools .app-search svg { left: 12px; }
+/* One line: the period control keeps its line, and the publish date shows
+   only where it fits whole. The empty, line-tall ::before starts its flex line, so a date
+   that does not fit wraps to a second line that the 1lh height clips. */
+.board-period-line { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.board-updated { display: flex; flex: 1 1 0; flex-wrap: wrap; min-width: 0; height: 1lh; overflow: hidden; color: var(--muted); font-weight: 400; white-space: nowrap; }
+.board-updated::before { content: ''; height: 1lh; }
 #board-period .ranking-period { padding-inline: 0; }
 #board-filters:not([hidden]) { display: grid; gap: 12px; padding-block: 12px; }
-@media (max-width: 63.9375em) {
-  .board-tools .app-search { display: none; }
-}
+.board-intro { display: grid; justify-items: start; gap: 4px; padding-block: 4px 8px; }
+.board-intro > p { margin: 0; color: var(--muted); font-size: var(--type-sm); }
+.board-power-band { display: block; margin-top: 2px; color: var(--muted); font-size: var(--type-caption); font-weight: 400; }
 @media (max-width: 39.9375em) {
   .rankings-view { padding-top: 6px; }
   .board-heading p { font-size: var(--type-caption); }
-  .board-tools button { min-width: 2.4375rem; padding: 0 6px; }
-  .board-tools button span { position: absolute; clip-path: inset(50%); }
+  /* Icon over a short name, so both tools say what they do on phones too. */
+  .board-tools { gap: 2px; }
+  .board-tools button { flex-direction: column; gap: 1px; min-width: var(--touch-target); height: auto; min-height: var(--control-h); padding: 4px 6px; font-size: var(--type-2xs); line-height: 1.1; }
 }
 
 .ranking-table.board-grid {
   table-layout: fixed;
   border-collapse: separate;
-  border-spacing: 0 5px;
+  border-spacing: 0 4px;
   font-variant-numeric: tabular-nums;
   letter-spacing: -.01em;
 }
-.ranking-table col.board-col-rank { width: 5.25rem; }
+.ranking-table col.board-col-rank { width: 4.25rem; }
 .ranking-table col.board-col-score { width: 4.3125rem; }
 .ranking-table col.board-col-form { width: 9.6875rem; }
 .ranking-table col.board-col-record { width: 4.3125rem; }
 .ranking-table col.board-col-action { width: 1.9375rem; }
 .ranking-table thead, .ranking-table thead tr:hover { background: transparent; }
+.ranking-table thead th { letter-spacing: 0; word-spacing: .12em; }
 .ranking-table thead th, .ranking-table th button {
-  height: 1.75rem;
-  min-height: 1.75rem;
+  height: var(--control-h-sm);
+  min-height: var(--control-h-sm);
   padding: 0;
   color: var(--muted);
   font-size: var(--type-caption);
@@ -83,10 +89,10 @@
   border-radius: var(--r-lg);
 }
 .ranking-table .board-row:hover { background: transparent; }
-.board-row:is(:hover, :focus-within) td:first-child::before { background: #433159; border-color: #805f99; }
+.board-row:is(:hover, :focus-within) td:first-child::before { background: var(--board-hover); border-color: var(--board-hover-edge); }
 .board-row:is(.is-selected, .is-picked) td:first-child::before { background: var(--active); border-color: var(--curve); }
 .ranking-table .board-row td {
-  height: 4.375rem;
+  height: 3.25rem;
   padding: 0;
   vertical-align: middle;
   text-align: center;
@@ -102,28 +108,31 @@
   height: calc(100% - 2px);
   border-radius: 0 var(--r-lg) var(--r-lg) 0;
   pointer-events: all;
-  color: #c499f8;
+  color: var(--board-wave);
   opacity: .9;
-  mask-image: linear-gradient(to right, transparent, #000 24%, #000 36%, #0003 55%, #0005 100%);
+  mask-image: linear-gradient(to right, transparent, black 24%, black 36%, color-mix(in srgb, black 20%, transparent) 55%, color-mix(in srgb, black 33%, transparent) 100%);
 }
 @container board (width >= 49.375rem) {
+  /* A trend mark, not a chart: it stays narrow so the row reads as name,
+     Power and results rather than a wide decoration. */
   .power-wave {
-    left: 15.3125rem;
-    width: calc(100% - 32.8125rem);
+    left: 14.3125rem;
+    width: min(16rem, calc(100% - 32.8125rem));
     mask-image: linear-gradient(to right, transparent, black 13%, black 86%, transparent);
   }
 }
 .board-row .board-rank:not(.board-rank--excluded) {
   display: block;
-  font-size: var(--type-display);
+  font-size: var(--type-2xl);
   line-height: 1;
   font-weight: 800;
   font-stretch: 83%;
-  color: transparent;
-  -webkit-text-stroke: 1.5px #c099e4;
-  letter-spacing: -.055em;
+  color: var(--rank-ink);
+  letter-spacing: -.03em;
+  font-variant-numeric: tabular-nums;
 }
-.board-row .board-rank.podium:not(.board-rank--excluded) { color: #e0bfff; -webkit-text-stroke: 0; }
+/* Every rank is a filled numeral; the podium keeps its brighter ink. */
+.board-row .board-rank.podium:not(.board-rank--excluded) { color: var(--podium-ink); }
 .board-row .team-cell {
   display: flex;
   align-items: center;
@@ -133,17 +142,17 @@
   cursor: pointer;
   border-radius: var(--r-md);
 }
-.board-row .team-mark { width: 2rem; height: 2rem; border: 0; background: #191524; border-radius: var(--r-md); }
+.board-row .team-mark { width: 2rem; height: 2rem; border: 0; background: var(--mark-plate); border-radius: var(--r-md); }
 .board-row .ent { display: grid; gap: 1px; min-width: 0; color: var(--muted); font-size: var(--type-caption); font-weight: 600; }
-.board-row .ent b, .board-power, .board-col-record { text-shadow: 0 0 5px #261732, 0 1px 2px #261732; }
+.board-row .ent b, .board-power, .board-col-record { text-shadow: 0 0 5px var(--board-halo), 0 1px 2px var(--board-halo); }
 .board-row .ent b { font-size: var(--type-sm); font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
 .board-power {
   display: inline-block;
   min-width: 3.75rem;
   padding-block: 4px;
   border-radius: var(--r-sm);
-  background: #342345c9;
-  color: #fff0ff;
+  background: var(--power-plate);
+  color: var(--power-ink);
   font-size: var(--type-base);
   font-weight: 700;
   letter-spacing: -.025em;
@@ -160,8 +169,9 @@
   white-space: nowrap;
   background: var(--line);
 }
+/* Wins are filled, losses are outlined, so the result reads without colour. */
 .series-scores [data-result=W] { color: var(--up); background: var(--up-wash); }
-.series-scores [data-result=L] { color: var(--down); background: var(--down-wash); }
+.series-scores [data-result=L] { color: var(--down); background: transparent; box-shadow: inset 0 0 0 1px var(--down-edge); font-weight: 600; }
 .board-col-record b { font-size: var(--type-sm); font-weight: 600; }
 .board-col-record small { display: block; font-size: var(--type-caption); font-weight: 400; margin-top: 2px; color: var(--muted); }
 .board-col-action svg { margin-left: 4px; color: var(--muted); }
@@ -172,13 +182,13 @@
   .ranking-table col.board-col-rank { width: 3.875rem; }
   .ranking-table col.board-col-form { width: 8.25rem; }
   .ranking-table col.board-col-score, .ranking-table col.board-col-record { width: 3.75rem; }
-  .board-row .board-rank:not(.board-rank--excluded) { font-size: var(--type-3xl); }
+  .board-row .board-rank:not(.board-rank--excluded) { font-size: var(--type-xl); }
   .series-scores { gap: 2px; }
   .series-scores span { width: 1.5rem; }
   .board-row .team-cell { gap: 8px; }
   .board-row .ent b { font-size: var(--type-sm); }
   .board-row .team-mark { width: 1.75rem; height: 1.75rem; }
-  .power-wave { mask-image: linear-gradient(to right, transparent, #0009 30%, #0003 61%); }
+  .power-wave { mask-image: linear-gradient(to right, transparent, color-mix(in srgb, black 60%, transparent) 30%, color-mix(in srgb, black 20%, transparent) 61%); }
 }
 
 @container board (width < 38.75rem) {
@@ -200,14 +210,15 @@
   .board-row .board-col-score { grid-area: power; justify-self: end; }
   .board-row .board-col-form { grid-area: form; }
   .board-row .board-col-action { display: none; }
-  .board-row [data-slot="compare-toggle"] { min-height: 1.75rem; }
+  .board-row [data-slot="compare-toggle"] { min-height: var(--control-h-sm); }
   .board-row:has([data-slot=compare-toggle]) .board-col-action { display: block; grid-area: rank; align-self: end; }
   .board-row:has([data-slot=compare-toggle]) .board-col-rank { align-self: start; }
   .board-row:has([data-slot=compare-toggle]) .board-rank-stack span + span { display: none; }
-  .board-row .board-rank:not(.board-rank--excluded) { font-size: var(--type-2xl); -webkit-text-stroke-width: 1px; }
+  .board-row .board-rank:not(.board-rank--excluded) { font-size: var(--type-xl); }
   .board-row.is-excluded .board-rank-stack { max-width: 2.4375rem; }
   .board-row.is-excluded .board-rank-stack span { font-size: var(--type-2xs); font-stretch: 76%; }
   .board-row .board-power { min-width: auto; background: none; font-size: var(--type-sm); }
+  .board-row .board-power-band { display: inline; margin: 0 0 0 4px; }
   .board-row .board-col-record { grid-area: record; display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 6px; }
   .board-col-record b, .board-col-record small { font-size: var(--type-caption); }
   .board-row .team-cell { min-height: 2.125rem; }
@@ -316,9 +327,9 @@
 .player-rank-skeleton {
   display: grid;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--r-md);
   overflow: hidden;
-  background: var(--detail-surface, var(--surface));
+  background: var(--surface);
 }
 
 .player-rank-skeleton__row {
@@ -342,7 +353,7 @@
   width: 4.75rem;
 }
 
-@media (max-width: 40em) {
+@media (max-width: 39.9375em) {
   .player-rank-table {
     max-height: none;
     overflow: visible;
@@ -392,11 +403,11 @@
   gap: 12px;
   padding: 16px 16px 12px;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--detail-surface, var(--surface));
+  border-radius: var(--r-md);
+  background: var(--surface);
 }
 
-@media (max-width: 35em) {
+@media (max-width: 39.9375em) {
   .recent-match-skeleton__row {
     grid-template-columns: 1.625rem minmax(0, 1fr);
   }
@@ -469,7 +480,7 @@
   font-weight: 600;
 }
 
-@media (max-width: 40em) {
+@media (max-width: 39.9375em) {
   .compare-table {
     min-width: 32.5rem;
   }
@@ -514,35 +525,18 @@
     overflow-wrap: anywhere;
   }
 }
-
-.player-score-figure { display: inline-grid; grid-template-columns: auto 2ch; text-align: right; font-variant-numeric: tabular-nums; }
-.player-score-figure > span:last-child { text-align: left; }
-.player-score-evidence { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.player-score-key { display: none; }
-@media (min-width: 62.5em) {
-  .player-score-key { display: inline; color: var(--text); }
-}
 .players-source { max-width: 75ch; }
-.players-method { color: var(--muted); font-size: var(--type-xs); }
-.players-method > summary { width: fit-content; min-height: 2.25rem; align-content: center; cursor: pointer; color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
-.players-method > summary:focus-visible { outline: var(--focus-outline); outline-offset: 3px; border-radius: var(--radius); }
-.players-method[open] > summary { margin-bottom: 8px; }
-.players-method[open] > :is(div, p) { font-size: var(--type-sm); line-height: 1.65; }
-@media (min-width: 40em) {
-  .players-method > :is(div, p) { max-width: 75ch; }
-}
 .compare-sheet .compare-table thead th { padding-block: 12px; }
 .compare-sheet .compare-table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--raised) 35%, var(--surface)); }
 
 @media (max-width: 39.9375em) {
-  .rankings-view { gap: 0.75rem; padding-top: 12px; }
+  .rankings-view { gap: 12px; padding-top: 12px; }
   .ranking-board > [data-slot="panel-header"] { align-items: center; padding-block: 12px; }
   .ranking-board > [data-slot="panel-header"] > div:first-child { flex: 1 1 0; }
   .ranking-board > [data-slot="panel-header"] h2 { font-size: var(--type-base); }
   .ranking-board > [data-slot="panel-body"] { gap: 8px; padding-block: 12px; }
   .players-empty-result { padding-block: 0; }
   .players-empty-result > div { padding-block: 24px; }
-  .players-method > summary { min-height: 2.75rem; }
 }
 
 .head-to-head__teams {
@@ -585,7 +579,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 2rem;
+  min-height: var(--control-h);
 }
 .team-dossier__card {
   min-width: 0;
@@ -628,16 +622,21 @@
     grid-column: 2;
     grid-row: 1 / span 2;
     position: sticky;
-    top: calc(var(--bug-h) + 12px);
-    max-height: calc(100dvh - var(--bug-h) - 3rem - var(--dossier-tray, 0px));
+    top: 12px;
+    max-height: calc(100dvh - 3rem - var(--dossier-tray, 0px));
     overflow-y: auto;
     overscroll-behavior: contain;
   }
   .compare-tray ~ .rankings-view { --dossier-tray: var(--tray-h); }
+  /* Opaque over the panel's gap too, with an edge, so rows scrolling under
+     the pager never show through it. */
   .team-dossier__nav {
     position: sticky;
     top: 0;
     z-index: 3;
+    margin-bottom: -8px;
+    padding-block: 4px 8px;
+    border-bottom: 1px solid var(--line);
     background: var(--surface);
   }
   .team-dossier__back { display: none; }
@@ -675,9 +674,9 @@
   position: relative;
   min-width: 0;
 }
-.power-field__summary { display: none; }
-@media (max-width: 39.9375em) {
-  .power-field__summary { display: list-item; min-height: 2rem; cursor: pointer; font-weight: 600; }
+/* The section title shows on phones only, where the field starts closed. */
+@media (min-width: 40em) {
+  .power-field__summary { display: none; }
 }
 .power-field details[open] > :not(summary) { margin-top: 6px; }
 .power-field__zone {
@@ -766,26 +765,18 @@
   overflow: hidden;
   background: var(--surface);
 }
+/* The shared SectionSummary, padded as the card's header. */
 .board-disclosure > summary {
-  display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
   gap: 4px 12px;
-  padding: 12px 40px 12px 16px;
-  position: relative;
-  color: var(--text);
-  cursor: pointer;
-  list-style: none;
-}
-.board-disclosure > summary::-webkit-details-marker { display: none; }
-.board-disclosure > summary::after {
-  content: '+';
-  position: absolute;
-  right: 16px;
-  top: 12px;
-  color: var(--muted);
+  padding: 12px 16px;
 }
 .board-disclosure[open] > summary { border-bottom: 2px solid var(--ground); }
-.board-disclosure[open] > summary::after { content: '−'; }
 
 /* The team that leads the board, as a slab inside the page padding. */
+
+/* The card legend shows only where the cards replace the column headings. */
+.ranking-table .board-legend { display: none; }
+@container board (width < 38.75rem) {
+  .ranking-table .board-legend { display: block; padding: 2px 4px 0; color: var(--muted); font-size: var(--type-caption); text-align: left; caption-side: top; }
+}

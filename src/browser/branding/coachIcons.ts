@@ -23,7 +23,7 @@ export const RUNE_TREES: readonly RuneTreeDef[] = [
   {
     id: 8000,
     name: 'Precision',
-    accent: '#c8aa6e',
+    accent: 'var(--rune-precision)',
     iconUrl: `${DDRAGON_CDN}/img/perk-images/Styles/7201_Precision.png`,
     slots: [
       [8005, 8008, 8021, 8010],
@@ -35,7 +35,7 @@ export const RUNE_TREES: readonly RuneTreeDef[] = [
   {
     id: 8100,
     name: 'Domination',
-    accent: '#d44242',
+    accent: 'var(--rune-domination)',
     iconUrl: `${DDRAGON_CDN}/img/perk-images/Styles/7200_Domination.png`,
     slots: [
       [8112, 8128, 9923],
@@ -47,7 +47,7 @@ export const RUNE_TREES: readonly RuneTreeDef[] = [
   {
     id: 8200,
     name: 'Sorcery',
-    accent: '#8b8df8',
+    accent: 'var(--rune-sorcery)',
     iconUrl: `${DDRAGON_CDN}/img/perk-images/Styles/7202_Sorcery.png`,
     slots: [
       [8214, 8229, 8230, 8992],
@@ -59,7 +59,7 @@ export const RUNE_TREES: readonly RuneTreeDef[] = [
   {
     id: 8400,
     name: 'Resolve',
-    accent: '#59c173',
+    accent: 'var(--rune-resolve)',
     iconUrl: `${DDRAGON_CDN}/img/perk-images/Styles/7204_Resolve.png`,
     slots: [
       [8437, 8439, 8465],
@@ -71,7 +71,7 @@ export const RUNE_TREES: readonly RuneTreeDef[] = [
   {
     id: 8300,
     name: 'Inspiration',
-    accent: '#49aab9',
+    accent: 'var(--rune-inspiration)',
     iconUrl: `${DDRAGON_CDN}/img/perk-images/Styles/7203_Whimsy.png`,
     slots: [
       [8351, 8360, 8369],
@@ -291,5 +291,21 @@ export function itemAsset(value: string, patch?: string | null): CoachAsset {
   return {
     name: itemNames[id] ?? `Item #${id}`,
     iconUrl: `${DDRAGON_CDN}/${dataDragonVersion(patch)}/img/item/${id}.png`,
+  }
+}
+
+export type SetupAssetKind = 'rune' | 'shard' | 'spell' | 'item'
+
+/** The icon for one build choice, by the kind of slot it fills. */
+export function resolveSetupAsset(kind: SetupAssetKind, value: string, patch?: string | null): CoachAsset {
+  switch (kind) {
+    case 'rune':
+      return runeAsset(value)
+    case 'shard':
+      return shardAsset(value)
+    case 'spell':
+      return spellAsset(value, patch)
+    case 'item':
+      return itemAsset(value, patch)
   }
 }

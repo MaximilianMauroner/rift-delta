@@ -1,4 +1,5 @@
 import { regionName } from '../../domains/champions/personal'
+import { Segmented } from '../../components/ui/segmented'
 import { SetupView } from './SetupView'
 import { MatchupSpread } from './MatchupSpread'
 import { GameLengthChart } from './GameLengthChart'
@@ -8,6 +9,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { HazeBar, MatchdayHeader, RailStat, SectionHead, StatePlate, TagPlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
+import { TextToggle } from '../../components/ui/text-toggle'
 import {
   ROLE_LABELS,
   championCatalogEntry,
@@ -231,30 +233,16 @@ function PairTableSection({
 
       <div className="ch-panel-controls">
         {relation === 'enemy' ? (
-          <div className="ch-subtabs" role="group" aria-label="Matchup scope">
-            <button type="button" className="ch-subtab" aria-pressed={scope === 'lane'} onClick={() => { setScope('lane'); setRoleFilter('ALL') }}>
-              Lane (vs {ROLE_LABELS[focalRole]})
-            </button>
-            <button type="button" className="ch-subtab" aria-pressed={scope === 'cross'} onClick={() => { setScope('cross'); setRoleFilter('ALL') }}>
-              Cross-role
-            </button>
-            <button type="button" className="ch-subtab" aria-pressed={scope === 'all'} onClick={() => { setScope('all'); setRoleFilter('ALL') }}>
-              All enemy roles
-            </button>
-          </div>
+          <Segmented ariaLabel="Matchup scope" fill="phone" value={scope} onChange={value => { setScope(value); setRoleFilter('ALL') }} options={[
+            { value: 'lane', label: `Lane (vs ${ROLE_LABELS[focalRole]})` },
+            { value: 'cross', label: 'Cross-role' },
+            { value: 'all', label: 'All enemy roles' },
+          ]} />
         ) : null}
 
         {(relation === 'ally' || scope !== 'lane') ? (
-          <div className="ch-subtabs" role="group" aria-label={`${relation === 'enemy' ? 'Enemy' : 'Ally'} role filter`}>
-            <button type="button" className="ch-subtab" aria-pressed={roleFilter === 'ALL'} onClick={() => setRoleFilter('ALL')}>
-              All roles
-            </button>
-            {selectableRoles.map(r => (
-              <button key={r} type="button" className="ch-subtab" aria-pressed={roleFilter === r} onClick={() => setRoleFilter(r)}>
-                {ROLE_LABELS[r]}
-              </button>
-            ))}
-          </div>
+          <Segmented ariaLabel={`${relation === 'enemy' ? 'Enemy' : 'Ally'} role filter`} fill="phone" value={roleFilter} onChange={value => setRoleFilter(value)}
+            options={[{ value: 'ALL' as const, label: 'All roles' }, ...selectableRoles.map(r => ({ value: r, label: ROLE_LABELS[r] }))]} />
         ) : null}
 
         <label className="ch-search-box">
@@ -284,8 +272,8 @@ function PairTableSection({
           title={q ? `No ${relation === 'enemy' ? 'opponent' : 'ally'} matches “${search}” in this filter` : `No ${relation === 'enemy' ? 'opponent' : 'ally'} has ${minCellGames} games with ${focalName} in this filter yet`}
           actions={
             <>
-              {q ? <Button type="button" onClick={() => setSearch('')}>Clear the search</Button> : null}
-              {!showInsufficient && scopedInsufficient.length > 0 ? <Button type="button" variant={q ? 'outline' : 'default'} onClick={() => setShowInsufficient(true)}>Show {formatInt(scopedInsufficient.length)} cells under {minCellGames} games</Button> : null}
+              {q ? <Button type="button" variant="outline" onClick={() => setSearch('')}>Clear the search</Button> : null}
+              {!showInsufficient && scopedInsufficient.length > 0 ? <Button type="button" variant="outline" onClick={() => setShowInsufficient(true)}>Show {formatInt(scopedInsufficient.length)} cells under {minCellGames} games</Button> : null}
             </>
           }
         >
@@ -311,9 +299,9 @@ function PairTableSection({
               <SectionHead level={3} title="Inconclusive" note={formatInt(groups.open.length)} />
               <ul className="md-h2h ch-pair-grid">{openRows.map(row)}</ul>
               {groups.open.length > openRows.length ? (
-                <button type="button" className="ch-more" onClick={() => setShowAllOpen(true)}>
+                <TextToggle onClick={() => setShowAllOpen(true)}>
                   Show {formatInt(groups.open.length - openRows.length)} more
-                </button>
+                </TextToggle>
               ) : null}
             </>
           ) : null}
@@ -387,7 +375,7 @@ export function ChampionDetailView({
       <div className="ch-body">
         {controls}
         {roleTabs}
-        <StatePlate title={`No ${ROLE_LABELS[role]} games for ${champ.name}`} actions={<Button type="button" onClick={onBack}>Back</Button>}>
+        <StatePlate title={`No ${ROLE_LABELS[role]} games for ${champ.name}`} actions={<Button type="button" variant="outline" onClick={onBack}>Back</Button>}>
           {champ.name} has no {ROLE_LABELS[role]} games on patch {patch}.
         </StatePlate>
       </div>
@@ -436,7 +424,7 @@ export function ChampionDetailView({
           <ArrowLeft size={16} aria-hidden="true" /><span>Back</span>
         </button>
         <ChampionAvatar champion={champ} patch={patch} eager />
-        <h1>{champ.name}</h1>
+        <h1 className="page-title">{champ.name}</h1>
         {tier ? <TierMark tier={tier} /> : <span className="text-sm text-muted">Unrated</span>}
         {controls}
         {roleTabs}
@@ -477,11 +465,11 @@ export function ChampionDetailView({
       </MatchdayHeader>
 
       <div className="ch-body">
-        <div className="ch-subtabs ch-relations" role="group" aria-label="Champion pairings">
-          <button type="button" className="ch-subtab" aria-pressed={relation === 'enemy'} onClick={() => setRelation('enemy')}>Matchups</button>
-          <button type="button" className="ch-subtab" aria-pressed={relation === 'ally'} onClick={() => setRelation('ally')}>Synergies</button>
-          <button type="button" className="ch-subtab" aria-pressed={relation === 'blind'} onClick={() => setRelation('blind')}>Blind pick</button>
-        </div>
+        <Segmented ariaLabel="Champion pairings" fill="phone" className="ch-relations" value={relation} onChange={value => setRelation(value)} options={[
+          { value: 'enemy', label: 'Matchups' },
+          { value: 'ally', label: 'Synergies' },
+          { value: 'blind', label: 'Blind pick' },
+        ]} />
         {relation === 'blind' ? <MatchupSpread detail={roleDetail} index={index} /> : <PairTableSection
           key={`${relation}:${activeRole}:${detail.championId}`}
           title={relation === 'enemy' ? 'Enemy matchups' : 'Ally synergies'}

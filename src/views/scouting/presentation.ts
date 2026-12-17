@@ -47,10 +47,10 @@ const TREND_WORDS: Record<Trend, string> = {
 /** The only place a verdict becomes words. The verdict itself comes from `verdict()` in the domain. */
 export function verdictBadge(value: Verdict) {
   switch (value) {
-    case 'small-sample': return { label: 'Small sample', arrow: '', variant: 'warning' as const }
-    case 'above': return { label: 'Above average', arrow: '▲', variant: 'secondary' as const }
-    case 'below': return { label: 'Below average', arrow: '▼', variant: 'secondary' as const }
-    case 'close': return { label: 'Close to average', arrow: '', variant: 'secondary' as const }
+    case 'small-sample': return { label: 'Small sample', arrow: '', variant: 'neutral' as const }
+    case 'above': return { label: 'Above average', arrow: '▲', variant: 'neutral' as const }
+    case 'below': return { label: 'Below average', arrow: '▼', variant: 'neutral' as const }
+    case 'close': return { label: 'Close to average', arrow: '', variant: 'neutral' as const }
   }
 }
 
@@ -122,7 +122,7 @@ export function poolRowLabel(row: ChampionRow) {
     `${row.champion}${trend ? `, ${trend}` : ''}.`,
     recent.games ? `Last ${SCOUTING_RULES.windowDays} days: ${gameCount(recent.games)}, ${recent.wins} won and ${recent.games - recent.wins} lost.` : `No games in the last ${SCOUTING_RULES.windowDays} days.`,
     `Win rate ${percent(all.wins / all.games)} over ${gameCount(all.games)}.`,
-    row.lead ? `Lane lead at 15 minutes ${signed(row.lead.mean)} over ${gameCount(row.lead.games)}.` : 'Lane lead not shown, too few lane games.',
+    row.lead ? `Gold lead at 15 minutes ${signed(row.lead.mean)} over ${gameCount(row.lead.games)}.` : 'Gold lead not shown, too few lane games.',
   ].join(' ')
 }
 

@@ -265,7 +265,8 @@ test('tournament browser follows deep links, updates, stale state, recovery and 
     feedStatus = 200
     health = { checkedAt: '2026-09-27T12:04:00.000Z', complete: true, warnings: [] }
     const requestsBeforeRetry = dataRequests.length
-    await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    // The stale notice carries the page's one Refresh action.
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click()
     await page.getByText(/Schedule may be stale/).waitFor({ state: 'hidden' })
     assert.ok(dataRequests.slice(requestsBeforeRetry).includes(tournamentPath))
     await page.clock.fastForward(60_000)

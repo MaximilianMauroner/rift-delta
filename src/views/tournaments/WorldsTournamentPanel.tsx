@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
 import { TriangleAlert } from 'lucide-react'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { TeamMark } from '../../components/TeamMark'
@@ -119,7 +120,7 @@ const WorldsReportView = memo(function WorldsReportView({ report, name, forecast
     {swiss && done && <SwissOutlook swiss={swiss} forecast={forecast} />}
     {report.unavailable.filter(reason => !swiss || reason !== WORLDS_2026_SWISS_RULES.drawUnavailable).map((reason) => <Alert key={reason} variant="warning"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Forecast unavailable: {reason}</div></Alert>)}
     <details className="min-w-0 text-sm">
-      <summary className="cursor-pointer font-semibold">All stage probabilities</summary>
+      <SectionSummary>All stage probabilities</SectionSummary>
     <div role="region" aria-label="Worlds cumulative probabilities" tabIndex={0} className="min-w-0">
       <Table>
         <TableCaption>Chance to reach each stage · 95% sampling intervals</TableCaption>
@@ -139,20 +140,20 @@ const WorldsReportView = memo(function WorldsReportView({ report, name, forecast
       </Table>
     </div>
     </details>
-    <details className="min-w-0 text-sm"><summary className="cursor-pointer font-semibold">Exclusive finish probabilities</summary>
+    <details className="min-w-0 text-sm"><SectionSummary>Exclusive finish probabilities</SectionSummary>
       <Table><TableCaption>Finish buckets are mutually exclusive. A complete supported row sums to 100%.</TableCaption>
         <TableHeader><TableRow><TableHead scope="col">Team</TableHead>{WORLD_FINISHES.map((finish) => <TableHead scope="col" key={finish}>{finish === '1' ? 'Champion' : finish === '2' ? 'Runner-up' : finish}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{report.teams.map((team) => <TableRow key={team.id}><TableHead scope="row">{name(team.id)}</TableHead>{WORLD_FINISHES.map((finish) => <TableCell key={finish}>{percent(team.finishes[finish])}</TableCell>)}</TableRow>)}</TableBody>
       </Table>
     </details>
-    <details className="text-sm"><summary className="cursor-pointer font-semibold">Current draw and bracket</summary>
+    <details className="text-sm"><SectionSummary>Current draw and bracket</SectionSummary>
       <div className="mt-2 grid gap-2">{currentMatches.map((match, index) => <p className="break-words rounded-md border border-line p-2" key={index}>{match.label}: {name(match.teamIds[0])} vs {name(match.teamIds[1])}{match.winnerId ? ` · Winner: ${name(match.winnerId)}` : ' · Unresolved'}</p>)}</div>
       {!currentMatches.length ? <p className="mt-2 text-muted">No observed draw is available for this stage.</p> : null}
       {report.pinnedState.knockout ? <p className="mt-2 text-muted">QF 1–2 → SF 1 · QF 3–4 → SF 2</p> : null}
       {report.currentStage === 'Knockout draw pending' || report.method === 'seeded-monte-carlo' ? <p className="mt-2 text-muted">Simulated knockout draw · §4.3.4</p> : null}
     </details>
-    {earlierMatches.length ? <details className="text-sm"><summary className="cursor-pointer font-semibold">Previous draws and results</summary><div className="mt-2 grid gap-2">{earlierMatches.map((match, index) => <p className="break-words rounded-md border border-line p-2" key={index}>{match.label}: {name(match.teamIds[0])} vs {name(match.teamIds[1])}{match.winnerId ? ` · Winner: ${name(match.winnerId)}` : ' · Unresolved'}</p>)}</div></details> : null}
-    <details className="min-w-0 text-sm"><summary className="cursor-pointer font-semibold">Simulation basis and precision</summary>
+    {earlierMatches.length ? <details className="text-sm"><SectionSummary>Previous draws and results</SectionSummary><div className="mt-2 grid gap-2">{earlierMatches.map((match, index) => <p className="break-words rounded-md border border-line p-2" key={index}>{match.label}: {name(match.teamIds[0])} vs {name(match.teamIds[1])}{match.winnerId ? ` · Winner: ${name(match.winnerId)}` : ' · Unresolved'}</p>)}</div></details> : null}
+    <details className="min-w-0 text-sm"><SectionSummary>Simulation basis and precision</SectionSummary>
       <div className="mt-2 grid gap-2 break-words text-muted">
         <p>{report.method} · {report.trials.toLocaleString()} sampled trials · Seed {report.seed} · {report.elapsedMs.toFixed(0)} ms. Exact enumeration has no sampling error.</p>
         <p>State {report.stateVersion} · Information through {report.asOf} · Engine {report.engineVersion}.</p>

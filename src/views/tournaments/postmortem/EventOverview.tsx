@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../../components/ui/text-toggle'
 import {
   CartesianGrid,
   Cell,
@@ -148,12 +149,12 @@ export function EventOverview({
                 </ResponsiveContainer>
               </div>
               <details className="min-w-0 text-sm">
-                <summary className="cursor-pointer font-semibold">Team chart values</summary>
+                <SectionSummary>Team chart values</SectionSummary>
                 <Table aria-label="Win rate and gold at 15 values">
-                  <TableHeader><TableRow><TableHead>Team</TableHead><TableHead>Games</TableHead><TableHead>Win rate</TableHead><TableHead>Gold at 15</TableHead></TableRow></TableHeader>
+                  <TableHeader><TableRow><TableHead>Team</TableHead><TableHead className="text-right">Games</TableHead><TableHead className="text-right">Win rate</TableHead><TableHead className="text-right">Gold at 15</TableHead></TableRow></TableHeader>
                   <TableBody>{points.map((point) => <TableRow key={point.id}>
                     <TableHead scope="row"><Button variant="ghost" className="h-auto whitespace-normal text-left" onClick={() => onSelectTeam(point.id)}>{teams.get(point.id)?.name}</Button></TableHead>
-                    <TableCell>{point.games}</TableCell><TableCell>{point.winRate.toFixed(1)}%</TableCell><TableCell>{signedGold(point.gold)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{point.games}</TableCell><TableCell className="text-right tabular-nums">{point.winRate.toFixed(1)}%</TableCell><TableCell className="text-right tabular-nums">{signedGold(point.gold)}</TableCell>
                   </TableRow>)}</TableBody>
                 </Table>
               </details>
@@ -239,7 +240,7 @@ function IntervalBar({ rate }: { rate: Rate }) {
         <span className="absolute inset-x-0 top-1/2 border-t border-line" />
         <span className="absolute inset-y-0 left-1/2 border-l border-dashed border-line" />
         <span
-          className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-md bg-[color-mix(in_srgb,var(--muted)_40%,transparent)]"
+          className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-md bg-muted/40"
           style={{
             left: `${rate.interval.low * 100}%`,
             width: `${(rate.interval.high - rate.interval.low) * 100}%`,

@@ -98,7 +98,7 @@ export function CompareProfileChart<E>({
           const finiteValues = values.filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
           const range = finiteValues.length ? `${metric.format(Math.min(...finiteValues))} – ${metric.format(Math.max(...finiteValues))}` : 'Unavailable'
           return (
-            <div className="grid grid-cols-[minmax(120px,150px)_minmax(0,1fr)] items-start gap-4 max-[900px]:grid-cols-1 max-[900px]:gap-2" key={metric.key}>
+            <div className="grid grid-cols-[minmax(120px,150px)_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-1 max-lg:gap-2" key={metric.key}>
               <div className="min-w-0 pt-1">
                 <span className="block text-xs font-semibold text-muted">{metric.label}</span>
                 <span className="mt-1 block text-xs text-muted tabular-nums">{range}{metric.better === 'low' ? ' · lower is better' : ''}</span>
@@ -272,11 +272,11 @@ function RegionTrendEvents({ events }: { events: RegionTrendEvent[] }) {
   if (events.length === 0) return null
 
   return (
-    <div className="border-t border-line px-4 pt-4 pb-4 max-[900px]:px-4 max-[900px]:pt-3 max-[900px]:pb-4" aria-label="Largest derived region trend movement drivers">
-      <div className="mb-3 flex items-baseline justify-between gap-3 max-[900px]:grid max-[900px]:gap-1">
+    <div className="border-t border-line px-4 pt-4 pb-4 max-lg:px-4 max-lg:pt-3 max-lg:pb-4" aria-label="Largest derived region trend movement drivers">
+      <div className="mb-3 flex items-baseline justify-between gap-3 max-lg:grid max-lg:gap-1">
         <span className="text-xs font-semibold text-text">Biggest moves</span>
       </div>
-      <div className="grid grid-cols-2 gap-2 max-[900px]:grid-cols-1">
+      <div className="grid grid-cols-2 gap-2 max-lg:grid-cols-1">
         {events.map((event) => (
           <article className="grid min-w-0 gap-2 rounded-md border border-line bg-raised p-3" key={event.id}>
             <div className="flex min-w-0 items-center gap-2">

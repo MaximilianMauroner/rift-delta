@@ -15,7 +15,7 @@ export function StyleTeamPhases({ teams, measures }: { teams: TeamStyleRow[]; me
             : 'Gold lead at 15 not recorded.'}</p>
         })}
       </section>
-      <section className="style-phase"><h3>After 15 minutes</h3><Badge variant="warning">Not in these records</Badge>
+      <section className="style-phase"><h3>After 15 minutes</h3><Badge>Not in these records</Badge>
       </section>
       <section className="style-phase style-phase-wide"><h3>Results by game length</h3>
         {teams.map(team => <div key={team.id} className="style-duration-team"><h4>{team.name}</h4>
@@ -23,7 +23,7 @@ export function StyleTeamPhases({ teams, measures }: { teams: TeamStyleRow[]; me
             const result = team.durationWins[bin.key]
             return <div key={bin.key} className="style-duration-row"><span>{bin.label}</span>
               <span className="style-duration-bar" aria-hidden="true">{result ? <span style={{ width: `${100 * result[0] / result[1]}%` }} /> : null}</span>
-              <span>{result ? `${result[0]} won, ${result[1] - result[0]} lost, ${Math.round(100 * result[0] / result[1])}%` : 'No games'} {result && result[1] < 10 ? <Badge variant="warning">Small sample</Badge> : null}</span></div>
+              <span>{result ? `${result[0]} won, ${result[1] - result[0]} lost, ${Math.round(100 * result[0] / result[1])}%` : 'No games'} {result && result[1] < 10 ? <Badge>Small sample</Badge> : null}</span></div>
           })}
         </div>)}
       </section>

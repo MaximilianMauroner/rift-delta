@@ -7,7 +7,7 @@ import { impactReportUrl } from '../../browser/rankings/impactReport'
 import { cn } from '../../shared/utils'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
-import { LeagueDot } from '../../components/ui'
+import { LeagueDot } from '../../components/ui/league'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import { TeamMark } from '../../components/TeamMark'
 import { TeamLink } from '../../components/TeamLink'
@@ -15,6 +15,7 @@ import { ChampionPicks } from './ChampionPicks'
 import { ProDraftGradePanel } from './ProDraftGradePanel'
 import { patchLabel } from '../../shared/patch'
 import { seriesRatingChange, seriesWinner, isUnresolvedSeries, type SeriesRatingChange, type SeriesSide } from './seriesOutcome'
+import { upsetChanceLabel } from '../rankings/upset'
 
 export type MatchSeries = {
   id: string
@@ -27,6 +28,8 @@ type SeriesListProps = {
   expanded: ReadonlySet<string>
   onToggle: (id: string) => void
   publication: string
+  /** False when the publication's Power applies no event multiplier, so a stored weight would mislead. */
+  eventWeights?: boolean
 }
 
 type TeamResult = 'won' | 'lost' | 'level'
@@ -49,7 +52,7 @@ function byDay(series: MatchSeries[]) {
   return groups
 }
 
-export function SeriesList({ series, expanded, onToggle, publication }: SeriesListProps) {
+export function SeriesList({ series, expanded, onToggle, publication, eventWeights = true }: SeriesListProps) {
   return (
     <div className="sl">
       {eventRuns(series).map((run) => (
@@ -75,6 +78,7 @@ export function SeriesList({ series, expanded, onToggle, publication }: SeriesLi
                 expanded={expanded.has(entry.id)}
                 onToggle={() => onToggle(entry.id)}
                 publication={publication}
+                eventWeights={eventWeights}
                 key={entry.id}
               />
             ))}
@@ -103,16 +107,17 @@ function eventRuns(series: MatchSeries[]) {
   return runs
 }
 
-function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication }: { series: MatchSeries; day: string; firstOfDay: boolean; expanded: boolean; onToggle: () => void; publication: string }) {
+function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, eventWeights }: { series: MatchSeries; day: string; firstOfDay: boolean; expanded: boolean; onToggle: () => void; publication: string; eventWeights: boolean }) {
   const match = series.summary
   const winner = seriesWinner(match)
   const change = seriesRatingChange(match)
   // Whole percents that add up to 100, so the two lines never read 52% and 49%.
   const chanceA = change.kind === 'applied' && change.chance !== undefined ? Math.round((change.chanceSide === 'A' ? change.chance : 1 - change.chance) * 100) : undefined
   const upset = change.kind === 'applied' && change.upset
+  const upsetLabel = upset && change.chance !== undefined ? upsetChanceLabel(change.chance) : undefined
   const flags = <>
     <UnresolvedTag match={match} />
-    {change.kind === 'held' ? <Badge variant="secondary">Power held until the series ends</Badge> : null}
+    {change.kind === 'held' ? <Badge>Power held until the series ends</Badge> : null}
   </>
   return (
     <li className="sl-series" data-expanded={expanded}>
@@ -120,29 +125,30 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication }:
       <div className="sl-row" data-first-answer="matches" data-first-of-day={firstOfDay} onClick={(event) => { if (!(event.target as Element).closest('a')) onToggle() }}>
         <time className="sl-date" dateTime={match.datetimeUtc ?? match.date}>{day}</time>
         <div className="sl-teams">
-          <TeamLine team={match.teamA} result={teamResult(winner, 'A')} score={match.seriesWinsA} chance={chanceA} upset={upset && winner === 'A'} delta={change.kind === 'applied' ? change.teamA : undefined} />
-          <TeamLine team={match.teamB} result={teamResult(winner, 'B')} score={match.seriesWinsB} chance={chanceA === undefined ? undefined : 100 - chanceA} upset={upset && winner === 'B'} delta={change.kind === 'applied' ? change.teamB : undefined} />
+          <TeamLine team={match.teamA} result={teamResult(winner, 'A')} score={match.seriesWinsA} chance={chanceA} upset={upset && winner === 'A'} upsetLabel={upsetLabel} delta={change.kind === 'applied' ? change.teamA : undefined} />
+          <TeamLine team={match.teamB} result={teamResult(winner, 'B')} score={match.seriesWinsB} chance={chanceA === undefined ? undefined : 100 - chanceA} upset={upset && winner === 'B'} upsetLabel={upsetLabel} delta={change.kind === 'applied' ? change.teamB : undefined} />
         </div>
         <div className="sl-aside">
           <div className="sl-flags">{flags}</div>
-          <p className="sl-meta">{seriesContext(series)}{change.kind === 'applied' && change.eventWeight !== undefined ? ` · ${formatDecimal(change.eventWeight)}× event weight` : ''}</p>
+          <p className="sl-meta">{seriesContext(series)}{eventWeights && change.kind === 'applied' && change.eventWeight !== undefined ? ` · ${formatDecimal(change.eventWeight)}× event weight` : ''}</p>
         </div>
         <ExpandButton expanded={expanded} onToggle={onToggle} match={match} />
       </div>
-      {expanded ? <SeriesDetail series={series} change={change} publication={publication} /> : null}
+      {expanded ? <SeriesDetail series={series} change={change} publication={publication} eventWeights={eventWeights} /> : null}
     </li>
   )
 }
 
 /** `chance` is a whole percent. An upset marks the winner's own long-odds chance instead of adding a line. */
-function TeamLine({ team, result, score, chance, delta, upset = false }: { team: PublicMatchHistoryTeam; result: TeamResult; score: number; chance?: number; delta?: number; upset?: boolean }) {
+function TeamLine({ team, result, score, chance, delta, upset = false, upsetLabel }: { team: PublicMatchHistoryTeam; result: TeamResult; score: number; chance?: number; delta?: number; upset?: boolean; upsetLabel?: string }) {
+  const label = upsetLabel ?? `${chance}%`
   return (
     <span className="sl-team" data-result={result}>
       <TeamMark team={team.name} code={team.code} className="size-6" imageClassName="p-0.5" />
       <span className="sl-team-name"><TeamLink team={team.id}>{team.name}</TeamLink>{result === 'won' ? <span className="sr-only"> (won)</span> : null}</span>
       {upset && chance !== undefined ? (
-        <span className="sl-team-chance" data-upset title={`Upset: won from a ${chance}% pre-match chance`} aria-label={`Upset: won from a ${chance}% pre-match chance`}>
-          <Zap aria-hidden="true" />{chance}%
+        <span className="sl-team-chance" data-upset title={`Upset: won from a ${label} pre-match chance`} aria-label={`Upset: won from a ${label} pre-match chance`}>
+          <Zap aria-hidden="true" />{label}
         </span>
       ) : (
         <span className="sl-team-chance" aria-label={chance === undefined ? undefined : `${chance}% pre-match chance`}>{chance === undefined ? '' : `${chance}%`}</span>
@@ -153,12 +159,12 @@ function TeamLine({ team, result, score, chance, delta, upset = false }: { team:
   )
 }
 
-function SeriesDetail({ series, change, publication }: { series: MatchSeries; change: SeriesRatingChange; publication: string }) {
+function SeriesDetail({ series, change, publication, eventWeights }: { series: MatchSeries; change: SeriesRatingChange; publication: string; eventWeights: boolean }) {
   const match = series.summary
   return (
     <div className="sl-detail">
       <p className="sl-detail-meta">
-        {change.kind === 'applied' ? <ChanceLine change={change} match={match} /> : <RatingChangeNote change={change} match={match} publication={publication} />}
+        {change.kind === 'applied' ? <ChanceLine change={change} match={match} eventWeights={eventWeights} /> : <RatingChangeNote change={change} match={match} publication={publication} />}
         <span className="sl-detail-context">{seriesContext(series)}</span>
       </p>
       <ol className="sl-games">
@@ -198,11 +204,11 @@ function RatingDelta({ delta }: { delta: number }) {
   return <span className="sl-team-delta" data-tone={tone} aria-label={`${label} Power`}>{label}</span>
 }
 
-function ChanceLine({ change, match }: { change: Extract<SeriesRatingChange, { kind: 'applied' }>; match: PublicMatchHistoryEntry }) {
+function ChanceLine({ change, match, eventWeights }: { change: Extract<SeriesRatingChange, { kind: 'applied' }>; match: PublicMatchHistoryEntry; eventWeights: boolean }) {
   const team = change.chanceSide === 'A' ? match.teamA : match.teamB
   const parts = [
-    change.chance !== undefined ? `${team.name} won from a ${formatRatio(change.chance)} pre-match chance` : '',
-    change.eventWeight !== undefined ? `this event counts ${formatDecimal(change.eventWeight)}× toward Power` : '',
+    change.chance !== undefined ? `${team.name} won from a ${change.upset ? upsetChanceLabel(change.chance) : formatRatio(change.chance)} pre-match chance` : '',
+    eventWeights && change.eventWeight !== undefined ? `this event counts ${formatDecimal(change.eventWeight)}× toward Power` : '',
   ].filter(Boolean)
   if (parts.length === 0) return null
   if (change.upset) parts[0] = `upset: ${parts[0]}`
@@ -217,7 +223,7 @@ function ChanceLine({ change, match }: { change: Extract<SeriesRatingChange, { k
 
 function UnresolvedTag({ match, className }: { match: PublicMatchHistoryEntry; className?: string }) {
   if (!isUnresolvedSeries(match)) return null
-  return <Badge variant="warning" className={className}>Result incomplete</Badge>
+  return <Badge className={className}>Result incomplete</Badge>
 }
 
 function RatingChangeNote({ change, match, publication }: { change: Exclude<SeriesRatingChange, { kind: 'applied' }>; match: PublicMatchHistoryEntry; publication: string }) {
@@ -255,7 +261,6 @@ function ExpandButton({ expanded, onToggle, match }: { expanded: boolean; onTogg
       type="button"
       variant="ghost"
       size="icon-xs"
-      className="size-7"
       aria-expanded={expanded}
       aria-label={`${expanded ? 'Hide' : 'Show'} games in ${match.teamA.name} versus ${match.teamB.name}`}
       onClick={(event) => { event.stopPropagation(); onToggle() }}

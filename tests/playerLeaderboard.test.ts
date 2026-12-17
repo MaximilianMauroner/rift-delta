@@ -1,7 +1,6 @@
 import { modeForPath } from '../src/shared/routes.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { showsManifestErrorInAppShell } from '../src/browser/bootstrap.ts'
 import { scopedHref } from '../src/browser/navigation.ts'
 import { playersForScope, resolvePlayerScope } from '../src/domains/rankings/read.ts'
 import type { CompactPlayer, PlayerStatsPower, PublicPlayerDirectory, SnapshotFilter } from '../src/domains/rankings/types.ts'
@@ -68,7 +67,6 @@ test('team drawers keep their real fallback while the leaderboard stays exact', 
 
 test('Players addresses select the Players shell and preserve its query when the scope changes', () => {
   assert.equal(modeForPath('/pro/players'), 'players')
-  assert.equal(showsManifestErrorInAppShell('players'), true)
   assert.equal(scopedHref('players', 'season:2025', new URLSearchParams('scope=season%3A2026&player=Cedar&role=Mid')),
     '/pro/players?scope=season%3A2025&player=Cedar&role=Mid')
 })

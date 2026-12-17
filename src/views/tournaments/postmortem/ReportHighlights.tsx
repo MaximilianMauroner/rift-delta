@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../../components/ui/text-toggle'
 import { percent, signedGold } from '../../../components/fieldFormat'
 import {
   reportHighlights,
@@ -47,7 +48,7 @@ export function ReportHighlights({ report }: { report: TournamentReport }) {
   if (!highlights.length) return null
   return (
     <details className="min-w-0 border-y border-line py-2">
-      <summary className="cursor-pointer text-sm font-semibold">Stand-out stats</summary>
+      <SectionSummary>Stand-out stats</SectionSummary>
       <p className="my-2 text-xs text-muted">The records furthest from the event average.</p>
       <ul className="grid min-w-0 gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {highlights.map((highlight) => {

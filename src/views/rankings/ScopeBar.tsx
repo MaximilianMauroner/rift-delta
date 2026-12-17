@@ -2,13 +2,29 @@ import type { SnapshotCheckpointOption } from '../../domains/rankings/types'
 import { rankingScopePeriod } from '../../domains/rankings/read'
 import { formatDate } from '../../shared/display'
 import type { ReactNode } from 'react'
-import type { SegmentedOption } from '../../components/ui'
+import type { SegmentedOption } from '../../components/ui/segmented'
 import { checkpointName } from '../../browser/rankings/checkpointLabels'
 import './scopeBar.css'
 
 export type PendingCheckpoint = { id: string; label: string }
 
 const FULL_YEAR = 'full-year'
+
+/**
+ * How fresh the page is: the last result in scope and the publication date.
+ * Shown next to the scope summary, so it stays visible while the scope
+ * controls are folded away.
+ */
+export function Freshness({ through, published }: { through?: string; published?: string }) {
+  if (!through && !published) return null
+  return (
+    <p className="scope-freshness">
+      {through ? <>Results through <b>{formatDate(through)}</b></> : null}
+      {through && published ? ' · ' : null}
+      {published ? <>Updated {formatDate(published)}</> : null}
+    </p>
+  )
+}
 
 export function ScopeBar({
   seasons,
@@ -23,6 +39,7 @@ export function ScopeBar({
   onSelectCheckpoint,
   onIntent,
   leagues,
+  freshness = true,
 }: {
   seasons: string[]
   activeSeason?: string
@@ -38,6 +55,8 @@ export function ScopeBar({
   onIntent?: (checkpointId: string | undefined) => void
   /** League plates, where the view filters by league. */
   leagues?: ReactNode
+  /** False where a Freshness line already sits beside the scope summary. */
+  freshness?: boolean
 }) {
   const season = activeSeason ?? 'All'
   const showSplits = season !== 'All' && checkpoints.length > 0
@@ -89,8 +108,8 @@ export function ScopeBar({
         {seasonOnly ? 'Player rankings are available by season only. ' : null}
         {active?.ongoing ? 'In progress. ' : null}
         {active ? <>{formatDate(active.startDate)} – {formatDate(active.endDate)}. </> : null}
-        {scopeThroughDate && scopeThroughDate !== active?.endDate ? <>Results through <b>{formatDate(scopeThroughDate)}</b>.</> : null}
-        {publishedAt ? <span className="max-sm:hidden"> Updated {formatDate(publishedAt)}.</span> : null}
+        {freshness && scopeThroughDate && scopeThroughDate !== active?.endDate ? <>Results through <b>{formatDate(scopeThroughDate)}</b>.</> : null}
+        {freshness && publishedAt ? <span className="max-sm:hidden"> Updated {formatDate(publishedAt)}.</span> : null}
       </p>
     </div>
   )

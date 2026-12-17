@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ChevronDown, SlidersHorizontal, Users, X } from 'lucide-react'
+import { ArrowLeftRight, SlidersHorizontal, Users, X } from 'lucide-react'
 import { type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { currentQuery, queryEnum, queryInt, queryParam, routeHref, useQuerySync } from '../../browser/navigation'
 import type {
@@ -7,7 +7,9 @@ import type {
   TournamentMovementState,
 } from '../../browser/rankings/usePublicArtifacts'
 import type { ChartSeries } from '../../components/LineChart'
-import { DataState, Segmented } from '../../components/ui'
+import { DataState } from '../../components/ui/data-state'
+import { Explain } from '../../components/ui/explain'
+import { Segmented } from '../../components/ui/segmented'
 import { Alert } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
@@ -16,6 +18,7 @@ import { Pager } from '../../components/ui/pager'
 import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
+import { TextToggle } from '../../components/ui/text-toggle'
 import {
   formatCompetitionRegionLabel, tournamentBoundaryLabel,
   tournamentIdFromFilter, type TournamentFilterValue, type TournamentInstanceId
@@ -32,9 +35,11 @@ import { useTeamDetailAddress } from '../../hooks/useTeamDetailAddress'
 import type { ChartPoint } from '../../shared/chartPoints'
 import { formatDate, formatNumber, formatRating, formatSigned, teamKey } from '../../shared/display'
 import { cn } from '../../shared/utils'
-import { ChipGroup, RegionalStrengthTeaser } from './BoardCells'
+import { RegionalStrengthTeaser } from './BoardCells'
+import { ModeHeader } from '../AppShell'
 import { rankAxisForSeries } from './boardFormat'
-import { boardHeadline, headlineScope } from './boardHeadline'
+import { boardHeadline, boardLead, headlineScope } from './boardHeadline'
+import { isStateSpacePower } from './powerModel'
 import { boardChanges, tournamentTrajectoryInsight } from './boardHistory'
 import { BoardList } from './BoardList'
 import { DataSourcesDisclosure } from './DataSourcesDisclosure'
@@ -50,6 +55,7 @@ import { leagueColor } from '../../shared/teamColor'
 import { REPEAT_COLORS } from './compareAnalysisData'
 import { assignLeagueColorSlots, sameColorSlots } from '../../shared/colorSlots'
 import { useEscape } from '../../browser/useEscape'
+import { BELOW_XL_QUERY } from '../../shared/breakpoints'
 
 const TEAM_PAGE_SIZES = [10, 25, 50, 100]
 const LEGACY_PAGE_SIZES = [14, 15, 80]
@@ -59,8 +65,7 @@ const DEFAULT_FOCUS_TEAMS = 5
 const boardDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' })
 
 /** Below this width the dossier is its own screen rather than a column beside the board. */
-const TEAM_PAGE_QUERY = '(max-width: 79.9375em)'
-const isTeamPageWidth = () => window.matchMedia(TEAM_PAGE_QUERY).matches
+const isTeamPageWidth = () => window.matchMedia(BELOW_XL_QUERY).matches
 
 
 /**
@@ -89,10 +94,9 @@ function defaultSortDirection(key: SortKey): SortDirection {
 }
 
 export function TeamsView({
-  disclaimer,
   periodControls,
+  publishedAt,
   periodLabel,
-  searchControl,
   universe,
   regions,
   model,
@@ -119,10 +123,10 @@ export function TeamsView({
   onPrefetchTournament,
   onRetryTournamentMovements,
 }: {
-  disclaimer: ReactNode
   periodControls: ReactNode
+  /** Publication date, shown beside the period so freshness stays in view. */
+  publishedAt?: string
   periodLabel?: string
-  searchControl: ReactNode
   universe: RankingUniverse
   regions: RegionStrength[]
   model?: PublicMatchupModel
@@ -243,7 +247,14 @@ export function TeamsView({
     () => activeTournament ? undefined : boardHeadline(board.rankedRows, model, headlineScope({ region, tier: tierFilter, search, tournament: tournamentLabel })),
     [activeTournament, board.rankedRows, model, region, search, tierFilter, tournamentLabel],
   )
-  const gapExample = useMemo(() => gameWinChanceForGap(model), [model])
+  // The P1 model's odds also use each team's record, so a gap-only figure would
+  // disagree with the headline. The explainer quotes the leading pair instead.
+  const stateSpace = isStateSpacePower(model?.version)
+  const gapExample = useMemo(() => stateSpace ? undefined : gameWinChanceForGap(model), [model, stateSpace])
+  // Archived checkpoints are scored by their own replay model, which has no record term.
+  const recordTerm = isStateSpacePower(board.rankedRows[0]?.replayModel?.version ?? model?.version)
+  // No worked example on an event board: its ratings and uncertainty are not from one date.
+  const lead = useMemo(() => activeTournament ? undefined : boardLead(board.rankedRows, model), [activeTournament, board.rankedRows, model])
 
   const detailTeam = useMemo(
     () => {
@@ -444,32 +455,42 @@ export function TeamsView({
   return (
     <PageShell className="rankings-view">
       <div className="board-chrome">
-        <div className="app-mode-header board-heading">
-          <div>
-            <h1>Team rankings</h1>
-            <p>
-              <button type="button" className="board-period-toggle" title="Season and checkpoints" aria-label="Season and checkpoints" aria-describedby="board-period-label"
-                aria-expanded={periodOpen} aria-controls="board-period" onClick={() => setPeriodOpen(!periodOpen)}>
-                <span id="board-period-label">{[region === 'All' ? 'World' : region, periodLabel, dateLabel].filter(Boolean).join(' · ')}</span>
-                <ChevronDown size={14} aria-hidden="true" />
-              </button>
-            </p>
-          </div>
+        <ModeHeader mode="rankings" className="board-heading" description={<span className="board-period-line">
+          <TextToggle title="Season and checkpoints" aria-label="Season and checkpoints" aria-describedby="board-period-label"
+            expanded={periodOpen} aria-controls="board-period" onClick={() => setPeriodOpen(!periodOpen)}>
+            <span id="board-period-label">{[region === 'All' ? 'World' : region, periodLabel, dateLabel].filter(Boolean).join(' · ')}</span>
+          </TextToggle>
+          {publishedAt && <span className="board-updated"><span>Updated {formatDate(publishedAt)}</span></span>}
+        </span>}>
           <div className="board-tools">
             <button type="button" aria-pressed={comparing} onClick={() => setComparing(!comparing)}
-              aria-label="Compare teams" title="Compare teams">
+              aria-label={comparing ? 'Done comparing' : 'Compare teams'} title="Compare teams">
               <ArrowLeftRight size={17} aria-hidden="true" />
-              {comparing && <span>Done</span>}
+              <span>{comparing ? 'Done' : 'Compare'}</span>
             </button>
             <button type="button" aria-expanded={filtersOpen} aria-controls="board-filters" title="Filters"
               onClick={() => setFiltersOpen(!filtersOpen)}>
               <SlidersHorizontal size={17} aria-hidden="true" />
-              <span className="sr-only">Filters</span>{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+              <span>Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
             </button>
-            {searchControl}
           </div>
-        </div>
+        </ModeHeader>
         <div id="board-period" hidden={!periodOpen}>{periodControls}</div>
+        <div className="board-intro">
+          {headline && <p>{headline}</p>}
+          <Explain summary="What is Power?">
+            {stateSpace
+              ? <p><b>Power</b> is a team rating built from game results. It adds up ratings for the team's league, the team itself and the players in its lineup. Each game moves them by how far the result beat or missed the forecast, so beating a strong team earns more than beating a weak one.</p>
+              : <p><b>Power</b> is a team rating built from match results. Beating a strong team earns more than beating a weak one, and big international events count for more than regular season games.</p>}
+            <p>
+              The chance that one team wins a game comes from the Power gap, how sure both ratings are (less sure pulls it toward 50%){recordTerm ? ' and each team\'s win–loss record' : ''}.
+              {lead ? ` For example, ${lead.leader.team} lead ${lead.runnerUp.team} by ${lead.gap} Power: about a ${lead.chance}% chance to win a game against them.` : ''}
+            </p>
+            {activeTournament
+              ? <p><b>How sure it is:</b> this event board shows Power {activeTournament.status === 'completed' ? 'when the event ended' : `on ${formatDate(activeTournament.boundaryDate)}, the latest rated day`}. No uncertainty is published for that date, so it has no ± band. Open a team for its Power over the event and the series behind it.</p>
+              : <p><b>How sure it is:</b> the small ± next to each score is the rating's uncertainty. Teams whose ranges overlap could swap places. Open a team for its likely rank, its Power over the season and the series behind it.</p>}
+          </Explain>
+        </div>
       </div>
       {detail.missing ? (
         <Alert variant="warning" role="status">
@@ -486,19 +507,20 @@ export function TeamsView({
               actions={<span className="whitespace-nowrap text-xs text-muted tabular-nums">{resultSummary}</span>}
             /> : null}
             <div id="board-filters" hidden={!filtersOpen}>
-              {headline && <p className="text-sm text-muted">{headline}</p>}
               <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Board filters">
-                <ChipGroup
-                  label="Region"
+                <Segmented
+                  ariaLabel="Region"
+                  wrap
                   value={region}
                   options={universe.regionOptions.map((option) => ({ value: option, label: option === 'All' ? 'All regions' : formatCompetitionRegionLabel(option) }))}
-                  onChange={setRegion}
+                  onChange={(value) => setRegion(value)}
                 />
-                <ChipGroup
-                  label="Tier"
+                <Segmented
+                  ariaLabel="Tier"
+                  wrap
                   value={tierFilter}
                   options={[{ value: 'All', label: 'All tiers' }, ...tierCounts.map(({ tier, count }) => ({ value: tier, label: `${tier} · ${count}`, disabled: count === 0 }))]}
-                  onChange={setTierFilter}
+                  onChange={(value) => setTierFilter(value)}
                 />
                 {universe.tournamentOptions.length > 1 || tournamentMovementIndexState.status === 'loading' ? (
                   <label className="inline-flex min-w-0 max-w-full items-center [&_[data-slot=select]]:max-w-full max-sm:w-full max-sm:[&>span]:w-full max-sm:[&_[data-slot=select]]:w-full">
@@ -516,12 +538,12 @@ export function TeamsView({
                   <LoadingState presentation="inline" label="Loading tournaments" className="text-xs" />
                 ) : null}
                 {unrankedOnTournamentBoard > 0 ? (
-                  <span className="inline-flex h-[var(--control-h)] items-center text-sm text-muted" title="A tournament board lists every participant. Unranked teams miss an eligibility check at the event endpoint.">
+                  <span className="inline-flex h-control items-center text-sm text-muted" title="A tournament board lists every participant. Unranked teams miss an eligibility check at the event endpoint.">
                     Includes {formatNumber(unrankedOnTournamentBoard)} unranked
                   </span>
                 ) : null}
                 {hiddenFromRankedCount > 0 && !exactTournamentId ? (
-                  <label className="inline-flex h-[var(--control-h)] cursor-pointer items-center gap-2 text-sm text-muted" title="Unranked teams miss an eligibility check, such as too few recent matches or an incomplete roster.">
+                  <label className="inline-flex h-control cursor-pointer items-center gap-2 text-sm text-muted" title="Unranked teams miss an eligibility check, such as too few recent matches or an incomplete roster.">
                     <input
                       type="checkbox"
                       className="size-4 accent-[var(--focus)]"
@@ -532,7 +554,7 @@ export function TeamsView({
                   </label>
                 ) : null}
                 {search.trim() ? (
-                  <Button type="button" variant="secondary" size="tab" className="gap-1.5" onClick={() => onSearchChange('')} aria-label={`Clear search for ${search.trim()}`}>
+                  <Button type="button" variant="outline" size="tab" className="gap-1.5" onClick={() => onSearchChange('')} aria-label={`Clear search for ${search.trim()}`}>
                     Search: {search.trim()}
                     <X size={14} aria-hidden="true" />
                   </Button>
@@ -657,6 +679,7 @@ export function TeamsView({
                 }
                 actions={
                   <Segmented
+                    fill="phone"
                     value={metric}
                     options={[
                       { value: 'rating', label: 'Power' },
@@ -770,7 +793,6 @@ export function TeamsView({
             onShow={(team) => detail.replace(teamKey(team))}
           />
         ) : null}
-        {disclaimer}
       </div>
     </PageShell>
   )

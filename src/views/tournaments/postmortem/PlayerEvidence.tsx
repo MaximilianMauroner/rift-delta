@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../../components/ui/text-toggle'
 import {
   Line,
   LineChart,
@@ -141,7 +142,7 @@ export function PlayerEvidence({
           </div>
         </section>
         <details className="min-w-0" aria-label="Games">
-          <summary className="cursor-pointer text-sm font-bold">All {player.games.length} games</summary>
+          <SectionSummary>All {player.games.length} games</SectionSummary>
           <ol className="mt-2 grid min-w-0 gap-2">
             {player.games.map((game, index) => (
               <li

@@ -12,13 +12,16 @@
   min-width: 0;
 }
 .coach select, .coach-label select { min-width: 0; width: 100%; max-width: none; }
-.coach summary { cursor: pointer; font-weight: 600; padding-block: 12px; }
-.coach summary:hover { color: var(--focus); }
-.coach summary:focus-visible { outline-offset: -2px; }
+.coach .section-summary:focus-visible { outline-offset: -2px; }
 .coach table { width: 100%; white-space: nowrap; text-align: left; }
 .coach th, .coach td { padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .coach thead th { color: var(--muted); font-size: var(--type-xs); font-weight: 600; }
 .coach .coach-block { background: var(--ground); padding: 16px; }
+/* Numbers in tables line up on the right. */
+.coach :is(th, td).coach-num { text-align: right; font-variant-numeric: tabular-nums; }
+.draft-fit { display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.draft-fit-bar { display: block; width: 3.5rem; height: 4px; border-radius: var(--r-sm); background: var(--line); }
+.draft-fit-bar i { display: block; height: 100%; border-radius: inherit; background: var(--curve); }
 .draft-account {
   display: grid;
   gap: 8px;
@@ -82,10 +85,11 @@
   cursor: pointer;
 }
 .draft-slot:hover { background: var(--raised); }
-.draft-slot[data-own="true"] { background: var(--focus-wash); box-shadow: var(--focus-box); border-radius: var(--radius); }
+.draft-slot[data-own="true"] { background: var(--focus-wash); box-shadow: var(--focus-box); border-radius: var(--r-md); }
 .draft-slot small { font-size: var(--type-xs); line-height: 1.3; color: var(--muted); display: block; }
+.draft-bans-caption { margin-bottom: 4px; color: var(--muted); font-size: var(--type-caption); font-weight: 600; }
 .draft-bans { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
-.draft-bans button { min-width: 0; padding: 4px; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 2.25rem; }
+.draft-bans button { min-width: 0; padding: 4px; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: var(--control-h); }
 .draft-ban-pill {
   display: inline-flex;
   align-items: center;
@@ -230,7 +234,7 @@
   background: linear-gradient(180deg, color-mix(in srgb, var(--tree-accent) 8%, var(--raised)), var(--raised));
 }
 .rune-shards-card {
-  --tree-accent: #94a3b8;
+  --tree-accent: var(--rune-shards);
   padding: 12px 12px;
   gap: 8px;
 }
@@ -332,10 +336,10 @@
   .draft-layout { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
 }
 @container (max-width: 30.625rem) {
-  .coach .coach-block { padding: 0.75rem; }
+  .coach .coach-block { padding: 12px; }
   .draft-slot { grid-template-columns: 1.25rem 1.75rem minmax(0, 1fr); min-height: 4.5rem; }
   /* Five bans stay on one line: a number until filled, an icon after. */
-  .draft-bans button { min-height: 2.75rem; padding: 2px; font-size: var(--type-caption); }
+  .draft-bans button { min-height: var(--touch-target); padding: 2px; font-size: var(--type-caption); }
   .draft-bans .draft-ban-pill s { display: none; }
   .draft-slot { min-height: 3.5rem; }
 }
@@ -357,6 +361,13 @@
   }
   .draft-next-pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; color: var(--text); text-decoration: none; }
   .draft-next-pick small { display: block; color: var(--muted); font-size: var(--type-2xs); font-weight: 600; }
+  .draft-next-preview { color: var(--forecast); font-weight: 700; }
   .draft-next-pick strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-sm); }
-  .coach:has(.draft-next) { padding-bottom: 5rem; }
+  /* The page ends above the best-pick bar and the tab bar, so nothing stays covered. */
+  /* Clears the fixed next-pick bar, which holds text and so is rem-tall. */
+  .site-rail ~ .app-main:has(.draft-next) { --draft-next-clear: 5.5rem; padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--draft-next-clear)); }
 }
+
+/* Columns past the right edge: a fade on that edge and a line naming them. */
+.draft-ranking-scroll[data-more] { mask-image: linear-gradient(to right, black calc(100% - 2.5rem), transparent); }
+.draft-ranking-more { margin-top: 6px; text-align: right; }

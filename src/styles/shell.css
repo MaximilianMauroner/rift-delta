@@ -24,6 +24,9 @@
   display: none;
 }
 .app-search {
+  /* The search icon and its inset. Rem-sized, so the field clears the icon at
+     any browser text size. */
+  --search-icon-box: 1.5rem;
   position: relative;
   display: flex;
   min-width: 0;
@@ -38,7 +41,7 @@
 .app-search input {
   width: 12.5rem;
   min-width: 0;
-  padding-left: 32px;
+  padding-left: calc(8px + var(--search-icon-box));
   border-color: transparent;
   background: var(--ground);
   font-size: var(--type-xs);
@@ -136,7 +139,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 2.5rem;
+  min-height: 2.5rem; /* height-ok: a result row in the search list */
   padding: 8px 12px;
   color: var(--text);
   text-decoration: none;
@@ -166,7 +169,7 @@
   gap: 2px 16px;
   padding: 16px var(--page-x) 12px;
 }
-.app-mode-header p {
+.app-mode-title > p {
   color: var(--muted);
   font-size: var(--type-sm);
   line-height: 1.4;
@@ -182,7 +185,7 @@
   flex-wrap: wrap;
   align-items: stretch;
   gap: 2px 0;
-  min-height: 2.25rem;
+  min-height: var(--control-h);
   padding: 0 var(--page-x);
   border-bottom: 2px solid var(--surface);
   background: var(--ground);
@@ -199,7 +202,7 @@
   flex: none;
   align-items: center;
   gap: 6px;
-  min-height: 2.25rem;
+  min-height: var(--control-h);
   padding: 0 16px;
   border: 0;
   background: none;
@@ -250,54 +253,7 @@
   border-radius: 50%;
   background: currentColor;
 }
-.scope-note {
-  display: flex;
-  flex: 0 1 auto;
-  align-items: center;
-  min-height: 2.25rem;
-  margin: 0 16px 0 6px;
-  color: var(--muted);
-  font-size: var(--type-sm);
-}
-.scope-note b {
-  color: var(--text);
-  font-weight: 600;
-}
-.scope-end {
-  display: flex;
-  margin-left: auto;
-}
-.scope-end .plate::before {
-  inset: 0;
-  background: none;
-  transform: none;
-}
-.scope-end .plate:is([aria-pressed="true"], [aria-current])::before {
-  background: var(--text);
-}
-.scope-end .plate small {
-  font-stretch: 98%;
-  font-weight: 400;
-  letter-spacing: 0;
-  opacity: 0.8;
-}
 /* A scope strip with page tabs at its end, such as the champion roles. */
-.scope-bar {
-  display: flex;
-  align-items: stretch;
-  border-bottom: 2px solid var(--surface);
-  background: var(--ground);
-}
-.scope-bar > .scope {
-  flex: 1 1 auto;
-  min-width: 0;
-  border-bottom: 0;
-}
-.scope-bar > .scope-end {
-  flex: none;
-  margin-left: 0;
-  padding-right: var(--page-x);
-}
 .scope-leagues {
   display: flex;
   flex: none;
@@ -335,20 +291,48 @@
   background: var(--text);
 }
 
-/* The league plates replace the in-page league controls on wide screens. */
+/* The rail's league list replaces the board's in-page league control on wide screens. */
 @media (min-width: 64em) {
-  .app-main [role="group"][aria-label="Region"],
-  .app-main [data-league-filter] {
+  .app-main [role="group"][aria-label="Region"] {
     display: none;
   }
 }
 
+/* The scope summary line (FilterSummary): the current season, period and
+   league in text, and a Filters toggle that opens the scope plates. */
+.filter-summary { display: grid; min-width: 0; }
+.filter-summary-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 4px var(--page-x) 0;
+}
+.filter-summary-row .scope-freshness { color: var(--muted); font-size: var(--type-xs); }
+.filter-summary-row .scope-freshness b { color: var(--text); font-weight: 600; }
+.filter-summary-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  justify-self: start;
+  min-height: var(--control-h);
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  color: var(--text);
+  font-size: var(--type-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+/* Inside the player list (Scouting) the section already pads to the page edge. */
+.r8-players .filter-summary-row { margin-inline: 0; }
+.filter-summary-toggle:hover, .filter-summary-toggle[aria-expanded="true"] { background: var(--raised); }
+.filter-summary-action { color: var(--muted); font-weight: 400; }
+
 @media (max-width: 63.9375em) {
-  :root {
-    --bug-h: 5.5rem;
-  }
-  .bug-find-wide,
-  .scope-leagues {
+  .bug-find-wide {
     display: none;
   }
   .bug-find-narrow {
@@ -384,7 +368,6 @@
 
 @media (max-width: 39.9375em) {
   :root {
-    --bug-h: 3rem;
     --page-x: 14px;
   }
   .bug-find {
@@ -421,7 +404,7 @@
     text-transform: uppercase;
     white-space: nowrap;
   }
-  .app-tabbar .app-view-link[aria-current="page"] {
+  .app-tabbar .app-view-link[aria-current] {
     color: var(--text);
     box-shadow: inset 0 3px 0 var(--text);
   }
@@ -432,7 +415,7 @@
     padding-top: 12px;
     padding-bottom: 12px;
   }
-  .app-mode-header p {
+  .app-mode-title > p {
     font-size: var(--type-xs);
   }
   /* One row of plates that scrolls sideways; each plate is a 44px target. */
@@ -442,24 +425,8 @@
     padding-right: 0;
     scrollbar-width: none;
   }
-  .scope .plate,
-  .scope-note {
-    min-height: 2.75rem;
-  }
-  .scope-note {
-    flex: none;
-    padding-right: var(--page-x);
-    white-space: nowrap;
-  }
-  .scope-end {
-    margin-left: 0;
-  }
-  .scope-bar {
-    flex-direction: column;
-  }
-  .scope-bar > .scope-end {
-    padding: 0;
-    background: var(--surface);
+  .scope .plate {
+    min-height: var(--touch-target);
   }
   .app-main {
     padding-bottom: calc(var(--tabbar-h) + 24px + env(safe-area-inset-bottom));
@@ -467,37 +434,13 @@
 }
 
 /* Five tab labels still fit on the narrowest phones. */
-@media (max-width: 22.5em) {
+@media (max-width: 23.9375em) {
   .app-tabbar .app-view-link {
     font-size: var(--type-2xs);
     letter-spacing: 0;
   }
 }
 
-/* Both workspaces share their frame. The section controls the palette. */
-body:has(.site-rail), .login-header {
-  --surface: #101c35;
-  --rail: #091325;
-  --ground: var(--rail);
-  --raised: #192b4d;
-  --active: #234683;
-  --line: #30496f;
-  --muted: #b3c5e1;
-  --curve: var(--focus);
-  --second: #ffda78;
-  --bug-h: 0px;
-  --radius: 10px;
-  --panel-radius: 15px;
-  background: var(--rail);
-}
-body:has(.site-rail[data-section="esports"]) {
-  --rail: #20162e;
-  --surface: var(--rail);
-  --raised: #352747;
-  --line: #4a365f;
-  --muted: #cab9db;
-  --active: #53417e;
-}
 div:has(> .site-rail) {
   display: grid;
   grid-template-columns: var(--rail-width) minmax(0, 1fr);
@@ -532,57 +475,57 @@ div:has(> .site-rail) {
   border-radius: var(--r-lg);
 }
 .rail-profiles {
-  background: color-mix(in srgb, var(--rail), black 20%);
+  background: var(--rail-well);
   border: 1px solid var(--line);
   padding: 4px;
   gap: 2px;
   border-radius: var(--r-pill);
   color: var(--text);
 }
-.rail-profiles a { flex: 1; justify-content: center; gap: 6px; min-height: 2.25rem; border-radius: var(--r-xl); font-weight: 600; }
+.rail-profiles a { flex: 1; justify-content: center; gap: 6px; min-height: var(--control-h); border-radius: var(--r-xl); font-weight: 600; }
 .rail-profiles svg { width: 1rem; }
 .rail-profiles a[aria-current] { background: var(--curve); color: var(--rail); }
 .rail-links { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
-.rail-pages a, .rail-toggle { min-height: 2.4375rem; padding: 0 12px; }
+/* The links scroll, which clips an outset ring at the sides; draw it inside. */
+.rail-links :focus-visible { outline-offset: -2px; }
+.rail-pages a, .rail-toggle { min-height: var(--control-h); padding: 0 12px; }
 .rail-pages a { margin-block: 4px; font-weight: 600; }
 .rail-toggle { flex-shrink: 0; margin-top: auto; cursor: pointer; }
 .rail-toggle svg { width: 1.125rem; }
 .rail-pages a:hover, .rail-toggle:hover, .rail-profiles a:not([aria-current]):hover { background: var(--raised); }
 .rail-pages a[aria-current] { background: var(--active); font-weight: 600; color: var(--text); }
+/* A page known to have nothing to show yet (Scaling without a dataset). */
+.app-view-hint { margin-left: auto; color: var(--muted); font-size: var(--type-2xs); font-weight: 400; }
+.app-tabbar .app-view-hint, .site-rail[data-collapsed="true"] .app-view-hint { display: none; }
 .site-rail .bug-find { margin: 0; border: 0; padding: 0; }
 .site-rail :is(.bug-find-wide,.app-search,.app-search input) { min-width: 0; width: 100%; }
 .site-rail .app-search input, .site-rail .app-search-button {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-lg);
-  min-height: 2.4375rem;
+  min-height: var(--control-h);
   width: 100%;
 }
+/* Without a page search (while a page loads, or on Tournaments) the rail
+   button wears the search field's look, so the rail does not change shape. */
+.site-rail .app-search-button { justify-content: flex-start; padding-inline: 8px 12px; font-size: var(--type-xs); font-weight: 400; }
 @media (min-width: 64em) {
   .site-rail .champion-find-control { width: 100%; }
   .site-rail[data-collapsed="true"] .bug-find:focus-within { width: 15rem; }
 }
 .site-rail .champion-search-results { left: 0; right: auto; border-radius: var(--r-lg); }
-.site-rail ~ .app-main .ranking-board > [data-slot="panel-header"] {
-  border-radius: var(--r-lg);
-  padding: 12px 16px;
-  background: var(--raised);
+/* The startup shell's stand-in for the search field (StartupShell.tsx). */
+.site-rail .startup-find { display: block; width: 100%; min-height: var(--control-h); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+/* Phones put search in the app bar. Tablets keep a search row as tall as the
+   rail's narrow search button, so the links below do not move on mount. */
+@media (max-width: 63.9375em) {
+  .site-rail .startup-find { min-height: var(--touch-target); }
 }
-.site-rail ~ .app-main :is(.style-discovery-filters, #board-filters) button[aria-pressed] {
-  border-radius: var(--r-md);
-  font-size: var(--type-xs);
-  font-weight: 600;
-  font-stretch: normal;
-  letter-spacing: normal;
-  text-transform: none;
-}
-.site-rail ~ .app-main :is(.style-discovery-filters, #board-filters) button[aria-pressed="true"] {
-  background: var(--active);
-  color: var(--text);
+@media (max-width: 39.9375em) {
+  .site-rail .startup-find { display: none; }
 }
 .login-header { padding: 12px; }
 .login-header .rail-profiles { max-width: 12.625rem; }
-.site-rail ~ .app-main :is(.md-panel-title, .md-section-head h2, .md-section-head h3, .md-section-head h4) { font-stretch: 108%; font-weight: 700; letter-spacing: -.035em; text-transform: none; }
 @media (min-width: 40em) {
   div:has(> .site-rail[data-collapsed="true"]) { --rail-width: 4.25rem; }
   .site-rail[data-collapsed="true"] .rail-profiles { flex-direction: column; }
@@ -593,10 +536,6 @@ div:has(> .site-rail) {
   .site-rail[data-collapsed="true"] .app-search input::placeholder { color: transparent; }
   .site-rail[data-collapsed="true"] .app-search > svg { left: 16px; }
   .site-rail[data-collapsed="true"] .app-search:focus-within input { padding-left: 40px; }
-  .site-rail ~ .app-main .compare-tray {
-    left: calc(var(--rail-width) + 8px);
-    right: 8px;
-  }
 }
 @media (min-width: 40em) and (max-width: 63.9375em) {
   div:has(> .site-rail) { --rail-width: 10.3125rem; }
@@ -610,13 +549,12 @@ div:has(> .site-rail) {
   .rail-profiles { width: 10.5rem; }
   .rail-links, .rail-toggle { display: none; }
   .app-tabbar .app-view-link { font-stretch: 83%; text-transform: none; font-weight: 600; }
-  .app-tabbar .app-view-link[aria-current="page"] { color: var(--curve); box-shadow: inset 0 3px 0 var(--curve); }
+  .app-tabbar .app-view-link[aria-current] { color: var(--curve); box-shadow: inset 0 3px 0 var(--curve); }
   .site-rail ~ .app-main { padding-bottom: calc(var(--tabbar-h) + 28px); }
 }
 
 .rail-leagues { display: none; }
 @media (min-width: 64em) {
-  .site-rail .board-mobile-search { display: none; }
   .rail-leagues {
     display: grid;
     margin-top: 16px;
@@ -629,7 +567,7 @@ div:has(> .site-rail) {
     display: flex;
     align-items: center;
     gap: 12px;
-    min-height: 2.125rem;
+    min-height: var(--control-h);
     padding: 6px 12px;
     font-size: var(--type-xs);
     font-weight: 600;
@@ -644,32 +582,86 @@ div:has(> .site-rail) {
   .site-rail[data-collapsed=true] .rail-leagues a { justify-content: center; }
 }
 .site-rail ~ .app-main:focus-visible { outline: none; }
-.site-rail ~ .app-main:focus-visible h1:first-of-type { text-decoration: underline var(--curve); text-underline-offset: 5px; }
+.site-rail ~ .app-main:focus-visible .page-title:first-of-type { text-decoration: underline var(--curve); text-underline-offset: 5px; }
 .site-rail ~ .app-main { --page-x: 20px; }
 @media (max-width: 39.9375em) {
   .site-rail ~ .app-main { --page-x: 8px; }
 }
 
-/* A page-level view switch on the title line (Results / Upcoming, player views). */
-.view-switch {
-  display: inline-flex;
-  margin-left: auto;
-  padding: 2px;
-  gap: 2px;
-  border-radius: var(--r-md);
-  background: var(--raised);
-}
-.view-switch > a { height: 2rem; padding-inline: 12px; }
-.app-mode-header:has(> .view-switch) { align-items: center; }
+/* A page-level switch on the title line (Results / Upcoming, player views). */
+.app-mode-header:has(> .segmented) { align-items: center; }
+.app-mode-header > .segmented { margin-left: auto; }
 @media (max-width: 39.9375em) {
-  /* Three labels do not fit beside the title on a phone; they take the full line below it. */
-  .app-mode-header > .view-switch:has(> a:nth-child(3)) { flex: 1 0 100%; margin-left: 0; }
-  .view-switch:has(> a:nth-child(3)) > a { flex: 1; padding-inline: 4px; justify-content: center; font-size: var(--type-xs); }
+  /* On phones every page-level switch takes the full line below the title,
+     whether it has two options (Results / Upcoming) or more (player views). */
+  .app-mode-header > .segmented { flex: 1 0 100%; margin-left: 0; }
 }
+
+/* The shared footer at the end of every page. */
+.app-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 28px var(--page-x) 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: var(--type-xs);
+  line-height: 1.55;
+}
+.app-footer a {
+  display: inline-flex;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  align-items: center;
+  text-underline-offset: 2px;
+}
+.app-footer a:hover { color: var(--text); text-decoration: underline; }
+.app-footer-note { flex-basis: 100%; }
 
 /* Large browser fonts on a phone: narrow the tab labels further, and never let
    one push past the screen edge. */
-@media (max-width: 22.5em) {
+@media (max-width: 23.9375em) {
   .app-tabbar .app-view-link { font-stretch: 72%; }
   .app-tabbar .app-view-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* Rows that scroll sideways on phones (segmented switches, scope plates,
+   Players role chips) fade at the edge that has more content, so the reader
+   can see the row continues. A scroll-driven animation moves the fade: none
+   at rest when the row fits, the end edge at the start, both in the middle,
+   the start edge at the end. Browsers without scroll timelines keep no fade. */
+@property --edge-start { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --edge-end { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes edge-scroll {
+  0% { --edge-start: 0px; --edge-end: 2rem; }
+  8% { --edge-start: 2rem; }
+  92% { --edge-end: 2rem; }
+  100% { --edge-start: 2rem; --edge-end: 0px; }
+}
+@supports (animation-timeline: scroll()) {
+  @media (max-width: 39.9375em) {
+    .segmented:not([data-wrap]), .scope, .player-roles {
+      mask-image: linear-gradient(to right, transparent, black var(--edge-start), black calc(100% - var(--edge-end)), transparent);
+      /* Driven by scrolling, not time, so it stays on under reduced motion. */
+      animation: edge-scroll linear both !important;
+      animation-timeline: scroll(self inline) !important;
+    }
+  }
+}
+
+/* Large browser text: rail icons follow the text size, and the rail's links
+   scroll above the collapse button with a shade at the edge that hides more. */
+.rail-pages svg, .app-tabbar svg { width: 1.125rem; height: 1.125rem; }
+.rail-profiles svg, .app-search > svg, .rail-toggle svg { width: 1rem; height: 1rem; }
+.rail-toggle svg { width: 1.125rem; height: 1.125rem; }
+.rail-leagues :is(img, svg) { width: 1.1875rem; height: 1.1875rem; }
+.rail-links {
+  flex: 0 1 auto;
+  scrollbar-color: var(--line) transparent;
+  background:
+    linear-gradient(var(--rail) 30%, transparent) top / 100% 2rem no-repeat local,
+    linear-gradient(transparent, var(--rail) 70%) bottom / 100% 2rem no-repeat local,
+    linear-gradient(var(--line), transparent) top / 100% 0.75rem no-repeat scroll,
+    linear-gradient(transparent, var(--line)) bottom / 100% 0.75rem no-repeat scroll;
 }

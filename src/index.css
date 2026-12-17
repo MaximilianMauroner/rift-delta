@@ -6,6 +6,9 @@
 @import './styles/shell.css';
 @import './styles/matchday.css';
 @import './styles/rankings.css';
+/* Loaded here, not from text-toggle.tsx, so Node tests that render those
+   controls do not import CSS. */
+@import './components/ui/text-toggle.css';
 
 @custom-variant dark (&:is(.dark *));
 @custom-variant data-open {
@@ -61,13 +64,31 @@
     --radius-*: initial;
     --radius-xs: var(--r-xs);
     --radius-sm: var(--r-sm);
-    --radius-md: var(--radius);
+    --radius-md: var(--r-md);
     --radius-lg: var(--r-lg);
     --radius-xl: var(--r-xl);
     --radius-pill: var(--r-pill);
 
+    /* Control heights (src/styles/base.css): h-control, min-h-control,
+       size-control, h-control-sm, size-control-sm, h-touch, min-h-touch. */
+    --height-control: var(--control-h);
+    --height-control-sm: var(--control-h-sm);
+    --height-touch: var(--touch-target);
+    --size-control: var(--control-h);
+    --size-control-sm: var(--control-h-sm);
+
     --shadow-*: initial;
     --shadow-overlay: var(--overlay-shadow);
+
+    /* The breakpoint scale in src/styles/base.css. `pnpm lint` rejects
+       arbitrary min-[…]: / max-[…]: variants and off-scale @media widths. */
+    --breakpoint-*: initial;
+    --breakpoint-xs: 24rem;
+    --breakpoint-sm: 40rem;
+    --breakpoint-md: 48rem;
+    --breakpoint-lg: 64rem;
+    --breakpoint-xl: 80rem;
+    --breakpoint-2xl: 100rem;
 }
 
 @layer base {

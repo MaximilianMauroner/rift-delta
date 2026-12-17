@@ -1,4 +1,6 @@
 import type { Strata } from '../../browser/game-state/strata'
+import { TextSummary } from '../../components/ui/text-toggle'
+import { Segmented } from '../../components/ui/segmented'
 import { useStateFilter } from './StateFilter'
 import { useState } from 'react'
 import { ChevronDown } from 'lucide-react'
@@ -33,10 +35,8 @@ export function ObjectiveValuePanel({ objectives: base, strata }: { objectives: 
       {filter}
       <div className="scale-heading">
         <h2>Win chance after an objective</h2>
-        <div className="scale-options" role="group" aria-label="Fight state">
-          <button type="button" aria-pressed={even} onClick={() => setEven(true)}>Equal numbers alive</button>
-          <button type="button" aria-pressed={!even} onClick={() => setEven(false)}>All takes</button>
-        </div>
+        <Segmented ariaLabel="Fight state" fill="phone" value={even ? 'even' : 'all'} onChange={value => setEven(value === 'even')}
+          options={[{ value: 'even', label: 'Equal numbers alive' }, { value: 'all', label: 'All takes' }]} />
       </div>
       <div className="scale-objective scale-labels">
         <span>Objective</span><span>Change in win chance</span><span>Gain</span><span>95% range</span><span>Takes</span>
@@ -59,7 +59,7 @@ export function ObjectiveValuePanel({ objectives: base, strata }: { objectives: 
       ))}
       <p className="scale-hint">One-minute change, including nearby fights. Equal numbers compares teams with the same number alive before the take.</p>
       <details className="scale-more">
-        <summary>Objectives by minute and fight state</summary>
+        <TextSummary>Objectives by minute and fight state</TextSummary>
         <ObjectiveEvidence objectives={objectives} />
       </details>
     </section>
@@ -72,7 +72,7 @@ function ObjectiveEvidence({ objectives }: { objectives: ObjectiveValue }) {
       <PanelHeader
         titleId="scaling-objectives-title"
         title="Win probability around objectives"
-        actions={<Badge variant="secondary">Observed association</Badge>}
+        actions={<Badge>Observed association</Badge>}
       />
       <PanelBody className="px-0 py-0">
         <Table aria-label="Change in win probability for the taking team, by objective and minute" containerClassName="scaling-objective-table">

@@ -1,18 +1,19 @@
+import { Radar } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { backToOpener, currentQuery, profileScope, readMode, routeHref, subscribeToAddress, writeAddress } from '../../browser/navigation'
+import { backToOpener, currentQuery, profileScope, readMode, routeHref, scopedHref, subscribeToAddress, writeAddress } from '../../browser/navigation'
 import { canonicalProfileQuery, changeProfileQuery, profileSelection } from '../../browser/style/navigation'
 import { useStyleProfiles } from '../../browser/style/useStyleProfiles'
-import { Button } from '../../components/ui/button'
-import { DataState, Segmented, type SegmentedOption } from '../../components/ui'
+import { Button, buttonVariants } from '../../components/ui/button'
+import { DataState } from '../../components/ui/data-state'
+import { Segmented, type SegmentedOption } from '../../components/ui/segmented'
 import { LoadingState } from '../../components/ui/loading'
 import { Panel } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
-import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import {
   buildStyleCohorts, MIN_GAMES, STYLE_SCOPES, playerKey, styleMeasures, stylePeers, stylePopulation,
   type StyleEntity, type StyleProfileArtifact,
 } from '../../domains/style/profile'
-import { AppNavigation, LegalFooter, ModeHeader, PlayerViews, SkipLink } from '../AppShell'
+import { ModeHeader, PlayerViews, RouteFrame } from '../AppShell'
 import { StyleAxisInspector } from './StyleAxisInspector'
 import { StyleMeasuresTable } from './StyleMeasuresTable'
 import { StyleDiscovery } from './StyleDiscovery'
@@ -37,7 +38,7 @@ export function EntityStyle({ id, role, scope }: { id: string; role?: string; sc
     ? { scope, view: 'player', role, pa: `${id}|${role}` }
     : { scope, view: 'team', ta: id }))
   if (state.status === 'loading') return <p role="status">Loading style…</p>
-  if (state.status !== 'ready') return <p>Style data unavailable. <Button onClick={retry}>Retry</Button></p>
+  if (state.status !== 'ready') return <p>Style data unavailable. <Button variant="outline" onClick={retry}>Retry</Button></p>
   return <Profiles artifact={state.data} query={query} onChange={params => {
     const next = new URLSearchParams(query)
     for (const [key, value] of Object.entries(params)) next.set(key, value)
@@ -80,7 +81,7 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
     <div className="style-controls" data-scope={scope}>
       {onChange ? null : <>
       <div className="style-field style-field-view"><span aria-hidden="true">View</span>
-        <Segmented ariaLabel="Profile view" value={view} options={VIEW_OPTIONS} onChange={next => change({ view: next })} /></div>
+        <Segmented fill="phone" ariaLabel="Profile view" value={view} options={VIEW_OPTIONS} onChange={next => change({ view: next })} /></div>
       <label className="style-field"><span>Scope</span><Select data-wrap aria-label="Scope" value={scope} onChange={e => change({ scope: e.target.value })}>
         {STYLE_SCOPES.map(scope => <option key={scope} value={scope}>{scope === 'all' ? 'All recorded years' : scope.slice(7)}</option>)}
       </Select></label>
@@ -161,21 +162,14 @@ export function StyleProfileRoute() {
     return subscribeToAddress(restore)
   }, [])
   const scope = profileScope(query.get('scope'))
-  return <div className="flex min-h-full flex-col">
-    <SkipLink />
-    <AppNavigation mode="profiles" scope={scope} searchRef={comparing ? undefined : searchRef} />
-    <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-      <ModeHeader mode="profiles"><PlayerViews mode="profiles" scope={scope} /></ModeHeader>
-      <RouteErrorBoundary>
+  return <RouteFrame mode="profiles" scope={scope} nav={{ searchRef: comparing ? undefined : searchRef }}
+    header={<ModeHeader mode="profiles"><PlayerViews mode="profiles" scope={scope} /></ModeHeader>}>
         {state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading style profiles" />
-          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles are not published">Style profiles are not available yet. Use Rankings to view the available data.</DataState></Panel></section>
+          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<Radar size={26} aria-hidden="true" />} title="Style profiles are not published" action={<a className={buttonVariants({ variant: 'outline' })} href={scopedHref('players', scope)}>Open Players</a>}>Style profiles compare how each player and team plays: lane leads, farm, damage for gold, kill participation, survival and vision. None are published yet. Players and Scouting have the published player stats.</DataState></Panel></section>
           : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles could not be loaded"
-            action={<Button onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
+            action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
             : comparing
               ? <Profiles artifact={state.data} query={query} />
               : <StyleDiscovery searchRef={searchRef} artifact={state.data} query={query} />}
-      </RouteErrorBoundary>
-      <LegalFooter />
-    </main>
-  </div>
+  </RouteFrame>
 }

@@ -1,11 +1,13 @@
 import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
 import { ChampionAvatar } from './ChampionAvatar'
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { HazeAxis, StatePlate, VerdictPlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
+import { ExplainTerm, ExplainTerms } from '../../components/ui/explain'
+import { TextToggle } from '../../components/ui/text-toggle'
 import { RoleMark } from './ChampionFilters'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
+import { Select } from '../../components/ui/select'
+import { SortHeader, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
 import {
   ROLE_LABELS,
@@ -75,10 +77,27 @@ export function RoleTierTable({
     }
   }
 
-  function renderSortIcon(key: TierSortKey) {
-    if (sortKey !== key) return <ArrowUpDown size={12} aria-hidden="true" />
-    return sortDir === 'desc' ? <ArrowDown size={12} aria-hidden="true" /> : <ArrowUp size={12} aria-hidden="true" />
-  }
+  // Phones drop some columns, so a select offers every sort the headers do.
+  // Blind-pick risk is a More stats column, offered with it (or while it is the sort).
+  const sortChoices: [TierSortKey, 'asc' | 'desc', string][] = [
+    [tierSort, 'desc', 'Tier · best first'],
+    [tierSort, 'asc', 'Tier · worst first'],
+    ['winRate', 'desc', 'Win rate · highest first'],
+    ['winRate', 'asc', 'Win rate · lowest first'],
+    ['games', 'desc', 'Games · most first'],
+    ['games', 'asc', 'Games · fewest first'],
+    ['pickShare', 'desc', 'Pick share · highest first'],
+    ['pickShare', 'asc', 'Pick share · lowest first'],
+    ['banRate', 'desc', 'Ban rate · highest first'],
+    ['banRate', 'asc', 'Ban rate · lowest first'],
+    ...(expanded || sortKey === 'blindRisk' ? [
+      ['blindRisk', 'asc', 'Blind-pick risk · lowest first'],
+      ['blindRisk', 'desc', 'Blind-pick risk · highest first'],
+    ] as [TierSortKey, 'asc' | 'desc', string][] : []),
+    ['name', 'asc', 'Champion · A–Z'],
+    ['name', 'desc', 'Champion · Z–A'],
+  ]
+  const sorting = { sortKey, descending: sortDir === 'desc', onSort: toggleSort }
 
   const sortLabel = sortKey === 'games'
     ? 'Sorted by games played'
@@ -105,16 +124,34 @@ export function RoleTierTable({
             />
             <span className="ch-num">Include &lt;{minRoleGames} games</span>
           </label>
-          <button type="button" className="ch-guide-toggle" aria-expanded={showGuide} onClick={() => setShowGuide(!showGuide)}>
-            Tier guide
-          </button>
+          <TextToggle help expanded={showGuide} aria-controls="ch-guide" onClick={() => setShowGuide(!showGuide)}>
+            How to read this
+          </TextToggle>
+          <label className="ch-sort-pick">
+            Sort by
+            <Select aria-label="Sort by" value={`${sortKey}:${sortDir}`} onChange={event => {
+              const [key, dir] = event.target.value.split(':') as [TierSortKey, 'asc' | 'desc']
+              setSortKey(key)
+              setSortDir(dir)
+            }}>
+              {sortChoices.map(([key, dir, text]) => <option key={`${key}:${dir}`} value={`${key}:${dir}`}>{text}</option>)}
+            </Select>
+          </label>
           <span className="ch-sort-note ch-num" aria-live="polite">{sortLabel}</span>
           <Button variant="tab" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>More stats</Button>
         </div>
 
         {showGuide && (
-          <div className="ch-guide">
-            <p>We assign tiers within {all ? 'each role' : roleLabel} for the selected region and period by {adjusted ? 'win chance against the same opponents at the same experience levels.' : 'the low end of their observed 95% win-rate range.'} Fewer than {minRoleGames} games means no tier.</p>
+          <div className="ch-guide" id="ch-guide">
+            <ExplainTerms>
+              {adjusted
+                ? <ExplainTerm term="Adj. win">Win chance against the same opponents at the same experience levels, so a champion played mostly into easy matchups is not flattered.</ExplainTerm>
+                : <ExplainTerm term="Low end">The bottom of the 95% range below. Order and tiers use it, so a champion needs both a high win rate and enough games to rank high.</ExplainTerm>}
+              <ExplainTerm term="Win rate">Share of games won in this role.</ExplainTerm>
+              <ExplainTerm term="95% range">The dot is the win rate; the bar is where the true win rate most likely sits. A wide bar means few games, so less certainty. The thin line marks 50%. The scale is zoomed to {Math.round(RATE_AXIS.min * 100)}–{Math.round(RATE_AXIS.max * 100)}%, so an arrow at a bar's end means its range runs past the edge.</ExplainTerm>
+              <ExplainTerm term="Pick, Ban">How often it was picked in this role, and how often it was banned.</ExplainTerm>
+            </ExplainTerms>
+            <p className="mt-3">We assign tiers within {all ? 'each role' : roleLabel} for the selected region and period by {adjusted ? 'win chance against the same opponents at the same experience levels.' : 'the low end of their observed 95% win-rate range.'} Fewer than {minRoleGames} games means no tier.</p>
             {index.meta.scope.platform === 'ALL' && <p>{index.meta.methods.winRate} Choose a region for matchup and damage data.</p>}
             <div>
               {TIER_BANDS.map(({ tier, through }, i) => (
@@ -132,68 +169,29 @@ export function RoleTierTable({
           <TableHeader>
             <TableRow>
               <TableHead className="w-10 text-right">#</TableHead>
-              <TableHead className="ch-col-champ">
-                <button type="button" className="ch-sort-btn" data-active={sortKey === 'name'} onClick={() => toggleSort('name')}>
-                  Champion {renderSortIcon('name')}
-                </button>
-              </TableHead>
+              <SortHeader label="Champion" columnKey="name" className="ch-col-champ" {...sorting} />
               {all && <TableHead className="ch-col-role">Role</TableHead>}
-              <TableHead className="ch-col-tier" aria-sort={sortKey === tierSort ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
-                <button type="button" className="ch-sort-btn" data-active={sortKey === tierSort} onClick={() => toggleSort(tierSort)}>
-                  Tier {renderSortIcon(tierSort)}
-                </button>
-              </TableHead>
-              <TableHead className="text-right ch-extra" aria-sort={sortKey === 'blindRisk' ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
-                <Tooltip>
-                  <TooltipTrigger render={
-                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'blindRisk'} onClick={() => toggleSort('blindRisk')}>
-                      Blind-pick risk {renderSortIcon('blindRisk')}
-                    </button>
-                  } />
-                  <TooltipContent>Lower means steadier matchups</TooltipContent>
-                </Tooltip>
-              </TableHead>
-              <TableHead className="text-right ch-win">
-                <Tooltip>
-                  <TooltipTrigger render={
-                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'winRate'} onClick={() => toggleSort('winRate')}>
-                      <span>Win<span className="ch-rate-label"> rate</span></span> {renderSortIcon('winRate')}
-                    </button>
-                  } />
-                  <TooltipContent>Win rate in this role</TooltipContent>
-                </Tooltip>
-              </TableHead>
+              {/* The lead column carries aria-sort for this key; tiers follow it, so one sorted column is announced. */}
+              <SortHeader label="Tier" columnKey={tierSort} className="ch-col-tier" align="center" reportsSort={false} {...sorting} />
+              {/* The ranked value leads the row, so the order reads from the numbers. */}
+              <SortHeader
+                label={adjusted ? 'Adj. win' : 'Low end'}
+                columnKey={tierSort}
+                className="ch-lead"
+                align="right"
+                tooltip={adjusted ? 'Win chance against the same opponents and experience mix. Tiers follow it.' : 'Low end of the 95% win-rate range. Tiers follow it.'}
+                {...sorting}
+              />
+              <SortHeader label="Blind-pick risk" columnKey="blindRisk" className="ch-extra" align="right" tooltip="Lower means steadier matchups" {...sorting} />
+              <SortHeader label={<>Win<span className="ch-rate-label"> rate</span></>} columnKey="winRate" className="ch-win" align="right" tooltip="Win rate in this role" {...sorting} />
               <TableHead className="ch-col-bar">
                 95% win-rate range
                 <HazeAxis ticks={[0.4, 0.5, 0.6]} min={RATE_AXIS.min} max={RATE_AXIS.max} format={tick => `${Math.round(tick * 100)}%`} />
               </TableHead>
-              <TableHead className="ch-bounds">95% CI</TableHead>
-              <TableHead className="text-right ch-extra">Lower 95%</TableHead>
-              <TableHead className="text-right ch-games">
-                <Tooltip>
-                  <TooltipTrigger render={
-                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'games'} onClick={() => toggleSort('games')}>
-                      Games {renderSortIcon('games')}
-                    </button>
-                  } />
-                  <TooltipContent>Games in this role</TooltipContent>
-                </Tooltip>
-              </TableHead>
-              <TableHead className="text-right ch-picks">
-                <Tooltip>
-                  <TooltipTrigger render={
-                    <button type="button" className="ch-sort-btn" data-active={sortKey === 'pickShare'} onClick={() => toggleSort('pickShare')}>
-                      Pick {renderSortIcon('pickShare')}
-                    </button>
-                  } />
-                  <TooltipContent>Share of role picks</TooltipContent>
-                </Tooltip>
-              </TableHead>
-              <TableHead className="text-right ch-bans">
-                <button type="button" className="ch-sort-btn" data-active={sortKey === 'banRate'} onClick={() => toggleSort('banRate')}>
-                  Ban {renderSortIcon('banRate')}
-                </button>
-              </TableHead>
+              <TableHead className="text-right ch-bounds">95% range</TableHead>
+              <SortHeader label="Games" columnKey="games" className="ch-games" align="right" tooltip="Games in this role" {...sorting} />
+              <SortHeader label="Pick" columnKey="pickShare" className="ch-picks" align="right" tooltip="Share of role picks" {...sorting} />
+              <SortHeader label="Ban" columnKey="banRate" className="ch-bans" align="right" {...sorting} />
               <TableHead className="ch-mix">
                 <Tooltip>
                   <TooltipTrigger render={<span>Damage mix</span>} />
@@ -211,7 +209,7 @@ export function RoleTierTable({
                     title={search.trim() ? `No ${all ? '' : roleLabel + ' '}champion matches “${search}”` : `No ${all ? '' : roleLabel + ' '}champion has ${minRoleGames} games yet`}
                     actions={
                       <>
-                        {search.trim() ? <Button type="button" onClick={clearSearch}>Clear the search</Button> : null}
+                        {search.trim() ? <Button type="button" variant="outline" onClick={clearSearch}>Clear the search</Button> : null}
                         {!showLowSample && lowSampleCount > 0 ? <Button type="button" variant="outline" onClick={() => setShowLowSample(true)}>Include {lowSampleCount} low-sample picks</Button> : null}
                       </>
                     }
@@ -246,18 +244,19 @@ export function RoleTierTable({
                   {all && <TableCell className="ch-col-role">
                     <span><RoleMark role={row.role} />{ROLE_LABELS[row.role]}</span>
                   </TableCell>}
-                  <TableCell className="ch-col-tier"><TierMark tier={tiers.get(row.role)?.get(row.championId)} />{adjusted && <small className="ch-subline">{formatPct(row.adjustedWinRate ?? null)} adj.</small>}</TableCell>
+                  <TableCell className="ch-col-tier"><TierMark tier={tiers.get(row.role)?.get(row.championId)} /></TableCell>
+                  <TableCell className="ch-num-cell ch-lead" data-label={adjusted ? 'Adj. win' : 'Low end'}>
+                    <span className="ch-lead-value">{adjusted ? formatPct(row.adjustedWinRate ?? null) : row.wilson95 ? formatPct(row.wilson95[0]) : '—'}</span>
+                    <span className="ch-subline ch-lead-win">{formatPct(row.winRate)} win</span>
+                  </TableCell>
                   <TableCell className="ch-num-cell ch-extra ch-risk" data-label="Blind-pick risk">
                     <BlindPickCell row={row} laneSpread={index.roles.find(r => r.role === row.role)?.laneSpread ?? null} />
                   </TableCell>
-                  <TableCell className="ch-wr-big ch-num-cell">{formatPct(row.winRate)}</TableCell>
+                  <TableCell className="ch-wr ch-num-cell" data-label="Win rate">{formatPct(row.winRate)}</TableCell>
                   <TableCell className="ch-col-bar">
                     <WhiskerTrack winRate={row.winRate} wilson95={row.wilson95} insufficient={!row.supported} plain={!expanded || !row.versusHalf?.verdict} />
                   </TableCell>
-                  <TableCell className="ch-num text-muted ch-bounds" data-label="95% CI">{formatInterval(row.wilson95)}</TableCell>
-                  <TableCell className="ch-num-cell text-muted ch-extra" data-label="Lower 95%">
-                    {row.wilson95 ? formatPct(row.wilson95[0]) : '—'}
-                  </TableCell>
+                  <TableCell className="ch-num ch-num-cell text-muted ch-bounds" data-label="95% range">{formatInterval(row.wilson95)}</TableCell>
                   <TableCell className="ch-num-cell font-semibold text-text ch-games" data-label="Games">
                     {formatInt(row.distinctGames)}
                     {row.designEffect >= 1.05 ? (

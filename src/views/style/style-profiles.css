@@ -27,8 +27,6 @@
 }
 .style-scope { grid-column: 1 / -1; font-size: var(--type-xs); line-height: 1.5; }
 .style-scope-summary { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 12px; }
-.style-count-context { color: var(--muted); font-size: var(--type-xs); line-height: 1.5; }
-.style-source-context { max-width: 78ch; }
 .style-field { display: grid; gap: 4px; color: var(--muted); font-size: var(--type-xs); min-width: 0; }
 .style-field > span:has(select) { width: 100%; }
 .style-field select { width: 100%; max-width: 100%; text-overflow: ellipsis; }
@@ -146,25 +144,21 @@
 .style-duration-row > :last-child { font-family: var(--sans); }
 .style-duration-bar { height: 10px; background: var(--down-wash); overflow: hidden; }
 .style-duration-bar > span { display: block; height: 100%; background: var(--up); }
-.style-notes { display: grid; gap: 4px; padding-left: 20px; list-style: disc; }
-.style-provenance { padding: 16px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--type-xs); overflow-wrap: anywhere; }
-.style-provenance summary { cursor: pointer; }
-.style-provenance p { padding-top: 8px; }
-@media (min-width: 62.5em) { .style-stage { grid-template-columns: minmax(0, 1.75fr) minmax(21.25rem, 1fr); } }
-@media (max-width: 62.4375em) {
+@media (min-width: 64em) { .style-stage { grid-template-columns: minmax(0, 1.75fr) minmax(21.25rem, 1fr); } }
+@media (max-width: 63.9375em) {
   .style-controls { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .style-controls > .style-field { grid-column: span 2; }
   .style-controls > .style-field-grow { grid-column: span 3; }
 }
-@media (min-width: 40.0625em) {
+@media (min-width: 40em) {
   .style-axis-full { align-items: center; max-width: 100%; width: max-content; }
   .style-radar:not(.style-radar-unavailable) .style-align-end .style-axis-full { flex-direction: row-reverse; }
   .style-axis-icon { margin-top: 0; }
   .style-radar { margin-block: calc(var(--radar-size) * -0.06) calc(var(--radar-size) * -0.08); }
   .style-radar-unavailable { margin-block: 0; }
 }
-@media (min-width: 47.5em) { .style-phase-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .style-phase-wide { grid-column: 1 / -1; } }
-@media (max-width: 40em) {
+@media (min-width: 48em) { .style-phase-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .style-phase-wide { grid-column: 1 / -1; } }
+@media (max-width: 39.9375em) {
   .style-controls { grid-template-columns: minmax(7.75rem, 1.2fr) minmax(4.25rem, 0.7fr) minmax(6.25rem, 1fr); gap: 8px; padding-block: 8px; }
   .style-controls > .style-field { grid-column: span 1; }
   .style-controls > .style-field-grow { grid-column: 1 / -1; }
@@ -231,7 +225,7 @@
   .style-duration-row > :last-child { grid-column: 1 / -1; }
 }
 /* The three controls share the row at 320px instead of holding their wider minimums. */
-@media (max-width: 22.5em) {
+@media (max-width: 23.9375em) {
   .style-controls:not([data-scope="all"]) { grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.7fr) minmax(0, 1fr); }
 }
 
@@ -255,7 +249,7 @@
 .style-pair strong { font-size: var(--type-base); }
 .style-pair small { display: block; color: var(--muted); font-size: var(--type-xs); }
 .style-pair span:nth-child(5) { color: var(--curve); }
-@media (max-width: 61.25em) {
+@media (max-width: 63.9375em) {
   .style-pair { grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px; }
   .style-pair svg { grid-area: 1 / 2; justify-self: end; }
   .style-pair span:first-child { font-size: var(--type-xs); }
@@ -273,8 +267,8 @@
 .style-scale::after { content: ''; position: absolute; top: -4px; bottom: -4px; left: 50%; width: 1px; background: var(--text); }
 .style-scale i { display: block; height: 100%; background: var(--style-a); border-radius: inherit; }
 .style-meter > div:last-child i { background: var(--style-b); }
-@media (max-width: 42.5em) {
-  .style-meter { padding: 0.75rem; font-size: var(--type-xs); }
+@media (max-width: 39.9375em) {
+  .style-meter { padding: 12px; font-size: var(--type-xs); }
   .style-meter > div { grid-template-columns: minmax(3.125rem,22%) 1fr 4.0625rem; gap: 6px; }
   .style-meter div small { display: none; }
 }

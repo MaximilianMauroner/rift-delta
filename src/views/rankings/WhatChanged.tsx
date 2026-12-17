@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
 import { Badge } from '../../components/ui/badge'
 import { formatSigned } from '../../shared/display'
 import { matchEventLabel } from '../../domains/rankings/read'
@@ -42,16 +43,16 @@ export function WhatChanged({
   if (!riser && !faller && !upset) return null
   return (
     <details className="board-disclosure">
-      <summary>
+      <SectionSummary>
         <span className="text-base font-semibold">What changed</span>
         <span className="text-xs text-muted">{period}</span>
-      </summary>
+      </SectionSummary>
       <ul className="grid gap-px bg-line">
         {riser ? <MovementRow movement={riser} /> : null}
         {faller ? <MovementRow movement={faller} /> : null}
         {upset ? (
           <li className="flex min-w-0 items-center gap-3 bg-surface px-4 py-3 text-sm">
-            <Badge variant="secondary" className="shrink-0">Upset</Badge>
+            <Badge className="shrink-0">Upset</Badge>
             <span className="min-w-0 text-muted">
               <b className="font-semibold text-text">{upset.winner}</b> beat {upset.loser} with a {Math.round(upset.chance * 100)}% chance
               {upset.event ? <span className="block truncate text-xs text-muted">{matchEventLabel(upset.event)}</span> : null}

@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { TextSummary } from '../../components/ui/text-toggle'
+import { Segmented } from '../../components/ui/segmented'
 import { z } from 'zod'
 import { bands, type Band } from '../../browser/game-state/strata'
 import { useResource } from '../../browser/useResource'
@@ -34,16 +36,15 @@ export function ObservedScaling({ scaling, role }: { scaling: ChampionScaling; r
   const points = matches.filter(row => row.championId + row.role === active).sort((a, b) => a.minute - b.minute)
   if (!bands.some(key => data[key].some(row => row.region === scaling.platform && row.patch === scaling.patch))) return null
   return <details className="scale-more">
-    <summary>Observed win rates by team gold lead</summary>
+    <TextSummary>Observed win rates by team gold lead</TextSummary>
     <p>Descriptive · Even is within {count(data.goldBoundary)} gold. Games must reach the minute shown. State distributions can differ between champions.</p>
     <div className="scale-heading">
       <Select aria-label="Observed champion" value={active ?? ''} onChange={event => setSelected(event.target.value)}>
         {active && !ids.includes(active) && <option value={active}>{picks.get(active)} · No games</option>}
         {ids.map(id => <option key={id} value={id}>{picks.get(id)}</option>)}
       </Select>
-      <div role="group" aria-label="Observed gold lead" className="scale-options">
-        {bands.map(key => <button key={key} aria-pressed={band === key} onClick={() => setBand(key)}>{key[0].toUpperCase() + key.slice(1)}</button>)}
-      </div>
+      <Segmented ariaLabel="Observed gold lead" fill="phone" value={band} onChange={setBand}
+        options={bands.map(key => ({ value: key, label: key[0].toUpperCase() + key.slice(1) }))} />
     </div>
     {points.length ? <table className="w-full text-left text-sm">
       <caption>{picks.get(active)} · {band}</caption>

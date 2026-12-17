@@ -2,9 +2,11 @@ import { activeHistory, coachMatches } from '../pool/storage'
 import { useCallback, useMemo, useState } from 'react'
 import { useResource } from '../../browser/useResource'
 import { Select } from '../../components/ui/select'
+import { TextButton } from '../../components/ui/text-toggle'
 import { championCatalogEntry, type PublishedChampionsIndex } from '../../domains/champions/published'
 import { formatInt, formatPct } from './format'
 import type { Selection, useSetup } from './setup'
+import { resolveSetupAsset, type SetupAssetKind } from '../../browser/branding/coachIcons'
 import {
   buildRequest, readRecommendations, emptyContext, evaluateBuilds, evidenceLabel, localAlternative, localThreat, setupChoices, slotLabels, slots, threats,
   type Context, type Recommendation, type Slot,
@@ -50,16 +52,17 @@ function ContextBar({ context, change, index, championId }: {
         {threats.map(threat => <option key={threat}>{threat}</option>)}
       </Select>
     </label>
-    <button type="button" onClick={() => change(emptyContext)}>Reset context</button>
+    <TextButton onClick={() => change(emptyContext)}>Reset context</TextButton>
   </div>
 }
 
+/** Evidence for a model pick. Descriptive picks carry no tag: the table says once what an untagged pick means. */
 function Evidence({ pick }: { pick: Recommendation }) {
   const confidence = evidenceLabel(pick)
   const interval = pick.interval90Pp ?? pick.interval95Pp
   return <>
-    <span className="build-confidence" data-level={confidence}>{confidence}</span>
     {confidence !== 'Descriptive' && <>
+      <span className="build-confidence" data-level={confidence}>{confidence}</span>
       <small>Adjusted ΔWR {pick.adjustedPp! > 0 && '+'}{pick.adjustedPp} pp · {pick.interval90Pp ? '90% credible interval' : '95% interval'} {interval?.join(' to ')} pp</small>
       <small>{pick.effectiveGames == null ? 'Effective sample unavailable' : formatInt(Math.round(pick.effectiveGames)) + ' effective games'}</small>
       {confidence === 'Transferred' && <small>Estimated from similar champions · {pick.analogs?.slice(0, 3).join(', ')}</small>}
@@ -67,6 +70,29 @@ function Evidence({ pick }: { pick: Recommendation }) {
     </>}
     {pick.reason && <small>{pick.reason}</small>}
   </>
+}
+
+const KIND: Record<Slot, SetupAssetKind> = {
+  runes: 'rune', shards: 'shard', spells: 'spell', starters: 'item', boots: 'item', core1: 'item', core2: 'item', core3: 'item', builds: 'item',
+}
+
+/**
+ * A choice as icons rather than an "A + B + C" line. A rune page names its
+ * keystone, stat shards show icons only, other choices keep their name. The
+ * full name stays for screen readers and on hover, and it replaces the icons
+ * when any image is missing.
+ */
+function ChoiceName({ slot, name, patch }: { slot: Slot; name: string; patch: string }) {
+  const [failed, setFailed] = useState(false)
+  const assets = name.split(slot === 'builds' ? ' → ' : ' + ').map(part => resolveSetupAsset(KIND[slot], part, patch))
+  if (failed || !assets.every(asset => asset.iconUrl)) return <span className="build-choice-name">{name}</span>
+  const label = slot === 'runes' ? assets[0].name : slot === 'shards' ? null : name
+  return <span className="build-choice" title={name}>
+    <span className="build-choice-icons" data-kind={KIND[slot]} aria-hidden="true">
+      {assets.map((asset, i) => <img key={i} src={asset.iconUrl} alt="" title={asset.name} loading="lazy" decoding="async" onError={() => setFailed(true)} />)}
+    </span>
+    {label ? <span className="build-choice-name">{label}{label !== name && <span className="sr-only"> ({name})</span>}</span> : <span className="sr-only">{name}</span>}
+  </span>
 }
 
 export function BuildPlanner({ selection, result, index }: {
@@ -89,6 +115,43 @@ export function BuildPlanner({ selection, result, index }: {
   const threat = localThreat(context, index, selection.role)
   const loading = state.status === 'loading' || result === undefined
   const available = !!setup || remote.length > 0 || retained.length > 0 || defaults.length > 0
+  const rows = available ? slots.map(slot => {
+    const options = published?.options[slot] ?? []
+    const common = options[0]
+    const model = remote.find(row => row.slot === slot)
+    const publishedPick = published?.picks.find(row => row.slot === slot)
+    const base = publishedPick ?? defaults.find(row => row.slot === slot) ?? retained.find(row => row.slot === slot)
+    const names = options.map(option => option.name)
+    const popular = common?.name ?? model?.mostPlayed ?? base?.mostPlayed
+    const local = !model && !base && localAlternative(slot, names, threat)
+    const pick = model ?? base ?? (local || undefined)
+    const chosen = pins[slot] ?? pick?.option ?? popular
+    const changed = !pins[slot] && chosen && chosen !== (base?.option ?? popular) && body !== neutral
+    const choices = [...new Set([chosen, popular, pick?.option, ...names].filter((value): value is string => !!value))]
+    const evidence = pick && chosen === pick.option
+    // The note under the table explains untagged (descriptive) picks once.
+    const descriptive = evidence ? evidenceLabel(pick) === 'Descriptive' : !!pins[slot] || !!common
+    const share = common && setup && <>{formatInt(common.games)} games · {formatPct(common.games / setup.data.eligibleGames)}</>
+    return { descriptive, node: <div key={slot} data-changed={Boolean(changed)}>
+      <div><b>{slotLabels[slot]}</b>
+        {choices.length > 0 && <Select aria-label={'Pin ' + slotLabels[slot]} value={pins[slot] ?? ''}
+          onChange={event => setPins({ ...pins, [slot]: event.target.value || undefined })}>
+          <option value="">Auto</option>
+          {choices.map(name => <option key={name}>{name}</option>)}
+        </Select>}
+      </div>
+      <div aria-live="polite">
+        {changed && <strong>Changed · {pick?.reason ? '' : 'Updated for this draft'}</strong>}
+        {pins[slot] && <strong>Pinned · </strong>}
+        {chosen ? <ChoiceName key={chosen} slot={slot} name={chosen} patch={selection.patch} /> : '—'}
+        {evidence && <Evidence pick={pick} />}
+        {/* One column: the most played choice is named again only where the pick differs from it. */}
+        {chosen === popular ? share && <small>Most played · {share}</small>
+          : popular && <small>Most played: {popular}{share && <> · {share}</>}</small>}
+      </div>
+    </div> }
+  }) : []
+  const descriptive = rows.some(row => row.descriptive)
   return <>
     <h2>Builds and runes</h2>
     <ContextBar context={context} change={setContext} index={index} championId={selection.championId} />
@@ -96,40 +159,10 @@ export function BuildPlanner({ selection, result, index }: {
       <p className="setup-context" role="status">{remote.length ? 'Estimates and descriptive choices for this selection.' : loading ? 'Checking for model estimates…' :
         'Using published choices. Local suggestions use enemy damage and the selected threat.'} Pin a choice to keep it when the draft changes.</p>
       <div className="build-comparison">
-        <div><b>Choice</b><b>Most Played</b><b>Model Best</b></div>
-        {slots.map(slot => {
-          const options = published?.options[slot] ?? []
-          const common = options[0]
-          const model = remote.find(row => row.slot === slot)
-          const publishedPick = published?.picks.find(row => row.slot === slot)
-          const base = publishedPick ?? defaults.find(row => row.slot === slot) ?? retained.find(row => row.slot === slot)
-          const names = options.map(option => option.name)
-          const popular = common?.name ?? model?.mostPlayed ?? base?.mostPlayed
-          const local = !model && !base && localAlternative(slot, names, threat)
-          const pick = model ?? base ?? (local || undefined)
-          const chosen = pins[slot] ?? pick?.option ?? popular
-          const changed = !pins[slot] && chosen && chosen !== (base?.option ?? popular) && body !== neutral
-          const choices = [...new Set([chosen, popular, pick?.option, ...names].filter((value): value is string => !!value))]
-          return <div key={slot} data-changed={Boolean(changed)}>
-            <div><b>{slotLabels[slot]}</b>
-              {choices.length > 0 && <Select aria-label={'Pin ' + slotLabels[slot]} value={pins[slot] ?? ''}
-                onChange={event => setPins({ ...pins, [slot]: event.target.value || undefined })}>
-                <option value="">Auto</option>
-                {choices.map(name => <option key={name}>{name}</option>)}
-              </Select>}
-            </div>
-            <div>{popular ?? '—'}{common && setup && <small>{formatInt(common.games)} games · {formatPct(common.games / setup.data.eligibleGames)}</small>}</div>
-            <div aria-live="polite">
-              {changed && <strong>Changed · {pick?.reason ? '' : 'Updated for this draft'}</strong>}
-              {pins[slot] && <strong>Pinned · </strong>}{chosen ?? '—'}
-              {pick && chosen === pick.option ? <Evidence pick={pick} /> : !pins[slot] && common && <>
-                <span className="build-confidence">Descriptive</span><small>Most played fallback</small>
-              </>}
-            </div>
-          </div>
-        })}
+        <div><b>Choice</b><b>Pick</b></div>
+        {rows.map(row => row.node)}
       </div>
-      <p className="setup-context">Adjusted differences compare with Most Played. Completed paths alone are descriptive. A dash means no estimate.</p>
+      <p className="setup-context">{descriptive && 'A pick without a tag has no adjusted estimate. It is the most played choice unless it is pinned or a note under it gives the local reason. '}Tagged picks show the adjusted difference from the most played choice. A dash means no estimate.</p>
     </>}
   </>
 }

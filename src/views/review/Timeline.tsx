@@ -33,7 +33,7 @@ export function Timeline({ review }: { review: MatchReviewResponse }) {
       <Select aria-label="Win probability perspective" value={side} onChange={e => setSide(e.target.value as Side)}>
         {sides.map(s => <option key={s}>{s}</option>)}
       </Select>
-      <Button variant="secondary" aria-expanded={table} onClick={() => showTable(!table)}>{table ? 'Hide table' : 'Show table'}</Button>
+      <Button variant="outline" aria-expanded={table} onClick={() => showTable(!table)}>{table ? 'Hide table' : 'Show table'}</Button>
     </>} />
     <div className="coach-triple mb-3">
       <div><h3 className="text-muted">Pregame · 10 champions</h3>
@@ -49,7 +49,8 @@ export function Timeline({ review }: { review: MatchReviewResponse }) {
       </div>
     </div>
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      <span className="w-7 border-t-2 border-focus" />Observed match · reconstructed
+      <span className="w-7 border-t-2 border-focus" />{side} win chance · observed match, reconstructed
+      {points.some(point => point.event) && <><span className="ml-2 size-2.5 rotate-45 border-2 bg-text" aria-hidden="true" />Key moment: select to read it</>}
       {simulation && <><span className="w-7 border-t-2 border-dashed border-[var(--second)]" />
         <Badge variant="preview">{simulation.label}</Badge>Simulated counterfactual — not match history</>}
     </div>
@@ -67,7 +68,7 @@ export function Timeline({ review }: { review: MatchReviewResponse }) {
         {simulation && <polyline points={line(simulation.timelineCurve)} fill="none" stroke="var(--second)" strokeDasharray="7 5" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />}
         <line x1={x(current.second)} x2={x(current.second)} y2="240" stroke="currentColor" vectorEffect="non-scaling-stroke" />
       </svg>
-      {points.map((point, i) => point.event && <button key={point.second} className="absolute grid size-8 -translate-1/2 place-items-center"
+      {points.map((point, i) => point.event && <button key={point.second} /* height-ok: a hit area on the chart curve */ className="absolute grid size-8 -translate-1/2 place-items-center"
         style={{ left: x(point.second) / 10 + '%', top: y(point.blueProb) / 2.4 + '%' }}
         aria-label={clock(point.second) + ' ' + point.event} onClick={() => setIndex(i)} onFocus={() => setIndex(i)}
         onPointerEnter={() => setIndex(i)}><span className="size-3 rotate-45 border-2 bg-text" /></button>)}

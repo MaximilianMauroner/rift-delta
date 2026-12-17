@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
 import { useState } from 'react'
 import { usePlayerGames } from '../../browser/scouting/useScouting'
 import { Button } from '../../components/ui/button'
@@ -57,9 +58,9 @@ export function Consistency({ games, index, player }: { games: GameRow[]; index:
         </Select>
       </label>
       {peer && <div role="status">{state.status === 'ready' ? <Variation name={peer.name} games={state.data.games} />
-        : state.status === 'loading' ? 'Loading comparison…' : <>Comparison unavailable. <Button onClick={retry}>Retry</Button></>}</div>}
+        : state.status === 'loading' ? 'Loading comparison…' : <>Comparison unavailable. <Button variant="outline" onClick={retry}>Retry</Button></>}</div>}
       {wins * 2 < games.length && brightSpots.length > 0 && <details>
-        <summary className="cursor-pointer font-semibold">Lane leads in losses · {brightSpots.length} games</summary>
+        <SectionSummary>Lane leads in losses · {brightSpots.length} games</SectionSummary>
         <p className="sc-source">Teams won {percent(wins / games.length)} with {player.name}. These leads of at least {SCOUTING_RULES.laneBin} gold are observed across rosters, without teammate or opponent adjustments.</p>
         <ul>{brightSpots.toReversed().map((game, i) => <li key={i}>{fullDate(game.date)} · {game.champion} vs {game.opponent} · {signed(game.values.gd15!)}</li>)}</ul>
       </details>}

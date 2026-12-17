@@ -1,3 +1,4 @@
+import { TextSummary } from '../../../components/ui/text-toggle'
 import { TeamMark } from '../../../components/TeamMark'
 import { signedGold } from '../../../components/fieldFormat'
 import { Button } from '../../../components/ui/button'
@@ -122,7 +123,7 @@ export function TeamReportCard({
                       <span className="absolute inset-x-0 top-1/2 border-t border-line" />
                       <span className="absolute inset-y-0 left-1/2 border-l border-line" />
                       <span
-                        className="absolute top-1/2 h-2 -translate-y-1/2 rounded-md bg-[color-mix(in_srgb,var(--muted)_40%,transparent)]"
+                        className="absolute top-1/2 h-2 -translate-y-1/2 rounded-md bg-muted/40"
                         style={{
                           left: `${((minimum + extent) / (2 * extent)) * 100}%`,
                           width: `${((maximum - minimum) / (2 * extent)) * 100}%`,
@@ -158,7 +159,7 @@ export function TeamReportCard({
           })}
         </div>
         <details className="px-4 text-xs text-muted">
-          <summary className="cursor-pointer">About the lineup</summary>
+          <TextSummary>About the lineup</TextSummary>
           <p className="mt-2">
             Gold vs lane opponent at 15 minutes · Bar shows the team’s range · Tick marks the average
           </p>
@@ -191,7 +192,7 @@ function StatHighlight({
             key={player.key}
             variant="ghost"
             aria-label={`View ${player.name}, ${player.role}, ${label}`}
-            className="grid h-auto w-full min-w-0 justify-start justify-items-start gap-0 px-0 py-1 whitespace-normal text-text hover:underline min-[440px]:flex min-[440px]:justify-between min-[440px]:gap-2"
+            className="grid h-auto w-full min-w-0 justify-start justify-items-start gap-0 px-0 py-1 whitespace-normal text-text hover:underline sm:flex sm:justify-between sm:gap-2"
             onClick={() => onSelect(player)}
           >
             <span className="min-w-0 break-words text-left">{player.name}</span>

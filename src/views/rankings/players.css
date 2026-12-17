@@ -1,13 +1,17 @@
 .r8-players {
   display: grid;
+  /* One shrinkable column, so a sideways-scrolling chip row cannot widen the page. */
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 12px;
   padding: var(--page-top) var(--page-x) 0;
 }
-.r8-player-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-.r8-player-filters label, .r8-player-profile-picker { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: var(--type-caption); }
-.r8-player-search { flex: 1 1 220px; }
-.r8-player-filters [data-slot="select"] { width: 100%; }
+/* Sort and role on one row (search is the app's search, scope is the summary
+   line above), so the list starts right under them. */
+.r8-player-discovery { flex-wrap: wrap; width: fit-content; }
+.r8-player-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.r8-player-profile-picker { display: grid; min-width: 0; gap: 6px; color: var(--muted); font-size: var(--type-caption); }
+.r8-player-filters > button { margin-left: auto; }
 .r8-player-layout { display: grid; min-width: 0; align-items: start; gap: 16px; }
 .r8-player-list { min-width: 0; }
 .r8-player-table { width: 100%; table-layout: fixed; font-size: var(--type-sm); }
@@ -16,8 +20,8 @@
 .r8-player-table :is(th, td) { padding: 12px 8px; }
 .r8-player-table .player-col-name { width: auto; white-space: normal; }
 .r8-player-identity { display: flex; align-items: center; gap: 12px; }
-.r8-player-identity > div { display: grid; min-width: 0; gap: 4px; }
-.r8-player-identity button { width: fit-content; min-height: 1.25rem; text-align: left; font-weight: 600; color: var(--text); overflow-wrap: anywhere; cursor: pointer; }
+.r8-player-identity > div { display: grid; min-width: 0; gap: 2px; }
+.r8-player-identity button { width: fit-content; min-width: 1.5rem; min-height: 1.5rem; text-align: left; font-weight: 600; color: var(--text); overflow-wrap: anywhere; cursor: pointer; }
 .r8-player-affiliation { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; color: var(--muted); font-size: var(--type-caption); line-height: 1rem; overflow-wrap: anywhere; }
 .r8-player-table tr[data-selected="true"] { background: var(--raised); box-shadow: inset 0 0 0 2px var(--focus); }
 .r8-player-profile { min-width: 0; overflow: hidden; }
@@ -31,12 +35,12 @@
 .r8-player-profile-facts dt { color: var(--muted); font-size: var(--type-caption); }
 .r8-player-profile-facts dd { color: var(--text); font-size: var(--type-base); font-weight: 600; }
 .r8-players a { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
-.r8-players :is(button, a, summary):focus-visible { outline: var(--focus-outline); outline-offset: 3px; border-radius: var(--radius); }
+.r8-players :is(button, a, summary):focus-visible { outline: var(--focus-outline); outline-offset: 3px; border-radius: var(--r-md); }
 .r8-players .players-count { margin: 0; }
 @media (min-width: 80em) {
   .r8-player-profile-back { display: none; }
   .r8-players[data-profile-open="true"] .r8-player-layout { grid-template-columns: minmax(0, 1.35fr) minmax(21.25rem, 1fr); }
-  .r8-player-profile { position: sticky; top: calc(var(--bug-h) + 12px); max-height: calc(100dvh - var(--bug-h) - 1.5rem); overflow-y: auto; scrollbar-gutter: stable; }
+  .r8-player-profile { position: sticky; top: 12px; max-height: calc(100dvh - 1.5rem); overflow-y: auto; scrollbar-gutter: stable; }
 }
 @media (max-width: 79.9375em) {
   .r8-player-profile-close { display: none; }
@@ -44,8 +48,6 @@
   .r8-players[data-profile-open="true"] .r8-player-list { display: none; }
 }
 @media (max-width: 39.9375em) {
-  .r8-player-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-  .r8-player-search { grid-row: 2; }
   .r8-player-identity { gap: 6px; }
   .r8-player-identity [data-slot="team-mark"] { width: 1.5rem; height: 1.5rem; }
   .r8-player-profile-heading { flex-wrap: wrap; padding: 12px; }
@@ -58,10 +60,6 @@
 .r8-player-profile ol > li > span:first-child > span:first-child { font-size: var(--type-base); }
 .r8-player-profile ol > li > span:first-child { padding-top: 2px; }
 
-.r8-player-discovery { display: flex; width: fit-content; flex-wrap: wrap; padding: 4px; border-radius: var(--r-lg); background: var(--raised); }
-.r8-player-discovery button { padding: 8px 12px; border-radius: var(--r-md); color: var(--muted); font-size: var(--type-xs); font-weight: 600; cursor: pointer; }
-.r8-player-discovery button:hover { color: var(--text); }
-.r8-player-discovery button[aria-pressed="true"] { color: var(--text); background: var(--active); }
 .r8-player-list { container-type: inline-size; }
 .r8-player-table .player-col-team { width: 8.625rem; }
 .r8-player-table .player-col-score { width: clamp(5.5rem, 17%, 10.875rem); font-variant-numeric: tabular-nums; }
@@ -74,7 +72,8 @@
 .r8-player-metric, .r8-player-context span { display: block; color: var(--muted); font-size: var(--type-caption); }
 .r8-player-context, .r8-player-metric strong { font-variant-numeric: tabular-nums; }
 .r8-player-metric strong { display: block; font-size: var(--type-sm); color: var(--text); }
-.r8-player-context[data-standout="true"] span { color: var(--up); }
+/* The On losing teams rule (losingStandout), stated in the list note. */
+.r8-player-context[data-standout="true"] span { color: var(--up); font-weight: 700; }
 .r8-player-signal-details { display: grid; gap: 8px; font-size: var(--type-xs); }
 .r8-player-signal-details h3 { font-weight: 600; }
 .r8-player-signal-details :is(span, p) { color: var(--muted); font-size: var(--type-caption); font-weight: 400; }
@@ -97,7 +96,6 @@
 .r8-player-table :is(td,th):last-child { padding-right: 16px; }
 @media (max-width: 39.9375em) {
   .r8-players { gap: 8px; }
-  .r8-player-discovery button { padding: 8px; font-size: var(--type-caption); }
   .r8-player-filters { gap: 8px; }
   .r8-player-table :is(td,th):first-child { padding-left: 8px; }
 }
@@ -150,7 +148,7 @@
 .leader-ranking span:nth-child(n+3) { text-align: right; }
 .leader-ranking small { display: block; }
 .r8-players[data-profile-open=true] .r8-player-layout[data-expanded=true] { grid-template-columns: 1fr; }
-@media (max-width: 33.75em) {
+@media (max-width: 39.9375em) {
   .leader-ranking button, .leader-columns { grid-template-columns: 1.5rem minmax(0,1.3fr) repeat(3,minmax(0,1fr)); gap: 4px; padding: 8px 2px; font-size: var(--type-xs); }
   .leader-ranking small, .leader-columns { font-size: var(--type-2xs); }
 }
@@ -160,7 +158,7 @@
   .role-leader h3 svg { width: 1.0625rem; height: 1.0625rem; }
 }
 @container leaders (max-width: 33.75rem) {
-  .role-leader { padding: 0.75rem 4px 6px; }
+  .role-leader { padding: 12px 4px 6px; }
   .role-leader h3 { margin-left: 6px; font-size: var(--type-sm); }
   .leader-stats { gap: 2px; }
   .leader-stats > button { padding: 8px 6px; }
@@ -179,24 +177,28 @@
   .r8-player-profile-nav[data-single=true] { display: none; }
 }
 
-.player-roles { display: flex; padding: 4px; background: var(--raised); border-radius: var(--r-lg); }
-.player-roles label { display: flex; position: relative; align-items: center; gap: 6px; padding: 8px 12px; font-size: var(--type-xs); font-weight: 600; cursor: pointer; border-radius: var(--r-md); }
+.player-roles { display: flex; min-width: 0; max-width: 100%; padding: 2px; gap: 2px; background: var(--raised); border-radius: var(--r-lg); }
+/* The role chips sit in a 2px track like the segmented switch, so the row is one control tall. */
+.player-roles label { display: flex; position: relative; align-items: center; gap: 6px; height: calc(var(--control-h) - 4px); padding: 0 12px; font-size: var(--type-xs); font-weight: 600; cursor: pointer; border-radius: var(--r-md); }
 .player-roles svg { width: 1.0625rem; height: 1.0625rem; }
-.player-roles label:has(:checked) { color: var(--text); background: var(--active); }
+.player-roles label:has(:checked) { color: var(--text); background: var(--active); box-shadow: inset 0 0 0 1px var(--muted); }
 .player-roles label:hover { color: var(--text); }
+/* Touch layouts: the chips reach the touch target, like the segmented switch beside them. */
+@media (max-width: 63.9375em), (pointer: coarse) {
+  .player-roles label { min-height: var(--touch-target); }
+}
 .player-roles label:has(:focus-visible) { outline: var(--focus-outline); }
 @media (max-width: 39.9375em) {
-  .player-roles { grid-column: 1/-1; }
-  .player-roles label { flex: 1; flex-direction: column; justify-content: center; font-size: var(--type-2xs); padding: 4px 0; gap: 2px; }
-  .r8-player-filters { grid-template-columns: minmax(0,1fr) minmax(6.5rem,37%); gap: 6px; }
   .r8-players { gap: 8px; }
-  .r8-player-filters > button { grid-column: 1/-1; justify-self: start; height: 1.5rem; }
+  .r8-player-filters { gap: 6px; }
+  .r8-player-filters > button { margin-left: 0; height: var(--control-h-sm); }
 }
 
 /* Phones: the list leads. View and role are one-line chip rows that scroll
    sideways, rows are tighter, and the role score shows in every view. */
 @media (max-width: 39.9375em) {
-  .r8-player-discovery, .player-roles {
+  .r8-player-discovery { flex-wrap: nowrap; width: auto; }
+  .player-roles {
     flex-wrap: nowrap;
     width: auto;
     max-width: 100%;
@@ -205,12 +207,8 @@
     padding: 2px;
     border-radius: var(--r-md);
   }
-  .r8-player-discovery button { flex: none; height: 2rem; padding: 0 12px; }
-  .player-roles label { flex: none; flex-direction: row; height: 2rem; padding: 0 12px; font-size: var(--type-xs); }
+  .player-roles label { flex: none; flex-direction: row; }
   .player-roles svg { display: none; }
-  .r8-player-filters { grid-template-columns: minmax(0, 1fr) minmax(6.5rem, 37%); }
-  .player-roles { grid-row: 1; }
-  .r8-player-search { grid-row: 2; }
   .r8-players .players-count { display: grid; gap: 2px; }
   .r8-player-table :is(th, td) { padding-block: 8px; }
 }
@@ -221,9 +219,5 @@
   .r8-player-table:has(.player-col-score) .r8-player-games { display: inline; }
 }
 
-/* Large browser fonts on a phone: search and league each take the full line,
-   so neither is cut to a few letters. */
-@media (max-width: 22.5em) {
-  .r8-player-filters { grid-template-columns: minmax(0, 1fr); }
-  .r8-player-filters select { width: 100%; max-width: none; }
-}
+/* Numbers line up on the right: the role score (its bar keeps the full width) and the team record. */
+.r8-player-table :is(th, td):is(.player-col-score, .player-col-team) { text-align: right; }

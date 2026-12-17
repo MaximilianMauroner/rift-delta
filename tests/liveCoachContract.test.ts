@@ -140,7 +140,8 @@ test('rift_ml FastAPI server fails closed with 503 when checkpoints are absent',
   }
 })
 
-test('rift_ml FastAPI server satisfies strict Zod contracts when verified checkpoints are mounted', { timeout: 45_000 }, async t => {
+// Several model calls on one CPU-bound server; a busy machine (a full parallel run) needs more than 45 s.
+test('rift_ml FastAPI server satisfies strict Zod contracts when verified checkpoints are mounted', { timeout: 120_000 }, async t => {
   const root = commonRepoRoot()
   const python = findMlPython(root)
   const modelsDir = process.env.RIFT_MODELS ?? join(root, '.agents/artifacts/models-v2')
@@ -159,9 +160,12 @@ test('rift_ml FastAPI server satisfies strict Zod contracts when verified checkp
   t.after(server.stop)
 
   // In production the Node web tier answers capabilities from the staged release; the model server never does.
+  // The first draft call loads the kit catalog and runs the model cold. In a full parallel test run that
+  // outlasts the client's 6 s budget and the client falls back to the local preview by design, so this
+  // test gives the live server a longer budget; the source must still be the live model.
   const client = coachClient((path, init) => path === '/api/models/capabilities'
     ? Promise.resolve(Response.json({ ok: true, mode: 'external', defaultPatch: '16.24', supportedPatches: ['16.24'], reviewEnabled: true, release: 'fixture' }))
-    : fetch(server.base + path, init))
+    : fetch(server.base + path, init), { requestTimeoutMs: 60_000 })
   const board = emptyBoard([{ championId: 98, games: 18, wins: 11 }])
   board.side = 'Red'
   board.role = 'TOP'

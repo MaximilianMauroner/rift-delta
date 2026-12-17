@@ -71,7 +71,7 @@ function PeriodPicker({ label, periods, value, onChange }: {
 }) {
   return <label className="grid min-w-0 gap-1 text-sm font-semibold text-muted">
     {label}
-    <Select className="h-11 w-full min-w-0 max-w-none border-line font-semibold"
+    <Select className="w-full min-w-0 max-w-none border-line font-semibold"
       value={value.scope} onChange={event => onChange(periods[event.target.selectedIndex])}>
       {periods.map(period => <option value={period.scope} key={period.scope}>{period.label}</option>)}
     </Select>
@@ -149,7 +149,7 @@ function RoleLeaders({ from, to, before, after }: { from: Period; to: Period; be
 }
 
 function Leader({ player, period }: { player?: CompactPlayer; period: Period }) {
-  return <td>{player ? <a className="flex min-h-11 flex-wrap items-center gap-x-2 py-1 pr-1 wrap-anywhere hover:underline"
+  return <td>{player ? <a className="flex min-h-touch flex-wrap items-center gap-x-2 py-1 pr-1 wrap-anywhere hover:underline"
     href={`${scopedHref('players', period.scope)}&profile=${encodeURIComponent(player.id)}`}>
     <strong>{player.name}</strong><span className="text-xs text-muted">{player.teamCode ?? player.team}</span>
   </a> : '—'}</td>

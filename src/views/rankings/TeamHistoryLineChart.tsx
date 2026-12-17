@@ -1,3 +1,4 @@
+import { TextSummary } from '../../components/ui/text-toggle'
 import { LineChart, type ChartActiveRow, type LineChartProps } from '../../components/LineChart'
 import {
   formatChartAttribution,
@@ -47,7 +48,7 @@ function TeamHistoryDetails({ active, yFormat }: { active: ChartActiveRow; yForm
   return (
     <div className="grid min-w-0 gap-2 border-t border-line pt-3 text-sm whitespace-normal">
       <b className="mb-0.5 text-xs text-text">{formatChartTimestamp(active.t)}</b>
-      <div className="flex min-h-[76px] gap-4 overflow-x-auto">
+      <div className="flex min-h-[76px] flex-wrap gap-x-4 gap-y-3">
         {rows.map((row) => (
             <div className="grid min-w-0 flex-[1_0_min(100%,225px)] content-start gap-1" key={row.key}>
               <div className="grid grid-cols-[12px_minmax(0,1fr)_minmax(70px,auto)] items-center gap-2 text-muted">
@@ -64,7 +65,7 @@ function TeamHistoryDetails({ active, yFormat }: { active: ChartActiveRow; yForm
       </div>
       {rows.some((row) => row.detail) ? (
         <details className="mt-1 text-xs text-muted">
-          <summary className="w-fit cursor-pointer rounded-md py-1 hover:text-text focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-focus">Match and model details</summary>
+          <TextSummary>Match and model details</TextSummary>
           <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] gap-x-5 gap-y-3">
             {rows.filter((row) => row.detail).map((row) => (
               <div className="grid min-w-0 content-start gap-1" key={row.key}>
@@ -122,7 +123,7 @@ function TooltipModelDetail({ detail }: { detail?: ChartPointDetail }) {
       {attribution.length > 0 ? (
         <div className="flex flex-wrap gap-1">
           {attribution.map((entry) => (
-            <span className="inline-flex w-fit items-center rounded-md border border-[color-mix(in_srgb,var(--line),transparent_20%)] bg-[color-mix(in_srgb,var(--surface),transparent_55%)] px-1 py-0.5 text-xs text-muted tabular-nums" key={entry.key}>{formatChartAttribution(entry)} Power points</span>
+            <span className="inline-flex w-fit items-center rounded-md border border-line/80 bg-surface/45 px-1 py-0.5 text-xs text-muted tabular-nums" key={entry.key}>{formatChartAttribution(entry)} Power points</span>
           ))}
         </div>
       ) : null}
@@ -144,7 +145,7 @@ function PointChange({ detail }: { detail?: ChartPointDetail }) {
   if (typeof change?.match === 'number') {
     return <span className="text-xs text-muted tabular-nums" title="Recorded match impact. Match and model details show other changes since the previous point.">{formatPreciseSignedDelta(change.match)} match impact</span>
   }
-  return change ? <span className="text-xs text-muted tabular-nums" title="Change since the previous recorded point">{formatPreciseSignedDelta(change.total)} Power</span> : null
+  return change ? <span className="text-xs text-muted tabular-nums" title="Change since the previous recorded point">{formatPreciseSignedDelta(change.total)} since last point</span> : null
 }
 
 function formatPowerChange(change: PowerChange) {

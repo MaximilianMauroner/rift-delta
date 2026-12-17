@@ -1,9 +1,9 @@
-.ch-view, .blind-tools, .blind-tools > div, .ch-view > div, .blind-highlights button, .blind-line > span,
+.blind-tools,
+.blind-highlights button,
+.blind-line > span,
 .blind-drop { display: flex; align-items: center; gap: 12px; }
-.ch-view, .blind-tools { flex-wrap: wrap; }
-.ch-view { padding: 16px var(--page-x) 0; gap: 20px; }
-.ch-view h1, .blind-tools h2 { font-size: var(--type-lg); letter-spacing: -.03em; font-weight: 700; }
-.ch-view > div, .blind-tools > div { background: var(--rail); padding: 4px; border-radius: var(--r-lg); gap: 4px; }
+.blind-tools { flex-wrap: wrap; }
+.blind-tools h2 { font-size: var(--type-lg); letter-spacing: -.03em; font-weight: 700; }
 .ch-body.blind-board { container: blind / inline-size; font-variant-numeric: tabular-nums; gap: 6px; }
 .blind-highlights { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .blind-highlights button {
@@ -57,7 +57,7 @@ button.blind-line:hover { background: var(--active); }
   .blind-tools { gap: 6px; }
   .blind-tools h2 { width: 100%; font-size: var(--type-base); }
   .blind-tools input { flex: 1; min-width: 6.875rem; }
-  .blind-tools button { font-size: var(--type-caption); padding-inline: 8px; }
+  .blind-tools > button { font-size: var(--type-caption); padding-inline: 8px; }
   .blind-line { grid-template-columns: 1.125rem 1fr 5.375rem; gap: 4px 8px; font-size: var(--type-xs); }
   .blind-line > :nth-child(4) { grid-row: 2; grid-column: 3; font-size: var(--type-caption); }
   .blind-line > span:last-child { grid-row: 2; grid-column: 2; font-size: var(--type-caption); color: var(--muted); gap: 4px; }

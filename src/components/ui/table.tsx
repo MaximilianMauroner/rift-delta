@@ -3,6 +3,8 @@
 import * as React from "react"
 
 import { cn } from "@/shared/utils"
+import { Button } from "./button"
+import { Tooltip, TooltipContent, TooltipTrigger } from "./tooltip"
 
 function Table({
   className,
@@ -105,6 +107,74 @@ function TableCaption({
   )
 }
 
+/**
+ * A sortable column head. The button carries the sort; `aria-sort` reports it.
+ * `reportsSort={false}` keeps the button but leaves `aria-sort` to another head
+ * that sorts by the same key, so one sorted column is announced. `tooltip`
+ * explains the column on hover and focus.
+ */
+function SortHeader<K extends string>({
+  label,
+  columnKey,
+  sortKey,
+  descending,
+  onSort,
+  align,
+  className,
+  tooltip,
+  reportsSort = true,
+}: {
+  label: React.ReactNode
+  columnKey: K
+  sortKey: string
+  descending: boolean
+  onSort: (key: K) => void
+  align?: "right" | "center"
+  className?: string
+  tooltip?: React.ReactNode
+  reportsSort?: boolean
+}) {
+  const active = sortKey === columnKey
+  const button = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className={cn(
+        "min-h-control w-full cursor-pointer justify-start gap-1 border-0 bg-transparent px-4 py-3 text-xs font-[number:600] text-[inherit] hover:bg-transparent hover:text-text focus-visible:rounded-none focus-visible:text-text focus-visible:outline-1 focus-visible:-outline-offset-3 focus-visible:outline-focus max-sm:px-1 max-sm:leading-[1.15] max-sm:whitespace-normal",
+        align === "right" && "justify-end",
+        align === "center" && "justify-center",
+      )}
+      onClick={() => onSort(columnKey)}
+    >
+      <span>{label}</span>
+      {active ? <span aria-hidden="true">{descending ? "↓" : "↑"}</span> : null}
+    </Button>
+  )
+  return (
+    <th
+      scope="col"
+      data-slot="sort-header"
+      className={cn(
+        tableHeadClassName,
+        "select-none p-0!",
+        active && "text-text",
+        align === "right" && "text-right",
+        align === "center" && "text-center",
+        className,
+      )}
+      aria-sort={reportsSort ? active ? (descending ? "descending" : "ascending") : "none" : undefined}
+    >
+      {tooltip ? (
+        <Tooltip>
+          <TooltipTrigger render={button} />
+          <TooltipContent>{tooltip}</TooltipContent>
+        </Tooltip>
+      ) : button}
+    </th>
+  )
+}
+
 export {
   Table,
   TableHeader,
@@ -114,4 +184,5 @@ export {
   TableCell,
   TableCaption,
   tableHeadClassName,
+  SortHeader,
 }

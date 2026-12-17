@@ -1,3 +1,4 @@
+import { TextSummary } from '../../components/ui/text-toggle'
 import { ordinal } from '../../components/fieldFormat'
 import { TeamMark } from '../../components/TeamMark'
 import { TeamLink } from '../../components/TeamLink'
@@ -25,7 +26,7 @@ export function PoolStrip({ player }: { player: PlayerReport }) {
   </div>
 }
 
-export function ScoutingHero({ player, roles, through, measures }: { player: PlayerReport; roles: Record<Role, RoleBaseline>; through: string | null; measures: Measure[] }) {
+export function ScoutingHero({ player, roles, through, since, measures }: { player: PlayerReport; roles: Record<Role, RoleBaseline>; through: string | null; since: string | null; measures: Measure[] }) {
   const lead = measures.find(measure => measure.metric.key === 'gd15')
   const stale = through ? staleDays(player, through) : 0
   const form = player.form
@@ -34,15 +35,16 @@ export function ScoutingHero({ player, roles, through, measures }: { player: Pla
     <div className="sc-hero-top">
       <TeamMark team={player.team} className="sc-hero-mark" />
       <div className="sc-hero-id">
-        <h1 id="sc-player-name">{player.name}</h1>
+        <h1 id="sc-player-name" className="page-title">{player.name}</h1>
         <p className="sc-chips"><Badge>{player.role}</Badge><TeamLink team={player.team}>{player.team}</TeamLink></p>
       </div>
-      <details className="sc-reading"><summary>Recent form</summary>{readingSentence(player, roles)}</details>
+      <details className="sc-reading"><TextSummary>Recent form</TextSummary>{readingSentence(player, roles)}</details>
     </div>
     {stale > STALE_DAYS ? <p className="sc-alert" role="status"><b>Last game {fullDate(player.last)}.</b> {stale} days before the newest record, so recent numbers may be old.</p> : null}
     <dl className="sc-ribbon">
-      <div><dt>Win rate</dt><dd className="sc-fig">{percent(player.wins / player.games)}</dd><small>{gameCount(player.games)}</small></div>
-      <div><dt>Lane lead at 15</dt>
+      {/* The report counts every season in the scouting data, so its game count can exceed the one-season count on the list. */}
+      <div><dt>Win rate</dt><dd className="sc-fig">{percent(player.wins / player.games)}</dd><small>{gameCount(player.games)}{since ? ` since ${since.slice(0, 4)}` : ''}</small></div>
+      <div><dt>Gold lead at 15</dt>
         <dd className="sc-fig">{lead?.value == null ? '–' : signed(lead.value)}</dd>
         <small>{lead?.rank ? `${ordinal(lead.rank)} of ${lead.of}` : lead?.value == null ? 'No lane data' : 'Not ranked'}</small></div>
       <div><dt>{form.length === 1 ? 'Last game' : `Last ${form.length} games`}</dt><dd className="sc-fig">{winLoss(formWins, form.length)}</dd>

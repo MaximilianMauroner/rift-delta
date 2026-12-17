@@ -2,7 +2,7 @@ import { modeForPath } from '../src/shared/routes.ts'
 import { handleDpsRequest, isPrivateDataPath, PRIVATE_DATA_CACHE_CONTROL } from './dps/http.ts'
 import { SESSION_COOKIE, verifySessionToken } from './dps/auth/session.ts'
 import { createReadStream } from 'node:fs'
-import { access, readFile, stat } from 'node:fs/promises'
+import { access, readdir, readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { normalize, resolve, sep } from 'node:path'
@@ -348,7 +348,7 @@ async function serveAppFile(response, pathname, headOnly, requestHeaders) {
   })
   if (served) return
 
-  sendNotFound(response, { headOnly, requestHeaders })
+  await sendNotFound(response, { headOnly, requestHeaders })
 }
 
 async function serveAppShell(response, pathname, headOnly, requestHeaders) {
@@ -773,15 +773,36 @@ function sendJson(response, statusCode, value) {
 }
 
 // Self-contained so it renders even when the app bundle is what is missing.
-const NOT_FOUND_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Page not found · Rift Delta</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#060B18;color:#F4F7FD;font:400 1rem/1.5 system-ui,"Segoe UI",sans-serif}main{max-width:32rem;padding:24px}h1{margin:0 0 8px;font-size:1.75rem;line-height:1.15;letter-spacing:-.02em}p{margin:0 0 24px;color:#A8B5D4}nav{display:flex;flex-wrap:wrap;gap:8px}a{display:inline-flex;align-items:center;min-height:2.75rem;padding:0 16px;border:1px solid #27376A;border-radius:10px;color:#F4F7FD;font-weight:600;text-decoration:none}a:first-child{background:#F4F7FD;border-color:#F4F7FD;color:#060B18}a:focus-visible{outline:2px solid #8dbeff;outline-offset:2px}</style></head>
+// The 404 is static HTML, but it wears the app: Archivo from the built assets
+// (Vite hashes its name, so it is looked up once) and the Coach palette from
+// src/styles/base.css (--rail, --surface, --line, --text, --muted, --focus).
+let notFoundFont
+async function notFoundFontHref() {
+  if (notFoundFont === undefined) {
+    try {
+      const file = (await readdir(resolve(distDir, 'assets'))).find((name) => /^archivo-latin-wdth-normal-[\w-]+\.woff2$/.test(name))
+      notFoundFont = file ? `/assets/${file}` : null
+    } catch {
+      notFoundFont = null
+    }
+  }
+  return notFoundFont
+}
+
+function notFoundHtml(fontHref) {
+  const face = fontHref
+    ? `@font-face{font-family:Archivo;font-style:normal;font-weight:100 900;font-stretch:62% 125%;font-display:swap;src:url("${fontHref}") format("woff2-variations")}`
+    : ''
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Page not found · Rift Delta</title>
+${fontHref ? `<link rel="preload" href="${fontHref}" as="font" type="font/woff2" crossorigin>` : ''}<style>${face}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#091325;color:#F4F7FD;font:400 1rem/1.5 Archivo,system-ui,"Segoe UI",sans-serif;font-stretch:98%}main{max-width:32rem;margin:24px;padding:32px;background:#101C35;border-radius:16px}h1{margin:0 0 8px;font-size:1.75rem;line-height:1.15;font-weight:700;letter-spacing:-.035em}p{margin:0 0 24px;color:#B3C5E1}nav{display:flex;flex-wrap:wrap;gap:8px}a{display:inline-flex;align-items:center;min-height:2.75rem;padding:0 16px;border:1px solid #B3C5E1;border-radius:8px;color:#F4F7FD;font-size:.875rem;font-weight:600;text-decoration:none}a:hover{background:#192B4D}a:first-child{background:#F4F7FD;border-color:#F4F7FD;color:#091325;font-weight:700}a:focus-visible{outline:1px solid #8DBEFF;outline-offset:2px}</style></head>
 <body><main><h1>Page not found</h1><p>This address does not match a page. It may be mistyped, or the page may have moved.</p><nav aria-label="Go to"><a href="/pro/rankings">Team rankings</a><a href="/coach/champions">Champion stats</a></nav></main></body></html>
 `
+}
 
-function sendNotFound(response, { headOnly, requestHeaders }) {
+async function sendNotFound(response, { headOnly, requestHeaders }) {
   const acceptsHtml = acceptsContentType(requestHeaders?.accept, 'text/html')
   const body = acceptsHtml
-    ? NOT_FOUND_HTML
+    ? notFoundHtml(await notFoundFontHref())
     : '{"ok":false,"error":"Not found"}\n'
   response.statusCode = 404
   response.setHeader('Content-Type', acceptsHtml ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8')

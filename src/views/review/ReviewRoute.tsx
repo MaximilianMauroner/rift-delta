@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { Info } from 'lucide-react'
+import { Alert, AlertDescription } from '../../components/ui/alert'
 import { currentPath } from '../../browser/navigation'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
@@ -61,7 +63,7 @@ function Simulator({ review, simulate }: {
           {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         </Select>
       </label>
-      <Button type="submit" size="tab" disabled={!value}>Run simulation</Button>
+      <Button type="submit" size="tab" variant="outline" disabled={!value}>Run simulation</Button>
       {change && <Button variant="ghost" onClick={() => simulate()}>Clear simulation</Button>}
     </form>
   </Panel>
@@ -94,16 +96,16 @@ export function ReviewRoute() {
     </form>
     {!response && <p role="status">{query.change ? 'Running simulation…' : 'Loading match…'}</p>}
     {response?.error && <div role="alert" className="flex flex-wrap items-center gap-2">
-      {response.error}<Button onClick={() => setQuery({ ...query })}>Retry</Button>
-      {query.change && <Button variant="secondary" onClick={() => setQuery({ lookup: query.lookup })}>Return to match</Button>}
+      {response.error}<Button variant="outline" onClick={() => setQuery({ ...query })}>Retry</Button>
+      {query.change && <Button variant="outline" onClick={() => setQuery({ lookup: query.lookup })}>Return to match</Button>}
     </div>}
     {result && <>
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={result.source === 'Local preview' ? 'preview' : 'secondary'}>{result.source}</Badge>
+        <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>
         <strong>{result.data.matchId}</strong><span className="text-muted">{result.data.scope}</span>
       </div>
       <Timeline review={result.data} />
-      {result.source === 'Local preview' && <p className="text-xs text-muted">Simulation uses fixed examples based on role and item class. These changes have no measured win-rate evidence.</p>}
+      {result.source === 'Local preview' && <Alert role="status"><Info aria-hidden="true" /><AlertDescription>Simulation uses fixed examples based on role and item class. These changes have no measured win-rate evidence.</AlertDescription></Alert>}
       <Simulator review={result.data} simulate={change => setQuery({ lookup: result.data.matchId, change })} />
       <Moments review={result.data} />
       <Ratings review={result.data} />

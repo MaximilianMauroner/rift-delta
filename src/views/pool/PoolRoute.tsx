@@ -1,9 +1,9 @@
 import { AlertTriangle, RefreshCw, Search, Swords, UserPlus, X } from 'lucide-react'
+import { Segmented } from '../../components/ui/segmented'
 import { type FormEvent, useState } from 'react'
 import { currentQuery, readScope, routes, writeAddress } from '../../browser/navigation'
 import { useChampionsIndex } from '../../browser/champions/useChampionsData'
-import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
-import { DataState } from '../../components/ui'
+import { DataState } from '../../components/ui/data-state'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { LoadingState } from '../../components/ui/loading'
@@ -11,7 +11,7 @@ import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { PLATFORMS, POOL_QUEUES, regionName, formatRiotId, isPlatform, parseRiotId, type Platform } from '../../domains/champions/personal'
 import { currentSeasonScope } from '../../domains/rankings/read'
-import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
+import { ModeHeader, RouteFrame } from '../AppShell'
 import { PoolHistory } from './PoolHistory'
 import { usePoolLookup, type LookupState } from './usePoolLookup'
 import { PoolEditor } from './ChampionPool'
@@ -39,12 +39,7 @@ export function PoolRoute() {
   const pool = edited?.key === key ? edited.pool : readChampionPool(key)
 
   return (
-    <div className="flex min-h-full flex-col">
-      <SkipLink />
-      <AppNavigation mode="profile" scope={scope} />
-      <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-        <ModeHeader mode="profile" />
-        <RouteErrorBoundary>
+    <RouteFrame mode="profile" scope={scope} header={<ModeHeader mode="profile" />}>
           <div className="pool-page" data-loaded={state.status === 'ready'}>
             <details className="pool-switch" open={state.status !== 'ready'}>
               <summary hidden={state.status !== 'ready'}>
@@ -60,6 +55,11 @@ export function PoolRoute() {
             <LookupStatus state={state} />
             <PoolEditor storageKey={key} index={indexState.status === 'ready' ? indexState.data : undefined}
               history={history} pool={pool} onChange={pool => setEdited({ key, pool })} />
+            {state.status === 'idle' && !pool.length && <section className="pool-intro" aria-label="About your pool">
+              <h2>What your pool is for</h2>
+              <p>Your pool is the short list of champions you play. Draft names the best pool pick for your turn and marks pool champions in its ranking. Add champions with Add champion above.</p>
+              <p>Load games to fill this page for your Riot ID: results per champion and role, recent matches, a comparison with solo queue players, and insights such as hardest matchups and suggested bans. The champions you play most are then suggested for the pool.</p>
+            </section>}
             {state.status !== 'ready' ? null
               : indexState.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading population evidence" />
               : indexState.status === 'ready' ? <PoolHistory pool={pool} key={`${state.history.account.gameName}#${state.history.account.tagLine}:${state.history.fetchedAt}`} history={state.history} index={indexState.data} />
@@ -80,10 +80,7 @@ export function PoolRoute() {
                 </>
               )}
           </div>
-        </RouteErrorBoundary>
-        <LegalFooter />
-      </main>
-    </div>
+    </RouteFrame>
   )
 }
 
@@ -169,8 +166,8 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
   return (
     <Panel className="pool-lookup">
       <PanelHeader
-        title="Add a summoner"
-        description="Saved on this browser"
+        title="Load your games"
+        description="Your recent ranked games, read from Riot. Saved on this browser."
       />
       <PanelBody>
         <form className="pool-form" onSubmit={submit} noValidate>
@@ -194,10 +191,8 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
           </label>}
           <fieldset className="pool-field">
             <legend>Queue</legend>
-            <div className="pool-queues">
-              {POOL_QUEUES.map(value => <button key={value} type="button" aria-pressed={queue === value}
-                onClick={() => update({ queue: value })}>{value}</button>)}
-            </div>
+            <Segmented ariaLabel="Queue" fill value={queue} onChange={value => update({ queue: value })}
+              options={POOL_QUEUES.map(value => ({ value, label: value }))} />
           </fieldset>
           <label className="pool-field">
             <span>Load up to</span>
@@ -205,8 +200,9 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
               {GAME_COUNTS.map((value) => <option key={value} value={value}>{value} games</option>)}
             </Select>
           </label>
+          {/* One primary action. Saving an ID without loading is the quiet alternative. */}
           <Button type="submit" value="lookup" disabled={running}><Search aria-hidden="true" />{running ? 'Loading…' : 'Load games'}</Button>
-          <Button type="submit" variant="outline"><UserPlus aria-hidden="true" />Add summoner</Button>
+          <Button type="submit" variant="ghost"><UserPlus aria-hidden="true" />Save for later</Button>
         </form>
         {error ? <p id="pool-riot-id-error" className="pool-form-error" role="alert">{error}</p> : null}
         {additions.length > 0 && (

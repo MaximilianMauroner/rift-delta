@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
 import { providerFreshness, type ProviderFreshness } from '../../domains/rankings/evidence'
 import type { ModelInfo } from '../../domains/rankings/types'
 import { formatDate, formatDateRange, formatModelVersion, formatNumber } from '../../shared/display'
@@ -10,10 +11,10 @@ export function DataSourcesDisclosure({ model, data }: { model?: Pick<ModelInfo,
   const viewProviders = providers.filter((provider) => provider.matchCount > 0).slice(0, 3)
 
   return (
-    <details className="board-disclosure w-full rounded-[var(--panel-radius)]">
-      <summary>
+    <details className="board-disclosure w-full rounded-lg">
+      <SectionSummary>
         <span className="text-base font-semibold">Data and sources</span>
-      </summary>
+      </SectionSummary>
       <div className="mx-3 mt-4 grid grid-cols-2 gap-px bg-line last:mb-3 [&>span]:grid [&>span]:min-w-0 [&>span]:gap-1 [&>span]:bg-ground [&>span]:px-3 [&>span]:py-3 [&_b]:wrap-anywhere [&_b]:text-sm [&_b]:text-text [&_b]:tabular-nums [&_small]:text-xs [&_small]:text-muted">
         <span>
           <small>Model</small>
@@ -56,7 +57,7 @@ export function DataSourcesDisclosure({ model, data }: { model?: Pick<ModelInfo,
           {viewProviders.map((provider) => (
             <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 bg-ground px-3 py-2 text-xs text-muted" key={provider.label}>
               {/* Narrow phones stack every row the same way instead of wrapping only the longer counts. */}
-              <span className="text-text max-[360px]:basis-full">{provider.label}</span>
+              <span className="text-text max-xs:basis-full">{provider.label}</span>
               <span><b className="text-text tabular-nums">{formatNumber(provider.matchCount)}</b> games in this view</span>
               {provider.publishedThrough ? <span className="basis-full">Published data through {formatDate(provider.publishedThrough)}</span> : null}
             </div>

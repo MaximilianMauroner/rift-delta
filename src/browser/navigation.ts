@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { loginDestination, isCoachPath, modeForPath, routeHref, routes, type AppMode } from '../shared/routes'
 import type { TournamentFilterValue } from '../domains/rankings/evidence'
 import { STYLE_SCOPES, type StyleScope } from '../domains/style/profile'
@@ -64,6 +64,11 @@ export function subscribeToAddress(listener: () => void) {
     unsubscribe()
     window.removeEventListener('addresschange', listener)
   }
+}
+
+/** One query value that follows every address change, including filter writes that replace the address. */
+export function useAddressParam(key: string): string | null {
+  return useSyncExternalStore(subscribeToAddress, () => currentQuery().get(key), () => null)
 }
 
 /** Filter updates notify address displays without reinitializing the form that wrote them. */

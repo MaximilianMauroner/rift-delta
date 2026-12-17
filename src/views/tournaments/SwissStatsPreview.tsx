@@ -1,3 +1,4 @@
+import { TextSummary } from '../../components/ui/text-toggle'
 import { TriangleAlert } from 'lucide-react'
 import { createContext, use, useId, useMemo, type ReactNode } from 'react'
 import { Alert } from '../../components/ui/alert'
@@ -18,7 +19,7 @@ export function SwissStatsBar({ stats }: { stats: SwissStats }) {
   const { state } = stats
   const result = ready(stats)
   return (
-    <section role="region" aria-labelledby={titleId} className="grid min-w-0 max-w-4xl gap-2 rounded-[var(--panel-radius)] bg-raised px-3 py-2">
+    <section role="region" aria-labelledby={titleId} className="grid min-w-0 max-w-4xl gap-2 rounded-lg bg-raised px-3 py-2">
       <div className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <div className="grid shrink-0 gap-0.5">
           <h3 id={titleId} className="text-sm font-semibold text-text">Swiss stats</h3>
@@ -80,7 +81,7 @@ export function SwissStatsDetails({ stats }: { stats: SwissStats }) {
   const result = ready(stats)
   if (!result && !pending(stats)) return null
   return (
-    <Panel role="region" aria-labelledby={titleId} className="min-w-0 max-w-4xl min-[1700px]:max-w-none">
+    <Panel role="region" aria-labelledby={titleId} className="min-w-0 max-w-4xl 2xl:max-w-none">
       <PanelHeader titleId={titleId} title="Advancement estimates" description={`Full-stage estimates for scenario ${stats.label}.`} />
       {result ? <StatsResults result={result} />
         : <PanelBody><LoadingState label="Computing estimates." presentation="rows" rowCount={4} delay={false} announce={false} /></PanelBody>}
@@ -116,7 +117,7 @@ function StatsResults({ result }: { result: SwissStatsResult }) {
       <p>{result.trials.toLocaleString()} trials · {result.fixedDraws} drawn rounds and {result.fixedResults} observed results or picks stay fixed.</p>
       <p>95% intervals show sampling error, not model confidence.</p>
       <details>
-        <summary className="cursor-pointer">Ratings through {result.provenance.ratingDataAsOf} · {result.provenance.dataMode}</summary>
+        <TextSummary>Ratings through {result.provenance.ratingDataAsOf} · {result.provenance.dataMode}</TextSummary>
         <p>{result.drawModel} · Seed {result.seed} · {result.modelledDraws} simulated draws</p>
         <p>Snapshot {result.provenance.snapshotId} · Model {result.provenance.modelVersion} · Config {result.provenance.modelConfigHash}</p>
       </details>

@@ -13,7 +13,8 @@ import {
   type RegionStrength,
 } from '../../domains/rankings/read'
 import type { CompareColumn, CompareRow } from './CompareDrawer'
-import { FormDots, LeagueDot } from '../../components/ui'
+import { FormDots } from '../../components/ui/form-dots'
+import { LeagueDot } from '../../components/ui/league'
 import { MovementChip } from './WhatChanged'
 import { leagueColor } from '../../shared/teamColor'
 

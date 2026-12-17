@@ -114,18 +114,24 @@ test('Scouting report loads its index and one player file from the published gen
     assert.equal(await addressText(), '/pro/scouting?player=nobody|Mid')
     await page.getByRole('combobox', { name: 'Player', exact: true }).selectOption(`${FOCAL}|Mid`)
     await heading('Focal')
-    await page.getByText(/Games through 10 Jun 2026\. Recent stats cover the 90 days ending then/).waitFor()
+    // The scope line names both ends of the counted data, so a lost start date fails here.
+    await page.getByText("Reports use games with complete rosters from 1 Jan 2026 through 10 Jun 2026; a player's sample starts at their own first game. Recent stats cover the 90 days ending then.").waitFor()
     await page.goto(`http://127.0.0.1:${address.port}/pro/scouting?scope=all`)
     await heading('Scouting')
     const directory = page.getByRole('table', { name: 'Player statistics' })
     await directory.waitFor()
     assert.equal(await page.getByRole('combobox', { name: 'Player', exact: true }).count(), 0)
-    await page.getByRole('searchbox', { name: 'Find a player or team', exact: true }).fill('Focal')
+    // The page's search is the app's search: on a phone it sits behind the app bar's Search button.
+    const search = page.getByRole('searchbox', { name: 'Find a player or team', exact: true })
+    const openSearch = async () => { if (!await search.isVisible()) await page.getByRole('button', { name: 'Search', exact: true }).click() }
+    await openSearch()
+    await search.fill('Focal')
     await directory.getByRole('button', { name: 'Open profile for Focal' }).click()
     await heading('Focal')
     await page.getByRole('link', { name: 'Back', exact: true }).click()
     await directory.waitFor()
-    assert.equal(await page.getByRole('searchbox', { name: 'Find a player or team', exact: true }).inputValue(), 'Focal')
+    await openSearch()
+    assert.equal(await search.inputValue(), 'Focal')
     assert.deepEqual(errors, [])
   } finally {
     await browser?.close()

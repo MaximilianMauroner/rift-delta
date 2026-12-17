@@ -1,4 +1,6 @@
+import { SectionSummary, TextSummary } from '../../components/ui/text-toggle'
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
+import { Segmented } from '../../components/ui/segmented'
 import { ArrowRight, ChevronLeft, ChevronRight, Globe2, X } from 'lucide-react'
 import {
   displayRegionPowerScore,
@@ -18,7 +20,8 @@ import {
   formatRecord,
   formatSigned,
 } from '../../shared/display'
-import { DataState, RegionBadge } from '../../components/ui'
+import { DataState } from '../../components/ui/data-state'
+import { RegionBadge } from '../../components/ui/league'
 import { FieldStrip, FieldStripKey } from '../../components/FieldStrip'
 import { fieldPosition, type Better } from '../../domains/rankings/field-statistics'
 import { LoadingState } from '../../components/ui/loading'
@@ -41,6 +44,7 @@ import { RegionPowerHistory } from './RegionPowerHistory'
 import { CompareToggle } from '../rankings/CompareToggle'
 import { seriesWinner } from '../matches/seriesOutcome'
 import './regions.css'
+import { BELOW_XL_QUERY } from '../../shared/breakpoints'
 
 export function RegionsView({
   regions,
@@ -72,7 +76,7 @@ export function RegionsView({
   useEffect(() => {
     const previous = previousRegionId.current
     previousRegionId.current = selectedRegionId
-    const ownPage = window.matchMedia('(max-width: 79.9375em)').matches
+    const ownPage = window.matchMedia(BELOW_XL_QUERY).matches
     if (selectedRegionId && !previous && ownPage) window.scrollTo({ top: 0, behavior: 'auto' })
     if (!selectedRegionId && previous) {
       if (ownPage) window.scrollTo({ top: boardScroll.current, behavior: 'auto' })
@@ -119,15 +123,13 @@ export function RegionsView({
   return (
     <PageShell className={cn('regions-view', selectedRegion && 'regions-view--selected')}>
       <div ref={boardRef} className="regions-board">
-        <div className="region-tabs" role="group" aria-label="Regional comparison">
-          {['Depth', 'Movement', 'International'].map(name => <button key={name} type="button" aria-pressed={section === name}
-            onClick={() => setSection(name)}>{name}</button>)}
-        </div>
+        <Segmented ariaLabel="Regional comparison" fill="phone" className="sm:w-fit" value={section} onChange={value => setSection(value)}
+          options={['Depth', 'Movement', 'International'].map(name => ({ value: name, label: name }))} />
         {section === 'International'
           ? <International regions={regions} standings={standings} state={matchHistoryState} request={onRequestMatchHistoryPages} />
           : <RegionDuel regions={regions} standings={standings} pair={pair} setPair={setPair} movement={section === 'Movement' ? regionHistoryState : undefined} />}
         <details className="regions-scope-summary">
-          <summary>{regions.length} regions in this scope</summary>
+          <TextSummary>{regions.length} regions in this scope</TextSummary>
           <p>{regions.map((region) => region.region).join(', ')}.</p>
           {bestRecord && <p>Best international record by wins vs expected, {bestRecord.region} with {formatSignedDecimal(bestRecord.winsOverExpected)}.</p>}
         </details>
@@ -181,7 +183,7 @@ export function RegionsView({
                         </span>
                       </Button>
                       <details className="regions-row-facts">
-                        <summary>View teams and record ({region.teamCount} teams)</summary>
+                        <TextSummary>View teams and record ({region.teamCount} teams)</TextSummary>
                         <dl>
                           <div><dt>International record</dt><dd>{formatRecord(region.internationalWins, region.internationalLosses)} · {formatRatio(region.internationalWinRate)}</dd></div>
                           <div><dt>Wins vs expected</dt><dd>{formatSignedDecimal(region.winsOverExpected)}</dd></div>
@@ -298,19 +300,20 @@ function RegionDuel({ regions, standings, pair, setPair, movement }: {
     </>}
   </span>
   return <section className="region-duel" data-first-answer="regions" aria-label="League depth">
-    <div role="group" aria-label="Teams counted">
-      {[1, 3, 4, 0].map(n => <button key={n} type="button" aria-pressed={depth === n} onClick={() => setDepth(n)}>
-        {n === 1 ? 'Best team' : n ? 'Top ' + n : 'All teams'}
-      </button>)}
-    </div>
+    <Segmented ariaLabel="Teams counted" className="w-fit" value={String(depth)} onChange={value => setDepth(Number(value))}
+      options={[1, 3, 4, 0].map(n => ({ value: String(n), label: n === 1 ? 'Best team' : n ? 'Top ' + n : 'All teams' }))} />
     <h2>{gap ? (gap > 0 ? left : right).name + ' leads by ' + formatRating(Math.abs(gap)) + ' Power' : 'Equal Power'}</h2>
     <div className="region-pair" style={sideColors}>
       {selectors}
+      {/* Each bar is the lead in one seed pairing, not a team's Power: it grows
+          from the middle toward the stronger team and is labelled with the gap. */}
+      <p className="region-pair-note">Each region’s score is the average Power of its {depth === 1 ? 'best team' : depth ? `top ${depth} teams` : 'flagship teams'}. Bars show each seed’s lead, toward the stronger team.</p>
       {rows.map(({ a, b, delta }, i) => <div key={i} className="region-seed">
         {club(a)}
-        <span className="seed-gap" title={a && b ? Math.abs(delta) + ' Power' : undefined}>
+        <span className="seed-gap" title={a && b ? `${formatRating(Math.abs(delta))} Power lead for ${(delta < 0 ? b : a).code ?? (delta < 0 ? b : a).team}` : undefined}>
           <i data-right={delta < 0} style={{ width: Math.abs(delta) * 50 / scale + '%', [delta < 0 ? 'left' : 'right']: '50%' }} />
           <small>#{i + 1}</small>
+          {a && b && delta !== 0 ? <em className="seed-lead" data-right={delta < 0}>+{formatRating(Math.abs(delta))}<span className="sr-only"> Power lead for {(delta < 0 ? b : a).code ?? (delta < 0 ? b : a).team}</span></em> : null}
         </span>
         {club(b)}
       </div>)}
@@ -336,7 +339,7 @@ function RegionPowerTrend({ series, region, league }: { series?: PublicRegionHis
 
   return (
     <section className="min-w-0 border-t border-line" aria-label={`${region} power trajectory`}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pt-3 max-[560px]:px-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pt-3 max-sm:px-3">
         <h3 className="text-base font-semibold text-text">Power trajectory</h3>
         {first && last && chartSeries.length > 0 ? (
           <span className="text-sm text-muted tabular-nums">
@@ -348,7 +351,7 @@ function RegionPowerTrend({ series, region, league }: { series?: PublicRegionHis
       {chartSeries.length > 0 ? (
         <LineChart series={chartSeries} height={240} yLabel="Region power" yFormat={formatRating} />
       ) : (
-        <p className="px-4 pt-2 pb-4 text-sm text-muted max-[560px]:px-3">History pending</p>
+        <p className="px-4 pt-2 pb-4 text-sm text-muted max-sm:px-3">History pending</p>
       )}
     </section>
   )
@@ -428,7 +431,7 @@ function RegionDossier({
               <span>{formatCountWithUnit(region.teamCount, 'flagship team')}</span>
             </p>
           </div>
-          <strong className="grid justify-items-end gap-1 text-3xl leading-none text-text tabular-nums max-[560px]:justify-items-start">
+          <strong className="grid justify-items-end gap-1 text-3xl leading-none text-text tabular-nums max-sm:justify-items-start">
             {formatRating(displayRegionPowerScore(region))}
             <span className="text-sm font-semibold text-muted">Region power</span>
           </strong>
@@ -462,7 +465,7 @@ function RegionDossier({
           />
         </div>
         <details className="border-t border-line p-3">
-          <summary className="cursor-pointer text-sm font-semibold">Compared with other regions</summary>
+          <SectionSummary>Compared with other regions</SectionSummary>
           <div className="mt-2 grid gap-2">
             <ol className="grid min-w-0 divide-y divide-line" aria-label={`${region.region} compared with other regions`}>
               {REGION_STATS.map((stat) => (
@@ -491,7 +494,7 @@ function RegionDossier({
         </details>
 
         <details className="border-t border-line p-3">
-          <summary className="cursor-pointer text-sm font-semibold">Matches and score history</summary>
+          <SectionSummary>Matches and score history</SectionSummary>
           <RegionMatchHistory key={region.region} region={region} teams={displayedTeams} series={series} state={matchHistoryState} onRequestPages={onRequestMatchHistoryPages} />
         </details>
 
@@ -500,9 +503,9 @@ function RegionDossier({
           <div className="grid max-h-[min(420px,42vh)] overflow-y-auto pr-1.5 [scrollbar-gutter:stable]">
             {displayedTeams.length > 0 ? (
               displayedTeams.map((team, index) => (
-                <div className="grid grid-cols-[52px_36px_minmax(0,1fr)_auto] items-center gap-3 border-t border-line py-3 first:border-t-0 max-[560px]:grid-cols-[38px_32px_minmax(0,1fr)_auto] max-[560px]:gap-2" key={team.team}>
+                <div className="grid grid-cols-[52px_36px_minmax(0,1fr)_auto] items-center gap-3 border-t border-line py-3 first:border-t-0 max-sm:grid-cols-[38px_32px_minmax(0,1fr)_auto] max-sm:gap-2" key={team.team}>
                   <span className="text-sm text-muted">{team.rank ? `#${team.rank}` : `#${index + 1}`}</span>
-                  <TeamMark team={team.team} code={team.code} className="size-9 max-[560px]:size-8" />
+                  <TeamMark team={team.team} code={team.code} className="size-9 max-sm:size-8" />
                   <div>
                     <b className="block text-sm text-text [overflow-wrap:anywhere]"><TeamLink team={team.team}>{team.team}</TeamLink></b>
                     {team.code ? <small className="mt-0.5 block text-sm text-muted">{team.code}</small> : null}
@@ -573,7 +576,7 @@ function RegionMatchHistory({
 
   return (
     <section className="overflow-hidden rounded-md border border-line bg-surface" aria-label={`${region.region} match and score history`}>
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-4 max-[560px]:p-3">
+      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line px-4 py-4 max-sm:p-3">
         <h3 className="text-base font-semibold text-text">Matches</h3>
       </div>
 
@@ -604,7 +607,7 @@ function RegionMatchHistory({
             <p className="px-4 py-5 text-sm text-text" role="alert">{pageFailure.message}</p>
           ) : null}
           {pageCount > 1 ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-sm text-muted max-[560px]:px-3" aria-label={`${region.region} match history pagination`}>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-sm text-muted max-sm:px-3" aria-label={`${region.region} match history pagination`}>
               <span>{formatNumber(pageStart + 1)}–{formatNumber(pageStart + visibleRefs.length)} of {formatNumber(refs.length)}</span>
               <div className="flex items-center gap-2">
                 <Button type="button" variant="outline" size="icon" onClick={() => setPage(Math.max(1, currentPage - 1))} disabled={currentPage === 1} aria-label={`Previous ${region.region} match history page`}><ChevronLeft /></Button>

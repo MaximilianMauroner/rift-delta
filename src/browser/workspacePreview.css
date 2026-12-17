@@ -3,9 +3,9 @@ html[data-sheet] {
   --sheet-ease: cubic-bezier(.16,.76,.24,1);
   --sheet-duration: 340ms;
   --sheet-from: -1;
-  --sheet-rail: #091325;
+  --sheet-rail: var(--coach-rail);
 }
-html[data-incoming=pro] { --sheet-from: 1; --sheet-rail: #20162e; }
+html[data-incoming=pro] { --sheet-from: 1; --sheet-rail: var(--pro-rail); }
 html[data-sheet] .site-rail { view-transition-name: rail; }
 html[data-sheet] .app-tabbar { view-transition-name: tabs; }
 html[data-sheet] .rail-profiles { position: relative; }
@@ -56,7 +56,7 @@ html[data-sheet]::view-transition-new(root) {
 }
 html[data-sheet=lift]::view-transition-new(root) {
   animation-name: sheet-lift;
-  box-shadow: 0 12px 40px rgb(0 0 0 / 35%);
+  box-shadow: var(--lift-shadow);
 }
 html[data-sheet=stack]::view-transition-new(root) { animation-name: sheet-stack; }
 html[data-sheet=stack]::view-transition-old(root) { animation: sheet-under var(--sheet-duration) var(--sheet-ease) both; }

@@ -1,3 +1,6 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
+import { leadReading } from './leadReading'
+import { isStateSpacePower } from './powerModel'
 import { ChevronLeft, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useMemo, useRef, type CSSProperties } from 'react'
 import type {
@@ -5,7 +8,9 @@ import type {
 } from '../../browser/rankings/usePublicArtifacts'
 import type { ChartEvent, ChartSeries } from '../../components/LineChart'
 import { TeamMark } from '../../components/TeamMark'
-import { FormDots, RegionBadge, TierChip } from '../../components/ui'
+import { FormDots } from '../../components/ui/form-dots'
+import { RegionBadge } from '../../components/ui/league'
+import { TierChip } from '../../components/ui/badge'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
@@ -95,7 +100,7 @@ function summarizeTeamMatchWeights(series?: TeamHistorySeries): MatchWeightSumma
 
 const tournamentDataNoteClassName = 'border-t border-line pt-3 text-xs leading-[1.5] text-muted'
 const sectionClassName = 'grid gap-3 border-t border-line px-4 py-4'
-const disclosureClassName = 'border-t border-line px-4 py-3 [&>summary]:cursor-pointer [&>summary]:text-sm [&>summary]:font-semibold [&>summary]:text-text'
+const disclosureClassName = 'border-t border-line px-4 py-3'
 
 export type DossierNeighbours = {
   position: number
@@ -178,9 +183,12 @@ export function TeamDossier({
   const trendSummary = useMemo(() => summarizeTeamTrend(series), [series])
   const score = teamScoreFor(team)
   const rank = teamRankFor(team)
-  const uncertainty = team.ratingComponents?.uncertainty ?? team.uncertainty
+  // An event board publishes no uncertainty for its end date, so the dossier shows none either.
+  const uncertainty = tournament ? undefined : team.ratingComponents?.uncertainty ?? team.uncertainty
   const rankEvidence = useMemo(() => summarizeRankEvidence(team, standings), [team, standings])
-  const weightSummary = useMemo(() => summarizeTeamMatchWeights(series), [series])
+  // P1 Power applies no event multiplier, so stored legacy event weights stay off this page.
+  const stateSpace = isStateSpacePower(model?.version)
+  const weightSummary = useMemo(() => stateSpace ? null : summarizeTeamMatchWeights(series), [series, stateSpace])
   const nearTie = useMemo(() => nearTieFact(team, rankedStandings, model), [model, rankedStandings, team])
   const movement = activeMovement(team)
   const opponents = useMemo(() => wouldBeatOdds(team, rankedStandings, model), [team, rankedStandings, model])
@@ -202,7 +210,7 @@ export function TeamDossier({
     >
       {dossierLoading ? <p className="sr-only" role="status" aria-live="polite">Loading {dossierLoading} for {team.team}.</p> : null}
       <nav className="team-dossier__nav" aria-label="Team pages">
-        <Button type="button" variant="ghost" size="sm" className="team-dossier__back -ml-2 h-8 min-h-8 gap-1 px-2 font-semibold text-focus" onClick={onClose} aria-label="Back to rankings">
+        <Button type="button" variant="ghost" size="sm" className="team-dossier__back -ml-2 h-control gap-1 px-2 font-semibold text-focus" onClick={onClose} aria-label="Back to rankings">
           <ChevronLeft size={16} aria-hidden="true" />
           Rankings
         </Button>
@@ -212,10 +220,10 @@ export function TeamDossier({
               <span className="sr-only">{team.team}, </span>{formatNumber(neighbours.position)} of {formatNumber(neighbours.count)}
             </span>
             <span className="ml-auto flex items-center gap-1">
-              <Button type="button" variant="ghost" size="sm" className="h-8 min-h-8 px-2" disabled={!neighbours.previous} onClick={() => neighbours.previous && onShow(neighbours.previous)} aria-label={neighbours.previous ? `Previous team, ${neighbours.previous.team}` : 'Previous team'}>
+              <Button type="button" variant="ghost" size="sm" className="h-control px-2" disabled={!neighbours.previous} onClick={() => neighbours.previous && onShow(neighbours.previous)} aria-label={neighbours.previous ? `Previous team, ${neighbours.previous.team}` : 'Previous team'}>
                 Previous
               </Button>
-              <Button type="button" variant="ghost" size="sm" className="h-8 min-h-8 px-2" disabled={!neighbours.next} onClick={() => neighbours.next && onShow(neighbours.next)} aria-label={neighbours.next ? `Next team, ${neighbours.next.team}` : 'Next team'}>
+              <Button type="button" variant="ghost" size="sm" className="h-control px-2" disabled={!neighbours.next} onClick={() => neighbours.next && onShow(neighbours.next)} aria-label={neighbours.next ? `Next team, ${neighbours.next.team}` : 'Next team'}>
                 Next
               </Button>
             </span>
@@ -235,7 +243,7 @@ export function TeamDossier({
               <RegionBadge region={team.league} />
               {tier ? <TierChip tier={tier} /> : null}
               <span className="tabular-nums">{team.eligibility?.eligible === false ? 'Unranked' : `Rank ${typeof rank === 'number' ? formatNumber(rank) : '—'}`}</span>
-              {seeded ? <Badge variant="warning">Sample data</Badge> : null}
+              {seeded ? <Badge>Sample data</Badge> : null}
             </span>
           </div>
           <div className="grid shrink-0 justify-items-end leading-none">
@@ -257,7 +265,7 @@ export function TeamDossier({
               <div><dt>Likely rank</dt><dd><b>{rankEvidence?.label ?? 'Unavailable'}</b><small>{rankEvidence?.range ?? 'range its results support'}</small></dd></div>
               <div><dt>Last 30 days</dt><dd><b className={cn(movement && (movement.rankMovement ?? 0) > 0 && 'text-up!', movement && (movement.rankMovement ?? 0) < 0 && 'text-down!')}>{movement ? formatRankMovementLabel(movement.rankMovement) : 'No series'}</b><small>{movement ? `${formatRatingMovement(movement.ratingDelta ?? 0)} Power, #${movement.baselineRank} to #${movement.currentRank} over ${formatNumber(movement.scoredSeries)} series` : 'no scored matches'}</small></dd></div>
               <div><dt>Record</dt><dd><b>{formatRecord(team.wins, team.losses)}</b><small>{formatRatio(totalGames > 0 ? team.wins / totalGames : undefined)} of series won</small></dd></div>
-              {nearTie ? <div><dt>Near tie</dt><dd><b>{nearTie.label}</b><small>{nearTie.detail}</small></dd></div> : null}
+              {nearTie ? <div><dt>Nearest team</dt><dd><b>{nearTie.label}</b><small>{nearTie.detail}</small></dd></div> : null}
             </>
           )}
         </dl>
@@ -306,6 +314,7 @@ export function TeamDossier({
             historyState={historyState}
             seriesOnly={Boolean(tournament)}
             currentRating={tournament ? undefined : score}
+            eventWeights={!stateSpace}
           />
           <a className="w-fit text-sm font-semibold text-focus underline-offset-2 hover:underline" href={matchesHref}>All {team.team} series in Matches</a>
         </section>
@@ -314,7 +323,7 @@ export function TeamDossier({
 
         {opponents.length > 0 ? (
           <details className={disclosureClassName}>
-            <summary>Chance to beat the top teams</summary>
+            <SectionSummary>Chance to beat the top teams</SectionSummary>
             <p className="mt-2 text-xs text-muted">Best of three, neutral side, model {formatModelVersion(model?.version)}.</p>
             <ul className="mt-3 grid gap-2" aria-label={`${team.code ?? team.team} against the top teams`}>
               {opponents.map(({ opponent, chance }) => (
@@ -332,14 +341,14 @@ export function TeamDossier({
         ) : null}
 
         <details className={disclosureClassName}>
-          <summary>How the score is built</summary>
-          <p className="mt-3 text-sm text-muted">League strength plus this team's results, roster and form. Evidence band {formatUncertaintyBand(uncertainty ?? 0)}{rankEvidence ? `, so its likely rank is ${rankEvidence.label}` : ''}. Score family {scoreFamilyLabel(team.scoreFamily)}. The record counts the {recordBasisLabel(team.recordBasis)}.</p>
+          <SectionSummary>How the score is built</SectionSummary>
+          <p className="mt-3 text-sm text-muted">League strength plus this team's results, roster and form. {typeof uncertainty === 'number' ? `Evidence band ${formatUncertaintyBand(uncertainty)}` : 'No evidence band for this date'}{rankEvidence ? `, so its likely rank is ${rankEvidence.label}` : ''}. Score family {scoreFamilyLabel(team.scoreFamily)}. The record counts the {recordBasisLabel(team.recordBasis)}.</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 [&_small]:block [&_small]:text-xs [&_small]:text-muted [&_b]:block [&_em]:block [&_em]:text-xs [&_em]:not-italic [&_em]:text-muted">
-            <span>
+            {stateSpace ? null : <span>
               <small>Most important events</small>
               <b>{weightSummary?.label ?? 'Pending'}</b>
               <em>{weightSummary ? `${weightSummary.detail}. ${weightSummary.title}` : 'match rows show each event weight'}</em>
-            </span>
+            </span>}
             {!tournament ? (
               <span>
                 <small>Schedule strength</small>
@@ -367,7 +376,7 @@ export function TeamDossier({
         <details className={disclosureClassName} onToggle={(event) => {
           if (event.currentTarget.open) onRequestPlayers?.()
         }}>
-          <summary>Players</summary>
+          <SectionSummary>Players</SectionSummary>
           {team.teamId ? <ProfileDetails key={team.teamId} id={team.teamId} /> : null}
           <PlayerRankingCard team={team} players={players} currentLineup={currentLineup} loadState={playerLoadState} playerScopeLabel={playerScopeLabel} />
         </details>
@@ -388,12 +397,24 @@ function nearTieFact(team: RankingSummaryStanding, ranked: readonly RankingSumma
   const tied = [ties(above, team) ? above : undefined, ties(team, below) ? below : undefined].filter((entry): entry is RankingSummaryStanding => Boolean(entry))
   const name = (entry: RankingSummaryStanding) => entry.code ?? entry.team
   const gap = (higher: RankingSummaryStanding, lower: RankingSummaryStanding) => formatRating(Math.abs(higher.rating - lower.rating))
-  const neighbour = tied[0] ?? above ?? below
-  const detail = neighbour ? `${gap(team, neighbour)} ${neighbour === above ? 'behind' : 'ahead of'} ${name(neighbour)}` : 'no ranked neighbour'
+  const distance = (entry: RankingSummaryStanding) => Math.abs(entry.rating - team.rating)
+  const nearest = (entries: readonly (RankingSummaryStanding | undefined)[]) => entries
+    .filter((entry): entry is RankingSummaryStanding => Boolean(entry))
+    .reduce<RankingSummaryStanding | undefined>((best, entry) => !best || distance(entry) < distance(best) ? entry : best, undefined)
+  const neighbour = nearest(tied) ?? nearest([above, below])
+  if (!neighbour) return { label: 'None', detail: 'No ranked team above or below' }
+  // Plain words: the gap to the nearest ranked team, then whether it is close enough to call a tie.
   return {
-    label: tied.length > 0 ? `With ${tied.map(name).join(' and ')}` : 'None',
-    detail: tied.length > 0 ? `${detail}, under ${Math.round(NEAR_TIE_WIN_PROBABILITY * 100)}% per game` : detail,
+    label: `${gap(team, neighbour)} Power ${neighbour === above ? 'behind' : 'ahead of'} ${name(neighbour)}`,
+    detail: tied.length > 0
+      ? `Too close to call with ${tied.map(name).join(' and ')}: the stronger side wins under ${Math.round(NEAR_TIE_WIN_PROBABILITY * 100)}% of games`
+      : notNearTie(leadReading(team, neighbour, model)),
   }
+}
+
+function notNearTie({ higher, lower, chance }: ReturnType<typeof leadReading>) {
+  const name = (entry: RankingSummaryStanding) => entry.code ?? entry.team
+  return `Not a near tie: ${name(higher)} win ${chance}% of games against ${name(lower)}`
 }
 
 /** Best-of-three chances against the top five ranked teams other than this one. */
@@ -489,7 +510,7 @@ export function TeamDependencies({ team }: { team: RankingSummaryStanding & { de
   const comparisons = transfer?.comparisons.filter(row => probability(row.before) && probability(row.after)) ?? []
   const mean = (key: 'before' | 'after') => comparisons.reduce((sum, row) => sum + row[key], 0) / comparisons.length
   return <details className={disclosureClassName}>
-    <summary>Roster changes, player and side dependency</summary>
+    <SectionSummary>Roster changes, player and side dependency</SectionSummary>
     <div className="mt-3 grid gap-3 text-sm tabular-nums">
       {evidence && <p className="text-xs text-muted">Through {evidence.through} · {team.team}</p>}
       <section>

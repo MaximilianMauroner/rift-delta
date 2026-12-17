@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { TeamMark } from '../../components/TeamMark'
 import { Select } from '../../components/ui/select'
@@ -7,6 +8,7 @@ import { formatNumber, formatRating, teamKey } from '../../shared/display'
 import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
 import { fieldAxis, swarmOffsets, tierZones } from './powerField'
+import { PHONE_QUERY } from '../../shared/breakpoints'
 
 const WIDE = { height: 148, top: 20, inset: 20, radius: 17 }
 const COMPACT = { height: 100, top: 0, inset: 18, radius: 15 }
@@ -26,7 +28,8 @@ export function PowerField({
   tierFor: (team: RankingSummaryStanding) => RankingTierLabel | undefined
   selectedKey?: string
   /** Game win chance for a 100-point gap, from the model. */
-  gapExample: number
+  /** Gap-only win chance for +100 Power; absent when the model's odds also use other inputs. */
+  gapExample?: number
   onOpen: (team: RankingSummaryStanding) => void
   onPrepare: () => void
 }) {
@@ -39,7 +42,7 @@ export function PowerField({
     if (!plot) return
     const measure = () => {
       if (!plot.clientWidth) return
-      setPhone(window.matchMedia('(max-width: 39.9375em)').matches)
+      setPhone(window.matchMedia(PHONE_QUERY).matches)
       const style = getComputedStyle(plot)
       setWidth(plot.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
     }
@@ -97,7 +100,7 @@ export function PowerField({
   return (
     <section ref={fieldRef} className={cn('power-field', compact && 'is-compact')} aria-label="Power field">
       <details open={!phone}>
-        <summary className="power-field__summary">Power field</summary>
+        <SectionSummary className="power-field__summary">Power field</SectionSummary>
         <div className="power-field__readout">
           <strong>{formatNumber(teams.length)} teams</strong>
           {previewTeam && <span>{previewTeam.team} · {previewTeam.league} · {formatRating(previewTeam.rating)} Power</span>}
@@ -175,7 +178,7 @@ export function PowerField({
             </Select>
           </label>
         ) : null}
-        <p className="power-field__caption">+100 Power ≈ {gapExample}% win chance</p>
+        {gapExample === undefined ? null : <p className="power-field__caption">+100 Power ≈ {gapExample}% win chance</p>}
         <div className="power-field__leagues" aria-label="League colours">
           {[...new Set(byPower.map((team) => team.league))].sort().map((league) => (
             <span key={league}><i style={{ background: leagueColor(league) }} aria-hidden="true" />{league}</span>

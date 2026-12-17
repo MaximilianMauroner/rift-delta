@@ -1,7 +1,8 @@
+import { TextToggle } from '../../components/ui/text-toggle'
 import { useMemo, useState, type RefObject } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { profileScope, routeHref, writeAddress } from '../../browser/navigation'
-import { Segmented } from '../../components/ui'
+import { Segmented } from '../../components/ui/segmented'
 import { Input } from '../../components/ui/input'
 import { Select } from '../../components/ui/select'
 import { ROLES, STYLE_SCOPES, similarStyles, playerKey, type StyleEntity, type StyleProfileArtifact } from '../../domains/style/profile'
@@ -39,7 +40,7 @@ export function StyleDiscovery({ artifact, query, searchRef }: { searchRef: RefO
     && [a, b].some(row => [row.name, 'role' in row ? row.team : row.league].some(label => label?.toLowerCase().includes(needle))))
   return <section className="style-profiles">
     <div className="style-discovery-filters">
-      <Segmented ariaLabel="Profile view" value={teams ? 'team' : 'player'} options={[{ value: 'player', label: 'Players' }, { value: 'team', label: 'Teams' }]} onChange={value => filter('view', value)} />
+      <Segmented fill="phone" ariaLabel="Profile view" value={teams ? 'team' : 'player'} options={[{ value: 'player', label: 'Players' }, { value: 'team', label: 'Teams' }]} onChange={value => filter('view', value)} />
       <Select aria-label="Scope" value={scope} onChange={e => filter('scope', e.target.value)}>
         {STYLE_SCOPES.map(s => <option key={s} value={s}>{s === 'all' ? 'All years' : s.slice(7)}</option>)}
       </Select>
@@ -64,7 +65,7 @@ export function StyleDiscovery({ artifact, query, searchRef }: { searchRef: RefO
       })}
       {!matches.length && <p>No comparable pairs. Try a different season or clear the filters.</p>}
     </div>
-    {matches.length > limit && <button className="py-2" onClick={() => setLimit(limit + 20)}>Show more pairs</button>}
+    {matches.length > limit && <TextToggle onClick={() => setLimit(limit + 20)}>Show more pairs</TextToggle>}
     {table.through && <p className="style-scope">Through {table.through}</p>}
   </section>
 }

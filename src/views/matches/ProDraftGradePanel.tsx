@@ -1,3 +1,4 @@
+import { TextSummary } from '../../components/ui/text-toggle'
 import { useState } from 'react'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
@@ -32,7 +33,7 @@ export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: 
     } catch { setLive('offline') }
   }
   return <details className="col-span-full mt-1 min-w-0 text-left text-xs whitespace-normal">
-    <summary className="cursor-pointer py-1 font-semibold">Draft &amp; forecast comparison · Game {game.gameNumber}</summary>
+    <TextSummary>Draft &amp; forecast comparison · Game {game.gameNumber}</TextSummary>
     <div className="grid gap-2 border-l-2 border-dashed border-[var(--forecast)] py-2 pl-3 tabular-nums">
       {!recorded && game.picks && <>
         <p>Hypothetical draft. Assign blue side to replay each team’s picks in role order. Actual turns and bans are missing.</p>

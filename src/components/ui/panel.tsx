@@ -6,16 +6,14 @@ import { cn } from '@/shared/utils'
 /**
  * The one bordered container in the product.
  *
- * The three views previously hand-built four variants of this between them,
- * differing in element (`Card` vs raw `section`), radius (`--r-2` vs `--r-3`),
- * border colour (`--line` vs `--line-strong`) and header fill. Panel owns all
- * four decisions so a new panel cannot introduce a fifth.
+ * Panel owns the element (a `Card`), the radius (`--r-lg`), the border
+ * (`--line`) and the header treatment, so views do not hand-build variants.
  *
  * `Panel` strips Card's default padding: the slots below own their own spacing
  * so a header, a full-bleed table and a footer can sit flush against the edges.
  */
 export function Panel({ className, league, style, ...props }: React.ComponentProps<'div'> & { league?: string }) {
-  return <Card className={cn('gap-0 rounded-[var(--panel-radius)] py-0', className)} data-league={league} style={style} {...props} />
+  return <Card className={cn('gap-0 rounded-lg py-0', className)} data-league={league} style={style} {...props} />
 }
 
 /**
@@ -29,7 +27,7 @@ export function Panel({ className, league, style, ...props }: React.ComponentPro
  * passed to `actions`.
  *
  * The header carries no fill. A sticky table head directly below it already
- * uses `--surface-2`, so a filled header merges into it.
+ * sits on `--ground`, so a filled header would merge into it.
  */
 export function PanelHeader({
   title,

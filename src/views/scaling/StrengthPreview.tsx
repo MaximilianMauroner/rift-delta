@@ -1,4 +1,6 @@
 import { Select } from '../../components/ui/select'
+import { TextSummary, TextSwitch } from '../../components/ui/text-toggle'
+import { Segmented } from '../../components/ui/segmented'
 import { ChevronDown } from 'lucide-react'
 import { Fragment, useMemo, useRef, useState } from 'react'
 import { queryParam, useQuerySync } from '../../browser/navigation'
@@ -79,11 +81,9 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
             {pair.map((entry, i) => <option key={entry.championId} value={i}>Keep {entry.championName}</option>)}
           </Select>
         </div>
-        <div className="scale-options" role="group" aria-label="Role">
-          {GAME_ROLES.map(value => <button key={value} aria-pressed={role === value} onClick={() => {
-            onRoleChange(value); setIds(undefined); setHeld(0); setQuery('')
-          }}>{ROLE_LABELS[value]}</button>)}
-        </div>
+        <Segmented ariaLabel="Role" fill value={role} onChange={value => {
+          onRoleChange(value); setIds(undefined); setHeld(0); setQuery('')
+        }} options={GAME_ROLES.map(value => ({ value, label: ROLE_LABELS[value] }))} />
         <div className="scale-filters">
           <input type="search" aria-label="Filter champions" placeholder="Find a champion" value={query} onChange={e => setQuery(e.target.value)} />
           <Select aria-label="Sort champions" value={order} onChange={e => (win ? setWinOrder : setStrengthOrder)(e.target.value)}>
@@ -123,10 +123,8 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
       <section className="scale-comparison" ref={chart}>
         <div className="scale-heading">
           <h2>{(win ? 'Win chance' : 'Next-minute advantage') + ' · ' + band}</h2>
-          <div className="scale-options" role="group" aria-label="Chart measure">
-            <button aria-pressed={!win} onClick={() => setWin(false)}>Strength</button>
-            <button aria-pressed={win} onClick={() => setWin(true)}>Win chance</button>
-          </div>
+          <Segmented ariaLabel="Chart measure" fill="phone" value={win ? 'win' : 'strength'} onChange={value => setWin(value === 'win')}
+            options={[{ value: 'strength', label: 'Strength' }, { value: 'win', label: 'Win chance' }]} />
         </div>
         <div className="scale-board">
           <div className="scale-pair">
@@ -147,10 +145,10 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
             </div>)}
           </div>
           <div className="scale-key">
-            {win ? <button className="change-toggle" aria-pressed={relative} onClick={() => setChange(!change)}>Change since 15′</button>
+            {win ? <TextSwitch pressed={relative} onClick={() => setChange(!change)}>Change since 15′</TextSwitch>
               : 'pp · 0 = role average'}
             {relative ? <span>pp · 15′ = 0</span>
-              : <button aria-pressed={range} onClick={() => setRange(!range)}>95% range</button>}
+              : <TextSwitch pressed={range} onClick={() => setRange(!range)}>95% range</TextSwitch>}
           </div>
           <ScalingPlot first={1} last={last} selected={selected} hover={hover} setHover={setHover} onMinute={onMinute}
             limit={limit} lines={lines} reference={relative ? 15 : undefined} showRange={showRange}
@@ -166,7 +164,7 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
       </section>
     </div>
     <details className="scale-more">
-      <summary>Values by minute · {band}</summary>
+      <TextSummary>Values by minute · {band}</TextSummary>
       <table className="w-full text-left text-sm">
         <caption>{win ? 'Win chance' : 'Strength'} · {band}{relative && ' · change since 15′'}</caption>
         <thead><tr><th>Minute</th>{pair.map(entry => <th key={entry.championId}>{entry.championName}</th>)}</tr></thead>

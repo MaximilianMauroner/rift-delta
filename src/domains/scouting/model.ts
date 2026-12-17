@@ -32,7 +32,7 @@ export type Metric = {
   format: 'signed' | 'decimal' | 'integer' | 'percent'
 }
 export const METRICS = [
-  { key: 'gd15', label: 'Lead at 15 minutes', better: 'high', format: 'signed' },
+  { key: 'gd15', label: 'Gold lead at 15 minutes', better: 'high', format: 'signed' },
   { key: 'csm', label: 'Farm per minute', better: 'high', format: 'decimal' },
   { key: 'dpm', label: 'Damage per minute', better: 'high', format: 'integer' },
   { key: 'kp', label: 'Kill participation', better: 'high', format: 'percent' },

@@ -319,7 +319,8 @@ test('the Rankings board follows its address after load: typed and linked addres
     await page.setViewportSize({ width: 390, height: 740 })
     assert.equal(await pages.isVisible(), false, 'the page links move to the tab bar on a phone')
     assert.equal(await page.locator('.app-tabbar').isVisible(), true)
-    assert.ok((await page.locator('.app-mode-header p').boundingBox())!.height <= 26, 'the date fits one line')
+    // The toggle is 44px tall on a phone, so measure its label: one line, not two.
+    assert.ok((await page.locator('#board-period-label').boundingBox())!.height <= 26, 'the date fits one line')
     await page.getByRole('button', { name: 'Search', exact: true }).click()
     const shellSearch = page.getByRole('searchbox', { name: 'Find a team', exact: true })
     await shellSearch.fill('Euro 01')

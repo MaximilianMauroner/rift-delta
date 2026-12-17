@@ -1,4 +1,5 @@
 import { TriangleAlert } from 'lucide-react'
+import { Segmented } from '../../components/ui/segmented'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react'
 import { Alert } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
@@ -205,13 +206,8 @@ export function SwissPreview({ event, playInEvent, checkedAt, timezone }: { even
         ) : null}
         <div className="grid gap-1">
           <span id="swiss-scenario-label" className="text-sm font-semibold">Scenario</span>
-          <div role="group" aria-labelledby="swiss-scenario-label" className="flex gap-1.5">
-            {SLOTS.map((entry) => (
-              <Button key={entry} variant="tab" size="tab" aria-pressed={slot === entry} onClick={() => { setSlot(entry); setNotice(null) }}>
-                {entry.toUpperCase()}
-              </Button>
-            ))}
-          </div>
+          <Segmented ariaLabelledBy="swiss-scenario-label" className="w-fit" value={slot} onChange={entry => { setSlot(entry); setNotice(null) }}
+            options={SLOTS.map((entry) => ({ value: entry, label: entry.toUpperCase() }))} />
         </div>
         <Button className="px-2 lg:hidden" size="sm" variant="outline" onClick={() => statsPanel.current?.focus()}>Stats</Button>
         <Button className="px-2 sm:hidden" size="sm" variant="outline" aria-expanded={setupOpen} onClick={() => setSetupOpen(!setupOpen)}>Setup</Button>
@@ -333,7 +329,7 @@ function SwissBracket({ scenario, team, pools, canDraw, focusRound, onFocused, e
   edits: BracketEdits
 }) {
   return (
-    <div role="region" aria-label="Swiss bracket" tabIndex={0} className="relative min-w-0 snap-x overflow-x-auto rounded-[var(--panel-radius)] pb-2 focus-visible:outline-1 focus-visible:outline-focus">
+    <div role="region" aria-label="Swiss bracket" tabIndex={0} className="relative min-w-0 snap-x overflow-x-auto rounded-lg pb-2 focus-visible:outline-1 focus-visible:outline-focus">
       <div className="grid min-w-[66rem] grid-cols-6 grid-rows-[auto_1fr] gap-x-3 gap-y-2">
         {SWISS_BRACKET.map((boxes, index) => index < SWISS_ROUND_SIZES.length
           // A round that gets a new draw mounts again, so it starts with "Change pairings" off.
@@ -409,7 +405,7 @@ function RoundColumn({ round, boxes, scenario, team, pools, canDraw, focus, onFo
         </div>
         {/* Next to the last pick, because on narrow screens the next column is out of view. */}
         {nextDraw?.round === round + 1 ? (
-          <Button size="sm" className="h-auto min-h-7 py-1 text-center whitespace-normal" disabled={!canDraw} onClick={() => edits.draw(round + 1, nextDraw.context)}>
+          <Button size="sm" className="h-auto min-h-control-sm py-1 text-center whitespace-normal" disabled={!canDraw} onClick={() => edits.draw(round + 1, nextDraw.context)}>
             Fill a valid draw for Round {round + 1}
           </Button>
         ) : null}
@@ -421,7 +417,7 @@ function RoundColumn({ round, boxes, scenario, team, pools, canDraw, focus, onFo
 function ColumnHeader({ ref, title, titleId, badge = null, children }: { ref?: Ref<HTMLDivElement>; title: string; titleId?: string; badge?: ReactNode; children?: ReactNode }) {
   // The scroll margin keeps a header that is scrolled into view below the sticky app header.
   return (
-    <div ref={ref} className="grid scroll-mt-[calc(var(--app-nav-h)+0.75rem)] content-start gap-1.5 border-b border-line pb-2">
+    <div ref={ref} className="grid scroll-mt-3 content-start gap-1.5 border-b border-line pb-2">
       <div className="flex min-h-5 items-center justify-between gap-2">
         <h3 id={titleId} className="text-sm font-semibold text-text">{title}</h3>
         {badge}
@@ -436,9 +432,9 @@ function RecordBox({ box, children }: { box: BracketBox; children: ReactNode }) 
   const [wins, losses] = box.record
   const outcome = teamOutcome({ wins, losses, status: box.kind === 'play' ? 'active' : box.kind })
   return (
-    <div className={cn('grid min-w-0 gap-1.5 rounded-[var(--panel-radius)] border p-1.5',
-      box.kind === 'advanced' ? 'border-[color-mix(in_srgb,var(--up)_45%,var(--line))] bg-[color-mix(in_srgb,var(--up)_6%,var(--surface))]'
-        : box.kind === 'eliminated' ? 'border-[color-mix(in_srgb,var(--down)_45%,var(--line))] bg-[color-mix(in_srgb,var(--down)_6%,var(--surface))]'
+    <div className={cn('grid min-w-0 gap-1.5 rounded-lg border p-1.5',
+      box.kind === 'advanced' ? 'border-[var(--up-edge)] bg-[var(--up-tint)]'
+        : box.kind === 'eliminated' ? 'border-[var(--down-edge)] bg-[var(--down-tint)]'
           : 'border-line bg-surface')}>
       <p className="flex items-baseline justify-between gap-2 px-0.5">
         <span className="text-sm font-semibold text-text tabular-nums">{wins}–{losses}</span>
@@ -465,7 +461,7 @@ function TeamSlots({ ids, size, team }: { ids: readonly string[]; size: number; 
         </li>
       })}
       {Array.from({ length: open }, (_, index) => (
-        <li key={`open-${index}`} aria-hidden="true" className="h-7 rounded-md border border-[color-mix(in_srgb,var(--line)_55%,transparent)]" />
+        <li key={`open-${index}`} aria-hidden="true" className="h-7 rounded-md border border-line/55" />
       ))}
       {open ? <li className="sr-only">{open === 1 ? 'One place' : `${open} places`} not decided yet</li> : null}
     </ul>
@@ -516,7 +512,7 @@ function TeamRow({ id, info, match, locked, onPick }: { id: string; info: TeamIn
   if (locked) {
     return (
       <span title={info.name} data-team-name={info.name} className={cn(ROW, won
-        ? 'bg-[color-mix(in_srgb,var(--up)_16%,var(--raised))] text-text shadow-[inset_2px_0_0_var(--up)]'
+        ? 'bg-[var(--up-plate)] text-text shadow-[inset_2px_0_0_var(--up)]'
         : 'bg-raised text-muted')}>
         <TeamLine info={info} faded={lost} oddsId={match.winnerId ? undefined : id} />
         <span className="sr-only">{won ? ', won' : lost ? ', lost' : ''}</span>
@@ -555,7 +551,7 @@ function SwapControl({ teamId, team, swap }: { teamId: string; team: TeamLookup;
   return (
     <div className="grid min-w-0 gap-0.5 text-xs">
       <label htmlFor={id} className="text-muted">Opponent for {team(teamId).code}</label>
-      <Select id={id} className="h-7 w-full text-xs" value={current} onChange={(event) => swap.onSwap(teamId, event.target.value)}>
+      <Select id={id} className="h-control-sm w-full text-xs" value={current} onChange={(event) => swap.onSwap(teamId, event.target.value)}>
         {opponentOptions(swap.pairs, teamId, swap.context).map((option) => (
           <option key={option.id} value={option.id} disabled={Boolean(option.reason)}>
             {team(option.id).name}{option.reason ? ` (${option.reason})` : ''}
@@ -582,7 +578,7 @@ function StandingsPanel({ scenarios, slot, team }: { scenarios: Record<Slot, Res
   const count = (state: SwissTeamStanding['status']) => scenarios[slot].standings.filter((row) => row.status === state).length
   const names = (ids: string[]) => ids.map((id) => team(id).name)
   return (
-    <Panel role="region" aria-labelledby={titleId} className="min-w-0 max-w-4xl min-[1700px]:max-w-none">
+    <Panel role="region" aria-labelledby={titleId} className="min-w-0 max-w-4xl 2xl:max-w-none">
       <PanelHeader titleId={titleId} title="Standings" description={`Teams whose record differs in scenario ${other.toUpperCase()}.`} />
       <p className="flex flex-wrap gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-sm">
         <span>Advanced <strong className="font-semibold text-up tabular-nums">{count('advanced')}</strong> of 8</span>

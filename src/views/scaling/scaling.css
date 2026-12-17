@@ -12,9 +12,9 @@
   white-space: normal;
   row-gap: 4px;
 }
-.scaling-scope :is(.plate, .scope-note) {
+.scaling-scope .plate {
   font-size: var(--type-caption);
-  min-height: 1.75rem;
+  min-height: var(--control-h-sm);
   text-transform: none;
   white-space: normal;
   flex-shrink: 1;
@@ -23,27 +23,6 @@
   width: auto;
   margin-left: auto;
   align-self: center;
-}
-
-.scaling-scope-details {
-  padding: 8px var(--page-x) 0;
-  color: var(--muted);
-  font-size: var(--type-sm);
-}
-
-.scaling-scope-details summary {
-  width: fit-content;
-  cursor: pointer;
-  color: var(--text);
-}
-
-.scaling-scope-details ul {
-  display: grid;
-  gap: 4px;
-  max-width: 72ch;
-  margin: 8px 0 0;
-  padding-left: 20px;
-  list-style: disc;
 }
 
 .scaling-model-grid {
@@ -108,6 +87,14 @@
   margin: 0;
   color: var(--muted);
   font-size: var(--type-xs);
+  line-height: 1.5;
+}
+
+.scaling-reading {
+  max-width: 74ch;
+  margin: 4px 0;
+  color: var(--text);
+  font-size: var(--type-sm);
   line-height: 1.5;
 }
 
@@ -222,21 +209,7 @@
   font-size: var(--type-sm);
 }
 
-.scaling-table-view summary {
-  width: fit-content;
-  min-height: 2rem;
-  color: var(--text);
-  cursor: pointer;
-  font-size: var(--type-sm);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.scaling-table-view summary:hover {
-  color: var(--text);
-}
-
-.scaling-table-view[open] summary {
+.scaling-table-view[open] > summary {
   margin-bottom: 8px;
 }
 
@@ -295,14 +268,17 @@
   color: var(--text);
 }
 
+/* Clearly above or below the usual change: the shared better / worse pair. */
 .scaling-verdict[data-clear="up"] b,
-.scale-row strong[data-clear="up"] {
-  color: var(--own);
+.scale-row strong[data-clear="up"],
+.scale-hint [data-key="up"] {
+  color: var(--up);
 }
 
 .scaling-verdict[data-clear="down"] b,
-.scale-row strong[data-clear="down"] {
-  color: var(--other);
+.scale-row strong[data-clear="down"],
+.scale-hint [data-key="down"] {
+  color: var(--down);
 }
 
 .scale-row strong[data-clear] {
@@ -416,7 +392,7 @@
 
 @media (max-width: 39.9375em) {
   .scaling-page {
-    gap: 2rem;
+    gap: 32px;
   }
 
   .scaling-scope select {
@@ -445,3 +421,7 @@
   .calibration-detail tbody th span { flex-wrap: wrap; }
   .calibration-detail td::before { content: attr(data-label); display: block; color: var(--muted); }
 }
+
+/* The verdict mark after each gain: ↑ ↓ significant, ~ inconclusive, ○ not tested. */
+.scale-mark { display: inline-block; width: 1ch; margin-left: 4px; text-align: center; font-weight: 700; }
+.scale-mark[data-kind="inconclusive"], .scale-mark[data-kind="untested"] { color: var(--muted); font-weight: 400; }

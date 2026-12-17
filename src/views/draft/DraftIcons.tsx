@@ -1,16 +1,16 @@
 import { useState, type CSSProperties } from 'react'
 import {
   championAsset,
-  itemAsset,
+  resolveSetupAsset,
   runeAsset,
   runeIdFromValue,
   runeTreeForRunes,
   shardAsset,
   shardIdFromValue,
-  spellAsset,
   STAT_SHARD_ROWS,
   type CoachAsset,
   type RuneTreeDef,
+  type SetupAssetKind,
 } from '../../browser/branding/coachIcons'
 
 type IconSize = 'xs' | 'sm' | 'md' | 'lg'
@@ -69,21 +69,6 @@ export function ChampionIcon({
       )}
     </span>
   )
-}
-
-export type SetupAssetKind = 'rune' | 'shard' | 'spell' | 'item'
-
-function resolveSetupAsset(kind: SetupAssetKind, value: string, patch?: string | null): CoachAsset {
-  switch (kind) {
-    case 'rune':
-      return runeAsset(value)
-    case 'shard':
-      return shardAsset(value)
-    case 'spell':
-      return spellAsset(value, patch)
-    case 'item':
-      return itemAsset(value, patch)
-  }
 }
 
 function AssetBadgeIcon({

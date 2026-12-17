@@ -1,12 +1,14 @@
 import { useState, type CSSProperties } from 'react'
 import { TeamMark } from '../../components/TeamMark'
-import { RegionBadge, Segmented } from '../../components/ui'
+import { RegionBadge } from '../../components/ui/league'
+import { Segmented } from '../../components/ui/segmented'
 import { Lane } from '../../components/ui/lane'
 import { estimatePublicMatchup, type PublicMatchupModel } from '../../domains/rankings/read'
 import type { RankingSummaryStanding } from '../../domains/rankings/types'
 import { formatModelVersion, formatRating, teamKey } from '../../shared/display'
 import { cn } from '../../shared/utils'
 import { compareSeriesColors } from './compareAnalysisData'
+import { leadReading, NEAR_TIE_PERCENT } from './leadReading'
 
 const FORMATS = ['1', '3', '5'] as const
 type Format = typeof FORMATS[number]
@@ -34,6 +36,7 @@ export function HeadToHead({ home, away, colors, model }: { home: RankingSummary
       <div className="head-to-head__teams">
         <MatchSide team={home} />
         <Segmented
+          fill="phone"
           className="head-to-head__format"
           value={format}
           options={FORMATS.map((value) => ({ value, label: `Bo${value}` }))}
@@ -50,8 +53,8 @@ export function HeadToHead({ home, away, colors, model }: { home: RankingSummary
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5">
           <Chance team={home} chance={homeChance} color={homeColor} />
           <p className="col-start-2 row-start-1 pt-1.5 text-center text-xs leading-[1.45] text-muted max-sm:col-span-3 max-sm:col-start-1 max-sm:row-start-2 max-sm:pt-0 max-sm:text-left">
-            {shortName(home)} wins a Bo{bestOf} {homeChance}% of the time.
-            {low !== undefined && high !== undefined ? ` Range ${low}% to ${high}%,` : ''} neutral side, model {formatModelVersion(model?.version)}.
+            {shortName(home)} would win a Bo{bestOf} against {shortName(away)} {homeChance}% of the time
+            {low !== undefined && high !== undefined ? ` (likely ${low}% to ${high}%)` : ''}, with no side advantage. Model {formatModelVersion(model?.version)}.
           </p>
           <Chance team={away} chance={awayChance} color={awayColor} end />
         </div>
@@ -85,7 +88,7 @@ function Chance({ team, chance, color, end = false }: { team: RankingSummaryStan
  * Every picked team on one Power axis, each with its evidence band, so the
  * overlap between bands is visible rather than implied by the ranks.
  */
-export function PowerScale({ teams }: { teams: readonly RankingSummaryStanding[] }) {
+export function PowerScale({ teams, model }: { teams: readonly RankingSummaryStanding[]; model?: PublicMatchupModel }) {
   const lanes = teams.map((team) => {
     const band = Math.max(0, team.ratingComponents?.uncertainty ?? team.uncertainty ?? 0)
     return { team, low: team.rating - band, high: team.rating + band }
@@ -97,14 +100,16 @@ export function PowerScale({ teams }: { teams: readonly RankingSummaryStanding[]
   const max = highest + pad
   const [first, second] = lanes
   const overlap = lanes.length === 2 && first.low <= second.high && second.low <= first.high
+  const reading = lanes.length === 2 ? leadReading(first.team, second.team, model) : undefined
   const colors = compareSeriesColors(teams.map((team) => team.league))
 
+  // --h2h-name is the team-name column; the axis labels indent by it.
   return (
-    <section className="power-scale grid gap-3 rounded-md border border-line bg-surface px-4 py-4" aria-label="On one Power scale">
+    <section className="power-scale grid gap-3 rounded-md border border-line bg-surface px-4 py-4 [--h2h-name:3.5rem]" aria-label="On one Power scale">
       <h2 className="text-sm font-semibold text-text">On one Power scale</h2>
       <ul className="grid gap-2">
         {lanes.map(({ team, low, high }, index) => (
-          <li key={teamKey(team)} className="grid grid-cols-[minmax(3.5rem,auto)_minmax(0,1fr)_auto] items-center gap-3 text-sm" style={{ '--league-color': colors[index] } as CSSProperties}>
+          <li key={teamKey(team)} className="grid grid-cols-[minmax(var(--h2h-name),auto)_minmax(0,1fr)_auto] items-center gap-3 text-sm" style={{ '--league-color': colors[index] } as CSSProperties}>
             <b className="truncate font-semibold text-text">{shortName(team)}</b>
             <Lane
               league={team.league}
@@ -120,15 +125,18 @@ export function PowerScale({ teams }: { teams: readonly RankingSummaryStanding[]
           </li>
         ))}
       </ul>
-      <div className="flex justify-between pl-[calc(3.5rem+12px)] text-xs text-muted tabular-nums" aria-hidden="true">
+      <div className="flex justify-between pl-[calc(var(--h2h-name)+12px)] text-xs text-muted tabular-nums" aria-hidden="true">
         <span>{formatRating(min)}</span>
         <span>{formatRating(max)}</span>
       </div>
-      {lanes.length === 2 ? (
+      {reading ? (
         <p className="text-xs text-muted">
+          {reading.nearTie
+            ? `${shortName(reading.higher)} win ${reading.chance}% of games against ${shortName(reading.lower)}: a near tie (under ${NEAR_TIE_PERCENT}%). `
+            : `${shortName(reading.higher)} win ${reading.chance}% of games against ${shortName(reading.lower)}: not a near tie. `}
           {overlap
-            ? `The Power bands of ${shortName(first.team)} and ${shortName(second.team)} overlap, so the gap is inside the model's uncertainty.`
-            : `The Power bands of ${shortName(first.team)} and ${shortName(second.team)} do not overlap.`}
+            ? 'Their Power bands still overlap. The chance is the edge on today\'s ratings; the bands show how far each rating could still move.'
+            : 'Their Power bands do not overlap.'}
         </p>
       ) : null}
     </section>

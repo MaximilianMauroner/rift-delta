@@ -1,5 +1,7 @@
 import { CartesianGrid, ComposedChart, ErrorBar, ReferenceLine, ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis } from 'recharts'
+import { TextSummary } from '../../components/ui/text-toggle'
 import { Badge } from '../../components/ui/badge'
+import { Explain } from '../../components/ui/explain'
 import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/panel'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { GameStateModelCard, ModelCandidate, ReliabilityBin } from '../../domains/game-state/artifacts'
@@ -7,6 +9,26 @@ import { ChartTooltip, LegendKey, TableView } from './chartParts'
 import { count, dateSpan, decimal, formatDate, interval, modelLabel, percent, VIZ } from './format'
 
 const BASELINE = 'gold-baseline'
+
+/** One plain sentence on the worst gap between predicted and observed, in percentage points. */
+function calibrationReading(bins: readonly ReliabilityBin[]) {
+  const counted = bins.filter((bin) => bin.frames > 0)
+  if (counted.length === 0) return ''
+  const worst = Math.max(...counted.map((bin) => Math.abs(bin.observed - bin.meanPredicted)))
+  const points = Math.max(1, Math.ceil(worst * 100))
+  return `On held-out games, observed win rates stay within ${points} percentage ${points === 1 ? 'point' : 'points'} of the predicted chance in every bin.`
+}
+
+/**
+ * A worked reading from one real bin: the counted bin whose mean prediction is
+ * nearest 70%, so the example quotes the chart rather than an invented figure.
+ */
+function binExample(bins: readonly ReliabilityBin[]) {
+  const bin = bins.filter((entry) => entry.frames > 0)
+    .reduce<ReliabilityBin | undefined>((best, entry) => !best || Math.abs(entry.meanPredicted - 0.7) < Math.abs(best.meanPredicted - 0.7) ? entry : best, undefined)
+  if (!bin) return ''
+  return ` For example, in the ${percent(bin.lower, 0)}–${percent(bin.upper, 0)} bin the model gave on average ${percent(bin.meanPredicted)}, and those teams won ${percent(bin.observed)}.`
+}
 
 export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard }) {
   const { card } = modelCard
@@ -23,7 +45,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
         titleId="scaling-model-title"
         title="Win-probability model"
         description={`${modelLabel(card.selected)} · ${card.featureCount} features · ${count(test.matches)} matches · ${dateSpan(test.firstGameCreation, test.lastGameCreation)}`}
-        actions={<Badge variant="secondary">Held-out test, reused</Badge>}
+        actions={<Badge>Held-out test, reused</Badge>}
       />
       <PanelBody className="scaling-model-grid">
         <figure className="scaling-figure">
@@ -34,10 +56,17 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
               {baseline ? <LegendKey color={VIZ.secondary} label={modelLabel(BASELINE)} /> : null}
             </span>
           </figcaption>
+          <p className="scaling-reading">
+            {calibrationReading(selected.reliability)} Points on the diagonal mean the model's chances can be read at face value.{binExample(selected.reliability)}
+          </p>
           <ReliabilityChart selected={selected} baseline={baseline} selectedLabel={modelLabel(card.selected)} />
           <p className="scaling-note">
             10 pp bins · 95% intervals by match
           </p>
+          <Explain summary="What is held out, and why “reused”?">
+            <p>The test matches were kept out of training, so the chart shows how the model does on games it never learned from.</p>
+            <p><b>Reused</b>: earlier tuning looked at these same test results, so the fit may look a little better here than on brand-new games.</p>
+          </Explain>
           <TableView summary="Reliability values">
             <Table aria-label="Reliability bins" containerClassName="calibration-detail">
               <TableHeader><TableRow><TableHead>Bin</TableHead><TableHead>Model</TableHead><TableHead className="text-right">Predicted</TableHead><TableHead className="text-right">Observed</TableHead><TableHead className="text-right">95% interval</TableHead><TableHead className="text-right">Frames</TableHead></TableRow></TableHeader>
@@ -93,7 +122,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
                       <TableHead scope="row" className="font-semibold text-text">
                         <span className="inline-flex items-center gap-2">
                           {modelLabel(family)}
-                          {family === card.selected ? <Badge variant="rank">Selected</Badge> : null}
+                          {family === card.selected ? <Badge variant="emphasis">Selected</Badge> : null}
                         </span>
                       </TableHead>
                       <TableCell data-label="Log loss" className="text-right tabular-nums">{decimal(metrics.logLoss)}</TableCell>
@@ -122,7 +151,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
         </TableView>
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
-        <details><summary>Training and calibration</summary>
+        <details><TextSummary>Training and calibration</TextSummary>
         <p>
           Whole matches, oldest first · {count(card.splits.train.matches)} training · {count(card.splits.earlyStop.matches)} selection · {count(card.splits.calibrate.matches)} baseline calibration · {count(test.matches)} test
         </p>
@@ -175,7 +204,7 @@ function ReliabilityChart({ selected, baseline, selectedLabel }: { selected: Mod
         <ComposedChart margin={{ top: 8, right: 12, bottom: 24, left: 0 }}>
           <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} />
           <XAxis type="number" dataKey="meanPredicted" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} label={{ value: 'Predicted win probability', position: 'insideBottom', offset: -14, fontSize: '0.75rem', fill: 'var(--muted)' }} />
-          <YAxis type="number" dataKey="observed" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={44} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} />
+          <YAxis type="number" dataKey="observed" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={56} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} label={{ value: 'Observed win rate', angle: -90, position: 'insideLeft', offset: 8, fontSize: '0.75rem', fill: 'var(--muted)', style: { textAnchor: 'middle' } }} />
           <ReferenceLine segment={[{ x: 0, y: 0 }, { x: 1, y: 1 }]} stroke="var(--muted)" strokeOpacity={0.6} ifOverflow="hidden" />
           <Tooltip cursor={false} content={({ payload }) => {
             const bin = payload?.[0]?.payload as ReliabilityBin | undefined

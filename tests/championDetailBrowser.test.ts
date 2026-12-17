@@ -110,7 +110,13 @@ test('champion detail caches only valid shards and blind picks render from the i
     assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth))
     await page.getByRole('button', { name: 'More stats' }).click()
     assert.ok(await list.evaluate(node => node.scrollWidth <= node.clientWidth), 'More stats fits the phone')
-    await page.getByRole('button', { name: 'Blind-pick risk' }).click()
+    // Phones drop the win-rate and games columns and turn More stats rows into
+    // cards, so the Sort by select offers every sort the column heads do.
+    const sortBy = page.getByLabel('Sort by', { exact: true })
+    const sortKeys = new Set((await sortBy.locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value))).map(value => value.split(':')[0]))
+    for (const key of ['winRate', 'games', 'pickShare', 'banRate', 'blindRisk', 'name']) assert.ok(sortKeys.has(key), `Sort by offers ${key}`)
+    await sortBy.selectOption('blindRisk:asc')
+    await page.getByRole('status').filter({ hasText: 'Lower means steadier matchups' }).waitFor()
     await page.getByRole('button', { name: 'More stats' }).click()
     const visit = (target: string) => page.evaluate(href => {
       const link = document.createElement('a')
@@ -152,7 +158,7 @@ test('champion detail caches only valid shards and blind picks render from the i
     await page.waitForURL(opener)
     await page.goto('http://127.0.0.1:' + address.port + '/coach/pool')
     const id = page.getByLabel('Riot ID', { exact: true })
-    const save = page.getByRole('button', { name: 'Add summoner' })
+    const save = page.getByRole('button', { name: 'Save for later' })
     let lookups = 0
     page.on('request', request => { if (request.url().includes('/api/pool/lookup')) lookups++ })
     await id.fill('In progress')
