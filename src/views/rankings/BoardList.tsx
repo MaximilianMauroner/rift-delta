@@ -9,7 +9,7 @@ import { formatDate, formatRating, formatRecord, teamKey } from '../../shared/di
 import { cn } from '../../shared/utils'
 import { TeamBoardRank } from './BoardCells'
 import { shouldIgnoreTeamRowClick } from './boardEvents'
-import { eligibilitySummary } from './boardFormat'
+import { eligibilitySummary, formatUncertaintyBand } from './boardFormat'
 import { CompareToggle } from './CompareToggle'
 import { powerWaveSegments, teamPowerPoints } from './teamHistoryChart'
 import { chartDomain } from '../../shared/chartPoints'
@@ -62,6 +62,8 @@ export function BoardList({
           const rate = total ? `${(100 * team.wins / total).toFixed(1)}%` : '—'
           const excluded = team.eligibility?.eligible === false
           const picked = pickedKeys.has(key)
+          const uncertainty = team.ratingComponents?.uncertainty ?? team.uncertainty
+          const band = typeof uncertainty === 'number' && Number.isFinite(uncertainty) && uncertainty > 0 ? uncertainty : undefined
           const activate = () => comparing ? onToggle(team) : onOpen(team)
           return (
             <TableRow
@@ -90,8 +92,9 @@ export function BoardList({
                   </span>
                 </button>
               </TableCell>
-              <TableCell className="board-col-score" aria-label={`Power ${formatRating(team.rating)}`}>
+              <TableCell className="board-col-score" aria-label={`Power ${formatRating(team.rating)}${band === undefined ? '' : `, plus or minus ${formatRating(band)}`}`}>
                 <span className="board-power">{formatRating(team.rating)}</span>
+                {band === undefined || excluded ? null : <small className="board-power-band" title="Uncertainty: the rating is likely within this many Power of the score">{formatUncertaintyBand(band)}</small>}
               </TableCell>
               <TableCell className="board-col-form">
                 <SeriesScores team={team} series={series} />

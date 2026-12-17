@@ -25,7 +25,7 @@
 .board-tools button { justify-content: center; min-width: 2.4375rem; height: 2.4375rem; padding: 0 8px; border-radius: var(--r-lg); font-size: var(--type-xs); }
 .board-tools button:hover { background: var(--raised); }
 .board-tools button:is([aria-pressed=true],[aria-expanded=true]) { color: var(--text); background: var(--active); }
-.board-period-toggle { min-height: 1.375rem; text-align: left; }
+.board-period-toggle { min-height: 1.5rem; text-align: left; }
 /* One line: the period control keeps its line, and the publish date shows
    only where it fits whole. The empty, line-tall ::before starts its flex line, so a date
    that does not fit wraps to a second line that the 1lh height clips. */
@@ -36,6 +36,9 @@
 .board-period-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
 #board-period .ranking-period { padding-inline: 0; }
 #board-filters:not([hidden]) { display: grid; gap: 12px; padding-block: 12px; }
+.board-intro { display: grid; justify-items: start; gap: 4px; padding-block: 4px 8px; }
+.board-intro > p { margin: 0; color: var(--muted); font-size: var(--type-sm); }
+.board-power-band { display: block; margin-top: 2px; color: var(--muted); font-size: var(--type-caption); font-weight: 400; }
 @media (max-width: 39.9375em) {
   .rankings-view { padding-top: 6px; }
   .board-heading p { font-size: var(--type-caption); }
@@ -56,6 +59,7 @@
 .ranking-table col.board-col-record { width: 4.3125rem; }
 .ranking-table col.board-col-action { width: 1.9375rem; }
 .ranking-table thead, .ranking-table thead tr:hover { background: transparent; }
+.ranking-table thead th { letter-spacing: 0; word-spacing: .12em; }
 .ranking-table thead th, .ranking-table th button {
   height: 1.75rem;
   min-height: 1.75rem;
@@ -217,6 +221,7 @@
   .board-row.is-excluded .board-rank-stack { max-width: 2.4375rem; }
   .board-row.is-excluded .board-rank-stack span { font-size: var(--type-2xs); font-stretch: 76%; }
   .board-row .board-power { min-width: auto; background: none; font-size: var(--type-sm); }
+  .board-row .board-power-band { display: inline; margin: 0 0 0 4px; }
   .board-row .board-col-record { grid-area: record; display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 6px; }
   .board-col-record b, .board-col-record small { font-size: var(--type-caption); }
   .board-row .team-cell { min-height: 2.125rem; }

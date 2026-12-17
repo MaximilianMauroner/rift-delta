@@ -484,6 +484,8 @@ div:has(> .site-rail) {
 .rail-profiles svg { width: 1rem; }
 .rail-profiles a[aria-current] { background: var(--curve); color: var(--rail); }
 .rail-links { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+/* The links scroll, which clips an outset ring at the sides; draw it inside. */
+.rail-links :focus-visible { outline-offset: -2px; }
 .rail-pages a, .rail-toggle { min-height: 2.4375rem; padding: 0 12px; }
 .rail-pages a { margin-block: 4px; font-weight: 600; }
 .rail-toggle { flex-shrink: 0; margin-top: auto; cursor: pointer; }

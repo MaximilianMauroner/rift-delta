@@ -8,6 +8,7 @@ import type {
 } from '../../browser/rankings/usePublicArtifacts'
 import type { ChartSeries } from '../../components/LineChart'
 import { DataState } from '../../components/ui/data-state'
+import { Explain } from '../../components/ui/explain'
 import { Segmented } from '../../components/ui/segmented'
 import { Alert } from '../../components/ui/alert'
 import { Button } from '../../components/ui/button'
@@ -457,16 +458,24 @@ export function TeamsView({
             <button type="button" aria-pressed={comparing} onClick={() => setComparing(!comparing)}
               aria-label="Compare teams" title="Compare teams">
               <ArrowLeftRight size={17} aria-hidden="true" />
-              {comparing && <span>Done</span>}
+              <span>{comparing ? 'Done' : 'Compare'}</span>
             </button>
             <button type="button" aria-expanded={filtersOpen} aria-controls="board-filters" title="Filters"
               onClick={() => setFiltersOpen(!filtersOpen)}>
               <SlidersHorizontal size={17} aria-hidden="true" />
-              <span className="sr-only">Filters</span>{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+              <span>Filters</span>{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
             </button>
           </div>
         </ModeHeader>
         <div id="board-period" hidden={!periodOpen}>{periodControls}</div>
+        <div className="board-intro">
+          {headline && <p>{headline}</p>}
+          <Explain summary="What is Power?">
+            <p><b>Power</b> is a team rating built from match results. Beating a strong team earns more than beating a weak one, and big international events count for more than regular season games.</p>
+            <p>The gap between two teams sets the chance that one wins a game: a 100 Power lead is about a {gapExample}% chance.</p>
+            <p><b>How sure it is:</b> the small ± under each score is the rating's uncertainty. Teams whose ranges overlap could swap places. Open a team for its likely rank, its Power over the season and the series behind it.</p>
+          </Explain>
+        </div>
       </div>
       {detail.missing ? (
         <Alert variant="warning" role="status">
@@ -483,7 +492,6 @@ export function TeamsView({
               actions={<span className="whitespace-nowrap text-xs text-muted tabular-nums">{resultSummary}</span>}
             /> : null}
             <div id="board-filters" hidden={!filtersOpen}>
-              {headline && <p className="text-sm text-muted">{headline}</p>}
               <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Board filters">
                 <Segmented
                   ariaLabel="Region"
