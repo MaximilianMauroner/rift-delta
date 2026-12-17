@@ -120,7 +120,6 @@
 }
 .ch-tier .ch-body { padding-top: 8px; }
 .ch-tier .ch-sort-note { font-size: var(--type-caption); }
-.ch-tier .ch-sort-btn[data-active=true] { color: var(--curve); }
 .ch-tier th.ch-col-bar { text-align: center; }
 .ch-col-tier { text-align: center; }
 .ch-grade {
@@ -282,7 +281,6 @@
 .ch-tier-table .ch-mobile-games,
 .ch-tier[data-expanded=false] :is(.ch-extra, .ch-picks .ch-subline, .ch-games .ch-subline) { display: none; }
 .ch-tier[data-expanded=false] .ch-col-bar { width: 45%; }
-.ch-tier-table .ch-sort-btn { border-radius: var(--r-md); }
 .ch-tier[data-expanded=false] .ch-mix { display: none; }
 .ch-tier[data-expanded=false] .ch-bans { border-radius: 0 var(--r-lg) var(--r-lg) 0; }
 .ch-tier-table .md-haze-open { border-radius: var(--r-pill); }
@@ -303,6 +301,9 @@
   font-size: var(--type-sm);
 }
 .ch-tier-table .ch-col-champ { min-width: 10rem; }
+/* Sort heads line their labels up with the cells below. */
+.ch-tier-table th[data-slot=sort-header] > button { padding-inline: 12px; }
+.ch-tier[data-expanded=true] .ch-tier-table th[data-slot=sort-header] > button { padding-inline: 6px; }
 .ch-table-scroll { border-radius: var(--r-lg); }
 .ch-tier-table :is(td, th) {
   padding-inline: 12px;
@@ -313,24 +314,6 @@
 }
 .ch-tier-table tbody tr:hover td {
   background: var(--raised);
-}
-.ch-sort-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 2rem;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
-}
-.ch-sort-btn:hover,
-.ch-sort-btn[data-active="true"] {
-  color: var(--text);
-}
-.ch-sort-btn[data-active="true"] {
-  font-weight: 700;
 }
 /* The ranked value (low end of the 95% range, or the adjusted win chance)
    is the row's lead number; the observed win rate sits beside it, quieter. */
@@ -629,7 +612,12 @@
 .ch-tier-table tbody td:first-child { border-radius: var(--r-lg) 0 0 var(--r-lg); }
 .ch-tier-table tbody td:last-child { border-radius: 0 var(--r-lg) var(--r-lg) 0; }
 
+/* Narrow lists drop columns (win rate, games) or turn rows into cards, so one
+   select offers every sort the column heads do. */
+.ch-sort-pick { display: none; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-xs); }
 @container tiers (max-width: 61.25rem) {
+  .ch-sort-pick { display: inline-flex; order: 1; }
+  .ch-tier[data-expanded=true] .ch-tier-table thead { display: none; }
   .ch-tier[data-expanded=false] :is(.ch-mix, .ch-bounds) { display: none; }
   .ch-tier[data-expanded=false] .ch-col-bar { min-width: 7rem; width: auto; }
   /* Too narrow for a separate win-rate column: it moves under the ranked value. */
@@ -643,11 +631,10 @@
   .ch-tier[data-expanded=false] tr:not(.ch-row-empty) { grid-template-columns: minmax(0,1fr) 2.25rem minmax(15%, max-content) repeat(2, 15%); column-gap: 4px; padding-inline: 8px; }
   .ch-tier[data-expanded=false] td.ch-col-bar { grid-row: 2; }
   .ch-tier[data-expanded=false] .ch-rate-label { display: none; }
-  .ch-tier[data-expanded=false] .ch-sort-btn { font-size: var(--type-caption); gap: 2px; }
+  .ch-tier[data-expanded=false] th[data-slot=sort-header] > button { padding-inline: 0; font-size: var(--type-caption); gap: 2px; }
   .ch-tier[data-expanded=false] .ch-champ-name { overflow-wrap: anywhere; }
   .ch-tier[data-expanded=false] :is(.ch-picks,.ch-bans) { font-size: var(--type-xs); }
   .ch-tier[data-expanded=false] .ch-lead-value { font-size: var(--type-sm); }
-  .ch-tier[data-expanded=false] .ch-sort-btn:not([data-active=true]) svg { display: none; }
 
   .ch-tier[data-expanded=false] .ch-games { display: none; }
   .ch-tier[data-expanded=false] .ch-mobile-games { display: block; font-size: var(--type-2xs); }
@@ -682,6 +669,7 @@
   .ch-tier[data-expanded=true] .ch-col-role { display: none; }
   .ch-tier[data-expanded=true] .ch-mobile-role { display: block; }
   .ch-tier[data-expanded=true] .ch-tier-table thead th { padding: 0; }
+  .ch-tier[data-expanded=true] th[data-slot=sort-header] > button { padding-inline: 0; }
   .ch-tier[data-expanded=true] :is(table, thead) { display: block; width: 100%; }
   .ch-tier[data-expanded=true] thead tr { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 4px; }
   .ch-tier[data-expanded=true] th:not(:has(button)) { display: none; }

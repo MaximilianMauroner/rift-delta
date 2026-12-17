@@ -111,7 +111,9 @@
 .setup-table { background: var(--surface); max-height: 18rem; overflow: auto; margin: 0; padding-block: 0; }
 .setup-table table { width: 100%; font-size: var(--type-caption); text-align: right; }
 .setup-table th { position: sticky; top: 0; background: var(--surface); white-space: nowrap; }
-.setup-table th button { min-height: 2.5rem; }
+/* Labels line up with the cell edges below. */
+.setup-table th { padding-inline: 0; }
+.setup-table th[data-slot=sort-header] > button { padding-inline: 8px 0; }
 .setup-table td { border-top: 1px solid var(--line); padding-block: 6px; }
 .setup-table :is(th,td):first-child { text-align: left; }
 .setup-table td:first-child span { display: flex; align-items: center; gap: 6px; }
