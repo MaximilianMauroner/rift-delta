@@ -68,7 +68,7 @@ export class RiotClient {
       if (response.ok) return (await response.json()) as T
       if (response.status === 404) return null
       if (response.status === 401 || response.status === 403) {
-        throw new LookupError(502, 'Riot rejected the API key. Renew RIOT_API_KEY in .env and restart pnpm dev.')
+        throw new LookupError(502, 'Riot rejected the API key. Check RIOT_API_KEY on the server.')
       }
       if (response.status === 429) continue
       if (response.status >= 500) {

@@ -27,6 +27,7 @@ import {
   type BucketStorageConfig,
 } from '../scripts/railway-bucket.mjs'
 import { canonicalJsonFor, canonicalPublicLogicalPath, prepareSemanticArtifact } from '../scripts/public-artifact-storage.mjs'
+import { archiveReferences } from '../src/domains/rankings/internal/published/archive.mjs'
 import { createGenerationPublicationReceipt, parseGenerationPublicationReceipt, publicationReceiptBytes } from '../scripts/generation-publication.mjs'
 import { ORACLE_GAME_INVENTORY_DIGEST_SCHEME, oracleGameInventory, prepareOracleBaseline, prepareRawSourceReceipt, rawObjectReferenceFor } from '../scripts/raw-source-storage.mjs'
 import {
@@ -40,6 +41,7 @@ import {
 } from '../scripts/incremental-state-storage.mjs'
 import { createPublicRankingManifestLoader } from '../src/browser/rankings/published/manifestLoader.ts'
 import { fetchPublicSnapshotShard } from '../src/browser/rankings/published/resolver.ts'
+import { BUCKET_OBJECT_CONCURRENCY } from '../scripts/bucket-object-concurrency.mjs'
 
 const config = {
   enabled: true,
@@ -653,6 +655,7 @@ test('publication reuses only raw and public proofs from this upload and recheck
   const keyByCompressedHash = new Map<string, string>()
   const finalInflates = new Map<string, number>()
   const finalGets = new Map<string, number>()
+  const finalHeads = new Map<string, number>()
   let finalCheck = false
   const compressedMember = (key: string) => key.startsWith('rankings/objects/sha256/') || key.startsWith('rankings/raw/objects/sha256/')
   const client = {
@@ -661,6 +664,7 @@ test('publication reuses only raw and public proofs from this upload and recheck
       const { name, input } = commandDetails(command)
       const key = String(input.Key)
       if (finalCheck && name === 'GetObjectCommand' && compressedMember(key)) finalGets.set(key, (finalGets.get(key) ?? 0) + 1)
+      if (finalCheck && name === 'HeadObjectCommand' && compressedMember(key)) finalHeads.set(key, (finalHeads.get(key) ?? 0) + 1)
       return backing.send(command)
     },
   }
@@ -687,6 +691,7 @@ test('publication reuses only raw and public proofs from this upload and recheck
       } : undefined
       finalCheck = false
       finalGets.clear()
+      finalHeads.clear()
       finalInflates.clear()
       const changedKeys = new Set<string>()
       if (mode === 'changed') {
@@ -715,10 +720,15 @@ test('publication reuses only raw and public proofs from this upload and recheck
       })
       const receipt = parseGenerationPublicationReceipt(published.publicationReceipt)
       const members = receipt.objects.filter((member) => compressedMember(member.key))
-      assert.deepEqual([...finalGets.keys()].sort(), members.map((member) => member.key).sort())
+      // Every member has a proof from this run: uploads confirmed by their MD5 ETag, and reads
+      // that hashed the bytes. Promotion confirms each by HEAD; only members whose bytes
+      // changed since (a new ETag) are downloaded and inflated again.
+      const rechecked = mode === 'changed' ? members.filter((member) => changedKeys.has(member.key)) : []
+      assert.deepEqual([...finalHeads.keys()].sort(), members.map((member) => member.key).sort())
+      assert.ok([...finalHeads.values()].every((count) => count === 1))
+      assert.deepEqual([...finalGets.keys()].sort(), rechecked.map((member) => member.key).sort())
       assert.ok([...finalGets.values()].every((count) => count === 1))
-      const expectedInflates = mode === 'uploaded' ? members.filter((member) => member.key.startsWith('rankings/objects/'))
-        : mode === 'changed' ? members.filter((member) => changedKeys.has(member.key)) : []
+      const expectedInflates = rechecked
       assert.deepEqual([...finalInflates.keys()].sort(), expectedInflates.map((member) => member.key).sort())
       assert.ok([...finalInflates.values()].every((count) => count === 1))
       const rawReceiptKey = `rankings/${nextRaw.receiptReference.key}`
@@ -2059,7 +2069,7 @@ function memoryS3() {
         const bytes = object.bytes ?? Buffer.from(object.body)
         return {
           Body: Readable.from([bytes]),
-          ETag: object.etag,
+          ETag: storedEtag(key, object),
           ContentLength: bytes.byteLength,
           ContentType: object.contentType,
           ContentEncoding: object.contentEncoding,
@@ -2072,7 +2082,7 @@ function memoryS3() {
         if (!object) throw Object.assign(new Error('missing'), { name: 'NotFound' })
         const bytes = object.bytes ?? Buffer.from(object.body)
         return {
-          ETag: object.etag,
+          ETag: storedEtag(key, object),
           ContentLength: bytes.byteLength,
           ContentType: object.contentType,
           ContentEncoding: object.contentEncoding,
@@ -2084,7 +2094,7 @@ function memoryS3() {
         const bytes = await streamBytes(input.Body)
         const current = objects.get(key)
         if (input.IfNoneMatch === '*' && current) throw Object.assign(new Error('conflict'), { name: 'PreconditionFailed' })
-        if (input.IfMatch && input.IfMatch !== current?.etag) throw Object.assign(new Error('conflict'), { name: 'PreconditionFailed' })
+        if (input.IfMatch && input.IfMatch !== (current && storedEtag(key, current))) throw Object.assign(new Error('conflict'), { name: 'PreconditionFailed' })
         const etag = `"${++version}"`
         objects.set(key, {
           body: bytes.toString('utf8'),
@@ -2095,11 +2105,18 @@ function memoryS3() {
           cacheControl: typeof input.CacheControl === 'string' ? input.CacheControl : undefined,
           metadata: isStringRecord(input.Metadata) ? input.Metadata : undefined,
         })
-        return { ETag: etag }
+        return { ETag: storedEtag(key, objects.get(key)!) }
       }
       throw new Error(`Unsupported command ${name}`)
     },
   }
+}
+
+// Like S3, a content-addressed object's ETag is the MD5 of its current bytes, so rewriting
+// its body always changes the ETag. Mutable JSON keys keep versioned ETags for CAS tests.
+function storedEtag(key: string, object: { etag: string; bytes?: Buffer; body?: string }) {
+  if (!key.includes('/objects/sha256/')) return object.etag
+  return `"${createHash('md5').update(object.bytes ?? Buffer.from(object.body ?? '')).digest('hex')}"`
 }
 
 function cloneMemoryS3(source: ReturnType<typeof memoryS3>) {
@@ -2235,3 +2252,200 @@ test('large generation directories remain bounded and browser lookup reads only 
     assert.ok(requests < 10, `lookup needed ${requests} requests`)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
+
+// More than the sync window, so an in-order drain that stalls behind one upload fails.
+const SLOW_UPLOAD_BYPASS = BUCKET_OBJECT_CONCURRENCY * 2 + 8
+const EXTRA_ARTIFACTS = SLOW_UPLOAD_BYPASS + 20
+
+test('a slow object upload does not hold back the rest of a public publication', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ranking-content-pipelined-'))
+  const publicDir = join(root, 'public')
+  const generationId = 'run_pipelined_upload'
+  const backing = memoryS3()
+  let active = 0
+  let maxActive = 0
+  let completedPuts = 0
+  let slowKey: string | undefined
+  let othersFinishedWhileSlow = 0
+  const client = {
+    objects: backing.objects,
+    async send(command: unknown) {
+      const { name, input } = commandDetails(command)
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      try {
+        if (name === 'PutObjectCommand' && String(input.Key).startsWith('rankings/objects/sha256/') && !slowKey) {
+          slowKey = String(input.Key)
+          // Hold this one upload until most others finish, or give up after 2 s.
+          const deadline = Date.now() + 2_000
+          while (completedPuts < SLOW_UPLOAD_BYPASS && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 5))
+          othersFinishedWhileSlow = completedPuts
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1))
+        const result = await backing.send(command)
+        if (name === 'PutObjectCommand') completedPuts += 1
+        return result
+      } finally {
+        active -= 1
+      }
+    },
+  }
+  try {
+    await writeContentAddressedFixture(publicDir, generationId)
+    await mkdir(join(publicDir, 'extra'), { recursive: true })
+    for (let index = 0; index < EXTRA_ARTIFACTS; index += 1) {
+      await writeFile(join(publicDir, 'extra', `${String(index).padStart(3, '0')}.json`), `${JSON.stringify({ artifactKind: 'test-artifact', index })}\n`)
+    }
+    const result = await uploadContentAddressedPublicArtifacts(client, config, publicDir, generationId)
+    assert.ok(othersFinishedWhileSlow >= SLOW_UPLOAD_BYPASS, `only ${othersFinishedWhileSlow} uploads finished behind the slow one`)
+    assert.ok(maxActive <= BUCKET_OBJECT_CONCURRENCY, `saw ${maxActive} concurrent bucket requests`)
+    assert.equal(result.logicalArtifactCount, EXTRA_ARTIFACTS + 3)
+    assert.equal(result.uploaded.some((entry) => entry.key === slowKey), true)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('archive parents are stored only after every child they reference', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ranking-content-archive-order-'))
+  const publicDir = join(root, 'public')
+  const generationId = 'run_archive_order'
+  const backing = memoryS3()
+  const stored: string[] = []
+  const client = {
+    objects: backing.objects,
+    async send(command: unknown) {
+      const { name, input } = commandDetails(command)
+      // Later-submitted (smaller) objects finish first, which would expose a parent racing its children.
+      if (name === 'PutObjectCommand') await new Promise((resolve) => setTimeout(resolve, Math.random() * 4))
+      const result = await backing.send(command)
+      if (name === 'PutObjectCommand') stored.push(String(input.Key))
+      return result
+    },
+  }
+  try {
+    await writeContentAddressedFixture(publicDir, generationId)
+    const history = { artifactKind: 'synthetic-history', rows: Array.from({ length: 6_000 }, (_, index) => ({
+      id: index, date: `${2020 + Math.floor(index / 1000)}-06-01`, detail: 'x'.repeat(1000),
+    })) }
+    await writeFile(join(publicDir, 'history', 'archive.json'), JSON.stringify(history))
+    await uploadContentAddressedPublicArtifacts(client, config, publicDir, generationId)
+    const position = new Map(stored.map((key, index) => [key, index]))
+    let checkedReferences = 0
+    for (const key of stored.filter((entry) => entry.startsWith('rankings/objects/sha256/'))) {
+      const semantic = JSON.parse(gunzipSync(backing.objects.get(key)!.bytes!).toString('utf8'))
+      for (const reference of archiveReferences(semantic.content)) {
+        const childKey = `rankings/objects/sha256/${reference.sha256}`
+        assert.ok(position.get(childKey)! < position.get(key)!, `${key} was stored before its child ${childKey}`)
+        checkedReferences += 1
+      }
+    }
+    assert.ok(checkedReferences > 10)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a cold publication check verifies its members concurrently and each exactly once', async () => {
+  const backing = memoryS3()
+  const fixture = publicationClosureFixture(backing)
+  assert.ok(fixture.receipt.objects.length > 1)
+  let active = 0
+  let maxActive = 0
+  const gets = new Map<string, number>()
+  const client = {
+    async send(command: unknown) {
+      const { name, input } = commandDetails(command)
+      if (name === 'GetObjectCommand') gets.set(String(input.Key), (gets.get(String(input.Key)) ?? 0) + 1)
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 2))
+        return await backing.send(command)
+      } finally {
+        active -= 1
+      }
+    },
+  }
+  const result = await readActiveGenerationPublication({ config, client, active: fixture.active })
+  assert.equal(result.found, true)
+  assert.ok(maxActive > 1, 'members were verified one at a time')
+  for (const member of fixture.receipt.objects) assert.equal(gets.get(member.key), 1)
+})
+
+function countingClient(backing: ReturnType<typeof memoryS3>, onSend?: (name: string, input: Record<string, unknown>) => void) {
+  const gets = new Map<string, number>()
+  const heads = new Map<string, number>()
+  return {
+    gets,
+    heads,
+    objects: backing.objects,
+    async send(command: unknown) {
+      const { name, input } = commandDetails(command)
+      const key = String(input.Key)
+      const result = await backing.send(command)
+      // Only reads that return a body count; a NotFound existence check downloads nothing.
+      if (name === 'GetObjectCommand') gets.set(key, (gets.get(key) ?? 0) + 1)
+      if (name === 'HeadObjectCommand') heads.set(key, (heads.get(key) ?? 0) + 1)
+      onSend?.(name, input)
+      return result
+    },
+  }
+}
+
+test('promotion confirms objects this run already verified without downloading them again', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'ranking-promotion-head-'))
+  const publicDir = join(root, 'public')
+  const generationId = 'run_promotion_head'
+  const client = countingClient(memoryS3())
+  try {
+    await writeContentAddressedFixture(publicDir, generationId)
+    await uploadRankingArtifacts({ publicDataDir: publicDir, generationId, fencingToken: 1, config, client })
+    const active = await readBucketJson('active-generation.json', { config, client })
+    assert.equal(active.value?.generationId, generationId)
+    const contentAddressed = [...client.gets.keys()].filter((key) => key.includes('/objects/sha256/'))
+    assert.ok(contentAddressed.length > 0)
+    const fetchedTwice = contentAddressed.filter((key) => (client.gets.get(key) ?? 0) > 1)
+    assert.deepEqual(fetchedTwice, [], 'each content-addressed object body is downloaded at most once per run')
+    assert.ok([...client.heads.keys()].some((key) => key.includes('/raw/objects/sha256/')), 'raw members are confirmed by HEAD')
+    assert.ok([...client.heads.keys()].some((key) => /\/rankings\/objects\/sha256\/|^rankings\/objects\/sha256\//.test(key)), 'public members are confirmed by HEAD')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+for (const scenario of ['same bytes', 'corrupted bytes'] as const) {
+  test(`promotion re-checks an object rewritten after this run verified it (${scenario})`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'ranking-promotion-overwrite-'))
+    const publicDir = join(root, 'public')
+    const generationId = 'run_promotion_overwrite'
+    const backing = memoryS3()
+    let tampered: string | undefined
+    const client = countingClient(backing, (name, input) => {
+      // Once the readiness receipt is staged, rewrite one verified public object in place.
+      if (name !== 'PutObjectCommand' || tampered || !String(input.Key).endsWith(`/${generationId}/publish.json`)) return
+      for (const [key, object] of backing.objects) {
+        if (!/(?:^|\/)rankings\/objects\/sha256\//.test(key)) continue
+        const bytes = Buffer.from(object.bytes ?? Buffer.from(object.body))
+        if (scenario === 'corrupted bytes') bytes[bytes.length - 1] ^= 0xff
+        backing.objects.set(key, { ...object, bytes, body: bytes.toString('utf8') })
+        tampered = key
+        break
+      }
+    })
+    try {
+      await writeContentAddressedFixture(publicDir, generationId)
+      const upload = uploadRankingArtifacts({ publicDataDir: publicDir, generationId, fencingToken: 1, config, client })
+      if (scenario === 'corrupted bytes') await assert.rejects(upload, /Generation publication object/)
+      else await upload
+      assert.ok(tampered)
+      // Identical bytes keep the MD5 ETag, so HEAD still confirms them. Different bytes change
+      // the ETag, which forces a download and hash that rejects the corruption.
+      if (scenario === 'corrupted bytes') assert.ok((client.gets.get(tampered) ?? 0) >= 1, 'the rewritten member is downloaded and hashed again')
+      const active = await readBucketJson('active-generation.json', { config, client })
+      assert.equal(active.value?.generationId === generationId, scenario === 'same bytes')
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}

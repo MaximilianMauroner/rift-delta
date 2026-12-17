@@ -494,7 +494,10 @@ export async function assertStoredStateObjectIntegrity(client, config, reference
     || semanticBytes !== parsedReference.bytes || digest.digest('hex') !== parsedReference.sha256) {
     throw new Error(`Incremental state object semantic digest mismatch: ${expectedKey}`)
   }
-  return { key: expectedKey, digest: parsedReference.sha256, compressedBytes, compressedSha256: compressedDigest.digest('hex') }
+  return {
+    key: expectedKey, digest: parsedReference.sha256, compressedBytes, compressedSha256: compressedDigest.digest('hex'),
+    ...(typeof remote.ETag === 'string' && remote.ETag ? { etag: remote.ETag } : {}),
+  }
 }
 
 export function stateObjectReferenceFor(prepared) {

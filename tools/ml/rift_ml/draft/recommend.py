@@ -9,6 +9,14 @@ from ..contracts.soloq_schema import ROLES
 
 ORDER = ("blue", "red", "red", "blue", "blue", "red", "red", "blue", "blue", "red")
 PERMS = np.array(list(permutations(range(5))))
+SHRINKAGE_GAMES = 500.0
+MIN_ROLE_GAMES = 50
+MIN_ROLE_SHARE_DENOM = 200  # 0.5% of observed games in the role
+PERSONAL_PRIOR_GAMES = 20.0
+PERSONAL_PERF_CAP_PP = 8.0
+PERSONAL_COMFORT_MAX_PP = 2.0
+PERSONAL_COMFORT_HALF = 10.0
+PERSONAL_RECENCY_HALF_DAYS = 30.0
 
 
 def policy_counts(games):
@@ -92,7 +100,13 @@ def recommend(model, request, samples=32, seed=18):
         picks[own]["championId"] = None
         picks[own]["hover"] = False
     bans = set(request.get("bans", [])) - {None}
-    pool = {p["championId"]: p["games"] + 1 for p in request.get("pool", [])}
+    pool_stats = {}
+    for p in request.get("pool", []):
+        games = max(0.0, float(p["games"]))
+        wins = min(games, max(0.0, float(p.get("wins", 0))))
+        days = p.get("daysSincePlayed")
+        pool_stats[p["championId"]] = (games, wins, None if days is None else max(0.0, float(days)))
+    pool = {c: games + 1.0 for c, (games, _, _) in pool_stats.items()}
     unavailable = bans | {p.get("championId") for p in picks}
     candidates = [
         int(c)
@@ -225,7 +239,10 @@ def recommend(model, request, samples=32, seed=18):
             delta = float(100 * (expected(*rollout(changed)) - expected(values, valid, at_pick)))
             if swap is None or delta > swap["deltaPp"]:
                 swap = {"slot": j + 1, "deltaPp": delta, "recommended": delta > 0, "isSimulatedOrder": True}
+    role_total = int(prior.counts[:, role].sum())
+    min_games = max(MIN_ROLE_GAMES, role_total // MIN_ROLE_SHARE_DENOM)
     ranking = []
+    sim_counts = []
     for k, c in enumerate(candidates):
         v = values[valid[:, k], k]
         if locked or not len(v):
@@ -254,7 +271,64 @@ def recommend(model, request, samples=32, seed=18):
                 "confidence": "Low",
             }
         )
-    ranking.sort(key=lambda r: -r["score"])
+        sim_counts.append(len(v))
+    if ranking:
+        total_games = sum(row["games"] for row in ranking)
+        if total_games > 0:
+            role_mean = sum(row["games"] * row["score"] for row in ranking) / total_games
+        else:
+            role_mean = sum(row["score"] for row in ranking) / len(ranking)
+        has_supported = any(row["games"] >= min_games for row in ranking)
+        for row, sim_n in zip(ranking, sim_counts):
+            games = row["games"]
+            row["score"] = float(
+                (games * row["score"] + SHRINKAGE_GAMES * role_mean) / (games + SHRINKAGE_GAMES)
+            )
+            if has_supported and games < min_games:
+                row["reason"] = (
+                    f"{sim_n} simulated drafts; sparse role sample ({games} < {min_games} games)"
+                )
+        ranking.sort(
+            key=lambda r: (
+                0 if (not has_supported or r["games"] >= min_games) else 1,
+                -r["score"],
+                -r["games"],
+                r["championId"],
+            )
+        )
+    mastery = request.get("mastery") or {}
+
+    def pool_score(row):
+        c = row["championId"]
+        games, wins, days = pool_stats[c]
+        if c in mastery:
+            perf_pp = 100.0 * (float(mastery[c]) - 0.5)
+        elif str(c) in mastery:
+            perf_pp = 100.0 * (float(mastery[str(c)]) - 0.5)
+        else:
+            perf_pp = 100.0 * (wins - 0.5 * games) / (games + PERSONAL_PRIOR_GAMES)
+        perf_pp = max(-PERSONAL_PERF_CAP_PP, min(PERSONAL_PERF_CAP_PP, perf_pp))
+        recency = (
+            1.0
+            if days is None
+            else 0.5 + 0.5 * (PERSONAL_RECENCY_HALF_DAYS / (PERSONAL_RECENCY_HALF_DAYS + days))
+        )
+        comfort_pp = PERSONAL_COMFORT_MAX_PP * (games / (games + PERSONAL_COMFORT_HALF)) * recency
+        return row["score"] + perf_pp + comfort_pp
+
+    pool_rows = [(idx, row) for idx, row in enumerate(ranking) if row["championId"] in pool_stats]
+    best_pool_pick = (
+        max(
+            pool_rows,
+            key=lambda item: (
+                pool_score(item[1]),
+                pool_stats[item[1]["championId"]][0],
+                -item[0],
+            ),
+        )[1]["championId"]
+        if pool_rows
+        else None
+    )
     return {
         "scope": "C4 · simulated responses",
         "roleInference": inference,
@@ -264,6 +338,6 @@ def recommend(model, request, samples=32, seed=18):
         "bestLaneBan": best(1),
         "postLock": None,
         "bestOverallPick": ranking[0]["championId"] if ranking else None,
-        "bestPoolPick": next((r["championId"] for r in ranking if r["championId"] in pool), None),
+        "bestPoolPick": best_pool_pick,
         "sparseHistory": sum(pool.values()) - len(pool) < 10,
     }

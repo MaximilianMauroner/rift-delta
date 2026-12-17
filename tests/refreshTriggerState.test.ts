@@ -7,6 +7,8 @@ import {
   completionEvidence,
   duePendingMatchIds,
   emptyTriggerState,
+  expireStalePending,
+  PENDING_EXPIRY_MS,
   recordPendingAttempt,
   refreshTriggerCause,
   retryDelayMs,
@@ -111,4 +113,43 @@ test('refresh cause precedence is manual, overdue audit, retry, pending, unchang
   assert.equal(refreshTriggerCause(retried, { now: '2026-07-11T13:00:00Z' }), 'retry')
   assert.equal(refreshTriggerCause(queued, { now: '2026-07-11T13:00:00Z' }), 'pending-match')
   assert.equal(refreshTriggerCause(emptyTriggerState('gated')), 'unchanged-scheduled-probe')
+})
+
+test('pending matches unreconciled past the expiry window stop forcing refreshes and are not re-queued', () => {
+  const queued = applyScheduleProbe(emptyTriggerState('gated'), {
+    checkedAt: '2026-07-11T13:00:00Z',
+    coverageComplete: true,
+    events: [completed, { ...completed, matchId: 'match-2' }],
+  })
+  const fresh = applyScheduleProbe(queued, {
+    checkedAt: '2026-07-17T13:00:00Z',
+    coverageComplete: true,
+    events: [{ ...completed, matchId: 'match-3' }],
+  })
+  const now = '2026-07-18T13:00:00Z'
+  const before = expireStalePending(fresh, { now: '2026-07-18T12:59:59Z' })
+  assert.deepEqual(before.expiredIds, [])
+  assert.deepEqual(Object.keys(before.state.pending).sort(), ['match-1', 'match-2', 'match-3'])
+
+  const { state, expiredIds } = expireStalePending(fresh, { now })
+  assert.equal(PENDING_EXPIRY_MS, 7 * 24 * 60 * 60_000)
+  assert.deepEqual(expiredIds, ['match-1', 'match-2'])
+  assert.deepEqual(Object.keys(state.pending), ['match-3'])
+  assert.equal(state.expired['match-1'].reason, 'unreconciled-after-max-age')
+  assert.equal(state.expired['match-1'].detectedAt, '2026-07-11T13:00:00.000Z')
+  assert.deepEqual(duePendingMatchIds(state, now), ['match-3'])
+
+  // A later probe that still sees the old completions must not queue them again.
+  const reprobed = applyScheduleProbe(state, { checkedAt: now, coverageComplete: true, events: [completed] })
+  assert.equal(reprobed.pending['match-1'], undefined)
+  assert.equal(reprobed.lastProbe?.detected, 0)
+
+  const drained = expireStalePending(reprobed, { now: '2026-07-25T13:00:00Z' }).state
+  assert.equal(shouldFetchScoredProviders(drained, { now: '2026-07-25T13:00:00Z' }), false)
+  assert.equal(refreshTriggerCause(drained, { now: '2026-07-25T13:00:00Z' }), 'unchanged-scheduled-probe')
+})
+
+test('pending entries without a valid detection time are never expired', () => {
+  const state = { ...emptyTriggerState('gated'), pending: { odd: { attempts: 3, nextAttemptAt: '2026-07-11T00:00:00Z' } } }
+  assert.deepEqual(expireStalePending(state, { now: '2030-01-01T00:00:00Z' }).expiredIds, [])
 })

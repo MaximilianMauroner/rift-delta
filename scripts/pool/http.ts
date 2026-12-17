@@ -31,7 +31,7 @@ export function createPoolLookupHandler(server: PoolLookupServer) {
     if (request.headers.origin && (!URL.canParse(request.headers.origin) || new URL(request.headers.origin).host !== url.host)) {
       return sendJson(response, 403, { error: 'Same-origin request required.' })
     }
-    if (!client) return sendJson(response, 503, { error: 'RIOT_API_KEY is not set. Add it to .env and restart pnpm dev.' })
+    if (!client) return sendJson(response, 503, { error: 'RIOT_API_KEY is not configured on this server.' })
 
     let body: unknown
     try {

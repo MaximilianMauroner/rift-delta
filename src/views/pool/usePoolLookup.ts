@@ -27,11 +27,12 @@ export function usePoolLookup() {
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
 
-  const lookup = useCallback(async (input: PoolDraft) => {
+  const lookup = useCallback(async (input: PoolDraft): Promise<PersonalHistory | undefined> => {
     controller.current?.abort()
     const current = new AbortController()
     controller.current = current
     setState({ status: 'running', progress: null })
+    let loaded: PersonalHistory | undefined
     try {
       const response = await fetch(LOOKUP_URL, {
         method: 'POST',
@@ -40,10 +41,13 @@ export function usePoolLookup() {
         signal: current.signal,
       })
       if (!response.ok || !response.body) {
-        const body = await response.json().catch(() => null) as { error?: string } | null
-        throw new Error(body?.error ?? (response.status === 404
-          ? 'Account lookup runs only on the local development server (pnpm dev).'
-          : `Lookup failed with HTTP ${response.status}.`))
+        const body = await response.json().catch(() => null) as { error?: string | { message?: string } } | null
+        const message = typeof body?.error === 'string' ? body.error : body?.error?.message
+        throw new Error(message ?? (response.status === 401
+          ? 'Sign in to Coach to look up Riot accounts.'
+          : response.status === 404
+            ? 'Account lookup is unavailable on this server.'
+            : `Lookup failed with HTTP ${response.status}.`))
       }
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
       let buffer = ''
@@ -56,23 +60,28 @@ export function usePoolLookup() {
         for (const line of lines) {
           if (!line.trim()) continue
           const event = JSON.parse(line) as PoolLookupEvent
-          if (current.signal.aborted) return
+          if (current.signal.aborted) return undefined
           if (event.type === 'progress') setState({ status: 'running', progress: event })
           else if (event.type === 'result') {
             const { account } = event.history
             const draft = readDraft()
-            if (draft?.riotId === input.riotId) {
-              remember('pool.draft', { ...draft, riotId: formatRiotId(account), platform: account.platform })
-            }
+            remember('pool.draft', {
+              queue: event.history.queue ?? input.queue ?? draft?.queue ?? 'Solo',
+              riotId: formatRiotId(account),
+              platform: account.platform,
+              games: input.games ?? draft?.games ?? 100,
+            })
             const saved = remember('pool.history', event.history)
+            loaded = event.history
             setState({ status: 'ready', history: event.history, saved })
           } else setState({ status: 'error', message: event.message, needsRegion: event.status === 422 })
         }
       }
     } catch (error) {
-      if (current.signal.aborted) return
+      if (current.signal.aborted) return undefined
       setState({ status: 'error', message: error instanceof Error ? error.message : 'Lookup failed.' })
     }
+    return loaded
   }, [])
 
   function forget() {

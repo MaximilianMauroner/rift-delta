@@ -3,6 +3,8 @@ import { assertFiveMinuteRolloutGate } from './rollout-gate.mjs'
 const TERMINAL_STATES = new Set(['complete', 'completed'])
 const RETRY_DELAYS_MS = [15, 30, 60, 120].map((minutes) => minutes * 60_000)
 const LONG_RETRY_MS = 6 * 60 * 60_000
+/** A pending match still unreconciled this long after detection stops forcing refreshes. */
+export const PENDING_EXPIRY_MS = 7 * 24 * 60 * 60_000
 
 export function emptyTriggerState(mode = 'gated') {
   return {
@@ -13,6 +15,7 @@ export function emptyTriggerState(mode = 'gated') {
     observationWatermark: null,
     acknowledged: {},
     pending: {},
+    expired: {},
     metrics: {
       probeCount: 0,
       probeFailureCount: 0,
@@ -31,6 +34,7 @@ export function parseTriggerState(value, { mode = 'gated' } = {}) {
     generation: nonNegativeInteger(value.generation),
     acknowledged: objectRecord(value.acknowledged),
     pending: objectRecord(value.pending),
+    expired: objectRecord(value.expired),
     metrics: {
       ...emptyTriggerState(mode).metrics,
       ...objectRecord(value.metrics),
@@ -67,7 +71,8 @@ export function applyScheduleProbe(stateValue, probe) {
 
   for (const event of probe.events ?? []) {
     const evidence = completionEvidence(event)
-    if (!evidence.complete || state.acknowledged[evidence.matchId] || pending[evidence.matchId]) continue
+    if (!evidence.complete || state.acknowledged[evidence.matchId] || state.expired[evidence.matchId]
+      || pending[evidence.matchId]) continue
     pending[evidence.matchId] = {
       completedAt: isoDate(event.startTime ?? checkedAt),
       detectedAt: checkedAt,
@@ -166,6 +171,29 @@ export function acknowledgeMatches(stateValue, reconciliations, acknowledgedAt =
     delete pending[reconciliation.matchId]
   }
   return { ...state, generation: state.generation + 1, pending, acknowledged }
+}
+
+/**
+ * Moves pending matches detected more than `maxAgeMs` ago into `expired`, so a match the
+ * scored sources never cover cannot force a full refresh every run. Expired matches keep
+ * their history and are not re-added by later probes; any later refresh still imports
+ * their scored data if it appears.
+ */
+export function expireStalePending(stateValue, { now = new Date(), maxAgeMs = PENDING_EXPIRY_MS } = {}) {
+  const state = parseTriggerState(stateValue)
+  const nowMs = dateMs(now)
+  const pending = { ...state.pending }
+  const expired = { ...state.expired }
+  const expiredIds = []
+  for (const [matchId, entry] of Object.entries(state.pending)) {
+    const detectedMs = new Date(entry?.detectedAt ?? NaN).getTime()
+    if (!Number.isFinite(detectedMs) || nowMs - detectedMs < maxAgeMs) continue
+    expired[matchId] = { ...entry, expiredAt: new Date(nowMs).toISOString(), reason: 'unreconciled-after-max-age' }
+    delete pending[matchId]
+    expiredIds.push(matchId)
+  }
+  if (expiredIds.length === 0) return { state, expiredIds }
+  return { state: { ...state, generation: state.generation + 1, pending, expired }, expiredIds: expiredIds.sort() }
 }
 
 export function shouldFetchScoredProviders(stateValue, { now = new Date(), correctionAuditDue = false, manual = false } = {}) {

@@ -221,6 +221,127 @@ def test_locked_pick_simulates_locked_champion(smoke, monkeypatch):
     assert len(seen) and (seen[:, ROLES.index("TOP")] == 98).all()
 
 
+def test_ranking_shrinks_sparse_picks_and_requires_role_support():
+    # Minimal deterministic Value model (main effects only, no interactions) with 30 champions.
+    kits = np.zeros((32, 8), np.float32)
+    model = Value(kits, interactions=False)
+    ids = list(range(1, 31))
+    bot = ROLES.index("BOTTOM")
+    counts = np.zeros((len(ids), 5), int)
+    # Roles other than BOTTOM pick from champions 13..30 so they never exhaust the BOTTOM pool.
+    for r in range(5):
+        if r != bot:
+            counts[12:, r] = 1000
+    # In BOTTOM: champs 1..3 are well-supported; champ 12 is a 6-game off-role outlier (+1.5).
+    counts[0, bot] = 4000  # champ 1
+    counts[1, bot] = 3000  # champ 2
+    counts[2, bot] = 2000  # champ 3
+    counts[11, bot] = 6  # champ 12 (sparse off-role outlier)
+    with torch.no_grad():
+        model.table.zero_()
+        model.table[1, bot] = 0.15
+        model.table[2, bot] = -0.15
+        model.table[3, bot] = 0.0
+        model.table[12, bot] = 1.5
+    model.policy = {
+        "ids": ids,
+        "counts": counts.tolist(),
+        "replies": np.zeros((len(ids), len(ids)), int).tolist(),
+    }
+    model.eval()
+    req = {
+        "userSide": "blue",
+        "userRole": "BOTTOM",
+        "userPickSlot": 1,
+        "blue": [{} for _ in range(5)],
+        "red": [{} for _ in range(5)],
+        "pool": [{"championId": 12, "games": 5, "wins": 3}],
+    }
+    result = recommend(model, req, samples=8)
+    order = [r["championId"] for r in result["ranking"]]
+    assert result["bestOverallPick"] == 1
+    assert order == [1, 3, 2, 12]
+    assert result["bestPoolPick"] == 12
+    outlier = result["ranking"][-1]
+    assert outlier["games"] == 6
+    # Raw sigmoid(1.5) is ~81.8%; shrunk with 500 prior games it stays near the ~50% role mean.
+    assert outlier["score"] < 52.0
+    assert "sparse role sample" in outlier["reason"]
+
+    # Tiny-corpus fallback: when no candidate meets MIN_ROLE_GAMES, ranking still works cleanly.
+    tiny_counts = np.zeros((len(ids), 5), int)
+    for r in range(5):
+        if r != bot:
+            tiny_counts[12:, r] = 10
+    tiny_counts[0, bot] = 20
+    tiny_counts[1, bot] = 15
+    tiny_counts[2, bot] = 10
+    tiny_counts[11, bot] = 1
+    model.policy = {
+        "ids": ids,
+        "counts": tiny_counts.tolist(),
+        "replies": np.zeros((len(ids), len(ids)), int).tolist(),
+    }
+    tiny = recommend(model, req, samples=8)
+    assert tiny["ranking"] and tiny["bestOverallPick"] == tiny["ranking"][0]["championId"]
+    tiny_outlier = next(r for r in tiny["ranking"] if r["championId"] == 12)
+    assert tiny_outlier["score"] < 52.0
+    assert "sparse role sample" not in tiny_outlier["reason"]
+
+
+def test_best_pool_pick_personalizes_by_experience_wins_and_recency():
+    kits = np.zeros((32, 8), np.float32)
+    model = Value(kits, interactions=False)
+    ids = list(range(1, 31))
+    bot = ROLES.index("BOTTOM")
+    counts = np.zeros((len(ids), 5), int)
+    for r in range(5):
+        if r != bot:
+            counts[12:, r] = 1000
+    counts[0, bot] = 4000  # champ 1 (strongest population pick)
+    counts[1, bot] = 3000  # champ 2
+    counts[2, bot] = 3000  # champ 3 (slightly weaker population pick, but player's 40g 65% WR main)
+    with torch.no_grad():
+        model.table.zero_()
+        model.table[1, bot] = 0.15
+        model.table[2, bot] = 0.0
+        model.table[3, bot] = -0.05
+    model.policy = {
+        "ids": ids,
+        "counts": counts.tolist(),
+        "replies": np.zeros((len(ids), len(ids)), int).tolist(),
+    }
+    model.eval()
+    req = {
+        "userSide": "blue",
+        "userRole": "BOTTOM",
+        "userPickSlot": 1,
+        "blue": [{} for _ in range(5)],
+        "red": [{} for _ in range(5)],
+        "pool": [
+            {"championId": 1, "games": 2, "wins": 0, "daysSincePlayed": 90},
+            {"championId": 3, "games": 40, "wins": 26, "daysSincePlayed": 1},
+        ],
+    }
+    result = recommend(model, req, samples=8)
+    assert result["bestOverallPick"] == 1
+    assert result["bestPoolPick"] == 3
+    assert result["sparseHistory"] is False
+
+    # When opponent-adjusted mastery favors champ 2 over champ 3, mastery takes precedence.
+    with_mastery = dict(
+        req,
+        pool=[
+            {"championId": 2, "games": 25, "wins": 12, "daysSincePlayed": 2},
+            {"championId": 3, "games": 25, "wins": 15, "daysSincePlayed": 2},
+        ],
+        mastery={2: 0.62, 3: 0.44},
+    )
+    adjusted = recommend(model, with_mastery, samples=8)
+    assert adjusted["bestOverallPick"] == 1
+    assert adjusted["bestPoolPick"] == 2
+
+
 @pytest.fixture(scope="module")
 def ratings(smoke):
     rows, _, _ = smoke

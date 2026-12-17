@@ -58,3 +58,39 @@ test('S3 retry classification covers throttling and server errors', () => {
   assert.equal(isRetryableS3Error({ $metadata: { httpStatusCode: 429 } }), true)
   assert.equal(isRetryableS3Error({ name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } }), false)
 })
+
+test('a dropped connection mid-upload resends the stream instead of failing the refresh', async () => {
+  // The shape Node gives a connection the server closed: what failed the 07:03 CET run.
+  const hangUp = Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+  const bodies: object[] = []
+  let attempts = 0
+  const result = await sendPutWithRetry({
+    client: {
+      send: async () => {
+        attempts += 1
+        if (attempts === 1) throw hangUp
+        return { ETag: 'ok' }
+      },
+    },
+    body: () => {
+      const value = {}
+      bodies.push(value)
+      return value
+    },
+    command: (body) => ({ body }),
+    sleep: async () => {},
+  })
+  assert.deepEqual(result, { ETag: 'ok' })
+  assert.equal(attempts, 2)
+  assert.equal(bodies.length, 2)
+})
+
+test('S3 retry classification covers dropped connections but not rejected requests', () => {
+  assert.equal(isRetryableS3Error(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })), true)
+  assert.equal(isRetryableS3Error(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })), true)
+  assert.equal(isRetryableS3Error({ name: 'TimeoutError' }), true)
+  assert.equal(isRetryableS3Error(Object.assign(new Error('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } })), true)
+  assert.equal(isRetryableS3Error({ name: 'PreconditionFailed', $metadata: { httpStatusCode: 412 } }), false)
+  assert.equal(isRetryableS3Error({ name: 'AccessDenied', $metadata: { httpStatusCode: 403 } }), false)
+  assert.equal(isRetryableS3Error(new Error('Referenced raw source object metadata mismatch')), false)
+})

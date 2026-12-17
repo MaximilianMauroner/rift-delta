@@ -550,3 +550,25 @@ test('version 1 reports stay readable without game records and version 2 require
     }),
   )
 })
+
+test('reports resolve team ids and winners for alias spellings merged into one team', () => {
+  const first = reportGame()
+  const alias = first.teamA.toUpperCase()
+  const second: MatchRecord = {
+    ...reportGame('alias-game'),
+    teamA: alias,
+    winner: first.winner === first.teamA ? alias : first.winner,
+  }
+  const teams = { ...reportTeams, [alias]: { ...reportTeams[first.teamA]!, name: alias } }
+  const matches = [first, second]
+  const { index, shards } = buildTournamentReports(
+    { ...buildInput(matches), observed: retainTournamentReportInput(matches, teams), ratedTeams: teams },
+    (path) => `/data/${path}?v=fixture`,
+  )
+  const report = parseTournamentReport(Object.values(shards)[0], index.tournaments[0])
+  const [game1, game2] = report.games!
+  assert.equal(report.teams.length, 2)
+  assert.equal(game2!.sides[0].teamId, game1!.sides[0].teamId)
+  assert.equal(game2!.winnerId, game1!.winnerId)
+  assert.notEqual(game2!.winnerId, null)
+})

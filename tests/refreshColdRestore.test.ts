@@ -120,6 +120,22 @@ test('cold refresh rejects damaged remote closure before promotion', async () =>
   assert.equal(JSON.parse(client.objects.get('rankings/active-generation.json')!.bytes.toString()).generationId, pointer.generationId)
 })
 
+test('cold refresh verifies the unchanged raw authority once and reuses it for later stages', async () => {
+  const client = memoryS3(seedClient.objects)
+  let rawReads = 0
+  const result = await refresh(join(root, 'single-authority-read'), client, 3, true, {
+    readActiveRawSourceAuthority: (options: Parameters<typeof readActiveRawSourceAuthority>[0]) => {
+      rawReads += 1
+      return readActiveRawSourceAuthority(options)
+    },
+  })
+  assert.equal(result.incrementalAction, 'publish-incremental')
+  assert.equal(rawReads, 1)
+  const state = JSON.parse(await readFile(join(root, 'single-authority-read', 'raw/refresh-state.json'), 'utf8'))
+  assert.equal(state.restoredRaw.restored, true)
+  assert.equal(state.lastRun.stages.find((stage: { name: string }) => stage.name === 'checkpoint-restore').result, 'completed')
+})
+
 test('cold refresh cannot replay from a different verified raw generation', async () => {
   const client = memoryS3(seedClient.objects)
   const earlierRaw = await readActiveRawSourceAuthority({ config, client: earlierClient })

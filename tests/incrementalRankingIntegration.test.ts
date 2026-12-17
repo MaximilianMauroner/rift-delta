@@ -120,7 +120,8 @@ test('source receipt updates preserve a one-game append with retained Worlds rep
     const metadataFull = await run(root, 'receipt-only-full', structuredClone(receiptOnly), { mode: 'gated', cause: 'manual-force', enabled: false })
     const metadataMap = semanticMap(metadata)
     const metadataFullMap = semanticMap(metadataFull)
-    assert.deepEqual(metadata.rootManifest?.sources, next.externalSources)
+    assert.deepEqual((metadata.rootManifest?.sources as unknown[] | undefined)?.slice(0, next.externalSources.length), next.externalSources)
+    assert.equal(metadataMap['/data/ranking-summary.json'], metadataFullMap['/data/ranking-summary.json'], 'metadata-only root matches a full rebuild, including the reference sources')
     assert.equal(metadata.rootManifest?.source, next.source)
     for (const path of ['/data/tournament-reports/index.json', '/data/tournament-reports/events/worlds-2025.json']) {
       assert.ok(metadataMap[path])
@@ -296,6 +297,17 @@ test('feature/mode matrix preserves disabled and daily/manual force full while c
       assert.deepEqual((metadata.patch.previousManifest.artifacts as Record<string, unknown>)[path], (restored.publicManifest.artifacts as Record<string, unknown>)[path])
     }
     await assert.rejects(access(join(root, 'metadata-full.json')))
+
+    // Each scheduled run downloads fresh provider files, so a daily audit is usually
+    // metadata-only. It must still compare a full rebuild instead of taking the shortcut.
+    const metadataAudit = await run(root, 'metadata-audit', metadataSource, { mode: 'gated', cause: 'daily-audit', enabled: true, restored })
+    assert.equal(metadataAudit.action, 'publish-full')
+    assert.equal(metadataAudit.metrics.classification, 'metadata-only')
+    assert.equal(metadataAudit.metrics.fullSnapshotWritten, true)
+    assert.equal(metadataAudit.metrics.parity, true, JSON.stringify(metadataAudit.metrics.semanticParityReport?.mismatches))
+    assert.equal(metadataAudit.metrics.stateParity, true, JSON.stringify(metadataAudit.metrics.stateParityReport?.mismatchPaths))
+    assert.equal(metadataAudit.metrics.stateParityReport?.checkpointEqual, true)
+    assert.equal(normalizedOutcomeForBuild(metadataAudit).outcome, 'metadata-only')
 
     const truncated = structuredClone(restored)
     truncated.rootArtifact!.model = { version: fullBuild.snapshot.model.version, configHash: fullBuild.snapshot.model.configHash }

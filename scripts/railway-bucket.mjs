@@ -27,7 +27,7 @@ import { CONTENT_ADDRESSED_STORAGE_MODE, canonicalJsonFor, canonicalPublicLogica
 import { assertStateManifestAuthority, parseIncrementalStateManifest, readStoredJsonStateObject } from './incremental-state-storage.mjs'
 import { decodeRawObject, parseRawSourceReceipt, rawObjectReferenceFor } from './raw-source-storage.mjs'
 import { compareCodeUnits } from '../src/shared/codeUnitOrder.mjs'
-import { BUCKET_OBJECT_CONCURRENCY, mapBucketObjects } from './bucket-object-concurrency.mjs'
+import { BUCKET_OBJECT_CONCURRENCY, mapBucketObjects, mapBucketObjectsWithinBytes } from './bucket-object-concurrency.mjs'
 
 export const PRESIGNED_URL_EXPIRY_SECONDS = 3600
 const IMMUTABLE_PUBLIC_CACHE_CONTROL = 'public, max-age=31536000, immutable'
@@ -647,11 +647,11 @@ export async function readPreviousGenerationAuthorities({
     const receipt = parseRawSourceReceipt(decodeRawObject(reference, compressed))
     if (receipt.generationId !== previous.generationId) throw new Error('Previous raw receipt generation mismatch')
     if (verifyArtifacts) {
-      for (const child of [
+      await mapBucketObjectsWithinBytes([
         ...receipt.oracle.flatMap((source) => [source.baseline, ...source.deltas]),
         ...receipt.leaguepedia.map((source) => source.object),
         ...receipt.lolesports.map((source) => source.object),
-      ]) await readRawObjectBytes(client, config, child)
+      ], (child) => child.compressedBytes ?? child.bytes, (child) => readRawObjectBytes(client, config, child))
     }
     raw = { receipt, receiptReference: reference }
   }
@@ -1110,17 +1110,29 @@ export async function readActiveGenerationPublication({
     const matching = cached && Object.entries(binding).every(([key, value]) => cached[key] === value)
     // Keep this read's proofs separate from concurrent reads of another receipt.
     const scope = { ...binding, verifiedObjects: new Map(matching ? cached.verifiedObjects : undefined) }
-    // A cold cache buffers and decompresses each member, including full checkpoints, so check one at a time.
-    for (const member of receipt.objects) {
-      const proof = await assertPublicationMember(client, binding, member, scope.verifiedObjects)
+    // A cold cache buffers and decompresses each member, including full checkpoints, so
+    // the in-flight compressed bytes are capped and an oversized member runs alone.
+    const known = new Map(scope.verifiedObjects)
+    await mapBucketObjectsWithinBytes(receipt.objects, (member) => member.bytes, async (member) => {
+      const proof = await assertPublicationMember(client, binding, member, known)
       scope.verifiedObjects.set(proof.key, proof)
-    }
+    })
     verifiedPublicationClosureCache.set(client, scope)
   }
   return { found: true, receipt }
 }
 
 async function assertPublicationMember(client, config, member, verifiedObjects) {
+  const proof = verifiedObjects?.get(member.key)
+  if (proof?.etag && proof.digest === member.digest && proof.compressedBytes === member.bytes) {
+    // This run already downloaded and hashed this object. An unchanged ETag, size and digest
+    // show the stored bytes are still the verified ones, so the body is not fetched again.
+    // Anything else falls through to the full download and hash check below.
+    const head = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: member.key }))
+    if (head.ETag === proof.etag && Number(head.ContentLength) === member.bytes && head.Metadata?.sha256 === member.digest) {
+      return proof
+    }
+  }
   const object = await client.send(new GetObjectCommand({ Bucket: config.bucket, Key: member.key }))
   const stored = await bodyBytes(object.Body)
   if (Number(object.ContentLength) !== member.bytes || stored.byteLength !== member.bytes
@@ -1129,7 +1141,6 @@ async function assertPublicationMember(client, config, member, verifiedObjects) 
   }
   const relative = relativeBucketKeyAny(config, member.key)
   const compressedSha256 = createHash('sha256').update(stored).digest('hex')
-  const proof = verifiedObjects?.get(member.key)
   if (proof?.digest === member.digest && proof.compressedBytes === member.bytes
     && compressedSha256 === proof.compressedSha256) return proof
   let semantic = stored
@@ -1260,9 +1271,10 @@ export async function uploadContentAddressedRawSourceGeneration(client, config, 
   const unchanged = []
   const unique = new Map()
   for (const prepared of [...generation.objects, generation.receiptPrepared]) unique.set(prepared.digest, prepared)
-  // An existing raw object is fully decoded, so sync one at a time to bound worker memory.
-  for (const prepared of unique.values()) {
-    const result = await syncContentAddressedRawObject(client, config, prepared)
+  // Existing objects are recognized by metadata alone, so syncs can run concurrently. Their
+  // content is decoded and digest-checked by assertRawSourceGenerationAuthority before promotion.
+  const results = await mapBucketObjects(unique.values(), (prepared) => syncContentAddressedRawObject(client, config, prepared))
+  for (const result of results) {
     if (result.status === 'uploaded') uploaded.push(result)
     else unchanged.push(result)
   }
@@ -1283,6 +1295,11 @@ export async function uploadContentAddressedRawSourceGeneration(client, config, 
 async function syncContentAddressedRawObject(client, config, prepared) {
   const reference = rawObjectReferenceFor(prepared)
   const key = bucketKey(config, reference.key)
+  // A HEAD avoids re-sending the whole body only to have IfNoneMatch reject it.
+  const existingBytes = await storedRawObjectBytes(client, config, key, reference)
+  if (existingBytes !== undefined) {
+    return { status: 'unchanged', key, bytes: existingBytes, contentType: 'application/json; charset=utf-8', digest: prepared.digest }
+  }
   try {
     await sendPutWithRetry({
       client,
@@ -1306,6 +1323,22 @@ async function syncContentAddressedRawObject(client, config, prepared) {
   }
 }
 
+async function storedRawObjectBytes(client, config, key, reference) {
+  let head
+  try {
+    head = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: key }))
+  } catch (error) {
+    if (isMissingObjectError(error)) return undefined
+    throw error
+  }
+  const length = Number(head.ContentLength)
+  const metadataMatches = head.ContentEncoding === 'gzip' && head.Metadata?.sha256 === reference.sha256
+    && head.Metadata?.['semantic-bytes'] === String(reference.bytes) && head.Metadata?.encoding === 'gzip'
+    && Number.isSafeInteger(length) && length > 0
+  // Let the full read report a mismatched object exactly as before.
+  return metadataMatches ? length : (await readRawObjectBytes(client, config, reference)).byteLength
+}
+
 function verifiedFileBackedRawBody(prepared) {
   const digest = createHash('sha256')
   let bytes = 0
@@ -1326,26 +1359,41 @@ function verifiedFileBackedRawBody(prepared) {
   return createReadStream(prepared.compressedPath).pipe(verify)
 }
 
+function rawObjectProof(key, digest, compressed, etag) {
+  return {
+    key, digest, bytes: compressed.byteLength, compressedBytes: compressed.byteLength,
+    compressedSha256: createHash('sha256').update(compressed).digest('hex'),
+    ...(etag ? { etag } : {}),
+  }
+}
+
 export async function assertRawSourceGenerationAuthority(client, config, authority) {
-  const compressed = await readRawObjectBytes(client, config, authority.reference)
+  const { compressed, etag: receiptEtag } = await readVerifiedRawObject(client, config, authority.reference)
   const receipt = parseRawSourceReceipt(decodeRawObject(authority.reference, compressed))
   const references = [
     ...receipt.oracle.flatMap((source) => [source.baseline, ...source.deltas]),
     ...receipt.leaguepedia.map((source) => source.object),
     ...receipt.lolesports.map((source) => source.object),
   ]
-  const verifiedObjects = [{ key: authority.key, digest: authority.reference.sha256, bytes: compressed.byteLength,
-    compressedBytes: compressed.byteLength, compressedSha256: createHash('sha256').update(compressed).digest('hex') }]
-  // Decode one raw source object at a time to bound worker memory.
-  for (const reference of references) {
-    const objectBytes = await readRawObjectBytes(client, config, reference)
-    verifiedObjects.push({ key: bucketKey(config, reference.key), digest: reference.sha256, bytes: objectBytes.byteLength,
-      compressedBytes: objectBytes.byteLength, compressedSha256: createHash('sha256').update(objectBytes).digest('hex') })
-  }
+  const verifiedObjects = [rawObjectProof(authority.key, authority.reference.sha256, compressed, receiptEtag)]
+  // Objects are fetched concurrently, but the compressed bytes in flight stay under the byte
+  // budget and each one is released after hashing, which bounds worker memory.
+  const proofs = new Array(references.length)
+  await mapBucketObjectsWithinBytes(references.map((reference, index) => ({ reference, index })),
+    ({ reference }) => reference.compressedBytes ?? reference.bytes,
+    async ({ reference, index }) => {
+      const object = await readVerifiedRawObject(client, config, reference)
+      proofs[index] = rawObjectProof(bucketKey(config, reference.key), reference.sha256, object.compressed, object.etag)
+    })
+  verifiedObjects.push(...proofs)
   return { ...authority, reference: { ...authority.reference, compressedBytes: compressed.byteLength }, receipt, verifiedObjects }
 }
 
 async function readRawObjectBytes(client, config, reference) {
+  return (await readVerifiedRawObject(client, config, reference)).compressed
+}
+
+async function readVerifiedRawObject(client, config, reference) {
   const key = bucketKey(config, reference.key)
   let object
   try {
@@ -1363,7 +1411,7 @@ async function readRawObjectBytes(client, config, reference) {
     throw new Error(`Referenced raw source object metadata mismatch: ${reference.key}`)
   }
   decodeRawObject(reference, compressed)
-  return compressed
+  return { compressed, etag: typeof object.ETag === 'string' && object.ETag ? object.ETag : undefined }
 }
 
 async function streamRawObjectToFile(client, config, reference, destinationPath) {
@@ -1702,25 +1750,30 @@ export async function uploadContentAddressedPublicArtifacts(client, config, dir,
   }
   const rootManifest = JSON.parse(await readFile(join(root, 'ranking-summary.json'), 'utf8'))
   createGenerationManifest({ generationId, rootManifest, entries: [] })
-  // Bound prepared buffers as well as storage requests.
-  for (let offset = 0; offset < files.length; offset += BUCKET_OBJECT_CONCURRENCY) {
-    const artifacts = []
-    for (const file of files.slice(offset, offset + BUCKET_OBJECT_CONCURRENCY)) {
-      const relativePath = relative(root, file).split(sep).join('/')
-      const value = JSON.parse(await readFile(file, 'utf8'))
-      const logicalPath = canonicalPublicLogicalPath(`/data/${relativePath}`)
-      const artifact = prepareSemanticArtifact(value)
-      entries.push({ logicalPath, digest: artifact.digest, bytes: artifact.bytes })
-      references.set(logicalPath, artifactReferences(value))
-      artifacts.push(artifact)
-    }
-    const results = await syncContentAddressedArtifacts(client, config, artifacts, onVerifiedStored, seen)
+  // The window bounds prepared buffers; the shared sync bounds storage requests.
+  const syncWindow = createArtifactSyncWindow(createContentAddressedArtifactSync(client, config, onVerifiedStored, seen))
+  const collect = (results) => {
     for (const result of results) {
       if (result.status === 'unchanged') unchanged.push(result)
       else uploaded.push(result)
       semanticLogicalBytes += result.semanticBytes
       compressedLogicalBytes += result.bytes
     }
+  }
+  try {
+    for (const file of files) {
+      const relativePath = relative(root, file).split(sep).join('/')
+      const value = JSON.parse(await readFile(file, 'utf8'))
+      const logicalPath = canonicalPublicLogicalPath(`/data/${relativePath}`)
+      const artifact = prepareSemanticArtifact(value)
+      entries.push({ logicalPath, digest: artifact.digest, bytes: artifact.bytes })
+      references.set(logicalPath, artifactReferences(value))
+      await syncWindow.submit([artifact], collect)
+    }
+    await syncWindow.finish()
+  } catch (error) {
+    await syncWindow.settle()
+    throw error
   }
   if (!rootManifest) throw new Error('Content-addressed publication requires ranking-summary.json')
   assertReferenceClosure(references, paths)
@@ -1811,6 +1864,7 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
         compressedBytes: verified.compressed.byteLength,
       }, publicContentAddressedMetadata(entry.digest, entry.bytes), {
         reason: 'content-addressed-object-metadata-upgraded',
+        onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined,
       })
     } else {
       result = {
@@ -1844,7 +1898,8 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
       })
       if (!hasImmutablePublicMetadata(child)) results.push(await putContentAddressedObject(client, config,
         bucketKey(config, `objects/sha256/${reference.sha256}`), { digest: reference.sha256, bytes: reference.bytes,
-          compressed: child.compressed, compressedBytes: child.compressed.byteLength }, publicContentAddressedMetadata(reference.sha256, reference.bytes)))
+          compressed: child.compressed, compressedBytes: child.compressed.byteLength }, publicContentAddressedMetadata(reference.sha256, reference.bytes),
+        { onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined }))
       else results.push({ status: 'reused', reason: 'inherited-archive-node-verified', key: bucketKey(config, `objects/sha256/${reference.sha256}`),
         bytes: child.compressed.byteLength, semanticBytes: reference.bytes, contentType: PUBLIC_JSON_CONTENT_TYPE, contentEncoding: 'gzip', digest: reference.sha256 })
       return JSON.parse(gunzipSync(child.compressed).toString('utf8')).content
@@ -1869,18 +1924,20 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
   const changedSeen = new Set()
   const changedValues = [...changedByPath.values()]
   let compressedLogicalBytes = 0
-  for (let offset = 0; offset < changedValues.length; offset += BUCKET_OBJECT_CONCURRENCY) {
-    const changedPrepared = []
-    for (const artifact of changedValues.slice(offset, offset + BUCKET_OBJECT_CONCURRENCY)) {
+  const syncWindow = createArtifactSyncWindow(createContentAddressedArtifactSync(client, config, onVerifiedStored, changedSeen))
+  const collect = (results) => {
+    for (const result of results) {
+      if (result.status === 'unchanged') unchanged.push(result)
+      else uploaded.push(result)
+    }
+  }
+  try {
+    for (const artifact of changedValues) {
       const prepared = prepareSemanticArtifact(artifact.value)
       compressedLogicalBytes += prepared.compressedBytes
       const existing = uniqueChanged.get(prepared.digest)
-      if (existing) {
-        if (prepareSemanticArtifact(existing.value).canonicalJson !== prepared.canonicalJson) {
-          throw new Error(`Local semantic SHA-256 collision: ${prepared.digest}`)
-        }
-      } else {
-        changedPrepared.push(prepared)
+      if (existing && prepareSemanticArtifact(existing.value).canonicalJson !== prepared.canonicalJson) {
+        throw new Error(`Local semantic SHA-256 collision: ${prepared.digest}`)
       }
       const metadata = existing ?? { ...artifact, digest: prepared.digest, bytes: prepared.bytes, compressedBytes: prepared.compressedBytes }
       uniqueChanged.set(prepared.digest, metadata)
@@ -1889,12 +1946,12 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
         digest: prepared.digest,
         bytes: prepared.bytes,
       })
+      if (!existing) await syncWindow.submit([prepared], collect)
     }
-    const changedResults = await syncContentAddressedArtifacts(client, config, changedPrepared, onVerifiedStored, changedSeen)
-    for (const result of changedResults) {
-      if (result.status === 'unchanged') unchanged.push(result)
-      else uploaded.push(result)
-    }
+    await syncWindow.finish()
+  } catch (error) {
+    await syncWindow.settle()
+    throw error
   }
   diagnosticEnd(changedSpan, { changedPaths: changedByPath.size })
   const manifest = createGenerationManifest({
@@ -2022,32 +2079,105 @@ async function assertGenerationManifestAuthority(client, config, authority) {
 }
 
 async function syncContentAddressedArtifacts(client, config, artifacts, onVerifiedStored, seen = new Set()) {
-  const jobs = new Map()
-  const levels = []
-  for (const artifact of artifacts) {
+  const sync = createContentAddressedArtifactSync(client, config, onVerifiedStored, seen)
+  return (await Promise.all(artifacts.map(sync))).flat()
+}
+
+/**
+ * Returns sync(artifact) -> Promise<results>. Each object starts once the objects it
+ * references are stored, so archive parents still follow their children, while
+ * unrelated objects share one bounded request pool rather than waiting on batch barriers.
+ * Only the first artifact to contain a digest reports a result for it.
+ */
+function createContentAddressedArtifactSync(client, config, onVerifiedStored, seen = new Set()) {
+  const stored = new Map()
+  const limit = createRequestLimiter(BUCKET_OBJECT_CONCURRENCY)
+  return (artifact) => {
+    const members = []
     for (const member of [...(artifact.children ?? []), artifact]) {
       if (seen.has(member.digest)) continue
       seen.add(member.digest)
       const dependencies = archiveReferences(member.semantic.content)
-      const level = dependencies.reduce((depth, reference) => Math.max(depth, (jobs.get(reference.sha256)?.level ?? -1) + 1), 0)
-      const job = { member, level, index: jobs.size }
-      jobs.set(member.digest, job)
-      const batch = levels[level] ?? []
-      levels[level] = batch
-      batch.push(job)
+        .map((reference) => stored.get(reference.sha256))
+        .filter(Boolean)
+      const result = Promise.all(dependencies)
+        .then(() => limit(() => syncContentAddressedObject(client, config, member, onVerifiedStored)))
+      stored.set(member.digest, result)
+      members.push(result)
+    }
+    return Promise.all(members)
+  }
+}
+
+function createRequestLimiter(concurrency) {
+  let active = 0
+  const queue = []
+  const release = () => {
+    active -= 1
+    queue.shift()?.()
+  }
+  return async (operation) => {
+    if (active >= concurrency) await new Promise((resolveSlot) => queue.push(resolveSlot))
+    active += 1
+    try {
+      return await operation()
+    } finally {
+      release()
     }
   }
-  const results = new Array(jobs.size)
-  const proofs = Array.from({ length: jobs.size }, () => [])
-  // Archive parents must wait for all referenced child objects.
-  for (const level of levels) {
-    await mapBucketObjects(level, async ({ member, index }) => {
-      results[index] = await syncContentAddressedObject(client, config, member,
-        onVerifiedStored ? (proof) => proofs[index].push(proof) : undefined)
-    })
+}
+
+/**
+ * Keeps at most `window` artifacts in flight, which bounds their prepared buffers. A slow
+ * artifact holds only its own slot; results are still handed back in submission order.
+ * After the first failure no new work is accepted, and the error surfaces only once
+ * in-flight requests settle, as with mapBucketObjects.
+ */
+function createArtifactSyncWindow(sync, window = BUCKET_OBJECT_CONCURRENCY * 2) {
+  const inFlight = new Set()
+  const ordered = []
+  let failure
+  const settle = () => Promise.allSettled([...inFlight])
+  const fail = async (error) => {
+    failure ??= { error }
+    await settle()
+    throw failure.error
   }
-  for (const batch of proofs) for (const proof of batch) onVerifiedStored(proof)
-  return results
+  const flush = () => {
+    while (ordered[0]?.done) {
+      const entry = ordered.shift()
+      entry.onResults(entry.results)
+    }
+  }
+  const waitBelow = async (size) => {
+    while (inFlight.size > size && !failure) await Promise.race(inFlight)
+    if (failure) await fail(failure.error)
+    flush()
+  }
+  return {
+    async submit(artifacts, onResults) {
+      if (failure) await fail(failure.error)
+      let synced
+      try {
+        synced = Promise.all(artifacts.map(sync))
+      } catch (error) {
+        await fail(error)
+      }
+      const entry = { done: false, results: undefined, onResults }
+      ordered.push(entry)
+      const tracked = synced
+        .then((batches) => {
+          entry.results = batches.flat()
+          entry.done = true
+        }, (error) => { failure ??= { error } })
+        .finally(() => inFlight.delete(tracked))
+      inFlight.add(tracked)
+      await waitBelow(window - 1)
+    },
+    finish: () => waitBelow(0),
+    /** Waits for in-flight requests after a caller-side failure, without reporting results. */
+    settle,
+  }
 }
 
 async function syncContentAddressedObject(client, config, artifact, onVerifiedStored) {
@@ -2073,11 +2203,12 @@ async function syncContentAddressedObject(client, config, artifact, onVerifiedSt
   if (existing) {
     return putContentAddressedObject(client, config, key, artifact, expectedMetadata, {
       reason: 'content-addressed-object-metadata-upgraded',
+      onVerifiedStored,
     })
   }
 
   try {
-    return await putContentAddressedObject(client, config, key, artifact, expectedMetadata, { ifNoneMatch: '*' })
+    return await putContentAddressedObject(client, config, key, artifact, expectedMetadata, { ifNoneMatch: '*', onVerifiedStored })
   } catch (error) {
     if (!isPreconditionError(error)) throw error
     const raced = await assertReferencedContentAddressedIntegrity(client, config, {
@@ -2087,6 +2218,7 @@ async function syncContentAddressedObject(client, config, artifact, onVerifiedSt
     if (!hasImmutablePublicMetadata(raced)) {
       return putContentAddressedObject(client, config, key, artifact, expectedMetadata, {
         reason: 'content-addressed-object-metadata-upgraded',
+        onVerifiedStored,
       })
     }
     return {
@@ -2105,6 +2237,7 @@ async function syncContentAddressedObject(client, config, artifact, onVerifiedSt
 async function putContentAddressedObject(client, config, key, artifact, metadata, {
   ifNoneMatch,
   reason,
+  onVerifiedStored,
 } = {}) {
   const result = await client.send(new PutObjectCommand({
     Bucket: config.bucket,
@@ -2117,6 +2250,9 @@ async function putContentAddressedObject(client, config, key, artifact, metadata
     Metadata: metadata,
     ...(ifNoneMatch ? { IfNoneMatch: ifNoneMatch } : {}),
   }))
+  // Replaces any proof read before this write. It carries the ETag only when the bucket's
+  // ETag is the MD5 of the bytes sent, which confirms it stored exactly those bytes.
+  onVerifiedStored?.(uploadProof(key, artifact, result.ETag))
   return {
     status: 'uploaded',
     ...(reason ? { reason } : {}),
@@ -2127,6 +2263,17 @@ async function putContentAddressedObject(client, config, key, artifact, metadata
     contentEncoding: 'gzip',
     digest: artifact.digest,
     etag: result.ETag,
+  }
+}
+
+function uploadProof(key, artifact, etag) {
+  const body = Buffer.from(artifact.compressed)
+  const md5 = createHash('md5').update(body).digest('hex')
+  const confirmed = typeof etag === 'string' && etag.replaceAll('"', '').toLowerCase() === md5
+  return {
+    key, digest: artifact.digest, compressedBytes: body.byteLength,
+    compressedSha256: createHash('sha256').update(body).digest('hex'),
+    ...(confirmed ? { etag } : {}),
   }
 }
 
@@ -2187,7 +2334,10 @@ async function assertReferencedContentAddressedIntegrity(client, config, identit
     || semanticBytes !== identity.bytes || digest.digest('hex') !== identity.sha256) {
     throw new Error(`Referenced content-addressed object digest mismatch: ${logicalPath}`)
   }
-  onVerifiedStored?.({ key, digest: identity.sha256, compressedBytes, compressedSha256: compressedDigest.digest('hex') })
+  onVerifiedStored?.({
+    key, digest: identity.sha256, compressedBytes, compressedSha256: compressedDigest.digest('hex'),
+    ...(typeof remote.ETag === 'string' && remote.ETag ? { etag: remote.ETag } : {}),
+  })
   return {
     compressed: Buffer.concat(compressedChunks),
     contentType: remote.ContentType,
