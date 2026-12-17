@@ -315,7 +315,12 @@
   }
   .draft-next-pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; color: var(--text); text-decoration: none; }
   .draft-next-pick small { display: block; color: var(--muted); font-size: var(--type-2xs); font-weight: 600; }
+  .draft-next-preview { color: var(--forecast); font-weight: 700; }
   .draft-next-pick strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-sm); }
   /* The page ends above the best-pick bar and the tab bar, so nothing stays covered. */
   .site-rail ~ .app-main:has(.draft-next) { padding-bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 5.5rem); }
 }
+
+/* Columns past the right edge: a fade on that edge and a line naming them. */
+.draft-ranking-scroll[data-more] { mask-image: linear-gradient(to right, black calc(100% - 2.5rem), transparent); }
+.draft-ranking-more { margin-top: 6px; text-align: right; }
