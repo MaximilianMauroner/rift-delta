@@ -17,6 +17,14 @@ const ORDER: [&str; 10] = [
     "blue", "red", "red", "blue", "blue", "red", "red", "blue", "blue", "red",
 ];
 const WIDTH: usize = 17;
+const SHRINKAGE_GAMES: f64 = 500.0;
+const MIN_ROLE_GAMES: i64 = 50;
+const MIN_ROLE_SHARE_DENOM: i64 = 200; // 0.5% of observed games in the role
+const PERSONAL_PRIOR_GAMES: f64 = 20.0;
+const PERSONAL_PERF_CAP_PP: f64 = 8.0;
+const PERSONAL_COMFORT_MAX_PP: f64 = 2.0;
+const PERSONAL_COMFORT_HALF: f64 = 10.0;
+const PERSONAL_RECENCY_HALF_DAYS: f64 = 30.0;
 
 pub struct Policy {
     pub ids: Vec<i64>,
@@ -746,18 +754,38 @@ pub fn recommend(
             }
         }
     }
-    let mut pool: Vec<(i64, f64)> = Vec::new();
+    struct PoolStats {
+        champion_id: i64,
+        games: f64,
+        wins: f64,
+        days_since_played: Option<f64>,
+    }
+    let mut pool: Vec<PoolStats> = Vec::new();
     if let Some(list) = py::get(request, "pool")? {
         for p in py::list(list)? {
             let c = py::intlike(py::item(&p, "championId")?)?;
-            let g = py::num(py::item(&p, "games")?)? + 1.0;
-            match pool.iter_mut().find(|(k, _)| *k == c) {
-                Some(slot) => slot.1 = g,
-                None => pool.push((c, g)),
+            let games = py::num(py::item(&p, "games")?)?.max(0.0);
+            let wins = match py::get(&p, "wins")? {
+                Some(v) if !v.is_null() => py::num(v)?.max(0.0).min(games),
+                _ => 0.0,
+            };
+            let days_since_played = match py::get(&p, "daysSincePlayed")? {
+                Some(v) if !v.is_null() => Some(py::num(v)?.max(0.0)),
+                _ => None,
+            };
+            let stats = PoolStats {
+                champion_id: c,
+                games,
+                wins,
+                days_since_played,
+            };
+            match pool.iter_mut().find(|slot| slot.champion_id == c) {
+                Some(slot) => *slot = stats,
+                None => pool.push(stats),
             }
         }
     }
-    let in_pool = |c: i64| pool.iter().any(|(k, _)| *k == c);
+    let in_pool = |c: i64| pool.iter().any(|slot| slot.champion_id == c);
     let banned: Vec<bool> = prior.ids.iter().map(|c| bans.contains(c)).collect();
     let mut unavailable: Vec<i64> = bans.clone();
     for p in &picks {
@@ -865,7 +893,11 @@ pub fn recommend(
         .collect();
     let mut weights: Vec<f64> = candidates
         .iter()
-        .map(|&c| pool.iter().find(|(k, _)| *k == c).map_or(0.0, |(_, g)| *g))
+        .map(|&c| {
+            pool.iter()
+                .find(|slot| slot.champion_id == c)
+                .map_or(0.0, |slot| slot.games + 1.0)
+        })
         .collect();
     if !weights.iter().any(|&w| w != 0.0) {
         weights = candidates
@@ -1108,7 +1140,19 @@ pub fn recommend(
             }
         }
     }
-    let mut ranking: Vec<(f64, serde_json::Value)> = Vec::new();
+    struct RankedRow {
+        champion_id: i64,
+        score: f64,
+        synergy: f64,
+        counter: f64,
+        damage_mix: f64,
+        sim_count: usize,
+        blind_cvar_pp: f64,
+        games: i64,
+    }
+    let role_total: i64 = prior.counts.iter().map(|c| c[role] as i64).sum();
+    let min_games = MIN_ROLE_GAMES.max(role_total / MIN_ROLE_SHARE_DENOM);
+    let mut rows: Vec<RankedRow> = Vec::new();
     for (k, &c) in candidates.iter().enumerate() {
         let v: Vec<f64> = (0..samples)
             .filter(|&s| valid[s * n + k])
@@ -1169,34 +1213,110 @@ pub fn recommend(
         sorted_v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
         let tail = (v.len() / 5).max(1);
         let vm = mean(&v);
-        let score = vm * 100.0;
-        ranking.push((
-            score,
-            json!({
-                "championId": c,
-                "score": float(score),
-                "synergy": float(100.0 * synergy),
-                "counter": float(100.0 * counter),
-                "damageMix": float(damage),
-                "reason": format!("{} legal simulated drafts including uncertain roles and hovers", v.len()),
-                "blindCvarPp": float(100.0 * (vm - mean(&sorted_v[..tail]))),
-                "games": prior.counts[prior.index[&c]][role] as i64,
-                "confidence": "Low",
-            }),
-        ));
+        rows.push(RankedRow {
+            champion_id: c,
+            score: vm * 100.0,
+            synergy: 100.0 * synergy,
+            counter: 100.0 * counter,
+            damage_mix: damage,
+            sim_count: v.len(),
+            blind_cvar_pp: 100.0 * (vm - mean(&sorted_v[..tail])),
+            games: prior.counts[prior.index[&c]][role] as i64,
+        });
     }
-    ranking.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    let ranking: Vec<serde_json::Value> = ranking.into_iter().map(|(_, r)| r).collect();
+    let total_games: i64 = rows.iter().map(|r| r.games).sum();
+    let role_mean = if rows.is_empty() {
+        0.0
+    } else if total_games > 0 {
+        rows.iter().map(|r| (r.games as f64) * r.score).sum::<f64>() / (total_games as f64)
+    } else {
+        rows.iter().map(|r| r.score).sum::<f64>() / (rows.len() as f64)
+    };
+    let has_supported = rows.iter().any(|r| r.games >= min_games);
+    for row in &mut rows {
+        let g = row.games as f64;
+        row.score = (g * row.score + SHRINKAGE_GAMES * role_mean) / (g + SHRINKAGE_GAMES);
+    }
+    rows.sort_by(|a, b| {
+        let a_sup = !has_supported || a.games >= min_games;
+        let b_sup = !has_supported || b.games >= min_games;
+        b_sup
+            .cmp(&a_sup)
+            .then_with(|| b.score.total_cmp(&a.score))
+            .then_with(|| b.games.cmp(&a.games))
+            .then_with(|| a.champion_id.cmp(&b.champion_id))
+    });
+    let mut best_pool_choice: Option<(f64, f64, usize, i64)> = None;
+    for (idx, row) in rows.iter().enumerate() {
+        let Some(stats) = pool.iter().find(|slot| slot.champion_id == row.champion_id) else {
+            continue;
+        };
+        let perf_raw = if let Some(m) = mastery
+            .and_then(|m| m.as_object())
+            .and_then(|m| m.get(&row.champion_id.to_string()))
+        {
+            100.0 * (py::num(m)? - 0.5)
+        } else {
+            100.0 * (stats.wins - 0.5 * stats.games) / (stats.games + PERSONAL_PRIOR_GAMES)
+        };
+        let perf_pp = perf_raw.clamp(-PERSONAL_PERF_CAP_PP, PERSONAL_PERF_CAP_PP);
+        let recency = match stats.days_since_played {
+            None => 1.0,
+            Some(days) => {
+                0.5 + 0.5 * (PERSONAL_RECENCY_HALF_DAYS / (PERSONAL_RECENCY_HALF_DAYS + days))
+            }
+        };
+        let comfort_pp = PERSONAL_COMFORT_MAX_PP
+            * (stats.games / (stats.games + PERSONAL_COMFORT_HALF))
+            * recency;
+        let pscore = row.score + perf_pp + comfort_pp;
+        let better = match best_pool_choice {
+            None => true,
+            Some((best_score, best_games, best_idx, _)) => pscore
+                .total_cmp(&best_score)
+                .then_with(|| stats.games.total_cmp(&best_games))
+                .then_with(|| best_idx.cmp(&idx))
+                .is_gt(),
+        };
+        if better {
+            best_pool_choice = Some((pscore, stats.games, idx, row.champion_id));
+        }
+    }
+    let ranking: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|row| {
+            let reason = if has_supported && row.games < min_games {
+                format!(
+                    "{} simulated drafts; sparse role sample ({} < {} games)",
+                    row.sim_count, row.games, min_games
+                )
+            } else {
+                format!(
+                    "{} legal simulated drafts including uncertain roles and hovers",
+                    row.sim_count
+                )
+            };
+            json!({
+                "championId": row.champion_id,
+                "score": float(row.score),
+                "synergy": float(row.synergy),
+                "counter": float(row.counter),
+                "damageMix": float(row.damage_mix),
+                "reason": reason,
+                "blindCvarPp": float(row.blind_cvar_pp),
+                "games": row.games,
+                "confidence": "Low",
+            })
+        })
+        .collect();
     let best_overall = ranking
         .first()
         .map(|r| r["championId"].clone())
         .unwrap_or(serde_json::Value::Null);
-    let best_pool = ranking
-        .iter()
-        .find(|r| r["championId"].as_i64().is_some_and(in_pool))
-        .map(|r| r["championId"].clone())
+    let best_pool = best_pool_choice
+        .map(|(_, _, _, cid)| json!(cid))
         .unwrap_or(serde_json::Value::Null);
-    let pool_sum: f64 = pool.iter().map(|(_, g)| g).sum();
+    let pool_sum: f64 = pool.iter().map(|slot| slot.games + 1.0).sum();
     let mut out = Map::new();
     out.insert("scope".into(), json!("C4 · simulated responses"));
     out.insert("roleInference".into(), json!(inference));

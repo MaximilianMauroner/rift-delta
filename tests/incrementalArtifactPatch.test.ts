@@ -73,7 +73,10 @@ test('public upload results and stored proofs keep input order when S3 finishes 
       ],
     }, (proof) => { patchProofs.push(proof.key) })
     assert.deepEqual(patch.reused?.map((entry) => entry.key), keys.slice(0, -1))
-    assert.deepEqual(patchProofs, keys)
+    // Proofs from verified reads keep input order; each object this patch uploaded adds one.
+    const uploadedObjects = patch.uploaded.filter((entry) => entry.key.includes('/objects/sha256/')).map((entry) => entry.key)
+    assert.deepEqual(patchProofs.filter((key) => !uploadedObjects.includes(key)), keys)
+    assert.deepEqual(patchProofs.filter((key) => uploadedObjects.includes(key)).sort(), [...uploadedObjects].sort())
     assert.deepEqual(patch.uploaded.map((entry) => entry.digest), [
       prepareSemanticArtifact({ artifactKind: 'fixture', value: 40 }).digest,
       prepareSemanticArtifact({ artifactKind: 'fixture', value: 41 }).digest,

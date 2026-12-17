@@ -18,6 +18,7 @@ export type RefreshTriggerState = {
   observationWatermark: string | null
   acknowledged: Record<string, { acknowledgedAt: string; canonicalSeriesId?: string; scoredGameIds: string[] }>
   pending: Record<string, PendingMatch>
+  expired: Record<string, PendingMatch & { expiredAt: string; reason: string }>
   metrics: Record<string, number>
   lastProbe?: Record<string, unknown>
   fencingToken?: number
@@ -52,6 +53,11 @@ export function acknowledgeMatches(state: unknown, reconciliations: Array<{
   canonicalSeriesId?: string
   scoredGameIds?: string[]
 }>, acknowledgedAt?: string | Date): RefreshTriggerState
+export const PENDING_EXPIRY_MS: number
+export function expireStalePending(state: unknown, options?: { now?: string | Date; maxAgeMs?: number }): {
+  state: RefreshTriggerState
+  expiredIds: string[]
+}
 export function shouldFetchScoredProviders(state: unknown, options?: { now?: string | Date; correctionAuditDue?: boolean; manual?: boolean }): boolean
 export function refreshTriggerCause(state: unknown, options?: { now?: string | Date; correctionAuditDue?: boolean; manual?: boolean }): 'pending-match' | 'daily-audit' | 'manual-force' | 'retry' | 'unchanged-scheduled-probe'
 export function assertRefreshCadence(options: { intervalMinutes: number; mode: TriggerMode; commit?: string; deploymentId?: string; receiptAuthority?: unknown; resolveReference?: (key: string) => Promise<unknown>; now?: string | number | Date }): Promise<true>

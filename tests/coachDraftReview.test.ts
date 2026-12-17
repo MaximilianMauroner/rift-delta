@@ -11,7 +11,7 @@ import {
   type CounterfactualRequest, type DraftPick,
 } from '../src/domains/coach/types'
 import { activeHistory, coachMatches } from '../src/views/pool/storage'
-import { profilePool } from '../src/views/draft/pool'
+import { primaryRoleOf, profilePool } from '../src/views/draft/pool'
 import { readDraft, remember } from '../src/views/pool/storage'
 
 const sample = { lookup: samples[0].id }
@@ -217,4 +217,57 @@ test('there is no history estimate when every history is missing', () => {
   assert.equal(matchReviewSchema.safeParse(review).success, false)
   review.pregameWithHistoryProb = null
   assert.equal(matchReviewSchema.safeParse(review).success, true)
+})
+
+test('primaryRoleOf and rolePool isolate Solo games by role with recency stats', () => {
+  const saved = new Map<string, string>()
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (key: string) => saved.get(key), setItem: (key: string, value: string) => saved.set(key, value),
+  } })
+  try {
+    const mkMatch = (matchId: string, startedAt: string, selfRole: typeof ROLES[number], selfChamp: number, won: boolean, queueId: 420 | 440 = 420) => ({
+      matchId, queueId, startedAt, patch: '16.24', durationSeconds: 1800, winnerTeamId: (won ? 100 : 200) as 100 | 200, selfIndex: 0,
+      participants: champions.slice(0, 10).map((c, i) => ({
+        teamId: (i < 5 ? 100 : 200) as 100 | 200,
+        championId: i === 0 ? selfChamp : c.id,
+        role: i === 0 ? selfRole : ROLES[i % 5],
+        won: i < 5 ? won : !won,
+      })),
+    })
+    const history: PersonalHistory = {
+      version: 1,
+      account: { gameName: 'Main', tagLine: 'EUW', platform: 'EUW1' },
+      fetchedAt: '2026-12-16T00:00:00Z',
+      requestedGames: 20,
+      listedGames: 5,
+      excluded: { otherPlatform: 0, otherQueue: 0, remakeOrShort: 0, earlySurrender: 0, malformed: 0 },
+      matches: [
+        mkMatch('EUW1_1', '2026-12-15T00:00:00Z', 'BOTTOM', 202, true),
+        mkMatch('EUW1_2', '2026-12-10T00:00:00Z', 'BOTTOM', 202, false),
+        mkMatch('EUW1_3', '2026-10-01T00:00:00Z', 'BOTTOM', 222, true),
+        mkMatch('EUW1_4', '2026-12-14T00:00:00Z', 'JUNGLE', 64, true),
+        mkMatch('EUW1_5', '2026-12-15T12:00:00Z', 'TOP', 266, true, 440),
+      ],
+    }
+    assert.equal(primaryRoleOf(history), 'BOTTOM')
+    const pool = profilePool(history)
+    assert.equal(pool.primaryRole, 'BOTTOM')
+    assert.equal(pool.soloGames, 4)
+    const botPool = pool.rolePool('BOTTOM')
+    assert.deepEqual(botPool, [
+      { championId: 202, games: 2, wins: 1, recentGames: 2, recentWins: 1, daysSincePlayed: 1 },
+      { championId: 222, games: 1, wins: 1, daysSincePlayed: 76 },
+    ])
+    assert.deepEqual(pool.rolePool('JUNGLE'), [
+      { championId: 64, games: 1, wins: 1, recentGames: 1, recentWins: 1, daysSincePlayed: 2 },
+    ])
+    assert.deepEqual(pool.rolePool('TOP'), [])
+    assert.equal(pool.saveForRole('BOTTOM', [pool.roleEntry('BOTTOM', 222)]), true)
+    assert.deepEqual(pool.rolePool('BOTTOM').map(r => r.championId), [222])
+    assert.deepEqual(pool.rolePool('JUNGLE').map(r => r.championId), [64])
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  }
 })

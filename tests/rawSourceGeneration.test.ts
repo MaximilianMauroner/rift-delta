@@ -5,6 +5,7 @@ import fsPromises from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import test from 'node:test'
 import {
   finalizeRawSourceGeneration,
@@ -411,7 +412,9 @@ async function runRawWorker(inputPath: string, outputPath: string) {
 
 function streamConsumingBucketClient() {
   return {
-    async send(command: { input?: { Body?: AsyncIterable<Uint8Array> } }) {
+    async send(command: { constructor: { name: string }; input?: { Body?: AsyncIterable<Uint8Array> } }) {
+      // An empty bucket: nothing exists yet, and every upload body is consumed.
+      if (command.constructor.name === 'HeadObjectCommand') throw Object.assign(new Error('missing'), { name: 'NotFound' })
       for await (const chunk of command.input?.Body ?? []) void chunk
       return {}
     },
@@ -450,4 +453,82 @@ function oracleCsv(games: Array<ReturnType<typeof game>>) {
     rows.push(`${entry.id},${date},LCK,Red,top,${entry.loser},Opponent,opponent-${entry.id},0`)
   }
   return `${rows.join('\n')}\n`
+}
+
+test('raw sync recognizes stored objects by HEAD and re-sends no bodies', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'raw-generation-head-sync-'))
+  try {
+    const sourcePath = join(root, 'oracle-current.csv')
+    const leaguepediaPath = join(root, 'leaguepedia.json')
+    const manifestPath = join(root, 'manifest.json')
+    await writeFile(sourcePath, oracleCsv([game('g1', 'Alpha', 'Beta'), game('g2', 'Beta', 'Alpha')]))
+    await writeFile(leaguepediaPath, '{"matches":[]}')
+    await writeFile(manifestPath, JSON.stringify({
+      schemaVersion: 1, generatedAt: '2026-01-01T00:00:00.000Z', start: '2026-01-01', end: '2026-01-02',
+      files: { oracleCsv: [sourcePath], leaguepediaJson: [leaguepediaPath], lolEsportsJson: [] },
+      sources: { oracle: { status: 'downloaded', downloadedCount: 1 } },
+    }))
+    const generation = finalizeRawSourceGeneration(await prepareRawSourceGeneration({ manifestPath, importerVersion }), 'raw_head_sync')
+    const objectCount = new Set([...generation.objects, generation.receiptPrepared].map((object) => object.digest)).size
+    assert.ok(objectCount >= 3)
+    const bucket = recordingRawBucket()
+
+    type SyncResult = { uploaded: unknown[]; unchanged: unknown[]; authority: unknown }
+    const first = await uploadContentAddressedRawSourceGeneration(bucket, bucketConfig, generation) as SyncResult
+    assert.equal(first.uploaded.length, objectCount)
+    assert.equal(bucket.count('PutObjectCommand'), objectCount)
+
+    bucket.calls.length = 0
+    const second = await uploadContentAddressedRawSourceGeneration(bucket, bucketConfig, generation) as SyncResult
+    assert.equal(second.uploaded.length, 0)
+    assert.equal(second.unchanged.length, objectCount)
+    assert.deepEqual(second.authority, first.authority)
+    assert.equal(bucket.count('HeadObjectCommand'), objectCount)
+    assert.equal(bucket.count('PutObjectCommand'), 0)
+    assert.equal(bucket.count('GetObjectCommand'), 0)
+
+    const [tamperedKey, tampered] = [...bucket.objects.entries()][0]!
+    bucket.objects.set(tamperedKey, { ...tampered, metadata: { ...tampered.metadata, sha256: '0'.repeat(64) } })
+    await assert.rejects(
+      uploadContentAddressedRawSourceGeneration(bucket, bucketConfig, generation),
+      /Referenced raw source object metadata mismatch/,
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+function recordingRawBucket() {
+  type Stored = { bytes: Buffer; contentEncoding?: string; metadata?: Record<string, string> }
+  const objects = new Map<string, Stored>()
+  const calls: string[] = []
+  return {
+    objects,
+    calls,
+    count: (name: string) => calls.filter((call) => call === name).length,
+    async send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+      const name = command.constructor.name
+      const key = String(command.input.Key)
+      calls.push(name)
+      const stored = objects.get(key)
+      if (name === 'HeadObjectCommand' || name === 'GetObjectCommand') {
+        if (!stored) throw Object.assign(new Error('missing'), { name: name === 'HeadObjectCommand' ? 'NotFound' : 'NoSuchKey' })
+        return {
+          ...(name === 'GetObjectCommand' ? { Body: Readable.from([stored.bytes]) } : {}),
+          ContentLength: stored.bytes.byteLength, ContentEncoding: stored.contentEncoding, Metadata: stored.metadata,
+        }
+      }
+      if (command.input.IfNoneMatch === '*' && stored) throw Object.assign(new Error('conflict'), { name: 'PreconditionFailed' })
+      const chunks: Buffer[] = []
+      const body = command.input.Body as Buffer | AsyncIterable<Uint8Array>
+      if (Buffer.isBuffer(body) || body instanceof Uint8Array) chunks.push(Buffer.from(body))
+      else for await (const chunk of body) chunks.push(Buffer.from(chunk))
+      objects.set(key, {
+        bytes: Buffer.concat(chunks),
+        contentEncoding: command.input.ContentEncoding as string | undefined,
+        metadata: command.input.Metadata as Record<string, string> | undefined,
+      })
+      return { ETag: `"${objects.size}"` }
+    },
+  }
 }

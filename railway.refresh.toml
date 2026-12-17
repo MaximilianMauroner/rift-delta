@@ -4,5 +4,5 @@ buildCommand = "pnpm run typecheck"
 
 [deploy]
 startCommand = "node scripts/refresh-once.mjs"
-cronSchedule = "0 */6 * * *"
+cronSchedule = "0 * * * *"
 restartPolicyType = "NEVER"

@@ -9,7 +9,7 @@ import { buildCausalContextIdentity, causalInputRow, CAUSAL_PREFIX_SCHEMA_VERSIO
 import { affectedPublicArtifacts, assertArtifactDependencyPlanMatchesSemanticChanges, type ArtifactScopeDependency, type PublicArtifactChange } from '../src/lib/incremental/artifactDependencies.ts'
 import { buildCanonicalMatchLedger, canonicalMatchLedgerKey, classifyRankingChange, parseCanonicalMatchLedger } from '../src/lib/incremental/changeClassifier.ts'
 import { buildExternalCausalBundle, reconcileExternalCausalBundle, REQUIRED_EXTERNAL_CAUSAL_SURFACES, type ExternalCausalBundle, type ExternalCausalSurfaceInput } from '../src/domains/rankings/build.ts'
-import { replayRankingState } from '../src/domains/rankings/build.ts'
+import { rankingSourceList, replayRankingState } from '../src/domains/rankings/build.ts'
 import { compareSemanticArtifactMaps, type SemanticArtifactMap } from '../src/lib/incremental/semanticParity.ts'
 import { stableDigest, stableJson, type CanonicalMatchLedger, type RankingChangeClassification } from '../src/domains/rankings/build.ts'
 import { SCOUTING_INDEX_PATH, SCOUTING_SHARD_DIR } from '../src/domains/scouting/build.ts'
@@ -333,15 +333,36 @@ export async function buildRankingIncrementally({
       await emitReconciliation(reconciliationOutput, sourceData.importedMatches, generatedAt)
       return { action: 'no-change', sourceData, metrics: baseMetrics('no-change', ledger) }
     }
-    if (classification.kind === 'no-change' && auditComparison) {
+    // Fresh provider downloads usually change only source metadata, so a daily audit must not
+    // take the metadata-only shortcut or it would never compare against a full rebuild.
+    if ((classification.kind === 'no-change' || classification.kind === 'metadata-only') && auditComparison) {
+      const metadataOnly = classification.kind === 'metadata-only'
+      if (metadataOnly && !restored.rootArtifact) throw new Error('metadata-only-root-artifact-missing')
       const full = await buildSnapshot({ output, publicDataDir, reconciliationOutput, sourceData, tournamentReportInput, generatedAt, env, silent })
       const fullState = buildStateFromFullReplay(sourceData, ledger, generatedAt, sourceReceiptDigest)
-      const candidateState = await stateFromRestoredAudit(restored, ledger)
-      const parity = compareSemanticArtifactMaps(semanticMapFromWrites(full.publicPlan.writes), semanticMapFromGeneration(restored.publicManifest))
+      const restoredState = await stateFromRestoredAudit(restored, ledger)
+      // The candidate is what the metadata-only path would have published.
+      const candidateState = metadataOnly
+        ? {
+            ...restoredState,
+            compatibility: stateCompatibility(sourceData),
+            sourceReceiptDigest: resolvedSourceReceiptDigest(sourceReceiptDigest, ledger),
+          }
+        : restoredState
+      const restoredSemantic = semanticMapFromGeneration(restored.publicManifest)
+      const candidateSemantic = metadataOnly
+        ? {
+            ...restoredSemantic,
+            '/data/ranking-summary.json': {
+              digest: prepareSemanticArtifact(metadataOnlyRootArtifact(restored.rootArtifact!, sourceData, generatedAt), { compress: false }).digest,
+            },
+          }
+        : restoredSemantic
+      const parity = compareSemanticArtifactMaps(semanticMapFromWrites(full.publicPlan.writes), candidateSemantic)
       const stateReport = compareIncrementalState(fullState, candidateState)
       return {
         action: 'publish-full', sourceData, build: full, state: fullState,
-        metrics: baseMetrics('no-change', ledger, {
+        metrics: baseMetrics(classification.kind, ledger, {
           fullSnapshotWritten: true, parity: parity.equal, stateParity: stateReport.equal,
           semanticParityReport: parity, stateParityReport: stateReport,
           candidateCount: restored.stateManifest.checkpoints.length,
@@ -1004,6 +1025,23 @@ function buildMetadataOnlyState(
   }
 }
 
+/**
+ * A metadata-only change leaves every match in place, so the match-derived entries of the
+ * previous root still hold: whether Oracle and Leaguepedia rows exist, and the seed entry.
+ * Only the provider entries are replaced.
+ */
+function metadataOnlySourceList(previous: unknown, externalSources: RankingSourceImport['externalSources'], generatedAt: string) {
+  const entries = Array.isArray(previous) ? previous as Array<Record<string, unknown>> : []
+  const named = (name: string) => entries.find((entry) => entry?.name === name)
+  const seed = entries.find((entry) => entry?.kind === 'seed')
+  return rankingSourceList({
+    externalSources,
+    ...(seed ? { seedSource: { ...seed, retrievedAt: generatedAt } as unknown as RankingSourceImport['externalSources'][number] } : {}),
+    hasOracleSource: named("Oracle's Elixir CSVs")?.status === 'active',
+    hasLeaguepediaSource: named('Leaguepedia Cargo API')?.status === 'active',
+  })
+}
+
 function metadataOnlyRootArtifact(previous: Record<string, unknown>, sourceData: RankingSourceImport, generatedAt: string) {
   return {
     ...previous,
@@ -1011,7 +1049,7 @@ function metadataOnlyRootArtifact(previous: Record<string, unknown>, sourceData:
     generatedAt,
     source: sourceData.source,
     dataMode: sourceData.dataMode,
-    sources: sourceData.externalSources,
+    sources: metadataOnlySourceList(previous.sources, sourceData.externalSources, generatedAt),
     model: transparentGprModelMetadata,
     artifactMeta: artifactMetaFor({
       generatedAt,

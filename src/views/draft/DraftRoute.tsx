@@ -1,15 +1,27 @@
 import { SectionSummary } from '../../components/ui/text-toggle'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { TriangleAlert } from 'lucide-react'
+import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { RefreshCw, Search, TriangleAlert, UserCheck, X } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { DEFAULT_ICON_PATCH } from '../../browser/branding/coachIcons'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Explain, ExplainTerm, ExplainTerms } from '../../components/ui/explain'
+import { Input } from '../../components/ui/input'
 import { Panel, PanelHeader } from '../../components/ui/panel'
-import { championById, championName, flexFor } from '../../domains/coach/catalog'
+import { Select } from '../../components/ui/select'
+import {
+  formatRiotId,
+  PLATFORMS,
+  parseRiotId,
+  regionName,
+  type PersonalHistory,
+  type Platform,
+} from '../../domains/champions/personal'
+import { championById, championName, flexFor, roleNames } from '../../domains/coach/catalog'
 import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
+import { activeHistory, readDraft, remember, type PoolDraft } from '../pool/storage'
+import { usePoolLookup, type LookupState } from '../pool/usePoolLookup'
 import { CoachPage } from './CoachPage'
 import { DraftBoard } from './DraftBoard'
 import { ChampionIcon, RunePageTree, SetupChoiceStrip } from './DraftIcons'
@@ -17,13 +29,23 @@ import { profilePool } from './pool'
 import { client, percent, signed, useCoach } from './useCoach'
 
 export function DraftRoute() {
-  const [profile] = useState(() => profilePool())
+  const { state: lookupState, lookup, forget } = usePoolLookup()
+  const linkedHistory = lookupState.status === 'ready' ? lookupState.history : activeHistory()
+  const profile = useMemo(() => profilePool(linkedHistory), [linkedHistory])
   const [saved, setSaved] = useState(true)
   const [defaultPatch, setDefaultPatch] = useState(DEFAULT_ICON_PATCH)
-  function freshBoard(pool: DraftBoardState['pool']) {
-    return { ...emptyBoard(pool), personalMatches: pool.length ? profile.personalMatches : undefined }
+  function freshBoard(pool: DraftBoardState['pool'], role = profile.primaryRole ?? 'MIDDLE') {
+    return {
+      ...emptyBoard(pool),
+      role,
+      personalMatches: pool.length || profile.personalMatches?.length ? profile.personalMatches : undefined,
+    }
   }
-  const [board, setBoard] = useState<DraftBoardState>(() => freshBoard(profile.pool))
+  const [board, setBoard] = useState<DraftBoardState>(() => {
+    const initialRole = profile.primaryRole ?? 'MIDDLE'
+    const initialPool = linkedHistory ? profile.rolePool(initialRole) : profile.pool
+    return freshBoard(initialPool, initialRole)
+  })
   // A reset can be undone until the board changes again.
   const [undo, setUndo] = useState<DraftBoardState>()
   const response = useCoach(board, client.recommend)
@@ -39,25 +61,61 @@ export function DraftRoute() {
   }, [])
   function update(patch: Partial<DraftBoardState>) {
     setUndo(undefined)
+    if (patch.role && patch.role !== board.role && !patch.pool && linkedHistory) {
+      const rolePool = profile.rolePool(patch.role)
+      setBoard({ ...board, ...patch, pool: rolePool, personalMatches: profile.personalMatches })
+      return
+    }
     setBoard({ ...board, ...patch })
   }
   function togglePool(championId: number) {
     const pool = board.pool.some(p => p.championId === championId)
-      ? board.pool.filter(p => p.championId !== championId) : [...board.pool, profile.entry(championId)]
-    setSaved(profile.save(pool))
-    update({ pool, personalMatches: pool.length ? profile.personalMatches : undefined })
+      ? board.pool.filter(p => p.championId !== championId)
+      : [...board.pool, profile.roleEntry(board.role, championId)]
+    setSaved(linkedHistory ? profile.saveForRole(board.role, pool) : profile.save(pool))
+    update({ pool, personalMatches: pool.length || profile.personalMatches?.length ? profile.personalMatches : undefined })
   }
   function lock(championId: number) {
     const champ = championById.get(championId)
     if (!champ) return
     update({ [board.side]: board[board.side].with(board.pickSlot - 1, { championId, hover: false, flex: flexFor(champ) }) })
   }
+  async function handleLookup(input: PoolDraft) {
+    const loaded = await lookup(input)
+    if (!loaded) return undefined
+    const nextProfile = profilePool(loaded)
+    const nextRole = nextProfile.primaryRole ?? board.role
+    const nextPool = nextProfile.rolePool(nextRole)
+    setBoard(current => ({
+      ...current,
+      role: nextRole,
+      pool: nextPool,
+      personalMatches: nextProfile.personalMatches,
+    }))
+    return loaded
+  }
+  function handleForget() {
+    forget()
+    setBoard(current => ({
+      ...current,
+      pool: [],
+      personalMatches: undefined,
+    }))
+  }
   return <CoachPage title="Draft adviser">
+    <AccountBar
+      state={lookupState}
+      history={linkedHistory}
+      profile={profile}
+      board={board}
+      onLookup={handleLookup}
+      onForget={handleForget}
+    />
     <div className="draft-layout">
       <Panel className="coach-block">
         <PanelHeader title="Draft board" actions={undo
           ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button variant="outline" onClick={() => { setBoard(undo); setUndo(undefined) }}>Undo</Button></span>
-          : <Button variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { setUndo(board); setBoard(freshBoard(board.pool)) }}>Reset board</Button>} />
+          : <Button variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { setUndo(board); setBoard(freshBoard(board.pool, board.role)) }}>Reset board</Button>} />
         <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
@@ -101,6 +159,145 @@ function NextPick({ data, lock, patch, local }: { data: DraftRecommendationRespo
 }
 
 type RankingRow = DraftRecommendationResponse['ranking'][number]
+
+function AccountBar({
+  state,
+  history,
+  profile,
+  board,
+  onLookup,
+  onForget,
+}: {
+  state: LookupState
+  history?: PersonalHistory
+  profile: ReturnType<typeof profilePool>
+  board: DraftBoardState
+  onLookup: (input: PoolDraft) => Promise<PersonalHistory | undefined>
+  onForget: () => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const savedDraft = readDraft()
+  const [riotId, setRiotId] = useState(() => (history ? formatRiotId(history.account) : savedDraft?.riotId ?? ''))
+  const [platform, setPlatform] = useState<Platform | ''>(() => history?.account.platform ?? savedDraft?.platform ?? '')
+  const [error, setError] = useState<string | null>(null)
+  const running = state.status === 'running'
+  const needsRegion = state.status === 'error' && state.needsRegion
+  const showForm = !history || editing || state.status === 'error'
+
+  async function runLookup(input: PoolDraft) {
+    remember('pool.draft', input)
+    const loaded = await onLookup(input)
+    if (loaded) {
+      setRiotId(formatRiotId(loaded.account))
+      setPlatform(loaded.account.platform)
+      setEditing(false)
+      setError(null)
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const parsed = parseRiotId(riotId)
+    if (!parsed.ok) {
+      setError(parsed.error)
+      return
+    }
+    setError(null)
+    const formatted = formatRiotId(parsed.riotId)
+    const chosenPlatform = platform || (needsRegion ? 'EUW1' : undefined)
+    void runLookup({ riotId: formatted, platform: chosenPlatform, queue: 'Solo', games: 100 })
+  }
+
+  function refresh() {
+    if (!history) return
+    void runLookup({
+      riotId: formatRiotId(history.account),
+      platform: history.account.platform,
+      queue: 'Solo',
+      games: 100,
+    })
+  }
+
+  const progress = state.status === 'running' ? state.progress : null
+  const progressText = !progress
+    ? 'Starting account lookup…'
+    : progress.stage === 'account'
+      ? 'Resolving Riot ID…'
+      : progress.stage === 'match-ids'
+        ? 'Listing recent ranked Solo games…'
+        : `Loading games ${progress.done} of ${progress.total}`
+  const rateWait = progress && progress.waitingMs > 1500
+    ? ` · waiting ${Math.ceil(progress.waitingMs / 1000)} s for Riot rate limit`
+    : ''
+
+  return <Panel className="coach-block draft-account">
+    {history && !showForm ? (
+      <div className="draft-account-summary">
+        <div className="draft-account-identity">
+          <UserCheck size={16} aria-hidden="true" />
+          <strong>{formatRiotId(history.account)}</strong>
+          <Badge>{regionName(history.account.platform)}</Badge>
+          <span className="text-xs text-muted">
+            {profile.soloGames} solo {profile.soloGames === 1 ? 'game' : 'games'}
+            {profile.primaryRole ? ` · Main ${roleNames[profile.primaryRole]}` : ''}
+            {` · ${board.pool.length} in ${roleNames[board.role]} pool`}
+          </span>
+        </div>
+        <div className="draft-account-actions">
+          <Button type="button" size="sm" variant="outline" disabled={running} onClick={refresh}>
+            <RefreshCw size={14} aria-hidden="true" />{running ? 'Refreshing…' : 'Refresh'}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" disabled={running} onClick={() => setEditing(true)}>Switch</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={running} onClick={onForget} aria-label="Unlink account">
+            <X size={14} aria-hidden="true" />Unlink
+          </Button>
+        </div>
+      </div>
+    ) : (
+      <form className="draft-account-form" onSubmit={submit} noValidate>
+        <label className="draft-account-id">
+          <span>Link Riot account for personalized pool suggestions</span>
+          <Input
+            value={riotId}
+            onChange={(event) => { setRiotId(event.target.value); setError(null) }}
+            placeholder="gameName#tagLine"
+            autoComplete="off"
+            spellCheck={false}
+            aria-invalid={error ? true : undefined}
+          />
+        </label>
+        <label className="draft-account-region">
+          <span>Region</span>
+          <Select value={platform || (needsRegion ? 'EUW1' : '')} onChange={(event) => setPlatform(event.target.value as Platform | '')}>
+            {!needsRegion && <option value="">Auto</option>}
+            {PLATFORMS.map(value => <option key={value} value={value}>{regionName(value)}</option>)}
+          </Select>
+        </label>
+        <div className="draft-account-actions">
+          <Button type="submit" disabled={running}>
+            <Search size={14} aria-hidden="true" />{running ? 'Loading…' : 'Link account'}
+          </Button>
+          {history && <Button type="button" variant="ghost" disabled={running} onClick={() => setEditing(false)}>Cancel</Button>}
+        </div>
+      </form>
+    )}
+    {running && (
+      <div className="draft-account-status" role="status" aria-live="polite">
+        <span className="text-xs text-muted">{progressText}{rateWait}</span>
+        {progress?.stage === 'matches' && progress.total > 0 && (
+          <progress max={progress.total} value={progress.done} aria-label="Ranked games loaded" />
+        )}
+      </div>
+    )}
+    {(error || state.status === 'error') && (
+      <p className="draft-account-error text-xs" role="alert">
+        <TriangleAlert size={14} aria-hidden="true" />
+        <span>{error ?? (state.status === 'error' ? state.message : '')}</span>
+      </p>
+    )}
+  </Panel>
+}
+
 type AdviceProps = { data: DraftRecommendationResponse, board: DraftBoardState, patch: string }
 
 /**
@@ -117,6 +314,7 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
     .flatMap(row => row ? [row.confidence] : [])
   const sharedConfidence = shown.length > 1 && shown.every(level => level === shown[0]) ? shown[0] : undefined
   const confidence = (level: string, games: number) => sharedConfidence ? `${games.toLocaleString('en')} games` : `${level} confidence · ${games.toLocaleString('en')} games`
+  const poolStats = pool ? board.pool.find(p => p.championId === pool.championId) : undefined
   return <>
     <p className="mb-3 text-xs text-muted">{data.scope}{sharedConfidence && ` · Every pick and ban below is marked ${sharedConfidence.toLowerCase()} confidence`}</p>
     {postLock ? <section className="grid gap-3">
@@ -150,9 +348,16 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
               <Button size="sm" variant={row === (pool ?? best) ? 'default' : 'outline'} onClick={() => lock(row.championId)}>Lock {championName(row.championId)}</Button>
             </div>
             <p>{row.reason}</p>
-            <Badge>{confidence(row.confidence, row.games)}</Badge>
-            {row === best && pool !== best && <Badge>Outside pool</Badge>}
-          </> : <p>{best ? 'Add available champions for this role to your pool.' : 'No eligible pick remains.'}</p>}
+            <div className="mt-1 flex flex-wrap gap-2">
+              <Badge>{confidence(row.confidence, row.games)}</Badge>
+              {label === 'Best pool pick' && poolStats && poolStats.games > 0 && (
+                <Badge>
+                  Your record · {poolStats.wins}W–{poolStats.games - poolStats.wins}L ({Math.round(100 * poolStats.wins / poolStats.games)}%)
+                </Badge>
+              )}
+              {row === best && pool !== best && <Badge>Outside pool</Badge>}
+            </div>
+          </> : <p>{best ? 'Link your Riot account above or add champions for this role to your pool.' : 'No eligible pick remains.'}</p>}
         </section>)}
       {data.sparseHistory && <p className="text-xs text-muted">Sparse history. Pool experience has limited weight.</p>}
       <div className="my-3 grid grid-cols-2 gap-3">
@@ -221,6 +426,11 @@ function Ranking({ data, board, patch, local }: AdviceProps & { local: boolean }
   const numeric = new Set(['Rank', 'Fit', ...drivers.map(driver => driver.name), 'Games'])
   const columns = ['Rank', 'Champion', 'Fit', ...drivers.map(driver => driver.name), ...(sharedConfidence ? [] : ['Confidence']), 'Games']
   const [scroller, offscreen] = useOffscreenColumns(columns.join())
+  const poolById = new Map(board.pool.map(entry => [entry.championId, entry]))
+  const poolBadge = (id: number) => {
+    const entry = poolById.get(id)
+    return entry ? <Badge>{entry.games > 0 ? `Pool · ${entry.games}g` : 'Pool'}</Badge> : null
+  }
   return <Panel className="coach-block"><details>
     <SectionSummary>Full pick ranking ({data.ranking.length})</SectionSummary>
     <p className="text-xs text-muted">
@@ -239,7 +449,7 @@ function Ranking({ data, board, patch, local }: AdviceProps & { local: boolean }
             <span className="draft-entity-row">
               <ChampionIcon championId={row.championId} patch={patch} size="sm" />
               <span>{championName(row.championId)}</span>
-              {board.pool.some(p => p.championId === row.championId) && <Badge>Pool</Badge>}
+              {poolBadge(row.championId)}
             </span>
           </th>
           <td className="coach-num">
