@@ -9,6 +9,8 @@ import { Button } from '../../components/ui/button'
 import { Card } from '../../components/ui/card'
 import { DataState } from '../../components/ui/data-state'
 import { Explain, ExplainTerm, ExplainTerms } from '../../components/ui/explain'
+import { isStateSpacePower } from '../rankings/powerModel'
+import { UPSET_CHANCE } from '../rankings/upset'
 import { PageShell } from '../../components/ui/page-shell'
 import { Pager } from '../../components/ui/pager'
 import { canUseBackgroundPrefetch, scheduleIdleWork } from '../../browser/rankings/prefetch'
@@ -181,6 +183,9 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
   }
   const readyCatalog = state.data.catalog
   const publication = `Publication: ${readyCatalog.generatedAt} · Model: ${readyCatalog.modelVersion} / ${readyCatalog.modelConfigHash}`
+  // P1 Power applies no event multiplier; the weights stored with its rows come from the older replay.
+  const stateSpace = isStateSpacePower(readyCatalog.modelVersion)
+  const upsetPercent = Math.round(UPSET_CHANCE * 100)
 
   const yearActive = Boolean(archiveYear && archiveYear !== 'All')
   const filtersActive = Boolean(search.trim()) || view.league !== 'All' || view.event !== 'All' || yearActive
@@ -213,10 +218,14 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
       </div>
       <Explain summary="How to read a series">
         <ExplainTerms>
-          <ExplainTerm term="Chance">The model's chance for each team to win the series, set before it was played. A <Zap size={12} aria-label="lightning" className="inline align-[-1px]" /> marks an upset: the winner had less than an even chance.</ExplainTerm>
+          <ExplainTerm term="Chance">A forecast, made before the series was played, of each team's chance to win it. A <Zap size={12} aria-label="lightning" className="inline align-[-1px]" /> marks an upset: the winner had less than a {upsetPercent}% chance.</ExplainTerm>
           <ExplainTerm term="Score">Games won in the series. The winner is in bold.</ExplainTerm>
-          <ExplainTerm term="Power">How far each team's Power rating moved because of this result. Upsets move it most.</ExplainTerm>
-          <ExplainTerm term="Event weight">How much the event counts toward Power. 1× is a regular season game; Worlds playoffs count more.</ExplainTerm>
+          {stateSpace
+            ? <ExplainTerm term="Power">How far each team's Power moved over the series. Every game counts: its result and, where recorded, the gold and XP lead at 15 minutes are compared with the rating model's own forecast for that game, and a less certain rating moves further. So a long series can move Power more than an upset.</ExplainTerm>
+            : <>
+              <ExplainTerm term="Power">How far each team's Power rating moved because of this result.</ExplainTerm>
+              <ExplainTerm term="Event weight">How much the event counts toward Power. 1× is a regional regular season game; Worlds playoffs count more.</ExplainTerm>
+            </>}
         </ExplainTerms>
         <p>Open a series for each game's draft and the forecast before it.</p>
       </Explain>
@@ -232,7 +241,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
         ) : (
           <TooltipProvider>
             {visible.length > 0 ? (
-              <SeriesList series={visible} expanded={expanded} onToggle={toggleSeries} publication={publication} />
+              <SeriesList series={visible} expanded={expanded} onToggle={toggleSeries} publication={publication} eventWeights={!stateSpace} />
             ) : null}
             {pageLoading ? <LoadingState presentation="rows" className="m-4" label="Loading matches" /> : null}
             {pageFailure?.status === 'error' || pageFailure?.status === 'missing' ? (

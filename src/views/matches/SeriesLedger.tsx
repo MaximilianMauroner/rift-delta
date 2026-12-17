@@ -27,6 +27,8 @@ type SeriesListProps = {
   expanded: ReadonlySet<string>
   onToggle: (id: string) => void
   publication: string
+  /** False when the publication's Power applies no event multiplier, so a stored weight would mislead. */
+  eventWeights?: boolean
 }
 
 type TeamResult = 'won' | 'lost' | 'level'
@@ -49,7 +51,7 @@ function byDay(series: MatchSeries[]) {
   return groups
 }
 
-export function SeriesList({ series, expanded, onToggle, publication }: SeriesListProps) {
+export function SeriesList({ series, expanded, onToggle, publication, eventWeights = true }: SeriesListProps) {
   return (
     <div className="sl">
       {eventRuns(series).map((run) => (
@@ -75,6 +77,7 @@ export function SeriesList({ series, expanded, onToggle, publication }: SeriesLi
                 expanded={expanded.has(entry.id)}
                 onToggle={() => onToggle(entry.id)}
                 publication={publication}
+                eventWeights={eventWeights}
                 key={entry.id}
               />
             ))}
@@ -103,7 +106,7 @@ function eventRuns(series: MatchSeries[]) {
   return runs
 }
 
-function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication }: { series: MatchSeries; day: string; firstOfDay: boolean; expanded: boolean; onToggle: () => void; publication: string }) {
+function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, eventWeights }: { series: MatchSeries; day: string; firstOfDay: boolean; expanded: boolean; onToggle: () => void; publication: string; eventWeights: boolean }) {
   const match = series.summary
   const winner = seriesWinner(match)
   const change = seriesRatingChange(match)
@@ -125,11 +128,11 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication }:
         </div>
         <div className="sl-aside">
           <div className="sl-flags">{flags}</div>
-          <p className="sl-meta">{seriesContext(series)}{change.kind === 'applied' && change.eventWeight !== undefined ? ` · ${formatDecimal(change.eventWeight)}× event weight` : ''}</p>
+          <p className="sl-meta">{seriesContext(series)}{eventWeights && change.kind === 'applied' && change.eventWeight !== undefined ? ` · ${formatDecimal(change.eventWeight)}× event weight` : ''}</p>
         </div>
         <ExpandButton expanded={expanded} onToggle={onToggle} match={match} />
       </div>
-      {expanded ? <SeriesDetail series={series} change={change} publication={publication} /> : null}
+      {expanded ? <SeriesDetail series={series} change={change} publication={publication} eventWeights={eventWeights} /> : null}
     </li>
   )
 }
@@ -153,12 +156,12 @@ function TeamLine({ team, result, score, chance, delta, upset = false }: { team:
   )
 }
 
-function SeriesDetail({ series, change, publication }: { series: MatchSeries; change: SeriesRatingChange; publication: string }) {
+function SeriesDetail({ series, change, publication, eventWeights }: { series: MatchSeries; change: SeriesRatingChange; publication: string; eventWeights: boolean }) {
   const match = series.summary
   return (
     <div className="sl-detail">
       <p className="sl-detail-meta">
-        {change.kind === 'applied' ? <ChanceLine change={change} match={match} /> : <RatingChangeNote change={change} match={match} publication={publication} />}
+        {change.kind === 'applied' ? <ChanceLine change={change} match={match} eventWeights={eventWeights} /> : <RatingChangeNote change={change} match={match} publication={publication} />}
         <span className="sl-detail-context">{seriesContext(series)}</span>
       </p>
       <ol className="sl-games">
@@ -198,11 +201,11 @@ function RatingDelta({ delta }: { delta: number }) {
   return <span className="sl-team-delta" data-tone={tone} aria-label={`${label} Power`}>{label}</span>
 }
 
-function ChanceLine({ change, match }: { change: Extract<SeriesRatingChange, { kind: 'applied' }>; match: PublicMatchHistoryEntry }) {
+function ChanceLine({ change, match, eventWeights }: { change: Extract<SeriesRatingChange, { kind: 'applied' }>; match: PublicMatchHistoryEntry; eventWeights: boolean }) {
   const team = change.chanceSide === 'A' ? match.teamA : match.teamB
   const parts = [
     change.chance !== undefined ? `${team.name} won from a ${formatRatio(change.chance)} pre-match chance` : '',
-    change.eventWeight !== undefined ? `this event counts ${formatDecimal(change.eventWeight)}× toward Power` : '',
+    eventWeights && change.eventWeight !== undefined ? `this event counts ${formatDecimal(change.eventWeight)}× toward Power` : '',
   ].filter(Boolean)
   if (parts.length === 0) return null
   if (change.upset) parts[0] = `upset: ${parts[0]}`
