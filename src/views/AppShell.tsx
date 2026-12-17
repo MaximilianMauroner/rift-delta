@@ -479,24 +479,3 @@ export function ScopedSnapshotState({ state, scope, layout }: { state: Exclude<P
     </section>
   )
 }
-
-export function ErrorScreen({ message }: { message: string }) {
-  return (
-    <main className="grid min-h-screen place-items-center p-6">
-      <Card className="w-[min(460px,92vw)]">
-        <DataState
-          icon={<AlertTriangle size={26} aria-hidden="true" />}
-          title="Snapshot unavailable"
-          action={
-            <Button type="button" variant="outline" onClick={() => window.location.reload()}>
-              <RefreshCw size={15} aria-hidden="true" />
-              Retry
-            </Button>
-          }
-        >
-          {message}
-        </DataState>
-      </Card>
-    </main>
-  )
-}

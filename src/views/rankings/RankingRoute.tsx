@@ -1,6 +1,5 @@
 import { AlertTriangle } from 'lucide-react'
 import { startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { showsManifestErrorInAppShell } from '../../browser/bootstrap'
 import { currentQuery, queryParam, readMode, readScope, readTournamentFilter, replaceScope, routeHref, scopedHref, subscribeToVisits, writeAddress } from '../../browser/navigation'
 import { canUseBackgroundPrefetch, scheduleIdleWork } from '../../browser/rankings/prefetch'
 import {
@@ -28,7 +27,7 @@ import {
 import { cn } from '../../shared/utils'
 import { useCompareAddress } from '../../hooks/useCompareAddress'
 import { useHistoryDetail } from '../../hooks/useHistoryDetail'
-import { ErrorScreen, FilterSummary, LeagueFilter, ManifestRouteShell, ModeHeader, PlayerViews, RouteFrame, ScopedSnapshotState } from '../AppShell'
+import { FilterSummary, LeagueFilter, ManifestRouteShell, ModeHeader, PlayerViews, RouteFrame, ScopedSnapshotState } from '../AppShell'
 import { MODE_TITLES, PAGE_LAYOUTS, type Mode } from '../shellConfig'
 import {
   REGION_COMPARE_ROWS,
@@ -351,10 +350,7 @@ export function RankingRoute() {
   }
   if (manifestState.status !== 'ready') {
     const message = manifestState.status === 'idle' ? 'Ranking manifest has not been requested yet.' : manifestState.message
-    if (showsManifestErrorInAppShell(mode)) return <ManifestRouteShell mode={mode} scope={effectiveScope} error={message} />
-    return (
-      <ErrorScreen message={message} />
-    )
+    return <ManifestRouteShell mode={mode} scope={effectiveScope} error={message} />
   }
 
   const loadedData = manifestState.data
