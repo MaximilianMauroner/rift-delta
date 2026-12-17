@@ -3,6 +3,7 @@ import { regionName } from '../../domains/champions/personal'
 import { ROLE_LABELS } from '../../domains/champions/published'
 import { Select } from '../../components/ui/select'
 import { SectionSummary, TextButton, TextSummary, TextToggle } from '../../components/ui/text-toggle'
+import { SortHeader, TableHead } from '../../components/ui/table'
 import { formatInt, formatPct } from './format'
 import { adjustment, patchPath, popular, useSetup, type Asset, type Catalog, type Entry, type Selection, type Setup } from './setup'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
@@ -89,13 +90,9 @@ function referenceFailed(options: Option[]) {
 function OverviewTable({ options, title, data }: { options: Option[]; title: string; data: Setup }) {
   const [sort, setSort] = useState({ by: 'games', direction: -1 })
   const unavailable = referenceFailed(options)
-  function heading(by: string, label: string) {
-    const active = sort.by === by
-    return <th aria-sort={active ? sort.direction > 0 ? 'ascending' : 'descending' : 'none'}>
-      <button type="button" onClick={() => setSort({ by, direction: active ? -sort.direction : -1 })}>
-        {label}{active && (sort.direction > 0 ? ' ↑' : ' ↓')}
-      </button>
-    </th>
+  const sorting = {
+    sortKey: sort.by, descending: sort.direction < 0, align: 'right' as const,
+    onSort: (by: string) => setSort({ by, direction: sort.by === by ? -sort.direction : -1 }),
   }
   const value = (row: Entry) => {
     if (sort.by === 'games') return row.games
@@ -110,7 +107,7 @@ function OverviewTable({ options, title, data }: { options: Option[]; title: str
   return <div className="setup-table">
     <table aria-label={title}>
       {unavailable && <caption className="setup-context">No adjusted value for this scope.</caption>}
-      <thead><tr><th>{title}</th>{!unavailable && heading('pp', 'Adj. pp')}{heading('games', 'Games')}</tr></thead>
+      <thead><tr><TableHead scope="col">{title}</TableHead>{!unavailable && <SortHeader label="Adj. pp" columnKey="pp" {...sorting} />}<SortHeader label="Games" columnKey="games" {...sorting} /></tr></thead>
       <tbody>{sorted.map((option, i) => <tr key={name(option) + i}>
         <td><span><Icon asset={option.assets[0]} patch={data.patch} />{name(option)}</span></td>
         {!unavailable && <td><Delta row={option.row} expanded /></td>}

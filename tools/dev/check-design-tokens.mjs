@@ -45,17 +45,6 @@ const HEIGHT_PROPS = new Set(['height', 'min-height', 'block-size', 'min-block-s
 const CONTROL_TYPE = new Set(['button', 'select', 'input', 'textarea', 'summary', 'a', 'label'])
 const CONTROL_CLASS = /(?:^|[-_])(?:btn|button|toggle|tab|tabs|chip|pager|select|input|trigger|plate|check|link|summary)$|^segmented-item$/
 const CONTROL_ATTR = /^\[(?:role=["']?(?:button|tab|switch|checkbox|radio)["']?|data-slot=["']?(?:button|select|input|toggle|toggle-group-item|compare-toggle|tab)["']?)\]$/
-// Raw control heights another pass owns: text toggles, "show more" buttons and
-// the champion sort headers. Each entry is [file, selector or class string].
-// Delete an entry once its control takes a height token.
-const PENDING_CONTROL_HEIGHTS = [
-  ['src/views/champions/champions.css', '.ch-sort-btn'],
-  ['src/views/champions/setup.css', '.setup-more'],
-  ['src/views/scaling/scaling.css', '.scaling-table-view summary'],
-  ['src/styles/rankings.css', '.power-field__summary'],
-  ['src/views/rankings/PlayersView.tsx', 'h-auto min-h-8 max-w-full py-1 whitespace-normal'],
-]
-const pending = (rel, text) => PENDING_CONTROL_HEIGHTS.some(([file, match]) => file === rel && text.includes(match))
 const CONTROL_FILES = new Set(['src/components/ui/button.tsx', 'src/components/ui/select.tsx', 'src/components/ui/input.tsx', 'src/components/ui/pager.tsx'])
 const CONTROL_OPENER = /<(?:Button|button|Select|select|Input|input|summary)\b/
 const HEIGHT_CLASS = /(?<![\w-])(?:min-h|h|size)-(?:7|8|9|10|11)(?![\w.-])/
@@ -119,7 +108,7 @@ function checkControlHeights(rel, text, problems) {
   const flush = () => {
     const selector = stack[stack.length - 1]
     const decl = buffer.match(/^\s*([a-z-]+)\s*:\s*([^]*)$/)
-    if (selector && !selector.startsWith('@') && decl && HEIGHT_PROPS.has(decl[1]) && !allowed.has(bufferLine) && !pending(rel, selector) && selectorIsControl(selector)) {
+    if (selector && !selector.startsWith('@') && decl && HEIGHT_PROPS.has(decl[1]) && !allowed.has(bufferLine) && selectorIsControl(selector)) {
       for (const length of controlRangeLengths(decl[2])) problems.push(`${rel}:${bufferLine} raw control height ${decl[1]}: ${length}; use --control-h, --control-h-sm or --touch-target`)
     }
   }
@@ -208,7 +197,7 @@ for (const file of walk(join(root, 'src'))) {
       if (ARBITRARY_COLOUR.test(line) || ARBITRARY_COLOUR_PROPERTY.test(line)) problems.push(`${at} arbitrary colour class; use a theme colour, an opacity modifier (bg-raised/40) or a named token`)
       if (ARBITRARY_BREAKPOINT.test(line)) problems.push(`${at} arbitrary breakpoint variant; use xs/sm/md/lg/xl/2xl`)
       if (REM_SPACING_CLASS.test(line)) problems.push(`${at} arbitrary rem/em spacing class; use the 4px scale, or a named width (var(--…)) for the column it aligns to`)
-      if ((CONTROL_FILES.has(rel) || CONTROL_OPENER.test(line)) && !/height-ok:/.test(line) && !pending(rel, line)) {
+      if ((CONTROL_FILES.has(rel) || CONTROL_OPENER.test(line)) && !/height-ok:/.test(line)) {
         const fixed = line.match(HEIGHT_CLASS)?.[0]
         if (fixed) problems.push(`${at} raw control height ${fixed}; use h-control, h-control-sm or h-touch (min-h-*, size-*)`)
         for (const [match, n, unit] of line.matchAll(ARBITRARY_HEIGHT_CLASS)) {
