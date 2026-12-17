@@ -271,6 +271,10 @@ export function projectTournamentStandings(
     const losses = matchContexts.filter((context) => context.result === 'L').length
     return [{
       ...standing,
+      // The predictive rating belongs to the snapshot date, not the event end.
+      // Cleared so odds on an event board come from the event-end Power shown.
+      predictiveRating: undefined,
+      predictiveUncertainty: undefined,
       rating: movement.endRating,
       previousRating: movement.startRating,
       delta: movement.ratingDelta,

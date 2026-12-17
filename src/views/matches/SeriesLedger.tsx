@@ -15,6 +15,7 @@ import { ChampionPicks } from './ChampionPicks'
 import { ProDraftGradePanel } from './ProDraftGradePanel'
 import { patchLabel } from '../../shared/patch'
 import { seriesRatingChange, seriesWinner, isUnresolvedSeries, type SeriesRatingChange, type SeriesSide } from './seriesOutcome'
+import { upsetChanceLabel } from '../rankings/upset'
 
 export type MatchSeries = {
   id: string
@@ -113,6 +114,7 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, e
   // Whole percents that add up to 100, so the two lines never read 52% and 49%.
   const chanceA = change.kind === 'applied' && change.chance !== undefined ? Math.round((change.chanceSide === 'A' ? change.chance : 1 - change.chance) * 100) : undefined
   const upset = change.kind === 'applied' && change.upset
+  const upsetLabel = upset && change.chance !== undefined ? upsetChanceLabel(change.chance) : undefined
   const flags = <>
     <UnresolvedTag match={match} />
     {change.kind === 'held' ? <Badge>Power held until the series ends</Badge> : null}
@@ -123,8 +125,8 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, e
       <div className="sl-row" data-first-answer="matches" data-first-of-day={firstOfDay} onClick={(event) => { if (!(event.target as Element).closest('a')) onToggle() }}>
         <time className="sl-date" dateTime={match.datetimeUtc ?? match.date}>{day}</time>
         <div className="sl-teams">
-          <TeamLine team={match.teamA} result={teamResult(winner, 'A')} score={match.seriesWinsA} chance={chanceA} upset={upset && winner === 'A'} delta={change.kind === 'applied' ? change.teamA : undefined} />
-          <TeamLine team={match.teamB} result={teamResult(winner, 'B')} score={match.seriesWinsB} chance={chanceA === undefined ? undefined : 100 - chanceA} upset={upset && winner === 'B'} delta={change.kind === 'applied' ? change.teamB : undefined} />
+          <TeamLine team={match.teamA} result={teamResult(winner, 'A')} score={match.seriesWinsA} chance={chanceA} upset={upset && winner === 'A'} upsetLabel={upsetLabel} delta={change.kind === 'applied' ? change.teamA : undefined} />
+          <TeamLine team={match.teamB} result={teamResult(winner, 'B')} score={match.seriesWinsB} chance={chanceA === undefined ? undefined : 100 - chanceA} upset={upset && winner === 'B'} upsetLabel={upsetLabel} delta={change.kind === 'applied' ? change.teamB : undefined} />
         </div>
         <div className="sl-aside">
           <div className="sl-flags">{flags}</div>
@@ -138,14 +140,15 @@ function SeriesRow({ series, day, firstOfDay, expanded, onToggle, publication, e
 }
 
 /** `chance` is a whole percent. An upset marks the winner's own long-odds chance instead of adding a line. */
-function TeamLine({ team, result, score, chance, delta, upset = false }: { team: PublicMatchHistoryTeam; result: TeamResult; score: number; chance?: number; delta?: number; upset?: boolean }) {
+function TeamLine({ team, result, score, chance, delta, upset = false, upsetLabel }: { team: PublicMatchHistoryTeam; result: TeamResult; score: number; chance?: number; delta?: number; upset?: boolean; upsetLabel?: string }) {
+  const label = upsetLabel ?? `${chance}%`
   return (
     <span className="sl-team" data-result={result}>
       <TeamMark team={team.name} code={team.code} className="size-6" imageClassName="p-0.5" />
       <span className="sl-team-name"><TeamLink team={team.id}>{team.name}</TeamLink>{result === 'won' ? <span className="sr-only"> (won)</span> : null}</span>
       {upset && chance !== undefined ? (
-        <span className="sl-team-chance" data-upset title={`Upset: won from a ${chance}% pre-match chance`} aria-label={`Upset: won from a ${chance}% pre-match chance`}>
-          <Zap aria-hidden="true" />{chance}%
+        <span className="sl-team-chance" data-upset title={`Upset: won from a ${label} pre-match chance`} aria-label={`Upset: won from a ${label} pre-match chance`}>
+          <Zap aria-hidden="true" />{label}
         </span>
       ) : (
         <span className="sl-team-chance" aria-label={chance === undefined ? undefined : `${chance}% pre-match chance`}>{chance === undefined ? '' : `${chance}%`}</span>
@@ -204,7 +207,7 @@ function RatingDelta({ delta }: { delta: number }) {
 function ChanceLine({ change, match, eventWeights }: { change: Extract<SeriesRatingChange, { kind: 'applied' }>; match: PublicMatchHistoryEntry; eventWeights: boolean }) {
   const team = change.chanceSide === 'A' ? match.teamA : match.teamB
   const parts = [
-    change.chance !== undefined ? `${team.name} won from a ${formatRatio(change.chance)} pre-match chance` : '',
+    change.chance !== undefined ? `${team.name} won from a ${change.upset ? upsetChanceLabel(change.chance) : formatRatio(change.chance)} pre-match chance` : '',
     eventWeights && change.eventWeight !== undefined ? `this event counts ${formatDecimal(change.eventWeight)}× toward Power` : '',
   ].filter(Boolean)
   if (parts.length === 0) return null

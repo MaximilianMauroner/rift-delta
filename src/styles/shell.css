@@ -514,7 +514,12 @@ div:has(> .site-rail) {
 .site-rail .champion-search-results { left: 0; right: auto; border-radius: var(--r-lg); }
 /* The startup shell's stand-in for the search field (StartupShell.tsx). */
 .site-rail .startup-find { display: block; width: 100%; min-height: 2.4375rem; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+/* Phones put search in the app bar. Tablets keep a search row as tall as the
+   rail's narrow search button, so the links below do not move on mount. */
 @media (max-width: 63.9375em) {
+  .site-rail .startup-find { min-height: 2.75rem; }
+}
+@media (max-width: 39.9375em) {
   .site-rail .startup-find { display: none; }
 }
 .login-header { padding: 12px; }
@@ -632,12 +637,14 @@ div:has(> .site-rail) {
   92% { --edge-end: 2rem; }
   100% { --edge-start: 2rem; --edge-end: 0px; }
 }
-@media (max-width: 39.9375em) {
-  .segmented:not([data-wrap]), .scope, .player-roles {
-    mask-image: linear-gradient(to right, transparent, black var(--edge-start), black calc(100% - var(--edge-end)), transparent);
-    /* Driven by scrolling, not time, so it stays on under reduced motion. */
-    animation: edge-scroll linear both !important;
-    animation-timeline: scroll(self inline) !important;
+@supports (animation-timeline: scroll()) {
+  @media (max-width: 39.9375em) {
+    .segmented:not([data-wrap]), .scope, .player-roles {
+      mask-image: linear-gradient(to right, transparent, black var(--edge-start), black calc(100% - var(--edge-end)), transparent);
+      /* Driven by scrolling, not time, so it stays on under reduced motion. */
+      animation: edge-scroll linear both !important;
+      animation-timeline: scroll(self inline) !important;
+    }
   }
 }
 

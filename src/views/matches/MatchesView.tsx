@@ -36,8 +36,9 @@ type ViewState = {
  * The series ledger. Season, period and league come from the page's scope
  * summary, and the team search is the app's search (rail or app bar), so the
  * only filter here is the event. `matchesYear` in an address still narrows the
- * ledger to a calendar year and shows as a chip that clears it; the season
- * and event filters cover every value it had as a control.
+ * ledger to a calendar year and shows as a chip that clears it. The season
+ * and event filters cover most of what it did, but not a calendar year that
+ * cuts across a season (January's games without the December cup before it).
  */
 export function MatchesView({ addressQuery, state, onRequestPages, search, onSearchChange, archiveYear, onYearChange, periodLabel }: { addressQuery: URLSearchParams; archiveYear?: string; onYearChange?: (year: string) => void; search: string; onSearchChange: (value: string) => void; periodLabel?: string; state: MatchHistoryState; onRequestPages: (pages: number[]) => void }) {
   const [view, setView] = useState<ViewState>(() => readViewState(currentQuery()))

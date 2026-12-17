@@ -130,6 +130,13 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
 
   useEffect(() => {
     if (profileOpen || returnFocus.current === null) return
+    // A search that closed the profile keeps its own focus; only a closed profile hands it back.
+    const typing = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement
+    if (typing) {
+      leaderOpener.current = null
+      returnFocus.current = null
+      return
+    }
     const row = list.current?.querySelector<HTMLButtonElement>(`[data-player-profile="${CSS.escape(returnFocus.current)}"]`)
     const target = leaderOpener.current?.isConnected ? leaderOpener.current : row ?? searchRef?.current ?? list.current
     leaderOpener.current = null

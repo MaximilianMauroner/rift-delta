@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { currentPath, installNavigation, readMode, readScope } from './browser/navigation'
+import { currentPath, installNavigation } from './browser/navigation'
 import { recoverRouteLoad, trackPreloadFailures } from './browser/routeRecovery'
 import { RouteErrorBoundary, RouteLoadFailure } from './components/RouteErrorBoundary'
 import { LoadingState } from './components/ui/loading'
@@ -36,7 +36,7 @@ const startPath = currentPath()
 // App routes paint their navigation and title at once; legal and sign-in pages keep the plain skeleton.
 root.render(legalPageFromPath(startPath) || startPath === '/login' || startPath === '/login/'
   ? <LoadingState presentation="page" layout="board" label="Loading page" />
-  : <StartupShell mode={readMode()} scope={readScope()} />)
+  : <StartupShell />)
 void loadPage().then(
   page => root.render(<StrictMode><RouteErrorBoundary>{page}</RouteErrorBoundary></StrictMode>),
   error => {

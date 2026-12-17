@@ -20,7 +20,7 @@ import { preloadView } from './rankings/routeLoading'
 import { ChampionSearch } from './ChampionSearch'
 import { MODE_TITLES, MODES, PAGE_LAYOUTS, SOLOQ_PAGES, sectionOf, type Mode } from './shellConfig'
 import { LG_UP_QUERY } from '../shared/breakpoints'
-import { scalingKnownEmpty } from '../browser/game-state/availability'
+import { useScalingKnownEmpty } from '../browser/game-state/availability'
 import { useEscape } from '../browser/useEscape'
 
 export function SkipLink({ onActivate }: { onActivate?: () => void }) {
@@ -213,6 +213,7 @@ export function AppNavigation({
   /** Rankings while its data loads: the league list in place, without counts. */
   leaguesPending?: boolean
 }) {
+  const knownEmpty = useScalingKnownEmpty()
   const [collapsed, setCollapsed] = useState(() => {
     try { return window.localStorage.getItem('sidebar') === 'compact' } catch { return false }
   })
@@ -281,7 +282,7 @@ export function AppNavigation({
       { id: 'scaling' as const, label: 'Scaling', icon: ChartSpline, href: routes.scaling },
       ...SOLOQ_PAGES.filter(entry => entry.id === 'profile').map(entry => ({ ...entry, href: routes.profile })),
     ] : []
-  const noScalingData = section === 'soloq' && scalingKnownEmpty()
+  const noScalingData = section === 'soloq' && knownEmpty
   const pageLinks = pages.map(entry => {
     const Icon = entry.icon
     // Model accuracy is reached from Scaling and has no item of its own, so Scaling stays marked.

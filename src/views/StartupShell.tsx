@@ -1,5 +1,6 @@
 import { ChartSpline, Headphones, Radar, ScanSearch, Trophy } from 'lucide-react'
-import { routeHref, scopedHref } from '../browser/navigation'
+import { useSyncExternalStore } from 'react'
+import { currentAddress, currentQuery, readMode, readScope, routeHref, scopedHref, subscribeToAddress } from '../browser/navigation'
 import { LoadingState } from '../components/ui/loading'
 import { MODE_TITLES, MODES, PAGE_LAYOUTS, SOLOQ_PAGES, sectionOf, type Mode } from './shellConfig'
 
@@ -10,7 +11,12 @@ import { MODE_TITLES, MODES, PAGE_LAYOUTS, SOLOQ_PAGES, sectionOf, type Mode } f
  * small. The full navigation (search, league list, intent preloading) replaces
  * it when the app mounts.
  */
-export function StartupShell({ mode, scope }: { mode: Mode; scope?: string }) {
+export function StartupShell() {
+  // Follows the address: a rail link clicked while the app downloads moves the marked page too.
+  useSyncExternalStore(subscribeToAddress, currentAddress, currentAddress)
+  const scope = readScope()
+  // A tournament's schedule tab lives under Matches, as TournamentRoute marks it.
+  const mode: Mode = readMode() === 'tournaments' && currentQuery().get('view') === 'schedule' ? 'matches' : readMode()
   const section = sectionOf(mode)
   const href = (id: Mode) => scope ? scopedHref(id, scope) : routeHref(id)
   const pages = section === 'esports'

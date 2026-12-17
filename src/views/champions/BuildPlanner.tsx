@@ -129,7 +129,7 @@ export function BuildPlanner({ selection, result, index }: {
     const choices = [...new Set([chosen, popular, pick?.option, ...names].filter((value): value is string => !!value))]
     const evidence = pick && chosen === pick.option
     // The note under the table explains untagged (descriptive) picks once.
-    const descriptive = evidence ? evidenceLabel(pick) === 'Descriptive' : !pins[slot] && !!common
+    const descriptive = evidence ? evidenceLabel(pick) === 'Descriptive' : !!pins[slot] || !!common
     const share = common && setup && <>{formatInt(common.games)} games · {formatPct(common.games / setup.data.eligibleGames)}</>
     return { descriptive, node: <div key={slot} data-changed={Boolean(changed)}>
       <div><b>{slotLabels[slot]}</b>
@@ -161,7 +161,7 @@ export function BuildPlanner({ selection, result, index }: {
         <div><b>Choice</b><b>Pick</b></div>
         {rows.map(row => row.node)}
       </div>
-      <p className="setup-context">{descriptive && 'A pick without a tag is descriptive: the most played choice, with no adjusted estimate. '}Tagged picks show the adjusted difference from the most played choice. A dash means no estimate.</p>
+      <p className="setup-context">{descriptive && 'A pick without a tag has no adjusted estimate. It is the most played choice unless it is pinned or a note under it gives the local reason. '}Tagged picks show the adjusted difference from the most played choice. A dash means no estimate.</p>
     </>}
   </>
 }

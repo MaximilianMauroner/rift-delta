@@ -1,6 +1,6 @@
 import { AlertTriangle } from 'lucide-react'
 import { startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { currentQuery, queryParam, readMode, readScope, readTournamentFilter, replaceScope, routeHref, scopedHref, subscribeToVisits, writeAddress } from '../../browser/navigation'
+import { currentQuery, queryParam, readMode, readScope, readTournamentFilter, replaceScope, routeHref, scopedHref, subscribeToVisits, useAddressParam, writeAddress } from '../../browser/navigation'
 import { canUseBackgroundPrefetch, scheduleIdleWork } from '../../browser/rankings/prefetch'
 import {
   checkpointFromScope,
@@ -120,6 +120,8 @@ export function RankingRoute() {
   const [playerSearch, setPlayerSearch] = useState(() => readMode() === 'players' ? queryParam('player') ?? '' : '')
   const [matchesQuery, setMatchesQuery] = useState(currentQuery)
   const [playersQuery, setPlayersQuery] = useState(currentQuery)
+  const addressRegion = useAddressParam('region')
+  const addressLeague = useAddressParam('league')
   const mainRef = useRef<HTMLElement | null>(null)
   const didMountModeRef = useRef(false)
   const selectScope = useCallback((nextScope: string) => {
@@ -404,7 +406,8 @@ export function RankingRoute() {
       leagueCounts.set('All', (leagueCounts.get('All') ?? 0) + 1)
     }
   }
-  const activeLeague = mode === 'players' ? playersQuery.get('region') : mode === 'matches' ? matchesQuery.get('league') : null
+  // Read live: Clear filters replaces the address without a visit, so the route queries lag behind.
+  const activeLeague = mode === 'players' ? addressRegion : mode === 'matches' ? addressLeague : null
   // One line naming the scope, read before the controls open: season, period, league.
   const scopeSummary = [
     !activeSeason || activeSeason === 'All' ? 'All seasons' : activeSeason,

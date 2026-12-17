@@ -1,6 +1,6 @@
 import { AlertTriangle, ArrowLeft, Users } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { backToOpener, currentQuery, readMode, readScope, routeHref, scopedHref, subscribeToVisits, writeAddress } from '../../browser/navigation'
+import { backToOpener, currentQuery, readMode, readScope, routeHref, scopedHref, subscribeToVisits, useAddressParam, writeAddress } from '../../browser/navigation'
 import { canonicalScoutingQuery, changeScoutingQuery, scoutingHref, scoutingSelection } from '../../browser/scouting/navigation'
 import { scopeLabel, usePublicArtifacts } from '../../browser/rankings/usePublicArtifacts'
 import { PlayersView } from '../rankings/PlayersView'
@@ -10,7 +10,7 @@ import { Button } from '../../components/ui/button'
 import { LoadingState } from '../../components/ui/loading'
 import { Panel } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
-import { currentSeasonScope } from '../../domains/rankings/read'
+import { currentSeasonScope, playersForScope } from '../../domains/rankings/read'
 import { SCOUTING_RULES, reportKey, scoutingField, scoutingMeasures, scoutingReport, type ScoutingIndex, type ScoutingPlayer } from '../../domains/scouting/report'
 import type { Role } from '../../domains/rankings/types'
 import { FilterSummary, LeagueFilter, ModeHeader, PlayerViews, RouteFrame } from '../AppShell'
@@ -89,7 +89,7 @@ function Report({ index, query }: { index: ScoutingIndex; query: URLSearchParams
           {!player ? <option value="" disabled>Choose a player</option> : null}
           {players.map(option => <option key={reportKey(option)} value={reportKey(option)}>{option.name} ({option.team}, {gameCount(option.games)})</option>)}
         </Select></label>
-      <p className="sc-through">{index.through ? <>Reports count every game {index.since ? <>from <b>{fullDate(index.since)}</b> </> : null}through <b>{fullDate(index.through)}</b>{index.since && index.since.slice(0, 4) !== index.through.slice(0, 4) ? ', across seasons' : ''}. Recent stats cover the {SCOUTING_RULES.windowDays} days ending then.</> : 'No counted games'}</p>
+      <p className="sc-through">{index.through ? <>Reports use games with complete rosters {index.since ? <>from <b>{fullDate(index.since)}</b> </> : null}through <b>{fullDate(index.through)}</b>{index.since && index.since.slice(0, 4) !== index.through.slice(0, 4) ? ', across seasons' : ''}; a player's sample starts at their own first game. Recent stats cover the {SCOUTING_RULES.windowDays} days ending then.</> : 'No counted games'}</p>
     </div>
     <div className="sc-body">
       {!found ? <Panel><DataState icon={<Users size={26} aria-hidden="true" />} title="No report matches this link.">Choose another player or role.</DataState></Panel>
@@ -113,13 +113,14 @@ function ScoutingDirectory({ index, scope, query, searchRef, search, onSearchCha
   onSearchChange: (value: string) => void
 }) {
   const { data, effectiveScope, filter, playersState, snapshot, manifestState, snapshotState } = usePublicArtifacts(scope, { loadPlayers: true, playerBoard: true })
+  const league = useAddressParam('region')
   const reports = useMemo(() => new Set(index?.players.filter(player => player.games >= SCOUTING_RULES.minGames).map(reportKey)), [index])
   if (manifestState.status === 'error' || snapshotState.status === 'error' || snapshotState.status === 'missing') {
     return <DataState icon={<AlertTriangle size={26} />} title="Scouting board unavailable" action={<Button variant="outline" onClick={() => window.location.reload()}>Retry</Button>}>The player and team data could not be loaded.</DataState>
   }
   if (!data || !snapshot) return <LoadingState presentation="page" layout="players" label="Loading scouting board" />
-  const players = snapshot.checkpointPlayers ?? []
-  const league = query.get('region')
+  // The same players the directory lists: a checkpoint's own, else the season's player file.
+  const players = snapshot.checkpointPlayers ?? playersForScope(playersState.status === 'ready' ? playersState.data : undefined, filter)
   // The same scope summary as Players; Scouting reads one season, so only the league changes here.
   const scopeControls = <FilterSummary summary={`${scopeLabel(effectiveScope)} · ${league || 'All leagues'}`}
     note={<Freshness through={snapshot.rollingWindow?.endDate} published={data.generatedAt} />}>

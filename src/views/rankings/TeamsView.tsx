@@ -250,7 +250,10 @@ export function TeamsView({
   // disagree with the headline. The explainer quotes the leading pair instead.
   const stateSpace = isStateSpacePower(model?.version)
   const gapExample = useMemo(() => stateSpace ? undefined : gameWinChanceForGap(model), [model, stateSpace])
-  const lead = useMemo(() => boardLead(board.rankedRows, model), [board.rankedRows, model])
+  // Archived checkpoints are scored by their own replay model, which has no record term.
+  const recordTerm = isStateSpacePower(board.rankedRows[0]?.replayModel?.version ?? model?.version)
+  // No worked example on an event board: its ratings and uncertainty are not from one date.
+  const lead = useMemo(() => activeTournament ? undefined : boardLead(board.rankedRows, model), [activeTournament, board.rankedRows, model])
 
   const detailTeam = useMemo(
     () => {
@@ -480,11 +483,11 @@ export function TeamsView({
               ? <p><b>Power</b> is a team rating built from game results. It adds up ratings for the team's league, the team itself and the players in its lineup. Each game moves them by how far the result beat or missed the forecast, so beating a strong team earns more than beating a weak one.</p>
               : <p><b>Power</b> is a team rating built from match results. Beating a strong team earns more than beating a weak one, and big international events count for more than regular season games.</p>}
             <p>
-              The chance that one team wins a game comes from the Power gap, how sure both ratings are (less sure pulls it toward 50%){stateSpace ? ' and each team\'s win–loss record' : ''}.
+              The chance that one team wins a game comes from the Power gap, how sure both ratings are (less sure pulls it toward 50%){recordTerm ? ' and each team\'s win–loss record' : ''}.
               {lead ? ` For example, ${lead.leader.team} lead ${lead.runnerUp.team} by ${lead.gap} Power: about a ${lead.chance}% chance to win a game against them.` : ''}
             </p>
             {activeTournament
-              ? <p><b>How sure it is:</b> this event board shows Power when the event ended. No uncertainty is published for that date, so it has no ± band. Open a team for its Power over the event and the series behind it.</p>
+              ? <p><b>How sure it is:</b> this event board shows Power {activeTournament.status === 'completed' ? 'when the event ended' : `on ${formatDate(activeTournament.boundaryDate)}, the latest rated day`}. No uncertainty is published for that date, so it has no ± band. Open a team for its Power over the event and the series behind it.</p>
               : <p><b>How sure it is:</b> the small ± next to each score is the rating's uncertainty. Teams whose ranges overlap could swap places. Open a team for its likely rank, its Power over the season and the series behind it.</p>}
           </Explain>
         </div>

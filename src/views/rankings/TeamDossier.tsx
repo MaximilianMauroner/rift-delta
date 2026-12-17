@@ -182,7 +182,8 @@ export function TeamDossier({
   const trendSummary = useMemo(() => summarizeTeamTrend(series), [series])
   const score = teamScoreFor(team)
   const rank = teamRankFor(team)
-  const uncertainty = team.ratingComponents?.uncertainty ?? team.uncertainty
+  // An event board publishes no uncertainty for its end date, so the dossier shows none either.
+  const uncertainty = tournament ? undefined : team.ratingComponents?.uncertainty ?? team.uncertainty
   const rankEvidence = useMemo(() => summarizeRankEvidence(team, standings), [team, standings])
   // P1 Power applies no event multiplier, so stored legacy event weights stay off this page.
   const stateSpace = isStateSpacePower(model?.version)
@@ -340,7 +341,7 @@ export function TeamDossier({
 
         <details className={disclosureClassName}>
           <summary>How the score is built</summary>
-          <p className="mt-3 text-sm text-muted">League strength plus this team's results, roster and form. Evidence band {formatUncertaintyBand(uncertainty ?? 0)}{rankEvidence ? `, so its likely rank is ${rankEvidence.label}` : ''}. Score family {scoreFamilyLabel(team.scoreFamily)}. The record counts the {recordBasisLabel(team.recordBasis)}.</p>
+          <p className="mt-3 text-sm text-muted">League strength plus this team's results, roster and form. {typeof uncertainty === 'number' ? `Evidence band ${formatUncertaintyBand(uncertainty)}` : 'No evidence band for this date'}{rankEvidence ? `, so its likely rank is ${rankEvidence.label}` : ''}. Score family {scoreFamilyLabel(team.scoreFamily)}. The record counts the {recordBasisLabel(team.recordBasis)}.</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 [&_small]:block [&_small]:text-xs [&_small]:text-muted [&_b]:block [&_em]:block [&_em]:text-xs [&_em]:not-italic [&_em]:text-muted">
             {stateSpace ? null : <span>
               <small>Most important events</small>
@@ -395,7 +396,11 @@ function nearTieFact(team: RankingSummaryStanding, ranked: readonly RankingSumma
   const tied = [ties(above, team) ? above : undefined, ties(team, below) ? below : undefined].filter((entry): entry is RankingSummaryStanding => Boolean(entry))
   const name = (entry: RankingSummaryStanding) => entry.code ?? entry.team
   const gap = (higher: RankingSummaryStanding, lower: RankingSummaryStanding) => formatRating(Math.abs(higher.rating - lower.rating))
-  const neighbour = tied[0] ?? above ?? below
+  const distance = (entry: RankingSummaryStanding) => Math.abs(entry.rating - team.rating)
+  const nearest = (entries: readonly (RankingSummaryStanding | undefined)[]) => entries
+    .filter((entry): entry is RankingSummaryStanding => Boolean(entry))
+    .reduce<RankingSummaryStanding | undefined>((best, entry) => !best || distance(entry) < distance(best) ? entry : best, undefined)
+  const neighbour = nearest(tied) ?? nearest([above, below])
   if (!neighbour) return { label: 'None', detail: 'No ranked team above or below' }
   // Plain words: the gap to the nearest ranked team, then whether it is close enough to call a tie.
   return {

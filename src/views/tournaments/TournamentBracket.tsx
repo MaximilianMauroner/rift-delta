@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { TeamMark } from '../../components/TeamMark'
@@ -42,17 +42,17 @@ function fitGeometry(columns: number, availableRem: number | undefined): Geometr
   return { cardW, cardH: roomy ? CARD_H_ROOMY : CARD_H, columnW: cardW + COL_GAP, roomy }
 }
 
-function useWidthRem(ref: RefObject<HTMLElement | null>) {
+/** Takes the element itself (from a callback ref), so it measures whenever the frame mounts, even after a stacked phone layout. */
+function useWidthRem(element: HTMLElement | null) {
   const [width, setWidth] = useState<number>()
   useLayoutEffect(() => {
-    const element = ref.current
     if (!element) return
     const measure = () => setWidth(element.clientWidth / parseFloat(getComputedStyle(document.documentElement).fontSize))
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [ref])
+  }, [element])
   return width
 }
 const rem = (value: number) => `${value}rem`
@@ -160,7 +160,7 @@ function useStackedRounds() {
 }
 
 function EliminationView({ section, trace, timezone }: { section: EliminationSection; trace: Trace; timezone: string }) {
-  const frame = useRef<HTMLDivElement>(null)
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   const available = useWidthRem(frame)
   const base = useMemo(() => layoutElimination(section), [section])
   const geometry = fitGeometry(section.columns.length + (base.champion ? 1 : 0), available)
@@ -182,7 +182,7 @@ function EliminationView({ section, trace, timezone }: { section: EliminationSec
     })}
     {layout.champion && <ChampionCard team={layout.champion.team} trace={trace} />}
   </div>
-  return <div ref={frame} className="min-w-0"><BracketScroller columns={layout.champion ? [...section.columns, 'Winner'] : section.columns}
+  return <div ref={setFrame} className="min-w-0"><BracketScroller columns={layout.champion ? [...section.columns, 'Winner'] : section.columns}
     focusColumn={focusColumn} columnWidth={columnW}>
     <div className="relative" style={{ width: rem(layout.width), height: rem(layout.height) }}>
       {section.columns.map((title, column) => <ColumnHeader key={title} x={column * columnW} width={cardW} title={title} current={column === focusColumn}

@@ -148,7 +148,8 @@ export function RoleTierTable({
                 </button>
               </TableHead>
               {all && <TableHead className="ch-col-role">Role</TableHead>}
-              <TableHead className="ch-col-tier" aria-sort={sortKey === tierSort ? sortDir === 'asc' ? 'ascending' : 'descending' : undefined}>
+              {/* The lead column carries aria-sort for this key; tiers follow it, so one sorted column is announced. */}
+              <TableHead className="ch-col-tier">
                 <button type="button" className="ch-sort-btn" data-active={sortKey === tierSort} onClick={() => toggleSort(tierSort)}>
                   Tier {renderSortIcon(tierSort)}
                 </button>

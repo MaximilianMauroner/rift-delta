@@ -72,7 +72,7 @@ export function DraftRoute() {
         {result && <Advice data={result.data} board={board} lock={lock} patch={iconPatch} live={result.source === 'Live model'} local={result.source === 'Local preview'} />}
       </Panel>
     </div>
-    {result && <Ranking data={result.data} board={board} patch={iconPatch} />}
+    {result && <Ranking data={result.data} board={board} patch={iconPatch} local={result.source === 'Local preview'} />}
     {result && <NextPick data={result.data} lock={lock} patch={iconPatch} local={result.source === 'Local preview'} />}
   </CoachPage>
 }
@@ -177,13 +177,15 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
     </div>
     <Explain className="mt-4" summary="What these numbers mean">
       <ExplainTerms>
-        <ExplainTerm term="pp">Percentage points of win chance: +2 pp turns a 50% game into 52%.</ExplainTerm>
+        {local
+          ? <ExplainTerm term="pp">In this preview, rule-of-thumb points from class matchups. They are not an estimated change in win chance.</ExplainTerm>
+          : <ExplainTerm term="pp">Percentage points of win chance: +2 pp turns a 50% game into 52%.</ExplainTerm>}
         {postLock ? null : local ? <>
           <ExplainTerm term="Pick-order swap value">In this preview, a rule of thumb: blind-pick risk scaled by how many turns later the swap is. It is not a simulated result.</ExplainTerm>
           <ExplainTerm term="Blind-pick risk">In this preview, the average class-matchup penalty over the worst 20% of champions the enemy could answer with, shrunk as the enemy lane is revealed. Further below zero is riskier to pick early.</ExplainTerm>
         </> : <>
           <ExplainTerm term="Pick-order swap value">The change in win chance, in simulated drafts, from trading turns with the teammate who picks at the turn shown, so you see more of the enemy draft first.</ExplainTerm>
-          <ExplainTerm term="Blind-pick risk">How far the overall pick's win chance falls against the enemy's worst replies: its average over all simulated replies minus its average over the worst 20%. Higher is riskier to pick early.</ExplainTerm>
+          <ExplainTerm term="Blind-pick risk">How far the overall pick's win chance falls against the enemy's worst replies: its average over all simulated drafts minus its average over the worst 20%. Those drafts vary every pick still to come, your teammates' as well as the enemy's, so it measures how wide the bad outcomes are, not only enemy replies. Higher is riskier to pick early.</ExplainTerm>
         </>}
         {sharedConfidence
           ? <ExplainTerm term="Confidence">The adviser currently marks every recommendation {sharedConfidence.toLowerCase()} confidence, whatever its number of games, so the label does not tell picks apart.</ExplainTerm>
@@ -205,7 +207,7 @@ const DRIVERS = [
   { name: 'Blind risk', value: (row: RankingRow) => row.blindCvarPp, unit: ' pp' },
 ] as const
 
-function Ranking({ data, board, patch }: AdviceProps) {
+function Ranking({ data, board, patch, local }: AdviceProps & { local: boolean }) {
   const drivers = DRIVERS.filter(driver => data.ranking.some(row => Math.abs(driver.value(row)) >= 0.05))
   const hidden = DRIVERS.filter(driver => !drivers.includes(driver)).map(driver => driver.name.toLowerCase())
   // Confidence gets a column only when it differs between champions.
@@ -221,7 +223,7 @@ function Ranking({ data, board, patch }: AdviceProps) {
   return <Panel className="coach-block"><details>
     <summary>Full pick ranking ({data.ranking.length})</summary>
     <p className="text-xs text-muted">
-      Fit score out of 100{data.ranking.length > 1 && high > low ? `; bars span the shown range, ${low.toFixed(1)} to ${high.toFixed(1)}` : ''}. Drivers show score contributions. Blind risk uses percentage points.
+      {local ? 'Fit is a rule-of-thumb score out of 100' : 'Fit is the average win chance over simulated drafts, out of 100'}{data.ranking.length > 1 && high > low ? `; bars span the shown range, ${low.toFixed(1)} to ${high.toFixed(1)}` : ''}. The other columns are separate readings, not parts of Fit{local ? '' : ': synergy and counter in pp from the picks on the board, damage mix as a balance index, blind risk in pp'}.
       {hidden.length ? ` ${hidden.join(' and ').replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion until picks are on the board.` : ''}
       {sharedConfidence ? ` ${sharedConfidence} confidence for every champion.` : ''}
     </p>
