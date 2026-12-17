@@ -72,11 +72,6 @@
 .r8-player-metric, .r8-player-context span { display: block; color: var(--muted); font-size: var(--type-caption); }
 .r8-player-context, .r8-player-metric strong { font-variant-numeric: tabular-nums; }
 .r8-player-metric strong { display: block; font-size: var(--type-sm); color: var(--text); }
-/* The On losing teams rule (losingStandout), stated in the list note. Phone
-   rows in A–Z hide the team column, so the note goes with it. */
-@media (max-width: 39.9375em) {
-  .players-rule[data-view="directory"] { display: none; }
-}
 /* The On losing teams rule (losingStandout), stated in the list note. */
 .r8-player-context[data-standout="true"] span { color: var(--up); font-weight: 700; }
 .r8-player-signal-details { display: grid; gap: 8px; font-size: var(--type-xs); }

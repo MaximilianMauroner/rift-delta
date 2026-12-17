@@ -48,7 +48,7 @@ function PlayerReportView({ index, player, role }: { index: ScoutingIndex; playe
   if (state.status !== 'ready' || !report || !index.through) return <Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title={`The report for ${player.name} could not be loaded`}
     action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.status === 'error' ? state.message : 'The published data has no games for this player.'}</DataState></Panel>
   return <>
-    <ScoutingHero player={report} roles={index.roles} through={index.through} measures={measures} />
+    <ScoutingHero player={report} roles={index.roles} through={index.through} since={index.since} measures={measures} />
     <RankStrips role={role} measures={measures} />
     <div className="sc-cols">
       <div className="sc-col">
@@ -89,7 +89,7 @@ function Report({ index, query }: { index: ScoutingIndex; query: URLSearchParams
           {!player ? <option value="" disabled>Choose a player</option> : null}
           {players.map(option => <option key={reportKey(option)} value={reportKey(option)}>{option.name} ({option.team}, {gameCount(option.games)})</option>)}
         </Select></label>
-      <p className="sc-through">{index.through ? <>Games through <b>{fullDate(index.through)}</b>. Recent stats cover the {SCOUTING_RULES.windowDays} days ending then.</> : 'No counted games'}</p>
+      <p className="sc-through">{index.through ? <>Reports count every game {index.since ? <>from <b>{fullDate(index.since)}</b> </> : null}through <b>{fullDate(index.through)}</b>{index.since && index.since.slice(0, 4) !== index.through.slice(0, 4) ? ', across seasons' : ''}. Recent stats cover the {SCOUTING_RULES.windowDays} days ending then.</> : 'No counted games'}</p>
     </div>
     <div className="sc-body">
       {!found ? <Panel><DataState icon={<Users size={26} aria-hidden="true" />} title="No report matches this link.">Choose another player or role.</DataState></Panel>

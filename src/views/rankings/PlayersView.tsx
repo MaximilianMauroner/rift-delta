@@ -62,6 +62,8 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   const [filters, setFilters] = useState(() => readFilters(currentQuery(), defaultView))
   const [batch, setBatch] = useState({ filterKey: '', count: PLAYER_BATCH_SIZE })
   const list = useRef<HTMLDivElement>(null)
+  const [listNode, setListNode] = useState<HTMLDivElement | null>(null)
+  const compactList = useCompactList(listNode)
   const leaderOpener = useRef<HTMLButtonElement | null>(null)
   const returnFocus = useRef<string | null>(null)
   const firstNewPlayer = useRef<string | null>(null)
@@ -208,10 +210,10 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
           }} />
           {!byMeasure && <p className="players-count flex flex-wrap justify-between gap-x-4 gap-y-1 text-xs text-muted" role="status">
             <span><b className="font-semibold text-text">{formatNumber(visible.length)}</b>{visible.length === selectedPlayers.length ? '' : ` of ${formatNumber(selectedPlayers.length)}`} {filters.role === 'All' ? 'players' : `${filters.role} players`} · {scopeLabel}</span>
-            <span>{view === 'directory' ? 'A–Z by name. Role score: 50 is a typical player in the role.' : sortByDifference ? 'Ranked by how far role stats beat what the team record predicts.' : 'Ranked by role score. 50 is typical; team context is included.'}{hasContext && !sortByDifference ? <span className="players-rule" data-view={view}> Green, bold “vs expected”: above 50 and above expectation on a losing team.</span> : null}</span>
+            <span>{view === 'directory' ? 'A–Z by name. Role score: 50 is a typical player in the role.' : sortByDifference ? 'Ranked by how far role stats beat what the team record predicts.' : 'Ranked by role score. 50 is typical; team context is included.'}{hasContext && !sortByDifference && !(view === 'directory' && compactList) ? <span className="players-rule" data-view={view}> Green, bold “vs expected”: above 50 and above expectation on a losing team.</span> : null}</span>
           </p>}
           <div className="r8-player-layout" data-expanded={byMeasure || (profileOpen && visible.length === 1)}>
-            {!byMeasure && <div ref={list} tabIndex={-1} className="r8-player-list">
+            {!byMeasure && <div ref={node => { list.current = node; setListNode(node) }} tabIndex={-1} className="r8-player-list">
               {visible.length === 0 ? (
                 <Card role="status" className="players-empty-result">
                   <DataState icon={<Search size={26} aria-hidden="true" />} title="No players match these filters" action={<Button variant="outline" onClick={clearFilters}>Clear filters</Button>}>
@@ -320,4 +322,25 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
 
     </section>
   )
+}
+
+/**
+ * True while the list is at or under the width where its container query
+ * (players.css, 42.1875rem) hides the team column. In A–Z that column holds
+ * the only "vs expected" values, so the note about them goes with it.
+ */
+function useCompactList(node: HTMLElement | null) {
+  const [compact, setCompact] = useState(false)
+  useEffect(() => {
+    if (!node) return
+    const measure = () => {
+      const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+      setCompact(node.clientWidth <= 42.1875 * rem)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [node])
+  return compact
 }

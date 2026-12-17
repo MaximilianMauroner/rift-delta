@@ -122,7 +122,7 @@ export function poolRowLabel(row: ChampionRow) {
     `${row.champion}${trend ? `, ${trend}` : ''}.`,
     recent.games ? `Last ${SCOUTING_RULES.windowDays} days: ${gameCount(recent.games)}, ${recent.wins} won and ${recent.games - recent.wins} lost.` : `No games in the last ${SCOUTING_RULES.windowDays} days.`,
     `Win rate ${percent(all.wins / all.games)} over ${gameCount(all.games)}.`,
-    row.lead ? `Lane lead at 15 minutes ${signed(row.lead.mean)} over ${gameCount(row.lead.games)}.` : 'Lane lead not shown, too few lane games.',
+    row.lead ? `Gold lead at 15 minutes ${signed(row.lead.mean)} over ${gameCount(row.lead.games)}.` : 'Gold lead not shown, too few lane games.',
   ].join(' ')
 }
 

@@ -114,7 +114,7 @@ test('Scouting report loads its index and one player file from the published gen
     assert.equal(await addressText(), '/pro/scouting?player=nobody|Mid')
     await page.getByRole('combobox', { name: 'Player', exact: true }).selectOption(`${FOCAL}|Mid`)
     await heading('Focal')
-    await page.getByText(/Games through 10 Jun 2026\. Recent stats cover the 90 days ending then/).waitFor()
+    await page.getByText(/Reports count every game (from .+ )?through 10 Jun 2026(, across seasons)?\. Recent stats cover the 90 days ending then/).waitFor()
     await page.goto(`http://127.0.0.1:${address.port}/pro/scouting?scope=all`)
     await heading('Scouting')
     const directory = page.getByRole('table', { name: 'Player statistics' })
