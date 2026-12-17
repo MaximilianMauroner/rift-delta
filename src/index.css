@@ -6,6 +6,9 @@
 @import './styles/shell.css';
 @import './styles/matchday.css';
 @import './styles/rankings.css';
+/* Loaded here, not from text-toggle.tsx, so Node tests that render those
+   controls do not import CSS. */
+@import './components/ui/text-toggle.css';
 
 @custom-variant dark (&:is(.dark *));
 @custom-variant data-open {

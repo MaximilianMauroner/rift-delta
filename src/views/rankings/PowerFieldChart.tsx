@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { TeamMark } from '../../components/TeamMark'
 import { Select } from '../../components/ui/select'
@@ -99,7 +100,7 @@ export function PowerField({
   return (
     <section ref={fieldRef} className={cn('power-field', compact && 'is-compact')} aria-label="Power field">
       <details open={!phone}>
-        <summary className="power-field__summary">Power field</summary>
+        <SectionSummary className="power-field__summary">Power field</SectionSummary>
         <div className="power-field__readout">
           <strong>{formatNumber(teams.length)} teams</strong>
           {previewTeam && <span>{previewTeam.team} · {previewTeam.league} · {formatRating(previewTeam.rating)} Power</span>}

@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { regionName } from '../../domains/champions/personal'
 import { ROLE_LABELS } from '../../domains/champions/published'
 import { Select } from '../../components/ui/select'
+import { SectionSummary, TextButton, TextSummary, TextToggle } from '../../components/ui/text-toggle'
 import { formatInt, formatPct } from './format'
 import { adjustment, patchPath, popular, useSetup, type Asset, type Catalog, type Entry, type Selection, type Setup } from './setup'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
@@ -233,9 +234,9 @@ function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; c
       </button>)}
       {!builds.length && <small>Too few games for a full build</small>}
     </div>
-    {builds.length > 2 && <button className="setup-more" aria-expanded={expanded} type="button" onClick={() => setExpanded(!expanded)}>
+    {builds.length > 2 && <TextToggle className="float-right ml-3" expanded={expanded} onClick={() => setExpanded(!expanded)}>
       {expanded ? 'Fewer builds' : 'All builds (' + builds.length + ')'}
-    </button>}
+    </TextToggle>}
     <div className="setup-meta"><span>Descriptive counts and pick shares</span><span>A dash means no estimate. * Too few games.</span></div>
     <div className="setup-columns" onMouseLeave={() => setHover(undefined)}>
       <div id="items">
@@ -253,13 +254,13 @@ function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; c
         </section>
         <section className="setup-later">{tables.slice(-2).map(([label, options]) =>
           <div key={label}><h4>{label}</h4>{choices(options.slice(0, 4), options[0]?.row)}</div>)}</section>
-        <details className="setup-other"><summary>More items</summary>
+        <details className="setup-other"><TextSummary>More items</TextSummary>
           {(['components', 'consumables', 'other'] as const).map(key =>
             <div key={key}><h4>{key}</h4>{choices(equipment(items[key]))}</div>)}
         </details>
         {detail && <section className="setup-inspect" aria-label="Option details">
           <h4>{name(detail)} {item && <small>{formatInt(item.gold)} gold</small>}
-            {pinned && <button type="button" onClick={() => setPinned(undefined)}>Unpin</button>}</h4>
+            {pinned && <TextButton onClick={() => setPinned(undefined)}>Unpin</TextButton>}</h4>
           {item && <div className="setup-recipe"><span>{item.stats}</span>
             {item.from.map((id, i) => <span key={i} title={catalog.items[id].name}><Icon asset={catalog.items[id]} patch={patch} />{formatInt(catalog.items[id].gold)}</span>)}
           </div>}
@@ -291,14 +292,14 @@ function SetupBoard({ data, catalog, matchups }: WithMatchups & { data: Setup; c
           })}</section>
         </div>
         <details className="setup-other" onToggle={event => setShowRunes(event.currentTarget.open)}>
-          <summary>Rune pages, trees and shards</summary>
+          <TextSummary>Rune pages, trees and shards</TextSummary>
           {showRunes && <RuneTables data={data} catalog={catalog} />}
         </details>
       </div>
     </div>
     {matchups}
     <details className="setup-overview">
-      <summary>Overview</summary>
+      <SectionSummary>Overview</SectionSummary>
       <p>Adjusted values compare wins with expectations before the choice, relative to the average for that slot. Muted estimates are uncertain.</p>
       <div>{tables.map(([title, options]) => <OverviewTable key={title} options={options} title={title} data={data} />)}</div>
     </details>
@@ -343,7 +344,7 @@ export function SetupView(props: SetupProps) {
     </div>}
     {unavailable && pooled &&
       <p className="setup-unavailable">No setup for {regionName(platform)} · {patch}
-        <button type="button" onClick={() => setAllRegions(true)}>View all regions for {patch}</button>
+        <TextButton onClick={() => setAllRegions(true)}>View all regions for {patch}</TextButton>
       </p>
     }
     <SetupContent key={platform + patch + props.championId + props.role} {...props} platform={platform} />

@@ -1,5 +1,5 @@
 .scale-heading, .scale-options, .scale-identity, .scale-pick, .scale-header,
-.scale-track, .scale-pick b, .scale-pick small, .scale-key, .scale-key button,
+.scale-track, .scale-pick b, .scale-pick small, .scale-key,
 .scale-links, .scale-links a, .scale-caption {
   display: flex;
   gap: 12px;
@@ -99,9 +99,6 @@
 .scale-reading strong { display: block; font-size: clamp(1.5rem, 4cqw, 2.1875rem); letter-spacing: -.05em; font-weight: 700; line-height: 1.12; white-space: nowrap; }
 .scale-reading small { color: var(--muted); font-size: var(--type-caption); white-space: nowrap; }
 .scale-key { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 6px; min-height: 2.6875rem; color: var(--muted); font-size: var(--type-xs); }
-.scale-key button { min-height: 2.25rem; border-radius: var(--r-md); padding: 0 6px; gap: 8px; }
-.scale-key button::before { content: ''; width: 1.375rem; height: 0.75rem; border-radius: var(--r-md); background: radial-gradient(circle at 6px 6px, var(--muted) 4px, transparent 4.5px), var(--scale-switch); }
-.scale-key button[aria-pressed="true"]::before { background: radial-gradient(circle at 16px 6px, var(--text) 4px, transparent 4.5px), var(--scale-switch-on); }
 .scale-graph { padding: 36px 20px 48px 40px; }
 .scale-plot { position: relative; height: clamp(11.75rem, 35cqw, 17.125rem); isolation: isolate; }
 .scale-gridline { position: absolute; inset-inline: 0; border-top: 1px solid var(--scale-grid); }
@@ -172,8 +169,6 @@
 .scale-links > span { margin-right: auto; }
 .scale-links a { min-height: 2.125rem; padding: 4px 12px; background: var(--raised); border-radius: var(--r-md); color: var(--curve); }
 .scale-more { color: var(--muted); font-size: var(--type-sm); padding: 0; }
-.scale-more > summary { padding: 8px 0; color: var(--muted); cursor: pointer; }
-.scale-more[open] > summary, .scale-more > summary:hover { color: var(--text); }
 .scale-heat { display: grid; grid-template-columns: 1.3fr repeat(6,minmax(0,1fr)); gap: 6px; align-items: center; margin: 20px 0; }
 .scale-heat button { height: 3.25rem; border-radius: var(--r-md); font-weight: 600; }
 .scale-heat button:nth-child(-n+7) { height: 2.25rem; color: var(--curve); }

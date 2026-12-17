@@ -15,12 +15,6 @@
   line-height: 1.5;
 }
 
-.regions-scope-summary summary,
-.regions-row-facts summary {
-  width: fit-content;
-  cursor: pointer;
-}
-
 .regions-scale {
   display: grid;
   grid-template-columns: minmax(6.875rem, 1fr) 4rem minmax(5rem, 1fr);

@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
 import { useMemo } from 'react'
 import { LeagueDot } from '../../components/ui/league'
 import { displayRegionPowerScore, type RegionStrength } from '../../domains/rankings/read'
@@ -37,10 +38,10 @@ export function RegionalStrengthTeaser({ regions, href }: { regions: RegionStren
   if (ranked.length === 0) return null
   return (
     <details className="board-disclosure" aria-label="Region power scores">
-      <summary>
+      <SectionSummary>
         <span className="text-base font-semibold">Region power</span>
         <span className="text-xs text-muted">{ranked[0].region} leads at {formatRating(displayRegionPowerScore(ranked[0]))}</span>
-      </summary>
+      </SectionSummary>
       <div className="grid grid-cols-1 gap-px bg-line">
         {ranked.map((region) => (
           <div className="flex min-w-0 items-center gap-3 bg-surface px-4 py-2" key={region.region}>

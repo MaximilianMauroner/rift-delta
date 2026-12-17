@@ -1,4 +1,5 @@
 import type { Strata } from '../../browser/game-state/strata'
+import { TextSummary } from '../../components/ui/text-toggle'
 import { useStateFilter } from './StateFilter'
 import { Select } from '../../components/ui/select'
 import { Fragment } from 'react'
@@ -72,7 +73,7 @@ export function GoldValuePanel({ gold: base, strata, minute = 30, onMinute = () 
         </section>
       </div>
       <details className="scale-more">
-        <summary>Gold curves by role</summary>
+        <TextSummary>Gold curves by role</TextSummary>
         <GoldEvidence gold={gold} />
       </details>
     </div>

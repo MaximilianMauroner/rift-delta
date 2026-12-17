@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { CircleHelp } from 'lucide-react'
 import { cn } from '../../shared/utils'
+import { TextSummary } from './text-toggle'
 import './explain.css'
 
 /**
@@ -12,7 +12,7 @@ import './explain.css'
 export function Explain({ summary, children, className, open }: { summary: ReactNode; children: ReactNode; className?: string; open?: boolean }) {
   return (
     <details className={cn('explain', className)} open={open}>
-      <summary><CircleHelp size={14} aria-hidden="true" />{summary}</summary>
+      <TextSummary help>{summary}</TextSummary>
       <div className="explain-body">{children}</div>
     </details>
   )

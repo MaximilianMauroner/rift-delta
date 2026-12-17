@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { TextSummary } from '../../components/ui/text-toggle'
 
 export function ChartTooltip({ title, rows }: { title: string; rows: { label: string; value: string; color?: string }[] }) {
   return (
@@ -28,7 +29,7 @@ export function LegendKey({ color, label, dashed = false }: { color: string; lab
 export function TableView({ summary, children }: { summary: string; children: ReactNode }) {
   return (
     <details className="scaling-table-view">
-      <summary>{summary}</summary>
+      <TextSummary>{summary}</TextSummary>
       {children}
     </details>
   )

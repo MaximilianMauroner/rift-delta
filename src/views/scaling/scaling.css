@@ -209,21 +209,7 @@
   font-size: var(--type-sm);
 }
 
-.scaling-table-view summary {
-  width: fit-content;
-  min-height: 2rem;
-  color: var(--text);
-  cursor: pointer;
-  font-size: var(--type-sm);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.scaling-table-view summary:hover {
-  color: var(--text);
-}
-
-.scaling-table-view[open] summary {
+.scaling-table-view[open] > summary {
   margin-bottom: 8px;
 }
 

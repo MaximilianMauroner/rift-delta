@@ -1,10 +1,11 @@
 import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
 import { ChampionAvatar } from './ChampionAvatar'
-import { ArrowDown, ArrowUp, ArrowUpDown, CircleHelp } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { HazeAxis, StatePlate, VerdictPlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
 import { ExplainTerm, ExplainTerms } from '../../components/ui/explain'
+import { TextToggle } from '../../components/ui/text-toggle'
 import { RoleMark } from './ChampionFilters'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
@@ -106,10 +107,9 @@ export function RoleTierTable({
             />
             <span className="ch-num">Include &lt;{minRoleGames} games</span>
           </label>
-          <button type="button" className="ch-guide-toggle" aria-expanded={showGuide} aria-controls="ch-guide" onClick={() => setShowGuide(!showGuide)}>
-            <CircleHelp size={14} aria-hidden="true" />
+          <TextToggle help expanded={showGuide} aria-controls="ch-guide" onClick={() => setShowGuide(!showGuide)}>
             How to read this
-          </button>
+          </TextToggle>
           <span className="ch-sort-note ch-num" aria-live="polite">{sortLabel}</span>
           <Button variant="tab" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>More stats</Button>
         </div>

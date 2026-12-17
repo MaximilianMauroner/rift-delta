@@ -1,4 +1,5 @@
 import type { Strata } from '../../browser/game-state/strata'
+import { TextSummary } from '../../components/ui/text-toggle'
 import { Segmented } from '../../components/ui/segmented'
 import { useStateFilter } from './StateFilter'
 import { useState } from 'react'
@@ -58,7 +59,7 @@ export function ObjectiveValuePanel({ objectives: base, strata }: { objectives: 
       ))}
       <p className="scale-hint">One-minute change, including nearby fights. Equal numbers compares teams with the same number alive before the take.</p>
       <details className="scale-more">
-        <summary>Objectives by minute and fight state</summary>
+        <TextSummary>Objectives by minute and fight state</TextSummary>
         <ObjectiveEvidence objectives={objectives} />
       </details>
     </section>

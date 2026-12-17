@@ -1,3 +1,4 @@
+import { SectionSummary } from '../../components/ui/text-toggle'
 import { leadReading } from './leadReading'
 import { isStateSpacePower } from './powerModel'
 import { ChevronLeft, X } from 'lucide-react'
@@ -99,7 +100,7 @@ function summarizeTeamMatchWeights(series?: TeamHistorySeries): MatchWeightSumma
 
 const tournamentDataNoteClassName = 'border-t border-line pt-3 text-xs leading-[1.5] text-muted'
 const sectionClassName = 'grid gap-3 border-t border-line px-4 py-4'
-const disclosureClassName = 'border-t border-line px-4 py-3 [&>summary]:cursor-pointer [&>summary]:text-sm [&>summary]:font-semibold [&>summary]:text-text'
+const disclosureClassName = 'border-t border-line px-4 py-3'
 
 export type DossierNeighbours = {
   position: number
@@ -322,7 +323,7 @@ export function TeamDossier({
 
         {opponents.length > 0 ? (
           <details className={disclosureClassName}>
-            <summary>Chance to beat the top teams</summary>
+            <SectionSummary>Chance to beat the top teams</SectionSummary>
             <p className="mt-2 text-xs text-muted">Best of three, neutral side, model {formatModelVersion(model?.version)}.</p>
             <ul className="mt-3 grid gap-2" aria-label={`${team.code ?? team.team} against the top teams`}>
               {opponents.map(({ opponent, chance }) => (
@@ -340,7 +341,7 @@ export function TeamDossier({
         ) : null}
 
         <details className={disclosureClassName}>
-          <summary>How the score is built</summary>
+          <SectionSummary>How the score is built</SectionSummary>
           <p className="mt-3 text-sm text-muted">League strength plus this team's results, roster and form. {typeof uncertainty === 'number' ? `Evidence band ${formatUncertaintyBand(uncertainty)}` : 'No evidence band for this date'}{rankEvidence ? `, so its likely rank is ${rankEvidence.label}` : ''}. Score family {scoreFamilyLabel(team.scoreFamily)}. The record counts the {recordBasisLabel(team.recordBasis)}.</p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 [&_small]:block [&_small]:text-xs [&_small]:text-muted [&_b]:block [&_em]:block [&_em]:text-xs [&_em]:not-italic [&_em]:text-muted">
             {stateSpace ? null : <span>
@@ -375,7 +376,7 @@ export function TeamDossier({
         <details className={disclosureClassName} onToggle={(event) => {
           if (event.currentTarget.open) onRequestPlayers?.()
         }}>
-          <summary>Players</summary>
+          <SectionSummary>Players</SectionSummary>
           {team.teamId ? <ProfileDetails key={team.teamId} id={team.teamId} /> : null}
           <PlayerRankingCard team={team} players={players} currentLineup={currentLineup} loadState={playerLoadState} playerScopeLabel={playerScopeLabel} />
         </details>
@@ -509,7 +510,7 @@ export function TeamDependencies({ team }: { team: RankingSummaryStanding & { de
   const comparisons = transfer?.comparisons.filter(row => probability(row.before) && probability(row.after)) ?? []
   const mean = (key: 'before' | 'after') => comparisons.reduce((sum, row) => sum + row[key], 0) / comparisons.length
   return <details className={disclosureClassName}>
-    <summary>Roster changes, player and side dependency</summary>
+    <SectionSummary>Roster changes, player and side dependency</SectionSummary>
     <div className="mt-3 grid gap-3 text-sm tabular-nums">
       {evidence && <p className="text-xs text-muted">Through {evidence.through} · {team.team}</p>}
       <section>

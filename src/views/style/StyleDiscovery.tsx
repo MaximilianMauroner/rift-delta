@@ -1,3 +1,4 @@
+import { TextToggle } from '../../components/ui/text-toggle'
 import { useMemo, useState, type RefObject } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { profileScope, routeHref, writeAddress } from '../../browser/navigation'
@@ -64,7 +65,7 @@ export function StyleDiscovery({ artifact, query, searchRef }: { searchRef: RefO
       })}
       {!matches.length && <p>No comparable pairs. Try a different season or clear the filters.</p>}
     </div>
-    {matches.length > limit && <button className="py-2" onClick={() => setLimit(limit + 20)}>Show more pairs</button>}
+    {matches.length > limit && <TextToggle onClick={() => setLimit(limit + 20)}>Show more pairs</TextToggle>}
     {table.through && <p className="style-scope">Through {table.through}</p>}
   </section>
 }

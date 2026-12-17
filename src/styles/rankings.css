@@ -20,20 +20,17 @@
   padding: 0 0 4px;
 }
 .board-heading p { margin-top: 4px; font-size: var(--type-xs); font-weight: 600; }
-.board-tools, .board-tools button, .board-period-toggle { display: flex; align-items: center; gap: 6px; }
-.board-tools button, .board-period-toggle { color: var(--muted); cursor: pointer; }
+.board-tools, .board-tools button { display: flex; align-items: center; gap: 6px; }
+.board-tools button { color: var(--muted); cursor: pointer; }
 .board-tools button { justify-content: center; min-width: 2.4375rem; height: 2.4375rem; padding: 0 8px; border-radius: var(--r-lg); font-size: var(--type-xs); }
 .board-tools button:hover { background: var(--raised); }
 .board-tools button:is([aria-pressed=true],[aria-expanded=true]) { color: var(--text); background: var(--active); }
-.board-period-toggle { min-height: 1.5rem; text-align: left; }
 /* One line: the period control keeps its line, and the publish date shows
    only where it fits whole. The empty, line-tall ::before starts its flex line, so a date
    that does not fit wraps to a second line that the 1lh height clips. */
 .board-period-line { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .board-updated { display: flex; flex: 1 1 0; flex-wrap: wrap; min-width: 0; height: 1lh; overflow: hidden; color: var(--muted); font-weight: 400; white-space: nowrap; }
 .board-updated::before { content: ''; height: 1lh; }
-.board-period-toggle:hover { color: var(--text); }
-.board-period-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
 #board-period .ranking-period { padding-inline: 0; }
 #board-filters:not([hidden]) { display: grid; gap: 12px; padding-block: 12px; }
 .board-intro { display: grid; justify-items: start; gap: 4px; padding-block: 4px 8px; }
@@ -678,9 +675,9 @@
   position: relative;
   min-width: 0;
 }
-.power-field__summary { display: none; }
-@media (max-width: 39.9375em) {
-  .power-field__summary { display: list-item; min-height: 2rem; cursor: pointer; font-weight: 600; }
+/* The section title shows on phones only, where the field starts closed. */
+@media (min-width: 40em) {
+  .power-field__summary { display: none; }
 }
 .power-field details[open] > :not(summary) { margin-top: 6px; }
 .power-field__zone {
@@ -769,27 +766,13 @@
   overflow: hidden;
   background: var(--surface);
 }
+/* The shared SectionSummary, padded as the card's header. */
 .board-disclosure > summary {
-  display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
   gap: 4px 12px;
-  padding: 12px 40px 12px 16px;
-  position: relative;
-  color: var(--text);
-  cursor: pointer;
-  list-style: none;
-}
-.board-disclosure > summary::-webkit-details-marker { display: none; }
-.board-disclosure > summary::after {
-  content: '+';
-  position: absolute;
-  right: 16px;
-  top: 12px;
-  color: var(--muted);
+  padding: 12px 16px;
 }
 .board-disclosure[open] > summary { border-bottom: 2px solid var(--ground); }
-.board-disclosure[open] > summary::after { content: '−'; }
 
 /* The team that leads the board, as a slab inside the page padding. */
 

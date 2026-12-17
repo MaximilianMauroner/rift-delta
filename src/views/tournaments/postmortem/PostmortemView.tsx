@@ -1,3 +1,4 @@
+import { TextSummary } from '../../../components/ui/text-toggle'
 import { TriangleAlert } from 'lucide-react'
 import { useEffect } from 'react'
 import {
@@ -248,9 +249,7 @@ function ReportBody({ report }: { report: TournamentReport }) {
         </Alert>
       )}
       <details className="min-w-0 break-words border-t border-line pt-3 text-xs text-muted">
-        <summary className="cursor-pointer font-semibold text-text">
-          Method and source provenance
-        </summary>
+        <TextSummary>Method and source provenance</TextSummary>
         <div className="mt-3 grid gap-2">
           <p>Official event completion is unknown. Team, opponent and game context affect results.</p>
           <p>Role averages include games across teams. Lineups, gold trends and results use the selected team.</p>

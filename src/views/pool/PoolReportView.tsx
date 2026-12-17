@@ -1,3 +1,4 @@
+import { SectionSummary, TextSummary, TextToggle } from '../../components/ui/text-toggle'
 import { shortDate } from '../../components/periodFormat'
 import { regionLabel } from '../../domains/champions/personal'
 import { ChampionAvatar } from '../champions/ChampionAvatar'
@@ -48,11 +49,11 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
   return (
     <>
       <details className="pool-account" open={!report.personal.distinctGames}>
-        <summary>
+        <TextSummary>
           {queue !== 'Flex' && <>{history.matches.length - flex} Solo · </>}
           {queue !== 'Solo' && <>{flex} Flex · </>}
           {report.personal.distinctGames > 0 && <>{formatPct(report.personal.winRate)} win rate · </>}Details
-        </summary>
+        </TextSummary>
         <p className="pool-footnote">Requested up to {history.requestedGames} ranked games · Loaded {formatDateTime(report.fetchedAt)}</p>
         <PanelBody className="pool-summary">
           {report.personal.distinctGames === 0 ? (
@@ -124,7 +125,7 @@ export function PoolReportView({ history, index }: { history: PersonalHistory; i
         </div>
         {report.population.notes.length > 0 && (
           <details className="pool-callout" data-tone="warning">
-            <summary><AlertTriangle size={15} aria-hidden="true" /> Sample limits</summary>
+            <SectionSummary><AlertTriangle size={15} aria-hidden="true" /> Sample limits</SectionSummary>
             {report.population.notes.map(note => <p key={note}>{regionLabel(note)}</p>)}
           </details>
         )}
@@ -154,7 +155,7 @@ function RecentMatches({ history, champion, patch }: { history: PersonalHistory;
         </li>
       })}
     </ul>
-    {history.matches.length > limit && <Button variant="outline" onClick={() => setLimit(n => n + 10)}>Show more matches</Button>}
+    {history.matches.length > limit && <TextToggle onClick={() => setLimit(n => n + 10)}>Show more matches</TextToggle>}
   </section>
 }
 

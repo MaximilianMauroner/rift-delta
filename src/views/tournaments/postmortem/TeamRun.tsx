@@ -1,3 +1,4 @@
+import { TextSummary } from '../../../components/ui/text-toggle'
 import { TeamMark } from '../../../components/TeamMark'
 import type { TournamentReport, TournamentReportTeam } from '../../../domains/rankings/tournament-reports'
 import { formatDate } from '../../../shared/display'
@@ -46,7 +47,7 @@ export function TeamRun({ team, report }: { team: TournamentReportTeam; report: 
       <h3 className="text-sm font-semibold">Results by day</h3>
       {list(rows.slice(-4))}
       {rows.length > 4 && <details>
-        <summary className="mb-2 cursor-pointer text-sm text-muted">Earlier results ({rows.length - 4})</summary>
+        <TextSummary className="mb-2">Earlier results ({rows.length - 4})</TextSummary>
         {list(rows.slice(0, -4))}
       </details>}
     </section>

@@ -204,4 +204,3 @@ i[data-part="ahead"] { background: var(--up); }
   .sc-hero .sc-hero-top { padding: 0.75rem; gap: 8px; }
   .sc-hero .sc-ribbon > div { padding: 8px; }
 }
-.sc-reading summary { cursor: pointer; color: var(--curve); padding-block: 4px; }

@@ -1,4 +1,5 @@
 import { CartesianGrid, ComposedChart, ErrorBar, ReferenceLine, ResponsiveContainer, Scatter, Tooltip, XAxis, YAxis } from 'recharts'
+import { TextSummary } from '../../components/ui/text-toggle'
 import { Badge } from '../../components/ui/badge'
 import { Explain } from '../../components/ui/explain'
 import { Panel, PanelBody, PanelFooter, PanelHeader } from '../../components/ui/panel'
@@ -150,7 +151,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
         </TableView>
       </PanelBody>
       <PanelFooter className="scaling-footnotes">
-        <details><summary>Training and calibration</summary>
+        <details><TextSummary>Training and calibration</TextSummary>
         <p>
           Whole matches, oldest first · {count(card.splits.train.matches)} training · {count(card.splits.earlyStop.matches)} selection · {count(card.splits.calibrate.matches)} baseline calibration · {count(test.matches)} test
         </p>
