@@ -4,6 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { DEFAULT_ICON_PATCH } from '../../browser/branding/coachIcons'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
+import { Explain, ExplainTerm, ExplainTerms } from '../../components/ui/explain'
 import { Panel, PanelHeader } from '../../components/ui/panel'
 import { championById, championName, flexFor } from '../../domains/coach/catalog'
 import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
@@ -153,7 +154,6 @@ function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: n
           {swap?.isSimulatedOrder && <span className="text-xs text-muted">Simulated order</span>}</p>
         <p>Blind-pick risk<strong className="block text-base">{best ? signed(best.blindCvarPp) + ' pp' : 'Unavailable'}</strong></p>
       </div>
-      <p className="text-xs text-muted">For the overall pick, risk is the average change in the worst 20% of replies (CVaR). Swap value estimates the gain from picking later.</p>
     </>}
     <div className="mt-4 grid grid-cols-2 gap-3 border-t pt-3">
       {[data.bestOverallBan, data.bestLaneBan].map((ban, index) => <section key={index}>
@@ -169,6 +169,17 @@ function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: n
         </> : 'Unavailable'}
       </section>)}
     </div>
+    <Explain className="mt-4" summary="What these numbers mean">
+      <ExplainTerms>
+        <ExplainTerm term="pp">Percentage points of win chance: +2 pp turns a 50% game into 52%.</ExplainTerm>
+        {postLock ? null : <>
+          <ExplainTerm term="Pick-order swap value">Win chance gained by trading this pick for the later turn shown, so you see more of the enemy draft first.</ExplainTerm>
+          <ExplainTerm term="Blind-pick risk">How the overall pick holds up against the enemy's best answers: the average change over the worst 20% of their replies. Higher is safer to pick early.</ExplainTerm>
+        </>}
+        <ExplainTerm term="Confidence">How much match evidence backs the advice. Low means few comparable games, so read the order as a shortlist and compare the top few.</ExplainTerm>
+        <ExplainTerm term="Bans">Pick rate is how often the champion is picked. Replacement gain is the win chance the ban takes away compared with the pick the enemy would make instead.</ExplainTerm>
+      </ExplainTerms>
+    </Explain>
   </>
 }
 

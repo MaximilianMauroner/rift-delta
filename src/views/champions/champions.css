@@ -140,7 +140,7 @@
 .ch-grade[data-tier="B"] { color: var(--text); background: var(--line); }
 .ch-grade[data-tier="C"] { background: var(--surface); }
 .ch-grade[data-tier="D"] { box-shadow: inset 0 0 0 1px var(--line); }
-.ch-guide-toggle { color: var(--curve); font-size: var(--type-xs); min-height: var(--control-h); }
+.ch-guide-toggle { display: inline-flex; align-items: center; gap: 6px; color: var(--curve); font-size: var(--type-xs); font-weight: 600; min-height: var(--control-h); }
 .ch-guide-toggle:hover { text-decoration: underline; }
 .ch-guide { padding: 12px; background: var(--rail); color: var(--muted); font-size: var(--type-xs); border-radius: var(--r-lg); }
 .ch-guide > div { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 12px; }

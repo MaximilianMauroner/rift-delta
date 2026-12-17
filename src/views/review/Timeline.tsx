@@ -49,7 +49,8 @@ export function Timeline({ review }: { review: MatchReviewResponse }) {
       </div>
     </div>
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      <span className="w-7 border-t-2 border-focus" />Observed match · reconstructed
+      <span className="w-7 border-t-2 border-focus" />{side} win chance · observed match, reconstructed
+      {points.some(point => point.event) && <><span className="ml-2 size-2.5 rotate-45 border-2 bg-text" aria-hidden="true" />Key moment: select to read it</>}
       {simulation && <><span className="w-7 border-t-2 border-dashed border-[var(--second)]" />
         <Badge variant="preview">{simulation.label}</Badge>Simulated counterfactual — not match history</>}
     </div>

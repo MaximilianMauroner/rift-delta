@@ -1,9 +1,10 @@
 import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
 import { ChampionAvatar } from './ChampionAvatar'
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, CircleHelp } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { HazeAxis, StatePlate, VerdictPlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
+import { ExplainTerm, ExplainTerms } from '../../components/ui/explain'
 import { RoleMark } from './ChampionFilters'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../components/ui/tooltip'
@@ -105,16 +106,25 @@ export function RoleTierTable({
             />
             <span className="ch-num">Include &lt;{minRoleGames} games</span>
           </label>
-          <button type="button" className="ch-guide-toggle" aria-expanded={showGuide} onClick={() => setShowGuide(!showGuide)}>
-            Tier guide
+          <button type="button" className="ch-guide-toggle" aria-expanded={showGuide} aria-controls="ch-guide" onClick={() => setShowGuide(!showGuide)}>
+            <CircleHelp size={14} aria-hidden="true" />
+            How to read this
           </button>
           <span className="ch-sort-note ch-num" aria-live="polite">{sortLabel}</span>
           <Button variant="tab" aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>More stats</Button>
         </div>
 
         {showGuide && (
-          <div className="ch-guide">
-            <p>We assign tiers within {all ? 'each role' : roleLabel} for the selected region and period by {adjusted ? 'win chance against the same opponents at the same experience levels.' : 'the low end of their observed 95% win-rate range.'} Fewer than {minRoleGames} games means no tier.</p>
+          <div className="ch-guide" id="ch-guide">
+            <ExplainTerms>
+              {adjusted
+                ? <ExplainTerm term="Adj. win">Win chance against the same opponents at the same experience levels, so a champion played mostly into easy matchups is not flattered.</ExplainTerm>
+                : <ExplainTerm term="Low end">The bottom of the 95% range below. Order and tiers use it, so a champion needs both a high win rate and enough games to rank high.</ExplainTerm>}
+              <ExplainTerm term="Win rate">Share of games won in this role.</ExplainTerm>
+              <ExplainTerm term="95% range">The dot is the win rate; the bar is where the true win rate most likely sits. A wide bar means few games, so less certainty. The thin line marks 50%.</ExplainTerm>
+              <ExplainTerm term="Pick, Ban">How often it was picked in this role, and how often it was banned.</ExplainTerm>
+            </ExplainTerms>
+            <p className="mt-3">We assign tiers within {all ? 'each role' : roleLabel} for the selected region and period by {adjusted ? 'win chance against the same opponents at the same experience levels.' : 'the low end of their observed 95% win-rate range.'} Fewer than {minRoleGames} games means no tier.</p>
             {index.meta.scope.platform === 'ALL' && <p>{index.meta.methods.winRate} Choose a region for matchup and damage data.</p>}
             <div>
               {TIER_BANDS.map(({ tier, through }, i) => (
@@ -178,7 +188,7 @@ export function RoleTierTable({
                 95% win-rate range
                 <HazeAxis ticks={[0.4, 0.5, 0.6]} min={RATE_AXIS.min} max={RATE_AXIS.max} format={tick => `${Math.round(tick * 100)}%`} />
               </TableHead>
-              <TableHead className="text-right ch-bounds">95% CI</TableHead>
+              <TableHead className="text-right ch-bounds">95% range</TableHead>
               <TableHead className="text-right ch-games">
                 <Tooltip>
                   <TooltipTrigger render={
@@ -268,7 +278,7 @@ export function RoleTierTable({
                   <TableCell className="ch-col-bar">
                     <WhiskerTrack winRate={row.winRate} wilson95={row.wilson95} insufficient={!row.supported} plain={!expanded || !row.versusHalf?.verdict} />
                   </TableCell>
-                  <TableCell className="ch-num ch-num-cell text-muted ch-bounds" data-label="95% CI">{formatInterval(row.wilson95)}</TableCell>
+                  <TableCell className="ch-num ch-num-cell text-muted ch-bounds" data-label="95% range">{formatInterval(row.wilson95)}</TableCell>
                   <TableCell className="ch-num-cell font-semibold text-text ch-games" data-label="Games">
                     {formatInt(row.distinctGames)}
                     {row.designEffect >= 1.05 ? (

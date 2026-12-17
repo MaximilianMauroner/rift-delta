@@ -90,6 +90,14 @@
   line-height: 1.5;
 }
 
+.scaling-reading {
+  max-width: 74ch;
+  margin: 4px 0;
+  color: var(--text);
+  font-size: var(--type-sm);
+  line-height: 1.5;
+}
+
 .scaling-chart {
   width: 100%;
   min-width: 0;
@@ -274,14 +282,17 @@
   color: var(--text);
 }
 
+/* Clearly above or below the usual change: the shared better / worse pair. */
 .scaling-verdict[data-clear="up"] b,
-.scale-row strong[data-clear="up"] {
-  color: var(--own);
+.scale-row strong[data-clear="up"],
+.scale-hint [data-clear="up"] {
+  color: var(--up);
 }
 
 .scaling-verdict[data-clear="down"] b,
-.scale-row strong[data-clear="down"] {
-  color: var(--other);
+.scale-row strong[data-clear="down"],
+.scale-hint [data-clear="down"] {
+  color: var(--down);
 }
 
 .scale-row strong[data-clear] {

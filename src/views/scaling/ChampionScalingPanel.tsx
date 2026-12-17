@@ -129,7 +129,7 @@ export function ChampionScalingPanel({ band = 'even', scaling, role, onRoleChang
             })}
             {!visible.length && <p className="scaling-note">No published champion matches this filter.</p>}
           </div>
-          <p className="scale-hint">Gain · {shapeFrom}–{shapeTo} min</p>
+          <p className="scale-hint"><b>{sort === 'games' ? 'Gain' : 'Adj. gain'}</b>: the change in team win chance from {shapeFrom}′ to {shapeTo}′, in percentage points{sort === 'games' ? '' : ', pulled toward zero when games are few'}. <span data-clear="up">Green</span> or <span data-clear="down">pink</span> when it is clearly above or below the usual change; white when it could be noise.</p>
         </section>
         <div ref={chart}>
           {pair.length ? <ScalingComparison band={band} first={firstMinute} pair={pair} entries={entries} patch={scaling.patch} reference={shapeFrom}
