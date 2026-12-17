@@ -1,15 +1,14 @@
 import { AlertTriangle, ChartSpline, Globe, Headphones, PanelLeftClose, PanelLeftOpen, Radar, RefreshCw, ScanSearch, Search, Trophy, X } from 'lucide-react'
-import { type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, type RefObject, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { MatchTabs } from './matches/MatchTabs'
+import { plainError } from '../shared/errors'
 import { currentAddress, currentQuery, routeHref, routes, scopedHref, subscribeToAddress, writeAddress } from '../browser/navigation'
 import type { PublicSnapshotState } from '../browser/rankings/usePublicArtifacts'
-import {
-  scopeLabel
-} from '../browser/rankings/usePublicArtifacts'
 import { compatibleMatchEvents } from '../domains/rankings/read'
 import type { PublicMatchHistorySeriesRef } from '../domains/rankings/types'
 import type { Role } from '../domains/champions/types'
 import { DataState } from '../components/ui'
-import { Button } from '../components/ui/button'
+import { Button, buttonVariants } from '../components/ui/button'
 import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { LoadingState, type PageLayout } from '../components/ui/loading'
@@ -48,16 +47,16 @@ export function ManifestRouteShell({
       <SkipLink />
       <AppNavigation mode={mode} scope={scope} />
       <main id="main-content" className="app-main flex min-w-0 flex-col" tabIndex={-1}>
-        {sectionOf(mode) === 'esports' && mode !== 'tournaments' && mode !== 'profiles' && mode !== 'scouting' ? <div className="scope">
-          <span className="scope-note">Requested scope: <b className="ml-2 text-text">{scopeLabel(scope)}</b></span>
-        </div> : null}
-        {mode !== 'scaling' && <ModeHeader mode={mode} />}
+        {/* The same title line as the loaded page, so it does not shift when data arrives. */}
+        {mode !== 'scaling' && <ModeHeader mode={mode}>
+          {mode === 'matches' ? <MatchTabs scope={scope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={scope} /> : null}
+        </ModeHeader>}
         {error ? (
-          <section className="px-[var(--page-x)] pt-6">
+          <section className="px-[var(--page-x)] pt-[var(--page-top)]">
             <Card role="alert">
               <DataState
                 icon={<AlertTriangle size={26} aria-hidden="true" />}
-                title="Rankings could not be loaded"
+                title={`${MODE_TITLES[mode].title} could not be loaded`}
                 action={
                   <Button type="button" variant="default" onClick={() => window.location.reload()}>
                     <RefreshCw size={15} aria-hidden="true" />
@@ -65,7 +64,7 @@ export function ManifestRouteShell({
                   </Button>
                 }
               >
-                {error}
+                {plainError(error)}
               </DataState>
             </Card>
           </section>
@@ -77,6 +76,9 @@ export function ManifestRouteShell({
   )
 }
 
+/** Matches the `lg` breakpoint (64rem), which follows the browser font size. */
+const WIDE_QUERY = '(min-width: 64em)'
+
 export function LegalFooter() {
   return (
     <footer className="px-[var(--page-x)] pt-4 text-xs text-muted">
@@ -85,10 +87,25 @@ export function LegalFooter() {
   )
 }
 
-export function ModeHeader({ mode }: { mode: Mode }) {
+const PLAYER_VIEWS = [['players', 'Players'], ['profiles', 'Style profiles'], ['scouting', 'Scouting']] as const
+
+/**
+ * Phones have no rail and their tab bar holds five pages, so the three player
+ * pages switch here, under their title. Wider screens use the rail.
+ */
+export function PlayerViews({ mode, scope }: { mode: Mode; scope: string }) {
+  return <nav aria-label="Player views" className="view-switch sm:hidden">
+    {PLAYER_VIEWS.map(([id, label]) => <a key={id} className={buttonVariants({ variant: 'tab', size: 'tab' })} href={scopedHref(id, scope)}
+      aria-current={mode === id ? 'page' : undefined} onPointerEnter={() => preloadView(id)} onFocus={() => preloadView(id)}>{label}</a>)}
+  </nav>
+}
+
+/** The page title. `children` are page-level view switches that sit on the title line. */
+export function ModeHeader({ mode, children }: { mode: Mode; children?: ReactNode }) {
   return (
     <div className="app-mode-header">
       <h1>{MODE_TITLES[mode].title}</h1>
+      {children}
     </div>
   )
 }
@@ -122,11 +139,16 @@ export function AppNavigation({
   const ownRef = useRef<HTMLInputElement | null>(null)
   const inputRef = leagueCounts ? ownRef : searchRef ?? ownRef
   const [searchOpen, setSearchOpen] = useState(() => {
-    if (!onSearch || window.innerWidth >= 1024) return false
+    if (!onSearch || window.matchMedia(WIDE_QUERY).matches) return false
     return currentQuery().get('find') === 'team'
   })
   const section = sectionOf(mode)
   const home = scopedHref('rankings', scope)
+
+  // Each page names itself in the browser tab and history.
+  useEffect(() => {
+    document.title = mode === 'login' ? 'Sign in · Rift Delta' : `${MODE_TITLES[mode].title} · Rift Delta`
+  }, [mode])
 
   useEffect(() => {
     if (searchOpen) inputRef.current?.focus()
@@ -147,7 +169,7 @@ export function AppNavigation({
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (!onSearch || window.innerWidth >= 1024 || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (!onSearch || window.matchMedia(WIDE_QUERY).matches || event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target
       if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
       event.preventDefault()
@@ -228,8 +250,6 @@ export function AppNavigation({
           </button>
         </>}
       </header>
-      {section === 'esports' && (mode === 'players' || mode === 'profiles' || mode === 'scouting') &&
-        <nav className="mobile-player-views" aria-label="Player views">{[pageLinks[1], ...pageLinks.slice(5)]}</nav>}
       {searchOpen && onSearch ? <div className="app-search-overlay">{searchControl}<Button variant="ghost" size="icon" aria-label="Close search" onClick={closeSearch}><X aria-hidden="true" /></Button></div> : null}
       {pages.length > 0 ? <nav className="app-tabbar" aria-label={pagesLabel}>{pageLinks.slice(0, 5)}</nav> : null}
     </>
@@ -331,10 +351,10 @@ export function ScopedSnapshotState({ state, scope, layout }: { state: Exclude<P
     return <LoadingState presentation="page" layout={layout} label={`Loading ${scope}`} />
   }
   return (
-    <section className="flex min-w-0 flex-col px-[var(--page-x)] pt-6">
+    <section className="flex min-w-0 flex-col px-[var(--page-x)] pt-[var(--page-top)]">
       <Card>
         <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title={`Snapshot unavailable for ${scope}`}>
-          {state.message}
+          {plainError(state.message)}
         </DataState>
       </Card>
     </section>

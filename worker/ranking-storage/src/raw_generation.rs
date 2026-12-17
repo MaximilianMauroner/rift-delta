@@ -49,13 +49,18 @@ fn read(bucket: &s3::Bucket, reference: &Reference) -> Result<(Utf16Json, Value)
     }
     let value = decode_lossless_object(reference, &object.body)
         .map_err(|_| "Raw source graph object semantic integrity mismatch")?;
-    let proof = json!({
+    let mut proof = json!({
         "key": full_key(bucket, &reference.key),
         "digest": reference.sha256,
         "bytes": object.body.len(),
         "compressedBytes": object.body.len(),
         "compressedSha256": sha256(&object.body),
     });
+    // Promotion re-checks a verified object with a HEAD, so the proof carries its ETag,
+    // as the Node verifier's does (scripts/incremental-state-storage.mjs).
+    if !object.etag.is_empty() {
+        proof["etag"] = json!(object.etag);
+    }
     Ok((value, proof))
 }
 

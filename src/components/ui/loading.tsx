@@ -6,7 +6,7 @@ import { Panel } from './panel'
 import { Skeleton } from './skeleton'
 
 /** The page each skeleton imitates. Each layout copies its view's grid, panels and row heights, so nothing moves when data arrives. */
-export type PageLayout = 'board' | 'ledger' | 'regions' | 'schedule' | 'scaling'
+export type PageLayout = 'board' | 'ranking' | 'ledger' | 'regions' | 'schedule' | 'scaling'
 
 type LoadingStateProps = {
   label: string
@@ -59,9 +59,9 @@ export function LoadingState(props: LoadingStateProps) {
         <p className="text-sm font-bold text-text">{label}</p>
       </div>
       {presentation === 'rows' ? (
-        <div className="mt-4 grid gap-1 overflow-hidden rounded-[14px]" aria-hidden="true">
+        <div className="mt-4 grid gap-1 overflow-hidden rounded-lg" aria-hidden="true">
           {Array.from({ length: rowCount }, (_, index) => (
-            <div className="grid min-h-14 grid-cols-[32px_minmax(0,1fr)_64px] items-center gap-3 rounded-[12px] bg-raised px-3 py-2.5" key={index}>
+            <div className="grid min-h-14 grid-cols-[32px_minmax(0,1fr)_64px] items-center gap-3 rounded-lg bg-raised px-3 py-3" key={index}>
               <Skeleton className="size-7" />
               <span className="grid gap-2"><Skeleton className="h-2.5 w-[min(260px,78%)]" /><Skeleton className="h-2 w-[min(180px,54%)]" /></span>
               <Skeleton className="h-3 w-full" />
@@ -69,7 +69,7 @@ export function LoadingState(props: LoadingStateProps) {
           ))}
         </div>
       ) : presentation === 'chart' ? (
-        <div className="relative mt-4 min-h-[210px] overflow-hidden rounded-[14px] bg-raised" aria-hidden="true">
+        <div className="relative mt-4 min-h-[210px] overflow-hidden rounded-lg bg-raised" aria-hidden="true">
           <div className="absolute inset-0 grid grid-rows-4 [&>span]:border-b [&>span]:border-dashed [&>span]:border-line"><span /><span /><span /><span /></div>
           <svg className="absolute inset-[12%_5%] h-[76%] w-[90%] text-line" viewBox="0 0 100 60" preserveAspectRatio="none">
             <polyline points="0,48 14,43 28,46 43,27 57,32 72,16 86,22 100,8" fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
@@ -92,37 +92,11 @@ function Line({ size, className }: { size: 'xs' | 'sm' | 'base' | 'lg'; classNam
   return <span className={cn('flex items-center', box)}><Skeleton className={cn(bar, className)} /></span>
 }
 
-/** Same box as `StatRibbon` and `StatCell`. */
-function RibbonSkeleton({ details }: { details: boolean[] }) {
-  return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2 overflow-hidden">
-      {details.map((detail, index) => (
-        <div className="grid min-w-0 gap-0.5 rounded-[14px] bg-surface px-4 py-3" key={index}>
-          <Line size="xs" className="w-24" />
-          <Line size="lg" className="w-16" />
-          {detail ? <Line size="xs" className="w-28" /> : null}
-        </div>
-      ))}
-    </div>
-  )
-}
-
-/** Same box as `MatchdayHeader`: picture, name and sentence, then the rail. */
-function HeadSkeleton({ media = true }: { media?: boolean }) {
-  return (
-    <div className="md-head p-4">
-      {media ? <div className="md-head-media"><Skeleton className="size-full" /></div> : null}
-      <div className="grid min-w-0 gap-3"><Skeleton className="h-9 w-[min(420px,70%)]" /><Line size="sm" className="w-[min(460px,90%)]" /></div>
-      <div className="md-rail"><Skeleton className="h-12 w-24" /><Skeleton className="h-12 w-24 max-sm:hidden" /></div>
-    </div>
-  )
-}
-
 /** Same box as `Panel` with a `PanelHeader`. */
 function PanelSkeleton({ titleWidth, children }: { titleWidth: string; children: ReactNode }) {
   return (
     <Panel>
-      <div className="px-4 pb-2.5"><Line size="lg" className={titleWidth} /></div>
+      <div className="px-4 pb-3"><Line size="lg" className={titleWidth} /></div>
       {children}
     </Panel>
   )
@@ -132,7 +106,7 @@ function Rows({ count, height }: { count: number; height: string }) {
   return (
     <div className="flex flex-col gap-1.5">
       {Array.from({ length: count }, (_, index) => (
-        <div className={cn('flex items-center gap-3 rounded-[14px] bg-[color-mix(in_srgb,var(--raised)_32%,transparent)] px-4', height)} key={index}>
+        <div className={cn('flex items-center gap-3 rounded-lg bg-[color-mix(in_srgb,var(--raised)_32%,transparent)] px-4', height)} key={index}>
           <Skeleton className="size-7 shrink-0" />
           <span className="grid min-w-0 flex-1 gap-2"><Skeleton className="h-3 w-[min(220px,70%)]" /><Skeleton className="h-2.5 w-[min(140px,45%)]" /></span>
           <Skeleton className="h-3 w-16 shrink-0" />
@@ -159,7 +133,7 @@ export function ScalingContentSkeleton() {
         </div>
         <div className="row-start-1 grid min-w-0 content-start gap-5 @[930px]:row-auto">
           <Line size="lg" className="w-48" />
-          <div className="grid grid-cols-2 gap-4 rounded-[20px] border border-line p-4">
+          <div className="grid grid-cols-2 gap-4 rounded-xl border border-line p-4">
             {[0, 1].map(i => <div key={i} className="flex items-center gap-3">
               <Skeleton className="size-11 shrink-0" />
               <Skeleton className="h-4 w-1/2" />
@@ -207,49 +181,81 @@ function PageSkeleton({ layout }: { layout: PageLayout }) {
   }
 
   if (layout === 'ledger') {
-    // MatchesView: summary ribbon, then the series ledger with filters and rows.
+    // MatchesView: count line, filters, then event groups of two-line series rows.
     return (
-      <div className="flex min-w-0 flex-col gap-6 px-[var(--page-x)] pt-6" aria-hidden="true">
-        <RibbonSkeleton details={[true, false, false]} />
-        <PanelSkeleton titleWidth="w-32">
-          <div className="grid items-end gap-2 px-4 py-3.5 sm:grid-cols-2 lg:grid-cols-[minmax(220px,1fr)_180px_220px_auto]">
-            <Control /><Control /><Control /><Control className="max-lg:hidden" />
-          </div>
-          <div className="h-9 bg-ground" />
-          <Rows count={8} height="h-[58px]" />
-        </PanelSkeleton>
+      <div className="flex min-w-0 flex-col gap-3 px-[var(--page-x)] pt-2" aria-hidden="true">
+        <div className="flex items-baseline gap-3 max-lg:order-1"><Line size="lg" className="w-28" /><Line size="xs" className="w-48" /></div>
+        <div className="grid items-end gap-2 lg:grid-cols-[minmax(7.5rem,.7fr)_minmax(11.25rem,1fr)_minmax(12.5rem,1.3fr)]">
+          <Control className="max-lg:hidden" /><Control /><Control className="max-lg:hidden" />
+        </div>
+        <div className="grid rounded-md bg-surface max-lg:order-2">
+          {[3, 2].map((count, group) => (
+            <div className="grid" key={group}>
+              <div className="px-4 pt-3 pb-1"><Line size="xs" className="w-32" /></div>
+              {Array.from({ length: count }, (_, index) => (
+                <div className="grid gap-1 border-t border-line/60 px-4 py-2 first:border-0 lg:grid-cols-[6.5rem_minmax(18rem,30rem)_1fr] lg:gap-x-4" key={index}>
+                  <Line size="xs" className="w-20" />
+                  <div className="grid gap-1">
+                    {[0, 1].map((line) => <div className="flex h-6 items-center gap-2" key={line}><Skeleton className="size-6 shrink-0" /><Skeleton className="h-3 w-1/2" /><Skeleton className="ml-auto h-3 w-20" /></div>)}
+                  </div>
+                  <Line size="xs" className="w-56 self-center max-lg:hidden" />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
       </div>
     )
   }
 
   if (layout === 'regions') {
-    // RegionsView: summary ribbon, depth chart, standings.
+    // RegionsView: view switch, depth choice, headline, the two-region duel, standings.
     return (
-      <div className="flex min-w-0 flex-col gap-6 px-[var(--page-x)] pt-6" aria-hidden="true">
-        <HeadSkeleton media={false} />
-        <PanelSkeleton titleWidth="w-28">
-          <div className="grid gap-3 px-4 py-3.5"><Line size="xs" className="w-48" /><Skeleton className="h-[380px]" /></div>
-        </PanelSkeleton>
-        <PanelSkeleton titleWidth="w-40"><Rows count={6} height="h-[88px]" /></PanelSkeleton>
+      <div className="flex min-w-0 flex-col gap-3 px-[var(--page-x)] pt-2" aria-hidden="true">
+        <Skeleton className="h-9 w-full sm:w-72" />
+        <div className="flex gap-2">{Array.from({ length: 4 }, (_, index) => <Skeleton className="h-9 w-16" key={index} />)}</div>
+        <Line size="lg" className="w-56" />
+        <div className="grid gap-3 rounded-xl bg-surface p-4">
+          <div className="flex justify-between"><Control className="w-24" /><Control className="w-24" /></div>
+          {[0, 1, 2].map(index => <Skeleton className="h-3" key={index} />)}
+        </div>
+        <PanelSkeleton titleWidth="w-48"><Rows count={6} height="h-[88px]" /></PanelSkeleton>
       </div>
     )
   }
 
-  // TeamsView: headline, ranking board with filters, and the side column on wide screens.
-  return (
-    <div className="flex min-w-0 flex-col gap-6 px-[var(--page-x)] pt-6" aria-hidden="true">
-      <HeadSkeleton />
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_320px] items-start gap-6 max-[1488px]:grid-cols-1">
-        <PanelSkeleton titleWidth="w-32">
-          <div className="flex flex-wrap gap-2 px-4 py-3">
-            {Array.from({ length: 6 }, (_, index) => <Control className="w-16" key={index} />)}
-          </div>
-          <Rows count={10} height="h-[53px]" />
-        </PanelSkeleton>
-        <div className="grid gap-6 max-[1488px]:hidden">
-          <PanelSkeleton titleWidth="w-28"><Rows count={6} height="h-11" /></PanelSkeleton>
-          <PanelSkeleton titleWidth="w-24"><Rows count={4} height="h-11" /></PanelSkeleton>
+  if (layout === 'ranking') {
+    // TeamsView: the scope line, then ranked team rows: rank, mark, name and
+    // league, Power history (wide screens), Power and the last five results.
+    return (
+      <div className="grid min-w-0 gap-3 px-[var(--page-x)]" aria-hidden="true">
+        <Line size="xs" className="w-36" />
+        <div className="grid gap-2">
+          {Array.from({ length: 10 }, (_, index) => (
+            <div className="flex h-20 min-w-0 items-center gap-3 rounded-lg border border-line px-3 lg:h-[3.125rem]" key={index}>
+              <Skeleton className="h-7 w-6 shrink-0" />
+              <Skeleton className="size-7 shrink-0" />
+              <div className="grid w-32 shrink-0 gap-1.5"><Skeleton className="h-3 w-full" /><Skeleton className="h-2.5 w-10" /></div>
+              <Skeleton className="hidden h-5 flex-1 lg:block" />
+              <Skeleton className="ml-auto h-4 w-12 shrink-0 lg:ml-0" />
+              <div className="hidden shrink-0 gap-1 sm:flex">{Array.from({ length: 5 }, (_, chip) => <Skeleton className="h-5 w-7" key={chip} />)}</div>
+            </div>
+          ))}
         </div>
+      </div>
+    )
+  }
+
+  // Lists under a page title: a filter row, then rows.
+  return (
+    <div className="flex min-w-0 flex-col gap-3 px-[var(--page-x)] pt-2" aria-hidden="true">
+      <div className="flex flex-wrap gap-2">
+        {Array.from({ length: 5 }, (_, index) => <Control className="w-16" key={index} />)}
+        <Control className="min-w-40 flex-1" />
+      </div>
+      <Line size="xs" className="w-56" />
+      <div className="grid rounded-lg bg-surface">
+        <Rows count={10} height="h-14" />
       </div>
     </div>
   )

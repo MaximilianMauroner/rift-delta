@@ -1,5 +1,6 @@
 import { ordinal } from '../../components/fieldFormat'
 import { TeamMark } from '../../components/TeamMark'
+import { TeamLink } from '../../components/TeamLink'
 import { Badge } from '../../components/ui/badge'
 import { Panel } from '../../components/ui/panel'
 import { SCOUTING_RULES, STALE_DAYS, staleDays, type Measure, type PlayerReport, type RoleBaseline } from '../../domains/scouting/report'
@@ -34,7 +35,7 @@ export function ScoutingHero({ player, roles, through, measures }: { player: Pla
       <TeamMark team={player.team} className="sc-hero-mark" />
       <div className="sc-hero-id">
         <h1 id="sc-player-name">{player.name}</h1>
-        <p className="sc-chips"><Badge>{player.role}</Badge><span>{player.team}</span></p>
+        <p className="sc-chips"><Badge>{player.role}</Badge><TeamLink team={player.team}>{player.team}</TeamLink></p>
       </div>
       <details className="sc-reading"><summary>Recent form</summary>{readingSentence(player, roles)}</details>
     </div>

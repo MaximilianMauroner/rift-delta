@@ -28,7 +28,7 @@ export function ChipGroup<T extends string>({
           aria-pressed={value === option.value}
           disabled={option.disabled}
           onClick={() => onChange(option.value)}
-          className="border-transparent bg-transparent px-2.5 disabled:opacity-50"
+          className="border-transparent bg-transparent px-3 disabled:opacity-50"
         >
           {option.label}
         </Button>
@@ -75,7 +75,7 @@ export function RegionalStrengthTeaser({ regions, href }: { regions: RegionStren
       </summary>
       <div className="grid grid-cols-1 gap-px bg-line">
         {ranked.map((region) => (
-          <div className="flex min-w-0 items-center gap-2.5 bg-surface px-4 py-2" key={region.region}>
+          <div className="flex min-w-0 items-center gap-3 bg-surface px-4 py-2" key={region.region}>
             <LeagueDot league={region.region} />
             <span className="mr-auto min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-xs font-semibold text-text">{region.region}</span>
             <strong className="shrink-0 text-sm font-bold text-text tabular-nums">{formatRating(displayRegionPowerScore(region))}</strong>

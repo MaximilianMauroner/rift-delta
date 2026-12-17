@@ -13,16 +13,16 @@ export function LegalPage({ page }: { page: LegalPageName }) {
   const title = page === 'legal' ? 'Legal notice' : page === 'privacy' ? 'Privacy policy' : 'Licenses & sources'
 
   useEffect(() => {
-    document.title = `${title} · rift-delta`
+    document.title = `${title} · Rift Delta`
   }, [title])
 
   return (
     <main className="min-h-screen bg-ground px-[var(--page-x)] py-8 text-text">
-      <div className="mx-auto grid w-full max-w-[900px] gap-6">
+      <div className="mx-auto grid w-full max-w-[46rem] gap-6">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
           <div>
-            <a className="text-base font-bold no-underline" href="/">rift-delta</a>
-            <h1 className="mt-2 text-2xl font-semibold text-text">{title}</h1>
+            <a className="inline-flex min-h-6 items-center gap-1 text-sm font-semibold text-muted no-underline hover:text-text" href="/"><span aria-hidden="true">←</span> Back to Rift Delta</a>
+            <h1 className="page-title mt-2 text-text">{title}</h1>
             <p className="mt-1 text-sm text-muted">Last updated: {UPDATED_AT}</p>
           </div>
           <nav className="flex flex-wrap gap-3 text-sm" aria-label="Legal pages">

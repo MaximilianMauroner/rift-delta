@@ -158,6 +158,7 @@ class StateSpace:
         self.slope = self.precision = 0.0
         self.daily_history = {}
         self.league_daily_history = {}
+        self.game_history = {}
 
     def state(self, key, t):
         var, half = self.priors[key.split("/", 1)[0]]
@@ -309,6 +310,7 @@ def replay(games, rapm_delta=False):
     series = defaultdict(list)
     daily_history = defaultdict(dict)
     league_daily_history = defaultdict(dict)
+    game_history = defaultdict(dict)
     rating_scale = 130 / math.log(10)
 
     def forecast(g):
@@ -321,8 +323,24 @@ def replay(games, rapm_delta=False):
 
     def observe(i):
         g, r = games[i], rows[i]
-        model.observe(g)
         t_day = g["end_ms"] / DAY
+        # Rate each side before and after this game, at the same instant and with
+        # the lineup that played. The difference is this game's own update,
+        # without decay, roster changes, or results from other teams.
+        sides = g["teamname"][-2:]
+        before = [
+            model.snapshot(
+                team, t_day, g["home_leagues"][s] or g["league"], played(g, s)
+            )[1]
+            for s, team in enumerate(sides)
+        ]
+        model.observe(g)
+        for s, team in enumerate(sides):
+            after = model.snapshot(team, t_day)[1]
+            game_history[team][g["gameid"]] = [
+                round(1500.0 + rating_scale * before[s], 2),
+                round(1500.0 + rating_scale * after, 2),
+            ]
         day_label = g["date"][:10]
         for team in g["teamname"][-2:]:
             if team in model.rosters:
@@ -363,6 +381,7 @@ def replay(games, rapm_delta=False):
         series[g["series_id"]].append(i)
     model.daily_history = dict(daily_history)
     model.league_daily_history = dict(league_daily_history)
+    model.game_history = dict(game_history)
     return model, rows, evaluate(games, rows, series, projected)
 
 

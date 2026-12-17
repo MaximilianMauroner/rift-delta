@@ -11,15 +11,15 @@
   max-width: 100%;
   gap: 2px;
   margin: 0;
-  padding: 3px;
-  border-radius: 14px;
+  padding: 4px;
+  border-radius: var(--r-lg);
   background: var(--ground);
 }
 .ranking-period .plate {
-  padding: 0 11px;
-  border-radius: 11px;
-  font-size: 13px;
-  font-weight: 580;
+  padding: 0 12px;
+  border-radius: var(--r-md);
+  font-size: var(--type-xs);
+  font-weight: 600;
   font-stretch: normal;
   letter-spacing: normal;
   text-transform: none;
@@ -37,13 +37,13 @@
 .ranking-period .scope-more-list {
   left: auto;
   right: 0;
-  border-radius: 13px;
+  border-radius: var(--r-lg);
 }
 .ranking-period p {
   color: var(--muted);
   font-size: var(--type-xs);
 }
-@media (max-width: 639px) {
+@media (max-width: 39.9375em) {
   .ranking-period {
     padding-block: 8px;
   }
@@ -53,7 +53,7 @@
   .ranking-period .plate {
     flex-grow: 1;
     justify-content: center;
-    min-height: 40px;
+    min-height: 2.5rem;
     padding: 0 6px;
   }
 }

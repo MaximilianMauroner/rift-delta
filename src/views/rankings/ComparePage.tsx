@@ -46,13 +46,13 @@ export function ComparePage({
   const colorOf = (team: RankingSummaryStanding) => colors[teams.indexOf(team)]
 
   return (
-    <PageShell className="compare-page gap-3 pt-2" role="region" aria-label="Team comparison">
+    <PageShell className="compare-page gap-3" role="region" aria-label="Team comparison">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
         <Button type="button" variant="ghost" size="sm" className="-ml-2 h-8 min-h-8 gap-1 px-2 font-semibold text-focus" onClick={onClose} aria-label="Back to rankings">
           <ChevronLeft size={16} aria-hidden="true" />
           Rankings
         </Button>
-        <h1 ref={headingRef} tabIndex={-1} className="text-sm font-normal text-muted outline-none">Comparison</h1>
+        <h1 ref={headingRef} tabIndex={-1} className="compact-title text-sm font-normal text-muted outline-none">Comparison</h1>
         <span className="ml-auto text-xs text-muted">{scopeLabel}</span>
       </div>
       {teams.length === 0 ? (

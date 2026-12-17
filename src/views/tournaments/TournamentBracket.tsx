@@ -111,7 +111,7 @@ function layoutElimination(section: EliminationSection) {
   }
 }
 
-const PHONE = '(max-width: 640px)'
+const PHONE = '(max-width: 40em)'
 
 function subscribeToWidth(notify: () => void) {
   const media = window.matchMedia(PHONE)
@@ -180,7 +180,7 @@ function Connector({ from, toX, toY, lit }: { from: Placed; toX: number; toY: nu
 function ChampionCard({ team, trace, x, y }: { team: TournamentSeries['teams'][number]; trace: Trace; x?: number; y?: number }) {
   const key = teamKey(team)
   const dimmed = trace.active !== null && key !== trace.active
-  return <div className={cn('flex items-center gap-2.5 rounded-[var(--panel-radius)] border border-[color-mix(in_srgb,var(--text),var(--line)_50%)] bg-[color-mix(in_srgb,var(--text)_9%,var(--surface))] px-3 py-2.5 motion-safe:transition-opacity', dimmed && 'opacity-40')}
+  return <div className={cn('flex items-center gap-3 rounded-[var(--panel-radius)] border border-[color-mix(in_srgb,var(--text),var(--line)_50%)] bg-[color-mix(in_srgb,var(--text)_9%,var(--surface))] px-3 py-3 motion-safe:transition-opacity', dimmed && 'opacity-40')}
     style={x === undefined || y === undefined ? undefined : { position: 'absolute', left: rem(x), top: rem(y - 1.5), width: rem(CARD_W) }}>
     {team.name ? <TeamMark team={team.name} className="size-7" /> : null}
     <div className="grid min-w-0">
@@ -255,10 +255,10 @@ function SeriesCard({ series, trace, timezone, compact = false }: { series: Tour
       live ? 'border-[var(--live)]' : 'border-line',
       traced && 'border-focus', dimmed && 'opacity-40', compact ? 'py-1' : 'pb-1')}
     style={compact ? undefined : { height: rem(CARD_H) }}>
-    {!compact ? <div className="flex h-5 items-center justify-between gap-2 px-2.5 pt-0.5 text-xs text-muted tabular-nums">
+    {!compact ? <div className="flex h-5 items-center justify-between gap-2 px-3 pt-0.5 text-xs text-muted tabular-nums">
       {status}
       {series.bestOf ? <span className="shrink-0">Bo{series.bestOf}</span> : null}
-    </div> : flagged ? <div className="flex h-5 items-center px-2.5 text-xs text-muted">{status}</div> : null}
+    </div> : flagged ? <div className="flex h-5 items-center px-3 text-xs text-muted">{status}</div> : null}
     {teams.slice(0, 2).map((team, index) => <TeamLine key={index} team={team} won={winner === null ? null : winner === index} trace={trace} />)}
   </article>
 }
@@ -267,14 +267,14 @@ function TeamLine({ team, won, trace }: { team: TournamentSeries['teams'][number
   const key = teamKey(team)
   const score = team?.gameWins
   const body = <>
-    {team?.name ? <TeamMark team={team.name} className="size-5 rounded-[3px] text-xs" imageClassName="p-0.5" fallback="initial" />
-      : <span className="size-5 shrink-0 rounded-[3px] border border-dashed border-line" aria-hidden="true" />}
+    {team?.name ? <TeamMark team={team.name} className="size-5 rounded-xs text-xs" imageClassName="p-0.5" fallback="initial" />
+      : <span className="size-5 shrink-0 rounded-xs border border-dashed border-line" aria-hidden="true" />}
     <span className={cn('min-w-0 flex-1 line-clamp-2 break-words text-left leading-4', !team?.name && 'text-muted', won === true && 'font-semibold text-text', won === false && 'text-muted')}>
       {displayName(team?.name ?? null)}
     </span>
     <span className={cn('w-4 shrink-0 text-right text-xs tabular-nums', won === true ? 'font-bold text-up' : 'text-muted')}>{score ?? ''}</span>
   </>
-  const row = 'flex h-9 min-w-0 items-center gap-2 px-2.5 text-sm'
+  const row = 'flex h-9 min-w-0 items-center gap-2 px-3 text-sm'
   if (!key) return <div className={row}>{body}</div>
   return <button type="button" data-slot="bracket-team" className={cn(row, 'w-full rounded-md outline-none hover:bg-raised focus-visible:bg-raised focus-visible:ring-1 focus-visible:ring-focus',
     trace.pinned === key && 'bg-[var(--focus-wash)]')}
@@ -293,7 +293,7 @@ function SwissView({ section, trace, timezone }: { section: SwissSection; trace:
   const stacked = useStackedRounds()
   const content = <>
     <div className={stacked ? 'grid min-w-0 gap-4' : 'flex items-start gap-4'}>
-      {section.rounds.map((round, index) => <div key={round.title} className="grid shrink-0 content-start gap-2.5" style={stacked ? undefined : { width: rem(CARD_W) }}>
+      {section.rounds.map((round, index) => <div key={round.title} className="grid shrink-0 content-start gap-3" style={stacked ? undefined : { width: rem(CARD_W) }}>
           <div className={cn('flex items-baseline justify-between gap-2 border-b pb-1.5', index === focusColumn ? 'border-text' : 'border-line')} aria-current={index === focusColumn ? 'step' : undefined}>
             <span className={cn('truncate text-xs font-semibold', index === focusColumn ? 'text-text' : 'text-muted')}>{round.title}{index === focusColumn ? <span className="sr-only"> (current round)</span> : null}</span>
             <span className="shrink-0 text-xs text-muted tabular-nums">{dateRange(round.series, timezone)}</span>
@@ -310,7 +310,7 @@ function SwissView({ section, trace, timezone }: { section: SwissSection; trace:
             {round.unpaired.map((entry) => <SeriesCard key={entry.id} series={entry} trace={trace} timezone={timezone} />)}
           </div> : null}
         </div>)}
-      {advanced.length || eliminated.length ? <div className="grid shrink-0 content-start gap-2.5" style={stacked ? undefined : { width: rem(CARD_W) }}>
+      {advanced.length || eliminated.length ? <div className="grid shrink-0 content-start gap-3" style={stacked ? undefined : { width: rem(CARD_W) }}>
         <div className="border-b border-line pb-1.5 text-xs font-semibold text-text">Outcome</div>
         <StandingList title="Advanced" standings={advanced} trace={trace} />
         <StandingList title="Eliminated" standings={eliminated} trace={trace} />
@@ -333,7 +333,7 @@ function poolNote(label: string, winsToAdvance: number | null) {
 function StandingList({ title, standings, trace }: { title: string; standings: Standing[]; trace: Trace }) {
   if (!standings.length) return null
   return <div className="grid gap-0.5 border border-line bg-surface py-1">
-    <p className="px-2.5 pb-0.5 text-xs font-semibold text-muted">{title}</p>
+    <p className="px-3 pb-0.5 text-xs font-semibold text-muted">{title}</p>
     {standings.map((standing) => <StandingRow key={standing.team} standing={standing} trace={trace} />)}
   </div>
 }
@@ -342,12 +342,12 @@ function StandingRow({ standing, trace, name }: { standing: Standing; trace: Tra
   const label = name ?? standing.team
   const dimmed = trace.active !== null && trace.active !== standing.team
   return <button type="button" data-slot="bracket-team" aria-pressed={trace.pinned === standing.team}
-    className={cn('flex h-9 w-full min-w-0 items-center gap-2 px-2.5 text-sm outline-none hover:bg-raised focus-visible:bg-raised focus-visible:ring-1 focus-visible:ring-focus motion-safe:transition-opacity',
+    className={cn('flex h-9 w-full min-w-0 items-center gap-2 px-3 text-sm outline-none hover:bg-raised focus-visible:bg-raised focus-visible:ring-1 focus-visible:ring-focus motion-safe:transition-opacity',
       trace.pinned === standing.team && 'bg-[var(--focus-wash)]', dimmed && 'opacity-40')}
     onMouseEnter={() => trace.hover(standing.team)} onMouseLeave={() => trace.hover(null)}
     onFocus={() => trace.hover(standing.team)} onBlur={() => trace.hover(null)}
     onClick={() => trace.toggle(standing.team)}>
-    <TeamMark team={label} className="size-5 rounded-[3px] text-xs" imageClassName="p-0.5" fallback="initial" />
+    <TeamMark team={label} className="size-5 rounded-xs text-xs" imageClassName="p-0.5" fallback="initial" />
     <span className="min-w-0 flex-1 line-clamp-2 break-words text-left leading-4">{displayName(label)}</span>
     <span className="shrink-0 text-xs text-muted tabular-nums">{standing.wins}–{standing.losses}</span>
   </button>
@@ -356,10 +356,10 @@ function StandingRow({ standing, trace, name }: { standing: Standing; trace: Tra
 function GroupsView({ section, trace, names }: { section: GroupSection; trace: Trace; names: Map<string | null, string | null> }) {
   return <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
     {section.groups.map((group, index) => <div key={index} className="grid content-start gap-0.5 border border-line bg-surface py-1.5">
-      <p className="flex items-baseline justify-between px-2.5 pb-1 text-xs"><span className="font-semibold text-text">{group.label ?? (section.groups.length > 1 ? `Group ${index + 1}` : 'Standings')}</span>
+      <p className="flex items-baseline justify-between px-3 pb-1 text-xs"><span className="font-semibold text-text">{group.label ?? (section.groups.length > 1 ? `Group ${index + 1}` : 'Standings')}</span>
         <span className="text-xs text-muted">{group.series.length} series</span></p>
       {group.standings.length ? group.standings.map((standing) => <StandingRow key={standing.team} standing={standing} trace={trace} name={names.get(standing.team)} />)
-        : <p className="px-2.5 text-xs text-muted">Teams to be decided.</p>}
+        : <p className="px-3 text-xs text-muted">Teams to be decided.</p>}
     </div>)}
   </div>
 }

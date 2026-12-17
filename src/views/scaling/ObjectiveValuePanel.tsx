@@ -90,7 +90,7 @@ function ObjectiveEvidence({ objectives }: { objectives: ObjectiveValue }) {
           <TableBody>
             {objectives.rows.map((row) => (
               <TableRow key={row.kind}>
-                <TableHead scope="row" className="font-medium text-text">{OBJECTIVE_LABELS[row.kind]}</TableHead>
+                <TableHead scope="row" className="font-semibold text-text">{OBJECTIVE_LABELS[row.kind]}</TableHead>
                 <ObjectiveCell stats={row.even} emphasis />
                 <AllTakesCell stats={row.allTakes} evenShare={row.evenShare} />
                 <RealizedCell stats={row.even} />

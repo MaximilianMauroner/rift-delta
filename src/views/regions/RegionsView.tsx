@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, ChevronLeft, ChevronRight, Globe2, X } from 'lucide-react'
 import {
   displayRegionPowerScore,
@@ -32,6 +32,7 @@ import { Table, TableBody, TableCell, TableRow } from '../../components/ui/table
 import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
 import { TeamMark } from '../../components/TeamMark'
+import { TeamLink } from '../../components/TeamLink'
 import { LineChart, type ChartSeries } from '../../components/LineChart'
 import { RegionDepthChart } from '../../components/RegionDepthChart'
 import { RegionMovement } from './RegionMovement'
@@ -71,7 +72,7 @@ export function RegionsView({
   useEffect(() => {
     const previous = previousRegionId.current
     previousRegionId.current = selectedRegionId
-    const ownPage = window.matchMedia('(max-width: 1279px)').matches
+    const ownPage = window.matchMedia('(max-width: 79.9375em)').matches
     if (selectedRegionId && !previous && ownPage) window.scrollTo({ top: 0, behavior: 'auto' })
     if (!selectedRegionId && previous) {
       if (ownPage) window.scrollTo({ top: boardScroll.current, behavior: 'auto' })
@@ -132,6 +133,8 @@ export function RegionsView({
         </details>
         <Panel>
           <PanelHeader title="Regional standings" />
+          {/* Phones show the compare box without its word, so the row hint says what it does. */}
+          <p className="px-4 pb-2 text-xs text-muted sm:hidden">Tick two regions to compare them side by side.</p>
           <div className="regions-scale" aria-hidden="true">
             <span>Rank / League</span><span>Power</span><span>{formatRating(laneMin)} to {formatRating(laneMax)}</span>
           </div>
@@ -253,7 +256,7 @@ function RegionDuel({ regions, standings, pair, setPair, movement }: {
     const field = (teams.length ? teams : region.topTeams).slice(0, depth || undefined)
     if (!field.length) return []
     const score = Math.round(field.reduce((sum, team) => sum + team.rating, 0) / field.length)
-    return [{ name: region.region, field, score }]
+    return [{ name: region.region, field, score, color: leagueColor(region.flagshipLeague ?? region.region) }]
   })
   if (!leagues.length) return null
   const left = leagues.find(l => l.name === pair[0]) ?? leagues[0]
@@ -276,9 +279,10 @@ function RegionDuel({ regions, standings, pair, setPair, movement }: {
       </label>)}
     </div>
   )
-  if (movement) return <section className="region-movement" data-first-answer="regions">
+  const sideColors = { '--left': left.color, '--right': right.color } as CSSProperties
+  if (movement) return <section className="region-movement" data-first-answer="regions" style={sideColors}>
     {selectors}
-    <RegionMovement left={left.name} right={right.name} state={movement} standings={standings} />
+    <RegionMovement left={left.name} right={right.name} colors={[left.color, right.color]} state={movement} standings={standings} />
   </section>
 
   const gap = left.score - right.score
@@ -290,7 +294,7 @@ function RegionDuel({ regions, standings, pair, setPair, movement }: {
   const club = (team?: RegionTeam) => <span title={team?.team}>
     {team && <>
       <TeamMark team={team.team} code={team.code} className="size-6" />
-      {team.code ?? team.team}<b>{formatRating(team.rating)}</b>
+      <TeamLink team={team.team}>{team.code ?? team.team}</TeamLink><b>{formatRating(team.rating)}</b>
     </>}
   </span>
   return <section className="region-duel" data-first-answer="regions" aria-label="League depth">
@@ -300,7 +304,7 @@ function RegionDuel({ regions, standings, pair, setPair, movement }: {
       </button>)}
     </div>
     <h2>{gap ? (gap > 0 ? left : right).name + ' leads by ' + formatRating(Math.abs(gap)) + ' Power' : 'Equal Power'}</h2>
-    <div className="region-pair">
+    <div className="region-pair" style={sideColors}>
       {selectors}
       {rows.map(({ a, b, delta }, i) => <div key={i} className="region-seed">
         {club(a)}
@@ -417,7 +421,7 @@ function RegionDossier({
         <section className="flex flex-wrap items-start justify-between gap-4 p-1" aria-label={`${region.region} summary`}>
           <div>
             <h2 ref={headingRef} tabIndex={-1} className="region-dossier-heading text-xl leading-tight font-semibold text-text">{region.region}</h2>
-            <p className="mt-2 flex max-w-[72ch] flex-wrap gap-x-2.5 gap-y-1 text-sm text-muted [&>span]:inline-flex [&>span]:min-w-0 [&>span]:items-center [&>span:not(:last-child)::after]:ml-2.5 [&>span:not(:last-child)::after]:text-muted [&>span:not(:last-child)::after]:content-['·']">
+            <p className="mt-2 flex max-w-[72ch] flex-wrap gap-x-3 gap-y-1 text-sm text-muted [&>span]:inline-flex [&>span]:min-w-0 [&>span]:items-center [&>span:not(:last-child)::after]:ml-3 [&>span:not(:last-child)::after]:text-muted [&>span:not(:last-child)::after]:content-['·']">
               <span>Rank {region.rank}</span>
               <span>{region.flagshipLeague ?? 'Multiple flagship leagues'}</span>
               <span>{formatTier(region.tier)}</span>
@@ -431,7 +435,7 @@ function RegionDossier({
         </section>
 
         {regions.length > 1 ? (
-          <label className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm font-medium">
+          <label className="flex flex-wrap items-center justify-between gap-2 px-1 text-sm font-semibold">
             Compare with
             <Select
               aria-label={`Compare ${region.region} with`}
@@ -500,7 +504,7 @@ function RegionDossier({
                   <span className="text-sm text-muted">{team.rank ? `#${team.rank}` : `#${index + 1}`}</span>
                   <TeamMark team={team.team} code={team.code} className="size-9 max-[560px]:size-8" />
                   <div>
-                    <b className="block text-sm text-text [overflow-wrap:anywhere]">{team.team}</b>
+                    <b className="block text-sm text-text [overflow-wrap:anywhere]"><TeamLink team={team.team}>{team.team}</TeamLink></b>
                     {team.code ? <small className="mt-0.5 block text-sm text-muted">{team.code}</small> : null}
                   </div>
                   <strong className="text-text tabular-nums">{formatRating(team.rating)}</strong>
@@ -653,7 +657,7 @@ function RegionMatchRow({
     : undefined
 
   return (
-    <article className="grid gap-3 border-t border-line px-4 py-3.5 first:border-t-0 max-sm:px-3">
+    <article className="grid gap-3 border-t border-line px-4 py-4 first:border-t-0 max-sm:px-3">
       <div className="text-sm text-muted">
         <span className="block">{formatDate(summary.datetimeUtc ?? summary.date)}</span>
         <span className="mt-1 block">Bo{summary.bestOf} · {match.games.length} {match.games.length === 1 ? 'game' : 'games'}</span>
@@ -677,7 +681,7 @@ function RegionMatchRow({
           {impactParts.length > 0 ? `Team Power ${impactParts.join(' · ')}` : '—'}
         </p>
       </div>
-      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-t border-line pt-2.5">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-t border-line pt-3">
         <ArrowRight className="size-4 text-muted" aria-hidden="true" />
         <div>
           <span className="block text-xs text-muted">Series</span>
@@ -748,7 +752,7 @@ function flagshipTeamsForRegion(region: RegionStrength, standings: RegionStandin
 
 function DetailStat({ label, value, description }: { label: string; value: string; description?: string }) {
   return (
-    <div className="grid min-w-0 gap-1 px-4 py-3.5">
+    <div className="grid min-w-0 gap-1 px-4 py-4">
       <span className="text-sm font-semibold text-muted">{label}</span>
       <strong className="text-base text-text tabular-nums [overflow-wrap:anywhere]">{value}</strong>
       {description ? <p className="text-sm leading-relaxed text-muted">{description}</p> : null}

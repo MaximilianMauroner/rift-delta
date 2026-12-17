@@ -49,6 +49,7 @@ import { WhatChanged } from './WhatChanged'
 import { leagueColor } from '../../shared/teamColor'
 import { REPEAT_COLORS } from './compareAnalysisData'
 import { assignLeagueColorSlots, sameColorSlots } from '../../shared/colorSlots'
+import { useEscape } from '../../browser/useEscape'
 
 const TEAM_PAGE_SIZES = [10, 25, 50, 100]
 const LEGACY_PAGE_SIZES = [14, 15, 80]
@@ -58,7 +59,7 @@ const DEFAULT_FOCUS_TEAMS = 5
 const boardDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' })
 
 /** Below this width the dossier is its own screen rather than a column beside the board. */
-const TEAM_PAGE_QUERY = '(max-width: 1279px)'
+const TEAM_PAGE_QUERY = '(max-width: 79.9375em)'
 const isTeamPageWidth = () => window.matchMedia(TEAM_PAGE_QUERY).matches
 
 
@@ -182,6 +183,10 @@ export function TeamsView({
   const [comparing, setComparing] = useState(false)
   const [periodOpen, setPeriodOpen] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const closePeriod = useCallback(() => setPeriodOpen(false), [])
+  const closeFilters = useCallback(() => setFiltersOpen(false), [])
+  useEscape(periodOpen, closePeriod, '[aria-controls="board-period"]')
+  useEscape(filtersOpen, closeFilters, '[aria-controls="board-filters"]')
   const boardRef = useRef<HTMLDivElement | null>(null)
   const [historyRequested, setHistoryRequested] = useState(false)
   const history = historyState.status === 'ready' ? historyState.data.series : undefined
@@ -715,9 +720,9 @@ export function TeamsView({
                   </Table>
                 </PanelBody>
               ) : metric !== 'rank' && insights.length > 0 ? (
-                <PanelBody className="grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-2.5 pt-1 pb-4">
+                <PanelBody className="grid grid-cols-[repeat(auto-fill,minmax(232px,1fr))] gap-3 pt-1 pb-4">
                   {insights.map(({ team, color, insight }) => (
-                    <article className="grid gap-2 rounded-md border border-line bg-raised px-3.5 py-3" key={teamKey(team)}>
+                    <article className="grid gap-2 rounded-md border border-line bg-raised px-4 py-3" key={teamKey(team)}>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="size-2.5 shrink-0 rounded-md" style={{ background: color }} aria-hidden="true" />
                         <b className="mr-auto text-sm font-semibold text-text">{team.code ?? team.team}</b>

@@ -5,6 +5,7 @@ import { eventAddress, resolveEventLink } from '../../browser/tournaments/eventA
 import { useTournamentResources, type ForecastArtifacts } from '../../browser/tournaments/resources'
 import { worldsFeedEventKey } from '../../browser/tournaments/worldsArtifacts'
 import { TeamMark } from '../../components/TeamMark'
+import { TeamLink } from '../../components/TeamLink'
 import { Alert } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
@@ -21,6 +22,7 @@ import { TournamentBracket } from './TournamentBracket'
 import { WorldsTournamentPanel } from './WorldsTournamentPanel'
 import { cn } from '../../shared/utils'
 import type { TournamentTab, TournamentTabContext } from '../../browser/tournament-reports/navigation'
+import { plainError } from '../../shared/errors'
 
 const MINUTE_MS = 60_000
 /** The server rechecks Leaguepedia every five minutes while the hub is viewed. */
@@ -89,7 +91,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
     onAvailabilityChange(hasEvent, swissAvailable, selectedAddress ? { address: selectedAddress, edition: selectedEdition } : undefined)
   }, [hasEvent, onAvailabilityChange, selectedAddress, selectedEdition, swissAvailable])
   if (state.status === 'loading') return <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2"><LoadingState presentation="page" layout="schedule" delay={false} label="Loading tournament schedule" /></div>
-  if (state.status === 'error') return <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2 pb-6"><Alert variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Tournament schedule unavailable: {state.message} <Button className="ml-2" onClick={() => void refresh()}>Retry</Button></div></Alert></div>
+  if (state.status === 'error') return <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2 pb-6"><Alert variant="warning" role="alert"><TriangleAlert aria-hidden="true" /><div className="min-w-0">Tournament schedule unavailable. {plainError(state.message)} <Button className="ml-2" onClick={() => void refresh()}>Retry</Button></div></Alert></div>
   const sourceAge = now - Date.parse(state.health?.checkedAt ?? state.feed.fetchedAt)
   const stale = Boolean(state.error) || (state.health
     ? !state.health.complete || !Number.isFinite(sourceAge) || sourceAge > STALE_MS
@@ -102,8 +104,8 @@ export function TournamentsView({ view, onAvailabilityChange }: {
   return (
     <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-2 pb-5">
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-        <label htmlFor="tournament-event" className="sr-only">Competition</label>
-        <Select id="tournament-event" className="h-auto max-w-full border-transparent max-sm:text-base bg-transparent py-1 pl-0 text-xl font-semibold text-text sm:text-2xl" value={selected?.id ?? ''} onChange={(event) => {
+        <label htmlFor="tournament-event" className="text-sm font-semibold text-muted">Competition</label>
+        <Select id="tournament-event" className="max-w-full text-sm font-semibold text-text" value={selected?.id ?? ''} onChange={(event) => {
           const picked = events.find((candidate) => candidate.id === event.target.value)
           if (picked) selectEvent(picked, setRequestedEvent)
         }}>
@@ -132,7 +134,10 @@ export function TournamentsView({ view, onAvailabilityChange }: {
         <>
           <h2 className="sr-only">{selected.label}</h2>
           <div className={cn('grid min-w-0 items-start gap-4', selected.competition === 'worlds' && 'lg:grid-cols-[minmax(0,1fr)_20rem]')}>
-            <TournamentBracket key={selected.id} series={selected.series} timezone={timezone} />
+            {/* Worlds keeps its bracket before play: teams can be traced through it beside the outlook. */}
+            {selected.competition !== 'worlds' && selected.series.every((series) => series.status === 'upcoming')
+              ? <NotStarted event={selected} timezone={timezone} />
+              : <TournamentBracket key={selected.id} series={selected.series} timezone={timezone} />}
             {worldsPanel}
           </div>
         </>
@@ -247,7 +252,7 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
   const scored = first?.gameWins != null || second?.gameWins != null
   const live = series.status === 'live'
   const historical = series.status === 'completed' || series.status === 'cancelled'
-  return <li className={cn('grid rounded-[var(--panel-radius)] gap-x-4 gap-y-1.5 px-3 py-2.5 sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-baseline xl:grid-cols-[8rem_minmax(0,1fr)_minmax(0,auto)]', live && 'shadow-[inset_2px_0_0_var(--live)]')}>
+  return <li className={cn('grid rounded-[var(--panel-radius)] gap-x-4 gap-y-1.5 px-3 py-3 sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-baseline xl:grid-cols-[8rem_minmax(0,1fr)_minmax(0,auto)]', live && 'shadow-[inset_2px_0_0_var(--live)]')}>
     <div className="flex flex-wrap gap-x-2 text-xs text-muted sm:grid sm:gap-0.5">
       <span className="text-text tabular-nums">{series.startTime ? formatClock(series.startTime, timezone) : 'Time not supplied'}</span>
       <span>{series.stage ?? 'Stage not supplied'}</span>
@@ -260,7 +265,7 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
           : <span key={index} className="size-6 shrink-0 rounded-md border border-dashed border-line" />)}
       </span>
       <p className="min-w-0 text-base text-text">
-        <span className={winner === 0 && winningTeam?.name ? 'font-bold' : undefined}>{first?.name ?? 'TBD'}</span> {scored ? <span className="whitespace-nowrap font-semibold tabular-nums">{score(first?.gameWins)}–{score(second?.gameWins)}</span> : <span className="text-muted">vs</span>} <span className={winner === 1 && winningTeam?.name ? 'font-bold' : undefined}>{second?.name ?? 'TBD'}</span>
+        <span className={winner === 0 && winningTeam?.name ? 'font-bold' : undefined}>{first?.name ? <TeamLink team={first.name}>{first.name}</TeamLink> : 'TBD'}</span> {scored ? <span className="whitespace-nowrap font-semibold tabular-nums">{score(first?.gameWins)}–{score(second?.gameWins)}</span> : <span className="text-muted">vs</span>} <span className={winner === 1 && winningTeam?.name ? 'font-bold' : undefined}>{second?.name ? <TeamLink team={second.name}>{second.name}</TeamLink> : 'TBD'}</span>
       </p>
     </div>
     <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted sm:col-start-2 xl:col-start-auto xl:justify-end">
@@ -300,6 +305,46 @@ function SeriesForecast({ series, forecast, timezone, seriesSource }: { series: 
   </div>
 }
 const STATUS_LABELS = { upcoming: 'Upcoming', live: 'Live', completed: 'Completed', postponed: 'Postponed', cancelled: 'Cancelled', unknown: 'Unknown' } as const
+/**
+ * Before the first series an all 0-0 standings table says nothing. This says
+ * when the event starts, who plays first, and where the full schedule is.
+ */
+function NotStarted({ event, timezone }: { event: TournamentEvent; timezone: string }) {
+  const dated = event.series.filter((series) => series.startTime).toSorted((a, b) => a.startTime!.localeCompare(b.startTime!))
+  const first = dated[0]?.startTime
+  const firstDay = first ? formatDay(first, timezone) : undefined
+  const opening = first ? dated.filter((series) => formatDay(series.startTime!, timezone) === firstDay) : []
+  const teams = new Set(event.series.flatMap((series) => series.teams.map((team) => team.name).filter(Boolean))).size
+  const schedule = new URLSearchParams(currentQuery())
+  schedule.set('view', 'schedule')
+  schedule.set('event', eventAddress(event))
+  return (
+    <section className="grid max-w-[40rem] gap-4 rounded-lg bg-surface p-4" aria-label={`${event.label} has not started`}>
+      <div className="grid gap-1">
+        <p className="text-xs font-semibold text-muted">Not started</p>
+        <p className="text-xl font-bold text-text">{firstDay ? `${event.label} starts ${firstDay}` : `${event.label} has no start date yet`}</p>
+        <p className="text-sm text-muted">{teams} teams · {event.series.length} series scheduled. Standings and the bracket fill in as results arrive.</p>
+      </div>
+      {opening.length ? <div className="grid gap-1">
+        <p className="text-xs font-semibold text-muted">Opening day</p>
+        <ul className="grid">
+          {opening.map((series) => <li key={series.id} className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2 border-t border-line/60 py-2 text-sm first:border-0">
+            <span className="text-muted tabular-nums">{formatClock(series.startTime!, timezone)}</span>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+              {series.teams.map((team, index) => <span key={team.name ?? index} className="inline-flex min-w-0 items-center gap-2">
+                {index ? <span className="text-muted">vs</span> : null}
+                <TeamMark team={team.name ?? 'TBD'} code={team.code ?? undefined} className="size-5" />
+                {team.name ? <TeamLink team={team.name} className="truncate">{team.name}</TeamLink> : <span className="truncate">TBD</span>}
+              </span>)}
+            </span>
+          </li>)}
+        </ul>
+      </div> : null}
+      <a className="w-fit text-sm font-semibold text-text underline underline-offset-4 hover:no-underline" href={routeHref('matches', schedule)}>See the full schedule</a>
+    </section>
+  )
+}
+
 function formatDay(value: string, timezone: string) {
   const date = new Date(value)
   return Number.isFinite(date.getTime()) ? new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: timezone }).format(date) : 'Date not supplied'
@@ -317,14 +362,28 @@ function leaguepediaPageUrl(page: string) {
 }
 function score(value: number | null | undefined) { return value ?? '–' }
 function percent(value: number) { return `${(value * 100).toFixed(1)}%` }
-/** Live first, then the next to start; tracked competitions before other events. */
+/** An event that starts further out than this is not "next" yet: the latest results lead instead. */
+const NEXT_EVENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * Live first, then one starting within a week, then the one with the latest
+ * result, so the off-season opens on a finished bracket rather than an empty
+ * 0-0 table. Tracked competitions come before other events.
+ */
 function nextEvent(events: TournamentEvent[], now: number) {
   const tracked = events.filter((event) => event.competition !== null)
-  return liveOrNext(tracked, now) ?? liveOrNext(events, now) ?? events.at(-1)
+  for (const pool of [tracked, events]) {
+    const live = pool.find((event) => event.series.some((series) => series.status === 'live'))
+    if (live) return live
+    const next = nearestStart(pool, now)
+    if (next && next.startsAt - now <= NEXT_EVENT_WINDOW_MS) return next.event
+    const latest = latestResult(pool, now)
+    if (latest) return latest
+    if (next) return next.event
+  }
+  return events.at(-1)
 }
-function liveOrNext(events: TournamentEvent[], now: number) {
-  const live = events.find((event) => event.series.some((series) => series.status === 'live'))
-  if (live) return live
+function nearestStart(events: TournamentEvent[], now: number) {
   let nearest: { event: TournamentEvent; startsAt: number } | null = null
   for (const event of events) {
     for (const series of event.series) {
@@ -334,7 +393,19 @@ function liveOrNext(events: TournamentEvent[], now: number) {
       if (!nearest || startsAt < nearest.startsAt) nearest = { event, startsAt }
     }
   }
-  return nearest?.event
+  return nearest
+}
+function latestResult(events: TournamentEvent[], now: number) {
+  let latest: { event: TournamentEvent; at: number } | null = null
+  for (const event of events) {
+    for (const series of event.series) {
+      if (series.status !== 'completed') continue
+      const at = Date.parse(series.startTime ?? '')
+      if (!Number.isFinite(at) || at > now) continue
+      if (!latest || at > latest.at) latest = { event, at }
+    }
+  }
+  return latest?.event
 }
 function selectEvent(event: TournamentEvent, update: (value: string) => void) {
   const address = eventAddress(event)

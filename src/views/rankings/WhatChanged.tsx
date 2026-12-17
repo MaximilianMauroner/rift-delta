@@ -50,7 +50,7 @@ export function WhatChanged({
         {riser ? <MovementRow movement={riser} /> : null}
         {faller ? <MovementRow movement={faller} /> : null}
         {upset ? (
-          <li className="flex min-w-0 items-center gap-2.5 bg-surface px-4 py-2.5 text-sm">
+          <li className="flex min-w-0 items-center gap-3 bg-surface px-4 py-3 text-sm">
             <Badge variant="secondary" className="shrink-0">Upset</Badge>
             <span className="min-w-0 text-muted">
               <b className="font-semibold text-text">{upset.winner}</b> beat {upset.loser} with a {Math.round(upset.chance * 100)}% chance
@@ -66,7 +66,7 @@ export function WhatChanged({
 function MovementRow({ movement }: { movement: MovementSpotlight }) {
   const up = movement.places > 0 || (movement.places === 0 && movement.ratingDelta > 0)
   return (
-    <li className="flex min-w-0 items-center gap-2.5 bg-surface px-4 py-2.5 text-sm" title={movement.detail}>
+    <li className="flex min-w-0 items-center gap-3 bg-surface px-4 py-3 text-sm" title={movement.detail}>
       <MovementChip places={movement.places} />
       <span className="min-w-0 truncate text-muted">
         <b className="font-semibold text-text">{movement.code ?? movement.team}</b>{' '}

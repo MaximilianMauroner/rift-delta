@@ -474,7 +474,7 @@ function TeamSlots({ ids, size, team }: { ids: readonly string[]; size: number; 
 
 function PoolList({ pools, team }: { pools: ReadonlyArray<readonly string[]>; team: TeamLookup }) {
   return (
-    <ul aria-label="Round 1 pools" className="grid gap-2.5">
+    <ul aria-label="Round 1 pools" className="grid gap-3">
       {pools.map((pool, index) => (
         <li key={index} className="grid gap-1">
           <p className="flex items-baseline justify-between gap-2 px-0.5 text-xs text-muted">

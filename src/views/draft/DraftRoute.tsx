@@ -43,6 +43,8 @@ export function DraftRoute() {
     const initialPool = linkedHistory ? profile.rolePool(initialRole) : profile.pool
     return freshBoard(initialPool, initialRole)
   })
+  // A reset can be undone until the board changes again.
+  const [undo, setUndo] = useState<DraftBoardState>()
   const response = useCoach(board, client.recommend)
   const result = response?.result
   const iconPatch = board.patch ?? defaultPatch
@@ -55,6 +57,7 @@ export function DraftRoute() {
     return () => { active = false }
   }, [])
   function update(patch: Partial<DraftBoardState>) {
+    setUndo(undefined)
     if (patch.role && patch.role !== board.role && !patch.pool && linkedHistory) {
       const rolePool = profile.rolePool(patch.role)
       setBoard({ ...board, ...patch, pool: rolePool, personalMatches: profile.personalMatches })
@@ -107,20 +110,50 @@ export function DraftRoute() {
     />
     <div className="draft-layout">
       <Panel className="coach-block">
-        <PanelHeader title="Draft board" actions={<Button variant="ghost" onClick={() => setBoard(freshBoard(board.pool, board.role))}>Reset board</Button>} />
+        <PanelHeader title="Draft board" actions={undo
+          ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button variant="outline" onClick={() => { setBoard(undo); setUndo(undefined) }}>Undo</Button></span>
+          : <Button variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { setUndo(board); setBoard(freshBoard(board.pool, board.role)) }}>Reset board</Button>} />
         <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
-      <Panel className="coach-block">
+      <Panel className="coach-block" id="draft-recommendations">
         <PanelHeader title="Recommendations" actions={result && <Badge variant={result.source === 'Local preview' ? 'preview' : 'secondary'}>{result.source}</Badge>} />
         {!response && <p role="status">Updating advice…</p>}
         {response?.error && <p role="alert">{response.error} <Button onClick={() => update({})}>Retry</Button></p>}
+        {result?.source === 'Local preview' && <p className="mb-3 rounded-md border border-line p-3 text-sm" role="status">
+          <strong className="block">The live model is not reachable</strong>
+          <span className="text-muted">These picks come from a built-in preview with illustrative matchups, not from the model. Reload the page to try the model again.</span>
+        </p>}
         {result && <Advice data={result.data} board={board} lock={lock} patch={iconPatch} live={result.source === 'Live model'} />}
       </Panel>
     </div>
     {result && <Ranking data={result.data} board={board} patch={iconPatch} />}
+    {result && <NextPick data={result.data} lock={lock} patch={iconPatch} />}
   </CoachPage>
 }
+
+function isEmptyBoard(board: DraftBoardState) {
+  return board.bans.every(id => !id) && [...board.Blue, ...board.Red].every(row => !row.championId)
+}
+
+/**
+ * On phones the board fills the screen and the recommendation sits below it,
+ * so the best pick stays on a bar above the tab bar while the board changes.
+ */
+function NextPick({ data, lock, patch }: { data: DraftRecommendationResponse; lock: (id: number) => void; patch: string }) {
+  const best = data.postLock ? undefined : data.ranking[0]
+  if (!best) return null
+  const name = championName(best.championId)
+  return <aside className="draft-next" aria-label="Best pick">
+    <a href="#draft-recommendations" className="draft-next-pick">
+      <ChampionIcon championId={best.championId} patch={patch} size="md" />
+      <span className="min-w-0"><small>Best pick</small><strong>{name}</strong></span>
+    </a>
+    <Button onClick={() => lock(best.championId)}>Lock<span className="sr-only"> {name}</span></Button>
+  </aside>
+}
+
+type RankingRow = DraftRecommendationResponse['ranking'][number]
 
 function AccountBar({
   state,
@@ -336,14 +369,28 @@ function Advice({ data, board, lock, patch, live }: AdviceProps & { lock: (id: n
   </>
 }
 
+// Driver columns that are zero for every champion say nothing yet (an empty
+// board has no synergy or counter), so they are left out until they differ.
+const DRIVERS = [
+  { name: 'Synergy', value: (row: RankingRow) => row.synergy, unit: '' },
+  { name: 'Counter', value: (row: RankingRow) => row.counter, unit: '' },
+  { name: 'Damage mix', value: (row: RankingRow) => row.damageMix, unit: '' },
+  { name: 'Blind risk', value: (row: RankingRow) => row.blindCvarPp, unit: ' pp' },
+] as const
+
 function Ranking({ data, board, patch }: AdviceProps) {
+  const drivers = DRIVERS.filter(driver => data.ranking.some(row => Math.abs(driver.value(row)) >= 0.05))
+  const hidden = DRIVERS.filter(driver => !drivers.includes(driver)).map(driver => driver.name.toLowerCase())
   const poolById = new Map(board.pool.map(entry => [entry.championId, entry]))
   return <Panel className="coach-block"><details>
     <summary>Full pick ranking ({data.ranking.length})</summary>
-    <p className="text-xs text-muted">Fit score out of 100. Drivers show score contributions. Blind risk uses percentage points.</p>
+    <p className="text-xs text-muted">
+      Fit score out of 100. Drivers show score contributions. Blind risk uses percentage points.
+      {hidden.length ? ` ${hidden.join(' and ').replace(/^./, c => c.toUpperCase())} ${hidden.length === 1 ? 'is' : 'are'} zero for every champion until picks are on the board.` : ''}
+    </p>
     <div className="overflow-auto">
       <table aria-label="Available champions ranked by fit">
-        <thead><tr>{['Rank', 'Champion', 'Fit', 'Synergy', 'Counter', 'Damage mix', 'Blind risk', 'Confidence', 'Games'].map(name =>
+        <thead><tr>{['Rank', 'Champion', 'Fit', ...drivers.map(driver => driver.name), 'Confidence', 'Games'].map(name =>
           <th key={name}>{name}</th>)}</tr></thead>
         <tbody>{data.ranking.map((row, i) => {
           const entry = poolById.get(row.championId)
@@ -356,8 +403,9 @@ function Ranking({ data, board, patch }: AdviceProps) {
                 {entry && <Badge>{entry.games > 0 ? `Pool · ${entry.games}g` : 'Pool'}</Badge>}
               </span>
             </th>
-            <td>{row.score.toFixed(1)}</td><td>{signed(row.synergy)}</td><td>{signed(row.counter)}</td>
-            <td>{signed(row.damageMix)}</td><td>{signed(row.blindCvarPp)} pp</td><td>{row.confidence}</td><td>{row.games}</td>
+            <td className="tabular-nums">{row.score.toFixed(1)}</td>
+            {drivers.map(driver => <td className="tabular-nums" key={driver.name}>{signed(driver.value(row))}{driver.unit}</td>)}
+            <td>{row.confidence}</td><td className="tabular-nums">{row.games}</td>
           </tr>
         })}</tbody>
       </table>

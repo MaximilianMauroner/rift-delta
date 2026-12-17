@@ -1,6 +1,6 @@
 .coach {
   container-type: inline-size;
-  max-width: 1540px;
+  max-width: 96.25rem;
   margin-inline: auto;
   line-height: 1.45;
 }
@@ -12,12 +12,12 @@
   min-width: 0;
 }
 .coach select, .coach-label select { min-width: 0; width: 100%; max-width: none; }
-.coach summary { cursor: pointer; font-weight: 600; padding-block: 10px; }
+.coach summary { cursor: pointer; font-weight: 600; padding-block: 12px; }
 .coach summary:hover { color: var(--focus); }
 .coach summary:focus-visible { outline-offset: -2px; }
 .coach table { width: 100%; white-space: nowrap; text-align: left; }
-.coach th, .coach td { padding: 9px 10px; border-bottom: 1px solid var(--line); }
-.coach thead th { color: var(--muted); font-size: var(--type-xs); font-weight: 500; }
+.coach th, .coach td { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.coach thead th { color: var(--muted); font-size: var(--type-xs); font-weight: 600; }
 .coach .coach-block { background: var(--ground); padding: 16px; }
 .draft-account {
   display: grid;
@@ -67,17 +67,17 @@
   gap: 6px;
   color: var(--danger, var(--focus));
 }
-.coach-pair, .draft-layout, .coach-triple { display: grid; gap: 14px; align-items: start; grid-template-columns: minmax(0, 1fr); }
-.coach .coach-value { font-size: var(--type-xl); font-weight: 720; letter-spacing: -.025em; }
+.coach-pair, .draft-layout, .coach-triple { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 1fr); }
+.coach .coach-value { font-size: var(--type-xl); font-weight: 700; letter-spacing: -.025em; }
 .draft-slot {
   display: grid;
-  grid-template-columns: 1.5rem 32px minmax(0, 1fr);
+  grid-template-columns: 1.5rem 2rem minmax(0, 1fr);
   gap: 8px;
   align-items: center;
   text-align: left;
   border-bottom: 1px solid var(--line);
-  padding: 9px 6px;
-  min-height: 64px;
+  padding: 8px 6px;
+  min-height: 4rem;
   width: 100%;
   cursor: pointer;
 }
@@ -85,7 +85,7 @@
 .draft-slot[data-own="true"] { background: var(--focus-wash); box-shadow: var(--focus-box); border-radius: var(--radius); }
 .draft-slot small { font-size: var(--type-xs); line-height: 1.3; color: var(--muted); display: block; }
 .draft-bans { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
-.draft-bans button { min-width: 0; padding: 3px; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 36px; }
+.draft-bans button { min-width: 0; padding: 4px; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: 2.25rem; }
 .draft-ban-pill {
   display: inline-flex;
   align-items: center;
@@ -111,11 +111,11 @@
   justify-content: center;
   flex: none;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: var(--r-sm);
   border: 1px solid var(--line);
   background: var(--raised);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-2xs);
   font-weight: 600;
 }
 .draft-champ-icon img {
@@ -124,10 +124,10 @@
   object-fit: cover;
   display: block;
 }
-.draft-champ-icon-xs { width: 18px; height: 18px; border-radius: 4px; }
-.draft-champ-icon-sm { width: 24px; height: 24px; border-radius: 5px; }
-.draft-champ-icon-md { width: 32px; height: 32px; border-radius: 6px; }
-.draft-champ-icon-lg { width: 38px; height: 38px; border-radius: 8px; }
+.draft-champ-icon-xs { width: 1.125rem; height: 1.125rem; border-radius: var(--r-xs); }
+.draft-champ-icon-sm { width: 1.5rem; height: 1.5rem; border-radius: var(--r-sm); }
+.draft-champ-icon-md { width: 2rem; height: 2rem; border-radius: var(--r-sm); }
+.draft-champ-icon-lg { width: 2.375rem; height: 2.375rem; border-radius: var(--r-md); }
 .draft-champ-icon-empty {
   border-style: dashed;
   background: transparent;
@@ -165,8 +165,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px 3px 4px;
-  border-radius: 8px;
+  padding: 4px 8px 4px 4px;
+  border-radius: var(--r-md);
   border: 1px solid var(--line);
   background: var(--raised);
   font-size: var(--type-xs);
@@ -188,7 +188,7 @@
   background: var(--ground);
   border: 1px solid var(--line);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-2xs);
   font-weight: 700;
 }
 .draft-asset-icon img {
@@ -197,13 +197,13 @@
   object-fit: cover;
   display: block;
 }
-.draft-asset-icon-round { border-radius: 9999px; }
-.draft-asset-icon-square { border-radius: 5px; }
-.draft-asset-icon-rune { width: 22px; height: 22px; }
-.draft-asset-icon-keystone { width: 28px; height: 28px; }
-.draft-asset-icon-shard { width: 18px; height: 18px; padding: 1px; }
-.draft-asset-icon-spell { width: 24px; height: 24px; }
-.draft-asset-icon-item { width: 26px; height: 26px; }
+.draft-asset-icon-round { border-radius: var(--r-pill); }
+.draft-asset-icon-square { border-radius: var(--r-sm); }
+.draft-asset-icon-rune { width: 1.375rem; height: 1.375rem; }
+.draft-asset-icon-keystone { width: 1.75rem; height: 1.75rem; }
+.draft-asset-icon-shard { width: 1.125rem; height: 1.125rem; padding: 1px; }
+.draft-asset-icon-spell { width: 1.5rem; height: 1.5rem; }
+.draft-asset-icon-item { width: 1.625rem; height: 1.625rem; }
 .draft-icon-fallback {
   line-height: 1;
   letter-spacing: -0.02em;
@@ -211,27 +211,27 @@
 .rune-page {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
+  gap: 12px;
   align-items: stretch;
 }
 .rune-side-stack {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   align-content: space-between;
 }
 .rune-tree-card {
   --tree-accent: var(--focus);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--r-md);
   border: 1px solid color-mix(in srgb, var(--tree-accent) 28%, var(--line));
   background: linear-gradient(180deg, color-mix(in srgb, var(--tree-accent) 8%, var(--raised)), var(--raised));
 }
 .rune-shards-card {
   --tree-accent: #94a3b8;
-  padding: 10px 12px;
+  padding: 12px 12px;
   gap: 8px;
 }
 .rune-tree-header {
@@ -245,23 +245,23 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 9999px;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--r-pill);
   background: var(--ground);
   border: 1px solid color-mix(in srgb, var(--tree-accent) 50%, var(--line));
 }
-.rune-tree-emblem img { width: 16px; height: 16px; display: block; }
+.rune-tree-emblem img { width: 1rem; height: 1rem; display: block; }
 .rune-tree-name { color: var(--ink, inherit); }
 .rune-tree-role {
   margin-left: auto;
   color: var(--muted);
-  font-weight: 500;
+  font-weight: 600;
 }
 .rune-tree-rows {
   position: relative;
   display: grid;
-  gap: 10px;
+  gap: 12px;
   padding-block: 4px;
 }
 .rune-shard-rows {
@@ -282,9 +282,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 9999px;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--r-pill);
   overflow: hidden;
   background: var(--ground);
   border: 1.5px solid var(--line);
@@ -297,12 +297,12 @@
   display: block;
 }
 .rune-node-keystone {
-  width: 40px;
-  height: 40px;
+  width: 2.5rem;
+  height: 2.5rem;
 }
 .rune-node-shard {
-  width: 24px;
-  height: 24px;
+  width: 1.5rem;
+  height: 1.5rem;
   padding: 2px;
 }
 .rune-node-selected {
@@ -316,24 +316,47 @@
 }
 .rune-tree-summary {
   margin: auto 0 0;
-  font-size: 11px;
+  font-size: var(--type-2xs);
   line-height: 1.35;
   color: var(--muted);
   text-align: center;
 }
-@container (max-width: 490px) {
+@container (max-width: 30.625rem) {
   .rune-page { grid-template-columns: 1fr; }
 }
-@container (min-width: 660px) {
+@container (min-width: 41.25rem) {
   .coach-triple { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@container (min-width: 830px) {
+@container (min-width: 51.875rem) {
   .coach-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .draft-layout { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
 }
-@container (max-width: 490px) {
-  .coach .coach-block { padding: 10px; }
-  .draft-slot { grid-template-columns: 1.25rem 28px minmax(0, 1fr); min-height: 72px; }
-  .draft-bans { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .draft-bans button { min-height: 44px; }
+@container (max-width: 30.625rem) {
+  .coach .coach-block { padding: 0.75rem; }
+  .draft-slot { grid-template-columns: 1.25rem 1.75rem minmax(0, 1fr); min-height: 4.5rem; }
+  /* Five bans stay on one line: a number until filled, an icon after. */
+  .draft-bans button { min-height: 2.75rem; padding: 2px; font-size: var(--type-caption); }
+  .draft-bans .draft-ban-pill s { display: none; }
+  .draft-slot { min-height: 3.5rem; }
+}
+
+.draft-next { display: none; }
+@media (max-width: 39.9375em) {
+  .draft-next {
+    position: fixed;
+    inset: auto 8px calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 8px);
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    box-shadow: var(--overlay-shadow);
+  }
+  .draft-next-pick { display: flex; flex: 1; min-width: 0; align-items: center; gap: 8px; color: var(--text); text-decoration: none; }
+  .draft-next-pick small { display: block; color: var(--muted); font-size: var(--type-2xs); font-weight: 600; }
+  .draft-next-pick strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-sm); }
+  .coach:has(.draft-next) { padding-bottom: 5rem; }
 }

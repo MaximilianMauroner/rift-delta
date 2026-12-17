@@ -4,6 +4,7 @@ import { PlayerSignalDetails } from './PlayerSignal'
 import { ProfileDetails } from './ProfileDetails'
 import { FieldStrip, FieldStripKey } from '../../components/FieldStrip'
 import { TeamMark } from '../../components/TeamMark'
+import { TeamLink } from '../../components/TeamLink'
 import { RegionBadge } from '../../components/ui'
 import { Button } from '../../components/ui/button'
 import { Panel, PanelBody } from '../../components/ui/panel'
@@ -35,7 +36,7 @@ export function PlayerRoleProfile({
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     heading.current?.focus({ preventScroll: true })
-    if (window.matchMedia('(max-width: 1279px)').matches) window.scrollTo({ top: 0, behavior: 'instant' })
+    if (window.matchMedia('(max-width: 79.9375em)').matches) window.scrollTo({ top: 0, behavior: 'instant' })
   }, [])
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -67,7 +68,7 @@ export function PlayerRoleProfile({
         <TeamMark team={player.team} code={player.teamCode} className="size-10" />
         <div>
           <h2 ref={heading} tabIndex={-1} data-first-answer="players">{player.name}</h2>
-          <span><RegionBadge region={league} size="sm" /> {player.role}, {player.team}</span>
+          <span><RegionBadge region={league} size="sm" /> {player.role}, <TeamLink team={player.team}>{player.team}</TeamLink></span>
         </div>
         <Button className="r8-player-profile-close" aria-label="Close profile" variant="ghost" size="icon-sm" onClick={onClose}>
           <X size={16} />

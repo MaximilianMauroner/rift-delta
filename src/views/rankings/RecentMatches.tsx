@@ -12,6 +12,8 @@ import { formatEventWeight, formatRankValue, formatRatingMovement, isEventTier, 
 import { UPSET_CHANCE } from './upset'
 
 const RECENT_MATCH_PAGE_SIZE = 10
+/** Smaller gaps between matches are mostly rounding of the published ratings. */
+const MIN_OTHER_MOVEMENT = 5
 
 type RecentMatchSource = Omit<PublicRecentMatch, 'delta'> & {
   tier?: EventTier
@@ -36,12 +38,15 @@ export function RecentMatches({
   standings,
   historyState,
   seriesOnly = false,
+  currentRating,
 }: {
   matches?: PublicRecentMatch[]
   series?: TeamHistorySeries
   standings: readonly RankingSummaryStanding[]
   historyState: TeamHistoryArtifactState
   seriesOnly?: boolean
+  /** The team's Power now, so the list explains any drift after its newest match. */
+  currentRating?: number
 }) {
   const [pageState, setPageState] = useState({ scopeKey: '', page: 1 })
   const opponentLookup = useMemo(() => opponentContextLookup(standings), [standings])
@@ -71,36 +76,52 @@ export function RecentMatches({
   const recentMatches = orderedMatches.slice(pageStart, pageStart + RECENT_MATCH_PAGE_SIZE)
   const pageEnd = totalMatches === 0 ? 0 : pageStart + recentMatches.length
   const resultSummary = `${formatNumber(totalMatches === 0 ? 0 : pageStart + 1)}-${formatNumber(pageEnd)} of ${formatNumber(totalMatches)}`
+  const sinceNewest = currentPage === 1 && !historyPending && typeof currentRating === 'number' && Number.isFinite(currentRating) && newestMatch && Number.isFinite(newestMatch.rating)
+    ? currentRating - newestMatch.rating
+    : undefined
+  const showSinceNewest = typeof sinceNewest === 'number' && Math.abs(sinceNewest) >= MIN_OTHER_MOVEMENT
 
   const updatePage = (nextPage: number) => {
     setPageState({ scopeKey: matchScopeKey, page: Math.min(Math.max(1, nextPage), totalPages) })
   }
 
   return (
-    <section className="mt-3.5 overflow-hidden rounded-md border border-line bg-[var(--detail-surface,var(--surface))]" aria-label="Recent form matches">
-      <div className="grid grid-cols-[64px_minmax(0,1fr)_minmax(92px,auto)] items-center gap-2.5 border-b border-line px-3.5 py-2 text-xs font-semibold text-muted [&>span:last-child]:text-right max-sm:hidden" aria-hidden="true">
+    <section className="mt-4 overflow-hidden rounded-md border border-line bg-[var(--detail-surface,var(--surface))]" aria-label="Recent form matches">
+      <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-2 text-xs font-semibold text-muted [&>span:last-child]:text-right max-sm:hidden" aria-hidden="true">
         <span>Result</span>
         <span>Opponent</span>
         <span>Rating after / match impact</span>
       </div>
+      {showSinceNewest ? (
+        <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 max-sm:grid-cols-[26px_minmax(0,1fr)_auto]">
+          <span aria-hidden="true" />
+          <span className="min-w-0 text-xs text-muted">
+            <b className="font-semibold text-text">Since last match</b> · {formatDate(newestMatch.date)} to now
+          </span>
+          <span className="whitespace-nowrap text-right tabular-nums" title="Change after the newest match that no match caused: rating decay over a break, the league's strength moving with other teams' results, or a roster change.">
+            <strong className="block text-sm font-bold text-text">{formatRating(currentRating)}</strong>
+            <small className={cn('block text-xs font-bold', { up: 'text-up', down: 'text-down', flat: 'text-muted' }[movementTone(sinceNewest)])}>{formatRatingMovement(sinceNewest)}</small>
+          </span>
+        </div>
+      ) : null}
       {recentMatches.length > 0 ? (
-        <div>
+        <div className={cn(showSinceNewest && 'border-t border-dotted border-line')}>
           {recentMatches.map((match, index) => {
             const opponent = opponentLookup.get(normalizeOpponentLookupKey(match.opponent))
             const outcomeSignal = matchOutcomeSignal(match)
             const tierChip = matchTierChip(match)
             return (
               <div
-                className={cn('grid min-h-16 grid-cols-[64px_minmax(0,1fr)_minmax(92px,auto)] items-start gap-2.5 border-t border-dotted border-line px-3.5 py-3 first:border-t-0 max-sm:grid-cols-[26px_minmax(0,1fr)]', outcomeSignal?.tone === 'upset' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--text)_72%,transparent)]', outcomeSignal?.tone === 'miss' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--down)_72%,transparent)]')}
+                className={cn('grid min-h-16 grid-cols-[44px_minmax(0,1fr)_auto] items-start gap-3 border-t border-dotted border-line px-4 py-3 first:border-t-0 max-sm:grid-cols-[26px_minmax(0,1fr)]', outcomeSignal?.tone === 'upset' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--text)_72%,transparent)]', outcomeSignal?.tone === 'miss' && 'shadow-[inset_3px_0_0_color-mix(in_srgb,var(--down)_72%,transparent)]')}
                 key={`${match.date}-${match.event}-${match.opponent}-${index}`}
               >
                 <span className={cn('grid size-[22px] place-items-center rounded-full text-xs font-bold', match.result === 'W' ? 'bg-[var(--up-wash)] text-up' : match.result === 'L' ? 'bg-[var(--down-wash)] text-down' : 'bg-line text-muted')}>{match.result}</span>
                 <div className="min-w-0">
-                  <span className="flex min-w-0 items-baseline gap-2 max-sm:flex-col max-sm:items-start max-sm:gap-0.5">
-                    <b className="inline-block min-w-0 whitespace-normal [overflow-wrap:anywhere] text-sm font-bold text-text">vs {match.opponent}</b>
-                    {opponent ? <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-muted tabular-nums" title="Current opponent rank and power score in this scope">{formatOpponentContext(opponent)}</span> : null}
+                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <b className="min-w-0 break-words text-sm font-bold text-text">vs {match.opponent}</b>
+                    {opponent ? <span className="whitespace-nowrap text-xs font-semibold text-muted tabular-nums" title="Current opponent rank and power score in this scope">{formatOpponentContext(opponent)}</span> : null}
                   </span>
-                  <small className="mt-0.5 block whitespace-normal [overflow-wrap:anywhere] text-xs text-muted">{formatTeamMatchMeta(match)}</small>
+                  <small className="mt-0.5 block break-words text-xs text-muted">{formatTeamMatchMeta(match)}</small>
                   <span className="mt-1.5 flex flex-wrap items-center gap-1 [&>span]:inline-flex [&>span]:min-h-[18px] [&>span]:max-w-full [&>span]:items-center [&>span]:whitespace-nowrap [&>span]:rounded-full [&>span]:border [&>span]:border-line [&>span]:bg-[color-mix(in_srgb,var(--detail-surface-2,var(--raised))_72%,transparent)] [&>span]:px-1.5 [&>span]:py-0.5 [&>span]:text-xs [&>span]:font-bold [&>span]:leading-none [&>span]:text-muted [&>span.miss]:border-[color-mix(in_srgb,var(--down)_44%,var(--line))] [&>span.miss]:text-down [&>span.upset]:border-transparent [&>span.upset]:bg-raised [&>span.upset]:text-text" aria-label="Match context">
                     {tierChip ? <span title={tierChip.title}>{tierChip.label}</span> : null}
                     {typeof match.expectedWinProbability === 'number' ? (
@@ -114,7 +135,7 @@ export function RecentMatches({
                     ) : null}
                   </span>
                 </div>
-                <div className="pt-px text-right tabular-nums [&_small]:mt-0.5 [&_small]:block [&_small]:text-xs [&_small]:font-bold [&_small]:text-muted [&_small.down]:text-down [&_small.flat]:text-muted [&_small.up]:text-up [&_strong]:block [&_strong]:text-sm [&_strong]:font-bold [&_strong]:text-text max-sm:col-start-2 max-sm:flex max-sm:flex-wrap max-sm:items-baseline max-sm:justify-self-start max-sm:gap-2 max-sm:text-left">
+                <div className="whitespace-nowrap pt-px text-right tabular-nums [&_small]:mt-0.5 [&_small]:block [&_small]:text-xs [&_small]:font-bold [&_small]:text-muted [&_small.down]:text-down [&_small.flat]:text-muted [&_small.up]:text-up [&_strong]:block [&_strong]:text-sm [&_strong]:font-bold [&_strong]:text-text max-sm:col-start-2 max-sm:flex max-sm:flex-wrap max-sm:items-baseline max-sm:justify-self-start max-sm:gap-2 max-sm:text-left">
                   <span className="hidden text-xs text-muted max-sm:block">Post-match Power</span>
                   <strong>{formatRating(match.rating)}</strong>
                   {typeof match.matchImpact === 'number' ? (
@@ -123,7 +144,7 @@ export function RecentMatches({
                     </small>
                   ) : <small>Match impact unavailable</small>}
                   {typeof match.otherMovement === 'number' ? (
-                    <small title="Difference since the previous recorded rating, excluding this match's recorded impact. This also includes rounding differences.">
+                    <small title="Rating change since the previous match that this match did not cause: the league's strength moving with other teams' results, rating decay over a break, or a roster change.">
                       Other changes {formatRatingMovement(match.otherMovement)}
                     </small>
                   ) : null}
@@ -136,14 +157,14 @@ export function RecentMatches({
       {historyPending ? (
         <MatchHistorySkeleton rowCount={Math.max(0, RECENT_MATCH_PAGE_SIZE - recentMatches.length)} compact={recentMatches.length > 0} />
       ) : recentMatches.length === 0 ? (
-        <p className="px-3.5 py-4 text-xs text-muted">
+        <p className="px-4 py-4 text-xs text-muted">
           {historyState.status === 'missing' || historyState.status === 'error'
             ? historyState.message
             : 'No matches in this scope.'}
         </p>
       ) : null}
       {(historyState.status === 'missing' || historyState.status === 'error') && recentMatches.length > 0 ? (
-        <p className="border-t border-line px-3.5 py-2.5 text-xs leading-[1.4] text-muted">{historyState.message}</p>
+        <p className="border-t border-line px-4 py-3 text-xs leading-[1.4] text-muted">{historyState.message}</p>
       ) : null}
       {totalMatches > RECENT_MATCH_PAGE_SIZE ? (
         <Pager
@@ -153,7 +174,7 @@ export function RecentMatches({
           pageCount={totalPages}
           onPage={updatePage}
           rangeLabel={resultSummary}
-          className="border-t border-line bg-[color-mix(in_srgb,var(--detail-surface-2,var(--raised))_64%,transparent)] px-3.5 py-2.5"
+          className="border-t border-line bg-[color-mix(in_srgb,var(--detail-surface-2,var(--raised))_64%,transparent)] px-4 py-3"
         />
       ) : null}
     </section>
@@ -201,7 +222,7 @@ function matchesWithOtherMovement(matches: RecentMatchSource[]): RecentMatchList
     previousRating = Number.isFinite(match.rating) ? match.rating : previousRating
     return {
       ...match,
-      ...(typeof otherMovement === 'number' && Math.round(otherMovement) !== 0 ? { otherMovement } : {}),
+      ...(typeof otherMovement === 'number' && Math.abs(otherMovement) >= MIN_OTHER_MOVEMENT ? { otherMovement } : {}),
     }
   })
 }

@@ -14,7 +14,7 @@ import { RouteErrorBoundary } from '../../components/RouteErrorBoundary'
 import { currentSeasonScope } from '../../domains/rankings/read'
 import { SCOUTING_RULES, reportKey, scoutingField, scoutingMeasures, scoutingReport, type ScoutingIndex, type ScoutingPlayer } from '../../domains/scouting/report'
 import type { Role } from '../../domains/rankings/types'
-import { AppNavigation, LegalFooter, SkipLink } from '../AppShell'
+import { AppNavigation, LegalFooter, ModeHeader, PlayerViews, SkipLink } from '../AppShell'
 import { Facts } from './Facts'
 import { Consistency, TargetedBans } from './ScoutingEvidence'
 import { FormList } from './FormList'
@@ -24,6 +24,7 @@ import { RankStrips } from './RankStrips'
 import { PoolStrip, ScoutingHero } from './ScoutingHero'
 import { fullDate, gameCount, roleWord } from './presentation'
 import './scouting.css'
+import { plainError } from '../../shared/errors'
 
 export function PlayerScouting({ id, role }: { id: string; role: Role }) {
   const { state, retry } = useScoutingIndex()
@@ -115,9 +116,7 @@ function ScoutingDirectory({ index, scope, query, searchRef }: {
   }
   if (!data || !snapshot) return <LoadingState presentation="page" layout="board" label="Loading scouting board" />
   return <>
-    <header className="app-mode-header">
-      <h1>Scouting</h1>
-    </header>
+    <ModeHeader mode="scouting"><PlayerViews mode="scouting" scope={scope} /></ModeHeader>
     <PlayersView checkpointPlayers={snapshot.checkpointPlayers} searchRef={searchRef} state={playersState} manifest={data} filter={filter} scopeLabel={scopeLabel(effectiveScope)} addressQuery={query}
       standings={snapshot.standings} scouting={player => !filter.checkpoint && reports.has(reportKey(player)) ? scoutingHref(player) : undefined} />
   </>
@@ -147,9 +146,9 @@ export function ScoutingRoute() {
       <RouteErrorBoundary>
         {!query.has('player') ? <ScoutingDirectory searchRef={searchRef} scope={scope} query={query} index={state.status === 'ready' ? state.data : undefined} />
           : state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading scouting reports" />
-          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-4"><Panel><DataState icon={<Users size={26} aria-hidden="true" />} title="Scouting reports are not published">Scouting reports are not available yet. Use Players to see the available data.</DataState></Panel></section>
-          : state.status === 'error' ? <section className="px-[var(--page-x)] pt-4"><Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Scouting reports could not be loaded"
-            action={<Button onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
+          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<Users size={26} aria-hidden="true" />} title="Scouting reports are not published">Scouting reports are not available yet. Use Players to see the available data.</DataState></Panel></section>
+          : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Scouting reports could not be loaded"
+            action={<Button onClick={retry}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
             : <Report index={state.data} query={query} />}
       </RouteErrorBoundary>
       <LegalFooter />

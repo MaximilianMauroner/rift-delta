@@ -236,8 +236,27 @@ function enrichWithLolEsportsReferences(matches: MatchRecord[], references: LolE
     const bo1Reference = bo1ReferencesByOutcome.get(matchOutcomeKey(match))
     if (bo1Reference) {
       enrichWithLolEsportsReference(match, bo1Reference, { includeGameId: bo1Reference.gameIds.length === 1 })
+      continue
+    }
+
+    // A late series can run past UTC midnight, so its last games carry the next date.
+    const spilledReference = seriesReferencesByTeams.get(matchTeamDateKey(match, previousUtcDate(seriesDate ?? match.date)))
+    if (spilledReference && strategyCount(spilledReference) > 1 && startsLateInUtcDay(spilledReference)) {
+      enrichWithLolEsportsReference(match, spilledReference, { includeGameId: false })
     }
   }
+}
+
+const LATE_SERIES_START_UTC_HOUR = 16
+
+function previousUtcDate(date: string) {
+  const time = Date.parse(`${date}T00:00:00Z`)
+  return Number.isFinite(time) ? new Date(time - 86_400_000).toISOString().slice(0, 10) : date
+}
+
+function startsLateInUtcDay(reference: LolEsportsReferenceEvent) {
+  const start = reference.startTime ? new Date(reference.startTime) : undefined
+  return Boolean(start && Number.isFinite(start.getTime()) && start.getUTCHours() >= LATE_SERIES_START_UTC_HOUR)
 }
 
 function enrichWithLolEsportsReference(
@@ -263,7 +282,7 @@ function enrichWithLolEsportsReference(
 
 function phaseSpecificity(phase: string) {
   const normalized = phase.toLowerCase()
-  if (/\b(?:grand|upper|lower) final\b|\bsemi ?final\b|\bquarter ?final\b/.test(normalized)) return 4
+  if (/\b(?:grand|upper|lower) finals?\b|\bsemi ?finals?\b|\bquarter ?finals?\b/.test(normalized)) return 4
   if (/\bfinals?\b|\bswiss\b|\bknockout\b|\bbracket\b|\bplay[ -]?ins?\b/.test(normalized)) return 3
   if (/\bgroup\b|\bmain stage\b|\b(?:round|stage)\s*(?:of\s*)?\d+\b/.test(normalized)) return 2
   return 1

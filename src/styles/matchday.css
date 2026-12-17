@@ -19,7 +19,7 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 0 24px;
-  padding: 18px var(--page-x);
+  padding: 20px var(--page-x);
   background: var(--surface);
 }
 /* Without a picture the text takes the first column. */
@@ -30,8 +30,8 @@
   position: relative;
   display: grid;
   flex: none;
-  width: 96px;
-  height: 96px;
+  width: 6rem;
+  height: 6rem;
   place-items: center;
   overflow: hidden;
   background: var(--raised);
@@ -55,7 +55,7 @@
   place-items: center;
   background: var(--text);
   color: var(--ground);
-  font-size: 30px;
+  font-size: var(--type-2xl);
   font-stretch: 112%;
   font-weight: 800;
   letter-spacing: 0;
@@ -67,7 +67,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 14px;
+  gap: 4px 16px;
   font-size: clamp(2rem, 1.1rem + 2.4vw, 3.25rem);
   font-stretch: 122%;
   font-weight: 800;
@@ -81,11 +81,11 @@
   overflow-wrap: anywhere;
 }
 .md-head-title .md-tag {
-  font-size: 1rem;
+  font-size: var(--type-base);
 }
 .md-head-say {
   max-width: 62ch;
-  margin-top: 10px;
+  margin-top: 12px;
   color: var(--muted);
   font-size: var(--type-base);
   line-height: 1.4;
@@ -103,7 +103,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 12px 30px;
+  gap: 12px 32px;
   margin: 0;
 }
 .md-rail-stat {
@@ -114,14 +114,14 @@
 }
 .md-rail-stat dd {
   margin: 0;
-  font-size: 2.1rem;
+  font-size: var(--type-3xl);
   font-stretch: var(--num-stretch);
   font-weight: 800;
   line-height: 1;
   white-space: nowrap;
 }
 .md-rail-stat[data-lead] dd {
-  font-size: 3rem;
+  font-size: var(--type-display);
 }
 .md-rail-stat dt {
   margin-top: 6px;
@@ -144,7 +144,7 @@
   line-height: 1;
   text-transform: uppercase;
   white-space: nowrap;
-  border-radius: 999px;
+  border-radius: var(--r-pill);
 }
 .md-tag[data-quiet] {
   background: var(--raised);
@@ -185,10 +185,10 @@
 /* Verdict words. Colour only for a clear result. */
 .md-verdict {
   display: inline-block;
-  padding: 3px 10px;
+  padding: 4px 12px;
   background: var(--raised);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--type-xs);
   font-stretch: var(--cap-stretch);
   font-weight: 700;
   letter-spacing: 0.05em;
@@ -214,8 +214,8 @@
 .md-split {
   position: relative;
   display: block;
-  height: 18px;
-  min-width: 80px;
+  height: 1.125rem;
+  min-width: 5rem;
 }
 .md-split i {
   position: absolute;
@@ -258,8 +258,8 @@
 .md-haze {
   position: relative;
   display: block;
-  height: 16px;
-  min-width: 80px;
+  height: 1rem;
+  min-width: 5rem;
   background: linear-gradient(var(--muted), var(--muted)) var(--md-ref, 50%) 0 / 2px 100% no-repeat;
 }
 .md-haze i {
@@ -289,7 +289,7 @@
   top: -1px;
   bottom: -1px;
   width: 3px;
-  margin-left: -1.5px;
+  margin-left: -2px;
   background: var(--text);
 }
 .md-haze[data-state="thin"] .md-haze-point {
@@ -299,7 +299,7 @@
   position: relative;
   display: block;
   height: 1.2em;
-  min-width: 80px;
+  min-width: 5rem;
 }
 .md-haze-axis i {
   position: absolute;
@@ -310,7 +310,7 @@
 /* Head-to-head rows: plates on the stage with a 3px gap. */
 .md-h2h {
   display: grid;
-  gap: 3px;
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -318,9 +318,9 @@
 .md-h2h-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 48px;
-  padding: 6px 14px;
+  gap: 12px;
+  min-height: 3rem;
+  padding: 6px 16px;
   background: var(--surface);
 }
 .md-h2h-row[data-thin] {
@@ -332,7 +332,7 @@
   flex: none;
   width: 2.2ch;
   color: var(--text);
-  font-size: 1.5rem;
+  font-size: var(--type-xl);
   font-stretch: var(--num-stretch);
   font-weight: 800;
   text-align: right;
@@ -341,7 +341,7 @@
   flex: none;
   width: 2.4ch;
   color: var(--muted);
-  font-size: 1.05rem;
+  font-size: var(--type-base);
   font-weight: 700;
 }
 /* A number takes its side's colour only in a row whose interval is clear. */
@@ -353,29 +353,29 @@
 }
 .md-h2h-row[data-thin] :is(.md-h2h-own, .md-h2h-other) {
   color: var(--muted);
-  font-weight: 500;
+  font-weight: 600;
 }
 .md-h2h-row .md-split {
   flex: 0 1 150px;
 }
 .md-h2h-skeleton {
-  gap: 14px;
+  gap: 16px;
 }
 
 /* Skeleton bar. */
 .md-sk {
   display: block;
-  height: 12px;
+  height: 0.75rem;
   background: var(--raised);
 }
 .md-sk-bar {
   flex: 0 0 150px;
-  height: 18px;
+  height: 1.125rem;
 }
 
 /* Empty and low-sample plate. */
 .md-state {
-  padding: 18px 20px;
+  padding: 20px 20px;
   box-shadow: inset 0 0 0 2px var(--line);
   color: var(--muted);
   font-size: var(--type-base);
@@ -393,7 +393,7 @@
   max-width: 68ch;
 }
 .md-state code {
-  padding: 1px 5px;
+  padding: 1px 6px;
   background: var(--raised);
   color: var(--text);
   font-size: 0.92em;
@@ -429,7 +429,7 @@
   background: var(--other);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 68.75em) {
   .md-head {
     grid-template-columns: auto minmax(0, 1fr);
     gap: 0 16px;
@@ -439,51 +439,51 @@
   }
   .md-rail {
     grid-column: 1 / -1;
-    margin-top: 14px;
-    gap: 10px 24px;
+    margin-top: 16px;
+    gap: 12px 24px;
   }
 }
 
-@media (max-width: 639px) {
+@media (max-width: 39.9375em) {
   .md-head {
-    padding: 14px var(--page-x);
+    padding: 1rem var(--page-x);
   }
   .md-head-media {
-    width: 64px;
-    height: 64px;
+    width: 4rem;
+    height: 4rem;
   }
   .md-head-id {
-    font-size: 20px;
+    font-size: var(--type-lg);
   }
   .md-head-say {
     margin-top: 6px;
     font-size: var(--type-sm);
   }
   .md-rail-stat dd {
-    font-size: 1.5rem;
+    font-size: var(--type-xl);
   }
   .md-rail-stat[data-lead] dd {
-    font-size: 2.1rem;
+    font-size: var(--type-3xl);
   }
   .md-rail-stat dt {
-    margin-top: 3px;
+    margin-top: 4px;
     font-size: var(--type-xs);
   }
   .md-section-head {
-    margin-top: 22px;
+    margin-top: 24px;
   }
   .md-section-head :is(h2, h3, h4) {
     font-size: var(--type-lg);
   }
   .md-h2h-row {
-    padding: 6px 10px;
+    padding: 6px 12px;
     gap: 8px;
   }
   .md-h2h-own {
-    font-size: 1.3rem;
+    font-size: var(--type-lg);
   }
   .md-h2h-row .md-split {
-    flex-basis: 96px;
+    flex-basis: 6rem;
   }
 }
 
@@ -508,7 +508,7 @@
 .md-data-state {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 2px 14px;
+  gap: 2px 16px;
   padding: 20px;
   color: var(--muted);
 }
@@ -531,7 +531,7 @@
   line-height: 1.45;
 }
 .md-data-state code {
-  padding: 1px 5px;
+  padding: 1px 6px;
   background: var(--raised);
   color: var(--text);
   font-size: 0.92em;

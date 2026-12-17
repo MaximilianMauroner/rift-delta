@@ -83,7 +83,7 @@ export function RoleTierTable({
   const sortLabel = sortKey === 'games'
     ? 'Sorted by games played'
     : sortKey === tierSort
-      ? adjusted ? 'Adjusted win chance · same opponents and experience mix' : 'Descriptive · adjusted rates unavailable · lower end of the 95% range'
+      ? adjusted ? 'Ranked by win chance against the same opponents and experience mix' : 'Ranked by the low end of each likely win rate (95% range)'
         : sortKey === 'banRate' ? 'Sorted by ban rate'
       : sortKey === 'winRate'
         ? 'Sorted by observed win rate'

@@ -18,8 +18,8 @@ import { LoadingState } from '../../components/ui/loading'
 
 const REGION_TREND_TEAM_LIMIT = 5
 const REGION_TREND_EVENT_LIMIT = 8
-const compareChartClassName = 'max-w-full min-w-0 min-h-[360px] overflow-hidden rounded-md border border-line bg-ground [&_.chart]:px-3.5 [&_.chart_svg]:h-[300px] max-sm:min-h-0 max-sm:[&_.chart_svg]:h-[230px]'
-const compareChartHeadClassName = 'flex flex-wrap items-baseline justify-between gap-x-3.5 gap-y-2 px-4 pt-4 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:text-text'
+const compareChartClassName = 'max-w-full min-w-0 min-h-[360px] overflow-hidden rounded-md border border-line bg-ground [&_.chart]:px-4 [&_.chart_svg]:h-[300px] max-sm:min-h-0 max-sm:[&_.chart_svg]:h-[230px]'
+const compareChartHeadClassName = 'flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 px-4 pt-4 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:text-text'
 const compareChartMetaClassName = 'text-xs text-muted tabular-nums'
 const compareChartEmptyClassName = 'px-4 py-5 text-muted'
 type TeamHistoryLike = TeamHistoryDirectory | PublicTeamHistoryShard
@@ -91,14 +91,14 @@ export function CompareProfileChart<E>({
         <h3>{title}</h3>
       </div>
       <p className="px-4 pt-3 text-xs text-muted">Bars span the selected range. Longer is better.</p>
-      <div className="grid min-w-0 gap-4 px-4 pt-4 pb-4 max-sm:px-3.5 max-sm:py-3">
+      <div className="grid min-w-0 gap-4 px-4 pt-4 pb-4 max-sm:px-4 max-sm:py-3">
         {metrics.map((metric) => {
           const values = entities.map(metric.value)
           const best = bestProfileIds(values, columns, metric.better)
           const finiteValues = values.filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
           const range = finiteValues.length ? `${metric.format(Math.min(...finiteValues))} – ${metric.format(Math.max(...finiteValues))}` : 'Unavailable'
           return (
-            <div className="grid grid-cols-[minmax(120px,150px)_minmax(0,1fr)] items-start gap-3.5 max-[900px]:grid-cols-1 max-[900px]:gap-2" key={metric.key}>
+            <div className="grid grid-cols-[minmax(120px,150px)_minmax(0,1fr)] items-start gap-4 max-[900px]:grid-cols-1 max-[900px]:gap-2" key={metric.key}>
               <div className="min-w-0 pt-1">
                 <span className="block text-xs font-semibold text-muted">{metric.label}</span>
                 <span className="mt-1 block text-xs text-muted tabular-nums">{range}{metric.better === 'low' ? ' · lower is better' : ''}</span>
@@ -110,7 +110,7 @@ export function CompareProfileChart<E>({
                   const percent = profilePercent(value, values, metric.better)
                   const isBest = best.has(columns[index].id)
                   return (
-                    <div className={`grid min-w-0 grid-cols-[minmax(84px,0.8fr)_minmax(100px,2fr)_minmax(54px,auto)] items-center gap-2.5 text-muted max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-2.5 max-sm:gap-y-1.5${isBest ? ' text-text' : ''}`} key={columns[index].id}>
+                    <div className={`grid min-w-0 grid-cols-[minmax(84px,0.8fr)_minmax(100px,2fr)_minmax(54px,auto)] items-center gap-3 text-muted max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:gap-x-3 max-sm:gap-y-1.5${isBest ? ' text-text' : ''}`} key={columns[index].id}>
                       <span className="inline-flex min-w-0 items-center gap-2 overflow-hidden text-ellipsis whitespace-nowrap text-sm text-text" title={columns[index].name}>
                         <i className="size-2 shrink-0 rounded-full" style={{ background: color }} aria-hidden="true" />
                         {columns[index].name}
@@ -219,7 +219,7 @@ function RegionTrendChart({
           </span>
         ) : null}
       </div>
-      {fallbackNote ? <p className="px-4 pt-2.5 text-xs text-muted">{fallbackNote}</p> : null}
+      {fallbackNote ? <p className="px-4 pt-3 text-xs text-muted">{fallbackNote}</p> : null}
       {!regionHistory && regionHistoryState.status === 'loading' ? (
         <LoadingState presentation="chart" className="m-4" label="Loading region history" />
       ) : !regionHistory && historyState.status === 'idle' ? (
@@ -272,13 +272,13 @@ function RegionTrendEvents({ events }: { events: RegionTrendEvent[] }) {
   if (events.length === 0) return null
 
   return (
-    <div className="border-t border-line px-4 pt-3.5 pb-4 max-[900px]:px-3.5 max-[900px]:pt-3 max-[900px]:pb-3.5" aria-label="Largest derived region trend movement drivers">
-      <div className="mb-2.5 flex items-baseline justify-between gap-2.5 max-[900px]:grid max-[900px]:gap-1">
+    <div className="border-t border-line px-4 pt-4 pb-4 max-[900px]:px-4 max-[900px]:pt-3 max-[900px]:pb-4" aria-label="Largest derived region trend movement drivers">
+      <div className="mb-3 flex items-baseline justify-between gap-3 max-[900px]:grid max-[900px]:gap-1">
         <span className="text-xs font-semibold text-text">Biggest moves</span>
       </div>
       <div className="grid grid-cols-2 gap-2 max-[900px]:grid-cols-1">
         {events.map((event) => (
-          <article className="grid min-w-0 gap-2 rounded-md border border-line bg-raised p-2.5" key={event.id}>
+          <article className="grid min-w-0 gap-2 rounded-md border border-line bg-raised p-3" key={event.id}>
             <div className="flex min-w-0 items-center gap-2">
               <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-text">
                 <i className="size-2 shrink-0 rounded-full" style={{ background: event.regionColor }} aria-hidden="true" />

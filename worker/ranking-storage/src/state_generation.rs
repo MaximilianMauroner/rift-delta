@@ -296,9 +296,13 @@ fn read_member(bucket: &s3::Bucket, reference: &Reference) -> Result<Value> {
     } else {
         format!("{}/{}", bucket.prefix, reference.key)
     };
-    Ok(
-        json!({"key":key,"digest":reference.sha256,"compressedBytes":compressed_bytes,"compressedSha256":sha256(&remote.body)}),
-    )
+    let mut proof = json!({"key":key,"digest":reference.sha256,"compressedBytes":compressed_bytes,"compressedSha256":sha256(&remote.body)});
+    // Promotion re-checks a verified member with a HEAD, so the proof carries its ETag,
+    // as the Node verifier's does (scripts/incremental-state-storage.mjs).
+    if !remote.etag.is_empty() {
+        proof["etag"] = json!(remote.etag);
+    }
+    Ok(proof)
 }
 
 fn semantic_identity(compressed: &[u8], limit: u64) -> Result<(u64, String)> {

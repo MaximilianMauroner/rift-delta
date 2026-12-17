@@ -1,3 +1,4 @@
+import { Globe2 } from 'lucide-react'
 import { useCallback, useMemo } from 'react'
 import { loadInventory, loadWindow, selectWindow, windowKey, periodName, type ChampionSet } from '../../browser/champions/windows'
 import { loadChampionsIndex } from '../../browser/champions/championData'
@@ -36,7 +37,7 @@ export function useChampionPeriod() {
   const state = inventory.state.status === 'ready' ? index.state : inventory.state
   const retry = inventory.state.status === 'ready' ? index.retry : inventory.retry
   const controls = <>
-    {singleIndex ? <strong>{region}</strong> :
+    {singleIndex ? <span className="ch-filter-trigger" data-static title="Only this region is published"><Globe2 size={16} aria-hidden /><span>{region}</span></span> :
       <RegionFilter regions={regions} value={region ?? ''} onChange={next => setPeriod(active, next)} />}
     <PeriodFilter patches={patches} reasons={reasons} value={active} onChange={next => setPeriod(next, region)} />
   </>

@@ -38,6 +38,8 @@
     --color-other: var(--other);
 
     --text-*: initial;
+    --text-2xs: var(--type-2xs);
+    --text-caption: var(--type-caption);
     --text-xs: var(--type-xs);
     --text-sm: var(--type-sm);
     --text-base: var(--type-base);
@@ -45,6 +47,7 @@
     --text-xl: var(--type-xl);
     --text-2xl: var(--type-2xl);
     --text-3xl: var(--type-3xl);
+    --text-display: var(--type-display);
 
     --font-*: initial;
     --font-sans: var(--sans);
@@ -56,7 +59,12 @@
     --font-weight-extrabold: 800;
 
     --radius-*: initial;
+    --radius-xs: var(--r-xs);
+    --radius-sm: var(--r-sm);
     --radius-md: var(--radius);
+    --radius-lg: var(--r-lg);
+    --radius-xl: var(--r-xl);
+    --radius-pill: var(--r-pill);
 
     --shadow-*: initial;
     --shadow-overlay: var(--overlay-shadow);

@@ -60,3 +60,27 @@ test('official sponsor aliases leave affiliate identities separate', () => {
     assert.equal(canonicalTeamNameFor(name), name)
   }
 })
+
+test('a late official series keeps games played after UTC midnight and its knockout stage', () => {
+  const game = (id: string, date: string): MatchRecord => ({
+    ...matches[0]!, id, sourceGameId: id, sourceMatchId: undefined, date, datetimeUtc: undefined,
+    event: 'WLDs 2026', league: 'WLDs', phase: 'Regular season', bestOf: 1, bestOfBasis: undefined,
+    gameNumber: undefined, tier: 'worlds-main', teamA: 'Gen.G', teamB: 'Invictus Gaming', winner: 'Gen.G',
+  })
+  const games = [game('LOLTMNT02_487213', '2026-11-07'), game('LOLTMNT02_488209', '2026-11-07'), game('LOLTMNT02_487214', '2026-11-08')]
+  const semifinal = importLolEsportsScheduleSnapshot({ events: [{
+    startTime: '2026-11-07T22:00:00Z', state: 'completed', type: 'match', blockName: 'Semifinals',
+    league: { name: 'Worlds', slug: 'worlds' },
+    match: { id: '115660540726095127', teams: [
+      { name: 'Gen.G Esports', code: 'GEN', result: { outcome: 'win', gameWins: 3 } },
+      { name: 'Invictus Gaming', code: 'IG', result: { outcome: 'loss', gameWins: 0 } },
+    ], strategy: { type: 'bestOf', count: 5 } },
+  }] }).events
+  const merged = mergeCommunityMatchSources({ oracleMatches: games, leaguepediaMatches: [], lolEsportsReferences: semifinal })
+  assert.deepEqual(merged.map((match) => match.officialMatchId), Array(3).fill('115660540726095127'))
+  assert.ok(merged.every((match) => match.phase === 'Semifinals' && match.tier === 'worlds-playoffs'))
+  const [series, ...rest] = resolveCanonicalSeries(merged)
+  assert.equal(rest.length, 0)
+  assert.equal(series!.state, 'completed')
+  assert.equal(series!.format, 5)
+})

@@ -91,7 +91,7 @@ test('the Rankings board follows its address after load: typed and linked addres
 
     await page.goto(`${base}/pro/tournaments?scope=all`)
     await page.getByRole('heading', { name: 'Tournaments', exact: true }).waitFor()
-    await page.getByRole('alert').filter({ hasText: 'Tournament schedule unavailable:' }).waitFor()
+    await page.getByRole('alert').filter({ hasText: 'Tournament schedule unavailable.' }).waitFor()
     assert.equal(dataRequests.length, 0, 'Cold Tournaments must not request ranking data')
     await page.goto(`${base}${board('region=LEC')}`)
     await expectBoard(page, 10, 'Euro', 'first load')
@@ -102,7 +102,7 @@ test('the Rankings board follows its address after load: typed and linked addres
     // Returning to Rankings must not insert the manifest shell, even for one commit.
     await page.getByRole('navigation', { name: 'Primary', exact: true }).getByRole('link', { name: 'Tournaments', exact: true }).click()
     await page.getByRole('heading', { name: 'Tournaments', exact: true }).waitFor()
-    await page.getByRole('alert').filter({ hasText: 'Tournament schedule unavailable:' }).waitFor()
+    await page.getByRole('alert').filter({ hasText: 'Tournament schedule unavailable.' }).waitFor()
     const manifestRequestsBeforeReturn = dataRequests.filter((path) => path === '/data/ranking-summary.json').length
     const manifestShells = await page.evaluateHandle(() => {
       const insertions: string[] = []

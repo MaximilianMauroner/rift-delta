@@ -72,10 +72,10 @@ export function CompareDrawer<E>({
           ) : (
             <>
               {before}
-              <div className="px-5 py-4 max-sm:px-3.5">
+              <div className="px-5 py-4 max-sm:px-4">
                 <CompareTable entities={entities} columns={columns} rows={rows} onRemove={onRemove} />
               </div>
-              {after ? <div className="grid min-w-0 gap-4 px-5 pt-4 pb-6 max-sm:p-3.5">{after}</div> : null}
+              {after ? <div className="grid min-w-0 gap-4 px-5 pt-4 pb-6 max-sm:p-4">{after}</div> : null}
             </>
           )}
         </div>
@@ -100,9 +100,9 @@ export function RegionCompareDrawer({ regions, onChange, ...props }: CompareDraw
   }
   const sides = entities.length > 2 ? entities.map((_, index) => `Region ${index + 1}`) : ['Left region', 'Right region']
   return <CompareDrawer {...props} before={
-    <div className="grid grid-cols-2 gap-3 px-5 pt-4 max-sm:px-3.5 sm:flex">
+    <div className="grid grid-cols-2 gap-3 px-5 pt-4 max-sm:px-4 sm:flex">
       {sides.map((label, index) => (
-        <label key={label} className="grid min-w-0 gap-1 text-xs font-medium text-muted sm:flex-1">
+        <label key={label} className="grid min-w-0 gap-1 text-xs font-semibold text-muted sm:flex-1">
           {label}
           <Select
             value={entities[index]?.region ?? ''}

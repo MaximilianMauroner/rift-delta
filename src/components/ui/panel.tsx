@@ -49,7 +49,7 @@ export function PanelHeader({
   return (
     <div
       data-slot="panel-header"
-      className={cn('flex flex-wrap items-end gap-x-4 gap-y-2 pb-2.5', className)}
+      className={cn('flex flex-wrap items-end gap-x-4 gap-y-2 pb-3', className)}
     >
       <div className="mr-auto grid min-w-0 flex-[1_1_260px] gap-0.5">
         <h2 id={titleId} className="md-panel-title">{title}</h2>
@@ -64,14 +64,14 @@ export function PanelHeader({
 }
 
 export function PanelBody({ className, ...props }: React.ComponentProps<'div'>) {
-  return <div data-slot="panel-body" className={cn('min-w-0 px-4 py-3.5', className)} {...props} />
+  return <div data-slot="panel-body" className={cn('min-w-0 px-4 py-4', className)} {...props} />
 }
 
 export function PanelFooter({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="panel-footer"
-      className={cn('md-panel-foot min-w-0 pt-2.5', className)}
+      className={cn('md-panel-foot min-w-0 pt-3', className)}
       {...props}
     />
   )

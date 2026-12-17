@@ -100,6 +100,12 @@ if (pro) {
       if (name !== canonical && !Object.hasOwn(pro.history, canonical)) pro.history[canonical] = series
     }
   }
+  if (pro.gameHistory) {
+    for (const [name, games] of Object.entries(pro.gameHistory)) {
+      const canonical = canonicalTeamNameFor(name)
+      if (name !== canonical && !Object.hasOwn(pro.gameHistory, canonical)) pro.gameHistory[canonical] = games
+    }
+  }
 }
 const snapshot = createStaticRankingData({
   matches,

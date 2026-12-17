@@ -28,20 +28,20 @@ export function sectionOf(mode: Mode | 'login'): Section {
 }
 
 /** The skeleton each view shows while its data loads. */
-export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'board', players: 'board', profiles: 'board', scouting: 'board', methodology: 'board', scaling: 'scaling', champions: 'board', draft: 'board', review: 'board', profile: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
+export const PAGE_LAYOUTS: Record<Mode, PageLayout> = { rankings: 'ranking', players: 'board', profiles: 'board', scouting: 'board', methodology: 'board', scaling: 'scaling', champions: 'board', draft: 'board', review: 'board', profile: 'board', regions: 'regions', matches: 'ledger', tournaments: 'schedule' }
 
 export const MODE_TITLES: Record<Mode, { title: string }> = {
   methodology: {
     title: 'Model accuracy',
   },
   scaling: {
-    title: 'Game-state scaling',
+    title: 'Scaling',
   },
   profile: {
     title: 'My pool',
   },
   champions: {
-    title: 'Champion evidence',
+    title: 'Champion stats',
   },
   draft: {
     title: 'Draft adviser',
@@ -53,16 +53,16 @@ export const MODE_TITLES: Record<Mode, { title: string }> = {
     title: 'Style profiles',
   },
   scouting: {
-    title: 'Scouting report',
+    title: 'Scouting',
   },
   rankings: {
     title: 'Team rankings',
   },
   players: {
-    title: 'Player statistics',
+    title: 'Players',
   },
   regions: {
-    title: 'Region power',
+    title: 'Regions',
   },
   matches: {
     title: 'Matches',

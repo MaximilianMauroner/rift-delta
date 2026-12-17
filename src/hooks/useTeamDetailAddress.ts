@@ -1,11 +1,22 @@
 import { useEffect, useState } from 'react'
 import { addressWithParam, backToOpener, currentQuery, readMode, routeHref, writeAddress } from '../browser/navigation'
 import type { RankingSummaryStanding } from '../domains/rankings/types'
+import { canonicalTeamNameFor } from '../domains/rankings/evidence'
 
 type DetailState =
   | { kind: 'closed' }
   | { kind: 'open'; value: string }
   | { kind: 'missing'; value: string; scope: ReadonlyMap<string, RankingSummaryStanding> }
+
+/** Links from pages that only know a team's name (Tournaments, Regions,
+ *  player pages) pass the name. Finds the ranking key for that name. */
+function keyForName(scope: ReadonlyMap<string, RankingSummaryStanding>, value: string) {
+  const name = canonicalTeamNameFor(value).toLowerCase()
+  for (const [key, team] of scope) {
+    if (canonicalTeamNameFor(team.team).toLowerCase() === name || team.code?.toLowerCase() === name) return key
+  }
+  return undefined
+}
 
 function fromAddress(address: URLSearchParams): DetailState {
   const value = address.get('teamDetail')
@@ -21,13 +32,22 @@ export function useTeamDetailAddress(
   const [model, setModel] = useState(() => ({ address, detail: fromAddress(currentQuery()) }))
   let detail = model.address === address ? model.detail : fromAddress(address)
   if (detail.kind === 'open' && !scope.has(detail.value)) {
-    detail = { kind: 'missing', value: detail.value, scope }
+    const named = keyForName(scope, detail.value)
+    detail = named ? { kind: 'open', value: named } : { kind: 'missing', value: detail.value, scope }
   } else if (detail.kind === 'missing' && detail.scope !== scope) {
     detail = { kind: 'closed' }
   }
   if (model.address !== address || model.detail !== detail) {
     setModel({ address, detail })
   }
+
+  // Swap a name in the address for the team's key, so Back and sharing keep it.
+  const addressValue = address.get('teamDetail')
+  useEffect(() => {
+    if (detail.kind !== 'open' || addressValue === null || addressValue === detail.value) return
+    if (readMode() !== 'rankings' || currentQuery().get('teamDetail') !== addressValue) return
+    writeAddress(addressWithParam('teamDetail', detail.value), 'replace')
+  }, [addressValue, detail])
 
   useEffect(() => {
     if (detail.kind !== 'missing') return

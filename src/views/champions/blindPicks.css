@@ -1,66 +1,66 @@
 .ch-view, .blind-tools, .blind-tools > div, .ch-view > div, .blind-highlights button, .blind-line > span,
-.blind-drop { display: flex; align-items: center; gap: 10px; }
+.blind-drop { display: flex; align-items: center; gap: 12px; }
 .ch-view, .blind-tools { flex-wrap: wrap; }
-.ch-view { padding: 14px var(--page-x) 0; gap: 18px; }
-.ch-view h1, .blind-tools h2 { font-size: 20px; letter-spacing: -.03em; font-weight: 650; }
-.ch-view > div, .blind-tools > div { background: var(--rail); padding: 4px; border-radius: 14px; gap: 3px; }
-.ch-body.blind-board { container: blind / inline-size; font-variant-numeric: tabular-nums; gap: 5px; }
+.ch-view { padding: 16px var(--page-x) 0; gap: 20px; }
+.ch-view h1, .blind-tools h2 { font-size: var(--type-lg); letter-spacing: -.03em; font-weight: 700; }
+.ch-view > div, .blind-tools > div { background: var(--rail); padding: 4px; border-radius: var(--r-lg); gap: 4px; }
+.ch-body.blind-board { container: blind / inline-size; font-variant-numeric: tabular-nums; gap: 6px; }
 .blind-highlights { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .blind-highlights button {
   --tone: var(--curve);
   text-align: left;
   background: linear-gradient(110deg, color-mix(in srgb, var(--tone) 14%, var(--raised)), var(--raised) 86%);
   border: 1px solid color-mix(in srgb, var(--tone) 24%, transparent);
-  padding: clamp(14px, 1.65cqw, 26px);
-  border-radius: 18px;
+  padding: clamp(16px, 1.65cqw, 28px);
+  border-radius: var(--r-xl);
   gap: 16px;
 }
 .blind-highlights button:hover { border-color: var(--tone); }
-.blind-highlights .ch-avatar { width: clamp(64px, 7cqw, 96px); height: auto; aspect-ratio: 1; border-radius: 16px; }
+.blind-highlights .ch-avatar { width: clamp(4rem, 7cqw, 6rem); height: auto; aspect-ratio: 1; border-radius: var(--r-lg); }
 .blind-highlights :is(b, small), .blind-line small { display: block; }
-.blind-highlights small { font-size: 13px; font-weight: 560; }
-.blind-highlights button > span:nth-child(2) { font-size: 13px; color: var(--muted); }
+.blind-highlights small { font-size: var(--type-xs); font-weight: 600; }
+.blind-highlights button > span:nth-child(2) { font-size: var(--type-xs); color: var(--muted); }
 .blind-highlights button > span small { color: var(--tone); }
-.blind-highlights b { font-size: clamp(20px, 2cqw, 32px); line-height: 1.45; color: var(--text); letter-spacing: -.04em; }
-.blind-highlights strong { margin-left: auto; text-align: right; color: var(--tone); font-size: clamp(26px, 2.4cqw, 40px); line-height: 1.3; }
-.blind-highlights strong small, .blind-line small, .blind-tools small, .blind-note { color: var(--muted); font-weight: 450; }
-.blind-note { font-size: 13px; margin-block: 9px 16px; max-width: 120ch; }
+.blind-highlights b { font-size: clamp(1.25rem, 2cqw, 2rem); line-height: 1.45; color: var(--text); letter-spacing: -.04em; }
+.blind-highlights strong { margin-left: auto; text-align: right; color: var(--tone); font-size: clamp(1.625rem, 2.4cqw, 2.5rem); line-height: 1.3; }
+.blind-highlights strong small, .blind-line small, .blind-tools small, .blind-note { color: var(--muted); font-weight: 400; }
+.blind-note { font-size: var(--type-xs); margin-block: 8px 16px; max-width: 120ch; }
 .blind-tools { margin-bottom: 8px; }
 .blind-tools h2 { margin-right: auto; }
-.blind-tools input { width: 220px; max-width: 100%; }
+.blind-tools input { width: 13.75rem; max-width: 100%; }
 .blind-line {
-  display: grid; grid-template-columns: 35px minmax(155px, 1.25fr) 108px minmax(148px,1fr) 68px minmax(156px,1fr);
-  gap: 16px; align-items: center; padding: 9px 16px; text-align: left; font-size: 14px;
+  display: grid; grid-template-columns: 2.1875rem minmax(9.6875rem, 1.25fr) 6.75rem minmax(9.25rem,1fr) 4.25rem minmax(9.75rem,1fr);
+  gap: 16px; align-items: center; padding: 8px 16px; text-align: left; font-size: var(--type-sm);
 }
-button.blind-line { border-radius: 13px; background: var(--raised); }
+button.blind-line { border-radius: var(--r-lg); background: var(--raised); }
 button.blind-line:hover { background: var(--active); }
-.blind-line strong { color: var(--curve); font-size: 18px; }
+.blind-line strong { color: var(--curve); font-size: var(--type-lg); }
 .blind-line > span:first-child, .blind-labels, .blind-drop { color: var(--muted); }
-.blind-labels { font-size: 12px; padding-block: 2px; }
-.blind-drop > i { flex: 1; max-width: 148px; height: 6px; border-radius: 5px; background: var(--rail); }
+.blind-labels { font-size: var(--type-caption); padding-block: 2px; }
+.blind-drop > i { flex: 1; max-width: 9.25rem; height: 6px; border-radius: var(--r-sm); background: var(--rail); }
 .blind-drop i i { display: block; height: 100%; border-radius: inherit; background: var(--second); }
 .blind-line > span:last-child small { display: none; }
-@container blind (max-width: 915px) {
+@container blind (max-width: 57.1875rem) {
   .blind-highlights button { flex-wrap: wrap; gap: 8px; }
   .blind-highlights strong { width: 100%; text-align: left; }
-  .blind-line { grid-template-columns: 24px minmax(116px,1fr) 96px 90px minmax(145px,1fr); gap: 8px; padding-inline: 8px; }
+  .blind-line { grid-template-columns: 1.5rem minmax(7.25rem,1fr) 6rem 5.625rem minmax(9.0625rem,1fr); gap: 8px; padding-inline: 8px; }
   .blind-line > :nth-child(5), .blind-drop i { display: none; }
 }
-@container blind (max-width: 580px) {
-  .blind-highlights { grid-template-columns: 1fr; gap: 7px; }
-  .blind-highlights button { flex-wrap: nowrap; padding: 10px; gap: 9px; border-radius: 14px; }
-  .blind-highlights strong { width: 85px; text-align: right; font-size: 22px; }
-  .blind-highlights strong small { font-size: 11px; }
-  .blind-highlights .ch-avatar { width: 48px; border-radius: 10px; }
-  .blind-highlights button > span:nth-child(2), .blind-highlights small { font-size: 11px; }
-  .blind-highlights b { font-size: 17px; }
+@container blind (max-width: 36.25rem) {
+  .blind-highlights { grid-template-columns: 1fr; gap: 8px; }
+  .blind-highlights button { flex-wrap: nowrap; padding: 12px; gap: 8px; border-radius: var(--r-lg); }
+  .blind-highlights strong { width: 5.3125rem; text-align: right; font-size: var(--type-xl); }
+  .blind-highlights strong small { font-size: var(--type-2xs); }
+  .blind-highlights .ch-avatar { width: 3rem; border-radius: var(--r-md); }
+  .blind-highlights button > span:nth-child(2), .blind-highlights small { font-size: var(--type-2xs); }
+  .blind-highlights b { font-size: var(--type-base); }
   .blind-tools { gap: 6px; }
-  .blind-tools h2 { width: 100%; font-size: 17px; }
-  .blind-tools input { flex: 1; min-width: 110px; }
-  .blind-tools button { font-size: 12px; padding-inline: 7px; }
-  .blind-line { grid-template-columns: 18px 1fr 86px; gap: 4px 8px; font-size: 13px; }
-  .blind-line > :nth-child(4) { grid-row: 2; grid-column: 3; font-size: 12px; }
-  .blind-line > span:last-child { grid-row: 2; grid-column: 2; font-size: 12px; color: var(--muted); gap: 4px; }
+  .blind-tools h2 { width: 100%; font-size: var(--type-base); }
+  .blind-tools input { flex: 1; min-width: 6.875rem; }
+  .blind-tools button { font-size: var(--type-caption); padding-inline: 8px; }
+  .blind-line { grid-template-columns: 1.125rem 1fr 5.375rem; gap: 4px 8px; font-size: var(--type-xs); }
+  .blind-line > :nth-child(4) { grid-row: 2; grid-column: 3; font-size: var(--type-caption); }
+  .blind-line > span:last-child { grid-row: 2; grid-column: 2; font-size: var(--type-caption); color: var(--muted); gap: 4px; }
   .blind-line > span:last-child .ch-avatar { display: none; }
   .blind-line > span:last-child::before { content: 'vs'; }
   .blind-labels > :nth-child(n+4) { display: none; }

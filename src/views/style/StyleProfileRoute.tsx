@@ -12,7 +12,7 @@ import {
   buildStyleCohorts, MIN_GAMES, STYLE_SCOPES, playerKey, styleMeasures, stylePeers, stylePopulation,
   type StyleEntity, type StyleProfileArtifact,
 } from '../../domains/style/profile'
-import { AppNavigation, LegalFooter, ModeHeader, SkipLink } from '../AppShell'
+import { AppNavigation, LegalFooter, ModeHeader, PlayerViews, SkipLink } from '../AppShell'
 import { StyleAxisInspector } from './StyleAxisInspector'
 import { StyleMeasuresTable } from './StyleMeasuresTable'
 import { StyleDiscovery } from './StyleDiscovery'
@@ -165,11 +165,11 @@ export function StyleProfileRoute() {
     <SkipLink />
     <AppNavigation mode="profiles" scope={scope} searchRef={comparing ? undefined : searchRef} />
     <main id="main-content" tabIndex={-1} className="app-main min-w-0 pb-6 max-sm:pb-[calc(var(--tabbar-h)+24px)]">
-      <ModeHeader mode="profiles" />
+      <ModeHeader mode="profiles"><PlayerViews mode="profiles" scope={scope} /></ModeHeader>
       <RouteErrorBoundary>
         {state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading style profiles" />
-          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-6"><Panel><DataState icon={null} title="Style profiles are not published">Style profiles are not available yet. Use Rankings to view the available data.</DataState></Panel></section>
-          : state.status === 'error' ? <section className="px-[var(--page-x)] pt-6"><Panel><DataState icon={null} title="Style profiles could not be loaded"
+          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles are not published">Style profiles are not available yet. Use Rankings to view the available data.</DataState></Panel></section>
+          : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles could not be loaded"
             action={<Button onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
             : comparing
               ? <Profiles artifact={state.data} query={query} />

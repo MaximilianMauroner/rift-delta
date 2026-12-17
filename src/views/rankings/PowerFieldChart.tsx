@@ -39,7 +39,7 @@ export function PowerField({
     if (!plot) return
     const measure = () => {
       if (!plot.clientWidth) return
-      setPhone(window.matchMedia('(max-width: 639px)').matches)
+      setPhone(window.matchMedia('(max-width: 39.9375em)').matches)
       const style = getComputedStyle(plot)
       setWidth(plot.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight))
     }

@@ -47,7 +47,7 @@ export function Pager({
       aria-label={label}
     >
       {showSize ? (
-        <label className="inline-flex items-center gap-2 [&_[data-slot=select]]:h-[var(--pager-h)] [&_[data-slot=select]]:min-w-[74px] [&_[data-slot=select]]:pl-2.5 [&_[data-slot=select]]:text-xs">
+        <label className="inline-flex items-center gap-2 [&_[data-slot=select]]:h-[var(--pager-h)] [&_[data-slot=select]]:min-w-[74px] [&_[data-slot=select]]:pl-3 [&_[data-slot=select]]:text-xs">
           <span className="whitespace-nowrap font-semibold text-text">Rows</span>
           <Select value={String(pageSize)} onChange={(event) => onPageSize?.(Number(event.target.value))} aria-label="Rows per page">
             {pageSizes?.map((option) => (

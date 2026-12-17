@@ -19,6 +19,7 @@ import { ProfileInsights } from './ProfileInsights'
 import { GAME_COUNTS, poolKey, readChampionPool, readDraft, remember, type PoolDraft } from './storage'
 import '../champions/champions.css'
 import './pool.css'
+import { plainError } from '../../shared/errors'
 
 function age(timestamp: string) {
   const minutes = Math.floor((Date.now() - Date.parse(timestamp)) / 60000)
@@ -238,7 +239,7 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
 function LookupStatus({ state }: { state: LookupState }) {
   if (state.status === 'idle') return null
   if (state.status === 'error') {
-    return <p className="pool-callout" data-tone="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />{state.message}</p>
+    return <p className="pool-callout" data-tone="warning" role="alert"><AlertTriangle size={15} aria-hidden="true" />{plainError(state.message)}</p>
   }
   if (state.status === 'running') {
     const progress = state.progress

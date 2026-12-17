@@ -6,6 +6,7 @@ import { regionRatingHistory } from '../../domains/rankings/read'
 import type { PublicTeamStanding } from '../../domains/rankings/types'
 import { formatChartTimestamp } from '../../shared/chartTime'
 import { formatRating } from '../../shared/display'
+import { plainError } from '../../shared/errors'
 
 type RegionPowerHistoryLine = { region: string; color: string }
 
@@ -32,7 +33,7 @@ export function RegionPowerHistory({
   }, [from, history, lines])
   const codes = useMemo(() => new Map(standings.flatMap((team) => team.code ? [[team.team, team.code] as const] : [])), [standings])
 
-  if (state.status === 'missing' || state.status === 'error') return <p className="px-4 py-3 text-sm text-muted">{state.message}</p>
+  if (state.status === 'missing' || state.status === 'error') return <p className="px-4 py-3 text-sm text-muted">{plainError(state.message)}</p>
   if (!history) return <LoadingState presentation="chart" className="m-4" label="Loading region power history" />
 
   const shown = new Set(series.map((entry) => entry.id))

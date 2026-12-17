@@ -772,10 +772,16 @@ function sendJson(response, statusCode, value) {
   response.end(`${JSON.stringify(value)}\n`)
 }
 
+// Self-contained so it renders even when the app bundle is what is missing.
+const NOT_FOUND_HTML = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Page not found · Rift Delta</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#060B18;color:#F4F7FD;font:400 1rem/1.5 system-ui,"Segoe UI",sans-serif}main{max-width:32rem;padding:24px}h1{margin:0 0 8px;font-size:1.75rem;line-height:1.15;letter-spacing:-.02em}p{margin:0 0 24px;color:#A8B5D4}nav{display:flex;flex-wrap:wrap;gap:8px}a{display:inline-flex;align-items:center;min-height:2.75rem;padding:0 16px;border:1px solid #27376A;border-radius:10px;color:#F4F7FD;font-weight:600;text-decoration:none}a:first-child{background:#F4F7FD;border-color:#F4F7FD;color:#060B18}a:focus-visible{outline:2px solid #8dbeff;outline-offset:2px}</style></head>
+<body><main><h1>Page not found</h1><p>This address does not match a page. It may be mistyped, or the page may have moved.</p><nav aria-label="Go to"><a href="/pro/rankings">Team rankings</a><a href="/coach/champions">Champion stats</a></nav></main></body></html>
+`
+
 function sendNotFound(response, { headOnly, requestHeaders }) {
   const acceptsHtml = acceptsContentType(requestHeaders?.accept, 'text/html')
   const body = acceptsHtml
-    ? '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><title>Not found</title></head><body><h1>Not found</h1></body></html>\n'
+    ? NOT_FOUND_HTML
     : '{"ok":false,"error":"Not found"}\n'
   response.statusCode = 404
   response.setHeader('Content-Type', acceptsHtml ? 'text/html; charset=utf-8' : 'application/json; charset=utf-8')

@@ -69,7 +69,7 @@ export default function TournamentCheckpoints({ scope, compareScope }: { scope: 
 function PeriodPicker({ label, periods, value, onChange }: {
   label: string; periods: Period[]; value: Period; onChange: (next: Period) => void
 }) {
-  return <label className="grid min-w-0 gap-1 text-sm font-medium text-muted">
+  return <label className="grid min-w-0 gap-1 text-sm font-semibold text-muted">
     {label}
     <Select className="h-11 w-full min-w-0 max-w-none border-line font-semibold"
       value={value.scope} onChange={event => onChange(periods[event.target.selectedIndex])}>
@@ -140,7 +140,7 @@ function RoleLeaders({ from, to, before, after }: { from: Period; to: Period; be
         <th className="w-20">Role</th><th>{from.label}</th><th>{to.label}</th>
       </tr></thead>
       <tbody>{ROLES.map(role => <tr key={role} className="border-b border-line">
-        <th scope="row" className="font-medium">{role}</th>
+        <th scope="row" className="font-semibold">{role}</th>
         <Leader player={previous.get(role)} period={from} />
         <Leader player={current.get(role)} period={to} />
       </tr>)}</tbody>

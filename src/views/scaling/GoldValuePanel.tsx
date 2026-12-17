@@ -45,7 +45,7 @@ export function GoldValuePanel({ gold: base, strata, minute = 30, onMinute = () 
                   const label = value === undefined ? '—' : points(value)
                   return <button type="button" key={t} disabled={value === undefined} aria-pressed={t === selected} onClick={() => onMinute(t)}
                     aria-label={`${ROLE_LABELS[role]}, ${t} minutes, ${label}`}
-                    style={{ backgroundColor: `color-mix(in srgb, ${(value ?? 0) < 0 ? 'var(--down)' : '#488df6'} ${Math.abs(value ?? 0) / limit * 58}%, var(--raised))` }}>
+                    style={{ backgroundColor: `color-mix(in srgb, ${(value ?? 0) < 0 ? 'var(--down)' : 'var(--up)'} ${Math.abs(value ?? 0) / limit * 58}%, var(--raised))` }}>
                     {label.replace(' pp', '')}
                   </button>
                 })}
@@ -115,8 +115,8 @@ function GoldEvidence({ gold }: { gold: GoldValue }) {
                   <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                     <ComposedChart data={data} margin={{ top: 6, right: 8, bottom: 2, left: 0 }}>
                       <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} vertical={false} />
-                      <XAxis dataKey="minute" type="number" domain={[2, 40]} ticks={[10, 20, 30, 40]} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 11 }} />
-                      <YAxis domain={domain} ticks={ticks} tickFormatter={(value: number) => points(value, 0).replace(' pp', '')} tickLine={false} width={34} tick={{ fill: 'var(--muted)', fontSize: 11 }} />
+                      <XAxis dataKey="minute" type="number" domain={[2, 40]} ticks={[10, 20, 30, 40]} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: '0.6875rem' }} />
+                      <YAxis domain={domain} ticks={ticks} tickFormatter={(value: number) => points(value, 0).replace(' pp', '')} tickLine={false} width={34} tick={{ fill: 'var(--muted)', fontSize: '0.6875rem' }} />
                       <ReferenceLine y={0} stroke="var(--muted)" strokeOpacity={0.7} />
                       <Tooltip cursor={{ stroke: 'var(--muted)', strokeOpacity: 0.5 }} content={({ payload }) => {
                         const point = payload?.[0]?.payload as (typeof data)[number] | undefined

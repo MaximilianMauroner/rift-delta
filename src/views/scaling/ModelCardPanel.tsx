@@ -90,7 +90,7 @@ export function ModelCardPanel({ modelCard }: { modelCard: GameStateModelCard })
                   const metrics = card.candidates[family]!.test.overall
                   return (
                     <TableRow key={family} aria-current={family === card.selected ? 'true' : undefined}>
-                      <TableHead scope="row" className="font-medium text-text">
+                      <TableHead scope="row" className="font-semibold text-text">
                         <span className="inline-flex items-center gap-2">
                           {modelLabel(family)}
                           {family === card.selected ? <Badge variant="rank">Selected</Badge> : null}
@@ -174,8 +174,8 @@ function ReliabilityChart({ selected, baseline, selectedLabel }: { selected: Mod
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <ComposedChart margin={{ top: 8, right: 12, bottom: 24, left: 0 }}>
           <CartesianGrid stroke="var(--line)" strokeOpacity={0.6} />
-          <XAxis type="number" dataKey="meanPredicted" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: 12 }} label={{ value: 'Predicted win probability', position: 'insideBottom', offset: -14, fontSize: 12, fill: 'var(--muted)' }} />
-          <YAxis type="number" dataKey="observed" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={44} tick={{ fill: 'var(--muted)', fontSize: 12 }} />
+          <XAxis type="number" dataKey="meanPredicted" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} label={{ value: 'Predicted win probability', position: 'insideBottom', offset: -14, fontSize: '0.75rem', fill: 'var(--muted)' }} />
+          <YAxis type="number" dataKey="observed" domain={[0, 1]} ticks={[0, 0.25, 0.5, 0.75, 1]} tickFormatter={(value: number) => percent(value, 0)} tickLine={false} width={44} tick={{ fill: 'var(--muted)', fontSize: '0.75rem' }} />
           <ReferenceLine segment={[{ x: 0, y: 0 }, { x: 1, y: 1 }]} stroke="var(--muted)" strokeOpacity={0.6} ifOverflow="hidden" />
           <Tooltip cursor={false} content={({ payload }) => {
             const bin = payload?.[0]?.payload as ReliabilityBin | undefined

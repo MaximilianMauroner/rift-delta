@@ -227,7 +227,7 @@ export function TeamDossier({
       </nav>
 
       <article className="team-dossier__card">
-        <header className="flex items-start gap-3.5 px-4 pt-4 pb-3.5">
+        <header className="flex items-start gap-4 px-4 pt-4 pb-4">
           <TeamMark team={team.team} code={team.code} className="size-12 border-0 bg-transparent max-sm:size-10" />
           <div className="mr-auto grid min-w-0 gap-1.5">
             <h2 ref={headingRef} tabIndex={-1} data-first-answer="team-detail" className="text-xl leading-tight font-semibold text-text outline-none">{team.team}</h2>
@@ -305,6 +305,7 @@ export function TeamDossier({
             standings={standings}
             historyState={historyState}
             seriesOnly={Boolean(tournament)}
+            currentRating={tournament ? undefined : score}
           />
           <a className="w-fit text-sm font-semibold text-focus underline-offset-2 hover:underline" href={matchesHref}>All {team.team} series in Matches</a>
         </section>

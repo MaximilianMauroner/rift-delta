@@ -29,7 +29,7 @@ import {
 import { cn } from '../../shared/utils'
 import { useCompareAddress } from '../../hooks/useCompareAddress'
 import { useHistoryDetail } from '../../hooks/useHistoryDetail'
-import { AppNavigation, ErrorScreen, LeagueFilter, ManifestRouteShell, ModeHeader, ScopedSnapshotState, SkipLink, TeamSearch } from '../AppShell'
+import { AppNavigation, ErrorScreen, LeagueFilter, ManifestRouteShell, ModeHeader, PlayerViews, ScopedSnapshotState, SkipLink, TeamSearch } from '../AppShell'
 import { MODE_TITLES, PAGE_LAYOUTS, type Mode } from '../shellConfig'
 import {
   REGION_COMPARE_ROWS,
@@ -46,6 +46,7 @@ import { ScopeBar } from './ScopeBar'
 import { checkpointName, nextCheckpoint } from '../../browser/rankings/checkpointLabels'
 import { TeamsView } from './TeamsView'
 import type { PlayerLoadState } from './types'
+import { useEscape } from '../../browser/useEscape'
 
 type MovementBaseline = {
   label: string
@@ -149,6 +150,8 @@ export function RankingRoute() {
   }
 
   const [scopeOpen, setScopeOpen] = useState(false)
+  const closeScope = useCallback(() => setScopeOpen(false), [])
+  useEscape(scopeOpen, closeScope, '[aria-controls="compact-scope"]')
   const searchRef = useRef<HTMLInputElement | null>(null)
   const boardScrollRef = useRef(0)
   function searchTeams(value: string) {
@@ -466,15 +469,14 @@ export function RankingRoute() {
         tabIndex={-1}
         ref={mainRef}
       >
-        {mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : null}
+        {!comparePage && mode !== 'rankings' ? <ModeHeader mode={mode}>{mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={effectiveScope} /> : null}</ModeHeader> : null}
         {!comparePage && mode !== 'rankings' && (mode === 'matches' || mode === 'players' || mode === 'regions' ? <>
           <button type="button" className="mx-[var(--page-x)] my-1 flex min-h-9 items-center gap-2 text-sm text-muted lg:hidden"
             aria-expanded={scopeOpen} aria-controls="compact-scope" onClick={() => setScopeOpen(!scopeOpen)}>
             {checkpoint ? checkpointName(checkpoint) : activeSeason ?? 'All seasons'} · Filters <span aria-hidden="true">{scopeOpen ? '−' : '+'}</span>
           </button>
           <div id="compact-scope" className={scopeOpen ? '' : 'hidden lg:block'}>{scopeBar}</div>
-          <div className={mode === 'regions' ? 'max-lg:sr-only' : 'sr-only'}><ModeHeader mode={mode} /></div>
-        </> : <>{scopeBar}<ModeHeader mode={mode} /></>)}
+        </> : scopeBar)}
         {mode === 'rankings' && snapshotState.status !== 'ready' && <ModeHeader mode={mode} />}
         {hasCompareTray ? (
           <div ref={reserveTrayHeight} className={cn('compare-tray fixed inset-x-0 bottom-0 z-40 border-t border-line bg-[color-mix(in_srgb,var(--surface)_94%,var(--ground))] px-[var(--page-x)] py-2 max-sm:bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] max-sm:px-3', compareEntities.length === 0 && 'max-sm:hidden')}>
@@ -506,8 +508,8 @@ export function RankingRoute() {
         ) : null}
 
         {seeded ? (
-          <div className="flex min-w-0 flex-col px-[var(--page-x)] pt-6 pb-0">
-            <Alert variant="warning" className="flex items-center gap-2.5" role="status">
+          <div className="flex min-w-0 flex-col px-[var(--page-x)] pt-[var(--page-top)] pb-0">
+            <Alert variant="warning" className="flex items-center gap-3" role="status">
               <AlertTriangle size={17} aria-hidden="true" />
               Seeded sample data is loaded. These are not official LoL Esports rankings.
             </Alert>
