@@ -20,6 +20,7 @@ import {
 import { championById, championName, flexFor, roleNames } from '../../domains/coach/catalog'
 import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
+import { plainError } from '../../shared/errors'
 import { activeHistory, readDraft, remember, type PoolDraft } from '../pool/storage'
 import { usePoolLookup, type LookupState } from '../pool/usePoolLookup'
 import { CoachPage } from './CoachPage'
@@ -86,6 +87,7 @@ export function DraftRoute() {
     const nextProfile = profilePool(loaded)
     const nextRole = nextProfile.primaryRole ?? board.role
     const nextPool = nextProfile.rolePool(nextRole)
+    setUndo(undefined)
     setBoard(current => ({
       ...current,
       role: nextRole,
@@ -96,6 +98,7 @@ export function DraftRoute() {
   }
   function handleForget() {
     forget()
+    setUndo(undefined)
     setBoard(current => ({
       ...current,
       pool: [],
@@ -292,7 +295,7 @@ function AccountBar({
     {(error || state.status === 'error') && (
       <p className="draft-account-error text-xs" role="alert">
         <TriangleAlert size={14} aria-hidden="true" />
-        <span>{error ?? (state.status === 'error' ? state.message : '')}</span>
+        <span>{error ?? (state.status === 'error' ? plainError(state.message) : '')}</span>
       </p>
     )}
   </Panel>
