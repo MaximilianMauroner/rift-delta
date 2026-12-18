@@ -157,6 +157,8 @@ def test_runes_and_support():
     assert matchup_prior(cells, *key) == before
     assert before[0] == pytest.approx(0.03)
     assert tier(0.00001, 0.05, 500, 0.5, 0.9, 0.03) == "Descriptive"
+    assert tier(0.003, 0.012, 200, 0.3, 0.6, 0.05) == "Toss-up"
+    assert tier(-0.004, 0.010, 60, 0.2, 0.4, 0.12) == "Toss-up"
     assert tier(0.05, 0.01, 200, 0.5, 0.7, 0.08) == "Strong"
     assert tier(0.05, 0.01, 50, 0.5, 0.7, 0.14) == "Lean"
     assert tier(0.05, 0.01, 0, 0, 0, 0, 100) == "Transferred"

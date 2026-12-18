@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import torch
 from torch import nn
@@ -21,50 +23,120 @@ from rift_ml.lake.ddragon import (
 MATCH_COLUMNS = ["match_id", "end_ms", "patch", "champions", "roles", "runes", "shards", "spells"]
 DAMAGE = [f"{kind}_damage_to_champions" for kind in ("physical", "magic", "true")]
 CHOICES = ("items", "runes", "shards", "spells")
+_CURVE_MINUTES = (5, 10, 15, 20, 25, 30)
+
+
+def _flatten_fixed(col, shape):
+    arr = col.combine_chunks() if isinstance(col, pa.ChunkedArray) else col
+    for _ in shape[1:]:
+        arr = arr.flatten()
+    return arr.to_numpy(zero_copy_only=False).reshape(shape)
 
 
 def examples(lake, match_ids=None):
-    matches = pq.read_table(lake / "matches.parquet", columns=MATCH_COLUMNS).to_pylist()
-    matches = {m["match_id"]: m for m in matches if match_ids is None or m["match_id"] in match_ids}
+    """Columnar NumPy extraction of outcome-free champion/item/behavior examples from frames.parquet."""
+    matches_list = pq.read_table(lake / "matches.parquet", columns=MATCH_COLUMNS).to_pylist()
+    matches = {m["match_id"]: m for m in matches_list if match_ids is None or m["match_id"] in match_ids}
+    if not matches:
+        return
+    ids = list(matches)
+    match_rows = [matches[i] for i in ids]
+    id_set = pa.array(ids, pa.string())
 
-    def emit(mid, timeline):
-        m = matches[mid]
-        timeline.sort(key=lambda f: f["minute"])
-        last = timeline[-1]
-        for s, c in enumerate(m["champions"]):
-            damage = np.array([last[k][s] for k in DAMAGE], float)
-            team = s // 5 * 5
-            share = last["total_gold"][s] / max(1, sum(last["total_gold"][team : team + 5]))
-            curve = [
-                next((f["cs"][s] / (10 * t) for f in timeline if f["minute"] == t), np.nan)
-                for t in (5, 10, 15, 20, 25, 30)
-            ]
-            items = sorted({i for f in timeline for i in f["items"][s] if i})
+    def emit(m_idx, blocks):
+        m = match_rows[m_idx]
+        if len(blocks) == 1:
+            mins, items, gold, cs, dmg = blocks[0]
+        else:
+            mins = np.concatenate([b[0] for b in blocks])
+            items = np.concatenate([b[1] for b in blocks])
+            gold = np.concatenate([b[2] for b in blocks])
+            cs = np.concatenate([b[3] for b in blocks])
+            dmg = np.concatenate([b[4] for b in blocks])
+        if len(mins) > 1 and (mins[1:] < mins[:-1]).any():
+            order = np.argsort(mins, kind="mergesort")
+            mins = mins[order]
+            items = items[order]
+            gold = gold[order]
+            cs = cs[order]
+            dmg = dmg[order]
+        last_gold = gold[-1].astype(np.float64)
+        team_gold = (
+            max(1.0, float(last_gold[:5].sum())),
+            max(1.0, float(last_gold[5:].sum())),
+        )
+        last_dmg = dmg[-1].astype(np.float64)  # (3, 10)
+        dmg_sums = np.maximum(1.0, last_dmg.sum(axis=0))
+        curve = np.full((len(_CURVE_MINUTES), 10), np.nan, dtype=np.float64)
+        for ci, t in enumerate(_CURVE_MINUTES):
+            hits = np.flatnonzero(mins == t)
+            if len(hits):
+                curve[ci] = cs[int(hits[0])] / (10.0 * t)
+        champs = m["champions"]
+        roles = m["roles"]
+        patch = m["patch"]
+        end_ms = m["end_ms"]
+        runes = m["runes"]
+        shards = m["shards"]
+        spells = m["spells"]
+        for s in range(10):
+            col = items[:, s].ravel()
+            nz = col[col != 0]
+            seen_items = sorted(set(nz.tolist())) if len(nz) else []
             yield dict(
-                champion=c,
-                patch=m["patch"],
-                end_ms=m["end_ms"],
-                role=m["roles"][s],
-                items=items,
-                profile=[*(damage / max(1, damage.sum())), share, *curve],
-                **{k: m[k][s] for k in CHOICES[1:]},
+                champion=champs[s],
+                patch=patch,
+                end_ms=end_ms,
+                role=roles[s],
+                items=seen_items,
+                profile=[
+                    float(last_dmg[0, s] / dmg_sums[s]),
+                    float(last_dmg[1, s] / dmg_sums[s]),
+                    float(last_dmg[2, s] / dmg_sums[s]),
+                    float(last_gold[s] / team_gold[s // 5]),
+                    *curve[:, s].tolist(),
+                ],
+                runes=runes[s],
+                shards=shards[s],
+                spells=spells[s],
             )
 
-    current_id = None
-    timeline = []
     columns = ["match_id", "minute", "items", "total_gold", "cs", *DAMAGE]
-    for batch in pq.ParquetFile(lake / "frames.parquet").iter_batches(columns=columns, batch_size=8192):
-        for f in batch.to_pylist():
-            mid = f["match_id"]
-            if mid not in matches:
+    pf = pq.ParquetFile(lake / "frames.parquet")
+    open_m = None
+    open_blocks = []
+    for rg in range(pf.metadata.num_row_groups):
+        table = pf.read_row_group(rg, columns=columns)
+        mids = table["match_id"].combine_chunks() if isinstance(table["match_id"], pa.ChunkedArray) else table["match_id"]
+        idx_arr = pc.index_in(mids, value_set=id_set)
+        if idx_arr.null_count == table.num_rows:
+            continue
+        if idx_arr.null_count:
+            keep = pc.is_valid(idx_arr)
+            table = table.filter(keep)
+            idx_arr = pc.filter(idx_arr, keep)
+        n = table.num_rows
+        m_idx = idx_arr.to_numpy(zero_copy_only=False).astype(np.int64)
+        mins = table["minute"].to_numpy(zero_copy_only=False).astype(np.int64)
+        items = _flatten_fixed(table["items"], (n, 10, 6))
+        gold = _flatten_fixed(table["total_gold"], (n, 10))
+        cs = _flatten_fixed(table["cs"], (n, 10))
+        dmg = np.stack([_flatten_fixed(table[k], (n, 10)) for k in DAMAGE], axis=1)  # (n, 3, 10)
+        cuts = np.flatnonzero(m_idx[1:] != m_idx[:-1]) + 1
+        starts = np.concatenate(([0], cuts))
+        ends = np.concatenate((cuts, [n]))
+        for s, e in zip(starts, ends):
+            cur = int(m_idx[s])
+            blk = (mins[s:e], items[s:e], gold[s:e], cs[s:e], dmg[s:e])
+            if open_m is not None and open_m == cur:
+                open_blocks.append(blk)
                 continue
-            if current_id is not None and mid != current_id:
-                yield from emit(current_id, timeline)
-                timeline.clear()
-            current_id = mid
-            timeline.append(f)
-    if current_id is not None and timeline:
-        yield from emit(current_id, timeline)
+            if open_m is not None:
+                yield from emit(open_m, open_blocks)
+            open_m = cur
+            open_blocks = [blk]
+    if open_m is not None and open_blocks:
+        yield from emit(open_m, open_blocks)
 
 
 def catalog(root, patches):

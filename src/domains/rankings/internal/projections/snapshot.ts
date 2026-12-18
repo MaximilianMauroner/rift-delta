@@ -1,4 +1,4 @@
-import { posteriorLeagues, posteriorStandings, type ProPublication } from './proPosterior.ts'
+import { posteriorLeagues, posteriorStandings, projectWalkForwardPredictions, type ProPublication } from './proPosterior.ts'
 import { gameDateRange, matchHistorySeries, seriesImpactKey, type SeriesImpact } from './matchHistory.ts'
 import { createReplayEvidence } from './replayEvidence.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
@@ -1358,6 +1358,13 @@ export function createStaticRankingData({
     snapshots[key] = snapshot
   }
 
+  const walkForwardModel = pro?.gamePredictions
+    ? { version: pro.modelVersion, configHash: pro.modelConfigHash }
+    : { version: transparentGprModelMetadata.version, configHash: transparentGprModelMetadata.configHash }
+  const walkForwardPredictions = pro?.gamePredictions
+    ? projectWalkForwardPredictions(globalRanking.predictions, matches, pro)
+    : globalRanking.predictions
+
   const result: StaticRankingData = {
     artifactKind: 'full-ranking-artifact',
     schemaVersion: PUBLIC_ARTIFACT_SCHEMA_VERSION,
@@ -1402,10 +1409,10 @@ export function createStaticRankingData({
       },
       ratingProof: playerRatingProof,
     },
-    replayEvidence: createReplayEvidence({ matches, predictions: globalRanking.predictions,
-      model: { version: transparentGprModelMetadata.version, configHash: transparentGprModelMetadata.configHash }, dataMode: resolvedDataMode }),
+    replayEvidence: createReplayEvidence({ matches, predictions: walkForwardPredictions,
+      model: walkForwardModel, dataMode: resolvedDataMode }),
     walkForward: {
-      metrics: summarizePredictions(globalRanking.predictions),
+      metrics: summarizePredictions(walkForwardPredictions, walkForwardModel),
     },
     dataMode: resolvedDataMode,
     filterOptions: { seasons, events, regions, ...(Object.keys(checkpointOptions).length > 0 ? { checkpoints: checkpointOptions } : {}) },

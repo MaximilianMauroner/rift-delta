@@ -23,6 +23,10 @@ Environment=COLLECT_FORWARD_WINDOW_HOURS=24
 Environment=COLLECT_FORWARD_CHECK_HOURS=4,25
 Environment=COLLECT_RETRO_WINDOW_HOURS=24
 Environment=COLLECT_RETRO_PER_SEED=2
+Environment=COLLECT_HISTORY_BACKFILL_PER_PLAYER=5
+Environment=COLLECT_HISTORY_BACKFILL_PLAYERS_PER_MATCH=10
+Environment=COLLECT_HISTORY_BACKFILL_WINDOW_DAYS=14
+Environment=COLLECT_HISTORY_BACKFILL_QUEUE_TARGET=40
 ExecStart=/usr/bin/python3 -B /home/codex/work/rift-delta/tools/collect/collector.py
 Restart=on-failure
 RestartSec=30s

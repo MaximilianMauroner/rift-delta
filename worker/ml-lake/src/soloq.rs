@@ -134,10 +134,21 @@ fn num_or_zero(info: &Obj, k: &str) -> Result<f64> {
     if truthy(v) { num(v, k) } else { Ok(0.0) }
 }
 
+pub const DEFAULT_MAX_CREATION_MS: i64 = 1797070329045;
+
+fn max_creation_ms() -> i64 {
+    std::env::var("RIFT_ML_MAX_CREATION_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .unwrap_or(DEFAULT_MAX_CREATION_MS)
+}
+
 pub fn eligible(mid: &str, info: &Obj) -> Result<bool> {
     let start = num(Some(key(info, "gameCreation")?), "gameCreation")?;
-    // Preserve the frozen Coach evaluation cohort from tools/serve/lake.py.
-    if start > 1797070329045.0 {
+    let cutoff = max_creation_ms();
+    // Preserve the frozen Coach evaluation cohort by default; 0 lifts the upper date cutoff
+    // while keeping the EUW1 16.24 pre-registration embargo strictly enforced.
+    if cutoff > 0 && start > cutoff as f64 {
         return Ok(false);
     }
     if mid.starts_with("EUW1_") {
@@ -147,7 +158,7 @@ pub fn eligible(mid: &str, info: &Obj) -> Result<bool> {
         if version.starts_with("16.24.") {
             return Ok(false);
         }
-    } else {
+    } else if cutoff > 0 {
         for t in [start, num_or_zero(info, "gameStartTimestamp")?] {
             if (1797033600000.0..1797120000000.0).contains(&t) {
                 return Ok(false);

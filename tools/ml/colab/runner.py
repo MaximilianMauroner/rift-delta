@@ -229,13 +229,23 @@ class Runner:
         self.show(shlex.join(argv) + (f" < {stdin}" if stdin else ""))
         if self.dry:
             return subprocess.CompletedProcess(argv, 0, "", "")
-        with open(stdin or os.devnull, "rb") as source:
-            result = subprocess.run(
-                argv, stdin=source, capture_output=capture, timeout=timeout, check=False
-            )
-        if capture:
-            result.stdout = result.stdout.decode(errors="replace")
-            result.stderr = result.stderr.decode(errors="replace")
+        is_ssh = len(argv) >= 2 and argv[0] == self.args.colab and argv[1] == "ssh"
+        attempts = 3 if is_ssh and stdin is None else 1
+        for attempt in range(attempts):
+            with open(stdin or os.devnull, "rb") as source:
+                result = subprocess.run(
+                    argv, stdin=source, capture_output=capture, timeout=timeout, check=False
+                )
+            if capture:
+                result.stdout = result.stdout.decode(errors="replace")
+                result.stderr = result.stderr.decode(errors="replace")
+            if result.returncode == 0 or attempt + 1 >= attempts:
+                break
+            if is_ssh and result.returncode == 255:
+                log("colab ssh exited 255; retrying after tunnel teardown")
+                time.sleep(5 * (attempt + 1))
+                continue
+            break
         if check and result.returncode:
             detail = result.stderr[-2000:] if capture else ""
             raise StageFailed(f"{shlex.join(argv)} exited {result.returncode} {detail}".strip())
@@ -263,6 +273,7 @@ class Runner:
                 first.wait()
         if any(codes):
             raise StageFailed(f"transfer failed with exit codes {codes}")
+        time.sleep(3)
 
     def stream_to_file(self, argv, path):
         self.show(f"{shlex.join(argv)} > {shlex.quote(str(path))}")

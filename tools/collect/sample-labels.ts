@@ -11,7 +11,7 @@ export const SAMPLE_SCHEMA_VERSION = 'riot-match-sample-v1'
 export const UNKNOWN_LABEL = 'unknown'
 
 /** Regimes the stratified collector writes. Older archives use the DPS ingestion regimes. */
-export type CollectorSamplingRegime = 'forward_stratified' | 'retrospective_stratified'
+export type CollectorSamplingRegime = 'forward_stratified' | 'retrospective_stratified' | 'history_backfill'
 
 export interface SampleLabel {
   regime: string

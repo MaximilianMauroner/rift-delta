@@ -19,6 +19,12 @@ pub struct Blend {
     pub tree: f64,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct PregameCalibrator {
+    pub intercept: f64,
+    pub slope: f64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Calibrator {
     pub bounds: Vec<f64>,
@@ -26,6 +32,10 @@ pub struct Calibrator {
     pub slope: Vec<f64>,
     #[serde(default)]
     pub blend: Option<Blend>,
+    #[serde(default)]
+    pub pregame_blend: Option<Blend>,
+    #[serde(default)]
+    pub pregame: Option<PregameCalibrator>,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +98,16 @@ impl Runtime {
         {
             bail!("Invalid C2 blend");
         }
+        if let Some(b) = calibrator.pregame_blend
+            && !(b.neural.is_finite() && b.tree.is_finite())
+        {
+            bail!("Invalid C2 pregame_blend");
+        }
+        if let Some(pg) = calibrator.pregame
+            && !(pg.intercept.is_finite() && pg.slope.is_finite())
+        {
+            bail!("Invalid C2 pregame calibrator");
+        }
         let expected_width = if calibrator.blend.is_some() {
             encode::TREE_WIDTH_BASE
         } else {
@@ -117,8 +137,13 @@ impl Runtime {
     }
 
     /// `basis(minute, bounds)` evaluated in float32 like NumPy, combined with the calibrator.
-    fn calibrate(&self, minute: f32, neutral: f64, blue: bool) -> f64 {
+    fn calibrate(&self, minute: f32, in_game: f32, neutral: f64, blue: bool) -> f64 {
         let cal = &self.calibrator;
+        if in_game <= 0.5
+            && let Some(pg) = cal.pregame
+        {
+            return expit(if blue { pg.intercept } else { -pg.intercept } + pg.slope * neutral);
+        }
         // np.clip with a weak Python float bound casts the bound to float32.
         let clip = |limit: f64| -> f32 { minute.max(0.0).min(limit as f32) };
         let side = (clip(cal.bounds[0]) - 15.0) / 10.0;
@@ -141,25 +166,32 @@ impl Runtime {
     /// Combined neural + LightGBM logit per view: blended independent trees when `blend` is
     /// present, or legacy residual (`win_head + trees(rows + heads)`).
     fn residual(&self, pair: &[f32], heads: &[f32]) -> Vec<f64> {
-        let (feats, width, w_n, w_t) = match self.calibrator.blend {
-            Some(b) => (
-                tree_features(pair, None),
-                encode::TREE_WIDTH_BASE,
-                b.neural,
-                b.tree,
-            ),
+        let (feats, width, live_blend) = match self.calibrator.blend {
+            Some(b) => (tree_features(pair, None), encode::TREE_WIDTH_BASE, b),
             None => (
                 tree_features(pair, Some(heads)),
                 encode::TREE_WIDTH,
-                1.0,
-                1.0,
+                Blend {
+                    neural: 1.0,
+                    tree: 1.0,
+                },
             ),
         };
+        let pregame_blend = self.calibrator.pregame_blend.unwrap_or(live_blend);
         let trees = self.trees.raw_rows_f32(&feats, width);
+        let stride = 10 * F;
         heads
             .chunks_exact(HEADS)
             .zip(trees)
-            .map(|(h, t)| w_n * f64::from(h[0]) + w_t * t)
+            .enumerate()
+            .map(|(r, (h, t))| {
+                let b = if pair[r * stride + 1] > 0.5 {
+                    live_blend
+                } else {
+                    pregame_blend
+                };
+                b.neural * f64::from(h[0]) + b.tree * t
+            })
             .collect()
     }
 
@@ -193,7 +225,14 @@ impl Runtime {
         let heads = self.outputs(pair.clone(), 2, t)?;
         let z = self.residual(&pair, &heads);
         Ok((0..t)
-            .map(|i| self.calibrate(x[i * 10 * F], (z[i] - z[t + i]) / 2.0, blue))
+            .map(|i| {
+                self.calibrate(
+                    x[i * 10 * F],
+                    x[i * 10 * F + 1],
+                    (z[i] - z[t + i]) / 2.0,
+                    blue,
+                )
+            })
             .collect())
     }
 
@@ -243,7 +282,14 @@ impl Runtime {
         Self::check_heads(&heads, 2 * n)?;
         let z = self.residual(&pair, &heads);
         Ok((0..n)
-            .map(|i| self.calibrate(x[i * stride], (z[i] - z[n + i]) / 2.0, true))
+            .map(|i| {
+                self.calibrate(
+                    x[i * stride],
+                    x[i * stride + 1],
+                    (z[i] - z[n + i]) / 2.0,
+                    true,
+                )
+            })
             .collect())
     }
 
@@ -273,7 +319,12 @@ impl Runtime {
                 (0..*len)
                     .map(|i| {
                         let r = k * t + i;
-                        self.calibrate(x[r * stride], (z[r] - z[half + r]) / 2.0, true)
+                        self.calibrate(
+                            x[r * stride],
+                            x[r * stride + 1],
+                            (z[r] - z[half + r]) / 2.0,
+                            true,
+                        )
                     })
                     .collect()
             })

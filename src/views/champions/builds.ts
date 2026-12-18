@@ -23,7 +23,7 @@ export const emptyContext: Context = { laneOpponent: null, enemyTeam: [], allyTe
 
 const recommendation = z.object({
   slot: z.enum(slots), option: z.string().min(1), mostPlayed: z.string().optional(),
-  confidence: z.enum(['Strong', 'Lean', 'Transferred', 'Descriptive']),
+  confidence: z.enum(['Strong', 'Lean', 'Transferred', 'Toss-up', 'Descriptive']),
   adjustedPp: z.number().optional(), effectiveGames: z.number().nonnegative().optional(),
   interval90Pp: z.tuple([z.number(), z.number()]).refine(([low, high]) => low <= high).optional(),
   analogs: z.array(z.string()).optional(), reason: z.string().optional(),
@@ -118,7 +118,7 @@ const pageSchema = z.object({
 })
 const analog = z.union([z.string(), z.object({ name: z.string() }).transform(value => value.name)])
 const interval = z.tuple([z.number(), z.number()]).refine(([low, high]) => low <= high)
-const tier = z.enum(['Strong', 'Lean', 'Transferred', 'Descriptive'])
+const tier = z.enum(['Strong', 'Lean', 'Transferred', 'Toss-up', 'Descriptive'])
 const decision = z.object({
   slot: z.int().min(1).max(4), boot: z.boolean().optional(), coldStart: z.boolean().optional(), analogs: z.array(analog).optional(),
   mostPlayed: z.object({ optionName: z.string() }).nullish(),
