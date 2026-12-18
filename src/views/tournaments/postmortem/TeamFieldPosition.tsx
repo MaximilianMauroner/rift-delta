@@ -29,7 +29,7 @@ export function TeamFieldPosition({
   return (
     <Card className="gap-0 overflow-visible py-0" role="region" aria-label={`${team.name} compared with the field`}>
       <CardContent className="grid min-w-0 gap-3 py-4">
-        <h4 className="text-base font-semibold text-text">Compared with the field</h4>
+        <h4 className="group-title">Compared with the field</h4>
         <ol className="grid min-w-0 divide-y divide-line">
           {positions.map((position) => {
             const metric = REPORT_TEAM_METRICS[position.metric]

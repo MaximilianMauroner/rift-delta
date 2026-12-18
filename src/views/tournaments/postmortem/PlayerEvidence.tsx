@@ -51,7 +51,7 @@ export function PlayerEvidence({
       <CardHeader className="gap-3 border-b border-line bg-raised py-4">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <h4 className="break-words text-lg font-bold">{player.name}</h4>
+            <h4 className="subsection-title break-words">{player.name}</h4>
             <p className="text-xs text-muted">
               {player.role} · {player.games.length} games
             </p>

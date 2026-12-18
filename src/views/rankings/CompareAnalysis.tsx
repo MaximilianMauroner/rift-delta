@@ -18,7 +18,7 @@ import { LoadingState } from '../../components/ui/loading'
 
 const REGION_TREND_TEAM_LIMIT = 5
 const REGION_TREND_EVENT_LIMIT = 8
-const compareChartClassName = 'max-w-full min-w-0 min-h-[360px] overflow-hidden rounded-md border border-line bg-ground [&_.chart]:px-4 [&_.chart_svg]:h-[300px] max-sm:min-h-0 max-sm:[&_.chart_svg]:h-[230px]'
+const compareChartClassName = 'max-w-full min-w-0 min-h-[360px] overflow-hidden rounded-lg border border-line bg-ground [&_.chart]:px-4 [&_.chart_svg]:h-[300px] max-sm:min-h-0 max-sm:[&_.chart_svg]:h-[230px]'
 const compareChartHeadClassName = 'flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 px-4 pt-4 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:text-text'
 const compareChartMetaClassName = 'text-xs text-muted tabular-nums'
 const compareChartEmptyClassName = 'px-4 py-5 text-muted'
@@ -278,7 +278,7 @@ function RegionTrendEvents({ events }: { events: RegionTrendEvent[] }) {
       </div>
       <div className="grid grid-cols-2 gap-2 max-lg:grid-cols-1">
         {events.map((event) => (
-          <article className="grid min-w-0 gap-2 rounded-md border border-line bg-raised p-3" key={event.id}>
+          <article className="grid min-w-0 gap-2 rounded-lg border border-line bg-raised p-3" key={event.id}>
             <div className="flex min-w-0 items-center gap-2">
               <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-text">
                 <i className="size-2 shrink-0 rounded-full" style={{ background: event.regionColor }} aria-hidden="true" />

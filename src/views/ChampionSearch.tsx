@@ -97,7 +97,7 @@ export function ChampionSearch({ mode, role }: { mode: Mode; role?: Role }) {
           <div id={resultsId} className="champion-search-results">
             {state.status === 'loading' ? <p role="status">Loading champions…</p>
               : state.status === 'missing' ? <p role="status">Champion evidence is unavailable.</p>
-              : state.status === 'error' ? <p role="status">Could not load champions. <button type="button" onClick={retry}>Try again</button></p>
+              : state.status === 'error' ? <p role="status">Could not load champions. <Button variant="outline" size="sm" onClick={retry}>Try again</Button></p>
               : results.length === 0 ? <p role="status">No champions found.</p>
               : (
                 <ul aria-label="Champion search results">

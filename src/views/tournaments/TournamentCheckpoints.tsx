@@ -5,6 +5,7 @@ import {
 } from '../../browser/rankings/usePublicArtifacts'
 import { TeamMark } from '../../components/TeamMark'
 import { Select } from '../../components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableRowHead } from '../../components/ui/table'
 import { ROLES } from '../../domains/rankings/observed-rosters'
 import { playerDiscovery, playersForScope } from '../../domains/rankings/read'
 import type { CompactPlayer, PublicRankingManifest, PublicTeamStanding, Role } from '../../domains/rankings/types'
@@ -50,7 +51,7 @@ export default function TournamentCheckpoints({ scope, compareScope }: { scope: 
   }
 
   return <section className="mx-auto max-w-5xl space-y-4 px-[var(--page-x)] py-5">
-    <h2 className="text-2xl font-bold tracking-tight">Compare checkpoints</h2>
+    <h2 className="section-title">Compare checkpoints</h2>
     {from ? (
       <div className="grid gap-3 sm:grid-cols-2">
         <PeriodPicker label="From" periods={periods} value={from} onChange={next => compare(next, next === to ? from : to)} />
@@ -58,8 +59,8 @@ export default function TournamentCheckpoints({ scope, compareScope }: { scope: 
       </div>
     ) : <p>A second published ranking is needed to compare checkpoints.</p>}
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-sm">
-      <a className="font-semibold underline underline-offset-4" href={scopedHref('rankings', to.scope)}>Team rankings · {to.label}</a>
-      <a className="font-semibold underline underline-offset-4" href={scopedHref('players', players)}>Players · {players === to.scope ? to.label : to.year}</a>
+      <a className="text-link" href={scopedHref('rankings', to.scope)}>Team rankings · {to.label}</a>
+      <a className="text-link" href={scopedHref('players', players)}>Players · {players === to.scope ? to.label : to.year}</a>
       {players !== to.scope && <span className="text-muted">No player snapshot for this checkpoint. The link opens the season.</span>}
     </div>
     {from ? <CheckpointChanges data={manifest.data} from={from} to={to} /> : null}
@@ -102,18 +103,18 @@ function CheckpointChanges({ data, from, to }: { data: PublicRankingManifest; fr
     <RoleLeaders from={from} to={to}
       before={before.snapshot.checkpointPlayers ?? playersForScope(seasons, first)}
       after={after.snapshot.checkpointPlayers ?? playersForScope(seasons, last)} />
-    <h3 className="text-lg font-semibold">Team Power</h3>
+    <h3 className="subsection-title">Team Power</h3>
     <p className="text-sm text-muted" role="status">
       {start && end ? <>{formatDate(start)} to {formatDate(end)}. </> : null}
       {current.length ? <>World #1 by Power · <strong className="text-text">{current[0].team}</strong>
         {previous.length > 0 && teamKey(previous[0]) !== teamKey(current[0]) ? <> (was {previous[0].team})</> : null}</> : 'No eligible teams in this period.'}
     </p>
-    {current.length ? <table className="w-full border-separate border-spacing-y-1 text-right text-sm tabular-nums" aria-label="Checkpoint ranking changes">
-      <thead className="text-xs text-muted"><tr>
-        <th className="pl-2 text-left">Team</th><th>Rank</th><th className="pl-2">Power</th><th className="pr-2" aria-label="Power change">Change</th>
-      </tr></thead>
-      <tbody>{rows.map(row => <ChangeRow key={teamKey(row.team)} {...row} maxChange={maxChange} />)}</tbody>
-    </table> : null}
+    {current.length ? <Table className="text-right text-sm tabular-nums" aria-label="Checkpoint ranking changes">
+      <TableHeader className="text-xs text-muted"><TableRow>
+        <TableHead className="pl-2 text-left">Team</TableHead><TableHead className="text-right">Rank</TableHead><TableHead className="pl-2 text-right">Power</TableHead><TableHead className="pr-2 text-right" aria-label="Power change">Change</TableHead>
+      </TableRow></TableHeader>
+      <TableBody>{rows.map(row => <ChangeRow key={teamKey(row.team)} {...row} maxChange={maxChange} />)}</TableBody>
+    </Table> : null}
   </>
 }
 
@@ -134,25 +135,25 @@ function RoleLeaders({ from, to, before, after }: { from: Period; to: Period; be
   const current = leadersByRole(after)
   if (!previous.size || !current.size) return null
   return <section>
-    <h3 className="text-lg font-semibold">Role leaders</h3>
-    <table className="mt-2 w-full table-fixed text-left text-sm" aria-label="Role leaders">
-      <thead className="text-xs text-muted"><tr>
-        <th className="w-20">Role</th><th>{from.label}</th><th>{to.label}</th>
-      </tr></thead>
-      <tbody>{ROLES.map(role => <tr key={role} className="border-b border-line">
-        <th scope="row" className="font-semibold">{role}</th>
+    <h3 className="subsection-title">Role leaders</h3>
+    <Table className="mt-2 table-fixed text-left text-sm" aria-label="Role leaders">
+      <TableHeader className="text-xs text-muted"><TableRow>
+        <TableHead className="w-20">Role</TableHead><TableHead>{from.label}</TableHead><TableHead>{to.label}</TableHead>
+      </TableRow></TableHeader>
+      <TableBody>{ROLES.map(role => <TableRow key={role}>
+        <TableRowHead className="font-semibold">{role}</TableRowHead>
         <Leader player={previous.get(role)} period={from} />
         <Leader player={current.get(role)} period={to} />
-      </tr>)}</tbody>
-    </table>
+      </TableRow>)}</TableBody>
+    </Table>
   </section>
 }
 
 function Leader({ player, period }: { player?: CompactPlayer; period: Period }) {
-  return <td>{player ? <a className="flex min-h-touch flex-wrap items-center gap-x-2 py-1 pr-1 wrap-anywhere hover:underline"
+  return <TableCell>{player ? <a className="flex min-h-touch flex-wrap items-center gap-x-2 py-1 pr-1 wrap-anywhere hover:underline"
     href={`${scopedHref('players', period.scope)}&profile=${encodeURIComponent(player.id)}`}>
     <strong>{player.name}</strong><span className="text-xs text-muted">{player.teamCode ?? player.team}</span>
-  </a> : '—'}</td>
+  </a> : '—'}</TableCell>
 }
 
 function eligibleTeams(state: Extract<PublicSnapshotState, { status: 'ready' }>) {
@@ -162,18 +163,18 @@ function eligibleTeams(state: Extract<PublicSnapshotState, { status: 'ready' }>)
 function ChangeRow({ team, previousRank, change, maxChange }: {
   team: PublicTeamStanding; previousRank?: number; change?: number; maxChange: number
 }) {
-  return <tr className="bg-raised">
-    <th scope="row" className="rounded-l-xl py-2 pl-2 text-left">
+  return <TableRow>
+    <TableRowHead className="py-2">
       <span className="flex items-center gap-2">
         <TeamMark team={team.team} code={team.code} className="size-8 max-sm:hidden" />
         <span className="wrap-anywhere">{team.team}</span>
       </span>
-    </th>
-    <td className="pl-2 whitespace-nowrap">
+    </TableRowHead>
+    <TableCell className="pl-2 whitespace-nowrap">
       {previousRank ? <span className="text-muted">#{previousRank} → </span> : null}<b>#{team.rank}</b>
-    </td>
-    <td className="pl-2">{formatRating(team.rating)}</td>
-    <td className="rounded-r-xl px-2 font-semibold">
+    </TableCell>
+    <TableCell className="pl-2">{formatRating(team.rating)}</TableCell>
+    <TableCell className="px-2 font-semibold">
       {change === undefined ? <span className="text-muted" title="No earlier eligible ranking">New<span className="sr-only"> to the eligible ranking since the starting checkpoint</span></span> : (
         <span className={change > 0 ? 'text-up' : change < 0 ? 'text-down' : 'text-muted'}>
           <span aria-hidden="true" className="relative mr-3 hidden h-2 w-32 rounded-full bg-surface align-middle lg:inline-block">
@@ -183,6 +184,6 @@ function ChangeRow({ team, previousRank, change, maxChange }: {
           <span className="inline-block lg:w-12">{formatRatingMovement(change)}</span>
         </span>
       )}
-    </td>
-  </tr>
+    </TableCell>
+  </TableRow>
 }

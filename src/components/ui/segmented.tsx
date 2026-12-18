@@ -23,6 +23,10 @@ export type SegmentedOption<T extends string> = {
  * otherwise they are toggle buttons marked `aria-pressed` inside a group.
  * `size="sm"` is the compact row for panel toolbars. `fill` stretches the row
  * to its container, always or on phones only.
+ *
+ * `kind="view"` switches what the page shows (Results / Upcoming, Bracket /
+ * Schedule). It draws as underlined tabs with no track, so a reader can tell
+ * a change of view from a filter or measure, which keep the raised track.
  */
 export function Segmented<T extends string>({
   value,
@@ -34,6 +38,7 @@ export function Segmented<T extends string>({
   size = 'md',
   fill,
   wrap,
+  kind = 'filter',
   className,
 }: {
   value: T | undefined
@@ -48,6 +53,8 @@ export function Segmented<T extends string>({
   fill?: boolean | 'phone'
   /** Lets a long row wrap onto more lines instead of scrolling. */
   wrap?: boolean
+  /** `view` for a switch between page views, `filter` for everything else. */
+  kind?: 'filter' | 'view'
   className?: string
 }) {
   const links = options.some((option) => option.href !== undefined)
@@ -56,6 +63,7 @@ export function Segmented<T extends string>({
     'data-size': size,
     'data-fill': fill === true ? 'always' : fill || undefined,
     'data-wrap': wrap || undefined,
+    'data-kind': kind === 'view' ? 'view' : undefined,
     'aria-label': ariaLabelledBy ? undefined : ariaLabel,
     'aria-labelledby': ariaLabelledBy,
   }

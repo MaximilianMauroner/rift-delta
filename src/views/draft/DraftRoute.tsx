@@ -9,6 +9,7 @@ import { Explain, ExplainTerm, ExplainTerms } from '../../components/ui/explain'
 import { Input } from '../../components/ui/input'
 import { Panel, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableRowHead } from '../../components/ui/table'
 import {
   formatRiotId,
   PLATFORMS,
@@ -339,7 +340,7 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
       </div>
       <p className="text-xs text-muted">{postLock.reason}</p>
     </section> : <>
-      {([['Best pool pick', pool], ['Best overall pick', best]] as const).map(([label, row]) => <section key={label} className="mb-2 rounded-md bg-raised p-3">
+      {([['Best pool pick', pool], ['Best overall pick', best]] as const).map(([label, row]) => <section key={label} className="mb-2 rounded-lg bg-raised p-3">
           <h3 className="text-sm text-muted">{label}</h3>
           {row ? <>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -443,26 +444,26 @@ function Ranking({ data, board, patch, local }: AdviceProps & { local: boolean }
     </p>
     {offscreen.length ? <p className="draft-ranking-more text-xs text-muted" aria-hidden="true">Scroll sideways for {offscreen.join(', ')} →</p> : null}
     <div className="overflow-auto draft-ranking-scroll" ref={scroller} data-more={offscreen.length > 0 || undefined}>
-      <table className="draft-ranking" aria-label="Available champions ranked by fit">
-        <thead><tr>{columns.map(name =>
-          <th key={name} className={numeric.has(name) ? 'coach-num' : undefined}>{name}</th>)}</tr></thead>
-        <tbody>{data.ranking.map((row, i) => <tr key={row.championId}>
-          <td className="coach-num">{i + 1}</td>
-          <th scope="row">
+      <Table className="draft-ranking" containerClassName="overflow-visible" aria-label="Available champions ranked by fit">
+        <TableHeader><TableRow>{columns.map(name =>
+          <TableHead key={name} className={numeric.has(name) ? 'coach-num' : undefined}>{name}</TableHead>)}</TableRow></TableHeader>
+        <TableBody>{data.ranking.map((row, i) => <TableRow key={row.championId}>
+          <TableCell className="coach-num">{i + 1}</TableCell>
+          <TableRowHead>
             <span className="draft-entity-row">
               <ChampionIcon championId={row.championId} patch={patch} size="sm" />
               <span>{championName(row.championId)}</span>
               {poolBadge(row.championId)}
             </span>
-          </th>
-          <td className="coach-num">
+          </TableRowHead>
+          <TableCell className="coach-num">
             <span className="draft-fit">{row.score.toFixed(1)}<span className="draft-fit-bar" aria-hidden="true"><i style={{ width: `${fit(row.score)}%` }} /></span></span>
-          </td>
-          {drivers.map(driver => <td className="coach-num" key={driver.name}>{signed(driver.value(row))}{driver.unit}</td>)}
-          {!sharedConfidence && <td>{row.confidence}</td>}
-          <td className="coach-num">{row.games.toLocaleString('en')}</td>
-        </tr>)}</tbody>
-      </table>
+          </TableCell>
+          {drivers.map(driver => <TableCell className="coach-num" key={driver.name}>{signed(driver.value(row))}{driver.unit}</TableCell>)}
+          {!sharedConfidence && <TableCell>{row.confidence}</TableCell>}
+          <TableCell className="coach-num">{row.games.toLocaleString('en')}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
     </div>
   </details></Panel>
 }

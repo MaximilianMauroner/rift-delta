@@ -80,7 +80,7 @@ export function TournamentBracket({ series, timezone }: { series: TournamentSeri
 
   return <div className="grid min-w-0 gap-4">
     {sections.map((section, index) => <section key={index} className="grid min-w-0 gap-2" aria-label={sectionTitle(section, sections)}>
-      {sections.length > 1 ? <h3 className="text-base font-semibold text-text">{sectionTitle(section, sections)}</h3> : null}
+      {sections.length > 1 ? <h3 className="group-title">{sectionTitle(section, sections)}</h3> : null}
       {section.kind === 'elimination' ? <EliminationView section={section} trace={trace} timezone={timezone} />
         : section.kind === 'swiss' ? <SwissView section={section} trace={trace} timezone={timezone} />
           : <GroupsView section={section} trace={trace} names={names} />}

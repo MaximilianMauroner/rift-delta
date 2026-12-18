@@ -89,7 +89,7 @@ export function RecentMatches({
   }
 
   return (
-    <section className="mt-4 overflow-hidden rounded-md border border-line bg-surface" aria-label="Recent form matches">
+    <section className="mt-4 overflow-hidden rounded-lg border border-line bg-surface" aria-label="Recent form matches">
       <div className="grid grid-cols-[44px_minmax(0,1fr)_auto] items-center gap-3 border-b border-line px-4 py-2 text-xs font-semibold text-muted [&>span:last-child]:text-right max-sm:hidden" aria-hidden="true">
         <span>Result</span>
         <span>Opponent</span>

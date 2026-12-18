@@ -205,7 +205,7 @@ export function ChampionsRoute() {
               {controls}
               <ChampionFilterSearch value={routeState.find ?? ''} />
             </div>
-            <Segmented ariaLabel="Patch tier lists" className="ch-questions" value={currentList(routeState)}
+            <Segmented kind="view" ariaLabel="Patch tier lists" className="ch-questions" value={currentList(routeState)}
               options={(Object.entries(tierLists) as [TierList, string][]).map(([value, label]) => ({ value, label }))}
               onChange={view => navigateChampions({
                 role: routeState.role, allRoles: view === 'games' && routeState.allRoles, view, rank, find: routeState.find,
@@ -220,8 +220,9 @@ export function ChampionsRoute() {
             <>
               {!hasInventory && <ModeHeader mode="champions" />}
               <section className="ch-body">
-                <StatePlate title="Champion evidence has not been generated yet">
-                  Run <code>pnpm champions:build</code> locally to generate the ranked champion aggregate into <code>public/data/champions/</code>.
+                <StatePlate title="No champion stats published yet">
+                  Champion stats come from sampled ranked games, and none are published for this site yet. Draft and Scaling work without them.
+                  {import.meta.env.DEV ? <> Run <code>pnpm champions:build</code> to build them locally.</> : null}
                 </StatePlate>
               </section>
             </>

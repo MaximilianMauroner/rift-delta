@@ -1,7 +1,7 @@
 import { regionLabel } from '../../domains/champions/personal'
 import { TextSummary } from '../../components/ui/text-toggle'
 import { Segmented } from '../../components/ui/segmented'
-import { AlertTriangle, Database, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ChevronLeft, Database, RefreshCw } from 'lucide-react'
 import { Activity, useCallback, useEffect, useState } from 'react'
 import { queryEnum, queryInt, queryParam, readScope, routeHref, useQuerySync, writeAddress } from '../../browser/navigation'
 import { bands, inBand, type Band } from '../../browser/game-state/strata'
@@ -84,7 +84,10 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
     <RouteFrame mode={mode} scope={scope} nav={{ championRole: role === 'ALL' ? strength ? 'BOTTOM' : undefined : role }}
       mainClassName={methodology ? undefined : 'scaling-canvas'}
       header={<>
-        {methodology || state.status === 'missing' || state.status === 'error' ? <ModeHeader mode={mode} /> : null}
+        {/* The standalone preview carries its own title, so the page never shows two. */}
+        {(methodology || state.status === 'missing' || state.status === 'error') && !(standalone && strength) ? <ModeHeader mode={mode}
+          // Model accuracy belongs to Scaling, which stays marked in the rail; the link says so.
+          back={methodology ? <a className="text-link" href={routeHref('scaling')}><ChevronLeft size={14} aria-hidden="true" />Scaling</a> : undefined} /> : null}
         {methodology && state.status === 'ready' ? <ScopeLine datasets={state.datasets} datasetId={state.datasetId} meta={state.products.modelCard} scope={state.products.modelCard.card.scope} onChoose={chooseDataset} /> : null}
       </>}>
           {state.status === 'loading' || (standalone && !methodology && preview.state.status === 'loading') ? <LoadingState presentation="page" layout={methodology ? 'board' : 'scaling'} label="Loading game-state model" />
@@ -119,11 +122,11 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
                     {state.datasets.length > 1 ? <Select value={state.datasetId} onChange={event => chooseDataset(event.target.value)} aria-label="Dataset">
                       {state.datasets.map(dataset => <option key={dataset.datasetId} value={dataset.datasetId}>{regionLabel(dataset.platform)}, patch {dataset.patch}</option>)}
                     </Select> : null}
-                    <Segmented ariaLabel="Scaling view" fill value={view} onChange={setView} options={views.map(name => ({ value: name, label: name }))} />
+                    <Segmented kind="view" ariaLabel="Scaling view" value={view} onChange={setView} options={views.map(name => ({ value: name, label: name }))} />
                   </ModeHeader>
                   {(!entries || view !== 'Champions') && <p className="scale-unit flex flex-wrap items-center justify-between gap-2">
                     <span><b>pp</b> = percentage points</span>
-                    {view !== 'Champions' && <a className="hover:text-text underline underline-offset-4" href={routeHref('methodology', { dataset: state.datasetId })}>Model accuracy</a>}
+                    {view !== 'Champions' && <a className="text-link" href={routeHref('methodology', { dataset: state.datasetId })}>Model accuracy</a>}
                   </p>}
                   <Activity mode={view === 'Champions' ? 'visible' : 'hidden'}>
                     {championPanel}

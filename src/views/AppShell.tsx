@@ -1,4 +1,4 @@
-import { AlertTriangle, ChartSpline, Globe, Headphones, PanelLeftClose, PanelLeftOpen, Radar, RefreshCw, ScanSearch, Search, Trophy, X } from 'lucide-react'
+import { AlertTriangle, ChartSpline, Globe, Headphones, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Trophy, X } from 'lucide-react'
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { MatchTabs } from './matches/MatchTabs'
 import { plainError } from '../shared/errors'
@@ -151,11 +151,11 @@ export function LegalFooter() {
 const PLAYER_VIEWS = [['players', 'Players'], ['profiles', 'Style profiles'], ['scouting', 'Scouting']] as const
 
 /**
- * Phones have no rail and their tab bar holds five pages, so the three player
- * pages switch here, under their title. Wider screens use the rail.
+ * The three player pages switch here, under their title, on every screen. The
+ * rail and the phone tab bar both hold one Players item for all three.
  */
 export function PlayerViews({ mode, scope }: { mode: Mode; scope: string }) {
-  return <Segmented ariaLabel="Player views" className="sm:hidden" fill="phone" value={mode}
+  return <Segmented kind="view" ariaLabel="Player views" fill="phone" value={mode}
     options={PLAYER_VIEWS.map(([id, label]) => ({ value: id, label, href: scopedHref(id, scope) }))} onIntent={preloadView} />
 }
 
@@ -270,10 +270,10 @@ export function AppNavigation({
   }
 
   const intent = onIntent ?? preloadView
-  const proPages = [...MODES,
-    { id: 'profiles' as const, label: 'Style profiles', icon: Radar },
-    { id: 'scouting' as const, label: 'Scouting', icon: ScanSearch },
-  ]
+  // Style profiles and Scouting are views of Players: they switch with the
+  // Players / Style profiles / Scouting tabs under the title on every screen,
+  // and the rail marks Players for all three, as the phone tab bar does.
+  const proPages = MODES
   const pages = section === 'esports' ? proPages.map(entry => ({ ...entry, href: scopedHref(entry.id, scope) }))
     : section === 'soloq' ? [
       ...SOLOQ_PAGES.filter(entry => entry.id === 'champions').map(entry => ({ ...entry, href: routes.champions })),
@@ -286,7 +286,9 @@ export function AppNavigation({
   const pageLinks = pages.map(entry => {
     const Icon = entry.icon
     // Model accuracy is reached from Scaling and has no item of its own, so Scaling stays marked.
-    const current = mode === entry.id ? 'page' : entry.id === 'scaling' && mode === 'methodology' ? 'true' : undefined
+    // Style profiles and Scouting are views of Players in the same way.
+    const current = mode === entry.id ? 'page'
+      : (entry.id === 'scaling' && mode === 'methodology') || (entry.id === 'players' && (mode === 'profiles' || mode === 'scouting')) ? 'true' : undefined
     const empty = entry.id === 'scaling' && noScalingData
     return (
       <a

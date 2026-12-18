@@ -74,7 +74,8 @@ test('Scouting report loads its index and one player file from the published gen
     await page.goto(`http://127.0.0.1:${address.port}/pro/scouting?player=${encodeURIComponent(`${FOCAL}|Mid`)}`)
     await heading('Focal')
     assert.equal(await addressText(), `/pro/scouting?role=Mid&player=${FOCAL}|Mid`, 'The address holds exactly the selection')
-    assert.equal(await page.getByRole('link', { name: 'Scouting', exact: true }).first().getAttribute('aria-current'), 'page', 'Scouting stays the active tab')
+    // Scouting is a view of Players, so a report keeps the Players item marked.
+    assert.equal(await page.getByRole('link', { name: 'Players', exact: true }).first().getAttribute('aria-current'), 'true', 'Players stays the active page')
     const recentChampions = page.getByRole('img', { name: 'Games by champion in the last 90 days: Riser 4, Steady 3, Fresh 2, Fader 1' })
     await recentChampions.waitFor()
     assert.equal(await page.locator('.sc-glist li').first().locator('.sc-axis i').count(), 0, 'A zero lane lead has no positive bar')

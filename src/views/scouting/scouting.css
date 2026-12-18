@@ -53,11 +53,11 @@
 .sc-ribbon > div + div { border-left: 1px solid var(--line); }
 .sc-ribbon dt { color: var(--muted); font-size: var(--type-xs); font-weight: 600; }
 .sc-ribbon small { color: var(--muted); font-size: var(--type-xs); }
-.sc-fig { font: 700 var(--type-2xl) / 1.1 var(--sans); color: var(--text); letter-spacing: -0.02em; }
+.sc-fig { font: 700 var(--type-2xl) / 1.1 var(--sans); color: var(--text); letter-spacing: var(--tracking-tight); }
 .sc-fig[data-tone="up"] { color: var(--up); }
 .sc-fig[data-tone="down"] { color: var(--down); }
 .sc-fig-sm { font-size: var(--type-3xl); }
-.sc-fig-text { font: 600 var(--type-2xl) / 1.15 var(--sans); letter-spacing: -0.025em; overflow-wrap: anywhere; }
+.sc-fig-text { font: 600 var(--type-2xl) / 1.15 var(--sans); letter-spacing: var(--tracking-tight); overflow-wrap: anywhere; }
 
 /* pool table */
 .sc-thead, .sc-poolrow { display: grid; grid-template-columns: minmax(0, 1.5fr) 5.4rem 4.6rem 3.8rem 1.4rem; align-items: center; gap: 12px; }

@@ -67,8 +67,8 @@ function Results({ rows, leagues }: { rows: Result[]; leagues: string[] }) {
   const series = sides.filter(row => row.a === selected.a && row.b === selected.b)
   const pct = (rate: number) => rate < 0 ? '—' : Math.round(rate * 100) + '%'
   return <section className="intl-grid" aria-label="International series">
-    <header>
-      <h2>{table.filter(row => row.rate === lead.rate).map(row => row.name).join(' · ')} · {pct(lead.rate)} series wins</h2>
+    <header data-first-answer="regions">
+      <h2 className="section-title">{table.filter(row => row.rate === lead.rate).map(row => row.name).join(' · ')} wins {pct(lead.rate)} of its international series</h2>
       <Select aria-label="International event" value={events.includes(event) ? event : ''} onChange={e => setEvent(e.target.value)}>
         <option value="">All events</option>
         {events.map(name => <option key={name}>{name}</option>)}
@@ -94,9 +94,9 @@ function Results({ rows, leagues }: { rows: Result[]; leagues: string[] }) {
       </tr>)}</tbody>
     </table>
     <small>{matches.length} completed series · Row vs column{matches.some(row => row.wins === row.losses) && ' · Draws count half'}</small>
-    <h3 aria-live="polite">{selected.a} vs {selected.b} · {series.length} series</h3>
-    <ol>{series.map((row, i) => <li key={i}>
-      <small>{formatDate(row.date)} · {row.event}</small>
+    <h3 className="subsection-title" aria-live="polite">{selected.a} vs {selected.b} · {series.length} series</h3>
+    <ol className="intl-series">{series.map((row, i) => <li key={i} data-outcome={row.wins === row.losses ? 'even' : row.wins > row.losses ? 'win' : 'loss'}>
+      <small>{formatDate(row.date)}<span>{row.event}</span></small>
       <span>{row.home}</span><b>{row.wins}–{row.losses}</b><span>{row.away}</span>
     </li>)}</ol>
   </section>

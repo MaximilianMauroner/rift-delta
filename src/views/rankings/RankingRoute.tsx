@@ -356,7 +356,7 @@ export function RankingRoute() {
   }
 
   const loadedData = manifestState.data
-  const hasCompareTray = (mode === 'rankings' && !comparePage && activeTeamPicks.length > 0) || mode === 'regions'
+  const hasCompareTray = (mode === 'rankings' && !comparePage && activeTeamPicks.length > 0) || (mode === 'regions' && activeRegionPicks.length > 0)
   const seeded = loadedData.dataMode === 'seeded-sample' || loadedData.coverage?.seededSample === true
   const matchCount = snapshot?.matchCount ?? loadedData.coverage?.matchCount
   const compareEntities: CompareDockEntity[] = mode === 'regions'

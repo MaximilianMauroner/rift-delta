@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { cn } from '../shared/utils'
+import { DataState } from './ui/data-state'
 import type { Verdict } from '../shared/verdict'
 
 /**
@@ -161,20 +162,14 @@ export function SectionHead({ title, note, action, id, level = 3, className }: {
   )
 }
 
-/** An outlined plate that says why there is nothing to show and what to do. */
+/** An outlined plate that says why there is nothing to show and what to do. The shared `DataState`, titled in bold text. */
 export function StatePlate({ title, children, actions, className, ...props }: {
   title: ReactNode
   children?: ReactNode
   actions?: ReactNode
   className?: string
 } & Omit<React.ComponentProps<'div'>, 'title' | 'children'>) {
-  return (
-    <div className={cn('md-state', className)} {...props}>
-      <b>{title}</b>
-      {children ? <p>{children}</p> : null}
-      {actions ? <div className="md-state-actions">{actions}</div> : null}
-    </div>
-  )
+  return <DataState titleAs="b" title={title} action={actions} className={className} {...props}>{children}</DataState>
 }
 
 /** The reading key or caveat under a section. */

@@ -238,7 +238,7 @@ export function TeamDossier({
         <header className="flex items-start gap-4 px-4 pt-4 pb-4">
           <TeamMark team={team.team} code={team.code} className="size-12 border-0 bg-transparent max-sm:size-10" />
           <div className="mr-auto grid min-w-0 gap-1.5">
-            <h2 ref={headingRef} tabIndex={-1} data-first-answer="team-detail" className="text-xl leading-tight font-semibold text-text outline-none">{team.team}</h2>
+            <h2 ref={headingRef} tabIndex={-1} data-first-answer="team-detail" className="section-title outline-none">{team.team}</h2>
             <span className="flex flex-wrap items-center gap-2 text-sm text-muted">
               <RegionBadge region={team.league} />
               {tier ? <TierChip tier={tier} /> : null}

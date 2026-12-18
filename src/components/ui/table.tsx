@@ -60,7 +60,9 @@ function TableRow({ className, league, style, ...props }: React.ComponentProps<"
       data-league={league}
       style={style}
       className={cn(
-        "border-b-[3px] border-ground transition-colors duration-150 hover:bg-raised has-aria-expanded:bg-raised",
+        // The one list row: a 1px rule between rows and a fill on hover. Rankings,
+        // Matches and every table share it.
+        "border-b border-line transition-colors duration-150 hover:bg-raised has-aria-expanded:bg-raised",
         className
       )}
       {...props}
@@ -89,6 +91,18 @@ function TableCell({ className, ...props }: React.ComponentProps<"td">) {
         "p-2 align-middle whitespace-nowrap [&:has([role=checkbox])]:pr-0",
         className
       )}
+      {...props}
+    />
+  )
+}
+
+/** A row's own label cell: a `<th scope="row">` that sits like a cell. */
+function TableRowHead({ className, ...props }: React.ComponentProps<"th">) {
+  return (
+    <th
+      data-slot="table-row-head"
+      scope="row"
+      className={cn("p-2 text-left align-middle font-semibold whitespace-nowrap", className)}
       {...props}
     />
   )
@@ -182,6 +196,7 @@ export {
   TableHead,
   TableRow,
   TableCell,
+  TableRowHead,
   TableCaption,
   tableHeadClassName,
   SortHeader,

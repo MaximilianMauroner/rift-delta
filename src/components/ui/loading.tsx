@@ -133,7 +133,7 @@ export function ScalingContentSkeleton() {
         </div>
         <div className="row-start-1 grid min-w-0 content-start gap-5 @[930px]:row-auto">
           <Line size="lg" className="w-48" />
-          <div className="grid grid-cols-2 gap-4 rounded-xl border border-line p-4">
+          <div className="grid grid-cols-2 gap-4 rounded-lg border border-line p-4">
             {[0, 1].map(i => <div key={i} className="flex items-center gap-3">
               <Skeleton className="size-11 shrink-0" />
               <Skeleton className="h-4 w-1/2" />
@@ -274,7 +274,7 @@ function PageSkeleton({ layout }: { layout: PageLayout }) {
         <ScopeSummary />
         <div className="flex items-baseline gap-3"><Line size="base" className="w-28" /><Line size="xs" className="w-48" /></div>
         <div className="grid gap-1"><span className="max-sm:hidden"><Line size="xs" className="w-20" /></span><Control className="w-full sm:w-[min(22rem,100%)]" /></div>
-        <div className="grid rounded-md bg-surface">
+        <div className="grid rounded-lg bg-surface">
           {[3, 2].map((count, group) => (
             <div className="grid" key={group}>
               <div className="px-4 pt-3 pb-1"><Line size="xs" className="w-32" /></div>
@@ -295,17 +295,25 @@ function PageSkeleton({ layout }: { layout: PageLayout }) {
   }
 
   if (layout === 'regions') {
-    // RegionsView: view switch, depth choice, headline, the two-region duel, standings.
+    // RegionsView standings: view switch, headline, then one ruled row per
+    // region (rank, name and top teams, Power, team spread) and a chart.
     return (
-      <div className="flex min-w-0 flex-col gap-3 px-[var(--page-x)] pt-2" aria-hidden="true">
-        <Skeleton className="h-9 w-full sm:w-72" />
-        <div className="flex gap-2">{Array.from({ length: 4 }, (_, index) => <Skeleton className="h-9 w-16" key={index} />)}</div>
-        <Line size="lg" className="w-56" />
-        <div className="grid gap-3 rounded-xl bg-surface p-4">
-          <div className="flex justify-between"><Control className="w-24" /><Control className="w-24" /></div>
-          {[0, 1, 2].map(index => <Skeleton className="h-3" key={index} />)}
-        </div>
-        <PanelSkeleton titleWidth="w-48"><Rows count={6} height="h-[88px]" /></PanelSkeleton>
+      <div className="flex min-w-0 flex-col gap-4 px-[var(--page-x)] pt-2" aria-hidden="true">
+        <Skeleton className="h-9 w-full sm:w-80" />
+        <div className="grid gap-2"><Line size="lg" className="w-72 max-w-full" /><Line size="xs" className="w-96 max-w-full" /></div>
+        <PanelSkeleton titleWidth="w-48">
+          <div className="grid">
+            {Array.from({ length: 6 }, (_, index) => (
+              <div className="flex h-14 items-center gap-3 border-b border-line px-2" key={index}>
+                <Skeleton className="h-3 w-4 shrink-0" />
+                <div className="grid w-40 shrink-0 gap-1.5"><Skeleton className="h-3.5 w-14" /><Skeleton className="h-2.5 w-full" /></div>
+                <Skeleton className="ml-auto h-4 w-12 shrink-0" />
+                <Skeleton className="h-2 w-[36%] shrink-0" />
+                <Skeleton className="h-3 w-16 shrink-0 max-md:hidden" />
+              </div>
+            ))}
+          </div>
+        </PanelSkeleton>
       </div>
     )
   }

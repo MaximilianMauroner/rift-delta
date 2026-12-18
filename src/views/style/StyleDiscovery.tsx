@@ -49,7 +49,7 @@ export function StyleDiscovery({ artifact, query, searchRef }: { searchRef: RefO
       </Select>}
       <Input ref={searchRef} type="search" value={search} aria-label="Search styles" placeholder={teams ? 'Team or league' : 'Player or team'} onChange={e => filter('q', e.target.value)} />
     </div>
-    <div><h2 className="text-xl font-semibold">Who plays alike?</h2>
+    <div><h2 className="section-title">Who plays alike?</h2>
       <p className="style-muted">Smaller gap = more similar</p>
     </div>
     <div className="style-pairs">

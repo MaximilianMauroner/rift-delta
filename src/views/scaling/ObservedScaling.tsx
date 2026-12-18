@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow, TableRowHead } from '../../components/ui/table'
 import { TextSummary } from '../../components/ui/text-toggle'
 import { Segmented } from '../../components/ui/segmented'
 import { z } from 'zod'
@@ -46,14 +47,14 @@ export function ObservedScaling({ scaling, role }: { scaling: ChampionScaling; r
       <Segmented ariaLabel="Observed gold lead" fill="phone" value={band} onChange={setBand}
         options={bands.map(key => ({ value: key, label: key[0].toUpperCase() + key.slice(1) }))} />
     </div>
-    {points.length ? <table className="w-full text-left text-sm">
-      <caption>{picks.get(active)} · {band}</caption>
-      <thead><tr><th>Minute</th><th>Win rate</th><th>Games</th></tr></thead>
-      <tbody>{points.map(row => <tr key={row.minute}>
-        <th scope="row">{row.minute}′</th>
-        <td><span className="scale-bar"><i style={{ width: percent(row.winRate) }} /></span>{percent(row.winRate)}</td>
-        <td>{count(row.games)}</td>
-      </tr>)}</tbody>
-    </table> : <p>No games in this state.</p>}
+    {points.length ? <Table className="text-left text-sm">
+      <TableCaption>{picks.get(active)} · {band}</TableCaption>
+      <TableHeader><TableRow><TableHead>Minute</TableHead><TableHead>Win rate</TableHead><TableHead>Games</TableHead></TableRow></TableHeader>
+      <TableBody>{points.map(row => <TableRow key={row.minute}>
+        <TableRowHead>{row.minute}′</TableRowHead>
+        <TableCell><span className="scale-bar"><i style={{ width: percent(row.winRate) }} /></span>{percent(row.winRate)}</TableCell>
+        <TableCell>{count(row.games)}</TableCell>
+      </TableRow>)}</TableBody>
+    </Table> : <p>No games in this state.</p>}
   </details>
 }

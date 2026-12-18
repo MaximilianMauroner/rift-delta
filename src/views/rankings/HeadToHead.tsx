@@ -68,7 +68,7 @@ function MatchSide({ team, end = false }: { team: RankingSummaryStanding; end?: 
     <div className={cn('flex min-w-0 items-center gap-3', end && 'flex-row-reverse text-right')}>
       <TeamMark team={team.team} code={team.code} className="size-10 border-0 bg-transparent max-sm:size-8" />
       <div className={cn('grid min-w-0 gap-0.5', end && 'justify-items-end')}>
-        <h2 className="line-clamp-2 text-base leading-tight font-semibold text-text">{team.team}</h2>
+        <h2 className="group-title line-clamp-2">{team.team}</h2>
         <RegionBadge region={team.league} size="sm" />
       </div>
     </div>
@@ -105,7 +105,7 @@ export function PowerScale({ teams, model }: { teams: readonly RankingSummarySta
 
   // --h2h-name is the team-name column; the axis labels indent by it.
   return (
-    <section className="power-scale grid gap-3 rounded-md border border-line bg-surface px-4 py-4 [--h2h-name:3.5rem]" aria-label="On one Power scale">
+    <section className="power-scale grid gap-3 rounded-lg border border-line bg-surface px-4 py-4 [--h2h-name:3.5rem]" aria-label="On one Power scale">
       <h2 className="text-sm font-semibold text-text">On one Power scale</h2>
       <ul className="grid gap-2">
         {lanes.map(({ team, low, high }, index) => (
