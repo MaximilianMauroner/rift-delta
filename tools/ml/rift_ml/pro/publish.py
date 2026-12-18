@@ -166,6 +166,11 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
             "leagueHistory": model.league_daily_history,
             # Per game, each side's rating just before and just after the game.
             "gameHistory": model.game_history,
+            # Per game, P1's strictly pre-game blue-side win probability for walk-forward metrics.
+            "gamePredictions": {
+                g["gameid"]: [g["teamname"][10], round(float(r["p"]), 6)]
+                for g, r in zip(games, rows, strict=True)
+            },
             # The web contract reads three coefficients. The fourth rescales a
             # lobby-known side edge, which the web does not yet apply.
             "meta": model.meta[:3].tolist(),

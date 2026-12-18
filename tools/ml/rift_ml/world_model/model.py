@@ -2,6 +2,27 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from .features import (
+    DERIVED_PLAYER,
+    DERIVED_TEAM,
+    FIELDS,
+    HISTORY,
+    IDX_LEGENDARIES,
+    IDX_TOTAL_GOLD,
+    IDX_TURRET0,
+    INDEX,
+    ROLE_COLUMNS,
+)
+
+_ROLE_START = ROLE_COLUMNS.start
+_N_ROLES = ROLE_COLUMNS.stop - ROLE_COLUMNS.start
+_N_PLAYER_STATS = IDX_TURRET0 - IDX_TOTAL_GOLD
+_IDX_DERIVED_TEAM = INDEX[DERIVED_TEAM[0]]
+_N_TEAM_EXTRA = IDX_LEGENDARIES - IDX_TURRET0
+_N_LEG_AND_DP = _IDX_DERIVED_TEAM - IDX_LEGENDARIES
+_N_DERIVED_TEAM = HISTORY - _IDX_DERIVED_TEAM
+_N_HISTORY = len(FIELDS) - HISTORY
+
 
 class Block(nn.Module):
     def __init__(self, d):
@@ -12,10 +33,13 @@ class Block(nn.Module):
         self.gate = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, 4 * d))
         self.down = nn.Linear(2 * d, d)
 
-    def forward(self, x, mask=None):
+    def forward(self, x, mask=None, *, is_causal=False):
         b, t, d = x.shape
         q, k, v = self.qkv(self.norm(x)).view(b, t, 3, 4, d // 4).permute(2, 0, 3, 1, 4).unbind()
-        attn = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
+        if is_causal and mask is None:
+            attn = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        else:
+            attn = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
         x = x + self.out(attn.transpose(1, 2).reshape(b, t, d))
         gate, value = self.gate(x).chunk(2, -1)
         return x + self.down(F.silu(gate) * value)
@@ -44,17 +68,71 @@ class World(nn.Module):
         self.norm = nn.LayerNorm(d)
         self.head = nn.Linear(d, len(OUTPUTS))
 
+    def _finish_from_players(self, a, time_angle, b, t, mask=None):
+        a = self.players(a)
+        h = self.pool(a.reshape(b, t, 2, 5, -1).mean(3).flatten(2))
+        h = h + torch.cat([time_angle.sin(), time_angle.cos()], -1)
+        use_causal = mask is None and not torch.onnx.is_in_onnx_export()
+        if not use_causal and mask is None:
+            mask = torch.ones((t, t), device=h.device, dtype=torch.bool).tril()
+        for layer in self.temporal:
+            h = layer(h, mask, is_causal=use_causal)
+        return self.head(self.norm(h))
+
     def forward(self, x, mask=None):
         b, t = x.shape[:2]
         champion = F.embedding(x[..., 2].long(), self.champions)
         items = F.embedding(x[..., 3:9].long(), self.items).flatten(-2)
         a = self.input(torch.cat([champion, items, x[..., 9:]], -1))
-        a = self.players(a.reshape(b * t, 10, -1) + self.side.repeat_interleave(5, 0))
-        h = self.pool(a.reshape(b, t, 2, 5, -1).mean(3).flatten(2))
+        a = a.reshape(b * t, 10, -1) + self.side.repeat_interleave(5, 0)
         angle = (x[:, :, 0, :1] + x[:, :, 0, 1:2]) * self.freq
-        h = h + torch.cat([angle.sin(), angle.cos()], -1)
-        if mask is None:
-            mask = torch.ones((t, t), device=x.device, dtype=torch.bool).tril()
-        for layer in self.temporal:
-            h = layer(h, mask)
-        return self.head(self.norm(h))
+        return self._finish_from_players(a, angle, b, t, mask)
+
+    def forward_packed(self, champ, static_cont, items, player_dyn, side_dyn):
+        """Mathematically identical to `forward(x)` directly from compact deduplicated tensors.
+
+        Avoids materializing `(B, T, 10, 170)` and `(B, T, 10, 273)` per step by projecting
+        static (1x per game), side (2x per frame), and factored item embeddings separately
+        using the exact same `self.input` weights.
+        """
+        b, t = items.shape[:2]
+        d_emb = self.items.shape[-1]
+        base = 7 * d_emb
+        w = self.input.weight
+
+        # Static per-game projection: (B, 10, P)
+        w_champ = w[:, :d_emb]
+        o_roles = base
+        o_pstats = o_roles + _N_ROLES
+        o_team = o_pstats + _N_PLAYER_STATS
+        o_leg = o_team + _N_TEAM_EXTRA
+        o_dteam = o_leg + _N_LEG_AND_DP
+        o_hist = o_dteam + _N_DERIVED_TEAM
+        w_static = torch.cat((w[:, o_roles:o_pstats], w[:, o_hist:]), dim=1)
+        a_static = F.linear(F.embedding(champ.long(), self.champions), w_champ, self.input.bias) + F.linear(
+            static_cont, w_static
+        )
+
+        # Side per-frame projection: (B, T, 2, P)
+        w_side = torch.cat((w[:, o_team:o_leg], w[:, o_dteam:o_hist]), dim=1)
+        a_side = F.linear(side_dyn, w_side)
+
+        # Player dynamic projection (excluding minute, in_game at [..., :2]): (B, T, 10, P)
+        w_pd = torch.cat((w[:, o_pstats:o_team], w[:, o_leg:o_dteam]), dim=1)
+        a_player = F.linear(player_dyn[..., 2:], w_pd)
+
+        # Factored item embeddings: sum_k (items_emb[item_k] @ W_slot_k.T) -> (B, T, 10, P)
+        w_items = w[:, d_emb:base].view(w.shape[0], 6, d_emb)
+        items_long = items.long()
+        a_items = F.embedding(items_long[..., 0], F.linear(self.items, w_items[:, 0, :]))
+        for k in range(1, 6):
+            a_items = a_items + F.embedding(items_long[..., k], F.linear(self.items, w_items[:, k, :]))
+
+        a = (
+            (a_player + a_items).view(b, t, 2, 5, -1)
+            + a_side.unsqueeze(3)
+            + a_static.view(b, 1, 2, 5, -1)
+            + self.side.view(1, 1, 2, 1, -1)
+        ).reshape(b * t, 10, -1)
+        angle = (player_dyn[:, :, 0, :1] + player_dyn[:, :, 0, 1:2]) * self.freq
+        return self._finish_from_players(a, angle, b, t, mask=None)

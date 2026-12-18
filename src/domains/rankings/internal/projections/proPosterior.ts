@@ -1,5 +1,6 @@
-import type { LeagueStrength, LeagueStrengthHistoryPoint, TeamHistoryPoint, TeamStanding } from '../../types.ts'
+import type { LeagueStrength, LeagueStrengthHistoryPoint, MatchRecord, PregamePrediction, TeamHistoryPoint, TeamStanding } from '../../types.ts'
 import { compareCodeUnits } from '../../../../shared/codeUnitOrder.mjs'
+import { canonicalTeamNameFor } from '../evidence/teamIdentity.ts'
 import { initialTeamRating, winProbabilityEloScale } from '../policy/modelConfig.ts'
 
 export type ProPosterior = {
@@ -21,6 +22,8 @@ export type ProPublication = {
   leagueHistory?: Record<string, Record<string, number>>
   /** Per team and source game id: the rating just before and just after that game. */
   gameHistory?: Record<string, Record<string, [number, number]>>
+  /** Per source game id: [blueTeamName, strictly pre-game blue win probability]. */
+  gamePredictions?: Record<string, [string, number]>
   meta: number[]
   edge: number
   quadrature: [number, number][]
@@ -203,4 +206,61 @@ export function posteriorOdds(a: ProPosterior, b: ProPosterior, model: Pick<ProP
     return sum + weight * next(0, 0, game(x))
   }, 0)
   return { game: game(z), series, penalty }
+}
+
+export function projectWalkForwardPredictions(
+  predictions: PregamePrediction[],
+  matches: MatchRecord[],
+  pro: ProPublication,
+): PregamePrediction[] {
+  const gamePredictions = pro.gamePredictions
+  if (!gamePredictions || predictions.length === 0) return predictions
+  const sourceGameIdByMatchId = new Map<string, string>()
+  for (const match of matches) {
+    if (match.sourceGameId) sourceGameIdByMatchId.set(match.id, match.sourceGameId)
+  }
+  return predictions.map((prediction) => {
+    const sourceGameId = sourceGameIdByMatchId.get(prediction.id)
+    const entry = sourceGameId ? gamePredictions[sourceGameId] : undefined
+    if (!entry) return prediction
+    const [rawBlueTeam, rawBlueProb] = entry
+    if (typeof rawBlueProb !== 'number' || !Number.isFinite(rawBlueProb)) return prediction
+    const blueTeam = canonicalTeamNameFor(rawBlueTeam)
+    const teamA = canonicalTeamNameFor(prediction.teamA)
+    const teamB = canonicalTeamNameFor(prediction.teamB)
+    let pA: number
+    if (blueTeam === teamA) {
+      pA = rawBlueProb
+    } else if (blueTeam === teamB) {
+      pA = 1 - rawBlueProb
+    } else {
+      return prediction
+    }
+    const clampedA = Math.min(1 - 1e-6, Math.max(1e-6, pA))
+    const roundedA = Number(clampedA.toFixed(6))
+    const roundedB = Number((1 - roundedA).toFixed(6))
+    const variants = prediction.variants
+      ? {
+          ...prediction.variants,
+          ...(prediction.variants.published
+            ? {
+                published: {
+                  ...prediction.variants.published,
+                  teamAGameWinProbability: roundedA,
+                  teamBGameWinProbability: roundedB,
+                },
+              }
+            : {}),
+        }
+      : prediction.variants
+    return {
+      ...prediction,
+      teamAGameWinProbability: roundedA,
+      teamBGameWinProbability: roundedB,
+      predictedWinner: roundedA >= 0.5 ? prediction.teamA : prediction.teamB,
+      modelVersion: pro.modelVersion,
+      modelConfigHash: pro.modelConfigHash,
+      ...(variants ? { variants } : {}),
+    }
+  })
 }

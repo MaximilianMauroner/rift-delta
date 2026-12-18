@@ -1,8 +1,12 @@
 """Model sensitivities at observed states. These are descriptive simulations."""
 
+import gc
+import logging
+
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
+import torch
 
 from rift_ml import entities
 from rift_ml.contracts.metrics import purged_splits
@@ -57,9 +61,13 @@ def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=Non
             future_games = [games[i] for i in future]
             for game in future_games:
                 assign_roles(game, runtime.role_prior)
-            full_probs = runtime.probability_many([g.x for g in future_games], device=device)
+            full_probs = runtime.probability_many(
+                [g.x for g in future_games], device=device, derived=True
+            )
             champ_only_probs = runtime.probability_many(
-                [mask_history(g.x[:1], np.zeros(10)) for g in future_games], device=device
+                [mask_history(g.x[:1], np.zeros(10)) for g in future_games],
+                device=device,
+                derived=True,
             )
             match_ids, frame_idxs, folds_col, champ_col, hist_col, prob_col = [], [], [], [], [], []
             for game, full_p, champ_p in zip(future_games, full_probs, champ_only_probs, strict=True):
@@ -84,6 +92,17 @@ def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=Non
                         schema=schema,
                     )
                 )
+            logging.getLogger(__name__).info(
+                "oof fold %d/%d done: train=%d future=%d",
+                fold + 1,
+                n_splits,
+                len(train),
+                len(future_games),
+            )
+            del runtime, data, full_probs, champ_only_probs, future_games
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
     return path
 
 

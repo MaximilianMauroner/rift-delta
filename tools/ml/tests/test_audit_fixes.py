@@ -88,6 +88,27 @@ def test_fit_blend_recovers_held_out_weights():
     assert weak["tree"] < 0.02 and weak["neural"] > 0.9
 
 
+def test_pregame_calibrator_isolates_minute_zero_from_ingame_polynomial(tmp_path):
+    torch.set_num_threads(1)
+    runtime = blended_runtime(seed=5)
+    runtime.calibrator["pregame_blend"] = {"neural": 0.2, "tree": 0.9}
+    runtime.calibrator["pregame"] = {"intercept": 0.05, "slope": 0.8}
+    rng = np.random.default_rng(7)
+    x = sample(rng, 6)
+    p = runtime.probability(x)
+    p_many = runtime.probability_many([x])[0]
+    np.testing.assert_allclose(p, p_many, atol=1e-6)
+    # Row 0 uses pregame_blend + pregame calibrator, not the in-game polynomial.
+    n0, t0 = runtime.neutral_parts_many([x])[0]
+    z0 = 0.2 * n0[0] + 0.9 * t0[0]
+    expected_p0 = 1.0 / (1.0 + np.exp(-(0.05 + 0.8 * z0)))
+    assert p[0] == pytest.approx(expected_p0, abs=1e-6)
+    # Antisymmetry holds at row 0 and in-game rows.
+    np.testing.assert_allclose(runtime.probability(x, blue=False), 1 - runtime.probability(F.swap(x)), atol=1e-5)
+    restored = runtime.export(tmp_path / "c2_pg", x, {})
+    np.testing.assert_allclose(restored.probability(x), p, atol=1e-4)
+
+
 def test_blended_runtime_is_consistent_and_round_trips(tmp_path):
     torch.set_num_threads(1)
     runtime = blended_runtime()

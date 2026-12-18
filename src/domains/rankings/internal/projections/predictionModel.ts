@@ -146,14 +146,17 @@ export function buildWalkForwardBacktest(
   }
 }
 
-export function summarizePredictions(predictions: PregamePrediction[]): WalkForwardMetrics {
+export function summarizePredictions(
+  predictions: PregamePrediction[],
+  model: { version: string; configHash: string } = transparentGprModelMetadata,
+): WalkForwardMetrics {
   const evaluated = predictions.filter((prediction) => prediction.actualWinner === prediction.teamA || prediction.actualWinner === prediction.teamB)
   const summary = metricSummaryFor(evaluated)
 
   return {
     target: 'published-game',
-    modelVersion: transparentGprModelMetadata.version,
-    modelConfigHash: transparentGprModelMetadata.configHash,
+    modelVersion: model.version,
+    modelConfigHash: model.configHash,
     predictionCount: summary.predictionCount,
     accuracy: summary.accuracy,
     brierScore: summary.brierScore,

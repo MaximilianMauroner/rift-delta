@@ -32,6 +32,8 @@ pub struct ChoiceModel {
     arrays: HashMap<String, Array>,
 }
 
+const TOSS_UP_MAX_BOUND: f64 = 0.03;
+
 fn tier(
     delta: f64,
     se: f64,
@@ -41,20 +43,31 @@ fn tier(
     imbalance: f64,
     transferred: f64,
 ) -> &'static str {
-    if !se.is_finite() || se <= 0.0 || delta <= Z90 * se {
+    if !se.is_finite() || se <= 0.0 {
         return "Descriptive";
     }
-    if n >= 150.0 && share >= 0.08 && overlap >= 0.35 && imbalance <= 0.10 {
-        return "Strong";
+    if delta > Z90 * se {
+        if n >= 150.0 && share >= 0.08 && overlap >= 0.35 && imbalance <= 0.10 {
+            return "Strong";
+        }
+        if n >= 40.0 && share >= 0.05 && overlap >= 0.25 && imbalance <= 0.15 {
+            return "Lean";
+        }
+        return if n < 40.0 && transferred >= 40.0 {
+            "Transferred"
+        } else {
+            "Descriptive"
+        };
     }
-    if n >= 40.0 && share >= 0.05 && overlap >= 0.25 && imbalance <= 0.15 {
-        return "Lean";
+    if n >= 40.0
+        && share >= 0.05
+        && overlap >= 0.25
+        && imbalance <= 0.15
+        && delta.abs() + Z90 * se <= TOSS_UP_MAX_BOUND
+    {
+        return "Toss-up";
     }
-    if n < 40.0 && transferred >= 40.0 {
-        "Transferred"
-    } else {
-        "Descriptive"
-    }
+    "Descriptive"
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -369,6 +382,7 @@ impl ChoiceModel {
         let r = option(reference)?;
         let mut result = summary(r, r, 0.0, None, json!(0), json!(0), vec![], "Descriptive");
         let mut best_pp: Option<f64> = None;
+        let mut best_toss_up: Option<(f64, Map<String, Value>)> = None;
         for (i, action) in options.iter().enumerate() {
             if i == reference {
                 continue;
@@ -465,7 +479,7 @@ impl ChoiceModel {
                     confidence = "Descriptive";
                 }
             }
-            if confidence != "Descriptive" {
+            if matches!(confidence, "Strong" | "Lean" | "Transferred") {
                 if transfer_value != 0.0 {
                     let donors = py::object(py::index(py::item(group, "donors")?, i as i64)?)?;
                     let mut distances = Vec::new();
@@ -493,7 +507,23 @@ impl ChoiceModel {
                     result = summary(r, action, d, Some(se), n, transfer, analogs, confidence);
                     best_pp = Some(100.0 * d);
                 }
+            } else if confidence == "Toss-up" {
+                let n_val = py::num(&n)?;
+                if best_toss_up
+                    .as_ref()
+                    .is_none_or(|(prev_n, _)| n_val > *prev_n)
+                {
+                    best_toss_up = Some((
+                        n_val,
+                        summary(r, r, d, Some(se), n, transfer, vec![], "Toss-up"),
+                    ));
+                }
             }
+        }
+        if best_pp.is_none()
+            && let Some((_, toss_up)) = best_toss_up
+        {
+            result = toss_up;
         }
         if !changes.is_empty() {
             let none: [(&str, Option<Value>); 4] = [
@@ -819,11 +849,23 @@ mod tests {
     fn tiers() {
         assert_eq!(super::tier(0.1, 0.01, 200.0, 0.1, 0.4, 0.05, 0.0), "Strong");
         assert_eq!(
+            super::tier(0.003, 0.012, 200.0, 0.3, 0.6, 0.05, 0.0),
+            "Toss-up"
+        );
+        assert_eq!(
+            super::tier(0.00001, 0.05, 500.0, 0.5, 0.9, 0.03, 0.0),
+            "Descriptive"
+        );
+        assert_eq!(
             super::tier(0.1, 0.01, 10.0, 0.1, 0.4, 0.05, 50.0),
             "Transferred"
         );
         assert_eq!(
             super::tier(0.01, 0.01, 200.0, 0.1, 0.4, 0.05, 0.0),
+            "Toss-up"
+        );
+        assert_eq!(
+            super::tier(0.01, 0.01, 20.0, 0.1, 0.4, 0.05, 0.0),
             "Descriptive"
         );
     }
