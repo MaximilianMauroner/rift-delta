@@ -123,8 +123,8 @@ function Licenses() {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="rounded-md border border-line bg-surface p-5 text-sm leading-7 text-muted">
-      <h2 className="mb-3 text-lg font-bold text-text">{title}</h2>
+    <section className="rounded-lg border border-line bg-surface p-5 text-sm leading-7 text-muted">
+      <h2 className="subsection-title mb-3">{title}</h2>
       {children}
     </section>
   )

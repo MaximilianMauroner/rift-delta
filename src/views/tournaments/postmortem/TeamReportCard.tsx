@@ -35,7 +35,7 @@ export function TeamReportCard({
         <div className="flex min-w-0 items-center gap-3">
           <TeamMark team={team.name} code={team.code} className="size-11" />
           <div className="min-w-0">
-            <h4 className="break-words text-lg font-bold">{team.name}</h4>
+            <h4 className="subsection-title break-words">{team.name}</h4>
             <p className="text-xs text-muted">
               {team.league} · {team.wins}W {team.losses}L · {team.observedGames}{' '}
               games
@@ -181,7 +181,7 @@ function StatHighlight({
   onSelect: (player: TournamentReportPlayer) => void
 }) {
   return (
-    <div className="min-w-0 rounded-md bg-surface px-3 py-2">
+    <div className="min-w-0 rounded-lg bg-surface px-3 py-2">
       <h5 className="text-xs text-muted">
         {label}
         {values.length > 1 ? ' · Tie' : ''}

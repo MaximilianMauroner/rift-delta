@@ -3,8 +3,9 @@
 // px font sizes (they ignore the reader's browser font size), weights outside
 // 400/600/700/800, px radii, spacing off the 4px scale, raw colours outside
 // base.css, `font:` shorthands with px, @media widths off the breakpoint scale,
-// rem or em spacing, raw heights on controls, and Tailwind classes that do the
-// same in TSX and TS class strings.
+// rem or em spacing, raw heights on controls, letter-spacing, font-stretch and
+// clamp() font sizes off their tokens, and Tailwind classes that do the same in
+// TSX and TS class strings.
 //
 // Control heights: a `height`, `min-height` or `block-size` of 28-44px
 // (1.75-2.75rem) on a rule whose selector ends at a control (button, select,
@@ -182,6 +183,13 @@ for (const file of walk(join(root, 'src'))) {
         for (const [length] of value.matchAll(/(?<![\w.-])-?[0-9]*\.?[0-9]+(?:rem|em)\b/g)) problems.push(`${at} spacing ${length} in rem/em; use px on the 4px scale, or a named width (var(--…)) for the column it aligns to`)
       }
       if (/font-size:\s*-?[0-9.]+rem/.test(line)) problems.push(`${at} raw rem font size; use a --type-* token`)
+      if (rel !== TOKENS) {
+        // Letter spacing, the width axis and fluid sizes have tokens too, so
+        // titles and labels do not drift a step apart page by page.
+        for (const [, v] of line.matchAll(/letter-spacing:\s*([^;}]+)/g)) if (!/^(?:0|normal|inherit|var\(--tracking-[a-z]+\))\s*$/.test(v)) problems.push(`${at} letter-spacing ${v.trim()}; use a --tracking-* token, 0 or normal`)
+        for (const [, v] of line.matchAll(/font-stretch:\s*([^;}]+)/g)) if (!/^(?:normal|inherit|var\(--[a-z]+-stretch\))\s*$/.test(v)) problems.push(`${at} font-stretch ${v.trim()}; use a --*-stretch token or normal`)
+        if (/font-size:\s*clamp\(/.test(line)) problems.push(`${at} clamp() font size; use --type-hero-sm, --type-hero or --type-hero-lg`)
+      }
       if (/(?:^|[\s;{])font:[^;]*[0-9]px/.test(line)) problems.push(`${at} font shorthand with px; use a --type-* token`)
       if (rel !== TOKENS) {
         for (const [prop, value] of declarations(line)) {
@@ -199,6 +207,7 @@ for (const file of walk(join(root, 'src'))) {
     } else {
       const line = raw
       if (/\btext-\[[0-9.]+px\]/.test(line)) problems.push(`${at} arbitrary px text size`)
+      if (/(?<![\w-])tracking-(?:tighter|tight|wide|wider|widest|\[)/.test(line)) problems.push(`${at} tracking class; use a --tracking-* token in CSS or a title class`)
       if (/\brounded(?:-[a-z]{1,2})?-\[[0-9.]+px\]/.test(line)) problems.push(`${at} arbitrary px radius; use rounded-xs/sm/md/lg/xl/pill`)
       if (/style=\{\{[^}]*\b(?:fontSize|padding|margin|gap|borderRadius):\s*['"]?\d/.test(line)) problems.push(`${at} inline style bypasses the tokens`)
       if (/\bfont-medium\b/.test(line)) problems.push(`${at} font-medium does not exist in the theme`)

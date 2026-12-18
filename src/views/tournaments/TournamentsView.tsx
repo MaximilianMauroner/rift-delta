@@ -150,7 +150,7 @@ export function TournamentsView({ view, onAvailabilityChange }: {
         </>
       ) : view === 'swiss' ? (
         <>
-          <h2 className="text-lg font-semibold text-text">{selected.label} Swiss preview</h2>
+          <h2 className="section-title">{selected.label} Swiss preview</h2>
           <SwissPreview event={selected}
             playInEvent={events.find((event) => event.competition === 'worlds' && event.season === selected.season && /\/Play-In$/.test(event.sourceTournamentId))}
             checkedAt={state.health?.checkedAt ?? state.feed.fetchedAt} timezone={timezone} />
@@ -281,7 +281,7 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
       <Button variant="tab" size="icon" className="ml-auto" aria-pressed={saved.includes(series.id)} aria-label={`Save ${first?.name ?? 'TBD'} vs ${second?.name ?? 'TBD'} · ${series.stage ?? series.startTime ?? series.id}`} onClick={() => toggleSaved(series.id)}>
         <Bookmark aria-hidden="true" fill={saved.includes(series.id) ? 'currentColor' : 'none'} />
       </Button>
-      {series.vodUrls.map((url) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="underline">Watch VOD</a>)}
+      {series.vodUrls.map((url) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="text-link">Watch VOD</a>)}
     </p>
     {forecast && (!historical || forecast.status === 'ready') ? <div className="grid min-w-0 gap-2 sm:col-start-2 xl:col-span-2">
       {alert && <div className="grid gap-1 text-sm">
@@ -308,7 +308,7 @@ function SeriesForecast({ series, forecast, timezone, seriesSource }: { series: 
     <span className="text-xs">Power data through {forecast.ratingDataAsOf.slice(0, 10)} · Published {formatTournamentTime(forecast.ratingPublishedAt, timezone)} · Model {forecast.modelVersion} / {forecast.modelConfigHash} · Snapshot {forecast.snapshotId}</span>
     <span className="text-xs">{forecast.sideBasis} {receipt ? `Receipt published ${formatTournamentTime(receipt.publishedAt, timezone)} before the scheduled start, while source state was upcoming. Not certified for out-of-sample evaluation.` : ''}</span>
     {forecast.warnings.map((warning) => <span key={warning} className="text-xs">{warning}</span>)}
-    <a href={routes.matches} className="text-xs underline">Rating evidence ledger</a>
+    <a href={routes.matches} className="text-link">Rating evidence ledger</a>
   </div>
 }
 const STATUS_LABELS = { upcoming: 'Upcoming', live: 'Live', completed: 'Completed', postponed: 'Postponed', cancelled: 'Cancelled', unknown: 'Unknown' } as const
@@ -329,7 +329,7 @@ function NotStarted({ event, timezone }: { event: TournamentEvent; timezone: str
     <section className="grid max-w-[40rem] gap-4 rounded-lg bg-surface p-4" aria-label={`${event.label} has not started`}>
       <div className="grid gap-1">
         <p className="text-xs font-semibold text-muted">Not started</p>
-        <p className="text-xl font-bold text-text">{firstDay ? `${event.label} starts ${firstDay}` : `${event.label} has no start date yet`}</p>
+        <p className="section-title">{firstDay ? `${event.label} starts ${firstDay}` : `${event.label} has no start date yet`}</p>
         <p className="text-sm text-muted">{teams} teams · {event.series.length} series scheduled. Standings and the bracket fill in as results arrive.</p>
       </div>
       {opening.length ? <div className="grid gap-1">
@@ -347,7 +347,7 @@ function NotStarted({ event, timezone }: { event: TournamentEvent; timezone: str
           </li>)}
         </ul>
       </div> : null}
-      <a className="w-fit text-sm font-semibold text-text underline underline-offset-4 hover:no-underline" href={routeHref('matches', schedule)}>See the full schedule</a>
+      <a className="text-link" href={routeHref('matches', schedule)}>See the full schedule</a>
     </section>
   )
 }

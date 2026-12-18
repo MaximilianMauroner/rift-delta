@@ -25,6 +25,22 @@
   flex: none;
 }
 
+/* A standalone link to another view (not a link inside a sentence, which
+   keeps the underline). The same accent and size as a text toggle, so every
+   "go somewhere / show more" line reads alike. */
+.text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--focus);
+  font-size: var(--type-xs);
+  font-weight: 600;
+  text-decoration: none;
+}
+.text-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+
 .text-toggle {
   width: fit-content;
   color: var(--focus);
@@ -54,10 +70,10 @@ details[open] > .text-toggle {
   width: 1.375rem;
   height: 0.75rem;
   border-radius: var(--r-md);
-  background: radial-gradient(circle at 6px 6px, var(--muted) 4px, transparent 4.5px), var(--scale-switch);
+  background: radial-gradient(circle at 6px 6px, var(--muted) 4px, transparent 4.5px), var(--switch-track);
 }
 .text-switch[aria-pressed="true"]::before {
-  background: radial-gradient(circle at 16px 6px, var(--text) 4px, transparent 4.5px), var(--scale-switch-on);
+  background: radial-gradient(circle at 16px 6px, var(--text) 4px, transparent 4.5px), var(--switch-track-on);
 }
 
 /* A section title reads as a heading: full width, body size, text colour,

@@ -33,7 +33,7 @@ export function PostmortemView({ onEditionChange }: { onEditionChange: (edition:
     >
       {state.status !== 'ready' ? (
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <h2 className="text-2xl font-semibold">Tournament and split reports</h2>
+          <h2 className="section-title">Tournament and split reports</h2>
           <Button variant="outline" onClick={retry}>
             Refresh reports
           </Button>

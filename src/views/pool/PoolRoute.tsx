@@ -1,4 +1,4 @@
-import { AlertTriangle, RefreshCw, Search, Swords, UserPlus, X } from 'lucide-react'
+import { AlertTriangle, Info, RefreshCw, Search, Swords, UserPlus, X } from 'lucide-react'
 import { Segmented } from '../../components/ui/segmented'
 import { type FormEvent, useState } from 'react'
 import { currentQuery, readScope, routes, writeAddress } from '../../browser/navigation'
@@ -55,10 +55,11 @@ export function PoolRoute() {
             <LookupStatus state={state} />
             <PoolEditor storageKey={key} index={indexState.status === 'ready' ? indexState.data : undefined}
               history={history} pool={pool} onChange={pool => setEdited({ key, pool })} />
-            {state.status === 'idle' && !pool.length && <section className="pool-intro" aria-label="About your pool">
-              <h2>What your pool is for</h2>
-              <p>Your pool is the short list of champions you play. Draft names the best pool pick for your turn and marks pool champions in its ranking. Add champions with Add champion above.</p>
-              <p>Load games to fill this page for your Riot ID: results per champion and role, recent matches, a comparison with solo queue players, and insights such as hardest matchups and suggested bans. The champions you play most are then suggested for the pool.</p>
+            {state.status === 'idle' && !pool.length && <section aria-label="About your pool">
+              <DataState titleAs="h2" icon={<Info size={26} aria-hidden="true" />} title="What your pool is for">
+                Your pool is the short list of champions you play. Draft names the best pool pick for your turn and marks pool champions in its ranking. Add champions with Add champion above.
+                {' '}Load games to fill this page for your Riot ID: results per champion and role, recent matches, a comparison with solo queue players, and insights such as hardest matchups and suggested bans. The champions you play most are then suggested for the pool.
+              </DataState>
             </section>}
             {state.status !== 'ready' ? null
               : indexState.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading population evidence" />

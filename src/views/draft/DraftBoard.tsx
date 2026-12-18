@@ -51,7 +51,7 @@ export function DraftBoard(props: Props) {
     </div>
     <div className="grid grid-cols-2 gap-3">
       {sides.map(team => <section key={team} aria-label={team + ' team'}>
-        <h2 className="mb-2 text-base font-semibold">{team} {side === team && <span className="text-sm text-focus">· Your side</span>}</h2>
+        <h2 className="group-title mb-2">{team} {side === team && <span className="text-sm text-focus">· Your side</span>}</h2>
         <p className="draft-bans-caption sm:hidden" aria-hidden="true">Bans</p>
         <div className="draft-bans">
           {slots.map(slot => {

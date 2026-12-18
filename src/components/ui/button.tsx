@@ -16,7 +16,7 @@ const baseVariants = cva(
       variant: {
         default: "bg-text font-bold text-ground hover:bg-text/85",
         outline: "border-muted bg-transparent text-text hover:bg-raised aria-expanded:bg-raised",
-        ghost: "disabled:border-transparent text-muted hover:bg-raised hover:text-text aria-expanded:bg-raised aria-expanded:text-text",
+        ghost: "disabled:border-transparent text-muted hover:bg-raised hover:text-text aria-expanded:bg-raised aria-expanded:text-text aria-pressed:bg-[var(--active)] aria-pressed:text-text",
         // The one selected treatment, shared by nav, scope rows and filter strips.
         tab: "rounded-md border-transparent disabled:border-transparent font-semibold text-muted hover:bg-raised hover:text-text aria-pressed:bg-[var(--active)] aria-pressed:text-text aria-[current=page]:bg-[var(--active)] aria-[current=page]:text-text",
         link: "disabled:border-transparent text-text underline underline-offset-2",
@@ -28,14 +28,14 @@ const baseVariants = cva(
         // control (default, lg, tab, icon, icon-lg) or the compact one in dense
         // rows and toolbars (sm, xs, icon-sm, icon-xs). xs and icon-xs only
         // tighten the padding, text and icon.
-        xs: "h-control-sm gap-1 rounded-md px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-control-sm gap-1 px-3 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
+        xs: "h-control-sm gap-1 rounded-sm px-2 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-control-sm gap-1 rounded-sm px-3 text-xs has-data-[icon=inline-end]:pr-1.5 has-data-[icon=inline-start]:pl-1.5 [&_svg:not([class*='size-'])]:size-3.5",
         lg: "h-control gap-1.5 px-3 has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2",
         // The tab look at the standard size, for filter and scope bars.
         tab: "h-control gap-1.5 px-3 text-sm",
         icon: "size-control",
-        "icon-xs": "size-control-sm rounded-md [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-control-sm",
+        "icon-xs": "size-control-sm rounded-sm [&_svg:not([class*='size-'])]:size-3",
+        "icon-sm": "size-control-sm rounded-sm",
         "icon-lg": "size-control",
       },
     },

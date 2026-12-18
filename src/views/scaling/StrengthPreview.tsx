@@ -1,4 +1,5 @@
 import { Select } from '../../components/ui/select'
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow, TableRowHead } from '../../components/ui/table'
 import { TextSummary, TextSwitch } from '../../components/ui/text-toggle'
 import { Segmented } from '../../components/ui/segmented'
 import { ChevronDown } from 'lucide-react'
@@ -165,16 +166,16 @@ export function StrengthPreview({ data, band, role, onRoleChange, minute, onMinu
     </div>
     <details className="scale-more">
       <TextSummary>Values by minute · {band}</TextSummary>
-      <table className="w-full text-left text-sm">
-        <caption>{win ? 'Win chance' : 'Strength'} · {band}{relative && ' · change since 15′'}</caption>
-        <thead><tr><th>Minute</th>{pair.map(entry => <th key={entry.championId}>{entry.championName}</th>)}</tr></thead>
-        <tbody>{Array.from({ length: last }, (_, i) => <tr key={i}>
-          <th scope="row">{i + 1}</th>{pair.map(entry => {
+      <Table className="text-left text-sm">
+        <TableCaption>{win ? 'Win chance' : 'Strength'} · {band}{relative && ' · change since 15′'}</TableCaption>
+        <TableHeader><TableRow><TableHead>Minute</TableHead>{pair.map(entry => <TableHead key={entry.championId}>{entry.championName}</TableHead>)}</TableRow></TableHeader>
+        <TableBody>{Array.from({ length: last }, (_, i) => <TableRow key={i}>
+          <TableRowHead>{i + 1}</TableRowHead>{pair.map(entry => {
             const point = entry.curve.find(sample => sample.minute === i + 1)
-            return <td key={entry.championId}>{point ? format(point.p) : '—'}</td>
+            return <TableCell key={entry.championId}>{point ? format(point.p) : '—'}</TableCell>
           })}
-        </tr>)}</tbody>
-      </table>
+        </TableRow>)}</TableBody>
+      </Table>
     </details>
     <div className="scale-links"><span>Across all matchups</span>
       {pair.map(entry => <a key={entry.championId} href={championsHref({ role, championId: entry.championId })}>{entry.championName} stats</a>)}

@@ -21,7 +21,8 @@
 }
 .board-heading p { margin-top: 4px; font-size: var(--type-xs); font-weight: 600; }
 .board-tools, .board-tools button { display: flex; align-items: center; gap: 6px; }
-.board-tools button { justify-content: center; color: var(--muted); cursor: pointer; min-width: var(--control-h); height: var(--control-h); padding: 0 8px; border-radius: var(--r-lg); font-size: var(--type-xs); }
+/* Ghost buttons: the same look as Button variant ghost. */
+.board-tools button { justify-content: center; color: var(--muted); cursor: pointer; min-width: var(--control-h); height: var(--control-h); padding: 0 12px; border-radius: var(--r-md); font-size: var(--type-sm); font-weight: 600; }
 .board-tools button:hover { background: var(--raised); }
 .board-tools button:is([aria-pressed=true],[aria-expanded=true]) { color: var(--text); background: var(--active); }
 /* One line: the period control keeps its line, and the publish date shows
@@ -46,9 +47,9 @@
 .ranking-table.board-grid {
   table-layout: fixed;
   border-collapse: separate;
-  border-spacing: 0 4px;
+  border-spacing: 0;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -.01em;
+  letter-spacing: var(--tracking-snug);
 }
 .ranking-table col.board-col-rank { width: 4.25rem; }
 .ranking-table col.board-col-score { width: 4.3125rem; }
@@ -76,21 +77,20 @@
 .ranking-table .board-row {
   position: relative;
   isolation: isolate;
-  border-radius: var(--r-lg);
   cursor: pointer;
 }
+/* The shared list row (see TableRow): a rule under each row, no plate. Hover
+   and selection fill the row. */
 .board-row td:first-child::before {
   content: '';
   position: absolute;
   inset: 0;
   z-index: -2;
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  border-bottom: 1px solid var(--line);
 }
 .ranking-table .board-row:hover { background: transparent; }
-.board-row:is(:hover, :focus-within) td:first-child::before { background: var(--board-hover); border-color: var(--board-hover-edge); }
-.board-row:is(.is-selected, .is-picked) td:first-child::before { background: var(--active); border-color: var(--curve); }
+.board-row:is(:hover, :focus-within) td:first-child::before { background: var(--board-hover); }
+.board-row:is(.is-selected, .is-picked) td:first-child::before { background: var(--active); box-shadow: inset 2px 0 0 var(--curve); }
 .ranking-table .board-row td {
   height: 3.25rem;
   padding: 0;
@@ -106,7 +106,6 @@
   bottom: 1px;
   width: 74%;
   height: calc(100% - 2px);
-  border-radius: 0 var(--r-lg) var(--r-lg) 0;
   pointer-events: all;
   color: var(--board-wave);
   opacity: .9;
@@ -126,9 +125,9 @@
   font-size: var(--type-2xl);
   line-height: 1;
   font-weight: 800;
-  font-stretch: 83%;
+  font-stretch: var(--num-stretch);
   color: var(--rank-ink);
-  letter-spacing: -.03em;
+  letter-spacing: var(--tracking-tight);
   font-variant-numeric: tabular-nums;
 }
 /* Every rank is a filled numeral; the podium keeps its brighter ink. */
@@ -155,7 +154,7 @@
   color: var(--power-ink);
   font-size: var(--type-base);
   font-weight: 700;
-  letter-spacing: -.025em;
+  letter-spacing: var(--tracking-tight);
 }
 .series-scores { display: flex; justify-content: center; gap: 4px; }
 .series-scores span {
@@ -165,7 +164,7 @@
   font-size: var(--type-2xs);
   font-weight: 700;
   line-height: 1.05;
-  letter-spacing: -.02em;
+  letter-spacing: var(--tracking-tight);
   white-space: nowrap;
   background: var(--line);
 }
@@ -194,7 +193,7 @@
 @container board (width < 38.75rem) {
   .ranking-table.board-grid, .ranking-table tbody, .ranking-table td { display: block; }
   .ranking-table thead, .ranking-table colgroup { display: none; }
-  .ranking-table tbody { display: grid; gap: 6px; padding-top: 6px; }
+  .ranking-table tbody { display: grid; gap: 0; padding-top: 6px; }
   .ranking-table .board-row {
     display: grid;
     grid-template-columns: 2.4375rem minmax(0, 1fr) auto;
@@ -216,7 +215,7 @@
   .board-row:has([data-slot=compare-toggle]) .board-rank-stack span + span { display: none; }
   .board-row .board-rank:not(.board-rank--excluded) { font-size: var(--type-xl); }
   .board-row.is-excluded .board-rank-stack { max-width: 2.4375rem; }
-  .board-row.is-excluded .board-rank-stack span { font-size: var(--type-2xs); font-stretch: 76%; }
+  .board-row.is-excluded .board-rank-stack span { font-size: var(--type-2xs); font-stretch: var(--cap-stretch); }
   .board-row .board-power { min-width: auto; background: none; font-size: var(--type-sm); }
   .board-row .board-power-band { display: inline; margin: 0 0 0 4px; }
   .board-row .board-col-record { grid-area: record; display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 6px; }

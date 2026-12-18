@@ -16,7 +16,7 @@ export const SOLOQ_PAGES: { id: Mode; label: string; icon: typeof BarChart3 }[] 
   { id: 'champions', label: 'Champion stats', icon: Swords },
   { id: 'draft', label: 'Draft', icon: Compass },
   { id: 'review', label: 'Review', icon: FileSearch },
-  { id: 'methodology', label: 'Methodology', icon: ChartSpline },
+  { id: 'methodology', label: 'Model accuracy', icon: ChartSpline },
   { id: 'profile', label: 'My pool', icon: UserRound },
 ]
 

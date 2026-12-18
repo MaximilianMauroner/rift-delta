@@ -174,7 +174,7 @@ export function ComponentBreakdown({ team }: { team: RankingSummaryStanding }) {
         <h3>Power Score Breakdown</h3>
         <span>{formatRating(team.rating)} {formatUncertaintyBand(components.uncertainty)}</span>
       </div>
-      <div className="grid gap-px overflow-hidden rounded-md border border-line bg-line">
+      <div className="grid gap-px overflow-hidden rounded-lg border border-line bg-line">
         <div className={cn(componentLedgerRowClassName, 'bg-line')} title="League anchor baseline before team-specific adjustments.">
           <span>{POWER_COMPONENT_LABELS.league}</span>
           <b>{formatRating(components.leagueAnchor)}</b>

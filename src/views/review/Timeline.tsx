@@ -3,6 +3,7 @@ import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Panel, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableRowHead } from '../../components/ui/table'
 import { sides, type MatchReviewResponse, type Side } from '../../domains/coach/types'
 import { percent, signed } from '../draft/useCoach'
 
@@ -81,14 +82,14 @@ export function Timeline({ review }: { review: MatchReviewResponse }) {
       onChange={e => setIndex(+e.target.value)} />
     {alternative && <p className="text-sm">Simulation difference at {clock(current.second)} · {signed(100 * (probability(alternative.blueProb) - probability(current.blueProb)))} pp</p>}
     {table && <div className="max-h-80 overflow-auto">
-      <table aria-label={side + ' win probability timeline'}>
-        <thead><tr><th>Time</th><th>Observed</th>{simulation && <th>Simulation</th>}<th>Event</th></tr></thead>
-        <tbody>{points.map((p, i) => <tr key={p.second}>
-          <th scope="row">{clock(p.second)}</th><td>{percent(probability(p.blueProb))}</td>
-          {simulation && <td>{percent(probability(simulation.timelineCurve[i].blueProb))}</td>}
-          <td>{p.event ?? 'Minute'}</td>
-        </tr>)}</tbody>
-      </table>
+      <Table aria-label={side + ' win probability timeline'}>
+        <TableHeader><TableRow><TableHead>Time</TableHead><TableHead>Observed</TableHead>{simulation && <TableHead>Simulation</TableHead>}<TableHead>Event</TableHead></TableRow></TableHeader>
+        <TableBody>{points.map((p, i) => <TableRow key={p.second}>
+          <TableRowHead>{clock(p.second)}</TableRowHead><TableCell>{percent(probability(p.blueProb))}</TableCell>
+          {simulation && <TableCell>{percent(probability(simulation.timelineCurve[i].blueProb))}</TableCell>}
+          <TableCell>{p.event ?? 'Minute'}</TableCell>
+        </TableRow>)}</TableBody>
+      </Table>
     </div>}
   </Panel>
 }
@@ -102,7 +103,7 @@ export function Moments({ review }: { review: MatchReviewResponse }) {
           <div className="flex items-center justify-between text-muted">
             <span>#{i + 1} · {clock(moment.second)}</span><strong className="text-base text-text">Blue ΔV {signed(moment.deltaPp)} pp</strong>
           </div>
-          <h3 className="my-1 text-lg font-semibold">{moment.title}</h3>
+          <h3 className="subsection-title my-1">{moment.title}</h3>
           <p>Death cost · {moment.deathCostPp} pp</p>
           <p className="text-muted">{moment.crossMap}</p>
         </Panel>

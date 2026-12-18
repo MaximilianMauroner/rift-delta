@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react'
 import { Button } from '../../components/ui/button'
 import { Panel, PanelHeader } from '../../components/ui/panel'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableRowHead } from '../../components/ui/table'
 import { championName, roleNames } from '../../domains/coach/catalog'
 import { pillars, sides, type MatchReviewResponse, type ReviewPlayer } from '../../domains/coach/types'
 import { percent, signed } from '../draft/useCoach'
@@ -9,16 +10,16 @@ function Player({ player }: { player: ReviewPlayer }) {
   const [open, setOpen] = useState(false)
   const { playerId, championId, role, performance, impact } = player
   return <Fragment>
-    <tr>
-      <th scope="row">
+    <TableRow>
+      <TableRowHead>
         <Button className="h-auto flex-col items-start gap-0 px-1 text-left" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
           <span className="font-semibold text-text">{open ? '−' : '+'} {playerId}</span>
           <span className="text-xs">{championName(championId)} · {roleNames[role]}</span>
         </Button>
-      </th>
-      <td className="text-base font-semibold">{performance.score}</td><td className="text-base font-semibold">{impact.score}</td>
-    </tr>
-    {open && <tr><td colSpan={3} className="bg-raised whitespace-normal">
+      </TableRowHead>
+      <TableCell className="text-base font-semibold">{performance.score}</TableCell><TableCell className="text-base font-semibold">{impact.score}</TableCell>
+    </TableRow>
+    {open && <TableRow><TableCell colSpan={3} className="bg-raised whitespace-normal">
       <p className="font-semibold">Performance · {performance.peerGames} peer games · {percent(performance.fallbackRate)} fallback</p>
       <dl className="my-2 grid gap-2">{pillars.map(name => <div key={name}>
         <dt>{name} · {performance.pillars[name].score}</dt>
@@ -26,7 +27,7 @@ function Player({ player }: { player: ReviewPlayer }) {
       </div>)}</dl>
       <p className="font-semibold">Individual impact · economy {signed(impact.economyPp)} pp</p>
       {impact.events.map(c => <p key={c.eventId}>{c.evidence} · {signed(c.deltaPp)} pp</p>)}
-    </td></tr>}
+    </TableCell></TableRow>}
   </Fragment>
 }
 
@@ -38,10 +39,10 @@ export function Ratings({ review }: { review: MatchReviewResponse }) {
       <p className="my-2 max-w-[80ch] text-muted">Performance compares play with peers on the same champion and role at similar rank, matchup and duration. Impact measures individual changes in team win probability. Both scores run from 0 to 100. Select a player for evidence.</p>
       <div className="coach-pair">{sides.map(side => <Panel key={side} className="coach-block">
         <PanelHeader title={side + ' team'} />
-        <div className="overflow-auto"><table aria-label={side + ' player ratings'}>
-          <thead><tr><th>Player</th><th>Performance</th><th>Impact</th></tr></thead>
-          <tbody>{review.players.filter(p => p.side === side).map(p => <Player key={p.playerId} player={p} />)}</tbody>
-        </table></div>
+        <div className="overflow-auto"><Table aria-label={side + ' player ratings'}>
+          <TableHeader><TableRow><TableHead>Player</TableHead><TableHead>Performance</TableHead><TableHead>Impact</TableHead></TableRow></TableHeader>
+          <TableBody>{review.players.filter(p => p.side === side).map(p => <Player key={p.playerId} player={p} />)}</TableBody>
+        </Table></div>
       </Panel>)}</div>
     </section>
     <Panel className="coach-block">

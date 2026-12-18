@@ -2,30 +2,27 @@
   font-variant-numeric: tabular-nums;
 }
 
-.regions-board,
-.regions-charts {
+.regions-board {
   display: grid;
   min-width: 0;
-  gap: 16px;
+  gap: 20px;
 }
 
-.regions-scope-summary {
-  color: var(--muted);
-  font-size: var(--type-caption);
-  line-height: 1.5;
-}
-
-.regions-scale {
+/* The view's answer: a headline and one line saying what it measures. */
+.regions-answer {
   display: grid;
-  grid-template-columns: minmax(6.875rem, 1fr) 4rem minmax(5rem, 1fr);
-  gap: 16px;
-  padding: 12px 56px 12px 16px;
+  gap: 4px;
+}
+.regions-answer p {
+  max-width: 72ch;
   color: var(--muted);
-  font-size: var(--type-caption);
+  font-size: var(--type-sm);
 }
 
-.regions-scale span:last-child {
-  text-align: right;
+/* ---- Standings: one ruled row per region ---------------------------- */
+
+.regions-standings {
+  container-type: inline-size;
 }
 
 .regions-ladder {
@@ -33,99 +30,158 @@
   font-size: var(--type-sm);
 }
 
-.regions-ladder .regions-row-cell {
-  padding: 0;
-  white-space: normal;
+.regions-ladder thead th {
+  height: 2rem;
+  color: var(--muted);
+  font-size: var(--type-xs);
 }
 
-.regions-ladder .regions-compare-cell {
-  width: 6.25rem;
-  padding: 8px;
-  vertical-align: top;
+.regions-ladder :is(td, th) {
+  padding: 12px 8px;
 }
 
-.regions-ladder .regions-row-open {
-  display: grid;
-  grid-template-columns: 1.5rem minmax(4.375rem, 1fr) 4rem minmax(4.375rem, 1fr);
-  width: 100%;
-  height: auto;
-  justify-items: stretch;
-  gap: 8px 12px;
+.regions-col-rank { width: 2.25rem; color: var(--muted); font-weight: 600; text-align: right; }
+.regions-col-region { width: auto; }
+.regions-col-power { width: 4.5rem; text-align: right; }
+td.regions-col-power { color: var(--text); font-size: var(--type-base); font-weight: 700; }
+.regions-col-spread { width: 36%; }
+.regions-ladder :is(td, th).regions-col-spread { padding-inline: 16px; }
+.regions-col-intl { width: 6.5rem; text-align: right; }
+.regions-col-expected { width: 6rem; text-align: right; }
+td.regions-col-intl { color: var(--text); font-weight: 600; }
+td.regions-col-intl small { display: block; color: var(--muted); font-size: var(--type-caption); font-weight: 400; }
+td.regions-col-expected { font-weight: 600; }
+.regions-col-compare { width: 6.25rem; }
+
+/* The region name opens the detail; its overlay makes the whole row the target. */
+.regions-row { position: relative; cursor: pointer; }
+.regions-row-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   border: 0;
-  border-radius: 0;
-  padding: 12px 16px 6px;
-  background: transparent;
+  padding: 0;
+  background: none;
   color: var(--text);
-  text-align: left;
-  white-space: normal;
-}
-
-.regions-row-open:focus-visible {
-  outline: var(--focus-outline);
-  outline-offset: -2px;
-}
-
-.regions-rank {
-  align-self: center;
-  font-weight: 600;
-}
-
-.regions-identity {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
-}
-
-.regions-identity strong {
-  font-size: var(--type-sm);
-}
-
-.regions-power {
-  align-self: center;
-  text-align: right;
+  font: inherit;
   font-size: var(--type-base);
+  font-weight: 700;
+  cursor: pointer;
 }
+.regions-row-open .league-dot { width: 8px; height: 8px; }
+.regions-row-open small { color: var(--muted); font-size: var(--type-caption); font-weight: 400; }
+.regions-row-open::after { content: ''; position: absolute; inset: 0; z-index: 1; }
+.regions-row-open:focus-visible { outline: none; }
+.regions-row-open:focus-visible::after { outline: var(--focus-outline); outline-offset: -2px; }
+.regions-ladder .regions-col-compare { position: relative; z-index: 2; }
 
 .regions-top-teams {
-  grid-column: 2 / -1;
   display: flex;
-  min-width: 0;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: 2px 12px;
+  margin: 4px 0 0 16px;
   color: var(--muted);
   font-size: var(--type-caption);
   font-weight: 400;
 }
+.regions-top-team { display: inline-flex; align-items: center; gap: 4px; }
 
-.regions-top-team {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow-wrap: anywhere;
+.regions-row[data-selected] { background: var(--raised); }
+/* A region ticked for comparison takes the picked treatment Team rankings
+   uses: the active fill and an accent edge. */
+.regions-row[data-picked] {
+  background: var(--active);
+  box-shadow: inset 2px 0 0 var(--curve);
 }
 
-.regions-row-facts {
-  margin: 0 16px 12px 48px;
+/* Team spread: every ranked team on one Power axis shared by all rows. */
+.depth-axis {
+  position: relative;
+  display: block;
+  height: 1lh;
+}
+.depth-axis span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-variant-numeric: tabular-nums;
+}
+.depth-strip {
+  position: relative;
+  display: block;
+  height: 18px;
+}
+.depth-strip-grid {
+  position: absolute;
+  inset-block: -10px;
+  width: 1px;
+  background: var(--line);
+  opacity: 0.6;
+}
+.depth-strip-span {
+  position: absolute;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  border-radius: var(--r-pill);
+  background: var(--lane-track);
+}
+.depth-strip-dot {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  transform: translate(-50%, -50%);
+}
+.depth-strip-dot[data-counts] {
+  width: 10px;
+  height: 10px;
+  background: var(--league-color, var(--text));
+  box-shadow: 0 0 0 1.5px var(--surface);
+}
+.depth-strip-score {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 18px;
+  background: var(--text);
+  transform: translate(-50%, -50%);
+}
+.depth-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 12px 8px 4px;
   color: var(--muted);
   font-size: var(--type-caption);
-  line-height: 1.5;
+}
+.depth-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.depth-legend :is(.depth-strip-dot, .depth-strip-score) { position: static; transform: none; }
+.depth-legend .depth-strip-dot[data-counts] { background: var(--text); }
+.depth-legend .depth-strip-score { height: 12px; }
+
+/* Narrow tables (phones, or beside the open detail): drop the international
+   columns, which the detail repeats, and keep rank, region, Power and spread. */
+@container (max-width: 48rem) {
+  .regions-col-intl, .regions-col-expected { display: none; }
+  .regions-col-spread { width: 40%; }
+  .depth-axis span:nth-child(even) { visibility: hidden; }
+}
+@container (max-width: 30rem) {
+  .regions-ladder :is(td, th) { padding: 12px 4px; }
+  .regions-ladder :is(td, th).regions-col-spread { padding-inline: 8px; }
+  .regions-col-rank { width: 1.5rem; }
+  .regions-col-power { width: 3.5rem; }
+  td.regions-col-power { font-size: var(--type-sm); }
+  .regions-col-compare { width: 3rem; }
+  .regions-top-teams { margin-left: 0; gap: 2px 8px; }
+  .regions-top-team > span { display: none; }
+  .regions-top-team > [data-slot="team-mark"] { display: inline-flex; }
 }
 
-.regions-row-facts dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9.375rem, 1fr));
-  gap: 8px;
-  margin: 12px 0;
-}
-
-.regions-row-facts dd {
-  color: var(--text);
-}
-
-.regions-row--selected {
-  background: var(--raised);
-}
+/* ---- Region detail --------------------------------------------------- */
 
 .region-dossier {
   width: 100%;
@@ -162,21 +218,24 @@
   padding: 16px;
 }
 
+.region-dossier-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 12px 16px;
+  padding: 16px 4px;
+  border-top: 1px solid var(--line);
+}
+
 @media (min-width: 80em) {
   .regions-view--selected {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: start;
   }
-
-  .regions-charts {
-    grid-column: 1 / -1;
-  }
 }
 
 @media (max-width: 79.9375em) {
-  .regions-view--selected .regions-board,
-  .regions-view--selected .regions-charts {
+  .regions-view--selected .regions-board {
     display: none;
   }
 
@@ -190,114 +249,106 @@
 }
 
 @media (max-width: 39.9375em) {
-  .regions-scale {
-    display: none;
-  }
-
-  .regions-ladder .regions-row-open {
-    grid-template-columns: 1.125rem minmax(3.375rem, 1fr) 3.4375rem minmax(2.25rem, 1fr);
-    gap: 8px;
-    padding-inline: 12px 4px;
-  }
-
-  .regions-ladder .regions-compare-cell {
-    width: 4.125rem;
-    padding: 8px 4px;
-  }
-
-  .regions-row-facts {
-    margin-left: 36px;
-  }
-
-  .regions-top-teams {
-    gap: 6px 12px;
-  }
-
   .region-dossier-body {
     padding: 12px;
   }
 }
 
-.regions-ladder .regions-compare-cell [data-slot="compare-toggle"] {
-  max-width: 100%;
-}
+/* ---- Head to head ---------------------------------------------------- */
 
-.region-duel { display: grid; gap: 12px; min-width: 0; }
-.region-duel h2 { font-size: clamp(1.25rem,2vw,1.625rem); font-weight: 700; letter-spacing: -.03em; }
-.region-pair { display: grid; gap: 8px; padding: 16px; background: var(--raised); border-radius: var(--r-xl); container-type: inline-size; }
-.region-sides { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 40px; margin-bottom: 6px; }
-.region-sides label { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.region-sides label:last-child, .region-seed > span:last-child { flex-direction: row-reverse; }
-.region-sides select { width: auto; min-width: 5.875rem; background-color: var(--surface); }
-.region-sides strong { font-size: var(--type-2xl); color: var(--left); }
-.region-sides label:last-child strong { color: var(--right); }
-.region-seed { display: grid; grid-template-columns: 19% 1fr 19%; align-items: center; gap: 16px; }
-.region-seed > span:not(.seed-gap) { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
-.region-seed > span:first-child b { margin-left: auto; }
-.region-seed > span:last-child b { margin-right: auto; }
-.seed-gap { position: relative; display: grid; justify-items: center; align-items: center; color: var(--muted); }
-.seed-gap::before, .seed-gap i { content: ''; position: absolute; background: var(--line); height: 2px; width: 100%; }
-.seed-gap i { background: var(--left); height: 8px; border-radius: var(--r-lg); }
-.seed-gap i[data-right=true] { background: var(--right); }
-.seed-gap small { position: relative; padding: 4px 6px; background: var(--raised); border-radius: var(--r-md); }
-/* The lead's size beside the seed number, on the side that leads. */
-.seed-lead { position: absolute; right: calc(50% + 1.75rem); padding: 0 4px; border-radius: var(--r-sm); background: var(--raised); color: var(--text); font-size: var(--type-caption); font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
-.seed-lead[data-right=true] { right: auto; left: calc(50% + 1.75rem); }
-.region-pair-note { margin: -4px 0 2px; color: var(--muted); font-size: var(--type-caption); text-align: center; }
-@container (max-width: 46.5625rem) {
-  .region-seed { grid-template-columns: 30% 1fr 30%; gap: 4px; font-size: var(--type-caption); }
-  .region-seed > span:not(.seed-gap) { gap: 4px; }
-  .region-sides { gap: 12px; }
-  .region-sides label, .region-sides label:last-child { flex-direction: column; align-items: start; }
-  .region-sides label:last-child { align-items: end; }
-  .region-sides strong { font-size: var(--type-lg); }
+.region-h2h { display: grid; gap: 16px; min-width: 0; }
+.region-h2h-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.region-h2h-full { margin-left: auto; }
+.region-sides { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-sm); font-weight: 600; }
+.region-sides select { width: auto; min-width: 6rem; }
+
+.region-pair { display: grid; padding: 4px 16px 8px; background: var(--raised); border-radius: var(--r-lg); container-type: inline-size; }
+.region-pair-score { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.region-pair-score span { display: inline-flex; align-items: baseline; gap: 8px; }
+.region-pair-score b { font-size: var(--type-base); }
+.region-pair-score strong { font-size: var(--type-2xl); font-weight: 700; line-height: 1; }
+.region-pair-score [data-side=left] strong { color: var(--left); }
+.region-pair-score [data-side=right] strong { color: var(--right); }
+
+.region-seed { display: grid; grid-template-columns: minmax(0, 1fr) minmax(8rem, 1.6fr) minmax(0, 1fr); align-items: center; gap: 16px; min-height: 2.75rem; border-bottom: 1px solid var(--line); }
+.region-seed:last-child { border-bottom: 0; }
+.region-seed-team { display: flex; min-width: 0; align-items: center; gap: 8px; overflow-wrap: anywhere; font-weight: 600; }
+.region-seed-team b { margin-left: auto; font-variant-numeric: tabular-nums; }
+.region-seed > .region-seed-team:last-child { flex-direction: row-reverse; }
+.region-seed > .region-seed-team:last-child b { margin-left: 0; margin-right: auto; }
+/* Each seed's lead is a bar from the centre toward the stronger team, sized
+   against the largest lead, with its value at the tip. --lead is 0 to 1. */
+.seed-gap { --reach: calc((50% - 2.75rem) * var(--lead, 0)); position: relative; display: grid; justify-items: center; align-items: center; min-height: 1.5rem; color: var(--muted); }
+.seed-gap::before { content: ''; position: absolute; top: 50%; width: 100%; height: 2px; transform: translateY(-50%); background: var(--line); }
+.seed-gap i { position: absolute; top: 50%; right: 50%; width: var(--reach); height: 6px; transform: translateY(-50%); border-radius: var(--r-pill); background: var(--left); }
+.seed-gap[data-right=true] i { right: auto; left: 50%; background: var(--right); }
+.seed-gap small { position: relative; padding: 0 6px; background: var(--raised); font-size: var(--type-caption); }
+.seed-lead { position: absolute; top: 50%; right: calc(50% + var(--reach) + 4px); padding: 0 2px; transform: translateY(-50%); background: var(--raised); color: var(--text); font-size: var(--type-caption); font-style: normal; font-weight: 700; font-variant-numeric: tabular-nums; }
+.seed-gap[data-right=true] .seed-lead { right: auto; left: calc(50% + var(--reach) + 4px); }
+
+@container (max-width: 34rem) {
+  .region-seed { grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 1fr) minmax(0, 1fr); gap: 6px; font-size: var(--type-caption); }
+  /* Too narrow for a label beside the bar: the lead sits centred above a bar
+     that uses the full half-width, and the seed number goes. */
+  .seed-gap { --reach: calc(50% * var(--lead, 0)); align-content: start; min-height: 2rem; }
+  .seed-gap small { display: none; }
+  .seed-gap .seed-lead, .seed-gap[data-right=true] .seed-lead { position: static; transform: none; padding: 0; background: none; }
+  .seed-gap i { top: auto; bottom: 4px; transform: none; }
+  .seed-gap::before { top: auto; bottom: 6px; transform: none; }
+  .region-seed-team { gap: 4px; }
+  .region-seed [data-slot=team-mark] { width: 1.125rem; height: 1.125rem; }
+  .region-pair-score strong { font-size: var(--type-lg); }
+}
+/* Large browser fonts on a phone: drop the team marks so a code and its
+   Power stay whole on one line. */
+@container (max-width: 22rem) {
+  .region-seed-team { white-space: nowrap; overflow-wrap: normal; }
+  .region-seed-team > [data-slot=team-mark] { display: none; }
 }
 @media (max-width: 39.9375em) {
-  .region-pair { padding: 12px; }
-  .region-duel button { font-size: var(--type-caption); padding-inline: 8px; }
-  .region-seed [data-slot=team-mark] { width: 1.125rem; height: 1.125rem; }
+  .region-pair { padding-inline: 12px; }
+  .region-h2h-full { margin-left: 0; }
 }
+
+.region-movement { display: grid; min-width: 0; gap: 12px; padding-top: 8px; }
+.region-movement-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 8px 16px; }
+.region-movement-head p { margin-top: 2px; }
+.region-movement-changes { display: flex; flex-wrap: wrap; gap: 8px 32px; }
+.region-movement-changes > div { display: grid; gap: 2px; padding-left: 12px; box-shadow: inset 2px 0 0 var(--side); }
+.region-movement-changes dt { color: var(--muted); font-size: var(--type-caption); font-weight: 600; }
+.region-movement-changes dd { color: var(--muted); font-size: var(--type-sm); }
+.region-movement-changes b { font-size: var(--type-lg); }
+
+/* ---- International --------------------------------------------------- */
+
 .intl-grid { min-width: 0; display: grid; gap: 12px; }
 .intl-grid header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.intl-grid h2 { font-size: clamp(1.125rem, 2vw, 1.625rem); font-weight: 700; }
 .intl-grid select { border-radius: var(--r-lg); max-width: min(16.875rem,75vw); }
 .intl-grid table { width: 100%; table-layout: fixed; border-spacing: 4px; border-collapse: separate; text-align: center; }
 .intl-grid th { font-size: var(--type-xs); padding-block: 4px; }
 .intl-grid td { color: var(--muted); }
 .intl-grid td button { display: block; width: 100%; border-radius: var(--r-md); min-height: 3rem; font-weight: 700; cursor: pointer; background: var(--raised); }
-.intl-grid [data-outcome=win] { background: color-mix(in srgb,var(--up) 14%,var(--surface)); color: var(--up); }
+.intl-grid button[data-outcome=win] { background: color-mix(in srgb,var(--up) 14%,var(--surface)); color: var(--up); }
 /* Losing records are outlined and lighter, so the grid reads without colour. */
-.intl-grid [data-outcome=loss] { background: transparent; color: var(--down); font-weight: 600; box-shadow: inset 0 0 0 1px var(--down-edge); }
+.intl-grid button[data-outcome=loss] { background: transparent; color: var(--down); font-weight: 600; box-shadow: inset 0 0 0 1px var(--down-edge); }
 .intl-grid button:hover, .intl-grid button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--curve); }
 .intl-grid small { display: block; font-size: var(--type-caption); color: var(--muted); }
-.intl-grid h3 { margin-top: 12px; font-size: var(--type-lg); font-weight: 600; }
-.intl-grid li { display: grid; grid-template-columns: 1fr auto 1fr; gap: 6px 12px; text-align: center; align-items: center; background: var(--raised); border-radius: var(--r-lg); margin-bottom: 6px; padding: 12px; font-size: var(--type-sm); }
-.intl-grid li small { grid-column: 1/-1; }
-.intl-grid li span:first-of-type { text-align: right; }
-.intl-grid li span:last-child { text-align: left; }
 @media (max-width: 39.9375em) {
   .intl-grid table { border-spacing: 2px; font-size: var(--type-caption); }
-  .intl-grid th { font-size: clamp(0.5625rem, 2.7vw, 0.75rem); }
+  .intl-grid th { font-size: var(--type-2xs); }
   .intl-grid td button { min-height: 2.625rem; border-radius: var(--r-md); } /* height-ok: a cell in the head-to-head grid */
 }
-.region-movement { display: grid; min-width: 0; gap: 12px; }
+.intl-series { display: grid; }
+.intl-series li { display: grid; grid-template-columns: minmax(9rem, 1.2fr) minmax(0, 1fr) 3.5rem minmax(0, 1fr); align-items: center; gap: 12px; padding: 12px 8px; border-bottom: 1px solid var(--line); font-size: var(--type-sm); }
+.intl-series li:last-child { border-bottom: 0; }
+.intl-series small { display: grid; color: var(--muted); font-size: var(--type-caption); }
+.intl-series small span { overflow-wrap: anywhere; }
+.intl-series li > span:first-of-type { text-align: right; font-weight: 600; color: var(--text); }
+.intl-series li > span:last-child { font-weight: 600; color: var(--text); }
+.intl-series b { text-align: center; }
+.intl-series [data-outcome=win] b { color: var(--up); }
+.intl-series [data-outcome=loss] b { color: var(--down); }
 @media (max-width: 39.9375em) {
-  .region-movement { grid-template-columns: minmax(0, 1fr) 36%; gap: 8px; }
-  .region-movement > *, .region-movement h2 { grid-column: 1/-1; }
-  .region-movement .region-sides { grid-column: 1; grid-row: 1; gap: 6px; margin: 0; }
-  .region-movement .region-sides :is(label,span,select) { width: 100%; min-width: 0; }
-  .region-movement select { padding-left: 8px; padding-right: 24px; font-size: var(--type-xs); }
-  .region-movement header { display: contents; }
-  .region-movement header > span { grid-column: 2; grid-row: 1; }
-  .region-movement h2 { font-size: var(--type-base); }
-  .region-movement .chart-shell > :first-child { display: none; }
-}
-
-/* Large browser fonts on a phone: drop the team marks so a code and its
-   Power stay whole on one line. */
-@container (max-width: 24rem) {
-  .region-seed { grid-template-columns: minmax(0, 1fr) 2.5rem minmax(0, 1fr); }
-  .region-seed > span:not(.seed-gap) { white-space: nowrap; overflow-wrap: normal; }
-  .region-seed > span:not(.seed-gap) > :first-child:not(a, b) { display: none; }
-  .seed-lead { display: none; }
+  .intl-series li { grid-template-columns: minmax(0, 1fr) 3rem minmax(0, 1fr); gap: 4px 8px; padding-inline: 4px; }
+  .intl-series small { grid-column: 1 / -1; display: flex; gap: 6px; }
 }

@@ -50,7 +50,7 @@ export function EventOverview({
   return (
     <section className="grid min-w-0 gap-3" aria-label="Tournament statistics" data-first-answer="tournament-reports">
       <div>
-        <h3 className="text-base font-semibold">Event overview</h3>
+        <h3 className="group-title">Event overview</h3>
         <p className="text-xs text-muted">{caption}</p>
       </div>
       <ul className="grid grid-cols-2 gap-px overflow-hidden border-y border-line bg-line lg:grid-cols-4">
@@ -124,7 +124,7 @@ export function EventOverview({
                       content={({ payload }) => {
                         const point = payload?.[0]?.payload as (typeof points)[number] | undefined
                         return point ? (
-                          <div className="rounded-md border border-line bg-raised px-3 py-2 text-xs">
+                          <div className="rounded-lg border border-line bg-raised px-3 py-2 text-xs">
                             <p className="font-semibold">{teams.get(point.id)?.name}</p>
                             <p>
                               {point.winRate.toFixed(0)}% wins · {signedGold(point.gold)} gold at 15 ·{' '}
@@ -179,32 +179,32 @@ export function EventOverview({
       <Card className="gap-0 py-0">
         <CardContent className="grid min-w-0 gap-2 py-4">
           <h4 className="text-sm font-bold">Most picked champions</h4>
-          <table className="w-full table-fixed text-xs" aria-label="Most picked champions">
-            <thead className="text-left text-muted">
-              <tr>
-                <th className="w-[34%] py-1 font-normal">Champion</th>
-                <th className="py-1 text-right font-normal">Picks</th>
-                <th className="hidden py-1 text-right font-normal sm:table-cell">Teams</th>
-                <th className="py-1 text-right font-normal">W–L</th>
-                <th className="w-[38%] py-1 pl-3 font-normal">Win rate and likely range</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
+          <Table className="w-full table-fixed text-xs" aria-label="Most picked champions">
+            <TableHeader className="text-left text-muted">
+              <TableRow>
+                <TableHead className="w-[34%] py-1 font-normal">Champion</TableHead>
+                <TableHead className="py-1 text-right font-normal">Picks</TableHead>
+                <TableHead className="hidden py-1 text-right font-normal sm:table-cell">Teams</TableHead>
+                <TableHead className="py-1 text-right font-normal">W–L</TableHead>
+                <TableHead className="w-[38%] py-1 pl-3 font-normal">Win rate and likely range</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody className="divide-y divide-line">
               {summary.champions.slice(0, CHAMPION_ROWS).map((champion) => (
-                <tr key={champion.champion}>
-                  <td className="truncate py-1.5 font-semibold">{champion.champion}</td>
-                  <td className="py-1.5 text-right tabular-nums">{champion.picks}</td>
-                  <td className="hidden py-1.5 text-right tabular-nums sm:table-cell">{champion.teams}</td>
-                  <td className="py-1.5 text-right tabular-nums">
+                <TableRow key={champion.champion}>
+                  <TableCell className="truncate py-1.5 font-semibold">{champion.champion}</TableCell>
+                  <TableCell className="py-1.5 text-right tabular-nums">{champion.picks}</TableCell>
+                  <TableCell className="hidden py-1.5 text-right tabular-nums sm:table-cell">{champion.teams}</TableCell>
+                  <TableCell className="py-1.5 text-right tabular-nums">
                     {champion.rate.successes}–{champion.rate.trials - champion.rate.successes}
-                  </td>
-                  <td className="py-1.5 pl-3">
+                  </TableCell>
+                  <TableCell className="py-1.5 pl-3">
                     <IntervalBar rate={champion.rate} />
-                  </td>
-                </tr>
+                  </TableCell>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
           <p className="text-xs text-muted">The bar shows the likely range of the true win rate.</p>
         </CardContent>
       </Card>

@@ -1,4 +1,5 @@
 import { Select } from '../../components/ui/select'
+import { Segmented } from '../../components/ui/segmented'
 import { TextSummary } from '../../components/ui/text-toggle'
 import { AlertTriangle, ChevronRight, ChartSpline, UsersRound } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
@@ -87,14 +88,11 @@ export function ChampionScalingPanel({ band = 'even', scaling, role, onRoleChang
               {pair.map((entry, i) => <option key={entryKey(entry)} value={i}>Keep {entry.championName}{pair[0].championId === pair[1].championId ? ' · ' + ROLE_LABELS[entry.role] : ''}</option>)}
             </Select>}
           </div>
-          <div className="scale-options scale-roles" role="group" aria-label="Role">
-            {ROLE_OPTIONS.map(({ value, label }) => (
-              <button type="button" key={value} aria-pressed={role === value} onClick={() => { onRoleChange(value); setPair(undefined); setHeld(0); setQuery('') }}>
-                {value !== 'ALL' && <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d={ROLE_PATHS[value]} /></svg>}
-                {label}
-              </button>
-            ))}
-          </div>
+          <Segmented ariaLabel="Role" fill value={role} onChange={value => { onRoleChange(value); setPair(undefined); setHeld(0); setQuery('') }}
+            options={ROLE_OPTIONS.map(({ value, label }) => ({ value, label: <>
+              {value !== 'ALL' && <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d={ROLE_PATHS[value]} /></svg>}
+              {label}
+            </> }))} />
           <div className="scale-filters">
             <input type="search" value={query} onChange={event => { setPair(pair.length ? pair : undefined); setQuery(event.target.value) }} placeholder="Find a champion" aria-label="Filter champions" />
             <Select value={sort} onChange={event => { setSort(event.target.value as SortKey); setPair(undefined); setHeld(0) }} aria-label="Sort champions">

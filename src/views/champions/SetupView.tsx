@@ -3,7 +3,7 @@ import { regionName } from '../../domains/champions/personal'
 import { ROLE_LABELS } from '../../domains/champions/published'
 import { Select } from '../../components/ui/select'
 import { SectionSummary, TextButton, TextSummary, TextToggle } from '../../components/ui/text-toggle'
-import { SortHeader, TableHead } from '../../components/ui/table'
+import { SortHeader, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import { formatInt, formatPct } from './format'
 import { adjustment, patchPath, popular, useSetup, type Asset, type Catalog, type Entry, type Selection, type Setup } from './setup'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
@@ -105,15 +105,15 @@ function OverviewTable({ options, title, data }: { options: Option[]; title: str
     return sort.direction * (x - y)
   })
   return <div className="setup-table">
-    <table aria-label={title}>
-      {unavailable && <caption className="setup-context">No adjusted value for this scope.</caption>}
-      <thead><tr><TableHead scope="col">{title}</TableHead>{!unavailable && <SortHeader label="Adj. pp" columnKey="pp" {...sorting} />}<SortHeader label="Games" columnKey="games" {...sorting} /></tr></thead>
-      <tbody>{sorted.map((option, i) => <tr key={name(option) + i}>
-        <td><span><Icon asset={option.assets[0]} patch={data.patch} />{name(option)}</span></td>
-        {!unavailable && <td><Delta row={option.row} expanded /></td>}
-        <td>{formatInt(option.row.games)}{option.row.games < 20 && '*'}<small>{shareText(option.row.games, data.eligibleGames)}</small></td>
-      </tr>)}</tbody>
-    </table>
+    <Table containerClassName="overflow-visible" aria-label={title}>
+      {unavailable && <TableCaption className="setup-context">No adjusted value for this scope.</TableCaption>}
+      <TableHeader><TableRow><TableHead scope="col">{title}</TableHead>{!unavailable && <SortHeader label="Adj. pp" columnKey="pp" {...sorting} />}<SortHeader label="Games" columnKey="games" {...sorting} /></TableRow></TableHeader>
+      <TableBody>{sorted.map((option, i) => <TableRow key={name(option) + i}>
+        <TableCell><span><Icon asset={option.assets[0]} patch={data.patch} />{name(option)}</span></TableCell>
+        {!unavailable && <TableCell><Delta row={option.row} expanded /></TableCell>}
+        <TableCell>{formatInt(option.row.games)}{option.row.games < 20 && '*'}<small>{shareText(option.row.games, data.eligibleGames)}</small></TableCell>
+      </TableRow>)}</TableBody>
+    </Table>
     {!options.length && <small>No games</small>}
   </div>
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { type CSSProperties, useState } from 'react'
 import type { RegionHistoryScopeState } from '../../browser/rankings/usePublicArtifacts'
 import { Select } from '../../components/ui/select'
 import { regionRatingHistory } from '../../domains/rankings/read'
@@ -30,19 +30,24 @@ export function RegionMovement({ state, standings, left, right, colors }: {
   })
   const diff = changes[0].change - changes[1].change
   return <>
-    <header className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-xl font-semibold">{diff === 0 ? 'Same Power change' : (diff > 0 ? left : right) + ' gained ' + Math.abs(diff) + ' Power on ' + (diff > 0 ? right : left)}</h2>
-      <Select className="max-sm:min-w-0 max-sm:w-full" aria-label="Start month" value={selected} onChange={event => setMonth(event.target.value)}>
-        {months.map(value => <option key={value} value={value}>{new Date(value + '-01').toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })}</option>)}
-      </Select>
+    <header className="region-movement-head">
+      <div>
+        <h3 className="subsection-title">{diff === 0 ? 'Same Power change' : (diff > 0 ? left : right) + ' gained ' + Math.abs(diff) + ' Power on ' + (diff > 0 ? right : left)}</h3>
+        <p className="text-xs text-muted">Top three · {formatDate(from)} – {formatDate(days.at(-1)!.date)}</p>
+      </div>
+      <label className="flex items-center gap-2 text-xs text-muted">
+        Since
+        <Select className="max-sm:min-w-0" aria-label="Start month" value={selected} onChange={event => setMonth(event.target.value)}>
+          {months.map(value => <option key={value} value={value}>{new Date(value + '-01').toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })}</option>)}
+        </Select>
+      </label>
     </header>
-    <p className="text-xs text-muted">Top three · {formatDate(from)} – {formatDate(days.at(-1)!.date)}</p>
-    <div className="grid grid-cols-2 gap-2">
-      {changes.map((row, i) => <div key={row.region} className="rounded-lg bg-raised p-3" style={{ color: lines[i].color }}>
-        <strong>{row.region} {formatSigned(row.change)}</strong>
-        <p className="text-sm">{formatRating(row.first)} → {formatRating(row.last)}</p>
+    <dl className="region-movement-changes">
+      {changes.map((row, i) => <div key={row.region} style={{ '--side': lines[i].color } as CSSProperties}>
+        <dt>{row.region}</dt>
+        <dd><b className={row.change > 0 ? 'text-up' : row.change < 0 ? 'text-down' : undefined}>{formatSigned(row.change)}</b> {formatRating(row.first)} → {formatRating(row.last)}</dd>
       </div>)}
-    </div>
+    </dl>
     <RegionPowerHistory state={state} standings={standings} lines={lines} from={from} />
   </>
 }

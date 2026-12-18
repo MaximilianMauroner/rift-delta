@@ -30,9 +30,9 @@
 .scale-heading h2 {
   font-size: var(--type-2xl);
   font-weight: 700;
-  font-stretch: 110%;
+  font-stretch: var(--title-stretch);
   line-height: 1.2;
-  letter-spacing: -.04em;
+  letter-spacing: var(--tracking-title);
 }
 .scale-header p, .scaling-sheet section > p, .scale-links, .scale-more > p {
   color: var(--muted);
@@ -41,8 +41,11 @@
   margin-top: 6px;
 }
 .scale-heading { min-height: 2.75rem; margin-bottom: 16px; }
-.scale-heading h2 { font-size: var(--type-lg); font-stretch: 108%; }
-.scale-options { background: var(--rail); border-radius: var(--r-lg); padding: 4px; gap: 4px; }
+/* The note on a control sits right after it, not across the row. */
+.scale-heading:has(> .segmented + small) { justify-content: flex-start; }
+.scale-heading > .segmented + small { flex: 1 1 16rem; max-width: 52ch; color: var(--muted); font-size: var(--type-xs); line-height: 1.4; }
+.scale-heading h2 { font-size: var(--type-lg); font-stretch: var(--title-stretch); font-weight: 700; letter-spacing: var(--tracking-tight); }
+.scale-options { background: var(--sunk); border-radius: var(--r-lg); padding: 4px; gap: 4px; }
 .scale-header > .segmented { width: min(22.5rem, 100%); }
 .scale-options button {
   min-height: var(--control-h);
@@ -78,7 +81,7 @@
 .scale-track + .scale-track { border-left: 1px solid var(--line); padding: 0 0 0 16px; color: var(--second); }
 .scale-pick { position: relative; min-width: 0; padding: 4px; border-radius: var(--r-lg); }
 .scale-pick > span:last-of-type { min-width: 0; }
-.scale-pick b { color: var(--text); gap: 4px; font-size: var(--type-base); letter-spacing: -.03em; overflow-wrap: anywhere; line-height: 1.15; }
+.scale-pick b { color: var(--text); gap: 4px; font-size: var(--type-base); letter-spacing: var(--tracking-tight); overflow-wrap: anywhere; line-height: 1.15; }
 .scale-pick svg { flex: none; color: var(--muted); }
 .scale-pick small { gap: 6px; color: var(--muted); margin-top: 4px; }
 .scale-pick small::before { content: ''; width: 1.1875rem; border-top: 3px solid var(--curve); }
@@ -86,7 +89,7 @@
 .scale-icon {
   display: grid;
   place-items: center;
-  background: var(--rail);
+  background: var(--sunk);
   width: 3.3125rem;
   height: 3.3125rem;
   border-radius: var(--r-lg);
@@ -96,7 +99,7 @@
 .scale-pick select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: var(--type-base); }
 .scale-pick:has(select:focus-visible), .scale-plot:has(input:focus-visible) { outline: var(--focus-outline); outline-offset: 4px; }
 .scale-reading { text-align: right; }
-.scale-reading strong { display: block; font-size: clamp(1.5rem, 4cqw, 2.1875rem); letter-spacing: -.05em; font-weight: 700; line-height: 1.12; white-space: nowrap; }
+.scale-reading strong { display: block; font-size: var(--type-hero); letter-spacing: var(--tracking-title); font-weight: 700; line-height: 1.12; white-space: nowrap; }
 .scale-reading small { color: var(--muted); font-size: var(--type-caption); white-space: nowrap; }
 .scale-key { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 6px; min-height: 2.6875rem; color: var(--muted); font-size: var(--type-xs); }
 .scale-graph { padding: 36px 20px 48px 40px; }
@@ -130,9 +133,6 @@
   font-size: var(--type-sm);
 }
 .scale-discovery { grid-template-columns: minmax(23.625rem, 1fr) minmax(0, 1.18fr); }
-.scale-roles { display: grid; grid-template-columns: .65fr repeat(5, 1fr); gap: 2px; }
-.scale-roles button { display: grid; place-items: center; min-height: 3.1875rem; padding: 4px 0; font-size: var(--type-caption); }
-.scale-roles svg { width: 1.125rem; height: 1.125rem; }
 .scale-filters { display: flex; gap: 6px; margin: 12px 0; }
 .scale-filters > span { max-width: 58%; }
 .scale-row {
@@ -149,14 +149,17 @@
 .scale-labels > :first-child { text-align: left; }
 .scale-row.scale-labels span:nth-child(2) { text-align: center; }
 .scale-roster { position: relative; max-height: 22.4375rem; overflow-y: auto; scrollbar-width: thin; }
+/* The shared list row (see TableRow): a rule under each row, a fill on hover
+   and on the picked rows, which also carry the accent edge Rankings uses. */
 .scale-roster button {
+  width: 100%;
   min-height: 3.4375rem;
-  margin-bottom: 6px;
-  background: var(--scale-row);
-  border: 1px solid transparent;
-  border-radius: var(--r-lg);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
 }
-.scale-roster button[aria-pressed="true"] { border-color: var(--curve); background: var(--scale-row-on); }
+.scale-roster button[aria-pressed="true"] { background: var(--scale-row-on); box-shadow: inset 2px 0 0 var(--curve); }
 .scale-roster button:not(:disabled):hover { background: var(--active); }
 .scale-roster button:focus-visible { outline-offset: -3px; }
 .scale-identity { text-align: left; gap: 8px; line-height: 1.25; overflow-wrap: anywhere; }
@@ -167,7 +170,9 @@
 .scale-hint { color: var(--muted); font-size: var(--type-xs); margin: 12px 0; line-height: 1.5; }
 .scale-links { padding-bottom: 16px; margin: 20px 0 8px; border-bottom: 1px solid var(--line); }
 .scale-links > span { margin-right: auto; }
-.scale-links a { min-height: var(--control-h); padding: 4px 12px; background: var(--raised); border-radius: var(--r-md); color: var(--curve); }
+/* Standalone links, in the shared .text-link look. */
+.scale-links a { min-height: var(--control-h); color: var(--focus); font-size: var(--type-xs); font-weight: 600; text-decoration: none; }
+.scale-links a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
 .scale-more { color: var(--muted); font-size: var(--type-sm); padding: 0; }
 .scale-heat { display: grid; grid-template-columns: 1.3fr repeat(6,minmax(0,1fr)); gap: 6px; align-items: center; margin: 20px 0; }
 .scale-heat button { height: 3.25rem; border-radius: var(--r-md); font-weight: 600; }
@@ -179,7 +184,7 @@
 .scale-money b, .scale-objective :is(b, :nth-child(2)) { text-align: left; }
 .scale-money strong, .scale-objective strong { color: var(--curve); }
 .scale-money small { display: block; font-size: var(--type-caption); font-weight: 400; color: var(--muted); }
-.scale-bar { height: 7px; border-radius: var(--r-md); background: var(--rail); }
+.scale-bar { height: 7px; border-radius: var(--r-md); background: var(--sunk); }
 .scale-bar i { display: block; height: 100%; background: var(--curve); border-radius: inherit; }
 .scale-money i { background: var(--second); }
 .scale-objective { grid-template-columns: 9.25rem 1fr 4.75rem 7.75rem 4.0625rem 1rem; padding: 0 16px; }
@@ -235,14 +240,12 @@
   .scale-gridline b { font-size: var(--type-2xs); right: calc(100% + 6px); }
   .scale-ticks button { width: 11%; font-size: var(--type-2xs); }
   .scale-ticks button:first-child { display: none; }
-  .scale-roles button { font-size: var(--type-2xs); }
 }
 @container part (max-width: 19.375rem) {
   .scale-row { grid-template-columns: 1fr 2.375rem 2.375rem 3.1875rem; }
   .scale-row > :nth-child(2) { display: none; }
 }
 @container part (max-width: 21.5625rem) {
-  .scale-roles button { font-size: var(--type-2xs); }
   .scale-board { padding: 12px 8px 0; }
   .scale-caption { margin-inline: -8px; }
   .scale-reading strong { font-size: var(--type-xl); }

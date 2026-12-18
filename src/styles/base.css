@@ -28,13 +28,15 @@
 :root {
   color-scheme: dark;
 
-  --coach-rail: #091325;
+  --coach-rail: #101C35;
   --pro-rail: #20162E;
   --rail: var(--coach-rail);
   --ground: var(--rail);
   /* The sunken track behind the Pro / Coach switch. */
   --rail-well: color-mix(in srgb, var(--rail), black 20%);
-  --surface: #101C35;
+  /* One plane: the page sits on the rail colour in both workspaces, and
+     plates lift off it with --raised. */
+  --surface: var(--rail);
   --raised: #192B4D;
   --active: #234683;
   --line: #30496F;
@@ -54,12 +56,15 @@
   --live: var(--text);
   --warn: var(--text);
   --forecast: var(--muted);
-  --league-lck: #5AA9FF;
+  /* League hues sit between the role hues (own blue, other and down red-pink,
+     up green, second gold, both accents), so a league dot never reads as a
+     side, a direction or a selection. */
+  --league-lck: #0FA3C9;
   --league-lpl: #FF9F43;
-  --league-lec: #B794FF;
+  --league-lec: #A46CFF;
   --league-lcs: #2FD4CF;
-  --league-lcp: #FF7EB6;
-  --league-cblol: #F5D547;
+  --league-lcp: #F062D3;
+  --league-cblol: #C5E84A;
   --league-other: #9AA0AA;
   /* Tier marks are ink plates; the letter carries the tier. */
   --tier-s: var(--text);
@@ -81,6 +86,10 @@
   /* A neutral card lifted off the surface (bracket champion card). */
   --lit-edge: color-mix(in srgb, var(--text), var(--line) 50%);
   --lit-plate: color-mix(in srgb, var(--text) 9%, var(--surface));
+  /* A well sunk below the page: tracks, inputs and icon plates sit in it. */
+  --sunk: color-mix(in srgb, var(--ground), black 30%);
+  /* The track behind a Power lane. Translucent, so it reads on any row fill. */
+  --lane-track: color-mix(in srgb, var(--line) 60%, transparent);
   /* A sticky bar a shade under the surface. */
   --surface-sunk: color-mix(in srgb, var(--surface) 94%, var(--ground));
 
@@ -88,30 +97,29 @@
   --series-1: var(--text);
   --series-2: #8C97B3;
 
-  /* Ranking board (Pro). The board draws on the purple stage. */
-  --board-hover: #433159;
-  --board-hover-edge: #805F99;
-  --board-wave: #C499F8;
-  --rank-ink: #C099E4;
-  --podium-ink: #E0BFFF;
-  --mark-plate: #191524;
-  --board-halo: #261732;
-  --power-plate: #342345C9;
-  --power-ink: #FFF0FF;
+  /* Ranking board and Scaling workspace. These are tints of the roles above,
+     not colours of their own, so each page follows its workspace theme. */
+  --board-hover: color-mix(in srgb, var(--focus) 16%, var(--surface));
+  --board-wave: color-mix(in srgb, var(--focus) 80%, var(--line));
+  --rank-ink: color-mix(in srgb, var(--focus) 75%, var(--line));
+  --podium-ink: var(--focus);
+  --mark-plate: color-mix(in srgb, var(--ground), black 25%);
+  --board-halo: var(--ground);
+  --power-plate: color-mix(in srgb, var(--raised) 80%, transparent);
+  --power-ink: var(--text);
 
-  /* Scaling workspace (Coach). */
-  --scale-board: #10213E;
-  --scale-row: #172846;
-  --scale-row-on: #193965;
-  --scale-caption: #172E52;
-  --scale-edge: #5889CC;
-  --scale-switch: #405478;
-  --scale-switch-on: #3975CC;
-  --scale-grid: #B1CEFF24;
-  --scale-midline: #DCEAFFAA;
-  --scale-cursor: #BFD7FF80;
-  --scale-tag: #D6E8FF;
-  --scale-ink: #D8EAFF;
+  --scale-board: color-mix(in srgb, var(--raised) 35%, var(--surface));
+  --scale-row-on: color-mix(in srgb, var(--active) 70%, var(--surface));
+  --scale-caption: color-mix(in srgb, var(--raised) 60%, var(--surface));
+  --scale-edge: color-mix(in srgb, var(--focus) 55%, var(--line));
+  --scale-grid: color-mix(in srgb, var(--focus) 14%, transparent);
+  --scale-midline: color-mix(in srgb, var(--text) 66%, transparent);
+  --scale-cursor: color-mix(in srgb, var(--focus) 50%, transparent);
+  --scale-tag: color-mix(in srgb, var(--text) 80%, var(--focus));
+  --scale-ink: var(--text);
+  /* The on/off track of a text switch. */
+  --switch-track: var(--line);
+  --switch-track-on: color-mix(in srgb, var(--focus) 45%, var(--active));
 
   /* Rune trees use their in-game colours. */
   --rune-precision: #C8AA6E;
@@ -141,7 +149,12 @@
   --type-3xl: 2.125rem;    /* 34px: hero numbers */
   --type-display: 2.75rem; /* 44px: rank numerals */
 
-  /* Corner radii. Nested boxes use the next step down (outer minus padding). */
+  /* Corner radii, one step per role:
+     - r-lg: a plate on the page (panel, card, section box, empty state).
+     - r-md: a box or row inside a plate, and a standard control.
+     - r-sm: a compact control (Button sm, segmented item), a chip.
+     - r-pill: status pills and dots.
+     A box nested in a visible plate takes the next step down. */
   --r-xs: 4px;
   --r-sm: 6px;
   --r-md: 10px;
@@ -149,9 +162,29 @@
   --r-xl: 20px;
   --r-pill: 999px;
 
-  /* Spacing follows a 4px scale (2 and 6 as half steps): 2 4 6 8 12 16 20 24 32 40 48 … */
+  /* Hero numbers and display names grow with the window between two steps
+     of the scale above. Only these three clamp() sizes exist. */
+  --type-hero-sm: clamp(1.25rem, 2vw, 1.625rem);
+  --type-hero: clamp(1.625rem, 3vw, 2.5rem);
+  --type-hero-lg: clamp(2rem, 1.1rem + 2.4vw, 3.25rem);
+
+  /* Letter spacing. Titles close up, caps labels open up; text keeps 0.
+     `pnpm lint` rejects any other value. */
+  --tracking-title: -0.035em;
+  --tracking-tight: -0.025em;
+  --tracking-snug: -0.01em;
+  --tracking-caps: 0.05em;
+
+  /* Width axis. Labels condensed, numbers slightly condensed, text at 98%,
+     titles a little wide, the matchday name expanded. `pnpm lint` rejects
+     any other value. */
   --cap-stretch: 74%;
   --num-stretch: 90%;
+  --text-stretch: 98%;
+  --title-stretch: 108%;
+  --wide-stretch: 122%;
+
+  /* Spacing follows a 4px scale (2 and 6 as half steps): 2 4 6 8 12 16 20 24 32 40 48 … */
 
   /* Bottom tab bar on phones and the fixed compare tray. Main content pads
      by these so the last rows are never hidden behind them. */
@@ -179,7 +212,7 @@
   --touch-target: 2.75rem;
 
   font-family: var(--sans);
-  font-stretch: 98%;
+  font-stretch: var(--text-stretch);
   font-variant-numeric: tabular-nums;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -194,7 +227,6 @@
    follows it without script. */
 :root:has(.site-rail[data-section="esports"]) {
   --rail: var(--pro-rail);
-  --surface: var(--rail);
   --raised: #352747;
   --active: #53417E;
   --line: #4A365F;
@@ -390,7 +422,7 @@ body {
   border: 0;
   background: var(--tier-color);
   color: var(--ground);
-  font-stretch: 110%;
+  font-stretch: var(--title-stretch);
   font-weight: 800;
   border-radius: var(--r-pill);
 }
@@ -399,7 +431,9 @@ body {
   display: block;
   height: 1.125rem;
   min-width: 2.5rem;
-  background: var(--raised);
+  /* A faint track, not a plate: it shows on the page, on a hovered row
+     (--raised) and on a picked row (--active) alike. */
+  background: var(--lane-track);
 }
 .power-lane__band {
   position: absolute;
@@ -430,14 +464,45 @@ body {
 .page-title {
   font-size: var(--type-2xl);
   font-weight: 700;
-  font-stretch: 108%;
-  letter-spacing: -0.035em;
+  font-stretch: var(--title-stretch);
+  letter-spacing: var(--tracking-title);
   line-height: 1.15;
   text-transform: none;
 }
 @media (max-width: 39.9375em) {
   .compare-sheet[data-side="right"] { width: 100%; max-width: 100%; }
   .page-title { font-size: var(--type-xl); }
+}
+
+/* One section title under the page title (panel titles, a page's lead
+   statement) and one subsection title under that. Views use these classes
+   rather than sizing their own headings. */
+.section-title,
+.md-panel-title {
+  color: var(--text);
+  font-size: var(--type-xl);
+  font-stretch: var(--title-stretch);
+  font-weight: 700;
+  letter-spacing: var(--tracking-title);
+  line-height: 1.1;
+}
+.subsection-title {
+  color: var(--text);
+  font-size: var(--type-lg);
+  font-stretch: var(--title-stretch);
+  font-weight: 700;
+  letter-spacing: var(--tracking-tight);
+  line-height: 1.2;
+}
+/* A label-sized heading over a group of rows (a bracket stage, a list). */
+.group-title {
+  color: var(--text);
+  font-size: var(--type-base);
+  font-weight: 600;
+  line-height: 1.25;
+}
+@media (max-width: 39.9375em) {
+  .section-title, .md-panel-title { font-size: var(--type-lg); }
 }
 
 /* A team name that opens the team on Team rankings. It reads as the name until
