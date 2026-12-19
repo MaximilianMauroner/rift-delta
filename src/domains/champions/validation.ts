@@ -1,3 +1,4 @@
+import { sortedQuantile } from '../../shared/statistics.ts'
 import {
   countLayout,
   countTable,
@@ -99,11 +100,7 @@ const median = (values: readonly number[]): number | null => quantile(values, 0.
 
 function quantile(values: readonly number[], q: number): number | null {
   if (!values.length) return null
-  const sorted = [...values].sort((a, b) => a - b)
-  const position = (sorted.length - 1) * q
-  const lower = Math.floor(position)
-  const upper = Math.ceil(position)
-  return sorted[lower]! + (sorted[upper]! - sorted[lower]!) * (position - lower)
+  return sortedQuantile(values.toSorted((a, b) => a - b), q)
 }
 
 const mean = (values: readonly number[]): number | null => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null)

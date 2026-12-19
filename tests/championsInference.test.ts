@@ -17,9 +17,10 @@ import {
   recount,
   seededRandom,
   shrink,
-  wilsonInterval,
+  Z95,
   type RowCount,
 } from '../src/domains/champions/internal/inference.ts'
+import { wilsonInterval } from '../src/shared/statistics.ts'
 import { matchupSpreads } from '../src/domains/champions/internal/spread.ts'
 import {
   SPREAD_SIGNAL_EXTENDED_RUNS,
@@ -363,7 +364,7 @@ test('duration contrasts find a real bucket effect and stay quiet under permuted
 
 test('the 50% test is the one the Wilson interval inverts, and Benjamini-Hochberg removes verdicts that only clear 50% alone', () => {
   for (const [winRate, games] of [[0.55, 400], [0.549, 400], [0.45, 300], [0.5, 100], [0.6, 30]] as const) {
-    const [lo, hi] = wilsonInterval(winRate, games)
+    const [lo, hi] = wilsonInterval(winRate, games, Z95)
     assert.equal(halfPValue(winRate, games) < 0.05, lo > 0.5 || hi < 0.5, `${winRate} over ${games} games`)
   }
   const alone = halfTests([{ winRate: 0.55, effectiveGames: 400, eligible: true }], 0.05)

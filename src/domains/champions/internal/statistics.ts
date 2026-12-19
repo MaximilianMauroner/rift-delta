@@ -1,11 +1,12 @@
+import { wilsonInterval } from '../../../shared/statistics.ts'
 import type { HalfTest, Rate } from '../types.ts'
-import { normalCdf, wilsonInterval } from './inference.ts'
+import { normalCdf, Z95 } from './inference.ts'
 
 /** Observed rate with a Wilson interval at intervalGames (the effective sample size when games repeat players). */
 export function rate(wins: number, games: number, intervalGames = games): Rate {
   if (!games) return { distinctGames: 0, wins: 0, winRate: null, wilson95: null }
   const p = wins / games
-  return { distinctGames: games, wins, winRate: p, wilson95: wilsonInterval(p, intervalGames) }
+  return { distinctGames: games, wins, winRate: p, wilson95: wilsonInterval(p, intervalGames, Z95) }
 }
 
 /** Benjamini-Hochberg adjusted p-values (q-values), in input order. */
