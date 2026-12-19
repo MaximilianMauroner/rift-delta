@@ -191,6 +191,17 @@ def test_manifest(tmp_path):
         write_manifest(tmp_path, slot)
 
 
+def test_poisson_interval_draws_whole_matches_and_weights_each_frame():
+    # Match sums/counts are 0/1, 1/2, 3/3. Seed 41 draws match weights
+    # (2,2,1), (0,3,1), (2,1,0), (2,1,2), (0,1,2). Sorted frame means
+    # are 1/4, 5/9, 2/3, 7/10, 7/8, so the quartiles are exact draws.
+    values = [1, 0, 1, 1, 0, 1]
+    matches = [30, 10, 20, 30, 20, 30]
+    for order in (slice(None), slice(None, None, -1)):
+        interval = clustered_poisson_ci(values[order], matches[order], draws=5, confidence=0.5, seed=41)
+        assert interval == (5 / 9, 7 / 10)
+
+
 def test_metrics():
     p = [0.1, 0.9, 0.9, 0.9]
     y = [1] * 4
