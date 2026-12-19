@@ -14,6 +14,7 @@ import {
 import { durationContrasts, durationVerdicts } from './internal/duration.ts'
 import { matchupSpreads, spreadPairKey, SPREAD_MIN_CELLS, SPREAD_MIN_COVERAGE } from './internal/spread.ts'
 import {
+  PUBLISHED_CHAMPIONS_VERSION,
   ROLE_LABELS,
   type PublishedListCheck,
   type PublishedPriorSdRange,
@@ -681,7 +682,7 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
   ]
 
   return {
-    version: 5,
+    version: PUBLISHED_CHAMPIONS_VERSION,
     seed: options.seed,
     nullSimulation: {
       permutations: options.permutations,

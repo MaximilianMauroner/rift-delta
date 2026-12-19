@@ -31,7 +31,7 @@ pnpm champions:build --archive /path/to/archive --platform EUW1 --patch 16.23 --
 
 For a stratified collector archive, the converter reads the per-match sampling labels in `<archive>/samples/`. It prints the regime and tier mix and publishes it in `archiveStats.sampling`. To read labels from another directory, add `--samples <dir>`. To drop games whose result can affect the seed's snapshot rank, add `--exclude-regime retrospective_stratified`. See [the collector README](../collect/README.md).
 
-To rebuild from an existing normalized dataset without a new archive scan, replace `--archive` with `--normalized-input data/derived/champions/euw1-16.23.ndjson`.
+To rebuild from an existing normalized dataset without a new archive scan, replace `--archive` with `--normalized-input data/derived/champions/euw1-16.23.ndjson`. Omit `--min-cell-games` on a rebuild. The stream header supplies both the minimum cell count and the concentration threshold. Personal pool reports also use the published threshold by default.
 
 The converter groups repeated players with an opaque key: an HMAC-SHA256 of the provider account ID. The secret is in `data/secrets/champions-player-key`. The converter creates it on the first run, and Git ignores it. The key stays in the normalized dataset. The published files contain no key, hash or account ID. Keep the same secret between runs, because a new secret changes every key. To use another secret file, add `--player-key-secret <path>`. To skip player keys, add `--no-player-keys true`. Without keys, every game counts as a different player.
 

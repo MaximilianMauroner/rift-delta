@@ -237,13 +237,18 @@ export interface PlayerHistory extends Rate {
   concentration: Concentration
   matches: Array<{ startedAt: string; championId: number; won: boolean; durationSeconds: number }>
 }
+
+// The method label and validation report travel with the published aggregate.
+export const PUBLISHED_CHAMPIONS_VERSION = 6
+export const CHAMPION_METHODS_VERSION = `rift-delta-champions-${PUBLISHED_CHAMPIONS_VERSION}` as const
+
 export interface ChampionAnalysis {
   version: 1
   source: ChampionDataset['source']
   scope: Scope
   window: ChampionDataset['window']
   methods: {
-    version: 'rift-delta-champions-4'
+    version: typeof CHAMPION_METHODS_VERSION
     eligibility: string
     unit: string
     intervals: string

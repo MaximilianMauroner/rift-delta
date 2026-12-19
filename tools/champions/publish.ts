@@ -3,7 +3,7 @@ import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
-import { createChampionAccumulator, DEFAULT_PRIOR_MIN_GAMES, halfTests, type MatchTable } from '../../src/domains/champions/analyze.ts'
+import { createChampionAccumulator, halfTests, type MatchTable } from '../../src/domains/champions/analyze.ts'
 import {
   PUBLISHED_CHAMPIONS_VERSION,
   ROLE_LABELS,
@@ -460,7 +460,7 @@ export function buildPublishedArtifacts(params: {
         concentrationThreshold: analysis.methods.concentrationThreshold,
       },
       methods: {
-        version: 'rift-delta-champions-4',
+        version: analysis.methods.version,
         winRate: `Observed win rate across distinct matches. ${analysis.methods.intervals} Each champion with at least ${minRoleGames} games in a role is tested against 50% at its effective games. A "wins more than half" or "wins less than half" verdict needs to pass Benjamini-Hochberg control over all ${supportedRoles.length.toLocaleString('en-US')} such rows on the site, which holds the expected share of wrong verdicts at ${Math.round(TIER_VERDICT_FDR * 100)}%. A row whose interval clears 50% but fails that control gets no verdict.`,
         pickShare: 'Share of all known-role picks in the selected role (sums to 100% over the role).',
         presence: analysis.methods.presence,
@@ -505,13 +505,15 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
   const startedAt = Date.now()
   const platform = options.platform.trim().toUpperCase()
   const patch = options.patch.trim()
-  const minCellGames = options.minCellGames ?? 20
   const minRoleGames = options.minRoleGames ?? 50
   const permutations = options.validationPermutations ?? DEFAULT_VALIDATION_PERMUTATIONS
   const outputDir = resolve(options.outputDir)
 
   let normalizedPath: string
   if (options.normalizedInput) {
+    if (options.minCellGames !== undefined || options.concentrationThreshold !== undefined) {
+      throw new Error('--normalized-input reads minCellGames and concentrationThreshold from the stream header. Omit --min-cell-games and any concentration override.')
+    }
     normalizedPath = resolve(options.normalizedInput)
   } else {
     if (!options.archiveDir) {
@@ -530,7 +532,7 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
       patch,
       queueId: options.queueId,
       minDurationSeconds: options.minDurationSeconds,
-      minCellGames,
+      minCellGames: options.minCellGames,
       concentrationThreshold: options.concentrationThreshold,
       rankSnapshotLabel: options.rankSnapshotLabel,
       caveat: options.caveat,
@@ -548,7 +550,7 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
     ? validateInference(table, {
         minCellGames: analysis.methods.minCellGames,
         minRoleGames,
-        priorMinGames: analysis.methods.priorMinGames ?? DEFAULT_PRIOR_MIN_GAMES,
+        priorMinGames: analysis.methods.priorMinGames,
         permutations,
         bootstrapReplicates: 200,
         listSize: 5,
@@ -634,6 +636,7 @@ const USAGE = [
   `  [--player-key-secret ${DEFAULT_PLAYER_KEY_SECRET} | --no-player-keys true] [--permutations ${DEFAULT_VALIDATION_PERMUTATIONS}] \\`,
   '  [--rank-label <verified label>] [--caveat "..."] [--source-id "..."] [--concurrency 4] \\',
   '  [--samples <archive>/samples] [--exclude-regime retrospective_stratified[,...]]',
+  'With --normalized-input, omit --min-cell-games. The stream header supplies the analysis thresholds.',
   'The population label comes from the archive sampling metadata (state.json, rank polls).',
 ].join('\n')
 
