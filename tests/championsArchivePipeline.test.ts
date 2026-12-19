@@ -327,6 +327,7 @@ test('publishChampions builds parseable index and champion shards with insuffici
   assert.equal(index.meta.scope.rankSnapshotLabel, undefined)
   assert.match(index.meta.source.samplingFrame!.label, /sampling frame not recorded/)
   assert.ok(index.meta.validation)
+  assert.match(index.meta.methods.blindPick, /starts with 2 shuffles/)
   assert.equal(index.meta.scope.patch, '16.23')
   assert.match(index.meta.methods.duration, /NOT evidence of champion scaling/)
 

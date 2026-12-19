@@ -38,7 +38,7 @@ export { spreadPairKey }
 export const SPREAD_SIGNAL_FWER = 0.05
 /** Shuffled runs for every pair. A lane needs all 99 to reach p = 0.01, its share of 5% over five lanes. */
 export const SPREAD_SIGNAL_RUNS = 99
-/** A cross-role pair at or below this p after the first runs... */
+/** A lane or cross-role pair at or below this p after the first runs... */
 export const SPREAD_SIGNAL_EXTEND_AT = 0.05
 /** ...gets this many runs in total, so it can reach p = 1/400 = 0.0025, its share of 5% over 20 pairs. */
 export const SPREAD_SIGNAL_EXTENDED_RUNS = 399
@@ -339,10 +339,10 @@ export function spreadSignal(observed: TypicalSpreads, permuted: ReadonlyArray<T
   }))
 }
 
-/** Cross-role pairs that get extra shuffled runs: p ≤ SPREAD_SIGNAL_EXTEND_AT with fewer than SPREAD_SIGNAL_EXTENDED_RUNS runs. */
+/** Role pairs that get extra shuffled runs: p ≤ SPREAD_SIGNAL_EXTEND_AT with fewer than SPREAD_SIGNAL_EXTENDED_RUNS runs. */
 export function spreadSignalExtensions(signal: readonly PublishedSpreadSignal[]): Set<string> {
   return new Set(signal
-    .filter(s => s.family === 'cross-role' && s.pValue <= SPREAD_SIGNAL_EXTEND_AT && s.runs < SPREAD_SIGNAL_EXTENDED_RUNS)
+    .filter(s => s.pValue <= SPREAD_SIGNAL_EXTEND_AT && s.runs < SPREAD_SIGNAL_EXTENDED_RUNS)
     .map(s => spreadPairKey(s.role, s.otherRole)))
 }
 
@@ -575,6 +575,26 @@ const pp = (value: number | null) => {
 const smallP = (p: number) => (p >= 0.01 ? p.toFixed(2) : p.toFixed(4))
 const signedSlope = (s: PublishedSlope) => (s.slope === null ? 'n/a' : `${s.slope.toFixed(2)} ± ${slopeHalfWidth(s.se!).toFixed(2)}`)
 
+export function spreadShuffleRule(runs: number) {
+  if (!runs) return 'No shuffle check was run.'
+  if (runs >= SPREAD_SIGNAL_EXTENDED_RUNS) return `Each pair gets ${runs} shuffles.`
+  return `Each pair starts with ${runs} shuffles. Those with p ≤ ${SPREAD_SIGNAL_EXTEND_AT} continue to ${SPREAD_SIGNAL_EXTENDED_RUNS} in total before the verdict.`
+}
+
+export function forecastCheck(slopes: PublishedValidation['timeSplit']['slopes']) {
+  const kinds = ['lane', 'crossRole', 'ally'] as const
+  const labels = { lane: 'lane matchups', crossRole: 'matchups against other roles', ally: 'ally pairs' }
+  const predict = kinds.filter(kind => slopeShowsSignal(slopes[kind])).map(kind => labels[kind])
+  const unclear = kinds.filter(kind => !slopeShowsSignal(slopes[kind])).map(kind => labels[kind])
+  const detail = unclear.length
+    ? `${unclear.join(' and ').replace(/^./, c => c.toUpperCase())} show no out-of-sample signal yet.`
+    : 'Every kind of pair shows some out-of-sample signal.'
+  const plain = predict.length
+    ? `Forecast check: estimates from the first half of the games predict the second half for ${predict.join(' and ')}${unclear.length ? `, but not yet for ${unclear.join(' or ')}` : ''}.`
+    : 'Forecast check: estimates from the first half of the games do not yet predict the second half for any kind of pair.'
+  return { detail, plain }
+}
+
 export function validateInference(table: MatchTable, options: ValidationOptions): PublishedValidation {
   const layout = countLayout(table)
   const observed = fitCounted(layout.counted, options)
@@ -608,7 +628,7 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
     ? Math.sqrt(permutedClear.reduce((sum, c) => sum + (c - clearCellsMean) ** 2, 0) / (permutedClear.length - 1) / permutedClear.length)
     : 0
   const nullSpread = averageSpreadChecks(permutedSpreads.map(run => run.check))
-  // Cross-role pairs near the threshold continue on the same seed sequence, fitting only those pairs.
+  // Both families continue near the threshold on the same seed sequence, fitting only those pairs.
   const nullTypicals: TypicalSpreads[] = permutedSpreads.map(run => run.typical)
   const extended = spreadSignalExtensions(spreadSignal(observedSpread.typical, nullTypicals))
   for (let i = options.permutations; extended.size > 0 && i < SPREAD_SIGNAL_EXTENDED_RUNS; i++) {
@@ -649,17 +669,17 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
   const extreme = extremes(observed, options.minCellGames)
   const nullBefore = averageChecks(permutedBefore)
   const nullAfter = averageChecks(permutedAfter)
-  const noSignal = [slopeShowsSignal(timeSlopes.crossRole) ? null : 'cross-role', slopeShowsSignal(timeSlopes.ally) ? null : 'ally'].filter(Boolean)
+  const forecast = forecastCheck(timeSlopes)
 
   const summary = [
     `Permuted outcomes (${options.permutations} runs): the raw method still lists ${Math.round(nullBefore.listedPairs)} best/worst pairs (mean |association| ${pp(nullBefore.meanAbsListed)}), against ${observedBefore.listedPairs} on the real data (${pp(observedBefore.meanAbsListed)}). The shrunken method lists ${nullAfter.listedPairs.toFixed(2)} pairs on average under the null and ${observedAfter.listedPairs} on the real data. Each unordered pair counts once.`,
     `Clear pairs (shrunken 95% interval excludes zero, each unordered pair once): ${observedClear} on the real data, against ${clearCellsMean.toFixed(2)} ± ${clearCellsSe.toFixed(2)} (Monte Carlo SE) per run under permutation, at most ${Math.max(0, ...permutedClear)} in one run.`,
     `Prior SD of true pair associations, averaged over the relation and role-pair groups: ${pp(observedPriors.mean)} on the real data (largest ${pp(observedPriors.max)}, largest 95% upper bound ${pp(observedPriors.maxUpper95)}), against ${pp(nullPriors.mean)} under permutation (largest ${pp(nullPriors.max)}).`,
     `Time split at ${new Date(splitAtMs).toISOString().slice(0, 10)}, each unordered pair once: early-half raw extremes keep their sign in ${pct(timeBefore.signAgreement)} of late-half pairs (early mean ${pp(timeBefore.meanEarlyEstimate)}, late ${pp(timeBefore.meanLateObserved)}). Top and bottom shrunken values: ${pct(timeRanked.signAgreement)} keep their sign (early ${pp(timeRanked.meanEarlyEstimate)}, late ${pp(timeRanked.meanLateObserved)}). Clear shrunken extremes: ${timeAfter.listedCells} listed${timeAfter.listedCells ? `, ${pct(timeAfter.signAgreement)} keep their sign (early ${pp(timeAfter.meanEarlyEstimate)}, late ${pp(timeAfter.meanLateObserved)})` : ''}.`,
-    `Out-of-sample calibration slope of the shrunken estimates (1 = calibrated, 0 = no signal; ±95%): lane ${signedSlope(timeSlopes.lane)} over ${timeSlopes.lane.cells.toLocaleString('en-US')} pairs, cross-role ${signedSlope(timeSlopes.crossRole)} over ${timeSlopes.crossRole.cells.toLocaleString('en-US')}, ally ${signedSlope(timeSlopes.ally)} over ${timeSlopes.ally.cells.toLocaleString('en-US')}. ${noSignal.length ? `${noSignal.join(' and ').replace(/^./, c => c.toUpperCase())} estimates show no out-of-sample signal yet.` : 'Every kind of pair shows some out-of-sample signal.'}`,
+    `Out-of-sample calibration slope of the shrunken estimates (1 = calibrated, 0 = no signal; ±95%): lane ${signedSlope(timeSlopes.lane)} over ${timeSlopes.lane.cells.toLocaleString('en-US')} pairs, cross-role ${signedSlope(timeSlopes.crossRole)} over ${timeSlopes.crossRole.cells.toLocaleString('en-US')}, ally ${signedSlope(timeSlopes.ally)} over ${timeSlopes.ally.cells.toLocaleString('en-US')}. ${forecast.detail}`,
     `Lane blind-pick spread: mean shrunken spread ${pp(observedSpread.check.meanSpread)} over ${observedSpread.check.champions} champion-roles on the real data (role typical ${pp(observedSpread.check.meanTypical)}), against ${pp(nullSpread.meanSpread)} under permuted outcomes (typical ${pp(nullSpread.meanTypical)}). Mean data weight ${observedSpread.check.meanDataWeight?.toFixed(2) ?? 'n/a'}: the rest comes from the role average.`,
-    `Lane blind-pick signal by role. A role ranks and colours champions by blind-pick value only when the exact permutation p of its typical lane spread, (k + 1)/(runs + 1) with k the shuffled runs at or above it, is at most ${smallP(laneSignal[0]?.threshold ?? SPREAD_SIGNAL_FWER)} (${Math.round(SPREAD_SIGNAL_FWER * 100)}% over ${laneSignal.length} roles): ${laneSignal.map(s => `${ROLE_LABELS[s.role]} ${pp(s.observedTypical)} against at most ${pp(s.nullTypicalMax)}, ${s.runsAtOrAbove} of ${s.runs} runs at or above it (p = ${smallP(s.pValue)}), ${s.separates ? 'separates champions' : 'cannot separate champions yet'}`).join('; ')}.`,
-    `Cross-role spread signal. A champion page shows its row against another enemy role only for pairs that pass. Every pair gets ${options.permutations} shuffled runs; a pair at p ≤ ${SPREAD_SIGNAL_EXTEND_AT} gets ${SPREAD_SIGNAL_EXTENDED_RUNS} in total, and it passes at p ≤ ${smallP(crossSignal[0]?.threshold ?? SPREAD_SIGNAL_FWER)} (${Math.round(SPREAD_SIGNAL_FWER * 100)}% over ${crossSignal.length} pairs). ${crossSignal.filter(s => s.separates).length} pass, ${extended.size} extended. ${crossSignal.map(s => `${ROLE_LABELS[s.role]} vs ${ROLE_LABELS[s.otherRole]} ${pp(s.observedTypical)}, ${s.runsAtOrAbove} of ${s.runs} runs (p = ${smallP(s.pValue)})${s.separates ? ', passes' : ''}`).join('; ')}.`,
+    `Lane blind-pick signal by role. ${spreadShuffleRule(options.permutations)} A role ranks and colours champions by blind-pick value only when the exact permutation p of its typical lane spread, (k + 1)/(runs + 1) with k the shuffled runs at or above it, is at most ${smallP(laneSignal[0]?.threshold ?? SPREAD_SIGNAL_FWER)} (${Math.round(SPREAD_SIGNAL_FWER * 100)}% over ${laneSignal.length} roles): ${laneSignal.map(s => `${ROLE_LABELS[s.role]} ${pp(s.observedTypical)} against at most ${pp(s.nullTypicalMax)}, ${s.runsAtOrAbove} of ${s.runs} runs at or above it (p = ${smallP(s.pValue)}), ${s.separates ? 'separates champions' : 'cannot separate champions yet'}`).join('; ')}.`,
+    `Cross-role spread signal. A champion page shows its row against another enemy role only for pairs that pass. A pair passes at p ≤ ${smallP(crossSignal[0]?.threshold ?? SPREAD_SIGNAL_FWER)} (${Math.round(SPREAD_SIGNAL_FWER * 100)}% over ${crossSignal.length} pairs). ${crossSignal.filter(s => s.separates).length} pass, ${crossSignal.filter(s => s.runs > options.permutations).length} extended. ${crossSignal.map(s => `${ROLE_LABELS[s.role]} vs ${ROLE_LABELS[s.otherRole]} ${pp(s.observedTypical)}, ${s.runsAtOrAbove} of ${s.runs} runs (p = ${smallP(s.pValue)})${s.separates ? ', passes' : ''}`).join('; ')}.`,
     `Game-length verdicts after Benjamini-Hochberg control: against the champion's own rate ${observedDurations.own} on the real data, against ${nullDurations.toFixed(2)} per run under permutation (at most ${Math.max(0, ...permutedDurations.map(d => d.own))}); against 50% ${observedDurations.half} on the real data, against ${nullHalfDurations.toFixed(2)} per run (at most ${Math.max(0, ...permutedDurations.map(d => d.half))}).`,
     `Map side: red won ${pct(side.redWinShare, 1)} of ${side.games.toLocaleString('en-US')} games (z = ${side.z.toFixed(1)}). The side term moves the expected rate of ${side.supportedCells.toLocaleString('en-US')} published pairs by ${pp(side.meanExpectedShift)} on average and at most ${pp(side.maxExpectedShift)}; ${side.verdictChanges} clear/unclear verdicts change (clear pairs: ${side.clearPairsWithoutSide} without it, ${observedClear} with it).`,
     players.available
@@ -671,14 +691,10 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
 
   const separatingLanes = laneSignal.filter(s => s.separates).length
   const separatingPairs = crossSignal.filter(s => s.separates).length
-  const forecast = (['lane', 'crossRole', 'ally'] as const).filter(kind => slopeShowsSignal(timeSlopes[kind]))
-  const kindWords = { lane: 'lane matchups', crossRole: 'matchups against other roles', ally: 'ally pairs' }
   const plain = [
     `Chance check: with the match winners shuffled at random, the method calls ${clearCellsMean.toFixed(2)} pairs clear per run on average, and at most ${Math.max(0, ...permutedClear)}. On the real games it calls ${observedClear}.`,
     `Blind-pick spread separates champions in ${separatingLanes} of ${laneSignal.length} roles, and spread against other roles in ${separatingPairs} of ${crossSignal.length} role pairs. A pass means the real spread beats runs with shuffled match winners; in each of the two groups, the chance that any pass is luck is at most ${Math.round(SPREAD_SIGNAL_FWER * 100)}%.`,
-    forecast.length
-      ? `Forecast check: estimates from the first half of the games predict the second half for ${forecast.map(kind => kindWords[kind]).join(' and ')}${forecast.length < 3 ? `, but not yet for ${(['lane', 'crossRole', 'ally'] as const).filter(kind => !forecast.includes(kind)).map(kind => kindWords[kind]).join(' or ')}` : ''}.`
-      : 'Forecast check: estimates from the first half of the games do not yet predict the second half for any kind of pair.',
+    forecast.plain,
   ]
 
   return {

@@ -61,6 +61,18 @@ def test_death_rules(monster, buff, duration):
     assert not any(state.snapshot(t + duration)["has_" + buff])
 
 
+def test_repeat_death_replaces_the_predicted_respawn():
+    state = LiveState()
+    for timestamp in (1000, 9000):
+        state.apply(dict(type="CHAMPION_KILL", timestamp=timestamp, victimId=1))
+    frame = state.snapshot(10000)
+    assert frame["deaths"][0] == 2
+    assert frame["living"].count(False) == 1
+    assert frame["respawn_s"] == [9] + [0] * 9
+    assert not state.snapshot(11000)["living"][0]
+    assert state.snapshot(19000)["living"][0]
+
+
 def test_patch_timers_and_mirror():
     assert [respawn_seconds(i, 15) for i in range(1, 19)] == [
         10,

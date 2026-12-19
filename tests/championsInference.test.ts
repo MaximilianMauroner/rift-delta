@@ -25,6 +25,7 @@ import { matchupSpreads } from '../src/domains/champions/internal/spread.ts'
 import {
   SPREAD_SIGNAL_EXTENDED_RUNS,
   SPREAD_SIGNAL_RUNS,
+  forecastCheck,
   spreadPairKey,
   spreadSignal,
   spreadSignalExtensions,
@@ -525,6 +526,13 @@ test('sampling frame comes from collector metadata, not from the platform name',
   assert.doesNotMatch(unknown.frame.label, /Master/)
 })
 
+test('the detailed and plain forecast checks agree when only lane pairs lack signal', () => {
+  const clear = { cells: 100, slope: 1, se: 0.1 }
+  const report = forecastCheck({ lane: { ...clear, slope: 0.1 }, crossRole: clear, ally: clear })
+  assert.equal(report.detail, 'Lane matchups show no out-of-sample signal yet.')
+  assert.match(report.plain, /not yet for lane matchups/)
+})
+
 test('the spread signal uses the exact permutation p at 5% over each family of role pairs', () => {
   const lanes = ROLES.map(role => spreadPairKey(role, role))
   const cross = ROLES.flatMap(role => ROLES.filter(other => other !== role).map(other => spreadPairKey(role, other)))
@@ -552,7 +560,7 @@ test('the spread signal uses the exact permutation p at 5% over each family of r
   assert.equal(find(stage1, BOT_TOP).pValue, 0.04)
 
   const extend = spreadSignalExtensions(stage1)
-  assert.deepEqual([...extend].sort(), [BOT_TOP, TOP_JUNGLE].sort(), 'only cross-role pairs at p ≤ 0.05 are extended; lanes are not')
+  assert.deepEqual([...extend].sort(), [MID, BOT_TOP, TOP_JUNGLE].sort(), 'both families extend at p ≤ 0.05')
 
   const extension = Array.from({ length: SPREAD_SIGNAL_EXTENDED_RUNS - SPREAD_SIGNAL_RUNS }, (_, i) => run(SPREAD_SIGNAL_RUNS + i, [...extend]))
   const stage2 = spreadSignal(observed, [...first, ...extension])
@@ -561,7 +569,13 @@ test('the spread signal uses the exact permutation p at 5% over each family of r
   assert.equal(find(stage2, TOP_JUNGLE).separates, true, 'above every one of 399 runs passes')
   assert.equal(find(stage2, BOT_TOP).runsAtOrAbove, 3)
   assert.equal(find(stage2, BOT_TOP).separates, false)
-  assert.equal(find(stage2, MID).runs, SPREAD_SIGNAL_RUNS, 'a lane keeps its 99 runs')
+  assert.equal(find(stage2, MID).runs, SPREAD_SIGNAL_EXTENDED_RUNS)
+  assert.equal(find(stage2, MID).separates, true)
+  const ties = (n: number) => spreadSignal(observed, [...first, ...extension.map((run, i) =>
+    i < n ? new Map(run).set(MID, 0.018) : run)])
+  assert.equal(find(ties(3), MID).separates, true, '4/400 is the five-lane boundary')
+  assert.equal(find(ties(4), MID).separates, false, 'late ties can overturn a first-stage lane pass')
+  assert.equal(find(stage2, lanes[0]!).runs, SPREAD_SIGNAL_RUNS, 'unselected lanes retain their original denominator')
   assert.equal(spreadSignalExtensions(stage2).size, 0, 'extended pairs are not extended again')
 
   const beaten = spreadSignal(observed, [...first, ...extension.slice(0, -1), new Map([[TOP_JUNGLE, 0.02]])])

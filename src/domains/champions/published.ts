@@ -190,7 +190,7 @@ export interface PublishedValidation {
   }
   /**
    * One entry per role and enemy role with estimated champions, in role order then enemy-role order.
-   * Every pair gets `permutations` shuffled runs; a cross-role pair at p ≤ extendAtP gets runs up to
+   * Every pair gets `permutations` shuffled runs; a pair in either family at p ≤ extendAtP gets runs up to
    * extendedRuns in total.
    */
   spreadSignal: PublishedSpreadSignal[]

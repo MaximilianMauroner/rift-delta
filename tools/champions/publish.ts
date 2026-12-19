@@ -44,11 +44,10 @@ import {
   type NormalizedStreamMeta,
 } from './convert-archive.ts'
 import {
-  SPREAD_SIGNAL_EXTEND_AT,
-  SPREAD_SIGNAL_EXTENDED_RUNS,
   SPREAD_SIGNAL_FWER,
   SPREAD_SIGNAL_RUNS,
   spreadPairKey,
+  spreadShuffleRule,
   validateInference,
 } from '../../src/domains/champions/validation.ts'
 import { coverageFloor } from '../../src/domains/champions/coverage.ts'
@@ -440,6 +439,7 @@ export function buildPublishedArtifacts(params: {
     }
   })
 
+  const shuffleRule = spreadShuffleRule(validation?.nullSimulation?.permutations ?? 0)
   const index: PublishedChampionsIndex = {
     version: PUBLISHED_CHAMPIONS_VERSION,
     meta: {
@@ -467,7 +467,7 @@ export function buildPublishedArtifacts(params: {
         association: `Observed win rate minus the expected rate (${analysis.methods.baseline}) The raw value includes sampling noise. Lists and sorting use the shrunken value. Pairs below ${minCellGames} games show as "Not enough data".`,
         shrinkage: analysis.methods.shrinkage,
         clustering: analysis.methods.clustering,
-        blindPick: `${analysis.methods.matchupSpread} Every role shows each champion's value and interval. The table sorts and colours by them only in roles whose typical lane spread beats ${SPREAD_SIGNAL_RUNS} runs with shuffled match winners at p ≤ ${SPREAD_SIGNAL_FWER / 5} (exact permutation p, (k + 1)/(runs + 1); ${Math.round(SPREAD_SIGNAL_FWER * 100)}% over the five roles). In other roles the values are marked "not yet separable", and the role's typical spread leads. A champion page shows its spread against another enemy role only when that role pair passes the same kind of test at ${Math.round(SPREAD_SIGNAL_FWER * 100)}% over all ${ROLES.length * (ROLES.length - 1)} cross-role pairs: each pair gets ${SPREAD_SIGNAL_RUNS} shuffled runs, a pair at p ≤ ${SPREAD_SIGNAL_EXTEND_AT} gets ${SPREAD_SIGNAL_EXTENDED_RUNS} in total, and it passes at p ≤ ${SPREAD_SIGNAL_FWER / (ROLES.length * (ROLES.length - 1))}.`,
+        blindPick: `${analysis.methods.matchupSpread} ${shuffleRule} The test compares typical spread with shuffled winners using p = (k + 1)/(runs + 1), where k counts shuffles at or above the observed spread. Lanes and cross-role pairs each have a ${Math.round(SPREAD_SIGNAL_FWER * 100)}% familywise error limit divided among the tested pairs in that family. The table shows each champion's value and interval, but sorts and colours by them only when the lane passes. A champion page shows spread against another enemy role only when that pair passes.`,
         poolCoverage: `A pool champion covers a lane opponent when its shrunken 95% interval against it is above −${pp(floor.margin)} and the pair's own games carry at least ${Math.round(floor.minDataWeight * 100)}% of the estimate. That share is set from this build's fitted lane priors: it is the lowest share, in steps of ${Math.round(floor.weightStep * 100)}%, from which a pair whose true result is −${pp(floor.counter)} would be called covered less than ${Math.round(floor.maxFalseCoverRate * 100)}% of the time, in every role. In this build ${deciding} sets it.`,
         damage: 'Final champion damage dealt (physical / magic / true) in games with damage telemetry. The bar is damage-volume-weighted: summed damage by type over summed total, so long, high-damage games weigh more. The per-game mean share weighs each game equally. Final totals do not measure DPS or scaling.',
         duration: `${analysis.methods.duration} Completed duration is outcome-dependent selection and is NOT evidence of champion scaling or power growth. Games under ${SHORT_GAME_SECONDS / 60} minutes (mostly surrenders) stay in the data; the validation report shows how much they move the results.`,
