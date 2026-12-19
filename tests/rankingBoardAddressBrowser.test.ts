@@ -378,6 +378,77 @@ test('the Rankings board follows its address after load: typed and linked addres
 })
 
 
+function startRankingFixture(data: ReturnType<typeof createStaticRankingData>) {
+  const bodies = new Map(createPublicArtifactWritePlan(data).writes.map((write) => [`/data/${write.relativePath}`, write.contents]))
+  return startBrowserFixture({ name: 'ranking-provenance-payload', configureServer(server) {
+    server.middlewares.use((request, response, next) => {
+      const path = new URL(request.url ?? '/', 'http://fixture.invalid').pathname
+      if (!path.startsWith('/data/') && !path.startsWith('/tournament-data/')) return next()
+      const body = bodies.get(path)
+      response.statusCode = body ? 200 : 404
+      response.setHeader('content-type', 'application/json')
+      response.end(body ?? '{}')
+    })
+  } })
+}
+
+test('three and four picks stay readable and Pro search stays available at each layout width', { timeout: 120_000 }, async t => {
+  const data = createStaticRankingData({
+    matches: [...regions.flatMap(roundRobin), msi], teams, rosters: {},
+    generatedAt: '2026-07-01T00:00:00.000Z', dataMode: 'seeded-sample',
+  })
+  const server = await startRankingFixture(data)
+  t.after(() => server.close())
+  const address = server.httpServer?.address()
+  assert.ok(address && typeof address !== 'string')
+  const browser = await chromium.launch(existsSync(chromium.executablePath()) ? {} : { channel: 'chrome' })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ baseURL: `http://127.0.0.1:${address.port}` })
+  const widths = [320, 390, 768, 1024, 1280]
+  await page.goto(board(''))
+  await page.getByRole('button', { name: 'Compare teams', exact: true }).click()
+  const picks = page.locator('tr[data-team-key] input[type="checkbox"]')
+  for (let count = 1; count <= 4; count++) {
+    await picks.nth(count - 1).check()
+    if (count < 3) continue
+    const tray = page.getByRole('region', { name: `Compare teams: ${count} selected` })
+    await tray.waitFor()
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 800 })
+      const layout = await tray.evaluate(node => {
+        const chips = [...node.querySelectorAll('span[title]')]
+        const boxes = [...chips, ...node.querySelectorAll('button:not([aria-label])')].map(item => item.getBoundingClientRect())
+        const overlaps = boxes.some((a, i) => boxes.slice(i + 1).some(b =>
+          a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top))
+        const visible = boxes.every(b => b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight)
+        const codes = chips.map(chip => chip.querySelector('b')!).filter(code => code.scrollWidth <= code.clientWidth)
+        return { visible, overlaps, readable: new Set(codes.map(code => code.textContent)).size }
+      })
+      assert.deepEqual(layout, { visible: true, overlaps: false, readable: count }, `${count} picks at ${width}px`)
+    }
+  }
+
+  for (const route of ['/pro/matches?scope=all&matchesYear=2026', '/pro/tournaments?scope=all']) {
+    await page.goto(route)
+    const matches = route.startsWith('/pro/matches')
+    if (matches) {
+      await page.locator('.sl-team-name a').first().waitFor()
+      await page.getByRole('button', { name: 'Show every calendar year, not only 2026' }).waitFor()
+      assert.equal(await page.getByRole('combobox', { name: 'Year', exact: true }).count(), 0)
+    } else await page.getByRole('heading', { name: 'Tournaments', exact: true }).waitFor()
+    const rail = page.getByRole('banner')
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: 800 })
+      const search = width < 1024 ? rail.getByRole('button', { name: 'Search', exact: true })
+        : rail.getByRole(matches ? 'searchbox' : 'button', { name: 'Find a team' })
+      await search.waitFor()
+      if (matches && width >= 1024) {
+        assert.ok(await page.locator('.sl-team-name').evaluateAll(names => names.every(name => name.scrollWidth <= name.clientWidth)))
+      }
+    }
+  }
+})
+
 for (const seeded of [false, true]) {
   test(seeded ? 'sample ranking provenance survives a reload' : 'an empty local ranking payload shows no sample teams or official ranking claim', { timeout: 120_000 }, async () => {
     const data = createStaticRankingData({
@@ -386,17 +457,7 @@ for (const seeded of [false, true]) {
       rosters: {},
       generatedAt: '2026-07-01T00:00:00.000Z',
     })
-    const bodies = new Map(createPublicArtifactWritePlan(data).writes.map((write) => [`/data/${write.relativePath}`, write.contents]))
-    const server = await startBrowserFixture({ name: 'ranking-provenance-payload', configureServer(server) {
-      server.middlewares.use((request, response, next) => {
-        const path = new URL(request.url ?? '/', 'http://fixture.invalid').pathname
-        if (!path.startsWith('/data/') && !path.startsWith('/tournament-data/')) return next()
-        const body = bodies.get(path)
-        response.statusCode = body ? 200 : 404
-        response.setHeader('content-type', 'application/json')
-        response.end(body ?? '{}')
-      })
-    } })
+    const server = await startRankingFixture(data)
     let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
     try {
       const address = server.httpServer?.address()
