@@ -314,10 +314,20 @@ test('publishChampions builds parseable index and champion shards with insuffici
     for (const key of playerKeys) assert.ok(!text.includes(key), 'published aggregate must not contain player keys')
   }
   const index = parsePublishedChampionsIndex(JSON.parse(await readFile(join(outDir, 'index.json'), 'utf8')))
+  assert.equal(index.meta.methods.version, `rift-delta-champions-${index.version}`)
+  assert.equal(index.meta.validation?.version, index.version)
+  assert.equal(index.meta.thresholds.minCellGames, 3)
+  const replay = { normalizedInput: normPath, outputDir: join(dir, 'replay'), platform: 'EUW1', patch: '16.23', validationPermutations: 0 }
+  await assert.rejects(publishChampions({ ...replay, minCellGames: 20 }), /--normalized-input.*--min-cell-games/)
+  await assert.rejects(publishChampions({ ...replay, concentrationThreshold: 0.5 }), /stream header/)
+  const rebuilt = await publishChampions(replay)
+  const replayIndex = parsePublishedChampionsIndex(JSON.parse(await readFile(rebuilt.indexPath, 'utf8')))
+  assert.equal(replayIndex.meta.thresholds.minCellGames, 3)
   assert.equal(index.meta.scope.platform, 'EUW1')
   assert.equal(index.meta.scope.rankSnapshotLabel, undefined)
   assert.match(index.meta.source.samplingFrame!.label, /sampling frame not recorded/)
   assert.ok(index.meta.validation)
+  assert.match(index.meta.methods.blindPick, /starts with 2 shuffles/)
   assert.equal(index.meta.scope.patch, '16.23')
   assert.match(index.meta.methods.duration, /NOT evidence of champion scaling/)
 

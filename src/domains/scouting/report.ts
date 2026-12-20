@@ -1,3 +1,4 @@
+import { sortedQuantile, wilsonInterval } from '../../shared/statistics.ts'
 import { METRICS, SCOUTING_RULES, reportKey, type Metric, type MetricKey, type PlayerReport, type ScoutingPlayer, type Tally } from './model.ts'
 import type { Role } from '../rankings/types.ts'
 
@@ -9,12 +10,7 @@ const dayMs = 86_400_000
 
 /** 95% Wilson score interval for `wins` out of `games`. */
 export function wilson95(wins: number, games: number): [number, number] {
-  const z = 1.96
-  const p = wins / games
-  const denominator = 1 + z * z / games
-  const centre = p + z * z / (2 * games)
-  const margin = z * Math.sqrt(p * (1 - p) / games + z * z / (4 * games * games))
-  return [(centre - margin) / denominator, (centre + margin) / denominator]
+  return wilsonInterval(wins / games, games, 1.96)
 }
 
 export type Verdict = 'small-sample' | 'above' | 'below' | 'close'
@@ -32,13 +28,6 @@ export type Band = { min: number; max: number; q1: number; median: number; q3: n
 export type FieldMetric = { metric: Metric; band: Band; values: Array<{ key: string; value: number }> }
 export type ScoutingField = Map<MetricKey, FieldMetric>
 
-function quantile(sorted: readonly number[], q: number) {
-  const index = (sorted.length - 1) * q
-  const low = Math.floor(index)
-  const high = Math.ceil(index)
-  return sorted[low]! + (sorted[high]! - sorted[low]!) * (index - low)
-}
-
 /** Peers that set ranks and bands for one role. A peer needs enough games overall and with the measure. */
 export function scoutingField(players: readonly ScoutingPlayer[], role: Role): ScoutingField {
   const peers = players.filter(player => player.role === role && player.games >= SCOUTING_RULES.minFieldGames)
@@ -52,7 +41,7 @@ export function scoutingField(players: readonly ScoutingPlayer[], role: Role): S
     const sorted = values.map(entry => entry.value).sort((a, b) => a - b)
     field.set(metric.key, {
       metric, values,
-      band: { min: sorted[0]!, max: sorted.at(-1)!, q1: quantile(sorted, 0.25), median: quantile(sorted, 0.5), q3: quantile(sorted, 0.75) },
+      band: { min: sorted[0]!, max: sorted.at(-1)!, q1: sortedQuantile(sorted, 0.25), median: sortedQuantile(sorted, 0.5), q3: sortedQuantile(sorted, 0.75) },
     })
   }
   return field

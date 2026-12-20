@@ -156,14 +156,26 @@ test('champion detail caches only valid shards and blind picks render from the i
     await detail.waitFor()
     await back.click()
     await page.waitForURL(opener)
+    // Older visits saved summoners without a draft. Check the first render before
+    // clicking a saved name can populate the input and mask a restore failure.
+    await page.evaluate(() => localStorage.setItem('pool.summoners', JSON.stringify([{ riotId: 'Sample#EUW', platform: 'EUW1' }])))
+    let lookups = 0
+    const lookupUrl = '**/api/pool/lookup'
+    await page.route(lookupUrl, route => {
+      lookups++
+      return route.abort()
+    })
     await page.goto('http://127.0.0.1:' + address.port + '/coach/pool')
     const id = page.getByLabel('Riot ID', { exact: true })
     const save = page.getByRole('button', { name: 'Save for later' })
-    let lookups = 0
-    page.on('request', request => { if (request.url().includes('/api/pool/lookup')) lookups++ })
+    const saved = page.getByRole('list', { name: 'Saved summoners' })
+    assert.equal(await id.inputValue(), 'Sample#EUW')
+    assert.equal(await saved.locator('small').innerText(), 'EUW')
     await id.fill('In progress')
+    await page.getByLabel('Load up to').selectOption('20')
     await page.reload()
     assert.equal(await id.inputValue(), 'In progress')
+    assert.equal(await page.getByLabel('Load up to').inputValue(), '20')
     await id.fill('Sample')
     await save.click()
     await page.getByRole('alert').filter({ hasText: 'name#tag' }).waitFor()
@@ -171,7 +183,6 @@ test('champion detail caches only valid shards and blind picks render from the i
     await save.click()
     await save.click()
     await page.reload()
-    const saved = page.getByRole('list', { name: 'Saved summoners' })
     assert.equal(await id.inputValue(), 'Sample#EUW')
     await id.fill('')
     await saved.getByText('Sample#EUW').click()
@@ -179,6 +190,32 @@ test('champion detail caches only valid shards and blind picks render from the i
     assert.equal(await saved.getByRole('listitem').count(), 1)
     await saved.getByRole('button', { name: 'Remove Sample#EUW' }).click()
     assert.equal(await saved.getByRole('listitem').count(), 0)
+    assert.equal(lookups, 0)
+
+    // Allow just the explicit lookup. A reload must restore both the canonical
+    // account and its actual results while the endpoint is blocked.
+    const now = new Date().toISOString()
+    const history = {
+      version: 1, queue: 'Solo', fetchedAt: now, requestedGames: 20, listedGames: 1,
+      account: { gameName: 'Player', tagLine: 'EUW', platform: 'EUW1' },
+      matches: [{ ...demoDataset.matches[1], selfIndex: 0, patch: '16.23', startedAt: now }],
+      excluded: { otherPlatform: 0, otherQueue: 0, remakeOrShort: 0, earlySurrender: 0, malformed: 0 },
+    }
+    await page.route(lookupUrl, route => {
+      lookups++
+      return route.fulfill({ contentType: 'application/x-ndjson', body: JSON.stringify({ type: 'result', history }) + '\n' })
+    }, { times: 1 })
+    await id.fill('player#euw')
+    await page.getByRole('button', { name: 'Load games', exact: true }).click()
+    const report = page.getByRole('region', { name: 'Champions played' })
+    await report.getByText('1W · 0L').waitFor()
+    await page.reload()
+    await report.getByText('1W · 0L').waitFor()
+    const account = page.locator('.pool-switch summary')
+    assert.match(await account.innerText(), /Player#EUW\s+EUW · Updated/)
+    await account.click()
+    assert.equal(await id.inputValue(), 'Player#EUW')
+    assert.equal(await page.getByLabel('Load up to').inputValue(), '20')
     const pro = page.getByRole('link', { name: 'Pro', exact: true })
     const poolUrl = page.url()
     const [newTab] = await Promise.all([
@@ -200,7 +237,7 @@ test('champion detail caches only valid shards and blind picks render from the i
     await page.waitForURL(playersUrl)
     await page.goForward()
     await page.getByRole('group', { name: 'Role filter' }).waitFor()
-    assert.equal(lookups, 0)
+    assert.equal(lookups, 1)
     assert.deepEqual(errors, [])
   } finally {
     await browser?.close()

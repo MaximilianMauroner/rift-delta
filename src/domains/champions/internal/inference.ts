@@ -1,3 +1,4 @@
+import { wilsonInterval } from '../../../shared/statistics.ts'
 import { ROLE_INDEX, ROLES, type ChampionMatch, type Role } from '../types.ts'
 
 /**
@@ -15,13 +16,6 @@ const ALLY = 1
 
 export type Relation = 'enemy' | 'ally'
 export type Evidence = 'above' | 'below' | 'unclear'
-
-export function wilsonInterval(p: number, n: number): [number, number] {
-  const denominator = 1 + Z95 * Z95 / n
-  const center = (p + Z95 * Z95 / (2 * n)) / denominator
-  const radius = Z95 * Math.sqrt(p * (1 - p) / n + Z95 * Z95 / (4 * n * n)) / denominator
-  return [Math.max(0, center - radius), Math.min(1, center + radius)]
-}
 
 const logit = (p: number) => Math.log(p / (1 - p))
 const sigmoid = (x: number) => 1 / (1 + Math.exp(-x))
@@ -545,8 +539,8 @@ export function clusteredRate(row: RowCount, rho: number): ClusteredRate {
     games: row.games,
     wins: row.wins,
     winRate: p,
-    wilson95: wilsonInterval(p, effectiveGames),
-    naiveWilson95: wilsonInterval(p, row.games),
+    wilson95: wilsonInterval(p, effectiveGames, Z95),
+    naiveWilson95: wilsonInterval(p, row.games, Z95),
     designEffect,
     effectiveGames,
   }

@@ -1,3 +1,4 @@
+import { wilsonInterval } from '../../shared/statistics.ts'
 import type { PublicTeamStanding } from './internal/queries/publishedTypes.ts'
 import type { CompactPlayer } from './internal/queries/publishedTypes.ts'
 import { playerPerformanceMetricKeys, playerPerformanceMetrics } from './internal/players/playerPerformance.ts'
@@ -13,22 +14,9 @@ export type Rate = {
 
 export function wilsonRate(successes: number, trials: number): Rate {
   if (!trials) return { successes, trials, value: null, interval: null }
-  const z = 1.959964
   const p = successes / trials
-  const denominator = 1 + (z * z) / trials
-  const center = (p + (z * z) / (2 * trials)) / denominator
-  const spread =
-    (z / denominator) *
-    Math.sqrt((p * (1 - p)) / trials + (z * z) / (4 * trials * trials))
-  return {
-    successes,
-    trials,
-    value: p,
-    interval: {
-      low: Math.max(0, center - spread),
-      high: Math.min(1, center + spread),
-    },
-  }
+  const [low, high] = wilsonInterval(p, trials, 1.959964)
+  return { successes, trials, value: p, interval: { low, high } }
 }
 
 /** Which way a measure gets better. `null` marks a style measure, where higher is not better. */

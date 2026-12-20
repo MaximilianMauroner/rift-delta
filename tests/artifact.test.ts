@@ -23,6 +23,8 @@ import {
   type SnapshotFilter,
   type SnapshotSourceBreakdown,
 } from '../src/domains/rankings/internal/published/schema.ts'
+import { seriesRatingChange } from '../src/views/matches/seriesOutcome.ts'
+import { dailyChartPointsFromHistory } from '../src/views/rankings/teamHistoryChart.ts'
 import { ratedTeamLeagues } from '../src/domains/rankings/internal/evidence/regionTaxonomy.ts'
 import { PUBLIC_ARTIFACT_BUDGETS } from '../src/domains/rankings/internal/published/writePlan.ts'
 
@@ -172,6 +174,52 @@ test('generated 2026 records agree with completed archived series across LCS, LC
   assert.equal(sweep.teamA.name === 'GiantX' ? sweep.seriesWinsA : sweep.seriesWinsB, 0)
   assert.equal(sweep.teamA.name === 'Natus Vincere' ? sweep.seriesWinsA : sweep.seriesWinsB, 2)
   assert.equal(sweep.bestOf, 3)
+})
+
+test('2026 Power agrees across the ledger, both teams’ histories and chart endpoints', async () => {
+  const summary = parsePublicRankingManifest(await readJson(join(referencePublicDataDir, 'ranking-summary.json')))
+  const scope = '2026__All__All'
+  const board = parsePublicRankingShard(await readJson(publicPathForDataUrl(summary.snapshotIndex[scope].url)))
+  const index = parsePublicTeamHistoryIndex(await readJson(join(referencePublicDataDir, 'history/team-series/index.json')))
+  const history = parsePublicTeamHistoryShard(await readJson(publicPathForDataUrl(index.scopeIndex[scope].url)))
+  assert.ok(summary.artifactMeta)
+  assert.deepEqual(board.artifactMeta, summary.artifactMeta)
+  assert.deepEqual(history.artifactMeta, summary.artifactMeta)
+  const completed = await completed2026ArchiveSeries(summary.artifactMeta)
+  for (const [date, winner, loser, losses, gameId] of [
+    ['2026-07-06', 'BLG', 'LYON', 0, 'LOLTMNT01_418707'],
+    ['2026-07-09', 'BLG', 'HLE', 1, 'LOLTMNT01_422152'],
+    ['2026-09-05', 'G2', 'VIT', 0],
+    ['2026-09-13', 'GEN', 'HLE', 1],
+  ] as const) {
+    const matches = completed.filter(match => match.date === date &&
+      [winner, loser].every(code => match.teamA.code === code || match.teamB.code === code))
+    assert.equal(matches.length, 1, date)
+    const match = matches[0]
+    if (gameId) assert.equal(match.id, gameId)
+    const change = seriesRatingChange(match)
+    assert.equal(change.kind, 'applied', match.id)
+    for (const side of ['teamA', 'teamB'] as const) {
+      const team = match[side]
+      const series = history.series[team.id]
+      assert.ok(series, team.name)
+      const points = series.points.filter(point => point[3]?.seriesId === match.seriesId)
+      assert.equal(points.length, 1, team.name)
+      const context = points[0][3]!
+      assert.equal(context.sourceGameId, match.source.gameId ?? match.id)
+      assert.equal(context.delta, change[side])
+      const won = team.code === winner
+      assert.equal(Math.sign(change[side]), won ? 1 : -1)
+      const score = won ? [3, losses] : [losses, 3]
+      assert.deepEqual([context.wins, context.losses], score)
+      assert.deepEqual(side === 'teamA' ? [match.seriesWinsA, match.seriesWinsB] : [match.seriesWinsB, match.seriesWinsA], score)
+      const last = dailyChartPointsFromHistory(series).at(-1)!
+      const standing = board.standings.find(row => row.teamId === team.id)
+      assert.ok(standing, team.name)
+      assert.equal(last.y, standing.rating, team.name)
+      assert.equal(new Date(last.t).toISOString().slice(0, 10), series.currentStanding.asOf.slice(0, 10))
+    }
+  }
 })
 
 test('generated archive preserves historical T1 MSI results and the domestic Gen.G series label', async () => {
@@ -653,13 +701,15 @@ async function readJson(file: string): Promise<unknown> {
   return JSON.parse(await readFile(file, 'utf8'))
 }
 
-async function completed2026ArchiveSeries() {
+async function completed2026ArchiveSeries(expectedMeta?: ReturnType<typeof parsePublicRankingManifest>['artifactMeta']) {
   const index = parsePublicMatchHistoryIndex(await readJson(join(referencePublicDataDir, 'matches/index.json')))
   const entry = index.scopeIndex['2026__All__All']
   assert.ok(entry)
   const catalog = parsePublicMatchHistoryCatalog(await readJson(publicPathForDataUrl(entry.url)))
   const pages = await Promise.all(catalog.pages.map(async (page) =>
     parsePublicMatchHistoryPage(await readJson(publicPathForDataUrl(page.url)))))
+  for (const file of [catalog, ...pages]) assert.deepEqual(file.artifactMeta, index.artifactMeta)
+  if (expectedMeta) assert.deepEqual(index.artifactMeta, expectedMeta)
   // The season catalog also contains December lead-in games. Count only scored calendar-2026 series.
   const completed = pages.flatMap((page) => page.matches).filter((match) => match.date.startsWith('2026-')
     && match.seriesState === 'completed' && match.impact.unit === 'series-applied')

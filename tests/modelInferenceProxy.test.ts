@@ -77,7 +77,9 @@ test('Railway authenticates private routes before proxying or reading artifacts'
     const path = route.replace(/^champions\/setup\//, '/api/champion-setup/')
     const asset = await fetch(base + (path.startsWith('/') ? path : '/data/' + path), { headers })
     assert.deepEqual(await asset.json(), { route })
-    if (!route.startsWith('pro/')) assert.match(asset.headers.get('cache-control')!, /private/)
+    // These URLs are reused across releases. A shared cache must never replay
+    // an older schema, and browsers must revalidate their private copy.
+    if (!route.startsWith('pro/')) assert.equal(asset.headers.get('cache-control'), 'private, no-cache')
   }
   assert.equal((await fetch(base + '/api/champion-setup/does-not-exist', { headers })).status, 404)
   assert.equal((await fetch(base + '/api/live')).status, 200)

@@ -1,4 +1,5 @@
 import {
+  PUBLISHED_CHAMPIONS_VERSION,
   ROLE_INDEX,
   ROLES,
   type ChampionAnalysis,
@@ -28,7 +29,7 @@ export interface PublishedChampionCatalogEntry {
   ddragonId: string
 }
 
-export const PUBLISHED_CHAMPIONS_VERSION = 6
+export { PUBLISHED_CHAMPIONS_VERSION }
 
 export interface PublishedArchiveStats {
   filesScanned: number
@@ -77,7 +78,7 @@ export interface PublishedSamplingFrame {
 }
 
 export interface PublishedMethodNotes {
-  version: 'rift-delta-champions-4'
+  version: ChampionAnalysis['methods']['version']
   winRate: string
   pickShare: string
   presence: string
@@ -157,7 +158,7 @@ export function slopeShowsSignal(s: PublishedSlope): boolean {
 }
 
 export interface PublishedValidation {
-  version: 5
+  version: typeof PUBLISHED_CHAMPIONS_VERSION
   seed: number
   nullSimulation: {
     permutations: number
@@ -189,7 +190,7 @@ export interface PublishedValidation {
   }
   /**
    * One entry per role and enemy role with estimated champions, in role order then enemy-role order.
-   * Every pair gets `permutations` shuffled runs; a cross-role pair at p ≤ extendAtP gets runs up to
+   * Every pair gets `permutations` shuffled runs; a pair in either family at p ≤ extendAtP gets runs up to
    * extendedRuns in total.
    */
   spreadSignal: PublishedSpreadSignal[]

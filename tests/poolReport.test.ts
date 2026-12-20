@@ -116,6 +116,16 @@ function detail(championId: number, enemySupported: PublishedSupportedCell[], en
   }
 }
 
+test('the personal pool follows the published concentration threshold unless overridden', () => {
+  const full = structuredClone(index)
+  full.meta.thresholds.concentrationThreshold = 1
+  const pool = (concentrationThreshold?: number) => buildPoolReport(history, full, new Map(), {
+    minPoolGames: 1, concentrationThreshold,
+  }).roles[0]!.personal.poolChampionIds
+  assert.deepEqual(pool(), [AATROX, DARIUS])
+  assert.deepEqual(pool(0.8), [AATROX])
+})
+
 test('pool coverage counts all roles while lane suggestions use only the selected role', () => {
   const againstJax = detail(AATROX, [
     { ...cell(JAX, 60, 35), otherRole: 'JUNGLE' },

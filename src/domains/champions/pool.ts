@@ -26,13 +26,13 @@ export const POOL_REPORT_DEFAULTS = {
   commonOpponents: 12,
   /** Candidate additions shown for each gap. */
   candidatesPerGap: 3,
-  /** Share of a role's personal games the listed pool covers (analysis concentration threshold). */
-  concentrationThreshold: 0.8,
   /** A pool champion needs at least this many personal games in the role. */
   minPoolGames: 2,
 }
 
 export type PoolReportOptions = Partial<typeof POOL_REPORT_DEFAULTS> & {
+  /** Override the published share of role games to cover when selecting a personal pool. */
+  concentrationThreshold?: number
   /** Lane opponents the player names as a problem; each becomes a gap even when the pool has evidence. */
   statedGaps?: ReadonlyArray<{ role: Role; championId: number }>
 }
@@ -199,7 +199,8 @@ export function buildPoolReport(
     return row ? { status: row.supported ? 'supported' : 'insufficient', row } : { status: 'unobserved' }
   }
 
-  const personalRoles = personalRoleResults(history, settings.concentrationThreshold, settings.minPoolGames)
+  const threshold = options.concentrationThreshold ?? index.meta.thresholds.concentrationThreshold
+  const personalRoles = personalRoleResults(history, threshold, settings.minPoolGames)
   const coverageRule = index.meta.poolCoverage
   const roles = personalRoles.map((personal): RolePoolReport => {
     const role = personal.role

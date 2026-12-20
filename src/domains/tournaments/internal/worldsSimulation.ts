@@ -1,3 +1,4 @@
+import { wilsonInterval } from '../../../shared/statistics.ts'
 import { compareCodeUnits } from '../../../shared/codeUnitOrder.mjs'
 import { uniformLegalSwissDraw } from './swissLegalDraw.ts'
 import { drawContext, SWISS_ROUND_SIZES, type PreviewTeam } from './swissScenario.ts'
@@ -402,8 +403,5 @@ async function sampleSwissToKnockout(
 
 /** Wilson 95% interval remains nonzero at a sampled zero. It is not model confidence. */
 export function worldsSamplingInterval(count: number, trials: number): [number, number] {
-  const z = 1.96; const p = count / trials; const divisor = 1 + z * z / trials
-  const center = (p + z * z / (2 * trials)) / divisor
-  const radius = z * Math.sqrt(p * (1 - p) / trials + z * z / (4 * trials * trials)) / divisor
-  return [Math.max(0, center - radius), Math.min(1, center + radius)]
+  return wilsonInterval(count / trials, trials, 1.96)
 }

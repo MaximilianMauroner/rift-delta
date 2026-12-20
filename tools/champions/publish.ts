@@ -3,7 +3,7 @@ import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { pathToFileURL } from 'node:url'
-import { createChampionAccumulator, DEFAULT_PRIOR_MIN_GAMES, halfTests, type MatchTable } from '../../src/domains/champions/analyze.ts'
+import { createChampionAccumulator, halfTests, type MatchTable } from '../../src/domains/champions/analyze.ts'
 import {
   PUBLISHED_CHAMPIONS_VERSION,
   ROLE_LABELS,
@@ -44,11 +44,10 @@ import {
   type NormalizedStreamMeta,
 } from './convert-archive.ts'
 import {
-  SPREAD_SIGNAL_EXTEND_AT,
-  SPREAD_SIGNAL_EXTENDED_RUNS,
   SPREAD_SIGNAL_FWER,
   SPREAD_SIGNAL_RUNS,
   spreadPairKey,
+  spreadShuffleRule,
   validateInference,
 } from '../../src/domains/champions/validation.ts'
 import { coverageFloor } from '../../src/domains/champions/coverage.ts'
@@ -440,6 +439,7 @@ export function buildPublishedArtifacts(params: {
     }
   })
 
+  const shuffleRule = spreadShuffleRule(validation?.nullSimulation?.permutations ?? 0)
   const index: PublishedChampionsIndex = {
     version: PUBLISHED_CHAMPIONS_VERSION,
     meta: {
@@ -460,14 +460,14 @@ export function buildPublishedArtifacts(params: {
         concentrationThreshold: analysis.methods.concentrationThreshold,
       },
       methods: {
-        version: 'rift-delta-champions-4',
+        version: analysis.methods.version,
         winRate: `Observed win rate across distinct matches. ${analysis.methods.intervals} Each champion with at least ${minRoleGames} games in a role is tested against 50% at its effective games. A "wins more than half" or "wins less than half" verdict needs to pass Benjamini-Hochberg control over all ${supportedRoles.length.toLocaleString('en-US')} such rows on the site, which holds the expected share of wrong verdicts at ${Math.round(TIER_VERDICT_FDR * 100)}%. A row whose interval clears 50% but fails that control gets no verdict.`,
         pickShare: 'Share of all known-role picks in the selected role (sums to 100% over the role).',
         presence: analysis.methods.presence,
         association: `Observed win rate minus the expected rate (${analysis.methods.baseline}) The raw value includes sampling noise. Lists and sorting use the shrunken value. Pairs below ${minCellGames} games show as "Not enough data".`,
         shrinkage: analysis.methods.shrinkage,
         clustering: analysis.methods.clustering,
-        blindPick: `${analysis.methods.matchupSpread} Every role shows each champion's value and interval. The table sorts and colours by them only in roles whose typical lane spread beats ${SPREAD_SIGNAL_RUNS} runs with shuffled match winners at p ≤ ${SPREAD_SIGNAL_FWER / 5} (exact permutation p, (k + 1)/(runs + 1); ${Math.round(SPREAD_SIGNAL_FWER * 100)}% over the five roles). In other roles the values are marked "not yet separable", and the role's typical spread leads. A champion page shows its spread against another enemy role only when that role pair passes the same kind of test at ${Math.round(SPREAD_SIGNAL_FWER * 100)}% over all ${ROLES.length * (ROLES.length - 1)} cross-role pairs: each pair gets ${SPREAD_SIGNAL_RUNS} shuffled runs, a pair at p ≤ ${SPREAD_SIGNAL_EXTEND_AT} gets ${SPREAD_SIGNAL_EXTENDED_RUNS} in total, and it passes at p ≤ ${SPREAD_SIGNAL_FWER / (ROLES.length * (ROLES.length - 1))}.`,
+        blindPick: `${analysis.methods.matchupSpread} ${shuffleRule} The test compares typical spread with shuffled winners using p = (k + 1)/(runs + 1), where k counts shuffles at or above the observed spread. Lanes and cross-role pairs each have a ${Math.round(SPREAD_SIGNAL_FWER * 100)}% familywise error limit divided among the tested pairs in that family. The table shows each champion's value and interval, but sorts and colours by them only when the lane passes. A champion page shows spread against another enemy role only when that pair passes.`,
         poolCoverage: `A pool champion covers a lane opponent when its shrunken 95% interval against it is above −${pp(floor.margin)} and the pair's own games carry at least ${Math.round(floor.minDataWeight * 100)}% of the estimate. That share is set from this build's fitted lane priors: it is the lowest share, in steps of ${Math.round(floor.weightStep * 100)}%, from which a pair whose true result is −${pp(floor.counter)} would be called covered less than ${Math.round(floor.maxFalseCoverRate * 100)}% of the time, in every role. In this build ${deciding} sets it.`,
         damage: 'Final champion damage dealt (physical / magic / true) in games with damage telemetry. The bar is damage-volume-weighted: summed damage by type over summed total, so long, high-damage games weigh more. The per-game mean share weighs each game equally. Final totals do not measure DPS or scaling.',
         duration: `${analysis.methods.duration} Completed duration is outcome-dependent selection and is NOT evidence of champion scaling or power growth. Games under ${SHORT_GAME_SECONDS / 60} minutes (mostly surrenders) stay in the data; the validation report shows how much they move the results.`,
@@ -505,13 +505,15 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
   const startedAt = Date.now()
   const platform = options.platform.trim().toUpperCase()
   const patch = options.patch.trim()
-  const minCellGames = options.minCellGames ?? 20
   const minRoleGames = options.minRoleGames ?? 50
   const permutations = options.validationPermutations ?? DEFAULT_VALIDATION_PERMUTATIONS
   const outputDir = resolve(options.outputDir)
 
   let normalizedPath: string
   if (options.normalizedInput) {
+    if (options.minCellGames !== undefined || options.concentrationThreshold !== undefined) {
+      throw new Error('--normalized-input reads minCellGames and concentrationThreshold from the stream header. Omit --min-cell-games and any concentration override.')
+    }
     normalizedPath = resolve(options.normalizedInput)
   } else {
     if (!options.archiveDir) {
@@ -530,7 +532,7 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
       patch,
       queueId: options.queueId,
       minDurationSeconds: options.minDurationSeconds,
-      minCellGames,
+      minCellGames: options.minCellGames,
       concentrationThreshold: options.concentrationThreshold,
       rankSnapshotLabel: options.rankSnapshotLabel,
       caveat: options.caveat,
@@ -548,7 +550,7 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
     ? validateInference(table, {
         minCellGames: analysis.methods.minCellGames,
         minRoleGames,
-        priorMinGames: analysis.methods.priorMinGames ?? DEFAULT_PRIOR_MIN_GAMES,
+        priorMinGames: analysis.methods.priorMinGames,
         permutations,
         bootstrapReplicates: 200,
         listSize: 5,
@@ -634,6 +636,7 @@ const USAGE = [
   `  [--player-key-secret ${DEFAULT_PLAYER_KEY_SECRET} | --no-player-keys true] [--permutations ${DEFAULT_VALIDATION_PERMUTATIONS}] \\`,
   '  [--rank-label <verified label>] [--caveat "..."] [--source-id "..."] [--concurrency 4] \\',
   '  [--samples <archive>/samples] [--exclude-regime retrospective_stratified[,...]]',
+  'With --normalized-input, omit --min-cell-games. The stream header supplies the analysis thresholds.',
   'The population label comes from the archive sampling metadata (state.json, rank polls).',
 ].join('\n')
 
