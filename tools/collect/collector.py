@@ -6,6 +6,7 @@ See tools/collect/README.md for the sampling design and commands.
 from __future__ import annotations
 
 import argparse
+import bisect
 import collections
 import contextlib
 import dataclasses
@@ -13,6 +14,7 @@ import datetime as dt
 import fcntl
 import gzip
 import hashlib
+import heapq
 import json
 import os
 import pathlib
@@ -377,6 +379,38 @@ class RiotClient:
 # ---------------------------------------------------------------- archive storage
 
 
+def write_snapshot(path: pathlib.Path, state: dict[str, Any]) -> None:
+    """Bound JSON scratch space while retaining the fast C encoder for batches."""
+    tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    try:
+        with tmp.open("w", encoding="utf-8") as out:
+            def write(value: Any) -> None:
+                if isinstance(value, list):
+                    out.write("[")
+                    for start in range(0, len(value), 512):
+                        if start:
+                            out.write(",")
+                        out.write(json.dumps(value[start:start + 512], separators=(",", ":"))[1:-1])
+                    out.write("]")
+                elif isinstance(value, dict) and (value is state or "waiting" in value):
+                    out.write("{")
+                    for i, (key, item) in enumerate(value.items()):
+                        if i:
+                            out.write(",")
+                        out.write(json.dumps(key) + ":")
+                        write(item)
+                    out.write("}")
+                else:
+                    out.write(json.dumps(value, separators=(",", ":")))
+
+            write(state)
+            out.write("\n")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+
 def atomic_write_bytes(path: pathlib.Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.tmp.{os.getpid()}")
@@ -616,6 +650,12 @@ class Collector:
         self.client = client
         self.archive = archive
         self.state = state
+        # The checkpoint list stays in enrollment order. Stable sequence numbers
+        # break ties exactly like list indices, even after earlier seeds retire.
+        self.seed_order = list(range(len(state["seeds"])))
+        self.seed_due = [(seed["checksAtMs"][0], i) for i, seed in enumerate(state["seeds"])]
+        heapq.heapify(self.seed_due)
+        self.active = collections.Counter(seed["puuid"] for seed in state["seeds"])
         self.rng = rng
         self.known = archive.load_seen()
         self.state["matchesArchived"] = len(self.known)
@@ -657,7 +697,7 @@ class Collector:
                 client.rate_limited[host] -= count
         if self.lobby is not None:
             self.state["lobbyRanks"] = self.lobby.to_state()
-        atomic_write_bytes(self.archive.state_path, (json.dumps(self.state, separators=(",", ":")) + "\n").encode("utf-8"))
+        write_snapshot(self.archive.state_path, self.state)
         self.last_save = now
 
     def requests_total(self) -> int:
@@ -681,9 +721,6 @@ class Collector:
 
     def strata_stats(self) -> dict[str, Any]:
         return self.state["strata"]
-
-    def active_puuids(self) -> set[str]:
-        return {seed["puuid"] for seed in self.state["seeds"]}
 
     def archive_page(self, regime: str, page: dict[str, Any]) -> str:
         name = self.archive.write_rank_poll(rank_poll_archive_bytes(self.config.platform, regime, page), self.offload)
@@ -743,8 +780,7 @@ class Collector:
             self.exhausted[stratum.key] = now + 600
             return True
         entries, received_at, rank_poll, selection = snapshot
-        active = self.active_puuids()
-        candidates = [e for e in entries if e["puuid"] not in active]
+        candidates = [e for e in entries if e["puuid"] not in self.active]
         chosen = sampling.sample_seeds(candidates, self.config.seeds_per_page, self.rng)
         if not chosen:
             if stratum.is_apex:
@@ -768,6 +804,10 @@ class Collector:
             }
             bump(self.strata_stats()[stratum.key], "seedsEnrolled")
             self.state["seeds"].append(seed)
+            order = self.seed_order[-1] + 1 if self.seed_order else 0
+            self.seed_order.append(order)
+            heapq.heappush(self.seed_due, (seed["checksAtMs"][0], order))
+            self.active[seed["puuid"]] += 1
             if self.config.retro_window_ms > 0 and self.config.retro_per_seed > 0:
                 self.poll_seed(seed, sampling.retrospective_window(snapshot_ms, self.config.retro_window_ms),
                                self.config.retro_per_seed)
@@ -795,10 +835,13 @@ class Collector:
         return len(new_ids)
 
     def due_seed_index(self, now_ms: int) -> int | None:
-        due = [(seed["checksAtMs"][0], i) for i, seed in enumerate(self.state["seeds"]) if seed["checksAtMs"][0] <= now_ms]
-        return min(due)[1] if due else None
+        if not self.seed_due or self.seed_due[0][0] > now_ms:
+            return None
+        return bisect.bisect_left(self.seed_order, self.seed_due[0][1])
 
     def check_seed(self, index: int) -> None:
+        if self.seed_order[index] != self.seed_due[0][1]:
+            raise ValueError("Expected the earliest scheduled seed")
         seed = self.state["seeds"][index]
         forbidden = None
         try:
@@ -807,9 +850,17 @@ class Collector:
             if err.status != 403:
                 raise
             forbidden = err  # Riot refuses this player's match list. Drop the check, or it stays due and repeats.
+        order = self.seed_order[index]
+        heapq.heappop(self.seed_due)
         seed["checksAtMs"].pop(0)
-        if not seed["checksAtMs"]:
+        if seed["checksAtMs"]:
+            heapq.heappush(self.seed_due, (seed["checksAtMs"][0], order))
+        else:
+            self.seed_order.pop(index)
             self.state["seeds"].pop(index)
+            self.active[seed["puuid"]] -= 1
+            if not self.active[seed["puuid"]]:
+                del self.active[seed["puuid"]]
             bump(self.strata_stats()[seed["stratum"]], "seedsPolled")
         if forbidden is not None:
             raise forbidden
@@ -882,7 +933,7 @@ class Collector:
     def idle_seconds(self) -> float:
         if not self.state["seeds"]:
             return 30.0
-        next_ms = min(seed["checksAtMs"][0] for seed in self.state["seeds"])
+        next_ms = self.seed_due[0][0]
         return max(1.0, min(60.0, (next_ms - time.time() * 1000) / 1000))
 
     def run(self) -> None:

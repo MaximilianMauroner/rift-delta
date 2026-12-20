@@ -27,6 +27,26 @@ def rows(root: pathlib.Path) -> list[dict]:
 
 
 class LobbyRankFlow(unittest.TestCase):
+    def test_cache_keeps_newest_ladder_and_unranked_lookup_for_historical_games(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            lobby = LobbyRanks(root, "NA1", clock_ms=lambda: GAME_END + 100 * HOUR)
+            lobby.record("a", None, iso(GAME_END))
+            ladder = [{"puuid": "a"}, {"puuid": "b", "rank": "II"}]
+            lobby.seed_ladder("GOLD", ladder, iso(GAME_END - HOUR))
+            lobby.seed_ladder("IRON", ladder, iso(GAME_END - 2 * HOUR))
+            lobby.on_match(match("NA1_1", ["a", "b"]))
+            first, second = rows(root)
+            self.assertIsNone(first["entry"])
+            self.assertEqual(first["source"], "cache")
+            self.assertEqual(second["entry"]["tier"], "GOLD")
+            lobby.seed_ladder("MASTER", ladder, iso(GAME_END))
+            lobby.on_match(match("NA1_2", ["a"], GAME_END + 24 * HOUR))
+            self.assertEqual(rows(root)[-1]["entry"]["tier"], "MASTER")
+            lobby.on_match(match("NA1_3", ["a"], GAME_END + 24 * HOUR + 1))
+            self.assertEqual(list(lobby.waiting), ["a"])
+
+
     def test_ladder_cache_lookup_and_dedupe(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
