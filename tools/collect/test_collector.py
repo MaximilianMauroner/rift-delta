@@ -403,6 +403,47 @@ class FakeRiot:
 
 
 class CollectorFlow(unittest.TestCase):
+    def test_schedule_preserves_ties_and_retries_after_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(pathlib.Path(tmp))
+            state = collector.new_state(config)
+            window = sampling.forward_window(0, HOUR).to_json()
+            state["seeds"] = [dict(seed(name), forward=window, forwardFound=0, checksAtMs=checks)
+                              for name, checks in [("a", [20]), ("b", [10, 20]), ("c", [10])]]
+            archive = collector.Archive(config)
+            run = collector.Collector(config, collector.RiotClient("offline"), archive, state, random.Random(0))
+            self.assertIsNone(run.due_seed_index(9))
+            with patch.object(run, "poll_seed", side_effect=RuntimeError("retry")):
+                with self.assertRaises(RuntimeError):
+                    run.check_seed(run.due_seed_index(10))
+            with patch.object(run, "poll_seed", return_value=0):
+                self.assertEqual(run.due_seed_index(10), 1)
+                run.check_seed(1)
+                self.assertEqual(run.due_seed_index(10), 2)
+                run.check_seed(2)
+            run.save(force=True)
+            restored = collector.load_state(collector.Archive(config), config)
+            run = collector.Collector(config, run.client, archive, restored, random.Random(0))
+            with patch.object(run, "poll_seed", return_value=0):
+                for name in ("a", "b"):
+                    self.assertEqual(run.due_seed_index(20), 0)
+                    self.assertEqual(restored["seeds"][0]["puuid"], name)
+                    run.check_seed(0)
+                    self.assertNotIn(name, run.active)
+            self.assertIsNone(run.due_seed_index(20))
+
+    def test_snapshot_batches_preserve_json_and_failed_write_keeps_previous_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "state.json"
+            state = {"seeds": [{"puuid": str(i)} for i in range(1025)], "pending": [], "other": {"a": "é"}}
+            collector.write_snapshot(path, state)
+            expected = json.dumps(state, separators=(",", ":")) + "\n"
+            self.assertEqual(path.read_text(), expected)
+            with self.assertRaises(TypeError):
+                collector.write_snapshot(path, {**state, "invalid": object()})
+            self.assertEqual(path.read_text(), expected)
+
+
     def test_seed_snapshot_precedes_forward_matches_and_samples_are_labelled(self):
         games = {"NA1_before": -2 * HOUR, "NA1_after": 2_000}
         riot = FakeRiot(games)
