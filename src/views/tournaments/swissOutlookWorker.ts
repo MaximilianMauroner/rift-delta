@@ -1,4 +1,4 @@
-import { swissOutlook, type OutlookRequest } from './swissOutlook'
+import { swissOutlook, type OutlookRequest } from './swissOutlookModel'
 
 self.onmessage = ({ data }: MessageEvent<OutlookRequest>) => {
   try {

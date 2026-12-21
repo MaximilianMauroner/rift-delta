@@ -3,7 +3,7 @@ import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { worldsSamplingInterval } from '../../domains/tournaments/simulation'
 import { MatchImportance } from './CompetitionEvidence'
-import { CONDITIONAL_TRIALS, type Outlook, type OutlookRequest } from './swissOutlook'
+import { CONDITIONAL_TRIALS, type Outlook, type OutlookRequest } from './swissOutlookModel'
 
 function percent(value: number) { return (100 * value).toFixed(1) + '%' }
 
