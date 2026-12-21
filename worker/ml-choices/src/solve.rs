@@ -292,6 +292,7 @@ mod blas {
     ) -> bool {
         false
     }
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn dgemv_notrans(
         _m: usize,
         _q: usize,
