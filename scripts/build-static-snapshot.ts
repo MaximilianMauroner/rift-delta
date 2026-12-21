@@ -282,6 +282,9 @@ try {
 }
 }
 
+const JSON_FLUSH_THRESHOLD = 256 * 1024
+const INDENT_CACHE = Array.from({ length: 16 }, (_, depth) => '  '.repeat(depth))
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.includes('--seeded-sample')) {
     throw new Error('Seeded sample generation has been removed from the production build path. Provide public source files or use tests/fixtures/rankingFixtures.ts for unit fixtures.')
@@ -351,9 +354,6 @@ async function atomicWriteFile(path: string, contents: string, skipMkdir = false
   await writeFile(tempPath, contents)
   await rename(tempPath, path)
 }
-
-const JSON_FLUSH_THRESHOLD = 256 * 1024
-const INDENT_CACHE = Array.from({ length: 16 }, (_, depth) => '  '.repeat(depth))
 
 function indent(depth: number) {
   return depth < INDENT_CACHE.length ? INDENT_CACHE[depth] : '  '.repeat(depth)
