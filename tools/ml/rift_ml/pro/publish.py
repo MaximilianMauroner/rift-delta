@@ -48,22 +48,65 @@ def restore_state(directory):
     model.mapping = np.array(saved["mapping"])
     model.slope = saved["slope"]
     model.precision = saved["precision"]
+    npz_path = directory / "parameters.npz"
+    if npz_path.exists():
+        with np.load(npz_path, allow_pickle=False) as params:
+            if "covBlockNames" in params:
+                names = [str(n) for n in params["covBlockNames"].tolist()]
+                for i, lg in enumerate(names):
+                    keys = [str(k) for k in params[f"covBlock_{i}_keys"].tolist()]
+                    m = len(keys)
+                    if m == 0:
+                        continue
+                    blk = model._get_block(lg)
+                    blk._grow(m)
+                    blk.idx_to_key = keys
+                    blk.key_to_idx = {k: j for j, k in enumerate(keys)}
+                    blk.t = float(params[f"covBlock_{i}_time"][0])
+                    blk.mu[:m] = params[f"covBlock_{i}_mu"]
+                    blk.cov[:m, :m] = params[f"covBlock_{i}_cov"]
+                    for j, k in enumerate(keys):
+                        var, half = model.priors[k.split("/", 1)[0]]
+                        blk.prior_vars[j] = var
+                        blk.half_lives[j] = half
+                        model._key_block[k] = lg
     return model
 
 
 def leaderboard(model, as_of_ms):
     output = {}
     scale = 130 / math.log(10)
+    t_days = as_of_ms / state_space.DAY
     for team in model.rosters:
-        keys, mu, var, raw = model.snapshot(team, as_of_ms / state_space.DAY)
+        _, mu, total_var, within_var, league_var, raw = model.snapshot_decomposed(
+            team, t_days
+        )
         output[team] = {
             "predictiveRating": 1500 + scale * mu,
-            "predictiveUncertainty": scale * math.sqrt(var),
+            "predictiveUncertainty": scale * math.sqrt(total_var),
+            "withinLeagueUncertainty": scale * math.sqrt(within_var),
+            "leagueBridgeUncertainty": scale * math.sqrt(league_var),
             "league": model.leagues[team],
-            "leagueVariance": model.state(keys[0], as_of_ms / state_space.DAY)[1],
+            "leagueVariance": league_var,
             "rawLogit": raw,
         }
     return output
+
+
+def prior_default(model):
+    scale = 130 / math.log(10)
+    league_var = float(model.priors["league"][0])
+    within_var = float(model.priors["team"][0] + 5 * model.priors["player"][0])
+    total_var = league_var + within_var
+    return {
+        "predictiveRating": 1500.0,
+        "predictiveUncertainty": scale * math.sqrt(total_var),
+        "withinLeagueUncertainty": scale * math.sqrt(within_var),
+        "leagueBridgeUncertainty": scale * math.sqrt(league_var),
+        "league": "unknown",
+        "leagueVariance": league_var,
+        "rawLogit": 0.0,
+    }
 
 
 def p1_gate(games):
@@ -110,11 +153,25 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
         if when < cutoff:
             raise ValueError("Snapshot predates training outcomes")
         board = leaderboard(model, when)
+        cov_arrays = {}
+        block_names = []
+        for lg in sorted(model._blocks):
+            blk = model._blocks[lg]
+            m_cov = len(blk.idx_to_key)
+            if m_cov > 0 and blk.t is not None:
+                bi = len(block_names)
+                block_names.append(lg)
+                cov_arrays[f"covBlock_{bi}_keys"] = np.array(blk.idx_to_key)
+                cov_arrays[f"covBlock_{bi}_mu"] = blk.mu[:m_cov].copy()
+                cov_arrays[f"covBlock_{bi}_cov"] = blk.cov[:m_cov, :m_cov].copy()
+                cov_arrays[f"covBlock_{bi}_time"] = np.array([blk.t], dtype=np.float64)
+        if block_names:
+            cov_arrays["covBlockNames"] = np.array(block_names)
         p1 = export(
             root,
             "p1_state_space",
             {
-                "states": model.states,
+                "states": model.export_states(),
                 "rosters": model.rosters,
                 "leagues": model.leagues,
                 "records": model.records,
@@ -129,6 +186,7 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
             },
             probabilities=np.array([r["p"] for r in rows]),
             gameIds=np.array([g["gameid"] for g in games]),
+            **cov_arrays,
         )
         ratings, cov = rapm.train(games, rows)
         ratings["validation"]["transfersP1"] = transfer_check(games, rows, ratings)
@@ -161,8 +219,12 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
             "throughMs": cutoff,
             "modelVersion": "p1-state-space-v1",
             "modelConfigHash": p1["model.json"],
+            "uncertaintyLevel": "1sigma-68",
+            "priorDefault": prior_default(model),
             "teams": board,
             "history": model.daily_history,
+            "uncertaintyHistory": model.daily_uncertainty,
+            "withinLeagueUncertaintyHistory": model.daily_within_uncertainty,
             "leagueHistory": model.league_daily_history,
             # Per game, each side's rating just before and just after the game.
             "gameHistory": model.game_history,

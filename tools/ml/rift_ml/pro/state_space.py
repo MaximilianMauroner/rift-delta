@@ -135,19 +135,115 @@ def series_probability(z, best_of, edge=0, game1_side_known=False, shock=0.42):
     return float(total)
 
 
+class _LeagueBlock:
+    """Compact exact Gaussian block for one league, its teams, and its active players."""
+
+    __slots__ = (
+        "t",
+        "key_to_idx",
+        "idx_to_key",
+        "mu",
+        "cov",
+        "prior_vars",
+        "half_lives",
+    )
+
+    def __init__(self, cap=64):
+        self.t = None
+        self.key_to_idx = {}
+        self.idx_to_key = []
+        self.mu = np.zeros(cap, dtype=np.float64)
+        self.cov = np.zeros((cap, cap), dtype=np.float64)
+        self.prior_vars = np.zeros(cap, dtype=np.float64)
+        self.half_lives = np.zeros(cap, dtype=np.float64)
+
+    def _grow(self, needed):
+        cap = len(self.mu)
+        if needed <= cap:
+            return
+        new_cap = max(cap * 2, needed)
+        mu = np.zeros(new_cap, dtype=np.float64)
+        mu[:cap] = self.mu
+        cov = np.zeros((new_cap, new_cap), dtype=np.float64)
+        cov[:cap, :cap] = self.cov
+        pvar = np.zeros(new_cap, dtype=np.float64)
+        pvar[:cap] = self.prior_vars
+        half = np.zeros(new_cap, dtype=np.float64)
+        half[:cap] = self.half_lives
+        self.mu = mu
+        self.cov = cov
+        self.prior_vars = pvar
+        self.half_lives = half
+
+    def advance(self, t):
+        if not math.isfinite(t):
+            raise ValueError("Invalid snapshot time")
+        if self.t is None:
+            self.t = t
+            return
+        if t < self.t:
+            raise ValueError("Invalid snapshot time")
+        dt = t - self.t
+        if dt == 0.0:
+            return
+        m = len(self.idx_to_key)
+        if m > 0:
+            d = np.power(2.0, -dt / self.half_lives[:m])
+            self.mu[:m] *= d
+            cov = self.cov[:m, :m]
+            cov *= d[:, None]
+            cov *= d[None, :]
+            cov[np.diag_indices(m)] += self.prior_vars[:m] * (1.0 - d * d)
+        self.t = t
+
+    def add(self, key, mu, v, prior_var, half_life):
+        idx = len(self.idx_to_key)
+        self._grow(idx + 1)
+        self.key_to_idx[key] = idx
+        self.idx_to_key.append(key)
+        self.mu[idx] = mu
+        self.cov[idx, : idx + 1] = 0.0
+        self.cov[: idx + 1, idx] = 0.0
+        self.cov[idx, idx] = v
+        self.prior_vars[idx] = prior_var
+        self.half_lives[idx] = half_life
+        return idx
+
+    def pop(self, key, t):
+        self.advance(t)
+        idx = self.key_to_idx.pop(key)
+        mu = float(self.mu[idx])
+        v = float(self.cov[idx, idx])
+        last = len(self.idx_to_key) - 1
+        if idx != last:
+            moved = self.idx_to_key[last]
+            self.idx_to_key[idx] = moved
+            self.key_to_idx[moved] = idx
+            self.mu[idx] = self.mu[last]
+            self.prior_vars[idx] = self.prior_vars[last]
+            self.half_lives[idx] = self.half_lives[last]
+            self.cov[idx, :last] = self.cov[last, :last]
+            self.cov[:last, idx] = self.cov[:last, last]
+            self.cov[idx, idx] = self.cov[last, last]
+        self.idx_to_key.pop()
+        return mu, v
+
+
 class StateSpace:
     # Stationary variance and OU half-life in days. League variance carries the
     # cross-region bridge: only games between home leagues identify it, so a
     # tight prior kept international results from moving regional strength.
     priors: ClassVar = {
         "league": (2.0, 365),
-        "team": (0.55, 300),
-        "player": (0.12, 200),
+        "team": (0.35, 500),
+        "player": (0.08, 365),
         "side": (0.025, 40),
         "pick": (0.025, 40),
     }
 
-    def __init__(self):
+    def __init__(self, priors=None):
+        if priors is not None:
+            self.priors = dict(priors)
         self.states = {}
         self.rosters = {}
         self.leagues = {}
@@ -157,31 +253,127 @@ class StateSpace:
         self.mapping = np.zeros(2)
         self.slope = self.precision = 0.0
         self.daily_history = {}
+        self.daily_uncertainty = {}
+        self.daily_within_uncertainty = {}
         self.league_daily_history = {}
         self.game_history = {}
+        # Per-league exact Gaussian blocks for fast covariance-aware Kalman filtering.
+        self._blocks = {}
+        self._key_block = {}
+
+    def _get_block(self, lg):
+        blk = self._blocks.get(lg)
+        if blk is None:
+            blk = _LeagueBlock()
+            self._blocks[lg] = blk
+        return blk
+
+    def _ensure_in_block(self, key, lg, t):
+        cur_lg = self._key_block.get(key)
+        var, half = self.priors[key.split("/", 1)[0]]
+        if cur_lg == lg:
+            blk = self._blocks[lg]
+            blk.advance(t)
+            return blk.key_to_idx[key]
+        if cur_lg is not None:
+            mu, v = self._blocks[cur_lg].pop(key, t)
+        elif key in self.states:
+            mu_s, v_s, last = self.states[key]
+            if t < last:
+                raise ValueError("Invalid snapshot time")
+            decay = 2 ** ((last - t) / half)
+            mu = float(mu_s) * decay
+            v = var + (float(v_s) - var) * decay**2
+        else:
+            mu, v = 0.0, float(var)
+        blk = self._get_block(lg)
+        blk.advance(t)
+        idx = blk.add(key, mu, v, var, half)
+        self._key_block[key] = lg
+        return idx
+
+    def export_states(self):
+        out = dict(self.states)
+        for blk in self._blocks.values():
+            if blk.t is None:
+                continue
+            t = float(blk.t)
+            for i, k in enumerate(blk.idx_to_key):
+                out[k] = (float(blk.mu[i]), float(blk.cov[i, i]), t)
+        return out
 
     def state(self, key, t):
         var, half = self.priors[key.split("/", 1)[0]]
-        mu, v, last = self.states.get(key, (0, var, t))
-        if not math.isfinite(t) or t < last:
+        if not math.isfinite(t):
+            raise ValueError("Invalid snapshot time")
+        lg = self._key_block.get(key)
+        if lg is not None:
+            blk = self._blocks[lg]
+            idx = blk.key_to_idx[key]
+            mu, v, last = float(blk.mu[idx]), float(blk.cov[idx, idx]), blk.t
+        else:
+            mu, v, last = self.states.get(key, (0, var, t))
+        if t < last:
             raise ValueError("Invalid snapshot time")
         decay = 2 ** ((last - t) / half)
         return mu * decay, var + (v - var) * decay**2
 
-    def snapshot(self, team, t_days, league=None, players=None):
+    def _sub_stats(self, keys, t):
+        if not math.isfinite(t):
+            raise ValueError("Invalid snapshot time")
+        n = len(keys)
+        means = np.zeros(n, dtype=np.float64)
+        cov = np.zeros((n, n), dtype=np.float64)
+        by_block = defaultdict(list)
+        for pos, k in enumerate(keys):
+            lg = self._key_block.get(k)
+            if lg is not None:
+                blk = self._blocks[lg]
+                if blk.t is None or t < blk.t:
+                    raise ValueError("Invalid snapshot time")
+                by_block[lg].append((pos, blk.key_to_idx[k]))
+            else:
+                m, v = self.state(k, t)
+                means[pos] = m
+                cov[pos, pos] = v
+        for lg, pairs in by_block.items():
+            blk = self._blocks[lg]
+            dt = t - blk.t
+            pos_arr = np.array([p for p, _ in pairs], dtype=np.intp)
+            idx_arr = np.array([i for _, i in pairs], dtype=np.intp)
+            d = np.power(2.0, -dt / blk.half_lives[idx_arr])
+            means[pos_arr] = blk.mu[idx_arr] * d
+            sub = blk.cov[np.ix_(idx_arr, idx_arr)] * np.outer(d, d)
+            sub[np.diag_indices(len(idx_arr))] += blk.prior_vars[idx_arr] * (1.0 - d * d)
+            cov[np.ix_(pos_arr, pos_arr)] = sub
+        return means, cov
+
+    def snapshot_decomposed(self, team, t_days, league=None, players=None):
         league = league or self.leagues.get(team, "unknown")
         if players is None:
             players = self.rosters.get(team, [])
         keys = [f"league/{league}", f"team/{team}", *(f"player/{p}" for p in players)]
-        means, variances = zip(*(self.state(k, t_days) for k in keys))
+        means, cov = self._sub_stats(keys, t_days)
+        missing_var = (5 - len(players)) * self.priors["player"][0]
+        total_var = float(max(0.0, cov.sum())) + missing_var
+        within_var = float(max(0.0, cov[1:, 1:].sum())) + missing_var
+        league_var = float(max(0.0, cov[0, 0]))
         record = self.records[team]
         raw = (record["wins"] + 1) / (record["games"] + 2)
         return (
             keys,
-            sum(means),
-            sum(variances) + (5 - len(players)) * self.priors["player"][0],
+            float(means.sum()),
+            total_var,
+            within_var,
+            league_var,
             logit(raw),
         )
+
+    def snapshot(self, team, t_days, league=None, players=None):
+        keys, mu, total_var, _, _, raw = self.snapshot_decomposed(
+            team, t_days, league=league, players=players
+        )
+        return keys, mu, total_var, raw
 
     def edge(self, patch, t, first=None):
         counts = self.pick_counts[patch]
@@ -194,23 +386,33 @@ class StateSpace:
 
     def design(self, g, t, after=False):
         teams = g["teamname"][-2:]
-        snapshots = [
-            self.snapshot(
-                team,
-                t,
-                g["home_leagues"][s] or g["league"],
-                played(g, s) if after or g["lineup_confirmed_preplay"] else None,
+        side_keys = []
+        side_missing = []
+        side_raw = []
+        for s, team in enumerate(teams):
+            league = g["home_leagues"][s] or g["league"]
+            players = (
+                played(g, s)
+                if after or g["lineup_confirmed_preplay"]
+                else self.rosters.get(team, [])
             )
-            for s, team in enumerate(teams)
-        ]
-        a, b = snapshots
-        weights = Counter(a[0])
-        weights.subtract(b[0])
-        var = a[2] + b[2]
-        if a[0][0] == b[0][0]:
-            var -= 2 * self.state(a[0][0], t)[1]
-        z = a[1] - b[1]
-        raw = a[3] - b[3]
+            keys = [f"league/{league}", f"team/{team}", *(f"player/{p}" for p in players)]
+            side_keys.append(keys)
+            side_missing.append((5 - len(players)) * self.priors["player"][0])
+            record = self.records[team]
+            side_raw.append(logit((record["wins"] + 1) / (record["games"] + 2)))
+        weights = Counter(side_keys[0])
+        weights.subtract(side_keys[1])
+        nz_keys = [k for k, w in weights.items() if w]
+        if nz_keys:
+            w_vec = np.array([weights[k] for k in nz_keys], dtype=np.float64)
+            means, cov = self._sub_stats(nz_keys, t)
+            z = float(w_vec @ means)
+            var = float(max(0.0, w_vec @ cov @ w_vec)) + side_missing[0] + side_missing[1]
+        else:
+            z = 0.0
+            var = side_missing[0] + side_missing[1]
+        raw = side_raw[0] - side_raw[1]
         return weights, np.array([z / math.sqrt(1 + math.pi * var / 8), raw, z])
 
     def lineups(self, g):
@@ -252,12 +454,42 @@ class StateSpace:
         t = g["end_ms"] / DAY
         weights, _ = self.design(g, t, True)
         first = g["firstPick"][10]
-        weights.update(self.edge(g["patch"], t, first))
+        edge_weights = self.edge(g["patch"], t, first)
         if first is not None:
             self.pick_counts[g["patch"]][first] += 1
-        states = {k: self.state(k, t) for k, w in weights.items() if w}
-        z = sum(weights[k] * m for k, (m, v) in states.items())
-        var = sum(weights[k] ** 2 * v for k, (m, v) in states.items())
+        # Assign each side's league, team, and players to its home-league block.
+        key_target_lg = {}
+        for s_idx, team in enumerate(g["teamname"][-2:]):
+            lg = g["home_leagues"][s_idx] or g["league"]
+            key_target_lg[f"league/{lg}"] = lg
+            key_target_lg[f"team/{team}"] = lg
+            for p in played(g, s_idx):
+                key_target_lg[f"player/{p}"] = lg
+        nz_weights = [(k, float(w)) for k, w in weights.items() if w]
+        for k, _ in nz_weights:
+            self._ensure_in_block(k, key_target_lg[k], t)
+        by_block = defaultdict(list)
+        for k, w in nz_weights:
+            lg = key_target_lg[k]
+            by_block[lg].append((self._blocks[lg].key_to_idx[k], w))
+        block_terms = []
+        z = 0.0
+        var = 0.0
+        for lg, pairs in by_block.items():
+            blk = self._blocks[lg]
+            m = len(blk.idx_to_key)
+            idx_arr = np.array([i for i, _ in pairs], dtype=np.intp)
+            w_arr = np.array([w for _, w in pairs], dtype=np.float64)
+            cov = blk.cov[:m, :m]
+            s = cov[:, idx_arr] @ w_arr
+            z += float(w_arr @ blk.mu[idx_arr])
+            var += float(max(0.0, w_arr @ s[idx_arr]))
+            block_terms.append((blk, m, s))
+        edge_states = {k: self.state(k, t) for k, w in edge_weights.items() if w}
+        for k, (m_e, v_e) in edge_states.items():
+            w_e = edge_weights[k]
+            z += w_e * m_e
+            var += (w_e**2) * v_e
         p = expit(z)
         y = g["result"][10]
         score = y - p
@@ -266,13 +498,21 @@ class StateSpace:
             target = (expit(dominance(g) @ self.mapping) - 0.5) / self.slope
             score += self.precision * (target - z)
             info += self.precision
-        for k, (m, v) in states.items():
-            gain = weights[k] * v / (1 + var * info)
-            self.states[k] = (m + gain * score, v * (1 - gain * weights[k] * info), t)
-        for s, team in enumerate(g["teamname"][-2:]):
-            self.rosters[team] = played(g, s)
-            self.leagues[team] = g["home_leagues"][s] or g["league"]
-            self.records[team].update(games=1, wins=g["result"][10 + s])
+        denom = 1.0 + var * info
+        for blk, m, s in block_terms:
+            blk.mu[:m] += (score / denom) * s
+            cov = blk.cov[:m, :m]
+            cov -= (info / denom) * np.outer(s, s)
+            diag = np.diag_indices(m)
+            np.maximum(cov[diag], 1e-12, out=cov[diag])
+        for k, (m_e, v_e) in edge_states.items():
+            w_e = edge_weights[k]
+            gain = w_e * v_e / denom
+            self.states[k] = (m_e + gain * score, max(1e-12, v_e * (1 - gain * w_e * info)), t)
+        for s_idx, team in enumerate(g["teamname"][-2:]):
+            self.rosters[team] = played(g, s_idx)
+            self.leagues[team] = g["home_leagues"][s_idx] or g["league"]
+            self.records[team].update(games=1, wins=g["result"][10 + s_idx])
 
 
 def metrics(p, y):
@@ -292,7 +532,7 @@ def cross_league(g):
     return float(homes[0] != homes[1])
 
 
-def replay(games, rapm_delta=False):
+def replay(games, rapm_delta=False, priors=None):
     """Walk forward. Meta inputs only use finished games and lobby inputs.
 
     With rapm_delta, the meta layer also receives the online P2 roster delta,
@@ -300,7 +540,7 @@ def replay(games, rapm_delta=False):
     """
     from .rapm import Online
 
-    model = StateSpace()
+    model = StateSpace(priors=priors)
     model.meta = np.zeros(4 + rapm_delta)
     online = Online()
     rows = []
@@ -309,6 +549,8 @@ def replay(games, rapm_delta=False):
     residual = []
     series = defaultdict(list)
     daily_history = defaultdict(dict)
+    daily_uncertainty = defaultdict(dict)
+    daily_within_uncertainty = defaultdict(dict)
     league_daily_history = defaultdict(dict)
     game_history = defaultdict(dict)
     rating_scale = 130 / math.log(10)
@@ -344,8 +586,10 @@ def replay(games, rapm_delta=False):
         day_label = g["date"][:10]
         for team in g["teamname"][-2:]:
             if team in model.rosters:
-                keys, mu, _, _ = model.snapshot(team, t_day)
+                keys, mu, total_var, within_var, _, _ = model.snapshot_decomposed(team, t_day)
                 daily_history[team][day_label] = round(1500.0 + rating_scale * mu, 2)
+                daily_uncertainty[team][day_label] = round(rating_scale * math.sqrt(total_var), 2)
+                daily_within_uncertainty[team][day_label] = round(rating_scale * math.sqrt(within_var), 2)
                 lg = model.leagues[team]
                 lg_mu, _ = model.state(keys[0], t_day)
                 league_daily_history[lg][day_label] = round(1500.0 + rating_scale * lg_mu, 2)
@@ -379,7 +623,10 @@ def replay(games, rapm_delta=False):
             blind = dict(g, side_known_preplay=False, lineup_confirmed_preplay=False)
             projected[i] = forecast(blind)["p"]
         series[g["series_id"]].append(i)
+    model.states = model.export_states()
     model.daily_history = dict(daily_history)
+    model.daily_uncertainty = dict(daily_uncertainty)
+    model.daily_within_uncertainty = dict(daily_within_uncertainty)
     model.league_daily_history = dict(league_daily_history)
     model.game_history = dict(game_history)
     return model, rows, evaluate(games, rows, series, projected)

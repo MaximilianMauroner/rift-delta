@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   posteriorLeagues,
+  posteriorOdds,
   posteriorStandings,
   projectWalkForwardPredictions,
   type ProPublication,
@@ -239,5 +240,50 @@ describe('proPosterior history and checkpoints', () => {
     assert.equal(metrics.modelVersion, 'p1-state-space-v1')
     assert.equal(metrics.modelConfigHash, 'abc123')
     assert.equal(metrics.accuracy, 1)
+  })
+
+  it('uses dated uncertaintyHistory on checkpoints and priorDefault for unseen teams', () => {
+    const pro: ProPublication = {
+      ...samplePro,
+      uncertaintyHistory: {
+        'Gen.G': { '2026-03-01': 38, '2026-11-14': 26 },
+        'T1': { '2026-03-01': 42, '2026-11-14': 29 },
+      },
+      priorDefault: {
+        predictiveRating: 1500,
+        predictiveUncertainty: 95,
+        withinLeagueUncertainty: 55,
+        leagueBridgeUncertainty: 75,
+        league: 'unknown',
+        leagueVariance: 2.0,
+        rawLogit: 0,
+      },
+    }
+    const standings = [
+      makeStanding('Gen.G', [makePoint('2026-03-01', 2100, 1), makePoint('2026-11-14', 2275, 1)]),
+      makeStanding('Newcomer', [makePoint('2026-11-14', 1800, 2)]),
+    ]
+    const full = posteriorStandings(standings, pro, '2026-12-15T21:00:00Z')
+    const gen = full.find((s) => s.team === 'Gen.G')!
+    const newcomer = full.find((s) => s.team === 'Newcomer')!
+    assert.deepEqual(gen.history.map((p) => p.ratingComponents.uncertainty), [38, 26])
+    assert.equal(newcomer.rating, 1500)
+    assert.equal(newcomer.uncertainty, 95)
+
+    const checkpoint = posteriorStandings(standings, pro, '2026-12-15T21:00:00Z', { asOfDate: '2026-03-15' })
+    assert.equal(checkpoint.find((s) => s.team === 'Gen.G')!.uncertainty, 38)
+  })
+
+  it('computes calibrated P1 uncertainty bands with same-league variance cancellation', () => {
+    const a = { predictiveRating: 1650, predictiveUncertainty: 45, league: 'LCK', leagueVariance: 0.3, rawLogit: 0.6 }
+    const bSame = { predictiveRating: 1600, predictiveUncertainty: 45, league: 'LCK', leagueVariance: 0.3, rawLogit: 0.4 }
+    const bCross = { ...bSame, league: 'LPL' }
+    const same = posteriorOdds(a, bSame, samplePro, 3, 0)
+    const cross = posteriorOdds(a, bCross, samplePro, 3, 0)
+    const sameWidth = same.uncertaintyBand.teamASeriesWinProbability.upper - same.uncertaintyBand.teamASeriesWinProbability.lower
+    const crossWidth = cross.uncertaintyBand.teamASeriesWinProbability.upper - cross.uncertaintyBand.teamASeriesWinProbability.lower
+    assert.ok(sameWidth > 0 && sameWidth < crossWidth)
+    assert.ok(same.uncertaintyBand.teamASeriesWinProbability.lower < same.series)
+    assert.ok(same.series < same.uncertaintyBand.teamASeriesWinProbability.upper)
   })
 })

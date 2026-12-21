@@ -98,7 +98,7 @@ export function BoardList({
               </TableCell>
               <TableCell className="board-col-score" aria-label={`Power ${formatRating(team.rating)}${band === undefined ? '' : `, plus or minus ${formatRating(band)}`}`}>
                 <span className="board-power">{formatRating(team.rating)}</span>
-                {band === undefined ? null : <small className="board-power-band" title="Uncertainty: the rating is likely within this many Power of the score">{formatUncertaintyBand(band)}</small>}
+                {band === undefined ? null : <small className="board-power-band" title="68% (1σ) uncertainty band: the team's true Power is likely within this range">{formatUncertaintyBand(band)}</small>}
               </TableCell>
               <TableCell className="board-col-form">
                 <SeriesScores team={team} series={series} />

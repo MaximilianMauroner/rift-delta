@@ -6,6 +6,8 @@ import { initialTeamRating, winProbabilityEloScale } from '../policy/modelConfig
 export type ProPosterior = {
   predictiveRating: number
   predictiveUncertainty: number
+  withinLeagueUncertainty?: number
+  leagueBridgeUncertainty?: number
   league: string
   leagueVariance: number
   rawLogit: number
@@ -17,8 +19,12 @@ export type ProPublication = {
   modelConfigHash: string
   throughMs: number
   asOfMs: number
+  uncertaintyLevel?: string
+  priorDefault?: ProPosterior
   teams: Record<string, ProPosterior>
   history?: Record<string, Record<string, number>>
+  uncertaintyHistory?: Record<string, Record<string, number>>
+  withinLeagueUncertaintyHistory?: Record<string, Record<string, number>>
   leagueHistory?: Record<string, Record<string, number>>
   /** Per team and source game id: the rating just before and just after that game. */
   gameHistory?: Record<string, Record<string, [number, number]>>
@@ -53,9 +59,10 @@ function lookupDateRating(series: Record<string, number> | undefined, date: stri
 function projectHistoryPoints(
   history: TeamHistoryPoint[],
   series: Record<string, number> | undefined,
+  uncertaintySeries: Record<string, number> | undefined,
   games: Record<string, [number, number]> | undefined,
   fallbackRating: number,
-  uncertainty: number,
+  fallbackUncertainty: number,
 ): TeamHistoryPoint[] {
   if (!series || history.length === 0) return history
   let previous = initialTeamRating
@@ -64,6 +71,7 @@ function projectHistoryPoints(
     // roster changes, and the team's other games that day.
     const game = point.source.gameId ? games?.[point.source.gameId] : undefined
     const rating = game?.[1] ?? lookupDateRating(series, point.date) ?? fallbackRating
+    const uncertainty = lookupDateRating(uncertaintySeries, point.date) ?? fallbackUncertainty
     const delta = Number((game ? game[1] - game[0] : rating - previous).toFixed(2))
     previous = rating
     return {
@@ -133,16 +141,19 @@ export function posteriorStandings(
     || Math.abs(pro.quadrature.reduce((sum, [, w]) => sum + w, 0) - 1) > 1e-8) throw new Error('Invalid Pro snapshot')
   const asOfDate = options?.asOfDate
   const mapped = standings.map(standing => {
-    const row = pro.teams[standing.team]
+    const row = pro.teams[standing.team] ?? (pro.priorDefault ? { ...pro.priorDefault, league: standing.league } : undefined)
     if (!row || ![row.predictiveRating, row.predictiveUncertainty, row.leagueVariance, row.rawLogit].every(Number.isFinite)
       || row.predictiveUncertainty < 0 || row.leagueVariance < 0) throw new Error(`Missing Pro posterior for ${standing.team}`)
     const series = pro.history?.[standing.team]
+    const uncertaintySeries = pro.uncertaintyHistory?.[standing.team]
     const rating = asOfDate
       ? (lookupDateRating(series, asOfDate) ?? row.predictiveRating)
       : row.predictiveRating
-    const uncertainty = row.predictiveUncertainty
+    const uncertainty = asOfDate
+      ? (lookupDateRating(uncertaintySeries, asOfDate) ?? row.predictiveUncertainty)
+      : row.predictiveUncertainty
     const history = pro.history
-      ? projectHistoryPoints(standing.history, series, pro.gameHistory?.[standing.team], rating, uncertainty)
+      ? projectHistoryPoints(standing.history, series, uncertaintySeries, pro.gameHistory?.[standing.team], rating, uncertainty)
       : standing.history
     const priorPoint = history.length >= 2 ? history[history.length - 2] : undefined
     const previousRating = pro.history ? (priorPoint?.rating ?? initialTeamRating) : standing.previousRating
@@ -195,8 +206,8 @@ export function posteriorOdds(a: ProPosterior, b: ProPosterior, model: Pick<ProP
   const game = (x: number) => knownSide ? sigmoid(x + knownSide * model.edge)
     : (sigmoid(x + model.edge) + sigmoid(x - model.edge)) / 2
   const target = Math.ceil(bestOf / 2)
-  const series = model.quadrature.reduce((sum, [shock, weight]) => {
-    const x = z + shock
+  const seriesAt = (logitCenter: number) => model.quadrature.reduce((sum, [shock, weight]) => {
+    const x = logitCenter + shock
     const next = (wins: number, losses: number, p: number): number => {
       if (wins === target) return 1
       if (losses === target) return 0
@@ -205,7 +216,30 @@ export function posteriorOdds(a: ProPosterior, b: ProPosterior, model: Pick<ProP
     }
     return sum + weight * next(0, 0, game(x))
   }, 0)
-  return { game: game(z), series, penalty }
+  const contrastSd = Math.sqrt(Math.max(0, variance))
+  const slope = (1 + attenuated) * penalty + raw
+  const logitBand = Math.abs(slope) * contrastSd
+  const lowGame = game(z - logitBand)
+  const highGame = game(z + logitBand)
+  const lowSeries = seriesAt(z - logitBand)
+  const highSeries = seriesAt(z + logitBand)
+  const gameEst = game(z)
+  const seriesEst = seriesAt(z)
+  const gameLow = Math.min(lowGame, highGame)
+  const gameHigh = Math.max(lowGame, highGame)
+  const seriesLow = Math.min(lowSeries, highSeries)
+  const seriesHigh = Math.max(lowSeries, highSeries)
+  return {
+    game: gameEst,
+    series: seriesEst,
+    penalty,
+    uncertaintyBand: {
+      teamAGameWinProbability: { lower: gameLow, estimate: gameEst, upper: gameHigh, sigma: 1 },
+      teamBGameWinProbability: { lower: 1 - gameHigh, estimate: 1 - gameEst, upper: 1 - gameLow, sigma: 1 },
+      teamASeriesWinProbability: { lower: seriesLow, estimate: seriesEst, upper: seriesHigh, sigma: 1 },
+      teamBSeriesWinProbability: { lower: 1 - seriesHigh, estimate: 1 - seriesEst, upper: 1 - seriesLow, sigma: 1 },
+    },
+  }
 }
 
 export function projectWalkForwardPredictions(

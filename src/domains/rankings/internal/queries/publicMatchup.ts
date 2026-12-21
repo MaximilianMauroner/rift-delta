@@ -125,7 +125,7 @@ export function estimatePublicMatchup(
     prediction.teamASeriesWinProbability = odds.series
     prediction.teamBSeriesWinProbability = 1 - odds.series
     prediction.uncertaintyPenalty = odds.penalty
-    prediction.uncertaintyBand = undefined
+    prediction.uncertaintyBand = options.uncertaintyBands ? odds.uncertaintyBand : undefined
     prediction.sideRatingEdge = side * params.edge * winProbabilityEloScale / Math.LN10
     prediction.adjustedRatingEdge = homeRating - awayRating + prediction.sideRatingEdge
   }

@@ -310,6 +310,28 @@ def test_retained_stack(tmp_path):
     )
     restored = restore_state(out / "p1_state_space")
     assert leaderboard(restored, web["asOfMs"]) == web["teams"]
+    assert web["uncertaintyLevel"] == "1sigma-68"
+    assert web["priorDefault"]["predictiveRating"] == 1500.0
+    assert web["uncertaintyHistory"] and web["withinLeagueUncertaintyHistory"]
     assert ("styleMatchups" in web) == bool(report["p4BlendWeight"])
     style = json.loads((out / "p4_style/model.json").read_text())
     assert style["profiles"] and style["blendWeight"] == report["p4BlendWeight"]
+
+
+def test_covariance_filter_tightens_composite_variance():
+    model = ss.StateSpace()
+    for i in range(40):
+        g = dict(
+            fixture(),
+            creation_ms=(i + 1) * ss.DAY,
+            end_ms=(i + 1) * ss.DAY + 1000,
+            result=[1] * 11 + [0] if i % 2 == 0 else [0] * 11 + [1],
+        )
+        model.observe(g)
+    t_days = 41.0
+    keys, _, total_var, within_var, league_var, _ = model.snapshot_decomposed("Blue", t_days)
+    diag_within = sum(model.state(k, t_days)[1] for k in keys[1:])
+    # Joint covariance captures negative team-player correlation, tightening composite variance.
+    assert within_var < diag_within * 0.7
+    assert total_var >= within_var >= 0.0
+    assert league_var >= 0.0
