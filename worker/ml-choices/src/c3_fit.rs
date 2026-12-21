@@ -1074,7 +1074,12 @@ fn read_shard_rows(path: &Path, include_history: bool) -> Result<Vec<ShardRow>> 
                 inventory.push(inv_vals.value(k));
             }
             let e0 = e_offs[i] as usize;
+            let e1 = e_offs[i + 1] as usize;
             let al0 = al_offs[i] as usize;
+            let al1 = al_offs[i + 1] as usize;
+            if e1 - e0 < 3 || al1 - al0 < 3 {
+                anyhow::bail!("row {i}: enemy/ally list length < 3");
+            }
             let history = if let Some((
                 h_offs,
                 ha_v,
@@ -1114,7 +1119,12 @@ fn read_shard_rows(path: &Path, include_history: bool) -> Result<Vec<ShardRow>> 
                         hinv_vec.push(hi_v.value(k));
                     }
                     let he0 = he_o[h] as usize;
+                    let he1 = he_o[h + 1] as usize;
                     let hal0 = hal_o[h] as usize;
+                    let hal1 = hal_o[h + 1] as usize;
+                    if he1 - he0 < 3 || hal1 - hal0 < 3 {
+                        anyhow::bail!("row {i} hist {h}: enemy/ally list length < 3");
+                    }
                     hv.push(HistRow {
                         action0: act0,
                         ts: h_ts.value(h),
@@ -1747,7 +1757,7 @@ pub fn run_fit_shard(
                 .unwrap();
             champ_meta.insert(*c, (ref_opt, ref_cnt as f64 / own_c.len() as f64));
 
-            let mut by_act: HashMap<usize, Vec<usize>> = HashMap::new();
+            let mut by_act: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
             for (pos, &(_, _, oi)) in sample.iter().enumerate() {
                 by_act.entry(oi).or_default().push(pos);
             }

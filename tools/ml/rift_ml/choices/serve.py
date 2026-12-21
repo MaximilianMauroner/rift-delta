@@ -57,14 +57,18 @@ def tier(delta, se, n, share, overlap, imbalance, transferred=0):
     return "Descriptive"
 
 
+import threading
+
 _KIT_CACHE = {}
+_KIT_CACHE_LOCK = threading.Lock()
 
 
 def _kit_tables(kit):
     key = id(kit)
-    entry = _KIT_CACHE.get(key)
-    if entry is not None and entry[0] is kit:
-        return entry[1]
+    with _KIT_CACHE_LOCK:
+        entry = _KIT_CACHE.get(key)
+        if entry is not None and entry[0] is kit:
+            return entry[1]
     items = kit.items
     gold = {i: item.gold_total for i, item in items.items()}
     build = {i: tuple(c for c in item.build_from if c in items) for i, item in items.items()}
@@ -86,9 +90,10 @@ def _kit_tables(kit):
         collect(i)
     # tables: (gold, build, purchasable, parts, cost_cache, recipe_cache, raw_cost_cache, raw_recipe_cache, inv_gold_cache)
     tables = (gold, build, purchasable, parts, {}, {}, {}, {}, {})
-    if len(_KIT_CACHE) > 16:
-        _KIT_CACHE.clear()
-    _KIT_CACHE[key] = (kit, tables)
+    with _KIT_CACHE_LOCK:
+        if len(_KIT_CACHE) > 16:
+            _KIT_CACHE.clear()
+        _KIT_CACHE[key] = (kit, tables)
     return tables
 
 
@@ -1662,22 +1667,26 @@ def _fit_parquet_rks_native(shard_path, role, kind, slot, meta_path, binary, rus
                                 capture_output=True,
                                 check=False,
                             )
-                            if sproc.returncode == 0:
-                                sdoc = json.loads(sj.read_text())
-                                sbin = sb.read_bytes()
-                                sg = next((x for x in sdoc["groups"] if x["patch"] == patch), None)
-                                if sg and int(sg["poolLen"]) > 0:
-                                    serve_pool = np.frombuffer(
-                                        sbin,
-                                        dtype=TRANSFER_ROW_DTYPE,
-                                        count=int(sg["poolLen"]),
-                                        offset=int(sg["poolOffset"]),
-                                    )
-                                    serve_idx_arrays = [
-                                        np.frombuffer(sbin, dtype="<u4", count=int(cnt), offset=int(off))
-                                        for off, cnt in sg["indexSlices"]
-                                    ]
-                                    serve_folds_iter = sg["serveFolds"]
+                            if sproc.returncode != 0:
+                                raise RuntimeError(
+                                    f"native --fit-shard --gates 0 failed for {role}/{kind}/{slot}: "
+                                    f"{sproc.stderr.decode(errors='replace')[:300]}"
+                                )
+                            sdoc = json.loads(sj.read_text())
+                            sbin = sb.read_bytes()
+                            sg = next((x for x in sdoc["groups"] if x["patch"] == patch), None)
+                            if sg and int(sg["poolLen"]) > 0:
+                                serve_pool = np.frombuffer(
+                                    sbin,
+                                    dtype=TRANSFER_ROW_DTYPE,
+                                    count=int(sg["poolLen"]),
+                                    offset=int(sg["poolOffset"]),
+                                )
+                                serve_idx_arrays = [
+                                    np.frombuffer(sbin, dtype="<u4", count=int(cnt), offset=int(off))
+                                    for off, cnt in sg["indexSlices"]
+                                ]
+                                serve_folds_iter = sg["serveFolds"]
                     for sf in serve_folds_iter:
                         fold = int(sf["fold"])
                         tr_sub = serve_pool[serve_idx_arrays[int(sf["slot"])]]
@@ -1825,7 +1834,9 @@ def fit_choices_parquet(
                         key = (entry["role"], entry["kind"], int(entry["slot"]))
                         shard_paths[key] = pre_dir / entry["file"]
                         rks_counts[key] = int(entry["rows"])
-                    if sum(rks_counts.values()) == expected_rows:
+                    if sum(rks_counts.values()) == expected_rows and all(
+                        p.is_file() for p in shard_paths.values()
+                    ):
                         used_native_partition = True
                     else:
                         shard_paths.clear()

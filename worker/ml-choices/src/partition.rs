@@ -12,9 +12,9 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use anyhow::{Context, Result};
-use arrow::array::{AsArray, UInt32Array};
+use arrow::array::UInt32Array;
 use arrow::compute::take_record_batch;
-use arrow::datatypes::{Int64Type, SchemaRef};
+use arrow::datatypes::SchemaRef;
 use arrow::record_batch::RecordBatch;
 use parquet::arrow::ArrowWriter;
 use parquet::arrow::arrow_reader::{
@@ -89,12 +89,24 @@ fn split_batch_by_rks(batch: &RecordBatch) -> Result<Vec<(ShardKey, RecordBatch)
     if n == 0 {
         return Ok(Vec::new());
     }
-    let c_role = batch.column_by_name("role").unwrap().as_string::<i32>();
-    let c_kind = batch.column_by_name("kind").unwrap().as_string::<i32>();
+    let c_role = batch
+        .column_by_name("role")
+        .context("missing column 'role'")?
+        .as_any()
+        .downcast_ref::<arrow::array::StringArray>()
+        .context("column 'role' is not Utf8")?;
+    let c_kind = batch
+        .column_by_name("kind")
+        .context("missing column 'kind'")?
+        .as_any()
+        .downcast_ref::<arrow::array::StringArray>()
+        .context("column 'kind' is not Utf8")?;
     let c_slot = batch
         .column_by_name("slot")
-        .unwrap()
-        .as_primitive::<Int64Type>();
+        .context("missing column 'slot'")?
+        .as_any()
+        .downcast_ref::<arrow::array::Int64Array>()
+        .context("column 'slot' is not Int64")?;
 
     // Group row indices by (role, kind, slot) preserving encounter order.
     let mut key_to_id: HashMap<(&str, &str, i64), usize> = HashMap::new();
@@ -126,6 +138,14 @@ fn split_batch_by_rks(batch: &RecordBatch) -> Result<Vec<(ShardKey, RecordBatch)
 
 pub fn run_partition(input: &Path, out_dir: &Path, threads: usize) -> Result<()> {
     std::fs::create_dir_all(out_dir)?;
+    for entry in std::fs::read_dir(out_dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("part-") && name.ends_with(".parquet") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
     let meta = ArrowReaderMetadata::load(
         &File::open(input).with_context(|| format!("open {}", input.display()))?,
         ArrowReaderOptions::new(),
@@ -173,11 +193,13 @@ pub fn run_partition(input: &Path, out_dir: &Path, threads: usize) -> Result<()>
                 by_key.entry(k).or_default().push(b);
             }
         }
-        // Ensure every key has an initialized writer.
+        // Ensure every key has an initialized writer in deterministic sorted order.
         {
             let mut map = shards.lock().unwrap();
             let mut nid = next_id.lock().unwrap();
-            for k in by_key.keys() {
+            let mut sorted_keys: Vec<&ShardKey> = by_key.keys().collect();
+            sorted_keys.sort();
+            for k in sorted_keys {
                 if !map.contains_key(k) {
                     let st = ShardState::create(out_dir, *nid, schema.clone())?;
                     *nid += 1;
@@ -216,8 +238,10 @@ pub fn run_partition(input: &Path, out_dir: &Path, threads: usize) -> Result<()>
             })
             .collect()
     });
+    let mut closed = closed?;
+    closed.sort_by(|a, b| a.0.cmp(&b.0));
     let mut manifest_entries: Vec<Value> = Vec::new();
-    for ((role, kind, slot), file_name, rows) in closed? {
+    for ((role, kind, slot), file_name, rows) in closed {
         manifest_entries.push(json!({
             "role": role,
             "kind": kind,

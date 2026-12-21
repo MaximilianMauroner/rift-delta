@@ -525,8 +525,10 @@ fn main() -> Result<()> {
                 })
                 .collect()
         });
+        let mut closed = closed?;
+        closed.sort_by(|a, b| a.0.cmp(&b.0));
         let mut manifest_entries = Vec::new();
-        for ((role, kind, slot), file_name, rows) in closed? {
+        for ((role, kind, slot), file_name, rows) in closed {
             manifest_entries.push(serde_json::json!({
                 "role": role,
                 "kind": kind,

@@ -198,7 +198,7 @@ def fit_world(args, clock):
             packed = train._PackedGames(games, "cpu", include_targets=True)
         assert ends[past].max() < starts[future].min()
         bs_env = os.getenv("RIFT_ML_BATCH_SIZE", "").strip()
-        fold_cfg = dict(LOCAL_CONFIG, batch_size=int(bs_env)) if bs_env else LOCAL_CONFIG
+        fold_cfg = dict(LOCAL_CONFIG, batch_size=max(1, int(bs_env))) if bs_env else LOCAL_CONFIG
         table = predict_fold(
             rows, catalog, games, packed, fold, past, future, 1,
             device=args.device, **fold_cfg
@@ -380,7 +380,7 @@ def run(args, clock, package, display_done):
             for stage in clock.report["stages"]
         )
         prepared.work = args.work / f"prepare-{attempt}"
-        prepared.work.mkdir()
+        prepared.work.mkdir(exist_ok=True)
         _, record = prepare(prepared)
         clock.report["index"] = {
             k: record[k] for k in ("receipt", "bytes", "matches", "oof")

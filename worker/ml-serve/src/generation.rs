@@ -901,7 +901,7 @@ mod tests {
         assert!(reader.get_bytes(7, 2).is_err());
         assert!(reader.get_bytes(u64::MAX, 1).is_err());
         assert!(file.still_linked());
-        std::fs::write(&path, b"modified").unwrap();
+        std::fs::write(&path, b"modified!").unwrap();
         assert!(file.check().is_err());
         assert!(!file.still_linked());
     }

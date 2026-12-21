@@ -10,8 +10,7 @@ use std::fs::File;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use arrow::array::{AsArray, ListArray};
-use arrow::datatypes::{Float64Type, Int64Type};
+use arrow::array::ListArray;
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use rayon::prelude::*;
@@ -768,71 +767,79 @@ fn read_legendary_rows(
         for batch in reader {
             let batch = batch?;
             let n = batch.num_rows();
-            let c_match = batch.column_by_name("match").unwrap().as_string::<i32>();
-            let c_player = batch.column_by_name("player").unwrap().as_string::<i32>();
-            let c_champ = batch
-                .column_by_name("champion")
-                .unwrap()
-                .as_primitive::<Int64Type>();
-            let c_role = batch.column_by_name("role").unwrap().as_string::<i32>();
-            let c_patch = batch.column_by_name("patch").unwrap().as_string::<i32>();
-            let c_win = batch
-                .column_by_name("win")
-                .unwrap()
-                .as_primitive::<Int64Type>();
-            let c_kind = batch.column_by_name("kind").unwrap().as_string::<i32>();
-            let c_action: &ListArray = batch.column_by_name("action").unwrap().as_list::<i32>();
-            let action_vals = c_action.values().as_primitive::<Int64Type>();
+            let col_str = |name: &str| -> Result<&arrow::array::StringArray> {
+                batch
+                    .column_by_name(name)
+                    .with_context(|| format!("missing column '{name}'"))?
+                    .as_any()
+                    .downcast_ref::<arrow::array::StringArray>()
+                    .with_context(|| format!("column '{name}' is not Utf8"))
+            };
+            let col_i64 = |name: &str| -> Result<&arrow::array::Int64Array> {
+                batch
+                    .column_by_name(name)
+                    .with_context(|| format!("missing column '{name}'"))?
+                    .as_any()
+                    .downcast_ref::<arrow::array::Int64Array>()
+                    .with_context(|| format!("column '{name}' is not Int64"))
+            };
+            let col_f64 = |name: &str| -> Result<&arrow::array::Float64Array> {
+                batch
+                    .column_by_name(name)
+                    .with_context(|| format!("missing column '{name}'"))?
+                    .as_any()
+                    .downcast_ref::<arrow::array::Float64Array>()
+                    .with_context(|| format!("column '{name}' is not Float64"))
+            };
+            let col_list = |name: &str| -> Result<&ListArray> {
+                batch
+                    .column_by_name(name)
+                    .with_context(|| format!("missing column '{name}'"))?
+                    .as_any()
+                    .downcast_ref::<ListArray>()
+                    .with_context(|| format!("column '{name}' is not List"))
+            };
+            let c_match = col_str("match")?;
+            let c_player = col_str("player")?;
+            let c_champ = col_i64("champion")?;
+            let c_role = col_str("role")?;
+            let c_patch = col_str("patch")?;
+            let c_win = col_i64("win")?;
+            let c_kind = col_str("kind")?;
+            let c_action = col_list("action")?;
+            let action_vals = c_action
+                .values()
+                .as_any()
+                .downcast_ref::<arrow::array::Int64Array>()
+                .context("column 'action' values are not Int64")?;
             let action_offs = c_action.value_offsets();
-            let c_ts = batch
-                .column_by_name("ts")
-                .unwrap()
-                .as_primitive::<Int64Type>();
-            let c_ag = batch
-                .column_by_name("available_gold")
-                .unwrap()
-                .as_primitive::<Int64Type>();
-            let c_ig = batch
-                .column_by_name("inventory_gold")
-                .unwrap()
-                .as_primitive::<Int64Type>();
-            let c_cg = batch
-                .column_by_name("component_gold")
-                .unwrap()
-                .as_primitive::<Int64Type>();
-            let c_inv: &ListArray = batch.column_by_name("inventory").unwrap().as_list::<i32>();
+            let c_ts = col_i64("ts")?;
+            let c_ag = col_i64("available_gold")?;
+            let c_ig = col_i64("inventory_gold")?;
+            let c_cg = col_i64("component_gold")?;
+            let c_inv = col_list("inventory")?;
             let inv_offs = c_inv.value_offsets();
-            let c_kills = batch
-                .column_by_name("kills")
-                .unwrap()
-                .as_primitive::<Int64Type>();
-            let c_plates = batch
-                .column_by_name("plates")
-                .unwrap()
-                .as_primitive::<Int64Type>();
-            let c_monsters = batch
-                .column_by_name("monsters")
-                .unwrap()
-                .as_primitive::<Int64Type>();
-            let c_lead = batch
-                .column_by_name("lead")
-                .unwrap()
-                .as_primitive::<Int64Type>();
-            let c_damage = batch.column_by_name("damage").unwrap().as_string::<i32>();
-            let c_enemy: &ListArray = batch.column_by_name("enemy").unwrap().as_list::<i32>();
-            let enemy_vals = c_enemy.values().as_primitive::<Float64Type>();
+            let c_kills = col_i64("kills")?;
+            let c_plates = col_i64("plates")?;
+            let c_monsters = col_i64("monsters")?;
+            let c_lead = col_i64("lead")?;
+            let c_damage = col_str("damage")?;
+            let c_enemy = col_list("enemy")?;
+            let enemy_vals = c_enemy
+                .values()
+                .as_any()
+                .downcast_ref::<arrow::array::Float64Array>()
+                .context("column 'enemy' values are not Float64")?;
             let enemy_offs = c_enemy.value_offsets();
-            let c_ally: &ListArray = batch.column_by_name("ally").unwrap().as_list::<i32>();
-            let ally_vals = c_ally.values().as_primitive::<Float64Type>();
+            let c_ally = col_list("ally")?;
+            let ally_vals = c_ally
+                .values()
+                .as_any()
+                .downcast_ref::<arrow::array::Float64Array>()
+                .context("column 'ally' values are not Float64")?;
             let ally_offs = c_ally.value_offsets();
-            let c_z0 = batch
-                .column_by_name("z0")
-                .unwrap()
-                .as_primitive::<Float64Type>();
-            let c_skill = batch
-                .column_by_name("skill")
-                .unwrap()
-                .as_primitive::<Float64Type>();
+            let c_z0 = col_f64("z0")?;
+            let c_skill = col_f64("skill")?;
 
             for i in 0..n {
                 if c_kind.value(i) != "legendary" {
@@ -845,7 +852,12 @@ fn read_legendary_rows(
                 }
                 let item = action_vals.value(a0);
                 let e0 = enemy_offs[i] as usize;
+                let e1 = enemy_offs[i + 1] as usize;
                 let al0 = ally_offs[i] as usize;
+                let al1 = ally_offs[i + 1] as usize;
+                if e1 - e0 < 3 || al1 - al0 < 3 {
+                    anyhow::bail!("row {i}: enemy/ally list length < 3");
+                }
                 let dmg = c_damage.value(i);
                 let ts = c_ts.value(i);
                 let z0 = c_z0.value(i);
@@ -894,7 +906,7 @@ pub fn run_rank_paths(files: &[PathBuf], out: &PathBuf, threads: usize) -> Resul
     let mut builds: HashMap<(String, String, i64), Vec<LegRow>> = HashMap::new();
     read_legendary_rows(files, &mut builds)?;
     let mut items: Vec<((String, String, i64), Vec<LegRow>)> = builds.into_iter().collect();
-    items.sort_by_key(|a| std::cmp::Reverse(a.1.len()));
+    items.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
 
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads.max(1))
