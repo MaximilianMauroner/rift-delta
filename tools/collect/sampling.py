@@ -24,6 +24,7 @@ TIERS = DIVISION_TIERS + tuple(APEX_LEAGUE_PATHS)
 
 FORWARD = "forward_stratified"
 RETROSPECTIVE = "retrospective_stratified"
+HISTORY_BACKFILL = "history_backfill"
 ALLOCATION = "equal_tier_v1"
 SEED_FILTER = "exclude_inactive"
 
@@ -185,6 +186,11 @@ def forward_window(snapshot_ms: int, window_ms: int) -> Window:
 def retrospective_window(snapshot_ms: int, window_ms: int) -> Window:
     """Matches created before the snapshot. The snapshot rank can include their result."""
     return Window(RETROSPECTIVE, snapshot_ms - window_ms, snapshot_ms)
+
+
+def history_backfill_window(anchor_ms: int, window_ms: int) -> Window:
+    """Prior matches strictly before an archived forward match, to densify 10-player pregame history."""
+    return Window(HISTORY_BACKFILL, max(0, anchor_ms - window_ms), anchor_ms)
 
 
 def match_rejection(match: Any, timeline: Any) -> str | None:

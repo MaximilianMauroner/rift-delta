@@ -305,6 +305,9 @@ def test_retained_stack(tmp_path):
     )
     web = json.loads((out / "pro.json").read_text())
     assert web["modelVersion"] == "p1-state-space-v1" and len(web["meta"]) == 3
+    assert web["gamePredictions"] and all(
+        isinstance(v[0], str) and 0 < v[1] < 1 for v in web["gamePredictions"].values()
+    )
     restored = restore_state(out / "p1_state_space")
     assert leaderboard(restored, web["asOfMs"]) == web["teams"]
     assert ("styleMatchups" in web) == bool(report["p4BlendWeight"])

@@ -66,6 +66,7 @@ function Evidence({ pick }: { pick: Recommendation }) {
       <small>Adjusted ΔWR {pick.adjustedPp! > 0 && '+'}{pick.adjustedPp} pp · {pick.interval90Pp ? '90% credible interval' : '95% interval'} {interval?.join(' to ')} pp</small>
       <small>{pick.effectiveGames == null ? 'Effective sample unavailable' : formatInt(Math.round(pick.effectiveGames)) + ' effective games'}</small>
       {confidence === 'Transferred' && <small>Estimated from similar champions · {pick.analogs?.slice(0, 3).join(', ')}</small>}
+      {confidence === 'Toss-up' && <small>Popular options are statistically indistinguishable within 3 pp</small>}
       {pick.slot === 'builds' && <small>Compared from purchase {pick.firstDifference}, the first difference. Unfinished games included.</small>}
     </>}
     {pick.reason && <small>{pick.reason}</small>}

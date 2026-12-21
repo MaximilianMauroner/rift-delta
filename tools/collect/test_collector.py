@@ -398,7 +398,7 @@ class FakeRiot:
         created = self.snapshot_ms + self.games[match_id]
         if path.endswith("/timeline"):
             return 200, {}, json.dumps({"info": {"frames": [{}]}}).encode()
-        info = {"queueId": 420, "mapId": 11, "participants": [{}] * 10, "gameCreation": created}
+        info = {"queueId": 420, "mapId": 11, "participants": [{"puuid": f"p{i}"} for i in range(1, 11)], "gameCreation": created}
         return 200, {}, json.dumps({"metadata": {"matchId": match_id}, "info": info}).encode()
 
 
@@ -528,6 +528,48 @@ class CollectorFlow(unittest.TestCase):
                 run.check_seed(0)
             self.assertEqual(state["seeds"], [])
             self.assertEqual(state["strata"][stratum]["seedsPolled"], 1)
+
+    def test_history_backfill_fetches_prior_matches_without_recursing_or_leaking_future(self):
+        # Forward match at +2h; prior match at -3h; future match at +5h (must be excluded by backfill window).
+        riot = FakeRiot({"NA1_fwd": 2 * HOUR, "NA1_prior": -3 * HOUR, "NA1_later": 5 * HOUR})
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(
+                pathlib.Path(tmp),
+                retro_per_seed=0,
+                retro_queue_target=0,
+                max_active_seeds=1,
+                history_backfill_per_player=5,
+                history_backfill_players_per_match=2,
+                history_backfill_window_ms=7 * 24 * HOUR,
+            )
+            state = collector.new_state(config)
+            client = collector.RiotClient("k", riot, limits=((1000, 1.0),))
+            archive = collector.Archive(config)
+            run = collector.Collector(config, client, archive, state, random.Random(0))
+            run.enroll()
+            run.config = collector.dataclasses.replace(config, max_active_seeds=0)
+            snapshot_ms = collector.iso_ms(state["seeds"][0]["snapshotReceivedAt"])
+            riot.snapshot_ms = snapshot_ms
+            # Check forward seed after window closes so NA1_fwd and NA1_later are queued as forward.
+            with patch("time.time", return_value=(snapshot_ms + 26 * HOUR) / 1000):
+                self.assertTrue(run.step())  # check_seed discovers NA1_fwd and NA1_later
+                self.assertEqual(len(state["pending"]), 2)
+                # Forward fetches happen before any backfill polling or fetching.
+                self.assertTrue(run.step())  # fetch NA1_fwd -> enqueues 2 lobby participants for backfill
+                self.assertEqual(len(state["historyBackfillPlayers"]), 2)
+                self.assertTrue(run.step())  # fetch NA1_later (forward still has priority over backfill)
+                # Now forward is empty; spare budget polls backfill players and fetches NA1_prior.
+                for _ in range(10):
+                    if not (state["historyBackfillPlayers"] or state["pending"]):
+                        break
+                    run.step()
+            rows = [json.loads(line) for p in archive.samples.glob("*.jsonl") for line in p.read_text().splitlines()]
+            by_match = {row["matchId"]: row for row in rows if row["kind"] == "archive"}
+            self.assertEqual(by_match["NA1_fwd"]["regime"], FORWARD)
+            self.assertEqual(by_match["NA1_prior"]["regime"], sampling.HISTORY_BACKFILL)
+            self.assertLess(by_match["NA1_prior"]["gameCreation"], by_match["NA1_fwd"]["gameCreation"])
+            # Backfill archive must not recursively enqueue participants again.
+            self.assertEqual(state["historyBackfillPlayers"], [])
 
 
 if __name__ == "__main__":

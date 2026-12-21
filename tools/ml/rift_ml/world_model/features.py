@@ -796,6 +796,7 @@ def mask_history(x, known):
 
 STRUCTURE_COLUMNS_X = slice(IDX_STRUCTURE, IDX_STRUCTURE + len(STRUCTURE))
 FORM_COLUMNS_X = slice(INDEX[FORM_FIELDS[0]], INDEX[FORM_FIELDS[-1]] + 1)
+NEXUS_LOST_COLUMNS_X = (INDEX["nexus_lost_own"], INDEX["nexus_lost_enemy"])
 
 
 def drop_sources(x, structure, form):
@@ -805,9 +806,11 @@ def drop_sources(x, structure, form):
     a = x.copy()
     if structure:
         a[..., STRUCTURE_COLUMNS_X] = 0
+        a[..., NEXUS_LOST_COLUMNS_X[0]] = 0
+        a[..., NEXUS_LOST_COLUMNS_X[1]] = 0
     if form:
         a[..., FORM_COLUMNS_X] = 0
-    return derive(a, out=a)
+    return a
 
 
 def sample_mask(rng):

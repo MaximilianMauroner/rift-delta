@@ -31,16 +31,27 @@ from .transfer import (
 from .validation import prepare_transfer_folds, transfer_gates
 
 Z90 = 1.6448536269514722
+TOSS_UP_MAX_BOUND = 0.03
 
 
 def tier(delta, se, n, share, overlap, imbalance, transferred=0):
-    if not np.isfinite(se) or se <= 0 or delta <= Z90 * se:
+    if not np.isfinite(se) or se <= 0:
         return "Descriptive"
-    if n >= 150 and share >= 0.08 and overlap >= 0.35 and imbalance <= 0.10:
-        return "Strong"
-    if n >= 40 and share >= 0.05 and overlap >= 0.25 and imbalance <= 0.15:
-        return "Lean"
-    return "Transferred" if n < 40 and transferred >= 40 else "Descriptive"
+    if delta > Z90 * se:
+        if n >= 150 and share >= 0.08 and overlap >= 0.35 and imbalance <= 0.10:
+            return "Strong"
+        if n >= 40 and share >= 0.05 and overlap >= 0.25 and imbalance <= 0.15:
+            return "Lean"
+        return "Transferred" if n < 40 and transferred >= 40 else "Descriptive"
+    if (
+        n >= 40
+        and share >= 0.05
+        and overlap >= 0.25
+        and imbalance <= 0.15
+        and abs(delta) + Z90 * se <= TOSS_UP_MAX_BOUND
+    ):
+        return "Toss-up"
+    return "Descriptive"
 
 
 _KIT_CACHE = {}
@@ -522,6 +533,7 @@ def path_rank(rows):
             prefix_counts[pref] += 1
             prefix_players[pref].add(r.player_id)
     scores = []
+    toss_ups = []
     for path in counts:
         if path == ref:
             continue
@@ -538,10 +550,15 @@ def path_rank(rows):
         confidence = tier(
             fit.delta, fit.se, fit.n, fit.share, fit.overlap, fit.imbalance
         )
-        if confidence != "Descriptive":
+        if confidence in ("Strong", "Lean", "Transferred"):
             scores.append((fit.delta, path, fit.se, fit.n, confidence))
+        elif confidence == "Toss-up":
+            toss_ups.append((fit.n, fit.delta, fit.se, fit.n))
     best = max(scores, default=None)
     if best is None or best[0] <= 0:
+        if toss_ups:
+            _, delta, se, n = max(toss_ups)
+            return summary(ref, ref, delta, se, n, 0, [], "Toss-up")
         return summary(ref, ref, 0, None, 0, 0, [], "Descriptive")
     delta, path, se, n, confidence = best
     return summary(
@@ -629,8 +646,11 @@ class ChoiceModel:
             return None
         options, ref, stats, rows, context = evaluated
         result = summary(options[ref], options[ref], 0, None, 0, 0, [], "Descriptive")
+        best_toss_up = None
         for row in rows:
-            if row["confidence"] != "Descriptive" and row["d"] * 100 > (result["deltaWRpp"] or 0):
+            if row["confidence"] in ("Strong", "Lean", "Transferred") and row["d"] * 100 > (
+                result["deltaWRpp"] or 0
+            ):
                 result = summary(
                     options[ref],
                     row["option"],
@@ -641,6 +661,20 @@ class ChoiceModel:
                     row["analogs"],
                     row["confidence"],
                 )
+            elif row["confidence"] == "Toss-up":
+                if best_toss_up is None or row["n"] > best_toss_up["n"]:
+                    best_toss_up = row
+        if result["confidence"] == "Descriptive" and best_toss_up is not None:
+            result = summary(
+                options[ref],
+                options[ref],
+                best_toss_up["d"],
+                best_toss_up["se"],
+                best_toss_up["n"],
+                best_toss_up["transfer"],
+                best_toss_up["analogs"],
+                "Toss-up",
+            )
         changes = [k for k, v in context.items() if v is not None]
         if changes:
             original = self.recommend(patch, champion, role, kind, slot)
@@ -778,7 +812,7 @@ class ChoiceModel:
             ):
                 # Never transfer an off-kit item onto a pure marksman or mage.
                 confidence = "Descriptive"
-            if confidence != "Descriptive" and transfer:
+            if confidence in ("Strong", "Lean", "Transferred") and transfer:
                 donors = group["donors"][i]
                 distances = [
                     (np.linalg.norm(c - np.array(info[k][0])), int(k))
@@ -1001,7 +1035,9 @@ def fit_choices(rows, kits, embeddings=None, *, changes=None, patch_decay=0.5, g
         patch, role, kind, slot = key
         return [r for q in pool.sources(patch) for r in groups.get((q, role, kind, slot), ())]
 
-    n_workers = min(6, os.cpu_count() or 1) if len(rows) > 50_000 else 1
+    env_workers = os.getenv("RIFT_ML_WORKERS", "").strip()
+    max_workers = max(1, int(env_workers)) if env_workers else min(6, os.cpu_count() or 1)
+    n_workers = max_workers if len(rows) > 50_000 else 1
     build_items = sorted(builds.items(), key=lambda kv: -len(kv[1]))
     group_keys = sorted(groups, key=lambda k: -len(groups[k]))
     group_items = ((k, groups[k], donors(k)) for k in group_keys)

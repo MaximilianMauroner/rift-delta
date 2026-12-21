@@ -66,7 +66,7 @@ def test_outcome_free(prepared):
 def world(prepared):
     directory, _, _, data = prepared
     train, test = split(read_games(LAKE, data), 0.9)
-    runtime = fit(train, data, epochs=1, trees=500)
+    runtime = fit(train, data, epochs=5, trees=500)
     restored = runtime.export(directory / "c2_world", test[0].x, {})
     verify_manifest(directory / "c2_world", "c2_world")
     return runtime, restored, test, data
@@ -382,3 +382,98 @@ def test_structure_sidecar_matches_events(tmp_path):
     for mid in a:
         np.testing.assert_array_equal(a[mid][0], b[mid][0])
         np.testing.assert_array_equal(a[mid][1], b[mid][1])
+
+
+def test_columnar_mmap_matches_in_memory_and_cleans_up(tmp_path, prepared):
+    from rift_ml.world_model.games_io import read_games_columnar
+
+    _, _, _, data = prepared
+    in_mem = read_games_columnar(LAKE, data)
+    mapped = read_games_columnar(LAKE, data, mmap_dir=tmp_path)
+    assert list(tmp_path.iterdir()) == []
+    assert len(mapped) == len(in_mem)
+    for a, b in zip(in_mem, mapped, strict=True):
+        assert a.match == b.match
+        assert a.frame_idx == b.frame_idx
+        assert isinstance(b.x, np.memmap)
+        np.testing.assert_array_equal(a.x, b.x)
+    rt = fit(mapped, data, d=16, layers=4, epochs=1, batch_size=8, trees=10, seed=42)
+    assert np.isfinite(rt.probability(mapped[-1].x)).all()
+
+
+def test_packed_games_and_fast_augment_parity(prepared):
+    from rift_ml.world_model.features import (
+        FORM_COLUMNS_X,
+        STRUCTURE_COLUMNS_X,
+        derive,
+        drop_sources,
+        mask_history,
+    )
+    from rift_ml.world_model.model import World
+    from rift_ml.world_model.train import (
+        _PackedGames,
+        _augment_tree_rows_inplace,
+        _validation_packed,
+        aux_targets,
+        validation,
+    )
+
+    _, _, _, data = prepared
+    sample = read_games(LAKE, data)[:12]
+    packed = _PackedGames(sample, device="cpu", include_targets=True)
+    order = np.argsort([len(g.x) for g in sample], kind="stable")
+    x_b, y_b, aux_b, vm, lens = packed.gather_batch(np.arange(len(sample)), "cpu")
+    for pos, gi in enumerate(order):
+        g = sample[int(gi)]
+        n = int(lens[pos])
+        assert n == len(g.x)
+        assert bool(vm[pos, :n].all()) and not bool(vm[pos, n:].any())
+        np.testing.assert_array_equal(x_b[pos, :n].numpy(), g.x)
+        np.testing.assert_allclose(aux_b[pos, :n].numpy(), aux_targets(g.x), equal_nan=True)
+        assert float(y_b[pos, 0]) == g.y
+
+    # Fast drop_sources must match full derive() bit-for-bit on derived game tensors.
+    for g in sample[:4]:
+        for s_drop in (False, True):
+            for f_drop in (False, True):
+                fast = drop_sources(g.x, s_drop, f_drop)
+                ref = g.x.copy()
+                if s_drop:
+                    ref[..., STRUCTURE_COLUMNS_X] = 0
+                if f_drop:
+                    ref[..., FORM_COLUMNS_X] = 0
+                if s_drop or f_drop:
+                    ref = derive(ref, out=ref)
+                np.testing.assert_array_equal(fast, ref)
+
+        # In-place tree augmentation must match drop_sources(mask_history(...)).
+        for known in (
+            np.zeros(10),
+            np.array([1, 1, 1, 1, 1, 0, 0, 0, 0, 0]),
+            np.array([1, 0, 1, 0, 1, 1, 1, 1, 1, 1]),
+            np.ones(10),
+        ):
+            for s_drop, f_drop in ((False, False), (True, True)):
+                a = g.x.copy()
+                _augment_tree_rows_inplace(a, known, s_drop, f_drop)
+                ref = drop_sources(mask_history(g.x, known), s_drop, f_drop)
+                np.testing.assert_array_equal(a, ref)
+
+    # Packed validation matches eager validation, and forward_packed matches forward exactly.
+    model = World(data, sample[0].x.shape[-1], d=16, layers=4).eval()
+    assert abs(_validation_packed(model, packed, "cpu") - validation(model, sample, "cpu")) < 1e-6
+    with torch.no_grad():
+        p_inputs, _, _, _, _ = packed.gather_packed(np.arange(len(sample)), "cpu")
+        out_dense = model(x_b)
+        out_packed = model.forward_packed(*p_inputs)
+        np.testing.assert_allclose(out_packed.numpy(), out_dense.numpy(), rtol=0, atol=1e-5)
+        # Augmented gather_packed matches augmented gather_batch with the same generator seed.
+        g1 = torch.Generator(device="cpu").manual_seed(123)
+        g2 = torch.Generator(device="cpu").manual_seed(123)
+        x_aug, y_aug, aux_aug, _, _ = packed.gather_batch(np.arange(len(sample)), "cpu", gen=g1)
+        p_aug, y_paug, aux_paug, _, _ = packed.gather_packed(np.arange(len(sample)), "cpu", gen=g2)
+        np.testing.assert_array_equal(y_aug.numpy(), y_paug.numpy())
+        np.testing.assert_allclose(aux_aug.numpy(), aux_paug.numpy(), equal_nan=True)
+        np.testing.assert_allclose(
+            model.forward_packed(*p_aug).numpy(), model(x_aug).numpy(), rtol=0, atol=1e-5
+        )

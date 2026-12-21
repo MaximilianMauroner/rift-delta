@@ -3,9 +3,11 @@ import { describe, it } from 'node:test'
 import {
   posteriorLeagues,
   posteriorStandings,
+  projectWalkForwardPredictions,
   type ProPublication,
 } from '../src/domains/rankings/internal/projections/proPosterior'
-import type { LeagueStrength, LeagueStrengthHistoryPoint, TeamHistoryPoint, TeamStanding } from '../src/domains/rankings/types'
+import { summarizePredictions } from '../src/domains/rankings/internal/projections/predictionModel'
+import type { LeagueStrength, LeagueStrengthHistoryPoint, MatchRecord, PregamePrediction, TeamHistoryPoint, TeamStanding } from '../src/domains/rankings/types'
 
 function makePoint(date: string, rating: number, rank: number): TeamHistoryPoint {
   return {
@@ -141,5 +143,101 @@ describe('proPosterior history and checkpoints', () => {
     assert.equal(res.leagues[0].score, 1615)
     assert.deepEqual(res.leagueHistory.map((p) => p.score), [1580, 1615])
     assert.equal(res.leagueHistory[1].delta, 35)
+  })
+
+  it('projects P1 pregame probabilities onto walk-forward predictions and summary model metadata', () => {
+    const matches = [
+      { id: 'm1', sourceGameId: 'G1', teamA: 'Gen.G', teamB: 'T1', winner: 'Gen.G' },
+      { id: 'm2', sourceGameId: 'G2', teamA: 'T1', teamB: 'Gen.G', winner: 'Gen.G' },
+    ] as unknown as MatchRecord[]
+    const basePredictions = [
+      {
+        id: 'm1', seriesId: 's1', date: '2026-03-01', event: 'LCK', bestOf: 3,
+        teamA: 'Gen.G', teamB: 'T1', actualWinner: 'Gen.G', predictedWinner: 'T1',
+        teamAGameWinProbability: 0.45, teamBGameWinProbability: 0.55,
+        teamASeriesWinProbability: 0.45, teamBSeriesWinProbability: 0.55,
+        teamAExpectedSeriesPoints: 0.45, teamBExpectedSeriesPoints: 0.55,
+        teamAGameWinProbabilityTeamOnly: 0.45, teamBGameWinProbabilityTeamOnly: 0.55,
+        teamASeriesWinProbabilityTeamOnly: 0.45, teamBSeriesWinProbabilityTeamOnly: 0.55,
+        teamAGameWinProbabilityExecutionBaseline: 0.45, teamBGameWinProbabilityExecutionBaseline: 0.55,
+        teamASeriesWinProbabilityExecutionBaseline: 0.45, teamBSeriesWinProbabilityExecutionBaseline: 0.55,
+        uncertaintyPenalty: 0, teamARating: 1600, teamBRating: 1600,
+        teamAUncertainty: 50, teamBUncertainty: 50,
+        teamAPregameWins: 1, teamAPregameLosses: 0, teamBPregameWins: 1, teamBPregameLosses: 0,
+        teamAPlayerRatingAdjustment: 0, teamBPlayerRatingAdjustment: 0,
+        teamASideAdjustment: 0, teamBSideAdjustment: 0,
+        teamAPlayerRatingCoverage: 1, teamBPlayerRatingCoverage: 1,
+        teamALineupEvidenceBasis: 'observed-game-roster', teamBLineupEvidenceBasis: 'observed-game-roster',
+        teamALineupFreshnessWeight: 1, teamBLineupFreshnessWeight: 1,
+        teamAGameWinProbabilityPlayerAdjusted: 0.45, teamBGameWinProbabilityPlayerAdjusted: 0.55,
+        teamASeriesWinProbabilityPlayerAdjusted: 0.45, teamBSeriesWinProbabilityPlayerAdjusted: 0.55,
+        playerRatingPredictionWeight: 0,
+        teamAExecutionResidualAdjustment: 0, teamBExecutionResidualAdjustment: 0,
+        teamAGameWinProbabilityExecutionAdjusted: 0.45, teamBGameWinProbabilityExecutionAdjusted: 0.55,
+        teamASeriesWinProbabilityExecutionAdjusted: 0.45, teamBSeriesWinProbabilityExecutionAdjusted: 0.55,
+        executionResidualPredictionWeight: 0,
+        variants: {
+          published: {
+            teamAGameWinProbability: 0.45, teamBGameWinProbability: 0.55,
+            teamASeriesWinProbability: 0.45, teamBSeriesWinProbability: 0.55,
+          },
+        }, segments: ['bo3-bo5'], trainingMatchCount: 10,
+        modelVersion: 'transparent-power-index-v0.2.0', modelConfigHash: 'legacy',
+      },
+      {
+        id: 'm2', seriesId: 's1', date: '2026-03-01', event: 'LCK', bestOf: 3,
+        teamA: 'T1', teamB: 'Gen.G', actualWinner: 'Gen.G', predictedWinner: 'T1',
+        teamAGameWinProbability: 0.52, teamBGameWinProbability: 0.48,
+        teamASeriesWinProbability: 0.52, teamBSeriesWinProbability: 0.48,
+        teamAExpectedSeriesPoints: 0.52, teamBExpectedSeriesPoints: 0.48,
+        teamAGameWinProbabilityTeamOnly: 0.52, teamBGameWinProbabilityTeamOnly: 0.48,
+        teamASeriesWinProbabilityTeamOnly: 0.52, teamBSeriesWinProbabilityTeamOnly: 0.48,
+        teamAGameWinProbabilityExecutionBaseline: 0.52, teamBGameWinProbabilityExecutionBaseline: 0.48,
+        teamASeriesWinProbabilityExecutionBaseline: 0.52, teamBSeriesWinProbabilityExecutionBaseline: 0.48,
+        uncertaintyPenalty: 0, teamARating: 1600, teamBRating: 1600,
+        teamAUncertainty: 50, teamBUncertainty: 50,
+        teamAPregameWins: 1, teamAPregameLosses: 0, teamBPregameWins: 1, teamBPregameLosses: 0,
+        teamAPlayerRatingAdjustment: 0, teamBPlayerRatingAdjustment: 0,
+        teamASideAdjustment: 0, teamBSideAdjustment: 0,
+        teamAPlayerRatingCoverage: 1, teamBPlayerRatingCoverage: 1,
+        teamALineupEvidenceBasis: 'observed-game-roster', teamBLineupEvidenceBasis: 'observed-game-roster',
+        teamALineupFreshnessWeight: 1, teamBLineupFreshnessWeight: 1,
+        teamAGameWinProbabilityPlayerAdjusted: 0.52, teamBGameWinProbabilityPlayerAdjusted: 0.48,
+        teamASeriesWinProbabilityPlayerAdjusted: 0.52, teamBSeriesWinProbabilityPlayerAdjusted: 0.48,
+        playerRatingPredictionWeight: 0,
+        teamAExecutionResidualAdjustment: 0, teamBExecutionResidualAdjustment: 0,
+        teamAGameWinProbabilityExecutionAdjusted: 0.52, teamBGameWinProbabilityExecutionAdjusted: 0.48,
+        teamASeriesWinProbabilityExecutionAdjusted: 0.52, teamBSeriesWinProbabilityExecutionAdjusted: 0.48,
+        executionResidualPredictionWeight: 0,
+        variants: {
+          published: {
+            teamAGameWinProbability: 0.45, teamBGameWinProbability: 0.55,
+            teamASeriesWinProbability: 0.45, teamBSeriesWinProbability: 0.55,
+          },
+        }, segments: ['bo3-bo5'], trainingMatchCount: 10,
+        modelVersion: 'transparent-power-index-v0.2.0', modelConfigHash: 'legacy',
+      },
+    ] as unknown as PregamePrediction[]
+    const pro: ProPublication = {
+      ...samplePro,
+      gamePredictions: {
+        G1: ['Gen.G', 0.72], // teamA is blue
+        G2: ['Gen.G', 0.68], // teamB is blue -> teamA (T1) gets 0.32
+      },
+    }
+    const projected = projectWalkForwardPredictions(basePredictions, matches, pro)
+    assert.equal(projected[0].teamAGameWinProbability, 0.72)
+    assert.equal(projected[0].variants.published.teamAGameWinProbability, 0.72)
+    assert.equal(projected[0].variants.published.teamBGameWinProbability, 0.28)
+    assert.equal(projected[0].predictedWinner, 'Gen.G')
+    assert.equal(projected[1].teamAGameWinProbability, 0.32)
+    assert.equal(projected[1].teamBGameWinProbability, 0.68)
+    assert.equal(projected[1].predictedWinner, 'Gen.G')
+    assert.equal(projected[0].modelVersion, 'p1-state-space-v1')
+
+    const metrics = summarizePredictions(projected, { version: pro.modelVersion, configHash: pro.modelConfigHash })
+    assert.equal(metrics.modelVersion, 'p1-state-space-v1')
+    assert.equal(metrics.modelConfigHash, 'abc123')
+    assert.equal(metrics.accuracy, 1)
   })
 })

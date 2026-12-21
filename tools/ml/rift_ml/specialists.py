@@ -40,7 +40,7 @@ def choices(lake, ddragon, root, oof):
     )
     effect = estimate(*args)
     placebo = random_item_placebo(*args)
-    counts = Counter(dict.fromkeys(("Strong", "Lean", "Transferred", "Descriptive"), 0))
+    counts = Counter(dict.fromkeys(("Strong", "Lean", "Transferred", "Toss-up", "Descriptive"), 0))
     for patch, role, champion in sorted({(r.patch, r.role, r.champion) for r in items}):
         decision = model.recommend(patch, champion, role, "legendary", 1)
         counts[decision["confidence"]] += 1

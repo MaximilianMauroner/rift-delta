@@ -12,6 +12,65 @@ from .estimator import logistic
 from .extract import composition
 
 
+def _champion_archetype(profile) -> np.ndarray:
+    """Six orthogonal, domain-grounded archetype axes for cross-champion pooling."""
+    f = profile.features
+    return np.array(
+        [
+            f.get("physical_damage_share", 0.0)
+            + 0.5 * f.get("primary_marksman", 0.0)
+            + 0.5 * f.get("as_crit_scaling_score", 0.0)
+            - f.get("magic_damage_share", 0.0),
+            f.get("magic_damage_share", 0.0)
+            + 0.5 * f.get("primary_mage", 0.0)
+            + 0.5 * f.get("ap_scaling_score", 0.0)
+            - f.get("physical_damage_share", 0.0),
+            f.get("primary_tank", 0.0)
+            + 0.5 * f.get("tag_tank", 0.0)
+            + 0.5 * f.get("armor_mr_scaling_score", 0.0)
+            + 0.5 * f.get("hp_scaling_score", 0.0),
+            f.get("primary_fighter", 0.0)
+            + f.get("primary_assassin", 0.0)
+            + 0.5 * f.get("is_melee", 0.0)
+            - 0.5 * f.get("is_ranged", 0.0),
+            f.get("primary_support", 0.0)
+            + 0.5 * f.get("ally_heal_score", 0.0)
+            + 0.5 * f.get("ally_shield_score", 0.0)
+            + 0.5 * f.get("ally_buff_score", 0.0),
+            f.get("is_ranged", 0.0)
+            - f.get("is_melee", 0.0)
+            + 0.5 * f.get("has_cc", 0.0)
+            + 0.5 * f.get("has_mobility", 0.0),
+        ],
+        dtype=float,
+    )
+
+
+def _item_profile(profile) -> np.ndarray:
+    """Six orthogonal stat-budget axes aligned with champion archetypes and enemy damage profiles."""
+    f = profile.features
+    armor = float(f.get("armor", 0.0))
+    mr = float(f.get("mr", 0.0))
+    return np.array(
+        [
+            f.get("share_ad", 0.0)
+            + f.get("share_crit", 0.0)
+            + f.get("share_as", 0.0)
+            + f.get("share_leth_armpen", 0.0),
+            f.get("share_ap", 0.0)
+            + f.get("share_mpen", 0.0)
+            + 0.5 * f.get("share_mana_mregen", 0.0),
+            armor / 50.0 + (0.5 * f.get("share_resist", 0.0) if armor >= mr and armor > 0 else 0.0),
+            mr / 50.0 + f.get("tenacity_pct", 0.0) / 30.0,
+            f.get("share_hp", 0.0) + f.get("share_vamp", 0.0) + 0.5 * f.get("share_ah", 0.0),
+            f.get("share_hsp", 0.0)
+            + f.get("share_ms", 0.0)
+            + 0.5 * f.get("share_mana_mregen", 0.0),
+        ],
+        dtype=float,
+    )
+
+
 class Entities:
     def __init__(self, kits, embeddings=None):
         self.kits = kits
@@ -25,21 +84,21 @@ class Entities:
                         )
         self.vectors = {}
         for patch, kit in kits.items():
-            for kind, ids, vector in (
-                ("champion", kit.champions, kit.champion_vector_std),
-                ("item", kit.items, kit.item_vector_std),
+            for kind, catalog, extractor in (
+                ("champion", kit.champions, _champion_archetype),
+                ("item", kit.items, _item_profile),
             ):
-                matrix = np.stack([vector(i) for i in ids])
+                ids = list(catalog)
+                raw = np.stack([extractor(catalog[i]) for i in ids])
+                sd = raw.std(axis=0)
+                reduced = (raw - raw.mean(axis=0)) / np.where(sd > 1e-8, sd, 1.0)
                 if embeddings:
                     table = frozen.get((patch, kind))
                     if table is not None:
                         empty = np.zeros_like(next(iter(table.values())))
-                        matrix = np.column_stack(
-                            (matrix, [table.get(i, empty) for i in ids])
-                        )
-                # A fixed projection keeps coordinates aligned across patches.
-                projection = np.random.default_rng(42).normal(size=(matrix.shape[1], 6))
-                reduced = matrix @ projection / np.sqrt(matrix.shape[1])
+                        emb = np.stack([table.get(i, empty) for i in ids])
+                        projection = np.random.default_rng(42).normal(size=(emb.shape[1], 6))
+                        reduced = reduced + 0.25 * (emb @ projection / np.sqrt(max(1, emb.shape[1])))
                 self.vectors[patch, kind] = dict(zip(ids, reduced))
 
     def champion(self, patch, champion):

@@ -39,15 +39,29 @@ def read(path):
     )
 
 
-def eligible(mid, info):
+DEFAULT_MAX_CREATION_MS = 1797070329045
+
+
+def _max_creation_ms(max_creation_ms=None):
+    if max_creation_ms is not None:
+        return max_creation_ms
+    raw = os.getenv("RIFT_ML_MAX_CREATION_MS", "").strip()
+    return int(raw) if raw else DEFAULT_MAX_CREATION_MS
+
+
+def eligible(mid, info, max_creation_ms=None):
     start = info["gameCreation"]
-    # Preserve the frozen Coach evaluation cohort from tools/serve/lake.py.
-    if start > 1797070329045:
+    cutoff = _max_creation_ms(max_creation_ms)
+    # Preserve the frozen Coach evaluation cohort by default; 0 lifts the upper date cutoff
+    # while keeping the EUW1 16.24 pre-registration embargo strictly enforced.
+    if cutoff > 0 and start > cutoff:
         return False
     if mid.startswith("EUW1_"):
         if info["gameVersion"].startswith("16.24."):
             return False
-    elif any(1797033600000 <= t < 1797120000000 for t in (start, info.get("gameStartTimestamp") or 0)):
+    elif cutoff > 0 and any(
+        1797033600000 <= t < 1797120000000 for t in (start, info.get("gameStartTimestamp") or 0)
+    ):
         return False
     ps = info["participants"]
     return (

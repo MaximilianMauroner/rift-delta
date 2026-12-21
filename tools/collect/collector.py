@@ -133,6 +133,13 @@ class Config:
     lobby_rank_max_lag_ms: int = 26 * 3600 * 1000
     # Set when several platforms run at once: routing-host pacing and the key-expiry alert go through it.
     shared_dir: pathlib.Path | None = None
+    # Low-priority causal pre-match backfill for players observed in archived forward matches.
+    history_backfill_per_player: int = 0
+    history_backfill_players_per_match: int = 0
+    history_backfill_window_ms: int = 14 * 24 * HOUR_MS
+    history_backfill_queue_target: int = 40
+    history_backfill_max_pending_players: int = 400
+    history_backfill_recheck_ms: int = 7 * 24 * HOUR_MS
 
     @property
     def platform_host(self) -> str:
@@ -187,6 +194,12 @@ def load_config(args: argparse.Namespace) -> Config:
         lobby_ranks=os.environ.get("COLLECT_LOBBY_RANKS", "1") != "0",
         lobby_rank_max_lag_ms=int(env_float("COLLECT_LOBBY_RANK_MAX_LAG_HOURS", 26) * HOUR_MS),
         shared_dir=pathlib.Path(shared_dir) if shared_dir else None,
+        history_backfill_per_player=max(0, env_int("COLLECT_HISTORY_BACKFILL_PER_PLAYER", 0)),
+        history_backfill_players_per_match=max(0, env_int("COLLECT_HISTORY_BACKFILL_PLAYERS_PER_MATCH", 0)),
+        history_backfill_window_ms=int(env_float("COLLECT_HISTORY_BACKFILL_WINDOW_DAYS", 14) * 24 * HOUR_MS),
+        history_backfill_queue_target=max(0, env_int("COLLECT_HISTORY_BACKFILL_QUEUE_TARGET", 40)),
+        history_backfill_max_pending_players=max(1, env_int("COLLECT_HISTORY_BACKFILL_MAX_PLAYERS", 400)),
+        history_backfill_recheck_ms=int(env_float("COLLECT_HISTORY_BACKFILL_RECHECK_DAYS", 7) * 24 * HOUR_MS),
     )
 
 
@@ -516,8 +529,9 @@ class Archive:
 def empty_stratum_stats() -> dict[str, Any]:
     return {
         "seedsEnrolled": 0, "seedsPolled": 0, "forwardDiscoveries": 0, "retroDiscoveries": 0,
+        "historyBackfillDiscoveries": 0,
         "pagesFetched": 0, "pageBound": {"lo": 0, "hi": None},
-        "archived": {sampling.FORWARD: 0, sampling.RETROSPECTIVE: 0},
+        "archived": {sampling.FORWARD: 0, sampling.RETROSPECTIVE: 0, sampling.HISTORY_BACKFILL: 0},
     }
 
 
@@ -550,6 +564,8 @@ def new_state(config: Config) -> dict[str, Any]:
         "strata": {s.key: empty_stratum_stats() for s in STRATA},
         "seeds": [],
         "pending": [],
+        "historyBackfillPlayers": [],
+        "historyBackfilledPuuids": {},
     }
 
 
@@ -561,7 +577,11 @@ def load_state(archive: Archive, config: Config) -> dict[str, Any]:
             raise SystemExit(f"{archive.state_path} belongs to platform {stored.get('platform')}, not {config.platform}")
         state.update(stored)
         for key in STRATA_BY_KEY:
-            state["strata"].setdefault(key, empty_stratum_stats())
+            stats = state["strata"].setdefault(key, empty_stratum_stats())
+            stats.setdefault("historyBackfillDiscoveries", 0)
+            stats.setdefault("archived", {}).setdefault(sampling.HISTORY_BACKFILL, 0)
+    state.setdefault("historyBackfillPlayers", [])
+    state.setdefault("historyBackfilledPuuids", {})
     state["offloadTarget"] = config.offload_target
     return state
 
@@ -618,7 +638,11 @@ def merge_discoveries(
 
 def item_regime(item: dict[str, Any]) -> str:
     regimes = {a["regime"] for a in item["attributions"]}
-    return sampling.FORWARD if sampling.FORWARD in regimes else sampling.RETROSPECTIVE
+    if sampling.FORWARD in regimes:
+        return sampling.FORWARD
+    if sampling.HISTORY_BACKFILL in regimes:
+        return sampling.HISTORY_BACKFILL
+    return sampling.RETROSPECTIVE
 
 
 def next_pending_index(pending: list[dict[str, Any]], strata: dict[str, Any], regime: str) -> int | None:
@@ -629,16 +653,16 @@ def next_pending_index(pending: list[dict[str, Any]], strata: dict[str, Any], re
         if item_regime(item) != regime:
             continue
         stratum = next(a["stratum"] for a in item["attributions"] if a["regime"] == regime)
-        key = (int(strata[stratum]["archived"][regime]), index)
+        key = (int(strata[stratum]["archived"].get(regime, 0)), index)
         if best is None or key < best:
             best, best_index = key, index
     return best_index
 
 
 def resolve_attributions(item: dict[str, Any], game_creation: int) -> list[dict[str, Any]]:
-    """Attributions whose window contains the game, forward first."""
+    """Attributions whose window contains the game, forward first, then history backfill."""
     valid = [a for a in item["attributions"] if Window.from_json(a["window"]).contains(game_creation)]
-    return sorted(valid, key=lambda a: a["regime"] != sampling.FORWARD)
+    return sorted(valid, key=lambda a: (a["regime"] != sampling.FORWARD, a["regime"] != sampling.HISTORY_BACKFILL))
 
 
 # ---------------------------------------------------------------- collector
@@ -830,9 +854,78 @@ class Collector:
                 "platform": self.config.platform, "allocation": sampling.ALLOCATION,
                 "discoveredAt": utc_iso(), **attribution_for(seed, window),
             })
-        field = "forwardDiscoveries" if window.regime == sampling.FORWARD else "retroDiscoveries"
+        field = (
+            "forwardDiscoveries"
+            if window.regime == sampling.FORWARD
+            else "historyBackfillDiscoveries"
+            if window.regime == sampling.HISTORY_BACKFILL
+            else "retroDiscoveries"
+        )
         bump(self.strata_stats()[seed["stratum"]], field, len(new_ids))
         return len(new_ids)
+
+    def enqueue_history_backfill(self, match: dict[str, Any], primary: dict[str, Any], game_creation: int) -> int:
+        """Schedule low-priority prior-match lookups for lobby participants of a forward match."""
+        if (
+            self.config.history_backfill_per_player <= 0
+            or self.config.history_backfill_players_per_match <= 0
+            or self.config.history_backfill_window_ms <= 0
+            or primary["regime"] != sampling.FORWARD
+        ):
+            return 0
+        queue: list[dict[str, Any]] = self.state.setdefault("historyBackfillPlayers", [])
+        seen: dict[str, int] = self.state.setdefault("historyBackfilledPuuids", {})
+        now_ms = int(time.time() * 1000)
+        cutoff_ms = now_ms - self.config.history_backfill_recheck_ms
+        if len(seen) > 25_000:
+            stale = [pid for pid, ts in seen.items() if ts < cutoff_ms]
+            for pid in stale:
+                seen.pop(pid, None)
+            if len(seen) > 50_000:
+                for pid, _ in sorted(seen.items(), key=lambda kv: kv[1])[: len(seen) - 40_000]:
+                    seen.pop(pid, None)
+        queued_puuids = {entry["puuid"] for entry in queue}
+        participants = (match.get("info") or {}).get("participants") or []
+        added = 0
+        for part in participants:
+            if added >= self.config.history_backfill_players_per_match:
+                break
+            if len(queue) >= self.config.history_backfill_max_pending_players:
+                break
+            puuid = part.get("puuid") if isinstance(part, dict) else None
+            if not isinstance(puuid, str) or not puuid:
+                continue
+            if puuid in queued_puuids or seen.get(puuid, 0) >= cutoff_ms:
+                continue
+            queue.append({
+                "puuid": puuid,
+                "anchorMs": game_creation,
+                "stratum": primary["stratum"],
+                "tier": primary["tier"],
+                "division": primary["division"],
+                "rankPoll": primary["rankPoll"],
+                "snapshotReceivedAt": primary["snapshotReceivedAt"],
+                "pageSelection": primary["pageSelection"],
+            })
+            queued_puuids.add(puuid)
+            added += 1
+        return added
+
+    def poll_history_backfill(self) -> bool:
+        queue: list[dict[str, Any]] = self.state.setdefault("historyBackfillPlayers", [])
+        if not queue:
+            return False
+        entry = queue.pop(0)
+        seen: dict[str, int] = self.state.setdefault("historyBackfilledPuuids", {})
+        seen[entry["puuid"]] = int(time.time() * 1000)
+        window = sampling.history_backfill_window(int(entry["anchorMs"]), self.config.history_backfill_window_ms)
+        try:
+            self.poll_seed(entry, window, self.config.history_backfill_per_player)
+        except RiotHTTPError as err:
+            if err.status != 403:
+                raise
+            raise
+        return True
 
     def due_seed_index(self, now_ms: int) -> int | None:
         if not self.seed_due or self.seed_due[0][0] > now_ms:
@@ -901,6 +994,7 @@ class Collector:
         self.since_offload += 1
         self.state["matchesArchived"] = len(self.known)
         bump(self.strata_stats()[primary["stratum"]]["archived"], primary["regime"])
+        self.enqueue_history_backfill(match[0], primary, game_creation)
         if self.config.offload_target and self.since_offload >= self.config.offload_every_matches:
             self.offload()
 
@@ -924,6 +1018,18 @@ class Collector:
         if len(self.state["seeds"]) < self.config.max_active_seeds and retro_queued < max(1, self.config.retro_queue_target):
             if self.enroll():
                 return True
+        backfill_queued = sum(1 for item in self.state["pending"] if item_regime(item) == sampling.HISTORY_BACKFILL)
+        if (
+            self.state.get("historyBackfillPlayers")
+            and backfill_queued < self.config.history_backfill_queue_target
+            and self.config.history_backfill_per_player > 0
+        ):
+            if self.poll_history_backfill():
+                return True
+        backfill = next_pending_index(self.state["pending"], self.strata_stats(), sampling.HISTORY_BACKFILL)
+        if backfill is not None:
+            self.fetch_pending(backfill)
+            return True
         retro = next_pending_index(self.state["pending"], self.strata_stats(), sampling.RETROSPECTIVE)
         if retro is not None:
             self.fetch_pending(retro)
@@ -1174,6 +1280,7 @@ def summarize(archive: Archive, state: dict[str, Any]) -> dict[str, Any]:
         },
         "activeSeedsByTier": dict(seeds),
         "pendingMatches": len(state["pending"]),
+        "historyBackfillPlayersQueued": len(state.get("historyBackfillPlayers") or ()),
         "rankPollsArchived": state["rankPollsArchived"],
         "requestsByHost": state["requestsByHost"],
         "rateLimitedByHost": state["rateLimitedByHost"],

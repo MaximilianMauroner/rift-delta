@@ -80,11 +80,13 @@ def materialize_games(lake, data, out, threads=None, prior=None, binary=None):
     return out
 
 
-def load_games(directory, mmap=True):
+def load_games(directory, mmap=True, writable=False):
     """`Game` objects over a materialized directory.
 
-    With `mmap=True` each `Game.x` is a copy-on-write `np.memmap` view, so in-place edits
-    such as `assign_roles` never touch the file. Otherwise the tensor is read into RAM.
+    With `mmap=True` and `writable=False`, each `Game.x` is a copy-on-write `np.memmap` view
+    so in-place edits such as `assign_roles` never touch the file. With `writable=True`
+    (used for unlinked temporary encodings), pages stay file-backed (`mode='r+'`) and
+    reclaimable under memory pressure.
     """
     directory = Path(directory)
     header = json.loads((directory / "games_x.json").read_text())
@@ -96,7 +98,7 @@ def load_games(directory, mmap=True):
     shape = (header["n_rows"], header["players"], n_fields)
     path = directory / "games_x.f32"
     if mmap and header["n_rows"]:
-        x = np.memmap(path, dtype="<f4", mode="c", shape=shape)
+        x = np.memmap(path, dtype="<f4", mode="r+" if writable else "c", shape=shape)
     else:
         x = np.fromfile(path, dtype="<f4").reshape(shape)
     index = pq.read_table(directory / "games_index.parquet")
@@ -115,7 +117,7 @@ def read_games_native(lake, data, binary=None, threads=None):
     directory = Path(tempfile.mkdtemp(prefix="rift-ml-encode-", dir=parent))
     try:
         materialize_games(lake, data, directory, threads=threads, binary=binary)
-        return load_games(directory, mmap=True)
+        return load_games(directory, mmap=True, writable=True)
     finally:
         shutil.rmtree(directory, ignore_errors=True)
 
@@ -340,8 +342,13 @@ def _history_arrays(lake, match_index, creation, forms):
 _KEY_COLUMNS = ("match_id", "frame_idx", "is_terminal_partial")
 
 
-def read_games_columnar(lake, data):
-    """Columnar NumPy `read_games` (no per-frame Python rows) with structure and form."""
+def read_games_columnar(lake, data, mmap_dir=None):
+    """Columnar NumPy `read_games` (no per-frame Python rows) with structure and form.
+
+    When `mmap_dir` or `RIFT_ML_MMAP_DIR` is set, encoded tensors are streamed into an
+    unlinked read-write `np.memmap` file so large lakes stay file-backed and reclaimable
+    under memory pressure instead of pinning tens of gigabytes of anonymous RAM.
+    """
     lake = Path(lake)
     matches = pq.read_table(lake / "matches.parquet", columns=list(MATCH_KEYS)).to_pylist()
     timeline_ids = set(
@@ -371,10 +378,21 @@ def read_games_columnar(lake, data):
     h_end = np.searchsorted(h_sorted, np.arange(len(ids)), "right")
     popped = np.zeros(len(ids), bool)
 
+    mmap_dir = mmap_dir or os.getenv("RIFT_ML_MMAP_DIR")
+    mmap_path = None
+    mmap_file = None
+    mmap_meta = []
+    mmap_rows = 0
+    if mmap_dir:
+        Path(mmap_dir).mkdir(parents=True, exist_ok=True)
+        fd, mmap_path = tempfile.mkstemp(prefix="games_x_", suffix=".f32", dir=str(mmap_dir))
+        mmap_file = os.fdopen(fd, "wb")
+
     games = []
     skipped = {}
 
     def finish(m, blocks, fidx):
+        nonlocal mmap_rows
         match = match_rows[m]
         p = patch_of[m]
         if p < 0:
@@ -411,7 +429,12 @@ def read_games_columnar(lake, data):
         F.derive(x, out=x)
         game = F.Game(match, fidx, x)
         F.assign_roles(game, {})
-        games.append(game)
+        if mmap_file is not None:
+            mmap_file.write(np.ascontiguousarray(game.x, dtype="<f4").tobytes())
+            mmap_meta.append((match, fidx, mmap_rows, len(game.x)))
+            mmap_rows += len(game.x)
+        else:
+            games.append(game)
 
     pf = pq.ParquetFile(lake / "frames.parquet")
     names = set(pf.schema_arrow.names)
@@ -422,44 +445,61 @@ def read_games_columnar(lake, data):
         *(k + "_last_ms" for k in F.RECENT if k + "_last_ms" in names),
     ]
     open_game = None  # (match index, [blocks], [frame_idx], last frame_idx)
-    for rg in range(pf.metadata.num_row_groups):
-        table = pf.read_row_group(rg, columns=columns)
-        if "is_terminal_partial" in names:
-            partial = pc.fill_null(_combine(table["is_terminal_partial"]), False)
-            table = table.filter(pc.invert(partial))
-        if not table.num_rows:
-            continue
-        mids = _combine(table["match_id"])
-        m = pc.index_in(mids, value_set=match_index)
-        if m.null_count:
-            missing = pc.filter(mids, m.is_null())[0].as_py()
-            # Earlier frames still form games before Python reaches the missing id.
-            raise KeyError(missing)
-        m = m.to_numpy().astype(np.int64)
-        fidx_col = _combine(table["frame_idx"])
-        if fidx_col.null_count:
-            raise TypeError("'<=' not supported between instances of 'NoneType' and 'int'")
-        fidx = fidx_col.to_numpy().astype(np.int64)
-        block, stamp = _frame_block(table, np.maximum(patch_of[m], 0) * n_items, data, legendary)
-        cuts = np.flatnonzero(m[1:] != m[:-1]) + 1
-        starts = np.concatenate(([0], cuts))
-        ends = np.concatenate((cuts, [len(m)]))
-        for s, e in zip(starts, ends):
-            run = fidx[s:e]
-            if (np.diff(run) <= 0).any():
-                raise ValueError("Unordered frames")
-            if open_game is not None and open_game[0] == m[s]:
-                if run[0] <= open_game[3]:
-                    raise ValueError("Unordered frames")
-                open_game[1].append((block[s:e], stamp[s:e]))
-                open_game[2].extend(run.tolist())
-                open_game[3] = run[-1]
+    try:
+        for rg in range(pf.metadata.num_row_groups):
+            table = pf.read_row_group(rg, columns=columns)
+            if "is_terminal_partial" in names:
+                partial = pc.fill_null(_combine(table["is_terminal_partial"]), False)
+                table = table.filter(pc.invert(partial))
+            if not table.num_rows:
                 continue
-            if open_game is not None:
-                finish(*open_game[:3])
-            open_game = [m[s], [(block[s:e], stamp[s:e])], run.tolist(), run[-1]]
-    if open_game is not None:
-        finish(*open_game[:3])
+            mids = _combine(table["match_id"])
+            m = pc.index_in(mids, value_set=match_index)
+            if m.null_count:
+                missing = pc.filter(mids, m.is_null())[0].as_py()
+                # Earlier frames still form games before Python reaches the missing id.
+                raise KeyError(missing)
+            m = m.to_numpy().astype(np.int64)
+            fidx_col = _combine(table["frame_idx"])
+            if fidx_col.null_count:
+                raise TypeError("'<=' not supported between instances of 'NoneType' and 'int'")
+            fidx = fidx_col.to_numpy().astype(np.int64)
+            block, stamp = _frame_block(table, np.maximum(patch_of[m], 0) * n_items, data, legendary)
+            cuts = np.flatnonzero(m[1:] != m[:-1]) + 1
+            starts = np.concatenate(([0], cuts))
+            ends = np.concatenate((cuts, [len(m)]))
+            for s, e in zip(starts, ends):
+                run = fidx[s:e]
+                if (np.diff(run) <= 0).any():
+                    raise ValueError("Unordered frames")
+                if open_game is not None and open_game[0] == m[s]:
+                    if run[0] <= open_game[3]:
+                        raise ValueError("Unordered frames")
+                    open_game[1].append((block[s:e], stamp[s:e]))
+                    open_game[2].extend(run.tolist())
+                    open_game[3] = run[-1]
+                    continue
+                if open_game is not None:
+                    finish(*open_game[:3])
+                open_game = [m[s], [(block[s:e], stamp[s:e])], run.tolist(), run[-1]]
+        if open_game is not None:
+            finish(*open_game[:3])
+        if mmap_file is not None:
+            mmap_file.close()
+            mmap_file = None
+            if mmap_rows:
+                mm = np.memmap(
+                    mmap_path,
+                    dtype="<f4",
+                    mode="r+",
+                    shape=(mmap_rows, 10, len(F.FIELDS)),
+                )
+                games = [F.Game(m, fidx, mm[o : o + n]) for m, fidx, o, n in mmap_meta]
+    finally:
+        if mmap_file is not None:
+            mmap_file.close()
+        if mmap_path is not None and os.path.exists(mmap_path):
+            os.unlink(mmap_path)
     if len({g.match["match_id"] for g in games}) != len(games):
         raise ValueError("Expected contiguous matches")
     return F.finish_games(games, skipped)
