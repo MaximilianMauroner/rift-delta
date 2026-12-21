@@ -16,6 +16,13 @@ from .extract import composition
 
 def _logistic_cuda(z_np, y_np, z0_np, penalty_np, w_np, *, need_hessian=True):
     """Damped Newton logistic solver on CUDA (FP32 matmuls + FP64 Cholesky)."""
+    from .gpu_solve import _GPU_LOCK
+
+    with _GPU_LOCK:
+        return _logistic_cuda_locked(z_np, y_np, z0_np, penalty_np, w_np, need_hessian=need_hessian)
+
+
+def _logistic_cuda_locked(z_np, y_np, z0_np, penalty_np, w_np, *, need_hessian=True):
     import torch
 
     dev = torch.device("cuda")
@@ -81,6 +88,15 @@ def _logistic_cuda(z_np, y_np, z0_np, penalty_np, w_np, *, need_hessian=True):
 
 
 def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian, nuisance_cache):
+    from .gpu_solve import _GPU_LOCK
+
+    with _GPU_LOCK:
+        return _fit_transfer_cuda_locked(
+            x, win, z0, cells, controls, weight, splits, need_hessian, nuisance_cache
+        )
+
+
+def _fit_transfer_cuda_locked(x, win, z0, cells, controls, weight, splits, need_hessian, nuisance_cache):
     import torch
 
     dev = torch.device("cuda")
@@ -246,7 +262,10 @@ def _item_profile(profile) -> np.ndarray:
 
 class Entities:
     def __init__(self, kits, embeddings=None):
+        import threading
+
         self.kits = kits
+        self._lock = threading.Lock()
         self._actions = {}
         self._compositions = {}
         frozen = {}
@@ -283,14 +302,16 @@ class Entities:
         # A training worker scores the same option many times over multiple
         # folds. Keep the table local to these exact kits and embeddings.
         key = patch, kind, tuple(action or ())
-        cached = self._actions.get(key)
+        with self._lock:
+            cached = self._actions.get(key)
         if cached is not None:
             return cached
         vector = self._vector(patch, kind, action)
         vector.flags.writeable = False
-        if len(self._actions) >= 16384:
-            self._actions.clear()
-        self._actions[key] = vector
+        with self._lock:
+            if len(self._actions) >= 16384:
+                self._actions.clear()
+            self._actions[key] = vector
         return vector
 
     def _vector(self, patch, kind, action):
@@ -302,9 +323,14 @@ class Entities:
 
     def _composition(self, patch, champion):
         key = patch, champion
-        if key not in self._compositions:
-            self._compositions[key] = composition(self.kits[patch], [champion])
-        return self._compositions[key]
+        with self._lock:
+            cached = self._compositions.get(key)
+        if cached is not None:
+            return cached
+        val = composition(self.kits[patch], [champion])
+        with self._lock:
+            self._compositions[key] = val
+        return val
 
     def context(self, row):
         ahead = self._composition(row.patch, row.ahead)

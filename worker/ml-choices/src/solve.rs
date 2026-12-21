@@ -1363,6 +1363,9 @@ pub(crate) fn solve_one(prob: &Problem) -> SolveResult {
     // Max standardized mean difference across x columns (row-major cache-friendly pass).
     let ww1_sum: f64 = ww1.iter().sum();
     let ww0_sum: f64 = ww0.iter().sum();
+    if ww1_sum <= 0.0 || ww0_sum <= 0.0 {
+        return SolveResult::default();
+    }
     let mut ma_v = vec![0.0f64; p];
     let mut mb_v = vec![0.0f64; p];
     for i in 0..n {
@@ -1443,7 +1446,8 @@ pub fn run_solve_direct(threads: usize) -> Result<()> {
             let n = read_u32(&mut reader)? as usize;
             let p = read_u32(&mut reader)? as usize;
             let weighted = read_u8(&mut reader)?;
-            let x = read_f64_vec(&mut reader, n * p)?;
+            let np = n.checked_mul(p).context("problem dimensions overflow")?;
+            let x = read_f64_vec(&mut reader, np)?;
             let t = read_f64_vec(&mut reader, n)?;
             let y = read_f64_vec(&mut reader, n)?;
             let z0 = read_f64_vec(&mut reader, n)?;
@@ -1534,11 +1538,18 @@ pub fn run_solve_placebo(threads: usize) -> Result<()> {
     let n = read_u32(&mut reader)? as usize;
     let p = read_u32(&mut reader)? as usize;
     let draws = read_u32(&mut reader)? as usize;
-    let x = read_f64_vec(&mut reader, n * p)?;
+    let np = n.checked_mul(p).context("placebo x dimensions overflow")?;
+    let dn = draws
+        .checked_mul(n)
+        .context("placebo perms dimensions overflow")?;
+    let x = read_f64_vec(&mut reader, np)?;
     let y = read_f64_vec(&mut reader, n)?;
     let offset = read_f64_vec(&mut reader, n)?;
     let folds = read_i32_vec(&mut reader, n)?;
-    let mut perms = vec![0u8; draws * n];
+    if folds.iter().any(|&f| f < 0) {
+        bail!("negative fold id in placebo input");
+    }
+    let mut perms = vec![0u8; dn];
     reader.read_exact(&mut perms)?;
 
     let max_fold = folds.iter().copied().max().unwrap_or(-1);

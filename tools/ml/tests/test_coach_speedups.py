@@ -390,3 +390,125 @@ def test_ml_encode_packed_matches_flat_on_mini_lake(tmp_path):
     np.testing.assert_array_equal(got_packed.aux_np, ref_packed.aux_np)
     for gi in range(len(flat_games)):
         np.testing.assert_array_equal(got_packed.reconstruct_game_x(gi), flat_games[gi].x)
+
+
+def test_draft_value_interaction_skew_parity_and_device_cache():
+    """Skew-symmetric Value.interaction must match naive einsum and clear cache on _apply."""
+    from rift_ml.draft.model import Value, _skew, _sym
+
+    torch.manual_seed(31)
+    kits = torch.randn(12, 8)
+    kits[0] = 0.0
+    model = Value(kits, (2, 6), rank=4).eval()
+    with torch.no_grad():
+        for p in model.parameters():
+            p.normal_(0.0, 0.2)
+    board = torch.tensor(
+        [
+            [1, 2, 0, 4, 5, 6, 7, 8, 0, 10],
+            [3, 0, 5, 2, 1, 9, 8, 0, 6, 4],
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ],
+        dtype=torch.long,
+    )
+    with torch.no_grad():
+        fast = model.interaction(board)
+        # Reference naive computation using original formulas
+        ally, counter, lane, prof, af, cf, lf, pt, pc_m = model._build_eval_tables()
+        r = torch.arange(5)
+        b, red = board[:, :5], board[:, 5:]
+        a_b, a_r = ally[b, r], ally[red, r]
+        c_b, c_r = counter[b, r], counter[red, r]
+        l_b, l_r = lane[b, r], lane[red, r]
+        p_b, p_r = prof[b].sum(1), prof[red].sum(1)
+        mask = torch.ones((5, 5), dtype=torch.bool)
+        mask.fill_diagonal_(False)
+        ally_b = torch.einsum("bik,kl,bjl->bij", a_b, af, a_b)[:, mask].sum(1) * 0.5
+        ally_r = torch.einsum("bik,kl,bjl->bij", a_r, af, a_r)[:, mask].sum(1) * 0.5
+        cross = (
+            torch.einsum("bik,kl,bjl->b", c_b, cf, c_r)
+            - torch.einsum("bik,kl,bjl->b", c_r, cf, c_b)
+        ) * 0.5
+        lane_term = (
+            torch.einsum("bik,kl,bil->b", l_b, lf, l_r)
+            - torch.einsum("bik,kl,bil->b", l_r, lf, l_b)
+        ) * 0.5
+        team_b = torch.einsum("bi,ij,bj->b", p_b, pt, p_b)
+        team_r = torch.einsum("bi,ij,bj->b", p_r, pt, p_r)
+        prof_cross = (
+            torch.einsum("bi,ij,bj->b", p_b, pc_m, p_r)
+            - torch.einsum("bi,ij,bj->b", p_r, pc_m, p_b)
+        ) * 0.5
+        ref = (ally_b - ally_r) + cross + lane_term + (team_b - team_r) + prof_cross
+    torch.testing.assert_close(fast, ref, rtol=1e-5, atol=1e-6)
+    assert model._eval_cache is not None
+    model.cpu()
+    assert model._eval_cache is None
+
+
+def test_ratings_performance_batch_matches_single_and_validates_role():
+    """Ratings.performance_batch must match Ratings.performance() and reject invalid roles."""
+    rng = np.random.default_rng(37)
+    rows = [
+        {
+            "champion": int(rng.integers(1, 20)),
+            "role": i % 5,
+            "patch": 1624,
+            "rank": float(rng.uniform(1000, 2500)),
+            "matchup": int(rng.integers(1, 20)),
+            "pregame_prob": float(rng.uniform(0.3, 0.7)),
+            "lane_gold_diff": float(rng.normal(0, 500)),
+            "gold_per_minute": float(rng.uniform(300, 500)),
+            "kill_participation": float(rng.uniform(0.2, 0.8)),
+            "wards_per_minute": float(rng.uniform(0.2, 1.5)),
+            "objective_participation": float(rng.integers(0, 6)),
+        }
+        for i in range(120)
+    ]
+    model = Ratings.fit(rows[:80], rows[80:], rng.normal(0, 5, size=40).tolist())
+    single = [model.performance(r) for r in rows[80:95]]
+    batch = model.performance_batch(rows[80:95], threads=1)
+    assert len(single) == len(batch)
+    for s, b in zip(single, batch, strict=True):
+        assert s["peerGames"] == b["peerGames"]
+        assert s["score"] == pytest.approx(b["score"], rel=1e-12, abs=1e-12)
+        for p in PILLARS:
+            assert s["pillars"][p]["score"] == pytest.approx(b["pillars"][p]["score"], rel=1e-12, abs=1e-12)
+    bad = dict(rows[80], role=9)
+    with pytest.raises(KeyError):
+        model.performance_batch([bad], threads=1)
+
+
+def test_packed_games_compact_fp16_apply_roles_sync():
+    """_PackedGames(compact_fp16=True) must keep static_cont synchronized after apply_roles."""
+    from rift_ml.world_model.features import INDEX, SHARES
+
+    rng = np.random.default_rng(41)
+    games = []
+    for i in range(24):
+        t = int(rng.integers(3, 6))
+        x = np.zeros((t, 10, len(FIELDS)), dtype=np.float32)
+        x[:, :, 2] = rng.integers(1, 15, size=(1, 10))
+        x[1:, :, 1] = 1.0
+        shares = rng.random((10, 5), dtype=np.float32)
+        shares /= shares.sum(axis=1, keepdims=True)
+        x[:, :, SHARES] = shares[None, :, :]
+        x[:, :, INDEX["has_history"]] = 1.0
+        match = {
+            "match_id": f"CF{i}",
+            "creation_ms": 1_700_000_000_000 + i * 3_600_000,
+            "end_ms": 1_700_000_000_000 + i * 3_600_000 + 1_800_000,
+            "blue_win": int(i % 2),
+            "champions": [int(c) for c in x[0, :, 2]],
+        }
+        games.append(Game(match, list(range(t - 1)), x))
+
+    prior = fit_role_prior(games[:16])
+    packed = _PackedGames(games, "cpu", include_targets=True, compact_fp16=True)
+    packed.apply_roles(games, prior)
+    np.testing.assert_allclose(
+        packed.static_cont.float().numpy(),
+        packed.static_cont_np.astype(np.float32),
+        rtol=0,
+        atol=0,
+    )

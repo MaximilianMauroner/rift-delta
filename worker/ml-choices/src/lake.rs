@@ -86,17 +86,7 @@ impl Kind {
     }
 }
 
-/// `extract.NEEDED_EVENT_TYPES`.
-#[allow(dead_code)]
-pub const NEEDED: [&str; 7] = [
-    "ITEM_PURCHASED",
-    "ITEM_SOLD",
-    "ITEM_DESTROYED",
-    "ITEM_UNDO",
-    "CHAMPION_KILL",
-    "ELITE_MONSTER_KILL",
-    "TURRET_PLATE_DESTROYED",
-];
+/// `extract.NEEDED_EVENT_TYPES` (matched inline in `row_filter`).
 
 #[derive(Clone, Debug)]
 pub struct Event {

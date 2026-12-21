@@ -1002,10 +1002,24 @@ fn run_packed(
     let sd_tmp = args.out.join("packed_side_dyn.f32.tmp");
     let aux_tmp = args.out.join("packed_aux.f32.tmp");
 
-    let cleanup = || {
-        for name in names {
-            let _ = std::fs::remove_file(args.out.join(format!("{name}.tmp")));
+    struct TmpGuard<'a> {
+        out: &'a Path,
+        names: &'a [&'static str],
+        armed: bool,
+    }
+    impl Drop for TmpGuard<'_> {
+        fn drop(&mut self) {
+            if self.armed {
+                for name in self.names {
+                    let _ = std::fs::remove_file(self.out.join(format!("{name}.tmp")));
+                }
+            }
         }
+    }
+    let mut tmp_guard = TmpGuard {
+        out: &args.out,
+        names: &names,
+        armed: true,
     };
 
     let champ_file = File::create(&champ_tmp)?;
@@ -1176,11 +1190,9 @@ fn run_packed(
         .chain(static_error)
         .min_by_key(|(g, _)| *g);
     if let Some((_, e)) = first {
-        cleanup();
         return Err(encode_err(e));
     }
     if popped.iter().filter(|&&p| p).count() != games.len() {
-        cleanup();
         return Err(encode_err(EncodeError::value(
             "Expected contiguous matches",
         )));
@@ -1251,6 +1263,7 @@ fn run_packed(
     {
         std::fs::rename(args.out.join(format!("{name}.tmp")), args.out.join(name))?;
     }
+    tmp_guard.armed = false;
     eprintln!(
         "rift-ml-encode --packed: {} games, {} rows",
         games.len(),

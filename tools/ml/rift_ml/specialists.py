@@ -606,35 +606,6 @@ def _stream_rating_stats(lake, match_ids, replay_mids=None):
     return id_to_idx, ROLES, lane_gold, end_gold, end_kills, end_assists, rank, wards, obj_part, batched_rows
 
 
-def _load_replay_sample(lake, sample_mids):
-    """Read the selected calibration and test games in one pass per table."""
-    if not sample_mids:
-        return {}
-    batched_rows = {}
-    want = pa.array(list(dict.fromkeys(sample_mids)), pa.string())
-    tables = {}
-    for tbl_name in ("matches", "frames", "events", "history"):
-        pf_t = pq.ParquetFile(lake / f"{tbl_name}.parquet")
-        by_mid = defaultdict(list)
-        for rg in range(pf_t.metadata.num_row_groups):
-            m_col = pf_t.read_row_group(rg, columns=["match_id"])["match_id"]
-            mask = pc.is_in(m_col, value_set=want)
-            if not pc.any(mask).as_py():
-                continue
-            sub = pf_t.read_row_group(rg).filter(mask)
-            for row in sub.to_pylist():
-                by_mid[row["match_id"]].append(row)
-        tables[tbl_name] = by_mid
-    for mid in sample_mids:
-        ms = tables["matches"].get(mid)
-        if ms and ms[0].get("has_timeline", True):
-            fs = sorted(tables["frames"].get(mid, ()), key=lambda f: f["frame_idx"])
-            es = sorted(tables["events"].get(mid, ()), key=lambda e: e["event_idx"])
-            hs = sorted(tables["history"].get(mid, ()), key=lambda h: h["player_slot"])
-            batched_rows[mid] = (ms[0], fs, es, hs)
-    return batched_rows
-
-
 def ratings(lake, ddragon, root, oof, matches, data):
     table = pq.read_table(oof, columns=["match_id", "with_history"])
     if table.num_rows:
@@ -755,7 +726,7 @@ def ratings(lake, ddragon, root, oof, matches, data):
     x_cal, y_cal, _ = sample_arrays(calibration)
     model = Ratings.fit_arrays(x_tr, y_tr, x_cal, y_cal, grid)
     model.export(root / "c5_ratings")
-    x_te, y_te, dur_te = sample_arrays(held[split:])
+    x_te, y_te, _ = sample_arrays(held[split:])
     # Actually execute the exported boosters on the held-out players to verify win and duration invariance.
     threads = max(1, int(os.getenv("RIFT_ML_THREADS", "").strip() or (os.cpu_count() or 1)))
     assert "win" not in COVARIATES and "duration" not in COVARIATES

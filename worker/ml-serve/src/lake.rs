@@ -560,11 +560,11 @@ impl Table {
         let mut last_match: Option<(i64, String)> = None;
         let mut slices: HashMap<String, Vec<(usize, usize, usize)>> = HashMap::new();
         let n_threads = if name != "matches" && n_rg >= 4 {
-            std::thread::available_parallelism()
+            let avail = std::thread::available_parallelism()
                 .map(|n| n.get())
-                .unwrap_or(1)
-                .min(n_rg)
-                .min(12)
+                .unwrap_or(1);
+            // MatchIndex::build scans 3 large tables concurrently; cap per-table workers to avoid oversubscription.
+            (avail / 3).clamp(1, 4).min(n_rg)
         } else {
             1
         };
