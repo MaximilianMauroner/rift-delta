@@ -559,6 +559,14 @@ impl Table {
         let n_rg = metadata.metadata().num_row_groups();
         let mut last_match: Option<(i64, String)> = None;
         let mut slices: HashMap<String, Vec<(usize, usize, usize)>> = HashMap::new();
+        if n_rg == 0 {
+            ensure!(source.intact(), "review table changed while indexing");
+            return Ok(Self {
+                source,
+                metadata,
+                slices,
+            });
+        }
         let n_threads = if name != "matches" && n_rg >= 4 {
             let avail = std::thread::available_parallelism()
                 .map(|n| n.get())
@@ -568,7 +576,7 @@ impl Table {
         } else {
             1
         };
-        if n_threads > 1 {
+        if name != "matches" {
             // Decode `match_id` as Int32Dictionary when stored as Utf8 so RLE_DICTIONARY pages
             // (e.g. 243M event rows in 2 MB compressed) never allocate 243M string copies.
             let mid_idx = projection[0];
@@ -605,189 +613,146 @@ impl Table {
                 };
             let scan_meta = dict_meta.as_ref().unwrap_or(&metadata);
             let scan_schema = scan_meta.metadata().file_metadata().schema_descr_ptr();
-            let chunk = n_rg.div_ceil(n_threads);
-            let parts: Vec<HashMap<String, Vec<(usize, usize, usize)>>> =
-                std::thread::scope(|s| {
-                    let mut handles = Vec::new();
-                    for start_rg in (0..n_rg).step_by(chunk) {
-                        let end_rg = (start_rg + chunk).min(n_rg);
-                        let src_ref = &source;
-                        let meta_ref = scan_meta;
-                        let schema_ref = &scan_schema;
-                        let proj_ref = &projection;
-                        handles.push(s.spawn(
-                            move || -> Result<HashMap<String, Vec<(usize, usize, usize)>>> {
-                                let mut local: HashMap<String, Vec<(usize, usize, usize)>> =
-                                    HashMap::new();
-                                let rgs: Vec<usize> = (start_rg..end_rg).collect();
-                                let input = ParquetRecordBatchReaderBuilder::new_with_metadata(
-                                    src_ref.open()?,
-                                    meta_ref.clone(),
-                                )
-                                .with_row_groups(rgs)
-                                .with_projection(ProjectionMask::roots(
-                                    schema_ref,
-                                    proj_ref.clone(),
-                                ))
-                                .with_batch_size(1 << 18)
-                                .build()?;
-                                let mut group = start_rg;
-                                let mut rg_len =
-                                    meta_ref.metadata().row_group(group).num_rows() as usize;
-                                let mut offset = 0usize;
-                                let mut current: Option<(String, usize)> = None;
-                                let flush_group =
-                                    |local: &mut HashMap<String, Vec<(usize, usize, usize)>>,
-                                     current: &mut Option<(String, usize)>,
-                                     group: usize,
-                                     offset: usize| {
-                                        if let Some((id, start)) = current.take() {
-                                            local.entry(id).or_default().push((
-                                                group,
-                                                start,
-                                                offset - start,
-                                            ));
-                                        }
-                                    };
-                                for batch in input {
-                                    let batch = batch?;
-                                    let col = column(&batch, "match_id")?;
-                                    let mut bi = 0usize;
-                                    let b_len = batch.num_rows();
-                                    while bi < b_len {
-                                        while group < end_rg && offset >= rg_len {
-                                            flush_group(&mut local, &mut current, group, offset);
-                                            group += 1;
-                                            offset = 0;
-                                            if group < end_rg {
-                                                rg_len =
-                                                    meta_ref.metadata().row_group(group).num_rows()
-                                                        as usize;
-                                            }
-                                        }
-                                        let take = (b_len - bi).min(rg_len - offset);
-                                        let b_end = bi + take;
-                                        if let Some(dict) =
-                                            col.as_any().downcast_ref::<Int32DictionaryArray>()
-                                        {
-                                            let vals = dict
-                                                .values()
-                                                .as_any()
-                                                .downcast_ref::<StringArray>()
-                                                .context("expected string dictionary values")?;
-                                            let keys = dict.keys().values();
-                                            if dict.null_count() == 0 {
-                                                let mut pos = bi;
-                                                while pos < b_end {
-                                                    let k = keys[pos];
-                                                    let run_start = pos;
-                                                    pos += 1;
-                                                    while pos < b_end && keys[pos] == k {
-                                                        pos += 1;
-                                                    }
-                                                    let run_len = pos - run_start;
-                                                    let mid = vals.value(k as usize);
-                                                    ensure!(
-                                                        !strict || !mid.is_empty(),
-                                                        "empty match id in {name}"
-                                                    );
-                                                    if current
-                                                        .as_ref()
-                                                        .is_none_or(|(id, _)| id != mid)
-                                                    {
-                                                        flush_group(
-                                                            &mut local,
-                                                            &mut current,
-                                                            group,
-                                                            offset,
-                                                        );
-                                                        current = Some((mid.to_owned(), offset));
-                                                    }
-                                                    offset += run_len;
-                                                }
-                                            } else {
-                                                for i in bi..b_end {
-                                                    let mid = if dict.is_valid(i) {
-                                                        vals.value(keys[i] as usize)
-                                                    } else {
-                                                        ""
-                                                    };
-                                                    ensure!(
-                                                        !strict || !mid.is_empty(),
-                                                        "empty match id in {name}"
-                                                    );
-                                                    if current
-                                                        .as_ref()
-                                                        .is_none_or(|(id, _)| id != mid)
-                                                    {
-                                                        flush_group(
-                                                            &mut local,
-                                                            &mut current,
-                                                            group,
-                                                            offset,
-                                                        );
-                                                        current = Some((mid.to_owned(), offset));
-                                                    }
-                                                    offset += 1;
-                                                }
-                                            }
-                                        } else {
-                                            let ids = col
-                                                .as_any()
-                                                .downcast_ref::<StringArray>()
-                                                .context("expected string match ids")?;
-                                            for i in bi..b_end {
-                                                let mid =
-                                                    if ids.is_valid(i) { ids.value(i) } else { "" };
-                                                ensure!(
-                                                    !strict || !mid.is_empty(),
-                                                    "empty match id in {name}"
-                                                );
-                                                if current.as_ref().is_none_or(|(id, _)| id != mid)
-                                                {
-                                                    flush_group(
-                                                        &mut local,
-                                                        &mut current,
-                                                        group,
-                                                        offset,
-                                                    );
-                                                    current = Some((mid.to_owned(), offset));
-                                                }
-                                                offset += 1;
-                                            }
-                                        }
-                                        bi = b_end;
-                                        if offset >= rg_len {
-                                            flush_group(&mut local, &mut current, group, offset);
-                                            group += 1;
-                                            offset = 0;
-                                            if group < end_rg {
-                                                rg_len =
-                                                    meta_ref.metadata().row_group(group).num_rows()
-                                                        as usize;
-                                            }
-                                        }
+            let scan_range = |start_rg: usize,
+                              end_rg: usize|
+             -> Result<HashMap<String, Vec<(usize, usize, usize)>>> {
+                let mut local: HashMap<String, Vec<(usize, usize, usize)>> = HashMap::new();
+                let rgs: Vec<usize> = (start_rg..end_rg).collect();
+                let input = ParquetRecordBatchReaderBuilder::new_with_metadata(
+                    source.open()?,
+                    scan_meta.clone(),
+                )
+                .with_row_groups(rgs)
+                .with_projection(ProjectionMask::roots(&scan_schema, projection.clone()))
+                .with_batch_size(1 << 18)
+                .build()?;
+                let mut group = start_rg;
+                let mut rg_len = scan_meta.metadata().row_group(group).num_rows() as usize;
+                let mut offset = 0usize;
+                let mut current: Option<(String, usize)> = None;
+                let flush_group = |local: &mut HashMap<String, Vec<(usize, usize, usize)>>,
+                                   current: &mut Option<(String, usize)>,
+                                   group: usize,
+                                   offset: usize| {
+                    if let Some((id, start)) = current.take() {
+                        local
+                            .entry(id)
+                            .or_default()
+                            .push((group, start, offset - start));
+                    }
+                };
+                for batch in input {
+                    let batch = batch?;
+                    let col = column(&batch, "match_id")?;
+                    let mut bi = 0usize;
+                    let b_len = batch.num_rows();
+                    while bi < b_len {
+                        while group < end_rg && offset >= rg_len {
+                            flush_group(&mut local, &mut current, group, offset);
+                            group += 1;
+                            offset = 0;
+                            if group < end_rg {
+                                rg_len = scan_meta.metadata().row_group(group).num_rows() as usize;
+                            }
+                        }
+                        let take = (b_len - bi).min(rg_len - offset);
+                        let b_end = bi + take;
+                        if let Some(dict) = col.as_any().downcast_ref::<Int32DictionaryArray>() {
+                            let vals = dict
+                                .values()
+                                .as_any()
+                                .downcast_ref::<StringArray>()
+                                .context("expected string dictionary values")?;
+                            let keys = dict.keys().values();
+                            if dict.null_count() == 0 {
+                                let mut pos = bi;
+                                while pos < b_end {
+                                    let k = keys[pos];
+                                    let run_start = pos;
+                                    pos += 1;
+                                    while pos < b_end && keys[pos] == k {
+                                        pos += 1;
                                     }
+                                    let run_len = pos - run_start;
+                                    let mid = vals.value(k as usize);
+                                    ensure!(!strict || !mid.is_empty(), "empty match id in {name}");
+                                    if current.as_ref().is_none_or(|(id, _)| id != mid) {
+                                        flush_group(&mut local, &mut current, group, offset);
+                                        current = Some((mid.to_owned(), offset));
+                                    }
+                                    offset += run_len;
                                 }
-                                if group < end_rg {
+                            } else {
+                                for i in bi..b_end {
+                                    let mid = if dict.is_valid(i) {
+                                        vals.value(keys[i] as usize)
+                                    } else {
+                                        ""
+                                    };
+                                    ensure!(!strict || !mid.is_empty(), "empty match id in {name}");
+                                    if current.as_ref().is_none_or(|(id, _)| id != mid) {
+                                        flush_group(&mut local, &mut current, group, offset);
+                                        current = Some((mid.to_owned(), offset));
+                                    }
+                                    offset += 1;
+                                }
+                            }
+                        } else {
+                            let ids = col
+                                .as_any()
+                                .downcast_ref::<StringArray>()
+                                .context("expected string match ids")?;
+                            for i in bi..b_end {
+                                let mid = if ids.is_valid(i) { ids.value(i) } else { "" };
+                                ensure!(!strict || !mid.is_empty(), "empty match id in {name}");
+                                if current.as_ref().is_none_or(|(id, _)| id != mid) {
                                     flush_group(&mut local, &mut current, group, offset);
+                                    current = Some((mid.to_owned(), offset));
                                 }
-                                Ok(local)
-                            },
-                        ));
+                                offset += 1;
+                            }
+                        }
+                        bi = b_end;
+                        if offset >= rg_len {
+                            flush_group(&mut local, &mut current, group, offset);
+                            group += 1;
+                            offset = 0;
+                            if group < end_rg {
+                                rg_len = scan_meta.metadata().row_group(group).num_rows() as usize;
+                            }
+                        }
                     }
-                    let mut out = Vec::with_capacity(handles.len());
-                    for h in handles {
-                        out.push(
-                            h.join()
-                                .map_err(|_| anyhow!("table scan thread panicked"))??,
-                        );
+                }
+                if group < end_rg {
+                    flush_group(&mut local, &mut current, group, offset);
+                }
+                Ok(local)
+            };
+            if n_threads == 1 {
+                slices = scan_range(0, n_rg)?;
+            } else {
+                let chunk = n_rg.div_ceil(n_threads);
+                let parts: Vec<HashMap<String, Vec<(usize, usize, usize)>>> =
+                    std::thread::scope(|s| {
+                        let mut handles = Vec::new();
+                        for start_rg in (0..n_rg).step_by(chunk) {
+                            let end_rg = (start_rg + chunk).min(n_rg);
+                            let scan_ref = &scan_range;
+                            handles.push(s.spawn(move || scan_ref(start_rg, end_rg)));
+                        }
+                        let mut out = Vec::with_capacity(handles.len());
+                        for h in handles {
+                            out.push(
+                                h.join()
+                                    .map_err(|_| anyhow!("table scan thread panicked"))??,
+                            );
+                        }
+                        Ok::<_, anyhow::Error>(out)
+                    })?;
+                for part in parts {
+                    for (id, spans) in part {
+                        slices.entry(id).or_default().extend(spans);
                     }
-                    Ok::<_, anyhow::Error>(out)
-                })?;
-            for part in parts {
-                for (id, spans) in part {
-                    slices.entry(id).or_default().extend(spans);
                 }
             }
             ensure!(source.intact(), "review table changed while indexing");
@@ -797,56 +762,72 @@ impl Table {
                 slices,
             });
         }
-        for group in 0..n_rg {
-            let input = ParquetRecordBatchReaderBuilder::new_with_metadata(
-                source.open()?,
-                metadata.clone(),
-            )
-            .with_row_groups(vec![group])
-            .with_projection(ProjectionMask::roots(&schema, projection.clone()))
-            .with_batch_size(1 << 16)
-            .build()?;
-            let mut offset = 0usize;
-            let mut current: Option<(String, usize)> = None;
-            for batch in input {
-                let batch = batch?;
-                let ids = column(&batch, "match_id")?
+        let rgs: Vec<usize> = (0..n_rg).collect();
+        let input =
+            ParquetRecordBatchReaderBuilder::new_with_metadata(source.open()?, metadata.clone())
+                .with_row_groups(rgs)
+                .with_projection(ProjectionMask::roots(&schema, projection.clone()))
+                .with_batch_size(1 << 18)
+                .build()?;
+        let mut group = 0usize;
+        let mut rg_len = metadata.metadata().row_group(0).num_rows() as usize;
+        let mut offset = 0usize;
+        let mut current: Option<(String, usize)> = None;
+        for batch in input {
+            let batch = batch?;
+            let ids = column(&batch, "match_id")?
+                .as_any()
+                .downcast_ref::<StringArray>()
+                .context("expected string match ids")?;
+            if let Some(col) = batch.column_by_name("patch") {
+                let patches = col
                     .as_any()
                     .downcast_ref::<StringArray>()
-                    .context("expected string match ids")?;
-                if name == "matches" {
-                    if let Some(col) = batch.column_by_name("patch") {
-                        let patches = col
-                            .as_any()
-                            .downcast_ref::<StringArray>()
-                            .context("expected patch strings")?;
-                        for patch in patches.iter().flatten() {
-                            if !coverage.patches.contains(patch) {
-                                coverage.patches.insert(patch.to_string());
-                            }
-                        }
-                    }
-                    if strict {
-                        let timeline = column(&batch, "has_timeline")?.as_boolean();
-                        let created = column(&batch, "creation_ms")?.as_primitive::<Int64Type>();
-                        for i in 0..ids.len() {
-                            ensure!(
-                                timeline.is_valid(i) && created.is_valid(i),
-                                "missing match metadata"
-                            );
-                            let key = (created.value(i), ids.value(i).to_owned());
-                            ensure!(
-                                last_match.as_ref().is_none_or(|old| old < &key),
-                                "matches out of order"
-                            );
-                            last_match = Some(key);
-                            if timeline.value(i) {
-                                coverage.reviewable.insert(ids.value(i).to_owned());
-                            }
-                        }
+                    .context("expected patch strings")?;
+                for patch in patches.iter().flatten() {
+                    if !coverage.patches.contains(patch) {
+                        coverage.patches.insert(patch.to_string());
                     }
                 }
+            }
+            if strict {
+                let timeline = column(&batch, "has_timeline")?.as_boolean();
+                let created = column(&batch, "creation_ms")?.as_primitive::<Int64Type>();
                 for i in 0..ids.len() {
+                    ensure!(
+                        timeline.is_valid(i) && created.is_valid(i),
+                        "missing match metadata"
+                    );
+                    let key = (created.value(i), ids.value(i).to_owned());
+                    ensure!(
+                        last_match.as_ref().is_none_or(|old| old < &key),
+                        "matches out of order"
+                    );
+                    last_match = Some(key);
+                    if timeline.value(i) {
+                        coverage.reviewable.insert(ids.value(i).to_owned());
+                    }
+                }
+            }
+            let mut bi = 0usize;
+            let b_len = ids.len();
+            while bi < b_len {
+                while group < n_rg && offset >= rg_len {
+                    if let Some((id, start)) = current.take() {
+                        slices
+                            .entry(id)
+                            .or_default()
+                            .push((group, start, offset - start));
+                    }
+                    group += 1;
+                    offset = 0;
+                    if group < n_rg {
+                        rg_len = metadata.metadata().row_group(group).num_rows() as usize;
+                    }
+                }
+                let take = (b_len - bi).min(rg_len - offset);
+                let b_end = bi + take;
+                for i in bi..b_end {
                     let mid = if ids.is_valid(i) { ids.value(i) } else { "" };
                     ensure!(!strict || !mid.is_empty(), "empty match id in {name}");
                     if current.as_ref().is_none_or(|(id, _)| id != mid) {
@@ -860,13 +841,29 @@ impl Table {
                     }
                     offset += 1;
                 }
+                bi = b_end;
+                if offset >= rg_len {
+                    if let Some((id, start)) = current.take() {
+                        slices
+                            .entry(id)
+                            .or_default()
+                            .push((group, start, offset - start));
+                    }
+                    group += 1;
+                    offset = 0;
+                    if group < n_rg {
+                        rg_len = metadata.metadata().row_group(group).num_rows() as usize;
+                    }
+                }
             }
-            if let Some((id, start)) = current {
-                slices
-                    .entry(id)
-                    .or_default()
-                    .push((group, start, offset - start));
-            }
+        }
+        if group < n_rg
+            && let Some((id, start)) = current
+        {
+            slices
+                .entry(id)
+                .or_default()
+                .push((group, start, offset - start));
         }
         ensure!(source.intact(), "review table changed while indexing");
         Ok(Self {
@@ -903,9 +900,19 @@ impl Table {
 
 impl Timeline {
     pub(crate) fn scan(frames: Arc<Pinned>, events: Arc<Pinned>) -> Result<Self> {
-        let mut coverage = Coverage::default();
-        let frames = Table::scan(Source::Verified(frames), "frames", &mut coverage)?;
-        let events = Table::scan(Source::Verified(events), "events", &mut coverage)?;
+        let (frames, events) = std::thread::scope(|s| {
+            let f_h = s.spawn(|| {
+                let mut coverage = Coverage::default();
+                Table::scan(Source::Verified(frames), "frames", &mut coverage)
+            });
+            let e_h = s.spawn(|| {
+                let mut coverage = Coverage::default();
+                Table::scan(Source::Verified(events), "events", &mut coverage)
+            });
+            let frames = f_h.join().map_err(|_| anyhow!("frames scan panicked"))??;
+            let events = e_h.join().map_err(|_| anyhow!("events scan panicked"))??;
+            Ok::<_, anyhow::Error>((frames, events))
+        })?;
         ensure!(
             events
                 .slices
@@ -983,9 +990,21 @@ impl MatchIndex {
         timelines: Vec<Arc<Timeline>>,
         counts: [u64; 4],
     ) -> Result<Self> {
-        let mut coverage = Coverage::default();
-        let matches = Table::scan(Source::Verified(matches), "matches", &mut coverage)?;
-        let history = Table::scan(Source::Verified(history), "history", &mut coverage)?;
+        let (matches, mut coverage, history) = std::thread::scope(|s| {
+            let m_h = s.spawn(|| -> Result<(Table, Coverage)> {
+                let mut cov = Coverage::default();
+                let t = Table::scan(Source::Verified(matches), "matches", &mut cov)?;
+                Ok((t, cov))
+            });
+            let h_h = s.spawn(|| {
+                let mut cov = Coverage::default();
+                Table::scan(Source::Verified(history), "history", &mut cov)
+            });
+            let (matches, coverage) =
+                m_h.join().map_err(|_| anyhow!("matches scan panicked"))??;
+            let history = h_h.join().map_err(|_| anyhow!("history scan panicked"))??;
+            Ok::<_, anyhow::Error>((matches, coverage, history))
+        })?;
         let mut by_match = HashMap::with_capacity(coverage.reviewable.len());
         let mut actual = [matches.rows(), 0, 0, history.rows()];
         for (i, part) in timelines.iter().enumerate() {

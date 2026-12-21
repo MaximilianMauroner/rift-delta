@@ -16,6 +16,7 @@ use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
 };
+use rayon::prelude::*;
 use rift_ml_encode::form::FormRow;
 use rift_ml_lake::checksum::{Sha256, sha256_reader};
 use serde::{Deserialize, Serialize};
@@ -164,29 +165,38 @@ fn encode(
     );
     let tables = tables(index);
     let mut writer = rift_ml_lake::out::writer(path, schema())?;
-    for group in ids.chunks(GROUP) {
-        let mut spans = Vec::with_capacity(group.len());
-        let mut players = Vec::with_capacity(group.len());
-        for &mid in group {
-            let positions = tables.map(|t| t.slices.get(mid).map_or(&[][..], Vec::as_slice));
-            spans.push(serde_json::to_vec(&positions)?);
-            players.push(serde_json::to_vec(forms.get(mid).context("missing form")?)?);
+    for super_group in ids.chunks(GROUP * 64) {
+        let encoded: Vec<(&[&String], Vec<Vec<u8>>, Vec<Option<f64>>, Vec<Vec<u8>>)> = super_group
+            .par_chunks(GROUP)
+            .map(|group| {
+                let mut spans = Vec::with_capacity(group.len());
+                let mut probs = Vec::with_capacity(group.len());
+                let mut players = Vec::with_capacity(group.len());
+                for &mid in group {
+                    let positions =
+                        tables.map(|t| t.slices.get(mid).map_or(&[][..], Vec::as_slice));
+                    spans.push(serde_json::to_vec(&positions)?);
+                    probs.push(probabilities.get(mid).copied());
+                    players.push(serde_json::to_vec(forms.get(mid).context("missing form")?)?);
+                }
+                Ok((group, spans, probs, players))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for (group, spans, probs, players) in encoded {
+            let batch = RecordBatch::try_new(
+                schema(),
+                vec![
+                    Arc::new(StringArray::from_iter_values(
+                        group.iter().map(|id| id.as_str()),
+                    )),
+                    Arc::new(BinaryArray::from_iter_values(&spans)),
+                    Arc::new(Float64Array::from_iter(probs)),
+                    Arc::new(BinaryArray::from_iter_values(&players)),
+                ],
+            )?;
+            writer.write(&batch)?;
+            writer.flush()?;
         }
-        let batch = RecordBatch::try_new(
-            schema(),
-            vec![
-                Arc::new(StringArray::from_iter_values(
-                    group.iter().map(|id| id.as_str()),
-                )),
-                Arc::new(BinaryArray::from_iter_values(&spans)),
-                Arc::new(Float64Array::from_iter(
-                    group.iter().map(|&id| probabilities.get(id).copied()),
-                )),
-                Arc::new(BinaryArray::from_iter_values(&players)),
-            ],
-        )?;
-        writer.write(&batch)?;
-        writer.flush()?;
     }
     writer.close()?;
     File::open(path)?.sync_all()?;
@@ -248,8 +258,8 @@ fn restore(
         }
     };
     let data = Pinned::open(&root.join(DATA), &receipt.index, None)?;
-    let mut forms = empty_table(data, 0)?;
     let count = receipt.matches;
+    let mut forms = empty_table(data, count)?;
     ensure!(
         forms.metadata.schema() == &schema() && count > 0 && forms.rows() == count as u64,
         "invalid index schema or row count"
@@ -259,53 +269,98 @@ fn restore(
         .zip(receipt.sources)
         .map(|(name, proof)| empty_table(proof.pin(&lake.join(name))?, count))
         .collect::<Result<Vec<_>>>()?;
-    let mut probabilities = HashMap::new();
+    let mut probabilities = if oof.is_some() {
+        HashMap::with_capacity(count)
+    } else {
+        HashMap::new()
+    };
     let schema = forms.metadata.metadata().file_metadata().schema_descr_ptr();
-    for group in 0..forms.metadata.metadata().num_row_groups() {
-        let mut reader = ParquetRecordBatchReaderBuilder::new_with_metadata(
-            forms.source.open()?,
-            forms.metadata.clone(),
-        )
-        .with_row_groups(vec![group])
-        .with_batch_size(GROUP);
-        if verify.is_none() {
-            reader = reader.with_projection(ProjectionMask::roots(&schema, [0, 1, 2]));
-        }
-        let mut start = 0;
-        for batch in reader.build()? {
-            let batch = batch?;
-            let ids = column(&batch, "match_id")?.as_string::<i32>();
-            let locations = column(&batch, "locations")?.as_binary::<i32>();
-            let probs =
-                column(&batch, "with_history")?.as_primitive::<arrow::datatypes::Float64Type>();
-            for i in 0..batch.num_rows() {
-                let mid = ids.value(i);
-                ensure!(!mid.is_empty(), "empty match id");
-                let spans: [Spans; 4] = serde_json::from_slice(locations.value(i))?;
-                for (table, spans) in sources.iter_mut().zip(spans) {
-                    fill_table(table, mid, spans)?;
-                }
-                ensure!(
-                    sources[0].count(mid) == 1 && sources[3].count(mid) == 10,
-                    "incomplete game index"
-                );
-                fill_table(&mut forms, mid, vec![(group, start + i, 1)])?;
-                if probs.is_valid(i) {
-                    let p = probs.value(i);
-                    ensure!(
-                        oof.is_some() && (0.0..=1.0).contains(&p),
-                        "invalid indexed probability"
-                    );
-                    probabilities.insert(mid.to_owned(), p);
-                }
-                if let Some(expected) = verify {
-                    ensure!(
-                        expected.get(mid) == Some(&decode_form(&batch, i)?),
-                        "indexed form mismatch"
-                    );
+    let num_row_groups = forms.metadata.metadata().num_row_groups();
+    let has_oof = oof.is_some();
+    let rgs: Vec<usize> = (0..num_row_groups).collect();
+    let chunk_size = num_row_groups
+        .div_ceil(rayon::current_num_threads().max(1))
+        .max(1);
+    type DecodedRow = (String, [Spans; 4], (usize, usize, usize), Option<f64>);
+    let decoded_chunks: Vec<Vec<DecodedRow>> = rgs
+        .par_chunks(chunk_size)
+        .map(|rg_slice| -> Result<Vec<DecodedRow>> {
+            let mut reader = ParquetRecordBatchReaderBuilder::new_with_metadata(
+                forms.source.open()?,
+                forms.metadata.clone(),
+            )
+            .with_row_groups(rg_slice.to_vec())
+            .with_batch_size(GROUP);
+            if verify.is_none() {
+                reader = reader.with_projection(ProjectionMask::roots(&schema, [0, 1, 2]));
+            }
+            let total_rows: usize = rg_slice
+                .iter()
+                .map(|&g| forms.metadata.metadata().row_group(g).num_rows() as usize)
+                .sum();
+            let mut out = Vec::with_capacity(total_rows);
+            let mut rg_pos = 0usize;
+            let mut offset = 0usize;
+            let mut rg_len = rg_slice.first().map_or(0, |&g| {
+                forms.metadata.metadata().row_group(g).num_rows() as usize
+            });
+            for batch in reader.build()? {
+                let batch = batch?;
+                let ids = column(&batch, "match_id")?.as_string::<i32>();
+                let locations = column(&batch, "locations")?.as_binary::<i32>();
+                let probs =
+                    column(&batch, "with_history")?.as_primitive::<arrow::datatypes::Float64Type>();
+                for i in 0..batch.num_rows() {
+                    while rg_pos < rg_slice.len() && offset >= rg_len {
+                        rg_pos += 1;
+                        offset = 0;
+                        if rg_pos < rg_slice.len() {
+                            rg_len = forms
+                                .metadata
+                                .metadata()
+                                .row_group(rg_slice[rg_pos])
+                                .num_rows() as usize;
+                        }
+                    }
+                    let mid = ids.value(i);
+                    ensure!(!mid.is_empty(), "empty match id");
+                    let spans: [Spans; 4] = serde_json::from_slice(locations.value(i))?;
+                    let prob = if probs.is_valid(i) {
+                        let p = probs.value(i);
+                        ensure!(
+                            has_oof && (0.0..=1.0).contains(&p),
+                            "invalid indexed probability"
+                        );
+                        Some(p)
+                    } else {
+                        None
+                    };
+                    if let Some(expected) = verify {
+                        ensure!(
+                            expected.get(mid) == Some(&decode_form(&batch, i)?),
+                            "indexed form mismatch"
+                        );
+                    }
+                    out.push((mid.to_owned(), spans, (rg_slice[rg_pos], offset, 1), prob));
+                    offset += 1;
                 }
             }
-            start += batch.num_rows();
+            Ok(out)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for chunk in decoded_chunks {
+        for (mid, spans, form_loc, prob) in chunk {
+            for (table, spans) in sources.iter_mut().zip(spans) {
+                fill_table(table, &mid, spans)?;
+            }
+            ensure!(
+                sources[0].count(&mid) == 1 && sources[3].count(&mid) == 10,
+                "incomplete game index"
+            );
+            fill_table(&mut forms, &mid, vec![form_loc])?;
+            if let Some(p) = prob {
+                probabilities.insert(mid, p);
+            }
         }
     }
     ensure!(forms.slices.len() == count, "incomplete indexed matches");

@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::encode::{self, F, FIELDS, HEADS, OUTPUTS, RolePrior, derive, swap_rows, tree_features};
 use crate::error::{ApiResult, internal};
 use crate::lgb::Booster;
-use crate::onnx::{Onnx, Tensor};
+use crate::onnx::{Onnx, TensorView};
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub struct Blend {
@@ -75,43 +75,64 @@ impl Runtime {
     }
 
     pub(crate) fn load_verified(root: &Path) -> Result<Self> {
-        let neural = Onnx::load(&root.join("c2_world.onnx"))?;
-        let trees = Booster::load(&root.join("c2_trees.lgb"))?;
-        let calibrator: Calibrator =
-            serde_json::from_slice(&std::fs::read(root.join("calibrator.json"))?)
-                .context("calibrator.json")?;
-        if calibrator.bounds.len() != 2
-            || calibrator.intercept.len() != 2
-            || calibrator.slope.len() != 4
-        {
-            bail!("Invalid calibrator");
-        }
-        let file = std::io::BufReader::new(std::fs::File::open(root.join("metadata.json"))?);
-        let metadata: Metadata = serde_json::from_reader(file).context("metadata.json")?;
-        // `metadata.get("fields") != FIELDS or metadata.get("outputs") != list(OUTPUTS)`:
-        // v0.1 checkpoints lack both and must be retrained.
-        let same = |v: &Option<Vec<String>>, want: &[&str]| {
-            v.as_ref()
-                .is_some_and(|v| v.iter().map(String::as_str).eq(want.iter().copied()))
-        };
-        if !same(&metadata.fields, &FIELDS) || !same(&metadata.outputs, &OUTPUTS) {
-            bail!("C2 artifact layout differs from c2-v0.2; retrain c2_world");
-        }
-        if let Some(b) = calibrator.blend
-            && !(b.neural.is_finite() && b.tree.is_finite())
-        {
-            bail!("Invalid C2 blend");
-        }
-        if let Some(b) = calibrator.pregame_blend
-            && !(b.neural.is_finite() && b.tree.is_finite())
-        {
-            bail!("Invalid C2 pregame_blend");
-        }
-        if let Some(pg) = calibrator.pregame
-            && !(pg.intercept.is_finite() && pg.slope.is_finite())
-        {
-            bail!("Invalid C2 pregame calibrator");
-        }
+        let branches_path = root.join("branches.onnx");
+        let has_branches = branches_path.exists();
+        let (neural, trees, branches, calibrator, metadata) = std::thread::scope(|scope| {
+            let neural_h = scope.spawn(|| Onnx::load(&root.join("c2_world.onnx")));
+            let trees_h = scope.spawn(|| Booster::load(&root.join("c2_trees.lgb")));
+            let branches_h = has_branches.then(|| scope.spawn(|| Onnx::load(&branches_path)));
+            let meta_res = (|| -> Result<(Calibrator, Metadata)> {
+                let calibrator: Calibrator =
+                    serde_json::from_slice(&std::fs::read(root.join("calibrator.json"))?)
+                        .context("calibrator.json")?;
+                if calibrator.bounds.len() != 2
+                    || calibrator.intercept.len() != 2
+                    || calibrator.slope.len() != 4
+                {
+                    bail!("Invalid calibrator");
+                }
+                let file =
+                    std::io::BufReader::new(std::fs::File::open(root.join("metadata.json"))?);
+                let metadata: Metadata = serde_json::from_reader(file).context("metadata.json")?;
+                // `metadata.get("fields") != FIELDS or metadata.get("outputs") != list(OUTPUTS)`:
+                // v0.1 checkpoints lack both and must be retrained.
+                let same = |v: &Option<Vec<String>>, want: &[&str]| {
+                    v.as_ref()
+                        .is_some_and(|v| v.iter().map(String::as_str).eq(want.iter().copied()))
+                };
+                if !same(&metadata.fields, &FIELDS) || !same(&metadata.outputs, &OUTPUTS) {
+                    bail!("C2 artifact layout differs from c2-v0.2; retrain c2_world");
+                }
+                if let Some(b) = calibrator.blend
+                    && !(b.neural.is_finite() && b.tree.is_finite())
+                {
+                    bail!("Invalid C2 blend");
+                }
+                if let Some(b) = calibrator.pregame_blend
+                    && !(b.neural.is_finite() && b.tree.is_finite())
+                {
+                    bail!("Invalid C2 pregame_blend");
+                }
+                if let Some(pg) = calibrator.pregame
+                    && !(pg.intercept.is_finite() && pg.slope.is_finite())
+                {
+                    bail!("Invalid C2 pregame calibrator");
+                }
+                Ok((calibrator, metadata))
+            })();
+            let neural = neural_h
+                .join()
+                .map_err(|_| anyhow!("c2_world load panicked"))??;
+            let trees = trees_h
+                .join()
+                .map_err(|_| anyhow!("c2_trees load panicked"))??;
+            let branches = match branches_h {
+                Some(h) => Some(h.join().map_err(|_| anyhow!("branches load panicked"))??),
+                None => None,
+            };
+            let (calibrator, metadata) = meta_res?;
+            Ok::<_, anyhow::Error>((neural, trees, branches, calibrator, metadata))
+        })?;
         let expected_width = if calibrator.blend.is_some() {
             encode::TREE_WIDTH_BASE
         } else {
@@ -124,12 +145,6 @@ impl Runtime {
                 expected_width
             );
         }
-        let branches_path = root.join("branches.onnx");
-        let branches = if branches_path.exists() {
-            Some(Onnx::load(&branches_path)?)
-        } else {
-            None
-        };
         Ok(Runtime {
             neural,
             branches,
@@ -210,10 +225,11 @@ impl Runtime {
     }
 
     /// `outputs(x)`: every head for `x` of shape `(b, t, 10, F)`.
-    fn outputs(&self, x: Vec<f32>, b: usize, t: usize) -> ApiResult<Vec<f32>> {
+    fn outputs(&self, x: &[f32], b: usize, t: usize) -> ApiResult<Vec<f32>> {
+        let shape = [b, t, 10, F];
         let (_, out) = self
             .neural
-            .run_f32(vec![("players".into(), Tensor::F32(vec![b, t, 10, F], x))])
+            .run_f32_view(vec![("players", TensorView::F32(&shape, x))])
             .map_err(|e| internal(format!("c2_world: {e:#}")))?;
         Self::check_heads(&out, b * t)?;
         Ok(out)
@@ -222,11 +238,12 @@ impl Runtime {
     /// `probability(x)` for one sequence of `t` rows: `neutral(x)` derives and averages both
     /// side views; the basis reads the raw minute column.
     pub fn probability(&self, x: &[f32], t: usize, blue: bool) -> ApiResult<Vec<f64>> {
-        let mut pair = x.to_vec();
+        let mut pair = Vec::with_capacity(x.len() * 2);
+        pair.extend_from_slice(x);
         derive(&mut pair);
         let swapped = swap_rows(&pair);
         pair.extend(swapped);
-        let heads = self.outputs(pair.clone(), 2, t)?;
+        let heads = self.outputs(&pair, 2, t)?;
         let z = self.residual(&pair, &heads);
         Ok((0..t)
             .map(|i| {
@@ -269,18 +286,18 @@ impl Runtime {
                 mask[i * n + j] = true;
             }
         }
-        let mut x = base.to_vec();
-        x.extend_from_slice(states);
-        derive(&mut x);
-        let mut pair = x.clone();
-        pair.extend(swap_rows(&x));
+        let mut pair = Vec::with_capacity(2 * n * stride);
+        pair.extend_from_slice(base);
+        pair.extend_from_slice(states);
+        derive(&mut pair);
+        let swapped = swap_rows(&pair);
+        pair.extend(swapped);
+        let p_shape = [2, n, 10, F];
+        let m_shape = [n, n];
         let (_, heads) = branches
-            .run_f32(vec![
-                (
-                    "players".into(),
-                    Tensor::F32(vec![2, n, 10, F], pair.clone()),
-                ),
-                ("mask".into(), Tensor::Bool(vec![n, n], mask)),
+            .run_f32_view(vec![
+                ("players", TensorView::F32(&p_shape, &pair)),
+                ("mask", TensorView::Bool(&m_shape, &mask)),
             ])
             .map_err(|e| internal(format!("branches: {e:#}")))?;
         Self::check_heads(&heads, 2 * n)?;
@@ -288,8 +305,8 @@ impl Runtime {
         Ok((0..n)
             .map(|i| {
                 self.calibrate(
-                    x[i * stride],
-                    x[i * stride + 1],
+                    pair[i * stride],
+                    pair[i * stride + 1],
                     (z[i] - z[n + i]) / 2.0,
                     true,
                 )
@@ -308,13 +325,14 @@ impl Runtime {
             .map(|(_, len)| *len)
             .max()
             .ok_or_else(|| internal("no paths"))?;
-        let mut x = vec![0f32; p * t * stride];
+        let half_elems = p * t * stride;
+        let mut x = vec![0f32; 2 * half_elems];
         for (k, (path, len)) in paths.iter().enumerate() {
             x[k * t * stride..k * t * stride + len * stride].copy_from_slice(&path[..len * stride]);
         }
-        derive(&mut x);
-        let swapped = swap_rows(&x);
-        x.extend(swapped);
+        derive(&mut x[..half_elems]);
+        let swapped = swap_rows(&x[..half_elems]);
+        x[half_elems..].copy_from_slice(&swapped);
         let (pair, heads, steps) = if terminal {
             let mut last = Vec::with_capacity(2 * p * stride);
             let mut offsets = Vec::with_capacity(2 * p);
@@ -328,14 +346,14 @@ impl Runtime {
                     offsets.push(r);
                 }
             }
-            let heads = self.outputs(x, 2 * p, t)?;
+            let heads = self.outputs(&x, 2 * p, t)?;
             let mut selected = Vec::with_capacity(2 * p * HEADS);
             for r in offsets {
                 selected.extend_from_slice(&heads[r * HEADS..(r + 1) * HEADS]);
             }
             (last, selected, 1)
         } else {
-            let heads = self.outputs(x.clone(), 2 * p, t)?;
+            let heads = self.outputs(&x, 2 * p, t)?;
             (x, heads, t)
         };
         let z = self.residual(&pair, &heads);

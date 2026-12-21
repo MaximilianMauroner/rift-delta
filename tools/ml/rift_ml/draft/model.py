@@ -24,6 +24,8 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
 import scipy.sparse as sp
 import torch
 from scipy.special import expit
@@ -93,6 +95,30 @@ def ordered(row):
         for start in (0, 5)
         for role in ROLES
     ]
+
+
+def _ordered_table(table):
+    """Vectorized role-ordered champion board extraction directly from a PyArrow Table."""
+    n = table.num_rows
+    if n == 0:
+        return np.empty((0, 10), dtype=np.int64)
+    champs = (
+        pc.list_flatten(table["champions"].combine_chunks())
+        .to_numpy(zero_copy_only=False)
+        .reshape(n, 10)
+    )
+    roles_flat = pc.list_flatten(table["roles"].combine_chunks())
+    role_idx = pc.index_in(roles_flat, value_set=pa.array(ROLES, type=roles_flat.type))
+    if role_idx.null_count:
+        raise ValueError("Unknown role in draft table")
+    role_codes = role_idx.to_numpy(zero_copy_only=False).astype(np.int64, copy=False).reshape(n, 10)
+    x = np.empty((n, 10), dtype=np.int64)
+    row_ar = np.arange(n, dtype=np.int64)
+    # Reverse slot order so earlier occurrences win on any duplicate, matching list.index().
+    for s in range(4, -1, -1):
+        x[row_ar, role_codes[:, s]] = champs[:, s]
+        x[row_ar, 5 + role_codes[:, 5 + s]] = champs[:, 5 + s]
+    return x
 
 
 def _skew(m):
@@ -353,7 +379,11 @@ def blend(main, interaction, y):
 
 
 def splits(rows):
-    start, end = (np.array([r[key] for r in rows]) for key in ("creation_ms", "end_ms"))
+    if isinstance(rows, pa.Table):
+        start = rows["creation_ms"].to_numpy(zero_copy_only=False)
+        end = rows["end_ms"].to_numpy(zero_copy_only=False)
+    else:
+        start, end = (np.array([r[key] for r in rows]) for key in ("creation_ms", "end_ms"))
     available, test = list(purged_splits(start, end, 4))[-1]
     train, cal = list(purged_splits(start[available], end[available], 4))[-1]
     train, cal = available[train], available[cal]
@@ -447,8 +477,12 @@ def fit(
 ):
     from .recommend import policy_counts
 
-    x = np.array([ordered(r) for r in rows])
-    y = np.array([int(r["blue_win"]) for r in rows])
+    if isinstance(rows, pa.Table):
+        x = _ordered_table(rows)
+        y = rows["blue_win"].to_numpy(zero_copy_only=False).astype(np.int64, copy=False)
+    else:
+        x = np.array([ordered(r) for r in rows])
+        y = np.array([int(r["blue_win"]) for r in rows])
     train, cal, test = splits(rows)
     model = Value(kits, seed=seed)
     n = len(model.kits)

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
@@ -32,7 +33,7 @@ pub enum Model {
 struct Slot {
     model: Model,
     manifest: Value,
-    stamp: Mutex<BTreeMap<String, i128>>,
+    stamp: Mutex<(BTreeMap<String, i128>, Instant)>,
 }
 
 #[derive(Clone)]
@@ -74,6 +75,7 @@ pub struct App {
     pub ddragon: PathBuf,
     pub catalog: Arc<Catalog>,
     slots: HashMap<&'static str, Slot>,
+    stamp_ttl: Duration,
     pub replays: Map<String, Value>,
     pub probabilities: HashMap<String, f64>,
     index: Mutex<Option<Arc<MatchIndex>>>,
@@ -117,71 +119,104 @@ impl App {
             ddragon,
             catalog,
         } = config;
+        let stamp_ttl = std::env::var("RIFT_ML_STAMP_TTL_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .map(Duration::from_millis)
+            .unwrap_or(Duration::ZERO);
+        type LoadedSlot = (
+            Model,
+            Value,
+            Option<Map<String, Value>>,
+            BTreeMap<String, i128>,
+        );
+        let (slot_results, probabilities) = std::thread::scope(|scope| {
+            let mut handles: Vec<(&'static str, _)> = Vec::with_capacity(MODEL_SLOTS.len());
+            for slot in MODEL_SLOTS {
+                let dir = root.join(slot);
+                if !dir.join("manifest.json").is_file() {
+                    continue;
+                }
+                handles.push((
+                    slot,
+                    scope.spawn(move || -> Result<LoadedSlot> {
+                        let manifest = manifest::verify(&dir, Some(slot))?;
+                        let files = manifest["sha256"].as_object().cloned().unwrap_or_default();
+                        let model = load_slot(&dir, slot, &files)?;
+                        let mut loaded_replays = None;
+                        let replay_path = dir.join("replays.json");
+                        if slot == "c5_ratings" && replay_path.exists() {
+                            let data: Value = serde_json::from_slice(&std::fs::read(&replay_path)?)
+                                .context("replays.json")?;
+                            match data {
+                                Value::Object(map) => loaded_replays = Some(map),
+                                _ => bail!("Invalid replay data"),
+                            }
+                        }
+                        let stamp = manifest::signature(&dir).unwrap_or_default();
+                        Ok((model, manifest, loaded_replays, stamp))
+                    }),
+                ));
+            }
+            let oof_handle = lake
+                .parent()
+                .filter(|parent| flat && parent.join("oof_c2.parquet").is_file())
+                .map(|parent| {
+                    let path = parent.join("oof_c2.parquet");
+                    scope.spawn(move || {
+                        crate::lake::read_probabilities(&path).unwrap_or_else(|e| {
+                            eprintln!("rift-ml-serve: cannot read oof_c2.parquet: {e:#}");
+                            HashMap::new()
+                        })
+                    })
+                });
+            let mut results: Vec<(&'static str, Result<LoadedSlot>)> =
+                Vec::with_capacity(handles.len());
+            for (slot, handle) in handles {
+                let res = handle
+                    .join()
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("slot load panicked")));
+                results.push((slot, res));
+            }
+            let probabilities = oof_handle.and_then(|h| h.join().ok()).unwrap_or_default();
+            (results, probabilities)
+        });
         let mut slots: HashMap<&'static str, Slot> = HashMap::new();
         let mut replays = Map::new();
-        for slot in MODEL_SLOTS {
-            let dir = root.join(slot);
-            if !dir.join("manifest.json").is_file() {
-                continue;
-            }
-            let attempt = (|| -> Result<(Model, Value, Option<Map<String, Value>>)> {
-                let manifest = manifest::verify(&dir, Some(slot))?;
-                let files = manifest["sha256"].as_object().cloned().unwrap_or_default();
-                let model = load_slot(&dir, slot, &files)?;
-                if slot == "c2_world" {
-                    let entities = match &model {
-                        Model::World(runtime) => runtime.entities.clone(),
-                        _ => Value::Null,
-                    };
-                    let mounted = slots
-                        .get("c1_entities")
-                        .map(|s| s.manifest.clone())
-                        .unwrap_or(Value::Null);
-                    if !crate::py::eq(&entities, &mounted) {
-                        bail!("Mismatched C1 and C2 checkpoints");
-                    }
-                }
-                let mut loaded_replays = None;
-                let replay_path = dir.join("replays.json");
-                if slot == "c5_ratings" && replay_path.exists() {
-                    let data: Value = serde_json::from_slice(&std::fs::read(&replay_path)?)
-                        .context("replays.json")?;
-                    match data {
-                        Value::Object(map) => loaded_replays = Some(map),
-                        _ => bail!("Invalid replay data"),
-                    }
-                }
-                Ok((model, manifest, loaded_replays))
-            })();
+        for (slot, attempt) in slot_results {
             match attempt {
-                Ok((model, manifest, loaded)) => {
+                Ok((model, manifest, loaded, stamp)) => {
+                    if slot == "c2_world" {
+                        let entities = match &model {
+                            Model::World(runtime) => runtime.entities.clone(),
+                            _ => Value::Null,
+                        };
+                        let mounted = slots
+                            .get("c1_entities")
+                            .map(|s| s.manifest.clone())
+                            .unwrap_or(Value::Null);
+                        if !crate::py::eq(&entities, &mounted) {
+                            eprintln!(
+                                "rift-ml-serve: Cannot load {slot}: Mismatched C1 and C2 checkpoints"
+                            );
+                            continue;
+                        }
+                    }
                     if let Some(map) = loaded {
                         replays = map;
                     }
-                    let stamp = manifest::signature(&dir).unwrap_or_default();
                     slots.insert(
                         slot,
                         Slot {
                             model,
                             manifest,
-                            stamp: Mutex::new(stamp),
+                            stamp: Mutex::new((stamp, Instant::now())),
                         },
                     );
                 }
                 Err(error) => eprintln!("rift-ml-serve: Cannot load {slot}: {error:#}"),
             }
         }
-        let probabilities = match lake.parent() {
-            Some(parent) if flat && parent.join("oof_c2.parquet").is_file() => {
-                crate::lake::read_probabilities(&parent.join("oof_c2.parquet")).unwrap_or_else(
-                    |e| {
-                        eprintln!("rift-ml-serve: cannot read oof_c2.parquet: {e:#}");
-                        HashMap::new()
-                    },
-                )
-            }
-            _ => HashMap::new(),
-        };
         let app = App {
             review_generation: None,
             root,
@@ -189,6 +224,7 @@ impl App {
             ddragon,
             catalog: Arc::new(Catalog::new(catalog)),
             slots,
+            stamp_ttl,
             replays,
             probabilities,
             index: Mutex::new(None),
@@ -312,6 +348,7 @@ impl App {
             ddragon: self.ddragon.clone(),
             catalog: self.catalog.clone(),
             slots,
+            stamp_ttl: self.stamp_ttl,
             replays: Map::new(),
             probabilities: HashMap::new(),
             index: Mutex::new(None),
@@ -327,17 +364,21 @@ impl App {
         let Some(entry) = self.slots.get(slot) else {
             return false;
         };
+        if !self.stamp_ttl.is_zero() && entry.stamp.lock().unwrap().1.elapsed() < self.stamp_ttl {
+            return true;
+        }
         let dir = self.root.join(slot);
         let Ok(current) = manifest::signature(&dir) else {
             return false;
         };
         let mut stamp = entry.stamp.lock().unwrap();
-        if current != *stamp {
+        if current != stamp.0 {
             match manifest::verify(&dir, Some(slot)) {
-                Ok(data) if crate::py::eq(&data, &entry.manifest) => *stamp = current,
+                Ok(data) if crate::py::eq(&data, &entry.manifest) => stamp.0 = current,
                 _ => return false,
             }
         }
+        stamp.1 = Instant::now();
         true
     }
 

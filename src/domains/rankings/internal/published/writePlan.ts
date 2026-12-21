@@ -290,16 +290,24 @@ export function assertPublicArtifactBudgets(writes: PublicArtifactWrite[], defau
   const manifest = writes.find((entry) => entry.relativePath === PUBLIC_ARTIFACT_PATHS.manifest)
   const defaultScope = writes.find((entry) => entry.relativePath === publicScopeArtifactPath(defaultSnapshotKey))
 
-  if (manifest && byteLength(manifest.contents) > PUBLIC_ARTIFACT_BUDGETS.manifestBytes) {
-    throw new Error(`Public manifest budget exceeded: ${byteLength(manifest.contents)} bytes > ${PUBLIC_ARTIFACT_BUDGETS.manifestBytes} bytes`)
+  if (manifest) {
+    const manifestBytes = byteLength(manifest.contents)
+    if (manifestBytes > PUBLIC_ARTIFACT_BUDGETS.manifestBytes) {
+      throw new Error(`Public manifest budget exceeded: ${manifestBytes} bytes > ${PUBLIC_ARTIFACT_BUDGETS.manifestBytes} bytes`)
+    }
   }
-  if (defaultScope && byteLength(defaultScope.contents) > PUBLIC_ARTIFACT_BUDGETS.defaultScopeBytes) {
-    throw new Error(`Default ranking scope budget exceeded: ${byteLength(defaultScope.contents)} bytes > ${PUBLIC_ARTIFACT_BUDGETS.defaultScopeBytes} bytes`)
+  if (defaultScope) {
+    const defaultScopeBytes = byteLength(defaultScope.contents)
+    if (defaultScopeBytes > PUBLIC_ARTIFACT_BUDGETS.defaultScopeBytes) {
+      throw new Error(`Default ranking scope budget exceeded: ${defaultScopeBytes} bytes > ${PUBLIC_ARTIFACT_BUDGETS.defaultScopeBytes} bytes`)
+    }
   }
 }
 
+declare const Buffer: { byteLength(value: string, encoding?: string): number } | undefined
+
 function byteLength(value: string) {
-  return new TextEncoder().encode(value).length
+  return typeof Buffer !== 'undefined' ? Buffer.byteLength(value, 'utf8') : new TextEncoder().encode(value).length
 }
 
 function write(

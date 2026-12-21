@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import {
   CartesianGrid,
   Line,
@@ -100,36 +100,44 @@ export function LineChart({
   const chartId = useId().replace(/:/g, '')
   const summaryId = `${chartId}-summary`
   const domain = useMemo(() => chartDomain(series, yDomain), [series, yDomain])
-  const { data, meta, gaps } = useMemo(() => buildChartData(series), [series])
-
-  if (series.length === 0 || domain === null || data.length === 0) {
-    return <p className="text-muted p-5">No chart data available.</p>
-  }
-
-  const { minT, maxT, minY, maxY } = domain
-  const directLabels = series.length >= 2 && series.length <= MAX_DIRECT_LABELS
-    ? directLabelPositions(series, data.map((row) => row.t), { minY, maxY, plotHeight: height - CHART_VERTICAL_CHROME_PX, reversed: yReverse })
-    : undefined
-  const lastSegmentKey = new Map(meta.map(({ key, series: entry }) => [entry.id, key]))
-  const yTicks = providedYTicks ?? niceTicks(minY, maxY, 4)
-  const formatYTick = yTickFormat ?? yFormat
-  const xMonthTicks = monthTicks(minT, maxT)
-  const xTicks = xMonthTicks ?? timeTicks(minT, maxT, 5)
-  const shownEvents = events.flatMap((event) =>
-    event.end < minT || event.start > maxT ? [] : [{ ...event, start: Math.max(event.start, minT), end: Math.min(event.end, maxT) }],
+  const { data, meta, gaps, activeRows } = useMemo(() => buildChartData(series), [series])
+  const directLabels = useMemo(() => {
+    if (!domain || data.length === 0 || series.length < 2 || series.length > MAX_DIRECT_LABELS) return undefined
+    return directLabelPositions(series, data.map((row) => row.t), {
+      minY: domain.minY,
+      maxY: domain.maxY,
+      plotHeight: height - CHART_VERTICAL_CHROME_PX,
+      reversed: yReverse,
+    })
+  }, [series, data, domain, height, yReverse])
+  const lastSegmentKey = useMemo(() => new Map(meta.map(({ key, series: entry }) => [entry.id, key])), [meta])
+  const yTicks = useMemo(
+    () => providedYTicks ?? (domain ? niceTicks(domain.minY, domain.maxY, 4) : []),
+    [providedYTicks, domain],
   )
-  const lineType = curve === 'step' ? 'stepAfter' : curve
-  const summaries = series.flatMap((entry) => {
-    const summary = summarizeSeries(entry)
-    return summary ? [summary] : []
-  })
-  const formatPoint = (point: ChartPoint) => `${yFormat(point.y)} on ${formatChartTimestamp(point.t)}`
-  const summaryText = `${yLabel} chart data summary. ${summaries.map((entry) =>
-    `${entry.label}: latest ${formatPoint(entry.latest)}, minimum ${formatPoint(entry.min)}, maximum ${formatPoint(entry.max)}, ${entry.count} points.`,
-  ).join(' ')}`
-
-  function renderTooltip({ active, label }: TooltipContentProps) {
-    const row = typeof label === 'number' ? activeRow(series, label) : undefined
+  const { xMonthTicks, xTicks } = useMemo(() => {
+    if (!domain) return { xMonthTicks: null, xTicks: [] as number[] }
+    const months = monthTicks(domain.minT, domain.maxT)
+    return { xMonthTicks: months, xTicks: months ?? timeTicks(domain.minT, domain.maxT, 5) }
+  }, [domain])
+  const shownEvents = useMemo(() => {
+    if (!domain) return []
+    return events.flatMap((event) =>
+      event.end < domain.minT || event.start > domain.maxT ? [] : [{ ...event, start: Math.max(event.start, domain.minT), end: Math.min(event.end, domain.maxT) }],
+    )
+  }, [events, domain])
+  const summaryText = useMemo(() => {
+    const summaries = series.flatMap((entry) => {
+      const summary = summarizeSeries(entry)
+      return summary ? [summary] : []
+    })
+    const formatPoint = (point: ChartPoint) => `${yFormat(point.y)} on ${formatChartTimestamp(point.t)}`
+    return `${yLabel} chart data summary. ${summaries.map((entry) =>
+      `${entry.label}: latest ${formatPoint(entry.latest)}, minimum ${formatPoint(entry.min)}, maximum ${formatPoint(entry.max)}, ${entry.count} points.`,
+    ).join(' ')}`
+  }, [series, yLabel, yFormat])
+  const renderTooltip = useCallback(({ active, label }: TooltipContentProps) => {
+    const row = typeof label === 'number' ? activeRows.get(label) : undefined
     const payload = row ? row.points.map(({ series: entry, point }) => (
       { graphicalItemId: entry.id, dataKey: entry.id, name: entry.label, color: entry.color, value: yFormat(point.y) }
     )) : []
@@ -139,10 +147,18 @@ export function LineChart({
         {row ? <ChartTooltipContent active={active} label={formatChartTimestamp(row.t)} payload={payload} /> : null}
       </div>
     )
+  }, [activeRows, details, yFormat])
+
+  if (series.length === 0 || domain === null || data.length === 0) {
+    return <p className="text-muted p-5">No chart data available.</p>
   }
 
+  const { minT, maxT, minY, maxY } = domain
+  const formatYTick = yTickFormat ?? yFormat
+  const lineType = curve === 'step' ? 'stepAfter' : curve
+
   return (
-    <ChartFrame series={series} data={data} details={details} yFormat={yFormat}
+    <ChartFrame series={series} data={data} activeRows={activeRows} details={details} yFormat={yFormat}
       interactiveLegend={interactiveLegend} focusedId={focusedId} onFocusSeries={setFocusedSeriesId}>
       <ChartContainer
         id={chartId}
@@ -241,17 +257,18 @@ export function LineChart({
 const OnActiveRow = createContext<((t: number) => void) | null>(null)
 
 // Keep the plot as a stable child while scrubbing updates the readout.
-function ChartFrame({ children, series, data, details, yFormat, interactiveLegend, focusedId, onFocusSeries }:
+function ChartFrame({ children, series, data, activeRows, details, yFormat, interactiveLegend, focusedId, onFocusSeries }:
   Pick<LineChartProps, 'series' | 'details' | 'interactiveLegend'> & {
     children: ReactNode
     data: ChartDatum[]
+    activeRows: ReadonlyMap<number, ChartActiveRow>
     yFormat: (value: number) => string
     focusedId?: string
     onFocusSeries: (id?: string) => void
   }) {
   const [hoveredT, setHoveredT] = useState<number>()
-  const t = hoveredT !== undefined && data.some(row => row.t === hoveredT) ? hoveredT : data[data.length - 1].t
-  const selected = activeRow(series, t)
+  const t = hoveredT !== undefined && activeRows.has(hoveredT) ? hoveredT : data[data.length - 1].t
+  const selected = activeRows.get(t) ?? { t, points: [] }
   return (
     <div className="chart-shell">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-3" role={interactiveLegend ? 'group' : undefined} aria-label={interactiveLegend ? 'Highlight a team' : undefined}>
@@ -328,16 +345,6 @@ function ActiveRowListener() {
   return null
 }
 
-function activeRow(series: ChartSeries[], t: number): ChartActiveRow {
-  return {
-    t,
-    points: series.flatMap((entry) => {
-      const point = entry.points.findLast((candidate) => candidate.t === t && isValidChartPoint(candidate))
-      return point ? [{ series: entry, point }] : []
-    }),
-  }
-}
-
 function summarizeSeries(series: ChartSeries) {
   const points = series.points.filter(isValidChartPoint)
   if (points.length === 0) return null
@@ -357,14 +364,17 @@ function summarizeSeries(series: ChartSeries) {
 /** A gap longer than SEGMENT_GAP_MS starts a new segment, and a dashed connector spans it. */
 function buildChartData(series: ChartSeries[]) {
   const dataByTime = new Map<number, ChartDatum>()
+  const activeRows = new Map<number, ChartActiveRow>()
   const meta: SeriesMeta[] = []
   const gaps: SeriesMeta[] = []
 
   series.forEach((entry, index) => {
+    const lastByTime = new Map<number, ChartPoint>()
     let segment = 0
     let previousPoint: ChartPoint | undefined
     for (const point of entry.points) {
       if (!isValidChartPoint(point)) continue
+      lastByTime.set(point.t, point)
       if (previousPoint && point.t - previousPoint.t > SEGMENT_GAP_MS) {
         const gapKey = `gap${index}_${segment}`
         gaps.push({ key: gapKey, series: entry })
@@ -382,12 +392,21 @@ function buildChartData(series: ChartSeries[]) {
       datum[key] = point.y
       dataByTime.set(point.t, datum)
     }
+    for (const [t, point] of lastByTime) {
+      let row = activeRows.get(t)
+      if (!row) {
+        row = { t, points: [] }
+        activeRows.set(t, row)
+      }
+      row.points.push({ series: entry, point })
+    }
   })
 
   return {
     data: [...dataByTime.values()].sort((left, right) => left.t - right.t),
     meta,
     gaps,
+    activeRows,
   }
 }
 

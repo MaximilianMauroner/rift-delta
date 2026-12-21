@@ -329,11 +329,14 @@ def shared_pace(path: pathlib.Path) -> Iterator[dict[str, Any]]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_name(f"{path.name}.lock"), "a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        stored = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        raw = path.read_bytes() if path.exists() else None
+        stored = json.loads(raw) if raw is not None else {}
         pace = {"times": stored.get("times", []), "blockedUntil": stored.get("blockedUntil", 0.0),
                 "limits": stored.get("limits", [])}
         yield pace
-        atomic_write_bytes(path, json.dumps(pace).encode("utf-8"))
+        encoded = json.dumps(pace).encode("utf-8")
+        if encoded != raw:
+            atomic_write_bytes(path, encoded)
 
 
 class RiotClient:
@@ -474,7 +477,7 @@ class RiotClient:
             if 200 <= status < 300:
                 self.forbidden.clear()
                 with refresh.timed(self.metrics, "requests.decode"):
-                    if self.metrics and orjson:
+                    if orjson:
                         return orjson.loads(body), received_at
                     return json.loads(body.decode("utf-8")), received_at
             if status == 401:
@@ -717,15 +720,42 @@ class StateStore:
     def __init__(self, path: pathlib.Path) -> None:
         self.path = path
         self.previous: dict[tuple[str, str], Any] = {}
+        self._conn: sqlite3.Connection | None = None
+
+    def _connect(self) -> sqlite3.Connection:
+        if self._conn is None:
+            db = sqlite3.connect(self.path)
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute("CREATE TABLE IF NOT EXISTS checkpoint "
+                       "(section TEXT, id TEXT, data TEXT, PRIMARY KEY(section,id)) WITHOUT ROWID")
+            self._conn = db
+        return self._conn
+
+    def close(self) -> None:
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
+    def __del__(self) -> None:
+        with contextlib.suppress(Exception):
+            self.close()
 
     def read(self) -> dict[str, Any] | None:
         if not self.path.exists():
             return None
-        with contextlib.closing(sqlite3.connect(self.path)) as db:
+        if self._conn is not None:
+            db = self._conn
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='checkpoint'").fetchone():
                 return None
             self.previous = {(section, key): json.loads(data) for section, key, data in
                              db.execute("SELECT section, id, data FROM checkpoint")}
+        else:
+            with contextlib.closing(sqlite3.connect(self.path)) as db:
+                if not db.execute("SELECT 1 FROM sqlite_master WHERE name='checkpoint'").fetchone():
+                    return None
+                self.previous = {(section, key): json.loads(data) for section, key, data in
+                                 db.execute("SELECT section, id, data FROM checkpoint")}
         if not self.previous:
             return None
         rows = copy.deepcopy(self.previous)
@@ -765,11 +795,8 @@ class StateStore:
         changed = {k: copy.deepcopy(v) for k, v in rows.items() if k not in self.previous or self.previous[k] != v}
         if not changed and not removed:
             return
-        with contextlib.closing(sqlite3.connect(self.path)) as db, db:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.execute("PRAGMA synchronous=NORMAL")
-            db.execute("CREATE TABLE IF NOT EXISTS checkpoint "
-                       "(section TEXT, id TEXT, data TEXT, PRIMARY KEY(section,id)) WITHOUT ROWID")
+        db = self._connect()
+        with db:
             db.executemany("DELETE FROM checkpoint WHERE section=? AND id=?", removed)
             db.executemany("INSERT OR REPLACE INTO checkpoint VALUES (?,?,?)",
                            ((section, key, json.dumps(v, separators=(",", ":"))) for (section, key), v in changed.items()))
@@ -831,12 +858,14 @@ def merge_discoveries(
     known: set[str],
     pending: list[dict[str, Any]],
     discovered_at: str,
+    by_id: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Queue new match IDs and attach the attribution to IDs already queued.
 
     Returns (new IDs, IDs already archived). An ID seen several times in one list counts once.
     """
-    by_id = {item["matchId"]: item for item in pending}
+    if by_id is None:
+        by_id = {item["matchId"]: item for item in pending}
     new_ids: list[str] = []
     archived: list[str] = []
     for match_id in dict.fromkeys(m for m in match_ids if isinstance(m, str) and m):
@@ -861,6 +890,38 @@ def item_regime(item: dict[str, Any]) -> str:
     if sampling.HISTORY_BACKFILL in regimes:
         return sampling.HISTORY_BACKFILL
     return sampling.RETROSPECTIVE
+
+
+def scan_pending(
+    pending: list[dict[str, Any]],
+    strata: dict[str, Any],
+) -> tuple[dict[str, int | None], dict[str, int]]:
+    """Single-pass scan of pending matches returning (best_index_by_regime, count_by_regime)."""
+    best: dict[str, tuple[int, int] | None] = {
+        sampling.FORWARD: None,
+        sampling.HISTORY_BACKFILL: None,
+        sampling.RETROSPECTIVE: None,
+    }
+    best_index: dict[str, int | None] = {
+        sampling.FORWARD: None,
+        sampling.HISTORY_BACKFILL: None,
+        sampling.RETROSPECTIVE: None,
+    }
+    counts: dict[str, int] = {
+        sampling.FORWARD: 0,
+        sampling.HISTORY_BACKFILL: 0,
+        sampling.RETROSPECTIVE: 0,
+    }
+    for index, item in enumerate(pending):
+        regime = item_regime(item)
+        counts[regime] += 1
+        stratum = next(a["stratum"] for a in item["attributions"] if a["regime"] == regime)
+        key = (int(strata[stratum]["archived"].get(regime, 0)), index)
+        cur = best[regime]
+        if cur is None or key < cur:
+            best[regime] = key
+            best_index[regime] = index
+    return best_index, counts
 
 
 def next_pending_index(pending: list[dict[str, Any]], strata: dict[str, Any], regime: str) -> int | None:
@@ -919,6 +980,9 @@ class Collector:
         if config.review:
             self.review = refresh.Refresh(config.review, config.platform, archive.root,
                                           sync_paths=self._review_paths)
+        self.pending_by_id: dict[str, dict[str, Any]] = {
+            item["matchId"]: item for item in self.state["pending"]
+        }
         # load_seen can repair the index. Take both writer locks first.
         try:
             self.known = archive.load_seen(self.review)
@@ -926,12 +990,19 @@ class Collector:
             if self.review:
                 self.review.recover(self.archive.append_sample, self._restore_discovery, self.known, self._restore_progress)
                 self.state["pending"] = [item for item in self.state["pending"] if item["matchId"] not in self.known]
+                self.pending_by_id = {item["matchId"]: item for item in self.state["pending"]}
                 self.client.metrics = self.review.metrics
                 self.client.on_quota_wait = self._review_tick
         except BaseException:
             if self.review:
                 self.review.close()
             raise
+
+    def _pending_index(self) -> dict[str, dict[str, Any]]:
+        pending = self.state["pending"]
+        if len(self.pending_by_id) != len(pending):
+            self.pending_by_id = {item["matchId"]: item for item in pending}
+        return self.pending_by_id
 
     def _archive_progress(self, sample: dict[str, Any]) -> dict[str, Any]:
         # Record absolute counters. A restart can happen before or after a
@@ -968,8 +1039,10 @@ class Collector:
     def _restore_discovery(self, sample: dict[str, Any]) -> None:
         primary = {key: sample[key] for key in ("regime", "stratum", "tier", "division", "seedPuuid",
                                                   "rankPoll", "snapshotReceivedAt", "pageSelection", "window")}
+        by_id = self._pending_index()
         for attribution in [primary, *sample["alsoDiscoveredBy"]]:
-            merge_discoveries([sample["matchId"]], attribution, self.known, self.state["pending"], sample["discoveredAt"])
+            merge_discoveries([sample["matchId"]], attribution, self.known, self.state["pending"],
+                              sample["discoveredAt"], by_id=by_id)
         self.save(force=True)
 
     def _review_paths(self) -> Iterable[pathlib.Path]:
@@ -984,7 +1057,7 @@ class Collector:
     def _review_checkpoint(self) -> None:
         assert self.config.review is not None
         with self.lobby.lock if self.lobby else contextlib.nullcontext():
-            self.save(force=True)
+            self.save(force=True, write_json_snapshot=True)
             self.rank_snapshots = refresh.snapshot_ranks(
                 self.archive.root, self.config.review.data_dir, self.config.platform, self.rank_snapshots)
 
@@ -1010,7 +1083,7 @@ class Collector:
 
     # -- bookkeeping
 
-    def save(self, force: bool = False) -> None:
+    def save(self, force: bool = False, *, write_json_snapshot: bool = False) -> None:
         self.finish_offload(wait=False)
         now = time.monotonic()
         if not force and now - self.last_save < STATE_SAVE_INTERVAL_SEC:
@@ -1029,7 +1102,7 @@ class Collector:
         if self.lobby is not None:
             self.state["lobbyRanks"] = self.lobby.to_state()
         self.archive.store.write(self.state)
-        if force or now - self.last_snapshot >= 900 or not self.archive.state_path.exists():
+        if write_json_snapshot or now - self.last_snapshot >= 900 or not self.archive.state_path.exists():
             snapshot(self.archive, self.state)
             self.last_snapshot = now
         self.last_save = now
@@ -1080,7 +1153,7 @@ class Collector:
     def offload(self) -> bool:
         # Disk pressure and clean shutdown require a synchronous drain.
         self.finish_offload()
-        self.save(force=True)
+        self.save(force=True, write_json_snapshot=True)
         self._protect_offload()
         ok = offload_to_host(self.config, self.archive, self.state)
         if ok:
@@ -1197,7 +1270,10 @@ class Collector:
         if not isinstance(ids, list):
             bump(self.state["errors"], "ids_not_list")
             return 0
-        new_ids, archived = merge_discoveries(ids, attribution_for(seed, window), self.known, self.state["pending"], utc_iso())
+        new_ids, archived = merge_discoveries(
+            ids, attribution_for(seed, window), self.known, self.state["pending"],
+            utc_iso(), by_id=self._pending_index(),
+        )
         for match_id in archived:
             self.state["rediscoveries"] += 1
             self.archive.append_sample({
@@ -1325,11 +1401,13 @@ class Collector:
         match_id = item["matchId"]
         if match_id in self.known:
             pending.pop(index)
+            self.pending_by_id.pop(match_id, None)
             return
         metrics = self.review.metrics if self.review else None
         if self.review and not self.review.valid_id(match_id):
             bump(self.state["rejected"], "invalid_match_id")
             pending.pop(index)
+            self.pending_by_id.pop(match_id, None)
             return
         if metrics:
             metrics.add(f"pending.{item_regime(item)}", time.time() - iso_ms(item["discoveredAt"]) / 1000)
@@ -1342,10 +1420,12 @@ class Collector:
             # The outer loop records the error and moves to the next game.
             # Stops and key expiry keep the item in place for a later run.
             pending.pop(index)
+            self.pending_by_id.pop(match_id, None)
             raise
         if match is None or timeline is None:
             bump(self.state["rejected"], "not_found")
             pending.pop(index)
+            self.pending_by_id.pop(match_id, None)
             return
         reason = sampling.match_rejection(match[0], timeline[0])
         if self.review and reason is None and (
@@ -1360,6 +1440,7 @@ class Collector:
         if reason is not None:
             bump(self.state["rejected"], reason)
             pending.pop(index)
+            self.pending_by_id.pop(match_id, None)
             return
         primary, others = attributions[0], attributions[1:]
         if self.review:
@@ -1389,6 +1470,7 @@ class Collector:
                 self.review.outbox.stamp_intent(sample, progress)
             self.archive.append_sample(sample)
         pending.pop(index)
+        self.pending_by_id.pop(match_id, None)
         self.known.add(match_id)
         self.archived_this_run += 1
         self.since_offload += 1
@@ -1408,7 +1490,8 @@ class Collector:
         """Do one unit of work in priority order. Returns False when there is nothing to do now."""
         now_ms = int(time.time() * 1000)
         due = self.due_seed_index(now_ms)
-        forward = next_pending_index(self.state["pending"], self.strata_stats(), sampling.FORWARD)
+        best_idx, counts = scan_pending(self.state["pending"], self.strata_stats())
+        forward = best_idx[sampling.FORWARD]
         # Alternate when both queues have work, even if a request fails.
         if due is not None and (forward is None or not self.forward_turn):
             self.forward_turn = True
@@ -1418,11 +1501,11 @@ class Collector:
             self.forward_turn = False
             self.fetch_pending(forward)
             return True
-        retro_queued = sum(1 for item in self.state["pending"] if item_regime(item) == sampling.RETROSPECTIVE)
+        retro_queued = counts[sampling.RETROSPECTIVE]
         if len(self.state["seeds"]) < self.config.max_active_seeds and retro_queued < max(1, self.config.retro_queue_target):
             if self.enroll():
                 return True
-        backfill_queued = sum(1 for item in self.state["pending"] if item_regime(item) == sampling.HISTORY_BACKFILL)
+        backfill_queued = counts[sampling.HISTORY_BACKFILL]
         if (
             self.state.get("historyBackfillPlayers")
             and backfill_queued < self.config.history_backfill_queue_target
@@ -1430,11 +1513,11 @@ class Collector:
         ):
             if self.poll_history_backfill():
                 return True
-        backfill = next_pending_index(self.state["pending"], self.strata_stats(), sampling.HISTORY_BACKFILL)
+        backfill = best_idx[sampling.HISTORY_BACKFILL]
         if backfill is not None:
             self.fetch_pending(backfill)
             return True
-        retro = next_pending_index(self.state["pending"], self.strata_stats(), sampling.RETROSPECTIVE)
+        retro = best_idx[sampling.RETROSPECTIVE]
         if retro is not None:
             self.fetch_pending(retro)
             return True
@@ -1827,12 +1910,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             collector.finish_offload()
             archive.local_bytes = measure_dir_bytes(archive.root)
-            collector.save(force=True)
+            collector.save(force=True, write_json_snapshot=True)
             if state["status"] != "error":
                 collector.flush_review()
         finally:
             if collector.review:
                 collector.review.close()
+            archive.store.close()
 
 
 if __name__ == "__main__":

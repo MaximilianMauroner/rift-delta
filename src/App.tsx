@@ -4,8 +4,7 @@ import { useTournamentReportAddress } from './browser/tournament-reports/navigat
 import { currentSeasonScope } from './domains/rankings/read'
 import { ManifestRouteShell } from './views/AppShell'
 import { RankingRoute } from './views/rankings/RankingRoute'
-import { ChampionsRoute, DraftRoute, PoolRoute, ReviewRoute, ScalingRoute, ScoutingRoute, StyleProfileRoute } from './views/rankings/routeLoading'
-import { TournamentRoute } from './views/tournaments/TournamentRoute'
+import { ChampionsRoute, DraftRoute, PoolRoute, ReviewRoute, ScalingRoute, ScoutingRoute, StyleProfileRoute, TournamentRoute } from './views/rankings/routeLoading'
 
 function App() {
   const [{ route, visit }, setPage] = useState(() => ({ route: readMode(), visit: 0 }))

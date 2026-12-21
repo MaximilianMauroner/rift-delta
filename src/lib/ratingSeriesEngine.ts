@@ -63,19 +63,64 @@ import {
 
 type PregamePlayerRatingEdges = Map<string, PregamePlayerRatingEdge>
 
-type RatingBatchSnapshot = Pick<RatingRunState,
+export type RatingBatchSnapshot = Pick<RatingRunState,
   'ratings' | 'executionRatings' | 'momentums' | 'rosterPriorOffsets' | 'uncertainties' | 'leagueScores' | 'leagueMatchCounts'
 >
 
-function ratingBatchSnapshot(state: RatingRunState): RatingBatchSnapshot {
+export function ratingBatchSnapshot(
+  state: RatingRunState,
+  matches: readonly MatchRecord[],
+  teams: Record<string, TeamProfile>,
+): RatingBatchSnapshot {
+  const ratings = new Map<string, number>()
+  const executionRatings = new Map<string, number>()
+  const momentums = new Map<string, number>()
+  const rosterPriorOffsets = new Map<string, number>()
+  const uncertainties = new Map<string, number>()
+  const leagueScores = new Map<string, number>()
+  const leagueMatchCounts = new Map<string, number>()
+  const seenTeams = new Set<string>()
+  const seenLeagues = new Set<string>()
+
+  const copyTeam = (team: string) => {
+    if (seenTeams.has(team)) return
+    seenTeams.add(team)
+    const rating = state.ratings.get(team)
+    if (rating !== undefined) ratings.set(team, rating)
+    const executionRating = state.executionRatings.get(team)
+    if (executionRating !== undefined) executionRatings.set(team, executionRating)
+    const momentum = state.momentums.get(team)
+    if (momentum !== undefined) momentums.set(team, momentum)
+    const rosterPriorOffset = state.rosterPriorOffsets.get(team)
+    if (rosterPriorOffset !== undefined) rosterPriorOffsets.set(team, rosterPriorOffset)
+    const uncertainty = state.uncertainties.get(team)
+    if (uncertainty !== undefined) uncertainties.set(team, uncertainty)
+  }
+
+  const copyLeague = (league: string) => {
+    if (seenLeagues.has(league)) return
+    seenLeagues.add(league)
+    const leagueScore = state.leagueScores.get(league)
+    if (leagueScore !== undefined) leagueScores.set(league, leagueScore)
+    const leagueMatchCount = state.leagueMatchCounts.get(league)
+    if (leagueMatchCount !== undefined) leagueMatchCounts.set(league, leagueMatchCount)
+  }
+
+  for (const match of matches) {
+    copyTeam(match.teamA)
+    copyTeam(match.teamB)
+    copyLeague(homeLeagueForMatch(match, 'A', teams))
+    copyLeague(homeLeagueForMatch(match, 'B', teams))
+  }
+
   return {
-    ratings: new Map(state.ratings),
-    executionRatings: new Map(state.executionRatings),
-    momentums: new Map(state.momentums),
-    rosterPriorOffsets: new Map(state.rosterPriorOffsets),
-    uncertainties: new Map(state.uncertainties),
-    leagueScores: new Map(state.leagueScores),
-    leagueMatchCounts: new Map(state.leagueMatchCounts),
+    ratings,
+    executionRatings,
+    momentums,
+    rosterPriorOffsets,
+    uncertainties,
+    leagueScores,
+    leagueMatchCounts,
   }
 }
 
@@ -86,6 +131,8 @@ export function emitPregamePredictionsForDate({
   pregamePlayerRatingEdges,
   sideAdjustments,
   onExactState,
+  batch = ratingBatchSnapshot(state, matches, teams),
+  canonicalSeries = resolveCanonicalSeries(matches),
 }: {
   matches: MatchRecord[]
   teams: Record<string, TeamProfile>
@@ -93,11 +140,13 @@ export function emitPregamePredictionsForDate({
   pregamePlayerRatingEdges: PregamePlayerRatingEdges
   sideAdjustments: Map<string, number>
   onExactState?: (state: ExactPregameProbabilityState) => void
-}) {
-  const batch = ratingBatchSnapshot(state)
-  for (const series of resolveCanonicalSeries(matches)) {
+  batch?: RatingBatchSnapshot
+  canonicalSeries?: readonly CanonicalSeries[]
+}): Map<string, PregamePrediction> {
+  const emittedByMatchId = new Map<string, PregamePrediction>()
+  for (const series of canonicalSeries) {
     for (const match of series.games) {
-      state.predictions.push(pregamePredictionForMatch({
+      const prediction = pregamePredictionForMatch({
         match,
         series,
         teams,
@@ -106,9 +155,12 @@ export function emitPregamePredictionsForDate({
         pregamePlayerRatingEdges,
         sideAdjustments,
         onExactState,
-      }))
+      })
+      state.predictions.push(prediction)
+      emittedByMatchId.set(prediction.id, prediction)
     }
   }
+  return emittedByMatchId
 }
 
 export function processRatingSeriesForDate({
@@ -120,6 +172,9 @@ export function processRatingSeriesForDate({
   pregamePlayerRatingEdges,
   capture = false,
   dateStart,
+  batch = ratingBatchSnapshot(state, matches, teams),
+  canonicalSeries = resolveCanonicalSeries(matches),
+  predictionsByMatchId,
 }: {
   matches: MatchRecord[]
   teams: Record<string, TeamProfile>
@@ -130,9 +185,11 @@ export function processRatingSeriesForDate({
   capture?: boolean
   /** The state before date preparation, which makes the capture a date start. */
   dateStart?: SeriesPassDateStart
+  batch?: RatingBatchSnapshot
+  canonicalSeries?: readonly CanonicalSeries[]
+  predictionsByMatchId?: ReadonlyMap<string, PregamePrediction>
 }) {
-  const batch = ratingBatchSnapshot(state)
-  const groups = ratingSeriesGroupsForDate(matches, state.predictions)
+  const groups = ratingSeriesGroupsForDate(canonicalSeries, state.predictions, predictionsByMatchId)
   const resultRatings = new Map(batch.ratings)
   const recorder = capture ? new SeriesPassRecorder({
     groups, matches, profiles: teams, state, lastDate, sideAdjustments, playerEdges: pregamePlayerRatingEdges, dateStart,
@@ -646,8 +703,9 @@ function processSeriesMember({
       observedOutcomeB: seriesObservedByTeam.get(match.teamB) ?? 0,
       baseLeagueDeltaA,
       baseLeagueDeltaB,
-      leagueScores: new Map(state.leagueScores),
-      previousLeagueScores: new Map(state.previousLeagueScores),
+      // updateLeagueStrengthForSeries only writes to these two maps; applyLeagueDelta updates state below.
+      leagueScores: new Map<string, number>(),
+      previousLeagueScores: new Map<string, number>(),
       leagueWins: state.leagueWins,
       leagueLosses: state.leagueLosses,
       leagueExpectedWins: state.leagueExpectedWins,
@@ -1033,10 +1091,16 @@ type RatingSeriesGroup = {
   state: CanonicalSeries['state']
 }
 
-function ratingSeriesGroupsForDate(matches: MatchRecord[], predictions: PregamePrediction[]): RatingSeriesGroup[] {
-  return resolveCanonicalSeries(matches).map((series) => ({
+function ratingSeriesGroupsForDate(
+  canonicalSeries: readonly CanonicalSeries[],
+  predictions: PregamePrediction[],
+  predictionsByMatchId?: ReadonlyMap<string, PregamePrediction>,
+): RatingSeriesGroup[] {
+  return canonicalSeries.map((series) => ({
     key: series.id,
-    recordedPrediction: predictions.findLast((prediction) => prediction.id === series.games[0].id),
+    recordedPrediction: predictionsByMatchId
+      ? predictionsByMatchId.get(series.games[0].id)
+      : predictions.findLast((prediction) => prediction.id === series.games[0].id),
     matches: series.games,
     finalMatch: series.finalMatch,
     teamA: series.teamA,

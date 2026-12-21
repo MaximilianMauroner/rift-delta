@@ -134,10 +134,26 @@ def _use_bf16(gpu):
     )
 
 
+def _mem_available_bytes():
+    try:
+        with open("/proc/meminfo", "r", encoding="ascii") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        return None
+    return None
+
+
 def _workspace(shape, dtype):
-    """Keep large training arrays reclaimable on small hosts. Never reuse old values."""
+    """Keep large training arrays in RAM when ample MemAvailable exists, else disk memmap."""
     directory = os.getenv("RIFT_ML_MMAP_DIR")
-    if not directory or not math.prod(shape):
+    n_elems = math.prod(shape)
+    if not directory or not n_elems:
+        return np.empty(shape, dtype=dtype)
+    nbytes = n_elems * np.dtype(dtype).itemsize
+    avail = _mem_available_bytes()
+    if avail is not None and avail > 3 * nbytes + (4 * 1024**3):
         return np.empty(shape, dtype=dtype)
     with tempfile.TemporaryFile(dir=directory) as stream:
         return np.memmap(stream, dtype=dtype, shape=shape, mode="w+")
@@ -346,6 +362,7 @@ class _PackedGames:
         max_len = int(lengths.max()) if len(lengths) else 1
         self._t_grid = torch.arange(max_len + 32, device=self.device)
         self._sides_idx = {}
+        self._gpu_mirror = None
         log.info(
             "packed %d games (%d rows, %.2f GiB) on %s (%s)",
             n_games,
@@ -434,6 +451,71 @@ class _PackedGames:
                 sub_t = torch.from_numpy(sub_idx)
                 self.static_cont[sub_t] = torch.from_numpy(self.static_cont_np[sub_idx]).to(self.static_cont.dtype)
 
+    def release_gpu(self):
+        """Release any persistent GPU mirror tensors held by this CPU store."""
+        if getattr(self, "_gpu_mirror", None) is not None:
+            self._gpu_mirror.clear()
+            self._gpu_mirror = None
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+    def _ensure_gpu_mirror(self):
+        """Upload immutable packed row tensors once when they fit comfortably in VRAM (<65% free)."""
+        if getattr(self, "_gpu_mirror", None) is not None:
+            return self._gpu_mirror
+        if self.on_gpu or self.items_np is None or not torch.cuda.is_available():
+            return None
+        total_rows = len(self.items_np)
+        if total_rows == 0:
+            return None
+        cont_dtype = torch.bfloat16 if _use_bf16(True) else torch.float16
+        elem = 2
+        est_bytes = (
+            self.champ_np.nbytes
+            + self.lengths_np.nbytes
+            + self.offsets_np.nbytes
+            + self.ys_np.nbytes
+            + self.items_np.nbytes
+            + total_rows * 10 * _N_PLAYER_DYN * elem
+            + total_rows * 2 * _N_SIDE_DYN * elem
+            + (total_rows * len(AUX) * elem if self.aux_np is not None else 0)
+        )
+        free_vram, _ = torch.cuda.mem_get_info()
+        if est_bytes >= int(0.65 * free_vram):
+            return None
+
+        def _upload_chunked(src_np, dst_dtype):
+            dst = torch.empty(src_np.shape, dtype=dst_dtype, device="cuda")
+            row_bytes = max(1, int(np.prod(src_np.shape[1:])) * src_np.dtype.itemsize)
+            step = max(1, (128 * 1024 * 1024) // row_bytes)
+            for lo in range(0, src_np.shape[0], step):
+                hi = min(src_np.shape[0], lo + step)
+                dst[lo:hi].copy_(torch.from_numpy(np.asarray(src_np[lo:hi])).to("cuda"))
+            return dst
+
+        max_len = int(self.lengths_np.max()) if len(self.lengths_np) else 1
+        mirror = {
+            "cont_dtype": cont_dtype,
+            "lengths": torch.from_numpy(np.ascontiguousarray(self.lengths_np)).to("cuda"),
+            "offsets": torch.from_numpy(np.ascontiguousarray(self.offsets_np)).to("cuda"),
+            "ys": torch.from_numpy(np.ascontiguousarray(self.ys_np)).to("cuda"),
+            "champ": torch.from_numpy(np.ascontiguousarray(self.champ_np)).to("cuda"),
+            "items": _upload_chunked(self.items_np, torch.int16),
+            "player_dyn": _upload_chunked(self.player_dyn_np, cont_dtype),
+            "side_dyn": _upload_chunked(self.side_dyn_np, cont_dtype),
+            "aux": _upload_chunked(self.aux_np, cont_dtype) if self.aux_np is not None else None,
+            "t_grid": torch.arange(max_len + 32, device="cuda"),
+        }
+        self._gpu_mirror = mirror
+        log.info(
+            "cached persistent GPU mirror: %d games (%d rows, %.2f GiB, %s)",
+            self.n_games,
+            total_rows,
+            est_bytes / (1024**3),
+            str(cont_dtype).removeprefix("torch."),
+        )
+        return mirror
+
     def slice(self, indices, device="cpu", *, include_targets=True):
         """Snapshot per-game values and share immutable frame storage on CPU."""
         if self.on_gpu or self.items_np is None:
@@ -461,6 +543,37 @@ class _PackedGames:
                 np.cumsum(sub_lens[:-1], out=sub_offs[1:])
         total_rows = int(sub_offs[-1] + sub_lens[-1]) if len(idx) else 0
         gpu = device == "cuda" and torch.cuda.is_available()
+        if gpu and total_rows > 0:
+            mirror = self._ensure_gpu_mirror()
+            if mirror is not None:
+                cont_dtype = mirror["cont_dtype"]
+                idx_t = torch.from_numpy(np.ascontiguousarray(idx)).to("cuda")
+                obj = _PackedGames.__new__(_PackedGames)
+                obj.device = "cuda"
+                obj.on_gpu = True
+                obj.cont_dtype = cont_dtype
+                obj.n_games = len(idx)
+                obj.lengths_np = sub_lens
+                obj.offsets_np = self.offsets_np[idx]
+                obj.ys_np = sub_ys
+                obj.role_votes = None
+                obj.champ_np = obj.static_cont_np = obj.items_np = None
+                obj.player_dyn_np = obj.side_dyn_np = obj.aux_np = None
+                obj.lengths = mirror["lengths"][idx_t]
+                obj.offsets = mirror["offsets"][idx_t]
+                obj.ys = mirror["ys"][idx_t]
+                obj.champ = mirror["champ"][idx_t]
+                obj.static_cont = (
+                    torch.from_numpy(np.ascontiguousarray(sub_static)).to("cuda").to(cont_dtype)
+                )
+                obj.items = mirror["items"]
+                obj.player_dyn = mirror["player_dyn"]
+                obj.side_dyn = mirror["side_dyn"]
+                obj.aux = mirror["aux"] if include_targets else None
+                obj._t_grid = mirror["t_grid"]
+                obj._sides_idx = {}
+                obj._gpu_mirror = None
+                return obj
         cont_dtype = (
             torch.bfloat16
             if _use_bf16(gpu)
@@ -1529,6 +1642,15 @@ def train_neural(
                         with torch.no_grad():
                             alpha = max(0.1, 1.0 / step) if step <= 16 else ema_decay
                             torch._foreach_lerp_(ema_params, model_params, alpha)
+            if epochs == 1:
+                if not all(torch.isfinite(p).all() for p in ema.parameters()):
+                    raise ValueError("Non-finite validation loss")
+                saved = deepcopy(ema).cpu()
+                log.info(
+                    "train_neural epoch 1/1 skipped duplicate val pass (%.1fs)",
+                    time.monotonic() - ep_t0,
+                )
+                break
             loss = _validation_packed(ema, packed_valid, device, batch=256 if gpu else 64)
             log.info(
                 "train_neural epoch %d/%d val_loss=%.5f best=%.5f (%.1fs)",
@@ -1662,15 +1784,21 @@ def tree_dataset_from_packed(
         return lgb.Dataset(x_mat, label=y_vec, reference=reference, free_raw_data=True)
 
     # Pre-draw exact RNG sequence in deterministic game order before parallelizing fill.
-    meta_list = []
+    ys_sel = packed.ys_np[idxs].astype(np.float32, copy=False)
+    if augment_rows:
+        known_all = np.empty((n_games, 10), dtype=bool)
+        drop_struct_all = np.empty(n_games, dtype=bool)
+        drop_form_all = np.empty(n_games, dtype=bool)
+    else:
+        known_all = drop_struct_all = drop_form_all = None
+    flip_all = np.empty(n_games, dtype=bool) if single_flip else None
     for k in range(n_games):
-        gi = int(idxs[k])
-        gy = float(packed.ys_np[gi])
-        known = sample_mask(rng) if augment_rows else None
-        drop_struct = (rng.random() < SOURCE_DROPOUT) if augment_rows else False
-        drop_form = (rng.random() < SOURCE_DROPOUT) if augment_rows else False
-        flip = (rng.random() < 0.5) if single_flip else False
-        meta_list.append((gi, gy, known, drop_struct, drop_form, flip))
+        if augment_rows:
+            known_all[k] = sample_mask(rng)
+            drop_struct_all[k] = rng.random() < SOURCE_DROPOUT
+            drop_form_all[k] = rng.random() < SOURCE_DROPOUT
+        if single_flip:
+            flip_all[k] = rng.random() < 0.5
 
     def _fill_range(g_lo, g_hi):
         chunk_limit = 1024
@@ -1681,50 +1809,57 @@ def tree_dataset_from_packed(
             while k_end < g_hi and (batch_rows == 0 or batch_rows + int(row_counts[k_end]) <= chunk_limit):
                 batch_rows += int(row_counts[k_end])
                 k_end += 1
-            g_arr = np.repeat(idxs[k:k_end], sel_lens[k:k_end])
+            lens_c = sel_lens[k:k_end]
+            g_arr = np.repeat(idxs[k:k_end], lens_c)
             r_arr = np.concatenate([
                 int(packed.offsets_np[int(idxs[j])]) + selections[j] for j in range(k, k_end)
             ])
             bulk = packed.reconstruct_rows_bulk(g_arr, r_arr)
             if augment_rows:
-                pos = 0
-                for j in range(k, k_end):
-                    n_sel = int(sel_lens[j])
-                    _, _, known, drop_struct, drop_form, _ = meta_list[j]
-                    _augment_tree_rows_inplace(bulk[pos : pos + n_sel], known, drop_struct, drop_form)
-                    pos += n_sel
+                known_rows = np.repeat(known_all[k:k_end], lens_c, axis=0)
+                if not known_rows.all():
+                    bulk[:, :, HISTORY:] *= known_rows[:, :, None]
+                    blue_drop = ~known_rows[:, :5].all(axis=1)
+                    if blue_drop.any():
+                        bulk[blue_drop, :5, ROLE_COLUMNS] = 0
+                        bulk[blue_drop, :5, _OFF_ROLE_IDX] = 0
+                    red_drop = ~known_rows[:, 5:].all(axis=1)
+                    if red_drop.any():
+                        bulk[red_drop, 5:, ROLE_COLUMNS] = 0
+                        bulk[red_drop, 5:, _OFF_ROLE_IDX] = 0
+                ds_rows = np.repeat(drop_struct_all[k:k_end], lens_c)
+                if ds_rows.any():
+                    bulk[ds_rows, :, STRUCTURE_COLUMNS_X] = 0
+                    bulk[ds_rows, :, NEXUS_LOST_COLUMNS_X[0]] = 0
+                    bulk[ds_rows, :, NEXUS_LOST_COLUMNS_X[1]] = 0
+                df_rows = np.repeat(drop_form_all[k:k_end], lens_c)
+                if df_rows.any():
+                    bulk[df_rows, :, FORM_COLUMNS_X] = 0
             dst0 = int(row_starts[k])
+            m_b = len(bulk)
             if single_flip:
-                pos = 0
-                y_out = y_vec[dst0 : dst0 + len(bulk)]
-                for j in range(k, k_end):
-                    n_sel = int(sel_lens[j])
-                    _, gy, _, _, _, flip = meta_list[j]
-                    sl = slice(pos, pos + n_sel)
-                    if flip:
-                        bulk[sl] = swap(bulk[sl])
-                        y_out[sl] = 1.0 - gy
-                    else:
-                        y_out[sl] = gy
-                    pos += n_sel
-                m_b = len(bulk)
+                flip_rows = np.repeat(flip_all[k:k_end], lens_c)
+                y_rows = np.repeat(ys_sel[k:k_end], lens_c)
+                if flip_rows.any():
+                    bulk[flip_rows] = swap(bulk[flip_rows])
+                    y_rows = np.where(flip_rows, np.float32(1.0) - y_rows, y_rows)
+                y_vec[dst0 : dst0 + m_b] = y_rows
                 x_mat[dst0 : dst0 + m_b, :flat_w] = bulk.reshape(m_b, flat_w)
                 teams = bulk[:, :, IDX_TOTAL_GOLD:].reshape(m_b, 2, 5, -1).sum(2)
                 x_mat[dst0 : dst0 + m_b, flat_w:] = teams[:, 0] - teams[:, 1]
             else:
-                m_b = len(bulk)
+                bulk_sw = swap(bulk)
                 out_x = np.empty((2 * m_b, 10, _N_FIELDS), dtype=np.float32)
                 out_y = y_vec[dst0 : dst0 + 2 * m_b]
                 src = 0
                 dst = 0
                 for j in range(k, k_end):
                     n_sel = int(sel_lens[j])
-                    _, gy, _, _, _, _ = meta_list[j]
-                    a = bulk[src : src + n_sel]
-                    out_x[dst : dst + n_sel] = a
-                    out_x[dst + n_sel : dst + 2 * n_sel] = swap(a)
+                    gy = ys_sel[j]
+                    out_x[dst : dst + n_sel] = bulk[src : src + n_sel]
+                    out_x[dst + n_sel : dst + 2 * n_sel] = bulk_sw[src : src + n_sel]
                     out_y[dst : dst + n_sel] = gy
-                    out_y[dst + n_sel : dst + 2 * n_sel] = 1.0 - gy
+                    out_y[dst + n_sel : dst + 2 * n_sel] = np.float32(1.0) - gy
                     src += n_sel
                     dst += 2 * n_sel
                 x_mat[dst0 : dst0 + dst, :flat_w] = out_x.reshape(dst, flat_w)
@@ -1930,6 +2065,8 @@ def fit(
         runtime.role_prior = prior
         predictions = packed_all.neutral_parts_packed(valid_idx, runtime, device=device)
         parts = np.concatenate([np.stack(pair, -1) for pair in predictions])
+        if not np.isfinite(parts).all():
+            raise ValueError("Non-finite validation predictions")
         valid_y = np.repeat(packed_all.ys_np[valid_idx].astype(float), packed_all.lengths_np[valid_idx])
         valid_live = packed_all.time_column(valid_idx, 1) > 0.5
         del predictions
@@ -1968,6 +2105,8 @@ def fit(
         runtime = Runtime(neural, booster)
         runtime.role_prior = prior
         parts, valid_y, valid_live = blend_rows(runtime, valid, device)
+        if not np.isfinite(parts).all():
+            raise ValueError("Non-finite validation predictions")
         blend = fit_blend(parts[valid_live], valid_y[valid_live])
         pregame_blend = fit_blend(
             parts[~valid_live],

@@ -1,6 +1,6 @@
 //! `POST /api/pro/draft/grade`: `serve/pro.py` over the P1–P4 checkpoints.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
@@ -136,6 +136,7 @@ pub struct Draft {
     embeddings: Map<String, Value>,
     weights: HashMap<String, f64>,
     counts: Vec<(String, f64)>,
+    count_map: HashMap<String, f64>,
     /// `{player: {champion: games}}` in JSON insertion order.
     experience: HashMap<String, Vec<(String, f64)>>,
     /// Recency-weighted pick mass `{champion: [mass, day]}` in insertion order.
@@ -159,12 +160,14 @@ impl Draft {
             .iter()
             .map(|(k, v)| Ok((k.clone(), v.as_f64().ok_or_else(|| anyhow!("weight"))?)))
             .collect::<Result<_>>()?;
-        let counts = data["counts"]
+        let mut counts: Vec<(String, f64)> = data["counts"]
             .as_object()
             .ok_or_else(|| anyhow!("counts"))?
             .iter()
             .map(|(k, v)| Ok((k.clone(), v.as_f64().ok_or_else(|| anyhow!("count"))?)))
             .collect::<Result<_>>()?;
+        counts.sort_by(|a, b| a.0.cmp(&b.0));
+        let count_map: HashMap<String, f64> = counts.iter().map(|(k, v)| (k.clone(), *v)).collect();
         let mut experience = HashMap::new();
         for (p, champions) in data["experience"]
             .as_object()
@@ -198,6 +201,7 @@ impl Draft {
             embeddings,
             weights,
             counts,
+            count_map,
             experience,
             meta,
             meta_half_life,
@@ -205,10 +209,7 @@ impl Draft {
     }
 
     fn count(&self, champion: &str) -> f64 {
-        self.counts
-            .iter()
-            .find(|(c, _)| c == champion)
-            .map_or(0.0, |(_, n)| *n)
+        self.count_map.get(champion).copied().unwrap_or(0.0)
     }
 
     /// `features(side, action, champ, rosters, excluded)` in insertion order. Bans carry no
@@ -217,15 +218,12 @@ impl Draft {
         &self,
         side: usize,
         action: &str,
-        champ: &Value,
+        champ: &str,
         rosters: &[Vec<Value>],
     ) -> ApiResult<Vec<(String, f64)>> {
         if action != "pick" {
             return Ok(Vec::new());
         }
-        let champ = champ
-            .as_str()
-            .ok_or_else(|| invalid("TypeError: can only concatenate str"))?;
         let sign = 1.0 - 2.0 * side as f64;
         let mut x: Vec<(String, f64)> = vec![(format!("pick/{champ}"), sign)];
         let mut total = 0.0;
@@ -273,7 +271,7 @@ impl Draft {
         &self,
         player: &Value,
         shares: &HashMap<&str, f64>,
-        excluded: Option<&BTreeSet<String>>,
+        excluded: Option<&HashSet<&str>>,
     ) -> ApiResult<f64> {
         if player.is_array() || player.is_object() {
             return Err(invalid("TypeError: unhashable"));
@@ -283,7 +281,7 @@ impl Draft {
         };
         let mut total = 0.0;
         for (c, n) in row {
-            if excluded.is_some_and(|e| e.contains(&format!("s{c}"))) {
+            if excluded.is_some_and(|e| e.contains(c.as_str())) {
                 continue;
             }
             total +=
@@ -296,7 +294,8 @@ impl Draft {
     fn context(
         &self,
         rosters: &[Vec<Value>],
-        excluded: &BTreeSet<String>,
+        excluded: &HashSet<&str>,
+        has_excluded: bool,
         t: f64,
     ) -> ApiResult<f64> {
         let shares = self.shares(t);
@@ -319,7 +318,7 @@ impl Draft {
                 .map(|p| self.coverage(p, &shares, None))
                 .collect::<ApiResult<Vec<_>>>()?;
             add("pool/coverage", sign * 10.0 * full.iter().sum::<f64>() / n);
-            if !excluded.is_empty() {
+            if has_excluded {
                 let mut burned = Vec::with_capacity(roster.len());
                 for (p, f) in roster.iter().zip(&full) {
                     burned.push(f - self.coverage(p, &shares, Some(excluded))?);
@@ -343,7 +342,7 @@ impl Draft {
         &self,
         side: usize,
         action: &str,
-        champ: &Value,
+        champ: &str,
         rosters: &[Vec<Value>],
     ) -> ApiResult<f64> {
         let mut total = 0.0;
@@ -647,27 +646,35 @@ fn grade(
         ));
     }
     let mut excluded_keys = BTreeSet::new();
+    let mut excluded_owned: Vec<String> = Vec::new();
     if let Some(list) = py::get(body, "fearlessRestricted")? {
         for v in py::list(list)? {
             if v.is_array() || v.is_object() {
                 return Err(invalid("TypeError: unhashable"));
             }
             excluded_keys.insert(py::key(&v));
+            if let Some(s) = v.as_str() {
+                excluded_owned.push(s.to_owned());
+            }
         }
     }
     let mut unavailable = excluded_keys.clone();
+    let mut unavailable_strs: HashSet<&str> = excluded_owned.iter().map(String::as_str).collect();
     let mut grades = Vec::new();
     // `t = cutoff / DAY`: the pool context enters both the posted logit and the grader's.
     let context = match cutoff {
-        Some(c) => draft.context(&rosters, &excluded_keys, c / DAY)?,
+        Some(c) => draft.context(
+            &rosters,
+            &unavailable_strs,
+            !excluded_keys.is_empty(),
+            c / DAY,
+        )?,
         None => 0.0,
     };
     let mut z = offset + context;
     let mut zg = offset + context;
     // Pick effects depend only on `(side, champ, rosters)`, which stay constant across bans.
-    let mut pick_effect_cache: [HashMap<String, f64>; 2] = [HashMap::new(), HashMap::new()];
-    let mut sorted_counts: Vec<&(String, f64)> = draft.counts.iter().collect();
-    sorted_counts.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut pick_effect_cache: [HashMap<&str, f64>; 2] = [HashMap::new(), HashMap::new()];
     for (side, action, champ) in &actions {
         if champ.is_array() || champ.is_object() {
             return Err(invalid("TypeError: unhashable"));
@@ -675,15 +682,22 @@ fn grade(
         if unavailable.contains(&py::key(champ)) {
             return Err(invalid(format!("Illegal {action}")));
         }
-        let change = draft.effect(*side, action, champ, &rosters)?;
+        let change = if action == "pick" {
+            let s = champ
+                .as_str()
+                .ok_or_else(|| invalid("TypeError: can only concatenate str"))?;
+            draft.effect(*side, action, s, &rosters)?
+        } else {
+            0.0
+        };
         let mut delta = expit(zg + change) - expit(zg);
         if action == "ban" {
             let champ_s = champ.as_str().unwrap_or("");
             let opp_side = 1 - *side;
             let mut total = 0.0;
-            let mut pool: Vec<(&str, f64)> = Vec::with_capacity(sorted_counts.len());
-            for &(c, n) in &sorted_counts {
-                if !unavailable.contains(&format!("s{c}")) {
+            let mut pool: Vec<(&str, f64)> = Vec::with_capacity(draft.counts.len());
+            for (c, n) in &draft.counts {
+                if !unavailable_strs.contains(c.as_str()) {
                     total += n;
                     pool.push((c.as_str(), *n));
                 }
@@ -696,8 +710,8 @@ fn grade(
                     let eff = match pick_effect_cache[opp_side].get(c) {
                         Some(&v) => v,
                         None => {
-                            let v = draft.effect(opp_side, "pick", &json!(c), &rosters)?;
-                            pick_effect_cache[opp_side].insert(c.to_string(), v);
+                            let v = draft.effect(opp_side, "pick", c, &rosters)?;
+                            pick_effect_cache[opp_side].insert(c, v);
                             v
                         }
                     };
@@ -712,6 +726,9 @@ fn grade(
             }
         }
         unavailable.insert(py::key(champ));
+        if let Some(s) = champ.as_str() {
+            unavailable_strs.insert(s);
+        }
         zg += change;
         let delta_pp = 100.0 * delta * (1.0 - 2.0 * *side as f64);
         z += change;

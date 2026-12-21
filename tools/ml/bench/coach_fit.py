@@ -223,6 +223,8 @@ def fit_world(args, clock):
         del table
         release_memory()
         clock.end(name)
+    if packed is not None:
+        packed.release_gpu()
     del packed, games, base
     release_memory()
     if not clock.done("coldStartEvaluation"):
@@ -291,6 +293,7 @@ def fit_specialists(args, clock):
             oof,
             out=decisions,
             threads=clock.report["hardware"]["threads"],
+            shards_dir=decisions.with_name(decisions.name + ".shards"),
         )
         clock.report["decisions"] = pq.ParquetFile(decisions).metadata.num_rows
         clock.end("decisions")
@@ -309,7 +312,7 @@ def fit_specialists(args, clock):
     data = entities.load(root / "c1_entities")
     matches = pq.read_table(
         lake / "matches.parquet", columns=specialists.SPECIALIST_COLUMNS
-    ).to_pylist()
+    )
     if not clock.done("draft"):
         scores["c4"] = specialists.draft_model(
             matches, ddragon, root, data, device=args.device

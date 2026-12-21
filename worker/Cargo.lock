@@ -1754,6 +1754,7 @@ dependencies = [
  "axum",
  "ort",
  "parquet",
+ "rayon",
  "rift-ml-encode",
  "rift-ml-lake",
  "serde",

@@ -28,7 +28,8 @@ pub(super) fn verify(bucket: &s3::Bucket) -> Result<Value> {
         },
         &object.body,
     )?;
-    for member in receipt.members() {
+    let members: Vec<_> = receipt.members().collect();
+    s3::map_bounded(&members, s3::MEMBER_READ_CONCURRENCY, |member| {
         let object = bucket.request(Method::GET, member.relative_key(), BTreeMap::new(), vec![])?;
         if object.status != 200 {
             return Err("Generation publication object authority mismatch".into());
@@ -39,7 +40,7 @@ pub(super) fn verify(bucket: &s3::Bucket) -> Result<Value> {
                 headers: &object.headers,
             },
             &object.body,
-        )?;
-    }
+        )
+    })?;
     serde_json::from_str(&receipt.result_json()).map_err(|error| error.to_string())
 }

@@ -389,8 +389,7 @@ fn main() -> Result<()> {
         }
         std::fs::create_dir_all(sd)?;
     }
-    let mut direct_shards: HashMap<(String, &'static str, i64), std::sync::Mutex<DirectShard>> =
-        HashMap::new();
+    let mut direct_shards: HashMap<(Arc<str>, &'static str, i64), DirectShard> = HashMap::new();
     let mut next_shard_id = 0usize;
 
     let mut chunk: Vec<MatchInput> = Vec::with_capacity(args.chunk);
@@ -426,42 +425,40 @@ fn main() -> Result<()> {
         })?;
         tx.send(batches).map_err(|_| anyhow!("writer stopped"))?;
         if let Some(ref sd) = shards_dir {
-            let mut to_flush: Vec<(String, &'static str, i64)> = Vec::new();
+            let mut any_full = false;
             for rows in pieces {
                 for d in rows {
-                    let key = (d.role.to_string(), d.kind, d.slot);
-                    if !direct_shards.contains_key(&key) {
-                        let fname = format!("part-{next_shard_id}.parquet");
-                        next_shard_id += 1;
-                        let w = output::Writer::create(&sd.join(&fname))?;
-                        direct_shards.insert(
-                            key.clone(),
-                            std::sync::Mutex::new(DirectShard {
+                    let key = (Arc::clone(&d.role), d.kind, d.slot);
+                    let st = match direct_shards.entry(key) {
+                        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            let fname = format!("part-{next_shard_id}.parquet");
+                            next_shard_id += 1;
+                            let w = output::Writer::create(&sd.join(&fname))?;
+                            e.insert(DirectShard {
                                 file_name: fname,
                                 writer: w,
-                                buf: Vec::new(),
-                            }),
-                        );
-                    }
-                    let mut st = direct_shards[&key].lock().unwrap();
+                                buf: Vec::with_capacity(16384),
+                            })
+                        }
+                    };
                     st.buf.push(d);
-                    if st.buf.len() == 16384 {
-                        to_flush.push(key);
+                    if st.buf.len() >= 16384 {
+                        any_full = true;
                     }
                 }
             }
-            if !to_flush.is_empty() {
+            if any_full {
                 pool.install(|| -> Result<()> {
-                    to_flush.par_iter().try_for_each(|key| -> Result<()> {
-                        let mut st = direct_shards[key].lock().unwrap();
-                        if st.buf.is_empty() {
-                            return Ok(());
-                        }
-                        let batch = output::batch(&st.buf)?;
-                        st.buf.clear();
-                        st.writer.write(&batch)?;
-                        Ok(())
-                    })
+                    direct_shards
+                        .par_iter_mut()
+                        .filter(|(_, st)| st.buf.len() >= 16384)
+                        .try_for_each(|(_, st)| -> Result<()> {
+                            let batch = output::batch(&st.buf)?;
+                            st.buf.clear();
+                            st.writer.write(&batch)?;
+                            Ok(())
+                        })
                 })?;
             }
         }
@@ -505,11 +502,9 @@ fn main() -> Result<()> {
     let written = written?;
     result?;
     if let Some(ref sd) = shards_dir {
-        let all_shards: Vec<((String, &'static str, i64), DirectShard)> = direct_shards
-            .into_iter()
-            .map(|(k, m)| (k, m.into_inner().unwrap()))
-            .collect();
-        type ShardClosed = ((String, &'static str, i64), String, usize);
+        type ShardKey = (Arc<str>, &'static str, i64);
+        let all_shards: Vec<(ShardKey, DirectShard)> = direct_shards.into_iter().collect();
+        type ShardClosed = (ShardKey, String, usize);
         let closed: Result<Vec<ShardClosed>> = pool.install(|| {
             all_shards
                 .into_par_iter()
@@ -530,7 +525,7 @@ fn main() -> Result<()> {
         let mut manifest_entries = Vec::new();
         for ((role, kind, slot), file_name, rows) in closed {
             manifest_entries.push(serde_json::json!({
-                "role": role,
+                "role": role.as_ref(),
                 "kind": kind,
                 "slot": slot,
                 "file": file_name,

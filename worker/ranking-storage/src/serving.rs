@@ -5,13 +5,13 @@ use ranking_contracts::published::serving::{
     ActivePointer, ServingReceipt, compatible_manifest, normalized_path, positive_number_text,
 };
 use ranking_contracts::{
-    Result,
+    Result, gunzip,
     published::{IdentityMetadata, PublicIdentity, PublicObject, verify_served_artifact},
     sha256,
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ops::Deref,
     sync::{Arc, Mutex},
 };
@@ -25,6 +25,7 @@ const JSON_TYPE: &str = "application/json; charset=utf-8";
 const ROOT_INPUT_LIMIT: u64 = 128 * 1024 * 1024;
 const ROOT_SEMANTIC_LIMIT: u64 = 64 * 1024 * 1024;
 const ROOT_REFERENCE_LIMIT: usize = 4096;
+const ROOT_FETCH_CONCURRENCY: usize = 8;
 
 /// Bytes retain read admission until the HTTP body releases its last owner.
 #[derive(Clone)]
@@ -68,7 +69,7 @@ pub struct ServedObject {
 
 /// Read-only published data. Mutable publication and lease storage stay private.
 pub struct PublishedOrigin {
-    transport: Transport,
+    transport: Arc<Transport>,
     admission: Arc<Semaphore>,
     root_cache: Mutex<Option<(String, ServedObject)>>,
 }
@@ -76,7 +77,7 @@ pub struct PublishedOrigin {
 impl PublishedOrigin {
     pub fn from_env() -> Result<Option<Self>> {
         Ok(Transport::from_env()?.map(|transport| Self {
-            transport,
+            transport: Arc::new(transport),
             admission: Arc::new(Semaphore::new(2)),
             root_cache: Mutex::new(None),
         }))
@@ -312,22 +313,35 @@ impl PublishedOrigin {
                 return Ok(value.clone());
             }
         }
-        let receipt = if let Some(key) = pointer.receipt_key() {
-            let object = self
-                .transport
-                .read(&key, ReadMethod::Get, DOCUMENT_LIMIT)
-                .await?
-                .ok_or("Active generation publication receipt is unavailable")?;
-            Some(pointer.check_receipt(metadata(&object), &object.body, &self.transport.prefix)?)
+        let manifest_key = pointer.manifest_key(&self.transport.prefix)?;
+        let (receipt_object, object) = if let Some(receipt_key) = pointer.receipt_key() {
+            let (receipt_object, manifest_object) = tokio::try_join!(
+                self.transport
+                    .read(&receipt_key, ReadMethod::Get, DOCUMENT_LIMIT),
+                self.transport
+                    .read(&manifest_key, ReadMethod::Get, DOCUMENT_LIMIT),
+            )?;
+            (Some(receipt_object), manifest_object)
+        } else {
+            (
+                None,
+                self.transport
+                    .read(&manifest_key, ReadMethod::Get, DOCUMENT_LIMIT)
+                    .await?,
+            )
+        };
+        let receipt = if let Some(receipt_object) = receipt_object {
+            let receipt_object =
+                receipt_object.ok_or("Active generation publication receipt is unavailable")?;
+            Some(pointer.check_receipt(
+                metadata(&receipt_object),
+                &receipt_object.body,
+                &self.transport.prefix,
+            )?)
         } else {
             None
         };
-        let key = pointer.manifest_key(&self.transport.prefix)?;
-        let object = self
-            .transport
-            .read(&key, ReadMethod::Get, DOCUMENT_LIMIT)
-            .await?
-            .ok_or("Active public generation manifest is unavailable")?;
+        let object = object.ok_or("Active public generation manifest is unavailable")?;
         let manifest = pointer.check_manifest(metadata(&object), &object.body, receipt.as_ref())?;
         let root = manifest.root()?;
         self.verify_root(&root, receipt.as_ref(), deadline).await?;
@@ -359,66 +373,208 @@ impl PublishedOrigin {
         let mut objects: BTreeMap<String, PublicObject> = BTreeMap::new();
         let mut stored_bytes = 0u64;
         let mut semantic_bytes = 0u64;
-        loop {
-            let mut needed = None;
-            let result = verify_served_artifact(
-                identity.digest(),
-                identity.bytes(),
-                &mut |reference| {
-                    if let Some(object) = objects.get(reference.digest()) {
-                        return Ok(object.clone());
-                    }
-                    needed = Some(reference.clone());
-                    Err("Public root reference requires a read".into())
-                },
-                &mut || {
-                    if tokio::time::Instant::now() >= deadline {
-                        return Err("Public root verification deadline exceeded".into());
-                    }
-                    Ok(())
-                },
-            );
-            if result.is_ok() {
-                return Ok(());
+        let mut wave = vec![identity.clone()];
+        let fetch_limit = Arc::new(Semaphore::new(ROOT_FETCH_CONCURRENCY));
+
+        while !wave.is_empty() {
+            if tokio::time::Instant::now() >= deadline {
+                return Err("Public root verification deadline exceeded".into());
             }
-            let Some(reference) = needed else {
-                return result.map(|_| ());
-            };
-            if objects.len() >= ROOT_REFERENCE_LIMIT {
-                return Err("Public root exceeds reference limit".into());
+            let mut batch = Vec::new();
+            let mut batch_seen = BTreeSet::new();
+            for reference in wave {
+                if objects.contains_key(reference.digest())
+                    || !batch_seen.insert(reference.digest().to_owned())
+                {
+                    continue;
+                }
+                if objects.len() + batch.len() >= ROOT_REFERENCE_LIMIT {
+                    return Err("Public root exceeds reference limit".into());
+                }
+                if reference.bytes() > DOCUMENT_LIMIT {
+                    return Err("Public root member exceeds document limit".into());
+                }
+                batch.push(reference);
             }
-            if reference.bytes() > DOCUMENT_LIMIT {
-                return Err("Public root member exceeds document limit".into());
+            if batch.is_empty() {
+                break;
             }
-            let object = self
-                .transport
-                .read(
-                    &reference.relative_key(),
-                    ReadMethod::Get,
-                    STORED_LIMIT.min(ROOT_INPUT_LIMIT - stored_bytes),
+
+            let remaining_input = ROOT_INPUT_LIMIT.saturating_sub(stored_bytes);
+            let mut fetched: Vec<Option<Object>> = (0..batch.len()).map(|_| None).collect();
+            if batch.len() == 1 {
+                let reference = &batch[0];
+                let object = tokio::time::timeout_at(
+                    deadline,
+                    self.transport.read(
+                        &reference.relative_key(),
+                        ReadMethod::Get,
+                        STORED_LIMIT.min(remaining_input),
+                    ),
                 )
-                .await?
+                .await
+                .map_err(|_| "Public root verification deadline exceeded".to_owned())??
                 .ok_or("Active public generation root object is unavailable")?;
-            if let Some(receipt) = receipt {
-                receipt.check_public_member(
-                    &self.transport.prefix,
-                    &reference,
-                    object.body.len() as u64,
-                )?;
+                fetched[0] = Some(object);
+            } else {
+                let mut tasks = tokio::task::JoinSet::new();
+                for (index, reference) in batch.iter().enumerate() {
+                    let transport = self.transport.clone();
+                    let permits = fetch_limit.clone();
+                    let key = reference.relative_key();
+                    let limit = STORED_LIMIT.min(remaining_input);
+                    tasks.spawn(async move {
+                        let _permit = permits
+                            .acquire_owned()
+                            .await
+                            .map_err(|_| "Public root fetch limiter closed".to_owned())?;
+                        let object = tokio::time::timeout_at(
+                            deadline,
+                            transport.read(&key, ReadMethod::Get, limit),
+                        )
+                        .await
+                        .map_err(|_| "Public root verification deadline exceeded".to_owned())??
+                        .ok_or_else(|| {
+                            "Active public generation root object is unavailable".to_owned()
+                        })?;
+                        Ok::<(usize, Object), String>((index, object))
+                    });
+                }
+                while let Some(joined) = tasks.join_next().await {
+                    let (index, object) =
+                        joined.map_err(|_| "Public root fetch task failed".to_owned())??;
+                    fetched[index] = Some(object);
+                }
             }
-            stored_bytes += object.body.len() as u64;
-            semantic_bytes += reference.bytes();
-            if semantic_bytes > ROOT_SEMANTIC_LIMIT {
-                return Err("Public root exceeds semantic input limit".into());
+
+            let mut next_wave = Vec::new();
+            let is_root_wave = objects.is_empty();
+            for (reference, object) in batch.into_iter().zip(fetched) {
+                let object = object.ok_or("Active public generation root object is unavailable")?;
+                let body_len = object.body.len() as u64;
+                if stored_bytes.saturating_add(body_len) > ROOT_INPUT_LIMIT {
+                    return Err("S3 stored object exceeds serving limit".into());
+                }
+                if let Some(receipt) = receipt {
+                    receipt.check_public_member(&self.transport.prefix, &reference, body_len)?;
+                }
+                stored_bytes += body_len;
+                semantic_bytes = semantic_bytes.saturating_add(reference.bytes());
+                if semantic_bytes > ROOT_SEMANTIC_LIMIT {
+                    return Err("Public root exceeds semantic input limit".into());
+                }
+                let actual = immutable_identity(&object, reference.digest())?;
+                if actual != reference {
+                    return Err("Public root identity metadata mismatch".into());
+                }
+                let checked = PublicObject::check(&reference, &object.headers, &object.body)?;
+                objects.insert(reference.digest().to_owned(), checked);
+                if is_root_wave {
+                    let mut missing = false;
+                    let check_result = verify_served_artifact(
+                        identity.digest(),
+                        identity.bytes(),
+                        &mut |needed| {
+                            if let Some(cached) = objects.get(needed.digest()) {
+                                return Ok(cached.clone());
+                            }
+                            missing = true;
+                            Err("Public root reference requires a read".into())
+                        },
+                        &mut || {
+                            if tokio::time::Instant::now() >= deadline {
+                                return Err("Public root verification deadline exceeded".into());
+                            }
+                            Ok(())
+                        },
+                    );
+                    if check_result.is_ok() {
+                        return Ok(());
+                    }
+                    if !missing {
+                        return check_result.map(|_| ());
+                    }
+                }
+                collect_archive_children(&object.body, reference.bytes(), &mut next_wave);
+                tokio::task::yield_now().await;
             }
-            let actual = immutable_identity(&object, reference.digest())?;
-            if actual != reference {
-                return Err("Public root identity metadata mismatch".into());
+            wave = next_wave;
+        }
+
+        verify_served_artifact(
+            identity.digest(),
+            identity.bytes(),
+            &mut |reference| {
+                objects
+                    .get(reference.digest())
+                    .cloned()
+                    .ok_or_else(|| "Public root reference requires a read".to_owned())
+            },
+            &mut || {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err("Public root verification deadline exceeded".into());
+                }
+                Ok(())
+            },
+        )
+        .map(|_| ())
+    }
+}
+
+fn collect_archive_children(compressed: &[u8], semantic_limit: u64, out: &mut Vec<PublicIdentity>) {
+    let Ok(semantic) = gunzip(compressed, semantic_limit) else {
+        return;
+    };
+    let Ok(envelope) = serde_json::from_slice::<serde_json::Value>(&semantic) else {
+        return;
+    };
+    let Some(content) = envelope.get("content") else {
+        return;
+    };
+    let kind = content
+        .get("artifactKind")
+        .and_then(serde_json::Value::as_str);
+    if !matches!(
+        kind,
+        Some("public-artifact-archive" | "public-archive-node")
+    ) {
+        return;
+    }
+    let Some(tree) = content.get("tree") else {
+        return;
+    };
+    let mut stack = vec![tree];
+    while let Some(node) = stack.pop() {
+        match node.get("kind").and_then(serde_json::Value::as_str) {
+            Some("record") => {
+                if let Some(entries) = node.get("entries").and_then(serde_json::Value::as_array) {
+                    for entry in entries.iter().rev() {
+                        if let Some(pair) = entry.as_array()
+                            && pair.len() == 2
+                        {
+                            stack.push(&pair[1]);
+                        }
+                    }
+                }
             }
-            let _ = decode(&object.body, Some(&reference), DOCUMENT_LIMIT).await?;
-            let checked = PublicObject::check(&reference, &object.headers, &object.body)?;
-            objects.insert(reference.digest().to_owned(), checked);
-            tokio::task::yield_now().await;
+            Some("list" | "map") => {
+                if let Some(parts) = node.get("parts").and_then(serde_json::Value::as_array) {
+                    for part in parts {
+                        let Some(digest) = part.get("sha256").and_then(serde_json::Value::as_str)
+                        else {
+                            continue;
+                        };
+                        let Some(bytes) = part.get("bytes").and_then(serde_json::Value::as_u64)
+                        else {
+                            continue;
+                        };
+                        if let Ok(identity) = PublicIdentity::new(digest, bytes) {
+                            out.push(identity);
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }

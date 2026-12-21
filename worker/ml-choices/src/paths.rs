@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use arrow::array::ListArray;
@@ -25,8 +25,8 @@ const CAP: f64 = 10.0;
 const CTRL_LEN: usize = 19;
 
 struct LegRow {
-    match_id: String,
-    player: String,
+    match_code: u32,
+    player_code: u32,
     item: i64,
     ts: i64,
     win: i64,
@@ -35,8 +35,8 @@ struct LegRow {
 }
 
 struct BuildPathObs {
-    match_id: String,
-    player_id: String,
+    match_code: u32,
+    player_code: u32,
     items: Vec<i64>,
     win: f64,
     slot_z0: Vec<f64>,
@@ -312,21 +312,21 @@ fn probabilities(
     Some((sel, prob))
 }
 
-fn factorize_sorted(keys: &[&str]) -> (usize, Vec<u32>) {
-    let mut uniq: Vec<&str> = keys.to_vec();
+fn factorize_sorted_u32(keys: &[u32]) -> (usize, Vec<u32>) {
+    let mut uniq: Vec<u32> = keys.to_vec();
     uniq.sort_unstable();
     uniq.dedup();
-    let idx_map: HashMap<&str, u32> = uniq
+    let idx_map: HashMap<u32, u32> = uniq
         .iter()
         .enumerate()
         .map(|(i, &k)| (k, i as u32))
         .collect();
-    let codes = keys.iter().map(|&k| idx_map[k]).collect();
+    let codes = keys.iter().map(|&k| idx_map[&k]).collect();
     (uniq.len(), codes)
 }
 
-fn factorize_unordered(keys: &[&str]) -> (usize, Vec<u32>) {
-    let mut map: HashMap<&str, u32> = HashMap::new();
+fn factorize_unordered_u32(keys: &[u32]) -> (usize, Vec<u32>) {
+    let mut map: HashMap<u32, u32> = HashMap::new();
     let mut out = Vec::with_capacity(keys.len());
     for &k in keys {
         let next = map.len() as u32;
@@ -336,14 +336,14 @@ fn factorize_unordered(keys: &[&str]) -> (usize, Vec<u32>) {
     (map.len(), out)
 }
 
-fn path_rank_group(mut rows: Vec<LegRow>) -> Option<Value> {
-    // Group by (match, player) in encounter order, sort each game's purchases by ts.
-    let mut order: Vec<(String, String)> = Vec::new();
-    let mut by_game: HashMap<(String, String), Vec<LegRow>> = HashMap::new();
+fn path_rank_group(mut rows: Vec<LegRow>, match_rank: &[u32]) -> Option<Value> {
+    // Group by (match_code, player_code) in encounter order, sort each game's purchases by ts.
+    let mut order: Vec<(u32, u32)> = Vec::new();
+    let mut by_game: HashMap<(u32, u32), Vec<LegRow>> = HashMap::new();
     for r in rows.drain(..) {
-        let key = (r.match_id.clone(), r.player.clone());
+        let key = (r.match_code, r.player_code);
         if !by_game.contains_key(&key) {
-            order.push(key.clone());
+            order.push(key);
         }
         by_game.entry(key).or_default().push(r);
     }
@@ -356,8 +356,8 @@ fn path_rank_group(mut rows: Vec<LegRow>) -> Option<Value> {
         let slot_z0 = game.iter().map(|r| r.z0).collect();
         let states = game.iter().map(|r| r.controls).collect();
         paths.push(BuildPathObs {
-            match_id: key.0,
-            player_id: key.1,
+            match_code: key.0,
+            player_code: key.1,
             items,
             win,
             slot_z0,
@@ -388,13 +388,13 @@ fn path_rank_group(mut rows: Vec<LegRow>) -> Option<Value> {
             ref_path = p.clone();
         }
     }
-    let distinct_players: HashSet<&str> = paths.iter().map(|r| r.player_id.as_str()).collect();
+    let distinct_players: HashSet<u32> = paths.iter().map(|r| r.player_code).collect();
     if distinct_players.len() < 40 {
         return Some(summary(&ref_path, &ref_path, 0.0, None, 0.0, "Descriptive"));
     }
 
     let mut prefix_counts: HashMap<Vec<i64>, usize> = HashMap::new();
-    let mut prefix_players: HashMap<Vec<i64>, HashSet<&str>> = HashMap::new();
+    let mut prefix_players: HashMap<Vec<i64>, HashSet<u32>> = HashMap::new();
     for r in &paths {
         for k in 1..=r.items.len() {
             let pref = r.items[..k].to_vec();
@@ -402,7 +402,7 @@ fn path_rank_group(mut rows: Vec<LegRow>) -> Option<Value> {
             prefix_players
                 .entry(pref)
                 .or_default()
-                .insert(r.player_id.as_str());
+                .insert(r.player_code);
         }
     }
 
@@ -463,13 +463,16 @@ fn path_rank_group(mut rows: Vec<LegRow>) -> Option<Value> {
         if cohort.is_empty() {
             continue;
         }
-        let m_strs: Vec<&str> = cohort.iter().map(|r| r.match_id.as_str()).collect();
-        let p_strs: Vec<&str> = cohort.iter().map(|r| r.player_id.as_str()).collect();
-        let (n_m, m_codes) = factorize_sorted(&m_strs);
+        let m_ranks: Vec<u32> = cohort
+            .iter()
+            .map(|r| match_rank[r.match_code as usize])
+            .collect();
+        let p_raw: Vec<u32> = cohort.iter().map(|r| r.player_code).collect();
+        let (n_m, m_codes) = factorize_sorted_u32(&m_ranks);
         let Some(folds) = grouped_folds_sorted_keys(n_m, &m_codes, 5) else {
             continue;
         };
-        let (n_p, p_codes) = factorize_unordered(&p_strs);
+        let (n_p, p_codes) = factorize_unordered_u32(&p_raw);
         let mut pair_map: HashMap<(u32, u32), u32> = HashMap::new();
         let mut pair_codes = Vec::with_capacity(cohort.len());
         for (&mc, &pc) in m_codes.iter().zip(p_codes.iter()) {
@@ -722,10 +725,42 @@ fn path_rank_group(mut rows: Vec<LegRow>) -> Option<Value> {
     }
 }
 
-fn read_legendary_rows(
-    files: &[PathBuf],
-    builds: &mut HashMap<(String, String, i64), Vec<LegRow>>,
-) -> Result<()> {
+#[derive(Default)]
+struct StringInterner {
+    map: HashMap<String, u32>,
+    strings: Vec<String>,
+}
+
+impl StringInterner {
+    fn intern(&mut self, s: &str) -> u32 {
+        if let Some(&id) = self.map.get(s) {
+            return id;
+        }
+        let id = self.strings.len() as u32;
+        let owned = s.to_owned();
+        self.strings.push(owned.clone());
+        self.map.insert(owned, id);
+        id
+    }
+
+    fn intern_owned(&mut self, s: String) -> u32 {
+        if let Some(&id) = self.map.get(s.as_str()) {
+            return id;
+        }
+        let id = self.strings.len() as u32;
+        self.strings.push(s.clone());
+        self.map.insert(s, id);
+        id
+    }
+}
+
+struct DecodedFile {
+    matches: Vec<String>,
+    players: Vec<String>,
+    builds: HashMap<(String, String, i64), Vec<LegRow>>,
+}
+
+fn read_legendary_file(path: &Path) -> Result<DecodedFile> {
     let needed = [
         "match",
         "player",
@@ -750,171 +785,219 @@ fn read_legendary_rows(
         "z0",
         "skill",
     ];
-    for path in files {
-        let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
-        let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
-        let arrow_schema = builder.schema().clone();
-        let parquet_schema = builder.parquet_schema().clone();
-        let indices: Vec<usize> = needed
-            .iter()
-            .map(|name| arrow_schema.index_of(name))
-            .collect::<std::result::Result<_, _>>()?;
-        let mask = ProjectionMask::roots(&parquet_schema, indices);
-        let reader = builder
-            .with_projection(mask)
-            .with_batch_size(65536)
-            .build()?;
-        for batch in reader {
-            let batch = batch?;
-            let n = batch.num_rows();
-            let col_str = |name: &str| -> Result<&arrow::array::StringArray> {
-                batch
-                    .column_by_name(name)
-                    .with_context(|| format!("missing column '{name}'"))?
-                    .as_any()
-                    .downcast_ref::<arrow::array::StringArray>()
-                    .with_context(|| format!("column '{name}' is not Utf8"))
-            };
-            let col_i64 = |name: &str| -> Result<&arrow::array::Int64Array> {
-                batch
-                    .column_by_name(name)
-                    .with_context(|| format!("missing column '{name}'"))?
-                    .as_any()
-                    .downcast_ref::<arrow::array::Int64Array>()
-                    .with_context(|| format!("column '{name}' is not Int64"))
-            };
-            let col_f64 = |name: &str| -> Result<&arrow::array::Float64Array> {
-                batch
-                    .column_by_name(name)
-                    .with_context(|| format!("missing column '{name}'"))?
-                    .as_any()
-                    .downcast_ref::<arrow::array::Float64Array>()
-                    .with_context(|| format!("column '{name}' is not Float64"))
-            };
-            let col_list = |name: &str| -> Result<&ListArray> {
-                batch
-                    .column_by_name(name)
-                    .with_context(|| format!("missing column '{name}'"))?
-                    .as_any()
-                    .downcast_ref::<ListArray>()
-                    .with_context(|| format!("column '{name}' is not List"))
-            };
-            let c_match = col_str("match")?;
-            let c_player = col_str("player")?;
-            let c_champ = col_i64("champion")?;
-            let c_role = col_str("role")?;
-            let c_patch = col_str("patch")?;
-            let c_win = col_i64("win")?;
-            let c_kind = col_str("kind")?;
-            let c_action = col_list("action")?;
-            let action_vals = c_action
-                .values()
+    let mut match_interner = StringInterner::default();
+    let mut player_interner = StringInterner::default();
+    let mut builds: HashMap<(String, String, i64), Vec<LegRow>> = HashMap::new();
+
+    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)?;
+    let arrow_schema = builder.schema().clone();
+    let parquet_schema = builder.parquet_schema().clone();
+    let indices: Vec<usize> = needed
+        .iter()
+        .map(|name| arrow_schema.index_of(name))
+        .collect::<std::result::Result<_, _>>()?;
+    let mask = ProjectionMask::roots(&parquet_schema, indices);
+    let reader = builder
+        .with_projection(mask)
+        .with_batch_size(65536)
+        .build()?;
+    for batch in reader {
+        let batch = batch?;
+        let n = batch.num_rows();
+        let col_str = |name: &str| -> Result<&arrow::array::StringArray> {
+            batch
+                .column_by_name(name)
+                .with_context(|| format!("missing column '{name}'"))?
+                .as_any()
+                .downcast_ref::<arrow::array::StringArray>()
+                .with_context(|| format!("column '{name}' is not Utf8"))
+        };
+        let col_i64 = |name: &str| -> Result<&arrow::array::Int64Array> {
+            batch
+                .column_by_name(name)
+                .with_context(|| format!("missing column '{name}'"))?
                 .as_any()
                 .downcast_ref::<arrow::array::Int64Array>()
-                .context("column 'action' values are not Int64")?;
-            let action_offs = c_action.value_offsets();
-            let c_ts = col_i64("ts")?;
-            let c_ag = col_i64("available_gold")?;
-            let c_ig = col_i64("inventory_gold")?;
-            let c_cg = col_i64("component_gold")?;
-            let c_inv = col_list("inventory")?;
-            let inv_offs = c_inv.value_offsets();
-            let c_kills = col_i64("kills")?;
-            let c_plates = col_i64("plates")?;
-            let c_monsters = col_i64("monsters")?;
-            let c_lead = col_i64("lead")?;
-            let c_damage = col_str("damage")?;
-            let c_enemy = col_list("enemy")?;
-            let enemy_vals = c_enemy
-                .values()
+                .with_context(|| format!("column '{name}' is not Int64"))
+        };
+        let col_f64 = |name: &str| -> Result<&arrow::array::Float64Array> {
+            batch
+                .column_by_name(name)
+                .with_context(|| format!("missing column '{name}'"))?
                 .as_any()
                 .downcast_ref::<arrow::array::Float64Array>()
-                .context("column 'enemy' values are not Float64")?;
-            let enemy_offs = c_enemy.value_offsets();
-            let c_ally = col_list("ally")?;
-            let ally_vals = c_ally
-                .values()
+                .with_context(|| format!("column '{name}' is not Float64"))
+        };
+        let col_list = |name: &str| -> Result<&ListArray> {
+            batch
+                .column_by_name(name)
+                .with_context(|| format!("missing column '{name}'"))?
                 .as_any()
-                .downcast_ref::<arrow::array::Float64Array>()
-                .context("column 'ally' values are not Float64")?;
-            let ally_offs = c_ally.value_offsets();
-            let c_z0 = col_f64("z0")?;
-            let c_skill = col_f64("skill")?;
+                .downcast_ref::<ListArray>()
+                .with_context(|| format!("column '{name}' is not List"))
+        };
+        let c_match = col_str("match")?;
+        let c_player = col_str("player")?;
+        let c_champ = col_i64("champion")?;
+        let c_role = col_str("role")?;
+        let c_patch = col_str("patch")?;
+        let c_win = col_i64("win")?;
+        let c_kind = col_str("kind")?;
+        let c_action = col_list("action")?;
+        let action_vals = c_action
+            .values()
+            .as_any()
+            .downcast_ref::<arrow::array::Int64Array>()
+            .context("column 'action' values are not Int64")?;
+        let action_offs = c_action.value_offsets();
+        let c_ts = col_i64("ts")?;
+        let c_ag = col_i64("available_gold")?;
+        let c_ig = col_i64("inventory_gold")?;
+        let c_cg = col_i64("component_gold")?;
+        let c_inv = col_list("inventory")?;
+        let inv_offs = c_inv.value_offsets();
+        let c_kills = col_i64("kills")?;
+        let c_plates = col_i64("plates")?;
+        let c_monsters = col_i64("monsters")?;
+        let c_lead = col_i64("lead")?;
+        let c_damage = col_str("damage")?;
+        let c_enemy = col_list("enemy")?;
+        let enemy_vals = c_enemy
+            .values()
+            .as_any()
+            .downcast_ref::<arrow::array::Float64Array>()
+            .context("column 'enemy' values are not Float64")?;
+        let enemy_offs = c_enemy.value_offsets();
+        let c_ally = col_list("ally")?;
+        let ally_vals = c_ally
+            .values()
+            .as_any()
+            .downcast_ref::<arrow::array::Float64Array>()
+            .context("column 'ally' values are not Float64")?;
+        let ally_offs = c_ally.value_offsets();
+        let c_z0 = col_f64("z0")?;
+        let c_skill = col_f64("skill")?;
 
-            for i in 0..n {
-                if c_kind.value(i) != "legendary" {
-                    continue;
-                }
-                let a0 = action_offs[i] as usize;
-                let a1 = action_offs[i + 1] as usize;
-                if a0 >= a1 {
-                    continue;
-                }
-                let item = action_vals.value(a0);
-                let e0 = enemy_offs[i] as usize;
-                let e1 = enemy_offs[i + 1] as usize;
-                let al0 = ally_offs[i] as usize;
-                let al1 = ally_offs[i + 1] as usize;
-                if e1 - e0 < 3 || al1 - al0 < 3 {
-                    anyhow::bail!("row {i}: enemy/ally list length < 3");
-                }
-                let dmg = c_damage.value(i);
-                let ts = c_ts.value(i);
-                let z0 = c_z0.value(i);
-                let controls = [
-                    ts as f64 / 60000.0,
-                    c_ag.value(i) as f64,
-                    c_ig.value(i) as f64,
-                    c_cg.value(i) as f64,
-                    c_lead.value(i) as f64,
-                    c_kills.value(i) as f64,
-                    c_plates.value(i) as f64,
-                    c_monsters.value(i) as f64,
-                    c_skill.value(i),
-                    z0,
-                    enemy_vals.value(e0),
-                    enemy_vals.value(e0 + 1),
-                    enemy_vals.value(e0 + 2),
-                    ally_vals.value(al0),
-                    ally_vals.value(al0 + 1),
-                    ally_vals.value(al0 + 2),
-                    if dmg == "magic" { 1.0 } else { 0.0 },
-                    if dmg == "physical" { 1.0 } else { 0.0 },
-                    (inv_offs[i + 1] - inv_offs[i]) as f64,
-                ];
-                let key = (
-                    c_patch.value(i).to_owned(),
-                    c_role.value(i).to_owned(),
-                    c_champ.value(i),
-                );
-                builds.entry(key).or_default().push(LegRow {
-                    match_id: c_match.value(i).to_owned(),
-                    player: c_player.value(i).to_owned(),
-                    item,
-                    ts,
-                    win: c_win.value(i),
-                    z0,
-                    controls,
-                });
+        for i in 0..n {
+            if c_kind.value(i) != "legendary" {
+                continue;
             }
+            let a0 = action_offs[i] as usize;
+            let a1 = action_offs[i + 1] as usize;
+            if a0 >= a1 {
+                continue;
+            }
+            let item = action_vals.value(a0);
+            let e0 = enemy_offs[i] as usize;
+            let e1 = enemy_offs[i + 1] as usize;
+            let al0 = ally_offs[i] as usize;
+            let al1 = ally_offs[i + 1] as usize;
+            if e1 - e0 < 3 || al1 - al0 < 3 {
+                anyhow::bail!("row {i}: enemy/ally list length < 3");
+            }
+            let dmg = c_damage.value(i);
+            let ts = c_ts.value(i);
+            let z0 = c_z0.value(i);
+            let controls = [
+                ts as f64 / 60000.0,
+                c_ag.value(i) as f64,
+                c_ig.value(i) as f64,
+                c_cg.value(i) as f64,
+                c_lead.value(i) as f64,
+                c_kills.value(i) as f64,
+                c_plates.value(i) as f64,
+                c_monsters.value(i) as f64,
+                c_skill.value(i),
+                z0,
+                enemy_vals.value(e0),
+                enemy_vals.value(e0 + 1),
+                enemy_vals.value(e0 + 2),
+                ally_vals.value(al0),
+                ally_vals.value(al0 + 1),
+                ally_vals.value(al0 + 2),
+                if dmg == "magic" { 1.0 } else { 0.0 },
+                if dmg == "physical" { 1.0 } else { 0.0 },
+                (inv_offs[i + 1] - inv_offs[i]) as f64,
+            ];
+            let match_code = match_interner.intern(c_match.value(i));
+            let player_code = player_interner.intern(c_player.value(i));
+            let key = (
+                c_patch.value(i).to_owned(),
+                c_role.value(i).to_owned(),
+                c_champ.value(i),
+            );
+            builds.entry(key).or_default().push(LegRow {
+                match_code,
+                player_code,
+                item,
+                ts,
+                win: c_win.value(i),
+                z0,
+                controls,
+            });
         }
     }
-    Ok(())
+    Ok(DecodedFile {
+        matches: match_interner.strings,
+        players: player_interner.strings,
+        builds,
+    })
 }
 
 pub fn run_rank_paths(files: &[PathBuf], out: &PathBuf, threads: usize) -> Result<()> {
-    let mut builds: HashMap<(String, String, i64), Vec<LegRow>> = HashMap::new();
-    read_legendary_rows(files, &mut builds)?;
-    let mut items: Vec<((String, String, i64), Vec<LegRow>)> = builds.into_iter().collect();
-    items.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
-
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(threads.max(1))
         .build()?;
+    let decoded: Vec<DecodedFile> = pool.install(|| {
+        files
+            .par_iter()
+            .map(|p| read_legendary_file(p))
+            .collect::<Result<Vec<_>>>()
+    })?;
+
+    // Merge decoded files in exact input order so encounter order is identical to sequential reading.
+    let mut global_matches = StringInterner::default();
+    let mut global_players = StringInterner::default();
+    let mut builds: HashMap<(String, String, i64), Vec<LegRow>> = HashMap::new();
+    for file in decoded {
+        let m_remap: Vec<u32> = file
+            .matches
+            .into_iter()
+            .map(|s| global_matches.intern_owned(s))
+            .collect();
+        let p_remap: Vec<u32> = file
+            .players
+            .into_iter()
+            .map(|s| global_players.intern_owned(s))
+            .collect();
+        for (key, mut rows) in file.builds {
+            for r in &mut rows {
+                r.match_code = m_remap[r.match_code as usize];
+                r.player_code = p_remap[r.player_code as usize];
+            }
+            builds.entry(key).or_default().extend(rows);
+        }
+    }
+    // Precompute global lexicographical rank for match_id so factorize_sorted_u32 is exact.
+    let n_matches = global_matches.strings.len();
+    let mut match_order: Vec<usize> = (0..n_matches).collect();
+    match_order
+        .sort_unstable_by(|&a, &b| global_matches.strings[a].cmp(&global_matches.strings[b]));
+    let mut match_rank = vec![0u32; n_matches];
+    for (rank, &orig) in match_order.iter().enumerate() {
+        match_rank[orig] = rank as u32;
+    }
+    drop(global_matches);
+    drop(global_players);
+
+    let mut items: Vec<((String, String, i64), Vec<LegRow>)> = builds.into_iter().collect();
+    items.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+
     let results: Vec<((String, String, i64), Option<Value>)> = pool.install(|| {
         items
             .into_par_iter()
-            .map(|(k, rows)| (k, path_rank_group(rows)))
+            .map(|(k, rows)| (k, path_rank_group(rows, &match_rank)))
             .collect()
     });
 

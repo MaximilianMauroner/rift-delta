@@ -241,20 +241,66 @@ def fit_role_prior(games, *, votes=None):
     Votes are summed per champion and UTC day of lobby creation, then stored cumulatively.
     A lobby created on day D reads only days strictly before D, so same-day picks never count.
     """
-    daily = defaultdict(dict)
-    for idx, game in sorted(enumerate(games), key=lambda pair: pair[1].match["creation_ms"]):
-        day = int(game.match["creation_ms"]) // ROLE_PRIOR_BUCKET_MS
-        lobby = game.x[0, :, SHARES] if votes is None else votes[idx]
-        for c, shares in zip(game.match["champions"], lobby, strict=True):
-            if shares.any():
-                days = daily[str(int(c))]
-                days[day] = days.get(day, 0) + shares.astype(np.float64)
+    n = len(games)
+    if not n:
+        return {
+            "format": ROLE_PRIOR_FORMAT,
+            "bucket_ms": ROLE_PRIOR_BUCKET_MS,
+            "roles": list(ROLES),
+            "champions": {},
+        }
+    if votes is None:
+        share_arr = np.asarray([g.x[0, :, SHARES] for g in games], dtype=np.float64)
+    else:
+        share_arr = np.asarray(votes, dtype=np.float64)
+    n_slots = share_arr.shape[1]
+    champs = np.asarray([g.match["champions"] for g in games], dtype=np.int64)
+    days = (
+        np.fromiter((int(g.match["creation_ms"]) for g in games), dtype=np.int64, count=n)
+        // ROLE_PRIOR_BUCKET_MS
+    )
+
+    flat_shares = share_arr.reshape(-1, share_arr.shape[-1])
+    flat_champs = champs.reshape(-1)
+    flat_days = np.repeat(days, n_slots)
+
+    nonzero = np.any(flat_shares != 0, axis=1)
+    if not nonzero.any():
+        return {
+            "format": ROLE_PRIOR_FORMAT,
+            "bucket_ms": ROLE_PRIOR_BUCKET_MS,
+            "roles": list(ROLES),
+            "champions": {},
+        }
+    flat_shares = flat_shares[nonzero]
+    flat_champs = flat_champs[nonzero]
+    flat_days = flat_days[nonzero]
+
+    order = np.lexsort((flat_days, flat_champs))
+    sc = flat_champs[order]
+    sd = flat_days[order]
+    ss = flat_shares[order]
+
+    cd_change = np.empty(len(sc), dtype=bool)
+    cd_change[0] = True
+    cd_change[1:] = (sc[1:] != sc[:-1]) | (sd[1:] != sd[:-1])
+    cd_starts = np.flatnonzero(cd_change)
+    u_champs = sc[cd_starts]
+    u_days = sd[cd_starts]
+    daily_sums = np.add.reduceat(ss, cd_starts, axis=0)
+
+    c_change = np.empty(len(u_champs), dtype=bool)
+    c_change[0] = True
+    c_change[1:] = u_champs[1:] != u_champs[:-1]
+    c_starts = np.flatnonzero(c_change)
+    c_stops = np.r_[c_starts[1:], len(u_champs)]
+
     champions = {}
-    for c in sorted(daily, key=int):
-        days = sorted(daily[c])
-        totals = np.cumsum([daily[c][d] for d in days], axis=0)
-        champions[c] = {
-            "days": days,
+    for lo, hi in zip(c_starts, c_stops):
+        cid = str(int(u_champs[lo]))
+        totals = np.cumsum(daily_sums[lo:hi], axis=0)
+        champions[cid] = {
+            "days": u_days[lo:hi].tolist(),
             "counts": np.round(totals, ROLE_PRIOR_DECIMALS).tolist(),
         }
     return {

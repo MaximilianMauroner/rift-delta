@@ -39,28 +39,50 @@ async function contentHash(path) {
   }
 }
 
+function canCache() {
+  return !Object.keys(environment).some((name) => externalInputs.test(name) && environment[name])
+}
+
+function parsePorcelainPaths(status) {
+  const paths = []
+  const tokens = status.split('\0')
+  for (let i = 0; i < tokens.length; i++) {
+    const entry = tokens[i]
+    if (!entry) continue
+    const xy = entry.slice(0, 2)
+    const filePath = entry.slice(3)
+    if (filePath) paths.push(filePath)
+    if (xy.includes('R') || xy.includes('C')) {
+      const origPath = tokens[++i]
+      if (origPath) paths.push(origPath)
+    }
+  }
+  return paths
+}
+
 // The key covers what typecheck, lint, the layout and ledger checks and the unit tier read:
-// HEAD (the ledger check reads history), every source file as it is on disk (so a dirty tree
-// still caches), the installed packages, the Node and pnpm versions, and a few settings.
+// HEAD (the ledger check reads history), every dirty/untracked/non-excluded-ignored file as
+// it is on disk (so a dirty tree still caches), the installed packages, the Node and pnpm
+// versions, and a few settings.
 async function fingerprint() {
   // The Gamba consumer parity test (../gamba or GAMBA_CONSUMER_ROOT) is outside the unit tier, so it is no input.
-  if (Object.keys(environment).some((name) => externalInputs.test(name) && environment[name])) {
+  if (!canCache()) {
     return null
   }
   try {
-    const [head, sources, ignored] = await Promise.all([
+    const [head, status, ignored] = await Promise.all([
       git('rev-parse', 'HEAD'),
-      git('ls-files', '--cached', '--others', '--exclude-standard', '-z'),
+      git('status', '--porcelain', '-z', '-uall'),
       git('ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', '.',
         ...unreadIgnored.map((path) => `:(exclude,glob)${path}/**`)),
     ])
     const pnpmVersion = /\bpnpm\/(\S+)/u.exec(environment.npm_config_user_agent ?? '')?.[1] ?? null
     const hash = createHash('sha256').update(JSON.stringify([
-      head.trim(), process.platform, process.arch, process.version, pnpmVersion,
+      head.trim(), status, process.platform, process.arch, process.version, pnpmVersion,
       keyedEnvironment.map((name) => [name, environment[name] ?? null]),
     ]))
     const paths = [...new Set([
-      ...sources.split('\0'),
+      ...parsePorcelainPaths(status),
       ...ignored.split('\0'),
       'node_modules/.modules.yaml',
       'node_modules/.pnpm/lock.yaml',
@@ -98,21 +120,25 @@ async function verifyFull() {
 }
 
 const fresh = process.argv.includes('--fresh')
-const key = await fingerprint()
-const receipt = key && !fresh ? await readReceipt() : null
+const cacheable = canCache()
+const key = fresh || !cacheable ? null : await fingerprint()
+const receipt = key ? await readReceipt() : null
 if (receipt?.key === key && typeof receipt.verifiedAt === 'string') {
   console.log(`Reused successful verification from ${receipt.verifiedAt}. Run pnpm verify --fresh to rerun every check.`)
 } else {
-  if (key) await rm(receiptPath, { force: true }).catch(() => {})
+  if (cacheable) await rm(receiptPath, { force: true }).catch(() => {})
   process.exitCode = await verifyFull()
-  if (process.exitCode === 0 && key && key === await fingerprint()) {
-    const tempPath = join(cacheDir, `${randomUUID()}.json`)
-    try {
-      await mkdir(cacheDir, { recursive: true })
-      await writeFile(tempPath, JSON.stringify({ key, verifiedAt: new Date().toISOString() }))
-      await rename(tempPath, receiptPath)
-    } catch {
-      await rm(tempPath, { force: true }).catch(() => {})
+  if (process.exitCode === 0 && cacheable) {
+    const postKey = await fingerprint()
+    if (postKey && (fresh || postKey === key)) {
+      const tempPath = join(cacheDir, `${randomUUID()}.json`)
+      try {
+        await mkdir(cacheDir, { recursive: true })
+        await writeFile(tempPath, JSON.stringify({ key: postKey, verifiedAt: new Date().toISOString() }))
+        await rename(tempPath, receiptPath)
+      } catch {
+        await rm(tempPath, { force: true }).catch(() => {})
+      }
     }
   }
 }

@@ -222,7 +222,7 @@ function buildSourcedPlayerModel(matches: MatchRecord[], context: PlayerRatingCo
     for (const match of dateMatches) {
       registerSourcedRosters(match, state, context, leagueRatings)
     }
-    applySourcedPlayerUpdates(dateMatches, state, new Map(state.ratings), context, leagueRatings, latestRosterByTeam, residualControlModel, retainedHistorySeries)
+    applySourcedPlayerUpdates(dateMatches, state, snapshotRatingsForMatches(state.ratings, dateMatches), context, leagueRatings, latestRosterByTeam, residualControlModel, retainedHistorySeries)
     observeIndividualResiduals(residualControlModel, dateMatches, context)
   }
 
@@ -344,7 +344,7 @@ export function buildPregamePlayerRatingEdges(
   for (const series of seriesList) {
     while (observedSeriesCount < observations.length && observations[observedSeriesCount]!.observedThrough < series.date) {
       const observed = observations[observedSeriesCount++]!.series
-      const preUpdateRatings = new Map(state.ratings)
+      const preUpdateRatings = snapshotRatingsForMatches(state.ratings, observed.games)
       for (const match of observed.games) {
         registerSourcedRosters(match, state, resolvedContext, leagueRatings)
       }
@@ -610,6 +610,21 @@ function createSourcedPlayerState(includeAuditFields: boolean): SourcedPlayerSta
     individualResiduals: includeAuditFields ? new Map() : undefined,
     lastDeltas: new Map(),
   }
+}
+
+function snapshotRatingsForMatches(ratings: ReadonlyMap<string, number>, matches: readonly MatchRecord[]) {
+  const snapshot = new Map<string, number>()
+  for (const match of matches) {
+    for (const roster of [match.teamARoster, match.teamBRoster]) {
+      if (!roster) continue
+      for (const player of roster.players) {
+        if (snapshot.has(player.id)) continue
+        const rating = ratings.get(player.id)
+        if (rating !== undefined) snapshot.set(player.id, rating)
+      }
+    }
+  }
+  return snapshot
 }
 
 function registerSourcedRosters(

@@ -1,6 +1,6 @@
 import { queryEnum, queryParam, useQuerySync } from '../../browser/navigation'
 import { ChampionAvatar } from './ChampionAvatar'
-import { useMemo, useState } from 'react'
+import { memo, useCallback, useMemo, useState } from 'react'
 import { HazeAxis, StatePlate, VerdictPlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
 import { ExplainTerm, ExplainTerms } from '../../components/ui/explain'
@@ -19,6 +19,138 @@ import { BlindPickCell, DamageSplitBar, TierMark, WhiskerTrack } from './Champio
 import { RATE_AXIS, formatInt, formatInterval, formatPct } from './format'
 import { gameTiers, sortTierRows, TIER_BANDS, type TierSortKey } from './ranking'
 import { RATE_WORDS, tierVerdict } from './verdict'
+
+const ALL_ROLES_BATCH_SIZE = 120
+
+type RoleEntry = PublishedChampionsIndex['roles'][number]
+type TierRow = PublishedChampionsIndex['tierRows'][number]
+type TierMap = Map<Role, ReturnType<typeof gameTiers>>
+
+const RoleTierTableBody = memo(function RoleTierTableBody({
+  rows,
+  all,
+  roleLabel,
+  search,
+  clearSearch,
+  showLowSample,
+  onShowLowSample,
+  lowSampleCount,
+  totalRoleRows,
+  minRoleGames,
+  patch,
+  champions,
+  tiers,
+  roleByKey,
+  sortKey,
+  adjusted,
+  expanded,
+  onSelectChampion,
+}: {
+  rows: readonly TierRow[]
+  all: boolean
+  roleLabel: string
+  search: string
+  clearSearch: () => void
+  showLowSample: boolean
+  onShowLowSample: () => void
+  lowSampleCount: number
+  totalRoleRows: number
+  minRoleGames: number
+  patch: string
+  champions: PublishedChampionsIndex['champions']
+  tiers: TierMap
+  roleByKey: ReadonlyMap<Role, RoleEntry>
+  sortKey: TierSortKey
+  adjusted: boolean
+  expanded: boolean
+  onSelectChampion: (role: Role, championId: number) => void
+}) {
+  return (
+    <TableBody>
+      {rows.length === 0 ? (
+        <TableRow className="ch-row-empty">
+          <TableCell colSpan={all ? 14 : 13}>
+            <StatePlate
+              title={search.trim() ? `No ${all ? '' : roleLabel + ' '}champion matches “${search}”` : `No ${all ? '' : roleLabel + ' '}champion has ${minRoleGames} games yet`}
+              actions={
+                <>
+                  {search.trim() ? <Button type="button" variant="outline" onClick={clearSearch}>Clear the search</Button> : null}
+                  {!showLowSample && lowSampleCount > 0 ? <Button type="button" variant="outline" onClick={onShowLowSample}>Include {lowSampleCount} low-sample picks</Button> : null}
+                </>
+              }
+            >
+              {formatInt(totalRoleRows)} champion picks were observed in {roleLabel} on patch {patch}.
+            </StatePlate>
+          </TableCell>
+        </TableRow>
+      ) : rows.map((row, idx) => {
+        const champ = championCatalogEntry(champions, row.championId)
+
+        return (
+          <TableRow key={`${row.role}:${row.championId}`} className={row.supported ? undefined : 'ch-row-low'}>
+            <TableCell className="ch-num-cell text-muted">{row.supported && (sortKey !== 'blindRisk' || row.blindPick.status === 'estimated') ? idx + 1 : '—'}</TableCell>
+            <TableCell className="ch-col-champ">
+              <button
+                type="button"
+                className="ch-champ-btn"
+                onClick={() => onSelectChampion(row.role, row.championId)}
+              >
+                <ChampionAvatar champion={champ} patch={patch} size="md" />
+                <span>
+                  <span className="ch-champ-name">{champ.name}</span>
+                  {all && <span className="ch-subline ch-mobile-role">{ROLE_LABELS[row.role]}</span>}
+                  <span className="ch-subline ch-mobile-games">{formatInt(row.distinctGames)} games</span>
+                  {!row.supported ? (
+                    <span className="ch-subline">Low sample</span>
+                  ) : null}
+                </span>
+              </button>
+            </TableCell>
+            {all && <TableCell className="ch-col-role">
+              <span><RoleMark role={row.role} />{ROLE_LABELS[row.role]}</span>
+            </TableCell>}
+            <TableCell className="ch-col-tier"><TierMark tier={tiers.get(row.role)?.get(row.championId)} /></TableCell>
+            <TableCell className="ch-num-cell ch-lead" data-label={adjusted ? 'Adj. win' : 'Low end'}>
+              <span className="ch-lead-value">{adjusted ? formatPct(row.adjustedWinRate ?? null) : row.wilson95 ? formatPct(row.wilson95[0]) : '—'}</span>
+              <span className="ch-subline ch-lead-win">{formatPct(row.winRate)} win</span>
+            </TableCell>
+            <TableCell className="ch-num-cell ch-extra ch-risk" data-label="Blind-pick risk">
+              <BlindPickCell row={row} laneSpread={roleByKey.get(row.role)?.laneSpread ?? null} />
+            </TableCell>
+            <TableCell className="ch-wr ch-num-cell" data-label="Win rate">{formatPct(row.winRate)}</TableCell>
+            <TableCell className="ch-col-bar">
+              <WhiskerTrack winRate={row.winRate} wilson95={row.wilson95} insufficient={!row.supported} plain={!expanded || !row.versusHalf?.verdict} />
+            </TableCell>
+            <TableCell className="ch-num ch-num-cell text-muted ch-bounds" data-label="95% range">{formatInterval(row.wilson95)}</TableCell>
+            <TableCell className="ch-num-cell font-semibold text-text ch-games" data-label="Games">
+              {formatInt(row.distinctGames)}
+              {row.designEffect >= 1.05 ? (
+                <span className="ch-subline font-normal">
+                  ≈{formatInt(Math.round(row.effectiveGames))} effective
+                </span>
+              ) : null}
+            </TableCell>
+            <TableCell className="ch-num-cell ch-picks" data-label="Pick share">
+              <span>{formatPct(row.pickShare)}</span>
+              <span className="ch-subline" title="Picked in any role or banned">{formatPct(row.presence)} presence</span>
+            </TableCell>
+            <TableCell className="ch-num-cell ch-bans" data-label="Ban rate">{formatPct(row.banRate)}</TableCell>
+            <TableCell className="w-24 ch-mix" data-label="Damage mix">
+              <DamageSplitBar
+                physicalShare={row.damage.physicalShare}
+                magicShare={row.damage.magicShare}
+                trueShare={row.damage.trueShare}
+              />
+            </TableCell>
+            <TableCell className="ch-extra" data-label="Against 50%">
+              <VerdictPlate verdict={tierVerdict(row)} words={RATE_WORDS} />
+            </TableCell>
+          </TableRow>
+        )
+      })}
+    </TableBody>
+  )
+})
 
 export function RoleTierTable({
   search,
@@ -48,7 +180,8 @@ export function RoleTierTable({
     sort: sortKey === tierSort ? '' : sortKey, dir: sortDir === 'asc' ? 'asc' : '',
   })
 
-  const separates = index.roles.find(r => r.role === role)?.laneSpread?.separatesChampions
+  const roleByKey = useMemo(() => new Map(index.roles.map(r => [r.role, r])), [index.roles])
+  const separates = all ? undefined : roleByKey.get(role)?.laneSpread?.separatesChampions
   const bestBlind = sortKey === 'blindRisk' && sortDir === 'asc'
   const patch = index.meta.scope.patch
   const minRoleGames = index.meta.thresholds.minRoleGames
@@ -67,6 +200,15 @@ export function RoleTierTable({
     // Keep supported rows ahead of insufficient rows when browsing without a name filter
     return sortTierRows(list, sortKey, sortDir, id => championCatalogEntry(index.champions, id).name, !q)
   }, [roleRows, index.champions, search, showLowSample, sortKey, sortDir])
+
+  const batchKey = `${role}:${search}:${showLowSample}:${sortKey}:${sortDir}`
+  const [batch, setBatch] = useState({ key: '', count: ALL_ROLES_BATCH_SIZE })
+  const visibleLimit = all ? (batch.key === batchKey ? batch.count : ALL_ROLES_BATCH_SIZE) : filteredRows.length
+  const visibleRows = useMemo(
+    () => (all && filteredRows.length > visibleLimit ? filteredRows.slice(0, visibleLimit) : filteredRows),
+    [all, filteredRows, visibleLimit],
+  )
+  const handleShowLowSample = useCallback(() => setShowLowSample(true), [])
 
   function toggleSort(key: TierSortKey) {
     if (sortKey === key) {
@@ -201,90 +343,34 @@ export function RoleTierTable({
               <TableHead className="ch-extra">Against 50%</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
-            {filteredRows.length === 0 ? (
-              <TableRow className="ch-row-empty">
-                <TableCell colSpan={all ? 14 : 13}>
-                  <StatePlate
-                    title={search.trim() ? `No ${all ? '' : roleLabel + ' '}champion matches “${search}”` : `No ${all ? '' : roleLabel + ' '}champion has ${minRoleGames} games yet`}
-                    actions={
-                      <>
-                        {search.trim() ? <Button type="button" variant="outline" onClick={clearSearch}>Clear the search</Button> : null}
-                        {!showLowSample && lowSampleCount > 0 ? <Button type="button" variant="outline" onClick={() => setShowLowSample(true)}>Include {lowSampleCount} low-sample picks</Button> : null}
-                      </>
-                    }
-                  >
-                    {formatInt(roleRows.length)} champion picks were observed in {roleLabel} on patch {patch}.
-                  </StatePlate>
-                </TableCell>
-              </TableRow>
-            ) : filteredRows.map((row, idx) => {
-              const champ = championCatalogEntry(index.champions, row.championId)
-
-              return (
-                <TableRow key={`${row.role}:${row.championId}`} className={row.supported ? undefined : 'ch-row-low'}>
-                  <TableCell className="ch-num-cell text-muted">{row.supported && (sortKey !== 'blindRisk' || row.blindPick.status === 'estimated') ? idx + 1 : '—'}</TableCell>
-                  <TableCell className="ch-col-champ">
-                    <button
-                      type="button"
-                      className="ch-champ-btn"
-                      onClick={() => onSelectChampion(row.role, row.championId)}
-                    >
-                      <ChampionAvatar champion={champ} patch={patch} size="md" />
-                      <span>
-                        <span className="ch-champ-name">{champ.name}</span>
-                        {all && <span className="ch-subline ch-mobile-role">{ROLE_LABELS[row.role]}</span>}
-                        <span className="ch-subline ch-mobile-games">{formatInt(row.distinctGames)} games</span>
-                        {!row.supported ? (
-                          <span className="ch-subline">Low sample</span>
-                        ) : null}
-                      </span>
-                    </button>
-                  </TableCell>
-                  {all && <TableCell className="ch-col-role">
-                    <span><RoleMark role={row.role} />{ROLE_LABELS[row.role]}</span>
-                  </TableCell>}
-                  <TableCell className="ch-col-tier"><TierMark tier={tiers.get(row.role)?.get(row.championId)} /></TableCell>
-                  <TableCell className="ch-num-cell ch-lead" data-label={adjusted ? 'Adj. win' : 'Low end'}>
-                    <span className="ch-lead-value">{adjusted ? formatPct(row.adjustedWinRate ?? null) : row.wilson95 ? formatPct(row.wilson95[0]) : '—'}</span>
-                    <span className="ch-subline ch-lead-win">{formatPct(row.winRate)} win</span>
-                  </TableCell>
-                  <TableCell className="ch-num-cell ch-extra ch-risk" data-label="Blind-pick risk">
-                    <BlindPickCell row={row} laneSpread={index.roles.find(r => r.role === row.role)?.laneSpread ?? null} />
-                  </TableCell>
-                  <TableCell className="ch-wr ch-num-cell" data-label="Win rate">{formatPct(row.winRate)}</TableCell>
-                  <TableCell className="ch-col-bar">
-                    <WhiskerTrack winRate={row.winRate} wilson95={row.wilson95} insufficient={!row.supported} plain={!expanded || !row.versusHalf?.verdict} />
-                  </TableCell>
-                  <TableCell className="ch-num ch-num-cell text-muted ch-bounds" data-label="95% range">{formatInterval(row.wilson95)}</TableCell>
-                  <TableCell className="ch-num-cell font-semibold text-text ch-games" data-label="Games">
-                    {formatInt(row.distinctGames)}
-                    {row.designEffect >= 1.05 ? (
-                      <span className="ch-subline font-normal">
-                        ≈{formatInt(Math.round(row.effectiveGames))} effective
-                      </span>
-                    ) : null}
-                  </TableCell>
-                  <TableCell className="ch-num-cell ch-picks" data-label="Pick share">
-                    <span>{formatPct(row.pickShare)}</span>
-                    <span className="ch-subline" title="Picked in any role or banned">{formatPct(row.presence)} presence</span>
-                  </TableCell>
-                  <TableCell className="ch-num-cell ch-bans" data-label="Ban rate">{formatPct(row.banRate)}</TableCell>
-                  <TableCell className="w-24 ch-mix" data-label="Damage mix">
-                    <DamageSplitBar
-                      physicalShare={row.damage.physicalShare}
-                      magicShare={row.damage.magicShare}
-                      trueShare={row.damage.trueShare}
-                    />
-                  </TableCell>
-                  <TableCell className="ch-extra" data-label="Against 50%">
-                    <VerdictPlate verdict={tierVerdict(row)} words={RATE_WORDS} />
-                  </TableCell>
-                </TableRow>
-              )
-            })}
-          </TableBody>
+          <RoleTierTableBody
+            rows={visibleRows}
+            all={all}
+            roleLabel={roleLabel}
+            search={search}
+            clearSearch={clearSearch}
+            showLowSample={showLowSample}
+            onShowLowSample={handleShowLowSample}
+            lowSampleCount={lowSampleCount}
+            totalRoleRows={roleRows.length}
+            minRoleGames={minRoleGames}
+            patch={patch}
+            champions={index.champions}
+            tiers={tiers}
+            roleByKey={roleByKey}
+            sortKey={sortKey}
+            adjusted={adjusted}
+            expanded={expanded}
+            onSelectChampion={onSelectChampion}
+          />
         </Table>
+        {all && visibleLimit < filteredRows.length ? (
+          <div className="p-3">
+            <TextToggle onClick={() => setBatch({ key: batchKey, count: visibleLimit + ALL_ROLES_BATCH_SIZE })}>
+              Show more champions ({formatInt(Math.min(visibleLimit, filteredRows.length))} of {formatInt(filteredRows.length)} shown)
+            </TextToggle>
+          </div>
+        ) : null}
       </div>
     </div>
   )

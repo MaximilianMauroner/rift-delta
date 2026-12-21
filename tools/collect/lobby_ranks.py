@@ -63,6 +63,7 @@ class LobbyRanks:
         clock_ms: Callable[[], int] = now_ms,
     ) -> None:
         self.dir = out_root / "lobby-ranks"
+        self._dir_ready = False
         self.platform = platform
         self.cache_ttl_ms = cache_ttl_ms
         self.max_lag_ms = max_lag_ms
@@ -130,24 +131,38 @@ class LobbyRanks:
                 self.stats["matchesNotSampled"] += 1
                 return
             self.stats["matches"] += 1
+            puuids: list[str] = []
             for participant in info.get("participants") or []:
                 puuid = participant.get("puuid")
                 if not isinstance(puuid, str) or not puuid or puuid == "BOT":
                     self.stats["noPuuid"] += 1
                     continue
-                item = {"matchId": match_id, "gameEndMs": int(game_end)}
-                cached = self.cache.execute(
-                    "SELECT as_of, source, tier, rank, points, wins, losses, ranked FROM ranks WHERE puuid=?",
-                    (puuid,),
-                ).fetchone()
-                if cached and abs(int(game_end) - cached[0]) <= self.cache_ttl_ms:
+                puuids.append(puuid)
+            cached_by_puuid: dict[str, tuple[Any, ...]] = {}
+            if puuids:
+                unique_puuids = list(dict.fromkeys(puuids))
+                placeholders = ",".join("?" for _ in unique_puuids)
+                for row in self.cache.execute(
+                    f"SELECT puuid, as_of, source, tier, rank, points, wins, losses, ranked "
+                    f"FROM ranks WHERE puuid IN ({placeholders})",
+                    unique_puuids,
+                ):
+                    cached_by_puuid[row[0]] = row[1:]
+            game_end_int = int(game_end)
+            to_write: list[tuple[dict[str, Any], str, int, dict[str, Any] | None, str]] = []
+            for puuid in puuids:
+                item = {"matchId": match_id, "gameEndMs": game_end_int}
+                cached = cached_by_puuid.get(puuid)
+                if cached and abs(game_end_int - cached[0]) <= self.cache_ttl_ms:
                     as_of, source, tier, rank, points, wins, losses, ranked = cached
                     entry = ({"tier": tier, "rank": rank, "leaguePoints": points,
                               "wins": wins, "losses": losses} if ranked else None)
-                    self._write(item, puuid, as_of, entry, "cache" if source == "lookup" else source)
+                    to_write.append((item, puuid, as_of, entry, "cache" if source == "lookup" else source))
                     continue
                 self.waiting.setdefault(puuid, []).append(item)
                 self.stats["queued"] += 1
+            if to_write:
+                self._write_batch(to_write)
             while len(self.waiting) > self.max_queue:
                 _puuid, items = self.waiting.popitem(last=False)
                 self.stats["droppedQueueFull"] += len(items)
@@ -186,8 +201,9 @@ class LobbyRanks:
                  fields.get("wins"), fields.get("losses"), int(entry is not None)),
             )
             self.stats["lookups"] += 1
-            for item in self.waiting.pop(puuid, []):
-                self._write(item, puuid, as_of, entry, "lookup")
+            items = self.waiting.pop(puuid, [])
+            if items:
+                self._write_batch([(item, puuid, as_of, entry, "lookup") for item in items])
 
     def fail(self, puuid: str) -> None:
         with self.lock:
@@ -238,14 +254,25 @@ class LobbyRanks:
                 return
             del self.waiting[puuid]
 
-    def _write(self, item: dict[str, Any], puuid: str, as_of: int, entry: dict[str, Any] | None, source: str) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True)
+    def _write_batch(
+        self,
+        records: list[tuple[dict[str, Any], str, int, dict[str, Any] | None, str]],
+    ) -> None:
+        if not self._dir_ready:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            self._dir_ready = True
         day = dt.datetime.fromtimestamp(self.clock_ms() / 1000, dt.timezone.utc).strftime("%Y%m%d")
-        row = {
-            "schemaVersion": SCHEMA, "platform": self.platform, "matchId": item["matchId"], "puuid": puuid,
-            "gameEndTimestamp": item["gameEndMs"], "asOf": iso(as_of), "lagMs": as_of - item["gameEndMs"],
-            "source": source, "entry": entry,
-        }
+        lines: list[str] = []
+        for item, puuid, as_of, entry, source in records:
+            row = {
+                "schemaVersion": SCHEMA, "platform": self.platform, "matchId": item["matchId"], "puuid": puuid,
+                "gameEndTimestamp": item["gameEndMs"], "asOf": iso(as_of), "lagMs": as_of - item["gameEndMs"],
+                "source": source, "entry": entry,
+            }
+            lines.append(json.dumps(row, separators=(",", ":")) + "\n")
+            self.stats[f"rows_{source}"] += 1
         with (self.dir / f"lobby-ranks-{self.platform}-{day}.jsonl").open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row, separators=(",", ":")) + "\n")
-        self.stats[f"rows_{source}"] += 1
+            handle.write("".join(lines))
+
+    def _write(self, item: dict[str, Any], puuid: str, as_of: int, entry: dict[str, Any] | None, source: str) -> None:
+        self._write_batch([(item, puuid, as_of, entry, source)])

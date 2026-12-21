@@ -24,7 +24,13 @@ const loadReviewView = () => import('../review/ReviewRoute').then((module) => ({
 
 const loadPoolView = () => import('../pool/PoolRoute').then((module) => ({ default: module.PoolRoute }))
 
+const loadTournamentRoute = () => import('../tournaments/TournamentRoute').then((module) => ({ default: module.TournamentRoute }))
+
 const loadCompareAnalysis = () => import('./CompareAnalysis')
+
+const loadComparePage = () => import('./ComparePage').then((module) => ({ default: module.ComparePage }))
+
+const loadRegionCompareDrawer = () => import('./CompareDrawer').then((module) => ({ default: module.RegionCompareDrawer }))
 
 export const RegionsView = lazy(loadRegionsView)
 
@@ -43,6 +49,12 @@ export const ReviewRoute = lazy(loadReviewView)
 
 export const PoolRoute = lazy(loadPoolView)
 
+export const TournamentRoute = lazy(loadTournamentRoute)
+
+export const ComparePage = lazy(loadComparePage)
+
+export const RegionCompareDrawer = lazy(loadRegionCompareDrawer)
+
 export const RegionCompareAnalysis = lazy(() => loadCompareAnalysis().then((module) => ({ default: module.RegionCompareAnalysis })))
 
 export const TeamCompareAnalysis = lazy(() => loadCompareAnalysis().then((module) => ({ default: module.TeamCompareAnalysis })))
@@ -60,7 +72,7 @@ const VIEW_LOADERS = {
   profile: loadPoolView,
   regions: loadRegionsView,
   matches: loadMatchesView,
-  tournaments: loadTournamentsView,
+  tournaments: () => Promise.all([loadTournamentRoute(), loadTournamentsView()]),
 }
 
 export function preloadView(mode: Mode) {
@@ -70,4 +82,6 @@ export function preloadView(mode: Mode) {
 
 export function preloadComparison() {
   void loadCompareAnalysis().catch(() => { /* Opening the drawer retries. */ })
+  void loadComparePage().catch(() => { /* Opening the comparison page retries. */ })
+  void loadRegionCompareDrawer().catch(() => { /* Opening the drawer retries. */ })
 }

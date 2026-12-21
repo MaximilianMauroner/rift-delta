@@ -74,6 +74,7 @@ struct Factorized {
     mix: f64,
     ally_self: Vec<f64>,
     lane_applied: Vec<f64>,
+    profile_self: Vec<f64>,
 }
 
 const FACTORIZED_KEYS: [&str; 17] = [
@@ -277,6 +278,7 @@ fn factorized_kind(
         mix: f("mix")?[0],
         ally_self: Vec::new(),
         lane_applied: Vec::new(),
+        profile_self: Vec::new(),
     };
     model.precompute();
     Ok(Kind::Factorized(Box::new(model)))
@@ -322,6 +324,174 @@ impl Factorized {
                 self.lane_applied[i * k + a] = v;
             }
         }
+        let w = self.width;
+        let n_champs = self.profile.len().checked_div(w).unwrap_or(0);
+        self.profile_self = (0..n_champs)
+            .map(|c| {
+                let p = &self.profile[c * w..(c + 1) * w];
+                bilinear(p, &self.profile_team, p)
+            })
+            .collect();
+    }
+
+    /// Incremental single-slot sweep: precompute the 9-player base sums and matrix-vector
+    /// products once for `base` with `slot` zeroed, then score each candidate in `O(rank + width)`.
+    fn predict_slot_sweep(&self, base: &[i64; 10], slot: usize, candidates: &[i64]) -> Vec<f64> {
+        let mut b0 = *base;
+        b0[slot] = 0;
+        let s = slot / 5;
+        let r = slot % 5;
+        let sign = if s == 0 { 1.0 } else { -1.0 };
+        let mut base_main = 0f64;
+        for p in 0..10 {
+            if b0[p] != 0 {
+                let v = self.table[b0[p] as usize * 5 + p % 5];
+                base_main += if p < 5 { v } else { -v };
+            }
+        }
+        let mut out = Vec::with_capacity(candidates.len());
+        if self.mix <= 0.0 {
+            for &c in candidates {
+                let main = base_main
+                    + if c != 0 {
+                        sign * self.table[c as usize * 5 + r]
+                    } else {
+                        0.0
+                    };
+                let z = (main * self.scale) as f32;
+                out.push(f64::from(1.0f32 / (1.0f32 + (-z).exp())));
+            }
+            return out;
+        }
+        let (k, w) = (self.rank, self.width);
+        let mut ally = [[0f64; MAX_RANK]; 2];
+        let mut counter = [[0f64; MAX_RANK]; 2];
+        let mut profile = [[0f64; MAX_WIDTH]; 2];
+        let mut self_terms = [0f64; 2];
+        let mut lane = 0f64;
+        for p in 0..10 {
+            let ps = p / 5;
+            let i = b0[p] as usize * 5 + p % 5;
+            let o = i * k;
+            for (a, b) in ally[ps][..k].iter_mut().zip(&self.ally[o..o + k]) {
+                *a += b;
+            }
+            for (a, b) in counter[ps][..k].iter_mut().zip(&self.counter[o..o + k]) {
+                *a += b;
+            }
+            self_terms[ps] += self.ally_self[i];
+            let po = b0[p] as usize * w;
+            for (a, b) in profile[ps][..w].iter_mut().zip(&self.profile[po..po + w]) {
+                *a += b;
+            }
+            if ps == 0 {
+                let j = (b0[p + 5] as usize * 5 + p) * k;
+                let x = &self.lane[i * k..(i + 1) * k];
+                lane += x
+                    .iter()
+                    .zip(&self.lane_applied[j..j + k])
+                    .map(|(a, b)| a * b)
+                    .sum::<f64>();
+            }
+        }
+        let (ad, at) = diff_rank(&ally, k);
+        let (pd, pt) = diff_width(&profile, w);
+        let allies =
+            0.5 * (bilinear(&ad[..k], &self.ally_form, &at[..k]) - (self_terms[0] - self_terms[1]));
+        let base_inter = allies
+            + bilinear(&counter[0][..k], &self.counter_form, &counter[1][..k])
+            + lane
+            + bilinear(&pd[..w], &self.profile_team, &pt[..w])
+            + bilinear(&profile[0][..w], &self.profile_cross, &profile[1][..w]);
+
+        let mut ally_mv = [0f64; MAX_RANK];
+        for a in 0..k {
+            let mut v = 0f64;
+            for b in 0..k {
+                v += self.ally_form[a * k + b] * ally[s][b];
+            }
+            ally_mv[a] = sign * v;
+        }
+        let mut counter_mv = [0f64; MAX_RANK];
+        if s == 0 {
+            for a in 0..k {
+                let mut v = 0f64;
+                for b in 0..k {
+                    v += self.counter_form[a * k + b] * counter[1][b];
+                }
+                counter_mv[a] = v;
+            }
+        } else {
+            for b in 0..k {
+                let mut v = 0f64;
+                for a in 0..k {
+                    v += counter[0][a] * self.counter_form[a * k + b];
+                }
+                counter_mv[b] = v;
+            }
+        }
+        let mut profile_mv = [0f64; MAX_WIDTH];
+        for a in 0..w {
+            let mut pt_v = 0f64;
+            for b in 0..w {
+                pt_v += self.profile_team[a * w + b] * profile[s][b];
+            }
+            let mut pc_v = 0f64;
+            if s == 0 {
+                for b in 0..w {
+                    pc_v += self.profile_cross[a * w + b] * profile[1][b];
+                }
+            } else {
+                for b in 0..w {
+                    pc_v += profile[0][b] * self.profile_cross[b * w + a];
+                }
+            }
+            profile_mv[a] = 2.0 * sign * pt_v + pc_v;
+        }
+        let opp = b0[if s == 0 { r + 5 } else { r }] as usize;
+        let lane_vec = if opp != 0 {
+            let lo = (opp * 5 + r) * k;
+            if s == 0 {
+                &self.lane_applied[lo..lo + k]
+            } else {
+                &self.lane[lo..lo + k]
+            }
+        } else {
+            &[][..]
+        };
+
+        #[inline]
+        fn dot(a: &[f64], b: &[f64]) -> f64 {
+            a.iter().zip(b).map(|(x, y)| x * y).sum()
+        }
+
+        for &c in candidates {
+            let cu = c as usize;
+            let i = cu * 5 + r;
+            let main = base_main + if c != 0 { sign * self.table[i] } else { 0.0 };
+            let mut inter = base_inter;
+            if c != 0 {
+                let o = i * k;
+                inter += dot(&self.ally[o..o + k], &ally_mv[..k]);
+                inter += dot(&self.counter[o..o + k], &counter_mv[..k]);
+                if opp != 0 {
+                    let lv = if s == 0 {
+                        &self.lane[o..o + k]
+                    } else {
+                        &self.lane_applied[o..o + k]
+                    };
+                    inter += dot(lv, lane_vec);
+                }
+                if w > 0 {
+                    let po = cu * w;
+                    inter += dot(&self.profile[po..po + w], &profile_mv[..w])
+                        + sign * self.profile_self[cu];
+                }
+            }
+            let z = (main * self.scale + self.mix * inter) as f32;
+            out.push(f64::from(1.0f32 / (1.0f32 + (-z).exp())));
+        }
+        out
     }
 
     /// `Value.forward(board)` in float64 from the precomputed tables.
@@ -559,6 +729,46 @@ impl Value {
             out.push(f64::from(1.0f32 / (1.0f32 + (-z).exp())));
         }
         Ok(out)
+    }
+
+    /// Score all `candidates` placed at `slot` on `base`, using the incremental `O(rank + width)`
+    /// sweep for factorized models.
+    pub fn predict_slot_sweep(
+        &self,
+        base: &[i64; 10],
+        slot: usize,
+        candidates: &[i64],
+    ) -> ApiResult<Vec<f64>> {
+        if slot >= 10
+            || base
+                .iter()
+                .enumerate()
+                .any(|(p, &c)| p != slot && (c < 0 || c as usize >= self.n_kits))
+            || candidates
+                .iter()
+                .any(|&c| c < 0 || c as usize >= self.n_kits)
+        {
+            return Err(invalid("IndexError: index out of range in self"));
+        }
+        match &self.kind {
+            Kind::Factorized(model) => Ok(model.predict_slot_sweep(base, slot, candidates)),
+            Kind::Legacy { embedding, scale } => {
+                let mut out = Vec::with_capacity(candidates.len());
+                let mut board = *base;
+                for &c in candidates {
+                    board[slot] = c;
+                    let x = Self::row(embedding, &self.roles, &board);
+                    let mut result = 0f32;
+                    for p in 0..5 {
+                        result += x[p][0] - x[p + 5][0];
+                    }
+                    result = result + Self::team(&x[..5], &x[5..]) - Self::team(&x[5..], &x[..5]);
+                    let z = result * scale;
+                    out.push(f64::from(1.0f32 / (1.0f32 + (-z).exp())));
+                }
+                Ok(out)
+            }
+        }
     }
 
     fn damage_mix(&self, board: &[i64; 10]) -> f32 {
@@ -939,16 +1149,7 @@ pub fn recommend(
                 continue;
             }
             let prob = prior.policy(&board, slot, &banned)?;
-            let alternatives: Vec<[i64; 10]> = prior
-                .ids
-                .iter()
-                .map(|&c| {
-                    let mut a = board;
-                    a[slot] = c;
-                    a
-                })
-                .collect();
-            let delta = ban_ev(&prob, &model.predict(&alternatives)?);
+            let delta = ban_ev(&prob, &model.predict_slot_sweep(&board, slot, &prior.ids)?);
             for group in 0..(1 + usize::from(slot == role + 5)) {
                 for k in 0..n_ids {
                     ev[group][k] += delta[k] / samples as f64;
@@ -1031,12 +1232,16 @@ pub fn recommend(
         for &j in &sequence[split..] {
             if j == own {
                 if !locked {
-                    for (r, row) in state.iter_mut().enumerate() {
-                        let c = candidates[r % n];
-                        valid[r] = !row.contains(&c);
-                        row[role] = c;
+                    at_pick.clear();
+                    for s_local in 0..samples_range.len() {
+                        let base_row = state[s_local * n];
+                        for (k, &c) in candidates.iter().enumerate() {
+                            let r = s_local * n + k;
+                            valid[r] = !state[r].contains(&c);
+                            state[r][role] = c;
+                        }
+                        at_pick.extend(model.predict_slot_sweep(&base_row, role, &candidates)?);
                     }
-                    at_pick = model.predict(&state)?;
                 }
                 continue;
             }
@@ -1175,8 +1380,19 @@ pub fn recommend(
     } else {
         model.predict(&allies_boards)?
     };
+    let (pa_all, ps_by_sample, pp_by_sample) = if locked {
+        (Vec::new(), Vec::new(), Vec::new())
+    } else {
+        let pa = model.predict_slot_sweep(&[0i64; 10], role, &candidates)?;
+        let mut ps = Vec::with_capacity(samples);
+        let mut pp = Vec::with_capacity(samples);
+        for s in 0..samples {
+            ps.push(model.predict_slot_sweep(&allies_boards[s], role, &candidates)?);
+            pp.push(model.predict_slot_sweep(&boards[s], role, &candidates)?);
+        }
+        (pa, ps, pp)
+    };
     let mut partial = vec![[0i64; 10]; samples];
-    let mut solo = vec![[0i64; 10]; samples];
     for (k, &c) in candidates.iter().enumerate() {
         let v: Vec<f64> = (0..samples)
             .filter(|&s| valid[s * n + k])
@@ -1189,20 +1405,18 @@ pub fn recommend(
             let mut p = boards[s];
             p[role] = c;
             partial[s] = p;
-            let mut sl = allies_boards[s];
-            sl[role] = c;
-            solo[s] = sl;
         }
-        let mut alone_one = [0i64; 10];
-        alone_one[role] = c;
-        let pa_one = model.predict(&[alone_one])?[0];
-        let (ps, pp) = (model.predict(&solo)?, model.predict(&partial)?);
+        let pa_one = pa_all[k];
         let synergy = mean(
             &(0..samples)
-                .map(|s| ps[s] - pa_one - pl[s] + 0.5)
+                .map(|s| ps_by_sample[s][k] - pa_one - pl[s] + 0.5)
                 .collect::<Vec<_>>(),
         );
-        let counter = mean(&(0..samples).map(|s| pp[s] - ps[s]).collect::<Vec<_>>());
+        let counter = mean(
+            &(0..samples)
+                .map(|s| pp_by_sample[s][k] - ps_by_sample[s][k])
+                .collect::<Vec<_>>(),
+        );
         let mix: Vec<f32> = partial.iter().map(|p| model.damage_mix(p)).collect();
         let damage = f64::from(pairwise(&mix) / mix.len() as f32);
         let mut sorted_v = v.clone();

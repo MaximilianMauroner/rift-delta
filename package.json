@@ -37,7 +37,7 @@
     "lint:deps": "node tools/dev/check-dependencies.mjs",
     "lint:tokens": "node tools/dev/check-design-tokens.mjs",
     "lint:migration": "node tools/dev/migrate-platform.mjs --check",
-    "lint:eslint": "eslint --cache --cache-strategy content --cache-location .cache/eslint --concurrency auto .",
+    "lint:eslint": "eslint --cache --cache-strategy content --cache-location .cache/eslint .",
     "test": "node tools/dev/prerequisites.mjs node browser && pnpm run test:dps && pnpm run test:ranking",
     "test:worker": "node tools/dev/prerequisites.mjs rust && cd worker && cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked",
     "test:release": "RANKING_TEST_PUBLIC_DIR=public node tools/dev/run-tests.mjs",

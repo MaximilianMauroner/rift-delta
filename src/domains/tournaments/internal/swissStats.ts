@@ -91,14 +91,21 @@ export function simulateSwissStats(teams: readonly PreviewTeam[], scenario: Reso
     regions: [...new Set(teams.map((team) => team.region!))].map((region) => ({ region,
       teamIds: teams.filter((team) => team.region === region).map((team) => team.id), anyAdvanceCount: 0, qualifierCount: 0 })),
   }
-  const probabilities = new Map<string, number>()
+  const teamIndexById = new Map<string, number>(teams.map((team, index) => [team.id, index]))
+  const regionIndexByName = new Map<string, number>(result.regions.map((region, index) => [region.region, index]))
+  const regionIndexByTeam = new Int32Array(teams.length)
+  for (let i = 0; i < teams.length; i++) {
+    regionIndexByTeam[i] = regionIndexByName.get(teams[i].region!)!
+  }
+  const regionAdvanceCounts = new Int32Array(result.regions.length)
+  const probabilities = new Float64Array(16 * 16 * 2).fill(-1)
   const play = (standings: SwissTeamStanding[], pair: [string, string], bestOf: 1 | 3) => {
-    const key = JSON.stringify([pair, bestOf])
-    let chance = probabilities.get(key)
-    if (chance === undefined) {
+    const slot = ((teamIndexById.get(pair[0])! * 16 + teamIndexById.get(pair[1])!) << 1) | (bestOf === 3 ? 1 : 0)
+    let chance = probabilities[slot]
+    if (chance < 0) {
       chance = winChance(pair[0], pair[1], bestOf)
       if (!Number.isFinite(chance) || chance < 0 || chance > 1) throw new Error('The series win probability must be finite and in [0, 1].')
-      probabilities.set(key, chance)
+      probabilities[slot] = chance
     }
     applySwissWinner(standings, pair, random() < chance ? pair[0] : pair[1])
   }
@@ -111,13 +118,22 @@ export function simulateSwissStats(teams: readonly PreviewTeam[], scenario: Reso
       const pairs = uniformLegalSwissDraw(context, random, cache)
       for (const pair of pairs) play(standings, pair, swissBestOf(context.standings.get(pair[0])!))
     }
-    const advanced = new Set(standings.filter((row) => row.status === 'advanced').map((row) => row.id))
-    if (advanced.size !== 8) throw new Error('Every Swiss trial must advance exactly eight teams.')
-    for (const team of result.teams) if (advanced.has(team.id)) team.advanceCount++
-    for (const region of result.regions) {
-      const count = region.teamIds.filter((id) => advanced.has(id)).length
-      region.qualifierCount += count
-      if (count) region.anyAdvanceCount++
+    let advancedCount = 0
+    regionAdvanceCounts.fill(0)
+    for (let i = 0; i < standings.length; i++) {
+      if (standings[i].status === 'advanced') {
+        advancedCount++
+        result.teams[i].advanceCount++
+        regionAdvanceCounts[regionIndexByTeam[i]]++
+      }
+    }
+    if (advancedCount !== 8) throw new Error('Every Swiss trial must advance exactly eight teams.')
+    for (let r = 0; r < result.regions.length; r++) {
+      const count = regionAdvanceCounts[r]
+      if (count) {
+        result.regions[r].qualifierCount += count
+        result.regions[r].anyAdvanceCount++
+      }
     }
     if ((trial + 1) % 50 === 0 || trial + 1 === trials) onProgress?.(trial + 1, trials)
   }

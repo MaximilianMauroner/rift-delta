@@ -1,7 +1,7 @@
 import { once } from 'node:events'
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { replaceDirectory } from './replace-directory.ts'
@@ -33,6 +33,7 @@ export type StaticSnapshotBuildOptions = {
   affectedTournamentIds?: ReadonlySet<TournamentInstanceId>
   previousArtifacts?: Readonly<Record<string, unknown>>
   writeFullSnapshot?: boolean
+  writePublicFiles?: boolean
   replacePublicDirectory?: boolean
   env?: NodeJS.ProcessEnv
   sourceData?: RankingSourceImport
@@ -197,29 +198,60 @@ for (const write of publicPlan.writes) {
   write.validate(write.value)
 }
 const publicWrites = publicPlan.writes
+const writePublicFiles = options.writePublicFiles !== false
 
-await rm(publicDataDir, { recursive: true, force: true })
+const bytesByFamily: Record<string, number> = {}
+const bytesByYear: Record<string, number> = {}
+let largestArtifactBytes = 0
+let publicDataBytes = 0
+for (const write of publicWrites) {
+  const bytes = Buffer.byteLength(write.contents)
+  const year = /(?:^|[-/])(\d{4})(?:[-/.]|$)/.exec(write.relativePath)?.[1] ?? 'shared'
+  bytesByFamily[write.family] = (bytesByFamily[write.family] ?? 0) + bytes
+  bytesByYear[year] = (bytesByYear[year] ?? 0) + bytes
+  largestArtifactBytes = Math.max(largestArtifactBytes, bytes)
+  publicDataBytes += bytes
+}
+
+if (writePublicFiles) {
+  await rm(publicDataDir, { recursive: true, force: true })
+}
 try {
-  const bytesByFamily: Record<string, number> = {}
-  const bytesByYear: Record<string, number> = {}
-  let largestArtifactBytes = 0
-  for (const write of publicWrites) {
-    const contents = write.contents
-    const bytes = Buffer.byteLength(contents)
-    const year = /(?:^|[-/])(\d{4})(?:[-/.]|$)/.exec(write.relativePath)?.[1] ?? 'shared'
-    bytesByFamily[write.family] = (bytesByFamily[write.family] ?? 0) + bytes
-    bytesByYear[year] = (bytesByYear[year] ?? 0) + bytes
-    largestArtifactBytes = Math.max(largestArtifactBytes, bytes)
-    await atomicWriteFile(resolve(publicDataDir, write.relativePath), contents)
-  }
+  if (writePublicFiles) {
+    const createdDirs = new Set<string>()
+    const pendingDirs = new Map<string, Promise<unknown>>()
+    const ensureDir = async (dir: string) => {
+      if (createdDirs.has(dir)) return
+      let pending = pendingDirs.get(dir)
+      if (!pending) {
+        pending = mkdir(dir, { recursive: true }).then(() => {
+          createdDirs.add(dir)
+          pendingDirs.delete(dir)
+        })
+        pendingDirs.set(dir, pending)
+      }
+      await pending
+    }
+    const writeConcurrency = Math.max(1, Math.min(16, publicWrites.length || 1))
+    let writeCursor = 0
+    await Promise.all(Array.from({ length: writeConcurrency }, async () => {
+      while (writeCursor < publicWrites.length) {
+        const index = writeCursor
+        writeCursor += 1
+        const write = publicWrites[index]!
+        const targetPath = resolve(publicDataDir, write.relativePath)
+        await ensureDir(dirname(targetPath))
+        await atomicWriteFile(targetPath, write.contents, true)
+      }
+    }))
 
-  if (options.replacePublicDirectory !== false) {
-    await replaceDirectory(publicDataDir, publicDataTargetDir, { publishLast: PUBLIC_ARTIFACT_PATHS.manifest })
-  } else {
-    await rm(publicDataTargetDir, { recursive: true, force: true })
-    await rename(publicDataDir, publicDataTargetDir)
+    if (options.replacePublicDirectory !== false) {
+      await replaceDirectory(publicDataDir, publicDataTargetDir, { publishLast: PUBLIC_ARTIFACT_PATHS.manifest })
+    } else {
+      await rm(publicDataTargetDir, { recursive: true, force: true })
+      await rename(publicDataDir, publicDataTargetDir)
+    }
   }
-  const publicDataBytes = await directorySize(publicDataTargetDir)
   serializationFinished('completed', {
     importedGameCount: importedMatchCount,
     ratedGameCount: matches.length,
@@ -243,7 +275,9 @@ try {
   }
   return { snapshot, fullSnapshotDescriptor, ...result, ...sourceData }
 } catch (error) {
-  await rm(publicDataDir, { recursive: true, force: true })
+  if (writePublicFiles) {
+    await rm(publicDataDir, { recursive: true, force: true })
+  }
   throw error
 }
 }
@@ -309,22 +343,10 @@ function reconciliationEntries(importedMatches: MatchRecord[]) {
   })
 }
 
-async function directorySize(dir: string): Promise<number> {
-  const entries = await readdir(dir, { withFileTypes: true })
-  let total = 0
-  for (const entry of entries) {
-    const path = resolve(dir, entry.name)
-    if (entry.isDirectory()) {
-      total += await directorySize(path)
-    } else if (entry.isFile()) {
-      total += (await stat(path)).size
-    }
+async function atomicWriteFile(path: string, contents: string, skipMkdir = false) {
+  if (!skipMkdir) {
+    await mkdir(dirname(path), { recursive: true })
   }
-  return total
-}
-
-async function atomicWriteFile(path: string, contents: string) {
-  await mkdir(dirname(path), { recursive: true })
   const tempPath = `${path}.${process.pid}.${Date.now()}.tmp`
   await writeFile(tempPath, contents)
   await rename(tempPath, path)

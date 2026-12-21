@@ -57,6 +57,24 @@ struct Local {
     pairs: HashMap<usize, Pair>,
 }
 
+fn deserialize_donors<'de, D>(deserializer: D) -> Result<Vec<Vec<(String, Option<i64>)>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw: Vec<HashMap<String, serde::de::IgnoredAny>> = Vec::deserialize(deserializer)?;
+    Ok(raw
+        .into_iter()
+        .map(|m| {
+            m.into_keys()
+                .map(|k| {
+                    let parsed = k.trim().parse::<i64>().ok();
+                    (k, parsed)
+                })
+                .collect()
+        })
+        .collect())
+}
+
 #[derive(Deserialize)]
 struct Group {
     #[serde(rename = "ref")]
@@ -65,7 +83,8 @@ struct Group {
     options: Vec<Value>,
     cells: HashMap<String, Local>,
     models: HashMap<i64, Fit>,
-    donors: Vec<HashMap<String, serde::de::IgnoredAny>>,
+    #[serde(deserialize_with = "deserialize_donors")]
+    donors: Vec<Vec<(String, Option<i64>)>>,
     gate: Option<Gate>,
     align: Option<Vec<String>>,
 }
@@ -334,6 +353,61 @@ impl ChoiceModel {
             ))));
         }
         let champion_vector = &champion_info.0;
+        struct FitArrays<'a> {
+            n: usize,
+            width: usize,
+            values: std::borrow::Cow<'a, [f32]>,
+            beta: std::borrow::Cow<'a, [f32]>,
+            selected: Vec<i64>,
+            covariance: std::borrow::Cow<'a, [f32]>,
+            columns: usize,
+            floor: f64,
+        }
+        let fit_arrays: Option<FitArrays<'_>> = match fit {
+            Some(f) => {
+                let actions = self.array(&key)?;
+                let (n, width) = (actions.shape[0], actions.shape[1]);
+                let values = f32s(actions)?;
+                // v0.1 fits hold 12 context means; v0.2 adds the fed-enemy state, which stays at
+                // its mean (zero after centring) because the route passes no enemy gold.
+                if champion_vector.is_empty() || f.mean.len() < 12 || reference >= n {
+                    return Err(invalid("ValueError: could not broadcast"));
+                }
+                let (cw, mw) = (champion_vector.len(), f.mean.len());
+                let name = &f.key;
+                let beta = f32s(self.array(name)?)?;
+                let selected = self
+                    .array(&format!("{name}i"))?
+                    .i64()
+                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                let covariance = f32s(self.array(&format!("{name}v"))?)?;
+                let s = selected.len();
+                let columns = (1 + cw + mw) * width;
+                if beta.len() != columns
+                    || covariance.len() != s * s
+                    || selected.iter().any(|&k| k < 0 || k as usize >= columns)
+                {
+                    return Err(invalid("ValueError: shapes not aligned"));
+                }
+                let floor = f
+                    .support
+                    .get(reference)
+                    .ok_or_else(index_error)?
+                    .as_f64()
+                    .unwrap();
+                Some(FitArrays {
+                    n,
+                    width,
+                    values,
+                    beta,
+                    selected,
+                    covariance,
+                    columns,
+                    floor,
+                })
+            }
+            None => None,
+        };
         let evaluate = |context: &[(&str, Option<Value>); 4],
                         baseline: bool|
          -> ApiResult<(Map<String, Value>, bool)> {
@@ -345,7 +419,7 @@ impl ChoiceModel {
             let mut sensitive = fit.is_some();
             let mut raw = Vec::new();
             let mut var = Vec::new();
-            if let Some(f) = fit {
+            if let (Some(f), Some(fa)) = (fit, fit_arrays.as_ref()) {
                 let mean = &f.mean;
                 let mut ctx = mean.clone();
                 for (j, (_, ids)) in context.iter().enumerate() {
@@ -370,44 +444,23 @@ impl ChoiceModel {
                     }
                     ctx[3 * j..3 * j + 3].copy_from_slice(&total);
                 }
-                let actions = self.array(&key)?;
-                let (n, width) = (actions.shape[0], actions.shape[1]);
-                let values = f32s(actions)?;
-                // v0.1 fits hold 12 context means; v0.2 adds the fed-enemy state, which stays at
-                // its mean (zero after centring) because the route passes no enemy gold.
-                if champion_vector.is_empty() || ctx.len() < 12 || reference >= n {
-                    return Err(invalid("ValueError: could not broadcast"));
-                }
-                let (cw, mw) = (champion_vector.len(), ctx.len());
+                let (n, width) = (fa.n, fa.width);
+                let values = &*fa.values;
+                let cw = champion_vector.len();
                 let centered: Vec<f64> = ctx.iter().zip(mean).map(|(a, b)| a - b).collect();
-                let name = &f.key;
-                let beta: Vec<f64> = f32s(self.array(name)?)?
-                    .iter()
-                    .map(|&b| f64::from(b))
-                    .collect();
-                let selected = self
-                    .array(&format!("{name}i"))?
-                    .i64()
-                    .map_err(|e| ApiError::Internal(e.to_string()))?;
-                let covariance = f32s(self.array(&format!("{name}v"))?)?;
+                let beta = &*fa.beta;
+                let selected = &fa.selected;
+                let covariance = &*fa.covariance;
                 let s = selected.len();
-                let columns = (1 + cw + mw) * width;
-                if beta.len() != columns
-                    || covariance.len() != s * s
-                    || selected.iter().any(|&k| k < 0 || k as usize >= columns)
-                {
-                    return Err(invalid("ValueError: shapes not aligned"));
-                }
-                let wide: Vec<f64> = covariance.iter().map(|&c| f64::from(c)).collect();
                 let base = &values[reference * width..(reference + 1) * width];
-                let mut x = vec![0f64; columns];
+                let mut x = vec![0f64; fa.columns];
+                let mut delta = vec![0f64; width];
+                let mut u = vec![0f64; s];
+                raw.reserve(n);
+                var.reserve(n);
                 // Options without support on both sides are skipped below whatever their variance.
                 let support = &f.support;
-                let floor = support
-                    .get(reference)
-                    .ok_or_else(index_error)?
-                    .as_f64()
-                    .unwrap();
+                let floor = fa.floor;
                 for i in 0..n {
                     let skip = match support.get(i) {
                         Some(v) => v.as_f64().unwrap().min(floor) <= 0.0,
@@ -419,11 +472,9 @@ impl ChoiceModel {
                         continue;
                     }
                     let row = &values[i * width..(i + 1) * width];
-                    let delta: Vec<f64> = row
-                        .iter()
-                        .zip(base)
-                        .map(|(a, b)| f64::from(a - b))
-                        .collect();
+                    for (d, (a, b)) in delta.iter_mut().zip(row.iter().zip(base)) {
+                        *d = f64::from(a - b);
+                    }
                     x[..width].copy_from_slice(&delta);
                     for (k, c) in champion_vector.iter().enumerate() {
                         for a in 0..width {
@@ -435,22 +486,30 @@ impl ChoiceModel {
                             x[(1 + cw) * width + k * width + a] = c * delta[a];
                         }
                     }
-                    raw.push(x.iter().zip(&beta).map(|(a, b)| a * b).sum::<f64>());
-                    let u: Vec<f64> = selected.iter().map(|&k| x[k as usize]).collect();
+                    raw.push(
+                        x.iter()
+                            .zip(beta)
+                            .map(|(a, &b)| a * f64::from(b))
+                            .sum::<f64>(),
+                    );
+                    for (dst, &k) in u.iter_mut().zip(selected) {
+                        *dst = x[k as usize];
+                    }
                     // `einsum("ij,jk,ik->i")` as u·(V u); only the rounding order differs.
                     let mut total = 0f64;
+                    let split = s - s % 4;
                     for (j, uj) in u.iter().enumerate() {
-                        let row = &wide[j * s..(j + 1) * s];
+                        let row = &covariance[j * s..(j + 1) * s];
                         let mut acc = [0f64; 4];
-                        let (head, tail) = row.split_at(s - s % 4);
+                        let (head, tail) = row.split_at(split);
                         for (c, x) in head.chunks_exact(4).zip(u.chunks_exact(4)) {
                             for t in 0..4 {
-                                acc[t] += c[t] * x[t];
+                                acc[t] += f64::from(c[t]) * x[t];
                             }
                         }
                         let mut dot = (acc[0] + acc[1]) + (acc[2] + acc[3]);
-                        for (c, x) in tail.iter().zip(&u[s - s % 4..]) {
-                            dot += c * x;
+                        for (c, x) in tail.iter().zip(&u[split..]) {
+                            dot += f64::from(*c) * x;
                         }
                         total += uj * dot;
                     }
@@ -547,8 +606,11 @@ impl ChoiceModel {
                     if transfer_value != 0.0 {
                         let donors = group.donors.get(i).ok_or_else(index_error)?;
                         let mut distances = Vec::new();
-                        for k in donors.keys() {
-                            let id = py::to_int(&json!(k))?;
+                        for (k, parsed_id) in donors {
+                            let id = match *parsed_id {
+                                Some(id) => id,
+                                None => py::to_int(&json!(k))?,
+                            };
                             if id.rem_euclid(5) == champion.rem_euclid(5) {
                                 continue;
                             }

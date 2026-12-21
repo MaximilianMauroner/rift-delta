@@ -87,7 +87,10 @@ const handlePoolLookup = createPoolLookupHandler({
 let crawlerSnapshotCache
 let localCrawlerSnapshotCache
 let indexHtmlCache
+let sitemapCache
 const appShellCache = new Map()
+const BUCKET_READINESS_CACHE_TTL_MS = 5_000
+let bucketReadinessCache
 
 const server = createServer(async (request, response) => {
   try {
@@ -303,11 +306,18 @@ async function readinessStatus() {
       await access(resolve(publicDataDir, 'ranking-summary.json'))
       return { ok: true, app: true, data: 'local' }
     } catch {
+      const now = Date.now()
+      if (bucketReadinessCache && bucketReadinessCache.expiresAt > now) {
+        return bucketReadinessCache.value
+      }
       const manifest = await getBucketObject('ranking-summary.json', bucketStorage)
       if (manifest.found) {
         destroyBody(manifest.body)
-        return { ok: true, app: true, data: 'bucket' }
+        const value = { ok: true, app: true, data: 'bucket' }
+        bucketReadinessCache = { value, expiresAt: now + BUCKET_READINESS_CACHE_TTL_MS }
+        return value
       }
+      bucketReadinessCache = undefined
       return { ok: false, app: true, data: 'missing' }
     }
   } catch (error) {
@@ -449,14 +459,35 @@ async function serveLiveSitemap(response, headOnly, requestHeaders) {
     return
   }
   try {
-    const sitemap = await readFile(sitemapPath, 'utf8')
-    const rendered = renderSitemapFromManifest((await loadCrawlerSnapshot()).manifest, sitemap)
-    await sendText(response, rendered, {
-      cacheControl: cacheControlForPath('sitemap.xml'),
-      contentType: 'application/xml; charset=utf-8',
-      headOnly,
-      requestHeaders,
-    })
+    const info = await stat(sitemapPath)
+    const sitemapStatKey = `${info.mtimeMs}:${info.size}`
+    const { snapshot, key: snapshotKey } = await loadCrawlerSnapshotWithKey()
+    const cacheKey = snapshotKey ? `${sitemapStatKey}:${snapshotKey}` : undefined
+    let entry = cacheKey && sitemapCache?.key === cacheKey ? sitemapCache : undefined
+    if (!entry) {
+      const sitemap = await readFile(sitemapPath, 'utf8')
+      const rendered = renderSitemapFromManifest(snapshot.manifest, sitemap)
+      entry = { key: cacheKey, body: Buffer.from(rendered, 'utf8'), gzipped: undefined }
+      if (cacheKey) sitemapCache = entry
+    }
+    const contentType = 'application/xml; charset=utf-8'
+    const cacheControl = cacheControlForPath('sitemap.xml')
+    const gzip = shouldGzip(requestHeaders, contentType, entry.body.length, headOnly)
+    response.statusCode = 200
+    response.setHeader('Content-Type', contentType)
+    response.setHeader('Cache-Control', cacheControl)
+    response.setHeader('Vary', 'Accept-Encoding')
+    if (gzip) {
+      if (!entry.gzipped) entry.gzipped = await gzipAsync(entry.body)
+      response.setHeader('Content-Encoding', 'gzip')
+      response.setHeader('Content-Length', String(entry.gzipped.length))
+      if (headOnly) { response.end(); return }
+      response.end(entry.gzipped)
+      return
+    }
+    response.setHeader('Content-Length', String(entry.body.length))
+    if (headOnly) { response.end(); return }
+    response.end(entry.body)
   } catch {
     const served = await tryServeFile(response, distDir, 'sitemap.xml', {
       cacheControl: cacheControlForPath('sitemap.xml'),
@@ -465,10 +496,6 @@ async function serveLiveSitemap(response, headOnly, requestHeaders) {
     })
     if (!served) sendJson(response, 404, { ok: false, error: 'Not found' })
   }
-}
-
-async function loadCrawlerSnapshot() {
-  return (await loadCrawlerSnapshotWithKey()).snapshot
 }
 
 async function loadCrawlerSnapshotWithKey() {

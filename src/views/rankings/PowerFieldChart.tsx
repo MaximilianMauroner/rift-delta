@@ -1,5 +1,5 @@
 import { SectionSummary } from '../../components/ui/text-toggle'
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import { TeamMark } from '../../components/TeamMark'
 import { Select } from '../../components/ui/select'
 import type { RankingTierLabel } from '../../domains/rankings/read'
@@ -12,6 +12,99 @@ import { PHONE_QUERY } from '../../shared/breakpoints'
 
 const WIDE = { height: 148, top: 20, inset: 20, radius: 17 }
 const COMPACT = { height: 100, top: 0, inset: 18, radius: 15 }
+
+type PlotMark = {
+  team: RankingSummaryStanding
+  key: string
+  radius: number
+  x: number
+  y: number
+}
+
+const PowerFieldPlot = memo(function PowerFieldPlot({
+  plotRef,
+  height,
+  ariaLabel,
+  zones,
+  compact,
+  ticks,
+  marks,
+  selectedKey,
+  activeKey,
+  xFor,
+  tierFor,
+  onKeyDown,
+  onFocusTeam,
+  onBlurTeam,
+  onEnterTeam,
+  onLeaveTeam,
+  onOpen,
+}: {
+  plotRef: RefObject<HTMLDivElement | null>
+  height: number
+  ariaLabel: string
+  zones: readonly ReturnType<typeof tierZones>[number][]
+  compact: boolean
+  ticks: readonly number[]
+  marks: readonly PlotMark[]
+  selectedKey?: string
+  activeKey?: string
+  xFor: (rating: number) => number
+  tierFor: (team: RankingSummaryStanding) => RankingTierLabel | undefined
+  onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void
+  onFocusTeam: (key: string) => void
+  onBlurTeam: () => void
+  onEnterTeam: (key: string) => void
+  onLeaveTeam: () => void
+  onOpen: (team: RankingSummaryStanding) => void
+}) {
+  return (
+    <div
+      ref={plotRef}
+      className="power-field__plot"
+      style={{ height }}
+      role="group"
+      aria-label={ariaLabel}
+      onKeyDown={onKeyDown}
+    >
+      {zones.map((zone) => (
+        <span
+          key={zone.tier}
+          className="power-field__zone"
+          style={{ left: xFor(zone.from), width: xFor(zone.to) - xFor(zone.from), '--tier-color': `var(--tier-${zone.tier.toLowerCase()})` } as CSSProperties}
+          aria-hidden="true"
+        >
+          {zone.tier} tier
+        </span>
+      ))}
+      {compact ? null : ticks.map((tick) => (
+        <span key={tick} className="power-field__tick" style={{ left: xFor(tick) }} aria-hidden="true" />
+      ))}
+      {marks.map(({ team, key, radius, x, y }) => {
+        const tier = tierFor(team)
+        return (
+          <button
+            key={key}
+            type="button"
+            data-field-key={key}
+            className={cn('power-field__mark', key === selectedKey && 'is-selected')}
+            style={{ left: x - radius, top: y - radius, width: radius * 2, height: radius * 2, '--league-color': leagueColor(team.league) } as CSSProperties}
+            tabIndex={key === activeKey ? 0 : -1}
+            aria-current={key === selectedKey ? 'true' : undefined}
+            aria-label={`${team.eligibility?.eligible === false || team.rank == null ? 'Unranked' : `Rank ${team.rank}`}, ${team.team}, ${team.league}, Power ${formatRating(team.rating)}${tier ? `, ${tier} tier` : ''}`}
+            onFocus={() => onFocusTeam(key)}
+            onBlur={onBlurTeam}
+            onPointerEnter={() => onEnterTeam(key)}
+            onPointerLeave={onLeaveTeam}
+            onClick={() => onOpen(team)}
+          >
+            <TeamMark team={team.team} code={team.code} className="size-full rounded-full border-0 bg-transparent" />
+          </button>
+        )
+      })}
+    </div>
+  )
+})
 
 export function PowerField({
   teams,
@@ -75,12 +168,15 @@ export function PowerField({
   }, [byPower, size, width, xFor])
 
   const [preview, setPreview] = useState<string>()
-  const previewTeam = byPower.find(team => teamKey(team) === (preview ?? selectedKey))
   const [active, setActive] = useState<string>()
-  const keys = byPower.map(teamKey)
-  const activeKey = active && keys.includes(active) ? active : selectedKey && keys.includes(selectedKey) ? selectedKey : keys[0]
+  const keys = useMemo(() => byPower.map(teamKey), [byPower])
+  const teamByKey = useMemo(() => new Map(byPower.map((team) => [teamKey(team), team])), [byPower])
+  const leagues = useMemo(() => [...new Set(byPower.map((team) => team.league))].sort(), [byPower])
+  const previewKey = preview ?? selectedKey
+  const previewTeam = previewKey ? teamByKey.get(previewKey) : undefined
+  const activeKey = active && teamByKey.has(active) ? active : selectedKey && teamByKey.has(selectedKey) ? selectedKey : keys[0]
 
-  function move(event: KeyboardEvent<HTMLDivElement>) {
+  const move = useCallback((event: KeyboardEvent<HTMLDivElement>) => {
     const index = keys.indexOf(activeKey ?? '')
     const target = {
       ArrowRight: index - 1,
@@ -95,7 +191,20 @@ export function PowerField({
     const key = keys[Math.min(Math.max(0, target), keys.length - 1)]
     setActive(key)
     plotRef.current?.querySelector<HTMLButtonElement>(`[data-field-key="${CSS.escape(key)}"]`)?.focus()
-  }
+  }, [activeKey, keys])
+
+  const onFocusTeam = useCallback((key: string) => {
+    setActive(key)
+    setPreview(key)
+    onPrepare()
+  }, [onPrepare])
+  const onEnterTeam = useCallback((key: string) => {
+    setPreview(key)
+    onPrepare()
+  }, [onPrepare])
+  const onClearPreview = useCallback(() => setPreview(undefined), [])
+
+  const plotAriaLabel = `${formatNumber(teams.length)} teams on one Power axis, from ${formatRating(byPower.at(-1)?.rating ?? axis.min)} to ${formatRating(byPower[0]?.rating ?? axis.max)}. Arrow keys move between teams. Select a team to open it.`
 
   return (
     <section ref={fieldRef} className={cn('power-field', compact && 'is-compact')} aria-label="Power field">
@@ -105,57 +214,25 @@ export function PowerField({
           <strong>{formatNumber(teams.length)} teams</strong>
           {previewTeam && <span>{previewTeam.team} · {previewTeam.league} · {formatRating(previewTeam.rating)} Power</span>}
         </div>
-        <div
-          ref={plotRef}
-          className="power-field__plot"
-          style={{ height }}
-          role="group"
-          aria-label={`${formatNumber(teams.length)} teams on one Power axis, from ${formatRating(byPower.at(-1)?.rating ?? axis.min)} to ${formatRating(byPower[0]?.rating ?? axis.max)}. Arrow keys move between teams. Select a team to open it.`}
+        <PowerFieldPlot
+          plotRef={plotRef}
+          height={height}
+          ariaLabel={plotAriaLabel}
+          zones={zones}
+          compact={compact}
+          ticks={axis.ticks}
+          marks={marks}
+          selectedKey={selectedKey}
+          activeKey={activeKey}
+          xFor={xFor}
+          tierFor={tierFor}
           onKeyDown={move}
-        >
-          {zones.map((zone) => (
-            <span
-              key={zone.tier}
-              className="power-field__zone"
-              style={{ left: xFor(zone.from), width: xFor(zone.to) - xFor(zone.from), '--tier-color': `var(--tier-${zone.tier.toLowerCase()})` } as CSSProperties}
-              aria-hidden="true"
-            >
-              {zone.tier} tier
-            </span>
-          ))}
-          {compact ? null : axis.ticks.map((tick) => (
-            <span key={tick} className="power-field__tick" style={{ left: xFor(tick) }} aria-hidden="true" />
-          ))}
-          {marks.map(({ team, key, radius, x, y }) => {
-            const tier = tierFor(team)
-            return (
-              <button
-                key={key}
-                type="button"
-                data-field-key={key}
-                className={cn('power-field__mark', key === selectedKey && 'is-selected')}
-                style={{ left: x - radius, top: y - radius, width: radius * 2, height: radius * 2, '--league-color': leagueColor(team.league) } as CSSProperties}
-                tabIndex={key === activeKey ? 0 : -1}
-                aria-current={key === selectedKey ? 'true' : undefined}
-                aria-label={`${team.eligibility?.eligible === false || team.rank == null ? 'Unranked' : `Rank ${team.rank}`}, ${team.team}, ${team.league}, Power ${formatRating(team.rating)}${tier ? `, ${tier} tier` : ''}`}
-                onFocus={() => {
-                  setActive(key)
-                  setPreview(key)
-                  onPrepare()
-                }}
-                onBlur={() => setPreview(undefined)}
-                onPointerEnter={() => {
-                  setPreview(key)
-                  onPrepare()
-                }}
-                onPointerLeave={() => setPreview(undefined)}
-                onClick={() => onOpen(team)}
-              >
-                <TeamMark team={team.team} code={team.code} className="size-full rounded-full border-0 bg-transparent" />
-              </button>
-            )
-          })}
-        </div>
+          onFocusTeam={onFocusTeam}
+          onBlurTeam={onClearPreview}
+          onEnterTeam={onEnterTeam}
+          onLeaveTeam={onClearPreview}
+          onOpen={onOpen}
+        />
         <div className="power-field__axis" aria-hidden="true">
           {compact ? (
             <>
@@ -170,7 +247,7 @@ export function PowerField({
           <label className="power-field__selector">
             Open a team
             <Select aria-label="Open a team from the Power field" value={selectedKey ?? ''} onChange={(event) => {
-              const team = byPower.find((entry) => teamKey(entry) === event.target.value)
+              const team = teamByKey.get(event.target.value)
               if (team) onOpen(team)
             }} onFocus={onPrepare}>
               <option value="">Choose team</option>
@@ -180,7 +257,7 @@ export function PowerField({
         ) : null}
         {gapExample === undefined ? null : <p className="power-field__caption">+100 Power ≈ {gapExample}% win chance</p>}
         <div className="power-field__leagues" aria-label="League colours">
-          {[...new Set(byPower.map((team) => team.league))].sort().map((league) => (
+          {leagues.map((league) => (
             <span key={league}><i style={{ background: leagueColor(league) }} aria-hidden="true" />{league}</span>
           ))}
         </div>

@@ -2,7 +2,7 @@ import { type TournamentReportInput, retainTournamentReportInput, TOURNAMENT_REP
 import { diagnosticBegin, diagnosticEnd } from './benchmark-diagnostics.mjs'
 import { mapBucketObjects } from './bucket-object-concurrency.mjs'
 import { createHash } from 'node:crypto'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { buildCausalContextIdentity, causalInputRow, CAUSAL_PREFIX_SCHEMA_VERSION, type CausalInputRow, type CausalSurfaceId } from '../src/domains/rankings/build.ts'
@@ -318,7 +318,6 @@ export async function buildRankingIncrementally({
   }
 
   let classification: RankingChangeClassification | undefined
-  let candidateDir: string | undefined
   const memoryCollections: NonNullable<IncrementalBuildMetrics['memoryCollections']> = {}
   try {
     if (!restored) throw new Error('incremental-state-missing')
@@ -444,16 +443,20 @@ export async function buildRankingIncrementally({
     for (const key of dynamicCheckpointKeys) affectedSnapshotKeys.add(key)
     const affectedLogicalPaths = new Set(preliminaryPlan.logicalPaths.map(stripDataPrefix))
     const affectedTournamentIds = tournamentIdsForPlan(preliminaryPlan.logicalPaths, changes)
+    const mergePaths = previousArtifactMergePaths(preliminaryPlan.logicalPaths)
+    const missingMergePaths = mergePaths.filter((path) => !Object.hasOwn(dependencyArtifacts ?? {}, path))
     const previousArtifacts = restored.loadArtifacts
-      ? { ...restored.artifacts, ...await restored.loadArtifacts(previousArtifactMergePaths(preliminaryPlan.logicalPaths)) }
-      : restored.artifacts
+      ? {
+          ...dependencyArtifacts,
+          ...(missingMergePaths.length > 0 ? await restored.loadArtifacts(missingMergePaths) : {}),
+        }
+      : dependencyArtifacts
     if (!previousArtifacts) throw new Error('verified-active-artifacts-missing')
     const previousSemantic = semanticMapFromGeneration(restored.publicManifest)
-    candidateDir = `${publicDataDir}.incremental-${process.pid}-${Date.now()}`
     const candidateSpan = diagnosticBegin('build.scoped-snapshot')
     const candidate = await buildSnapshot({
       output,
-      publicDataDir: candidateDir,
+      publicDataDir,
       reconciliationOutput,
       sourceData,
       generatedAt,
@@ -467,6 +470,7 @@ export async function buildRankingIncrementally({
       importedMatchCount,
       releaseImportAuditBeforeSnapshot: mode === 'gated' && !comparisonMode,
       writeFullSnapshot: false,
+      writePublicFiles: false,
       replacePublicDirectory: false,
       env,
       silent,
@@ -533,19 +537,16 @@ export async function buildRankingIncrementally({
         const diagnostic = await persistDiagnostic(diagnosticPath, {
           schemaVersion: 1, kind: 'shadow-parity', reason: report.equal ? 'checkpoint-state-parity-mismatch' : 'semantic-parity-mismatch', classification: classification.kind, parity: report, stateParity: stateReport,
         })
-        await rm(candidateDir, { recursive: true, force: true })
         return {
           action: 'publish-full', sourceData, build: full, state: fullState, diagnostic,
           metrics: { ...withMemoryCollections(withPlayerLifecycle(withArtifactBytes(metricsFor(classification, ledger, replay, replayedMatchCount, currentSemantic, [], currentPaths, removedPaths, true, false, stateParity, affectedSnapshotKeys.size), candidateReceipts), candidate), memoryCollections), semanticParityReport: report, stateParityReport: stateReport },
         }
       }
-      await rm(candidateDir, { recursive: true, force: true })
       return {
         action: 'publish-full', sourceData, build: full, state: fullState, metrics: { ...withMemoryCollections(withPlayerLifecycle(withArtifactBytes(metricsFor(classification, ledger, replay, replayedMatchCount, currentSemantic, dependencyPlan.logicalPaths, currentPaths.filter((path) => !changed.has(path)), removedPaths, true, true, true, affectedSnapshotKeys.size), candidateReceipts), candidate), memoryCollections), semanticParityReport: report, stateParityReport: stateReport },
       }
     }
 
-    await rm(candidateDir, { recursive: true, force: true })
     releaseMatchRosterPayloads(sourceData.matches)
     return {
       action: 'publish-incremental', sourceData, state,
@@ -558,7 +559,6 @@ export async function buildRankingIncrementally({
       metrics: withMemoryCollections(withPlayerLifecycle(withArtifactBytes(metricsFor(classification, ledger, replay, replayedMatchCount, currentSemantic, changedWrites.map((write) => `/data/${write.relativePath}`).sort(), currentPaths.filter((path) => !changed.has(path)), removedPaths, false, parity, null, affectedSnapshotKeys.size), changedReceipts), candidate), memoryCollections),
     }
   } catch (error) {
-    if (candidateDir) await rm(candidateDir, { recursive: true, force: true })
     const reason = error instanceof Error ? error.message : String(error)
     const diagnostic = await persistDiagnostic(diagnosticPath, {
       schemaVersion: 1, kind: 'incremental-fallback', reason,

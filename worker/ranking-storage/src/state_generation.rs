@@ -178,10 +178,14 @@ pub(super) fn verify(
             return Err("State manifest authority does not match expected manifest".into());
         }
     }
-    let mut proofs = vec![read_member(bucket, &manifest.canonical_ledger)?];
+    let mut references = Vec::with_capacity(1 + manifest.checkpoints.len());
+    references.push(&manifest.canonical_ledger);
     for checkpoint in &manifest.checkpoints {
-        proofs.push(read_member(bucket, &checkpoint.object)?);
+        references.push(&checkpoint.object);
     }
+    let proofs = s3::map_bounded(&references, s3::MEMBER_READ_CONCURRENCY, |reference| {
+        read_member(bucket, reference)
+    })?;
     let key = canonical_json_value(&json!(authority.key));
     let etag = canonical_json_value(&json!(remote.etag));
     let digest = canonical_json_value(&json!(authority.digest));

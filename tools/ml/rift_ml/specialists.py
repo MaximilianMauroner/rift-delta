@@ -240,18 +240,26 @@ def train(lake, ddragon, root, work):
         decisions = extract_native(
             lake, ddragon, oof, out=out_pq,
             threads=int(os.getenv("RIFT_ML_THREADS") or 2),
+            shards_dir=out_pq.with_name(out_pq.name + ".shards"),
         )
         report = {"c3": choices(lake, ddragon, root, oof, decisions_parquet=decisions)}
     else:
         report = {"c3": choices(lake, ddragon, root, oof)}
-    matches = pq.read_table(lake / "matches.parquet", columns=SPECIALIST_COLUMNS).to_pylist()
+    matches = pq.read_table(lake / "matches.parquet", columns=SPECIALIST_COLUMNS)
     report["c4"] = draft_model(matches, ddragon, root, data)
     report["c5"] = ratings(lake, ddragon, root, oof, matches, data)
     return report
 
 
 def draft_model(matches, ddragon, root, data, *, device=None):
-    patch = next(m["patch"] for m in reversed(matches) if m["end_ms"] <= data["training_end_ms"])
+    if isinstance(matches, pa.Table):
+        end_ms = matches["end_ms"].to_numpy(zero_copy_only=False)
+        valid = np.flatnonzero(end_ms <= int(data["training_end_ms"]))
+        if not len(valid):
+            raise StopIteration
+        patch = matches["patch"][int(valid[-1])].as_py()
+    else:
+        patch = next(m["patch"] for m in reversed(matches) if m["end_ms"] <= data["training_end_ms"])
     catalog = load_kit_catalog(ddragon, patch)
     vectors = data["champions"][data["patches"].tolist().index(patch)]
     dense = np.zeros((max(data["champions_ids"]) + 1, vectors.shape[1]))
@@ -626,11 +634,59 @@ def ratings(lake, ddragon, root, oof, matches, data):
             offsets = {mids_col[0].as_py(): wh_col[0].as_py()}
     else:
         offsets = {}
-    eligible = [m for m in matches if m["match_id"] in offsets]
+    if isinstance(matches, pa.Table):
+        total_matches = matches.num_rows
+        if offsets and total_matches:
+            m_ids_col = matches["match_id"].combine_chunks()
+            elig_mask = pc.is_in(m_ids_col, value_set=pa.array(list(offsets.keys()), type=pa.string()))
+            elig_tbl = matches.filter(elig_mask).combine_chunks()
+        else:
+            elig_tbl = matches.slice(0, 0)
+        n_elig = elig_tbl.num_rows
+        elig_mids = elig_tbl["match_id"].to_pylist()
+        elig_creation = elig_tbl["creation_ms"].to_numpy(zero_copy_only=False)
+        elig_end = elig_tbl["end_ms"].to_numpy(zero_copy_only=False)
+        elig_dur_s = elig_tbl["duration_s"].to_numpy(zero_copy_only=False).astype(np.float64)
+        elig_patches = elig_tbl["patch"].to_pylist()
+        elig_champs = (
+            pc.list_flatten(elig_tbl["champions"]).to_numpy(zero_copy_only=False).reshape(n_elig, 10).astype(np.float64)
+            if n_elig
+            else np.empty((0, 10), dtype=np.float64)
+        )
+        elig_roles_arrow = pc.list_flatten(elig_tbl["roles"]) if n_elig else None
+        elig_patch_nums = (
+            pc.cast(pc.replace_substring(elig_tbl["patch"], ".", ""), pa.int64())
+            .to_numpy(zero_copy_only=False)
+            .astype(np.float64)
+            if n_elig
+            else np.empty(0, dtype=np.float64)
+        )
+    else:
+        total_matches = len(matches)
+        eligible = [m for m in matches if m["match_id"] in offsets]
+        n_elig = len(eligible)
+        elig_mids = [m["match_id"] for m in eligible]
+        elig_creation = np.fromiter((m["creation_ms"] for m in eligible), dtype=np.int64, count=n_elig)
+        elig_end = np.fromiter((m["end_ms"] for m in eligible), dtype=np.int64, count=n_elig)
+        elig_dur_s = np.fromiter((m["duration_s"] for m in eligible), dtype=np.float64, count=n_elig)
+        elig_patches = [m["patch"] for m in eligible]
+        elig_champs = (
+            np.asarray([m["champions"] for m in eligible], dtype=np.float64)
+            if n_elig
+            else np.empty((0, 10), dtype=np.float64)
+        )
+        elig_roles_arrow = None
+        elig_patch_nums = np.fromiter(
+            (int(m["patch"].replace(".", "")) for m in eligible), dtype=np.float64, count=n_elig
+        )
+
     # The last tenth was also excluded from the deployed C2 fit.
-    held = eligible[-max(2, len(matches) // 10) :]
-    split = len(held) // 2
-    sample_mids = [m["match_id"] for m in (*held[:split][:12], *held[split:][:12])]
+    held_start = max(0, n_elig - max(2, total_matches // 10))
+    n_held = n_elig - held_start
+    split = n_held // 2
+    cal_idx = np.arange(held_start, held_start + split, dtype=np.int64)
+    test_idx = np.arange(held_start + split, n_elig, dtype=np.int64)
+    sample_mids = [elig_mids[int(i)] for i in (*cal_idx[:12], *test_idx[:12])]
     (
         id_to_idx,
         roles_list,
@@ -642,46 +698,84 @@ def ratings(lake, ddragon, root, oof, matches, data):
         wards,
         obj_part,
         batched_rows,
-    ) = _stream_rating_stats(lake, [m["match_id"] for m in eligible], replay_mids=sample_mids)
+    ) = _stream_rating_stats(lake, elig_mids, replay_mids=sample_mids)
     role_to_int = {r: i for i, r in enumerate(roles_list)}
+    if elig_roles_arrow is not None:
+        elig_role_codes = (
+            pc.index_in(elig_roles_arrow, value_set=pa.array(roles_list, type=elig_roles_arrow.type))
+            .to_numpy(zero_copy_only=False)
+            .astype(np.int64, copy=False)
+            .reshape(n_elig, 10)
+        )
+    elif n_elig:
+        elig_role_codes = np.array(
+            [[role_to_int[r] for r in m["roles"]] for m in eligible], dtype=np.int64
+        )
+    else:
+        elig_role_codes = np.empty((0, 10), dtype=np.int64)
+    elig_pregame = np.fromiter((offsets[mid] for mid in elig_mids), dtype=np.float64, count=n_elig)
 
-    def sample_arrays(group):
-        n_rows = len(group) * 10
+    def sample_arrays(group_idx):
+        g_idx = np.asarray(group_idx, dtype=np.int64)
+        m_cnt = len(g_idx)
+        n_rows = m_cnt * 10
+        if m_cnt == 0:
+            empty = np.empty(0, dtype=np.float64)
+            return (
+                np.empty((0, 6), dtype=np.float64),
+                {
+                    "lane_gold_diff": empty,
+                    "gold_per_minute": empty,
+                    "kill_participation": empty,
+                    "wards_per_minute": empty,
+                    "objective_participation": empty,
+                },
+                empty,
+            )
+        rc = elig_role_codes[g_idx]
+        row_ar = np.arange(m_cnt, dtype=np.int64)
+        blue_slot = np.empty((m_cnt, 5), dtype=np.int64)
+        red_slot = np.empty((m_cnt, 5), dtype=np.int64)
+        for s in range(4, -1, -1):
+            blue_slot[row_ar, rc[:, s]] = s
+            red_slot[row_ar, rc[:, 5 + s]] = 5 + s
+        opp_pos = np.empty((m_cnt, 10), dtype=np.int64)
+        opp_pos[:, :5] = red_slot[row_ar[:, None], rc[:, :5]]
+        opp_pos[:, 5:] = blue_slot[row_ar[:, None], rc[:, 5:]]
+
+        ch = elig_champs[g_idx]
+        opp_ch = ch[row_ar[:, None], opp_pos]
+        dur_m = (elig_dur_s[g_idx] / 60.0)[:, None]
+        patch_m = np.broadcast_to(elig_patch_nums[g_idx][:, None], (m_cnt, 10))
+        pre_m = elig_pregame[g_idx][:, None]
+        pre_10 = np.concatenate(
+            (np.broadcast_to(pre_m, (m_cnt, 5)), np.broadcast_to(1.0 - pre_m, (m_cnt, 5))),
+            axis=1,
+        )
+
         x = np.empty((n_rows, 6), dtype=np.float64)
-        lane_gd = np.empty(n_rows, dtype=np.float64)
-        gpm = np.empty(n_rows, dtype=np.float64)
-        kp = np.empty(n_rows, dtype=np.float64)
-        wpm = np.empty(n_rows, dtype=np.float64)
-        objp = np.empty(n_rows, dtype=np.float64)
-        dur = np.empty(n_rows, dtype=np.float64)
-        pos = 0
-        for m in group:
-            mid = m["match_id"]
-            k = id_to_idx[mid]
-            pregame = offsets[mid]
-            duration = m["duration_s"] / 60.0
-            patch_num = int(m["patch"].replace(".", ""))
-            champs = m["champions"]
-            m_roles = m["roles"]
-            blue_kills = max(1.0, float(end_kills[k, :5].sum()))
-            red_kills = max(1.0, float(end_kills[k, 5:].sum()))
-            opp_pos = [m_roles.index(role, 5 if i < 5 else 0) for i, role in enumerate(m_roles)]
-            for i in range(10):
-                j = opp_pos[i]
-                team_kills = blue_kills if i < 5 else red_kills
-                x[pos, 0] = champs[i]
-                x[pos, 1] = role_to_int[m_roles[i]]
-                x[pos, 2] = patch_num
-                x[pos, 3] = rank[k, i]
-                x[pos, 4] = champs[j]
-                x[pos, 5] = pregame if i < 5 else 1.0 - pregame
-                dur[pos] = duration
-                lane_gd[pos] = lane_gold[k, i] - lane_gold[k, j]
-                gpm[pos] = end_gold[k, i] / duration
-                kp[pos] = (end_kills[k, i] + end_assists[k, i]) / team_kills
-                wpm[pos] = wards[k, i] / duration
-                objp[pos] = obj_part[k, i]
-                pos += 1
+        x[:, 0] = ch.ravel()
+        x[:, 1] = rc.astype(np.float64).ravel()
+        x[:, 2] = patch_m.ravel()
+        x[:, 3] = rank[g_idx].ravel()
+        x[:, 4] = opp_ch.ravel()
+        x[:, 5] = pre_10.ravel()
+
+        lg = lane_gold[g_idx]
+        lane_gd = (lg - lg[row_ar[:, None], opp_pos]).ravel()
+        gpm = (end_gold[g_idx] / dur_m).ravel()
+        ek = end_kills[g_idx]
+        ea = end_assists[g_idx]
+        blue_kills = np.maximum(1.0, ek[:, :5].sum(axis=1, keepdims=True))
+        red_kills = np.maximum(1.0, ek[:, 5:].sum(axis=1, keepdims=True))
+        team_kills = np.concatenate(
+            (np.broadcast_to(blue_kills, (m_cnt, 5)), np.broadcast_to(red_kills, (m_cnt, 5))),
+            axis=1,
+        )
+        kp = ((ek + ea) / team_kills).ravel()
+        wpm = (wards[g_idx] / dur_m).ravel()
+        objp = obj_part[g_idx].ravel().astype(np.float64, copy=False)
+        dur = np.broadcast_to(dur_m, (m_cnt, 10)).ravel().copy()
         y_dict = {
             "lane_gold_diff": lane_gd,
             "gold_per_minute": gpm,
@@ -696,10 +790,11 @@ def ratings(lake, ddragon, root, oof, matches, data):
     grid = []
     error = []
     store_cache = {}
-    for calibrating, group in ((True, held[:split]), (False, held[split:])):
-        for match in group[:12]:
-            rows = batched_rows.get(match["match_id"]) or load_match(lake, match["match_id"])
-            patch = match["patch"]
+    for calibrating, group_idx in ((True, cal_idx), (False, test_idx)):
+        for gi in group_idx[:12]:
+            mid = elig_mids[int(gi)]
+            rows = batched_rows.get(mid) or load_match(lake, mid)
+            patch = elig_patches[int(gi)]
             store = store_cache.get(patch)
             if store is None:
                 folder = resolve_ddragon_patch_dir(ddragon, patch)
@@ -720,13 +815,13 @@ def ratings(lake, ddragon, root, oof, matches, data):
                 )
             else:
                 error.append(abs(q - p - sum(ledger.values())))
-    training = [m for m in eligible if m["end_ms"] < held[0]["creation_ms"]]
-    calibration = [m for m in held[:split] if m["end_ms"] < held[split]["creation_ms"]]
-    x_tr, y_tr, _ = sample_arrays(training)
-    x_cal, y_cal, _ = sample_arrays(calibration)
+    train_idx = np.flatnonzero(elig_end < elig_creation[held_start])
+    cal_purged_idx = cal_idx[elig_end[cal_idx] < elig_creation[held_start + split]]
+    x_tr, y_tr, _ = sample_arrays(train_idx)
+    x_cal, y_cal, _ = sample_arrays(cal_purged_idx)
     model = Ratings.fit_arrays(x_tr, y_tr, x_cal, y_cal, grid)
     model.export(root / "c5_ratings")
-    x_te, y_te, _ = sample_arrays(held[split:])
+    x_te, y_te, _ = sample_arrays(test_idx)
     # Actually execute the exported boosters on the held-out players to verify win and duration invariance.
     threads = max(1, int(os.getenv("RIFT_ML_THREADS", "").strip() or (os.cpu_count() or 1)))
     assert "win" not in COVARIATES and "duration" not in COVARIATES

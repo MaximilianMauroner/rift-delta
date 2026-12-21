@@ -650,13 +650,22 @@ export async function readPreviousGenerationAuthorities({
     || !manifest.artifacts || typeof manifest.artifacts !== 'object' || Array.isArray(manifest.artifacts)) throw new Error('Previous public generation manifest is invalid')
   const publicArtifacts = {}
   if (verifyArtifacts) {
-    for (const [logicalPath, identity] of Object.entries(manifest.artifacts)) {
+    const artifactEntries = Object.entries(manifest.artifacts).map(([logicalPath, identity]) => {
       const canonical = canonicalPublicLogicalPath(logicalPath)
       if (identity?.logicalPath !== canonical || identity?.generationId !== previous.generationId
         || identity?.objectUrl !== `/data/objects/sha256/${identity?.sha256}`) throw new Error('Previous public artifact mapping is invalid')
       assertMember(identity)
-      publicArtifacts[canonical] = await readVerifiedPublicArtifact(client, config, identity, canonical, { onReference: assertMember })
-    }
+      return { canonical, identity }
+    })
+    const loaded = await mapBucketObjectsWithinBytes(
+      artifactEntries,
+      (entry) => entry.identity.bytes,
+      async (entry) => [
+        entry.canonical,
+        await readVerifiedPublicArtifact(client, config, entry.identity, entry.canonical, { onReference: assertMember }),
+      ],
+    )
+    for (const [canonical, value] of loaded) publicArtifacts[canonical] = value
   }
   let state
   if (previous.stateManifestKey !== undefined || previous.stateManifestDigest !== undefined) {
@@ -1742,6 +1751,7 @@ export async function downloadBucketDirectory({
       ContinuationToken: continuationToken,
     }))
 
+    const items = []
     for (const object of response.Contents ?? []) {
       if (!object.Key || object.Key.endsWith('/')) continue
       const relativeKey = object.Key.slice(prefix.length)
@@ -1751,19 +1761,23 @@ export async function downloadBucketDirectory({
       const outputPath = resolve(root, safePath)
       const rootWithSeparator = `${root}${sep}`
       if (outputPath !== root && !outputPath.startsWith(rootWithSeparator)) continue
+      items.push({ key: object.Key, outputPath, bytes: object.Size })
+    }
 
+    const pageDownloaded = await mapBucketObjects(items, async (item) => {
       const bucketObject = await client.send(new GetObjectCommand({
         Bucket: config.bucket,
-        Key: object.Key,
+        Key: item.key,
       }))
-      await mkdir(dirname(outputPath), { recursive: true })
-      await pipeline(bucketObject.Body, createWriteStream(outputPath))
-      downloaded.push({
-        key: object.Key,
-        path: outputPath,
-        bytes: object.Size,
-      })
-    }
+      await mkdir(dirname(item.outputPath), { recursive: true })
+      await pipeline(bucketObject.Body, createWriteStream(item.outputPath))
+      return {
+        key: item.key,
+        path: item.outputPath,
+        bytes: item.bytes,
+      }
+    })
+    downloaded.push(...pageDownloaded)
 
     continuationToken = response.NextContinuationToken
   } while (continuationToken)
@@ -1947,77 +1961,70 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
   const uploaded = []
   const unchanged = []
   const reused = []
-  const inheritedResults = await mapBucketObjects(uniqueReused.values(), async (entry) => {
-    const proofs = []
-    const verified = await assertReferencedContentAddressedIntegrity(client, config, {
-      logicalPath: entry.logicalPath,
-      sha256: entry.digest,
-      bytes: entry.bytes,
-    }, entry.logicalPath, {
-      includeSemantic: true,
-      onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined,
-    })
-    entry.verified = verified
-    let result
-    if (!hasImmutablePublicMetadata(verified)) {
-      result = await putContentAddressedObject(client, config, bucketKey(config, `objects/sha256/${entry.digest}`), {
-        digest: entry.digest,
-        bytes: entry.bytes,
-        compressed: verified.compressed,
-        compressedBytes: verified.compressed.byteLength,
-      }, publicContentAddressedMetadata(entry.digest, entry.bytes), {
-        reason: 'content-addressed-object-metadata-upgraded',
-        onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined,
-      })
-    } else {
-      result = {
-        status: 'reused',
-        reason: 'inherited-generation-object-verified',
-        key: bucketKey(config, `objects/sha256/${entry.digest}`),
-        bytes: verified.compressed.byteLength,
-        semanticBytes: entry.bytes,
-        contentType: PUBLIC_JSON_CONTENT_TYPE,
-        contentEncoding: 'gzip',
-        digest: entry.digest,
-      }
-    }
-    return { result, proofs }
-  })
-  for (const { result, proofs } of inheritedResults) {
-    for (const proof of proofs) onVerifiedStored(proof)
-    if (result.status === 'reused') reused.push(result)
-    else uploaded.push(result)
-  }
-  diagnosticEnd(inheritedSpan, { objects: uniqueReused.size })
-  const hydrateSpan = diagnosticBegin('public.inherited-hydration')
   const inheritedReferences = new Map()
   const verifiedChildren = new Map()
-  const hydrated = await mapBucketObjects(uniqueReused.values(), async (entry) => {
-    const results = []
-    const proofs = []
-    const content = JSON.parse(entry.verified.semantic.toString('utf8')).content
-    const references = artifactReferences(await hydrateArchive(content, async (reference) => {
-      const existing = verifiedChildren.get(reference.sha256)
-      if (existing) return existing
-      const loadChild = (async () => {
-        const child = await assertReferencedContentAddressedIntegrity(client, config, reference, entry.logicalPath, {
-          includeSemantic: true,
+  const inheritedResults = await mapBucketObjectsWithinBytes(
+    [...uniqueReused.values()],
+    (entry) => entry.bytes,
+    async (entry) => {
+      const proofs = []
+      const results = []
+      const verified = await assertReferencedContentAddressedIntegrity(client, config, {
+        logicalPath: entry.logicalPath,
+        sha256: entry.digest,
+        bytes: entry.bytes,
+      }, entry.logicalPath, {
+        includeSemantic: true,
+        onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined,
+      })
+      if (!hasImmutablePublicMetadata(verified)) {
+        results.push(await putContentAddressedObject(client, config, bucketKey(config, `objects/sha256/${entry.digest}`), {
+          digest: entry.digest,
+          bytes: entry.bytes,
+          compressed: verified.compressed,
+          compressedBytes: verified.compressed.byteLength,
+        }, publicContentAddressedMetadata(entry.digest, entry.bytes), {
+          reason: 'content-addressed-object-metadata-upgraded',
           onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined,
+        }))
+      } else {
+        results.push({
+          status: 'reused',
+          reason: 'inherited-generation-object-verified',
+          key: bucketKey(config, `objects/sha256/${entry.digest}`),
+          bytes: verified.compressed.byteLength,
+          semanticBytes: entry.bytes,
+          contentType: PUBLIC_JSON_CONTENT_TYPE,
+          contentEncoding: 'gzip',
+          digest: entry.digest,
         })
-        if (!hasImmutablePublicMetadata(child)) results.push(await putContentAddressedObject(client, config,
-          bucketKey(config, `objects/sha256/${reference.sha256}`), { digest: reference.sha256, bytes: reference.bytes,
-            compressed: child.compressed, compressedBytes: child.compressed.byteLength }, publicContentAddressedMetadata(reference.sha256, reference.bytes),
-          { onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined }))
-        else results.push({ status: 'reused', reason: 'inherited-archive-node-verified', key: bucketKey(config, `objects/sha256/${reference.sha256}`),
-          bytes: child.compressed.byteLength, semanticBytes: reference.bytes, contentType: PUBLIC_JSON_CONTENT_TYPE, contentEncoding: 'gzip', digest: reference.sha256 })
-        return JSON.parse(child.semantic.toString('utf8')).content
-      })()
-      verifiedChildren.set(reference.sha256, loadChild)
-      return loadChild
-    }))
-    return { digest: entry.digest, references, results, proofs }
-  })
-  for (const entry of hydrated) {
+      }
+      const content = JSON.parse(verified.semantic.toString('utf8')).content
+      verified.compressed = undefined
+      verified.semantic = undefined
+      const references = artifactReferences(await hydrateArchive(content, async (reference) => {
+        const existing = verifiedChildren.get(reference.sha256)
+        if (existing) return existing
+        const loadChild = (async () => {
+          const child = await assertReferencedContentAddressedIntegrity(client, config, reference, entry.logicalPath, {
+            includeSemantic: true,
+            onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined,
+          })
+          if (!hasImmutablePublicMetadata(child)) results.push(await putContentAddressedObject(client, config,
+            bucketKey(config, `objects/sha256/${reference.sha256}`), { digest: reference.sha256, bytes: reference.bytes,
+              compressed: child.compressed, compressedBytes: child.compressed.byteLength }, publicContentAddressedMetadata(reference.sha256, reference.bytes),
+            { onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined }))
+          else results.push({ status: 'reused', reason: 'inherited-archive-node-verified', key: bucketKey(config, `objects/sha256/${reference.sha256}`),
+            bytes: child.compressed.byteLength, semanticBytes: reference.bytes, contentType: PUBLIC_JSON_CONTENT_TYPE, contentEncoding: 'gzip', digest: reference.sha256 })
+          return JSON.parse(child.semantic.toString('utf8')).content
+        })()
+        verifiedChildren.set(reference.sha256, loadChild)
+        return loadChild
+      }))
+      return { digest: entry.digest, references, results, proofs }
+    },
+  )
+  for (const entry of inheritedResults) {
     for (const proof of entry.proofs) onVerifiedStored(proof)
     inheritedReferences.set(entry.digest, entry.references)
     for (const result of entry.results) {
@@ -2025,7 +2032,7 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
       else uploaded.push(result)
     }
   }
-  diagnosticEnd(hydrateSpan)
+  diagnosticEnd(inheritedSpan, { objects: uniqueReused.size })
   assertReferenceClosure([
     ...[...entriesByPath.values()].map((entry) => [entry.logicalPath, inheritedReferences.get(entry.digest)]),
     ...[...changedByPath.values()].map((artifact) => [artifact.logicalPath, artifactReferences(artifact.value)]),
@@ -2047,10 +2054,10 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
       const prepared = prepareSemanticArtifact(artifact.value)
       compressedLogicalBytes += prepared.compressedBytes
       const existing = uniqueChanged.get(prepared.digest)
-      if (existing && prepareSemanticArtifact(existing.value).canonicalJson !== prepared.canonicalJson) {
+      if (existing && existing.canonicalJson !== prepared.canonicalJson) {
         throw new Error(`Local semantic SHA-256 collision: ${prepared.digest}`)
       }
-      const metadata = existing ?? { ...artifact, digest: prepared.digest, bytes: prepared.bytes, compressedBytes: prepared.compressedBytes }
+      const metadata = existing ?? { ...artifact, digest: prepared.digest, bytes: prepared.bytes, compressedBytes: prepared.compressedBytes, canonicalJson: prepared.canonicalJson }
       uniqueChanged.set(prepared.digest, metadata)
       entriesByPath.set(artifact.logicalPath, {
         logicalPath: artifact.logicalPath,
@@ -2480,10 +2487,6 @@ export async function expandPublicArtifactDirectory(client, config, manifest, { 
   if (!manifest.artifactDirectory) return manifest
   const reference = manifest.artifactDirectory
   if (!/^[a-f0-9]{64}$/.test(reference.sha256 ?? '') || !Number.isSafeInteger(reference.bytes) || reference.bytes <= 0 || reference.encoding !== 'gzip' || reference.bytes > ARCHIVE_PAGE_BYTES) throw new Error('Invalid public artifact directory authority')
-  if (onReference) {
-    const metadata = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: bucketKey(config, `objects/sha256/${reference.sha256}`) }))
-    onReference(reference, Number(metadata.ContentLength))
-  }
   const directory = await readVerifiedPublicArtifact(client, config, reference, 'generation artifact directory', { onReference })
   if (directory?.artifactKind !== 'public-artifact-directory' || directory.formatVersion !== 1
     || !directory.artifacts || typeof directory.artifacts !== 'object' || Array.isArray(directory.artifacts)) throw new Error('Invalid public artifact directory')
@@ -2495,14 +2498,12 @@ export async function expandPublicArtifactDirectory(client, config, manifest, { 
 }
 
 export async function readVerifiedPublicArtifact(client, config, identity, logicalPath, { onReference } = {}) {
-  const content = await readVerifiedContentAddressedContent(client, config, identity, logicalPath)
+  const { content, compressedBytes } = await readVerifiedContentAddressedContent(client, config, identity, logicalPath)
+  if (onReference) onReference(identity, compressedBytes)
   return hydrateArchive(content, async (reference) => {
     if (reference.bytes > ARCHIVE_PAGE_BYTES) throw new Error('Public archive node exceeds page budget')
-    const child = await readVerifiedContentAddressedContent(client, config, reference, logicalPath)
-    if (onReference) {
-      const metadata = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: bucketKey(config, `objects/sha256/${reference.sha256}`) }))
-      onReference(reference, Number(metadata.ContentLength))
-    }
+    const { content: child, compressedBytes: childBytes } = await readVerifiedContentAddressedContent(client, config, reference, logicalPath)
+    if (onReference) onReference(reference, childBytes)
     return child
   })
 }
@@ -2526,7 +2527,7 @@ async function readVerifiedContentAddressedContent(client, config, identity, log
     throw new Error(`Referenced content-addressed object metadata mismatch: ${logicalPath}`)
   }
   let canonicalBytes
-  try { canonicalBytes = gunzipSync(compressed) } catch (error) {
+  try { canonicalBytes = await gunzipAsync(compressed) } catch (error) {
     throw new Error(`Referenced content-addressed object gzip is corrupt: ${logicalPath}`, { cause: error })
   }
   if (canonicalBytes.byteLength !== identity.bytes
@@ -2538,7 +2539,7 @@ async function readVerifiedContentAddressedContent(client, config, identity, log
     || !envelope.content || typeof envelope.content !== 'object' || Array.isArray(envelope.content)) {
     throw new Error(`Referenced content-addressed object semantic envelope is invalid: ${logicalPath}`)
   }
-  return envelope.content
+  return { content: envelope.content, compressedBytes: compressed.byteLength }
 }
 
 export async function uploadRawSourceFiles(client, config, rawDir, manifestPath) {

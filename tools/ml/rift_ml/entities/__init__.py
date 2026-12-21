@@ -556,8 +556,10 @@ def evaluate_cold_start(rows, data, epochs=10, batch_size=1024, eval_batch_size=
     # Pack once on GPU when all 5 folds share the same choice vocabularies (normal corpora).
     full_data = None
     full_packed = None
+    full_end_ms = None
     if isinstance(rows, Examples) and len(rows) >= 10_000:
         full_data = rows.training_data(data, CHOICES[1:])
+        full_end_ms = rows.table["end_ms"].to_numpy(zero_copy_only=False)
         pc_cpu = _pack_rows(rows, full_data)
         full_packed = {
             "p": pc_cpu["p"].to(dev),
@@ -568,24 +570,32 @@ def evaluate_cold_start(rows, data, epochs=10, batch_size=1024, eval_batch_size=
         }
     folds = []
     for hidden in np.array_split(data["champions_ids"][1:], 5):
-        if isinstance(rows, Examples):
-            train, test = rows.partition(hidden)
-        else:
-            ids = set(hidden.tolist())
-            train = [r for r in rows if r["champion"] not in ids]
-            test = [r for r in rows if r["champion"] in ids]
         can_reuse = False
         if full_packed is not None and isinstance(rows, Examples):
-            fold_data = train.training_data(data, CHOICES[1:])
-            can_reuse = all(
-                np.array_equal(fold_data[k + "_ids"], full_data[k + "_ids"]) for k in CHOICES[1:]
-            )
-        if can_reuse:
             hidden_c_idx = np.searchsorted(data["champions_ids"], hidden)
             hid_t = torch.as_tensor(hidden_c_idx, dtype=torch.long, device=dev)
             is_test = torch.isin(full_packed["c"], hid_t)
             tr_idx = torch.nonzero(~is_test, as_tuple=False).squeeze(1)
             te_idx = torch.nonzero(is_test, as_tuple=False).squeeze(1)
+            can_reuse = True
+            for k in CHOICES[1:]:
+                vocab_size = len(full_data[k + "_ids"])
+                if vocab_size <= 1:
+                    continue
+                ch = full_packed["choices"][k][tr_idx]
+                valid_ch = ch[ch > 0]
+                if not bool((torch.bincount(valid_ch, minlength=vocab_size)[1:] > 0).all().item()):
+                    can_reuse = False
+                    break
+            if can_reuse:
+                is_test_cpu = is_test.cpu().numpy()
+                tr_end = (
+                    np.array(int(full_end_ms[~is_test_cpu].max()))
+                    if (~is_test_cpu).any()
+                    else np.array(None)
+                )
+                fold_data = dict(full_data, training_end_ms=tr_end)
+        if can_reuse:
             tr_packed = {
                 "p": full_packed["p"][tr_idx],
                 "c": full_packed["c"][tr_idx],
@@ -620,6 +630,12 @@ def evaluate_cold_start(rows, data, epochs=10, batch_size=1024, eval_batch_size=
                 losses = {}
             folds.append({"hidden": hidden.tolist(), "n": n, "loss": losses})
             continue
+        if isinstance(rows, Examples):
+            train, test = rows.partition(hidden)
+        else:
+            ids = set(hidden.tolist())
+            train = [r for r in rows if r["champion"] not in ids]
+            test = [r for r in rows if r["champion"] in ids]
         with torch.enable_grad():
             model = pretrain(train, data, epochs, batch_size=batch_size, device=dev)
         if test:

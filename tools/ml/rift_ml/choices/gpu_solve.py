@@ -124,7 +124,7 @@ def _logistic_batch_cuda(Z, zt, y, base, w_tr, reg_vec, diag_idx, *, init_beta=N
         ).sum(dim=1)
         tol = 1e-4 * cur_loss.abs().clamp_min(1.0)
         acc = ok & (t_loss <= cur_loss + tol)
-        if it < 5:
+        if it < 2:
             t_logits_h = logits + 0.5 * step_logits
             t_beta_h = beta + 0.5 * step
             t_loss_h = (w_tr * (F.softplus(t_logits_h) - y * t_logits_h)).sum(dim=1) + 0.5 * (

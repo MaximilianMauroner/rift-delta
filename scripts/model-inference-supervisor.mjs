@@ -604,6 +604,7 @@ export function createModelInferenceSupervisor({
         defaultPatch: generation.defaultPatch,
         timeoutMs: requestTimeoutMs,
         fetchImpl,
+        readyBody: launched.readyPayload,
       })
       return { ok: result.ok, reason: result.reason, checks: result.checks }
     } catch (error) {

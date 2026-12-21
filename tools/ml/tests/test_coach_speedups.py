@@ -512,3 +512,109 @@ def test_packed_games_compact_fp16_apply_roles_sync():
         rtol=0,
         atol=0,
     )
+
+
+def test_fit_transfer_cuda_no_deadlock_and_matches_cpu(monkeypatch):
+    """_fit_transfer_cuda must not deadlock on _GPU_LOCK and must match CPU fit_transfer."""
+    from scipy.special import expit
+    from rift_ml.choices import gpu_solve, transfer
+
+    # Redirect torch.device("cuda") -> CPU so the exact CUDA code path & _GPU_LOCK run without a GPU.
+    orig_device = torch.device
+    monkeypatch.setattr(
+        torch, "device", lambda d: orig_device("cpu") if str(d) == "cuda" else orig_device(d)
+    )
+
+    # Verify _GPU_LOCK is NOT held during CPU-side eigh/nnls.
+    orig_eigh = np.linalg.eigh
+    lock_held_in_eigh = []
+
+    def checked_eigh(a):
+        acquired = gpu_solve._GPU_LOCK.acquire(blocking=False)
+        if acquired:
+            gpu_solve._GPU_LOCK.release()
+        lock_held_in_eigh.append(not acquired)
+        return orig_eigh(a)
+
+    monkeypatch.setattr(np.linalg, "eigh", checked_eigh)
+
+    rng = np.random.default_rng(53)
+    n, p = 300, 18
+    x = rng.normal(size=(n, p))
+    ctrl = rng.normal(size=(n, 4))
+    z0 = rng.normal(scale=0.3, size=n)
+    y = (rng.random(n) < expit(z0 + 0.15 * x[:, 0] - 0.1 * x[:, 1])).astype(float)
+    w = rng.uniform(0.5, 1.5, size=n)
+    cells = [(int(i % 12), (int(i % 3),)) for i in range(n)]
+
+    cuda_fit = transfer._fit_transfer_cuda(x, y, z0, cells, ctrl, w, (6, 12), True, None)
+    assert lock_held_in_eigh == [False]
+    # Ensure _GPU_LOCK is released after completion.
+    assert gpu_solve._GPU_LOCK.acquire(blocking=False)
+    gpu_solve._GPU_LOCK.release()
+
+    monkeypatch.setenv("RIFT_ML_C3_GPU", "0")
+    cpu_fit = transfer.fit_transfer(x, y, z0, cells, controls=ctrl, weight=w, splits=(6, 12))
+    np.testing.assert_allclose(cuda_fit.block_tau, cpu_fit.block_tau, rtol=1e-4, atol=1e-5)
+    np.testing.assert_allclose(cuda_fit.tau, cpu_fit.tau, rtol=1e-4, atol=1e-5)
+    np.testing.assert_allclose(cuda_fit.weights, cpu_fit.weights, rtol=1e-3, atol=1e-4)
+    np.testing.assert_allclose(cuda_fit.intercept, cpu_fit.intercept, rtol=1e-3, atol=1e-4)
+
+
+def test_fit_role_prior_vectorized_parity_and_draft_ordered_table():
+    """Vectorized fit_role_prior and draft._ordered_table must match reference implementations."""
+    from collections import defaultdict
+    import pyarrow as pa
+    from rift_ml.contracts.soloq_schema import ROLES
+    from rift_ml.draft.model import _ordered_table, ordered
+    from rift_ml.world_model.features import (
+        ROLE_PRIOR_BUCKET_MS,
+        ROLE_PRIOR_DECIMALS,
+        SHARES,
+    )
+
+    rng = np.random.default_rng(71)
+    games = []
+    for i in range(40):
+        x = np.zeros((2, 10, len(FIELDS)), dtype=np.float32)
+        shares = rng.random((10, 5), dtype=np.float32)
+        shares[rng.random(10) < 0.2] = 0.0
+        x[:, :, SHARES] = shares[None, :, :]
+        champs = rng.integers(1, 12, size=10).tolist()
+        match = {
+            "match_id": f"R{i}",
+            "creation_ms": 1_700_000_000_000 + int(rng.integers(0, 5)) * ROLE_PRIOR_BUCKET_MS + i * 1000,
+            "end_ms": 1_700_000_000_000 + i * 1000 + 100,
+            "blue_win": int(i % 2),
+            "champions": champs,
+        }
+        games.append(Game(match, [0], x))
+
+    got = fit_role_prior(games)
+    daily = defaultdict(dict)
+    for g in sorted(games, key=lambda gm: gm.match["creation_ms"]):
+        day = int(g.match["creation_ms"]) // ROLE_PRIOR_BUCKET_MS
+        for c, sh in zip(g.match["champions"], g.x[0, :, SHARES], strict=True):
+            if sh.any():
+                d = daily[str(int(c))]
+                d[day] = d.get(day, 0) + sh.astype(np.float64)
+    expected = {}
+    for c in sorted(daily, key=int):
+        ds = sorted(daily[c])
+        totals = np.cumsum([daily[c][d] for d in ds], axis=0)
+        expected[c] = {"days": ds, "counts": np.round(totals, ROLE_PRIOR_DECIMALS).tolist()}
+    assert got["champions"] == expected
+
+    # Draft _ordered_table parity
+    draft_rows = []
+    for i in range(25):
+        blue_r = list(ROLES)
+        red_r = list(ROLES)
+        rng.shuffle(blue_r)
+        rng.shuffle(red_r)
+        draft_rows.append({
+            "champions": rng.integers(1, 50, size=10).tolist(),
+            "roles": blue_r + red_r,
+        })
+    tbl = pa.Table.from_pylist(draft_rows)
+    np.testing.assert_array_equal(_ordered_table(tbl), np.array([ordered(r) for r in draft_rows]))

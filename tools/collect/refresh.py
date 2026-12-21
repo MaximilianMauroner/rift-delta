@@ -533,6 +533,7 @@ def durable_directory(path: pathlib.Path) -> None:
 
 FileStamp = tuple[int, int, int, int, int]
 RankSnapshots = dict[str, tuple[FileStamp, FileStamp]]
+RANK_INCREMENTAL_THRESHOLD = 64 * 1024
 
 
 def _rank_stamp(path: pathlib.Path) -> FileStamp:
@@ -556,7 +557,33 @@ def snapshot_ranks(out_root: pathlib.Path, data_dir: pathlib.Path, platform: str
             retained = _rank_stamp(dest)
         except FileNotFoundError:
             retained = None
-        if retained and previous and previous.get(src.name) == (before, retained):
+        prev_pair = previous.get(src.name) if previous else None
+        if retained and prev_pair == (before, retained):
+            verified[src.name] = (before, retained)
+            continue
+        if (
+            retained
+            and prev_pair is not None
+            and prev_pair[1] == retained
+            and before[:2] == prev_pair[0][:2]
+            and before[2] > prev_pair[0][2]
+            and retained[2] >= RANK_INCREMENTAL_THRESHOLD
+        ):
+            offset = prev_pair[0][2]
+            with src.open("rb") as handle:
+                handle.seek(offset)
+                delta = handle.read()
+            if delta and not delta.endswith(b"\n"):
+                raise RefreshError("incomplete lobby rank record")
+            if _rank_stamp(src) != before or _rank_stamp(dest) != retained:
+                raise RefreshError("lobby rank file changed during checkpoint")
+            fsync_path(src)
+            with dest.open("ab") as handle:
+                handle.write(delta)
+                handle.flush()
+                os.fsync(handle.fileno())
+            retained = _rank_stamp(dest)
+            needs_sync = True
             verified[src.name] = (before, retained)
             continue
         data = src.read_bytes()

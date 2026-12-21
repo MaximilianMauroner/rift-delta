@@ -11,11 +11,13 @@ pub(super) fn verify(bucket: &s3::Bucket, mut reference: Reference) -> Result<St
     let (value, receipt_proof) = read(bucket, &reference)?;
     let graph = receipt_graph(value).map_err(|_| "Raw source receipt is invalid")?;
     reference.compressed_bytes = receipt_proof["compressedBytes"].as_u64();
-    let mut verified_objects = vec![receipt_proof];
-    for child in graph.references {
-        let (_, proof) = read(bucket, &child)?;
-        verified_objects.push(proof);
-    }
+    let child_proofs = s3::map_bounded(&graph.references, s3::MEMBER_READ_CONCURRENCY, |child| {
+        let (_, proof) = read(bucket, child)?;
+        Ok(proof)
+    })?;
+    let mut verified_objects = Vec::with_capacity(1 + child_proofs.len());
+    verified_objects.push(receipt_proof);
+    verified_objects.extend(child_proofs);
     // The result is a descriptor, not a hashed identity object. Embed the already
     // validated canonical receipt directly without adding a parsing-depth limit.
     let key = canonical_json_value(&json!(full_key(bucket, &reference.key)));

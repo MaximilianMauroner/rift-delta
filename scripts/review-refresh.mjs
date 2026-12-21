@@ -57,19 +57,10 @@ function controlPipe(proc, onLost) {
 
 class RejectedCommand extends Error {}
 
-async function validateSnapshot({ candidate, release, timeoutMs, origin, fetchImpl, send, previous, binding }) {
-  const result = await validateCandidateRelease({ origin, defaultPatch: release.defaultPatch, timeoutMs, fetchImpl })
-  if (!result.ok || result.readyBody?.ready !== true || result.readyBody.catalogReady !== true) {
-    throw new Error(result.reason ?? 'Invalid worker readiness')
-  }
+async function validateSnapshot({ candidate, release, timeoutMs, origin, fetchImpl, send, previous, binding, readyBody }) {
   // An archive-only change may have no new or changed reviewable games.
   // Still exercise a real retained timeline, even on a restart.
   const probes = candidate.probes.length ? candidate.probes : [previous?.probe]
-  for (const matchId of probes) {
-    if (typeof matchId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(matchId)) {
-      throw new Error('No reviewable match to validate')
-    }
-  }
   const checkReview = async matchId => {
     const response = await fetchImpl(new URL('/api/coach/review/match', origin), {
       method: 'POST',
@@ -80,9 +71,47 @@ async function validateSnapshot({ candidate, release, timeoutMs, origin, fetchIm
     })
     return { status: response.status, body: await response.json() }
   }
-  const replies = send && probes.length === 2
-    ? (await send({ op: 'reviews', matches: probes }, timeoutMs)).reviews
-    : await Promise.all(probes.map(checkReview))
+  let result
+  let replies
+  if (send) {
+    result = await validateCandidateRelease({
+      origin,
+      defaultPatch: release.defaultPatch,
+      timeoutMs,
+      fetchImpl,
+      sequential: true,
+    })
+    if (!result.ok || result.readyBody?.ready !== true || result.readyBody.catalogReady !== true) {
+      throw new Error(result.reason ?? 'Invalid worker readiness')
+    }
+    for (const matchId of probes) {
+      if (typeof matchId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(matchId)) {
+        throw new Error('No reviewable match to validate')
+      }
+    }
+    replies = probes.length === 2
+      ? (await send({ op: 'reviews', matches: probes }, timeoutMs)).reviews
+      : [await checkReview(probes[0])]
+  } else {
+    const validProbes = probes.every(matchId => typeof matchId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(matchId))
+    const candidatePromise = validateCandidateRelease({
+      origin,
+      defaultPatch: release.defaultPatch,
+      timeoutMs,
+      fetchImpl,
+      ...(readyBody !== undefined ? { readyBody } : {}),
+    })
+    const reviewsPromise = validProbes ? Promise.all(probes.map(checkReview)) : null
+    result = await candidatePromise
+    if (!result.ok || result.readyBody?.ready !== true || result.readyBody.catalogReady !== true) {
+      reviewsPromise?.catch(() => {})
+      throw new Error(result.reason ?? 'Invalid worker readiness')
+    }
+    if (!validProbes) {
+      throw new Error('No reviewable match to validate')
+    }
+    replies = await reviewsPromise
+  }
   if (!Array.isArray(replies) || replies.length !== probes.length) throw new Error('Missing review probe')
   for (const [i, { status, body: review }] of replies.entries()) {
     if (status !== 200 || review?.matchId !== probes[i] || review.model?.checkpoint === false
@@ -120,6 +149,7 @@ export async function launchReview({ release, launch, terminate, fetchImpl, time
       child = await launch({ ...release, lakeDir: candidate.lakeDir })
       const probe = await validateSnapshot({
         candidate, release, timeoutMs, previous, binding, origin: child.origin,
+        ...(child.readyPayload !== undefined ? { readyBody: child.readyPayload } : {}),
         fetchImpl: async (url, init) => {
           const response = await fetchImpl(url, init)
           if (url.pathname === '/api/coach/review/match'

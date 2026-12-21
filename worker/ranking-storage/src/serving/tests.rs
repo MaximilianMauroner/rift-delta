@@ -124,7 +124,7 @@ impl Fixture {
             state,
             task,
             origin: PublishedOrigin {
-                transport: Transport::fixture(&endpoint, threshold),
+                transport: Arc::new(Transport::fixture(&endpoint, threshold)),
                 admission: Arc::new(Semaphore::new(2)),
                 root_cache: Mutex::new(None),
             },

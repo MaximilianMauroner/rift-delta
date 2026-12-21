@@ -184,10 +184,10 @@ impl Model {
                     }
                 }
             } else {
-                let variants: Vec<&str> = if body == "challengers?" {
-                    vec!["challenger", "challengers"]
+                let variants: &[&str] = if body == "challengers?" {
+                    &["challenger", "challengers"]
                 } else {
-                    vec![body]
+                    std::slice::from_ref(&body)
                 };
                 if variants.iter().any(|word| {
                     (0..chars.len()).any(|start| {
@@ -207,14 +207,15 @@ impl Model {
     }
 
     pub(crate) fn effective_league_rating(&self, league: &str, raw: f64, matches: f64) -> f64 {
-        let prior = self.league_prior(league);
+        let tier = self.tier(league);
+        let prior = self.league_tiers.league_tier_definitions[tier].prior_rating;
         let connectivity =
             matches / (matches + self.league_tiers.league_connectivity_shrinkage_matches);
         let rating = prior + connectivity * (raw - prior);
         match self
             .league_tiers
             .league_effective_rating_caps_by_tier
-            .get(self.tier(league))
+            .get(tier)
         {
             Some(cap) => js_min(rating, *cap),
             None => rating,

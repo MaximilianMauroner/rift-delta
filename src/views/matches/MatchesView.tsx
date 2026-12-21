@@ -60,7 +60,10 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
   const refs = useMemo(() => catalog?.series ?? [], [catalog])
   const eventGroups = useMemo(() => groupedMatchEvents(refs, view.league), [refs, view.league])
   const eventLabels = useMemo(() => matchEventFilterLabels(refs, view.league), [refs, view.league])
-  const filtered = useMemo(() => refs.filter((entry) => matchesFilters(entry, view, search)), [refs, view, search])
+  const filtered = useMemo(() => {
+    const normalizedSearch = search.trim().toLocaleLowerCase()
+    return refs.filter((entry) => matchesFilters(entry, view.league, view.event, normalizedSearch))
+  }, [refs, view.league, view.event, search])
   const filteredGameCount = useMemo(
     () => filtered.reduce((total, entry) => total + entry.gameCount, 0),
     [filtered],
@@ -284,7 +287,7 @@ function groupMatchSeries(matches: PublicMatchHistoryEntry[]): MatchSeries[] {
     return { id, games, summary }
   })
 }
-function matchesFilters(match: PublicMatchHistorySeriesRef, view: ViewState, query: string) { const search = query.trim().toLocaleLowerCase(); return (!search || `${match.teamA.name} ${match.teamA.code} ${match.teamB.name} ${match.teamB.code}`.toLocaleLowerCase().includes(search)) && (view.league === 'All' || match.league === view.league) && (view.event === 'All' || match.event === view.event) }
+function matchesFilters(match: PublicMatchHistorySeriesRef, league: string, event: string, search: string) { return (!search || `${match.teamA.name} ${match.teamA.code} ${match.teamB.name} ${match.teamB.code}`.toLocaleLowerCase().includes(search)) && (league === 'All' || match.league === league) && (event === 'All' || match.event === event) }
 function scopeForFilter(filter: { season: string; checkpoint?: string }) { return filter.season === 'All' ? 'all' : `season:${filter.season}${filter.checkpoint ? `:checkpoint:${filter.checkpoint}` : ''}` }
 function readViewState(query: URLSearchParams): ViewState {
   const size = queryInt('size', PAGE_SIZES[0], query)

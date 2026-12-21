@@ -712,8 +712,17 @@ fn older_partition(
         "partition {digest} lists partitions inconsistent with this generation"
     );
     reject_oof(&dir)?;
-    let frames = pin(&dir, &manifest, "frames.parquet")?;
-    let events = pin(&dir, &manifest, "events.parquet")?;
+    let (frames, events) = std::thread::scope(|scope| {
+        let f_h = scope.spawn(|| pin(&dir, &manifest, "frames.parquet"));
+        let e_h = scope.spawn(|| pin(&dir, &manifest, "events.parquet"));
+        let frames = f_h
+            .join()
+            .map_err(|_| anyhow::anyhow!("frames pin panicked"))??;
+        let events = e_h
+            .join()
+            .map_err(|_| anyhow::anyhow!("events pin panicked"))??;
+        Ok::<_, anyhow::Error>((frames, events))
+    })?;
     let timeline =
         Arc::new(Timeline::scan(frames, events).with_context(|| format!("partition {digest}"))?);
     remember(&dir, &timeline, &manifest.partitions);
@@ -759,31 +768,67 @@ impl Generation {
         for name in manifest.files.keys() {
             lstat_file(&dir.join(name))?;
         }
-        let mut timelines = Vec::with_capacity(manifest.partitions.len() + 1);
-        let mut reused = 0;
-        for (i, older) in manifest.partitions.iter().enumerate() {
-            let (timeline, hit) = older_partition(&generations, older, &manifest.partitions[..i])?;
-            reused += usize::from(hit);
-            timelines.push(timeline);
-        }
-        let own = match cached(&dir) {
-            Some((timeline, partitions))
-                if timeline.still_linked() && partitions == manifest.partitions =>
-            {
-                reused += 1;
-                timeline
+        let (mut timelines, reused, own, matches, history) = std::thread::scope(|scope| {
+            let older_handles: Vec<_> = manifest
+                .partitions
+                .iter()
+                .enumerate()
+                .map(|(i, older)| {
+                    let generations_ref = &generations;
+                    let expected = &manifest.partitions[..i];
+                    scope.spawn(move || older_partition(generations_ref, older, expected))
+                })
+                .collect();
+            let own_handle = scope.spawn(|| -> Result<(Arc<Timeline>, bool)> {
+                match cached(&dir) {
+                    Some((timeline, partitions))
+                        if timeline.still_linked() && partitions == manifest.partitions =>
+                    {
+                        Ok((timeline, true))
+                    }
+                    _ => {
+                        let (frames, events) = std::thread::scope(|inner| {
+                            let f_h = inner.spawn(|| pin(&dir, &manifest, "frames.parquet"));
+                            let e_h = inner.spawn(|| pin(&dir, &manifest, "events.parquet"));
+                            let frames = f_h
+                                .join()
+                                .map_err(|_| anyhow::anyhow!("frames pin panicked"))??;
+                            let events = e_h
+                                .join()
+                                .map_err(|_| anyhow::anyhow!("events pin panicked"))??;
+                            Ok::<_, anyhow::Error>((frames, events))
+                        })?;
+                        let timeline = Arc::new(Timeline::scan(frames, events)?);
+                        remember(&dir, &timeline, &manifest.partitions);
+                        Ok((timeline, false))
+                    }
+                }
+            });
+            let matches_handle = scope.spawn(|| pin(&dir, &manifest, "matches.parquet"));
+            let history_handle = scope.spawn(|| pin(&dir, &manifest, "history.parquet"));
+
+            let mut timelines = Vec::with_capacity(manifest.partitions.len() + 1);
+            let mut reused = 0usize;
+            for h in older_handles {
+                let (timeline, hit) = h
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("partition scan panicked"))??;
+                reused += usize::from(hit);
+                timelines.push(timeline);
             }
-            _ => {
-                let frames = pin(&dir, &manifest, "frames.parquet")?;
-                let events = pin(&dir, &manifest, "events.parquet")?;
-                let timeline = Arc::new(Timeline::scan(frames, events)?);
-                remember(&dir, &timeline, &manifest.partitions);
-                timeline
-            }
-        };
+            let (own, own_hit) = own_handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("own partition scan panicked"))??;
+            reused += usize::from(own_hit);
+            let matches = matches_handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("matches pin panicked"))??;
+            let history = history_handle
+                .join()
+                .map_err(|_| anyhow::anyhow!("history pin panicked"))??;
+            Ok::<_, anyhow::Error>((timelines, reused, own, matches, history))
+        })?;
         timelines.push(own);
-        let matches = pin(&dir, &manifest, "matches.parquet")?;
-        let history = pin(&dir, &manifest, "history.parquet")?;
         let counts = &manifest.counts;
         let index = MatchIndex::assemble(
             matches,

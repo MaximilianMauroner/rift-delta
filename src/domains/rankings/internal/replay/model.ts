@@ -35,7 +35,8 @@ import {
 } from './ratingCalculations.ts'
 import { createRatingRunState, ensureMatchRunEntities, type RatingRunState } from './ratingRunState.ts'
 import type { PlacementTournamentLifecycle } from './placementResiduals.ts'
-import { emitPregamePredictionsForDate, processRatingSeriesForDate } from '../../../../lib/ratingSeriesEngine.ts'
+import { resolveCanonicalSeries } from '../evidence/seriesResolver.ts'
+import { emitPregamePredictionsForDate, processRatingSeriesForDate, ratingBatchSnapshot } from '../../../../lib/ratingSeriesEngine.ts'
 import type { SeriesPassObserver } from './seriesPass.ts'
 import { observeSeriesPassDateStart, withSeriesPassCommit, type SeriesPassDateStart } from './seriesPassCapture.ts'
 import { roundedContinuity } from './rosterContinuityRating.ts'
@@ -288,12 +289,16 @@ export function processRatingUtcDateBoundary(input: RatingUtcDateBoundaryInput) 
   })
   const firstMatch = dateMatches[0]
   const sideAdjustments = sideAdjustmentsFromSamples(state.sideAdjustmentSamples)
-  emitPregamePredictionsForDate({
+  const batch = ratingBatchSnapshot(state, dateMatches, teams)
+  const canonicalSeries = resolveCanonicalSeries(dateMatches)
+  const predictionsByMatchId = emitPregamePredictionsForDate({
     matches: dateMatches,
     teams,
     state,
     pregamePlayerRatingEdges,
     sideAdjustments,
+    batch,
+    canonicalSeries,
   })
   const capture = processRatingSeriesForDate({
     matches: dateMatches,
@@ -304,6 +309,9 @@ export function processRatingUtcDateBoundary(input: RatingUtcDateBoundaryInput) 
     pregamePlayerRatingEdges,
     capture: onSeriesPassDate !== undefined,
     dateStart,
+    batch,
+    canonicalSeries,
+    predictionsByMatchId,
   })
   for (const team of new Set(dateMatches.flatMap(match => [match.teamA, match.teamB]))) {
     const latest = state.histories.get(team)?.at(-1)

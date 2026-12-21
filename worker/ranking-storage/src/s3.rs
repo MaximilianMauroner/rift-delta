@@ -114,8 +114,9 @@ impl Bucket {
             Some(port) => format!("{}:{port}", url.host_str().ok_or("S3 endpoint lacks host")?),
             None => url.host_str().ok_or("S3 endpoint lacks host")?.to_owned(),
         };
+        let payload_hash = sha256(&body);
         headers.insert("host".into(), host);
-        headers.insert("x-amz-content-sha256".into(), sha256(&body));
+        headers.insert("x-amz-content-sha256".into(), payload_hash.clone());
         headers.insert("x-amz-date".into(), stamp.clone());
         let signed = headers.keys().cloned().collect::<Vec<_>>().join(";");
         let canonical_headers = headers
@@ -133,7 +134,7 @@ impl Bucket {
             url.path(),
             canonical_headers,
             signed,
-            sha256(&body)
+            payload_hash
         );
         let scope = format!("{day}/{}/s3/aws4_request", self.region);
         let to_sign = format!(
@@ -194,6 +195,62 @@ impl Bucket {
             body,
         })
     }
+}
+
+pub(crate) const MEMBER_READ_CONCURRENCY: usize = 8;
+
+pub(crate) fn map_bounded<T, R, F>(items: &[T], concurrency: usize, f: F) -> Result<Vec<R>>
+where
+    T: Sync,
+    R: Send,
+    F: Fn(&T) -> Result<R> + Sync,
+{
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let workers = concurrency.max(1).min(items.len());
+    if workers == 1 {
+        return items.iter().map(f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::atomic::AtomicBool::new(false);
+    let results: Vec<std::sync::Mutex<Option<Result<R>>>> = (0..items.len())
+        .map(|_| std::sync::Mutex::new(None))
+        .collect();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    if failed.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if index >= items.len() {
+                        break;
+                    }
+                    let outcome = f(&items[index]);
+                    if outcome.is_err() {
+                        failed.store(true, std::sync::atomic::Ordering::Release);
+                    }
+                    if let Ok(mut slot) = results[index].lock() {
+                        *slot = Some(outcome);
+                    }
+                }
+            });
+        }
+    });
+    let mut output = Vec::with_capacity(items.len());
+    for slot in results {
+        let outcome = slot
+            .into_inner()
+            .map_err(|_| "Worker result lock poisoned".to_owned())?;
+        match outcome {
+            Some(Ok(value)) => output.push(value),
+            Some(Err(error)) => return Err(error),
+            None => return Err("Worker stopped before completing item".to_owned()),
+        }
+    }
+    Ok(output)
 }
 
 pub fn validate_key(key: &str) -> Result<()> {

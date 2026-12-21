@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
-import { access, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { access, mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, normalize, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
@@ -280,7 +280,7 @@ async function verifyLocalFile(filePath, expectedBytes, expectedSha256) {
   }
   if (!info.isFile() || info.size !== expectedBytes) return false
   const digest = createHash('sha256')
-  digest.update(await readFile(filePath))
+  await pipeline(createReadStream(filePath), digest)
   return digest.digest('hex') === expectedSha256
 }
 
@@ -410,12 +410,20 @@ export function createModelArtifactManager({
   }
 
   async function verifyReleaseDir(releaseDir, manifest) {
+    const targets = []
     for (const file of manifest.files) {
       const target = resolveInside(releaseDir, file.path)
       if (!target) return false
-      if (!await verifyLocalFile(target, file.bytes, file.sha256)) return false
+      targets.push({ target, bytes: file.bytes, sha256: file.sha256 })
     }
-    return true
+    let valid = true
+    await runWithConcurrency(targets, downloadConcurrency, async (entry) => {
+      if (!valid) return
+      if (!await verifyLocalFile(entry.target, entry.bytes, entry.sha256)) {
+        valid = false
+      }
+    })
+    return valid
   }
 
   async function stageFromBucket() {
@@ -649,30 +657,36 @@ export async function validateCandidateRelease({
   buildsPayload,
   timeoutMs = 5_000,
   fetchImpl = fetch,
+  readyBody: providedReadyBody,
+  sequential = false,
 }) {
   const defaults = defaultValidationPayloads(defaultPatch)
   const checks = []
+  let readyBody = providedReadyBody ?? null
 
-  const readyRes = await fetchImpl(new URL('/api/models/ready', origin), {
-    method: 'GET',
-    signal: AbortSignal.timeout(timeoutMs),
-  })
-  const readyBody = await readyRes.json().catch(() => null)
-  checks.push({ route: '/api/models/ready', status: readyRes.status, ok: readyRes.status === 200 })
-  if (readyRes.status !== 200) {
-    return {
-      ok: false,
-      defaultPatch,
-      reason: `Readiness check failed with HTTP ${readyRes.status}`,
-      checks,
-      readyBody,
+  if (providedReadyBody === undefined) {
+    const readyRes = await fetchImpl(new URL('/api/models/ready', origin), {
+      method: 'GET',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    readyBody = await readyRes.json().catch(() => null)
+    checks.push({ route: '/api/models/ready', status: readyRes.status, ok: readyRes.status === 200 })
+    if (readyRes.status !== 200) {
+      return {
+        ok: false,
+        defaultPatch,
+        reason: `Readiness check failed with HTTP ${readyRes.status}`,
+        checks,
+        readyBody,
+      }
     }
   }
 
-  for (const [route, payload] of [
+  const probes = [
     ['/api/coach/draft/recommend', draftPayload ?? defaults.draftPayload],
     ['/api/coach/builds/evaluate', buildsPayload ?? defaults.buildsPayload],
-  ]) {
+  ]
+  const runProbe = async ([route, payload]) => {
     const res = await fetchImpl(new URL(route, origin), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -681,12 +695,34 @@ export async function validateCandidateRelease({
     })
     const body = await res.json().catch(() => null)
     const ok = res.status === 200 && body !== null && typeof body === 'object'
-    checks.push({ route, status: res.status, ok })
-    if (!ok) {
+    return { route, status: res.status, ok }
+  }
+
+  if (sequential) {
+    for (const probe of probes) {
+      const check = await runProbe(probe)
+      checks.push(check)
+      if (!check.ok) {
+        return {
+          ok: false,
+          defaultPatch,
+          reason: `Patch ${defaultPatch} validation failed at ${check.route} (HTTP ${check.status})`,
+          checks,
+          readyBody,
+        }
+      }
+    }
+  } else {
+    const results = await Promise.all(probes.map(runProbe))
+    for (const check of results) {
+      checks.push(check)
+    }
+    const failed = results.find((check) => !check.ok)
+    if (failed) {
       return {
         ok: false,
         defaultPatch,
-        reason: `Patch ${defaultPatch} validation failed at ${route} (HTTP ${res.status})`,
+        reason: `Patch ${defaultPatch} validation failed at ${failed.route} (HTTP ${failed.status})`,
         checks,
         readyBody,
       }

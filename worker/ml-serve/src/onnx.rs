@@ -49,6 +49,12 @@ pub enum Tensor {
     Bool(Vec<usize>, Vec<bool>),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum TensorView<'a> {
+    F32(&'a [usize], &'a [f32]),
+    Bool(&'a [usize], &'a [bool]),
+}
+
 impl Tensor {
     pub fn shape(&self) -> &[usize] {
         match self {
@@ -185,6 +191,41 @@ impl Onnx {
             .ok_or_else(|| anyhow!("no outputs"))?
             .1
             .into_f32()
+    }
+
+    /// Run a graph with borrowed tensor views and a single `f32` output.
+    pub fn run_f32_view<'a>(
+        &self,
+        inputs: Vec<(&'a str, TensorView<'a>)>,
+    ) -> Result<(Vec<usize>, Vec<f32>)> {
+        let mut values: Vec<(Cow<'a, str>, SessionInputValue<'a>)> =
+            Vec::with_capacity(inputs.len());
+        for (name, tensor) in inputs {
+            let value: SessionInputValue<'a> = match tensor {
+                TensorView::F32(s, v) => ort::value::TensorRef::from_array_view((s, v))
+                    .map_err(|e| anyhow!("{e}"))?
+                    .into(),
+                TensorView::Bool(s, v) => ort::value::TensorRef::from_array_view((s, v))
+                    .map_err(|e| anyhow!("{e}"))?
+                    .into(),
+            };
+            values.push((Cow::Borrowed(name), value));
+        }
+        let mut session = self
+            .session
+            .lock()
+            .map_err(|_| anyhow!("ONNX session poisoned"))?;
+        let outputs = session.run(values).map_err(|e| anyhow!("{e}"))?;
+        let (_, value) = outputs.iter().next().ok_or_else(|| anyhow!("no outputs"))?;
+        match element(value.dtype())? {
+            TensorElementType::Float32 => {
+                let (shape, data) = value
+                    .try_extract_tensor::<f32>()
+                    .map_err(|e| anyhow!("{e}"))?;
+                Ok((shape.iter().map(|&d| d as usize).collect(), data.to_vec()))
+            }
+            _ => bail!("expected a float tensor"),
+        }
     }
 }
 

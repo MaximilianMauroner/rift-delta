@@ -30,46 +30,44 @@ def _logistic_cuda_locked(z_np, y_np, z0_np, penalty_np, w_np, *, need_hessian=T
     y = torch.as_tensor(np.asarray(y_np, dtype=np.float32), device=dev)
     offset = torch.as_tensor(np.broadcast_to(z0_np, y_np.shape).copy(), dtype=torch.float32, device=dev)
     w = torch.as_tensor(np.asarray(w_np, dtype=np.float32), device=dev)
-    reg = np.broadcast_to(penalty_np, z_np.shape[1]).astype(np.float64).copy()
-    reg[0] = 0.0
+    reg_np = np.broadcast_to(penalty_np, z_np.shape[1]).astype(np.float64).copy()
+    reg_np[0] = 0.0
+    reg = torch.as_tensor(reg_np, dtype=torch.float64, device=dev)
     q = z.shape[1]
-    beta = np.zeros(q, dtype=np.float64)
+    beta = torch.zeros(q, dtype=torch.float64, device=dev)
     logits = offset.clone()
-    diag_idx = np.diag_indices(q)
+    diag_idx = torch.arange(q, dtype=torch.long, device=dev)
+    y64 = y.double()
+    w64 = w.double()
 
-    def loss_fn(lg_t, b_np):
-        # Compute loss in float64 for clean line search tolerance.
+    def loss_fn(lg_t, b_t):
+        # Compute loss in float64 on GPU for clean line search tolerance.
         lg64 = lg_t.double()
-        val = float(torch.sum(w.double() * (torch.nn.functional.softplus(lg64) - y.double() * lg64)).item())
-        return val + 0.5 * float((reg * b_np) @ b_np)
+        val = torch.sum(w64 * (torch.nn.functional.softplus(lg64) - y64 * lg64))
+        return float((val + 0.5 * torch.dot(reg * b_t, b_t)).item())
 
     initial = None
     for _ in range(40):
         p = torch.sigmoid(logits)
         wp = torch.clamp(w * p * (1.0 - p), min=0.0)
-        h_f32 = (z * wp.unsqueeze(1)).T @ z
-        h = h_f32.double().cpu().numpy()
-        h[diag_idx] += reg
-        grad_f32 = z.T @ (w * (y - p))
-        grad = grad_f32.double().cpu().numpy() - reg * beta
-        try:
-            from scipy.linalg import cho_factor, cho_solve
-
-            step = cho_solve(cho_factor(h, lower=True, check_finite=False), grad, check_finite=False)
-        except np.linalg.LinAlgError:
-            step = np.linalg.solve(h, grad)
-        step_size = float(np.abs(step).max())
+        h = ((z * wp.unsqueeze(1)).T @ z).double()
+        h[diag_idx, diag_idx] += reg
+        grad = (z.T @ (w * (y - p))).double() - reg * beta
+        chol, info = torch.linalg.cholesky_ex(h)
+        if int(info.item()) != 0:
+            return logistic(z_np, y_np, z0_np, penalty_np, weight=w_np, need_hessian=need_hessian)
+        step = torch.cholesky_solve(grad.unsqueeze(1), chol).squeeze(1)
+        step_size = float(step.abs().max().item())
         if not np.isfinite(step_size):
-            raise ValueError("Non-finite CUDA logistic step")
+            return logistic(z_np, y_np, z0_np, penalty_np, weight=w_np, need_hessian=need_hessian)
         if step_size < 1e-6:
             res = (y - p).double().cpu().numpy()
-            return beta, (h if need_hessian else None), res
+            return beta.cpu().numpy(), (h.cpu().numpy() if need_hessian else None), res
         if initial is None:
             initial = loss_fn(logits, beta)
         tol = 1e-9 * max(1.0, abs(initial))
-        decrement = float(abs(grad @ step))
-        step_t = torch.as_tensor(step.astype(np.float32), device=dev)
-        step_logits = z @ step_t
+        decrement = float(torch.abs(torch.dot(grad, step)).item())
+        step_logits = z @ step.float()
         scale = 1.0
         while True:
             trial_logits = logits + scale * step_logits
@@ -82,22 +80,14 @@ def _logistic_cuda_locked(z_np, y_np, z0_np, penalty_np, w_np, *, need_hessian=T
             if step_size * scale < 1e-9:
                 if decrement <= 1e-6 * max(1.0, abs(initial)):
                     res = (y - p).double().cpu().numpy()
-                    return beta, (h if need_hessian else None), res
-                raise ValueError("CUDA logistic line search stalled")
-    raise ValueError("Unidentified CUDA logistic fit")
+                    return beta.cpu().numpy(), (h.cpu().numpy() if need_hessian else None), res
+                return logistic(z_np, y_np, z0_np, penalty_np, weight=w_np, need_hessian=need_hessian)
+    return logistic(z_np, y_np, z0_np, penalty_np, weight=w_np, need_hessian=need_hessian)
 
 
 def _fit_transfer_cuda(x, win, z0, cells, controls, weight, splits, need_hessian, nuisance_cache):
-    from .gpu_solve import _GPU_LOCK
-
-    with _GPU_LOCK:
-        return _fit_transfer_cuda_locked(
-            x, win, z0, cells, controls, weight, splits, need_hessian, nuisance_cache
-        )
-
-
-def _fit_transfer_cuda_locked(x, win, z0, cells, controls, weight, splits, need_hessian, nuisance_cache):
     import torch
+    from .gpu_solve import _GPU_LOCK
 
     dev = torch.device("cuda")
     win = np.asarray(win, float)
@@ -112,7 +102,8 @@ def _fit_transfer_cuda_locked(x, win, z0, cells, controls, weight, splits, need_
             n_mean, n_sd = controls.mean(0), np.maximum(controls.std(0), 1e-8)
             nuisance = (controls - n_mean) / n_sd
             design = np.column_stack((np.ones(len(x)), nuisance))
-            b0 = _logistic_cuda(design, win, z0, 1.0, w, need_hessian=False)[0]
+            with _GPU_LOCK:
+                b0 = _logistic_cuda_locked(design, win, z0, 1.0, w, need_hessian=False)[0]
             baseline = z0 + design @ b0
 
     p = expit(baseline)
@@ -130,41 +121,45 @@ def _fit_transfer_cuda_locked(x, win, z0, cells, controls, weight, splits, need_
     swr = slope * w_res
     w2_res2 = w_res * w_res
 
-    x_t = torch.as_tensor(np.ascontiguousarray(x, dtype=np.float32), device=dev)
-    slope_t = torch.as_tensor(slope.astype(np.float32), device=dev)
-    w_t = torch.as_tensor(w.astype(np.float32), device=dev)
-    slope2_t = slope_t * slope_t
-    w_slope2_t = w_t * slope2_t
-    swr_t = torch.as_tensor(swr.astype(np.float32), device=dev)
-    ids_t = torch.as_tensor(ids.astype(np.int64), device=dev)
-
-    x_sq_t = x_t * x_t
-    diagonal = [(slope2_t * x_sq_t[:, a:b].sum(dim=1)).double().cpu().numpy() for a, b in slices]
-    diagonal.append(slope2)
-    del x_sq_t
-
+    diagonal = []
     gram = np.empty((n_blocks, n_blocks))
     rhs = np.empty(n_blocks)
     if n_dense:
-        x_swr = (x_t.T @ swr_t).double().cpu().numpy()
-        scale_t = slope_t * torch.sqrt(w_t) if weight is not None else slope_t
-        sx_t = x_t * scale_t.unsqueeze(1)
-        full_cross = (sx_t.T @ sx_t).double().cpu().numpy()
-        del sx_t
+        with _GPU_LOCK:
+            x_t = torch.as_tensor(np.ascontiguousarray(x, dtype=np.float32), device=dev)
+            slope_t = torch.as_tensor(slope.astype(np.float32), device=dev)
+            w_t = torch.as_tensor(w.astype(np.float32), device=dev)
+            slope2_t = slope_t * slope_t
+            w_slope2_t = w_t * slope2_t
+            swr_t = torch.as_tensor(swr.astype(np.float32), device=dev)
+            ids_t = torch.as_tensor(ids.astype(np.int64), device=dev)
+
+            x_sq_t = x_t * x_t
+            diagonal = [(slope2_t * x_sq_t[:, a:b].sum(dim=1)).double().cpu().numpy() for a, b in slices]
+            del x_sq_t
+
+            x_swr = (x_t.T @ swr_t).double().cpu().numpy()
+            scale_t = slope_t * torch.sqrt(w_t) if weight is not None else slope_t
+            sx_t = x_t * scale_t.unsqueeze(1)
+            full_cross = (sx_t.T @ sx_t).double().cpu().numpy()
+            del sx_t
+
+            cell_x_t = torch.zeros((n_cells, x.shape[1]), dtype=torch.float32, device=dev)
+            cell_x_t.index_add_(0, ids_t, x_t * w_slope2_t.unsqueeze(1))
+            cell_x = cell_x_t.double().cpu().numpy()
+            del cell_x_t, x_t, slope_t, w_t, slope2_t, w_slope2_t, swr_t, ids_t
+
         for i, (a_i, b_i) in enumerate(slices):
             rhs[i] = float(np.sum(x_swr[a_i:b_i] ** 2) - diagonal[i] @ w2_res2)
             w_di = w * diagonal[i]
             for j, (a_j, b_j) in enumerate(slices[: i + 1]):
                 c_ij = full_cross[a_i:b_i, a_j:b_j]
                 gram[i, j] = gram[j, i] = float(np.sum(c_ij * c_ij) - w_di @ (w * diagonal[j]))
-        cell_x_t = torch.zeros((n_cells, x.shape[1]), dtype=torch.float32, device=dev)
-        cell_x_t.index_add_(0, ids_t, x_t * w_slope2_t.unsqueeze(1))
-        cell_x = cell_x_t.double().cpu().numpy()
-        del cell_x_t
         for j, (a_j, b_j) in enumerate(slices):
             cj = cell_x[:, a_j:b_j]
             gram[-1, j] = gram[j, -1] = float(np.sum(cj * cj) - w_slope2 @ (w * diagonal[j]))
 
+    diagonal.append(slope2)
     cell_swr = np.bincount(ids, weights=swr, minlength=n_cells)
     rhs[-1] = float(np.sum(cell_swr * cell_swr) - slope2 @ w2_res2)
     cell_diag = np.bincount(ids, weights=w_slope2, minlength=n_cells)
@@ -182,7 +177,8 @@ def _fit_transfer_cuda_locked(x, win, z0, cells, controls, weight, splits, need_
     selected = variances > 0
     z = np.column_stack((np.ones(len(x)), x[:, selected], nuisance))
     penalty = np.r_[0.0, 1 / variances[selected], np.ones(nuisance.shape[1])]
-    beta, hessian, errors = _logistic_cuda(z, win, z0, penalty, w, need_hessian=need_hessian)
+    with _GPU_LOCK:
+        beta, hessian, errors = _logistic_cuda_locked(z, win, z0, penalty, w, need_hessian=need_hessian)
     weights = np.zeros(x.shape[1])
     k = selected.sum()
     weights[selected] = beta[1 : 1 + k]

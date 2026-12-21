@@ -40,14 +40,30 @@ export async function replaceDirectory(
 async function publishAcrossFilesystems(nextDir: string, targetDir: string, publishLast?: string) {
   const root = resolve(nextDir)
   const files = await listFiles(root)
-  if (publishLast) {
-    files.sort((left, right) => Number(relativePath(root, left) === publishLast) - Number(relativePath(root, right) === publishLast))
+  let lastFile: string | undefined
+  const regularFiles: string[] = []
+  for (const file of files) {
+    if (publishLast && relativePath(root, file) === publishLast) {
+      lastFile = file
+    } else {
+      regularFiles.push(file)
+    }
   }
 
-  for (const [index, source] of files.entries()) {
+  const createdDirs = new Map<string, Promise<string | undefined>>()
+  const ensureDir = (dir: string) => {
+    let pending = createdDirs.get(dir)
+    if (!pending) {
+      pending = mkdir(dir, { recursive: true })
+      createdDirs.set(dir, pending)
+    }
+    return pending
+  }
+
+  const copyOne = async (source: string, index: number) => {
     const target = resolve(targetDir, relative(root, source))
     const temp = `${target}.${process.pid}.${index}.tmp`
-    await mkdir(dirname(target), { recursive: true })
+    await ensureDir(dirname(target))
     try {
       await copyFile(source, temp)
       await rename(temp, target)
@@ -55,6 +71,20 @@ async function publishAcrossFilesystems(nextDir: string, targetDir: string, publ
       await rm(temp, { force: true })
       throw error
     }
+  }
+
+  const concurrency = Math.max(1, Math.min(16, regularFiles.length || 1))
+  let cursor = 0
+  await Promise.all(Array.from({ length: concurrency }, async () => {
+    while (cursor < regularFiles.length) {
+      const index = cursor
+      cursor += 1
+      await copyOne(regularFiles[index]!, index)
+    }
+  }))
+
+  if (lastFile) {
+    await copyOne(lastFile, regularFiles.length)
   }
 
   await rm(nextDir, { recursive: true, force: true })

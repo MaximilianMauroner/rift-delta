@@ -35,9 +35,7 @@ import {
   regionKey,
 } from './compareAnalysisData'
 import { CompareDock, type CompareDockEntity } from './CompareDock'
-import { RegionCompareDrawer } from './CompareDrawer'
-import { ComparePage } from './ComparePage'
-import { MatchesView, PlayersView, preloadComparison, preloadView, RegionCompareAnalysis, RegionsView } from './routeLoading'
+import { ComparePage, MatchesView, PlayersView, preloadComparison, preloadView, RegionCompareAnalysis, RegionCompareDrawer, RegionsView } from './routeLoading'
 import { MatchTabs } from '../matches/MatchTabs'
 import { playerLeague } from './playerData'
 import { Freshness, ScopeBar } from './ScopeBar'
@@ -347,19 +345,7 @@ export function RankingRoute() {
     })
   }, [prefetchScope, preloadScopes, preloadScopesKey, snapshotState.status])
 
-  if (manifestState.status === 'loading') {
-    return <ManifestRouteShell mode={mode} scope={effectiveScope} />
-  }
-  if (manifestState.status !== 'ready') {
-    const message = manifestState.status === 'idle' ? 'Ranking manifest has not been requested yet.' : manifestState.message
-    return <ManifestRouteShell mode={mode} scope={effectiveScope} error={message} />
-  }
-
-  const loadedData = manifestState.data
-  const hasCompareTray = (mode === 'rankings' && !comparePage && activeTeamPicks.length > 0) || (mode === 'regions' && activeRegionPicks.length > 0)
-  const seeded = loadedData.dataMode === 'seeded-sample' || loadedData.coverage?.seededSample === true
-  const matchCount = snapshot?.matchCount ?? loadedData.coverage?.matchCount
-  const compareEntities: CompareDockEntity[] = mode === 'regions'
+  const compareEntities = useMemo<CompareDockEntity[]>(() => mode === 'regions'
     ? activeRegionPicks.map((region) => ({
         id: regionKey(region),
         code: region.region,
@@ -372,13 +358,37 @@ export function RankingRoute() {
         code: team.code ?? team.team.slice(0, 3).toUpperCase(),
         name: team.code ?? team.team,
         meta: `${formatRating(team.rating)}${team.rank ? ` · #${team.rank}` : ''}`,
-      }))
+      })), [activeRegionPicks, activeTeamPicks, mode])
+  const regionColumns = useMemo(() => regionCompareColumns(activeRegionPicks), [activeRegionPicks])
+  const leagueCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    if (mode === 'rankings' && !comparePage) {
+      for (const team of universe.standings) {
+        if (!universe.tournament && !team.eligibility.eligible) continue
+        counts.set(team.region, (counts.get(team.region) ?? 0) + 1)
+        counts.set('All', (counts.get('All') ?? 0) + 1)
+      }
+    }
+    return counts
+  }, [comparePage, mode, universe.standings, universe.tournament])
+
+  if (manifestState.status === 'loading') {
+    return <ManifestRouteShell mode={mode} scope={effectiveScope} />
+  }
+  if (manifestState.status !== 'ready') {
+    const message = manifestState.status === 'idle' ? 'Ranking manifest has not been requested yet.' : manifestState.message
+    return <ManifestRouteShell mode={mode} scope={effectiveScope} error={message} />
+  }
+
+  const loadedData = manifestState.data
+  const hasCompareTray = (mode === 'rankings' && !comparePage && activeTeamPicks.length > 0) || (mode === 'regions' && activeRegionPicks.length > 0)
+  const seeded = loadedData.dataMode === 'seeded-sample' || loadedData.coverage?.seededSample === true
+  const matchCount = snapshot?.matchCount ?? loadedData.coverage?.matchCount
   // Only the team board has a matchup model. Two regions do not play each other.
   // With three or four picks no pair is the obvious one, so the reader chooses it on the comparison page.
   const compareMatchup = mode === 'rankings' && activeTeamPicks.length === 2
     ? { home: activeTeamPicks[0], away: activeTeamPicks[1], model: loadedData.model }
     : undefined
-  const regionColumns = regionCompareColumns(activeRegionPicks)
   const movementBaseline = movementBaselineFor(activeCheckpoint, checkpointTabs)
   const pendingCheckpoint = activeSeason === seasonYears[0] ? nextCheckpoint(checkpointTabs) : undefined
   const regionCompareAfter = regionDrawerOpen ? (
@@ -398,14 +408,6 @@ export function RankingRoute() {
   }
 
   const checkpoint = checkpointTabs.find(tab => tab.id === activeCheckpoint)
-  const leagueCounts = new Map<string, number>()
-  if (mode === 'rankings' && !comparePage) {
-    for (const team of universe.standings) {
-      if (!universe.tournament && !team.eligibility.eligible) continue
-      leagueCounts.set(team.region, (leagueCounts.get(team.region) ?? 0) + 1)
-      leagueCounts.set('All', (leagueCounts.get('All') ?? 0) + 1)
-    }
-  }
   // Read live: Clear filters replaces the address without a visit, so the route queries lag behind.
   const activeLeague = mode === 'players' ? addressRegion : mode === 'matches' ? addressLeague : null
   // One line naming the scope, read before the controls open: season, period, league.
@@ -466,18 +468,20 @@ export function RankingRoute() {
         hasCompareTray && compareEntities.length > 0 && 'max-sm:pb-[calc(var(--tabbar-h)+var(--tray-h)+24px+env(safe-area-inset-bottom))]',
       )}
       after={regionDrawerOpen && snapshotReady ? (
-        <RegionCompareDrawer
-          open
-          title="Region comparison"
-          regions={regions}
-          onChange={compareRegions}
-          entities={activeRegionPicks}
-          columns={regionColumns}
-          rows={REGION_COMPARE_ROWS}
-          after={regionCompareAfter}
-          onClose={regionComparison.close}
-          onRemove={(id) => compareRegions(activeRegionPicks.filter((region) => regionKey(region) !== id))}
-        />
+        <Suspense fallback={null}>
+          <RegionCompareDrawer
+            open
+            title="Region comparison"
+            regions={regions}
+            onChange={compareRegions}
+            entities={activeRegionPicks}
+            columns={regionColumns}
+            rows={REGION_COMPARE_ROWS}
+            after={regionCompareAfter}
+            onClose={regionComparison.close}
+            onRemove={(id) => compareRegions(activeRegionPicks.filter((region) => regionKey(region) !== id))}
+          />
+        </Suspense>
       ) : null}
     >
         {!comparePage && mode !== 'rankings' ? <ModeHeader mode={mode}>{mode === 'matches' ? <MatchTabs scope={effectiveScope} /> : mode === 'players' || mode === 'scouting' ? <PlayerViews mode={mode} scope={effectiveScope} /> : null}</ModeHeader> : null}

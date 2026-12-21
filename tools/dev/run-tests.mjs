@@ -81,11 +81,13 @@ async function run(files, concurrency, childEnv = env, { isolate = false } = {})
     const slot = cycle % 2 === 0 ? index % shardCount : shardCount - 1 - (index % shardCount)
     shards[slot].push(file)
   })
-  const codes = await Promise.all(shards.map(async (shard, index) => {
-    const own = index === 0 ? await run(isolated, 1, childEnv, { isolate: true }) : 0
-    const code = await spawnNode(['--import', loaderPath, '--test', '--test-isolation=none', ...shard], childEnv)
-    return own || code
-  }))
+  const tasks = shards
+    .filter((shard) => shard.length > 0)
+    .map((shard) => spawnNode(['--import', loaderPath, '--test', '--test-isolation=none', ...shard], childEnv))
+  if (isolated.length) {
+    tasks.push(run(isolated, 1, childEnv, { isolate: true }))
+  }
+  const codes = await Promise.all(tasks)
   return codes.find((code) => code !== 0) ?? 0
 }
 

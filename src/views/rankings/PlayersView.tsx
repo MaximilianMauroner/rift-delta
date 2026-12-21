@@ -91,10 +91,24 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
     ? checkpointPlayers.toSorted((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
     : playersForScope(directory, filter), [checkpointPlayers, directory, filter])
   const signals = useMemo(() => playerDiscovery(players, filter.season === 'All' ? [] : standings), [players, standings, filter.season])
-  const hasContext = [...signals.values()].some(signal => signal.team)
+  const hasContext = useMemo(() => {
+    for (const signal of signals.values()) {
+      if (signal.team) return true
+    }
+    return false
+  }, [signals])
   const view = !signals.size ? 'directory' : filters.view === 'losing' && !hasContext ? 'standouts' : filters.view
-  const sortByDifference = view === 'losing' && [...signals.values()].some(signal => signal.expected !== undefined)
-  const selectedPlayers = players.filter(player => filters.role === 'All' || player.role === filters.role)
+  const sortByDifference = useMemo(() => {
+    if (view !== 'losing') return false
+    for (const signal of signals.values()) {
+      if (signal.expected !== undefined) return true
+    }
+    return false
+  }, [signals, view])
+  const selectedPlayers = useMemo(
+    () => (filters.role === 'All' ? players : players.filter(player => player.role === filters.role)),
+    [players, filters.role],
+  )
   const clearFilters = () => {
     onSearchChange('')
     setFilters({ view: defaultView, role: 'All', region: 'All', profile: '' })
@@ -103,23 +117,27 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
   const statSource = providerFreshness([], manifest.sources.filter((source) => source.kind !== 'seed'))
     .find((provider) => provider.label === "Oracle's Elixir")
   const search = searchText.trim().toLowerCase()
-  const visible = selectedPlayers.filter((player) =>
-    (view !== 'losing' || losingStandout(signals.get(player.id))) &&
-    (filters.region === 'All' || playerLeague(player) === filters.region) &&
-    (!search || [player.name, player.team, player.teamCode ?? ''].some((value) => value.toLowerCase().includes(search))),
-  )
-  function sortScore(player: CompactPlayer) {
-    const signal = signals.get(player.id)
-    if (!signal) return -1
-    if (!sortByDifference) return signal.score
-    return signal.expected === undefined ? -1 : signal.score - signal.expected
-  }
-  if (view !== 'directory') {
-    visible.sort((a, b) => sortScore(b) - sortScore(a) || a.name.localeCompare(b.name))
-  }
+  const visible = useMemo(() => {
+    const filtered = selectedPlayers.filter((player) =>
+      (view !== 'losing' || losingStandout(signals.get(player.id))) &&
+      (filters.region === 'All' || playerLeague(player) === filters.region) &&
+      (!search || [player.name, player.team, player.teamCode ?? ''].some((value) => value.toLowerCase().includes(search))),
+    )
+    if (view === 'directory') return filtered
+    const sortScore = (player: CompactPlayer) => {
+      const signal = signals.get(player.id)
+      if (!signal) return -1
+      if (!sortByDifference) return signal.score
+      return signal.expected === undefined ? -1 : signal.score - signal.expected
+    }
+    return filtered.toSorted((a, b) => sortScore(b) - sortScore(a) || a.name.localeCompare(b.name))
+  }, [selectedPlayers, view, signals, filters.region, search, sortByDifference])
   const sortLabel = view === 'directory' ? 'name' : sortByDifference ? 'descriptive points above expectation' : 'descriptive role-stat percentile'
   const filterKey = JSON.stringify([filter, view, searchText, filters.role, filters.region])
-  const groups = !scouting && view === 'standouts' && !search ? roleGroups(visible) : []
+  const groups = useMemo(
+    () => (!scouting && view === 'standouts' && !search ? roleGroups(visible) : []),
+    [scouting, view, search, visible],
+  )
   const [measure, setMeasure] = useState({ filterKey: '', selection: '' })
   const defaultMeasure = filters.role !== 'All' && groups.length ? filters.role + groups[0].cards[0].stat : ''
   const active = measure.filterKey === filterKey ? measure.selection : defaultMeasure
