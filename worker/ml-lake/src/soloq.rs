@@ -75,7 +75,7 @@ pub fn glob(root: &Path, pattern: &str) -> Vec<PathBuf> {
     current
 }
 
-fn read_bytes(path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn read_bytes(path: &Path) -> Result<Vec<u8>> {
     let body = fs::read(path).with_context(|| format!("read {}", path.display()))?;
     if path.extension().is_some_and(|e| e == "gz") {
         let mut out = Vec::with_capacity(body.len() * 8);
@@ -136,7 +136,7 @@ fn num_or_zero(info: &Obj, k: &str) -> Result<f64> {
 
 pub const DEFAULT_MAX_CREATION_MS: i64 = 1797070329045;
 
-fn max_creation_ms() -> i64 {
+pub(crate) fn max_creation_ms() -> i64 {
     std::env::var("RIFT_ML_MAX_CREATION_MS")
         .ok()
         .and_then(|v| v.trim().parse::<i64>().ok())
@@ -337,22 +337,50 @@ impl<'de> serde::Deserialize<'de> for Skim<'de> {
 }
 
 /// `(mid, creation, nframes)` of an eligible match.
-type Hit = (String, i64, usize);
-type Chosen = HashMap<String, (i64, PathBuf, usize)>;
+pub(crate) type Hit = (String, i64, usize);
+type Chosen = HashMap<String, (i64, PathBuf, Option<usize>)>;
+
+// Collector envelopes put match metadata first. Decode a bounded prefix for
+// indexing, leaving full timeline parsing and CRC validation to parse_one.
+// Older envelopes and unusually large match objects use the general scanner.
+fn index_hit(path: &Path) -> Result<Option<(String, i64, Option<usize>)>> {
+    const PREFIX: &[u8] = br#"{"schemaVersion":"riot-match-timeline-v1","match":"#;
+    if path.extension().is_some_and(|e| e == "gz") {
+        let file = std::io::BufReader::new(fs::File::open(path)?);
+        let mut bytes = Vec::with_capacity(96 * 1024);
+        flate2::read::MultiGzDecoder::new(file)
+            .take(96 * 1024)
+            .read_to_end(&mut bytes)?;
+        if let Some(rest) = bytes.strip_prefix(PREFIX) {
+            let mut stream = serde_json::Deserializer::from_slice(rest).into_iter::<Value>();
+            if let Some(Ok(Value::Object(m))) = stream.next()
+                && rest[stream.byte_offset()..].starts_with(br#","timeline":"#)
+            {
+                let mid = match_id(&m)?;
+                let info = obj(key(&m, "info")?, "info")?;
+                if !eligible(&mid, info)? {
+                    return Ok(None);
+                }
+                let creation = req_int(Some(key(info, "gameCreation")?), "gameCreation")?;
+                return Ok(Some((mid, creation, None)));
+            }
+        }
+    }
+    Ok(scan_one(path)?.map(|(mid, t, n)| (mid, t, Some(n))))
+}
 type Ids = Vec<Option<i32>>;
 
 /// `_scan_one`: the hit for eligible matches.
 pub fn scan_one(path: &Path) -> Result<Option<Hit>> {
-    let body = read_bytes(path)?;
-    let skim: Skim =
-        serde_json::from_slice(&body).with_context(|| format!("parse {}", path.display()))?;
+    scan_bytes(&read_bytes(path)?).with_context(|| format!("parse {}", path.display()))
+}
+
+pub(crate) fn scan_bytes(body: &[u8]) -> Result<Option<Hit>> {
+    let skim: Skim = serde_json::from_slice(body)?;
     let m = match_of(&skim.record)?;
     let mid = match_id(m)?;
     let info = obj(key(m, "info")?, "info")?;
-    let frames = skim
-        .frames
-        .0
-        .map_err(|e| anyhow!("{}: {e}", path.display()))?;
+    let frames = skim.frames.0.map_err(|e| anyhow!("{e}"))?;
     if !eligible(&mid, info)? {
         return Ok(None);
     }
@@ -360,8 +388,8 @@ pub fn scan_one(path: &Path) -> Result<Option<Hit>> {
     Ok(Some((mid, creation, frames)))
 }
 
-/// `index(root, limit)`: chronological `(creation, mid)` order of deduplicated files.
-pub fn index(root: &Path, limit: Option<usize>) -> Result<Vec<PathBuf>> {
+/// Preserve the stock file-stem precedence, including aliases in other sources.
+pub(crate) fn source_groups(root: &Path) -> Vec<Vec<PathBuf>> {
     let mut order: Vec<Vec<PathBuf>> = Vec::new();
     let mut slot: HashMap<String, usize> = HashMap::new();
     for pattern in SOURCES {
@@ -395,25 +423,50 @@ pub fn index(root: &Path, limit: Option<usize>) -> Result<Vec<PathBuf>> {
         }
     }
 
+    order
+}
+
+/// `index(root, limit)`: chronological `(creation, mid)` order of deduplicated files.
+pub fn index(root: &Path, limit: Option<usize>) -> Result<Vec<PathBuf>> {
+    let order = source_groups(root);
     let mut chosen: Chosen = HashMap::new();
-    let fold = |chosen: &mut Chosen, hit: Option<Hit>, path: &Path| {
-        if let Some((mid, creation, nframes)) = hit
-            && chosen.get(&mid).is_none_or(|c| nframes > c.2)
-        {
-            chosen.insert(mid, (creation, path.to_path_buf(), nframes));
+    // File stems need not match IDs. Resolve ties by actual ID, preserving
+    // first-file order for equal frame counts even across different stems.
+    let fold = |chosen: &mut Chosen,
+                hit: Option<(String, i64, Option<usize>)>,
+                path: &Path|
+     -> Result<()> {
+        let Some((mid, creation, mut frames)) = hit else {
+            return Ok(());
+        };
+        if let Some((_, previous, count)) = chosen.get_mut(&mid) {
+            let full = |p: &Path| -> Result<usize> {
+                Ok(scan_one(p)?.context("match changed during indexing")?.2)
+            };
+            if count.is_none() {
+                *count = Some(full(previous)?);
+            }
+            if frames.is_none() {
+                frames = Some(full(path)?);
+            }
+            if frames <= *count {
+                return Ok(());
+            }
         }
+        chosen.insert(mid, (creation, path.to_path_buf(), frames));
+        Ok(())
     };
     match limit {
         Some(limit) if limit > 0 => {
             let chunk = 256.max(rayon::current_num_threads() * 32);
             'outer: for keys in order.chunks(chunk) {
-                let scans: Vec<Vec<Result<Option<Hit>>>> = keys
+                let scans: Vec<Vec<_>> = keys
                     .par_iter()
-                    .map(|copies| copies.iter().map(|p| scan_one(p)).collect())
+                    .map(|copies| copies.iter().map(|p| index_hit(p)).collect())
                     .collect();
                 for (copies, hits) in keys.iter().zip(scans) {
                     for (path, hit) in copies.iter().zip(hits) {
-                        fold(&mut chosen, hit?, path);
+                        fold(&mut chosen, hit?, path)?;
                     }
                     if chosen.len() >= limit {
                         break 'outer;
@@ -423,9 +476,9 @@ pub fn index(root: &Path, limit: Option<usize>) -> Result<Vec<PathBuf>> {
         }
         _ => {
             let all: Vec<&PathBuf> = order.iter().flatten().collect();
-            let hits: Vec<Result<Option<Hit>>> = all.par_iter().map(|p| scan_one(p)).collect();
+            let hits: Vec<_> = all.par_iter().map(|p| index_hit(p)).collect();
             for (path, hit) in all.into_iter().zip(hits) {
-                fold(&mut chosen, hit?, path);
+                fold(&mut chosen, hit?, path)?;
             }
         }
     }
@@ -518,7 +571,7 @@ impl Catalogs {
 }
 
 /// One `matches.parquet` row.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MatchRow {
     pub match_id: String,
     pub region: String,
@@ -634,10 +687,31 @@ fn match_row(mid: &str, info: &Obj, players: &[&Obj], timeline: bool) -> Result<
 
 /// `_parse_one(path)`.
 pub fn parse_one(path: &Path, catalogs: &Catalogs) -> Result<Parsed> {
-    let body = read_bytes(path)?;
-    let record: Value =
-        serde_json::from_slice(&body).with_context(|| format!("parse {}", path.display()))?;
+    parse_bytes(&read_bytes(path)?, catalogs).with_context(|| format!("parse {}", path.display()))
+}
+
+pub(crate) fn parse_bytes(body: &[u8], catalogs: &Catalogs) -> Result<Parsed> {
+    let record: Value = serde_json::from_slice(body)?;
+    parse_record(obj(&record, "record")?, catalogs)
+}
+
+pub(crate) fn parse_eligible(body: &[u8], catalogs: &Catalogs) -> Result<Option<(Hit, Parsed)>> {
+    let record: Value = serde_json::from_slice(body)?;
     let record = obj(&record, "record")?;
+    let m = match_of(record)?;
+    let mid = match_id(m)?;
+    let info = obj(key(m, "info")?, "info")?;
+    if !eligible(&mid, info)? {
+        return Ok(None);
+    }
+    let parsed = parse_record(record, catalogs)?;
+    Ok(Some((
+        (mid, parsed.row.creation_ms, frames_of(record)?.len()),
+        parsed,
+    )))
+}
+
+fn parse_record(record: &Obj, catalogs: &Catalogs) -> Result<Parsed> {
     let m = match_of(record)?;
     let mid = match_id(m)?;
     let info = obj(key(m, "info")?, "info")?;
@@ -686,29 +760,35 @@ pub fn parse_one(path: &Path, catalogs: &Catalogs) -> Result<Parsed> {
     })
 }
 
+type RankLine = Result<Option<(String, Obs)>>;
+
+/// Keep file order even when parsing in parallel. Equal timestamps use the
+/// first observation, and observation errors are specific to their player.
+pub(crate) fn rank_lines(path: &Path, body: &[u8]) -> Vec<RankLine> {
+    let mut lines: Vec<&[u8]> = body.split(|b| *b == b'\n').collect();
+    if lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines
+        .par_iter()
+        .map(|line| {
+            let rec: Value = serde_json::from_slice(line)
+                .with_context(|| format!("parse {}", path.display()))?;
+            let rec = obj(&rec, "lobby rank")?;
+            let Some(pid) = key(rec, "puuid")?.as_str() else {
+                return Ok(None);
+            };
+            let obs = rank_observation(rec);
+            Ok((!matches!(obs, Ok(None))).then(|| (pid.to_owned(), obs)))
+        })
+        .collect()
+}
+
 /// Global lobby ranks: valid or failing observations per puuid, in file order.
 pub fn load_ranks(root: &Path) -> Result<HashMap<String, Vec<Obs>>> {
     let mut ranks: HashMap<String, Vec<Obs>> = HashMap::new();
     for path in glob(root, "raw/*/lobby-ranks/*.jsonl") {
-        let body = fs::read(&path)?;
-        let mut lines: Vec<&[u8]> = body.split(|b| *b == b'\n').collect();
-        if lines.last().is_some_and(|l| l.is_empty()) {
-            lines.pop();
-        }
-        let parsed: Vec<Result<Option<(String, Obs)>>> = lines
-            .par_iter()
-            .map(|line| {
-                let rec: Value = serde_json::from_slice(line)
-                    .with_context(|| format!("parse {}", path.display()))?;
-                let rec = obj(&rec, "lobby rank")?;
-                let Some(pid) = key(rec, "puuid")?.as_str() else {
-                    return Ok(None);
-                };
-                let obs = rank_observation(rec);
-                Ok((!matches!(obs, Ok(None))).then(|| (pid.to_owned(), obs)))
-            })
-            .collect();
-        for item in parsed {
+        for item in rank_lines(&path, &fs::read(&path)?) {
             if let Some((pid, obs)) = item? {
                 ranks.entry(pid).or_default().push(obs);
             }

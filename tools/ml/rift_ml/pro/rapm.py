@@ -6,14 +6,16 @@ from collections import Counter, defaultdict
 
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve
+from scipy.linalg.lapack import dpotrf, dpotri
 from scipy.optimize import minimize
+from scipy.sparse import csr_matrix
 from scipy.special import expit
 from sklearn.feature_extraction import DictVectorizer
 
 from .state_space import chronology, played
 
 
-def fit(x, y, target, precision, penalty, offset=0):
+def fit(x, y, target, precision, penalty, offset=0, init=None):
     def objective(beta):
         z = x @ beta + offset
         error = z - target
@@ -22,9 +24,10 @@ def fit(x, y, target, precision, penalty, offset=0):
             expit(z) - y + precision * error
         ) + penalty * beta
 
+    x0 = np.zeros(x.shape[1]) if init is None else np.asarray(init, dtype=np.float64)
     res = minimize(
         objective,
-        np.zeros(x.shape[1]),
+        x0,
         jac=True,
         method="L-BFGS-B",
         options={"maxiter": 500, "ftol": 1e-11},
@@ -38,6 +41,14 @@ def covariance(x, z, precision, penalty):
     p = expit(z)
     h = (x.T @ x.multiply((p * (1 - p) + precision)[:, None])).toarray()
     h[np.diag_indices_from(h)] += penalty
+    # dpotrf + dpotri computes the symmetric inverse in-place with ~4x fewer FLOPs than cho_solve(I).
+    chol, info = dpotrf(h, lower=1, overwrite_a=1)
+    if info == 0:
+        inv, info2 = dpotri(chol, lower=1, overwrite_c=1)
+        if info2 == 0:
+            iu = np.triu_indices_from(inv, k=1)
+            inv[iu] = inv[(iu[1], iu[0])]
+            return inv
     return cho_solve(cho_factor(h), np.eye(len(h)))
 
 
@@ -70,6 +81,12 @@ class Online:
         self.player = {}
         self.composition = {}
         self.seen = {}
+        self._feat_index = {}
+        self._feat_names = []
+        self._csr_data = []
+        self._csr_indices = []
+        self._csr_indptr = [0]
+        self._last_beta = {}
 
     def observe(self, g, t, target, precision):
         x = Counter(blue=1)
@@ -89,17 +106,38 @@ class Online:
             self.composition[team] = (games * decay + 1, starts)
             self.seen[team] = t
         self.rows.append(x)
+        for k, v in x.items():
+            if not v:
+                continue
+            col = self._feat_index.get(k)
+            if col is None:
+                col = len(self._feat_names)
+                self._feat_index[k] = col
+                self._feat_names.append(k)
+            self._csr_indices.append(col)
+            self._csr_data.append(float(v))
+        self._csr_indptr.append(len(self._csr_data))
         self.labels.append((g["result"][10], target, precision))
 
     def refit(self):
-        vectorizer = DictVectorizer()
-        x = vectorizer.fit_transform(self.rows)
+        n_rows = len(self.labels)
+        n_cols = len(self._feat_names)
+        x = csr_matrix(
+            (
+                np.asarray(self._csr_data, dtype=np.float64),
+                np.asarray(self._csr_indices, dtype=np.int32),
+                np.asarray(self._csr_indptr, dtype=np.int32),
+            ),
+            shape=(n_rows, n_cols),
+        )
         y, target, precision = map(np.array, zip(*self.labels))
-        names = vectorizer.feature_names_
+        names = self._feat_names
         penalty = np.array(
             [self.penalty if k.startswith("player/") else 3 for k in names]
         )
-        beta = fit(x, y, target, precision, penalty)
+        init = np.array([self._last_beta.get(k, 0.0) for k in names], dtype=np.float64)
+        beta = fit(x, y, target, precision, penalty, init=init)
+        self._last_beta = dict(zip(names, beta))
         self.player = {k[7:]: b for k, b in zip(names, beta) if k.startswith("player/")}
 
     def delta(self, team, lineup):

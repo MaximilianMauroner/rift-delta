@@ -6,8 +6,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
+use rift_ml_lake::checksum::Sha256;
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 
 use crate::npz;
 use crate::py;
@@ -85,7 +85,7 @@ pub fn compute(root: &Path, slot: &str) -> Result<Value> {
             bail!("Unsupported checkpoint {}", path.display());
         }
         let mut file = fs::File::open(&path)?;
-        let mut hasher = Sha256::new();
+        let mut hasher = Sha256::default();
         let mut buffer = vec![0u8; 1 << 20];
         let mut first = true;
         loop {
@@ -99,7 +99,7 @@ pub fn compute(root: &Path, slot: &str) -> Result<Value> {
             first = false;
             hasher.update(&buffer[..n]);
         }
-        files.insert(relative(root, &path), format!("{:x}", hasher.finalize()));
+        files.insert(relative(root, &path), hasher.finish_hex());
         if ext == ".npz" {
             npz::validate(&path).with_context(|| format!("npz {}", path.display()))?;
         }

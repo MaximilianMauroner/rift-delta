@@ -1,6 +1,6 @@
 //! HTTP layer: FastAPI's body parsing, error rendering and routing for `create_app`.
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use axum::Router;
@@ -112,6 +112,26 @@ pub struct Shared {
     pub permits: Arc<Semaphore>,
     /// Longest wait for a permit before the request is refused as `overloaded`.
     pub queue_timeout: Duration,
+}
+
+pub(crate) type Live = Arc<RwLock<Arc<App>>>;
+
+#[derive(Clone)]
+struct Serving {
+    live: Live,
+    permits: Arc<Semaphore>,
+    queue_timeout: Duration,
+}
+
+impl Serving {
+    // Pin the App before queueing. The write lock is held for an Arc swap only.
+    fn snapshot(&self) -> Shared {
+        Shared {
+            app: self.live.read().unwrap().clone(),
+            permits: self.permits.clone(),
+            queue_timeout: self.queue_timeout,
+        }
+    }
 }
 
 /// `RIFT_ML_MAX_CONCURRENCY`, clamped to at least one.
@@ -232,8 +252,8 @@ async fn dispatch(state: Shared, headers: HeaderMap, bytes: Bytes, handler: Hand
 
 macro_rules! route {
     ($name:ident, $handler:path) => {
-        async fn $name(State(state): State<Shared>, headers: HeaderMap, bytes: Bytes) -> Response {
-            dispatch(state, headers, bytes, $handler).await
+        async fn $name(State(state): State<Serving>, headers: HeaderMap, bytes: Bytes) -> Response {
+            dispatch(state.snapshot(), headers, bytes, $handler).await
         }
     };
 }
@@ -242,10 +262,21 @@ route!(draft_route, crate::routes::draft);
 route!(builds_route, crate::routes::builds);
 route!(grade_route, crate::routes::grade);
 route!(analyze_route, crate::routes::analyze);
-route!(match_route, crate::routes::review);
+async fn match_route(State(state): State<Serving>, headers: HeaderMap, bytes: Bytes) -> Response {
+    let snapshot = state.snapshot();
+    let generation = snapshot.app.review_generation.clone();
+    let mut response = dispatch(snapshot, headers, bytes, crate::routes::review).await;
+    if let Some(id) = generation {
+        response.headers_mut().insert(
+            "x-rift-review-generation",
+            id.parse().expect("verified digest"),
+        );
+    }
+    response
+}
 
-async fn health_route(State(state): State<Shared>) -> Response {
-    let app = state.app;
+async fn health_route(State(state): State<Serving>) -> Response {
+    let app = state.snapshot().app;
     let result = tokio::task::spawn_blocking(move || Ok(app.health()))
         .await
         .unwrap_or_else(|e| Err(ApiError::Internal(e.to_string())));
@@ -253,8 +284,8 @@ async fn health_route(State(state): State<Shared>) -> Response {
 }
 
 /// `200` only when every required slot and catalog patch is loaded and verified, else `503`.
-async fn ready_route(State(state): State<Shared>) -> Response {
-    let app = state.app;
+async fn ready_route(State(state): State<Serving>) -> Response {
+    let app = state.snapshot().app;
     match tokio::task::spawn_blocking(move || app.ready()).await {
         Ok((true, body)) => json_response(StatusCode::OK, &body),
         Ok((false, body)) => json_response(StatusCode::SERVICE_UNAVAILABLE, &body),
@@ -291,6 +322,19 @@ pub fn router_with_limits(app: Arc<App>, limit: usize, queue_timeout: Duration) 
 
 /// The router over caller-built state, so tests can hold permits themselves.
 pub fn router_with_state(state: Shared) -> Router {
+    router_live(
+        Arc::new(RwLock::new(state.app)),
+        state.permits,
+        state.queue_timeout,
+    )
+}
+
+pub(crate) fn router_live(live: Live, permits: Arc<Semaphore>, queue_timeout: Duration) -> Router {
+    let state = Serving {
+        live,
+        permits,
+        queue_timeout,
+    };
     Router::new()
         .route(
             "/api/models/health",

@@ -4,7 +4,7 @@ Both servers run as HTTP processes on the same model root, lake and patch data, 
 time. Each request is sent `--warmup` times before `--repeat` timed calls. Results go to
 `.agents/artifacts/rust-ml/bench/serve.json`.
 
-Run: PYTHONPATH=tools/ml python tools/ml/bench/serve.py [--models models-full] [--repeat 50]
+On private Colab, run PYTHONPATH=tools/ml python tools/ml/bench/serve.py [--models models-full] [--repeat 50]
 """
 
 import argparse
@@ -178,6 +178,9 @@ def main():
     parser.add_argument("--repeat", type=int, default=50)
     parser.add_argument("--only", choices=("python", "rust"))
     args = parser.parse_args()
+    from rift_ml.compute import require_colab
+
+    require_colab()
     root = {"models-root": RUST / "models-root", "models-v2": ARTIFACTS / "models-v2"}.get(
         args.models, Path(args.models)
     )

@@ -12,6 +12,7 @@
 //! `RIFT_ML_DRAIN_TIMEOUT_MS`; past the deadline the process exits with an error instead of
 //! waiting on stuck requests.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
@@ -28,6 +29,7 @@ fn main() -> Result<()> {
         None => 4175,
     };
     let mut args = std::env::args().skip(1);
+    let mut prepare = None;
     while let Some(arg) = args.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((f, v)) => (f.to_string(), Some(v.to_string())),
@@ -42,12 +44,36 @@ fn main() -> Result<()> {
         match flag.as_str() {
             "--port" => port = value()?.parse().context("--port")?,
             "--host" => host = value()?,
+            "--prepare-review-index" => prepare = Some(PathBuf::from(value()?)),
             "-h" | "--help" => {
-                println!("usage: rift-ml-serve [--host HOST] [--port PORT]");
+                println!(
+                    "usage: rift-ml-serve [--host HOST] [--port PORT] | --prepare-review-index NEW_DIR"
+                );
                 return Ok(());
             }
             other => bail!("unknown argument {other}"),
         }
+    }
+    let root = std::env::var_os("RIFT_REVIEW_ROOT").map(PathBuf::from);
+    let fixed = std::env::var_os("RIFT_REVIEW_INDEX").map(PathBuf::from);
+    if fixed.is_some() || prepare.is_some() {
+        if root.is_some() || (fixed.is_some() && prepare.is_some()) {
+            bail!(
+                "choose one of a fixed review index, index preparation or incremental generations"
+            );
+        }
+        for key in ["RIFT_LAKE", "RIFT_MODELS", "RIFT_KIT_CATALOG"] {
+            if std::env::var_os(key).is_none_or(|value| value.is_empty()) {
+                bail!("a fixed review index requires {key}");
+            }
+        }
+    }
+    if let Some(output) = prepare {
+        println!(
+            "{}",
+            App::prepare_review_index(Config::from_env(), &output)?
+        );
+        return Ok(());
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -55,7 +81,20 @@ fn main() -> Result<()> {
         .build()?;
     let drain_timeout = drain_timeout_from_env();
     let drain = runtime.block_on(async move {
-        let app = Arc::new(tokio::task::spawn_blocking(|| App::new(Config::from_env())).await?);
+        let source = root.clone();
+        let app = Arc::new(
+            tokio::task::spawn_blocking(move || {
+                let config = Config::from_env();
+                if let Some(root) = source {
+                    return App::from_generation(config, &root);
+                }
+                if let Some(index) = fixed {
+                    return App::from_review_index(config, &index);
+                }
+                Ok(App::new(config))
+            })
+            .await??,
+        );
         let listener = tokio::net::TcpListener::bind((host.as_str(), port))
             .await
             .with_context(|| format!("bind {host}:{port}"))?;
@@ -63,7 +102,10 @@ fn main() -> Result<()> {
             "rift-ml-serve: listening on http://{}",
             listener.local_addr()?
         );
-        let router = rift_ml_serve::http::router(app);
+        let router = match root {
+            Some(root) => rift_ml_serve::control::router(root, app)?,
+            None => rift_ml_serve::http::router(app),
+        };
         anyhow::Ok(serve_with_drain(listener, router, shutdown_signal(), drain_timeout).await?)
     })?;
     // Dropping the runtime would wait indefinitely on blocking inference threads, including

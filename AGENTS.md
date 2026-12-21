@@ -1,6 +1,8 @@
 # Repository instructions
 
-Work locally with retained or fixture data. Provider collection, production activation, bucket changes, deployment and deletion require explicit authorization.
+Use retained or fixture data only. Keep development and lightweight checks local. **Run all ML training and heavy ML compute on Google Colab only, never on a local machine or the coding VM.** This includes small fits, resumes, preprocessing and packing for training, full parity replays and ML benchmarks. Use a private Colab runtime and only authorized inputs. If Colab is unavailable, stop and tell Max the specific blocker. Never fall back to local compute.
+
+Provider collection, production activation, bucket changes, deployment and deletion require explicit authorization.
 
 Run `pnpm run verify` before you finish a change. The command runs `typecheck` and `lint` in parallel, then the layout and model-ledger checks and the offline unit tests (`pnpm test:unit`). It reuses the last pass from `.cache/verify` when the source, installed packages and Node and pnpm versions are unchanged. Run `pnpm verify --fresh` to bypass the cache and rerun every check. Run single test files with `pnpm test:file <paths…>`, which sets the app tsconfig paths that `@/` imports need.
 

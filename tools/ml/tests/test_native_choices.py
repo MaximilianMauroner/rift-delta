@@ -1,9 +1,12 @@
 """Exact parity between rift-ml-choices and the Python C3 extractor."""
 
+import json
 import subprocess
 from dataclasses import fields
 from pathlib import Path
+from types import SimpleNamespace
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -74,6 +77,54 @@ def test_smoke_lake_parity(tmp_path):
     rows = assert_parity(SMOKE, None, tmp_path)
     assert {r.kind for r in rows} >= {"spells", "runes", "start", "shop", "legendary", "component"}
     assert any(r.history for r in rows)
+
+
+def test_new_and_resumed_shards_match_in_memory_fit(tmp_path, monkeypatch):
+    """Keep the original rows and weights through a partially completed, parallel fit."""
+    _need(SMOKE, DDRAGON)
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "bench"))
+    from coach_fit import ChoiceProgress
+    from rift_ml.choices.serve import fit_choices, fit_choices_parquet
+
+    source = c3.extract_native(SMOKE, DDRAGON, out=tmp_path / "source.parquet", threads=1)
+    # Keep several groups so that multiprocessing runs before and after the interruption.
+    table = pq.read_table(source)
+    table = table.filter(pc.is_in(table["kind"], value_set=pa.array(["spells", "start", "legendary"])))
+    path = tmp_path / "decisions.parquet"
+    pq.write_table(table, path, row_group_size=317)
+    rows, kits = c3.extract(SMOKE, DDRAGON, decisions=path)
+    groups = {(r.role, r.kind, r.slot) for r in rows}
+    assert len(groups) > 6 and any(r.history for r in rows)
+    monkeypatch.setenv("RIFT_ML_WORKERS", "1")
+    expected = fit_choices(rows, kits)
+
+    def interrupt():
+        if len(clock.report["choiceShards"]) == 2:
+            raise InterruptedError
+
+    clock = SimpleNamespace(args=SimpleNamespace(work=tmp_path), report={}, save=interrupt)
+    monkeypatch.setenv("RIFT_ML_WORKERS", "2")
+    with pytest.raises(InterruptedError):
+        fit_choices_parquet(path, kits, progress=ChoiceProgress(clock))
+    partial = dict(clock.report["choiceShards"])
+    assert len(partial) == 2
+    clock.save = lambda: None
+    for _ in range(2):
+        actual = fit_choices_parquet(path, kits, progress=ChoiceProgress(clock))
+        assert json.loads(json.dumps(actual.cells, allow_nan=False)) == json.loads(
+            json.dumps(expected.cells, allow_nan=False)
+        )
+        assert actual.arrays.keys() == expected.arrays.keys()
+        for key in actual.arrays:
+            np.testing.assert_array_equal(actual.arrays[key], expected.arrays[key])
+        assert len(clock.report["choiceShards"]) == len(groups)
+        assert partial.items() <= clock.report["choiceShards"].items()
+    progress = ChoiceProgress(clock)
+    key = next(iter(groups))
+    manifest = progress.root / progress.key(key) / "manifest.json"
+    manifest.write_bytes(manifest.read_bytes() + b"\n")
+    with pytest.raises(AssertionError):
+        progress.load(key)
 
 
 def test_wave_fixture_parity_with_offsets(tmp_path):

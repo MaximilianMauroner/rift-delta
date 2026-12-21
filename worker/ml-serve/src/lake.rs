@@ -1,16 +1,20 @@
 //! Retained SoloQ lake access: `MatchIndex`, `load_match` and the OOF C2 probabilities.
+pub mod indexed;
 
-use std::collections::{BTreeSet, HashMap};
+use crate::generation::{Pinned, PinnedReader};
+use parquet::file::reader::{ChunkReader, Length};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use arrow::array::{
     Array, ArrayRef, AsArray, BinaryArray, BooleanArray, FixedSizeListArray, Float32Array,
-    Float64Array, Int32Array, Int64Array, LargeBinaryArray, ListArray, RecordBatch, StringArray,
-    StructArray,
+    Float64Array, Int32Array, Int32DictionaryArray, Int64Array, LargeBinaryArray, ListArray,
+    RecordBatch, StringArray, StructArray,
 };
-use arrow::datatypes::{DataType, Float32Type, Float64Type, Int32Type, Int64Type};
+use arrow::datatypes::{DataType, Field, Float32Type, Float64Type, Int32Type, Int64Type, Schema};
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder, RowSelection,
@@ -291,17 +295,92 @@ pub struct MatchRows {
     pub history: Vec<HistoryRow>,
 }
 
-const TABLES: [&str; 4] = ["matches", "frames", "events", "history"];
+/// Flat lakes use ordinary file opens. Generation tables use the same verified
+/// descriptor for the index, projected reads and the full form replay.
+enum Source {
+    Flat(PathBuf),
+    Verified(Arc<Pinned>),
+}
+
+enum Input {
+    Flat(File),
+    Verified(PinnedReader),
+}
+
+impl Source {
+    fn open(&self) -> Result<Input> {
+        Ok(match self {
+            Self::Flat(path) => {
+                Input::Flat(File::open(path).with_context(|| format!("open {}", path.display()))?)
+            }
+            Self::Verified(file) => {
+                file.check()?;
+                Input::Verified(PinnedReader(file.clone()))
+            }
+        })
+    }
+
+    fn intact(&self) -> bool {
+        match self {
+            Self::Flat(_) => true,
+            Self::Verified(file) => file.still_linked(),
+        }
+    }
+}
+
+impl Length for Input {
+    fn len(&self) -> u64 {
+        match self {
+            Self::Flat(file) => file.len(),
+            Self::Verified(file) => file.len(),
+        }
+    }
+}
+
+impl ChunkReader for Input {
+    type T = Box<dyn std::io::Read + Send>;
+
+    fn get_read(&self, start: u64) -> parquet::errors::Result<Self::T> {
+        Ok(match self {
+            Self::Flat(file) => Box::new(file.get_read(start)?),
+            Self::Verified(file) => Box::new(file.get_read(start)?),
+        })
+    }
+
+    fn get_bytes(&self, start: u64, length: usize) -> parquet::errors::Result<axum::body::Bytes> {
+        match self {
+            Self::Flat(file) => file.get_bytes(start, length),
+            Self::Verified(file) => file.get_bytes(start, length),
+        }
+    }
+}
 
 struct Table {
-    path: PathBuf,
+    source: Source,
     metadata: ArrowReaderMetadata,
     slices: HashMap<String, Vec<(usize, usize, usize)>>,
 }
 
+#[derive(Default)]
+struct Coverage {
+    patches: BTreeSet<String>,
+    reviewable: HashSet<String>,
+}
+
+pub(crate) struct Timeline {
+    frames: Table,
+    events: Table,
+}
+
 pub struct MatchIndex {
-    tables: Vec<Table>,
+    matches: Table,
+    history: Table,
+    timelines: Vec<Arc<Timeline>>,
+    by_match: HashMap<String, usize>,
     patches: Vec<String>,
+    all_forms: OnceLock<HashMap<String, Vec<rift_ml_encode::form::FormRow>>>,
+    form_init: Mutex<()>,
+    fixed: Option<indexed::Fixed>,
 }
 
 fn column<'a>(batch: &'a RecordBatch, name: &str) -> Result<&'a ArrayRef> {
@@ -438,7 +517,7 @@ fn fixed<const N: usize>(row: &Option<Vec<Option<f64>>>) -> Result<[f64; N]> {
 }
 
 fn reader(table: &Table, group: usize, start: usize, length: usize) -> Result<Vec<RecordBatch>> {
-    let file = File::open(&table.path)?;
+    let file = table.source.open()?;
     let selection = RowSelection::from(vec![RowSelector::skip(start), RowSelector::select(length)]);
     let reader = ParquetRecordBatchReaderBuilder::new_with_metadata(file, table.metadata.clone())
         .with_row_groups(vec![group])
@@ -450,95 +529,526 @@ fn reader(table: &Table, group: usize, start: usize, length: usize) -> Result<Ve
         .map_err(Into::into)
 }
 
-impl MatchIndex {
-    pub fn build(lake: &Path) -> Result<Self> {
-        let mut tables = Vec::new();
-        let mut patches = BTreeSet::new();
-        for name in TABLES {
-            let path = lake.join(format!("{name}.parquet"));
-            let file = File::open(&path).with_context(|| format!("open {}", path.display()))?;
-            let metadata = ArrowReaderMetadata::load(&file, ArrowReaderOptions::new())?;
-            let schema = metadata.metadata().file_metadata().schema_descr_ptr();
-            let fields = metadata.schema().fields();
-            let id = fields
-                .iter()
-                .position(|f| f.name() == "match_id")
-                .ok_or_else(|| anyhow!("{name}: match_id"))?;
-            let mut slices: HashMap<String, Vec<(usize, usize, usize)>> = HashMap::new();
-            let groups = metadata.metadata().num_row_groups();
-            let mut projection = vec![id];
-            let patch_index = fields.iter().position(|f| f.name() == "patch");
-            if name == "matches"
-                && let Some(p) = patch_index
-            {
+impl Table {
+    fn scan(source: Source, name: &str, coverage: &mut Coverage) -> Result<Self> {
+        let metadata = ArrowReaderMetadata::load(&source.open()?, ArrowReaderOptions::new())?;
+        let schema = metadata.metadata().file_metadata().schema_descr_ptr();
+        let fields = metadata.schema().fields();
+        let strict = matches!(source, Source::Verified(_));
+        if strict {
+            use rift_ml_lake::out;
+            let expected = match name {
+                "matches" => out::matches_schema(),
+                "history" => out::history_schema(),
+                "events" => out::events_schema(),
+                "frames" => out::frames_schema(),
+                _ => bail!("unknown review table"),
+            };
+            ensure!(metadata.schema() == &expected, "incompatible {name} schema");
+        }
+        let mut projection = vec![metadata.schema().index_of("match_id")?];
+        if name == "matches" {
+            if let Some(p) = fields.iter().position(|f| f.name() == "patch") {
                 projection.push(p);
             }
-            for group in 0..groups {
-                let reader = ParquetRecordBatchReaderBuilder::new_with_metadata(
-                    File::open(&path)?,
-                    metadata.clone(),
-                )
-                .with_row_groups(vec![group])
-                .with_projection(ProjectionMask::roots(&schema, projection.clone()))
-                .with_batch_size(1 << 16)
-                .build()?;
-                let mut offset = 0usize;
-                let mut current: Option<(String, usize)> = None;
-                for batch in reader {
-                    let batch = batch?;
-                    let ids = strings(column(&batch, "match_id")?)?;
-                    if name == "matches" && patch_index.is_some() {
-                        for p in strings(column(&batch, "patch")?)?.into_iter().flatten() {
-                            patches.insert(p);
-                        }
-                    }
-                    for mid in ids {
-                        let mid = mid.unwrap_or_default();
-                        match &current {
-                            Some((m, _)) if *m == mid => {}
-                            _ => {
-                                if let Some((m, s)) = current.take() {
-                                    slices.entry(m).or_default().push((group, s, offset - s));
-                                }
-                                current = Some((mid, offset));
+            if strict {
+                projection.push(metadata.schema().index_of("has_timeline")?);
+                projection.push(metadata.schema().index_of("creation_ms")?);
+            }
+        }
+        let n_rg = metadata.metadata().num_row_groups();
+        let mut last_match: Option<(i64, String)> = None;
+        let mut slices: HashMap<String, Vec<(usize, usize, usize)>> = HashMap::new();
+        let n_threads = if name != "matches" && n_rg >= 4 {
+            std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1)
+                .min(n_rg)
+                .min(12)
+        } else {
+            1
+        };
+        if n_threads > 1 {
+            // Decode `match_id` as Int32Dictionary when stored as Utf8 so RLE_DICTIONARY pages
+            // (e.g. 243M event rows in 2 MB compressed) never allocate 243M string copies.
+            let mid_idx = projection[0];
+            let dict_meta: Option<ArrowReaderMetadata> =
+                if metadata.schema().field(mid_idx).data_type() == &DataType::Utf8 {
+                    let dict_fields: Vec<Arc<Field>> = metadata
+                        .schema()
+                        .fields()
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, f)| {
+                            if idx == mid_idx {
+                                Arc::new(Field::new(
+                                    f.name(),
+                                    DataType::Dictionary(
+                                        Box::new(DataType::Int32),
+                                        Box::new(DataType::Utf8),
+                                    ),
+                                    f.is_nullable(),
+                                ))
+                            } else {
+                                f.clone()
                             }
-                        }
-                        offset += 1;
+                        })
+                        .collect();
+                    let dict_schema = Arc::new(Schema::new(dict_fields));
+                    ArrowReaderMetadata::load(
+                        &source.open()?,
+                        ArrowReaderOptions::new().with_schema(dict_schema),
+                    )
+                    .ok()
+                } else {
+                    None
+                };
+            let scan_meta = dict_meta.as_ref().unwrap_or(&metadata);
+            let scan_schema = scan_meta.metadata().file_metadata().schema_descr_ptr();
+            let chunk = n_rg.div_ceil(n_threads);
+            let parts: Vec<HashMap<String, Vec<(usize, usize, usize)>>> =
+                std::thread::scope(|s| {
+                    let mut handles = Vec::new();
+                    for start_rg in (0..n_rg).step_by(chunk) {
+                        let end_rg = (start_rg + chunk).min(n_rg);
+                        let src_ref = &source;
+                        let meta_ref = scan_meta;
+                        let schema_ref = &scan_schema;
+                        let proj_ref = &projection;
+                        handles.push(s.spawn(
+                            move || -> Result<HashMap<String, Vec<(usize, usize, usize)>>> {
+                                let mut local: HashMap<String, Vec<(usize, usize, usize)>> =
+                                    HashMap::new();
+                                let rgs: Vec<usize> = (start_rg..end_rg).collect();
+                                let input = ParquetRecordBatchReaderBuilder::new_with_metadata(
+                                    src_ref.open()?,
+                                    meta_ref.clone(),
+                                )
+                                .with_row_groups(rgs)
+                                .with_projection(ProjectionMask::roots(
+                                    schema_ref,
+                                    proj_ref.clone(),
+                                ))
+                                .with_batch_size(1 << 18)
+                                .build()?;
+                                let mut group = start_rg;
+                                let mut rg_len =
+                                    meta_ref.metadata().row_group(group).num_rows() as usize;
+                                let mut offset = 0usize;
+                                let mut current: Option<(String, usize)> = None;
+                                let flush_group =
+                                    |local: &mut HashMap<String, Vec<(usize, usize, usize)>>,
+                                     current: &mut Option<(String, usize)>,
+                                     group: usize,
+                                     offset: usize| {
+                                        if let Some((id, start)) = current.take() {
+                                            local.entry(id).or_default().push((
+                                                group,
+                                                start,
+                                                offset - start,
+                                            ));
+                                        }
+                                    };
+                                for batch in input {
+                                    let batch = batch?;
+                                    let col = column(&batch, "match_id")?;
+                                    let mut bi = 0usize;
+                                    let b_len = batch.num_rows();
+                                    while bi < b_len {
+                                        while group < end_rg && offset >= rg_len {
+                                            flush_group(&mut local, &mut current, group, offset);
+                                            group += 1;
+                                            offset = 0;
+                                            if group < end_rg {
+                                                rg_len =
+                                                    meta_ref.metadata().row_group(group).num_rows()
+                                                        as usize;
+                                            }
+                                        }
+                                        let take = (b_len - bi).min(rg_len - offset);
+                                        let b_end = bi + take;
+                                        if let Some(dict) =
+                                            col.as_any().downcast_ref::<Int32DictionaryArray>()
+                                        {
+                                            let vals = dict
+                                                .values()
+                                                .as_any()
+                                                .downcast_ref::<StringArray>()
+                                                .context("expected string dictionary values")?;
+                                            let keys = dict.keys().values();
+                                            if dict.null_count() == 0 {
+                                                let mut pos = bi;
+                                                while pos < b_end {
+                                                    let k = keys[pos];
+                                                    let run_start = pos;
+                                                    pos += 1;
+                                                    while pos < b_end && keys[pos] == k {
+                                                        pos += 1;
+                                                    }
+                                                    let run_len = pos - run_start;
+                                                    let mid = vals.value(k as usize);
+                                                    ensure!(
+                                                        !strict || !mid.is_empty(),
+                                                        "empty match id in {name}"
+                                                    );
+                                                    if current
+                                                        .as_ref()
+                                                        .is_none_or(|(id, _)| id != mid)
+                                                    {
+                                                        flush_group(
+                                                            &mut local,
+                                                            &mut current,
+                                                            group,
+                                                            offset,
+                                                        );
+                                                        current = Some((mid.to_owned(), offset));
+                                                    }
+                                                    offset += run_len;
+                                                }
+                                            } else {
+                                                for i in bi..b_end {
+                                                    let mid = if dict.is_valid(i) {
+                                                        vals.value(keys[i] as usize)
+                                                    } else {
+                                                        ""
+                                                    };
+                                                    ensure!(
+                                                        !strict || !mid.is_empty(),
+                                                        "empty match id in {name}"
+                                                    );
+                                                    if current
+                                                        .as_ref()
+                                                        .is_none_or(|(id, _)| id != mid)
+                                                    {
+                                                        flush_group(
+                                                            &mut local,
+                                                            &mut current,
+                                                            group,
+                                                            offset,
+                                                        );
+                                                        current = Some((mid.to_owned(), offset));
+                                                    }
+                                                    offset += 1;
+                                                }
+                                            }
+                                        } else {
+                                            let ids = col
+                                                .as_any()
+                                                .downcast_ref::<StringArray>()
+                                                .context("expected string match ids")?;
+                                            for i in bi..b_end {
+                                                let mid =
+                                                    if ids.is_valid(i) { ids.value(i) } else { "" };
+                                                ensure!(
+                                                    !strict || !mid.is_empty(),
+                                                    "empty match id in {name}"
+                                                );
+                                                if current.as_ref().is_none_or(|(id, _)| id != mid)
+                                                {
+                                                    flush_group(
+                                                        &mut local,
+                                                        &mut current,
+                                                        group,
+                                                        offset,
+                                                    );
+                                                    current = Some((mid.to_owned(), offset));
+                                                }
+                                                offset += 1;
+                                            }
+                                        }
+                                        bi = b_end;
+                                        if offset >= rg_len {
+                                            flush_group(&mut local, &mut current, group, offset);
+                                            group += 1;
+                                            offset = 0;
+                                            if group < end_rg {
+                                                rg_len =
+                                                    meta_ref.metadata().row_group(group).num_rows()
+                                                        as usize;
+                                            }
+                                        }
+                                    }
+                                }
+                                if group < end_rg {
+                                    flush_group(&mut local, &mut current, group, offset);
+                                }
+                                Ok(local)
+                            },
+                        ));
                     }
-                }
-                if let Some((m, s)) = current.take() {
-                    slices.entry(m).or_default().push((group, s, offset - s));
+                    let mut out = Vec::with_capacity(handles.len());
+                    for h in handles {
+                        out.push(
+                            h.join()
+                                .map_err(|_| anyhow!("table scan thread panicked"))??,
+                        );
+                    }
+                    Ok::<_, anyhow::Error>(out)
+                })?;
+            for part in parts {
+                for (id, spans) in part {
+                    slices.entry(id).or_default().extend(spans);
                 }
             }
-            tables.push(Table {
-                path,
+            ensure!(source.intact(), "review table changed while indexing");
+            return Ok(Self {
+                source,
                 metadata,
                 slices,
             });
         }
-        Ok(MatchIndex {
-            tables,
-            patches: patches.into_iter().collect(),
+        for group in 0..n_rg {
+            let input = ParquetRecordBatchReaderBuilder::new_with_metadata(
+                source.open()?,
+                metadata.clone(),
+            )
+            .with_row_groups(vec![group])
+            .with_projection(ProjectionMask::roots(&schema, projection.clone()))
+            .with_batch_size(1 << 16)
+            .build()?;
+            let mut offset = 0usize;
+            let mut current: Option<(String, usize)> = None;
+            for batch in input {
+                let batch = batch?;
+                let ids = column(&batch, "match_id")?
+                    .as_any()
+                    .downcast_ref::<StringArray>()
+                    .context("expected string match ids")?;
+                if name == "matches" {
+                    if let Some(col) = batch.column_by_name("patch") {
+                        let patches = col
+                            .as_any()
+                            .downcast_ref::<StringArray>()
+                            .context("expected patch strings")?;
+                        for patch in patches.iter().flatten() {
+                            if !coverage.patches.contains(patch) {
+                                coverage.patches.insert(patch.to_string());
+                            }
+                        }
+                    }
+                    if strict {
+                        let timeline = column(&batch, "has_timeline")?.as_boolean();
+                        let created = column(&batch, "creation_ms")?.as_primitive::<Int64Type>();
+                        for i in 0..ids.len() {
+                            ensure!(
+                                timeline.is_valid(i) && created.is_valid(i),
+                                "missing match metadata"
+                            );
+                            let key = (created.value(i), ids.value(i).to_owned());
+                            ensure!(
+                                last_match.as_ref().is_none_or(|old| old < &key),
+                                "matches out of order"
+                            );
+                            last_match = Some(key);
+                            if timeline.value(i) {
+                                coverage.reviewable.insert(ids.value(i).to_owned());
+                            }
+                        }
+                    }
+                }
+                for i in 0..ids.len() {
+                    let mid = if ids.is_valid(i) { ids.value(i) } else { "" };
+                    ensure!(!strict || !mid.is_empty(), "empty match id in {name}");
+                    if current.as_ref().is_none_or(|(id, _)| id != mid) {
+                        if let Some((id, start)) = current.take() {
+                            slices
+                                .entry(id)
+                                .or_default()
+                                .push((group, start, offset - start));
+                        }
+                        current = Some((mid.to_owned(), offset));
+                    }
+                    offset += 1;
+                }
+            }
+            if let Some((id, start)) = current {
+                slices
+                    .entry(id)
+                    .or_default()
+                    .push((group, start, offset - start));
+            }
+        }
+        ensure!(source.intact(), "review table changed while indexing");
+        Ok(Self {
+            source,
+            metadata,
+            slices,
         })
+    }
+
+    fn rows(&self) -> u64 {
+        self.metadata.metadata().file_metadata().num_rows() as u64
+    }
+
+    fn count(&self, mid: &str) -> usize {
+        self.slices
+            .get(mid)
+            .into_iter()
+            .flatten()
+            .map(|(_, _, n)| n)
+            .sum()
+    }
+
+    fn batches(&self, mid: &str) -> Result<Vec<RecordBatch>> {
+        let mut out = Vec::new();
+        for &(group, start, length) in self.slices.get(mid).into_iter().flatten() {
+            out.extend(reader(self, group, start, length)?);
+        }
+        if let Source::Verified(file) = &self.source {
+            file.check()?;
+        }
+        Ok(out)
+    }
+}
+
+impl Timeline {
+    pub(crate) fn scan(frames: Arc<Pinned>, events: Arc<Pinned>) -> Result<Self> {
+        let mut coverage = Coverage::default();
+        let frames = Table::scan(Source::Verified(frames), "frames", &mut coverage)?;
+        let events = Table::scan(Source::Verified(events), "events", &mut coverage)?;
+        ensure!(
+            events
+                .slices
+                .keys()
+                .all(|mid| frames.slices.contains_key(mid)),
+            "events in wrong partition"
+        );
+        Ok(Self { frames, events })
+    }
+
+    pub(crate) fn still_linked(&self) -> bool {
+        self.frames.source.intact() && self.events.source.intact()
+    }
+}
+
+impl MatchIndex {
+    pub fn build(lake: &Path) -> Result<Self> {
+        let (matches, coverage, history, frames, events) = std::thread::scope(|s| {
+            let m_h = s.spawn(|| -> Result<(Table, Coverage)> {
+                let mut cov = Coverage::default();
+                let t = Table::scan(
+                    Source::Flat(lake.join("matches.parquet")),
+                    "matches",
+                    &mut cov,
+                )?;
+                Ok((t, cov))
+            });
+            let h_h = s.spawn(|| {
+                let mut cov = Coverage::default();
+                Table::scan(
+                    Source::Flat(lake.join("history.parquet")),
+                    "history",
+                    &mut cov,
+                )
+            });
+            let f_h = s.spawn(|| {
+                let mut cov = Coverage::default();
+                Table::scan(
+                    Source::Flat(lake.join("frames.parquet")),
+                    "frames",
+                    &mut cov,
+                )
+            });
+            let e_h = s.spawn(|| {
+                let mut cov = Coverage::default();
+                Table::scan(
+                    Source::Flat(lake.join("events.parquet")),
+                    "events",
+                    &mut cov,
+                )
+            });
+            let (matches, coverage) =
+                m_h.join().map_err(|_| anyhow!("matches scan panicked"))??;
+            let history = h_h.join().map_err(|_| anyhow!("history scan panicked"))??;
+            let frames = f_h.join().map_err(|_| anyhow!("frames scan panicked"))??;
+            let events = e_h.join().map_err(|_| anyhow!("events scan panicked"))??;
+            Ok::<_, anyhow::Error>((matches, coverage, history, frames, events))
+        })?;
+        let timeline = Timeline { frames, events };
+        Ok(Self {
+            matches,
+            history,
+            timelines: vec![Arc::new(timeline)],
+            by_match: HashMap::new(),
+            patches: coverage.patches.into_iter().collect(),
+            all_forms: OnceLock::new(),
+            form_init: Mutex::new(()),
+            fixed: None,
+        })
+    }
+
+    pub(crate) fn assemble(
+        matches: Arc<Pinned>,
+        history: Arc<Pinned>,
+        timelines: Vec<Arc<Timeline>>,
+        counts: [u64; 4],
+    ) -> Result<Self> {
+        let mut coverage = Coverage::default();
+        let matches = Table::scan(Source::Verified(matches), "matches", &mut coverage)?;
+        let history = Table::scan(Source::Verified(history), "history", &mut coverage)?;
+        let mut by_match = HashMap::with_capacity(coverage.reviewable.len());
+        let mut actual = [matches.rows(), 0, 0, history.rows()];
+        for (i, part) in timelines.iter().enumerate() {
+            actual[1] += part.frames.rows();
+            actual[2] += part.events.rows();
+            for mid in part.frames.slices.keys() {
+                ensure!(
+                    coverage.reviewable.remove(mid),
+                    "overlapping or unknown timeline"
+                );
+                by_match.insert(mid.clone(), i);
+            }
+        }
+        ensure!(actual == counts, "review counts differ from the manifest");
+        ensure!(coverage.reviewable.is_empty(), "missing timeline partition");
+        ensure!(
+            matches.slices.len() == history.slices.len() && !matches.slices.is_empty(),
+            "missing matches or history"
+        );
+        for mid in matches.slices.keys() {
+            ensure!(
+                matches.count(mid) == 1 && history.count(mid) == 10,
+                "duplicate match or incomplete history"
+            );
+        }
+        Ok(Self {
+            matches,
+            history,
+            timelines,
+            by_match,
+            patches: coverage.patches.into_iter().collect(),
+            all_forms: OnceLock::new(),
+            form_init: Mutex::new(()),
+            fixed: None,
+        })
+    }
+
+    pub(crate) fn intact(&self) -> bool {
+        self.matches.source.intact()
+            && self.history.source.intact()
+            && self.timelines.iter().all(|part| part.still_linked())
+            && self.fixed.as_ref().is_none_or(indexed::Fixed::intact)
+    }
+
+    pub(crate) fn partitions(&self) -> usize {
+        self.timelines.len()
+    }
+    pub(crate) fn timeline_partition(&self, mid: &str) -> Option<usize> {
+        self.by_match.get(mid).copied()
+    }
+    pub(crate) fn partition_has_timelines(&self, i: usize) -> bool {
+        !self.timelines[i].frames.slices.is_empty()
     }
 
     pub fn patches(&self) -> &[String] {
         &self.patches
     }
 
-    fn batches(&self, table: usize, mid: &str) -> Result<Vec<RecordBatch>> {
-        let t = &self.tables[table];
-        let mut out = Vec::new();
-        for &(group, start, length) in t.slices.get(mid).map(Vec::as_slice).unwrap_or(&[]) {
-            out.extend(reader(t, group, start, length)?);
-        }
-        Ok(out)
-    }
-
     /// `load_match`: `None` when the match is unknown or has no timeline.
     pub fn load(&self, mid: &str) -> Result<Option<MatchRows>> {
         let matches = self
-            .batches(0, mid)?
+            .matches
+            .batches(mid)?
             .iter()
             .map(read_matches)
             .collect::<Result<Vec<_>>>()?
@@ -549,22 +1059,26 @@ impl MatchIndex {
         if !first.has_timeline {
             return Ok(None);
         }
-        let mut frames = self
-            .batches(1, mid)?
+        let part = &self.timelines[self.timeline_partition(mid).unwrap_or(0)];
+        let mut frames = part
+            .frames
+            .batches(mid)?
             .iter()
             .map(read_frames)
             .collect::<Result<Vec<_>>>()?
             .concat();
         frames.sort_by_key(|f| f.frame_idx);
-        let mut events = self
-            .batches(2, mid)?
+        let mut events = part
+            .events
+            .batches(mid)?
             .iter()
             .map(read_events)
             .collect::<Result<Vec<_>>>()?
             .concat();
         events.sort_by_key(|e| e.event_idx);
         let mut history = self
-            .batches(3, mid)?
+            .history
+            .batches(mid)?
             .iter()
             .map(read_history)
             .collect::<Result<Vec<_>>>()?
@@ -576,6 +1090,110 @@ impl MatchIndex {
             events,
             history,
         }))
+    }
+
+    /// `features.match_form(lake, mid)`: replay `FormStream` over `matches.parquet` sorted
+    /// stably by `creation_ms`, caching all matches after the first pass so subsequent cold
+    /// match reviews are O(1) instead of rescanning the full lake.
+    pub fn match_form(&self, mid: &str) -> Result<Vec<FormRow>> {
+        if let Some(fixed) = &self.fixed {
+            return Ok(Self::form_rows(&fixed.form(mid)?));
+        }
+        // A pair of validation probes (or concurrent cold requests) must
+        // replay the cohort only once. Leave the cache empty on errors.
+        if self.all_forms.get().is_none() {
+            let _guard = self
+                .form_init
+                .lock()
+                .map_err(|_| anyhow!("form replay failed"))?;
+            if self.all_forms.get().is_none() {
+                let computed = self.compute_all_forms()?;
+                let _ = self.all_forms.set(computed);
+            }
+        }
+        let rows = self
+            .all_forms
+            .get()
+            .and_then(|forms| forms.get(mid))
+            .ok_or_else(|| anyhow!("KeyError: {mid}"))?;
+        Ok(Self::form_rows(rows))
+    }
+
+    fn form_rows(rows: &[rift_ml_encode::form::FormRow]) -> Vec<FormRow> {
+        // Keep the compact, non-nullable representation in the cohort cache.
+        rows.iter()
+            .map(|f| FormRow {
+                games_30d: Some(f.games_30d as f64),
+                wins_30d: Some(f.wins_30d as f64),
+                champ_games_30d: Some(f.champ_games_30d as f64),
+                champ_wins_30d: Some(f.champ_wins_30d as f64),
+                days_since_champ: Some(f.days_since_champ),
+                hours_since_last: Some(f.hours_since_last),
+                streak: Some(f.streak as f64),
+                session_losses: Some(f.session_losses as f64),
+                residual: Some(f.residual),
+                rating: Some(f.rating),
+                rated_games: Some(f.rated_games as f64),
+                last_end_ms: f.last_end_ms,
+            })
+            .collect()
+    }
+
+    fn compute_all_forms(&self) -> Result<HashMap<String, Vec<rift_ml_encode::form::FormRow>>> {
+        let t = &self.matches;
+        let schema = t.metadata.metadata().file_metadata().schema_descr_ptr();
+        let fields = t.metadata.schema().fields();
+        let cols = [
+            "match_id",
+            "creation_ms",
+            "end_ms",
+            "puuids",
+            "champions",
+            "blue_win",
+        ];
+        let indices: Vec<usize> = cols
+            .iter()
+            .map(|name| {
+                fields
+                    .iter()
+                    .position(|f| f.name() == name)
+                    .ok_or_else(|| anyhow!("matches: missing column {name}"))
+            })
+            .collect::<Result<_>>()?;
+        let mask = ProjectionMask::roots(&schema, indices);
+        let reader = ParquetRecordBatchReaderBuilder::new_with_metadata(
+            t.source.open()?,
+            t.metadata.clone(),
+        )
+        .with_projection(mask)
+        .with_batch_size(1 << 16)
+        .build()?;
+        if matches!(t.source, Source::Verified(_)) {
+            // Table::scan has already established strict chronological order.
+            // Retain results, not every player's input string a second time.
+            let mut stream = rift_ml_encode::form::FormStream::new();
+            let mut forms = HashMap::with_capacity(t.slices.len());
+            for batch in reader {
+                for game in
+                    rift_ml_encode::rows::form_matches(&batch?).map_err(|e| anyhow!("{e}"))?
+                {
+                    let rows = stream.observe(&game).map_err(|e| anyhow!("{e}"))?;
+                    forms.insert(game.match_id, rows);
+                }
+            }
+            ensure!(
+                t.source.intact(),
+                "review matches changed during form replay"
+            );
+            return Ok(forms);
+        }
+        let mut replay = Vec::new();
+        for batch in reader {
+            let batch = batch?;
+            replay.extend(rift_ml_encode::rows::form_matches(&batch).map_err(|e| anyhow!("{e}"))?);
+        }
+        replay.sort_by_key(|m| m.creation_ms);
+        rift_ml_encode::form::form_rows(&replay, |_| true).map_err(|e| anyhow!("{e}"))
     }
 }
 

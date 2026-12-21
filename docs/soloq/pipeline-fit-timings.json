@@ -1,0 +1,959 @@
+{
+  "coach": [
+    {
+      "browser": {
+        "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+        "deadlineMisses": 0,
+        "fetchMs": 3085.4188039999995,
+        "generation": null,
+        "render": "191db8ff40b991f90890a563e3992508231014d001f7f9e335a87100dc0b8c0c",
+        "renderMs": 118.53676800000085,
+        "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+        "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+      },
+      "compute": {
+        "batchSize": 32,
+        "compile": false,
+        "cuda": "13.2",
+        "device": "cuda",
+        "gpu": "NVIDIA L4",
+        "neuralPrecision": "bfloat16",
+        "torch": "2.15.0+cu132",
+        "vramBytes": 23659151360
+      },
+      "config": {
+        "d": 32,
+        "epochs": 1,
+        "layers": 4,
+        "trees": 60
+      },
+      "coverage": {
+        "patches": [
+          "16.20",
+          "16.21",
+          "16.22",
+          "16.23",
+          "16.24"
+        ],
+        "regions": 12
+      },
+      "decisions": 30650768,
+      "details": [
+        {
+          "name": "C1 pretraining",
+          "startSec": 210.16981844800011,
+          "wallSec": 42.93709905600008
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 559.1686235839998,
+          "wallSec": 114.99941144399963
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 559.1686765499999,
+          "wallSec": 125.33251272399957
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 866.113775152,
+          "wallSec": 4.021971856000164
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 895.0588157499997,
+          "wallSec": 22.531039268000313
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 895.0587745160001,
+          "wallSec": 47.760444030000144
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 1029.0979144369994,
+          "wallSec": 8.05235613700006
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 1055.299511112,
+          "wallSec": 49.03766218100009
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 1055.2994682439994,
+          "wallSec": 78.15826961000039
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 1230.0221058369998,
+          "wallSec": 12.210336414999801
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 1268.8373971889996,
+          "wallSec": 74.27148071600004
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 1268.8373554239997,
+          "wallSec": 113.4767026569998
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 1466.2190031379996,
+          "wallSec": 16.04847837499983
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 1517.6624982599997,
+          "wallSec": 82.9401562210005
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 1517.6625343599999,
+          "wallSec": 94.31997322299958
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 1710.8638914189996,
+          "wallSec": 20.69491937299972
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 1780.6231376099995,
+          "wallSec": 108.69200737900064
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 1780.6231705339997,
+          "wallSec": 118.18087157199989
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 2001.0746415539998,
+          "wallSec": 15.75677268599975
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 2020.8094597439995,
+          "wallSec": 15.509957070000382
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 2040.3553143379995,
+          "wallSec": 14.52918029600005
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 2059.8781578569997,
+          "wallSec": 14.615996475999964
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 2079.8632794739997,
+          "wallSec": 15.349977038000361
+        }
+      ],
+      "encodedRows": 6401877,
+      "examples": 2142470,
+      "folds": [
+        {
+          "frames": 998051,
+          "heldOut": 35708,
+          "sha256": "2940200397c1f1cf7639e5a19edb333d5a7cbbaf2c2a41699e4816cec649f3c0",
+          "train": 35623
+        },
+        {
+          "frames": 1029314,
+          "heldOut": 35706,
+          "sha256": "0656d0d97cea9cc874bc389be3acdc3d83ef8cb55e1a9f5ab2fbb36e939438a1",
+          "train": 71276
+        },
+        {
+          "frames": 1054785,
+          "heldOut": 35709,
+          "sha256": "81f94686f558f691212ee92a37655f9aed79082a0f0cab53a389ac85811c3320",
+          "train": 106943
+        },
+        {
+          "frames": 1060112,
+          "heldOut": 35708,
+          "sha256": "baa1ed027ecf36c161432fc848a5186c6dae1323cd12d49dd014023e8b005480",
+          "train": 142474
+        },
+        {
+          "frames": 1052123,
+          "heldOut": 35709,
+          "sha256": "35f908248501ff14402a255c4ea460847edf3a8f5a98b7660c8e2fd2f241d9d1",
+          "train": 178265
+        }
+      ],
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
+        "logicalCpus": 12,
+        "machine": "x86_64",
+        "python": "3.12.3",
+        "ramBytes": 56863301632,
+        "runtime": "Google Colab",
+        "system": "Linux",
+        "threads": 6,
+        "workers": 4
+      },
+      "index": {
+        "attempt": 0,
+        "bytes": 91975465,
+        "matches": 214247,
+        "oof": 178540,
+        "receipt": "d0a06e8c011d9b0fe94dd2bb5a9a2a800382157865a1155e58984bd45d728487"
+      },
+      "inputs": {
+        "events": 243458466,
+        "frames": 6401100,
+        "history": 2142470,
+        "matches": 214247
+      },
+      "inputsSha256": {
+        "events": "d55550570aab7032699a0c9ddea6abc5ddf600b5c511c0fe5d60daaaf8d8f460",
+        "frames": "66557a1672c962f735a1b1dfadad7579d6111dd1fa2eaf2dd5fc7abdb9e80c9c",
+        "history": "fa47c25f81e3844f60a4354ca71f4e8363b3409808e6e570e0dd32084425da95",
+        "matches": "19c02fb114293567d53e4090b1313f13ffa1fd129ada3329dd9bd6f00e6433f6"
+      },
+      "native": {
+        "ml-choices": "1f2bc61ed1c187a568e5fe4c79646cba239ca8b93a631eb80361f63d00ffbdb9",
+        "ml-encode": "2cc447bf46771e096f2330fd56a0d88ae9436c0527caaccc0da131f361572b66"
+      },
+      "package": {
+        "bytes": 56591855,
+        "freshManifests": {
+          "c1_entities": "a6572054b3463313a65727f60892d965734a74bc973e28e5f6bec411fd547f7f",
+          "c2_world": "2df19b3527e623e777424ebee58a77be5e9dba26085c52c207856b0a1b3857c8",
+          "c3_choices": "91b218fe005938b0908614d18967694285e981a85107b1604533263f9ab84b6c",
+          "c4_draft": "9d2370df85e5bddcd2dfd88f3574df789742d5cdf42ec897bb54706c4092e881",
+          "c5_ratings": "13c65a894c30ce3e9e310d2c0473fb98ab73b0ccb6f1babd27fd14859d092fc1"
+        },
+        "slots": 9
+      },
+      "peakRssKiB": 901808,
+      "product": "coach",
+      "roleStorage": "perGame",
+      "scores": {
+        "c1": {
+          "items": 4.60653897197783,
+          "runes": 3.9991997295717736,
+          "shards": 1.7726881996591086,
+          "spells": 1.4538887335224746
+        },
+        "c2": {
+          "champion_only": {
+            "ece": 0.008215901941998316,
+            "logLoss": 0.6930712386787893,
+            "n": 21425
+          },
+          "p95Ms": 8.472756999253761,
+          "rolePriorChampions": 173,
+          "timeline": {
+            "ece": 0.003125112571129674,
+            "logLoss": 0.5198649968087111,
+            "n": 631969
+          },
+          "with_history": {
+            "ece": 0.005652200960440704,
+            "logLoss": 0.6858220962952735,
+            "n": 21425
+          }
+        },
+        "c3": {
+          "coverage": {
+            "Descriptive": 1633,
+            "Lean": 16,
+            "Strong": 7,
+            "Toss-up": 8,
+            "Transferred": 0
+          },
+          "decisions": 30650768,
+          "directPairs": {
+            "1": 5448,
+            "2": 7929,
+            "3": 7197
+          },
+          "hidden": {
+            "baselineLogLoss": 0.6931385472695077,
+            "champions": 173,
+            "folds": 5,
+            "hiddenLogLoss": 0.6931252445065763
+          },
+          "itemPair": [
+            [
+              3078
+            ],
+            [
+              2503
+            ]
+          ],
+          "leadGold": {
+            "adjusted": 0.034080905083328616,
+            "raw": -165.55138486977535
+          },
+          "placeboMean": -0.00016784044143536414
+        },
+        "c4": {
+          "diagnostics": {
+            "calibration": {
+              "draft": 0.6899275855648955,
+              "noInteractions": 0.6906062549282125
+            },
+            "ece": {
+              "draft": 0.005820987516092473,
+              "noInteractions": 0.005453876146752327
+            },
+            "games": {
+              "calibration": 34183,
+              "test": 42852,
+              "train": 136348
+            },
+            "interactionPenalty": 0.01,
+            "mainC": 1.0,
+            "mainScale": 0.5574116114748158,
+            "mix": 0.8712950348854065,
+            "scale": 0.5653653740882874
+          },
+          "draft": 0.690946758601605,
+          "mainEffects": 0.6913842392185311,
+          "noInteractions": 0.6913244917900276
+        },
+        "c5": {
+          "conservationGames": 12,
+          "conservationMaxError": 5.551115123125783e-17,
+          "durationMaxDifference": 0.0,
+          "fallbackRate": 0.0,
+          "players": 107120,
+          "predictors": [
+            "champion",
+            "role",
+            "patch",
+            "rank",
+            "matchup",
+            "pregame_prob"
+          ],
+          "winFlips": 0
+        },
+        "oof": {
+          "champion_only": {
+            "ece": 0.006988292663911908,
+            "logLoss": 0.6926408240135526,
+            "n": 178540
+          },
+          "folds": 5,
+          "probability": {
+            "ece": 0.005358674792230497,
+            "logLoss": 0.5228725609177888,
+            "n": 5194385
+          },
+          "sha256": "258fbd804c6621be0ae985fcf9db3daeea156b5d3f6c80b79534d94f6b5b52c7",
+          "with_history": {
+            "ece": 0.008954626469178864,
+            "logLoss": 0.6856663291214264,
+            "n": 178540
+          }
+        }
+      },
+      "servingAttempt": 0,
+      "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+      "shards": {
+        "count": 141,
+        "sha256": "3f79ad6410ca6abebf4d2d32d622a72bb31eaecc7a6cd4025eebedc0c1f155c5"
+      },
+      "stages": [
+        {
+          "cpuSec": 5.03,
+          "elapsedSec": 5.0341691369994805,
+          "load1": 0.70654296875,
+          "name": "imports",
+          "wallSec": 5.0341691369994805
+        },
+        {
+          "cpuSec": 35.559999999999995,
+          "elapsedSec": 43.48878389999936,
+          "load1": 1.0,
+          "name": "readAndStageTables",
+          "wallSec": 38.45461476299988
+        },
+        {
+          "cpuSec": 21.750000000000007,
+          "elapsedSec": 51.400695221000205,
+          "load1": 1.55419921875,
+          "name": "examples",
+          "wallSec": 7.911911321000844
+        },
+        {
+          "cpuSec": 259.80999999999995,
+          "elapsedSec": 205.53329019299963,
+          "load1": 10.1279296875,
+          "name": "encode",
+          "wallSec": 154.13259497199942
+        },
+        {
+          "cpuSec": 48.31,
+          "elapsedSec": 253.83920944500005,
+          "load1": 5.4609375,
+          "name": "entities",
+          "wallSec": 48.30591925200042
+        },
+        {
+          "cpuSec": 915.5,
+          "elapsedSec": 865.5102696399999,
+          "load1": 1.66796875,
+          "name": "world",
+          "wallSec": 611.6710601949999
+        },
+        {
+          "cpuSec": 317.8900000000001,
+          "elapsedSec": 1028.7827313729995,
+          "load1": 2.6953125,
+          "name": "fold1",
+          "wallSec": 163.27246173299955
+        },
+        {
+          "cpuSec": 495.97,
+          "elapsedSec": 1229.577155127,
+          "load1": 2.7001953125,
+          "name": "fold2",
+          "wallSec": 200.7944237540005
+        },
+        {
+          "cpuSec": 675.77,
+          "elapsedSec": 1465.6804191599995,
+          "load1": 2.94580078125,
+          "name": "fold3",
+          "wallSec": 236.1032640329995
+        },
+        {
+          "cpuSec": 593.0899999999997,
+          "elapsedSec": 1710.2402624380002,
+          "load1": 2.48046875,
+          "name": "fold4",
+          "wallSec": 244.5598432780007
+        },
+        {
+          "cpuSec": 722.44,
+          "elapsedSec": 1997.6331214430002,
+          "load1": 2.84912109375,
+          "name": "fold5",
+          "wallSec": 287.392859005
+        },
+        {
+          "cpuSec": 177.4699999999998,
+          "elapsedSec": 2099.1777780739994,
+          "load1": 2.01318359375,
+          "name": "coldStartEvaluation",
+          "wallSec": 101.54465663099927
+        },
+        {
+          "cpuSec": 5.75,
+          "elapsedSec": 2104.1513626589995,
+          "load1": 1.931640625,
+          "name": "evaluateOOF",
+          "wallSec": 4.973584585000026
+        },
+        {
+          "cpuSec": 586.4300000000003,
+          "elapsedSec": 2238.184458201,
+          "load1": 4.90869140625,
+          "name": "decisions",
+          "wallSec": 134.0330955420004
+        },
+        {
+          "cpuSec": 29432.890000000003,
+          "elapsedSec": 13651.912792142,
+          "load1": 1.14501953125,
+          "name": "choices",
+          "wallSec": 11413.728333940999
+        },
+        {
+          "cpuSec": 972.010000000002,
+          "elapsedSec": 13825.611976932,
+          "load1": 5.97509765625,
+          "name": "draft",
+          "wallSec": 173.69918478999898
+        },
+        {
+          "cpuSec": 239.48999999999796,
+          "elapsedSec": 14015.527924175,
+          "load1": 1.48779296875,
+          "name": "ratings",
+          "wallSec": 189.91594724300012
+        },
+        {
+          "cpuSec": 0.9100000000034925,
+          "elapsedSec": 14016.448926016,
+          "load1": 1.48779296875,
+          "name": "verifyAndPackage",
+          "wallSec": 0.9210018410012708
+        },
+        {
+          "cpuSec": 99.1099999999933,
+          "elapsedSec": 14114.828739774002,
+          "load1": 1.41357421875,
+          "name": "prepareIndex",
+          "wallSec": 98.37981375800155
+        },
+        {
+          "elapsedSec": 14161.223347004001,
+          "load1": 1.2802734375,
+          "name": "interruptionAndRecovery",
+          "wallSec": 46.394607229998655
+        },
+        {
+          "elapsedSec": 14175.160091918002,
+          "load1": 1.4521484375,
+          "name": "authenticatedChromium",
+          "wallSec": 13.936744914000883
+        }
+      ],
+      "tableStorage": "linked",
+      "totalSec": 14175.160091918002,
+      "trainingExamples": 1280940
+    }
+  ],
+  "pro": [
+    {
+      "browser": {
+        "deadlineMisses": 0,
+        "fetchMs": 2090.155597,
+        "render": "e8037ae1e260bc64918067a5cf1f1815ed0f46e8791cbacca39aede28bd6442f",
+        "renderMs": 47.02152699999988,
+        "turns": 10,
+        "wire": "052d83b485a360adccc085b6263e0e6edadabc7563186f644012e10e1f220682"
+      },
+      "details": [
+        {
+          "name": "P1 replay and selection",
+          "startSec": 6.600857729999916,
+          "wallSec": 19.923112893000052
+        },
+        {
+          "name": "P2 ratings",
+          "startSec": 26.576698620000116,
+          "wallSec": 11.201588688999891
+        },
+        {
+          "name": "P3 draft",
+          "startSec": 38.69774688200005,
+          "wallSec": 4.103129301000081
+        },
+        {
+          "name": "P4 style",
+          "startSec": 42.82236559100011,
+          "wallSec": 1.743787323000106
+        }
+      ],
+      "evaluation": {
+        "draftGames": 16056,
+        "games": 16154,
+        "sha256": "57a4909931f74667930531d49495029f590248160c244516029c2decf46653cf"
+      },
+      "hardware": {
+        "cpu": "AMD EPYC 7B12",
+        "cpus": [
+          2,
+          3
+        ],
+        "logicalCpus": 8,
+        "machine": "x86_64",
+        "python": "3.12.3",
+        "ramBytes": 54750392320,
+        "runtime": "Google Colab",
+        "system": "Linux",
+        "threads": 1,
+        "workers": 1
+      },
+      "inputs": {
+        "pro_games": 16154,
+        "pro_series": 7711
+      },
+      "package": {
+        "bytes": 62365031,
+        "freshManifests": {
+          "p1_state_space": "143ba8e12ffcdf86c3cb0609c1ce72cb744cc8999b0135cc7e569c4523f7cd9a",
+          "p2_rapm": "7276be655f6ac2d3529e5e4e1524eb0c6fcbc7b76d86594a69d72e67d1aad843",
+          "p3_pro_draft": "09adfeb8d767bac0443fcdbe73fe3b8f37a2657c847564149b180631b9d3aedb",
+          "p4_style": "0e02a0313c4463e13d693ae0d2d60a5e49fc5418de9aba08dc84fdf5df304a73"
+        },
+        "slots": 9
+      },
+      "peakRssKiB": 1468820,
+      "product": "pro",
+      "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+      "stages": [
+        {
+          "cpuSec": 1.9400000000000004,
+          "elapsedSec": 1.9416186060002474,
+          "load1": 0.59326171875,
+          "name": "imports",
+          "wallSec": 1.9416186060002474
+        },
+        {
+          "cpuSec": 3.66,
+          "elapsedSec": 5.571432590000313,
+          "load1": 0.59326171875,
+          "name": "rebuildAndCheckTables",
+          "wallSec": 3.629813984000066
+        },
+        {
+          "cpuSec": 39.56,
+          "elapsedSec": 45.35448997599997,
+          "load1": 1.15771484375,
+          "name": "fitEvaluateAndExport",
+          "wallSec": 39.783057385999655
+        },
+        {
+          "cpuSec": 0.8499999999999943,
+          "elapsedSec": 46.72132263599997,
+          "load1": 1.2255859375,
+          "name": "verifyAndPackage",
+          "wallSec": 1.36683266
+        },
+        {
+          "elapsedSec": 52.970859530000325,
+          "load1": 1.5283203125,
+          "name": "authenticatedChromium",
+          "wallSec": 6.249536894000357
+        }
+      ],
+      "totalSec": 52.970859530000325
+    },
+    {
+      "browser": {
+        "deadlineMisses": 0,
+        "fetchMs": 1416.162932,
+        "render": "e8037ae1e260bc64918067a5cf1f1815ed0f46e8791cbacca39aede28bd6442f",
+        "renderMs": 51.01563000000033,
+        "turns": 10,
+        "wire": "052d83b485a360adccc085b6263e0e6edadabc7563186f644012e10e1f220682"
+      },
+      "details": [
+        {
+          "name": "P1 replay and selection",
+          "startSec": 5.668832334999934,
+          "wallSec": 18.45197890999998
+        },
+        {
+          "name": "P2 ratings",
+          "startSec": 24.166511827999784,
+          "wallSec": 10.957126303000223
+        },
+        {
+          "name": "P3 draft",
+          "startSec": 35.95709926399968,
+          "wallSec": 4.252193553000325
+        },
+        {
+          "name": "P4 style",
+          "startSec": 40.23261385399974,
+          "wallSec": 1.651554624000255
+        }
+      ],
+      "evaluation": {
+        "draftGames": 16056,
+        "games": 16154,
+        "sha256": "57a4909931f74667930531d49495029f590248160c244516029c2decf46653cf"
+      },
+      "hardware": {
+        "cpu": "AMD EPYC 7B12",
+        "cpus": [
+          2,
+          3
+        ],
+        "logicalCpus": 8,
+        "machine": "x86_64",
+        "python": "3.12.3",
+        "ramBytes": 54750392320,
+        "runtime": "Google Colab",
+        "system": "Linux",
+        "threads": 1,
+        "workers": 1
+      },
+      "inputs": {
+        "pro_games": 16154,
+        "pro_series": 7711
+      },
+      "package": {
+        "bytes": 62365031,
+        "freshManifests": {
+          "p1_state_space": "143ba8e12ffcdf86c3cb0609c1ce72cb744cc8999b0135cc7e569c4523f7cd9a",
+          "p2_rapm": "7276be655f6ac2d3529e5e4e1524eb0c6fcbc7b76d86594a69d72e67d1aad843",
+          "p3_pro_draft": "09adfeb8d767bac0443fcdbe73fe3b8f37a2657c847564149b180631b9d3aedb",
+          "p4_style": "0e02a0313c4463e13d693ae0d2d60a5e49fc5418de9aba08dc84fdf5df304a73"
+        },
+        "slots": 9
+      },
+      "peakRssKiB": 1469044,
+      "product": "pro",
+      "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+      "stages": [
+        {
+          "cpuSec": 1.72,
+          "elapsedSec": 1.7228356019995772,
+          "load1": 1.18505859375,
+          "name": "imports",
+          "wallSec": 1.7228356019995772
+        },
+        {
+          "cpuSec": 3.3099999999999996,
+          "elapsedSec": 5.013676707999821,
+          "load1": 1.18505859375,
+          "name": "rebuildAndCheckTables",
+          "wallSec": 3.2908411060002436
+        },
+        {
+          "cpuSec": 37.58,
+          "elapsedSec": 42.68135049199964,
+          "load1": 1.146484375,
+          "name": "fitEvaluateAndExport",
+          "wallSec": 37.66767378399982
+        },
+        {
+          "cpuSec": 0.6399999999999935,
+          "elapsedSec": 43.31731467999998,
+          "load1": 1.146484375,
+          "name": "verifyAndPackage",
+          "wallSec": 0.6359641880003437
+        },
+        {
+          "elapsedSec": 45.93249639099986,
+          "load1": 1.05419921875,
+          "name": "authenticatedChromium",
+          "wallSec": 2.6151817109998774
+        }
+      ],
+      "totalSec": 45.93249639099986
+    },
+    {
+      "browser": {
+        "deadlineMisses": 0,
+        "fetchMs": 1345.9004579999998,
+        "render": "07935bfe1c21cde3f9e50a4f5a5d3be3705e382fb78267897d4234c62a3b08dc",
+        "renderMs": 48.58980700000029,
+        "turns": 10,
+        "wire": "1945e4c58518cad6823fc2894134d0a373731a9fa84135ea01bae8994d83a841"
+      },
+      "details": [
+        {
+          "name": "P1 replay and selection",
+          "startSec": 8.297447115000068,
+          "wallSec": 24.62752422299991
+        },
+        {
+          "name": "P2 ratings",
+          "startSec": 33.45844026900022,
+          "wallSec": 13.711032834999969
+        },
+        {
+          "name": "P3 draft",
+          "startSec": 48.239913187000184,
+          "wallSec": 5.237670668999726
+        },
+        {
+          "name": "P4 style",
+          "startSec": 53.50394263899989,
+          "wallSec": 2.01901316600015
+        }
+      ],
+      "evaluation": {
+        "draftGames": 19897,
+        "games": 20004,
+        "sha256": "f3af01663c8774f0432afccb8731cc318432903a3ec79003645530c3b72f01a0"
+      },
+      "hardware": {
+        "cpu": "AMD EPYC 7B12",
+        "cpus": [
+          2,
+          3
+        ],
+        "logicalCpus": 8,
+        "machine": "x86_64",
+        "python": "3.12.3",
+        "ramBytes": 54750392320,
+        "runtime": "Google Colab",
+        "system": "Linux",
+        "threads": 1,
+        "workers": 1
+      },
+      "inputs": {
+        "pro_games": 20004,
+        "pro_series": 9347
+      },
+      "package": {
+        "bytes": 62984136,
+        "freshManifests": {
+          "p1_state_space": "c0cdd9a9ea5ddeb22829bf79beb4942be1a7a43bd6fe057d729a7ce94d4c56cf",
+          "p2_rapm": "ba704e191936fd89a8f285cf219abb8df3cc3a62616de976e7c4ff3f46375290",
+          "p3_pro_draft": "9ab41f6bb6b644e9217c1d6cb850b216a655d3858c81c1f37624e4df4f5c80e7",
+          "p4_style": "aa11f81077695721d2b4ee85cf04c7519406038172b5717e626495f55e2b4803"
+        },
+        "slots": 9
+      },
+      "peakRssKiB": 1745496,
+      "product": "pro",
+      "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+      "stages": [
+        {
+          "cpuSec": 1.9700000000000002,
+          "elapsedSec": 2.560037943000225,
+          "load1": 1.48583984375,
+          "name": "imports",
+          "wallSec": 2.560037943000225
+        },
+        {
+          "cpuSec": 4.9399999999999995,
+          "elapsedSec": 7.499475923000318,
+          "load1": 1.44677734375,
+          "name": "rebuildAndCheckTables",
+          "wallSec": 4.939437980000093
+        },
+        {
+          "cpuSec": 48.44,
+          "elapsedSec": 55.98605045500017,
+          "load1": 1.3310546875,
+          "name": "fitEvaluateAndExport",
+          "wallSec": 48.48657453199985
+        },
+        {
+          "cpuSec": 0.6700000000000017,
+          "elapsedSec": 56.65374246700003,
+          "load1": 1.3310546875,
+          "name": "verifyAndPackage",
+          "wallSec": 0.6676920119998613
+        },
+        {
+          "elapsedSec": 59.18053497400024,
+          "load1": 1.384765625,
+          "name": "authenticatedChromium",
+          "wallSec": 2.5267925070002093
+        }
+      ],
+      "totalSec": 59.18053497400024
+    },
+    {
+      "browser": {
+        "deadlineMisses": 0,
+        "fetchMs": 1219.8499769999999,
+        "render": "07935bfe1c21cde3f9e50a4f5a5d3be3705e382fb78267897d4234c62a3b08dc",
+        "renderMs": 46.25308200000018,
+        "turns": 10,
+        "wire": "1945e4c58518cad6823fc2894134d0a373731a9fa84135ea01bae8994d83a841"
+      },
+      "details": [
+        {
+          "name": "P1 replay and selection",
+          "startSec": 7.282642717999806,
+          "wallSec": 25.667538925999906
+        },
+        {
+          "name": "P2 ratings",
+          "startSec": 33.50413945199989,
+          "wallSec": 13.896383985999819
+        },
+        {
+          "name": "P3 draft",
+          "startSec": 48.201900140999896,
+          "wallSec": 5.407043986999724
+        },
+        {
+          "name": "P4 style",
+          "startSec": 53.63893561999976,
+          "wallSec": 2.0835528220000015
+        }
+      ],
+      "evaluation": {
+        "draftGames": 19897,
+        "games": 20004,
+        "sha256": "f3af01663c8774f0432afccb8731cc318432903a3ec79003645530c3b72f01a0"
+      },
+      "hardware": {
+        "cpu": "AMD EPYC 7B12",
+        "cpus": [
+          2,
+          3
+        ],
+        "logicalCpus": 8,
+        "machine": "x86_64",
+        "python": "3.12.3",
+        "ramBytes": 54750392320,
+        "runtime": "Google Colab",
+        "system": "Linux",
+        "threads": 1,
+        "workers": 1
+      },
+      "inputs": {
+        "pro_games": 20004,
+        "pro_series": 9347
+      },
+      "package": {
+        "bytes": 62984136,
+        "freshManifests": {
+          "p1_state_space": "c0cdd9a9ea5ddeb22829bf79beb4942be1a7a43bd6fe057d729a7ce94d4c56cf",
+          "p2_rapm": "ba704e191936fd89a8f285cf219abb8df3cc3a62616de976e7c4ff3f46375290",
+          "p3_pro_draft": "9ab41f6bb6b644e9217c1d6cb850b216a655d3858c81c1f37624e4df4f5c80e7",
+          "p4_style": "aa11f81077695721d2b4ee85cf04c7519406038172b5717e626495f55e2b4803"
+        },
+        "slots": 9
+      },
+      "peakRssKiB": 1749496,
+      "product": "pro",
+      "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+      "stages": [
+        {
+          "cpuSec": 1.7,
+          "elapsedSec": 1.7047147270000096,
+          "load1": 1.353515625,
+          "name": "imports",
+          "wallSec": 1.7047147270000096
+        },
+        {
+          "cpuSec": 4.83,
+          "elapsedSec": 6.486173181999675,
+          "load1": 1.3251953125,
+          "name": "rebuildAndCheckTables",
+          "wallSec": 4.781458454999665
+        },
+        {
+          "cpuSec": 49.52,
+          "elapsedSec": 56.17011877999994,
+          "load1": 1.2197265625,
+          "name": "fitEvaluateAndExport",
+          "wallSec": 49.683945598000264
+        },
+        {
+          "cpuSec": 0.6599999999999966,
+          "elapsedSec": 56.825955926999995,
+          "load1": 1.20166015625,
+          "name": "verifyAndPackage",
+          "wallSec": 0.6558371470000566
+        },
+        {
+          "elapsedSec": 59.209120772999995,
+          "load1": 1.20166015625,
+          "name": "authenticatedChromium",
+          "wallSec": 2.3831648459999997
+        }
+      ],
+      "totalSec": 59.209120772999995
+    }
+  ]
+}

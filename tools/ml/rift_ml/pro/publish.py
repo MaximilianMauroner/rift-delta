@@ -212,6 +212,8 @@ def publish(lake, root, style_source=None, as_of_ms=None, embeddings=None):
 
 
 if __name__ == "__main__":
+    from ..compute import require_colab
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("lake", type=Path)
     parser.add_argument("output", type=Path)
@@ -222,6 +224,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--as-of-ms", type=int)
     args = parser.parse_args()
+    require_colab()
     digest = (
         hashlib.sha256(args.style_source.read_bytes()).hexdigest()
         if args.style_source

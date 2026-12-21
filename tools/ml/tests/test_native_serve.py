@@ -5,7 +5,8 @@ codes, key order, value types and strings must match exactly and numbers within 
 skips when the release binary, ONNX Runtime or the retained artifacts are missing.
 
 Build the binary with `cargo build -p rift-ml-serve --release` in `worker/`. Set
-`RIFT_ML_SERVE_BIN` to test another build. A per-route summary is written to
+`RIFT_ML_SERVE_BIN` to test another build. Set `RIFT_ML_EXTRA_ROOT` to use a
+specific release for parity, missing-slot and remount checks. A per-route summary is written to
 `.agents/artifacts/rust-ml/parity/<config>.json`.
 """
 
@@ -18,6 +19,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import pytest
 
@@ -35,11 +37,11 @@ ARTIFACTS = (
 BINARY = Path(
     os.getenv("RIFT_ML_SERVE_BIN", WORKTREE / "worker/target/release/rift-ml-serve")
 )
-DDRAGON = ARTIFACTS.parent.parent / "data/raw/ddragon"
+DDRAGON = Path(os.getenv("RIFT_DATA_DIR", ARTIFACTS.parent.parent / "data")) / "raw/ddragon"
 # RIFT_ML_LAKE points the review routes at the lake a fresh RIFT_ML_EXTRA_ROOT was trained on.
 LAKE = Path(os.getenv("RIFT_ML_LAKE", ARTIFACTS / "models-v2/work/soloq"))
 OUTPUT = WORKTREE / ".agents/artifacts/rust-ml"
-CATALOG = OUTPUT / "kit-catalog"
+CATALOG = Path(os.getenv("RIFT_KIT_CATALOG", OUTPUT / "kit-catalog"))
 SLOTS = (
     "c1_entities",
     "c2_world",
@@ -212,14 +214,19 @@ class Pair:
 
 
 def lake_rows():
-    from rift_ml.ratings.review import load_match
+    from rift_ml.ratings.review import MatchIndex, load_match
 
-    matches = pq.read_table(LAKE / "matches.parquet").to_pylist()
-    oof = set(
-        pq.read_table(LAKE.parent / "oof_c2.parquet", columns=["match_id"])["match_id"].to_pylist()
-    )
-    chosen = [m for m in matches if m["match_id"] in oof][-3:] + [matches[-10]]
-    return matches, [(m, *load_match(LAKE, m["match_id"])[1:]) for m in chosen]
+    # Preserve the same request sample and global as-of time without expanding
+    # every participant, rune page and build into Python objects.
+    matches = pq.read_table(LAKE / "matches.parquet", columns=[
+        "match_id", "end_ms", "champions", "blue_win", "roles", "patch",
+    ])
+    oof = pq.read_table(LAKE.parent / "oof_c2.parquet", columns=["match_id"])["match_id"]
+    ids = matches["match_id"]
+    chosen = ids.filter(pc.is_in(ids, value_set=oof)).to_pylist()[-3:] + [ids[-10].as_py()]
+    index = MatchIndex(LAKE)
+    tail = matches.slice(max(0, len(matches) - 40)).to_pylist()
+    return tail, [load_match(index, mid) for mid in chosen], pc.max(matches["end_ms"]).as_py() + 1
 
 
 @pytest.fixture(scope="module", params=["models-full", "models-v2", "extra"])
@@ -276,7 +283,7 @@ def test_health_and_errors(pair):
 
 
 def test_review_and_profile(pair, data):
-    matches, rows = data
+    matches, rows, as_of = data
     for match, frames, events, _ in rows:
         mid = match["match_id"]
         duo = next(
@@ -345,7 +352,6 @@ def test_review_and_profile(pair, data):
         )
         for i, m in enumerate(matches[-40:])
     ]
-    as_of = max(m["end_ms"] for m in matches) + 1
     pair.check("POST", "/api/coach/profile/analyze", dict(matches=history, asOfMs=as_of))
     pair.check("POST", "/api/coach/profile/analyze", dict(matches=history[:3], asOfMs=as_of))
     pair.check(
@@ -373,7 +379,7 @@ def board(**changes):
 
 
 def test_draft_and_builds(pair, data):
-    matches, _ = data
+    matches, _, _ = data
     pair.check("POST", "/api/coach/draft/recommend", board())
     locked = board()
     locked["blue"][0] = dict(championId=98)
@@ -586,10 +592,11 @@ def test_degraded_data_and_missing_slots(tmp_path):
     from fastapi.testclient import TestClient
     from rift_ml.serve.app import create_app
 
-    source = ARTIFACTS / "models-v2"
-    root = linked_root(
-        tmp_path / "models", {s: source / s for s in ("c1_entities", "c3_choices", "c4_draft", "c5_ratings")}
-    )
+    source = Path(os.getenv("RIFT_ML_EXTRA_ROOT", ARTIFACTS / "models-v2"))
+    slots = {s: source / s for s in ("c1_entities", "c3_choices", "c4_draft", "c5_ratings")}
+    for path in slots.values():
+        assert (path / "manifest.json").is_file(), path
+    root = linked_root(tmp_path / "models", slots)
     empty = tmp_path / "empty"
     empty.mkdir()
     rust = Rust(root, empty, empty, empty)
@@ -618,7 +625,8 @@ def test_remount_after_checkpoint_change(tmp_path):
 
     root = tmp_path / "models"
     root.mkdir()
-    shutil.copytree(ARTIFACTS / "models-v2/c4_draft", root / "c4_draft")
+    source = Path(os.getenv("RIFT_ML_EXTRA_ROOT", ARTIFACTS / "models-v2"))
+    shutil.copytree(source / "c4_draft", root / "c4_draft")
     policy = root / "c4_draft/policy.json"
     saved = policy.read_bytes()
     empty = tmp_path / "empty"
@@ -645,3 +653,104 @@ def test_remount_after_checkpoint_change(tmp_path):
             pair.assert_clean()
     finally:
         rust.close()
+
+
+def test_fixed_review_index(tmp_path, monkeypatch):
+    """Cold restore, OOF precedence, cached reviews and rejected changes on private copies."""
+    import hashlib
+    import shutil
+
+    import pyarrow as pa
+
+    requirements()
+    if not os.getenv("RIFT_ML_EXTRA_ROOT"):
+        pytest.skip("Set RIFT_ML_EXTRA_ROOT to a complete review release")
+    root = Path(os.environ["RIFT_ML_EXTRA_ROOT"])
+    catalog = tmp_path / "catalog"
+    shutil.copytree(CATALOG, catalog)
+    lake = tmp_path / "soloq"
+    lake.mkdir()
+    # The native lake writes aligned match groups. Copy one group only and
+    # split it into smaller row groups, deliberately cutting through matches.
+    source = pq.ParquetFile(LAKE / "matches.parquet")
+    group = max(0, source.num_row_groups - 2)
+    matches = source.read_row_group(group)
+    ids = matches["match_id"].filter(matches["has_timeline"]).to_pylist()
+    assert len(ids) >= 2
+    for name in ("matches", "history", "frames", "events"):
+        file = pq.ParquetFile(LAKE / f"{name}.parquet")
+        assert file.num_row_groups == source.num_row_groups
+        table = file.read_row_group(group)
+        pq.write_table(table, lake / f"{name}.parquet", row_group_size=1021 if name == "events" else 97)
+    oof = tmp_path / "oof_c2.parquet"
+    pq.write_table(pa.table({"match_id": [ids[-1], ids[-1]], "with_history": [0.23, 0.71]}), oof)
+    index = tmp_path / "index"
+    monkeypatch.delenv("RIFT_REVIEW_ROOT", raising=False)
+    monkeypatch.delenv("RIFT_REVIEW_INDEX", raising=False)
+    env = dict(os.environ, RIFT_MODELS=str(root), RIFT_LAKE=str(lake), RIFT_KIT_CATALOG=str(catalog),
+               ORT_DYLIB_PATH=str(ort_library()))
+    command = [BINARY, "--prepare-review-index", index]
+    proof = json.loads(subprocess.check_output(command, env=env, timeout=120))
+    assert proof["matches"] == len(matches) and proof["players"] == len(matches) * 10
+    assert proof["oof"] == 1
+    receipt = index / (proof["receipt"] + ".json")
+    original = receipt.read_bytes()
+    assert hashlib.sha256(original).hexdigest() == receipt.stem
+    assert json.loads(original)["oof"] == hashlib.sha256(oof.read_bytes()).hexdigest()
+    assert pq.read_table(index / "locations.parquet")["with_history"].drop_null().to_pylist() == [0.71]
+
+    def rejected(expected, args=(), **override):
+        process = subprocess.run([BINARY, *args, "--port", "0"], env={**env, "RIFT_REVIEW_INDEX": str(receipt),
+                                 **override}, capture_output=True, timeout=45, check=False)
+        assert process.returncode != 0 and expected in process.stderr, process.stderr
+
+    rejected(b"choose one", RIFT_REVIEW_ROOT=str(tmp_path))
+    rejected(b"choose one", args=("--prepare-review-index", str(tmp_path / "other")))
+    rejected(b"requires RIFT_LAKE", RIFT_LAKE="")
+    second = subprocess.run(command, env=env, capture_output=True, timeout=45, check=False)
+    assert second.returncode != 0 and b"use a new directory" in second.stderr
+    assert original == receipt.read_bytes()
+    route = "/api/coach/review/match"
+    stock = Rust(root, lake, DDRAGON, catalog)
+    try:
+        replies = [stock.http.post(route, json={"matchId": mid}) for mid in (ids[-1], ids[0])]
+        assert all(r.status_code == 200 for r in replies)
+    finally:
+        stock.close()
+    monkeypatch.setenv("RIFT_REVIEW_INDEX", str(receipt))
+    indexed = Rust(root, lake, DDRAGON, catalog)
+    try:
+        assert indexed.http.get("/api/models/ready").status_code == 200
+        for match, expected in zip((ids[-1], ids[0]), replies, strict=True):
+            actual = indexed.http.post(route, json={"matchId": match})
+            assert actual.status_code == 200 and actual.content == expected.content
+        # Reject the already cached response as soon as its backing data changes.
+        oof_bytes = oof.read_bytes()
+        oof.write_bytes(oof_bytes + b"x")
+        assert indexed.http.get("/api/models/ready").status_code == 503
+        assert indexed.http.post(route, json={"matchId": ids[-1]}).status_code == 503
+    finally:
+        indexed.close()
+    rejected(b"does not match the manifest")
+    oof.write_bytes(oof_bytes)
+    receipt.write_bytes(original + b" ")
+    rejected(b"receipt digest mismatch")
+    receipt.write_bytes(original)
+    directory = catalog / "index.json"
+    old = directory.read_bytes()
+    directory.write_bytes(old + b" ")
+    rejected(b"incompatible review index release")
+    directory.write_bytes(old)
+    locations = index / "locations.parquet"
+    saved = locations.read_bytes()
+    locations.write_bytes(saved[:-8])
+    rejected(b"does not match the manifest")
+    locations.write_bytes(saved)
+    (lake / "frames.parquet").touch()
+    rejected(b"indexed source has changed")
+    bad = matches.set_column(matches.schema.get_field_index("patch"), "patch", pa.array(["0.0"] * len(matches)))
+    pq.write_table(bad, lake / "matches.parquet")
+    broken = tmp_path / "unsupported"
+    result = subprocess.run([BINARY, "--prepare-review-index", broken], env=env, capture_output=True, timeout=45, check=False)
+    assert result.returncode != 0 and b"unsupported review patch" in result.stderr
+    assert not list(broken.glob("*.json"))

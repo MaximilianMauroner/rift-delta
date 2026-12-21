@@ -3,7 +3,7 @@
 models-v2 runs every back end. The full corpus runs only the Rust binary (legacy Python
 needs about 38 minutes there). Writes .agents/artifacts/rust-ml/bench/read_games.json.
 
-Run: PYTHONPATH=tools/ml python tools/ml/bench/read_games.py [--threads 3] [--skip-full]
+On private Colab, run PYTHONPATH=tools/ml python tools/ml/bench/read_games.py [--threads 3] [--skip-full]
 """
 
 import argparse
@@ -135,6 +135,9 @@ def main():
     parser.add_argument("--skip-full", action="store_true")
     parser.add_argument("--keep-full", action="store_true", help="keep the full-corpus output")
     args = parser.parse_args()
+    from rift_ml.compute import require_colab
+
+    require_colab()
     OUT.parent.mkdir(parents=True, exist_ok=True)
     report = {"threads": args.threads, "measured": {}, "note": (
         "wall_s and peak_rss_mb are measured per back end in a fresh process; peak RSS sums "

@@ -48,6 +48,31 @@ impl Tree {
         self.leaf_value[(!node) as usize]
     }
 
+    fn leaf_f32(&self, row: &[f32]) -> f64 {
+        if self.split_feature.is_empty() {
+            return self.leaf_value[0];
+        }
+        let mut node: i32 = 0;
+        while node >= 0 {
+            let n = node as usize;
+            let raw = row
+                .get(self.split_feature[n])
+                .map_or(0.0, |&v| f64::from(v));
+            let fval = if raw.abs() <= ZERO_THRESHOLD {
+                0.0
+            } else {
+                raw
+            };
+            let dt = self.decision_type[n];
+            node = if dt & CATEGORICAL != 0 {
+                self.categorical(fval, n)
+            } else {
+                self.numerical(fval, n, dt)
+            };
+        }
+        self.leaf_value[(!node) as usize]
+    }
+
     fn numerical(&self, mut fval: f64, n: usize, dt: i8) -> i32 {
         let missing = (dt >> 2) & 3;
         if fval.is_nan() && missing != 2 {
@@ -273,17 +298,47 @@ impl Booster {
         }
     }
 
-    /// Raw scores over a row-major matrix of `f32` features.
-    pub fn raw_rows_f32(&self, data: &[f32], width: usize) -> Vec<f64> {
-        let mut row = vec![0.0f64; width];
-        data.chunks_exact(width)
-            .map(|chunk| {
-                for (r, &v) in row.iter_mut().zip(chunk) {
-                    *r = f64::from(v);
+    // Keep a tree hot across nearby review states. Accumulate trees in the
+    // original order for every row, including models with average_output.
+    fn score_block(&self, features: &[f32], scores: &mut [f64], width: usize) {
+        for (block, output) in features.chunks(64 * width).zip(scores.chunks_mut(64)) {
+            for tree in &self.trees {
+                for (score, row) in output.iter_mut().zip(block.chunks_exact(width)) {
+                    *score += tree.leaf_f32(row);
                 }
-                self.raw(&row)
-            })
-            .collect()
+            }
+            if self.average {
+                for score in output {
+                    *score /= self.trees.len() as f64;
+                }
+            }
+        }
+    }
+
+    /// Raw scores over a row-major matrix of `f32` features, reading visited features directly
+    /// without widening the entire row and parallelizing across rows when large.
+    pub fn raw_rows_f32(&self, data: &[f32], width: usize) -> Vec<f64> {
+        let n_rows = data.len() / width;
+        let mut out = vec![0.0; n_rows];
+        if n_rows < 256 {
+            self.score_block(data, &mut out, width);
+            return out;
+        }
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |t| t.get())
+            .clamp(1, 4);
+        if threads <= 1 {
+            self.score_block(data, &mut out, width);
+            return out;
+        }
+        let chunk_rows = n_rows.div_ceil(threads);
+        let chunk_elems = chunk_rows * width;
+        std::thread::scope(|scope| {
+            for (part, scores) in data.chunks(chunk_elems).zip(out.chunks_mut(chunk_rows)) {
+                scope.spawn(move || self.score_block(part, scores, width));
+            }
+        });
+        out
     }
 }
 
@@ -292,6 +347,23 @@ mod tests {
     use super::*;
 
     const MODEL: &str = "tree\nversion=v4\nnum_class=1\nnum_tree_per_iteration=1\nlabel_index=0\nmax_feature_idx=1\nobjective=binary sigmoid:1\n\nTree=0\nnum_leaves=3\nnum_cat=1\nsplit_feature=1 0\nsplit_gain=1 1\nthreshold=0 0.5\ndecision_type=1 10\nleft_child=1 -1\nright_child=-3 -2\nleaf_value=0.1 0.2 0.3\ncat_boundaries=0 1\ncat_threshold=6\nshrinkage=1\n\n\nTree=1\nnum_leaves=1\nleaf_value=0.05\n\nend of trees\n";
+
+    #[test]
+    fn matrix_preserves_tree_order_and_missing_decisions() {
+        let mut model = Booster::parse(MODEL).unwrap();
+        let inputs = [0.0, 0.2, 0.5, 0.8, f32::NAN, 1.0, 2.0, -1.0, 1e-36];
+        for n in [0, 1, 63, 64, 65, 255, 256, 511] {
+            let rows: Vec<_> = inputs.iter().copied().cycle().take(n * 2).collect();
+            for average in [false, true] {
+                model.average = average;
+                let expected: Vec<_> = rows
+                    .chunks_exact(2)
+                    .map(|row| model.raw(&[row[0].into(), row[1].into()]))
+                    .collect();
+                assert_eq!(model.raw_rows_f32(&rows, 2), expected);
+            }
+        }
+    }
 
     #[test]
     fn evaluates_categorical_numerical_and_missing() {

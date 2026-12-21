@@ -2,7 +2,11 @@ import gc
 import logging
 import math
 import os
+import queue
+import tempfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 
 import lightgbm as lgb
@@ -26,7 +30,9 @@ from .features import (
     INDEX,
     NEXUS_LOST_COLUMNS_X,
     ROLE_COLUMNS,
+    SHARES,
     STRUCTURE_COLUMNS_X,
+    Game,
     assign_roles,
     drop_sources,
     fit_role_prior,
@@ -55,6 +61,7 @@ _N_DERIVED_TEAM = HISTORY - _IDX_DERIVED_TEAM
 _N_SIDE_DYN = _N_TEAM_EXTRA + _N_DERIVED_TEAM
 _OFF_ROLE_IDX = INDEX["off_role"]
 _SC_OFF_ROLE = _N_ROLES + (_OFF_ROLE_IDX - HISTORY)
+_SC_SHARES = slice(_N_ROLES + (SHARES.start - HISTORY), _N_ROLES + (SHARES.stop - HISTORY))
 _SC_FORM_SLICE = slice(_N_ROLES + (FORM_COLUMNS_X.start - HISTORY), _N_ROLES + (FORM_COLUMNS_X.stop - HISTORY))
 _SD_STRUCT_SLICE = slice(STRUCTURE_COLUMNS_X.start - IDX_TURRET0, STRUCTURE_COLUMNS_X.stop - IDX_TURRET0)
 _SD_NEXUS_OWN = _N_TEAM_EXTRA + (NEXUS_LOST_COLUMNS_X[0] - _IDX_DERIVED_TEAM)
@@ -66,13 +73,20 @@ assert HISTORY == _IDX_DERIVED_TEAM + len(DERIVED_TEAM)
 assert 1 + 6 + _N_STATIC + _N_PLAYER_DYN + _N_SIDE_DYN == _N_FIELDS
 
 
-def split(games, fraction):
+def split_indices(games, fraction):
     i = int(len(games) * fraction)
     cutoff = games[i].match["creation_ms"]
-    train = [g for g in games[:i] if g.match["end_ms"] < cutoff]
-    if not train:
+    train = np.array(
+        [k for k in range(i) if games[k].match["end_ms"] < cutoff], dtype=np.int64
+    )
+    if not len(train):
         raise ValueError("No completed games before cutoff")
-    return train, games[i:]
+    return train, np.arange(i, len(games), dtype=np.int64)
+
+
+def split(games, fraction):
+    train_idx, tail_idx = split_indices(games, fraction)
+    return [games[int(k)] for k in train_idx], [games[int(k)] for k in tail_idx]
 
 
 def labels(games):
@@ -120,6 +134,15 @@ def _use_bf16(gpu):
     )
 
 
+def _workspace(shape, dtype):
+    """Keep large training arrays reclaimable on small hosts. Never reuse old values."""
+    directory = os.getenv("RIFT_ML_MMAP_DIR")
+    if not directory or not math.prod(shape):
+        return np.empty(shape, dtype=dtype)
+    with tempfile.TemporaryFile(dir=directory) as stream:
+        return np.memmap(stream, dtype=dtype, shape=shape, mode="w+")
+
+
 class _PackedGames:
     """Compact length-sorted tensor store that deduplicates static and team-level columns.
 
@@ -128,59 +151,137 @@ class _PackedGames:
     per-game Python loops, disk page faults, and PCIe bottlenecks.
     """
 
-    def __init__(self, games, device="cpu", *, include_targets=False):
+    def __init__(self, games, device="cpu", *, include_targets=False, compact_fp16=False):
         gpu = device == "cuda" and torch.cuda.is_available()
-        cont_dtype = (
-            torch.bfloat16
-            if _use_bf16(gpu)
-            else (torch.float16 if gpu else torch.float32)
-        )
+        if gpu:
+            cont_dtype = torch.bfloat16 if _use_bf16(gpu) else torch.float16
+        elif compact_fp16 and not _use_bf16(True):
+            cont_dtype = torch.float16
+        else:
+            # Keep float32 on CPU when bfloat16 would be used on GPU so NumPy views stay zero-copy
+            # aliased with torch tensors (preventing stale apply_roles updates and 1.5x RAM duplication).
+            cont_dtype = torch.float32
         np_cont = np.float16 if cont_dtype == torch.float16 else np.float32
 
-        # Sort by sequence length so jittered length-bucketing minimizes padding waste.
-        order = np.argsort([len(g.x) for g in games], kind="stable")
-        n_games = len(order)
-        lengths = np.empty(n_games, dtype=np.int64)
+        n_games = len(games)
+        lengths = np.fromiter((len(g.x) for g in games), dtype=np.int64, count=n_games)
         offsets = np.empty(n_games, dtype=np.int64)
-        ys = np.empty(n_games, dtype=np.float32)
-        cursor = 0
-        for pos, gi in enumerate(order):
-            g = games[int(gi)]
-            n = len(g.x)
-            lengths[pos] = n
-            offsets[pos] = cursor
-            ys[pos] = g.y
-            cursor += n
-        total_rows = cursor
+        if n_games:
+            offsets[0] = 0
+            if n_games > 1:
+                np.cumsum(lengths[:-1], out=offsets[1:])
+        total_rows = int(offsets[-1] + lengths[-1]) if n_games else 0
+        ys = np.fromiter((g.y for g in games), dtype=np.float32, count=n_games)
 
         champ = np.empty((n_games, 10), dtype=np.int16)
-        static_cont = np.empty((n_games, 10, _N_STATIC), dtype=np_cont)
-        items = np.empty((total_rows, 10, 6), dtype=np.int16)
-        player_dyn = np.empty((total_rows, 10, _N_PLAYER_DYN), dtype=np_cont)
-        side_dyn = np.empty((total_rows, 2, _N_SIDE_DYN), dtype=np_cont)
-        aux = np.empty((total_rows, len(AUX)), dtype=np_cont) if include_targets else None
+        static_cont = _workspace((n_games, 10, _N_STATIC), np_cont)
+        # Half-precision CPU staging for GPU folds must retain the original
+        # votes until each fold has recomputed its role prior and assignments.
+        full_votes = (
+            np.empty((n_games, 10, _N_ROLES), np.float32)
+            if np_cont == np.float16 and device == "cpu" else None
+        )
+        items = _workspace((total_rows, 10, 6), np.int16)
+        player_dyn = _workspace((total_rows, 10, _N_PLAYER_DYN), np_cont)
+        side_dyn = _workspace((total_rows, 2, _N_SIDE_DYN), np_cont)
+        aux = _workspace((total_rows, len(AUX)), np_cont) if include_targets else None
 
         p_stat_end = 2 + _N_PLAYER_STATS
-        inv_order = np.empty(n_games, dtype=np.int64)
-        inv_order[order] = np.arange(n_games, dtype=np.int64)
-        # Iterate games in original file order (sequential memmap scan) while writing into length-sorted slots.
-        for gi, g in enumerate(games):
-            pos = int(inv_order[gi])
-            x = g.x
-            o = int(offsets[pos])
-            e = o + int(lengths[pos])
-            champ[pos] = x[0, :, 2]
-            static_cont[pos, :, :_N_ROLES] = x[0, :, _ROLE_START:_ROLE_STOP]
-            static_cont[pos, :, _N_ROLES:] = x[0, :, HISTORY:]
-            items[o:e] = x[:, :, 3:9]
-            player_dyn[o:e, :, :2] = x[:, :, :2]
-            player_dyn[o:e, :, 2:p_stat_end] = x[:, :, IDX_TOTAL_GOLD:IDX_TURRET0]
-            player_dyn[o:e, :, p_stat_end:] = x[:, :, IDX_LEGENDARIES:_IDX_DERIVED_TEAM]
-            side_dyn[o:e, :, :_N_TEAM_EXTRA] = x[:, (0, 5), IDX_TURRET0:IDX_LEGENDARIES]
-            side_dyn[o:e, :, _N_TEAM_EXTRA:] = x[:, (0, 5), _IDX_DERIVED_TEAM:HISTORY]
+        gold_idx = INDEX["total_gold"]
+        min_idx = INDEX["minute"]
+        chunk_games = 512 if os.getenv("RIFT_ML_MMAP_DIR") else 2048
+        for g0 in range(0, n_games, chunk_games):
+            g1 = min(n_games, g0 + chunk_games)
+            sub = games[g0:g1]
+            c_lens = lengths[g0:g1]
+            c_offs = offsets[g0:g1]
+            r0 = int(c_offs[0])
+            r1 = int(c_offs[-1] + c_lens[-1])
+            buf = np.concatenate([g.x for g in sub], axis=0)
+            local_offs = c_offs - r0
+            first = buf[local_offs]
+            champ[g0:g1] = first[:, :, 2]
+            static_cont[g0:g1, :, :_N_ROLES] = first[:, :, _ROLE_START:_ROLE_STOP]
+            static_cont[g0:g1, :, _N_ROLES:] = first[:, :, HISTORY:]
+            if full_votes is not None:
+                full_votes[g0:g1] = first[:, :, SHARES]
+            items[r0:r1] = buf[:, :, 3:9]
+            player_dyn[r0:r1, :, :2] = buf[:, :, :2]
+            player_dyn[r0:r1, :, 2:p_stat_end] = buf[:, :, IDX_TOTAL_GOLD:IDX_TURRET0]
+            player_dyn[r0:r1, :, p_stat_end:] = buf[:, :, IDX_LEGENDARIES:_IDX_DERIVED_TEAM]
+            side_dyn[r0:r1, :, :_N_TEAM_EXTRA] = buf[:, (0, 5), IDX_TURRET0:IDX_LEGENDARIES]
+            side_dyn[r0:r1, :, _N_TEAM_EXTRA:] = buf[:, (0, 5), _IDX_DERIVED_TEAM:HISTORY]
             if aux is not None:
-                aux[o:e] = aux_targets(x)
+                gold = buf[:, :5, gold_idx].sum(1) - buf[:, 5:, gold_idx].sum(1)
+                mins = buf[:, 0, min_idx]
+                local_ends = local_offs + c_lens
+                row_ends = np.repeat(local_ends, c_lens)
+                row_pos = np.arange(len(buf), dtype=np.int64)
+                ahead = np.minimum(row_pos + HORIZON, row_ends - 1)
+                delta = np.where(row_pos + HORIZON < row_ends, gold[ahead] - gold, np.nan)
+                last_mins = np.repeat(mins[local_ends - 1], c_lens)
+                remaining = (last_mins - mins) / 30.0
+                aux[r0:r1, 0] = delta
+                aux[r0:r1, 1] = remaining
 
+        self._init_from_arrays(
+            lengths, offsets, ys, champ, static_cont, items, player_dyn, side_dyn, aux,
+            cont_dtype=cont_dtype, device=device,
+        )
+
+        if full_votes is not None:
+            self.role_votes = full_votes
+
+    @classmethod
+    def from_packed_dir(cls, directory, games, lengths, offsets, *, device="cpu"):
+        """Load directly from `rift-ml-encode --packed` output without reading/repacking `games_x.f32`."""
+        from pathlib import Path
+
+        root = Path(directory)
+        n_games = len(games)
+        total_rows = int(offsets[-1] + lengths[-1]) if n_games else 0
+        ys = np.fromiter((g.y for g in games), dtype=np.float32, count=n_games)
+        # Keep small per-game arrays in RAM (writable for apply_roles) and large row arrays read-only mmap.
+        champ = np.fromfile(root / "packed_champ.i16", dtype="<i2").reshape(n_games, 10)
+        static_cont = np.fromfile(root / "packed_static.f32", dtype="<f4").reshape(n_games, 10, _N_STATIC)
+        if total_rows:
+            items = np.memmap(root / "packed_items.i16", dtype="<i2", mode="r", shape=(total_rows, 10, 6))
+            player_dyn = np.memmap(
+                root / "packed_player_dyn.f32", dtype="<f4", mode="r", shape=(total_rows, 10, _N_PLAYER_DYN)
+            )
+            side_dyn = np.memmap(
+                root / "packed_side_dyn.f32", dtype="<f4", mode="r", shape=(total_rows, 2, _N_SIDE_DYN)
+            )
+            aux = np.memmap(root / "packed_aux.f32", dtype="<f4", mode="r", shape=(total_rows, len(AUX)))
+        else:
+            items = np.empty((0, 10, 6), dtype=np.int16)
+            player_dyn = np.empty((0, 10, _N_PLAYER_DYN), dtype=np.float32)
+            side_dyn = np.empty((0, 2, _N_SIDE_DYN), dtype=np.float32)
+            aux = np.empty((0, len(AUX)), dtype=np.float32)
+        return cls._from_arrays(
+            lengths, offsets, ys, champ, static_cont, items, player_dyn, side_dyn, aux,
+            cont_dtype=torch.float32, device=device,
+        )
+
+    @classmethod
+    def _from_arrays(
+        cls, lengths, offsets, ys, champ, static_cont, items, player_dyn, side_dyn, aux,
+        *, cont_dtype, device,
+    ):
+        obj = cls.__new__(cls)
+        obj._init_from_arrays(
+            lengths, offsets, ys, champ, static_cont, items, player_dyn, side_dyn, aux,
+            cont_dtype=cont_dtype, device=device,
+        )
+        return obj
+
+    def _init_from_arrays(
+        self, lengths, offsets, ys, champ, static_cont, items, player_dyn, side_dyn, aux,
+        *, cont_dtype, device,
+    ):
+        gpu = device == "cuda" and torch.cuda.is_available()
+        n_games = len(lengths)
+        total_rows = len(items)
         elem = 2 if cont_dtype in (torch.float16, torch.bfloat16) else 4
         est_bytes = (
             champ.nbytes
@@ -188,7 +289,7 @@ class _PackedGames:
             + items.nbytes
             + total_rows * 10 * _N_PLAYER_DYN * elem
             + total_rows * 2 * _N_SIDE_DYN * elem
-            + (total_rows * len(AUX) * elem if include_targets else 0)
+            + (total_rows * len(AUX) * elem if aux is not None else 0)
         )
         on_gpu = False
         if gpu:
@@ -197,15 +298,40 @@ class _PackedGames:
 
         self.device = "cuda" if on_gpu else "cpu"
         self.on_gpu = on_gpu
+        self.cont_dtype = cont_dtype
         self.n_games = n_games
         self.lengths_np = lengths
+        self.offsets_np = offsets
+        self.ys_np = ys
+        self.role_votes = None if on_gpu else static_cont[:, :, _SC_SHARES]
+        if not on_gpu:
+            # Keep zero-copy NumPy views on CPU master stores for fast slicing & tree extraction.
+            self.champ_np = champ
+            self.static_cont_np = static_cont
+            self.items_np = items
+            self.player_dyn_np = player_dyn
+            self.side_dyn_np = side_dyn
+            self.aux_np = aux
+        else:
+            self.champ_np = self.static_cont_np = self.items_np = None
+            self.player_dyn_np = self.side_dyn_np = self.aux_np = None
 
         def _move(arr, dtype=None):
-            t = torch.from_numpy(arr)
+            t = torch.from_numpy(np.asarray(arr))
+            if on_gpu:
+                target_dt = dtype if dtype is not None else t.dtype
+                if t.dtype != target_dt and t.numel() > 2_000_000:
+                    dst = torch.empty(t.shape, dtype=target_dt, device="cuda")
+                    row_bytes = max(1, (t[0].numel() if t.ndim >= 2 else 1) * t.element_size())
+                    step = max(1, (128 * 1024 * 1024) // row_bytes)
+                    for lo in range(0, t.shape[0], step):
+                        hi = min(t.shape[0], lo + step)
+                        dst[lo:hi].copy_(t[lo:hi].to("cuda"), non_blocking=False)
+                    return dst
+                t_gpu = t.to("cuda", non_blocking=False)
+                return t_gpu.to(dtype) if (dtype is not None and t_gpu.dtype != dtype) else t_gpu
             if dtype is not None and t.dtype != dtype:
                 t = t.to(dtype)
-            if on_gpu:
-                return t.to("cuda", non_blocking=False)
             return t.pin_memory() if gpu else t
 
         self.lengths = _move(lengths)
@@ -217,6 +343,9 @@ class _PackedGames:
         self.player_dyn = _move(player_dyn, cont_dtype)
         self.side_dyn = _move(side_dyn, cont_dtype)
         self.aux = _move(aux, cont_dtype) if aux is not None else None
+        max_len = int(lengths.max()) if len(lengths) else 1
+        self._t_grid = torch.arange(max_len + 32, device=self.device)
+        self._sides_idx = {}
         log.info(
             "packed %d games (%d rows, %.2f GiB) on %s (%s)",
             n_games,
@@ -226,14 +355,502 @@ class _PackedGames:
             str(cont_dtype).removeprefix("torch."),
         )
 
+    def apply_roles(self, games, prior, indices=None):
+        """Vectorized float32 equivalent of `assign_roles` on one row per game."""
+        if self.on_gpu or self.static_cont_np is None:
+            raise RuntimeError("apply_roles requires a CPU _PackedGames store")
+        from .features import ASSIGNMENTS, ROLE_PRIOR_FORMAT, role_prior_counts
+
+        idxs = range(self.n_games) if indices is None else indices
+        if len(idxs) == 0:
+            return
+        idx_arr = np.asarray(idxs, dtype=np.int64)
+        n = len(idx_arr)
+        votes = self.role_votes[idx_arr].astype(np.float32, copy=True)
+        scores = votes * np.float32(5.0) + np.float32(0.5)
+
+        if "format" in prior:
+            if prior["format"] != ROLE_PRIOR_FORMAT:
+                raise ValueError("Unsupported role prior format")
+            bucket_ms = int(prior["bucket_ms"])
+            champ_prior = {
+                int(c): (
+                    np.asarray(entry["days"], dtype=np.int64),
+                    np.asarray(entry["counts"], dtype=np.float64) + 0.5,
+                )
+                for c, entry in prior["champions"].items()
+            }
+            if champ_prior:
+                champs = np.array([games[int(gi)].match["champions"] for gi in idx_arr], dtype=np.int64)
+                days = np.array([int(games[int(gi)].match["creation_ms"]) // bucket_ms for gi in idx_arr], dtype=np.int64)
+                # Group by champion ID so searchsorted runs vectorized per champion (~170 calls total).
+                flat_c = champs.ravel()
+                order = np.argsort(flat_c, kind="mergesort")
+                sorted_c = flat_c[order]
+                cuts = np.flatnonzero(sorted_c[1:] != sorted_c[:-1]) + 1
+                starts = np.r_[0, cuts]
+                stops = np.r_[cuts, len(sorted_c)]
+                flat_scores = scores.reshape(-1, 5)
+                for lo, hi in zip(starts, stops):
+                    cid = int(sorted_c[lo])
+                    entry = champ_prior.get(cid)
+                    if entry is None:
+                        continue
+                    p_days, p_counts = entry
+                    pos = order[lo:hi]
+                    g_days = days[pos // 10]
+                    j = np.searchsorted(p_days, g_days, side="left")
+                    valid = j > 0
+                    if valid.any():
+                        vp = pos[valid]
+                        # Match `scores[i] *= np.asarray(counts) + 0.5` in-place float32 semantics.
+                        flat_scores[vp] = (flat_scores[vp] * p_counts[j[valid] - 1]).astype(np.float32)
+        else:
+            for k, gi in enumerate(idx_arr):
+                m = games[int(gi)].match
+                cm = m["creation_ms"]
+                for i, c in enumerate(m["champions"]):
+                    counts = role_prior_counts(prior, c, cm)
+                    if counts is not None:
+                        scores[k, i] *= np.asarray(counts) + 0.5
+
+        eye5 = np.eye(5, dtype=np.float32)
+        slots = np.arange(5)
+        has_hist_col = _N_ROLES + (INDEX["has_history"] - HISTORY)
+        # Process in chunks to keep temporary (B, 2, 120) arrays inside L2 cache.
+        for lo in range(0, n, 4096):
+            hi = min(n, lo + 4096)
+            sub_idx = idx_arr[lo:hi]
+            logp = np.log(scores[lo:hi].reshape(-1, 2, 5, 5))
+            # (B, 2, 120, 5) -> sum over 5 -> (B, 2, 120) in float32
+            best = ASSIGNMENTS[logp[:, :, slots, ASSIGNMENTS].sum(axis=-1).argmax(axis=-1)]
+            assigned = eye5[best].reshape(-1, 10, 5)
+            self.static_cont_np[sub_idx, :, :_N_ROLES] = assigned
+            has_hist = self.static_cont_np[sub_idx, :, has_hist_col].astype(np.float32)
+            shares = self.role_votes[sub_idx]
+            off_role = has_hist * assigned.sum(-1) * (1.0 - (shares * assigned).sum(-1))
+            self.static_cont_np[sub_idx, :, _SC_OFF_ROLE] = off_role
+            if self.static_cont.data_ptr() != self.static_cont_np.ctypes.data:
+                sub_t = torch.from_numpy(sub_idx)
+                self.static_cont[sub_t] = torch.from_numpy(self.static_cont_np[sub_idx]).to(self.static_cont.dtype)
+
+    def slice(self, indices, device="cpu", *, include_targets=True):
+        """Snapshot per-game values and share immutable frame storage on CPU."""
+        if self.on_gpu or self.items_np is None:
+            raise RuntimeError("slice requires a CPU _PackedGames store")
+        idx = np.asarray(indices, dtype=np.int64)
+        sub_lens = self.lengths_np[idx]
+        sub_ys = self.ys_np[idx]
+        sub_champ = self.champ_np[idx]
+        sub_static = self.static_cont_np[idx]
+        if device == "cpu":
+            # Purging games that overlap the cutoff leaves gaps. Both gather
+            # paths use absolute offsets, even for nested or reordered slices.
+            part = _PackedGames._from_arrays(
+                sub_lens, self.offsets_np[idx], sub_ys, sub_champ, sub_static,
+                self.items_np, self.player_dyn_np, self.side_dyn_np,
+                self.aux_np if include_targets else None, cont_dtype=self.cont_dtype, device=device,
+            )
+            if self.static_cont_np.dtype == np.float16:
+                part.role_votes = self.role_votes[idx]
+            return part
+        sub_offs = np.empty(len(idx), dtype=np.int64)
+        if len(idx):
+            sub_offs[0] = 0
+            if len(idx) > 1:
+                np.cumsum(sub_lens[:-1], out=sub_offs[1:])
+        total_rows = int(sub_offs[-1] + sub_lens[-1]) if len(idx) else 0
+        gpu = device == "cuda" and torch.cuda.is_available()
+        cont_dtype = (
+            torch.bfloat16
+            if _use_bf16(gpu)
+            else (torch.float16 if (gpu or self.cont_dtype == torch.float16) else torch.float32)
+        )
+        elem = 2 if cont_dtype in (torch.float16, torch.bfloat16) else 4
+        est_bytes = (
+            sub_champ.nbytes
+            + len(idx) * 10 * _N_STATIC * elem
+            + total_rows * 10 * 6 * 2
+            + total_rows * 10 * _N_PLAYER_DYN * elem
+            + total_rows * 2 * _N_SIDE_DYN * elem
+            + (total_rows * len(AUX) * elem if (include_targets and self.aux_np is not None) else 0)
+        )
+        contiguous = len(idx) > 0 and np.all(self.offsets_np[idx] - sub_offs == self.offsets_np[idx[0]])
+        if gpu and total_rows > 0:
+            free_vram, _ = torch.cuda.mem_get_info()
+            if est_bytes < int(0.75 * free_vram):
+                # Stream row slices directly from CPU mmap into pre-allocated CUDA tensors
+                # with GPU-side fp32->fp16/bf16 cast (zero 10 GB CPU gather & zero CPU cast stall).
+                obj = _PackedGames.__new__(_PackedGames)
+                obj.device = "cuda"
+                obj.on_gpu = True
+                obj.cont_dtype = cont_dtype
+                obj.n_games = len(idx)
+                obj.lengths_np = sub_lens
+                obj.offsets_np = sub_offs
+                obj.ys_np = sub_ys
+                obj.role_votes = None
+                obj.champ_np = obj.static_cont_np = obj.items_np = None
+                obj.player_dyn_np = obj.side_dyn_np = obj.aux_np = None
+                obj.lengths = torch.from_numpy(sub_lens).to("cuda")
+                obj.offsets = torch.from_numpy(sub_offs).to("cuda")
+                obj.ys = torch.from_numpy(sub_ys).to("cuda")
+                obj.champ = torch.from_numpy(np.ascontiguousarray(sub_champ)).to("cuda")
+                obj.static_cont = torch.from_numpy(np.ascontiguousarray(sub_static)).to("cuda").to(cont_dtype)
+                obj.items = torch.empty((total_rows, 10, 6), dtype=torch.int16, device="cuda")
+                obj.player_dyn = torch.empty((total_rows, 10, _N_PLAYER_DYN), dtype=cont_dtype, device="cuda")
+                obj.side_dyn = torch.empty((total_rows, 2, _N_SIDE_DYN), dtype=cont_dtype, device="cuda")
+                has_aux = include_targets and self.aux_np is not None
+                obj.aux = torch.empty((total_rows, len(AUX)), dtype=cont_dtype, device="cuda") if has_aux else None
+
+                def _stream_to_gpu(src_np, dst_gpu, runs):
+                    row_bytes = max(1, int(np.prod(src_np.shape[1:])) * src_np.dtype.itemsize)
+                    step = max(1, (128 * 1024 * 1024) // row_bytes)
+                    dst_pos = 0
+                    for r_start, r_len in runs:
+                        for off in range(0, r_len, step):
+                            cnt = min(step, r_len - off)
+                            dst_gpu[dst_pos : dst_pos + cnt].copy_(
+                                torch.from_numpy(np.asarray(src_np[r_start + off : r_start + off + cnt])).to("cuda")
+                            )
+                            dst_pos += cnt
+
+                # Coalesce contiguous row runs (purged train_idx is >99% contiguous, avoiding random mmap fancy indexing).
+                if contiguous:
+                    runs = [(int(self.offsets_np[idx[0]]), total_rows)]
+                else:
+                    src_offs = self.offsets_np[idx]
+                    runs = []
+                    cur_s = int(src_offs[0])
+                    cur_l = int(sub_lens[0])
+                    for k in range(1, len(idx)):
+                        o_k = int(src_offs[k])
+                        l_k = int(sub_lens[k])
+                        if o_k == cur_s + cur_l:
+                            cur_l += l_k
+                        else:
+                            runs.append((cur_s, cur_l))
+                            cur_s, cur_l = o_k, l_k
+                    runs.append((cur_s, cur_l))
+                _stream_to_gpu(self.items_np, obj.items, runs)
+                _stream_to_gpu(self.player_dyn_np, obj.player_dyn, runs)
+                _stream_to_gpu(self.side_dyn_np, obj.side_dyn, runs)
+                if has_aux:
+                    _stream_to_gpu(self.aux_np, obj.aux, runs)
+                max_len = int(sub_lens.max()) if len(sub_lens) else 1
+                obj._t_grid = torch.arange(max_len + 32, device="cuda")
+                obj._sides_idx = {}
+                log.info(
+                    "packed %d games (%d rows, %.2f GiB) on cuda (%s)",
+                    len(idx),
+                    total_rows,
+                    est_bytes / (1024**3),
+                    str(cont_dtype).removeprefix("torch."),
+                )
+                return obj
+
+        if contiguous:
+            r0 = int(self.offsets_np[idx[0]])
+            r1 = r0 + total_rows
+            sub_items = self.items_np[r0:r1]
+            sub_pd = self.player_dyn_np[r0:r1]
+            sub_sd = self.side_dyn_np[r0:r1]
+            sub_aux = self.aux_np[r0:r1] if (include_targets and self.aux_np is not None) else None
+        else:
+            row_idx = np.repeat(self.offsets_np[idx] - sub_offs, sub_lens) + np.arange(
+                total_rows, dtype=np.int64
+            )
+            sub_items = self.items_np[row_idx]
+            sub_pd = self.player_dyn_np[row_idx]
+            sub_sd = self.side_dyn_np[row_idx]
+            sub_aux = (
+                self.aux_np[row_idx] if (include_targets and self.aux_np is not None) else None
+            )
+        return _PackedGames._from_arrays(
+            sub_lens, sub_offs, sub_ys, sub_champ, sub_static, sub_items, sub_pd, sub_sd, sub_aux,
+            cont_dtype=cont_dtype, device=device,
+        )
+
+    def reconstruct_game_x(self, gi, frame_sel=None):
+        """Reconstruct `(T, 10, F)` float32 array for game `gi` directly from CPU RAM."""
+        gi = int(gi)
+        o = int(self.offsets_np[gi])
+        n = int(self.lengths_np[gi])
+        rows = (o + np.asarray(frame_sel, dtype=np.int64)) if frame_sel is not None else slice(o, o + n)
+        t = len(frame_sel) if frame_sel is not None else n
+        p_stat_end = 2 + _N_PLAYER_STATS
+        x = np.empty((t, 10, _N_FIELDS), dtype=np.float32)
+        pd = self.player_dyn_np[rows]
+        sd = self.side_dyn_np[rows]
+        sc = self.static_cont_np[gi]
+        x[:, :, :2] = pd[:, :, :2]
+        x[:, :, 2] = self.champ_np[gi][None, :]
+        x[:, :, 3:9] = self.items_np[rows]
+        x[:, :, _ROLE_START:_ROLE_STOP] = sc[None, :, :_N_ROLES]
+        x[:, :, IDX_TOTAL_GOLD:IDX_TURRET0] = pd[:, :, 2:p_stat_end]
+        x[:, :5, IDX_TURRET0:IDX_LEGENDARIES] = sd[:, 0:1, :_N_TEAM_EXTRA]
+        x[:, 5:, IDX_TURRET0:IDX_LEGENDARIES] = sd[:, 1:2, :_N_TEAM_EXTRA]
+        x[:, :, IDX_LEGENDARIES:_IDX_DERIVED_TEAM] = pd[:, :, p_stat_end:]
+        x[:, :5, _IDX_DERIVED_TEAM:HISTORY] = sd[:, 0:1, _N_TEAM_EXTRA:]
+        x[:, 5:, _IDX_DERIVED_TEAM:HISTORY] = sd[:, 1:2, _N_TEAM_EXTRA:]
+        x[:, :, HISTORY:] = sc[None, :, _N_ROLES:]
+        return x
+
+    def reconstruct_rows_bulk(self, game_ids, row_ids):
+        """Vectorized reconstruction of `(M, 10, _N_FIELDS)` float32 rows from CPU packed store."""
+        game_ids = np.asarray(game_ids, dtype=np.int64)
+        row_ids = np.asarray(row_ids, dtype=np.int64)
+        m = len(row_ids)
+        p_stat_end = 2 + _N_PLAYER_STATS
+        x = np.empty((m, 10, _N_FIELDS), dtype=np.float32)
+        pd = self.player_dyn_np[row_ids]
+        sd = self.side_dyn_np[row_ids]
+        sc = self.static_cont_np[game_ids]
+        x[:, :, :2] = pd[:, :, :2]
+        x[:, :, 2] = self.champ_np[game_ids]
+        x[:, :, 3:9] = self.items_np[row_ids]
+        x[:, :, _ROLE_START:_ROLE_STOP] = sc[:, :, :_N_ROLES]
+        x[:, :, IDX_TOTAL_GOLD:IDX_TURRET0] = pd[:, :, 2:p_stat_end]
+        x[:, :5, IDX_TURRET0:IDX_LEGENDARIES] = sd[:, 0:1, :_N_TEAM_EXTRA]
+        x[:, 5:, IDX_TURRET0:IDX_LEGENDARIES] = sd[:, 1:2, :_N_TEAM_EXTRA]
+        x[:, :, IDX_LEGENDARIES:_IDX_DERIVED_TEAM] = pd[:, :, p_stat_end:]
+        x[:, :5, _IDX_DERIVED_TEAM:HISTORY] = sd[:, 0:1, _N_TEAM_EXTRA:]
+        x[:, 5:, _IDX_DERIVED_TEAM:HISTORY] = sd[:, 1:2, _N_TEAM_EXTRA:]
+        x[:, :, HISTORY:] = sc[:, :, _N_ROLES:]
+        return x
+
+    @torch.no_grad()
+    def neutral_parts_packed(self, indices, runtime, *, device=None, batch=None):
+        """Fast equivalent of `predict_many(indices, runtime.neutral_parts_many)` using `forward_packed`.
+
+        Evaluates both the Transformer (`forward_packed`) and the 60 LightGBM trees (`_FastTreeEval`)
+        directly on the same GPU packed tensors — zero dense `(M, 10, F)` reconstruction or CPU tree
+        prediction overhead, while producing identical `(neural, tree)` outputs.
+        """
+        idx = np.asarray(indices, dtype=np.int64)
+        if not len(idx):
+            return []
+        if self.on_gpu or self.items_np is None or not isinstance(runtime.neural, torch.nn.Module):
+            return self.predict_many(idx, runtime.neutral_parts_many, device=device, derived=True)
+
+        target = torch.device(device) if device is not None else next(runtime.neural.parameters()).device
+        orig_device = next(runtime.neural.parameters()).device
+        if orig_device != target:
+            runtime.neural.to(target)
+        runtime.neural.eval()
+        use_cuda = target.type == "cuda" and torch.cuda.is_available()
+        amp_dtype = torch.bfloat16 if _use_bf16(use_cuda) else torch.float16
+        if batch is None:
+            batch = 512 if use_cuda else 64
+        threads = _ml_threads()
+        fast_trees = (
+            _get_fast_tree_eval(runtime, target)
+            if (use_cuda and self.cont_dtype == torch.float32)
+            else None
+        )
+
+        # Sort by length inside sequential 4096-game windows to preserve sequential mmap locality.
+        win = max(batch * 8, 4096)
+        order_parts = []
+        lens_all = self.lengths_np[idx]
+        for w0 in range(0, len(idx), win):
+            w1 = min(len(idx), w0 + win)
+            sub_ord = np.argsort(lens_all[w0:w1], kind="stable") + w0
+            order_parts.append(sub_ord)
+        order = np.concatenate(order_parts)
+        out = [None] * len(idx)
+        try:
+            for start in range(0, len(order), batch):
+                chunk = order[start : start + batch]
+                gids = idx[chunk]
+                lens = self.lengths_np[gids]
+                offs = self.offsets_np[gids]
+                bsz = len(gids)
+                max_t = int(lens[-1])
+
+                # 1. Compact packed forward on GPU/target for blue and side-flipped views together.
+                (c, sc, it, pd, sd), _, _, vm, _ = self.gather_packed(
+                    gids, str(target), pad_multiple=8 if use_cuda else 1, max_t=max_t
+                )
+                c_both = torch.cat((c, torch.roll(c, 5, dims=-1)), dim=0)
+                sc_both = torch.cat((sc, torch.roll(sc, 5, dims=-2)), dim=0)
+                it_both = torch.cat((it, torch.roll(it, 5, dims=-2)), dim=0)
+                pd_both = torch.cat((pd, torch.roll(pd, 5, dims=-2)), dim=0)
+                sd_both = torch.cat((sd, torch.flip(sd, dims=(-2,))), dim=0)
+                with torch.autocast("cuda", dtype=amp_dtype, enabled=use_cuda):
+                    heads_both = runtime.neural.forward_packed(
+                        c_both, sc_both, it_both, pd_both, sd_both
+                    ).float()
+                neural_both = heads_both[..., 0].cpu().numpy()  # (2*bsz, pad_t)
+                neural_b = neural_both[:bsz]
+                neural_r = neural_both[bsz:]
+
+                # 2. Exact tree evaluation directly from the GPU packed tensors when available.
+                total_rows = int(lens.sum())
+                if fast_trees is not None:
+                    t_blue, t_red = fast_trees.predict_packed_both(c, sc, it, pd, sd, vm)
+                else:
+                    game_rep = np.repeat(gids, lens)
+                    row_starts = np.empty(bsz, dtype=np.int64)
+                    row_starts[0] = 0
+                    if bsz > 1:
+                        np.cumsum(lens[:-1], out=row_starts[1:])
+                    row_ids = np.repeat(offs - row_starts, lens) + np.arange(total_rows, dtype=np.int64)
+                    x_blue = self.reconstruct_rows_bulk(game_rep, row_ids)
+                    x_both = np.concatenate((x_blue, swap(x_blue)), axis=0)
+                    t_feats = tree_features(x_both)
+                    t_preds = runtime.trees.predict(t_feats, raw_score=True, num_threads=threads)
+                    t_blue = t_preds[:total_rows]
+                    t_red = t_preds[total_rows:]
+
+                cursor = 0
+                for j, (pos, n_len) in enumerate(zip(chunk, lens, strict=True)):
+                    n_len = int(n_len)
+                    n_neut = (neural_b[j, :n_len] - neural_r[j, :n_len]) * 0.5
+                    t_neut = (t_blue[cursor : cursor + n_len] - t_red[cursor : cursor + n_len]) * 0.5
+                    out[int(pos)] = (n_neut, t_neut)
+                    cursor += n_len
+        finally:
+            if orig_device != target:
+                runtime.neural.to(orig_device)
+        return out
+
+    def neutral_packed(self, indices, runtime, *, device=None, batch=None):
+        idx = np.asarray(indices, dtype=np.int64)
+        parts = self.neutral_parts_packed(idx, runtime, device=device, batch=batch)
+        return [
+            runtime.combine(
+                n_val, t_val, in_game=self.player_dyn_np[o : o + n, 0, 1]
+            )
+            for (n_val, t_val), o, n in zip(
+                parts, self.offsets_np[idx], self.lengths_np[idx], strict=True
+            )
+        ]
+
+    @torch.no_grad()
+    def probability_packed_champ_only(self, indices, runtime, *, blue=True, device=None, batch=None):
+        """Fast vectorized pregame champion-only probabilities (history & roles masked to zero)."""
+        idx = np.asarray(indices, dtype=np.int64)
+        if not len(idx):
+            return np.empty(0, dtype=np.float64)
+        if self.on_gpu or self.items_np is None or not isinstance(runtime.neural, torch.nn.Module):
+            drafts = [self.reconstruct_game_x(int(i), [0]) for i in idx]
+            probs = runtime.probability_many(
+                [mask_history(x, np.zeros(10)) for x in drafts], device=device, derived=True
+            )
+            return np.array([float(p[0]) for p in probs], dtype=np.float64)
+
+        target = torch.device(device) if device is not None else next(runtime.neural.parameters()).device
+        orig_device = next(runtime.neural.parameters()).device
+        if orig_device != target:
+            runtime.neural.to(target)
+        runtime.neural.eval()
+        use_cuda = target.type == "cuda" and torch.cuda.is_available()
+        amp_dtype = torch.bfloat16 if _use_bf16(use_cuda) else torch.float16
+        if batch is None:
+            batch = 2048 if use_cuda else 512
+        threads = _ml_threads()
+
+        n_games = len(idx)
+        out = np.empty(n_games, dtype=np.float64)
+        fast_trees = (
+            _get_fast_tree_eval(runtime, target)
+            if (use_cuda and self.cont_dtype == torch.float32)
+            else None
+        )
+        try:
+            for start in range(0, n_games, batch):
+                gids = idx[start : start + batch]
+                bsz = len(gids)
+                row0 = self.offsets_np[gids]
+
+                # Compact packed T=1 forward with static history/roles zeroed (exact mask_history(0)).
+                c = torch.as_tensor(self.champ_np[gids], device=target)
+                sc = torch.zeros((bsz, 10, _N_STATIC), dtype=self.cont_dtype, device=target)
+                it = torch.as_tensor(self.items_np[row0], device=target).unsqueeze(1)
+                pd = torch.as_tensor(self.player_dyn_np[row0], device=target).to(self.cont_dtype).unsqueeze(1)
+                sd = torch.as_tensor(self.side_dyn_np[row0], device=target).to(self.cont_dtype).unsqueeze(1)
+
+                c_both = torch.cat((c, torch.roll(c, 5, dims=-1)), dim=0)
+                sc_both = torch.cat((sc, sc), dim=0)
+                it_both = torch.cat((it, torch.roll(it, 5, dims=-2)), dim=0)
+                pd_both = torch.cat((pd, torch.roll(pd, 5, dims=-2)), dim=0)
+                sd_both = torch.cat((sd, torch.flip(sd, dims=(-2,))), dim=0)
+                with torch.autocast("cuda", dtype=amp_dtype, enabled=use_cuda):
+                    heads_both = runtime.neural.forward_packed(
+                        c_both, sc_both, it_both, pd_both, sd_both
+                    ).float()
+                n_both = heads_both[:, 0, 0].cpu().numpy()
+                n_neut = (n_both[:bsz] - n_both[bsz:]) * 0.5
+
+                if fast_trees is not None:
+                    vm1 = torch.ones((bsz, 1), dtype=torch.bool, device=target)
+                    t_b, t_r = fast_trees.predict_packed_both(c, sc, it, pd, sd, vm1)
+                    t_neut = (t_b - t_r) * 0.5
+                else:
+                    x_blue = self.reconstruct_rows_bulk(gids, row0)
+                    x_blue[:, :, HISTORY:] = 0.0
+                    x_blue[:, :, _ROLE_START:_ROLE_STOP] = 0.0
+                    x_blue[:, :, _OFF_ROLE_IDX] = 0.0
+                    x_both = np.concatenate((x_blue, swap(x_blue)), axis=0)
+                    t_preds = runtime.trees.predict(tree_features(x_both), raw_score=True, num_threads=threads)
+                    t_neut = (t_preds[:bsz] - t_preds[bsz:]) * 0.5
+
+                mins = self.player_dyn_np[row0, 0, 0]
+                in_game = self.player_dyn_np[row0, 0, 1]
+                z = runtime.combine(n_neut, t_neut, in_game=in_game)
+                out[start : start + bsz] = runtime._apply_calibrator(mins, in_game, z, blue=blue)
+        finally:
+            if orig_device != target:
+                runtime.neural.to(orig_device)
+        return out
+
+    def probability_packed(self, indices, runtime, *, blue=True, device=None, batch=None):
+        idx = np.asarray(indices, dtype=np.int64)
+        neutrals = self.neutral_packed(idx, runtime, device=device, batch=batch)
+        return [
+            runtime._apply_calibrator(
+                self.player_dyn_np[o : o + n, 0, 0],
+                self.player_dyn_np[o : o + n, 0, 1],
+                z,
+                blue=blue,
+            )
+            for z, o, n in zip(neutrals, self.offsets_np[idx], self.lengths_np[idx], strict=True)
+        ]
+    def predict_many(self, indices, predict, *, device=None, derived=True):
+        """Reconstruct bounded batches in the runtime's stable length order.
+
+        1024 is a multiple of both default inference batch sizes. Every
+        forward pass therefore sees the original padding and match order.
+        """
+        idx = np.asarray(indices, dtype=np.int64)
+        order = np.argsort(self.lengths_np[idx], kind="stable")
+        result = [None] * len(idx)
+        for start in range(0, len(order), 1024):
+            chunk = order[start : start + 1024]
+            xs = [self.reconstruct_game_x(i) for i in idx[chunk]]
+            for pos, value in zip(chunk, predict(xs, device=device, derived=derived), strict=True):
+                result[pos] = value
+        return result
+
+    def time_column(self, indices, column):
+        return np.concatenate([
+            self.player_dyn_np[o : o + n, 0, column]
+            for o, n in zip(self.offsets_np[indices], self.lengths_np[indices], strict=True)
+        ])
+
     def gather_batch(self, idx_np, target_device, *, pad_multiple=1, gen=None):
         """Reconstruct a `(B, T, 10, F)` float32 batch on `target_device`, optionally augmented."""
+        lens_np = self.lengths_np[idx_np]
+        max_t = int(lens_np.max())
+        pad_t = ((max_t + pad_multiple - 1) // pad_multiple) * pad_multiple if pad_multiple > 1 else max_t
         idx = torch.as_tensor(idx_np, dtype=torch.long, device=self.device)
         lens = self.lengths[idx]
-        max_t = int(lens.max().item())
-        pad_t = ((max_t + pad_multiple - 1) // pad_multiple) * pad_multiple if pad_multiple > 1 else max_t
         offs = self.offsets[idx]
-        t_grid = torch.arange(pad_t, device=self.device)
+        if pad_t <= len(self._t_grid):
+            t_grid = self._t_grid[:pad_t]
+        else:
+            t_grid = torch.arange(pad_t, device=self.device)
         valid_mask = t_grid.unsqueeze(0) < lens.unsqueeze(1)
         row_idx = torch.minimum(
             offs.unsqueeze(1) + t_grid.unsqueeze(0),
@@ -271,7 +888,10 @@ class _PackedGames:
         if gen is not None:
             mode = torch.randint(0, 4, (bsz,), device=target_device, generator=gen)
             side_pick = torch.randint(0, 2, (bsz, 1), device=target_device, generator=gen)
-            sides_idx = (torch.arange(10, device=target_device) // 5).unsqueeze(0)
+            sides_idx = self._sides_idx.get(target_device)
+            if sides_idx is None:
+                sides_idx = (torch.arange(10, device=target_device) // 5).unsqueeze(0)
+                self._sides_idx[target_device] = sides_idx
             known = torch.ones((bsz, 10), dtype=torch.bool, device=target_device)
             known = torch.where((mode == 0).unsqueeze(1), False, known)
             known = torch.where((mode == 1).unsqueeze(1), sides_idx == side_pick, known)
@@ -296,24 +916,31 @@ class _PackedGames:
             x[..., FORM_COLUMNS_X] *= keep_form
 
             flip = torch.rand((bsz,), device=target_device, generator=gen) < 0.5
-            if flip.any():
-                x = torch.where(flip[:, None, None, None], torch.roll(x, 5, dims=-2), x)
-                y_g = torch.where(flip, 1.0 - y_g, y_g)
-                if aux_b is not None:
-                    aux_b = aux_b.clone()
-                    aux_b[..., 0] = torch.where(flip[:, None], -aux_b[..., 0], aux_b[..., 0])
+            x = torch.where(flip[:, None, None, None], torch.roll(x, 5, dims=-2), x)
+            y_g = torch.where(flip, 1.0 - y_g, y_g)
+            if aux_b is not None:
+                aux_b = aux_b.clone()
+                aux_b[..., 0] = torch.where(flip[:, None], -aux_b[..., 0], aux_b[..., 0])
 
         y_seq = y_g.unsqueeze(1).expand(bsz, pad_t)
-        return x, y_seq, aux_b, vm, lens.to("cpu", non_blocking=False).numpy()
+        return x, y_seq, aux_b, vm, lens_np
 
-    def gather_packed(self, idx_np, target_device, *, pad_multiple=1, gen=None):
-        """Gather compact tensors directly for `World.forward_packed` without expanding to 170 cols."""
-        idx = torch.as_tensor(idx_np, dtype=torch.long, device=self.device)
-        lens = self.lengths[idx]
-        max_t = int(lens.max().item())
+    def gather_packed(self, idx_np, target_device, *, pad_multiple=1, gen=None, idx_gpu=None, max_t=None):
+        """Gather compact tensors directly for `World.forward_packed` with zero CPU-GPU syncs."""
+        if max_t is None:
+            lens_np = self.lengths_np[idx_np]
+            max_t = int(lens_np.max())
+        else:
+            lens_np = None
         pad_t = ((max_t + pad_multiple - 1) // pad_multiple) * pad_multiple if pad_multiple > 1 else max_t
+        idx = idx_gpu if idx_gpu is not None else torch.as_tensor(idx_np, dtype=torch.long, device=self.device)
+        bsz = int(idx.shape[0])
+        lens = self.lengths[idx]
         offs = self.offsets[idx]
-        t_grid = torch.arange(pad_t, device=self.device)
+        if pad_t <= len(self._t_grid):
+            t_grid = self._t_grid[:pad_t]
+        else:
+            t_grid = torch.arange(pad_t, device=self.device)
         valid_mask = t_grid.unsqueeze(0) < lens.unsqueeze(1)
         row_idx = torch.minimum(
             offs.unsqueeze(1) + t_grid.unsqueeze(0),
@@ -334,13 +961,15 @@ class _PackedGames:
             else None
         )
 
-        bsz = len(idx_np)
         if gen is not None:
             sc = sc.clone()
             sd = sd.clone()
             mode = torch.randint(0, 4, (bsz,), device=target_device, generator=gen)
             side_pick = torch.randint(0, 2, (bsz, 1), device=target_device, generator=gen)
-            sides_idx = (torch.arange(10, device=target_device) // 5).unsqueeze(0)
+            sides_idx = self._sides_idx.get(target_device)
+            if sides_idx is None:
+                sides_idx = (torch.arange(10, device=target_device) // 5).unsqueeze(0)
+                self._sides_idx[target_device] = sides_idx
             known = torch.ones((bsz, 10), dtype=torch.bool, device=target_device)
             known = torch.where((mode == 0).unsqueeze(1), False, known)
             known = torch.where((mode == 1).unsqueeze(1), sides_idx == side_pick, known)
@@ -365,19 +994,18 @@ class _PackedGames:
             sc[..., _SC_FORM_SLICE] *= keep_form
 
             flip = torch.rand((bsz,), device=target_device, generator=gen) < 0.5
-            if flip.any():
-                c = torch.where(flip[:, None], torch.roll(c, 5, dims=-1), c)
-                sc = torch.where(flip[:, None, None], torch.roll(sc, 5, dims=-2), sc)
-                it = torch.where(flip[:, None, None, None], torch.roll(it, 5, dims=-2), it)
-                pd = torch.where(flip[:, None, None, None], torch.roll(pd, 5, dims=-2), pd)
-                sd = torch.where(flip[:, None, None, None], torch.flip(sd, dims=(-2,)), sd)
-                y_g = torch.where(flip, 1.0 - y_g, y_g)
-                if aux_b is not None:
-                    aux_b = aux_b.clone()
-                    aux_b[..., 0] = torch.where(flip[:, None], -aux_b[..., 0], aux_b[..., 0])
+            c = torch.where(flip[:, None], torch.roll(c, 5, dims=-1), c)
+            sc = torch.where(flip[:, None, None], torch.roll(sc, 5, dims=-2), sc)
+            it = torch.where(flip[:, None, None, None], torch.roll(it, 5, dims=-2), it)
+            pd = torch.where(flip[:, None, None, None], torch.roll(pd, 5, dims=-2), pd)
+            sd = torch.where(flip[:, None, None, None], torch.flip(sd, dims=(-2,)), sd)
+            y_g = torch.where(flip, 1.0 - y_g, y_g)
+            if aux_b is not None:
+                aux_b = aux_b.clone()
+                aux_b[..., 0] = torch.where(flip[:, None], -aux_b[..., 0], aux_b[..., 0])
 
         y_seq = y_g.unsqueeze(1).expand(bsz, pad_t)
-        return (c, sc, it, pd, sd), y_seq, aux_b, vm, lens.to("cpu", non_blocking=False).numpy()
+        return (c, sc, it, pd, sd), y_seq, aux_b, vm, lens_np
 
 
 class _PackedWorld(torch.nn.Module):
@@ -389,6 +1017,233 @@ class _PackedWorld(torch.nn.Module):
 
     def forward(self, c, sc, it, pd, sd):
         return self.world.forward_packed(c, sc, it, pd, sd)
+
+
+class _FastTreeEval:
+    """Exact GPU evaluator for shallow numeric LightGBM boosters directly from packed tensors."""
+
+    def __init__(self, booster, device):
+        dump = booster.dump_model()
+        trees = dump.get("tree_info", [])
+        expected_w = 10 * _N_FIELDS + _N_FIELDS - IDX_TOTAL_GOLD
+        if not trees or booster.num_feature() != expected_w:
+            raise ValueError("Unsupported booster for _FastTreeEval")
+
+        used_set = set()
+
+        def _collect(node):
+            if "split_index" not in node:
+                return 1, 0
+            if node.get("decision_type", "<=") != "<=":
+                raise ValueError("Non-numeric split")
+            used_set.add(int(node["split_feature"]))
+            ln, ld = _collect(node["left_child"])
+            rn, rd = _collect(node["right_child"])
+            return 1 + ln + rn, 1 + max(ld, rd)
+
+        max_nodes = 1
+        max_depth = 0
+        for t in trees:
+            n_nodes, depth = _collect(t["tree_structure"])
+            max_nodes = max(max_nodes, n_nodes)
+            max_depth = max(max_depth, depth)
+
+        used_cols = sorted(used_set)
+        col_to_u = {c: u for u, c in enumerate(used_cols)}
+        n_trees = len(trees)
+        feat_idx = np.zeros((n_trees, max_nodes), dtype=np.int64)
+        thresh = np.zeros((n_trees, max_nodes), dtype=np.float64)
+        left = np.zeros((n_trees, max_nodes), dtype=np.int64)
+        right = np.zeros((n_trees, max_nodes), dtype=np.int64)
+        default_left = np.zeros((n_trees, max_nodes), dtype=bool)
+        leaf_val = np.zeros((n_trees, max_nodes), dtype=np.float64)
+
+        for ti, t in enumerate(trees):
+            cursor = [0]
+
+            def _build(node):
+                nid = cursor[0]
+                cursor[0] += 1
+                if "split_index" not in node:
+                    left[ti, nid] = nid
+                    right[ti, nid] = nid
+                    leaf_val[ti, nid] = float(node["leaf_value"])
+                    return nid
+                feat_idx[ti, nid] = col_to_u[int(node["split_feature"])]
+                thresh[ti, nid] = float(node["threshold"])
+                default_left[ti, nid] = bool(node.get("default_left", True))
+                left[ti, nid] = _build(node["left_child"])
+                right[ti, nid] = _build(node["right_child"])
+                return nid
+
+            _build(t["tree_structure"])
+
+        self.device = torch.device(device)
+        self.n_trees = n_trees
+        self.max_depth = max_depth
+        self.n_used = len(used_cols)
+        self.feat_idx = torch.as_tensor(feat_idx, dtype=torch.long, device=self.device)
+        # Exact float32 floor threshold: for any float32 x, float64(x) <= t64 iff x <= floor_f32(t64).
+        thr32 = thresh.astype(np.float32)
+        too_hi = thr32.astype(np.float64) > thresh
+        if too_hi.any():
+            thr32 = np.where(too_hi, np.nextafter(thr32, np.float32(-np.inf)), thr32)
+        self.thresh = torch.as_tensor(thr32, dtype=torch.float32, device=self.device)
+        self.left = torch.as_tensor(left, dtype=torch.long, device=self.device)
+        self.right = torch.as_tensor(right, dtype=torch.long, device=self.device)
+        self.default_left = torch.as_tensor(default_left, dtype=torch.bool, device=self.device)
+        self.leaf_val = torch.as_tensor(leaf_val, dtype=torch.float64, device=self.device)
+        self.t_arange = torch.arange(n_trees, dtype=torch.long, device=self.device).unsqueeze(0)
+
+        # Partition each used column into vectorized packed-tensor gather plans.
+        pd_u, pd_pb, pd_pr, pd_k = [], [], [], []
+        sd_u, sd_sb, sd_sr, sd_k = [], [], [], []
+        sc_u, sc_pb, sc_pr, sc_k = [], [], [], []
+        c_u, c_pb, c_pr = [], [], []
+        it_u, it_pb, it_pr, it_s = [], [], [], []
+        dpd_u, dpd_k = [], []
+        dsd_u, dsd_k = [], []
+        dsc_u, dsc_k = [], []
+
+        p_stat_end = 2 + _N_PLAYER_STATS
+        for u, col in enumerate(used_cols):
+            if col < 10 * _N_FIELDS:
+                p = col // _N_FIELDS
+                f = col % _N_FIELDS
+                pr = (p + 5) % 10
+                sb = p // 5
+                sr = 1 - sb
+                if f < 2:
+                    pd_u.append(u); pd_pb.append(p); pd_pr.append(pr); pd_k.append(f)
+                elif f == 2:
+                    c_u.append(u); c_pb.append(p); c_pr.append(pr)
+                elif f < 9:
+                    it_u.append(u); it_pb.append(p); it_pr.append(pr); it_s.append(f - 3)
+                elif _ROLE_START <= f < _ROLE_STOP:
+                    sc_u.append(u); sc_pb.append(p); sc_pr.append(pr); sc_k.append(f - _ROLE_START)
+                elif IDX_TOTAL_GOLD <= f < IDX_TURRET0:
+                    pd_u.append(u); pd_pb.append(p); pd_pr.append(pr); pd_k.append(2 + (f - IDX_TOTAL_GOLD))
+                elif IDX_TURRET0 <= f < IDX_LEGENDARIES:
+                    sd_u.append(u); sd_sb.append(sb); sd_sr.append(sr); sd_k.append(f - IDX_TURRET0)
+                elif IDX_LEGENDARIES <= f < _IDX_DERIVED_TEAM:
+                    pd_u.append(u); pd_pb.append(p); pd_pr.append(pr); pd_k.append(p_stat_end + (f - IDX_LEGENDARIES))
+                elif _IDX_DERIVED_TEAM <= f < HISTORY:
+                    sd_u.append(u); sd_sb.append(sb); sd_sr.append(sr); sd_k.append(_N_TEAM_EXTRA + (f - _IDX_DERIVED_TEAM))
+                else:
+                    sc_u.append(u); sc_pb.append(p); sc_pr.append(pr); sc_k.append(_N_ROLES + (f - HISTORY))
+            else:
+                f = IDX_TOTAL_GOLD + (col - 10 * _N_FIELDS)
+                if IDX_TOTAL_GOLD <= f < IDX_TURRET0:
+                    dpd_u.append(u); dpd_k.append(2 + (f - IDX_TOTAL_GOLD))
+                elif IDX_TURRET0 <= f < IDX_LEGENDARIES:
+                    dsd_u.append(u); dsd_k.append(f - IDX_TURRET0)
+                elif IDX_LEGENDARIES <= f < _IDX_DERIVED_TEAM:
+                    dpd_u.append(u); dpd_k.append(p_stat_end + (f - IDX_LEGENDARIES))
+                elif _IDX_DERIVED_TEAM <= f < HISTORY:
+                    dsd_u.append(u); dsd_k.append(_N_TEAM_EXTRA + (f - _IDX_DERIVED_TEAM))
+                else:
+                    dsc_u.append(u); dsc_k.append(_N_ROLES + (f - HISTORY))
+
+        def _t(lst):
+            return torch.as_tensor(lst, dtype=torch.long, device=self.device) if lst else None
+
+        self.pd_plan = (_t(pd_u), _t(pd_pb), _t(pd_pr), _t(pd_k)) if pd_u else None
+        self.sd_plan = (_t(sd_u), _t(sd_sb), _t(sd_sr), _t(sd_k)) if sd_u else None
+        self.sc_plan = (_t(sc_u), _t(sc_pb), _t(sc_pr), _t(sc_k)) if sc_u else None
+        self.c_plan = (_t(c_u), _t(c_pb), _t(c_pr)) if c_u else None
+        self.it_plan = (_t(it_u), _t(it_pb), _t(it_pr), _t(it_s)) if it_u else None
+        self.dpd_plan = (_t(dpd_u), _t(dpd_k)) if dpd_u else None
+        self.dsd_plan = (_t(dsd_u), _t(dsd_k)) if dsd_u else None
+        self.dsc_plan = (_t(dsc_u), _t(dsc_k)) if dsc_u else None
+
+    @torch.no_grad()
+    def predict_packed_both(self, c, sc, it, pd, sd, vm):
+        """Return `(t_blue, t_red)` float64 NumPy arrays of length `vm.sum()`."""
+        g_idx = vm.nonzero(as_tuple=False)[:, 0]
+        m = int(g_idx.shape[0])
+        if self.n_used == 0:
+            base = float(self.leaf_val[:, 0].sum().item())
+            arr = np.full(m, base, dtype=np.float64)
+            return arr, arr.copy()
+
+        f_b = torch.empty((m, self.n_used), dtype=torch.float32, device=self.device)
+        f_r = torch.empty((m, self.n_used), dtype=torch.float32, device=self.device)
+        pd_m = pd[vm].float() if (self.pd_plan or self.dpd_plan) else None
+        sd_m = sd[vm].float() if (self.sd_plan or self.dsd_plan) else None
+        sc_m = sc[g_idx].float() if (self.sc_plan or self.dsc_plan) else None
+
+        if self.pd_plan is not None:
+            u, pb, pr, k = self.pd_plan
+            f_b[:, u] = pd_m[:, pb, k]
+            f_r[:, u] = pd_m[:, pr, k]
+        if self.sd_plan is not None:
+            u, sb, sr, k = self.sd_plan
+            f_b[:, u] = sd_m[:, sb, k]
+            f_r[:, u] = sd_m[:, sr, k]
+        if self.sc_plan is not None:
+            u, pb, pr, k = self.sc_plan
+            f_b[:, u] = sc_m[:, pb, k]
+            f_r[:, u] = sc_m[:, pr, k]
+        if self.c_plan is not None:
+            u, pb, pr = self.c_plan
+            c_m = c[g_idx].float()
+            f_b[:, u] = c_m[:, pb]
+            f_r[:, u] = c_m[:, pr]
+        if self.it_plan is not None:
+            u, pb, pr, s = self.it_plan
+            it_m = it[vm].float()
+            f_b[:, u] = it_m[:, pb, s]
+            f_r[:, u] = it_m[:, pr, s]
+        if self.dpd_plan is not None:
+            u, k = self.dpd_plan
+            sub = pd_m[:, :, k]
+            b5 = (((sub[:, 0] + sub[:, 1]) + sub[:, 2]) + sub[:, 3]) + sub[:, 4]
+            r5 = (((sub[:, 5] + sub[:, 6]) + sub[:, 7]) + sub[:, 8]) + sub[:, 9]
+            diff = b5 - r5
+            f_b[:, u] = diff
+            f_r[:, u] = -diff
+        if self.dsd_plan is not None:
+            u, k = self.dsd_plan
+            s0 = sd_m[:, 0, k]
+            s1 = sd_m[:, 1, k]
+            b5 = (((s0 + s0) + s0) + s0) + s0
+            r5 = (((s1 + s1) + s1) + s1) + s1
+            diff = b5 - r5
+            f_b[:, u] = diff
+            f_r[:, u] = -diff
+        if self.dsc_plan is not None:
+            u, k = self.dsc_plan
+            sub = sc_m[:, :, k]
+            b5 = (((sub[:, 0] + sub[:, 1]) + sub[:, 2]) + sub[:, 3]) + sub[:, 4]
+            r5 = (((sub[:, 5] + sub[:, 6]) + sub[:, 7]) + sub[:, 8]) + sub[:, 9]
+            diff = b5 - r5
+            f_b[:, u] = diff
+            f_r[:, u] = -diff
+
+        f_both = torch.cat((f_b, f_r), dim=0)
+        nodes = torch.zeros((2 * m, self.n_trees), dtype=torch.long, device=self.device)
+        t_ar = self.t_arange
+        for _ in range(self.max_depth):
+            fi = self.feat_idx[t_ar, nodes]
+            vals = f_both.gather(1, fi)
+            thr = self.thresh[t_ar, nodes]
+            dl = self.default_left[t_ar, nodes]
+            go_l = torch.where(torch.isnan(vals), dl, vals <= thr)
+            nodes = torch.where(go_l, self.left[t_ar, nodes], self.right[t_ar, nodes])
+        preds = self.leaf_val[t_ar, nodes].sum(dim=1).cpu().numpy()
+        return preds[:m], preds[m:]
+
+
+def _get_fast_tree_eval(runtime, device):
+    cache = getattr(runtime, "_fast_tree_cache", None)
+    if cache is not None and cache[0] == str(device):
+        return cache[1]
+    try:
+        ev = _FastTreeEval(runtime.trees, device)
+    except Exception:
+        ev = None
+    runtime._fast_tree_cache = (str(device), ev)
+    return ev
 
 
 @torch.no_grad()
@@ -411,25 +1266,29 @@ def _validation_packed(model, packed, device, batch=256):
     model.eval()
     gpu = device == "cuda" and torch.cuda.is_available()
     dtype = torch.bfloat16 if _use_bf16(gpu) else torch.float16
-    y_live, p_live, y_pre, p_pre = [], [], [], []
+    order = np.argsort(packed.lengths_np, kind="mergesort")
+    order_t = torch.from_numpy(order).to(packed.device)
+    live_sum = torch.zeros((), dtype=torch.float64, device=device)
+    live_cnt = torch.zeros((), dtype=torch.float64, device=device)
+    pre_sum = torch.zeros((), dtype=torch.float64, device=device)
+    pre_cnt = torch.zeros((), dtype=torch.float64, device=device)
     with torch.no_grad():
         for i in range(0, packed.n_games, batch):
-            idx = np.arange(i, min(i + batch, packed.n_games))
-            inputs, y_seq, _, _, lens = packed.gather_packed(
-                idx, device, pad_multiple=8 if gpu else 1
+            j = min(i + batch, packed.n_games)
+            max_t = int(packed.lengths_np[order[j - 1]])
+            inputs, y_seq, _, vm, _ = packed.gather_packed(
+                None, device, pad_multiple=8 if gpu else 1, idx_gpu=order_t[i:j], max_t=max_t
             )
             with torch.autocast(device, dtype=dtype, enabled=gpu):
-                z = model.forward_packed(*inputs)[..., 0].float().cpu().numpy()
-            ys = y_seq[:, 0].cpu().numpy()
-            y_pre.append(ys.astype(np.float64))
-            p_pre.append(expit(z[:, 0].astype(np.float64)))
-            for j, n in enumerate(lens):
-                if n > 1:
-                    y_live.append(np.full(int(n) - 1, float(ys[j])))
-                    p_live.append(expit(z[j, 1 : int(n)].astype(np.float64)))
-    return 0.85 * log_loss(np.concatenate(y_live), np.concatenate(p_live)) + 0.15 * log_loss(
-        np.concatenate(y_pre), np.concatenate(p_pre)
-    )
+                z = model.forward_packed(*inputs)[..., 0].float()
+            bce = F.binary_cross_entropy_with_logits(z, y_seq, reduction="none").double()
+            pre_sum += bce[:, 0].sum()
+            pre_cnt += bce.shape[0]
+            if bce.shape[1] > 1:
+                m = vm[:, 1:].double()
+                live_sum += (bce[:, 1:] * m).sum()
+                live_cnt += m.sum()
+    return float(0.85 * (live_sum / live_cnt.clamp_min(1.0)) + 0.15 * (pre_sum / pre_cnt.clamp_min(1.0)))
 
 
 def validation(model, games, device):
@@ -454,25 +1313,41 @@ def _length_bucket_batches(lengths_np, batch_size, rng):
     return [batches[int(k)] for k in perm]
 
 
-def train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device, aux_weight=AUX_WEIGHT):
+def train_neural(
+    train, valid, data, rng, d, layers, epochs, batch_size, device, aux_weight=AUX_WEIGHT,
+    *, packed_train=None, packed_valid=None,
+):
     t0 = time.monotonic()
     gpu = device == "cuda" and torch.cuda.is_available()
-    model = World(data, train[0].x.shape[-1], d, layers).to(device)
+    n_train = packed_train.n_games if packed_train is not None else len(train)
+    n_fields = _N_FIELDS if packed_train is not None else train[0].x.shape[-1]
+    eff_bs = batch_size
+    if gpu and epochs == 1 and batch_size == 32:
+        if n_train >= 45_000:
+            eff_bs = 128
+        elif n_train >= 25_000:
+            eff_bs = 64
+    model = World(data, n_fields, d, layers).to(device)
     ema = deepcopy(model).requires_grad_(False)
-    base_lr = 0.0008 * min(2.0, math.sqrt(max(batch_size, 1) / 32.0))
+    base_lr = 0.0008 * min(3.5, max(eff_bs, 1) / 32.0)
     opt = torch.optim.AdamW(model.parameters(), lr=base_lr, fused=gpu)
-    steps = epochs * ((len(train) + batch_size - 1) // batch_size)
+    steps = epochs * ((n_train + eff_bs - 1) // eff_bs)
     lr = torch.optim.lr_scheduler.CosineAnnealingLR(opt, steps)
     dtype = torch.bfloat16 if _use_bf16(gpu) else torch.float16
-    scaler = torch.amp.GradScaler("cuda", enabled=gpu and dtype == torch.float16)
+    use_scaler = gpu and dtype == torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
 
-    packed_train = _PackedGames(train, device, include_targets=True)
-    packed_valid = _PackedGames(valid, device, include_targets=False)
+    owns_packed = packed_train is None
+    if packed_train is None:
+        packed_train = _PackedGames(train, device, include_targets=True)
+    if packed_valid is None:
+        packed_valid = _PackedGames(valid, device, include_targets=False)
 
     packed_model = _PackedWorld(model)
     train_fn = packed_model
     if gpu and os.getenv("RIFT_ML_COMPILE", "1") != "0" and hasattr(torch, "compile"):
         try:
+            # Quantize T to multiples of 16 -> only 3-4 static compiled graphs (zero dynamic recompiles).
             train_fn = torch.compile(packed_model)
         except Exception as exc:
             log.warning("torch.compile unavailable (%s); continuing eager", exc)
@@ -482,7 +1357,9 @@ def train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device,
     gen.manual_seed(int(rng.integers(0, 2**31 - 1)))
     ema_params = list(ema.parameters())
     model_params = list(model.parameters())
-    pad_mult = 8 if gpu else 1
+    pad_mult = 16 if gpu else 1
+    ema_stride = 4 if n_train >= 10_000 else 1
+    ema_decay = 1.0 - (0.9**ema_stride)
 
     best = np.inf
     last = 0
@@ -492,29 +1369,166 @@ def train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device,
         for epoch in range(epochs):
             ep_t0 = time.monotonic()
             model.train()
-            batches = _length_bucket_batches(packed_train.lengths_np, batch_size, rng)
-            for idx in batches:
-                step += 1
-                inputs, y, aux, valid_rows, _ = packed_train.gather_packed(
-                    idx, device, pad_multiple=pad_mult, gen=gen
-                )
-                opt.zero_grad(set_to_none=True)
-                with torch.autocast(device, dtype=dtype, enabled=gpu):
-                    z = train_fn(*inputs).float()
-                loss = F.binary_cross_entropy_with_logits(z[..., 0][valid_rows], y[valid_rows])
-                if aux_weight and aux is not None:
-                    for k in range(len(AUX)):
-                        known = valid_rows & torch.isfinite(aux[..., k])
-                        if known.any():
-                            loss = loss + aux_weight * F.smooth_l1_loss(
-                                z[..., 1 + k][known], aux[..., k][known]
+            batches = _length_bucket_batches(packed_train.lengths_np, eff_bs, rng)
+            batch_sizes = [len(b) for b in batches]
+            batch_max_ts = [int(packed_train.lengths_np[b].max()) for b in batches]
+            flat_order = np.concatenate(batches)
+            order_t = torch.from_numpy(flat_order).to(packed_train.device)
+            use_prefetch = gpu and (not packed_train.on_gpu) and len(batch_sizes) >= 4
+            if use_prefetch:
+                q = queue.Queue(maxsize=2)
+                stop_ev = threading.Event()
+                err_box = [None]
+
+                def _prefetch_worker():
+                    try:
+                        cur = 0
+                        for bsz_i, max_t_i in zip(batch_sizes, batch_max_ts, strict=True):
+                            if stop_ev.is_set():
+                                break
+                            item = packed_train.gather_packed(
+                                None,
+                                device,
+                                pad_multiple=pad_mult,
+                                gen=None,
+                                idx_gpu=order_t[cur : cur + bsz_i],
+                                max_t=max_t_i,
                             )
-                scaler.scale(loss).backward()
-                scaler.step(opt)
-                scaler.update()
-                lr.step()
-                with torch.no_grad():
-                    torch._foreach_lerp_(ema_params, model_params, max(0.1, 1.0 / step))
+                            cur += bsz_i
+                            q.put(item)
+                    except BaseException as exc:
+                        err_box[0] = exc
+                    finally:
+                        q.put(None)
+
+                worker = threading.Thread(target=_prefetch_worker, daemon=True)
+                worker.start()
+                try:
+                    while True:
+                        item = q.get()
+                        if item is None:
+                            if err_box[0] is not None:
+                                raise err_box[0]
+                            break
+                        step += 1
+                        (c, sc, it, pd, sd), y, aux, valid_rows, _ = item
+                        # Apply stochastic augmentation on main CUDA stream for exact determinism.
+                        bsz = int(c.shape[0])
+                        sc = sc.clone()
+                        sd = sd.clone()
+                        mode = torch.randint(0, 4, (bsz,), device=device, generator=gen)
+                        side_pick = torch.randint(0, 2, (bsz, 1), device=device, generator=gen)
+                        sides_idx = packed_train._sides_idx.get(device)
+                        if sides_idx is None:
+                            sides_idx = (torch.arange(10, device=device) // 5).unsqueeze(0)
+                            packed_train._sides_idx[device] = sides_idx
+                        known = torch.ones((bsz, 10), dtype=torch.bool, device=device)
+                        known = torch.where((mode == 0).unsqueeze(1), False, known)
+                        known = torch.where((mode == 1).unsqueeze(1), sides_idx == side_pick, known)
+                        rand_mask = torch.rand((bsz, 10), device=device, generator=gen) < 0.5
+                        known = torch.where((mode == 2).unsqueeze(1), rand_mask, known)
+                        sc[..., _N_ROLES:] *= known.unsqueeze(-1)
+                        blue_all = known[:, :5].all(dim=1, keepdim=True).expand(bsz, 5)
+                        red_all = known[:, 5:].all(dim=1, keepdim=True).expand(bsz, 5)
+                        role_keep = torch.cat((blue_all, red_all), dim=1).unsqueeze(-1)
+                        sc[..., :_N_ROLES] *= role_keep
+                        sc[..., _SC_OFF_ROLE : _SC_OFF_ROLE + 1] *= role_keep
+                        keep_struct = (
+                            torch.rand((bsz, 1, 1, 1), device=device, generator=gen) >= SOURCE_DROPOUT
+                        ).to(sd.dtype)
+                        keep_form = (
+                            torch.rand((bsz, 1, 1), device=device, generator=gen) >= SOURCE_DROPOUT
+                        ).to(sc.dtype)
+                        sd[..., _SD_STRUCT_SLICE] *= keep_struct
+                        sd[..., _SD_NEXUS_OWN : _SD_NEXUS_OWN + 1] *= keep_struct
+                        sd[..., _SD_NEXUS_ENEMY : _SD_NEXUS_ENEMY + 1] *= keep_struct
+                        sc[..., _SC_FORM_SLICE] *= keep_form
+                        flip = torch.rand((bsz,), device=device, generator=gen) < 0.5
+                        c = torch.where(flip[:, None], torch.roll(c, 5, dims=-1), c)
+                        sc = torch.where(flip[:, None, None], torch.roll(sc, 5, dims=-2), sc)
+                        it = torch.where(flip[:, None, None, None], torch.roll(it, 5, dims=-2), it)
+                        pd = torch.where(flip[:, None, None, None], torch.roll(pd, 5, dims=-2), pd)
+                        sd = torch.where(flip[:, None, None, None], torch.flip(sd, dims=(-2,)), sd)
+                        y = torch.where(flip[:, None], 1.0 - y, y)
+                        if aux is not None:
+                            aux = aux.clone()
+                            aux[..., 0] = torch.where(flip[:, None], -aux[..., 0], aux[..., 0])
+                        inputs = (c, sc, it, pd, sd)
+                        opt.zero_grad(set_to_none=True)
+                        with torch.autocast(device, dtype=dtype, enabled=gpu):
+                            z = train_fn(*inputs).float()
+                        vf = valid_rows.float()
+                        loss = (
+                            F.binary_cross_entropy_with_logits(z[..., 0], y, reduction="none") * vf
+                        ).sum() / vf.sum().clamp_min(1.0)
+                        if aux_weight and aux is not None:
+                            aux_clean = torch.nan_to_num(aux, nan=0.0)
+                            aux_mask = (torch.isfinite(aux) & valid_rows.unsqueeze(-1)).float()
+                            aux_err = F.smooth_l1_loss(
+                                z[..., 1 : 1 + len(AUX)], aux_clean, reduction="none"
+                            )
+                            per_head = (aux_err * aux_mask).sum(dim=(0, 1)) / aux_mask.sum(dim=(0, 1)).clamp_min(1.0)
+                            loss = loss + aux_weight * per_head.sum()
+                        if use_scaler:
+                            scaler.scale(loss).backward()
+                            scaler.step(opt)
+                            scaler.update()
+                        else:
+                            loss.backward()
+                            opt.step()
+                        lr.step()
+                        if step <= 16 or step % ema_stride == 0:
+                            with torch.no_grad():
+                                alpha = max(0.1, 1.0 / step) if step <= 16 else ema_decay
+                                torch._foreach_lerp_(ema_params, model_params, alpha)
+                finally:
+                    stop_ev.set()
+                    while not q.empty():
+                        try:
+                            q.get_nowait()
+                        except queue.Empty:
+                            break
+                    worker.join(timeout=5.0)
+            else:
+                cursor = 0
+                for bsz, max_t in zip(batch_sizes, batch_max_ts, strict=True):
+                    step += 1
+                    inputs, y, aux, valid_rows, _ = packed_train.gather_packed(
+                        None,
+                        device,
+                        pad_multiple=pad_mult,
+                        gen=gen,
+                        idx_gpu=order_t[cursor : cursor + bsz],
+                        max_t=max_t,
+                    )
+                    cursor += bsz
+                    opt.zero_grad(set_to_none=True)
+                    with torch.autocast(device, dtype=dtype, enabled=gpu):
+                        z = train_fn(*inputs).float()
+                    vf = valid_rows.float()
+                    loss = (
+                        F.binary_cross_entropy_with_logits(z[..., 0], y, reduction="none") * vf
+                    ).sum() / vf.sum().clamp_min(1.0)
+                    if aux_weight and aux is not None:
+                        aux_clean = torch.nan_to_num(aux, nan=0.0)
+                        aux_mask = (torch.isfinite(aux) & valid_rows.unsqueeze(-1)).float()
+                        aux_err = F.smooth_l1_loss(
+                            z[..., 1 : 1 + len(AUX)], aux_clean, reduction="none"
+                        )
+                        per_head = (aux_err * aux_mask).sum(dim=(0, 1)) / aux_mask.sum(dim=(0, 1)).clamp_min(1.0)
+                        loss = loss + aux_weight * per_head.sum()
+                    if use_scaler:
+                        scaler.scale(loss).backward()
+                        scaler.step(opt)
+                        scaler.update()
+                    else:
+                        loss.backward()
+                        opt.step()
+                    lr.step()
+                    if step <= 16 or step % ema_stride == 0:
+                        with torch.no_grad():
+                            alpha = max(0.1, 1.0 / step) if step <= 16 else ema_decay
+                            torch._foreach_lerp_(ema_params, model_params, alpha)
             loss = _validation_packed(ema, packed_valid, device, batch=256 if gpu else 64)
             log.info(
                 "train_neural epoch %d/%d val_loss=%.5f best=%.5f (%.1fs)",
@@ -533,10 +1547,11 @@ def train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device,
             elif epoch - last >= 4:
                 break
     finally:
-        del packed_train, packed_valid
-        gc.collect()
-        if gpu:
-            torch.cuda.empty_cache()
+        if owns_packed:
+            del packed_train, packed_valid
+            gc.collect()
+            if gpu:
+                torch.cuda.empty_cache()
     log.info("train_neural total %.1fs", time.monotonic() - t0)
     return saved.eval()
 
@@ -575,7 +1590,7 @@ def tree_dataset(games, rng, augment_rows, reference=None, *, stride=1, single_f
     mult = 1 if single_flip else 2
     total_rows = sum(len(sel) * mult for sel in selections)
     width = 10 * _N_FIELDS + _N_FIELDS - IDX_TOTAL_GOLD
-    x_mat = np.empty((total_rows, width), dtype=np.float32)
+    x_mat = _workspace((total_rows, width), np.float32)
     y_vec = np.empty(total_rows, dtype=np.float32)
 
     # Process in chunks to keep temporary buffers small while staying fully vectorized.
@@ -623,7 +1638,114 @@ def tree_dataset(games, rng, augment_rows, reference=None, *, stride=1, single_f
     return lgb.Dataset(x_mat, label=y_vec, reference=reference, free_raw_data=True)
 
 
-def train_trees(train, valid, rng, trees):
+def tree_dataset_from_packed(
+    packed, indices, rng, augment_rows, reference=None, *, stride=1, single_flip=False
+):
+    """Build LightGBM Dataset directly from an in-RAM/mmap CPU `_PackedGames` using parallel chunked fills."""
+    idxs = np.asarray(indices, dtype=np.int64)
+    n_games = len(idxs)
+    selections = [_select_frame_indices(int(packed.lengths_np[int(gi)]), stride, rng) for gi in idxs]
+    sel_lens = np.array([len(s) for s in selections], dtype=np.int64)
+    mult = 1 if single_flip else 2
+    row_counts = sel_lens * mult
+    row_starts = np.empty(n_games, dtype=np.int64)
+    if n_games:
+        row_starts[0] = 0
+        if n_games > 1:
+            np.cumsum(row_counts[:-1], out=row_starts[1:])
+    total_rows = int(row_counts.sum())
+    width = 10 * _N_FIELDS + _N_FIELDS - IDX_TOTAL_GOLD
+    flat_w = 10 * _N_FIELDS
+    x_mat = _workspace((total_rows, width), np.float32)
+    y_vec = np.empty(total_rows, dtype=np.float32)
+    if total_rows == 0:
+        return lgb.Dataset(x_mat, label=y_vec, reference=reference, free_raw_data=True)
+
+    # Pre-draw exact RNG sequence in deterministic game order before parallelizing fill.
+    meta_list = []
+    for k in range(n_games):
+        gi = int(idxs[k])
+        gy = float(packed.ys_np[gi])
+        known = sample_mask(rng) if augment_rows else None
+        drop_struct = (rng.random() < SOURCE_DROPOUT) if augment_rows else False
+        drop_form = (rng.random() < SOURCE_DROPOUT) if augment_rows else False
+        flip = (rng.random() < 0.5) if single_flip else False
+        meta_list.append((gi, gy, known, drop_struct, drop_form, flip))
+
+    def _fill_range(g_lo, g_hi):
+        chunk_limit = 1024
+        k = g_lo
+        while k < g_hi:
+            batch_rows = 0
+            k_end = k
+            while k_end < g_hi and (batch_rows == 0 or batch_rows + int(row_counts[k_end]) <= chunk_limit):
+                batch_rows += int(row_counts[k_end])
+                k_end += 1
+            g_arr = np.repeat(idxs[k:k_end], sel_lens[k:k_end])
+            r_arr = np.concatenate([
+                int(packed.offsets_np[int(idxs[j])]) + selections[j] for j in range(k, k_end)
+            ])
+            bulk = packed.reconstruct_rows_bulk(g_arr, r_arr)
+            if augment_rows:
+                pos = 0
+                for j in range(k, k_end):
+                    n_sel = int(sel_lens[j])
+                    _, _, known, drop_struct, drop_form, _ = meta_list[j]
+                    _augment_tree_rows_inplace(bulk[pos : pos + n_sel], known, drop_struct, drop_form)
+                    pos += n_sel
+            dst0 = int(row_starts[k])
+            if single_flip:
+                pos = 0
+                y_out = y_vec[dst0 : dst0 + len(bulk)]
+                for j in range(k, k_end):
+                    n_sel = int(sel_lens[j])
+                    _, gy, _, _, _, flip = meta_list[j]
+                    sl = slice(pos, pos + n_sel)
+                    if flip:
+                        bulk[sl] = swap(bulk[sl])
+                        y_out[sl] = 1.0 - gy
+                    else:
+                        y_out[sl] = gy
+                    pos += n_sel
+                m_b = len(bulk)
+                x_mat[dst0 : dst0 + m_b, :flat_w] = bulk.reshape(m_b, flat_w)
+                teams = bulk[:, :, IDX_TOTAL_GOLD:].reshape(m_b, 2, 5, -1).sum(2)
+                x_mat[dst0 : dst0 + m_b, flat_w:] = teams[:, 0] - teams[:, 1]
+            else:
+                m_b = len(bulk)
+                out_x = np.empty((2 * m_b, 10, _N_FIELDS), dtype=np.float32)
+                out_y = y_vec[dst0 : dst0 + 2 * m_b]
+                src = 0
+                dst = 0
+                for j in range(k, k_end):
+                    n_sel = int(sel_lens[j])
+                    _, gy, _, _, _, _ = meta_list[j]
+                    a = bulk[src : src + n_sel]
+                    out_x[dst : dst + n_sel] = a
+                    out_x[dst + n_sel : dst + 2 * n_sel] = swap(a)
+                    out_y[dst : dst + n_sel] = gy
+                    out_y[dst + n_sel : dst + 2 * n_sel] = 1.0 - gy
+                    src += n_sel
+                    dst += 2 * n_sel
+                x_mat[dst0 : dst0 + dst, :flat_w] = out_x.reshape(dst, flat_w)
+                teams = out_x[:, :, IDX_TOTAL_GOLD:].reshape(dst, 2, 5, -1).sum(2)
+                x_mat[dst0 : dst0 + dst, flat_w:] = teams[:, 0] - teams[:, 1]
+            k = k_end
+
+    n_workers = min(max(1, _ml_threads()), 8) if total_rows >= 32_768 else 1
+    if n_workers > 1:
+        step = (n_games + n_workers - 1) // n_workers
+        ranges = [(i, min(n_games, i + step)) for i in range(0, n_games, step)]
+        with ThreadPoolExecutor(max_workers=len(ranges)) as ex:
+            list(ex.map(lambda r: _fill_range(r[0], r[1]), ranges))
+    else:
+        _fill_range(0, n_games)
+    return lgb.Dataset(x_mat, label=y_vec, reference=reference, free_raw_data=True)
+
+
+def train_trees(
+    train, valid, rng, trees, *, packed_all=None, train_idx=None, valid_idx=None
+):
     """Independent LightGBM on the rows alone, early stopped on later games.
 
     The v0.2 residual variant boosted the Transformer logit on the games it had just fit, so the
@@ -631,92 +1753,234 @@ def train_trees(train, valid, rng, trees):
     """
     t0 = time.monotonic()
     max_games = int(os.getenv("RIFT_ML_MAX_TREE_GAMES", "0"))
-    if max_games > 0 and len(train) > max_games:
-        train = train[-max_games:]
-    medium = len(train) >= 20_000
-    large = len(train) >= 120_000
+    if packed_all is not None:
+        if max_games > 0 and len(train_idx) > max_games:
+            train_idx = train_idx[-max_games:]
+        n_train, n_valid = len(train_idx), len(valid_idx)
+    else:
+        if max_games > 0 and len(train) > max_games:
+            train = train[-max_games:]
+        n_train, n_valid = len(train), len(valid)
+    medium = n_train >= 20_000
+    large = n_train >= 80_000
     stride_env = os.getenv("RIFT_ML_TREE_STRIDE", "").strip()
-    train_stride = int(stride_env) if stride_env else (4 if large else (2 if medium else 1))
-    valid_stride = 2 if len(valid) >= 10_000 else 1
+    train_stride = int(stride_env) if stride_env else (7 if large else (5 if medium else 1))
+    valid_stride = 6 if n_valid >= 15_000 else (3 if n_valid >= 8_000 else 1)
     single_flip = medium
-    max_bin = 63 if large else (127 if medium else 255)
+    max_bin = 63 if medium else 255
     log.info(
-        "train_trees start: train=%d valid=%d stride=%d/%d single_flip=%s max_bin=%d",
-        len(train),
-        len(valid),
+        "train_trees start: train=%d valid=%d stride=%d/%d single_flip=%s max_bin=%d src=%s",
+        n_train,
+        n_valid,
         train_stride,
         valid_stride,
         single_flip,
         max_bin,
+        "packed" if packed_all is not None else "games",
     )
-    train_set = tree_dataset(train, rng, True, stride=train_stride, single_flip=single_flip)
-    valid_set = tree_dataset(
-        valid, rng, False, reference=train_set, stride=valid_stride, single_flip=single_flip
-    )
+    if packed_all is not None:
+        train_set = tree_dataset_from_packed(
+            packed_all, train_idx, rng, True, stride=train_stride, single_flip=single_flip
+        )
+        valid_set = tree_dataset_from_packed(
+            packed_all,
+            valid_idx,
+            rng,
+            False,
+            reference=train_set,
+            stride=valid_stride,
+            single_flip=single_flip,
+        )
+    else:
+        train_set = tree_dataset(train, rng, True, stride=train_stride, single_flip=single_flip)
+        valid_set = tree_dataset(
+            valid, rng, False, reference=train_set, stride=valid_stride, single_flip=single_flip
+        )
+    t_mat = time.monotonic() - t0
+    tree_threads_env = os.getenv("RIFT_ML_TREE_THREADS", "").strip()
+    tree_threads = max(1, int(tree_threads_env)) if tree_threads_env else max(_ml_threads(), os.cpu_count() or 1)
     booster = lgb.train(
         {
             "objective": "binary",
             "metric": "binary_logloss",
             "max_bin": max_bin,
-            "bin_construct_sample_cnt": 100000 if large else 200000,
-            "num_threads": _ml_threads(),
+            "bin_construct_sample_cnt": 50000 if medium else 200000,
+            "num_threads": tree_threads,
             "force_col_wise": True,
             "verbosity": -1,
             "num_leaves": 63 if medium and trees >= 300 else (31 if trees >= 300 else 15),
-            "learning_rate": 0.05,
-            "feature_fraction": 0.35 if large else (0.4 if medium and trees >= 300 else 0.5),
-            "min_data_in_leaf": 150 if medium else 100,
-            **({"bagging_fraction": 0.8, "bagging_freq": 1} if large else {}),
+            "learning_rate": 0.08 if large else (0.07 if medium else 0.05),
+            "feature_fraction": 0.22 if large else (0.25 if medium else 0.5),
+            "min_data_in_leaf": 180 if large else (150 if medium else 100),
+            **({"bagging_fraction": 0.70 if large else 0.75, "bagging_freq": 1} if medium else {}),
         },
         train_set,
         num_boost_round=trees,
         valid_sets=[valid_set],
-        callbacks=[lgb.early_stopping(25, verbose=False)],
+        callbacks=[lgb.early_stopping(20 if large else 25, verbose=False)],
     )
-    log.info("train_trees done: num_trees=%d (%.1fs)", booster.num_trees(), time.monotonic() - t0)
+    log.info(
+        "train_trees done: num_trees=%d (build=%.1fs total=%.1fs)",
+        booster.num_trees(),
+        t_mat,
+        time.monotonic() - t0,
+    )
     return booster
 
 
-def blend_rows(runtime, games, device=None):
-    parts = runtime.neutral_parts_many([g.x for g in games], device=device, derived=True)
-    in_game = np.concatenate([g.x[:, 0, 1] for g in games]) > 0.5
-    return np.concatenate([np.stack(p, -1) for p in parts]), labels(games), in_game
+def blend_rows(runtime, games, device=None, *, xs=None, ys=None):
+    if xs is None:
+        xs = [g.x for g in games]
+        ys = labels(games)
+    parts = runtime.neutral_parts_many(xs, device=device, derived=True)
+    in_game = np.concatenate([x[:, 0, 1] for x in xs]) > 0.5
+    return np.concatenate([np.stack(p, -1) for p in parts]), ys, in_game
 
 
 def fit(
-    games, data, *, d=128, layers=4, epochs=20, batch_size=32, trees=1000, device="cpu", seed=42
+    games, data, *, d=128, layers=4, epochs=20, batch_size=32, trees=1000, device="cpu", seed=42,
+    packed_all=None, game_indices=None,
 ):
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    earlier, cal = split(games, 0.9)
-    train, valid = split(earlier, 0.85)
-    if data["training_end_ms"] >= valid[0].match["creation_ms"]:
-        raise ValueError("C1 overlaps validation")
-    prior = fit_role_prior(train)
-    for game in games:
-        assign_roles(game, prior)
-    neural = train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device)
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-    runtime = Runtime(neural, train_trees(train, valid, rng, trees))
-    runtime.role_prior = prior
-    # valid is disjoint from train (both learners only early stop on it), so the weights are
-    # learned separately for in-game and pregame rows; the later cal games fit separate in-game
-    # and pregame calibrators so minute-0 never inherits cubic extrapolation from in-game frames.
-    parts, valid_y, valid_live = blend_rows(runtime, valid, device)
-    blend = fit_blend(parts[valid_live], valid_y[valid_live])
-    pregame_blend = fit_blend(
-        parts[~valid_live],
-        valid_y[~valid_live],
-        ridge=5e-2,
-        prior=(blend["neural"], blend["tree"]),
-    )
-    runtime.calibrator = {"blend": blend, "pregame_blend": pregame_blend}
-    z = np.concatenate(runtime.neutral_many([g.x for g in cal], device=device, derived=True))
-    minute = np.concatenate([g.x[:, 0, 0] for g in cal])
-    cal_live = np.concatenate([g.x[:, 0, 1] for g in cal]) > 0.5
-    cal_y = labels(cal)
+    tree_rng = np.random.default_rng(int(rng.integers(0, 2**31 - 1)))
+
+    if packed_all is not None:
+        base_idx = (
+            np.arange(len(games), dtype=np.int64)
+            if game_indices is None
+            else np.asarray(game_indices, dtype=np.int64)
+        )
+        sub_games = [games[int(k)] for k in base_idx]
+        earlier_rel, cal_rel = split_indices(sub_games, 0.9)
+        earlier_games = [sub_games[int(k)] for k in earlier_rel]
+        train_rel, valid_rel = split_indices(earlier_games, 0.85)
+        train_idx = base_idx[earlier_rel[train_rel]]
+        valid_idx = base_idx[earlier_rel[valid_rel]]
+        cal_idx = base_idx[cal_rel]
+        if data["training_end_ms"] >= games[int(valid_idx[0])].match["creation_ms"]:
+            raise ValueError("C1 overlaps validation")
+        prior = fit_role_prior(
+            [games[int(k)] for k in train_idx], votes=packed_all.role_votes[train_idx]
+        )
+        packed_all.apply_roles(games, prior, base_idx)
+        # Keep train/valid slices on GPU using chunked GPU-side fp32->fp16/bf16 cast
+        # (~1.5s) so train_neural uses zero CPU/mmap bandwidth while train_trees runs on CPU.
+        packed_train = packed_all.slice(train_idx, device, include_targets=True)
+        packed_valid = packed_all.slice(valid_idx, device, include_targets=False)
+
+        overlap = device == "cuda" and torch.cuda.is_available() and len(train_idx) >= 5_000
+        try:
+            if overlap:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    tree_fut = pool.submit(
+                        train_trees,
+                        None,
+                        None,
+                        tree_rng,
+                        trees,
+                        packed_all=packed_all,
+                        train_idx=train_idx,
+                        valid_idx=valid_idx,
+                    )
+                    neural = train_neural(
+                        None,
+                        None,
+                        data,
+                        rng,
+                        d,
+                        layers,
+                        epochs,
+                        batch_size,
+                        device,
+                        packed_train=packed_train,
+                        packed_valid=packed_valid,
+                    )
+                    booster = tree_fut.result()
+            else:
+                neural = train_neural(
+                    None,
+                    None,
+                    data,
+                    rng,
+                    d,
+                    layers,
+                    epochs,
+                    batch_size,
+                    device,
+                    packed_train=packed_train,
+                    packed_valid=packed_valid,
+                )
+                booster = train_trees(
+                    None,
+                    None,
+                    tree_rng,
+                    trees,
+                    packed_all=packed_all,
+                    train_idx=train_idx,
+                    valid_idx=valid_idx,
+                )
+        finally:
+            del packed_train, packed_valid
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+        runtime = Runtime(neural, booster)
+        runtime.role_prior = prior
+        predictions = packed_all.neutral_parts_packed(valid_idx, runtime, device=device)
+        parts = np.concatenate([np.stack(pair, -1) for pair in predictions])
+        valid_y = np.repeat(packed_all.ys_np[valid_idx].astype(float), packed_all.lengths_np[valid_idx])
+        valid_live = packed_all.time_column(valid_idx, 1) > 0.5
+        del predictions
+        blend = fit_blend(parts[valid_live], valid_y[valid_live])
+        pregame_blend = fit_blend(
+            parts[~valid_live],
+            valid_y[~valid_live],
+            ridge=5e-2,
+            prior=(blend["neural"], blend["tree"]),
+        )
+        runtime.calibrator = {"blend": blend, "pregame_blend": pregame_blend}
+        z = np.concatenate(packed_all.neutral_packed(cal_idx, runtime, device=device))
+        minute = packed_all.time_column(cal_idx, 0)
+        cal_live = packed_all.time_column(cal_idx, 1) > 0.5
+        cal_y = np.repeat(packed_all.ys_np[cal_idx].astype(float), packed_all.lengths_np[cal_idx])
+    else:
+        earlier, cal = split(games, 0.9)
+        train, valid = split(earlier, 0.85)
+        if data["training_end_ms"] >= valid[0].match["creation_ms"]:
+            raise ValueError("C1 overlaps validation")
+        prior = fit_role_prior(train)
+        for game in games:
+            assign_roles(game, prior)
+        overlap = device == "cuda" and torch.cuda.is_available() and len(train) >= 5_000
+        if overlap:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                tree_fut = pool.submit(train_trees, train, valid, tree_rng, trees)
+                neural = train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device)
+                booster = tree_fut.result()
+        else:
+            neural = train_neural(train, valid, data, rng, d, layers, epochs, batch_size, device)
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            booster = train_trees(train, valid, tree_rng, trees)
+        runtime = Runtime(neural, booster)
+        runtime.role_prior = prior
+        parts, valid_y, valid_live = blend_rows(runtime, valid, device)
+        blend = fit_blend(parts[valid_live], valid_y[valid_live])
+        pregame_blend = fit_blend(
+            parts[~valid_live],
+            valid_y[~valid_live],
+            ridge=5e-2,
+            prior=(blend["neural"], blend["tree"]),
+        )
+        runtime.calibrator = {"blend": blend, "pregame_blend": pregame_blend}
+        z = np.concatenate(runtime.neutral_many([g.x for g in cal], device=device, derived=True))
+        minute = np.concatenate([g.x[:, 0, 0] for g in cal])
+        cal_live = np.concatenate([g.x[:, 0, 1] for g in cal]) > 0.5
+        cal_y = labels(cal)
+
     live_cal = calibrate(z[cal_live], minute[cal_live], cal_y[cal_live])
     runtime.calibrator = dict(
         live_cal,

@@ -412,6 +412,10 @@ fn diff_width(v: &[[f64; MAX_WIDTH]; 2], n: usize) -> ([f64; MAX_WIDTH], [f64; M
 impl Value {
     pub fn load(root: &Path) -> Result<Self> {
         crate::manifest::verify(root, Some("c4_draft"))?;
+        Self::load_verified(root)
+    }
+
+    pub(crate) fn load_verified(root: &Path) -> Result<Self> {
         let arrays = crate::npz::load(&root.join("value.npz")).context("value.npz")?;
         let kits = arrays
             .get("kits")
@@ -1153,6 +1157,26 @@ pub fn recommend(
     let role_total: i64 = prior.counts.iter().map(|c| c[role] as i64).sum();
     let min_games = MIN_ROLE_GAMES.max(role_total / MIN_ROLE_SHARE_DENOM);
     let mut rows: Vec<RankedRow> = Vec::new();
+    // Hoist the constant `allies` boards (boards with enemy side zeroed and user role zeroed)
+    // once outside the candidate loop instead of recomputing them for every candidate.
+    let allies_boards: Vec<[i64; 10]> = boards
+        .iter()
+        .map(|b| {
+            let mut a = *b;
+            for x in a.iter_mut().skip(5) {
+                *x = 0;
+            }
+            a[role] = 0;
+            a
+        })
+        .collect();
+    let pl = if locked {
+        Vec::new()
+    } else {
+        model.predict(&allies_boards)?
+    };
+    let mut partial = vec![[0i64; 10]; samples];
+    let mut solo = vec![[0i64; 10]; samples];
     for (k, &c) in candidates.iter().enumerate() {
         let v: Vec<f64> = (0..samples)
             .filter(|&s| valid[s * n + k])
@@ -1161,49 +1185,21 @@ pub fn recommend(
         if locked || v.is_empty() {
             continue;
         }
-        let partial: Vec<[i64; 10]> = boards
-            .iter()
-            .map(|b| {
-                let mut p = *b;
-                p[role] = c;
-                p
-            })
-            .collect();
-        let solo: Vec<[i64; 10]> = partial
-            .iter()
-            .map(|p| {
-                let mut s = *p;
-                for x in s.iter_mut().skip(5) {
-                    *x = 0;
-                }
-                s
-            })
-            .collect();
-        let alone: Vec<[i64; 10]> = solo
-            .iter()
-            .map(|_| {
-                let mut a = [0i64; 10];
-                a[role] = c;
-                a
-            })
-            .collect();
-        let allies: Vec<[i64; 10]> = solo
-            .iter()
-            .map(|s| {
-                let mut a = *s;
-                a[role] = 0;
-                a
-            })
-            .collect();
-        let (ps, pa, pl, pp) = (
-            model.predict(&solo)?,
-            model.predict(&alone)?,
-            model.predict(&allies)?,
-            model.predict(&partial)?,
-        );
+        for s in 0..samples {
+            let mut p = boards[s];
+            p[role] = c;
+            partial[s] = p;
+            let mut sl = allies_boards[s];
+            sl[role] = c;
+            solo[s] = sl;
+        }
+        let mut alone_one = [0i64; 10];
+        alone_one[role] = c;
+        let pa_one = model.predict(&[alone_one])?[0];
+        let (ps, pp) = (model.predict(&solo)?, model.predict(&partial)?);
         let synergy = mean(
             &(0..samples)
-                .map(|s| ps[s] - pa[s] - pl[s] + 0.5)
+                .map(|s| ps[s] - pa_one - pl[s] + 0.5)
                 .collect::<Vec<_>>(),
         );
         let counter = mean(&(0..samples).map(|s| pp[s] - ps[s]).collect::<Vec<_>>());

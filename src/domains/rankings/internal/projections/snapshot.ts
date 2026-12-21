@@ -50,7 +50,7 @@ import {
   timelineSourceSummary,
   uniqueValues,
 } from '../queries/timelineCompaction.ts'
-import { buildPlayerModel, buildRankingModel, isDevelopmentalTeamName, transparentGprModelMetadata, type RankingModelOutput } from '../replay/model.ts'
+import { buildPlayerModel, buildRankingModel, buildRankingModelsAtCutoffs, isDevelopmentalTeamName, transparentGprModelMetadata, type RankingModelOutput } from '../replay/model.ts'
 import {
   teamNamesForDssContext,
   withDeservedStandingComparison,
@@ -916,17 +916,43 @@ function createTournamentMovementShards({
     modelConfigHash: transparentGprModelMetadata.configHash,
   })
 
-  return Object.fromEntries(instances.map((instance) => {
+  const calendarMatches = matches.filter(isCalendarAlignedSeasonMatch)
+  const cutoffSpecs = new Map<string, { key: string; endDate: string; teams: Record<string, TeamProfile> }>()
+  const instanceMeta = instances.map((instance) => {
     const instanceMatches = matches.filter((match) => (
       tournamentInstanceForEvent(match.event, match.season)?.id === instance.id
       && match.date >= instance.startDate
       && match.date <= instance.ratedThroughDate
     ))
+    const baselineMatches = calendarMatches.filter((match) => match.date < instance.startDate)
+    const endpointMatches = calendarMatches.filter((match) => match.date <= instance.boundaryDate)
+    const baselineEndDate = baselineMatches.reduce((latest, m) => (m.date > latest ? m.date : latest), '')
+    const endpointEndDate = endpointMatches.reduce((latest, m) => (m.date > latest ? m.date : latest), '')
+    const baselineKey = baselineEndDate ? `d:${baselineEndDate}` : 'empty'
+    const endpointKey = endpointEndDate ? `d:${endpointEndDate}` : 'empty'
+    if (baselineEndDate && !cutoffSpecs.has(baselineKey)) {
+      cutoffSpecs.set(baselineKey, {
+        key: baselineKey,
+        endDate: baselineEndDate,
+        teams: teamProfilesForRankingScope(baselineMatches, teams),
+      })
+    }
+    if (endpointEndDate && !cutoffSpecs.has(endpointKey)) {
+      cutoffSpecs.set(endpointKey, {
+        key: endpointKey,
+        endDate: endpointEndDate,
+        teams: teamProfilesForRankingScope(endpointMatches, teams),
+      })
+    }
+    return { instance, instanceMatches, baselineKey, endpointKey, baselineMatches, endpointMatches }
+  })
+  const emptyModel = buildRankingModel([], {}, rankingOptions)
+  const cutoffModels = buildRankingModelsAtCutoffs(calendarMatches, teams, [...cutoffSpecs.values()], rankingOptions)
+
+  return Object.fromEntries(instanceMeta.map(({ instance, instanceMatches, baselineKey, endpointKey }) => {
     const entrantNames = new Set(instanceMatches.flatMap((match) => [match.teamA, match.teamB]))
-    const baselineMatches = matches.filter((match) => match.date < instance.startDate && isCalendarAlignedSeasonMatch(match))
-    const endpointMatches = matches.filter((match) => match.date <= instance.boundaryDate && isCalendarAlignedSeasonMatch(match))
-    const baseline = buildRankingModel(baselineMatches, teamProfilesForRankingScope(baselineMatches, teams), rankingOptions)
-    const endpoint = buildRankingModel(endpointMatches, teamProfilesForRankingScope(endpointMatches, teams), rankingOptions)
+    const baseline = cutoffModels.get(baselineKey) ?? emptyModel
+    const endpoint = cutoffModels.get(endpointKey) ?? emptyModel
     const baselineByTeam = new Map(baseline.standings.map((standing) => [standing.team, standing]))
     const endpointByTeam = new Map(endpoint.standings.map((standing) => [standing.team, standing]))
     const movementTeams = [...entrantNames]
@@ -1167,6 +1193,48 @@ export function createStaticRankingData({
     return key > latest ? key : latest
   }, '')
   const seasonRankingCache = new Map<string, RankingScope>()
+  const calendarAlignedMatches = matches.filter(isCalendarAlignedSeasonMatch)
+  const allFilters = buildSnapshotFilters(matches, teams, checkpointOptions)
+  const activeFilters = materializeSnapshotKeys
+    ? allFilters.filter((filter) => materializeSnapshotKeys.has(snapshotKey(filter)))
+    : allFilters
+  const precomputedCutoffSpecs = new Map<string, { key: string; endDate: string; teams: Record<string, TeamProfile> }>()
+  for (const filter of activeFilters) {
+    const checkpoint = checkpointForFilter(filter, checkpointByFilterKey)
+    if (filter.season !== 'All' && (checkpoint || filter.season !== latestSeason)) {
+      const scopeMatches = checkpoint ? matchesThroughDate(matches, checkpoint.endDate) : matchesThroughSeason(matches, filter.season)
+      if (scopeMatches.length !== matches.length) {
+        const endDate = scopeMatches.reduce((latest, m) => (m.date > latest ? m.date : latest), '')
+        if (endDate && !precomputedCutoffSpecs.has(endDate)) {
+          precomputedCutoffSpecs.set(endDate, {
+            key: endDate,
+            endDate,
+            teams: teamProfilesForRankingScope(scopeMatches, teams),
+          })
+        }
+      }
+    }
+    if (checkpoint) {
+      const baselineMatches = checkpoint.previousEndDate
+        ? matchesThroughDate(matches, checkpoint.previousEndDate)
+        : calendarAlignedMatches.filter((match) => match.date < checkpoint.startDate)
+      const endDate = baselineMatches.reduce((latest, m) => (m.date > latest ? m.date : latest), '')
+      if (endDate && !precomputedCutoffSpecs.has(endDate)) {
+        precomputedCutoffSpecs.set(endDate, {
+          key: endDate,
+          endDate,
+          teams: teamProfilesForRankingScope(baselineMatches, teams),
+        })
+      }
+    }
+  }
+  const precomputedCutoffModels = buildRankingModelsAtCutoffs(
+    calendarAlignedMatches,
+    teams,
+    [...precomputedCutoffSpecs.values()],
+    rankingOptions,
+  )
+  const checkpointBaselineCache = new Map<string, RankingModel>()
   const rankingScopeForFilter = (filter: SnapshotFilter): RankingScope => {
     if (filter.season === 'All') return globalRankingScope
     const cacheKey = snapshotKey(filter)
@@ -1184,8 +1252,10 @@ export function createStaticRankingData({
       return globalRankingScope
     }
     const scopeTeams = teamProfilesForRankingScope(scopeMatches, teams)
-    const scopeReplay = buildRankingModel(scopeMatches, scopeTeams, rankingOptions)
     const scopeAsOfDate = checkpoint?.endDate ?? scopeMatches.reduce((latest, m) => (m.date > latest ? m.date : latest), '')
+    const scopeEndDate = scopeMatches.reduce((latest, m) => (m.date > latest ? m.date : latest), '')
+    const scopeReplay = (scopeEndDate ? precomputedCutoffModels.get(scopeEndDate) : undefined)
+      ?? buildRankingModel(scopeMatches, scopeTeams, rankingOptions)
     const scopeRanking = pro?.history && scopeAsOfDate
       ? {
           ...scopeReplay,
@@ -1256,8 +1326,7 @@ export function createStaticRankingData({
   let precomputedDefaultPlayers: CompactPlayer[] | undefined
   const precomputedScopedPlayers: Record<string, CompactPlayer[]> = {}
 
-  for (const filter of buildSnapshotFilters(matches, teams, checkpointOptions)) {
-    if (materializeSnapshotKeys && !materializeSnapshotKeys.has(snapshotKey(filter))) continue
+  for (const filter of activeFilters) {
     const checkpoint = checkpointForFilter(filter, checkpointByFilterKey)
     const filteredMatches = filterMatches(matches, teams, filter, checkpoint)
     const snapshotScope = rankingScopeForFilter(filter)
@@ -1265,7 +1334,12 @@ export function createStaticRankingData({
     const snapshotLeagues = snapshotScope.ranking.leagues.filter((league) => filter.region === 'All' || currentTopTierRegionForLeague(league.league, league.region) === filter.region)
     const checkpointBaselineStandings = checkpoint
       ? (() => {
-          const base = baselineRankingForCheckpoint(checkpoint, matches, teams, rankingOptions)
+          const baseKey = checkpoint.previousEndDate ?? `<${checkpoint.startDate}`
+          let base = checkpointBaselineCache.get(baseKey)
+          if (!base) {
+            base = baselineRankingForCheckpoint(checkpoint, matches, teams, rankingOptions, precomputedCutoffModels)
+            checkpointBaselineCache.set(baseKey, base)
+          }
           if (!pro?.history) return base.standings
           const baseAsOf = checkpoint.previousEndDate ?? checkpoint.startDate
           return rankedScopedStandings(posteriorStandings(base.standings, pro, generatedAt, { asOfDate: baseAsOf }))
@@ -2434,10 +2508,16 @@ function baselineRankingForCheckpoint(
   matches: MatchRecord[],
   teams: Record<string, TeamProfile>,
   rankingOptions: Parameters<typeof buildRankingModel>[2],
+  precomputedCutoffModels?: ReadonlyMap<string, RankingModel>,
 ) {
   const baselineMatches = checkpoint.previousEndDate
     ? matchesThroughDate(matches, checkpoint.previousEndDate)
     : matches.filter((match) => match.date < checkpoint.startDate && isCalendarAlignedSeasonMatch(match))
+  if (precomputedCutoffModels) {
+    const endDate = baselineMatches.reduce((latest, m) => (m.date > latest ? m.date : latest), '')
+    const hit = endDate ? precomputedCutoffModels.get(endDate) : undefined
+    if (hit) return hit
+  }
   const baselineTeams = teamProfilesForRankingScope(baselineMatches, teams)
   return buildRankingModel(baselineMatches, baselineTeams, rankingOptions)
 }

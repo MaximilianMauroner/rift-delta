@@ -1,12 +1,14 @@
-"""Train local Coach and Pro checkpoints from retained data."""
+"""Train Coach and Pro checkpoints on Colab from retained data."""
 
 import argparse
 import json
+import os
 import shutil
 from hashlib import file_digest
 from pathlib import Path
 
 from .contracts.manifest import MODEL_SLOTS, verify_manifest
+from .compute import require_colab
 
 
 def bundle(lake, root, target):
@@ -75,12 +77,25 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--pro", action="store_true")
     parser.add_argument("--coach", action="store_true")
+    parser.add_argument("--device", choices=("cpu", "cuda"), help="Coach training device")
     parser.add_argument("--soloq-limit", type=int)
     parser.add_argument("--colab-bundle", type=Path)
     parser.add_argument("--reuse-lake", action="store_true")
     args = parser.parse_args()
     if not (args.pro or args.coach or args.colab_bundle):
         parser.error("Choose --pro, --coach or --colab-bundle")
+    # Even a bundle-only invocation can scan the entire event table and
+    # materialize the structure sidecar for training.
+    require_colab()
+    if args.device and not args.coach:
+        parser.error("--device requires --coach")
+    if args.device == "cuda":
+        import torch
+
+        if not torch.cuda.is_available():
+            parser.error("--device cuda requires a GPU Colab runtime")
+        # Use the same packed frame and decision storage as the measured fit.
+        os.environ.setdefault("RIFT_ML_MMAP_DIR", str(args.work_dir))
     work, root = args.work_dir, args.models_dir
     root.mkdir(exist_ok=True, parents=True)
     path = root / "evaluation.json"
@@ -104,7 +119,7 @@ def main():
             soloq.build(args.data_dir, lake, args.soloq_limit)
         counts = {p.stem: pq.ParquetFile(p).metadata.num_rows for p in lake.glob("*.parquet")}
         ddragon = args.data_dir / "raw/ddragon"
-        report["coach"] = counts | train_world(lake, ddragon, root, work)
+        report["coach"] = counts | train_world(lake, ddragon, root, work, device=args.device)
         report["coach"].update(train(lake, ddragon, root, work))
     if args.colab_bundle:
         bundle(lake, root, args.colab_bundle)

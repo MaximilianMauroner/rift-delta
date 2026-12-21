@@ -139,7 +139,7 @@ pub fn causal_ranks<'a>(
 }
 
 /// One participant as `HistoryStream.observe` reads it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PlayerIn {
     pub puuid: String,
     pub champion: i64,

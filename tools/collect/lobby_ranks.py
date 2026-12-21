@@ -18,6 +18,7 @@ import datetime as dt
 import hashlib
 import json
 import pathlib
+import sqlite3
 import threading
 import time
 import urllib.parse
@@ -71,8 +72,16 @@ class LobbyRanks:
         # more useful than partial lobbies for all.
         self.match_fraction = match_fraction
         self.clock_ms = clock_ms
-        # puuid -> (asOfMs, compact entry or None, source)
-        self.cache: dict[str, tuple[int, dict[str, Any] | None, str]] = {}
+        # Empty filename gives each process a private, automatically removed
+        # temporary database. All access (including the worker) holds self.lock.
+        self.cache = sqlite3.connect("", check_same_thread=False)
+        self.cache.execute("PRAGMA page_size=2048")
+        self.cache.execute("PRAGMA cache_size=-24576")
+        self.cache.execute("CREATE TABLE ranks (puuid TEXT PRIMARY KEY, as_of INTEGER, source TEXT, "
+                           "tier, rank, points, wins, losses, ranked INTEGER) WITHOUT ROWID")
+        # No persistence or rollback is needed. Leave one transaction open so
+        # individual lookups don't flush dirty pages on every request.
+        self.cache.execute("PRAGMA journal_mode=OFF")
         # puuid -> list of {matchId, gameEndMs}
         self.waiting: collections.OrderedDict[str, list[dict[str, Any]]] = collections.OrderedDict()
         self.stats: collections.Counter[str] = collections.Counter()
@@ -99,12 +108,15 @@ class LobbyRanks:
         """Cache ranks from a league page the collector already fetched (apex league or division page)."""
         with self.lock:
             as_of = parse_iso_ms(received_at)
-            for entry in entries:
-                puuid = entry.get("puuid")
-                if isinstance(puuid, str) and puuid:
-                    current = self.cache.get(puuid)
-                    if current is None or current[0] <= as_of:
-                        self.cache[puuid] = (as_of, compact_entry(entry, tier), "ladder")
+            self.cache.executemany(
+                "INSERT INTO ranks VALUES (?,?,'ladder',?,?,?,?,?,1) "
+                "ON CONFLICT(puuid) DO UPDATE SET as_of=excluded.as_of, source='ladder', "
+                "tier=excluded.tier, rank=excluded.rank, points=excluded.points, ranked=1, "
+                "wins=excluded.wins, losses=excluded.losses WHERE ranks.as_of<=excluded.as_of",
+                ((entry["puuid"], as_of, tier or entry.get("tier"), entry.get("rank"),
+                  entry.get("leaguePoints"), entry.get("wins"), entry.get("losses"))
+                 for entry in entries if isinstance(entry.get("puuid"), str) and entry["puuid"]),
+            )
 
     def on_match(self, match: dict[str, Any]) -> None:
         """Answer each player of a newly archived match from the cache, or queue a lookup."""
@@ -124,9 +136,14 @@ class LobbyRanks:
                     self.stats["noPuuid"] += 1
                     continue
                 item = {"matchId": match_id, "gameEndMs": int(game_end)}
-                cached = self.cache.get(puuid)
+                cached = self.cache.execute(
+                    "SELECT as_of, source, tier, rank, points, wins, losses, ranked FROM ranks WHERE puuid=?",
+                    (puuid,),
+                ).fetchone()
                 if cached and abs(int(game_end) - cached[0]) <= self.cache_ttl_ms:
-                    as_of, entry, source = cached
+                    as_of, source, tier, rank, points, wins, losses, ranked = cached
+                    entry = ({"tier": tier, "rank": rank, "leaguePoints": points,
+                              "wins": wins, "losses": losses} if ranked else None)
                     self._write(item, puuid, as_of, entry, "cache" if source == "lookup" else source)
                     continue
                 self.waiting.setdefault(puuid, []).append(item)
@@ -162,7 +179,12 @@ class LobbyRanks:
             as_of = parse_iso_ms(received_at)
             solo = next((e for e in body or [] if isinstance(e, dict) and e.get("queueType") == QUEUE_TYPE), None)
             entry = compact_entry(solo) if solo else None
-            self.cache[puuid] = (as_of, entry, "lookup")
+            fields = entry or {}
+            self.cache.execute(
+                "INSERT OR REPLACE INTO ranks VALUES (?,?,'lookup',?,?,?,?,?,?)",
+                (puuid, as_of, fields.get("tier"), fields.get("rank"), fields.get("leaguePoints"),
+                 fields.get("wins"), fields.get("losses"), int(entry is not None)),
+            )
             self.stats["lookups"] += 1
             for item in self.waiting.pop(puuid, []):
                 self._write(item, puuid, as_of, entry, "lookup")

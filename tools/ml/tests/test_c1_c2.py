@@ -411,8 +411,8 @@ def test_packed_games_and_fast_augment_parity(prepared):
     )
     from rift_ml.world_model.model import World
     from rift_ml.world_model.train import (
-        _PackedGames,
         _augment_tree_rows_inplace,
+        _PackedGames,
         _validation_packed,
         aux_targets,
         validation,
@@ -421,10 +421,8 @@ def test_packed_games_and_fast_augment_parity(prepared):
     _, _, _, data = prepared
     sample = read_games(LAKE, data)[:12]
     packed = _PackedGames(sample, device="cpu", include_targets=True)
-    order = np.argsort([len(g.x) for g in sample], kind="stable")
     x_b, y_b, aux_b, vm, lens = packed.gather_batch(np.arange(len(sample)), "cpu")
-    for pos, gi in enumerate(order):
-        g = sample[int(gi)]
+    for pos, g in enumerate(sample):
         n = int(lens[pos])
         assert n == len(g.x)
         assert bool(vm[pos, :n].all()) and not bool(vm[pos, n:].any())
@@ -477,3 +475,119 @@ def test_packed_games_and_fast_augment_parity(prepared):
         np.testing.assert_allclose(
             model.forward_packed(*p_aug).numpy(), model(x_aug).numpy(), rtol=0, atol=1e-5
         )
+
+    # Verify slice(), reconstruct_game_x(), apply_roles(), and fit(..., packed_all=...).
+    from rift_ml.world_model.features import assign_roles, fit_role_prior
+    from rift_ml.world_model.train import fit as fit_world
+
+    all_games = read_games(LAKE, data)
+    master = _PackedGames(all_games, device="cpu", include_targets=True)
+    prior = fit_role_prior(all_games[: len(all_games) // 2])
+    master.apply_roles(all_games, prior)
+    for gi in (0, len(all_games) // 2, len(all_games) - 1):
+        ref = all_games[gi].x.copy()
+        assign_roles(type("G", (), {"match": all_games[gi].match, "x": ref})(), prior)
+        np.testing.assert_allclose(master.reconstruct_game_x(gi), ref, rtol=0, atol=1e-5)
+    sub_idx = np.array([0, 2, 5, 6], dtype=np.int64)
+    sliced = master.slice(sub_idx, device="cpu", include_targets=True)
+    xs_sub, _, _, _, lens_sub = sliced.gather_batch(np.arange(len(sub_idx)), "cpu")
+    for k, gi in enumerate(sub_idx):
+        np.testing.assert_allclose(
+            xs_sub[k, : int(lens_sub[k])].numpy(), master.reconstruct_game_x(int(gi)), rtol=0, atol=1e-5
+        )
+    rt = fit_world(
+        all_games, data, d=16, layers=4, epochs=1, batch_size=16, trees=10,
+        packed_all=master, game_indices=np.arange(len(all_games)),
+    )
+    assert np.isfinite(rt.probability(all_games[-1].x)).all()
+
+
+def test_columnar_examples_match_each_training_window(prepared):
+    _, rows, catalog, _ = prepared
+    rows = [*rows, dict(rows[0], end_ms=rows[-1]["end_ms"] + 1,
+                        items=[0, 999999, *rows[0]["items"]], runes=[0, 999999, *rows[0]["runes"]])]
+    with pytest.raises(ValueError, match="Outcome"):
+        entities.Examples.collect([dict(rows[0], blue_win=False)])
+    cutoff = sorted(r["end_ms"] for r in rows)[len(rows) // 2]
+    base = [r for r in rows if r["end_ms"] <= cutoff]
+    table = entities.Examples.collect(iter(rows))
+    early = table.through(cutoff)
+    assert len(base) == len(early) and table.patches() == {r["patch"] for r in rows}
+    expected = entities.pretrain(base, catalog, epochs=1).arrays()
+    actual = entities.pretrain(early, catalog, epochs=1).arrays()
+    assert actual.keys() == expected.keys()
+    for key in actual:
+        np.testing.assert_array_equal(actual[key], expected[key])
+    # Score the entire sample with the earlier vocabulary, including unknown
+    # runes, unavailable items, zeros and partially missing profiles.
+    left = entities._pack_rows(rows, expected)
+    right = entities._pack_rows(table, expected)
+    for name in ("p", "c", "role", "target"):
+        np.testing.assert_array_equal(left[name], right[name])
+    for key in entities.CHOICES:
+        np.testing.assert_array_equal(left["choices"][key], right["choices"][key])
+    assert entities.evaluate_cold_start(early, catalog, epochs=1) == entities.evaluate_cold_start(base, catalog, epochs=1)
+
+
+def test_packed_file_backed_slices_preserve_offsets_and_targets(prepared, tmp_path, monkeypatch):
+    from rift_ml.world_model.train import _PackedGames, tree_dataset
+
+    games = read_games(LAKE, prepared[-1])[:12]
+    monkeypatch.setenv("RIFT_ML_MMAP_DIR", str(tmp_path))
+    master = _PackedGames(games, include_targets=True)
+    assert isinstance(master.player_dyn_np, np.memmap)
+    indices = np.array([10, 4, 7, 0, 4])
+    view = master.slice(indices)
+    assert np.shares_memory(view.items_np, master.items_np)
+    assert np.shares_memory(view.player_dyn_np, master.player_dyn_np)
+    assert not np.shares_memory(view.static_cont_np, master.static_cont_np)
+    again = view.slice([1, 2, 3])
+    for i, original in enumerate(indices[1:4]):
+        np.testing.assert_array_equal(again.reconstruct_game_x(i), games[original].x)
+    for left, right in zip(again.gather_batch(np.arange(3), "cpu"),
+                           master.gather_batch(indices[1:4], "cpu"), strict=True):
+        np.testing.assert_array_equal(left, right)
+    mapped = tree_dataset(games, np.random.default_rng(42), True)
+    assert isinstance(mapped.data, np.memmap)
+    monkeypatch.delenv("RIFT_ML_MMAP_DIR")
+    ordinary = tree_dataset(games, np.random.default_rng(42), True)
+    np.testing.assert_array_equal(mapped.data, ordinary.data)
+    np.testing.assert_array_equal(mapped.label, ordinary.label)
+    assert not list(tmp_path.iterdir())
+
+
+def test_initial_fit_with_read_only_frames(prepared, tmp_path, monkeypatch):
+    from rift_ml.coach_train import fit_primary
+    from rift_ml.world_model.features import Game
+    from rift_ml.world_model.train import _PackedGames, split_indices
+
+    directory, rows, catalog, data = prepared
+    games = read_games(LAKE, data)
+    eager = [Game(g.match, g.frame_idx, g.x.copy()) for g in games]
+    for g in games:
+        g.x.flags.writeable = False
+    monkeypatch.setenv("RIFT_ML_MMAP_DIR", str(tmp_path))
+    c1 = directory / "c1_entities"
+    left = fit_primary(eager, c1, tmp_path / "materialized")
+    packed = _PackedGames(games, include_targets=True)
+    right = fit_primary(games, c1, tmp_path / "shared", packed=packed)
+    for result in (left, right):
+        assert result.pop("p95Ms") > 0
+    assert left == right
+    assert verify_manifest(tmp_path / "materialized/c2_world") == verify_manifest(
+        tmp_path / "shared/c2_world"
+    )
+    for i in np.concatenate(split_indices(games, 0.9)):
+        np.testing.assert_array_equal(packed.reconstruct_game_x(i), eager[i].x)
+
+    # A store reused after the initial fit must replace role assignments in
+    # every temporal window, including rows on both sides of each boundary.
+    rebuilt = _PackedGames(eager, include_targets=True)
+    opts = {"n_splits": 2, "c1_epochs": 1, "d": 32, "trees": 10, "epochs": 1}
+    baseline = oof_predict(
+        LAKE, DDRAGON, tmp_path / "rebuilt", prepared=(rows, catalog, eager), packed_all=rebuilt, **opts
+    )
+    current = oof_predict(
+        LAKE, DDRAGON, tmp_path / "reused", prepared=(rows, catalog, games), packed_all=packed, **opts
+    )
+    assert pq.read_table(baseline).equals(pq.read_table(current))

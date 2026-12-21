@@ -87,6 +87,7 @@ impl Kind {
 }
 
 /// `extract.NEEDED_EVENT_TYPES`.
+#[allow(dead_code)]
 pub const NEEDED: [&str; 7] = [
     "ITEM_PURCHASED",
     "ITEM_SOLD",
@@ -139,6 +140,34 @@ struct KillJson {
 
 /// `orjson.loads(raw).get("shutdownBounty", 0)`; other fields are skipped without building values.
 pub fn shutdown_bounty(raw: &[u8]) -> Result<i64> {
+    const NEEDLE: &[u8] = b"\"shutdownBounty\"";
+    if let Some(pos) = raw.windows(NEEDLE.len()).position(|w| w == NEEDLE) {
+        let mut i = pos + NEEDLE.len();
+        while i < raw.len() && raw[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i < raw.len() && raw[i] == b':' {
+            i += 1;
+            while i < raw.len() && raw[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let start = i;
+            if i < raw.len() && raw[i] == b'-' {
+                i += 1;
+            }
+            let digits_start = i;
+            while i < raw.len() && raw[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i > digits_start
+                && (i == raw.len() || matches!(raw[i], b',' | b'}' | b' ' | b'\t' | b'\r' | b'\n'))
+                && let Ok(s) = std::str::from_utf8(&raw[start..i])
+                && let Ok(v) = s.parse::<i64>()
+            {
+                return Ok(v);
+            }
+        }
+    }
     let doc: KillJson = serde_json::from_slice(raw).context("parse raw_json")?;
     match doc.shutdown_bounty {
         None => Ok(0),
@@ -436,18 +465,49 @@ fn row_filter(
             let n = batch.num_rows();
             let ids = cols::strings(&batch, "match_id")?;
             let mut keep: Vec<bool> = match &wanted {
-                Some(w) => (0..n)
-                    .map(|r| ids.is_valid(r) && w.contains(ids.value(r)))
-                    .collect(),
+                Some(w) => {
+                    let mut out = Vec::with_capacity(n);
+                    let mut prev: Option<(&str, bool)> = None;
+                    for r in 0..n {
+                        if !ids.is_valid(r) {
+                            out.push(false);
+                            continue;
+                        }
+                        let s = ids.value(r);
+                        let ok = match prev {
+                            Some((p, v)) if p == s => v,
+                            _ => {
+                                let v = w.contains(s);
+                                prev = Some((s, v));
+                                v
+                            }
+                        };
+                        out.push(ok);
+                    }
+                    out
+                }
                 None => vec![true; n],
             };
             if events {
                 let kind = cols::strings(&batch, "event_type")?;
                 let gold = cols::ints(&batch, "gold_delta")?;
                 for (r, k) in keep.iter_mut().enumerate() {
-                    let needed = (kind.is_valid(r) && NEEDED.contains(&kind.value(r)))
+                    if !*k {
+                        continue;
+                    }
+                    let needed = (kind.is_valid(r)
+                        && matches!(
+                            kind.value(r),
+                            "ITEM_PURCHASED"
+                                | "ITEM_SOLD"
+                                | "ITEM_DESTROYED"
+                                | "ITEM_UNDO"
+                                | "CHAMPION_KILL"
+                                | "ELITE_MONSTER_KILL"
+                                | "TURRET_PLATE_DESTROYED"
+                        ))
                         || (gold.is_valid(r) && gold.value(r) != 0);
-                    *k = *k && needed;
+                    *k = needed;
                 }
             }
             Ok(BooleanArray::from(keep))
@@ -483,7 +543,7 @@ fn read_row_group<T>(
     let mut builder = builder
         .with_row_groups(vec![rg])
         .with_projection(mask)
-        .with_batch_size(16384);
+        .with_batch_size(65536);
     if let Some(f) = filter {
         builder = builder.with_row_filter(f);
     }

@@ -371,7 +371,11 @@ def build(data_dir, out_dir):
 
 
 if __name__ == "__main__":
+    from ..compute import require_colab
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--out-dir", type=Path, required=True)
-    print(build(**vars(parser.parse_args())))
+    args = parser.parse_args()
+    require_colab()
+    print(build(**vars(args)))

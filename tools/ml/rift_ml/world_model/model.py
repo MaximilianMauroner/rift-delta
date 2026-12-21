@@ -67,6 +67,20 @@ class World(nn.Module):
         self.temporal = nn.ModuleList(Block(d) for _ in range(layers))
         self.norm = nn.LayerNorm(d)
         self.head = nn.Linear(d, len(OUTPUTS))
+        self._emb_cache = None
+
+    def _typed_embeddings(self, dtype):
+        cache = self._emb_cache
+        if (
+            cache is not None
+            and cache[0] == dtype
+            and cache[1].device == self.champions.device
+        ):
+            return cache[1], cache[2]
+        c = self.champions if self.champions.dtype == dtype else self.champions.to(dtype)
+        it = self.items if self.items.dtype == dtype else self.items.to(dtype)
+        self._emb_cache = (dtype, c, it)
+        return c, it
 
     def _finish_from_players(self, a, time_angle, b, t, mask=None):
         a = self.players(a)
@@ -100,7 +114,7 @@ class World(nn.Module):
         base = 7 * d_emb
         w = self.input.weight
 
-        # Static per-game projection: (B, 10, P)
+        # Static per-game projection: (B, 10, P) using zero-copy weight slices (no torch.cat copies).
         w_champ = w[:, :d_emb]
         o_roles = base
         o_pstats = o_roles + _N_ROLES
@@ -108,28 +122,31 @@ class World(nn.Module):
         o_leg = o_team + _N_TEAM_EXTRA
         o_dteam = o_leg + _N_LEG_AND_DP
         o_hist = o_dteam + _N_DERIVED_TEAM
-        w_static = torch.cat((w[:, o_roles:o_pstats], w[:, o_hist:]), dim=1)
-        a_static = F.linear(F.embedding(champ.long(), self.champions), w_champ, self.input.bias) + F.linear(
-            static_cont, w_static
+        champ_tbl, item_tbl = self._typed_embeddings(static_cont.dtype)
+        champ_emb = F.embedding(champ.int(), champ_tbl)
+        a_static = (
+            F.linear(champ_emb, w_champ, self.input.bias)
+            + F.linear(static_cont[..., :_N_ROLES], w[:, o_roles:o_pstats])
+            + F.linear(static_cont[..., _N_ROLES:], w[:, o_hist:])
         )
 
         # Side per-frame projection: (B, T, 2, P)
-        w_side = torch.cat((w[:, o_team:o_leg], w[:, o_dteam:o_hist]), dim=1)
-        a_side = F.linear(side_dyn, w_side)
+        a_side = F.linear(side_dyn[..., :_N_TEAM_EXTRA], w[:, o_team:o_leg]) + F.linear(
+            side_dyn[..., _N_TEAM_EXTRA:], w[:, o_dteam:o_hist]
+        )
 
-        # Player dynamic projection (excluding minute, in_game at [..., :2]): (B, T, 10, P)
-        w_pd = torch.cat((w[:, o_pstats:o_team], w[:, o_leg:o_dteam]), dim=1)
-        a_player = F.linear(player_dyn[..., 2:], w_pd)
-
-        # Factored item embeddings: sum_k (items_emb[item_k] @ W_slot_k.T) -> (B, T, 10, P)
-        w_items = w[:, d_emb:base].view(w.shape[0], 6, d_emb)
-        items_long = items.long()
-        a_items = F.embedding(items_long[..., 0], F.linear(self.items, w_items[:, 0, :]))
-        for k in range(1, 6):
-            a_items = a_items + F.embedding(items_long[..., k], F.linear(self.items, w_items[:, k, :]))
+        # Player dynamic + frozen item lookup (zero embedding-backward atomics on empty slot 0).
+        w_items = w[:, d_emb:base]
+        items_emb = F.embedding(items.int(), item_tbl).flatten(-2)
+        p_mid = 2 + _N_PLAYER_STATS
+        a_player = (
+            F.linear(items_emb, w_items)
+            + F.linear(player_dyn[..., 2:p_mid], w[:, o_pstats:o_team])
+            + F.linear(player_dyn[..., p_mid:], w[:, o_leg:o_dteam])
+        )
 
         a = (
-            (a_player + a_items).view(b, t, 2, 5, -1)
+            a_player.view(b, t, 2, 5, -1)
             + a_side.unsqueeze(3)
             + a_static.view(b, 1, 2, 5, -1)
             + self.side.view(1, 1, 2, 1, -1)

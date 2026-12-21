@@ -11,7 +11,7 @@ use crate::catalog::{Kit, StoreItem};
 use crate::encode::{self, F, Game, TOTAL_GOLD, encode, mask_history_row};
 use crate::entities::Entities;
 use crate::error::{ApiError, ApiResult, internal, invalid};
-use crate::lake::{MatchRows, ROLES};
+use crate::lake::{HistoryRow, MatchRows, ROLES};
 use crate::py::{self, float};
 use crate::ratings::{
     self, EconomyRow, Observation, Ratings, conversion, is_credit, is_objective, title,
@@ -38,11 +38,12 @@ fn curve_point(second: i64, prob: f64) -> Value {
     json!({"second": second, "blueProb": float(prob)})
 }
 
-/// `ratings.world.replay(runtime, data, rows, store)`.
+/// `ratings.world.replay(runtime, data, rows, store, form=...)`.
 pub fn world_replay(
     runtime: &Runtime,
     data: &Entities,
     rows: &MatchRows,
+    history: &[HistoryRow],
     store: &HashMap<String, StoreItem>,
 ) -> ApiResult<(Game, Replay)> {
     let m = &rows.matches;
@@ -50,7 +51,7 @@ pub fn world_replay(
     let game = encode(
         m,
         frames,
-        &rows.history,
+        history,
         data,
         &runtime.role_prior,
         Some(&rows.events),
@@ -153,7 +154,7 @@ pub fn world_replay(
         let encoded = encode(
             m,
             &points,
-            &rows.history,
+            history,
             data,
             &runtime.role_prior,
             Some(&rows.events),
@@ -474,13 +475,59 @@ fn loaded_world(app: &App) -> ApiResult<(Arc<Runtime>, Arc<Entities>)> {
     Ok((runtime, data))
 }
 
+fn supported_patch(data: &Entities, patch: &str) -> ApiResult<()> {
+    if data.patch_index(patch).is_none() {
+        return Err(ApiError::UnsupportedPatch(patch.to_string()));
+    }
+    Ok(())
+}
+
+/// Merge `FormStream` rows into `rows.history` when `history.parquet` does not already carry them,
+/// matching `serve/app.py:form(rows)` and `features.encode(..., form=...)`.
+fn history_with_form(app: &App, rows: &MatchRows) -> ApiResult<Vec<HistoryRow>> {
+    if rows.history.is_empty() || rows.history.iter().all(|h| h.form.is_some()) {
+        return Ok(rows.history.clone());
+    }
+    let mid = &rows.matches.match_id;
+    let cached = app.form_cache.lock().unwrap().get(mid);
+    let form = match cached {
+        Some(f) => f,
+        None => {
+            let index = app.match_index()?;
+            let computed = Arc::new(
+                index
+                    .match_form(mid)
+                    .map_err(|e| ApiError::Internal(format!("form: {e:#}")))?,
+            );
+            app.form_cache
+                .lock()
+                .unwrap()
+                .put(mid.clone(), computed.clone());
+            computed
+        }
+    };
+    rows.history
+        .iter()
+        .map(|h| {
+            let slot = usize::try_from(h.player_slot)
+                .ok()
+                .filter(|&s| s < form.len())
+                .ok_or_else(|| invalid("IndexError: form slot"))?;
+            let mut merged = h.clone();
+            merged.form = Some(form[slot].clone());
+            Ok(merged)
+        })
+        .collect()
+}
+
 /// `base_review(mid, digest)`, cached per match like `lru_cache(maxsize=32)`.
 pub fn base_review(app: &App, mid: &Value) -> ApiResult<Arc<Base>> {
     let key = py::key(mid);
+    // A cached result is only admissible while its snapshot remains intact.
+    let index = app.match_index()?;
     if let Some(hit) = app.base_cache.lock().unwrap().get(&key) {
         return Ok(hit);
     }
-    let index = app.match_index()?;
     let rows = match mid {
         Value::String(s) => index
             .load(s)
@@ -499,8 +546,10 @@ pub fn base_review(app: &App, mid: &Value) -> ApiResult<Arc<Base>> {
             if runtime.branches.is_none() {
                 return Err(ApiError::Untrained("c2_world".into()));
             }
+            supported_patch(&data, &rows.matches.patch)?;
             let store = app.kit(Some(&Value::String(rows.matches.patch.clone())))?;
-            let (g, replay) = world_replay(&runtime, &data, &rows, &store.store)?;
+            let history = history_with_form(app, &rows)?;
+            let (g, replay) = world_replay(&runtime, &data, &rows, &history, &store.store)?;
             game = Some(g);
             replay
         }
@@ -727,10 +776,12 @@ pub fn route(app: &App, body: &Value) -> ApiResult<Value> {
         let pid_value = py::get(&change, "participantId")?.or(fallback);
         let pid = participant(pid_value)?;
         if game.is_none() {
+            supported_patch(&data, &rows.matches.patch)?;
+            let history = history_with_form(app, rows)?;
             game = Some(encode(
                 &rows.matches,
                 &rows.frames,
-                &rows.history,
+                &history,
                 &data,
                 &runtime.role_prior,
                 Some(&rows.events),

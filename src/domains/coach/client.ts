@@ -13,6 +13,17 @@ export interface CoachResult<T> {
   source: 'Local preview' | 'Untrained preview' | 'Live model'
   data: T
   unavailableCode?: string
+  /** Snapshot that actually answered this request, including requests that crossed a release. */
+  reviewGeneration?: string
+}
+
+/** A real review snapshot answered the lookup, but does not contain this game yet. */
+export class ReviewNotFound extends Error {
+  readonly reviewGeneration: string
+  constructor(message: string, generation: string) {
+    super(message)
+    this.reviewGeneration = generation
+  }
 }
 
 export interface CoachCapabilities {
@@ -20,6 +31,8 @@ export interface CoachCapabilities {
   defaultPatch: string | null
   supportedPatches: string[]
   reviewEnabled: boolean
+  /** Absent on flat releases, null while the incremental worker is stopped. */
+  reviewGeneration?: string | null
   release: string | null
   mode: string | null
 }
@@ -351,8 +364,38 @@ function normalizeCurve(rawPoints: unknown[]): MatchReviewResponse['timelineCurv
   return sorted
 }
 
+// Some retained kills list the victim as an assist too. C5 splits the swing
+// over all entries and returns two identical Death shares for that victim.
+// Present their sum once, preserving the model's total and the original ID.
+function combineDeathShares(raw: Record<string, unknown>): unknown {
+  const parsed = matchReviewSchema.shape.players.safeParse(raw.players)
+  if (!parsed.success) return raw
+  for (const player of parsed.data) {
+    const seen = new Map<string, number>()
+    const events: typeof player.impact.events = []
+    for (const entry of player.impact.events) {
+      const { eventId, deltaPp, evidence } = entry
+      const index = seen.get(eventId)
+      if (index === undefined) {
+        seen.set(eventId, events.length)
+        events.push(entry)
+      } else {
+        const first = events[index]
+        if (!first || evidence !== 'Death' || first.evidence !== evidence || first.deltaPp !== deltaPp
+          || !/^\d+-(?:[1-9]|10)$/.test(eventId) || eventId.split('-')[1] !== player.playerId) return raw
+        first.deltaPp += deltaPp
+        seen.set(eventId, -1) // A third entry is never a victim/assist pair.
+      }
+    }
+    player.impact.events = events
+  }
+  return { ...raw, players: parsed.data }
+}
+
 function mapServerReviewResponse(raw: unknown, body: MatchReviewRequest): unknown {
-  if (matchReviewSchema.safeParse(raw).success) return raw
+  if (isRecord(raw) && raw.scope === 'C5 · C2 replay' && isRecord(raw.ledger)) {
+    return matchReviewSchema.safeParse(raw).success ? raw : combineDeathShares(raw)
+  }
   if (!isRecord(raw) || !Array.isArray(raw.participants) || raw.participants.length !== 10) return raw
   const timelineObj = isRecord(raw.timelineCurve) ? raw.timelineCurve : null
   const rawPoints = timelineObj && Array.isArray(timelineObj.points)
@@ -584,11 +627,12 @@ export function coachClient(
   { requestTimeoutMs = 6000 }: { requestTimeoutMs?: number } = {},
 ) {
   let cachedCapabilities: CoachCapabilities | null = null
+  let expiresAt = 0
   let pendingCapabilities: Promise<CoachCapabilities> | null = null
 
   function capabilities(signal?: AbortSignal): Promise<CoachCapabilities> {
-    if (cachedCapabilities) return Promise.resolve(cachedCapabilities)
     signal?.throwIfAborted()
+    if (cachedCapabilities && Date.now() < expiresAt) return Promise.resolve(cachedCapabilities)
     // Concurrent callers share one lookup. Only a successful answer is cached, so a failed lookup is retried.
     pendingCapabilities ??= loadCapabilities().finally(() => { pendingCapabilities = null })
     const pending = pendingCapabilities
@@ -610,7 +654,7 @@ export function coachClient(
       mode: null,
     }
     try {
-      const response = await request('/api/models/capabilities', { method: 'GET', signal: timeout })
+      const response = await request('/api/models/capabilities', { method: 'GET', signal: timeout, cache: 'no-store' })
       if (!response.ok) return fallback
       const raw = await response.json()
       if (!isRecord(raw) || typeof raw.defaultPatch !== 'string' || !/^\d+\.\d+$/.test(raw.defaultPatch)) {
@@ -623,10 +667,17 @@ export function coachClient(
         defaultPatch: raw.defaultPatch,
         supportedPatches: supportedPatches.length > 0 ? supportedPatches : [raw.defaultPatch],
         reviewEnabled: raw.reviewEnabled === true,
+        ...('reviewGeneration' in raw ? {
+          reviewGeneration: typeof raw.reviewGeneration === 'string' && /^[a-f0-9]{64}$/.test(raw.reviewGeneration)
+            ? raw.reviewGeneration : null,
+        } : {}),
         release: typeof raw.release === 'string' ? raw.release : null,
         mode: typeof raw.mode === 'string' ? raw.mode : null,
       }
-      cachedCapabilities = parsed
+      // Dynamic snapshots can change without a model restart. Coalesce only
+      // concurrent lookups for them, and bound the old static patch cache too.
+      cachedCapabilities = parsed.reviewGeneration === undefined ? parsed : null
+      expiresAt = Date.now() + 60_000
       return parsed
     } catch {
       return fallback
@@ -655,6 +706,9 @@ export function coachClient(
       if (!(error instanceof TypeError) && !timeout.aborted) throw error
     }
     signal?.throwIfAborted()
+    const header = path === 'review/match' && response?.headers.get('x-rift-review-generation')
+    const generation = header && /^[a-f0-9]{64}$/.test(header) ? header : undefined
+    if (generation) cachedCapabilities = null
     if (!response || [404, 405, 502, 503, 504].includes(response.status)) {
       let unavailableCode: string | undefined
       if (response && response.status === 503) {
@@ -667,9 +721,24 @@ export function coachClient(
           // Empty or non-JSON 503 body falls back cleanly.
         }
       }
+      let data: T
+      try {
+        data = schema.parse(preview())
+      } catch (error) {
+        // Keep the normal sample fallback. For a real game that hasn't arrived,
+        // a versioned miss can subscribe just like an existing review.
+        if (generation && response?.status === 404 && error instanceof Error) {
+          const payload: unknown = await response.json().catch(() => null)
+          signal?.throwIfAborted()
+          if (isRecord(payload) && payload.code === 'match_not_found') {
+            throw new ReviewNotFound(error.message, generation)
+          }
+        }
+        throw error
+      }
       return {
         source: 'Local preview',
-        data: schema.parse(preview()),
+        data,
         ...(unavailableCode ? { unavailableCode } : {}),
       }
     }
@@ -679,10 +748,29 @@ export function coachClient(
     const result = schema.safeParse(mapResponse(raw))
     if (!result.success) throw new Error('Coach returned incomplete data. Please retry.')
     const untrained = isRecord(raw) && isRecord(raw.model) && raw.model.checkpoint === false
-    return { source: untrained ? 'Untrained preview' : 'Live model', data: result.data }
+    return {
+      source: untrained ? 'Untrained preview' : 'Live model',
+      data: result.data,
+      ...(generation ? { reviewGeneration: generation } : {}),
+    }
   }
   return {
     capabilities,
+    /** A notification only. No inference slot, no cold start, and no effect on requestTimeoutMs. */
+    async waitForReviewUpdate(current: string, signal: AbortSignal) {
+      if (!/^[a-f0-9]{64}$/.test(current)) throw new Error('Invalid review generation')
+      signal.throwIfAborted()
+      const response = await request('/api/coach/review/updates?after=' + current, {
+        method: 'GET', cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
+      })
+      if (!response.ok) throw new Error('Review updates unavailable')
+      const body: unknown = await response.json()
+      signal.throwIfAborted()
+      if (!isRecord(body)) return null
+      const next = body.reviewGeneration
+      if (next === null && body.refreshPending === true) return { generation: null }
+      return typeof next === 'string' && next !== current && /^[a-f0-9]{64}$/.test(next) ? { generation: next } : null
+    },
     async recommend(board: DraftBoardState, signal?: AbortSignal) {
       const body = draftBoardSchema.parse(board)
       // Resolve the served release's patch before the first request, so a patch rollover never pins an old one.

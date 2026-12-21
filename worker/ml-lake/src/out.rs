@@ -301,7 +301,11 @@ pub fn frames_batch(rows: &[(Arc<str>, FrameRow)]) -> Result<RecordBatch> {
     ));
     cols.push(fsl(
         fsl(
-            i32s(rows.iter().flat_map(|(_, r)| r.items.concat()).collect()),
+            i32s(
+                rows.iter()
+                    .flat_map(|(_, r)| r.items.iter().flatten().copied())
+                    .collect(),
+            ),
             6,
         ),
         10,
@@ -310,7 +314,7 @@ pub fn frames_batch(rows: &[(Arc<str>, FrameRow)]) -> Result<RecordBatch> {
         fsl(
             i32s(
                 rows.iter()
-                    .flat_map(|(_, r)| r.turrets.concat())
+                    .flat_map(|(_, r)| r.turrets.iter().flatten().copied())
                     .map(Some)
                     .collect(),
             ),
@@ -320,7 +324,11 @@ pub fn frames_batch(rows: &[(Arc<str>, FrameRow)]) -> Result<RecordBatch> {
     ));
     cols.push(fsl(
         fsl(
-            f32s(rows.iter().flat_map(|(_, r)| r.inhib.concat()).collect()),
+            f32s(
+                rows.iter()
+                    .flat_map(|(_, r)| r.inhib.iter().flatten().copied())
+                    .collect(),
+            ),
             3,
         ),
         2,

@@ -3,10 +3,12 @@
 import argparse
 from pathlib import Path
 
+import numpy as np
 import pyarrow.parquet as pq
 import torch
 
-from . import catalog, examples, pretrain
+from . import catalog, collect_examples, pretrain
+from ..compute import require_colab
 
 
 def main():
@@ -17,15 +19,21 @@ def main():
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--before-ms", type=int)
     args = parser.parse_args()
+    require_colab()
     torch.set_num_threads(2)
-    matches = pq.read_table(
-        args.lake / "matches.parquet", columns=["match_id", "patch", "creation_ms", "end_ms"]
-    ).to_pylist()
-    starts = sorted(m["creation_ms"] for m in matches)
-    cutoff = args.before_ms or starts[int(0.6 * len(starts))]
-    ids = {m["match_id"] for m in matches if m["end_ms"] < cutoff}
-    data = catalog(args.ddragon, {m["patch"] for m in matches})
-    pretrain(list(examples(args.lake, ids)), data, args.epochs).export(args.output)
+    matches = pq.read_table(args.lake / "matches.parquet", columns=["patch", "creation_ms"])
+    if not len(matches):
+        parser.error("No games in the retained lake")
+    cutoff = args.before_ms
+    if cutoff is None:
+        starts = matches["creation_ms"].to_numpy()
+        pivot = int(0.6 * len(starts))
+        cutoff = np.partition(starts, pivot)[pivot]
+    rows = collect_examples(args.lake, before_ms=cutoff)
+    if not len(rows):
+        parser.error("No completed games before the requested cutoff")
+    data = catalog(args.ddragon, set(matches["patch"].unique().to_pylist()))
+    pretrain(rows, data, args.epochs).export(args.output)
 
 
 if __name__ == "__main__":

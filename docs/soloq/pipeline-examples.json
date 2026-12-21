@@ -1,0 +1,52 @@
+{
+  "comparisons": [
+    {
+      "fields": [
+        "end_ms",
+        "champion",
+        "patch",
+        "role",
+        "profile",
+        "items",
+        "runes",
+        "shards",
+        "spells"
+      ],
+      "order": [
+        "batched",
+        "reference"
+      ],
+      "referenceSha256": "d1ed5e623b119021324b009c727cb16f4436f545ea7ee59ebb7b3d8d3bd55ad3",
+      "rows": 2142470,
+      "threads": 6,
+      "wallSec": {
+        "batched": 7.557802160999927,
+        "reference": 176.33508529599976
+      }
+    },
+    {
+      "fields": [
+        "end_ms",
+        "champion",
+        "patch",
+        "role",
+        "profile",
+        "items",
+        "runes",
+        "shards",
+        "spells"
+      ],
+      "order": [
+        "reference",
+        "batched"
+      ],
+      "referenceSha256": "d1ed5e623b119021324b009c727cb16f4436f545ea7ee59ebb7b3d8d3bd55ad3",
+      "rows": 2142470,
+      "threads": 6,
+      "wallSec": {
+        "batched": 7.600113671000145,
+        "reference": 176.06162650399983
+      }
+    }
+  ]
+}

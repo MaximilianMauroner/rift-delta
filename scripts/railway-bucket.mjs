@@ -7,7 +7,9 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat } from 'n
 import { tmpdir } from 'node:os'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { createGunzip, gunzipSync } from 'node:zlib'
+import { createGunzip, gunzip, gunzipSync } from 'node:zlib'
+import { promisify } from 'node:util'
+const gunzipAsync = promisify(gunzip)
 import { basename, dirname, extname, join, posix, relative, resolve, sep } from 'node:path'
 import { GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { sendPutWithRetry } from './s3-put-retry.mjs'
@@ -34,6 +36,56 @@ const IMMUTABLE_PUBLIC_CACHE_CONTROL = 'public, max-age=31536000, immutable'
 const PUBLIC_JSON_CONTENT_TYPE = 'application/json; charset=utf-8'
 const verifiedRootServingCache = new WeakMap()
 const verifiedPublicationClosureCache = new WeakMap()
+
+export function createServingObjectCache({
+  maxBytes = 64 * 1024 * 1024,
+  maxEntries = 512,
+  maxHeadEntries = 2048,
+} = {}) {
+  const objects = new Map()
+  const heads = new Map()
+  const inFlight = new Map()
+  let totalBytes = 0
+  return {
+    getObject(key) {
+      const entry = objects.get(key)
+      if (!entry) return undefined
+      objects.delete(key)
+      objects.set(key, entry)
+      return entry
+    },
+    setObject(key, entry) {
+      const size = entry.compressed.byteLength
+      if (size > maxBytes) return
+      const existing = objects.get(key)
+      if (existing) {
+        totalBytes -= existing.compressed.byteLength
+        objects.delete(key)
+      }
+      while ((totalBytes + size > maxBytes || objects.size >= maxEntries) && objects.size > 0) {
+        const oldestKey = objects.keys().next().value
+        const oldest = objects.get(oldestKey)
+        totalBytes -= oldest.compressed.byteLength
+        objects.delete(oldestKey)
+      }
+      objects.set(key, entry)
+      totalBytes += size
+    },
+    getHead(key) {
+      const entry = heads.get(key)
+      if (!entry) return undefined
+      heads.delete(key)
+      heads.set(key, entry)
+      return entry
+    },
+    setHead(key, entry) {
+      if (heads.has(key)) heads.delete(key)
+      else if (heads.size >= maxHeadEntries) heads.delete(heads.keys().next().value)
+      heads.set(key, entry)
+    },
+    inFlight,
+  }
+}
 
 export function bucketConfigFromEnv(env = process.env) {
   const bucket = env.RANKING_BUCKET_NAME ?? env.S3_BUCKET ?? env.BUCKET
@@ -682,6 +734,7 @@ export async function getBucketObject(relativePath, {
   config = bucketConfigFromEnv(),
   client = createBucketClient(config),
   generationId,
+  servingCache,
 } = {}) {
   if (!config.enabled || !client) return { found: false, missingConfig: config.missing ?? [] }
   const safePath = safeRequestedObjectPath(relativePath)
@@ -689,7 +742,7 @@ export async function getBucketObject(relativePath, {
   const directContentObject = /^objects\/sha256\/[a-f0-9]{64}$/.test(safePath)
   if (contentObjectRequest && !directContentObject) return { found: false }
   if (directContentObject) {
-    return readVerifiedContentAddressedObjectForServing(client, config, safePath)
+    return readVerifiedContentAddressedObjectForServing(client, config, safePath, servingCache)
   }
   if (generationId === undefined && safePath === 'ranking-summary.json') {
     const activeAuthority = await readBucketJson('active-generation.json', { config, client })
@@ -806,57 +859,101 @@ function rootServingResponse(value) {
   }
 }
 
-async function readVerifiedContentAddressedObjectForServing(client, config, safePath) {
-  const digest = safePath.slice('objects/sha256/'.length)
-  const key = bucketKey(config, safePath)
-  let object
-  try {
-    object = await client.send(new GetObjectCommand({ Bucket: config.bucket, Key: key }))
-  } catch (error) {
-    if (isMissingObjectError(error)) return { found: false, key }
-    throw error
-  }
-  const compressed = await bodyBytes(object.Body)
-  const semanticBytes = Number(object.Metadata?.['semantic-bytes'])
-  if (object.ContentEncoding !== 'gzip'
-    || object.Metadata?.sha256 !== digest
-    || object.Metadata?.encoding !== 'gzip'
-    || !Number.isSafeInteger(semanticBytes) || semanticBytes <= 0
-    || Number(object.ContentLength) !== compressed.byteLength) {
-    throw new Error(`Referenced content-addressed object metadata mismatch: ${safePath}`)
-  }
-  let semantic
-  try {
-    semantic = gunzipSync(compressed)
-  } catch (error) {
-    throw new Error(`Referenced content-addressed object gzip is corrupt: ${safePath}`, { cause: error })
-  }
-  if (semantic.byteLength !== semanticBytes
-    || createHash('sha256').update(semantic).digest('hex') !== digest) {
-    throw new Error(`Referenced content-addressed object digest mismatch: ${safePath}`)
-  }
+function cachedServingResponse(entry) {
   return {
     found: true,
-    key,
-    body: Readable.from([compressed]),
-    contentLength: compressed.byteLength,
-    contentType: object.ContentType ?? PUBLIC_JSON_CONTENT_TYPE,
-    contentEncoding: 'gzip',
-    etag: object.ETag,
-    lastModified: object.LastModified,
+    key: entry.key,
+    body: Readable.from([entry.compressed]),
+    contentLength: entry.contentLength,
+    contentType: entry.contentType,
+    contentEncoding: entry.contentEncoding,
+    etag: entry.etag,
+    lastModified: entry.lastModified,
+  }
+}
+
+async function readVerifiedContentAddressedObjectForServing(client, config, safePath, servingCache) {
+  const digest = safePath.slice('objects/sha256/'.length)
+  const key = bucketKey(config, safePath)
+  const cacheKey = servingCache ? `${config.bucket}\0${key}` : undefined
+  if (cacheKey) {
+    const cached = servingCache.getObject(cacheKey)
+    if (cached) return cachedServingResponse(cached)
+    const pending = servingCache.inFlight.get(cacheKey)
+    if (pending) {
+      const entry = await pending
+      return entry ? cachedServingResponse(entry) : { found: false, key }
+    }
+  }
+  const load = async () => {
+    let object
+    try {
+      object = await client.send(new GetObjectCommand({ Bucket: config.bucket, Key: key }))
+    } catch (error) {
+      if (isMissingObjectError(error)) return null
+      throw error
+    }
+    const compressed = await bodyBytes(object.Body)
+    const semanticBytes = Number(object.Metadata?.['semantic-bytes'])
+    if (object.ContentEncoding !== 'gzip'
+      || object.Metadata?.sha256 !== digest
+      || object.Metadata?.encoding !== 'gzip'
+      || !Number.isSafeInteger(semanticBytes) || semanticBytes <= 0
+      || Number(object.ContentLength) !== compressed.byteLength) {
+      throw new Error(`Referenced content-addressed object metadata mismatch: ${safePath}`)
+    }
+    let semantic
+    try {
+      semantic = await gunzipAsync(compressed)
+    } catch (error) {
+      throw new Error(`Referenced content-addressed object gzip is corrupt: ${safePath}`, { cause: error })
+    }
+    if (semantic.byteLength !== semanticBytes
+      || createHash('sha256').update(semantic).digest('hex') !== digest) {
+      throw new Error(`Referenced content-addressed object digest mismatch: ${safePath}`)
+    }
+    const entry = {
+      key,
+      compressed,
+      contentLength: compressed.byteLength,
+      contentType: object.ContentType ?? PUBLIC_JSON_CONTENT_TYPE,
+      contentEncoding: 'gzip',
+      etag: object.ETag,
+      lastModified: object.LastModified,
+    }
+    if (cacheKey) servingCache.setObject(cacheKey, entry)
+    return entry
+  }
+  if (!cacheKey) {
+    const entry = await load()
+    return entry ? cachedServingResponse(entry) : { found: false, key }
+  }
+  const promise = load()
+  servingCache.inFlight.set(cacheKey, promise)
+  try {
+    const entry = await promise
+    return entry ? cachedServingResponse(entry) : { found: false, key }
+  } finally {
+    servingCache.inFlight.delete(cacheKey)
   }
 }
 
 export async function headBucketObject(relativePath, {
   config = bucketConfigFromEnv(),
   client = createBucketClient(config),
+  servingCache,
 } = {}) {
   const { path } = parseContentAddressedObjectPath(relativePath)
   if (!config.enabled || !client) return { found: false, missingConfig: config.missing ?? [] }
   const key = bucketKey(config, path)
+  const cacheKey = servingCache ? `${config.bucket}\0${key}` : undefined
+  if (cacheKey) {
+    const cached = servingCache.getHead(cacheKey)
+    if (cached) return cached
+  }
   try {
     const object = await client.send(new HeadObjectCommand({ Bucket: config.bucket, Key: key }))
-    return {
+    const result = {
       found: true,
       key,
       contentLength: object.ContentLength,
@@ -867,6 +964,8 @@ export async function headBucketObject(relativePath, {
       etag: object.ETag,
       lastModified: object.LastModified,
     }
+    if (cacheKey) servingCache.setHead(cacheKey, result)
+    return result
   } catch (error) {
     if (isMissingObjectError(error)) return { found: false, key }
     throw error
@@ -892,13 +991,14 @@ export async function preparePresignedBucketDelivery(relativePath, {
   thresholdBytes,
   config = bucketConfigFromEnv(),
   client = createBucketClient(config),
+  servingCache,
   head = headBucketObject,
   presign = presignBucketObject,
 } = {}) {
   const { sha256 } = parseContentAddressedObjectPath(relativePath)
   let bucketHead
   try {
-    bucketHead = await head(relativePath, { config, client })
+    bucketHead = await head(relativePath, { config, client, servingCache })
   } catch {
     return { kind: 'head-failed' }
   }
@@ -1853,7 +1953,10 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
       logicalPath: entry.logicalPath,
       sha256: entry.digest,
       bytes: entry.bytes,
-    }, entry.logicalPath, { onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined })
+    }, entry.logicalPath, {
+      includeSemantic: true,
+      onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined,
+    })
     entry.verified = verified
     let result
     if (!hasImmutablePublicMetadata(verified)) {
@@ -1888,21 +1991,29 @@ export async function uploadContentAddressedPublicArtifactPatch(client, config, 
   diagnosticEnd(inheritedSpan, { objects: uniqueReused.size })
   const hydrateSpan = diagnosticBegin('public.inherited-hydration')
   const inheritedReferences = new Map()
+  const verifiedChildren = new Map()
   const hydrated = await mapBucketObjects(uniqueReused.values(), async (entry) => {
     const results = []
     const proofs = []
-    const content = JSON.parse(gunzipSync(entry.verified.compressed).toString('utf8')).content
+    const content = JSON.parse(entry.verified.semantic.toString('utf8')).content
     const references = artifactReferences(await hydrateArchive(content, async (reference) => {
-      const child = await assertReferencedContentAddressedIntegrity(client, config, reference, entry.logicalPath, {
-        onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined,
-      })
-      if (!hasImmutablePublicMetadata(child)) results.push(await putContentAddressedObject(client, config,
-        bucketKey(config, `objects/sha256/${reference.sha256}`), { digest: reference.sha256, bytes: reference.bytes,
-          compressed: child.compressed, compressedBytes: child.compressed.byteLength }, publicContentAddressedMetadata(reference.sha256, reference.bytes),
-        { onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined }))
-      else results.push({ status: 'reused', reason: 'inherited-archive-node-verified', key: bucketKey(config, `objects/sha256/${reference.sha256}`),
-        bytes: child.compressed.byteLength, semanticBytes: reference.bytes, contentType: PUBLIC_JSON_CONTENT_TYPE, contentEncoding: 'gzip', digest: reference.sha256 })
-      return JSON.parse(gunzipSync(child.compressed).toString('utf8')).content
+      const existing = verifiedChildren.get(reference.sha256)
+      if (existing) return existing
+      const loadChild = (async () => {
+        const child = await assertReferencedContentAddressedIntegrity(client, config, reference, entry.logicalPath, {
+          includeSemantic: true,
+          onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined,
+        })
+        if (!hasImmutablePublicMetadata(child)) results.push(await putContentAddressedObject(client, config,
+          bucketKey(config, `objects/sha256/${reference.sha256}`), { digest: reference.sha256, bytes: reference.bytes,
+            compressed: child.compressed, compressedBytes: child.compressed.byteLength }, publicContentAddressedMetadata(reference.sha256, reference.bytes),
+          { onVerifiedStored: onVerifiedStored ? (proof) => proofs.push(proof) : undefined }))
+        else results.push({ status: 'reused', reason: 'inherited-archive-node-verified', key: bucketKey(config, `objects/sha256/${reference.sha256}`),
+          bytes: child.compressed.byteLength, semanticBytes: reference.bytes, contentType: PUBLIC_JSON_CONTENT_TYPE, contentEncoding: 'gzip', digest: reference.sha256 })
+        return JSON.parse(child.semantic.toString('utf8')).content
+      })()
+      verifiedChildren.set(reference.sha256, loadChild)
+      return loadChild
     }))
     return { digest: entry.digest, references, results, proofs }
   })
@@ -2287,7 +2398,11 @@ function publicContentAddressedMetadata(digest, bytes) {
   return { sha256: digest, 'semantic-bytes': String(bytes), encoding: 'gzip' }
 }
 
-async function assertReferencedContentAddressedIntegrity(client, config, identity, logicalPath, { missingIsAbsent = false, onVerifiedStored } = {}) {
+async function assertReferencedContentAddressedIntegrity(client, config, identity, logicalPath, {
+  missingIsAbsent = false,
+  includeSemantic = false,
+  onVerifiedStored,
+} = {}) {
   if (!/^[a-f0-9]{64}$/.test(identity?.sha256 ?? '') || !Number.isSafeInteger(identity?.bytes) || identity.bytes <= 0) {
     throw new Error(`Invalid content-addressed object identity for ${logicalPath}`)
   }
@@ -2308,6 +2423,7 @@ async function assertReferencedContentAddressedIntegrity(client, config, identit
   let compressedBytes = 0
   let semanticBytes = 0
   const compressedChunks = []
+  const semanticChunks = includeSemantic ? [] : undefined
   const digest = createHash('sha256')
   const compressedDigest = onVerifiedStored ? createHash('sha256') : undefined
   const countCompressed = new Transform({
@@ -2321,6 +2437,7 @@ async function assertReferencedContentAddressedIntegrity(client, config, identit
   const hashSemantic = new Transform({
     transform(chunk, _encoding, callback) {
       semanticBytes += chunk.length
+      if (semanticChunks) semanticChunks.push(Buffer.from(chunk))
       digest.update(chunk)
       callback()
     },
@@ -2340,6 +2457,7 @@ async function assertReferencedContentAddressedIntegrity(client, config, identit
   })
   return {
     compressed: Buffer.concat(compressedChunks),
+    ...(semanticChunks ? { semantic: Buffer.concat(semanticChunks) } : {}),
     contentType: remote.ContentType,
     contentEncoding: remote.ContentEncoding,
     cacheControl: remote.CacheControl,

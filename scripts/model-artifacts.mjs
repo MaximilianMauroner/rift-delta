@@ -364,7 +364,23 @@ export function createModelArtifactManager({
     ? String(env.MODEL_DEFAULT_PATCH).trim()
     : DEFAULT_MODEL_PATCH
   const localSupportedPatches = parsePatchList(env.MODEL_SUPPORTED_PATCHES, fallbackPatch)
-  const localReviewEnabled = parseBoolean(env.MODEL_REVIEW_ENABLED) && Boolean(env.RIFT_LAKE)
+  const reviewRoot = parseBoolean(env.MODEL_REVIEW_ENABLED) && env.RIFT_REVIEW_ROOT
+    ? resolve(env.RIFT_REVIEW_ROOT)
+    : null
+  const reviewIndex = parseBoolean(env.MODEL_REVIEW_ENABLED) && env.RIFT_REVIEW_INDEX
+    ? resolve(env.RIFT_REVIEW_INDEX)
+    : null
+  if (reviewIndex && (reviewRoot || !env.RIFT_LAKE || !env.RIFT_MODELS || !env.RIFT_KIT_CATALOG
+    || bucketConfig.requested || bucketConfig.enabled || objectReader)) {
+    throw new Error('RIFT_REVIEW_INDEX requires a fixed local RIFT_LAKE, RIFT_MODELS and RIFT_KIT_CATALOG')
+  }
+  if (reviewRoot && (env.RIFT_LAKE || bucketConfig.requested || bucketConfig.enabled || objectReader)) {
+    throw new Error('RIFT_REVIEW_ROOT requires local models and a separate review store without RIFT_LAKE')
+  }
+  if (reviewRoot && (!env.RIFT_MODELS || !env.RIFT_KIT_CATALOG)) {
+    throw new Error('RIFT_REVIEW_ROOT requires RIFT_MODELS and RIFT_KIT_CATALOG')
+  }
+  const localReviewEnabled = parseBoolean(env.MODEL_REVIEW_ENABLED) && Boolean(env.RIFT_LAKE || reviewRoot)
   const localGeneration = {
     source: 'local',
     release: env.MODEL_RELEASE_ID ? String(env.MODEL_RELEASE_ID).trim() : 'local',
@@ -372,6 +388,8 @@ export function createModelArtifactManager({
     modelsDir: env.RIFT_MODELS ? resolve(env.RIFT_MODELS) : null,
     kitCatalogDir: env.RIFT_KIT_CATALOG ? resolve(env.RIFT_KIT_CATALOG) : null,
     lakeDir: localReviewEnabled && env.RIFT_LAKE ? resolve(env.RIFT_LAKE) : null,
+    ...(reviewRoot ? { reviewRoot } : {}),
+    ...(reviewIndex ? { reviewIndex } : {}),
     defaultPatch: localSupportedPatches.includes(fallbackPatch) ? fallbackPatch : localSupportedPatches[0],
     supportedPatches: localSupportedPatches,
     reviewEnabled: localReviewEnabled,

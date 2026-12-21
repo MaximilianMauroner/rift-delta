@@ -1,0 +1,153 @@
+{
+  "codeFiles": 64,
+  "codeSha256": "860ae3b76efbea370bb3835c4295411d231477498d2dd1aa2b9b6fea0229c937",
+  "collectorTests": 88,
+  "freshCoach": {
+    "coverage": {
+      "champion": 98,
+      "changed": "spells",
+      "contextChampion": 5,
+      "missing": "16.22",
+      "missingBuildStatus": 422,
+      "missingPostLock": false,
+      "postLock": true,
+      "role": "MIDDLE",
+      "supported": "16.24",
+      "unchanged": "starters"
+    },
+    "logsSha256": {
+      "autocov": "93a82f8f68efefe22ab95b9126a3603c76d7ba10a5aec99169b4d793803ff972",
+      "clientcov2": "b344db2c1107938cd45a085b3da9abf0d250fe49d82834c6a2031d428abb2398",
+      "servetests": "66a99819cdb66c85614f0454ee6d6f1a1f0772623f092979a25898bc0efc9c27",
+      "testsfinal": "7eacfa554fedcaa26f511236e0ce35293d2c732fba64924185a58bd8b590a5f5"
+    },
+    "manifests": {
+      "c1_entities": "a6572054b3463313a65727f60892d965734a74bc973e28e5f6bec411fd547f7f",
+      "c2_world": "2df19b3527e623e777424ebee58a77be5e9dba26085c52c207856b0a1b3857c8",
+      "c3_choices": "91b218fe005938b0908614d18967694285e981a85107b1604533263f9ab84b6c",
+      "c4_draft": "9d2370df85e5bddcd2dfd88f3574df789742d5cdf42ec897bb54706c4092e881",
+      "c5_ratings": "13c65a894c30ce3e9e310d2c0473fb98ab73b0ccb6f1babd27fd14859d092fc1",
+      "p1_state_space": "c0cdd9a9ea5ddeb22829bf79beb4942be1a7a43bd6fe057d729a7ce94d4c56cf",
+      "p2_rapm": "ba704e191936fd89a8f285cf219abb8df3cc3a62616de976e7c4ff3f46375290",
+      "p3_pro_draft": "9ab41f6bb6b644e9217c1d6cb850b216a655d3858c81c1f37624e4df4f5c80e7",
+      "p4_style": "aa11f81077695721d2b4ee85cf04c7519406038172b5717e626495f55e2b4803"
+    },
+    "matches": 214247,
+    "oofSha256": "258fbd804c6621be0ae985fcf9db3daeea156b5d3f6c80b79534d94f6b5b52c7",
+    "parity": {
+      "maxAbsError": 5.9604644775390625e-06,
+      "okResponses": 54,
+      "requests": 108,
+      "routes": 7,
+      "statusMatches": 108
+    },
+    "rawParitySha256": "14eb45736e6d6f444ef07a2450e6df817dc7c20aaf0ad3019b577f1d91bf12ae",
+    "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+    "testSources": {
+      "audit_fixes": "f9dcab944428353a884300b2b21f021af6a4a21ec0bf1f9f0aa401e097f88501",
+      "e2e_integration": "672bb287241746daa117246092f266b2e8e6b61943f2c299bbc94e0266657043",
+      "native_encode": "a3ede35956501144407478b102cae6df4fd97219f24c997e955fdec4c2ee211f",
+      "native_serve": "48c16b7296873a1428a159600ec1e0a762c3daacc8e789840d405f584bca10e4"
+    },
+    "tests": {
+      "application": 9,
+      "legacyPublishSkipped": 1,
+      "nativeServe": 8,
+      "trainingAndEncoding": 152
+    }
+  },
+  "measuredBinaries": {
+    "lake": "9313a3cfbac4dfd2271b26fcd5c0f59e5d0c6affa2198088bc7d74e9999c9808",
+    "serve": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8"
+  },
+  "parity": {
+    "c3-onnx": {
+      "maxAbsError": 0.0,
+      "okResponses": 2,
+      "requests": 4,
+      "routes": 1,
+      "statusMatches": 4
+    },
+    "degraded": {
+      "maxAbsError": 3.725290298461914e-06,
+      "okResponses": 2,
+      "requests": 7,
+      "routes": 6,
+      "statusMatches": 7
+    },
+    "extra": {
+      "maxAbsError": 4.004687070846558e-06,
+      "okResponses": 54,
+      "requests": 108,
+      "routes": 7,
+      "statusMatches": 108
+    },
+    "remount": {
+      "maxAbsError": 3.725290298461914e-06,
+      "okResponses": 6,
+      "requests": 7,
+      "routes": 2,
+      "statusMatches": 7
+    },
+    "slim": {
+      "maxAbsError": 3.725290298461914e-06,
+      "okResponses": 2,
+      "requests": 2,
+      "routes": 2,
+      "statusMatches": 2
+    }
+  },
+  "parityHeldOutRows": 225494,
+  "parityHeldOutSha256": "1cb0d49b446bf5a2940c4fff3fc0a50e401e7bc8185986bb963313c6e0f4944b",
+  "parityManifests": {
+    "c1_entities": "150839c46e8e17b41d4fcee0567528cc2392f72bb3071063c9fe60fc3cafa8bf",
+    "c2_world": "f6b6d1e7efca45695e07b628ca5d45b7ee28e298307124e2eda3a72e3e5fc762",
+    "c3_choices": "7a55cf94a4adfa256524d74bcf27c4987d719b588ee0bd4ac4b2202cccfd50be",
+    "c4_draft": "733584c0c335f4a4f793f610ef3484ccbebd58d1bb0673f7b984c09cc86e2286",
+    "c5_ratings": "75624c07bef0089e39c166a09a6584b6bc4f04d330f23b176adf838d0e3601ce",
+    "p1_state_space": "c0cdd9a9ea5ddeb22829bf79beb4942be1a7a43bd6fe057d729a7ce94d4c56cf",
+    "p2_rapm": "9ed8bd65bb74b5568562458e775ecfe8f4231a700c8581ef548d98377f458475",
+    "p3_pro_draft": "9ab41f6bb6b644e9217c1d6cb850b216a655d3858c81c1f37624e4df4f5c80e7",
+    "p4_style": "aa11f81077695721d2b4ee85cf04c7519406038172b5717e626495f55e2b4803"
+  },
+  "parityMatches": 7573,
+  "python": "3.12.3",
+  "pythonTests": {
+    "lakeAndContracts": 17,
+    "nativeLakeEncodeChoices": 25,
+    "pro": 13,
+    "selectedNativeServe": 9
+  },
+  "releaseBinaries": {
+    "choices": "93602ec16779e4d6ec714d0c9a9eeca40920b8ed931ec143e824d003b726f2b8",
+    "encode": "77e68b2a71600629d9c41d88390f127af6649929548732d7b15999bec9fda45c",
+    "lake": "a6fb758148a0ae3634a659076b6dac96f35cb5f752392e6ed15c284d4aa3bfaa",
+    "serve": "f71d5e32357c45ebd1e1e34e43ecd549cae1ccad3e165667089c7a5bfc220eb1"
+  },
+  "runtime": "Google Colab",
+  "rust": "1.98.0",
+  "rustManifests": {
+    "c1_entities": "150839c46e8e17b41d4fcee0567528cc2392f72bb3071063c9fe60fc3cafa8bf",
+    "c2_world": "f6b6d1e7efca45695e07b628ca5d45b7ee28e298307124e2eda3a72e3e5fc762",
+    "c3_choices": "7a55cf94a4adfa256524d74bcf27c4987d719b588ee0bd4ac4b2202cccfd50be",
+    "c4_draft": "733584c0c335f4a4f793f610ef3484ccbebd58d1bb0673f7b984c09cc86e2286",
+    "c5_ratings": "75624c07bef0089e39c166a09a6584b6bc4f04d330f23b176adf838d0e3601ce",
+    "p1_state_space": "c0cdd9a9ea5ddeb22829bf79beb4942be1a7a43bd6fe057d729a7ce94d4c56cf",
+    "p2_rapm": "695227e272c8d971b3ead4a95fe113f5bf56fc44d786adb6a51432d6caafa6bf",
+    "p3_pro_draft": "8912de79ce820905688a7e158018816356edcf359419973bb588cab4ac909012",
+    "p4_style": "aa11f81077695721d2b4ee85cf04c7519406038172b5717e626495f55e2b4803"
+  },
+  "rustTests": {
+    "choices": 9,
+    "clippyDenyWarnings": true,
+    "encode": 16,
+    "hardening": 7,
+    "ignored": 0,
+    "lake": 12,
+    "requireRetained": true,
+    "retainedArtifacts": 5,
+    "rustfmt": true,
+    "serve": 39
+  },
+  "tolerance": 0.0001
+}

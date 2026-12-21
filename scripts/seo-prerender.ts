@@ -255,7 +255,7 @@ async function readJson(path: string): Promise<unknown> {
   return JSON.parse(await readFile(path, 'utf8')) as unknown
 }
 
-function publicPathForDataUrl(publicDataDir: string, url: string) {
+export function publicPathForDataUrl(publicDataDir: string, url: string) {
   const parsed = new URL(url, PUBLIC_SITE_ORIGIN)
   if (!parsed.pathname.startsWith('/data/')) throw new Error(`Expected public data URL, received ${url}`)
   const segments = parsed.pathname.slice(1).split('/').map(decodeSafePathSegment)

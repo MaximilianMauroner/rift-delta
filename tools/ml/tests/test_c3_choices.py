@@ -5,7 +5,7 @@ from time import perf_counter
 
 import numpy as np
 import pytest
-from rift_ml.choices.build_paths import BuildPathObservation, compare_paths
+from rift_ml.choices.build_paths import BuildPathObservation, compare_alternatives, compare_paths
 from rift_ml.choices.estimator import estimate, grouped_folds, variance_component
 from rift_ml.choices.extract import Decision, extract, replay_before
 from rift_ml.choices.runes import matchup_prior, page
@@ -19,6 +19,31 @@ from rift_ml.choices.validation import (
 from rift_ml.contracts.manifest import verify_manifest
 from rift_ml.contracts.metrics import assert_placebo_centered
 from scipy.special import expit
+
+
+def test_export_is_independent_of_worker_completion_order(tmp_path):
+    option_order = [[30, 21], [10, 11]]
+    cells = {
+        "16.20/TOP/legendary/1": {"options": option_order, "ref": 0},
+        "16.20/TOP/path/0": {"9": [30, 10], "1": [21, 11]},
+    }
+    arrays = {
+        "a": np.array([3, -1], np.float32),
+        "b": np.array([2, 1], np.int64),
+    }
+    first = ChoiceModel(cells, arrays)
+    reordered = ChoiceModel(
+        {k: dict(reversed(list(v.items()))) for k, v in reversed(list(cells.items()))},
+        dict(reversed(list(arrays.items()))),
+    )
+    left, right = tmp_path / "left", tmp_path / "right"
+    assert first.export(left) == reordered.export(right)
+    for name in ("manifest.json", "weights.npz", "cells.json"):
+        assert (left / name).read_bytes() == (right / name).read_bytes()
+    restored = ChoiceModel.load(right)
+    assert restored.cells == cells
+    for key, values in arrays.items():
+        np.testing.assert_array_equal(restored.arrays[key], values, strict=True)
 
 
 def test_replay_strict_boundary_and_undo():
@@ -93,6 +118,66 @@ def test_exact_influence_against_refitting_case_weights():
     )
 
 
+@pytest.mark.parametrize("k", [2, 3, 5, 12])
+def test_fold_support_equals_each_held_out_check(k):
+    from rift_ml.choices.estimator import _check_fold_support
+
+    rng = np.random.default_rng(814)
+    for n in (3, 7, 10, 60):
+        folds = grouped_folds(np.arange(n) // 2, k, seed=6)
+        for _ in range(50):
+            t, y = rng.integers(2, size=(2, n)).astype(float)
+            valid = all(
+                len(set(y[(folds != fold) & (t == arm)])) == 2
+                for fold in np.unique(folds) for arm in (0, 1)
+            )
+            if valid:
+                _check_fold_support(t, y, folds)
+            else:
+                with pytest.raises(ValueError, match="Insufficient fold support"):
+                    _check_fold_support(t, y, folds)
+
+
+def test_late_unsupported_fold_does_not_start_a_fit(monkeypatch):
+    from rift_ml.choices import estimator
+
+    matches = np.repeat(np.arange(20), 4)
+    folds = grouped_folds(matches)
+    treatment = np.tile([0, 0, 1, 1], 20)
+    win = np.tile([0, 1, 0, 1], 20)
+    # Both arms have both outcomes until the last fold is held out.
+    win[(treatment == 1) & (folds != 4)] = 0
+    monkeypatch.setattr(estimator, "logistic", lambda *a, **k: pytest.fail("unnecessary fit"))
+    with pytest.raises(ValueError, match="Insufficient fold support"):
+        estimate(np.empty((len(matches), 0)), treatment, win, matches, np.arange(len(matches)))
+
+
+def test_logistic_reuses_only_accepted_loss_after_backtracking(monkeypatch):
+    from rift_ml.choices.estimator import logistic
+
+    calls = []
+    real = np.logaddexp
+
+    def track(zero, logits):
+        calls.append(logits.copy())
+        return real(zero, logits)
+
+    # A large intercept forces the first full step to overshoot badly.
+    y = np.array([0, 0, 0, 1, 1], float)
+    x = np.ones((len(y), 1))
+    initial = np.array([7.0])
+    monkeypatch.setattr(np, "logaddexp", track)
+    beta, h, residual = logistic(x, y, init=initial)
+    assert calls[1][0] < -100 and abs(calls[2][0]) < abs(calls[1][0])
+    assert all(not np.array_equal(a, b) for a, b in zip(calls, calls[1:]))
+    np.testing.assert_array_equal(initial, [7.0])
+    np.testing.assert_allclose(beta, [np.log(2 / 3)], atol=1e-9)
+    np.testing.assert_allclose(h, [[1.2]], atol=1e-9)
+    np.testing.assert_allclose(residual, y - 0.4, atol=1e-9)
+    with pytest.raises(ValueError, match="Non-finite"):
+        logistic(x, y, init=[np.nan])
+
+
 def test_offset_effect_and_placebo():
     rng = np.random.default_rng(19)
     n = 6000
@@ -111,8 +196,19 @@ def test_offset_effect_and_placebo():
     assert abs(balance["adjusted"]) < 0.05 < abs(balance["raw"])
     effects = random_item_placebo(x, t, win, matches, players, z, draws=32)
     assert_placebo_centered(effects, atol=0.006)
+    parallel = random_item_placebo(x, t, win, matches, players, z, draws=32, workers=3)
+    assert parallel.tobytes() == effects.tobytes()
     assert variance_component([0.02, 0.02], [0.01, 0.01]) == 0
     assert variance_component([-0.5, 0.5], [0.01, 0.01]) > 0
+
+
+def test_randomized_check_rejects_failed_worker_instead_of_skipping_draws(monkeypatch):
+    monkeypatch.setenv("RIFT_ML_WORKERS", "2")
+    n = 10_000
+    with pytest.raises(ValueError, match="Insufficient fold support"):
+        random_item_placebo(
+            np.ones((n, 1)), np.zeros(n), np.arange(n) % 2, np.arange(n), np.arange(n), draws=16,
+        )
 
 
 def test_truncated_paths_and_prefix():
@@ -140,6 +236,133 @@ def test_truncated_paths_and_prefix():
     prefix = compare_paths(rows, (9,), (9, 1))
     assert prefix.delta == pytest.approx(-0.15, abs=0.03)
     assert prefix.retained == (4000, 2000)
+
+
+def test_shared_forks_preserve_independent_estimates(monkeypatch):
+    from rift_ml.choices import build_paths
+
+    ref = (9, 1, 4, 7)
+    alternatives = [(9, 2, 4, 7), (9, 3, 5), (9, 2, 4, 8), (9, 2, 5), (9, 1)]
+    rng = np.random.default_rng(42)
+    rows = []
+    for arm, path in enumerate([ref, *alternatives[:-1]]):
+        for i in range(120):
+            items = path if i % 5 else path[:2]
+            rows.append(BuildPathObservation(
+                f"{arm}-{i}", str(i), items, int(rng.random() < 0.6),
+                tuple(rng.normal(size=len(items))),
+                tuple((float(rng.normal()),) for _ in items),
+            ))
+    calls = []
+    original = build_paths.probabilities
+
+    def counted(sample, slot, item, folds):
+        calls.append((len(sample), slot, item))
+        return original(sample, slot, item, folds)
+
+    monkeypatch.setattr(build_paths, "probabilities", counted)
+    expected = {p: compare_paths(rows, p, ref) for p in alternatives}
+    independent = len(calls)
+    calls.clear()
+    # A missing continuation cannot mutate the weights for the next path.
+    candidates = [alternatives[0], (9, 2, 4, 99), *alternatives[1:]]
+    actual = dict(compare_alternatives(rows, candidates, ref))
+    assert actual == expected
+    assert len(calls) < independent
+    assert calls.count((480, 1, 2)) == 1
+    assert calls.count((288, 2, 4)) == 1
+    assert all(item != 99 for _, _, item in calls)
+    # Every stopped game in the left arm is still present, alongside 96
+    # complete games. The remaining 96 games in the right arm all completed.
+    assert actual[alternatives[0]].retained == (72 + 96, 24 + 96)
+    assert dict(compare_alternatives(rows, reversed(candidates), ref)) == expected
+    # Reverse the strict prefix and compare two extensions, both of which
+    # constrain the same first purchase beyond the reference.
+    short = (9, 2)
+    extensions = [alternatives[0], alternatives[2]]
+    assert dict(compare_alternatives(rows, extensions, short)) == {
+        p: compare_paths(rows, p, short) for p in extensions
+    }
+
+
+def test_path_screen_matches_tier_boundaries_and_skips_failed_forks(monkeypatch):
+    from rift_ml.choices import build_paths
+    from rift_ml.choices.serve import _supported_fork
+
+    boundary = (0.05, 0.25, 0.15)
+    assert _supported_fork(*boundary)
+    assert tier(0.08, 0.01, 40, *boundary) == "Lean"
+    assert tier(0.0, 0.01, 40, *boundary) == "Toss-up"
+    for i, direction in enumerate((0, 0, 1)):
+        values = list(boundary)
+        values[i] = np.nextafter(values[i], direction)
+        assert not _supported_fork(*values)
+        for delta in (0, 0.08):
+            assert tier(delta, 0.01, 500, *values) == "Descriptive"
+
+    rows = [
+        BuildPathObservation(str(i), str(i), (1 if i else 2, 3), i % 2, (0, 0))
+        for i in range(100)
+    ]
+    original = build_paths.probabilities
+
+    def first_only(sample, slot, item, folds):
+        assert slot == 0
+        return original(sample, slot, item, folds)
+
+    monkeypatch.setattr(build_paths, "probabilities", first_only)
+    assert not list(compare_alternatives(
+        rows, [(2, 3), (2, 4), (5,)], (1, 3), supported=_supported_fork
+    ))
+
+
+def test_retained_bound_counts_short_games_and_unrestricted_arms():
+    from collections import Counter
+
+    from rift_ml.choices.serve import _retained_bound
+
+    rows = [(1,), (1, 2), (1, 2, 3), (1, 2, 3, 4), (1, 2, 9), (1, 3), (5,)]
+    ends = Counter(rows)
+    prefixes = Counter(p[:i] for p in rows for i in range(1, len(p) + 1))
+    for arm in [*rows, (1, 2, 3, 5), (9, 10)]:
+        for fork in range(len(arm) + 1):
+            eligible = [
+                p for p in rows if len(p) > fork and p[:len(arm)] == arm[:len(p)]
+            ]
+            assert _retained_bound(arm, fork, ends, prefixes) == len(eligible)
+
+
+def test_parallel_path_roles_match_serial_and_memory(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from rift_ml.choices.extract import DECISION_FIELDS
+    from rift_ml.choices.serve import _rank_roles, path_rank
+
+    files = {("ignored", "shop", 0): tmp_path / "never-read"}
+    expected = {}
+    for role, champion in (("TOP", 1), ("BOTTOM", 2)):
+        rows = []
+        for i in range(300):
+            item = 1 if i % 5 < 3 else 2
+            row = Decision(
+                str(i), str(i), champion, role, 5, "16.20", int(i % 7 < item * 2),
+                "legendary", (item,), 1, 100,
+            )
+            rows.append(row)
+            if i % 4:
+                rows.append(replace(row, action=(3,), slot=2, ts=200))
+        expected[role] = (1, {f"16.20/{role}/path/0": {str(champion): path_rank(rows)}})
+        for slot in (2, 1):
+            file = tmp_path / f"{role}-{slot}.parquet"
+            records = [
+                {name: getattr(row, name) for name in DECISION_FIELDS}
+                for row in rows if row.slot == slot
+            ]
+            pq.write_table(pa.Table.from_pylist(records), file, row_group_size=31)
+            files[role, "legendary", slot] = file
+    for workers in (1, 2):
+        actual = {role: (n, cells) for role, n, cells in _rank_roles(files, workers)}
+        assert actual == expected
 
 
 def test_runes_and_support():

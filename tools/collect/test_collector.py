@@ -371,6 +371,129 @@ def make_config(root: pathlib.Path, **changes) -> collector.Config:
     return collector.Config(**base)
 
 
+class CollectorPerformance(unittest.TestCase):
+    def test_dynamic_limits_are_per_host_and_honor_counts_and_caps(self):
+        clock = FakeClock()
+        headers = {"x-app-rate-limit": "500:10,30000:600", "x-app-rate-limit-count": "450:10,555:600"}
+        client = collector.RiotClient("k", lambda *_: (200, headers, b"{}"), clock, clock.sleep)
+        client.get("https://a/test")
+        self.assertEqual(client.host_limits["a"], ((450, 10.5), (27000, 602.0)))
+        self.assertEqual(client.blocked_until["a"], clock.now + 10.5)
+        client._observe("a", {"x-app-rate-limit": "1:1,broken"})
+        self.assertEqual(client.host_limits["a"][0], (450, 10.5))
+        self.assertNotIn("b", client.host_limits)
+        capped = collector.RiotClient("k", limits=((2, 1.0),))
+        capped._observe("b", headers)
+        self.assertIn((2, 1.0), capped.host_limits["b"])
+
+    def test_shared_clients_preserve_long_advertised_windows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clock = FakeClock()
+            shared = {"a": pathlib.Path(tmp) / "pace.json"}
+            first = collector.RiotClient("k", scripted([(200, {"x-app-rate-limit": "2:600"}, {})])[0],
+                                         clock, clock.sleep, shared=shared)
+            second = collector.RiotClient("k", scripted([(200, {}, {})])[0], clock, clock.sleep, shared=shared)
+            first.get("https://a/test")
+            clock.now += 600
+            second.get("https://a/test")
+            self.assertEqual(sum(clock.slept), 2)
+
+    def test_offload_uses_one_control_socket_and_a_fixed_batch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(pathlib.Path(tmp), offload_host="test", offload_path="/test")
+            archive = collector.Archive(config)
+            first = archive.matches / "first.json.gz"
+            first.write_bytes(b"fixture")
+            archive.transfer_files = [first]
+            (archive.matches / "later.json.gz").write_bytes(b"after")
+            commands = []
+
+            def record(command, **kwargs):
+                commands.append(command)
+                for arg in command:
+                    if arg.startswith("--files-from="):
+                        self.assertEqual(pathlib.Path(arg.split("=", 1)[1]).read_bytes(), b"first.json.gz\0")
+
+            with patch("collector.subprocess.run", side_effect=record):
+                self.assertTrue(collector.offload_to_host(config, archive, collector.new_state(config)))
+            control = next(arg for arg in commands[0] if arg.startswith("ControlPath="))
+            self.assertTrue(any("--remove-source-files" in command for command in commands))
+            for command in commands[1:]:
+                self.assertIn(control, command[command.index("-e") + 1])
+
+    def test_reuses_connection_and_reconnects_once(self):
+        with patch("collector.http.client.HTTPSConnection") as constructor:
+            from unittest.mock import MagicMock
+            first, second = MagicMock(), MagicMock()
+            constructor.side_effect = [first, second]
+            first.getresponse.side_effect = collector.http.client.RemoteDisconnected()
+            response = second.getresponse.return_value.__enter__.return_value
+            response.status, response.headers, response.read.return_value = 200, {"Foo": "bar"}, b"ok"
+            transport = collector.PooledTransport()
+            for _ in range(2):
+                self.assertEqual(transport("https://host/path?a=b", {}), (200, {"foo": "bar"}, b"ok"))
+            first.close.assert_called_once()
+            self.assertEqual(constructor.call_count, 2)
+            self.assertEqual(second.request.call_count, 2)
+
+    def test_incremental_migration_and_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(pathlib.Path(tmp))
+            archive = collector.Archive(config)
+            original = collector.new_state(config)
+            original.update(seeds=[{"puuid": "a", "checksAtMs": [1]}],
+                            pending=[{"matchId": k} for k in ("z", "a", "c")],
+                            historyBackfilledPuuids={"a": 22},
+                            lobbyRanks={"waiting": [["a", [{"matchId": "z"}]]], "stats": {}})
+            collector.snapshot(archive, original)
+            state = collector.load_state(archive, config)
+            self.assertEqual(state, original)
+            with collector.contextlib.closing(collector.sqlite3.connect(archive.store.path)) as db:
+                self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            state["seeds"][0]["checksAtMs"].append(2)
+            state["pending"].pop(1)
+            state["historyBackfilledPuuids"].clear()
+            state["lobbyRanks"]["waiting"][0][1].append({"matchId": "c"})
+            with patch("collector.json.dumps", wraps=json.dumps) as dumps:
+                archive.store.write(state)
+                self.assertEqual(dumps.call_count, 2)
+            self.assertEqual(collector.load_state(collector.Archive(config), config), state)
+            self.assertEqual(json.loads(archive.state_path.read_text()), original)
+
+    def test_background_offload_merges_only_worker_counters(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(pathlib.Path(tmp), offload_host="test", offload_path="/test")
+            archive = collector.Archive(config)
+            state = collector.new_state(config)
+            run = collector.Collector(config, collector.RiotClient("k"), archive, state, random.Random())
+            gate = collector.threading.Event()
+
+            def transfer(config, other, result):
+                gate.wait(5)
+                result["offloadedFilesTotal"] += 1
+                other.local_bytes = -1
+                return True
+
+            with patch("collector.offload_to_host", side_effect=transfer) as send:
+                run.since_offload = 1
+                run.schedule_offload()
+                run.since_offload += 1
+                run.schedule_offload()
+                state["matchesArchived"] = 2
+                gate.set()
+                run.finish_offload()
+                send.assert_called_once()
+            self.assertEqual((state["matchesArchived"], state["offloadedFilesTotal"], run.since_offload), (2, 1, 1))
+            self.assertGreater(archive.local_bytes, 0)
+
+    def test_deterministic_fast_compression(self):
+        with patch("collector.gzip.compress", wraps=gzip.compress) as compress:
+            collector.match_archive_bytes({}, {})
+            collector.rank_poll_archive_bytes("NA1", FORWARD, {})
+            for call in compress.call_args_list:
+                self.assertEqual(call.kwargs, {"compresslevel": 3, "mtime": 0})
+
+
 class FakeRiot:
     """Answers league, ids and match requests. Game times are relative to the league snapshot."""
 
@@ -403,6 +526,66 @@ class FakeRiot:
 
 
 class CollectorFlow(unittest.TestCase):
+    def test_initial_retro_forbidden_still_schedules_forward_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(pathlib.Path(tmp))
+            state = collector.new_state(config)
+            client = collector.RiotClient("offline", FakeRiot({}), limits=((1000, 1.0),))
+            run = collector.Collector(config, client, collector.Archive(config), state, random.Random(0))
+            with patch.object(run, "poll_seed", side_effect=collector.RiotHTTPError(403, "https://example.test/ids")):
+                with self.assertRaises(collector.RiotHTTPError):
+                    run.enroll()
+            self.assertEqual(len(state["seeds"]), 1)
+            seed = state["seeds"][0]
+            self.assertIn(seed["puuid"], run.active)
+            self.assertEqual(run.due_seed_index(seed["checksAtMs"][0]), 0)
+            with patch.object(run, "poll_seed", return_value=0):
+                run.check_seed(0)
+            self.assertFalse(run.active)
+            self.assertFalse(run.seed_due)
+
+
+    def test_schedule_preserves_ties_and_retries_after_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(pathlib.Path(tmp))
+            state = collector.new_state(config)
+            window = sampling.forward_window(0, HOUR).to_json()
+            state["seeds"] = [dict(seed(name), forward=window, forwardFound=0, checksAtMs=checks)
+                              for name, checks in [("a", [20]), ("b", [10, 20]), ("c", [10])]]
+            archive = collector.Archive(config)
+            run = collector.Collector(config, collector.RiotClient("offline"), archive, state, random.Random(0))
+            self.assertIsNone(run.due_seed_index(9))
+            with patch.object(run, "poll_seed", side_effect=RuntimeError("retry")):
+                with self.assertRaises(RuntimeError):
+                    run.check_seed(run.due_seed_index(10))
+            with patch.object(run, "poll_seed", return_value=0):
+                self.assertEqual(run.due_seed_index(10), 1)
+                run.check_seed(1)
+                self.assertEqual(run.due_seed_index(10), 2)
+                run.check_seed(2)
+            run.save(force=True)
+            restored = collector.load_state(collector.Archive(config), config)
+            run = collector.Collector(config, run.client, archive, restored, random.Random(0))
+            with patch.object(run, "poll_seed", return_value=0):
+                for name in ("a", "b"):
+                    self.assertEqual(run.due_seed_index(20), 0)
+                    self.assertEqual(restored["seeds"][0]["puuid"], name)
+                    run.check_seed(0)
+                    self.assertNotIn(name, run.active)
+            self.assertIsNone(run.due_seed_index(20))
+
+    def test_snapshot_batches_preserve_json_and_failed_write_keeps_previous_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "state.json"
+            state = {"seeds": [{"puuid": str(i)} for i in range(1025)], "pending": [], "other": {"a": "é"}}
+            collector.write_snapshot(path, state)
+            expected = json.dumps(state, separators=(",", ":")) + "\n"
+            self.assertEqual(path.read_text(), expected)
+            with self.assertRaises(TypeError):
+                collector.write_snapshot(path, {**state, "invalid": object()})
+            self.assertEqual(path.read_text(), expected)
+
+
     def test_seed_snapshot_precedes_forward_matches_and_samples_are_labelled(self):
         games = {"NA1_before": -2 * HOUR, "NA1_after": 2_000}
         riot = FakeRiot(games)

@@ -18,6 +18,7 @@ export type SupervisorState = 'STOPPED' | 'STARTING' | 'READY' | 'DRAINING' | 'F
 export type RouteClassification =
   | { action: 'health' }
   | { action: 'capabilities' }
+  | { action: 'reviewUpdate' }
   | { action: 'ready' }
   | { action: 'proxy'; route: string; rateLimited: boolean }
   | { action: 'reject'; status: number; code: string; message: string }
@@ -65,6 +66,7 @@ export interface ModelInferenceSupervisor {
     contentType?: string
     bodyBuffer?: Buffer
     clientIp?: string
+    signal?: AbortSignal
   }): Promise<ForwardInferenceResponse>
   cachedHealthPayload(): Record<string, unknown>
   capabilitiesPayload(): Record<string, unknown>
@@ -72,6 +74,8 @@ export interface ModelInferenceSupervisor {
   shutdown(): Promise<void>
   /** Boots `generation` in a throwaway child and checks ready, draft and builds at its default patch. */
   validateGeneration(generation: ModelGeneration): Promise<CandidateValidation>
+  /** Reconcile local review data when the worker is already running. Never wakes it. */
+  refreshReview(): Promise<void>
   status(): {
     mode: 'lazy' | 'external'
     state: SupervisorState

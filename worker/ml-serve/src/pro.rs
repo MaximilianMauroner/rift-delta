@@ -39,6 +39,10 @@ fn prior(key: &str) -> ApiResult<(f64, f64)> {
 impl StateSnapshot {
     pub fn load(path: &Path) -> Result<Self> {
         crate::manifest::verify(path, Some("p1_state_space"))?;
+        Self::load_verified(path)
+    }
+
+    pub(crate) fn load_verified(path: &Path) -> Result<Self> {
         let data = model_json(path)?;
         let mut states = HashMap::new();
         for (k, v) in data["states"]
@@ -660,6 +664,10 @@ fn grade(
     };
     let mut z = offset + context;
     let mut zg = offset + context;
+    // Pick effects depend only on `(side, champ, rosters)`, which stay constant across bans.
+    let mut pick_effect_cache: [HashMap<String, f64>; 2] = [HashMap::new(), HashMap::new()];
+    let mut sorted_counts: Vec<&(String, f64)> = draft.counts.iter().collect();
+    sorted_counts.sort_by(|a, b| a.0.cmp(&b.0));
     for (side, action, champ) in &actions {
         if champ.is_array() || champ.is_object() {
             return Err(invalid("TypeError: unhashable"));
@@ -671,27 +679,34 @@ fn grade(
         let mut delta = expit(zg + change) - expit(zg);
         if action == "ban" {
             let champ_s = champ.as_str().unwrap_or("");
-            let pool: Vec<&(String, f64)> = draft
-                .counts
-                .iter()
-                .filter(|(c, _)| !unavailable.contains(&format!("s{c}")))
-                .collect();
-            let total: f64 = pool.iter().map(|(_, n)| n).sum();
+            let opp_side = 1 - *side;
+            let mut total = 0.0;
+            let mut pool: Vec<(&str, f64)> = Vec::with_capacity(sorted_counts.len());
+            for &(c, n) in &sorted_counts {
+                if !unavailable.contains(&format!("s{c}")) {
+                    total += n;
+                    pool.push((c.as_str(), *n));
+                }
+            }
             let own = draft.count(champ_s);
             if own != 0.0 && total > own {
-                let mut sorted: Vec<&(String, f64)> = pool.clone();
-                sorted.sort_by(|a, b| a.0.cmp(&b.0));
                 let mut with_ban = 0.0;
-                for (c, n) in sorted.iter().filter(|(c, _)| c != champ_s) {
-                    with_ban += n * expit(
-                        zg + change + draft.effect(1 - side, "pick", &json!(c), &rosters)?,
-                    );
+                let mut without = 0.0;
+                for &(c, n) in &pool {
+                    let eff = match pick_effect_cache[opp_side].get(c) {
+                        Some(&v) => v,
+                        None => {
+                            let v = draft.effect(opp_side, "pick", &json!(c), &rosters)?;
+                            pick_effect_cache[opp_side].insert(c.to_string(), v);
+                            v
+                        }
+                    };
+                    if c != champ_s {
+                        with_ban += n * expit(zg + change + eff);
+                    }
+                    without += n * expit(zg + eff);
                 }
                 with_ban /= total - own;
-                let mut without = 0.0;
-                for (c, n) in &sorted {
-                    without += n * expit(zg + draft.effect(1 - side, "pick", &json!(c), &rosters)?);
-                }
                 without /= total;
                 delta = with_ban - without;
             }
@@ -699,7 +714,7 @@ fn grade(
         unavailable.insert(py::key(champ));
         zg += change;
         let delta_pp = 100.0 * delta * (1.0 - 2.0 * *side as f64);
-        z += draft.effect(*side, action, champ, &rosters)?;
+        z += change;
         let signed = delta_pp * (1.0 - 2.0 * *side as f64);
         grades.push(json!({
             "side": if *side == 0 { "blue" } else { "red" },

@@ -888,6 +888,9 @@ async function selectReplay(
   const checkpoints: RestoredCheckpoint[] = []
   const availableProcessedThroughUtcDates = eligibleReferences.map((candidate) => candidate.boundary.date)
   let freshEventContext: ReturnType<typeof createRatingEventContext> | undefined
+  const identityTaxonomyHash = stableDigest(sourceData.teams)
+  type CausalProof = ReturnType<NonNullable<Parameters<typeof selectSafeCheckpoint>[0]['reconcileCausalProof']>>
+  const causalProofCache = new Map<string, CausalProof>()
   const selectLoadedCheckpoint = () => selectSafeCheckpoint({
     changedUtcDate: changedDate,
     candidates: checkpoints.map(({ candidate, bundle }) => ({
@@ -896,14 +899,18 @@ async function selectReplay(
       value: bundle.ratingCheckpoint,
       expectedIdentity: {
         importerVersion: RANKING_INCREMENTAL_IMPORTER_VERSION,
-        identityTaxonomyHash: stableDigest(sourceData.teams),
+        identityTaxonomyHash,
         rawLedgerPrefixHash: candidate.rawPrefix.digest,
       },
     })),
     reconcileCausalProof: (checkpoint) => {
+      const proofKey = `${checkpoint.metadata.processedThroughUtcDate}/${checkpoint.metadata.processedThroughMatchId}`
+      const cachedProof = causalProofCache.get(proofKey)
+      if (cachedProof) return cachedProof
       const stored = checkpoints.find(({ candidate }) => candidate.boundary.date === checkpoint.metadata.processedThroughUtcDate
         && candidate.boundary.matchId === checkpoint.metadata.processedThroughMatchId)
       if (!stored) return { status: 'replay-required', replayFromUtcDate: changedDate, requiresFullReplay: true, reason: 'context-unproven' }
+      let outcome: CausalProof
       try {
         const throughDate = checkpoint.metadata.processedThroughUtcDate
         const freshContext = freshEventContext ??= createRatingEventContext(sourceData.matches)
@@ -916,30 +923,33 @@ async function selectReplay(
           availableProcessedThroughUtcDates,
         })
         if (eventReconciliation.status === 'replay-required') {
-          return {
+          outcome = {
             status: 'replay-required', replayFromUtcDate: eventReconciliation.replayFromUtcDate,
             requiresFullReplay: eventReconciliation.requiresFullReplay, reason: eventReconciliation.reason,
           }
+        } else {
+          const bundle = externalBundleFromSummaries(stored.bundle.causalSummaries, throughDate)
+          const prefixMatches = sourceData.matches.filter((match) => match.date <= throughDate)
+          const reconciliation = reconcileExternalCausalBundle({
+            bundle,
+            authoritativeMatches: prefixMatches,
+            eventWeightContext: checkpoint.state.eventWeightContext,
+            tournamentLifecycles,
+            surfaces: externalCausalSurfacesFor(sourceData, throughDate),
+            availableProcessedThroughUtcDates,
+          })
+          outcome = reconciliation.status === 'ready'
+            ? { status: 'ready' }
+            : {
+                status: 'replay-required', replayFromUtcDate: reconciliation.replayFromUtcDate,
+                requiresFullReplay: reconciliation.requiresFullReplay, reason: reconciliation.reasons.join(','),
+              }
         }
-        const bundle = externalBundleFromSummaries(stored.bundle.causalSummaries, throughDate)
-        const prefixMatches = sourceData.matches.filter((match) => match.date <= throughDate)
-        const reconciliation = reconcileExternalCausalBundle({
-          bundle,
-          authoritativeMatches: prefixMatches,
-          eventWeightContext: checkpoint.state.eventWeightContext,
-          tournamentLifecycles,
-          surfaces: externalCausalSurfacesFor(sourceData, throughDate),
-          availableProcessedThroughUtcDates,
-        })
-        return reconciliation.status === 'ready'
-          ? { status: 'ready' }
-          : {
-              status: 'replay-required', replayFromUtcDate: reconciliation.replayFromUtcDate,
-              requiresFullReplay: reconciliation.requiresFullReplay, reason: reconciliation.reasons.join(','),
-            }
       } catch {
-        return { status: 'replay-required', replayFromUtcDate: changedDate, requiresFullReplay: true, reason: 'context-unproven' }
+        outcome = { status: 'replay-required', replayFromUtcDate: changedDate, requiresFullReplay: true, reason: 'context-unproven' }
       }
+      causalProofCache.set(proofKey, outcome)
+      return outcome
     },
   })
   for (const candidate of eligibleReferences) {
@@ -978,21 +988,37 @@ function buildStateFromFullReplay(
   const terminalDates = new Set<string>()
   const lastBySeason = new Map<number, string>()
   const lastByEvent = new Map<string, string>()
+  const matchesByUtcDate = new Map<string, MatchRecord[]>()
   for (const match of context.authoritativeMatches) {
     lastBySeason.set(match.season, match.date)
     lastByEvent.set(match.event, match.date)
+    let list = matchesByUtcDate.get(match.date)
+    if (!list) {
+      list = []
+      matchesByUtcDate.set(match.date, list)
+    }
+    list.push(match)
   }
   for (const date of [...lastBySeason.values(), ...lastByEvent.values()]) terminalDates.add(date)
   const finalDate = context.authoritativeMatches.at(-1)?.date
   if (finalDate) terminalDates.add(finalDate)
+  const prefixForDate = createRawPrefixReader(ledger)
+  const identityTaxonomyHash = stableDigest(sourceData.teams)
+  const causalSurfaceCache = createPrecomputedCausalSurfaces(sourceData)
   let state: ReturnType<typeof replayRatingDates> | undefined
   const checkpoints: IncrementalStateBuild['checkpoints'] = []
-  for (const date of [...new Set(context.authoritativeMatches.map((match) => match.date))]) {
-    const dateMatches = context.authoritativeMatches.filter((match) => match.date === date)
+  for (const [date, dateMatches] of matchesByUtcDate) {
     state = replayRatingDates({ context, ...(state ? { state } : {}), replayMatches: dateMatches })
     if (terminalDates.has(date)) {
       try {
-        checkpoints.push(checkpointFromState(sourceData, ledger, state, generatedAt))
+        checkpoints.push(checkpointFromState(
+          sourceData,
+          ledger,
+          state,
+          generatedAt,
+          prefixForDate,
+          { identityTaxonomyHash, fullLifecycles: lifecycles, causalSurfaceCache },
+        ))
       } catch (error) {
         if (date === finalDate) throw error
       }
@@ -1103,15 +1129,30 @@ function resolvedSourceReceiptDigest(provided: string | undefined, ledger: Canon
   return digest
 }
 
-function checkpointFromState(sourceData: RankingSourceImport, ledger: CanonicalMatchLedger, state: ReturnType<typeof replayRatingDates>, generatedAt: string, prefixForDate?: RawPrefixForDate) {
+function checkpointFromState(
+  sourceData: RankingSourceImport,
+  ledger: CanonicalMatchLedger,
+  state: ReturnType<typeof replayRatingDates>,
+  generatedAt: string,
+  prefixForDate?: RawPrefixForDate,
+  precomputed?: {
+    identityTaxonomyHash: string
+    fullLifecycles: ReturnType<typeof tournamentLifecyclesFor>
+    causalSurfaceCache: ReturnType<typeof createPrecomputedCausalSurfaces>
+  },
+) {
   if (!state.processedThroughUtcDate || !state.previousMatch) throw new Error('Cannot encode an incomplete rating boundary')
   const date = state.processedThroughUtcDate
   const prefix = prefixForDate?.(date) ?? rawPrefix(ledger, date)
   const prefixMatches = sourceData.matches.filter((match) => match.date <= date)
-  const eventContract = buildRatingCheckpointEventContract(prefixMatches, state.eventWeightContext, tournamentLifecyclesFor(sourceData, generatedAt))
+  const eventContract = buildRatingCheckpointEventContract(
+    prefixMatches,
+    state.eventWeightContext,
+    precomputed?.fullLifecycles ?? tournamentLifecyclesFor(sourceData, generatedAt),
+  )
   const ratingCheckpoint = encodeRatingCheckpointEnvelope(state, {
     importerVersion: RANKING_INCREMENTAL_IMPORTER_VERSION,
-    identityTaxonomyHash: stableDigest(sourceData.teams),
+    identityTaxonomyHash: precomputed?.identityTaxonomyHash ?? stableDigest(sourceData.teams),
     rawLedgerPrefixHash: prefix.digest,
   }, { processedThroughUtcDate: date, processedThroughMatchId: state.previousMatch.id }, eventContract)
   return {
@@ -1122,7 +1163,7 @@ function checkpointFromState(sourceData: RankingSourceImport, ledger: CanonicalM
       processedThroughUtcDate: date,
       eventWeightContext: state.eventWeightContext,
       tournamentLifecycles: tournamentLifecyclesFor(sourceData, generatedAt, date),
-      surfaces: externalCausalSurfacesFor(sourceData, date),
+      surfaces: precomputed?.causalSurfaceCache.forDate(date) ?? externalCausalSurfacesFor(sourceData, date),
     })),
   }
 }
@@ -1190,43 +1231,60 @@ function externalBundleFromSummaries(value: unknown, throughDate: string): Exter
   }
 }
 
-function externalCausalSurfacesFor(sourceData: RankingSourceImport, throughDate: string): ExternalCausalSurfaceInput[] {
-  const matches = sourceData.matches.filter((match) => match.date <= throughDate)
-  const touchedTeams = new Set(matches.flatMap((match) => [match.teamA, match.teamB]))
-  const teams = Object.fromEntries(Object.entries(sourceData.teams).filter(([name]) => touchedTeams.has(name)))
-  const contexts = new Map<CausalSurfaceId, ReturnType<typeof buildCausalContextIdentity>>()
-  for (const surface of REQUIRED_EXTERNAL_CAUSAL_SURFACES) {
-    contexts.set(surface, buildCausalContextIdentity({
-      semanticId: `${surface}-production-v1`,
-      serializableInputs: { modelVersion: transparentGprModelMetadata.version, modelConfigHash: transparentGprModelMetadata.configHash, teams },
-    }))
-  }
-  const rows: Record<CausalSurfaceId, CausalInputRow[]> = {
-    'sourced-player': matches.map((match) => causalInputRow(`match:${canonicalMatchLedgerKey(match)}`, match.date, {
+function createPrecomputedCausalSurfaces(sourceData: RankingSourceImport) {
+  const allMatches = sourceData.matches
+  const precomputedRows: Record<CausalSurfaceId, CausalInputRow[]> = {
+    'sourced-player': allMatches.map((match) => causalInputRow(`match:${canonicalMatchLedgerKey(match)}`, match.date, {
       teamA: match.teamA, teamB: match.teamB, teamARoster: match.teamARoster, teamBRoster: match.teamBRoster,
       tier: match.tier,
     })),
-    'dss-team': matches.map((match) => causalInputRow(`series:${match.sourceProvider ?? 'unknown'}:${match.sourceMatchId ?? match.id}:${match.id}`, match.date, {
+    'dss-team': allMatches.map((match) => causalInputRow(`series:${match.sourceProvider ?? 'unknown'}:${match.sourceMatchId ?? match.id}:${match.id}`, match.date, {
       teamA: match.teamA, teamB: match.teamB, winner: match.winner, event: match.event, tier: match.tier,
       bestOf: match.bestOf, phase: match.phase, gameNumber: match.gameNumber,
     })),
-    'dss-region': matches.map((match) => causalInputRow(`match:${canonicalMatchLedgerKey(match)}`, match.date, {
+    'dss-region': allMatches.map((match) => causalInputRow(`match:${canonicalMatchLedgerKey(match)}`, match.date, {
       teamA: match.teamA, teamB: match.teamB, winner: match.winner, league: match.league, region: match.region,
       teamARegion: match.teamARegion, teamBRegion: match.teamBRegion, tier: match.tier,
     })),
-    'roster-era': matches.map((match) => causalInputRow(`match:${canonicalMatchLedgerKey(match)}`, match.date, {
+    'roster-era': allMatches.map((match) => causalInputRow(`match:${canonicalMatchLedgerKey(match)}`, match.date, {
       teamA: match.teamA, teamB: match.teamB, teamARoster: match.teamARoster, teamBRoster: match.teamBRoster,
     })),
-    'player-resume-ledger': matches.map((match) => causalInputRow(`series:${match.sourceProvider ?? 'unknown'}:${match.sourceMatchId ?? match.id}:${match.id}`, match.date, {
+    'player-resume-ledger': allMatches.map((match) => causalInputRow(`series:${match.sourceProvider ?? 'unknown'}:${match.sourceMatchId ?? match.id}:${match.id}`, match.date, {
       teamA: match.teamA, teamB: match.teamB, winner: match.winner, teamARoster: match.teamARoster, teamBRoster: match.teamBRoster,
       event: match.event, tier: match.tier, bestOf: match.bestOf,
     })),
   }
-  return REQUIRED_EXTERNAL_CAUSAL_SURFACES.map((surface) => {
-    const contextIdentity = contexts.get(surface)
-    if (!contextIdentity) throw new Error(`External causal context is incomplete for ${surface}`)
-    return { surface, inputs: rows[surface], contextIdentity }
-  })
+  return {
+    forDate(throughDate: string): ExternalCausalSurfaceInput[] {
+      const touchedTeams = new Set<string>()
+      const includedIndices: number[] = []
+      for (let i = 0; i < allMatches.length; i += 1) {
+        const match = allMatches[i]
+        if (match.date <= throughDate) {
+          includedIndices.push(i)
+          touchedTeams.add(match.teamA)
+          touchedTeams.add(match.teamB)
+        }
+      }
+      const teams = Object.fromEntries(Object.entries(sourceData.teams).filter(([name]) => touchedTeams.has(name)))
+      return REQUIRED_EXTERNAL_CAUSAL_SURFACES.map((surface) => {
+        const surfaceAll = precomputedRows[surface]
+        const rows = new Array<CausalInputRow>(includedIndices.length)
+        for (let i = 0; i < includedIndices.length; i += 1) rows[i] = surfaceAll[includedIndices[i]]
+        const contextIdentity = buildCausalContextIdentity({
+          semanticId: `${surface}-production-v1`,
+          serializableInputs: { modelVersion: transparentGprModelMetadata.version, modelConfigHash: transparentGprModelMetadata.configHash, teams },
+        })
+        if (!contextIdentity) throw new Error(`External causal context is incomplete for ${surface}`)
+        return { surface, inputs: rows, contextIdentity }
+      })
+    },
+  }
+}
+
+function externalCausalSurfacesFor(sourceData: RankingSourceImport, throughDate: string): ExternalCausalSurfaceInput[] {
+  const matches = sourceData.matches.filter((match) => match.date <= throughDate)
+  return createPrecomputedCausalSurfaces({ ...sourceData, matches }).forDate(throughDate)
 }
 
 function rawPrefix(ledger: CanonicalMatchLedger, throughDate: string) {

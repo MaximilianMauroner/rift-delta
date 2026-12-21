@@ -57,8 +57,28 @@ def _threads():
     return int(value) if value else min(8, os.cpu_count() or 1)
 
 
-def materialize_games(lake, data, out, threads=None, prior=None, binary=None):
-    """Run `rift-ml-encode` and write `games_x.f32`, `games_index.parquet`, `games_x.json`."""
+_PACKED_BIN_SUPPORTED: dict[str, bool] = {}
+
+
+def supports_packed(binary=None) -> bool:
+    binary = binary or native.binary("ml-encode")
+    if binary is None:
+        return False
+    key = str(binary)
+    cached = _PACKED_BIN_SUPPORTED.get(key)
+    if cached is not None:
+        return cached
+    try:
+        res = subprocess.run([key, "--help"], capture_output=True, text=True, check=False)
+        ok = res.returncode == 0 and "--packed" in (res.stdout + res.stderr)
+    except OSError:
+        ok = False
+    _PACKED_BIN_SUPPORTED[key] = ok
+    return ok
+
+
+def materialize_games(lake, data, out, threads=None, prior=None, binary=None, *, packed=False):
+    """Run `rift-ml-encode` and write `games_x.f32` (or `--packed` arrays), `games_index.parquet`, `games_x.json`."""
     binary = binary or native.binary("ml-encode")
     if binary is None:
         raise FileNotFoundError("rift-ml-encode is not built")
@@ -70,6 +90,8 @@ def materialize_games(lake, data, out, threads=None, prior=None, binary=None):
     if prior is not None:
         (out / "prior.json").write_text(json.dumps(prior))
         args += ["--prior", str(out / "prior.json")]
+    if packed:
+        args.append("--packed")
     result = subprocess.run(args, stderr=subprocess.PIPE, text=True, check=False)
     if result.returncode:
         lines = result.stderr.strip().splitlines() or ["RuntimeError: rift-ml-encode failed"]
@@ -80,14 +102,34 @@ def materialize_games(lake, data, out, threads=None, prior=None, binary=None):
     return out
 
 
-def load_games(directory, mmap=True, writable=False):
+def load_packed_index(directory):
+    """Load `Game` metadata shells (with `x=None`) and row spans from a `--packed` encode directory."""
+    directory = Path(directory)
+    header = json.loads((directory / "games_x.json").read_text())
+    if header.get("format") != "rift-ml-encode/games_packed" or header.get("version") != FORMAT_VERSION:
+        raise ValueError("Unsupported packed games format")
+    if header["n_fields"] != len(F.FIELDS) or header.get("fields") not in (None, list(F.FIELDS)):
+        raise ValueError("packed games fields differ from features.FIELDS")
+    index = pq.read_table(directory / "games_index.parquet")
+    matches = index.select(list(MATCH_KEYS)).to_pylist()
+    frame_idx = index["frame_idx"].to_pylist()
+    offsets = index["row_offset"].to_numpy().astype(np.int64, copy=True)
+    lengths = index["n_rows"].to_numpy().astype(np.int64, copy=True)
+    games = [F.Game(m, f, None) for m, f in zip(matches, frame_idx, strict=True)]
+    return games, lengths, offsets, header
+
+
+def load_games(directory, mmap=True, writable=False, *, read_only=False):
     """`Game` objects over a materialized directory.
 
-    With `mmap=True` and `writable=False`, each `Game.x` is a copy-on-write `np.memmap` view
+    By default, each mapped `Game.x` is a copy-on-write `np.memmap` view
     so in-place edits such as `assign_roles` never touch the file. With `writable=True`
     (used for unlinked temporary encodings), pages stay file-backed (`mode='r+'`) and
-    reclaimable under memory pressure.
+    reclaimable under memory pressure. Use `read_only=True` when roles are stored separately.
+    A read-only mapping avoids reserving a potential private copy of the full tensor.
     """
+    if read_only and (writable or not mmap):
+        raise ValueError("read_only requires a non-writable memory mapping")
     directory = Path(directory)
     header = json.loads((directory / "games_x.json").read_text())
     if header.get("format") != "rift-ml-encode/games_x" or header.get("version") != FORMAT_VERSION:
@@ -98,7 +140,8 @@ def load_games(directory, mmap=True, writable=False):
     shape = (header["n_rows"], header["players"], n_fields)
     path = directory / "games_x.f32"
     if mmap and header["n_rows"]:
-        x = np.memmap(path, dtype="<f4", mode="r+" if writable else "c", shape=shape)
+        mode = "r" if read_only else ("r+" if writable else "c")
+        x = np.memmap(path, dtype="<f4", mode=mode, shape=shape)
     else:
         x = np.fromfile(path, dtype="<f4").reshape(shape)
     index = pq.read_table(directory / "games_index.parquet")

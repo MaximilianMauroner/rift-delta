@@ -219,7 +219,9 @@ export async function fetchPublicArtifact<T extends object>(
     (reference) => fetchArchiveNode(reference, context.manifestUrl, fetcher, requestInit), archiveSelection)
   const projected = projectArchiveView(content, archiveSelection)
   assertRecord(projected, 'public archive content')
-  const hydrated = hydrateSemanticArtifact({ ...semanticArtifact, content: structuredClone(projected) }, context.manifest)
+  // Archive projections can still share nested rows with the immutable cache.
+  const safeContent = structuredClone(projected)
+  const hydrated = hydrateSemanticArtifact({ ...semanticArtifact, content: safeContent }, context.manifest)
   const parsed = withAuditedTeamCodes(parse(hydrated))
   assertArtifactModelIdentity(parsed, context.manifest, logicalPath)
   signal?.throwIfAborted()
@@ -246,10 +248,19 @@ function loadSemanticArtifact(
     const response = await fetchArtifactResponse(fetcher, objectUrl, manifestUrl, { ...requestInit, signal })
     if (!response.ok) throw new PublicArtifactRequestError(response.status)
     assertTransportEncoding(response, expected, logicalPath)
-    const artifact = parsePublicSemanticArtifact(await parseSemanticResponse(response, logicalPath))
-    const identity = await semanticArtifactIdentity(artifact)
-    if (identity.sha256 !== expected.sha256 || identity.bytes !== expected.bytes) {
-      throw new Error(`Invalid public artifact: semantic digest mismatch for ${logicalPath}`)
+    const { parsed, buffer } = await parseSemanticResponse(response, logicalPath)
+    const artifact = parsePublicSemanticArtifact(parsed)
+    let matched = false
+    if (buffer && buffer.byteLength === expected.bytes) {
+      const digest = await crypto.subtle.digest('SHA-256', buffer)
+      const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+      matched = hex === expected.sha256
+    }
+    if (!matched) {
+      const identity = await semanticArtifactIdentity(artifact)
+      if (identity.sha256 !== expected.sha256 || identity.bytes !== expected.bytes) {
+        throw new Error(`Invalid public artifact: semantic digest mismatch for ${logicalPath}`)
+      }
     }
     return artifact
   }
@@ -281,9 +292,12 @@ async function resolveGenerationEntry(context: GenerationContext, logicalPath: s
   if (!candidate) return undefined
   assertRecord(candidate, 'public artifact directory entry')
   const entry = { ...candidate, generationId: context.manifest.generationId }
-  // Reuse the complete mapping validator rather than adding a weaker directory
-  // lookup validator. Keep the browser entry cache bounded across navigation.
-  const validated = parsePublicArtifactGenerationManifest({ ...context.manifest, artifacts: { ...context.manifest.artifacts, [logicalPath]: entry } })
+  // Validate the new entry alongside the required root mapping in constant space.
+  const root = context.manifest.rootArtifact
+  const validated = parsePublicArtifactGenerationManifest({
+    ...context.manifest,
+    artifacts: { [root]: context.manifest.artifacts[root], [logicalPath]: entry },
+  })
   if (cache.size >= 128) cache.delete(cache.keys().next().value!)
   cache.set(logicalPath, validated.artifacts[logicalPath])
   return validated.artifacts[logicalPath]
@@ -349,10 +363,17 @@ function assertTransportEncoding(
 async function parseSemanticResponse(
   response: Response,
   logicalPath: string,
-) {
-  const text = await response.text()
+): Promise<{ parsed: unknown; buffer: ArrayBuffer | null }> {
+  let buffer: ArrayBuffer | null = null
+  let text: string
+  if (typeof response.arrayBuffer === 'function') {
+    buffer = await response.arrayBuffer()
+    text = new TextDecoder().decode(buffer)
+  } else {
+    text = await response.text()
+  }
   try {
-    return JSON.parse(text) as unknown
+    return { parsed: JSON.parse(text) as unknown, buffer }
   } catch (error) {
     if (response.headers.get('content-encoding')?.trim().toLowerCase() === 'gzip') {
       throw new Error(`Invalid public artifact: gzip transport was not decoded by fetch for ${logicalPath}`, { cause: error })

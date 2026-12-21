@@ -15,12 +15,18 @@ import {
 function ContextBar({ context, change, index, championId }: {
   context: Context; change: (next: Context) => void; index: PublishedChampionsIndex; championId: number
 }) {
-  const name = (id: number) => championCatalogEntry(index.champions, id).name
-  const enemies = context.laneOpponent ? [context.laneOpponent, ...context.enemyTeam] : context.enemyTeam
-  const used = [championId, ...enemies, ...context.allyTeam]
-  const ids = [...new Set([...Object.values(index.champions).map(row => row.id), ...index.tierRows.map(row => row.championId)])]
-    .sort((a, b) => name(a).localeCompare(name(b)))
-  const options = (selected?: number | null) => ids.filter(id => id === selected || !used.includes(id))
+  const name = useCallback((id: number) => championCatalogEntry(index.champions, id).name, [index.champions])
+  const enemies = useMemo(
+    () => context.laneOpponent ? [context.laneOpponent, ...context.enemyTeam] : context.enemyTeam,
+    [context.laneOpponent, context.enemyTeam],
+  )
+  const used = useMemo(() => new Set([championId, ...enemies, ...context.allyTeam]), [championId, enemies, context.allyTeam])
+  const ids = useMemo(
+    () => [...new Set([...Object.values(index.champions).map(row => row.id), ...index.tierRows.map(row => row.championId)])]
+      .sort((a, b) => name(a).localeCompare(name(b))),
+    [index.champions, index.tierRows, name],
+  )
+  const options = (selected?: number | null) => ids.filter(id => id === selected || !used.has(id))
     .map(id => <option key={id} value={id}>{name(id)}</option>)
   function team(key: 'enemyTeam' | 'allyTeam', label: string) {
     const group = context[key]
@@ -102,16 +108,23 @@ export function BuildPlanner({ selection, result, index }: {
   const [context, setContext] = useState(emptyContext)
   const [pins, setPins] = useState<Partial<Record<Slot, string>>>({})
   const setup = result?.setup
-  const personalMatches = coachMatches(activeHistory())
-  const neutral = JSON.stringify({ ...buildRequest(selection, emptyContext, {}), personalMatches })
-  const body = JSON.stringify({ ...buildRequest(selection, context, pins, result?.catalog), personalMatches })
+  const history = activeHistory()
+  const personalMatches = useMemo(() => coachMatches(history), [history])
+  const neutral = useMemo(
+    () => JSON.stringify({ ...buildRequest(selection, emptyContext, {}), personalMatches }),
+    [selection, personalMatches],
+  )
+  const body = useMemo(
+    () => JSON.stringify({ ...buildRequest(selection, context, pins, result?.catalog), personalMatches }),
+    [selection, context, pins, result?.catalog, personalMatches],
+  )
   const baseline = useResource(useCallback((signal: AbortSignal) => evaluateBuilds(neutral, signal), [neutral]), 'No baseline')
   const load = useCallback((signal: AbortSignal) => evaluateBuilds(body, signal), [body])
   const contextual = useResource(body === neutral ? undefined : load, 'No model estimates')
   const state = body === neutral ? baseline.state : contextual.state
-  const remote = state.status === 'ready' ? readRecommendations(state.data, result?.catalog) : []
-  const retained = readRecommendations(result?.compact, result?.catalog)
-  const defaults = baseline.state.status === 'ready' ? readRecommendations(baseline.state.data, result?.catalog) : []
+  const remote = useMemo(() => state.status === 'ready' ? readRecommendations(state.data, result?.catalog) : [], [state, result?.catalog])
+  const retained = useMemo(() => readRecommendations(result?.compact, result?.catalog), [result?.compact, result?.catalog])
+  const defaults = useMemo(() => baseline.state.status === 'ready' ? readRecommendations(baseline.state.data, result?.catalog) : [], [baseline.state, result?.catalog])
   const published = useMemo(() => setup && setupChoices(setup), [setup])
   const threat = localThreat(context, index, selection.role)
   const loading = state.status === 'loading' || result === undefined

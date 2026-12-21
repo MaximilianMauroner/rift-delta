@@ -8,6 +8,7 @@ from pathlib import Path
 import torch
 
 from rift_ml import entities
+from rift_ml.compute import require_colab
 from rift_ml.world_model.features import assign_roles, read_games
 from rift_ml.world_model.train import fit, score, split
 
@@ -24,6 +25,7 @@ def main():
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--batch-size", type=int, default=32)
     args = parser.parse_args()
+    require_colab()
     torch.set_num_threads(2)
     data = entities.load(args.entities)
     bundle = args.lake / "bundle.json"

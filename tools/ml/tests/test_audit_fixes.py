@@ -292,7 +292,7 @@ def copy_lake(target, edit_matches=None):
 
 @needs_lake
 @needs_c1
-def test_unknown_patch_matches_are_skipped_and_counted(tmp_path):
+def test_unknown_patch_matches_are_skipped_and_counted(tmp_path, monkeypatch):
     from rift_ml import entities
 
     data = entities.load(C1)
@@ -308,6 +308,13 @@ def test_unknown_patch_matches_are_skipped_and_counted(tmp_path):
 
     lake = copy_lake(tmp_path / "lake", edit)
     assert F.unknown_patches(lake, data) == {"16.99": 1}
+    # Native-only fits reject a missing patch. Automatic dispatch can fall
+    # back to the reader that skips and counts those matches.
+    if F.native.binary("ml-encode") is not None:
+        monkeypatch.setenv("RIFT_ML_READ_GAMES", "native")
+        with pytest.raises(UnsupportedPatch, match="16.99"):
+            F.read_games(lake, data)
+    monkeypatch.delenv("RIFT_ML_READ_GAMES", raising=False)
     full = F._read_games_legacy(LAKE, data)
     for reader in (F._read_games_legacy, games_io.read_games_columnar, F.read_games):
         games = reader(lake, data)

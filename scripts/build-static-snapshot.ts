@@ -330,20 +330,97 @@ async function atomicWriteFile(path: string, contents: string) {
   await rename(tempPath, path)
 }
 
+const JSON_FLUSH_THRESHOLD = 256 * 1024
+const INDENT_CACHE = Array.from({ length: 16 }, (_, depth) => '  '.repeat(depth))
+
+function indent(depth: number) {
+  return depth < INDENT_CACHE.length ? INDENT_CACHE[depth] : '  '.repeat(depth)
+}
+
+function isSimpleLeaf(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return true
+  if (typeof (value as { toJSON?: unknown }).toJSON === 'function') return false
+  if (Array.isArray(value)) {
+    if (value.length > 32) return false
+    for (let i = 0; i < value.length; i += 1) {
+      const item = value[i]
+      if (item !== null && typeof item === 'object') return false
+    }
+    return true
+  }
+  const keys = Object.keys(value)
+  if (keys.length > 32) return false
+  for (let i = 0; i < keys.length; i += 1) {
+    const entry = (value as Record<string, unknown>)[keys[i]]
+    if (entry !== null && typeof entry === 'object') return false
+  }
+  return true
+}
+
+function formatSimpleLeaf(value: unknown, depth: number): string {
+  const formatted = JSON.stringify(value, null, 2) ?? 'null'
+  if (depth === 0 || !formatted.includes('\n')) return formatted
+  const pad = indent(depth)
+  return formatted.replaceAll('\n', `\n${pad}`)
+}
+
 async function writeJsonFile(path: string, value: unknown) {
   const stream = createWriteStream(path, { encoding: 'utf8' })
   const hash = createHash('sha256')
   let bytes = 0
+  let buffer = ''
 
-  async function writeChunk(chunk: string) {
+  async function flush() {
+    if (!buffer.length) return
+    const chunk = buffer
+    buffer = ''
     hash.update(chunk)
     bytes += Buffer.byteLength(chunk)
     if (!stream.write(chunk)) await once(stream, 'drain')
   }
 
+  async function append(text: string) {
+    buffer += text
+    if (buffer.length >= JSON_FLUSH_THRESHOLD) await flush()
+  }
+
+  async function writeValue(current: unknown, depth: number) {
+    if (typeof current === 'object' && current !== null && typeof (current as { toJSON?: unknown }).toJSON === 'function') {
+      current = (current as { toJSON: () => unknown }).toJSON()
+    }
+    if (isSimpleLeaf(current)) {
+      await append(formatSimpleLeaf(current, depth))
+      return
+    }
+    if (Array.isArray(current)) {
+      const childPad = indent(depth + 1)
+      await append('[')
+      for (let index = 0; index < current.length; index += 1) {
+        await append(`${index === 0 ? '\n' : ',\n'}${childPad}`)
+        await writeValue(current[index] ?? null, depth + 1)
+      }
+      if (current.length > 0) await append(`\n${indent(depth)}`)
+      await append(']')
+      return
+    }
+    const entries = Object.entries(current as Record<string, unknown>).filter(([, entryValue]) => (
+      entryValue !== undefined && typeof entryValue !== 'function' && typeof entryValue !== 'symbol'
+    ))
+    const childPad = indent(depth + 1)
+    await append('{')
+    for (let index = 0; index < entries.length; index += 1) {
+      const [key, entryValue] = entries[index]
+      await append(`${index === 0 ? '\n' : ',\n'}${childPad}${JSON.stringify(key)}: `)
+      await writeValue(entryValue, depth + 1)
+    }
+    if (entries.length > 0) await append(`\n${indent(depth)}`)
+    await append('}')
+  }
+
   try {
-    await writeJsonValue(writeChunk, value, 0, false)
-    await writeChunk('\n')
+    await writeValue(value, 0)
+    await append('\n')
+    await flush()
     stream.end()
     await once(stream, 'finish')
     return { sha256: hash.digest('hex'), bytes }
@@ -351,47 +428,4 @@ async function writeJsonFile(path: string, value: unknown) {
     stream.destroy()
     throw error
   }
-}
-
-async function writeJsonValue(
-  writeChunk: (chunk: string) => Promise<void>,
-  value: unknown,
-  depth: number,
-  inArray: boolean,
-) {
-  if (typeof value === 'object' && value !== null && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
-    value = (value as { toJSON: () => unknown }).toJSON()
-  }
-
-  if (value === null || typeof value !== 'object') {
-    await writeChunk(JSON.stringify(value) ?? (inArray ? 'null' : 'null'))
-    return
-  }
-
-  if (Array.isArray(value)) {
-    await writeChunk('[')
-    for (let index = 0; index < value.length; index += 1) {
-      await writeChunk(`${index === 0 ? '\n' : ',\n'}${indent(depth + 1)}`)
-      await writeJsonValue(writeChunk, value[index] ?? null, depth + 1, true)
-    }
-    if (value.length > 0) await writeChunk(`\n${indent(depth)}`)
-    await writeChunk(']')
-    return
-  }
-
-  const entries = Object.entries(value).filter(([, entryValue]) => {
-    return entryValue !== undefined && typeof entryValue !== 'function' && typeof entryValue !== 'symbol'
-  })
-  await writeChunk('{')
-  for (let index = 0; index < entries.length; index += 1) {
-    const [key, entryValue] = entries[index]
-    await writeChunk(`${index === 0 ? '\n' : ',\n'}${indent(depth + 1)}${JSON.stringify(key)}: `)
-    await writeJsonValue(writeChunk, entryValue, depth + 1, false)
-  }
-  if (entries.length > 0) await writeChunk(`\n${indent(depth)}`)
-  await writeChunk('}')
-}
-
-function indent(depth: number) {
-  return '  '.repeat(depth)
 }

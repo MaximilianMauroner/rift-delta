@@ -1,7 +1,7 @@
 """Daily causal role prior and batched C2 inference, on synthetic data only."""
 
-from bisect import bisect_left
 import json
+from bisect import bisect_left
 
 import lightgbm as lgb
 import numpy as np
@@ -9,6 +9,7 @@ import pytest
 import torch
 from rift_ml.world_model.features import (
     FIELDS,
+    INDEX,
     ROLE_COLUMNS,
     ROLE_PRIOR_BUCKET_MS,
     ROLE_PRIOR_FORMAT,
@@ -215,6 +216,79 @@ def test_padding_is_invisible():
     b = runtime.neutral_many([short, noisy], device="cpu")
     np.testing.assert_allclose(a[0], b[0], atol=1e-6, rtol=0)
     assert a[0].shape == (4,) and a[1].shape == (20,)
+
+
+def test_packed_votes_and_prediction_chunks_keep_order(monkeypatch, tmp_path):
+    from rift_ml.world_model.train import _SC_SHARES, _PackedGames
+
+    torch.set_num_threads(1)
+    monkeypatch.setenv("RIFT_ML_MMAP_DIR", str(tmp_path))
+    runtime = synthetic_runtime(5)
+    rng = np.random.default_rng(42)
+    games = []
+    for i in range(24):
+        x = sample(rng, 1 + i % 6)
+        x[:, :, SHARES] = rng.dirichlet(np.ones(5), 10)
+        games.append(Game({
+            "creation_ms": int(T0 + (i % 3) * DAY),
+            "champions": x[0, :, 2].astype(int).tolist(),
+            "blue_win": i % 2 == 0,
+        }, list(range(len(x) - 1)), x))
+    packed = _PackedGames(games)
+    indices = rng.integers(len(games), size=1107)
+    subset = [games[i] for i in indices]
+    cached = packed.static_cont_np[indices, :, _SC_SHARES]
+    assert fit_role_prior(subset, votes=cached) == fit_role_prior(subset)
+    expected = runtime.probability_many(
+        [packed.reconstruct_game_x(i) for i in indices], device="cpu", derived=True
+    )
+    calls = []
+
+    def predict(xs, **kwargs):
+        calls.append(len(xs))
+        return runtime.probability_many(xs, **kwargs)
+
+    actual = packed.predict_many(indices, predict, device="cpu")
+    assert calls == [1024, 83]
+    assert packed.predict_many([], predict) == []
+    for a, b in zip(actual, expected, strict=True):
+        np.testing.assert_array_equal(a, b)
+
+
+@pytest.mark.parametrize("compact", [False, True])
+def test_packed_role_ties_use_original_votes_even_in_nested_slices(compact, monkeypatch):
+    from rift_ml.world_model import train
+
+    # One assignment is a tie in float32 but not float64. The other is a
+    # tie only after rounding the votes to float16 for device transfer.
+    monkeypatch.setattr(train, "_use_bf16", lambda gpu: False)
+    games = []
+    for i, delta in enumerate([2**-24, 1e-5, 1 / 7, 0.0]):
+        shares = np.tile(np.eye(5, dtype=np.float32), (2, 1))
+        shares[:2, :2] = 0.5
+        shares[0, :2] = [0.5 - delta, 0.5 + delta]
+        g = game(T0 + (i // 2) * DAY, range(1, 11), shares, length=2 + i)
+        g.x[:, :, INDEX["has_history"]] = 1
+        g.match["blue_win"] = i % 2 == 0
+        g.x.flags.writeable = False
+        games.append(g)
+    master = train._PackedGames(games, compact_fp16=compact)
+    nested = master.slice([1, 3, 0, 2]).slice([3, 2, 1, 0])
+    subset = [games[i] for i in [2, 0, 3, 1]]
+    prior = fit_role_prior(subset)
+    assert nested.role_votes.dtype == np.float32
+    assert prior == fit_role_prior(subset, votes=nested.role_votes)
+    nested.apply_roles(subset, prior)
+    for i, source in enumerate(subset):
+        eager = Game(source.match, source.frame_idx, source.x.copy())
+        assign_roles(eager, prior)
+        actual = nested.reconstruct_game_x(i)
+        np.testing.assert_array_equal(actual[:, :, ROLE_COLUMNS], eager.x[:, :, ROLE_COLUMNS])
+        off_role = eager.x[:, :, INDEX["off_role"]].astype(nested.static_cont_np.dtype)
+        np.testing.assert_array_equal(actual[:, :, INDEX["off_role"]], off_role)
+    assert nested.static_cont_np[1, 0, :5].argmax() == 0
+    assert nested.static_cont_np[3, 0, :5].argmax() == 1
+    assert not master.static_cont_np[:, :, :5].any()
 
 
 def test_batched_matches_per_match_onnx(tmp_path):

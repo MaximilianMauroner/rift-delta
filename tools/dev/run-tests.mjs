@@ -37,23 +37,56 @@ const notUnit = new Map(Object.entries({
   'tests/pregameForecast.test.ts': 'slow calibration search CLI',
 }))
 
+// Known heavy tests (e.g. tiny wrappers that spawn Python or run large Monte Carlo loops)
+// are scheduled first across distinct shards so they never stack at the tail of one shard.
+const heavyPriority = new Map([
+  ['tests/researchIntake.test.mjs', 6],
+  ['tests/swissDraw.test.ts', 5],
+  ['tests/swissStats.test.ts', 4],
+  ['tests/collector.test.mjs', 3],
+  ['tests/incrementalBenchmarkAssertions.test.ts', 2],
+  ['tests/championWindows.test.ts', 1],
+])
+
 const largestFirst = (paths) => paths
-  .map((path) => ({ path, size: statSync(path).size }))
-  .sort((a, b) => b.size - a.size)
+  .map((path) => ({ path, priority: heavyPriority.get(path) ?? 0, size: statSync(path).size }))
+  .sort((a, b) => (b.priority - a.priority) || (b.size - a.size))
   .map(({ path }) => path)
 
 const env = { ...process.env, TSX_TSCONFIG_PATH: 'tsconfig.app.json' }
+const loaderPath = new URL('./ts-loader.mjs', import.meta.url).href
 
-async function run(files, concurrency, childEnv = env) {
-  if (!files.length) return 0
-  const child = spawn(process.execPath, ['--import', 'tsx', '--test', `--test-concurrency=${concurrency}`, ...files], {
-    env: childEnv,
-    stdio: 'inherit',
-  })
+function spawnNode(args, childEnv) {
+  const child = spawn(process.execPath, args, { env: childEnv, stdio: 'inherit' })
   return new Promise((resolve, reject) => {
     child.once('error', reject)
     child.once('exit', (code) => resolve(code ?? 1))
   })
+}
+
+async function run(files, concurrency, childEnv = env, { isolate = false } = {}) {
+  if (!files.length) return 0
+  if (isolate || files.length <= 2) {
+    return spawnNode(['--import', loaderPath, '--test', `--test-concurrency=${Math.min(concurrency, files.length)}`, ...files], childEnv)
+  }
+  // File-level before/after hooks share the entire shard under isolation=none.
+  // The cold-restore fixture freezes Date, invalidating other suites' sessions.
+  const isolated = files.filter((file) => file.endsWith('refreshColdRestore.test.ts'))
+  const shared = files.filter((file) => !isolated.includes(file))
+  const shardCount = Math.max(1, Math.min(concurrency, shared.length))
+  const shards = Array.from({ length: shardCount }, () => [])
+  // Snake-order largestFirst files across shards for balanced wall time.
+  shared.forEach((file, index) => {
+    const cycle = Math.floor(index / shardCount)
+    const slot = cycle % 2 === 0 ? index % shardCount : shardCount - 1 - (index % shardCount)
+    shards[slot].push(file)
+  })
+  const codes = await Promise.all(shards.map(async (shard, index) => {
+    const own = index === 0 ? await run(isolated, 1, childEnv, { isolate: true }) : 0
+    const code = await spawnNode(['--import', loaderPath, '--test', '--test-isolation=none', ...shard], childEnv)
+    return own || code
+  }))
+  return codes.find((code) => code !== 0) ?? 0
 }
 
 async function runBrowserJourneys(browserJourneys, concurrency) {

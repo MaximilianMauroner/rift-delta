@@ -20,13 +20,26 @@ PERSONAL_RECENCY_HALF_DAYS = 30.0
 
 
 def policy_counts(games):
+    games = np.asarray(games)
     ids = np.unique(games)
-    counts = np.zeros((len(ids), 5), int)
-    replies = np.zeros((len(ids), len(ids)), int)
-    for game in np.searchsorted(ids, games):
-        np.add.at(counts, (game, np.arange(10) % 5), 1)
-        replies[np.ix_(game[:5], game[5:])] += 1
-        replies[np.ix_(game[5:], game[:5])] += 1
+    n_ids = len(ids)
+    counts = np.zeros((n_ids, 5), int)
+    idx = np.searchsorted(ids, games)
+    if len(idx):
+        roles = np.broadcast_to(np.arange(10) % 5, idx.shape)
+        np.add.at(counts, (idx.ravel(), roles.ravel()), 1)
+        # Vectorized opponent co-occurrence via sparse blue/red indicator matrices.
+        from scipy.sparse import csr_matrix
+
+        n_games = len(idx)
+        row_ids = np.repeat(np.arange(n_games), 5)
+        ones = np.ones(n_games * 5, dtype=np.int64)
+        blue = csr_matrix((ones, (row_ids, idx[:, :5].ravel())), shape=(n_games, n_ids))
+        red = csr_matrix((ones, (row_ids, idx[:, 5:].ravel())), shape=(n_games, n_ids))
+        cross = (blue.T @ red).toarray()
+        replies = cross + cross.T
+    else:
+        replies = np.zeros((n_ids, n_ids), int)
     return {"ids": ids.tolist(), "counts": counts.tolist(), "replies": replies.tolist()}
 
 
@@ -157,20 +170,30 @@ def recommend(model, request, samples=32, seed=18):
             weights[k] *= max(0.01, 2 * request["mastery"][c])
     weights /= weights.sum()
     # Sequential role draws without replacement give disjoint enemy pick events.
+    # Keep exact per-sample RNG draw order while batching model.predict calls.
     ev, rate = np.zeros((2, len(prior.ids))), np.zeros((2, len(prior.ids)))
+    ban_jobs = []
     for i, board in enumerate(boards.copy()):
         board[role] = rng.choice(candidates, p=weights)
         for slot in turns[i, 5:]:
             if board[slot]:
                 continue
             prob = prior.policy(board[None], np.array([slot]), bans)[0]
-            alternatives = np.tile(board, (len(prob), 1))
-            alternatives[:, slot] = prior.ids
-            delta = ban_ev(prob, model.predict(alternatives))
+            ban_jobs.append((board.copy(), int(slot), prob))
+            board[slot] = rng.choice(prior.ids, p=prob)
+    if ban_jobs:
+        n_ids = len(prior.ids)
+        all_alts = np.empty((len(ban_jobs) * n_ids, 10), dtype=boards.dtype)
+        for j, (board, slot, _prob) in enumerate(ban_jobs):
+            chunk = all_alts[j * n_ids : (j + 1) * n_ids]
+            chunk[:] = board
+            chunk[:, slot] = prior.ids
+        all_preds = model.predict(all_alts).reshape(len(ban_jobs), n_ids)
+        for j, (_board, slot, prob) in enumerate(ban_jobs):
+            delta = ban_ev(prob, all_preds[j])
             for group in range(1 + int(slot == role + 5)):
                 ev[group] += delta / samples
                 rate[group] += prob / samples
-            board[slot] = rng.choice(prior.ids, p=prob)
 
     def best(group):
         legal = [
@@ -243,20 +266,29 @@ def recommend(model, request, samples=32, seed=18):
     min_games = max(MIN_ROLE_GAMES, role_total // MIN_ROLE_SHARE_DENOM)
     ranking = []
     sim_counts = []
-    for k, c in enumerate(candidates):
+    active_candidates = [
+        (k, c) for k, c in enumerate(candidates) if not locked and valid[:, k].any()
+    ]
+    if active_candidates:
+        m = len(active_candidates)
+        allies_board = boards.copy()
+        allies_board[:, 5:] = 0
+        allies_board[:, role] = 0
+        allies_pred = model.predict(allies_board)
+        alone_boards = np.zeros((m, 10), dtype=boards.dtype)
+        alone_boards[:, role] = [c for _, c in active_candidates]
+        alone_preds = model.predict(alone_boards)
+        partial_all = np.repeat(boards[None, :, :], m, axis=0)
+        partial_all[:, :, role] = np.array([c for _, c in active_candidates])[:, None]
+        solo_all = partial_all.copy()
+        solo_all[:, :, 5:] = 0
+        partial_preds = model.predict(partial_all.reshape(m * samples, 10)).reshape(m, samples)
+        solo_preds = model.predict(solo_all.reshape(m * samples, 10)).reshape(m, samples)
+    for idx_c, (k, c) in enumerate(active_candidates):
         v = values[valid[:, k], k]
-        if locked or not len(v):
-            continue
-        partial = boards.copy()
-        partial[:, role] = c
-        solo = partial.copy()
-        solo[:, 5:] = 0
-        alone = np.zeros_like(solo)
-        alone[:, role] = c
-        allies = solo.copy()
-        allies[:, role] = 0
-        synergy = (model.predict(solo) - model.predict(alone) - model.predict(allies) + 0.5).mean()
-        counter = (model.predict(partial) - model.predict(solo)).mean()
+        partial = partial_all[idx_c]
+        synergy = (solo_preds[idx_c] - alone_preds[idx_c] - allies_pred + 0.5).mean()
+        counter = (partial_preds[idx_c] - solo_preds[idx_c]).mean()
         mix = model.kits[partial[:, :5], :2].sum(1).numpy()
         ranking.append(
             {

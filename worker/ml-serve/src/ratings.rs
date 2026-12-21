@@ -66,6 +66,10 @@ pub struct Ratings {
 impl Ratings {
     pub fn load(root: &Path) -> Result<Self> {
         crate::manifest::verify(root, Some("c5_ratings"))?;
+        Self::load_verified(root)
+    }
+
+    pub(crate) fn load_verified(root: &Path) -> Result<Self> {
         let models = PILLARS
             .iter()
             .map(|(_, m)| Booster::load(&root.join(format!("{m}.lgb"))))

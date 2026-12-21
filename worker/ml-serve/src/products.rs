@@ -307,13 +307,15 @@ pub fn review_products(
 ) -> ApiResult<Map<String, Value>> {
     let team = slot / 5;
     let paths = scaling_paths(game, data, slot, picks, 1500.0)?;
-    let mut inputs: Vec<(Vec<f32>, usize)> =
+    let scaling_inputs: Vec<(Vec<f32>, usize)> =
         paths.iter().map(|(_, _, a)| (a.clone(), game.t)).collect();
-    let values = value_paths(game, t, team, 1.0)?;
-    inputs.extend(values);
-    let probs = runtime.trajectories(&inputs)?;
+    let value_inputs = value_paths(game, t, team, 1.0)?;
+    // Evaluate scaling paths (full game.t) and value paths (t + 1) separately so the 18 short
+    // value paths are not right-padded to game.t through ONNX and LightGBM.
+    let scaling_probs = runtime.trajectories(&scaling_inputs)?;
+    let value_probs = runtime.terminal_scores(&value_inputs)?;
     let mut scaling: Map<String, Value> = Map::new();
-    for ((name, c, _), p) in paths.iter().zip(&probs) {
+    for ((name, c, _), p) in paths.iter().zip(&scaling_probs) {
         let curve: Vec<Value> = p[1..]
             .iter()
             .map(|&v| float(if team == 0 { v } else { 1.0 - v }))
@@ -328,9 +330,6 @@ pub fn review_products(
     }
     let mut out = Map::new();
     out.insert("scaling".into(), Value::Object(scaling));
-    out.insert(
-        "values".into(),
-        value_result(game, &probs[paths.len()..], team, 1.0),
-    );
+    out.insert("values".into(), value_result(game, &value_probs, team, 1.0));
     Ok(out)
 }

@@ -126,9 +126,9 @@ def tree_width(heads=False):
     return 10 * len(FIELDS) + len(FIELDS) - INDEX["total_gold"] + (len(OUTPUTS) if heads else 0)
 
 
-def session(path):
+def session(path, threads=1):
     options = ort.SessionOptions()
-    options.intra_op_num_threads = 1
+    options.intra_op_num_threads = max(1, int(threads))
     return ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
 
 
@@ -141,7 +141,7 @@ class Runtime:
         self.calibrator = calibrator
 
     @classmethod
-    def load(cls, directory):
+    def load(cls, directory, *, threads=1):
         root = Path(directory)
         verify_manifest(root, "c2_world")
         metadata = json.loads((root / "metadata.json").read_text())
@@ -170,11 +170,11 @@ class Runtime:
         if trees.num_feature() != width:
             raise ValueError(f"C2 trees expect {trees.num_feature()} features, layout has {width}")
         return cls(
-            session(root / "c2_world.onnx"),
+            session(root / "c2_world.onnx", threads=threads),
             trees,
             calibrator,
             metadata.get("role_prior"),
-            session(root / "branches.onnx") if (root / "branches.onnx").exists() else None,
+            session(root / "branches.onnx", threads=threads) if (root / "branches.onnx").exists() else None,
         )
 
     @torch.no_grad()

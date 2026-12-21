@@ -17,6 +17,8 @@ use rift_ml_serve::onnx::parse_ort_threads;
 use serde_json::Value;
 use tokio::sync::Semaphore;
 
+mod support;
+
 fn get(addr: std::net::SocketAddr, path: &str) -> (u16, Value) {
     let mut stream = TcpStream::connect(addr).unwrap();
     write!(
@@ -300,30 +302,29 @@ fn ready_fails_closed_while_health_reports_slots() {
     });
 }
 
-fn worktree() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 #[test]
 fn ready_succeeds_on_the_retained_root() {
-    let base = worktree().join(".agents/artifacts/rust-ml");
-    let root = std::env::var_os("RIFT_TEST_MODELS_ROOT")
+    let root = support::models("rust-ml/models-root");
+    let catalog = std::env::var_os("RIFT_KIT_CATALOG")
         .map(PathBuf::from)
-        .unwrap_or_else(|| base.join("models-root"));
-    let catalog = base.join("kit-catalog");
-    let lake = PathBuf::from("/home/codex/work/rift-delta/.agents/artifacts/models-v2/work/soloq");
+        .unwrap_or_else(|| support::artifacts().join("rust-ml/kit-catalog"));
+    let lake = std::env::var_os("RIFT_ML_LAKE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| support::artifacts().join("models-v2/work/soloq"));
+    let data = std::env::var_os("RIFT_DATA_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| support::worktree().join("data"));
     if std::env::var_os("ORT_DYLIB_PATH").is_none()
         || !root.join("c2_world/manifest.json").is_file()
         || !catalog.join("index.json").is_file()
         || !lake.join("matches.parquet").is_file()
     {
-        eprintln!("skipped: retained models, catalog, lake or ORT_DYLIB_PATH unavailable");
-        return;
+        return support::skip("retained models, catalog, lake or ORT_DYLIB_PATH unavailable");
     }
     let config = Config {
         root,
         lake,
-        ddragon: PathBuf::from("/home/codex/work/rift-delta/data/raw/ddragon"),
+        ddragon: data.join("raw/ddragon"),
         catalog,
     };
     with_server(config, |addr| {
