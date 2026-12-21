@@ -1,0 +1,284 @@
+{
+  "placeboTrials": {
+    "processes": [
+      {
+        "cpuSec": 19.44,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 537894912,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "ccc78151b05ba6eb14ed5bf67c16229646f00b341fef2f1b7985a74bfe400490",
+        "wallSec": 19.273402480001096,
+        "workers": 1
+      },
+      {
+        "cpuSec": 23.8,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 1127788544,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "b01a4912f3413681eedb5752426d9824279f0a95e6ea23e70d885162223e91e0",
+        "wallSec": 6.153941852000571,
+        "workers": 4
+      },
+      {
+        "cpuSec": 20.13,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 526716928,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "b01a4912f3413681eedb5752426d9824279f0a95e6ea23e70d885162223e91e0",
+        "wallSec": 20.061325295000643,
+        "workers": 1
+      },
+      {
+        "cpuSec": 19.41,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 526073856,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "b01a4912f3413681eedb5752426d9824279f0a95e6ea23e70d885162223e91e0",
+        "wallSec": 19.252860881999368,
+        "workers": 1
+      },
+      {
+        "cpuSec": 23.73,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 1126703104,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "b01a4912f3413681eedb5752426d9824279f0a95e6ea23e70d885162223e91e0",
+        "wallSec": 6.372058396998909,
+        "workers": 4
+      },
+      {
+        "cpuSec": 19.81,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 537681920,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "ccc78151b05ba6eb14ed5bf67c16229646f00b341fef2f1b7985a74bfe400490",
+        "wallSec": 19.665471312999216,
+        "workers": 1
+      }
+    ],
+    "threads": [
+      {
+        "cpuSec": 19.18,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 535830528,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "ccc78151b05ba6eb14ed5bf67c16229646f00b341fef2f1b7985a74bfe400490",
+        "wallSec": 19.048152794999623,
+        "workers": 1
+      },
+      {
+        "cpuSec": 46.72,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 536313856,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "e712b1f9710fe30b65c4dbc9f13f473c8ca17633edda8ae03906ac5c5f1d91fa",
+        "wallSec": 25.757082739000907,
+        "workers": 4
+      },
+      {
+        "cpuSec": 19.11,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 525623296,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "e712b1f9710fe30b65c4dbc9f13f473c8ca17633edda8ae03906ac5c5f1d91fa",
+        "wallSec": 18.9615034010003,
+        "workers": 1
+      },
+      {
+        "cpuSec": 18.68,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 526004224,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "e712b1f9710fe30b65c4dbc9f13f473c8ca17633edda8ae03906ac5c5f1d91fa",
+        "wallSec": 18.52906584199991,
+        "workers": 1
+      },
+      {
+        "cpuSec": 50.32,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 538734592,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "e712b1f9710fe30b65c4dbc9f13f473c8ca17633edda8ae03906ac5c5f1d91fa",
+        "wallSec": 28.436324823000177,
+        "workers": 4
+      },
+      {
+        "cpuSec": 19.22,
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+        "draws": 64,
+        "effectsSha256": "8b5d154ae1d90ad610b6ae1f0b0d09140c4769e8c312c83b9e0ee578b3a72321",
+        "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "peakTreeRssBytes": 536870912,
+        "purchases": 152473,
+        "sample": 17498,
+        "validationSha256": "ccc78151b05ba6eb14ed5bf67c16229646f00b341fef2f1b7985a74bfe400490",
+        "wallSec": 19.055650455999057,
+        "workers": 1
+      }
+    ]
+  }
+}

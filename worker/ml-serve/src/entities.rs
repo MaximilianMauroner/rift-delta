@@ -229,6 +229,9 @@ pub struct Entities {
     pub items_raw: Raw,
     /// `champions` embeddings `(patch, champion, d)`.
     pub champions: Raw,
+    /// Pre-normalized `champions` embeddings `(patch, champion, d)` + non-zero mask for `analogs`.
+    champions_norm: Vec<f32>,
+    champions_nonzero: Vec<bool>,
     champion_any: Vec<bool>,
     /// `legendary_lookup(data)`: flat C2 item index -> completed legendary flag.
     legendary: Vec<f32>,
@@ -284,6 +287,26 @@ impl Entities {
                 legendary[p * n_items + i] = f32::from(u8::from(items_raw.row(p, i)[tier] > 0.0));
             }
         }
+        let [cp, cn, cd] = champions.shape;
+        let mut champions_norm = vec![0f32; cp * cn * cd];
+        let mut champions_nonzero = vec![false; cp * cn];
+        for p in 0..cp {
+            for i in 0..cn {
+                let row = champions.row(p, i);
+                let norm = row.iter().map(|&v| v * v).sum::<f32>().sqrt();
+                let denom = norm.max(1e-8);
+                let base = (p * cn + i) * cd;
+                let mut nz = false;
+                for j in 0..cd {
+                    let v = row[j] / denom;
+                    champions_norm[base + j] = v;
+                    if v != 0.0 {
+                        nz = true;
+                    }
+                }
+                champions_nonzero[p * cn + i] = nz;
+            }
+        }
         Ok(Entities {
             patches,
             champions_ids,
@@ -291,6 +314,8 @@ impl Entities {
             champions_raw,
             items_raw,
             champions,
+            champions_norm,
+            champions_nonzero,
             champion_any,
             legendary,
         })
@@ -333,22 +358,14 @@ impl Entities {
             .ok_or_else(|| invalid("ValueError: champion not in list"))?;
         let n = self.champions.shape[1];
         let d = self.champions.shape[2];
-        // x / max(norm, 1e-8) in float32, then x @ x[c].
-        let mut x = vec![0f32; n * d];
-        for i in 0..n {
-            let row = self.champions.row(p, i);
-            let norm = row.iter().map(|&v| v * v).sum::<f32>().sqrt();
-            let denom = norm.max(1e-8);
-            for j in 0..d {
-                x[i * d + j] = row[j] / denom;
-            }
-        }
-        let target: Vec<f32> = x[c * d..(c + 1) * d].to_vec();
+        let x = &self.champions_norm[p * n * d..(p + 1) * n * d];
+        let nonzero = &self.champions_nonzero[p * n..(p + 1) * n];
+        let target = &x[c * d..(c + 1) * d];
         let scores: Vec<f32> = (0..n)
             .map(|i| {
                 x[i * d..(i + 1) * d]
                     .iter()
-                    .zip(&target)
+                    .zip(target)
                     .map(|(a, b)| a * b)
                     .sum()
             })
@@ -362,9 +379,7 @@ impl Entities {
         });
         Ok(order
             .into_iter()
-            .filter(|&i| {
-                self.champions_ids[i] != champion && x[i * d..(i + 1) * d].iter().any(|&v| v != 0.0)
-            })
+            .filter(|&i| self.champions_ids[i] != champion && nonzero[i])
             .take(k)
             .map(|i| (self.champions_ids[i], f64::from(scores[i])))
             .collect())

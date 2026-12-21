@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { PersonalHistory } from '../src/domains/champions/personal'
 import { ROLES } from '../src/domains/champions/types'
 import { championById, champions, flexFor } from '../src/domains/coach/catalog'
-import { coachClient, toServerDraftRequest, toServerReviewRequest } from '../src/domains/coach/client'
+import { coachClient, ReviewNotFound, toServerDraftRequest, toServerReviewRequest } from '../src/domains/coach/client'
 import { emptyBoard, pickTurn, previewDraft } from '../src/domains/coach/draftPreview'
 import { previewReview, samples } from '../src/domains/coach/reviewPreview'
 import {
@@ -165,6 +165,28 @@ test('ten independent ratings, explicit coverage, three swings and unique shared
   }
 })
 
+test('a victim also listed as an assist keeps both C5 shares in one death without accepting other duplicates', async () => {
+  const review = previewReview(sample)
+  review.scope = 'C5 · C2 replay'
+  review.ledger = { individual: -0.025, shared: 0, unexplained: 0 }
+  const player = review.players[1]
+  player.playerId = '2'
+  const share = { eventId: '998-2', evidence: 'Death', deltaPp: -1.25 }
+  player.impact.events = [share, { ...share }]
+  const client = coachClient(async () => Response.json(review))
+  const { data } = await client.review(sample)
+  assert.deepEqual(data.players[1].impact.events, [{ ...share, deltaPp: -2.5 }])
+  assert.deepEqual(data.ledger, review.ledger)
+  assert.equal(data.players[1].impact.score, player.impact.score)
+  for (const bad of [
+    [share, share, share], [share, { ...share, deltaPp: -2 }],
+    [share, { ...share, evidence: 'Kill' }], [share, share].map(row => ({ ...row, eventId: '998-3' })),
+  ]) {
+    player.impact.events = bad
+    await assert.rejects(client.review(sample), /incomplete data/)
+  }
+})
+
 test('invalid scores, out-of-order time, missing peers and impossible conversions are rejected', () => {
   const review = previewReview(sample)
   for (const patch of [{ timelineCurve: [] }, { championOnlyProb: 1.1 }, { timelineCurve: review.timelineCurve.toReversed() },
@@ -270,4 +292,61 @@ test('primaryRoleOf and rolePool isolate Solo games by role with recency stats',
     if (original) Object.defineProperty(globalThis, 'localStorage', original)
     else Reflect.deleteProperty(globalThis, 'localStorage')
   }
+})
+
+test('a long-lived client refreshes dynamic capabilities and tags reviews with the serving snapshot', async () => {
+  let served = 'a'.repeat(64)
+  let current: string | null = null
+  let lookups = 0
+  const client = coachClient(async (path, init) => {
+    if (path.endsWith('capabilities')) {
+      lookups++
+      assert.equal(init.cache, 'no-store')
+      return Response.json({ defaultPatch: '16.24', reviewEnabled: true, reviewGeneration: current })
+    }
+    return Response.json(previewReview(sample), { headers: { 'x-rift-review-generation': served } })
+  })
+  assert.equal((await client.capabilities()).reviewGeneration, null)
+  current = served
+  const together = await Promise.all([client.capabilities(), client.capabilities()])
+  assert.ok(together.every(value => value.reviewGeneration === current))
+  assert.equal(lookups, 2)
+  current = 'b'.repeat(64)
+  assert.equal((await client.capabilities()).reviewGeneration, current)
+  assert.equal((await client.review(sample)).reviewGeneration, served)
+  served = current
+  assert.equal((await client.review(sample)).reviewGeneration, current)
+})
+
+test('only a verified snapshot miss can wait for an incoming match and sample previews still work', async () => {
+  const generation = 'c'.repeat(64)
+  const missing = (id: string, code: string) => coachClient(async () => Response.json({ code }, {
+    status: 404, headers: { 'x-rift-review-generation': id },
+  }))
+  const request = { lookup: 'NA1_123' }
+  const client = missing(generation, 'match_not_found')
+  await assert.rejects(client.review(request), error =>
+    error instanceof ReviewNotFound && error.reviewGeneration === generation)
+  assert.equal((await client.review(sample)).source, 'Local preview')
+  for (const other of [missing('invalid', 'match_not_found'), missing(generation, 'route_missing')]) {
+    await assert.rejects(other.review(request), error => error instanceof Error && !(error instanceof ReviewNotFound))
+  }
+})
+
+test('only a new live review generation or an idle refresh hint triggers a reload', async () => {
+  const current = 'a'.repeat(64)
+  const next = 'b'.repeat(64)
+  const changes = [null, 'bad', current, next]
+  const client = coachClient(async (path, init) => {
+    assert.equal(path, '/api/coach/review/updates?after=' + current)
+    assert.equal(init.method, 'GET')
+    assert.equal(init.cache, 'no-store')
+    return Response.json(changes.length ? { reviewGeneration: changes.shift() } : { reviewGeneration: null, refreshPending: true })
+  })
+  const controller = new AbortController()
+  for (const expected of [null, null, null, { generation: next }, { generation: null }]) {
+    assert.deepEqual(await client.waitForReviewUpdate(current, controller.signal), expected)
+  }
+  controller.abort()
+  await assert.rejects(client.waitForReviewUpdate(current, controller.signal), { name: 'AbortError' })
 })

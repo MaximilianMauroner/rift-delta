@@ -9,22 +9,25 @@ import { normalize, resolve, sep } from 'node:path'
 import { createPoolLookupHandler, POOL_LOOKUP_PATH } from './pool/http.ts'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { createGunzip, createGzip } from 'node:zlib'
+import { createGunzip, createGzip, gzip as gzipCallback } from 'node:zlib'
+import { promisify } from 'node:util'
 import {
   bucketConfigFromEnv,
   contentTypeForPath,
   createBucketClient,
+  createServingObjectCache,
   getBucketObject,
   headBucketObject,
   preparePresignedBucketDelivery,
   readBucketJson,
   readActiveContentAddressedGeneration,
 } from './railway-bucket.mjs'
+const gzipAsync = promisify(gzipCallback)
 import { canonicalJsonFor, canonicalPublicLogicalPath } from './public-artifact-storage.mjs'
 import {
   injectHomepagePrerender,
   loadHomepagePrerenderSnapshot,
-  loadHomepagePrerenderSnapshotFromDataDir,
+  publicPathForDataUrl,
   renderHomepagePrerenderSnapshot,
   renderSitemapFromManifest,
 } from './seo-prerender.ts'
@@ -59,7 +62,7 @@ const tournamentFeedService = createTournamentFeedService({
 })
 const bucketConfig = bucketConfigFromEnv()
 const bucketClient = createBucketClient(bucketConfig)
-const bucketStorage = { config: bucketConfig, client: bucketClient }
+const bucketStorage = { config: bucketConfig, client: bucketClient, servingCache: createServingObjectCache() }
 const modelSupervisor = createModelInferenceSupervisor({
   env: process.env,
   externalOrigin: inferenceOrigin,
@@ -82,6 +85,9 @@ const handlePoolLookup = createPoolLookupHandler({
   cacheDir: process.env.POOL_CACHE_DIR ? resolve(process.env.POOL_CACHE_DIR) : resolve(tmpdir(), 'rift-delta-pool-cache'),
 })
 let crawlerSnapshotCache
+let localCrawlerSnapshotCache
+let indexHtmlCache
+const appShellCache = new Map()
 
 const server = createServer(async (request, response) => {
   try {
@@ -261,6 +267,8 @@ async function proxyInference(request, response, url) {
       chunks.push(chunk)
     }
   }
+  const subscription = preflight.action === 'reviewUpdate' ? new AbortController() : null
+  if (subscription) response.once('close', () => subscription.abort())
   const result = await modelSupervisor.forwardRequest({
     pathname: url.pathname,
     search: url.search,
@@ -268,7 +276,9 @@ async function proxyInference(request, response, url) {
     contentType: request.headers['content-type'] ?? 'application/json',
     bodyBuffer: request.method === 'POST' ? Buffer.concat(chunks) : undefined,
     clientIp: requestClientIp(request, { trustedHops: proxyHops }),
+    signal: subscription?.signal,
   })
+  if (response.destroyed) return
   const headers = {
     'content-type': result.contentType ?? 'application/json; charset=utf-8',
     'cache-control': 'private, no-store',
@@ -351,6 +361,35 @@ async function serveAppFile(response, pathname, headOnly, requestHeaders) {
   await sendNotFound(response, { headOnly, requestHeaders })
 }
 
+async function readIndexHtmlCached(indexPath) {
+  const info = await stat(indexPath)
+  const key = `${info.mtimeMs}:${info.size}`
+  if (indexHtmlCache?.key === key) return indexHtmlCache
+  const html = await readFile(indexPath, 'utf8')
+  indexHtmlCache = { key, html }
+  return indexHtmlCache
+}
+
+async function sendBufferedHtml(response, entry, { headOnly, requestHeaders }) {
+  const cacheControl = response.getHeader('cache-control') ?? htmlCacheControl
+  const gzip = shouldGzip(requestHeaders, 'text/html; charset=utf-8', entry.body.length, headOnly)
+  response.statusCode = 200
+  response.setHeader('Content-Type', 'text/html; charset=utf-8')
+  response.setHeader('Cache-Control', cacheControl)
+  response.setHeader('Vary', 'Accept-Encoding')
+  if (gzip) {
+    if (!entry.gzipped) entry.gzipped = await gzipAsync(entry.body)
+    response.setHeader('Content-Encoding', 'gzip')
+    response.setHeader('Content-Length', String(entry.gzipped.length))
+    if (headOnly) { response.end(); return }
+    response.end(entry.gzipped)
+    return
+  }
+  response.setHeader('Content-Length', String(entry.body.length))
+  if (headOnly) { response.end(); return }
+  response.end(entry.body)
+}
+
 async function serveAppShell(response, pathname, headOnly, requestHeaders) {
   const indexPath = resolveSafePath(distDir, 'index.html')
   if (!indexPath) {
@@ -358,36 +397,49 @@ async function serveAppShell(response, pathname, headOnly, requestHeaders) {
     return
   }
 
-  let html
+  let base
   try {
-    html = await readFile(indexPath, 'utf8')
+    base = await readIndexHtmlCached(indexPath)
   } catch {
     sendJson(response, 404, { ok: false, error: 'Not found' })
     return
   }
 
   const rankingRoute = pathname === '/' || ['rankings', 'regions', 'matches'].includes(modeForPath(pathname))
+  let cacheKey
+  let html
   if (rankingRoute) {
     try {
-      const prerendered = renderHomepagePrerenderSnapshot(await loadCrawlerSnapshot())
-      html = injectHomepagePrerender(html, prerendered)
+      const { snapshot, key: snapshotKey } = await loadCrawlerSnapshotWithKey()
+      if (snapshotKey) cacheKey = `ranking:${base.key}:${snapshotKey}`
+      const cached = appShellCache.get(cacheKey)
+      if (cached) {
+        await sendBufferedHtml(response, cached, { headOnly, requestHeaders })
+        return
+      }
+      const prerendered = renderHomepagePrerenderSnapshot(snapshot)
+      html = injectHomepagePrerender(base.html, prerendered)
     } catch (error) {
+      cacheKey = undefined
       console.warn(`Live homepage prerender fallback used: ${error instanceof Error ? error.message : String(error)}`)
+      html = base.html
     }
   } else {
-    html = injectHomepagePrerender(html, '')
+    cacheKey = `plain:${base.key}`
+    const cached = appShellCache.get(cacheKey)
+    if (cached) {
+      await sendBufferedHtml(response, cached, { headOnly, requestHeaders })
+      return
+    }
+    html = injectHomepagePrerender(base.html, '')
   }
 
-  await sendHtml(response, html, { headOnly, requestHeaders })
-}
-
-async function sendHtml(response, html, { headOnly, requestHeaders }) {
-  await sendText(response, html, {
-    cacheControl: response.getHeader('cache-control') ?? htmlCacheControl,
-    contentType: 'text/html; charset=utf-8',
-    headOnly,
-    requestHeaders,
-  })
+  const entry = { body: Buffer.from(html), gzipped: undefined }
+  if (cacheKey) {
+    if (appShellCache.size >= 8) appShellCache.clear()
+    appShellCache.set(cacheKey, entry)
+  }
+  await sendBufferedHtml(response, entry, { headOnly, requestHeaders })
 }
 
 async function serveLiveSitemap(response, headOnly, requestHeaders) {
@@ -416,6 +468,10 @@ async function serveLiveSitemap(response, headOnly, requestHeaders) {
 }
 
 async function loadCrawlerSnapshot() {
+  return (await loadCrawlerSnapshotWithKey()).snapshot
+}
+
+async function loadCrawlerSnapshotWithKey() {
   if (bucketConfig.enabled) {
     try {
       const activeAuthority = await readBucketJson('active-generation.json', bucketStorage)
@@ -424,7 +480,7 @@ async function loadCrawlerSnapshot() {
       const cacheKey = activeAuthority.found && activeAuthority.etag && typeof activeAuthority.value?.manifestDigest === 'string'
         ? canonicalJsonFor({ etag: activeAuthority.etag, authority: activeAuthority.value })
         : undefined
-      if (cacheKey && crawlerSnapshotCache?.key === cacheKey) return crawlerSnapshotCache.snapshot
+      if (cacheKey && crawlerSnapshotCache?.key === cacheKey) return crawlerSnapshotCache
       const authority = await readActiveContentAddressedGeneration({
         ...bucketStorage, verifyArtifacts: false, resolveDirectory: true, verifyPublicationClosure: false,
         activeAuthority,
@@ -459,14 +515,35 @@ async function loadCrawlerSnapshot() {
         })
       }
       if (!snapshot.manifest || !snapshot.shard || !snapshot.snapshotKey) throw new Error('Crawler bucket snapshot is incomplete')
-      if (cacheKey) crawlerSnapshotCache = { key: cacheKey, snapshot }
-      return snapshot
+      const entry = { key: cacheKey, snapshot }
+      if (cacheKey) crawlerSnapshotCache = entry
+      return entry
     } catch (error) {
       crawlerSnapshotCache = undefined
       console.warn(`Crawler bucket fallback used: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
-  return loadHomepagePrerenderSnapshotFromDataDir(publicDataDir)
+  // The local current-season shard may change independently of its manifest.
+  const signature = async (path) => {
+    const info = await stat(path, { bigint: true })
+    return `${info.ino}:${info.mtimeNs}:${info.size}`
+  }
+  const cached = localCrawlerSnapshotCache
+  if (cached) {
+    const current = await Promise.all(cached.paths.map(signature)).catch(() => [])
+    if (current.length && current.every((value, i) => value === cached.signatures[i])) return cached
+  }
+  const paths = []
+  const signatures = []
+  const snapshot = await loadHomepagePrerenderSnapshot(async (url) => {
+    const path = publicPathForDataUrl(publicDataDir, url)
+    paths.push(path)
+    signatures.push(await signature(path))
+    return JSON.parse(await readFile(path, 'utf8'))
+  })
+  const key = `local:${JSON.stringify([paths, signatures])}`
+  localCrawlerSnapshotCache = { key, snapshot, paths, signatures }
+  return localCrawlerSnapshotCache
 }
 
 async function serveLiveTournamentFeed(response, relativePath, options) {
@@ -584,6 +661,18 @@ async function tryServeBucketFile(response, relativePath, {
     const object = bucketHead ?? await headBucketObject(relativePath, bucketStorage)
     if (!object.found) return false
     sendBucketHead(response, relativePath, object, { cacheControl, requestHeaders })
+    return true
+  }
+  if (bucketHead?.found && isContentAddressedObjectPath(relativePath)
+    && isFreshRequest(requestHeaders, bucketHead.etag, bucketHead.lastModified)) {
+    const contentType = bucketHead.contentType ?? contentTypeForPath(relativePath)
+    sendNotModified(response, {
+      cacheControl,
+      contentType,
+      etag: bucketHead.etag,
+      lastModified: bucketHead.lastModified,
+      varyAcceptEncoding: isCompressibleContentType(contentType),
+    })
     return true
   }
   const object = await getBucketObject(relativePath, { ...bucketStorage, generationId: requestedGeneration })

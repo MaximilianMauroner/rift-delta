@@ -4,7 +4,7 @@ from bisect import bisect_left
 from collections import defaultdict, deque
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, fields, replace
-from itertools import groupby, pairwise
+from itertools import groupby, pairwise, repeat
 from math import log
 import os
 from pathlib import Path
@@ -644,7 +644,9 @@ def _kits(lake, ddragon, oof_c2):
     return Kits(kits, changes=patch_changes(ddragon, kits))
 
 
-DECISION_FIELDS = [f.name for f in fields(Decision) if f.name != "history"]
+_FIELD_ORDER = [f.name for f in fields(Decision)]
+_HISTORY_INDEX = _FIELD_ORDER.index("history")
+DECISION_FIELDS = [name for name in _FIELD_ORDER if name != "history"]
 _TUPLE_FIELDS = {"action", "inventory", "enemy", "ally"}
 
 
@@ -663,28 +665,46 @@ def _pylist(column):
     return column.to_numpy(zero_copy_only=False).tolist()
 
 
-def _columns(table):
-    return [_pylist(table.column(name)) for name in DECISION_FIELDS]
+def _decisions(table, histories=None):
+    columns = [_pylist(table.column(name)) for name in DECISION_FIELDS]
+    # history precedes ahead_gold, ahead_role and weight in the dataclass.
+    columns.insert(_HISTORY_INDEX, repeat(()) if histories is None else histories)
+    return map(Decision, *columns)
 
 
-def load_decisions(path):
-    """Rebuild the Decision list from c3_decisions.parquet (rift-ml-choices output)."""
+def load_decisions(path, filters=None, *, include_history=True):
+    """Rebuild the Decision list from c3_decisions.parquet (rift-ml-choices output).
+
+    When `filters` is a sequence of `(column, "==", value)` or `(column, "=", value)` predicates,
+    each batch is filtered incrementally to avoid decompressing the entire file into Arrow RAM.
+    Set `include_history=False` to skip reading and decoding the nested 29-field `history` column
+    when callers only need top-level decision rows.
+    """
     rows = []
-    for batch in pq.ParquetFile(path).iter_batches(batch_size=65536):
-        history = batch.column("history")
-        flat = pa.Table.from_struct_array(history.flatten())
-        parts = list(map(_decision, *_columns(flat))) if flat.num_rows else []
-        lengths = pc.list_value_length(history).to_numpy(zero_copy_only=False)
-        ends = np.cumsum(lengths).tolist()
-        starts = [0, *ends[:-1]]
-        histories = [tuple(parts[a:b]) for a, b in zip(starts, ends)]
-        top = map(_decision, *_columns(pa.Table.from_batches([batch])))
-        rows.extend(replace(d, history=h) for d, h in zip(top, histories))
+    pf = pq.ParquetFile(path)
+    cols = [*DECISION_FIELDS, "history"] if include_history else list(DECISION_FIELDS)
+    for batch in pf.iter_batches(batch_size=32768, columns=cols):
+        if filters:
+            mask = None
+            for col, op, val in filters:
+                if op not in ("=", "=="):
+                    raise ValueError(f"Unsupported filter operator {op!r}")
+                cond = pc.equal(batch.column(col), val)
+                mask = cond if mask is None else pc.and_(mask, cond)
+            batch = batch.filter(mask)
+            if not batch.num_rows:
+                continue
+        histories = None
+        if include_history:
+            history = batch.column("history")
+            flat = pa.Table.from_struct_array(history.flatten())
+            parts = list(_decisions(flat)) if flat.num_rows else []
+            lengths = pc.list_value_length(history).to_numpy(zero_copy_only=False)
+            ends = np.cumsum(lengths).tolist()
+            starts = [0, *ends[:-1]]
+            histories = [tuple(parts[a:b]) for a, b in zip(starts, ends)]
+        rows.extend(_decisions(batch, histories))
     return rows
-
-
-def _decision(*values):
-    return Decision(**dict(zip(DECISION_FIELDS, values)))
 
 
 def export_catalog(ddragon, kits, out):
@@ -712,7 +732,9 @@ def export_catalog(ddragon, kits, out):
     return out
 
 
-def extract_native(lake, ddragon, oof_c2=None, *, out, catalog=None, threads=None, kits=None):
+def extract_native(
+    lake, ddragon, oof_c2=None, *, out, catalog=None, threads=None, kits=None, shards_dir=None
+):
     """Run rift-ml-choices and write c3_decisions.parquet to ``out``."""
     exe = native.binary("ml-choices")
     if exe is None:
@@ -721,6 +743,8 @@ def extract_native(lake, ddragon, oof_c2=None, *, out, catalog=None, threads=Non
         if catalog is None:
             catalog = export_catalog(ddragon, kits or _kits(Path(lake), ddragon, oof_c2), tmp)
         args = [exe, "--lake", lake, "--catalog", catalog, "--out", out]
+        if shards_dir is not None:
+            args += ["--shards-dir", shards_dir]
         if oof_c2:
             args += ["--oof", oof_c2]
         if threads:

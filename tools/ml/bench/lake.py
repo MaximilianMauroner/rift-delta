@@ -3,7 +3,7 @@
 Both builders run on the same `--limit N` retained slice. `--full-rust` also times
 the Rust binary alone on the full corpus; its output is deleted afterwards.
 
-Run: PYTHONPATH=tools/ml python tools/ml/bench/lake.py [--limit 2000] [--workers 3] [--verify]
+On private Colab, run PYTHONPATH=tools/ml python tools/ml/bench/lake.py [--limit 2000] [--workers 3] [--verify]
 """
 
 import argparse
@@ -117,6 +117,9 @@ def main():
     args = parser.parse_args()
 
     sys.path.insert(0, str(WORKTREE / "tools/ml"))
+    from rift_ml.compute import require_colab
+
+    require_colab()
     from rift_ml import native
 
     exe = native.binary("ml-lake")

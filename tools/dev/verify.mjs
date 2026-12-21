@@ -65,7 +65,16 @@ async function fingerprint() {
       'node_modules/.modules.yaml',
       'node_modules/.pnpm/lock.yaml',
     ])].filter(Boolean).sort()
-    for (const path of paths) hash.update(JSON.stringify([path, await contentHash(path)]))
+    const digests = new Array(paths.length)
+    let cursor = 0
+    const workers = Array.from({ length: Math.min(32, paths.length) }, async () => {
+      while (cursor < paths.length) {
+        const index = cursor++
+        digests[index] = await contentHash(paths[index])
+      }
+    })
+    await Promise.all(workers)
+    for (let i = 0; i < paths.length; i++) hash.update(JSON.stringify([paths[i], digests[i]]))
     return hash.digest('hex')
   } catch {
     return null

@@ -11,7 +11,10 @@ import { compareCodeUnits } from '../../../src/shared/codeUnitOrder.mjs'
 import { championPicks, PICK_ROLES } from './championPicks.ts'
 import { providerDate, providerDatetimeUtc } from './providerTime.ts'
 
-type CsvRecord = Record<string, string>
+type CsvRecord = {
+  values: string[]
+  headers: Map<string, number>
+}
 
 export type OracleDraftSlots = [string | null, string | null, string | null, string | null, string | null]
 
@@ -761,58 +764,104 @@ function aggregateTeamRows(rows: CsvRecord[]) {
   })
 }
 
-function parseCsv(input: string): CsvRecord[] {
-  const rows: string[][] = []
-  let row: string[] = []
+function parseCsvLineSlow(input: string, start: number): { cells: string[]; next: number } {
+  const cells: string[] = []
   let field = ''
   let inQuotes = false
-
-  for (let index = 0; index < input.length; index += 1) {
+  let index = start
+  const len = input.length
+  while (index < len) {
     const char = input[index]
-    const next = input[index + 1]
-
-    if (char === '"' && inQuotes && next === '"') {
-      field += '"'
+    if (inQuotes) {
+      if (char === '"') {
+        if (input[index + 1] === '"') {
+          field += '"'
+          index += 2
+          continue
+        }
+        inQuotes = false
+        index += 1
+        continue
+      }
+      const nextQuote = input.indexOf('"', index)
+      if (nextQuote === -1) {
+        field += input.slice(index)
+        break
+      }
+      field += input.slice(index, nextQuote)
+      index = nextQuote
+      continue
+    }
+    if (char === '"') {
+      inQuotes = true
       index += 1
       continue
     }
-
-    if (char === '"') {
-      inQuotes = !inQuotes
-      continue
-    }
-
-    if (char === ',' && !inQuotes) {
-      row.push(field)
+    if (char === ',') {
+      cells.push(field.trim())
       field = ''
+      index += 1
       continue
     }
-
-    if ((char === '\n' || char === '\r') && !inQuotes) {
-      if (char === '\r' && next === '\n') index += 1
-      row.push(field)
-      field = ''
-      if (row.some((cell) => cell.length > 0)) rows.push(row)
-      row = []
-      continue
+    if (char === '\n' || char === '\r') {
+      if (char === '\r' && input[index + 1] === '\n') index += 2
+      else index += 1
+      cells.push(field.trim())
+      return { cells, next: index }
     }
-
     field += char
+    index += 1
+  }
+  cells.push(field.trim())
+  return { cells, next: len }
+}
+
+function parseCsv(input: string): CsvRecord[] {
+  const len = input.length
+  if (len === 0) return []
+  const rows: string[][] = []
+  let pos = 0
+  while (pos < len) {
+    let lineEnd = input.indexOf('\n', pos)
+    if (lineEnd === -1) lineEnd = len
+    const nextPos = lineEnd < len ? lineEnd + 1 : len
+    const effectiveEnd = lineEnd > pos && input.charCodeAt(lineEnd - 1) === 13 ? lineEnd - 1 : lineEnd
+    const line = input.slice(pos, effectiveEnd)
+    if (line.includes('"') || line.includes('\r')) {
+      const slow = parseCsvLineSlow(input, pos)
+      pos = slow.next
+      if (slow.cells.some((cell) => cell.length > 0)) rows.push(slow.cells)
+      continue
+    }
+    if (effectiveEnd > pos) {
+      const cells = line.split(',')
+      let hasNonEmpty = false
+      for (let i = 0; i < cells.length; i += 1) {
+        const trimmed = cells[i].trim()
+        cells[i] = trimmed
+        if (trimmed.length > 0) hasNonEmpty = true
+      }
+      if (hasNonEmpty) rows.push(cells)
+    }
+    pos = nextPos
   }
 
-  row.push(field)
-  if (row.some((cell) => cell.length > 0)) rows.push(row)
+  const [headerCells = []] = rows
+  const headers = new Map<string, number>()
+  for (let i = 0; i < headerCells.length; i += 1) {
+    headers.set(headerCells[i].toLowerCase(), i)
+  }
 
-  const [headers = [], ...body] = rows
-  const normalizedHeaders = headers.map((header) => header.trim().toLowerCase())
-
-  return body.map((cells) =>
-    Object.fromEntries(normalizedHeaders.map((header, index) => [header, cells[index]?.trim() ?? ''])),
-  )
+  const out = new Array<CsvRecord>(Math.max(0, rows.length - 1))
+  for (let i = 1; i < rows.length; i += 1) {
+    out[i - 1] = { values: rows[i], headers }
+  }
+  return out
 }
 
 function value(row: CsvRecord, key: string) {
-  return row[key] ?? ''
+  const index = row.headers.get(key)
+  return index === undefined ? '' : (row.values[index] ?? '')
 }
 
 function numberValue(row: CsvRecord, key: string) {

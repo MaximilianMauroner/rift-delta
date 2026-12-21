@@ -100,9 +100,21 @@ impl<'a> Obj<'a> {
     pub fn iter(&self) -> impl Iterator<Item = (&str, &Value<'a>)> {
         let merged = self.unchecked.then(|| {
             let e = &self.entries;
-            (0..e.len())
-                .filter(|&i| !e[..i].iter().any(|(k, _)| *k == e[i].0))
-                .map(|i| (e[i].0.as_ref(), self.get(&e[i].0).expect("present")))
+            let mut pos: std::collections::HashMap<&str, usize> =
+                std::collections::HashMap::with_capacity(e.len());
+            let mut order: Vec<(&str, usize)> = Vec::with_capacity(e.len());
+            for (i, (k, _)) in e.iter().enumerate() {
+                let key = k.as_ref();
+                if let Some(&slot) = pos.get(key) {
+                    order[slot].1 = i;
+                } else {
+                    pos.insert(key, order.len());
+                    order.push((key, i));
+                }
+            }
+            order
+                .into_iter()
+                .map(|(k, idx)| (k, &e[idx].1))
                 .collect::<Vec<_>>()
         });
         let plain = (!self.unchecked).then(|| self.entries.iter().map(|(k, v)| (k.as_ref(), v)));
@@ -379,14 +391,40 @@ pub fn py_index(i: i64, len: usize) -> Result<usize> {
     Ok(j as usize)
 }
 
+#[inline]
+fn write_u64(mut v: u64, out: &mut Vec<u8>) {
+    if v == 0 {
+        out.push(b'0');
+        return;
+    }
+    let mut buf = [0u8; 20];
+    let mut pos = buf.len();
+    while v > 0 {
+        pos -= 1;
+        buf[pos] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    out.extend_from_slice(&buf[pos..]);
+}
+
+#[inline]
+fn write_i64(v: i64, out: &mut Vec<u8>) {
+    if v < 0 {
+        out.push(b'-');
+        write_u64(v.unsigned_abs(), out);
+    } else {
+        write_u64(v as u64, out);
+    }
+}
+
 /// Byte-identical to `orjson.dumps(v)` for values produced by `orjson.loads`.
 pub fn dumps(v: &Value, out: &mut Vec<u8>) {
     match v {
         Value::Null => out.extend_from_slice(b"null"),
         Value::Bool(true) => out.extend_from_slice(b"true"),
         Value::Bool(false) => out.extend_from_slice(b"false"),
-        Value::Number(Num::I64(i)) => out.extend_from_slice(i.to_string().as_bytes()),
-        Value::Number(Num::U64(u)) => out.extend_from_slice(u.to_string().as_bytes()),
+        Value::Number(Num::I64(i)) => write_i64(*i, out),
+        Value::Number(Num::U64(u)) => write_u64(*u, out),
         Value::Number(Num::F64(f)) => write_float(*f, out),
         Value::String(s) => write_str(s, out),
         Value::Array(a) => {

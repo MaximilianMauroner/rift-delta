@@ -143,6 +143,10 @@ class Value(nn.Module):
         self._eval_cache = None
         return super().load_state_dict(state_dict, strict=strict, assign=assign)
 
+    def _apply(self, fn, recurse=True):
+        self._eval_cache = None
+        return super()._apply(fn, recurse=recurse)
+
     def _build_eval_tables(self):
         kits = self.kits
         mask = torch.ones(len(kits), 1, 1, dtype=kits.dtype, device=kits.device)
@@ -203,42 +207,31 @@ class Value(nn.Module):
     def interaction(self, board):
         if not torch.is_grad_enabled():
             ally, counter, lane_t, prof_t, s, k, m, q, c = self._get_eval_cache()
-            z = ally[board, self.roles]
-            u = counter[board, self.roles]
-            lane = lane_t[board, self.roles]
-            prof = prof_t[board]
         else:
-            seen = (board != 0).unsqueeze(-1)
-            kits = self.kits[board] * seen
-            z = self._factor(board, kits, self.ally_kit, self.ally_free)
-            s = _sym(self.ally_form)
-            u = self._factor(board, kits, self.counter_kit, self.counter_free)
-            k = _skew(self.counter_form)
-            lane = self._factor(board, kits, self.lane_kit, self.lane_free)
-            m = _skew(self.lane_form)
-            start, stop = self.layout.tolist()
-            prof = kits[..., start:stop]
-            q, c = _sym(self.profile_team), _skew(self.profile_cross)
+            ally, counter, lane_t, prof_t, s, k, m, q, c = self._build_eval_tables()
+        z = ally[board, self.roles]
+        u = counter[board, self.roles]
+        lane = lane_t[board, self.roles]
+        prof = prof_t[board]
 
-        def allies(z):
+        def allies(zt):
             # Half the off-diagonal Gram sum counts each ally pair once.
-            t = z.sum(1)
-            return 0.5 * (((t @ s) * t).sum(-1) - torch.einsum("bpk,kl,bpl->b", z, s, z))
+            t = zt.sum(1)
+            return 0.5 * (((t @ s) * t).sum(-1) - ((zt @ s) * zt).sum((-1, -2)))
 
         pb, pr = prof[:, :5].sum(1), prof[:, 5:].sum(1)
-
-        def side(a, b, pa, pe):
-            # Skew counter, lane and profile-cross forms make each cross term antisymmetric;
-            # halving them per side and differencing keeps a team swap an exact negation.
-            return (
-                allies(z[:, a])
-                + 0.5 * ((u[:, a].sum(1) @ k) * u[:, b].sum(1)).sum(-1)
-                + 0.5 * torch.einsum("brk,rkl,brl->b", lane[:, a], m, lane[:, b])
-                + ((pa @ q) * pa).sum(-1)
-                + 0.5 * ((pa @ c) * pe).sum(-1)
-            )
-
-        return side(BLUE, RED, pb, pr) - side(RED, BLUE, pr, pb)
+        ub, ur = u[:, :5].sum(1), u[:, 5:].sum(1)
+        lb, lr = lane[:, :5], lane[:, 5:]
+        # k, m and c are skew-symmetric: 0.5*(a^T K b - b^T K a) == a^T K b exactly.
+        lane_term = ((lb.unsqueeze(-2) @ m).squeeze(-2) * lr).sum((-1, -2))
+        return (
+            allies(z[:, :5])
+            - allies(z[:, 5:])
+            + ((ub @ k) * ur).sum(-1)
+            + lane_term
+            + ((pb @ q) * pb - (pr @ q) * pr).sum(-1)
+            + ((pb @ c) * pr).sum(-1)
+        )
 
     def forward(self, board):
         result = self.main(board) * self.scale
@@ -392,8 +385,8 @@ def _lbfgs(params, loss, iterations):
         max_iter=iterations,
         history_size=20,
         line_search_fn="strong_wolfe",
-        tolerance_grad=1e-9,
-        tolerance_change=1e-12,
+        tolerance_grad=1e-5,
+        tolerance_change=1e-6,
     )
 
     def closure():
@@ -405,26 +398,30 @@ def _lbfgs(params, loss, iterations):
     opt.step(closure)
 
 
-def _logits(fn, boards):
+def _logits(fn, boards, device=None):
     with torch.no_grad():
-        return torch.cat([fn(b) for b in torch.as_tensor(boards).split(8192)]).numpy()
+        t = torch.as_tensor(boards, dtype=torch.long)
+        if device is not None:
+            return torch.cat([fn(b.to(device)).cpu() for b in t.split(8192)]).numpy()
+        return torch.cat([fn(b) for b in t.split(8192)]).numpy()
 
 
-def fit_interactions(model, x, y, offset, penalty, free=FREE_PENALTY, iterations=150):
+def fit_interactions(model, x, y, offset, penalty, free=FREE_PENALTY, iterations=150, *, device=None):
     """Ridge-penalised L-BFGS on the interaction block with the main logit frozen.
 
     Free per-(champion, role) residual factors pay `free` times the kit-projection penalty,
     so a pair effect must be supported by many games before it departs from the kit prior.
     """
+    dev = torch.device(device) if device is not None else next(model.parameters()).device
     kit, residual = model.kit_parameters(), model.free_parameters() if free else []
     params = kit + residual
     for p in model.parameters():
         p.requires_grad_(False)
     for p in params:
         p.requires_grad_(True)
-    board = torch.as_tensor(x)
-    target = torch.as_tensor(y, dtype=torch.float32)
-    base = torch.as_tensor(offset, dtype=torch.float32)
+    board = torch.as_tensor(x, dtype=torch.long, device=dev)
+    target = torch.as_tensor(y, dtype=torch.float32, device=dev)
+    base = torch.as_tensor(offset, dtype=torch.float32, device=dev)
 
     def loss():
         reg = penalty * sum(p.square().sum() for p in kit)
@@ -445,6 +442,8 @@ def fit(
     interaction_grid=INTERACTION_GRID,
     free=FREE_PENALTY,
     iterations=150,
+    *,
+    device=None,
 ):
     from .recommend import policy_counts
 
@@ -455,6 +454,7 @@ def fit(
     n = len(model.kits)
     if x.max() >= n:
         raise ValueError("Unknown champion")
+    dev = device or ("cuda" if torch.cuda.is_available() and len(train) >= 5_000 else "cpu")
 
     scores = {"mainEffects": log_loss(y[test], reference(x, y, train, cal)[test])}
 
@@ -478,19 +478,27 @@ def fit(
     m = _logits(model.main, x)
     scores["noInteractions"] = log_loss(y[test], expit(s * m[test]))
 
-    initial = {k: v.clone() for k, v in model.state_dict().items()}
+    model.to(dev)
+    initial = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
     chosen = (main_cal, None, s, 0.0, initial)
     for penalty in sorted(interaction_grid):
         # Ridge on factor pairs has a zero basin above a threshold penalty; walking the path
         # from weak to strong shrinkage keeps each fit in the learned basin while it exists.
         model.train()
-        fit_interactions(model, x[train], y[train], m[train], penalty, free, iterations)
+        fit_interactions(model, x[train], y[train], m[train], penalty, free, iterations, device=dev)
         model.eval()
-        i = _logits(model.interaction, x)
+        i = _logits(model.interaction, x, device=dev)
         scale, mix = blend(m[cal], i[cal], y[cal])
         cal_loss = log_loss(y[cal], expit(scale * m[cal] + mix * i[cal]))
         if cal_loss < chosen[0]:
-            chosen = (cal_loss, penalty, scale, mix, {k: v.clone() for k, v in model.state_dict().items()})
+            chosen = (
+                cal_loss,
+                penalty,
+                scale,
+                mix,
+                {k: v.detach().cpu().clone() for k, v in model.state_dict().items()},
+            )
+    model.cpu()
     draft_cal, penalty, scale, mix, state = chosen
     model.load_state_dict(state)
     with torch.no_grad():

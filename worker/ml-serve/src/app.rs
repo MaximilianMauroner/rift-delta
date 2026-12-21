@@ -4,16 +4,18 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
 
 use crate::catalog::{Catalog, Kit};
 use crate::error::{ApiError, ApiResult};
-use crate::lake::MatchIndex;
+use crate::generation::Generation;
+use crate::lake::{MatchIndex, indexed};
 use crate::manifest::{self, MODEL_SLOTS};
 use crate::onnx::Onnx;
 use crate::{choices, draft, entities, pro, ratings, world};
 
+#[derive(Clone)]
 pub enum Model {
     Entities(Arc<entities::Entities>),
     World(Arc<world::Runtime>),
@@ -33,6 +35,7 @@ struct Slot {
     stamp: Mutex<BTreeMap<String, i128>>,
 }
 
+#[derive(Clone)]
 pub struct Config {
     pub root: PathBuf,
     pub lake: PathBuf,
@@ -65,31 +68,33 @@ impl Config {
 pub const READY_SLOTS: [&str; 9] = MODEL_SLOTS;
 
 pub struct App {
+    pub review_generation: Option<String>,
     pub root: PathBuf,
     pub lake: PathBuf,
     pub ddragon: PathBuf,
-    pub catalog: Catalog,
+    pub catalog: Arc<Catalog>,
     slots: HashMap<&'static str, Slot>,
     pub replays: Map<String, Value>,
     pub probabilities: HashMap<String, f64>,
     index: Mutex<Option<Arc<MatchIndex>>>,
     pub base_cache: Mutex<crate::lru::Lru<String, Arc<crate::review::Base>>>,
     pub products_cache: Mutex<crate::lru::Lru<String, Arc<Map<String, Value>>>>,
+    pub form_cache: Mutex<crate::lru::Lru<String, Arc<Vec<crate::lake::FormRow>>>>,
 }
 
 fn load_slot(path: &Path, slot: &str, files: &Map<String, Value>) -> Result<Model> {
     Ok(match slot {
         "c1_entities" => Model::Entities(Arc::new(entities::Entities::load(path)?)),
-        "c2_world" => Model::World(Arc::new(world::Runtime::load(path)?)),
+        "c2_world" => Model::World(Arc::new(world::Runtime::load_verified(path)?)),
         "c3_choices" if files.contains_key("cells.json") => {
-            Model::Choices(Arc::new(choices::ChoiceModel::load(path)?))
+            Model::Choices(Arc::new(choices::ChoiceModel::load_verified(path)?))
         }
-        "p1_state_space" => Model::ProState(Arc::new(pro::StateSnapshot::load(path)?)),
+        "p1_state_space" => Model::ProState(Arc::new(pro::StateSnapshot::load_verified(path)?)),
         "p2_rapm" => Model::ProRapm(Arc::new(pro::Players::load(path)?)),
         "p3_pro_draft" => Model::ProDraft(Arc::new(pro::Draft::load(path)?)),
         "p4_style" => Model::ProStyle(Arc::new(pro::Style::load(path)?)),
-        "c4_draft" => Model::Draft(Arc::new(draft::Value::load(path)?)),
-        "c5_ratings" => Model::Ratings(Arc::new(ratings::Ratings::load(path)?)),
+        "c4_draft" => Model::Draft(Arc::new(draft::Value::load_verified(path)?)),
+        "c5_ratings" => Model::Ratings(Arc::new(ratings::Ratings::load_verified(path)?)),
         _ => {
             let graphs: Vec<&String> = files.keys().filter(|n| n.ends_with(".onnx")).collect();
             if graphs.len() != 1 {
@@ -102,6 +107,10 @@ fn load_slot(path: &Path, slot: &str, files: &Map<String, Value>) -> Result<Mode
 
 impl App {
     pub fn new(config: Config) -> Self {
+        Self::load(config, true)
+    }
+
+    fn load(config: Config, flat: bool) -> Self {
         let Config {
             root,
             lake,
@@ -163,7 +172,7 @@ impl App {
             }
         }
         let probabilities = match lake.parent() {
-            Some(parent) if parent.join("oof_c2.parquet").is_file() => {
+            Some(parent) if flat && parent.join("oof_c2.parquet").is_file() => {
                 crate::lake::read_probabilities(&parent.join("oof_c2.parquet")).unwrap_or_else(
                     |e| {
                         eprintln!("rift-ml-serve: cannot read oof_c2.parquet: {e:#}");
@@ -174,18 +183,20 @@ impl App {
             _ => HashMap::new(),
         };
         let app = App {
+            review_generation: None,
             root,
             lake,
             ddragon,
-            catalog: Catalog::new(catalog),
+            catalog: Arc::new(Catalog::new(catalog)),
             slots,
             replays,
             probabilities,
             index: Mutex::new(None),
             base_cache: Mutex::new(crate::lru::Lru::new(32)),
             products_cache: Mutex::new(crate::lru::Lru::new(64)),
+            form_cache: Mutex::new(crate::lru::Lru::new(64)),
         };
-        if app.slots.contains_key("c5_ratings") {
+        if flat && app.slots.contains_key("c5_ratings") {
             match MatchIndex::build(&app.lake) {
                 Ok(index) => {
                     let patches = index.patches().to_vec();
@@ -201,6 +212,114 @@ impl App {
             }
         }
         app
+    }
+
+    pub fn from_generation(config: Config, root: &Path) -> Result<Self> {
+        let id = crate::generation::digest_of_lake(root, &config.lake)?;
+        // Verify the cold data and the independent model release concurrently.
+        // The gateway's six-second budget includes both and the first review.
+        std::thread::scope(|scope| {
+            let data = scope.spawn(|| Generation::open(root, &id));
+            let models = Self::load(config, false);
+            models.install(
+                data.join()
+                    .map_err(|_| anyhow::anyhow!("review load failed"))??,
+            )
+        })
+    }
+
+    pub fn prepare_review_index(config: Config, output: &Path) -> Result<Value> {
+        let binding = indexed::release(&config)?;
+        let models = Self::load(config.clone(), false);
+        models.check_review_release(&[])?;
+        indexed::prepare(&config, output, binding, |patches| {
+            models.check_review_release(patches)
+        })
+    }
+
+    pub fn from_review_index(config: Config, receipt: &Path) -> Result<Self> {
+        let binding = indexed::release(&config)?;
+        std::thread::scope(|scope| {
+            let data = scope.spawn(|| indexed::open(&config.lake, receipt, &binding));
+            let mut app = Self::load(config.clone(), false);
+            let (index, probabilities) = data
+                .join()
+                .map_err(|_| anyhow::anyhow!("review index load failed"))??;
+            app.check_review_release(index.patches())?;
+            ensure!(
+                binding == indexed::release(&config)?,
+                "review release changed during startup"
+            );
+            app.index = Mutex::new(Some(Arc::new(index)));
+            app.probabilities = probabilities;
+            Ok(app)
+        })
+    }
+
+    fn check_review_release(&self, patches: &[String]) -> Result<()> {
+        ensure!(
+            self.probabilities.is_empty()
+                && self.replays.is_empty()
+                && !self.root.join("c5_ratings/replays.json").try_exists()?,
+            "cannot reuse predictions with a different review generation"
+        );
+        self.catalog.seal()?;
+        ensure!(self.ready().0, "missing model slots or catalog");
+        let entities = self.entities()?;
+        for patch in patches {
+            ensure!(
+                entities.patch_index(patch).is_some(),
+                "unsupported review patch {patch}"
+            );
+            self.kit(Some(&Value::String(patch.clone())))?;
+        }
+        Ok(())
+    }
+
+    fn install(mut self, generation: Generation) -> Result<Self> {
+        self.check_review_release(generation.index.patches())?;
+        self.review_generation = Some(generation.digest);
+        self.lake = generation.dir;
+        self.index = Mutex::new(Some(Arc::new(generation.index)));
+        Ok(self)
+    }
+
+    /// Checkpoint runtimes are immutable. Review, form and product caches all
+    /// depend on history and therefore belong to exactly one generation.
+    pub(crate) fn stage(&self, generation: Generation) -> Result<Self> {
+        ensure!(
+            self.review_generation.is_some() && self.ready().0,
+            "no verified source models"
+        );
+        let slots = self
+            .slots
+            .iter()
+            .map(|(name, slot)| {
+                (
+                    *name,
+                    Slot {
+                        model: slot.model.clone(),
+                        manifest: slot.manifest.clone(),
+                        stamp: Mutex::new(slot.stamp.lock().unwrap().clone()),
+                    },
+                )
+            })
+            .collect();
+        Self {
+            review_generation: None,
+            root: self.root.clone(),
+            lake: generation.dir.clone(),
+            ddragon: self.ddragon.clone(),
+            catalog: self.catalog.clone(),
+            slots,
+            replays: Map::new(),
+            probabilities: HashMap::new(),
+            index: Mutex::new(None),
+            base_cache: Mutex::new(crate::lru::Lru::new(32)),
+            products_cache: Mutex::new(crate::lru::Lru::new(64)),
+            form_cache: Mutex::new(crate::lru::Lru::new(64)),
+        }
+        .install(generation)
     }
 
     /// `mounted(slot)`: re-verify the manifest whenever the directory signature changes.
@@ -283,7 +402,14 @@ impl App {
             }
             Ok(patches)
         });
-        let ok = missing.is_empty() && catalog.is_ok();
+        let ok = missing.is_empty()
+            && catalog.is_ok()
+            && self
+                .index
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_none_or(|index| index.intact());
         let body = json!({
             "ready": ok,
             "missingSlots": missing,
@@ -301,6 +427,9 @@ impl App {
     pub fn match_index(&self) -> ApiResult<Arc<MatchIndex>> {
         let mut guard = self.index.lock().unwrap();
         if let Some(index) = guard.as_ref() {
+            if !index.intact() {
+                return Err(ApiError::DataUnavailable("review files changed".into()));
+            }
             return Ok(index.clone());
         }
         // Without an index Python reads the lake on every request; a missing file is data_unavailable.

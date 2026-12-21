@@ -1,0 +1,323 @@
+{
+  "checkpoint": {
+    "compute": {
+      "batchSize": 32,
+      "compile": false,
+      "cuda": "13.2",
+      "device": "cuda",
+      "gpu": "NVIDIA L4",
+      "neuralPrecision": "bfloat16",
+      "torch": "2.15.0+cu132",
+      "vramBytes": 23659151360
+    },
+    "config": {
+      "d": 32,
+      "epochs": 1,
+      "layers": 4,
+      "trees": 60
+    },
+    "coverage": {
+      "patches": [
+        "16.20",
+        "16.21",
+        "16.22",
+        "16.23",
+        "16.24"
+      ],
+      "regions": 12
+    },
+    "details": [
+      {
+        "name": "C1 pretraining",
+        "startSec": 209.35600510199947,
+        "wallSec": 45.02538885400281
+      },
+      {
+        "name": "C2 tree fit",
+        "startSec": 547.0284722180004,
+        "wallSec": 123.05295771799865
+      },
+      {
+        "name": "C2 neural fit",
+        "startSec": 547.028520095002,
+        "wallSec": 127.7438698779988
+      },
+      {
+        "name": "C1 pretraining",
+        "startSec": 856.6901524659988,
+        "wallSec": 4.080486755003221
+      },
+      {
+        "name": "C2 neural fit",
+        "startSec": 869.9487417029995,
+        "wallSec": 23.713496485001087
+      },
+      {
+        "name": "C2 tree fit",
+        "startSec": 869.9487000020017,
+        "wallSec": 46.3251157880004
+      },
+      {
+        "name": "C1 pretraining",
+        "startSec": 1008.4513137680005,
+        "wallSec": 8.190218466999795
+      },
+      {
+        "name": "C2 neural fit",
+        "startSec": 1036.124744869001,
+        "wallSec": 49.78021048499795
+      },
+      {
+        "name": "C2 tree fit",
+        "startSec": 1036.124708686999,
+        "wallSec": 78.55720294700222
+      },
+      {
+        "name": "C1 pretraining",
+        "startSec": 1212.4414511950017,
+        "wallSec": 12.309323165998649
+      },
+      {
+        "name": "C2 neural fit",
+        "startSec": 1253.0258258819995,
+        "wallSec": 75.27420335600254
+      },
+      {
+        "name": "C2 tree fit",
+        "startSec": 1253.0257836070014,
+        "wallSec": 113.69319173300028
+      },
+      {
+        "name": "C1 pretraining",
+        "startSec": 1473.8683711250014,
+        "wallSec": 16.158325876000163
+      },
+      {
+        "name": "C2 tree fit",
+        "startSec": 1526.8118083980007,
+        "wallSec": 85.50987589699798
+      },
+      {
+        "name": "C2 neural fit",
+        "startSec": 1526.8118571539999,
+        "wallSec": 94.59644415000002
+      },
+      {
+        "name": "C1 pretraining",
+        "startSec": 1711.3080576739994,
+        "wallSec": 20.2585755120017
+      },
+      {
+        "name": "C2 tree fit",
+        "startSec": 1782.5589528170021,
+        "wallSec": 105.69154271599837
+      },
+      {
+        "name": "C2 neural fit",
+        "startSec": 1782.559012384001,
+        "wallSec": 120.81191569200018
+      }
+    ],
+    "encodedRows": 6401877,
+    "examples": 2142470,
+    "folds": [
+      {
+        "frames": 998051,
+        "heldOut": 35708,
+        "sha256": "2940200397c1f1cf7639e5a19edb333d5a7cbbaf2c2a41699e4816cec649f3c0",
+        "train": 35623
+      },
+      {
+        "frames": 1029314,
+        "heldOut": 35706,
+        "sha256": "0656d0d97cea9cc874bc389be3acdc3d83ef8cb55e1a9f5ab2fbb36e939438a1",
+        "train": 71276
+      },
+      {
+        "frames": 1054785,
+        "heldOut": 35709,
+        "sha256": "81f94686f558f691212ee92a37655f9aed79082a0f0cab53a389ac85811c3320",
+        "train": 106943
+      },
+      {
+        "frames": 1060112,
+        "heldOut": 35708,
+        "sha256": "baa1ed027ecf36c161432fc848a5186c6dae1323cd12d49dd014023e8b005480",
+        "train": 142474
+      },
+      {
+        "frames": 1052123,
+        "heldOut": 35709,
+        "sha256": "35f908248501ff14402a255c4ea460847edf3a8f5a98b7660c8e2fd2f241d9d1",
+        "train": 178265
+      }
+    ],
+    "hardware": {
+      "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "logicalCpus": 12,
+      "machine": "x86_64",
+      "python": "3.12.3",
+      "ramBytes": 56863301632,
+      "runtime": "Google Colab",
+      "system": "Linux",
+      "threads": 6,
+      "workers": 8
+    },
+    "inputs": {
+      "events": 243458466,
+      "frames": 6401100,
+      "history": 2142470,
+      "matches": 214247
+    },
+    "inputsSha256": {
+      "events": "d55550570aab7032699a0c9ddea6abc5ddf600b5c511c0fe5d60daaaf8d8f460",
+      "frames": "66557a1672c962f735a1b1dfadad7579d6111dd1fa2eaf2dd5fc7abdb9e80c9c",
+      "history": "fa47c25f81e3844f60a4354ca71f4e8363b3409808e6e570e0dd32084425da95",
+      "matches": "19c02fb114293567d53e4090b1313f13ffa1fd129ada3329dd9bd6f00e6433f6"
+    },
+    "native": {
+      "ml-choices": "1f2bc61ed1c187a568e5fe4c79646cba239ca8b93a631eb80361f63d00ffbdb9",
+      "ml-encode": "2cc447bf46771e096f2330fd56a0d88ae9436c0527caaccc0da131f361572b66"
+    },
+    "product": "coach",
+    "roleStorage": "perGame",
+    "scores": {
+      "c2": {
+        "champion_only": {
+          "ece": 0.008215901941998316,
+          "logLoss": 0.6930712386787893,
+          "n": 21425
+        },
+        "p95Ms": 8.657364000100642,
+        "rolePriorChampions": 173,
+        "timeline": {
+          "ece": 0.003125112571129674,
+          "logLoss": 0.5198649968087111,
+          "n": 631969
+        },
+        "with_history": {
+          "ece": 0.005652200960440704,
+          "logLoss": 0.6858220962952735,
+          "n": 21425
+        }
+      }
+    },
+    "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+    "stages": [
+      {
+        "cpuSec": 5.1,
+        "elapsedSec": 5.117636679999123,
+        "load1": 0.85205078125,
+        "name": "imports",
+        "wallSec": 5.117636679999123
+      },
+      {
+        "cpuSec": 34.879999999999995,
+        "elapsedSec": 39.61887811500128,
+        "load1": 0.9814453125,
+        "name": "readAndStageTables",
+        "wallSec": 34.50124143500216
+      },
+      {
+        "cpuSec": 21.120000000000005,
+        "elapsedSec": 47.239383142001316,
+        "load1": 1.0634765625,
+        "name": "examples",
+        "wallSec": 7.620505027000036
+      },
+      {
+        "cpuSec": 248.22000000000003,
+        "elapsedSec": 204.69347976000063,
+        "load1": 10.06005859375,
+        "name": "encode",
+        "wallSec": 157.4540966179993
+      },
+      {
+        "cpuSec": 49.96999999999997,
+        "elapsedSec": 255.16425769499983,
+        "load1": 5.12548828125,
+        "name": "entities",
+        "wallSec": 50.470777934999205
+      },
+      {
+        "cpuSec": 904.2099999999998,
+        "elapsedSec": 856.1186455860006,
+        "load1": 1.74267578125,
+        "name": "world",
+        "wallSec": 600.9543878910008
+      },
+      {
+        "cpuSec": 320.23,
+        "elapsedSec": 1008.1256939859995,
+        "load1": 2.76611328125,
+        "name": "fold1",
+        "wallSec": 152.0070483999989
+      },
+      {
+        "cpuSec": 497.41999999999985,
+        "elapsedSec": 1211.9761382780016,
+        "load1": 3.0,
+        "name": "fold2",
+        "wallSec": 203.85044429200207
+      },
+      {
+        "cpuSec": 690.5500000000006,
+        "elapsedSec": 1472.8547505200004,
+        "load1": 2.7685546875,
+        "name": "fold3",
+        "wallSec": 260.8786122419988
+      },
+      {
+        "cpuSec": 598.1199999999999,
+        "elapsedSec": 1710.663083714,
+        "load1": 2.3544921875,
+        "name": "fold4",
+        "wallSec": 237.80833319399972
+      },
+      {
+        "cpuSec": 721.79,
+        "elapsedSec": 2010.3849325779993,
+        "load1": 2.404296875,
+        "name": "fold5",
+        "wallSec": 299.7218488639992
+      }
+    ],
+    "tableStorage": "linked",
+    "trainingExamples": 1280940
+  },
+  "checkpointSha256": "0e9dd8b165aa4921db93ef5c0fede3d79f1067f36c6360f7f12f9fc103fb1241",
+  "modules": {
+    "build_paths": [
+      "e27cd57525642ae815e24d28cf9a27653bef249c4c4a8d5ef749753d8189f3f2",
+      "1134d0111cbc7938aa3f1470e51a7f1ee30e593d506762deaf3af67aa2cc7208"
+    ],
+    "estimator": [
+      "ec616cf28fe41b681d7344b4adcba0145e7df3632684557fcf6810bcd25dbd35",
+      "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1"
+    ],
+    "serve": [
+      "8f9a499581a7141ce4d48cf941aeba86ca5df05c7d944c7f8d018160e20341a2",
+      "0661ca9294f506ee30987741b94ad86f94cdfe55e8b12bb70a3a647e92d2e500"
+    ],
+    "validation": [
+      "ccc78151b05ba6eb14ed5bf67c16229646f00b341fef2f1b7985a74bfe400490",
+      "b01a4912f3413681eedb5752426d9824279f0a95e6ea23e70d885162223e91e0"
+    ]
+  },
+  "referenceSha256": "cf14f78cb77b477d2981d917ef5e0990fbf5bdad6fd74757b9e3942877999f3b",
+  "status": "partial"
+}

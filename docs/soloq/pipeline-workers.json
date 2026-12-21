@@ -1,0 +1,124 @@
+{
+  "workerRuns": [
+    {
+      "arrays": 278,
+      "cells": 281,
+      "cpuSec": 2048.42,
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "decisions": 2588942,
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "embeddingsSha256": "aca196b2314bdc75788decb6d59d8707ebc59f3ec322da76209fd17ed48b41e4",
+      "groups": 139,
+      "groupsSha256": "40db3667c95f63fb32c85b07c84748138a50a575fda0b64c0a1cb73fbf496c7d",
+      "manifestSha256": "73064d5646e1afd3d4f80703be2c3a48872b7b535d384640d4afc58b51659eaf",
+      "matches": 15146,
+      "peakTreeRssBytes": 4228182016,
+      "sourceSha256": [
+        "1134d0111cbc7938aa3f1470e51a7f1ee30e593d506762deaf3af67aa2cc7208",
+        "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "0661ca9294f506ee30987741b94ad86f94cdfe55e8b12bb70a3a647e92d2e500"
+      ],
+      "wallSec": 294.08403776200066,
+      "workers": 8
+    },
+    {
+      "arrays": 278,
+      "cells": 281,
+      "cpuSec": 1273.89,
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "decisions": 2588942,
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "embeddingsSha256": "aca196b2314bdc75788decb6d59d8707ebc59f3ec322da76209fd17ed48b41e4",
+      "groups": 139,
+      "groupsSha256": "40db3667c95f63fb32c85b07c84748138a50a575fda0b64c0a1cb73fbf496c7d",
+      "manifestSha256": "73064d5646e1afd3d4f80703be2c3a48872b7b535d384640d4afc58b51659eaf",
+      "matches": 15146,
+      "peakTreeRssBytes": 2710220800,
+      "sourceSha256": [
+        "1134d0111cbc7938aa3f1470e51a7f1ee30e593d506762deaf3af67aa2cc7208",
+        "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "0661ca9294f506ee30987741b94ad86f94cdfe55e8b12bb70a3a647e92d2e500"
+      ],
+      "wallSec": 336.1995540179996,
+      "workers": 4
+    },
+    {
+      "arrays": 278,
+      "cells": 281,
+      "cpuSec": 1286.0,
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "decisions": 2588942,
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "embeddingsSha256": "aca196b2314bdc75788decb6d59d8707ebc59f3ec322da76209fd17ed48b41e4",
+      "groups": 139,
+      "groupsSha256": "40db3667c95f63fb32c85b07c84748138a50a575fda0b64c0a1cb73fbf496c7d",
+      "manifestSha256": "73064d5646e1afd3d4f80703be2c3a48872b7b535d384640d4afc58b51659eaf",
+      "matches": 15146,
+      "peakTreeRssBytes": 2586898432,
+      "sourceSha256": [
+        "1134d0111cbc7938aa3f1470e51a7f1ee30e593d506762deaf3af67aa2cc7208",
+        "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "0661ca9294f506ee30987741b94ad86f94cdfe55e8b12bb70a3a647e92d2e500"
+      ],
+      "wallSec": 340.14889975499864,
+      "workers": 4
+    },
+    {
+      "arrays": 278,
+      "cells": 281,
+      "cpuSec": 2029.68,
+      "cpus": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "decisions": 2588942,
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "embeddingsSha256": "aca196b2314bdc75788decb6d59d8707ebc59f3ec322da76209fd17ed48b41e4",
+      "groups": 139,
+      "groupsSha256": "40db3667c95f63fb32c85b07c84748138a50a575fda0b64c0a1cb73fbf496c7d",
+      "manifestSha256": "73064d5646e1afd3d4f80703be2c3a48872b7b535d384640d4afc58b51659eaf",
+      "matches": 15146,
+      "peakTreeRssBytes": 4113936384,
+      "sourceSha256": [
+        "1134d0111cbc7938aa3f1470e51a7f1ee30e593d506762deaf3af67aa2cc7208",
+        "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+        "0661ca9294f506ee30987741b94ad86f94cdfe55e8b12bb70a3a647e92d2e500"
+      ],
+      "wallSec": 289.3234533249997,
+      "workers": 8
+    }
+  ]
+}

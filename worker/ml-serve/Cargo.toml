@@ -14,13 +14,14 @@ name = "rift-ml-serve"
 path = "src/main.rs"
 
 [dependencies]
+rift-ml-lake = { path = "../ml-lake" }
 rift-ml-encode = { path = "../ml-encode" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 arrow = { workspace = true }
 parquet = { workspace = true }
+tower = { version = "0.5", features = ["util"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
 zip = { version = "4", default-features = false, features = ["deflate"] }

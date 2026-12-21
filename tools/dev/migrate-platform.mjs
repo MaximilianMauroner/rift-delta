@@ -56,9 +56,23 @@ for (const move of moves) {
     entries.set(move.entry, list)
   }
 }
+const moveOldPaths = moves.map(m => m.old.replace(/\.(?:tsx?|mjs|d\.mts)$/, ''))
+const moveSegments = [...new Set(moveOldPaths.map(p => p.split('/').slice(-2).join('/')))]
+const movePattern = new RegExp(moveSegments.map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'))
+const nativeCheckable = /^(?:src\/(?:domains|data|shared|lib)\/|scripts\/)/
+const extensionlessRelativeImport = /(?:from|import\s*\()\s*['"`]\.\.?\/[^'"`]+['"`]/g
+function hasExtensionlessRelativeImport(text) {
+  for (const match of text.matchAll(extensionlessRelativeImport)) {
+    const quote = match[0].match(/['"`](\.\.?\/[^'"`]+)['"`]/)?.[1]
+    if (quote && !/\.(?:tsx?|[cm]js|json|css|svg)$/i.test(quote)) return true
+  }
+  return false
+}
 for (const file of files) {
   if (file === 'tools/dev/platform-migration-map.json' || file === 'tools/dev/migrate-platform.mjs') continue
   const text = readFileSync(resolve(root, file), 'utf8')
+  const needsAst = map.has(file) || movePattern.test(text) || (nativeCheckable.test(file) && hasExtensionlessRelativeImport(text))
+  if (!needsAst) continue
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
   const edits = []
   const visit = node => {

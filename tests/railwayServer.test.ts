@@ -712,12 +712,12 @@ test('Railway server hybrid delivery redirects only eligible immutable objects a
     const headLocation = String(headRedirect.headers.location)
     assert.equal(new URL(headLocation).searchParams.get('X-Amz-Expires'), '3600')
     assert.notEqual(new URL(headLocation).searchParams.get('X-Amz-Signature'), new URL(getLocation).searchParams.get('X-Amz-Signature'))
-    assert.deepEqual(bucketCalls.map((call) => call.method), ['HEAD', 'HEAD'])
+    assert.deepEqual(bucketCalls.map((call) => call.method), ['HEAD'], 'GET and HEAD reuse immutable metadata')
 
     const callsBeforeCanonicalQuery = bucketCalls.length
     const queryRedirect = await httpRequest(server.port, `${largePath}?v=generation-test&source=browser`)
     assert.equal(queryRedirect.statusCode, 307)
-    assert.deepEqual(bucketCalls.slice(callsBeforeCanonicalQuery).map((call) => call.method), ['HEAD'])
+    assert.equal(bucketCalls.length, callsBeforeCanonicalQuery, 'cached metadata needs no additional bucket call')
 
     const direct = await fetch(getLocation)
     assert.equal(direct.status, 200)
@@ -747,7 +747,7 @@ test('Railway server hybrid delivery redirects only eligible immutable objects a
     assert.equal(proxyHead.headers['content-type'], 'application/json; charset=utf-8')
     assert.equal(proxyHead.headers['cache-control'], 'public, max-age=31536000, immutable')
     assert.equal(proxyHead.headers.etag, `"${largeDigest.slice(0, 8)}"`)
-    assert.deepEqual(bucketCalls.slice(callsBeforeProxyHead).map((call) => call.method), ['HEAD'])
+    assert.equal(bucketCalls.length, callsBeforeProxyHead, 'cached metadata needs no additional bucket call')
 
     const callsBeforeSmall = bucketCalls.length
     const small = await httpRequest(server.port, `/data/objects/sha256/${smallDigest}`)
@@ -764,7 +764,17 @@ test('Railway server hybrid delivery redirects only eligible immutable objects a
     assert.equal(smallHead.body, '')
     assert.equal(smallHead.headers['content-length'], '100')
     assert.equal(smallHead.headers['content-encoding'], 'gzip')
-    assert.deepEqual(bucketCalls.slice(callsBeforeSmallHead).map((call) => call.method), ['HEAD'])
+    assert.equal(bucketCalls.length, callsBeforeSmallHead, 'cached metadata needs no additional bucket call')
+
+    const repeated = await httpRequest(server.port, `/data/objects/sha256/${smallDigest}`)
+    assert.equal(repeated.statusCode, 200)
+    assert.equal(repeated.body, small.body)
+    const conditional = await httpRequest(server.port, `/data/objects/sha256/${smallDigest}`, {
+      headers: { 'if-none-match': String(small.headers.etag) },
+    })
+    assert.equal(conditional.statusCode, 304)
+    assert.equal(conditional.body, '')
+    assert.equal(bucketCalls.length, callsBeforeSmallHead, 'warm GET and 304 reuse verified bytes and metadata')
 
     const callsBeforeFailure = bucketCalls.length
     const headFailure = await httpRequest(server.port, `/data/objects/sha256/${failingDigest}`)

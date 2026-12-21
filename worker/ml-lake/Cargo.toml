@@ -17,3 +17,8 @@ arrow.workspace = true
 parquet.workspace = true
 rayon.workspace = true
 flate2 = { workspace = true, features = ["zlib-rs"] }
+ring = "0.17"
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }

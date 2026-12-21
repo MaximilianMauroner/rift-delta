@@ -2,7 +2,7 @@
 
 Python runs only on the models-v2 slice; the full corpus runs the Rust binary alone.
 
-Run: PYTHONPATH=tools/ml python tools/ml/bench/c3_extract.py [--threads 3]
+On private Colab, run PYTHONPATH=tools/ml python tools/ml/bench/c3_extract.py [--threads 3]
 """
 
 import argparse
@@ -106,6 +106,9 @@ def main():
     args = parser.parse_args()
 
     sys.path.insert(0, str(WORKTREE / "tools/ml"))
+    from rift_ml.compute import require_colab
+
+    require_colab()
     from rift_ml import native
     from rift_ml.choices.extract import _kits, export_catalog
 

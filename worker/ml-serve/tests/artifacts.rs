@@ -1,13 +1,14 @@
-//! Checks against retained checkpoints and the Python reference stack. Each test skips (passes
-//! with a note) when the artifacts or the Python environment are not present on this machine.
+//! Checks against retained checkpoints and the Python reference stack.
+//! Set RIFT_TEST_REQUIRE_RETAINED=1 to reject missing inputs and environments.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-fn artifacts() -> PathBuf {
-    std::env::var_os("RIFT_TEST_ARTIFACTS")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("/home/codex/work/rift-delta/.agents/artifacts"))
+mod support;
+use support::{artifacts, skip};
+
+fn models() -> PathBuf {
+    support::models("models-v2")
 }
 
 fn python() -> Option<PathBuf> {
@@ -15,10 +16,6 @@ fn python() -> Option<PathBuf> {
         .map(PathBuf::from)
         .unwrap_or_else(|| artifacts().join("ml-venv/bin/python"));
     path.is_file().then_some(path)
-}
-
-fn skip(reason: &str) {
-    eprintln!("skipped: {reason}");
 }
 
 /// Deterministic pseudo-random rows with NaNs, zeros and out-of-range values.
@@ -44,13 +41,14 @@ fn rows(n: usize, width: usize) -> Vec<Vec<f64>> {
 
 #[test]
 fn lightgbm_text_models_match_python_lightgbm() {
-    let dir = artifacts().join("models-v2/c5_ratings");
+    let dir = models().join("c5_ratings");
     let Some(python) = python() else {
         return skip("no Python environment");
     };
     if !dir.is_dir() {
         return skip("no retained c5_ratings");
     }
+    let mut checked = 0;
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().and_then(|e| e.to_str()) != Some("lgb") {
@@ -91,6 +89,7 @@ fn lightgbm_text_models_match_python_lightgbm() {
             return skip("lightgbm is not importable");
         }
         let expected: (Vec<f64>, Vec<f64>) = serde_json::from_slice(&output.stdout).unwrap();
+        checked += 1;
         for (i, row) in data.iter().enumerate() {
             let p = booster.predict(row, false);
             let r = booster.predict(row, true);
@@ -108,11 +107,14 @@ fn lightgbm_text_models_match_python_lightgbm() {
             );
         }
     }
+    if checked == 0 {
+        skip("no retained LightGBM models");
+    }
 }
 
 #[test]
 fn retained_draft_value_loads_and_recommends() {
-    let dir = artifacts().join("models-v2/c4_draft");
+    let dir = models().join("c4_draft");
     if !dir.is_dir() {
         return skip("no retained c4_draft");
     }
@@ -132,7 +134,7 @@ fn retained_draft_value_loads_and_recommends() {
 /// A locked champion with C3 unmounted: the recommendation still returns, with `postLock` null.
 #[test]
 fn retained_draft_route_omits_post_lock_without_c3() {
-    let dir = artifacts().join("models-v2/c4_draft");
+    let dir = models().join("c4_draft");
     if !dir.join("manifest.json").is_file() {
         return skip("no retained c4_draft");
     }
@@ -160,22 +162,24 @@ fn retained_draft_route_omits_post_lock_without_c3() {
 
 #[test]
 fn retained_manifests_verify() {
-    let root = artifacts().join("models-v2");
+    let root = models();
     if !root.is_dir() {
-        return skip("no retained models-v2");
+        return skip("no retained model root");
     }
     for slot in rift_ml_serve::manifest::MODEL_SLOTS {
         let dir = root.join(slot);
         if dir.join("manifest.json").is_file() {
             rift_ml_serve::manifest::verify(&dir, Some(slot))
                 .unwrap_or_else(|e| panic!("{slot}: {e:#}"));
+        } else {
+            skip(&format!("no retained {slot} manifest"));
         }
     }
 }
 
 #[test]
 fn retained_world_model_loads_with_onnx_runtime() {
-    let dir = artifacts().join("models-v2/c2_world");
+    let dir = models().join("c2_world");
     if !dir.is_dir() || !rift_ml_serve::onnx::available() {
         return skip("no retained c2_world or ORT_DYLIB_PATH");
     }

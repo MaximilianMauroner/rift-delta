@@ -1,0 +1,247 @@
+{
+  "fullPaths": {
+    "cellsSha256": "598895429422514019b865e154ce3a5e605c0a4cf8fcf343bebb8fcb1ae9ac1c",
+    "confidence": {
+      "Descriptive": 1412,
+      "Lean": 148,
+      "Strong": 20,
+      "Toss-up": 73
+    },
+    "decisionsSha256": "558b6cd3acec753642a5ce014da37eb9f6b398878496dac35d455d038ac30cea",
+    "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+    "groupsByRole": {
+      "BOTTOM": 330,
+      "JUNGLE": 311,
+      "MIDDLE": 342,
+      "TOP": 343,
+      "UTILITY": 338
+    },
+    "implementation": "grouped",
+    "purchases": 4958110,
+    "sourceSha256": [
+      "1134d0111cbc7938aa3f1470e51a7f1ee30e593d506762deaf3af67aa2cc7208",
+      "0661ca9294f506ee30987741b94ad86f94cdfe55e8b12bb70a3a647e92d2e500"
+    ],
+    "verifiedAgainstManifest": "91b218fe005938b0908614d18967694285e981a85107b1604533263f9ab84b6c",
+    "wallSec": 176.39138565300163,
+    "workers": 4
+  },
+  "pathAudits": [
+    {
+      "cellsSha256": "5655fb8b3c06025e372ffc12cadf3e7353d987a87f261f8fe25507fcdc8ba782",
+      "confidence": {
+        "Descriptive": 1141,
+        "Lean": 9,
+        "Toss-up": 5
+      },
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "effects": {
+        "attempts": 3891,
+        "propensityCalls": 12614,
+        "sha256": "2fea87a17330e95221bc1585b6f83c3d5322ac55563f0ae1887562d45e62cdf7",
+        "successful": 3053
+      },
+      "estimatorSha256": "ec616cf28fe41b681d7344b4adcba0145e7df3632684557fcf6810bcd25dbd35",
+      "groupsByRole": {
+        "BOTTOM": 212,
+        "JUNGLE": 208,
+        "MIDDLE": 266,
+        "TOP": 266,
+        "UTILITY": 235
+      },
+      "implementation": "independent",
+      "purchases": 420655,
+      "sourceSha256": [
+        "e27cd57525642ae815e24d28cf9a27653bef249c4c4a8d5ef749753d8189f3f2",
+        "88beb1873b85c242e42163131721fa1e926eb0f60526b4f87224417b02d91f3d"
+      ],
+      "workers": 1
+    },
+    {
+      "cellsSha256": "5655fb8b3c06025e372ffc12cadf3e7353d987a87f261f8fe25507fcdc8ba782",
+      "confidence": {
+        "Descriptive": 1141,
+        "Lean": 9,
+        "Toss-up": 5
+      },
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "effects": {
+        "attempts": 3891,
+        "propensityCalls": 3632,
+        "sha256": "2fea87a17330e95221bc1585b6f83c3d5322ac55563f0ae1887562d45e62cdf7",
+        "successful": 3053
+      },
+      "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+      "groupsByRole": {
+        "BOTTOM": 212,
+        "JUNGLE": 208,
+        "MIDDLE": 266,
+        "TOP": 266,
+        "UTILITY": 235
+      },
+      "implementation": "grouped",
+      "purchases": 420655,
+      "screened": {
+        "belowBalance": 840,
+        "belowSample": 1212
+      },
+      "sourceSha256": [
+        "1134d0111cbc7938aa3f1470e51a7f1ee30e593d506762deaf3af67aa2cc7208",
+        "0661ca9294f506ee30987741b94ad86f94cdfe55e8b12bb70a3a647e92d2e500"
+      ],
+      "workers": 1
+    }
+  ],
+  "pathTimings": [
+    {
+      "cellsSha256": "5655fb8b3c06025e372ffc12cadf3e7353d987a87f261f8fe25507fcdc8ba782",
+      "confidence": {
+        "Descriptive": 1141,
+        "Lean": 9,
+        "Toss-up": 5
+      },
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "estimatorSha256": "ec616cf28fe41b681d7344b4adcba0145e7df3632684557fcf6810bcd25dbd35",
+      "groupsByRole": {
+        "BOTTOM": 212,
+        "JUNGLE": 208,
+        "MIDDLE": 266,
+        "TOP": 266,
+        "UTILITY": 235
+      },
+      "implementation": "independent",
+      "purchases": 420655,
+      "sourceSha256": [
+        "e27cd57525642ae815e24d28cf9a27653bef249c4c4a8d5ef749753d8189f3f2",
+        "88beb1873b85c242e42163131721fa1e926eb0f60526b4f87224417b02d91f3d"
+      ],
+      "wallSec": 105.66471800799991,
+      "workers": 1
+    },
+    {
+      "cellsSha256": "5655fb8b3c06025e372ffc12cadf3e7353d987a87f261f8fe25507fcdc8ba782",
+      "confidence": {
+        "Descriptive": 1141,
+        "Lean": 9,
+        "Toss-up": 5
+      },
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+      "groupsByRole": {
+        "BOTTOM": 212,
+        "JUNGLE": 208,
+        "MIDDLE": 266,
+        "TOP": 266,
+        "UTILITY": 235
+      },
+      "implementation": "grouped",
+      "purchases": 420655,
+      "sourceSha256": [
+        "1134d0111cbc7938aa3f1470e51a7f1ee30e593d506762deaf3af67aa2cc7208",
+        "0661ca9294f506ee30987741b94ad86f94cdfe55e8b12bb70a3a647e92d2e500"
+      ],
+      "wallSec": 22.517102182999224,
+      "workers": 1
+    },
+    {
+      "cellsSha256": "5655fb8b3c06025e372ffc12cadf3e7353d987a87f261f8fe25507fcdc8ba782",
+      "confidence": {
+        "Descriptive": 1141,
+        "Lean": 9,
+        "Toss-up": 5
+      },
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+      "groupsByRole": {
+        "BOTTOM": 212,
+        "JUNGLE": 208,
+        "MIDDLE": 266,
+        "TOP": 266,
+        "UTILITY": 235
+      },
+      "implementation": "grouped",
+      "purchases": 420655,
+      "sourceSha256": [
+        "1134d0111cbc7938aa3f1470e51a7f1ee30e593d506762deaf3af67aa2cc7208",
+        "0661ca9294f506ee30987741b94ad86f94cdfe55e8b12bb70a3a647e92d2e500"
+      ],
+      "wallSec": 8.651737215999674,
+      "workers": 4
+    },
+    {
+      "cellsSha256": "5655fb8b3c06025e372ffc12cadf3e7353d987a87f261f8fe25507fcdc8ba782",
+      "confidence": {
+        "Descriptive": 1141,
+        "Lean": 9,
+        "Toss-up": 5
+      },
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+      "groupsByRole": {
+        "BOTTOM": 212,
+        "JUNGLE": 208,
+        "MIDDLE": 266,
+        "TOP": 266,
+        "UTILITY": 235
+      },
+      "implementation": "grouped",
+      "purchases": 420655,
+      "sourceSha256": [
+        "1134d0111cbc7938aa3f1470e51a7f1ee30e593d506762deaf3af67aa2cc7208",
+        "0661ca9294f506ee30987741b94ad86f94cdfe55e8b12bb70a3a647e92d2e500"
+      ],
+      "wallSec": 8.487270539999372,
+      "workers": 4
+    },
+    {
+      "cellsSha256": "5655fb8b3c06025e372ffc12cadf3e7353d987a87f261f8fe25507fcdc8ba782",
+      "confidence": {
+        "Descriptive": 1141,
+        "Lean": 9,
+        "Toss-up": 5
+      },
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+      "groupsByRole": {
+        "BOTTOM": 212,
+        "JUNGLE": 208,
+        "MIDDLE": 266,
+        "TOP": 266,
+        "UTILITY": 235
+      },
+      "implementation": "grouped",
+      "purchases": 420655,
+      "sourceSha256": [
+        "1134d0111cbc7938aa3f1470e51a7f1ee30e593d506762deaf3af67aa2cc7208",
+        "0661ca9294f506ee30987741b94ad86f94cdfe55e8b12bb70a3a647e92d2e500"
+      ],
+      "wallSec": 23.203518653001083,
+      "workers": 1
+    },
+    {
+      "cellsSha256": "5655fb8b3c06025e372ffc12cadf3e7353d987a87f261f8fe25507fcdc8ba782",
+      "confidence": {
+        "Descriptive": 1141,
+        "Lean": 9,
+        "Toss-up": 5
+      },
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "estimatorSha256": "ec616cf28fe41b681d7344b4adcba0145e7df3632684557fcf6810bcd25dbd35",
+      "groupsByRole": {
+        "BOTTOM": 212,
+        "JUNGLE": 208,
+        "MIDDLE": 266,
+        "TOP": 266,
+        "UTILITY": 235
+      },
+      "implementation": "independent",
+      "purchases": 420655,
+      "sourceSha256": [
+        "e27cd57525642ae815e24d28cf9a27653bef249c4c4a8d5ef749753d8189f3f2",
+        "88beb1873b85c242e42163131721fa1e926eb0f60526b4f87224417b02d91f3d"
+      ],
+      "wallSec": 106.8368391369986,
+      "workers": 1
+    }
+  ]
+}

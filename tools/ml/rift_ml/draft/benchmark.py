@@ -126,6 +126,8 @@ def run(lake, ddragon, entity_dir, legacy, export=None, **options):
 
 
 def main():
+    from ..compute import require_colab
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--lake", required=True)
     parser.add_argument("--ddragon", required=True)
@@ -136,6 +138,7 @@ def main():
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
+    require_colab()
     torch.set_num_threads(args.threads)
     report = run(args.lake, args.ddragon, args.entities, args.legacy, args.export, seed=args.seed)
     Path(args.out).write_text(json.dumps(report, indent=2))

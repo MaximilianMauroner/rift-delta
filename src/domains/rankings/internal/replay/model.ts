@@ -93,16 +93,47 @@ export function createRatingEventContext(authoritativeMatches: readonly MatchRec
   }
 }
 
+const authoritativeIdsByDateCache = new WeakMap<readonly MatchRecord[], Map<string, string>>()
+const stateRecencyTargetDate = new WeakMap<RatingRunState, string>()
+
+function authoritativeDateSignature(authoritativeMatches: readonly MatchRecord[]) {
+  let map = authoritativeIdsByDateCache.get(authoritativeMatches)
+  if (map) return map
+  const grouped = new Map<string, string[]>()
+  for (const match of authoritativeMatches) {
+    let list = grouped.get(match.date)
+    if (!list) {
+      list = []
+      grouped.set(match.date, list)
+    }
+    list.push(replayMatchIdentity(match))
+  }
+  map = new Map<string, string>()
+  for (const [date, ids] of grouped) {
+    ids.sort()
+    map.set(date, ids.join('\u0000'))
+  }
+  authoritativeIdsByDateCache.set(authoritativeMatches, map)
+  return map
+}
+
 export function createRatingReplayContext(
   authoritativeMatches: readonly MatchRecord[],
   teams: Record<string, TeamProfile>,
-  { tournamentLifecycles = new Map() }: { tournamentLifecycles?: ReadonlyMap<string, PlacementTournamentLifecycle> } = {},
+  {
+    tournamentLifecycles = new Map(),
+    precomputedPregamePlayerRatingEdges,
+  }: {
+    tournamentLifecycles?: ReadonlyMap<string, PlacementTournamentLifecycle>
+    precomputedPregamePlayerRatingEdges?: Map<string, PregamePlayerRatingEdge>
+  } = {},
 ): RatingReplayContext {
   const eventContext = createRatingEventContext(authoritativeMatches)
   return {
     ...eventContext,
     teams,
-    pregamePlayerRatingEdges: buildPregamePlayerRatingEdges(eventContext.authoritativeMatches, { teams, eventWeightContext: eventContext.eventWeightContext }),
+    pregamePlayerRatingEdges: precomputedPregamePlayerRatingEdges
+      ?? buildPregamePlayerRatingEdges(eventContext.authoritativeMatches, { teams, eventWeightContext: eventContext.eventWeightContext }),
     teamRosterBasis: rosterBasisByTeam(eventContext.authoritativeMatches),
     tournamentLifecycles,
   }
@@ -125,21 +156,18 @@ export function replayRatingDates({
   onSeriesPassDate?: SeriesPassObserver
 }) {
   const sortedReplayMatches = replayMatches.toSorted(compareReplayMatches)
-  if (state.processedThroughUtcDate) rebaseCheckpointRecencyFactors(state, context.lastDate)
-  const replayDates = new Set(sortedReplayMatches.map((match) => match.date))
-  if (state.processedThroughUtcDate && [...replayDates].some((date) => date <= state.processedThroughUtcDate!)) {
+  if (state.processedThroughUtcDate && stateRecencyTargetDate.get(state) !== context.lastDate) {
+    rebaseCheckpointRecencyFactors(state, context.lastDate)
+  }
+  const replayGroups = matchesByDate(sortedReplayMatches)
+  if (state.processedThroughUtcDate && replayGroups.some((group) => group[0].date <= state.processedThroughUtcDate!)) {
     throw new Error(`Rating replay must start strictly after checkpoint ${state.processedThroughUtcDate}`)
   }
-  for (const date of replayDates) {
-    const authoritativeIds = context.authoritativeMatches
-      .filter((match) => match.date === date)
-      .map((match) => replayMatchIdentity(match))
-      .sort()
-    const replayIds = sortedReplayMatches
-      .filter((match) => match.date === date)
-      .map((match) => replayMatchIdentity(match))
-      .sort()
-    if (authoritativeIds.join('\u0000') !== replayIds.join('\u0000')) {
+  const authoritativeByDate = authoritativeDateSignature(context.authoritativeMatches)
+  for (const group of replayGroups) {
+    const date = group[0].date
+    const replaySig = group.map(replayMatchIdentity).sort().join('\u0000')
+    if ((authoritativeByDate.get(date) ?? '') !== replaySig) {
       throw new Error(`Rating replay for ${date} must contain the complete authoritative UTC date`)
     }
   }
@@ -147,7 +175,7 @@ export function replayRatingDates({
   for (const team of Object.keys(context.teams)) {
     ensureLeague(context.teams[team]?.league ?? 'Unknown', state.leagueScores, state.previousLeagueScores, state.leagueWins, state.leagueLosses, state.leagueExpectedWins, state.leagueOpponentRatingSums, state.leagueForms, state.leagueMatchCounts)
   }
-  for (const dateMatches of matchesByDate(sortedReplayMatches)) {
+  for (const dateMatches of replayGroups) {
     processRatingUtcDateBoundary({
       dateMatches,
       teams: context.teams,
@@ -157,6 +185,7 @@ export function replayRatingDates({
       onSeriesPassDate,
     })
   }
+  stateRecencyTargetDate.set(state, context.lastDate)
   return state
 }
 
@@ -323,11 +352,81 @@ function utcDateAfter(date: string) {
 export function buildRankingModel(
   matches: MatchRecord[],
   teams: Record<string, TeamProfile>,
-  { tournamentLifecycles = new Map() }: { tournamentLifecycles?: ReadonlyMap<string, PlacementTournamentLifecycle> } = {},
+  {
+    tournamentLifecycles = new Map(),
+    precomputedPregamePlayerRatingEdges,
+  }: {
+    tournamentLifecycles?: ReadonlyMap<string, PlacementTournamentLifecycle>
+    precomputedPregamePlayerRatingEdges?: Map<string, PregamePlayerRatingEdge>
+  } = {},
 ): RankingModelOutput {
-  const context = createRatingReplayContext(matches, teams, { tournamentLifecycles })
+  const context = createRatingReplayContext(matches, teams, {
+    tournamentLifecycles,
+    precomputedPregamePlayerRatingEdges,
+  })
   const state = replayRatingDates({ context, replayMatches: context.authoritativeMatches })
   return materializeRankingModel({ context, state })
+}
+
+export function buildRankingModelsAtCutoffs(
+  allMatches: readonly MatchRecord[],
+  allTeams: Record<string, TeamProfile>,
+  cutoffs: readonly { key: string; endDate: string; teams: Record<string, TeamProfile> }[],
+  { tournamentLifecycles = new Map() }: { tournamentLifecycles?: ReadonlyMap<string, PlacementTournamentLifecycle> } = {},
+): Map<string, RankingModelOutput> {
+  const results = new Map<string, RankingModelOutput>()
+  if (cutoffs.length === 0) return results
+  const fullContext = createRatingReplayContext(allMatches, allTeams, { tournamentLifecycles })
+  const sortedMatches = fullContext.authoritativeMatches
+  const byDate = new Map<string, MatchRecord[]>()
+  for (const match of sortedMatches) {
+    let list = byDate.get(match.date)
+    if (!list) {
+      list = []
+      byDate.set(match.date, list)
+    }
+    list.push(match)
+  }
+  const uniqueDates = [...byDate.keys()]
+  const orderedCutoffs = [...cutoffs].sort((a, b) => compareCodeUnits(a.endDate, b.endDate))
+  let state: RatingRunState | undefined
+  let dateIndex = 0
+  let prefixCount = 0
+  const prefixMatches: MatchRecord[] = []
+  for (const cutoff of orderedCutoffs) {
+    while (dateIndex < uniqueDates.length && uniqueDates[dateIndex] <= cutoff.endDate) {
+      const dateMatches = byDate.get(uniqueDates[dateIndex])!
+      state = replayRatingDates({
+        context: fullContext,
+        ...(state ? { state } : {}),
+        replayMatches: dateMatches,
+      })
+      for (const m of dateMatches) prefixMatches.push(m)
+      prefixCount += dateMatches.length
+      dateIndex += 1
+    }
+    if (prefixCount === 0 || !state) {
+      results.set(cutoff.key, buildRankingModel([], cutoff.teams, { tournamentLifecycles }))
+      continue
+    }
+    const snapshotMatches = prefixMatches.slice()
+    const snapshotLastDate = snapshotMatches.at(-1)!.date
+    const clonedState = structuredClone(state)
+    if (snapshotLastDate !== fullContext.lastDate) {
+      rebaseCheckpointRecencyFactors(clonedState, snapshotLastDate)
+    }
+    const cutoffContext: RatingReplayContext = {
+      authoritativeMatches: snapshotMatches,
+      eventWeightContext: eventWeightContextForMatches(snapshotMatches),
+      lastDate: snapshotLastDate,
+      teams: cutoff.teams,
+      pregamePlayerRatingEdges: fullContext.pregamePlayerRatingEdges,
+      teamRosterBasis: rosterBasisByTeam(snapshotMatches),
+      tournamentLifecycles,
+    }
+    results.set(cutoff.key, materializeRankingModel({ context: cutoffContext, state: clonedState }))
+  }
+  return results
 }
 
 function predictiveStanding(state: RatingRunState, team: string, leagueScore: number) {

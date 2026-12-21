@@ -9,6 +9,11 @@ import argparse
 import bisect
 import collections
 import contextlib
+import copy
+import http.client
+import sqlite3
+import tempfile
+import threading
 import dataclasses
 import datetime as dt
 import fcntl
@@ -33,13 +38,19 @@ from typing import Any, Callable, Iterable, Iterator
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+try:
+    import orjson
+except ImportError:
+    orjson = None
+
+import refresh
 import sampling  # noqa: E402
 from lobby_ranks import LobbyRanks  # noqa: E402
 from sampling import STRATA, STRATA_BY_KEY, Stratum, Window  # noqa: E402
 
 MATCH_SCHEMA = "riot-match-timeline-v1"
 RANK_POLL_SCHEMA = "riot-rank-poll-v1"
-SAMPLE_SCHEMA = "riot-match-sample-v1"
+SAMPLE_SCHEMA = refresh.SAMPLE_SCHEMA
 STATE_SCHEMA = "riot-stratified-collector-state-v1"
 USER_AGENT = "rift-delta-collector/2.0"
 HOUR_MS = 3_600_000
@@ -140,6 +151,7 @@ class Config:
     history_backfill_queue_target: int = 40
     history_backfill_max_pending_players: int = 400
     history_backfill_recheck_ms: int = 7 * 24 * HOUR_MS
+    review: refresh.RefreshConfig | None = None
 
     @property
     def platform_host(self) -> str:
@@ -200,6 +212,7 @@ def load_config(args: argparse.Namespace) -> Config:
         history_backfill_queue_target=max(0, env_int("COLLECT_HISTORY_BACKFILL_QUEUE_TARGET", 40)),
         history_backfill_max_pending_players=max(1, env_int("COLLECT_HISTORY_BACKFILL_MAX_PLAYERS", 400)),
         history_backfill_recheck_ms=int(env_float("COLLECT_HISTORY_BACKFILL_RECHECK_DAYS", 7) * 24 * HOUR_MS),
+        review=None if getattr(args, "summary", False) else refresh.load_refresh_config(),
     )
 
 
@@ -252,16 +265,51 @@ def retry_delay(status: int, retry_after: str | None, attempt: int) -> float | N
 Transport = Callable[[str, dict[str, str]], tuple[int, dict[str, str], bytes]]
 
 
-def urllib_transport(url: str, headers: dict[str, str]) -> tuple[int, dict[str, str], bytes]:
-    request = urllib.request.Request(url, headers=headers)
-    try:
-        with urllib.request.urlopen(request, timeout=25) as response:
-            return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read()
-    except urllib.error.HTTPError as err:
-        headers_out = {k.lower(): v for k, v in (err.headers or {}).items()}
-        return err.code, headers_out, err.read() or b""
-    except (urllib.error.URLError, TimeoutError, ConnectionError):
+class PooledTransport(threading.local):
+    """One connection per origin per thread. Only retry idempotent GETs."""
+
+    def __init__(self) -> None:
+        self.connections: dict[str, http.client.HTTPSConnection] = {}
+
+    def __call__(self, url: str, headers: dict[str, str], *,
+                 attempt: Callable[[bool], contextlib.AbstractContextManager[None]] | None = None,
+                 ) -> tuple[int, dict[str, str], bytes]:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme != "https" or not parts.hostname:
+            raise ValueError("Expected HTTPS URL")
+        target = urllib.parse.urlunsplit(("", "", parts.path or "/", parts.query, ""))
+        for reconnect in (False, True):
+            conn = self.connections.get(parts.netloc)
+            if conn is None:
+                conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=25)
+                self.connections[parts.netloc] = conn
+            # A stale connection can fail after the server received the GET.
+            # Account for the retry in the same shared window as any other GET.
+            with attempt(reconnect) if attempt else contextlib.nullcontext():
+                try:
+                    conn.request("GET", target, headers=headers)
+                    with conn.getresponse() as response:
+                        return response.status, {k.lower(): v for k, v in response.headers.items()}, response.read()
+                except (OSError, http.client.HTTPException):
+                    self.connections.pop(parts.netloc).close()
         return 0, {}, b""
+
+
+urllib_transport = PooledTransport()
+
+
+def rate_windows(header: str, minimum: int = 1) -> dict[int, int]:
+    """Parse the entire count:seconds list or ignore a malformed advertisement."""
+    windows = {}
+    try:
+        for part in header.split(","):
+            count, window = map(int, part.split(":"))
+            if not minimum <= count <= 2**31 - 1 or not 1 <= window <= 86400 or window in windows:
+                return {}
+            windows[window] = count
+    except ValueError:
+        return {}
+    return windows
 
 
 def shared_pace_files(config: Config) -> dict[str, pathlib.Path]:
@@ -282,7 +330,8 @@ def shared_pace(path: pathlib.Path) -> Iterator[dict[str, Any]]:
     with open(path.with_name(f"{path.name}.lock"), "a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         stored = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        pace = {"times": stored.get("times", []), "blockedUntil": stored.get("blockedUntil", 0.0)}
+        pace = {"times": stored.get("times", []), "blockedUntil": stored.get("blockedUntil", 0.0),
+                "limits": stored.get("limits", [])}
         yield pace
         atomic_write_bytes(path, json.dumps(pace).encode("utf-8"))
 
@@ -294,7 +343,7 @@ class RiotClient:
         transport: Transport = urllib_transport,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
-        limits: tuple[tuple[int, float], ...] = DEV_KEY_LIMITS,
+        limits: tuple[tuple[int, float], ...] | None = None,
         shared: dict[str, pathlib.Path] | None = None,
     ) -> None:
         """`shared` maps a host to the pace file that every collector process calling that host uses."""
@@ -303,18 +352,58 @@ class RiotClient:
         self.transport = transport
         self.clock = clock
         self.sleep = sleep
-        self.limits = limits
+        self.limits = limits or DEV_KEY_LIMITS
+        self.cap = limits or ()
+        self.host_limits: dict[str, tuple[tuple[int, float], ...]] = {}
         self.history: dict[str, collections.deque[float]] = collections.defaultdict(collections.deque)
         self.blocked_until: dict[str, float] = {}
         self.requests: collections.Counter[str] = collections.Counter()
         self.rate_limited: collections.Counter[str] = collections.Counter()
         self.forbidden: set[str] = set()
+        self.metrics: refresh.Metrics | None = None
+        self.on_quota_wait: Callable[[], None] | None = None
+
+    def _observe(self, host: str, headers: dict[str, str]) -> None:
+        advertised = rate_windows(headers.get("x-app-rate-limit", ""))
+        if not advertised:
+            return
+        used = rate_windows(headers.get("x-app-rate-limit-count", ""), 0)
+        limits = tuple((max(1, count * 9 // 10), seconds + (2.0 if seconds >= 60 else 0.5))
+                       for seconds, count in advertised.items())
+        previous = self.host_limits.get(host)
+        self.host_limits[host] = limits + self.cap
+        exhausted = [(safe, window) for seconds, (safe, window) in zip(advertised, limits)
+                     if used.get(seconds, 0) >= safe]
+
+        def deadline(times: Iterable[float]) -> float:
+            # When we saw all calls, the sliding window already paces them.
+            # Only take a full-window pause for unaccounted external usage.
+            now = self.clock()
+            return max((now + window for safe, window in exhausted
+                        if not limiter_wait(times, now, [(safe, window)])), default=0.0)
+
+        if host in self.shared:
+            if previous != self.host_limits[host] or exhausted:
+                with shared_pace(self.shared[host]) as pace:
+                    pace["limits"] = limits
+                    pace["blockedUntil"] = max(pace["blockedUntil"], deadline(pace["times"]))
+        elif exhausted:
+            self.blocked_until[host] = max(self.blocked_until.get(host, 0.0), deadline(self.history[host]))
+
+    def _wait_for_quota(self, delay: float) -> None:
+        self.sleep(min(delay, 1.0))
+        # A rate-limit window can outlast the entire batch age. Give the
+        # collector a chance to seal previous games outside the shared lock,
+        # then recheck the host budget before reserving another request.
+        if self.on_quota_wait and not STOP_REQUESTED:
+            self.on_quota_wait()
 
     def _acquire(self, host: str) -> None:
         if host in self.shared:
             self._acquire_shared(host, self.shared[host])
             return
-        longest = max(window for _count, window in self.limits)
+        limits = self.host_limits.get(host, self.limits)
+        longest = max(window for _count, window in limits)
         history = self.history[host]
         while True:
             if STOP_REQUESTED:
@@ -322,28 +411,29 @@ class RiotClient:
             now = self.clock()
             while history and now - history[0] >= longest:
                 history.popleft()
-            wait = max(limiter_wait(history, now, self.limits), self.blocked_until.get(host, 0.0) - now)
+            wait = max(limiter_wait(history, now, limits), self.blocked_until.get(host, 0.0) - now)
             if wait <= 0:
                 history.append(now)
                 self.requests[host] += 1
                 return
-            self.sleep(min(wait, 1.0))
+            self._wait_for_quota(wait)
 
     def _acquire_shared(self, host: str, path: pathlib.Path) -> None:
         """Pace a host that the collectors of other platforms on the same routing value also call."""
-        longest = max(window for _count, window in self.limits)
         while True:
             if STOP_REQUESTED:
                 raise KeyboardInterrupt()
             with shared_pace(path) as pace:
+                limits = tuple(pace["limits"]) + self.cap if pace["limits"] else self.limits
+                longest = max(window for _count, window in limits)
                 now = self.clock()
                 pace["times"] = [t for t in pace["times"] if now - t < longest]
-                wait = max(limiter_wait(pace["times"], now, self.limits), pace["blockedUntil"] - now)
+                wait = max(limiter_wait(pace["times"], now, limits), pace["blockedUntil"] - now)
                 if wait <= 0:
                     pace["times"].append(now)
                     self.requests[host] += 1
                     return
-            self.sleep(min(wait, 1.0))
+            self._wait_for_quota(wait)
 
     def _block(self, host: str, delay: float) -> None:
         until = self.clock() + delay
@@ -353,6 +443,18 @@ class RiotClient:
         else:
             self.blocked_until[host] = max(self.blocked_until.get(host, 0.0), until)
 
+    @contextlib.contextmanager
+    def _attempt(self, host: str, auth: bool, reconnect: bool = False):
+        if auth:
+            before = self.clock()
+            self._acquire(host)
+            if self.metrics:
+                self.metrics.add("requests.quota", self.clock() - before)
+        if reconnect and self.metrics:
+            self.metrics.count("retries.reconnect")
+        with refresh.timed(self.metrics, "requests.transport"):
+            yield
+
     def get(self, url: str, auth: bool = True) -> tuple[Any, str] | None:
         """GET JSON. Returns (body, receivedAt) or None for 404."""
         host = urllib.parse.urlsplit(url).netloc
@@ -360,13 +462,21 @@ class RiotClient:
         if auth:
             headers["X-Riot-Token"] = self.api_key
         for attempt in range(MAX_RETRIES):
+            if isinstance(self.transport, PooledTransport):
+                status, response_headers, body = self.transport(
+                    url, headers, attempt=lambda reconnect: self._attempt(host, auth, reconnect))
+            else:
+                with self._attempt(host, auth):
+                    status, response_headers, body = self.transport(url, headers)
             if auth:
-                self._acquire(host)
-            status, response_headers, body = self.transport(url, headers)
+                self._observe(host, response_headers)
             received_at = utc_iso()
             if 200 <= status < 300:
                 self.forbidden.clear()
-                return json.loads(body.decode("utf-8")), received_at
+                with refresh.timed(self.metrics, "requests.decode"):
+                    if self.metrics and orjson:
+                        return orjson.loads(body), received_at
+                    return json.loads(body.decode("utf-8")), received_at
             if status == 401:
                 raise KeyExpiredError(f"Riot API returned HTTP 401 (API key expired or invalid) for {redact_url(url)}")
             if status == 403:
@@ -381,11 +491,14 @@ class RiotClient:
             delay = retry_delay(status, response_headers.get("retry-after"), attempt)
             if delay is None:
                 raise RiotHTTPError(status, url, body)
+            if self.metrics:
+                self.metrics.count(f"retries.http{status}")
             if status == 429:
                 self.rate_limited[host] += 1
                 self._block(host, delay)
             else:
-                self.sleep(delay)
+                with refresh.timed(self.metrics, "requests.backoff"):
+                    self.sleep(delay)
         raise RiotHTTPError(status, url)
 
 
@@ -431,10 +544,17 @@ def atomic_write_bytes(path: pathlib.Path, data: bytes) -> None:
     tmp.replace(path)
 
 
+def encoded_json(envelope: dict[str, Any]) -> bytes:
+    return orjson.dumps(envelope) if orjson else json.dumps(envelope, separators=(",", ":")).encode("utf-8")
+
+
+def compressed_json(envelope: dict[str, Any]) -> bytes:
+    return gzip.compress(encoded_json(envelope), compresslevel=3, mtime=0)
+
+
 def match_archive_bytes(match: Any, timeline: Any) -> bytes:
     """Immutable match envelope. mtime=0 keeps a retried write byte-identical."""
-    raw = json.dumps({"schemaVersion": MATCH_SCHEMA, "match": match, "timeline": timeline}, separators=(",", ":"))
-    return gzip.compress(raw.encode("utf-8"), compresslevel=9, mtime=0)
+    return compressed_json({"schemaVersion": MATCH_SCHEMA, "match": match, "timeline": timeline})
 
 
 def rank_poll_archive_bytes(platform: str, regime: str, page: dict[str, Any]) -> bytes:
@@ -446,7 +566,7 @@ def rank_poll_archive_bytes(platform: str, regime: str, page: dict[str, Any]) ->
         "regime": regime,
         "pages": [page],
     }
-    return gzip.compress(json.dumps(envelope, separators=(",", ":")).encode("utf-8"), compresslevel=9, mtime=0)
+    return compressed_json(envelope)
 
 
 def measure_dir_bytes(root: pathlib.Path) -> int:
@@ -469,16 +589,30 @@ class Archive:
         self.static = self.root / "static"
         self.samples = self.root / "samples"
         self.state_path = self.root / "state.json"
+        self.transfer_files: list[pathlib.Path] | None = None
+        self.store = StateStore(self.root / "state.sqlite3")
         self.seen_path = self.root / "seen_matches.txt"
         for path in (self.matches, self.polls, self.static, self.samples):
             path.mkdir(parents=True, exist_ok=True)
         self.local_bytes = measure_dir_bytes(self.root)
 
-    def load_seen(self) -> set[str]:
+    def load_seen(self, review: refresh.Refresh | None = None) -> set[str]:
         known: set[str] = set()
         if self.seen_path.exists():
-            known = {line.strip() for line in self.seen_path.read_text(encoding="utf-8").splitlines() if line.strip()}
-        local = {p.name[: -len(".json.gz")] for p in self.matches.glob("*.json.gz")}
+            text = self.seen_path.read_text(encoding="utf-8")
+            tail = ""
+            if review and text and not text.endswith("\n"):
+                text, _, tail = text.rpartition("\n")
+            known = {line.strip() for line in text.splitlines() if line.strip()}
+            if review and tail:
+                completed = review.finish_line(self.seen_path, tail.encode(), known, sample=False)
+                known.add(completed.decode().strip())
+        if review:
+            # Only a confirmed publication is enough on its own. For pending
+            # archives, recover() checks the sample or journal first.
+            local = review.outbox.published_ids()
+        else:
+            local = {p.name[: -len(".json.gz")] for p in self.matches.glob("*.json.gz")}
         missing = sorted(local - known)
         if missing:
             with self.seen_path.open("a", encoding="utf-8") as handle:
@@ -504,8 +638,14 @@ class Archive:
         self.ensure_budget(len(data), offload)
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         name = f"rank-poll-{self.config.platform}-{stamp}-{hashlib.sha256(data).hexdigest()[:12]}.json.gz"
-        atomic_write_bytes(self.polls / name, data)
+        path = self.polls / name
+        atomic_write_bytes(path, data)
         self.local_bytes += len(data)
+        if self.config.review:
+            # A seed can outlive its first batch, and offload can move this
+            # poll before the batch checkpoint. Make the reference durable now.
+            refresh.fsync_path(path)
+            refresh.fsync_path(self.polls)
         return name
 
     def write_match(self, match_id: str, data: bytes, offload: Callable[[], bool]) -> None:
@@ -517,7 +657,7 @@ class Archive:
 
     def append_sample(self, row: dict[str, Any]) -> None:
         day = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
-        line = (json.dumps(row, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+        line = refresh.sample_line(row)
         with (self.samples / f"samples-{self.config.platform}-{day}.jsonl").open("ab") as handle:
             handle.write(line)
         self.local_bytes += len(line)
@@ -569,10 +709,86 @@ def new_state(config: Config) -> dict[str, Any]:
     }
 
 
-def load_state(archive: Archive, config: Config) -> dict[str, Any]:
+class StateStore:
+    """Single writer, transactional checkpoints. Keep independent copies for dirty comparisons."""
+
+    queues = {"seeds": "puuid", "pending": "matchId", "historyBackfillPlayers": "puuid", "waiting": None}
+
+    def __init__(self, path: pathlib.Path) -> None:
+        self.path = path
+        self.previous: dict[tuple[str, str], Any] = {}
+
+    def read(self) -> dict[str, Any] | None:
+        if not self.path.exists():
+            return None
+        with contextlib.closing(sqlite3.connect(self.path)) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='checkpoint'").fetchone():
+                return None
+            self.previous = {(section, key): json.loads(data) for section, key, data in
+                             db.execute("SELECT section, id, data FROM checkpoint")}
+        if not self.previous:
+            return None
+        rows = copy.deepcopy(self.previous)
+        state = {key: value for (section, key), value in rows.items() if section == "meta"}
+        for name in self.queues:
+            ordered = sorted((value for (section, _), value in rows.items() if section == name),
+                             key=lambda pair: pair[0])
+            queue = [item for _, item in ordered]
+            if name != "waiting":
+                state[name] = queue
+            elif state.get("lobbyRanks") is not None:
+                state["lobbyRanks"]["waiting"] = queue
+        state["historyBackfilledPuuids"] = {k: v for (section, k), v in rows.items() if section == "seen"}
+        return state
+
+    def write(self, state: dict[str, Any]) -> None:
+        meta = dict(state)
+        rows = {}
+        lobby = dict(meta.get("lobbyRanks") or {})
+        if lobby:
+            meta["lobbyRanks"] = lobby
+        for name, field in self.queues.items():
+            items = lobby.pop("waiting", []) if name == "waiting" else meta.pop(name, [])
+            # Monotone positions survive pops from anywhere in the queue.
+            # A normal pop/append never rewrites the remaining player IDs.
+            position = -1
+            for item in items:
+                key = item[field] if field else item[0]
+                if (name, key) in rows:
+                    raise ValueError(f"duplicate entry in {name}")
+                previous = self.previous.get((name, key))
+                position = max(position + 1, previous[0] if previous else 0)
+                rows[name, key] = [position, item]
+        rows.update({("seen", k): v for k, v in meta.pop("historyBackfilledPuuids", {}).items()})
+        rows.update({("meta", k): v for k, v in meta.items()})
+        removed = self.previous.keys() - rows.keys()
+        changed = {k: copy.deepcopy(v) for k, v in rows.items() if k not in self.previous or self.previous[k] != v}
+        if not changed and not removed:
+            return
+        with contextlib.closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute("CREATE TABLE IF NOT EXISTS checkpoint "
+                       "(section TEXT, id TEXT, data TEXT, PRIMARY KEY(section,id)) WITHOUT ROWID")
+            db.executemany("DELETE FROM checkpoint WHERE section=? AND id=?", removed)
+            db.executemany("INSERT OR REPLACE INTO checkpoint VALUES (?,?,?)",
+                           ((section, key, json.dumps(v, separators=(",", ":"))) for (section, key), v in changed.items()))
+        for key in removed:
+            del self.previous[key]
+        self.previous.update(changed)
+
+
+def snapshot(archive: Archive, state: dict[str, Any]) -> None:
+    write_snapshot(archive.state_path, state)
+
+
+def load_state(archive: Archive, config: Config, *, initialize: bool = True) -> dict[str, Any]:
     state = new_state(config)
-    if archive.state_path.exists():
+    stored = archive.store.read()
+    migrate = stored is None and archive.state_path.exists()
+    if migrate:
         stored = json.loads(archive.state_path.read_text(encoding="utf-8"))
+    if stored is not None:
         if stored.get("platform") != config.platform:
             raise SystemExit(f"{archive.state_path} belongs to platform {stored.get('platform')}, not {config.platform}")
         state.update(stored)
@@ -583,6 +799,8 @@ def load_state(archive: Archive, config: Config) -> dict[str, Any]:
     state.setdefault("historyBackfillPlayers", [])
     state.setdefault("historyBackfilledPuuids", {})
     state["offloadTarget"] = config.offload_target
+    if migrate and initialize:
+        archive.store.write(state)
     return state
 
 
@@ -681,30 +899,119 @@ class Collector:
         heapq.heapify(self.seed_due)
         self.active = collections.Counter(seed["puuid"] for seed in state["seeds"])
         self.rng = rng
-        self.known = archive.load_seen()
-        self.state["matchesArchived"] = len(self.known)
         self.apex: dict[str, dict[str, Any]] = {}
         self.exhausted: dict[str, float] = {}
         self.forward_turn = False
         self.archived_this_run = 0
         self.since_offload = 0
         self.last_save = 0.0
+        self.last_snapshot = 0.0
+        self.worker: threading.Thread | None = None
+        self.offload_result: dict[str, Any] = {}
+        self.offload_count = 0
         self.lobby: LobbyRanks | None = None
         if config.lobby_ranks:
             self.lobby = LobbyRanks(archive.root, config.platform, max_lag_ms=config.lobby_rank_max_lag_ms)
             self.lobby.load_state(state.get("lobbyRanks"))
         self.rank_client: RiotClient | None = None
+        self.review: refresh.Refresh | None = None
+        self.rank_snapshots: refresh.RankSnapshots = {}
+        if config.review:
+            self.review = refresh.Refresh(config.review, config.platform, archive.root,
+                                          sync_paths=self._review_paths)
+        # load_seen can repair the index. Take both writer locks first.
+        try:
+            self.known = archive.load_seen(self.review)
+            self.state["matchesArchived"] = len(self.known)
+            if self.review:
+                self.review.recover(self.archive.append_sample, self._restore_discovery, self.known, self._restore_progress)
+                self.state["pending"] = [item for item in self.state["pending"] if item["matchId"] not in self.known]
+                self.client.metrics = self.review.metrics
+                self.client.on_quota_wait = self._review_tick
+        except BaseException:
+            if self.review:
+                self.review.close()
+            raise
+
+    def _archive_progress(self, sample: dict[str, Any]) -> dict[str, Any]:
+        # Record absolute counters. A restart can happen before or after a
+        # normal state checkpoint without charging requests or coverage twice.
+        progress = {"archived": self.strata_stats()[sample["stratum"]]["archived"][sample["regime"]] + 1}
+        for key, attr in (("requestsByHost", "requests"), ("rateLimitedByHost", "rate_limited")):
+            totals = collections.Counter(self.state[key])
+            for client in (self.client, self.rank_client):
+                if client is not None:
+                    totals.update(getattr(client, attr).copy())
+            progress[key] = dict(totals)
+        return progress
+
+    def _restore_progress(self, sample: dict[str, Any], progress: dict[str, Any], raw: bytes | None) -> None:
+        # Recovery checks the journal digest and the envelope identity before
+        # supplying raw bytes. The local archive can already have been offloaded.
+        if raw is not None and sample["matchId"] not in self.known:
+            with self.archive.seen_path.open("a", encoding="utf-8") as handle:
+                handle.write(sample["matchId"] + "\n")
+            self.known.add(sample["matchId"])
+            self.state["matchesArchived"] = len(self.known)
+        for key in ("requestsByHost", "rateLimitedByHost"):
+            for host, total in progress.get(key, {}).items():
+                self.state[key][host] = max(self.state[key].get(host, 0), total)
+        counts = self.strata_stats()[sample["stratum"]]["archived"]
+        regime = sample["regime"]
+        if raw is not None and counts[regime] < progress.get("archived", 0):
+            match = json.loads(raw)["match"]
+            if self.lobby is not None:
+                self.lobby.on_match(match)
+            self.enqueue_history_backfill(match, sample, sample["gameCreation"])
+            counts[regime] = progress["archived"]
+
+    def _restore_discovery(self, sample: dict[str, Any]) -> None:
+        primary = {key: sample[key] for key in ("regime", "stratum", "tier", "division", "seedPuuid",
+                                                  "rankPoll", "snapshotReceivedAt", "pageSelection", "window")}
+        for attribution in [primary, *sample["alsoDiscoveredBy"]]:
+            merge_discoveries([sample["matchId"]], attribution, self.known, self.state["pending"], sample["discoveredAt"])
+        self.save(force=True)
+
+    def _review_paths(self) -> Iterable[pathlib.Path]:
+        yield from (self.archive.state_path, self.archive.store.path, self.archive.seen_path)
+        yield from self.archive.samples.glob("*.jsonl")
+        yield self.archive.samples
+
+    def _review_tick(self) -> None:
+        if self.review:
+            self.review.tick(self._review_checkpoint)
+
+    def _review_checkpoint(self) -> None:
+        assert self.config.review is not None
+        with self.lobby.lock if self.lobby else contextlib.nullcontext():
+            self.save(force=True)
+            self.rank_snapshots = refresh.snapshot_ranks(
+                self.archive.root, self.config.review.data_dir, self.config.platform, self.rank_snapshots)
+
+    def flush_review(self, timeout: float | None = None, *, reconcile: bool = False) -> dict[str, Any] | None:
+        if self.review:
+            return self.review.flush(self._review_checkpoint, timeout, reconcile=reconcile)
+        return None
+
+    def _protect_offload(self) -> None:
+        if self.review:
+            if self.review.outbox.summary()["problems"]:
+                raise refresh.RefreshError("unresolved review archive, keeping originals on this host")
+            self.review.sync()
+            self.review.outbox.checkpointed()
 
     def start_lobby_ranks(self, api_key: str) -> None:
         """Look up lobby ranks on a thread with its own pacer, below the platform-host limit."""
         if self.lobby is None:
             return
         self.rank_client = RiotClient(api_key, limits=LOBBY_RANK_LIMITS)
+        self.rank_client.metrics = self.client.metrics
         self.lobby.start_worker(self.rank_client.get, self.config.platform_host, lambda: STOP_REQUESTED)
 
     # -- bookkeeping
 
     def save(self, force: bool = False) -> None:
+        self.finish_offload(wait=False)
         now = time.monotonic()
         if not force and now - self.last_save < STATE_SAVE_INTERVAL_SEC:
             return
@@ -721,7 +1028,10 @@ class Collector:
                 client.rate_limited[host] -= count
         if self.lobby is not None:
             self.state["lobbyRanks"] = self.lobby.to_state()
-        write_snapshot(self.archive.state_path, self.state)
+        self.archive.store.write(self.state)
+        if force or now - self.last_snapshot >= 900 or not self.archive.state_path.exists():
+            snapshot(self.archive, self.state)
+            self.last_snapshot = now
         self.last_save = now
 
     def requests_total(self) -> int:
@@ -734,12 +1044,48 @@ class Collector:
             return False
         return not (self.config.max_requests and self.requests_total() >= self.config.max_requests)
 
+    def finish_offload(self, wait: bool = True) -> None:
+        if self.worker is None or (not wait and self.worker.is_alive()):
+            return
+        self.worker.join()
+        self.worker = None
+        self.state.update(self.offload_result)
+        self.archive.local_bytes = measure_dir_bytes(self.archive.root)
+        if not self.state["lastOffloadError"]:
+            self.since_offload -= self.offload_count
+
+    def schedule_offload(self) -> None:
+        self.finish_offload(wait=False)
+        if self.worker is not None:
+            return
+        self.save(force=True)
+        self._protect_offload()
+        self.offload_count = self.since_offload
+        # The worker owns these copies. Only the main thread merges results
+        # and remeasures disk use, including writes made while rsync ran.
+        self.offload_result = {k: self.state[k] for k in
+                               ("offloadedFilesTotal", "offloadedBytesTotal", "lastOffloadAt", "lastOffloadError")}
+        batch = copy.copy(self.archive)
+        batch.transfer_files = [p for d in (batch.matches, batch.polls) for p in d.glob("*.json.gz")]
+
+        def send() -> None:
+            try:
+                offload_to_host(self.config, batch, self.offload_result)
+            except Exception as err:
+                self.offload_result["lastOffloadError"] = f"{type(err).__name__}: {err}"[:300]
+
+        self.worker = threading.Thread(target=send, name="archive-offload")
+        self.worker.start()
+
     def offload(self) -> bool:
+        # Disk pressure and clean shutdown require a synchronous drain.
+        self.finish_offload()
+        self.save(force=True)
+        self._protect_offload()
         ok = offload_to_host(self.config, self.archive, self.state)
         if ok:
             self.since_offload = 0
         return ok
-
 
     # -- seeds
 
@@ -826,15 +1172,20 @@ class Collector:
                 "checksAtMs": [snapshot_ms + offset for offset in self.config.forward_checks_ms],
                 "forwardFound": 0,
             }
-            bump(self.strata_stats()[stratum.key], "seedsEnrolled")
-            self.state["seeds"].append(seed)
-            order = self.seed_order[-1] + 1 if self.seed_order else 0
-            self.seed_order.append(order)
-            heapq.heappush(self.seed_due, (seed["checksAtMs"][0], order))
-            self.active[seed["puuid"]] += 1
-            if self.config.retro_window_ms > 0 and self.config.retro_per_seed > 0:
-                self.poll_seed(seed, sampling.retrospective_window(snapshot_ms, self.config.retro_window_ms),
-                               self.config.retro_per_seed)
+            # A quota checkpoint during the initial ID lookup must not
+            # persist this seed as already polled. Keep its forward checks
+            # even if the retrospective resource is forbidden.
+            try:
+                if self.config.retro_window_ms > 0 and self.config.retro_per_seed > 0:
+                    self.poll_seed(seed, sampling.retrospective_window(snapshot_ms, self.config.retro_window_ms),
+                                   self.config.retro_per_seed)
+            finally:
+                bump(self.strata_stats()[stratum.key], "seedsEnrolled")
+                self.state["seeds"].append(seed)
+                order = self.seed_order[-1] + 1 if self.seed_order else 0
+                self.seed_order.append(order)
+                heapq.heappush(self.seed_due, (seed["checksAtMs"][0], order))
+                self.active[seed["puuid"]] += 1
         return True
 
     def poll_seed(self, seed: dict[str, Any], window: Window, count: int) -> int:
@@ -915,16 +1266,22 @@ class Collector:
         queue: list[dict[str, Any]] = self.state.setdefault("historyBackfillPlayers", [])
         if not queue:
             return False
-        entry = queue.pop(0)
-        seen: dict[str, int] = self.state.setdefault("historyBackfilledPuuids", {})
-        seen[entry["puuid"]] = int(time.time() * 1000)
+        entry = queue[0]
+        started = int(time.time() * 1000)
         window = sampling.history_backfill_window(int(entry["anchorMs"]), self.config.history_backfill_window_ms)
+
+        def finish() -> None:
+            queue.pop(0)
+            self.state.setdefault("historyBackfilledPuuids", {})[entry["puuid"]] = started
+
         try:
             self.poll_seed(entry, window, self.config.history_backfill_per_player)
-        except RiotHTTPError as err:
-            if err.status != 403:
-                raise
+        except RiotHTTPError:
+            # Drop a terminal resource error. A stop or expired key instead
+            # leaves the player at the front for the next run.
+            finish()
             raise
+        finish()
         return True
 
     def due_seed_index(self, now_ms: int) -> int | None:
@@ -961,42 +1318,89 @@ class Collector:
     # -- matches
 
     def fetch_pending(self, index: int) -> None:
-        item = self.state["pending"].pop(index)
+        # A forced save can run on any failure, including a failed journal
+        # write. Leave the discovery in place until rejection or archival.
+        pending = self.state["pending"]
+        item = pending[index]
         match_id = item["matchId"]
         if match_id in self.known:
+            pending.pop(index)
             return
+        metrics = self.review.metrics if self.review else None
+        if self.review and not self.review.valid_id(match_id):
+            bump(self.state["rejected"], "invalid_match_id")
+            pending.pop(index)
+            return
+        if metrics:
+            metrics.add(f"pending.{item_regime(item)}", time.time() - iso_ms(item["discoveredAt"]) / 1000)
         base = f"https://{self.config.routing_host}/lol/match/v5/matches/{urllib.parse.quote(match_id, safe='')}"
-        match = self.client.get(base)
-        timeline = self.client.get(f"{base}/timeline") if match is not None else None
+        try:
+            match = self.client.get(base)
+            timeline = self.client.get(f"{base}/timeline") if match is not None else None
+        except RiotHTTPError:
+            # The client has exhausted its retries or rejected this resource.
+            # The outer loop records the error and moves to the next game.
+            # Stops and key expiry keep the item in place for a later run.
+            pending.pop(index)
+            raise
         if match is None or timeline is None:
             bump(self.state["rejected"], "not_found")
+            pending.pop(index)
             return
         reason = sampling.match_rejection(match[0], timeline[0])
+        if self.review and reason is None and (
+            (match[0].get("metadata") or {}).get("matchId") != match_id
+            or (timeline[0].get("metadata") or {}).get("matchId", match_id) != match_id
+        ):
+            reason = "archive_identity_mismatch"
         game_creation = match[0]["info"]["gameCreation"] if reason is None else None
         attributions = resolve_attributions(item, game_creation) if game_creation is not None else []
         if reason is None and not attributions:
             reason = "outside_window"
         if reason is not None:
             bump(self.state["rejected"], reason)
+            pending.pop(index)
             return
-        self.archive.write_match(match_id, match_archive_bytes(match[0], timeline[0]), self.offload)
-        if self.lobby is not None:
-            self.lobby.on_match(match[0])
         primary, others = attributions[0], attributions[1:]
-        self.archive.append_sample({
+        if self.review:
+            with refresh.timed(metrics, "localWrite.encode"):
+                raw = encoded_json({"schemaVersion": MATCH_SCHEMA, "match": match[0], "timeline": timeline[0]})
+            with refresh.timed(metrics, "localWrite.gzip"):
+                data = gzip.compress(raw, compresslevel=3, mtime=0)
+            self.review.speculate(match_id, data, len(raw))
+        else:
+            data = match_archive_bytes(match[0], timeline[0])
+        sample = {
             "schemaVersion": SAMPLE_SCHEMA, "kind": "archive", "matchId": match_id,
             "platform": self.config.platform, "allocation": sampling.ALLOCATION,
             "gameCreation": game_creation, "discoveredAt": item["discoveredAt"], "archivedAt": utc_iso(),
             **primary, "alsoDiscoveredBy": others,
-        })
+        }
+        with refresh.timed(metrics, "localWrite.archive"):
+            if self.review:
+                progress = self._archive_progress(sample)
+                archive_sha = self.review.outbox.intent(sample, data, progress)
+            self.archive.write_match(match_id, data, self.offload)
+            if self.lobby is not None:
+                self.lobby.on_match(match[0])
+            started = sample["archivedAt"]
+            sample["archivedAt"] = utc_iso()
+            if self.review and sample["archivedAt"] != started:
+                self.review.outbox.stamp_intent(sample, progress)
+            self.archive.append_sample(sample)
+        pending.pop(index)
         self.known.add(match_id)
         self.archived_this_run += 1
         self.since_offload += 1
         self.state["matchesArchived"] = len(self.known)
         bump(self.strata_stats()[primary["stratum"]]["archived"], primary["regime"])
         self.enqueue_history_backfill(match[0], primary, game_creation)
+        if self.review:
+            self.review.archived(match_id, raw, data, regime=primary["regime"], archive_sha=archive_sha,
+                                 discovered_at=item["discoveredAt"], patch=match[0]["info"].get("gameVersion"))
+            self._review_tick()
         if self.config.offload_target and self.since_offload >= self.config.offload_every_matches:
-            self.offload()
+            self.schedule_offload()
 
     # -- loop
 
@@ -1044,6 +1448,7 @@ class Collector:
 
     def run(self) -> None:
         while self.budget_left():
+            self._review_tick()
             try:
                 worked = self.step()
             except RiotHTTPError as err:
@@ -1055,7 +1460,8 @@ class Collector:
                 pause = self.idle_seconds()
                 deadline = time.monotonic() + pause
                 while not STOP_REQUESTED and time.monotonic() < deadline:
-                    time.sleep(min(1.0, deadline - time.monotonic()))
+                    time.sleep(max(0.0, min(1.0, deadline - time.monotonic())))
+                    self._review_tick()
 
 
 # ---------------------------------------------------------------- static data
@@ -1101,22 +1507,35 @@ def offload_to_host(config: Config, archive: Archive, state: dict[str, Any]) -> 
     """Move immutable archives to the offload host; copy append-only and mutable files."""
     if not config.offload_target:
         return False
-    transport = shlex.join(["ssh", *SSH_OPTIONS])
+    with tempfile.TemporaryDirectory(prefix="rd-", dir="/tmp") as directory:
+        return _transfer(config, archive, state, pathlib.Path(directory))
+
+
+def _transfer(config: Config, archive: Archive, state: dict[str, Any], directory: pathlib.Path) -> bool:
+    options = [*SSH_OPTIONS, "-o", "ControlMaster=auto", "-o", "ControlPersist=120",
+               "-o", f"ControlPath={directory}/ssh-%C"]
+    transport = shlex.join(["ssh", *options])
     remote = config.offload_path.rstrip("/")
 
     def rsync(sources: list[str], dest: str, remove: bool, timeout: int) -> None:
         args = ["rsync", "-a", "--partial", "--delay-updates", "--exclude=*.tmp.*", "-e", transport]
         if remove:
-            args.append("--remove-source-files")
+            # A directory-wide move could pick up a file still being registered
+            # by the main thread. Restrict removal to the initial batch.
+            listing = directory / "files"
+            listing.write_bytes(b"".join(os.fsencode(p.name) + b"\0" for p in moving if p.parent == pathlib.Path(sources[0])))
+            args.extend(["--remove-source-files", "--from0", f"--files-from={listing}"])
         subprocess.run([*args, *sources, f"{config.offload_host}:{dest}"],
                        check=True, capture_output=True, timeout=timeout)
 
     try:
         subdirs = ("matches", "rank-polls", "static", "samples", "lobby-ranks")
-        subprocess.run(["ssh", *SSH_OPTIONS, config.offload_host,
+        subprocess.run(["ssh", *options, config.offload_host,
                         "mkdir -p " + " ".join(shlex.quote(f"{remote}/{d}") for d in subdirs)],
                        check=True, capture_output=True, timeout=30)
-        moving = [p for d in (archive.matches, archive.polls) for p in d.glob("*.json.gz")]
+        moving = archive.transfer_files
+        if moving is None:
+            moving = [p for d in (archive.matches, archive.polls) for p in d.glob("*.json.gz")]
         moving_bytes = sum(p.stat().st_size for p in moving)
         if any(p.parent == archive.matches for p in moving):
             rsync([f"{archive.matches}/"], f"{remote}/matches/", True, 600)
@@ -1169,7 +1588,7 @@ def build_discord_alert(kind: str, config: Config, state: dict[str, Any], detail
         next_step = (
             "1. Regenerate your 24h key at https://developer.riotgames.com/\n"
             "2. Update `RIOT_API_KEY=` in the collector env file\n"
-            f"3. `systemctl --user restart {service}` (resumes from `state.json`)"
+            f"3. `systemctl --user restart {service}` (resumes from `state.sqlite3`)"
         )
     elif kind == "disk_cap":
         content = f"<@{user_id}> 💾 **Rift Delta {config.platform} collector hit the local disk cap on `{host}`.**"
@@ -1307,6 +1726,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--no-offload", action="store_true", help="Keep everything local.")
     parser.add_argument("--no-static", action="store_true", help="Skip the Data Dragon item sync.")
     parser.add_argument("--summary", action="store_true", help="Print a JSON summary of the archive and exit.")
+    parser.add_argument("--review-flush", action="store_true",
+                        help="Recover and process retained review archives locally, without a provider key.")
     parser.add_argument("--offload-now", action="store_true", help="Offload staged archives and exit.")
     parser.add_argument("--dry-run-discord", action="store_true", help="Print a redacted key-expiry alert and exit.")
     parser.add_argument("--test-discord", action="store_true", help="Send a test Discord alert and exit.")
@@ -1317,19 +1738,41 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     config = load_config(args)
     archive = Archive(config)
-    state = load_state(archive, config)
+    state = load_state(archive, config, initialize=not (args.summary or args.dry_run_discord or args.test_discord))
 
     if args.summary:
         summary = summarize(archive, state)
-        if summary["keyFingerprint"] is not None:
+        review = refresh.read_summary(archive.root)
+        if review is not None:
+            summary["review"] = review
+        if summary["keyFingerprint"] is not None and (os.environ.get("RIOT_API_KEY") or
+                                                      (config.env_file and config.env_file.is_file())):
             summary["keyIsCurrent"] = summary["keyFingerprint"] == key_fingerprint(load_api_key(config))
         print(json.dumps(summary, indent=2))
         return 0
     if args.dry_run_discord or args.test_discord:
         kind = "key_expired" if args.dry_run_discord else "test"
         return 0 if send_discord_alert(kind, config, state, "Manual alert check.", dry_run=args.dry_run_discord) else 1
+    if args.review_flush or (args.offload_now and config.review):
+        if not config.review:
+            raise SystemExit("--review-flush requires COLLECT_REVIEW_ROOT and COLLECT_REVIEW_DATA_DIR")
+        collector = Collector(config, RiotClient(""), archive, state, random.Random())
+        assert collector.review
+        try:
+            if args.review_flush:
+                summary = collector.flush_review(config.review.build_timeout_sec, reconcile=True)
+                assert summary
+                print(json.dumps(summary, indent=2))
+                return int(bool(summary["pending"] or summary["problems"] or summary["consecutiveFailures"]))
+            return 0 if collector.offload() else 1
+        finally:
+            collector.review.close()
     if args.offload_now:
-        return 0 if offload_to_host(config, archive, state) else 1
+        snapshot(archive, state)
+        ok = offload_to_host(config, archive, state)
+        archive.store.write(state)
+        snapshot(archive, state)
+        return 0 if ok else 1
 
     def stop(_sig: int, _frame: Any) -> None:
         global STOP_REQUESTED
@@ -1381,8 +1824,15 @@ def main(argv: list[str] | None = None) -> int:
         state["lastStopReason"] = f"{type(err).__name__}: {err}"[:300]
         raise
     finally:
-        archive.local_bytes = measure_dir_bytes(archive.root)
-        collector.save(force=True)
+        try:
+            collector.finish_offload()
+            archive.local_bytes = measure_dir_bytes(archive.root)
+            collector.save(force=True)
+            if state["status"] != "error":
+                collector.flush_review()
+        finally:
+            if collector.review:
+                collector.review.close()
 
 
 if __name__ == "__main__":

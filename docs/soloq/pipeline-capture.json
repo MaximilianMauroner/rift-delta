@@ -1,0 +1,32 @@
+{
+  "completeStream": {
+    "byteIdenticalFiles": 4,
+    "exit": 0,
+    "records": 2
+  },
+  "final": {
+    "groups": 141,
+    "markerSha256": "6ac979ea5c3b4ed8eb33b82cd01937201e752e3ca0ee55b110a3ed59f9f88c46",
+    "stage": "authenticatedChromium",
+    "timingSha256": "6bdc2a34f65ac256678920be087a28ae20b173034c800291f901e834bd0bc73b"
+  },
+  "initial": {
+    "groups": 141,
+    "markerSha256": "edc960873bca20520a82c3efdecfa476d90d70f75de67b80f118b4428fccce6f",
+    "stage": "prepareIndex",
+    "timingSha256": "7110b2fe46a53a1a6dd6ab0511f5e29d6246901d466f3ced909903eb864825b1"
+  },
+  "interruptedStream": {
+    "byteIdenticalFiles": 2,
+    "exit": 1,
+    "lastStage": "prepareIndex",
+    "records": 1
+  },
+  "kind": "retainedClockReplay",
+  "modelFit": false,
+  "runtime": "Google Colab",
+  "sourceSha256": "665a9b5fb5815c86c3c04c200085266beb7dfb1628d2620878532239646bc32d",
+  "suiteLogSha256": "5eb152f8f5e265bbf0ff2657059874602c199ff28c7a11976ab45b4c00708fbf",
+  "testsPassed": 77,
+  "testsSha256": "b4500eb13196890f9af73cf819a0227e97c85e42a95288dca24331837f4f86fe"
+}

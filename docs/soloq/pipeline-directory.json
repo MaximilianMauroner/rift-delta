@@ -1,0 +1,20 @@
+{
+  "directoryInodeOnly": true,
+  "indexReceipt": "d0a06e8c011d9b0fe94dd2bb5a9a2a800382157865a1155e58984bd45d728487",
+  "inputBytes": 11729077839,
+  "inputFiles": 153,
+  "inputsSha256": {
+    "events": "d55550570aab7032699a0c9ddea6abc5ddf600b5c511c0fe5d60daaaf8d8f460",
+    "frames": "66557a1672c962f735a1b1dfadad7579d6111dd1fa2eaf2dd5fc7abdb9e80c9c",
+    "history": "fa47c25f81e3844f60a4354ca71f4e8363b3409808e6e570e0dd32084425da95",
+    "matches": "19c02fb114293567d53e4090b1313f13ffa1fd129ada3329dd9bd6f00e6433f6"
+  },
+  "originalRecordSha256": "3df7a5198b050ac4a05da4929e8823df6296774d262a1226635aec2cadf0d9f0",
+  "outputs": 493,
+  "partialTimingSha256": "7110b2fe46a53a1a6dd6ab0511f5e29d6246901d466f3ced909903eb864825b1",
+  "rehashSec": 33.38690009700076,
+  "sameBoot": true,
+  "sourceFiles": 65,
+  "stagesSha256": "037587c5b76d69baea1c447221dd039a42b3b75d3a63166beeca2be3b2fd1641",
+  "updatedRecordSha256": "edc960873bca20520a82c3efdecfa476d90d70f75de67b80f118b4428fccce6f"
+}

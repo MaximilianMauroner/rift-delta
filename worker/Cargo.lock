@@ -1738,8 +1738,11 @@ dependencies = [
  "flate2",
  "parquet",
  "rayon",
+ "ring",
+ "rustix",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1752,11 +1755,12 @@ dependencies = [
  "ort",
  "parquet",
  "rift-ml-encode",
+ "rift-ml-lake",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "tokio",
+ "tower",
  "zip",
 ]
 

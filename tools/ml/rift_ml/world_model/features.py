@@ -235,16 +235,17 @@ ROLE_PRIOR_BUCKET_MS = 86_400_000
 ROLE_PRIOR_DECIMALS = 4
 
 
-def fit_role_prior(games):
+def fit_role_prior(games, *, votes=None):
     """Accumulate soft votes per training pick with known pregame role history.
 
     Votes are summed per champion and UTC day of lobby creation, then stored cumulatively.
     A lobby created on day D reads only days strictly before D, so same-day picks never count.
     """
     daily = defaultdict(dict)
-    for game in sorted(games, key=lambda g: g.match["creation_ms"]):
+    for idx, game in sorted(enumerate(games), key=lambda pair: pair[1].match["creation_ms"]):
         day = int(game.match["creation_ms"]) // ROLE_PRIOR_BUCKET_MS
-        for c, shares in zip(game.match["champions"], game.x[0, :, SHARES]):
+        lobby = game.x[0, :, SHARES] if votes is None else votes[idx]
+        for c, shares in zip(game.match["champions"], lobby, strict=True):
             if shares.any():
                 days = daily[str(int(c))]
                 days[day] = days.get(day, 0) + shares.astype(np.float64)
@@ -651,7 +652,9 @@ def read_form(lake, wanted=None):
         columns=["match_id", "creation_ms", "end_ms", "puuids", "champions", "blue_win"],
     )
     order = np.argsort(np.asarray(table["creation_ms"]), kind="stable")
-    return form_rows(table.take(pa.array(order)).to_pylist(), wanted)
+    ordered = table.take(pa.array(order))
+    rows = (row for batch in ordered.to_batches(max_chunksize=4096) for row in batch.to_pylist())
+    return form_rows(rows, wanted)
 
 
 def has_form(history):

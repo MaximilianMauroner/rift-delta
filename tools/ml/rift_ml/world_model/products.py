@@ -23,83 +23,85 @@ from .features import (
     mask_history,
     read_games,
 )
-from .train import fit, split
+from .train import _PackedGames, fit, split
 
 
-def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=None, **config):
+OOF_SCHEMA = pa.schema({
+    "match_id": pa.string(), "frame_idx": pa.int32(), "fold": pa.int32(),
+    "champion_only": pa.float64(), "with_history": pa.float64(), "probability": pa.float64(),
+})
+
+
+def predict_fold(rows, catalog, games, packed_all, fold, past, future, c1_epochs, **config):
+    """Fit from the purged past. Return one row for every held-out nonterminal frame."""
+    device = config.get("device")
+    train = [games[i] for i in past]
+    earlier, _ = split(train, 0.9)
+    base, _ = split(earlier, 0.85)
+    cutoff = max(g.match["end_ms"] for g in base)
+    early = rows.through(cutoff) if isinstance(rows, entities.Examples) else [
+        r for r in rows if r["end_ms"] <= cutoff
+    ]
+    data = entities.pretrain(early, catalog, c1_epochs, device=device).arrays()
+    del early
+    future_games = [games[i] for i in future]
+    if packed_all is not None:
+        runtime = fit(games, data, packed_all=packed_all, game_indices=past, **config)
+        packed_all.apply_roles(games, runtime.role_prior, future)
+        full_probs = packed_all.probability_packed(future, runtime, device=device)
+        champ_only_p0 = packed_all.probability_packed_champ_only(future, runtime, device=device)
+    else:
+        runtime = fit(train, data, **config)
+        for game in future_games:
+            assign_roles(game, runtime.role_prior)
+        full_probs = runtime.probability_many([g.x for g in future_games], device=device, derived=True)
+        drafts = [g.x[:1] for g in future_games]
+        champ_only_p0 = np.array(
+            [
+                float(p[0])
+                for p in runtime.probability_many(
+                    [mask_history(x, np.zeros(10)) for x in drafts], device=device, derived=True
+                )
+            ],
+            dtype=np.float64,
+        )
+    sizes = np.array([len(g.frame_idx) for g in future_games], dtype=np.int64)
+    if any(len(p) != size + 1 for p, size in zip(full_probs, sizes, strict=True)):
+        raise ValueError("Held-out frame counts changed")
+    return pa.Table.from_arrays([
+        pa.array([g.match["match_id"] for g in future_games]).take(np.repeat(np.arange(len(sizes)), sizes)),
+        np.concatenate([g.frame_idx for g in future_games]),
+        np.full(sizes.sum(), fold, dtype=np.int32),
+        np.repeat(champ_only_p0, sizes),
+        np.repeat([p[0] for p in full_probs], sizes),
+        np.concatenate([p[1:] for p in full_probs]),
+    ], schema=OOF_SCHEMA)
+
+
+def oof_predict(lake, ddragon, directory, n_splits=5, c1_epochs=10, prepared=None,
+                *, packed_all=None, **config):
     if prepared is not None:
         rows, catalog, games = prepared
     else:
-        rows = list(entities.examples(lake))
-        catalog = entities.catalog(ddragon, {r["patch"] for r in rows})
+        rows = entities.collect_examples(lake)
+        catalog = entities.catalog(ddragon, rows.patches())
         games = read_games(lake, catalog)
     starts = [g.match["creation_ms"] for g in games]
     ends = [g.match["end_ms"] for g in games]
+    if packed_all is None and len(games) >= 2_000:
+        packed_all = _PackedGames(
+            games, "cpu", include_targets=True, compact_fp16=config.get("device") == "cuda"
+        )
     path = directory / "oof_c2.parquet"
     directory.mkdir(exist_ok=True, parents=True)
-    schema = pa.schema(
-        {
-            "match_id": pa.string(),
-            "frame_idx": pa.int32(),
-            "fold": pa.int32(),
-            "champion_only": pa.float64(),
-            "with_history": pa.float64(),
-            "probability": pa.float64(),
-        }
-    )
-    with pq.ParquetWriter(path, schema) as writer:
+    with pq.ParquetWriter(path, OOF_SCHEMA) as writer:
         for fold, (past, future) in enumerate(purged_splits(starts, ends, n_splits)):
-            train = [games[i] for i in past]
-            earlier, _ = split(train, 0.9)
-            base, _ = split(earlier, 0.85)
-            cutoff = max(g.match["end_ms"] for g in base)
-            data = entities.pretrain(
-                [r for r in rows if r["end_ms"] <= cutoff], catalog, c1_epochs
-            ).arrays()
-            runtime = fit(train, data, **config)
-            device = config.get("device")
-            future_games = [games[i] for i in future]
-            for game in future_games:
-                assign_roles(game, runtime.role_prior)
-            full_probs = runtime.probability_many(
-                [g.x for g in future_games], device=device, derived=True
-            )
-            champ_only_probs = runtime.probability_many(
-                [mask_history(g.x[:1], np.zeros(10)) for g in future_games],
-                device=device,
-                derived=True,
-            )
-            match_ids, frame_idxs, folds_col, champ_col, hist_col, prob_col = [], [], [], [], [], []
-            for game, full_p, champ_p in zip(future_games, full_probs, champ_only_probs, strict=True):
-                n_frames = len(game.frame_idx)
-                match_ids.extend([game.match["match_id"]] * n_frames)
-                frame_idxs.extend(game.frame_idx)
-                folds_col.extend([fold] * n_frames)
-                champ_col.extend([float(champ_p[0])] * n_frames)
-                hist_col.extend([float(full_p[0])] * n_frames)
-                prob_col.extend(float(p) for p in full_p[1:])
-            if match_ids:
-                writer.write_table(
-                    pa.table(
-                        {
-                            "match_id": match_ids,
-                            "frame_idx": frame_idxs,
-                            "fold": folds_col,
-                            "champion_only": champ_col,
-                            "with_history": hist_col,
-                            "probability": prob_col,
-                        },
-                        schema=schema,
-                    )
-                )
+            writer.write_table(predict_fold(
+                rows, catalog, games, packed_all, fold, past, future, c1_epochs, **config
+            ))
             logging.getLogger(__name__).info(
-                "oof fold %d/%d done: train=%d future=%d",
-                fold + 1,
-                n_splits,
-                len(train),
-                len(future_games),
+                "oof fold %d/%d done: train=%d future=%d", fold + 1, n_splits, len(past), len(future)
             )
-            del runtime, data, full_probs, champ_only_probs, future_games
             gc.collect()
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()

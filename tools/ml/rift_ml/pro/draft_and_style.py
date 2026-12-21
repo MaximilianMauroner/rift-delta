@@ -59,18 +59,22 @@ class Draft:
         # Recency-weighted pick share by champion: {champion: [mass, day]}.
         self.meta = {}
         self.meta_half_life = 30
+        self._shares_cache = None
 
     def observe_pick(self, champ, t):
         mass, last = self.meta.get(champ, (0.0, t))
         self.meta[champ] = [mass * 2 ** ((last - t) / self.meta_half_life) + 1, t]
+        self._shares_cache = None
 
     def shares(self, t):
-        mass = {
-            c: m * 2 ** ((last - t) / self.meta_half_life)
-            for c, (m, last) in self.meta.items()
-        }
+        if self._shares_cache is not None and self._shares_cache[0] == t:
+            return self._shares_cache[1]
+        inv_hl = 1.0 / self.meta_half_life
+        mass = {c: m * (2.0 ** ((last - t) * inv_hl)) for c, (m, last) in self.meta.items()}
         total = sum(mass.values())
-        return {c: m / total for c, m in mass.items()} if total else {}
+        out = {c: m / total for c, m in mass.items()} if total else {}
+        self._shares_cache = (t, out)
+        return out
 
     def coverage(self, player, shares, excluded=()):
         """Share of current picks the player has shown, saturating at five games."""

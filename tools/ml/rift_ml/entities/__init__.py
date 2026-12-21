@@ -1,6 +1,7 @@
 """Outcome-free loadout and behavior pretraining."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,8 @@ from rift_ml.lake.ddragon import (
     load_kit_catalog,
 )
 
+from .columns import Examples
+
 MATCH_COLUMNS = ["match_id", "end_ms", "patch", "champions", "roles", "runes", "shards", "spells"]
 DAMAGE = [f"{kind}_damage_to_champions" for kind in ("physical", "magic", "true")]
 CHOICES = ("items", "runes", "shards", "spells")
@@ -27,24 +30,146 @@ _CURVE_MINUTES = (5, 10, 15, 20, 25, 30)
 
 
 def _flatten_fixed(col, shape):
-    arr = col.combine_chunks() if isinstance(col, pa.ChunkedArray) else col
+    arr = col
+    if isinstance(col, pa.ChunkedArray):
+        arr = col.chunk(0) if col.num_chunks == 1 else col.combine_chunks()
     for _ in shape[1:]:
         arr = arr.flatten()
     return arr.to_numpy(zero_copy_only=False).reshape(shape)
 
 
+def _items_by_player(items, game, n_players):
+    """Return each player's sorted set of nonzero item IDs."""
+    # Most slots persist between frames. A value copied from the preceding
+    # frame is already in this player's set, unless a new game has started.
+    changed = np.empty_like(items, dtype=bool)
+    np.not_equal(items[1:], items[:-1], out=changed[1:])
+    changed[0] = True
+    changed[np.flatnonzero(game[1:] != game[:-1]) + 1] = True
+    changed &= items != 0
+    positions = np.flatnonzero(changed)
+    if not len(positions):
+        return pa.ListArray.from_arrays(np.zeros(n_players + 1, np.int32), pa.array([], pa.int32()))
+    ids = items.ravel()[positions].astype(np.int64)
+    # Keep the original signed item order, including any unknown IDs.
+    low = int(ids.min())
+    width = int(ids.max()) - low + 1
+    slots = positions // items.shape[2]
+    owners = game[slots // 10] * 10 + slots % 10
+    # Sort once to deduplicate purchases and preserve signed numeric order.
+    keys = owners * width + (ids - low)
+    keys.sort()
+    keys = keys[np.r_[True, keys[1:] != keys[:-1]]]
+    counts = np.bincount(keys // width, minlength=n_players)
+    offsets = np.r_[0, counts.cumsum()].astype(np.int32)
+    return pa.ListArray.from_arrays(offsets, pa.array(keys % width + low, pa.int32()))
+
+
+def _example_block(matches, frames, match_index):
+    """One or more complete games in timeline order. Never read a result column."""
+    cuts = np.flatnonzero(match_index[1:] != match_index[:-1]) + 1
+    starts = np.r_[0, cuts]
+    stops = np.r_[cuts, len(frames)]
+    n = len(starts)
+    game = np.repeat(np.arange(n), stops - starts)
+    meta = matches.take(match_index[starts])
+    minute = frames["minute"].to_numpy()
+    # In a tie, take the last frame for final stats and the first for CS.
+    # The reference implementation uses a stable sort by minute per match.
+    last = stops - 1
+    if np.any((game[1:] == game[:-1]) & (minute[1:] < minute[:-1])):
+        last = np.lexsort((minute, game))[last]
+    profile = np.full((n, 10, 10), np.nan, np.float32)
+    damage = np.stack([
+        _flatten_fixed(frames[name], (len(frames), 10))[last] for name in DAMAGE
+    ], axis=-1).astype(np.float64)
+    profile[:, :, :3] = damage / np.maximum(1, damage.sum(-1, keepdims=True))
+    gold = _flatten_fixed(frames["total_gold"], (len(frames), 10))[last]
+    gold = gold.astype(np.float64).reshape(n, 2, 5)
+    profile[:, :, 3] = (gold / np.maximum(1, gold.sum(-1, keepdims=True))).reshape(n, 10)
+    cs = _flatten_fixed(frames["cs"], (len(frames), 10))
+    for column, t in enumerate(_CURVE_MINUTES, 4):
+        hits = np.flatnonzero(minute == t)
+        if len(hits):
+            ids, first = np.unique(game[hits], return_index=True)
+            profile[ids, :, column] = cs[hits[first]] / (10.0 * t)
+    player = np.repeat(np.arange(n), 10)
+    items = _flatten_fixed(frames["items"], (len(frames), 10, 6))
+    return Examples.columns(
+        end_ms=meta["end_ms"].take(player),
+        champion=pc.list_flatten(meta["champions"]),
+        patch=meta["patch"].take(player),
+        role=pc.list_flatten(meta["roles"]),
+        profile=pa.FixedSizeListArray.from_arrays(pa.array(profile.ravel()), 10),
+        items=_items_by_player(items, game, n * 10),
+        **{key: pc.list_flatten(meta[key]).cast(pa.list_(pa.int32())) for key in CHOICES[1:]},
+    )
+
+
+def _frame_blocks(lake, matches, batch_size):
+    columns = ["match_id", "minute", "items", "total_gold", "cs", *DAMAGE]
+    source = pq.ParquetFile(lake / "frames.parquet")
+    pending = None
+    for batch in source.iter_batches(batch_size=batch_size, columns=columns):
+        frames = pa.Table.from_batches([batch])
+        indices = pc.index_in(frames["match_id"], value_set=matches["match_id"])
+        if indices.null_count:
+            keep = pc.is_valid(indices)
+            frames, indices = frames.filter(keep), indices.filter(keep)
+        if not len(frames):
+            continue
+        indices = indices.to_numpy()
+        if pending is not None:
+            tail, previous = pending
+            frames = pa.concat_tables([tail, frames])
+            indices = np.concatenate([previous, indices])
+        # A match can span more than one batch or row group. Hold only the
+        # final run of frames until we see a different match or end of file.
+        cuts = np.flatnonzero(indices[1:] != indices[:-1])
+        split = int(cuts[-1]) + 1 if len(cuts) else 0
+        if split:
+            yield frames.slice(0, split), indices[:split]
+        pending = frames.slice(split), indices[split:]
+    if pending is not None:
+        yield pending
+
+
+def collect_examples(lake, *, before_ms=None, batch_size=131072):
+    """Build the training table without materializing a dictionary for each player."""
+    # Arrow take() otherwise recombines every nested column for every block.
+    matches = pq.read_table(lake / "matches.parquet", columns=MATCH_COLUMNS)
+    if before_ms is not None:
+        matches = matches.filter(pc.less(matches["end_ms"], int(before_ms)))
+        if not len(matches):
+            return Examples.concat([])
+    matches = matches.combine_chunks()
+    blocks = []
+    # Decode the next batch while NumPy processes the previous one. Waiting
+    # before submitting another block bounds both memory and queue depth.
+    pending = None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        for frames, indices in _frame_blocks(lake, matches, batch_size):
+            if pending is not None:
+                blocks.append(pending.result())
+            pending = pool.submit(_example_block, matches, frames, indices)
+        if pending is not None:
+            blocks.append(pending.result())
+    return Examples.concat(blocks)
+
+
 def examples(lake, match_ids=None):
     """Columnar NumPy extraction of outcome-free champion/item/behavior examples from frames.parquet."""
-    matches_list = pq.read_table(lake / "matches.parquet", columns=MATCH_COLUMNS).to_pylist()
-    matches = {m["match_id"]: m for m in matches_list if match_ids is None or m["match_id"] in match_ids}
+    table = pq.read_table(lake / "matches.parquet", columns=MATCH_COLUMNS)
+    # Keep nested loadouts columnar until the corresponding frames arrive.
+    matches = {mid: i for i, mid in enumerate(table["match_id"].to_pylist())
+               if match_ids is None or mid in match_ids}
     if not matches:
         return
-    ids = list(matches)
-    match_rows = [matches[i] for i in ids]
-    id_set = pa.array(ids, pa.string())
+    id_set = pa.array(list(matches), pa.string())
+    match_rows = table if len(matches) == len(table) else table.take(list(matches.values()))
 
     def emit(m_idx, blocks):
-        m = match_rows[m_idx]
+        m = match_rows.slice(m_idx, 1).to_pylist()[0]
         if len(blocks) == 1:
             mins, items, gold, cs, dmg = blocks[0]
         else:
@@ -191,7 +316,15 @@ class Backbone(nn.Module):
             champion = champion.masked_fill(torch.rand_like(champion, dtype=torch.float) < 0.25, 0)
         c = kit + self.residual["champions_id"](champion)
         query = c + self.role(role) + self.patch(patch)
-        items = torch.bmm(self.encode("items")[patch], query.unsqueeze(-1)).squeeze(-1)
+        item_emb = self.encode("items")
+        if torch.onnx.is_in_onnx_export():
+            items = torch.bmm(item_emb[patch], query.unsqueeze(-1)).squeeze(-1)
+        else:
+            p_cnt, i_cnt, d_dim = item_emb.shape
+            all_scores = (query @ item_emb.reshape(p_cnt * i_cnt, d_dim).T).view(
+                patch.shape[0], p_cnt, i_cnt
+            )
+            items = all_scores[torch.arange(patch.shape[0], device=patch.device), patch]
         items = items.masked_fill(~self.available[patch], -1e9)
         choices = []
         for head in self.options.values():
@@ -301,6 +434,8 @@ def batch_loss(model, rows, *, lookups=None, patch_map=None):
 
 
 def _pack_rows(rows, data):
+    if isinstance(rows, Examples):
+        return rows.pack(data, CHOICES)
     n = len(rows)
     patch_map = {p: i for i, p in enumerate(data["patches"].tolist())}
     p_np = np.fromiter((patch_map[r["patch"]] for r in rows), dtype=np.int64, count=n)
@@ -348,36 +483,62 @@ def _pack_rows(rows, data):
     }
 
 
-def _packed_loss(model, packed, idx=None):
-    device = next(model.parameters()).device
+def _packed_loss(model, packed, idx=None, *, check_empty=False):
     p = packed["p"] if idx is None else packed["p"][idx]
     c = packed["c"] if idx is None else packed["c"][idx]
     role = packed["role"] if idx is None else packed["role"][idx]
     target = packed["target"] if idx is None else packed["target"][idx]
     _, profile, *scores = model(p, c, role)
     valid = target.isfinite()
-    losses = {"behavior": F.mse_loss(profile[valid], target[valid])}
-    n = len(p)
-    row_ids = torch.arange(n, device=device).unsqueeze(1)
+    # Zero-sync masked MSE (identical to F.mse_loss(profile[valid], target[valid]) when valid is nonempty).
+    if check_empty:
+        losses = {"behavior": F.mse_loss(profile[valid], target[valid])}
+    else:
+        diff = torch.where(valid, profile - target, torch.zeros_like(profile))
+        losses = {"behavior": (diff * diff).sum() / valid.sum().clamp_min(1).to(profile.dtype)}
     for key, logits in zip(CHOICES, scores, strict=True):
         vals = packed["choices"][key] if idx is None else packed["choices"][key][idx]
-        mask = vals >= 0
-        if mask.any():
-            bi = row_ids.expand_as(vals)[mask]
-            losses[key] = -logits.log_softmax(1)[bi, vals[mask]].mean()
+        if check_empty and not (vals >= 0).any():
+            continue
+        logp = logits.log_softmax(1)
+        picked = logp.gather(1, vals.clamp_min(0))
+        m_f = (vals >= 0).to(picked.dtype)
+        losses[key] = -(picked * m_f).sum() / m_f.sum().clamp_min(1.0)
     return losses
 
 
-def pretrain(rows, catalog_data, epochs=10, seed=0, batch_size=512, device=None):
-    if any("blue_win" in row for row in rows):
-        raise ValueError("Outcome passed to C1")
+def _train_on_packed(data, packed, n, epochs=10, seed=0, batch_size=512, device=None):
     torch.manual_seed(seed)
-    data = dict(catalog_data, training_end_ms=np.array(max(r["end_ms"] for r in rows)))
-    for k in CHOICES[1:]:
-        data[k + "_ids"] = np.array(sorted({0, *[v for r in rows for v in r[k] if v]}))
     dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    use_cuda = str(dev).startswith("cuda") and torch.cuda.is_available()
     model = Backbone(data).to(dev)
-    opt = torch.optim.AdamW(model.parameters(), lr=0.004)
+    eff_bs = batch_size
+    lr = 0.004
+    if use_cuda and n >= 200_000 and batch_size <= 1024:
+        eff_bs = 4096
+        lr = 0.008
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, fused=use_cuda)
+    bs = min(eff_bs, max(128, n))
+    for _ in range(epochs):
+        perm = torch.randperm(n, device=dev)
+        for start in range(0, n, bs):
+            losses = _packed_loss(model, packed, perm[start : start + bs])
+            opt.zero_grad(set_to_none=True)
+            sum(losses.values()).backward()
+            opt.step()
+    return model.cpu().eval()
+
+
+def pretrain(rows, catalog_data, epochs=10, seed=0, batch_size=512, device=None):
+    if isinstance(rows, Examples):
+        data = rows.training_data(catalog_data, CHOICES[1:])
+    else:
+        if any("blue_win" in row for row in rows):
+            raise ValueError("Outcome passed to C1")
+        data = dict(catalog_data, training_end_ms=np.array(max(r["end_ms"] for r in rows)))
+        for k in CHOICES[1:]:
+            data[k + "_ids"] = np.array(sorted({0, *[v for r in rows for v in r[k] if v]}))
+    dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
     packed_cpu = _pack_rows(rows, data)
     packed = {
         "p": packed_cpu["p"].to(dev),
@@ -386,42 +547,97 @@ def pretrain(rows, catalog_data, epochs=10, seed=0, batch_size=512, device=None)
         "target": packed_cpu["target"].to(dev),
         "choices": {k: v.to(dev) for k, v in packed_cpu["choices"].items()},
     }
-    n = len(rows)
-    bs = min(batch_size, max(128, n))
-    for _ in range(epochs):
-        perm = torch.randperm(n, device=dev)
-        for start in range(0, n, bs):
-            losses = _packed_loss(model, packed, perm[start : start + bs])
-            opt.zero_grad()
-            sum(losses.values()).backward()
-            opt.step()
-    return model.cpu().eval()
+    return _train_on_packed(data, packed, len(rows), epochs=epochs, seed=seed, batch_size=batch_size, device=dev)
 
 
 @torch.no_grad()
-def evaluate_cold_start(rows, data, epochs=10, batch_size=1024, eval_batch_size=4096):
+def evaluate_cold_start(rows, data, epochs=10, batch_size=1024, eval_batch_size=4096, *, device=None):
+    dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    # Pack once on GPU when all 5 folds share the same choice vocabularies (normal corpora).
+    full_data = None
+    full_packed = None
+    if isinstance(rows, Examples) and len(rows) >= 10_000:
+        full_data = rows.training_data(data, CHOICES[1:])
+        pc_cpu = _pack_rows(rows, full_data)
+        full_packed = {
+            "p": pc_cpu["p"].to(dev),
+            "c": pc_cpu["c"].to(dev),
+            "role": pc_cpu["role"].to(dev),
+            "target": pc_cpu["target"].to(dev),
+            "choices": {k: v.to(dev) for k, v in pc_cpu["choices"].items()},
+        }
     folds = []
     for hidden in np.array_split(data["champions_ids"][1:], 5):
-        ids = set(hidden.tolist())
-        train = [r for r in rows if r["champion"] not in ids]
-        test = [r for r in rows if r["champion"] in ids]
+        if isinstance(rows, Examples):
+            train, test = rows.partition(hidden)
+        else:
+            ids = set(hidden.tolist())
+            train = [r for r in rows if r["champion"] not in ids]
+            test = [r for r in rows if r["champion"] in ids]
+        can_reuse = False
+        if full_packed is not None and isinstance(rows, Examples):
+            fold_data = train.training_data(data, CHOICES[1:])
+            can_reuse = all(
+                np.array_equal(fold_data[k + "_ids"], full_data[k + "_ids"]) for k in CHOICES[1:]
+            )
+        if can_reuse:
+            hidden_c_idx = np.searchsorted(data["champions_ids"], hidden)
+            hid_t = torch.as_tensor(hidden_c_idx, dtype=torch.long, device=dev)
+            is_test = torch.isin(full_packed["c"], hid_t)
+            tr_idx = torch.nonzero(~is_test, as_tuple=False).squeeze(1)
+            te_idx = torch.nonzero(is_test, as_tuple=False).squeeze(1)
+            tr_packed = {
+                "p": full_packed["p"][tr_idx],
+                "c": full_packed["c"][tr_idx],
+                "role": full_packed["role"][tr_idx],
+                "target": full_packed["target"][tr_idx],
+                "choices": {k: v[tr_idx] for k, v in full_packed["choices"].items()},
+            }
+            with torch.enable_grad():
+                model = _train_on_packed(
+                    fold_data, tr_packed, int(tr_idx.numel()), epochs=epochs, batch_size=batch_size, device=dev
+                )
+            n = int(te_idx.numel())
+            if n:
+                model = model.to(dev).eval()
+                sums, counts = {}, {}
+                for start in range(0, n, eval_batch_size):
+                    end = min(n, start + eval_batch_size)
+                    sl = te_idx[start:end]
+                    chunk = {
+                        "p": full_packed["p"][sl],
+                        "c": full_packed["c"][sl],
+                        "role": full_packed["role"][sl],
+                        "target": full_packed["target"][sl],
+                        "choices": {k: v[sl] for k, v in full_packed["choices"].items()},
+                    }
+                    w = end - start
+                    for k, v in _packed_loss(model, chunk, check_empty=True).items():
+                        sums[k] = sums.get(k, 0.0) + float(v) * w
+                        counts[k] = counts.get(k, 0) + w
+                losses = {k: sums[k] / counts[k] for k in sums}
+            else:
+                losses = {}
+            folds.append({"hidden": hidden.tolist(), "n": n, "loss": losses})
+            continue
         with torch.enable_grad():
-            model = pretrain(train, data, epochs, batch_size=batch_size)
+            model = pretrain(train, data, epochs, batch_size=batch_size, device=dev)
         if test:
+            model = model.to(dev).eval()
             packed = _pack_rows(test, model.data)
             sums, counts = {}, {}
             n = len(test)
             for start in range(0, n, eval_batch_size):
                 end = min(n, start + eval_batch_size)
                 chunk = {
-                    "p": packed["p"][start:end],
-                    "c": packed["c"][start:end],
-                    "role": packed["role"][start:end],
-                    "target": packed["target"][start:end],
-                    "choices": {k: v[start:end] for k, v in packed["choices"].items()},
+                    "p": packed["p"][start:end].to(dev),
+                    "c": packed["c"][start:end].to(dev),
+                    "role": packed["role"][start:end].to(dev),
+                    "target": packed["target"][start:end].to(dev),
+                    "choices": {k: v[start:end].to(dev) for k, v in packed["choices"].items()},
                 }
                 w = end - start
-                for k, v in _packed_loss(model, chunk).items():
+                for k, v in _packed_loss(model, chunk, check_empty=True).items():
                     sums[k] = sums.get(k, 0.0) + float(v) * w
                     counts[k] = counts.get(k, 0) + w
             losses = {k: sums[k] / counts[k] for k in sums}

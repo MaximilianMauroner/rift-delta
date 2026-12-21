@@ -1,6 +1,8 @@
 import { spawn as nodeSpawn } from 'node:child_process'
-import { accessSync, constants as fsConstants } from 'node:fs'
+import { accessSync, constants as fsConstants, watch } from 'node:fs'
 import { createModelArtifactManager, validateCandidateRelease } from './model-artifacts.mjs'
+import { followReviews, launchReview } from './review-refresh.mjs'
+import { isGeneration, reviewTarget } from './review-store.mjs'
 
 export const DEFAULT_ML_BINARY_PATH = '/opt/rift-ml/bin/rift-ml-serve'
 export const DEFAULT_ORT_DYLIB_PATH = '/opt/rift-ml/lib/libonnxruntime.so'
@@ -82,6 +84,10 @@ export function classifyInferenceRoute(pathname, method, { reviewEnabled = false
     }
     return { action: 'proxy', route: 'coach_review', rateLimited: false }
   }
+  if (pathname === '/api/coach/review/updates' && reviewEnabled) {
+    if (upperMethod !== 'GET') return { action: 'reject', status: 405, code: 'method_not_allowed', message: 'Method not allowed.' }
+    return { action: 'reviewUpdate' }
+  }
   if (pathname === '/api/pro/draft/grade') {
     if (upperMethod !== 'POST') return { action: 'reject', status: 405, code: 'method_not_allowed', message: 'Method not allowed.' }
     return { action: 'proxy', route: 'pro_grade', rateLimited: true }
@@ -153,7 +159,11 @@ export function buildChildEnv({
   if (env.RIFT_ML_DRAIN_TIMEOUT_MS) allowed.RIFT_ML_DRAIN_TIMEOUT_MS = String(env.RIFT_ML_DRAIN_TIMEOUT_MS)
   if (generation?.modelsDir) allowed.RIFT_MODELS = generation.modelsDir
   if (generation?.kitCatalogDir) allowed.RIFT_KIT_CATALOG = generation.kitCatalogDir
-  if (generation?.reviewEnabled && generation?.lakeDir) allowed.RIFT_LAKE = generation.lakeDir
+  if (generation?.reviewEnabled && generation?.lakeDir) {
+    allowed.RIFT_LAKE = generation.lakeDir
+    if (generation.reviewRoot) allowed.RIFT_REVIEW_ROOT = generation.reviewRoot
+    if (generation.reviewIndex) allowed.RIFT_REVIEW_INDEX = generation.reviewIndex
+  }
   if (ortDylibPath) allowed.ORT_DYLIB_PATH = ortDylibPath
   if (extraEnv) {
     for (const [key, value] of Object.entries(extraEnv)) {
@@ -212,6 +222,85 @@ export function createModelInferenceSupervisor({
     // The running child keeps its release until it restarts, and loads catalog files lazily from it.
     retainReleases: () => (activeRelease ? [activeRelease] : []),
   })
+  const { reviewRoot, reviewIndex } = artifactManager.activeGeneration() ?? {}
+  if ((reviewRoot || reviewIndex) && mode !== 'lazy') throw new Error('Local review stores require the lazy native supervisor')
+  const reviewTimeoutMs = Math.min(6_000, requestTimeoutMs)
+  let reviewFollower = null
+  let reviewGeneration = null
+  const reviewWaiters = new Set()
+  let idleWatcher = null
+
+  function watchIdleReviews() {
+    if (idleWatcher || !reviewRoot || reviewGeneration || !reviewWaiters.size || shuttingDown) return
+    try {
+      idleWatcher = watch(reviewRoot, { persistent: false }, (_event, file) => {
+        if (!file || file === 'head.json' || file === 'pin.json') {
+          for (const notify of reviewWaiters) notify()
+        }
+      })
+      idleWatcher.on('error', () => {
+        idleWatcher?.close()
+        idleWatcher = null
+      })
+    } catch {
+      // The end of each long poll also reconciles the pointer.
+    }
+  }
+
+  function activateReview(generation) {
+    reviewGeneration = generation
+    for (const notify of reviewWaiters) notify()
+  }
+
+  // Only authenticated review pages subscribe. A waiting tab holds no
+  // inference permit and does not keep a lazy child alive or wake a cold one.
+  async function reviewUpdate(search, signal) {
+    if (!reviewRoot) return { status: 404, body: { ok: false } }
+    const previous = new URLSearchParams(search).get('after')
+    if (!isGeneration(previous)) return { status: 400, body: { ok: false } }
+    // A failed cold start stays FAILED until another request retries. An
+    // already open tab must be able to issue that request after cooldown.
+    const canRetry = () => !shuttingDown && !signal?.aborted && !reviewGeneration
+      && (state === 'STOPPED' || (state === 'FAILED' && now() >= cooldownUntil))
+    const pending = async () => {
+      if (!canRetry()) return false
+      const target = await reviewTarget(reviewRoot).catch(() => null)
+      return target !== null && target !== previous && canRetry()
+    }
+    if (!shuttingDown && !signal?.aborted && (!reviewGeneration || reviewGeneration === previous)) {
+      if (reviewWaiters.size >= 1024) return { status: 429, body: { ok: false } }
+      await new Promise(resolve => {
+        function finish() {
+          clearTimeout(timer)
+          signal?.removeEventListener('abort', finish)
+          reviewWaiters.delete(finish)
+          if (!reviewWaiters.size) {
+            idleWatcher?.close()
+            idleWatcher = null
+          }
+          resolve()
+        }
+        const cooldown = state === 'FAILED' ? cooldownUntil - now() : 0
+        const timer = setTimeout(finish, cooldown > 0 ? Math.min(20_000, cooldown) : 20_000)
+        timer.unref()
+        signal?.addEventListener('abort', finish, { once: true })
+        reviewWaiters.add(finish)
+        watchIdleReviews()
+        if (!reviewGeneration) void pending().then(changed => { if (changed) finish() })
+      })
+    }
+    // A stopped child cannot validate a release. Return only a hint, never a
+    // candidate digest. A normal authenticated review request validates it.
+    if (!reviewGeneration && await pending()) return { status: 200, body: { reviewGeneration: null, refreshPending: true } }
+    return { status: 200, body: { reviewGeneration } }
+  }
+
+  function stopFollowingReviews() {
+    reviewFollower?.stop()
+    reviewFollower = null
+    reviewGeneration = null
+    watchIdleReviews()
+  }
   const proLimiter = createSlidingWindowRateLimiter({
     maxRequests: proRateLimitPerMinute,
     windowMs: 60_000,
@@ -347,6 +436,7 @@ export function createModelInferenceSupervisor({
       return
     }
     clearIdleTimer()
+    stopFollowingReviews()
     state = 'DRAINING'
     const currentDrain = (async () => {
       try {
@@ -413,7 +503,7 @@ export function createModelInferenceSupervisor({
 
     const proc = spawnImpl(binaryPath, args, {
       env: childEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [generation?.reviewRoot ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     })
     onSpawn?.(proc)
     const prefix = `[rift-ml${label === 'validate' ? ' validate' : ''}]`
@@ -457,7 +547,7 @@ export function createModelInferenceSupervisor({
       for (const line of lines) if (line.trim()) logger.info?.(`${prefix} ${line}`)
     }
 
-    proc.stdout?.on('data', inspectOutput)
+    if (!generation?.reviewRoot) proc.stdout?.on('data', inspectOutput)
     proc.stderr?.on('data', forwardStderr)
 
     let spawnError = null
@@ -546,14 +636,15 @@ export function createModelInferenceSupervisor({
         : artifactManager.activeGeneration()
       if (shuttingDown) throw new Error('Supervisor shutting down during startup')
 
-      spawnCount += 1
-      const launched = await launchChild(generation, {
+      const launch = candidate => launchChild(candidate, {
         label: 'serve',
         onSpawn(proc) {
+          spawnCount += 1
           spawnedProc = proc
           child = proc
           proc.once('close', (code, signal) => {
             if (child !== proc) return
+            stopFollowingReviews()
             child = null
             activeOrigin = null
             activeRelease = null
@@ -567,6 +658,12 @@ export function createModelInferenceSupervisor({
           })
         },
       })
+      const launched = reviewRoot
+        ? await launchReview({
+            release: generation, launch, terminate: terminateChildProcess, fetchImpl,
+            timeoutMs: reviewTimeoutMs, logger, cancelled: () => shuttingDown,
+          })
+        : await launch(generation)
       if (child !== spawnedProc || shuttingDown) {
         await terminateChildProcess(spawnedProc, 'aborted-startup')
         throw new Error('Model inference startup superseded')
@@ -579,10 +676,23 @@ export function createModelInferenceSupervisor({
       lastError = null
       cooldownUntil = 0
       state = 'READY'
+      if (launched.activation) {
+        activateReview(launched.activation.generation)
+        reviewFollower = followReviews({
+          release: generation, launched, logger, timeoutMs: reviewTimeoutMs, stageTimeoutMs: startupTimeoutMs,
+          onLost() {
+            if (child === launched.proc && state === 'READY') void drainChild('review-control-lost')
+          },
+          onActivated(activation) {
+            if (child === launched.proc && state === 'READY') activateReview(activation.generation)
+          },
+        })
+      }
       scheduleIdleShutdown()
       return launched.origin
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      const message = reviewRoot ? 'Review startup validation failed' : error instanceof Error ? error.message : String(error)
+      if (reviewRoot) logger.warn?.(message + ': ' + error.message)
       lastError = message
       if (spawnedProc) {
         await terminateChildProcess(spawnedProc, 'startup-failure')
@@ -634,6 +744,7 @@ export function createModelInferenceSupervisor({
         defaultPatch: caps.defaultPatch,
         supportedPatches: caps.supportedPatches,
         reviewEnabled: caps.reviewEnabled,
+        ...(reviewRoot ? { reviewGeneration } : {}),
       },
       ...(lastReadyPayload && typeof lastReadyPayload === 'object' ? { lastReady: lastReadyPayload } : {}),
     }
@@ -647,18 +758,20 @@ export function createModelInferenceSupervisor({
       defaultPatch: caps.defaultPatch,
       supportedPatches: caps.supportedPatches,
       reviewEnabled: caps.reviewEnabled,
+      ...(reviewRoot ? { reviewGeneration } : {}),
       release: caps.release,
       runtimeVersion: caps.runtimeVersion,
     }
   }
 
-  async function forwardRequest({ pathname, search = '', method, contentType, bodyBuffer, clientIp }) {
+  async function forwardRequest({ pathname, search = '', method, contentType, bodyBuffer, clientIp, signal }) {
     const caps = artifactManager.capabilities()
     const decision = classifyInferenceRoute(pathname, method, { reviewEnabled: caps.reviewEnabled })
 
     if (decision.action === 'capabilities') {
       return { status: 200, body: capabilitiesPayload() }
     }
+    if (decision.action === 'reviewUpdate') return reviewUpdate(search, signal)
 
     if (decision.action === 'health') {
       if (mode === 'external') {
@@ -740,8 +853,16 @@ export function createModelInferenceSupervisor({
         signal: AbortSignal.timeout(requestTimeoutMs),
         redirect: 'error',
       })
+      // The response can belong to a request admitted before an atomic swap.
+      // Forward the worker's snapshot identity, never the latest pointer.
+      const served = decision.route === 'coach_review' ? upstream.headers.get('x-rift-review-generation') : null
+      if (reviewRoot && decision.route === 'coach_review' && upstream.ok && !isGeneration(served)) {
+        await upstream.body?.cancel()
+        throw new Error('Missing review generation')
+      }
       return {
         status: upstream.status,
+        ...(isGeneration(served) ? { headers: { 'x-rift-review-generation': served } } : {}),
         rawBody: Buffer.from(await upstream.arrayBuffer()),
         contentType: upstream.headers.get('content-type') ?? 'application/json; charset=utf-8',
       }
@@ -765,6 +886,8 @@ export function createModelInferenceSupervisor({
 
   async function shutdown() {
     shuttingDown = true
+    stopFollowingReviews()
+    for (const notify of reviewWaiters) notify()
     clearIdleTimer()
     while (waitQueue.length > 0) {
       const entry = waitQueue.shift()
@@ -807,5 +930,6 @@ export function createModelInferenceSupervisor({
     shutdown,
     status,
     validateGeneration,
+    refreshReview: async () => { await reviewFollower?.refresh() },
   }
 }

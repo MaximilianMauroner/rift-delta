@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{Context, Result};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::catalog::Kit;
@@ -27,8 +28,88 @@ const SLOTS: [(&str, &str, i64); 8] = [
     ("builds", "path", 0),
 ];
 
+#[derive(Deserialize)]
+struct Champion(Vec<f64>, Vec<f64>, #[serde(default)] String);
+
+#[derive(Deserialize)]
+struct Fit {
+    key: String,
+    mean: Vec<f64>,
+    support: Vec<serde_json::Number>,
+    tau: f64,
+}
+
+#[derive(Deserialize)]
+struct Gate {
+    passed: bool,
+}
+
+// Keep the sample count's original JSON number representation.
+#[derive(Deserialize)]
+struct Effect(f64, f64, serde_json::Number, f64, f64, f64);
+type Pair = (Effect, HashMap<String, Effect>);
+
+#[derive(Deserialize)]
+struct Local {
+    #[serde(rename = "ref")]
+    reference: usize,
+    popularity: Value,
+    pairs: HashMap<usize, Pair>,
+}
+
+#[derive(Deserialize)]
+struct Group {
+    #[serde(rename = "ref")]
+    reference: usize,
+    popularity: Value,
+    options: Vec<Value>,
+    cells: HashMap<String, Local>,
+    models: HashMap<i64, Fit>,
+    donors: Vec<HashMap<String, serde::de::IgnoredAny>>,
+    gate: Option<Gate>,
+    align: Option<Vec<String>>,
+}
+
+#[derive(Default)]
+struct Cells {
+    patches: HashMap<String, HashMap<String, Champion>>,
+    paths: HashMap<String, HashMap<String, Value>>,
+    groups: HashMap<String, Group>,
+}
+
+// The top-level key determines the schema. Dispatch before parsing the value
+// so large groups never need an intermediate JSON tree.
+impl<'de> Deserialize<'de> for Cells {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = Cells;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a choice checkpoint")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Cells, A::Error> {
+                let mut out = Cells::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    if !key.contains('/') {
+                        out.patches.insert(key, map.next_value()?);
+                    } else if key.contains("/path/") {
+                        out.paths.insert(key, map.next_value()?);
+                    } else {
+                        out.groups.insert(key, map.next_value()?);
+                    }
+                }
+                Ok(out)
+            }
+        }
+        d.deserialize_map(Visitor)
+    }
+}
+
 pub struct ChoiceModel {
-    cells: Map<String, Value>,
+    cells: Cells,
     arrays: HashMap<String, Array>,
 }
 
@@ -116,10 +197,6 @@ fn shrink(value: f64, variance: f64, prior: f64, prior_variance: f64) -> (f64, f
     (prior + weight * (value - prior), weight * variance)
 }
 
-fn floats(v: &Value) -> ApiResult<Vec<f64>> {
-    py::array(v)?.iter().map(py::num).collect()
-}
-
 fn lt(a: &Value, b: &Value) -> ApiResult<bool> {
     Ok(py::num(a)? < py::num(b)?)
 }
@@ -159,12 +236,12 @@ fn f32s(a: &Array) -> ApiResult<std::borrow::Cow<'_, [f32]>> {
 impl ChoiceModel {
     pub fn load(root: &Path) -> Result<Self> {
         crate::manifest::verify(root, Some("c3_choices"))?;
-        let cells: Value = serde_json::from_slice(&std::fs::read(root.join("cells.json"))?)
+        Self::load_verified(root)
+    }
+
+    pub(crate) fn load_verified(root: &Path) -> Result<Self> {
+        let cells = serde_json::from_slice(&std::fs::read(root.join("cells.json"))?)
             .context("cells.json")?;
-        let cells = match cells {
-            Value::Object(map) => map,
-            _ => anyhow::bail!("cells.json must hold an object"),
-        };
         let arrays = crate::npz::load(&root.join("weights.npz")).context("weights.npz")?;
         Ok(ChoiceModel { cells, arrays })
     }
@@ -187,41 +264,37 @@ impl ChoiceModel {
         context: &[(&str, Option<Value>); 4],
     ) -> ApiResult<Option<Value>> {
         let key = format!("{patch}/{role}/{kind}/{slot}");
-        let Some(group) = self.cells.get(&key).filter(|g| py::truthy(g)) else {
-            return Ok(None);
-        };
         let champion_key = champion.to_string();
         if kind == "path" {
-            return Ok(py::get(group, &champion_key)?.cloned());
+            return Ok(self
+                .cells
+                .paths
+                .get(&key)
+                .and_then(|g| g.get(&champion_key))
+                .cloned());
         }
+        let Some(group) = self.cells.groups.get(&key) else {
+            return Ok(None);
+        };
         let info = self
             .cells
+            .patches
             .get(patch)
             .ok_or_else(|| invalid(format!("KeyError: {patch}")))?;
-        if py::get(info, &champion_key)?.is_none() {
+        let Some(champion_info) = info.get(&champion_key) else {
             return Ok(None);
-        }
-        let info_of = |k: &str| -> ApiResult<&Value> { py::item(info, k) };
-        let local = py::get(py::item(group, "cells")?, &champion_key)?.filter(|l| py::truthy(l));
-        let reference = py::int(py::item(local.unwrap_or(group), "ref")?)? as usize;
-        let mut fit = py::get(
-            py::item(group, "models")?,
-            &champion.rem_euclid(5).to_string(),
-        )?
-        .filter(|f| py::truthy(f));
-        // v0.2 cells carry a transfer validation gate; unvalidated transfer is neither served
-        // nor used as a prior. v0.1 cells have no gate and keep their transfer.
-        if let Some(gate) = py::get(group, "gate")?.filter(|g| !g.is_null())
-            && !py::get(gate, "passed")?.is_some_and(py::truthy)
-        {
-            fit = None;
-        }
-        let options = py::array(py::item(group, "options")?)?;
-        let popularity = py::item(local.unwrap_or(group), "popularity")?.clone();
-        let has_pairs = match local {
-            Some(l) => py::truthy(py::item(l, "pairs")?),
-            None => false,
         };
+        let info_of = |k: &str| info.get(k).ok_or_else(|| invalid(format!("KeyError: {k}")));
+        let local = group.cells.get(&champion_key);
+        let reference = local.map_or(group.reference, |l| l.reference);
+        let mut fit = group
+            .models
+            .get(&champion.rem_euclid(5))
+            .filter(|_| group.gate.as_ref().is_none_or(|g| g.passed));
+        let options = &group.options;
+        let popularity = local.map_or(&group.popularity, |l| &l.popularity);
+        let has_pairs = local.is_some_and(|l| !l.pairs.is_empty());
+        let index_error = || invalid("IndexError: list index out of range");
         let changes: Vec<&str> = context
             .iter()
             .filter(|(_, v)| v.is_some())
@@ -233,10 +306,12 @@ impl ChoiceModel {
                 .ok_or_else(|| invalid("IndexError: list index out of range"))
         };
         if let Some(f) = fit
-            && lt(
-                py::index(py::item(f, "support")?, reference as i64)?,
-                &json!(40),
-            )?
+            && f.support
+                .get(reference)
+                .ok_or_else(index_error)?
+                .as_f64()
+                .unwrap()
+                < 40.0
             && !has_pairs
         {
             fit = None;
@@ -258,283 +333,274 @@ impl ChoiceModel {
                 "Descriptive",
             ))));
         }
-        let champion_info = info_of(&champion_key)?;
-        let champion_vector = floats(py::index(champion_info, 0)?)?;
-        let mut raw = Vec::new();
-        let mut var = Vec::new();
-        if let Some(f) = fit {
-            let mean = floats(py::item(f, "mean")?)?;
-            let mut ctx = mean.clone();
-            for (j, (_, ids)) in context.iter().enumerate() {
-                let Some(ids) = ids else { continue };
-                let ids: Vec<Value> = if j >= 2 {
-                    vec![ids.clone()]
-                } else {
-                    py::list(ids)?
-                };
-                let mut total = [0f64; 3];
-                for i in &ids {
-                    let composition = floats(py::index(info_of(&py::to_str(i))?, 1)?)?;
-                    if composition.len() != 3 {
-                        return Err(invalid("ValueError: could not broadcast"));
-                    }
-                    for (t, c) in total.iter_mut().zip(composition) {
-                        *t += c;
-                    }
-                }
-                if ctx.len() < 3 * j + 3 {
-                    return Err(invalid("ValueError: could not broadcast"));
-                }
-                ctx[3 * j..3 * j + 3].copy_from_slice(&total);
-            }
-            let actions = self.array(&key)?;
-            let (n, width) = (actions.shape[0], actions.shape[1]);
-            let values = f32s(actions)?;
-            // v0.1 fits hold 12 context means; v0.2 adds the fed-enemy state, which stays at
-            // its mean (zero after centring) because the route passes no enemy gold.
-            if champion_vector.is_empty() || ctx.len() < 12 || reference >= n {
-                return Err(invalid("ValueError: could not broadcast"));
-            }
-            let (cw, mw) = (champion_vector.len(), ctx.len());
-            let centered: Vec<f64> = ctx.iter().zip(&mean).map(|(a, b)| a - b).collect();
-            let name = py::string(py::item(f, "key")?)?;
-            let beta: Vec<f64> = f32s(self.array(name)?)?
-                .iter()
-                .map(|&b| f64::from(b))
-                .collect();
-            let selected = self
-                .array(&format!("{name}i"))?
-                .i64()
-                .map_err(|e| ApiError::Internal(e.to_string()))?;
-            let covariance = f32s(self.array(&format!("{name}v"))?)?;
-            let s = selected.len();
-            let columns = (1 + cw + mw) * width;
-            if beta.len() != columns
-                || covariance.len() != s * s
-                || selected.iter().any(|&k| k < 0 || k as usize >= columns)
-            {
-                return Err(invalid("ValueError: shapes not aligned"));
-            }
-            let wide: Vec<f64> = covariance.iter().map(|&c| f64::from(c)).collect();
-            let base = &values[reference * width..(reference + 1) * width];
-            let mut x = vec![0f64; columns];
-            // Options without support on both sides are skipped below whatever their variance.
-            let support = py::array(py::item(f, "support")?)?;
-            let floor = py::num(
-                support
-                    .get(reference)
-                    .ok_or_else(|| invalid("IndexError"))?,
-            )?;
-            for i in 0..n {
-                let skip = match support.get(i) {
-                    Some(v) => py::num(v)?.min(floor) <= 0.0,
-                    None => false,
-                };
-                if skip {
-                    raw.push(0.0);
-                    var.push(0.0);
-                    continue;
-                }
-                let row = &values[i * width..(i + 1) * width];
-                let delta: Vec<f64> = row
-                    .iter()
-                    .zip(base)
-                    .map(|(a, b)| f64::from(a - b))
-                    .collect();
-                x[..width].copy_from_slice(&delta);
-                for (k, c) in champion_vector.iter().enumerate() {
-                    for a in 0..width {
-                        x[width + k * width + a] = c * delta[a];
-                    }
-                }
-                for (k, c) in centered.iter().enumerate() {
-                    for a in 0..width {
-                        x[(1 + cw) * width + k * width + a] = c * delta[a];
-                    }
-                }
-                raw.push(x.iter().zip(&beta).map(|(a, b)| a * b).sum::<f64>());
-                let u: Vec<f64> = selected.iter().map(|&k| x[k as usize]).collect();
-                // `einsum("ij,jk,ik->i")` as u·(V u); only the rounding order differs.
-                let mut total = 0f64;
-                for (j, uj) in u.iter().enumerate() {
-                    let row = &wide[j * s..(j + 1) * s];
-                    let mut acc = [0f64; 4];
-                    let (head, tail) = row.split_at(s - s % 4);
-                    for (c, x) in head.chunks_exact(4).zip(u.chunks_exact(4)) {
-                        for t in 0..4 {
-                            acc[t] += c[t] * x[t];
-                        }
-                    }
-                    let mut dot = (acc[0] + acc[1]) + (acc[2] + acc[3]);
-                    for (c, x) in tail.iter().zip(&u[s - s % 4..]) {
-                        dot += c * x;
-                    }
-                    total += uj * dot;
-                }
-                var.push(total);
-            }
-        }
-        let kit_class = match py::array(champion_info)?.get(2) {
-            Some(v) => py::string(v)?.to_string(),
-            None => String::new(),
-        };
-        let align = py::get(group, "align")?.filter(|a| py::truthy(a));
-        let r = option(reference)?;
-        let mut result = summary(r, r, 0.0, None, json!(0), json!(0), vec![], "Descriptive");
-        let mut best_pp: Option<f64> = None;
-        let mut best_toss_up: Option<(f64, Map<String, Value>)> = None;
-        for (i, action) in options.iter().enumerate() {
-            if i == reference {
-                continue;
-            }
-            let pair = match local {
-                Some(l) => {
-                    py::get(py::item(l, "pairs")?, &i.to_string())?.filter(|p| py::truthy(p))
-                }
-                None => None,
-            };
-            let (mut n, mut share, mut overlap, mut imbalance) = (json!(0), 0.0, 0.0, 0.0);
-            let mut transfer = json!(0);
-            let mut analogs = vec![];
-            let mut d: Option<f64> = None;
-            let mut v: Option<f64> = None;
+        let champion_vector = &champion_info.0;
+        let evaluate = |context: &[(&str, Option<Value>); 4],
+                        baseline: bool|
+         -> ApiResult<(Map<String, Value>, bool)> {
+            let opponent_key = context[3]
+                .1
+                .as_ref()
+                .map(py::to_str)
+                .unwrap_or_else(|| "None".into());
+            let mut sensitive = fit.is_some();
+            let mut raw = Vec::new();
+            let mut var = Vec::new();
             if let Some(f) = fit {
-                let support = py::item(f, "support")?;
-                let (si, sr) = (
-                    py::index(support, i as i64)?,
-                    py::index(support, reference as i64)?,
-                );
-                let m = if lt(sr, si)? { sr } else { si };
-                let vi = *var.get(i).ok_or_else(|| invalid("IndexError"))?;
-                if vi > 0.0 && py::num(m)? > 0.0 {
-                    transfer = m.clone();
-                    if pair.is_none() && py::num(m)? < 40.0 {
-                        continue;
-                    }
-                    d = Some(expit(raw[i]) - 0.5);
-                    v = Some((vi + 2.0 * py::num(py::item(f, "tau")?)?) / 16.0);
-                }
-            }
-            let transfer_value = py::num(&transfer)?;
-            if let Some(pair) = pair {
-                let direct = py::array(py::index(pair, 0)?)?;
-                let matchups = py::index(pair, 1)?;
-                if direct.len() != 6 {
-                    return Err(invalid("ValueError: unpack"));
-                }
-                let mut fields: Vec<Value> = direct.clone();
-                let opponent_key = match &context[3].1 {
-                    Some(o) => py::to_str(o),
-                    None => "None".into(),
-                };
-                if let Some(m) = py::get(matchups, &opponent_key)? {
-                    fields = py::array(m)?.clone();
-                    if fields.len() != 6 {
-                        return Err(invalid("ValueError: unpack"));
-                    }
-                    d = Some(py::num(&fields[0])?);
-                    v = Some(py::num(&fields[1])?);
-                } else if let (Some(prior), Some(prior_v)) = (d, v)
-                    && transfer_value != 0.0
-                {
-                    let (a, b) = shrink(py::num(&fields[0])?, py::num(&fields[1])?, prior, prior_v);
-                    d = Some(a);
-                    v = Some(b);
-                } else {
-                    d = Some(py::num(&fields[0])?);
-                    v = Some(py::num(&fields[1])?);
-                }
-                n = fields[2].clone();
-                share = py::num(&fields[3])?;
-                overlap = py::num(&fields[4])?;
-                imbalance = py::num(&fields[5])?;
-            }
-            let Some(variance) = v else { continue };
-            if pair.is_none() && transfer_value == 0.0 {
-                continue;
-            }
-            let d = d.unwrap_or(0.0);
-            let se = variance.sqrt();
-            let mut confidence = tier(
-                d,
-                se,
-                py::num(&n)?,
-                share,
-                overlap,
-                imbalance,
-                transfer_value,
-            );
-            if confidence == "Transferred"
-                && let Some(align) = align
-                && !kit_class.is_empty()
-            {
-                // Never transfer an off-kit item onto a pure marksman or mage.
-                let inverted = match kit_class.as_str() {
-                    "marksman" => "ap",
-                    "mage" => "ad",
-                    other => return Err(invalid(format!("KeyError: {other}"))),
-                };
-                let at = |k: usize| -> ApiResult<Value> { Ok(py::index(align, k as i64)?.clone()) };
-                if at(i)? == json!(inverted) && at(reference)? != json!(inverted) {
-                    confidence = "Descriptive";
-                }
-            }
-            if matches!(confidence, "Strong" | "Lean" | "Transferred") {
-                if transfer_value != 0.0 {
-                    let donors = py::object(py::index(py::item(group, "donors")?, i as i64)?)?;
-                    let mut distances = Vec::new();
-                    for k in donors.keys() {
-                        let id = py::to_int(&json!(k))?;
-                        if id.rem_euclid(5) == champion.rem_euclid(5) {
-                            continue;
-                        }
-                        let other = floats(py::index(info_of(k)?, 0)?)?;
-                        if other.len() != champion_vector.len() {
+                let mean = &f.mean;
+                let mut ctx = mean.clone();
+                for (j, (_, ids)) in context.iter().enumerate() {
+                    let Some(ids) = ids else { continue };
+                    let ids: Vec<Value> = if j >= 2 {
+                        vec![ids.clone()]
+                    } else {
+                        py::list(ids)?
+                    };
+                    let mut total = [0f64; 3];
+                    for i in &ids {
+                        let composition = &info_of(&py::to_str(i))?.1;
+                        if composition.len() != 3 {
                             return Err(invalid("ValueError: could not broadcast"));
                         }
-                        let norm = champion_vector
-                            .iter()
-                            .zip(&other)
-                            .map(|(a, b)| (a - b) * (a - b))
-                            .sum::<f64>()
-                            .sqrt();
-                        distances.push((norm, id));
+                        for (t, c) in total.iter_mut().zip(composition) {
+                            *t += c;
+                        }
                     }
-                    distances.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                    analogs = distances.into_iter().take(3).map(|(_, k)| k).collect();
+                    if ctx.len() < 3 * j + 3 {
+                        return Err(invalid("ValueError: could not broadcast"));
+                    }
+                    ctx[3 * j..3 * j + 3].copy_from_slice(&total);
                 }
-                if d * 100.0 > best_pp.unwrap_or(0.0) {
-                    result = summary(r, action, d, Some(se), n, transfer, analogs, confidence);
-                    best_pp = Some(100.0 * d);
+                let actions = self.array(&key)?;
+                let (n, width) = (actions.shape[0], actions.shape[1]);
+                let values = f32s(actions)?;
+                // v0.1 fits hold 12 context means; v0.2 adds the fed-enemy state, which stays at
+                // its mean (zero after centring) because the route passes no enemy gold.
+                if champion_vector.is_empty() || ctx.len() < 12 || reference >= n {
+                    return Err(invalid("ValueError: could not broadcast"));
                 }
-            } else if confidence == "Toss-up" {
-                let n_val = py::num(&n)?;
-                if best_toss_up
-                    .as_ref()
-                    .is_none_or(|(prev_n, _)| n_val > *prev_n)
+                let (cw, mw) = (champion_vector.len(), ctx.len());
+                let centered: Vec<f64> = ctx.iter().zip(mean).map(|(a, b)| a - b).collect();
+                let name = &f.key;
+                let beta: Vec<f64> = f32s(self.array(name)?)?
+                    .iter()
+                    .map(|&b| f64::from(b))
+                    .collect();
+                let selected = self
+                    .array(&format!("{name}i"))?
+                    .i64()
+                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                let covariance = f32s(self.array(&format!("{name}v"))?)?;
+                let s = selected.len();
+                let columns = (1 + cw + mw) * width;
+                if beta.len() != columns
+                    || covariance.len() != s * s
+                    || selected.iter().any(|&k| k < 0 || k as usize >= columns)
                 {
-                    best_toss_up = Some((
-                        n_val,
-                        summary(r, r, d, Some(se), n, transfer, vec![], "Toss-up"),
-                    ));
+                    return Err(invalid("ValueError: shapes not aligned"));
+                }
+                let wide: Vec<f64> = covariance.iter().map(|&c| f64::from(c)).collect();
+                let base = &values[reference * width..(reference + 1) * width];
+                let mut x = vec![0f64; columns];
+                // Options without support on both sides are skipped below whatever their variance.
+                let support = &f.support;
+                let floor = support
+                    .get(reference)
+                    .ok_or_else(index_error)?
+                    .as_f64()
+                    .unwrap();
+                for i in 0..n {
+                    let skip = match support.get(i) {
+                        Some(v) => v.as_f64().unwrap().min(floor) <= 0.0,
+                        None => false,
+                    };
+                    if skip {
+                        raw.push(0.0);
+                        var.push(0.0);
+                        continue;
+                    }
+                    let row = &values[i * width..(i + 1) * width];
+                    let delta: Vec<f64> = row
+                        .iter()
+                        .zip(base)
+                        .map(|(a, b)| f64::from(a - b))
+                        .collect();
+                    x[..width].copy_from_slice(&delta);
+                    for (k, c) in champion_vector.iter().enumerate() {
+                        for a in 0..width {
+                            x[width + k * width + a] = c * delta[a];
+                        }
+                    }
+                    for (k, c) in centered.iter().enumerate() {
+                        for a in 0..width {
+                            x[(1 + cw) * width + k * width + a] = c * delta[a];
+                        }
+                    }
+                    raw.push(x.iter().zip(&beta).map(|(a, b)| a * b).sum::<f64>());
+                    let u: Vec<f64> = selected.iter().map(|&k| x[k as usize]).collect();
+                    // `einsum("ij,jk,ik->i")` as u·(V u); only the rounding order differs.
+                    let mut total = 0f64;
+                    for (j, uj) in u.iter().enumerate() {
+                        let row = &wide[j * s..(j + 1) * s];
+                        let mut acc = [0f64; 4];
+                        let (head, tail) = row.split_at(s - s % 4);
+                        for (c, x) in head.chunks_exact(4).zip(u.chunks_exact(4)) {
+                            for t in 0..4 {
+                                acc[t] += c[t] * x[t];
+                            }
+                        }
+                        let mut dot = (acc[0] + acc[1]) + (acc[2] + acc[3]);
+                        for (c, x) in tail.iter().zip(&u[s - s % 4..]) {
+                            dot += c * x;
+                        }
+                        total += uj * dot;
+                    }
+                    var.push(total);
                 }
             }
-        }
-        if best_pp.is_none()
-            && let Some((_, toss_up)) = best_toss_up
-        {
-            result = toss_up;
-        }
-        if !changes.is_empty() {
+            let kit_class = &champion_info.2;
+            let align = group.align.as_ref().filter(|a| !a.is_empty());
+            let r = option(reference)?;
+            let mut result = summary(r, r, 0.0, None, json!(0), json!(0), vec![], "Descriptive");
+            let mut best_pp: Option<f64> = None;
+            let mut best_toss_up: Option<(f64, Map<String, Value>)> = None;
+            for (i, action) in options.iter().enumerate() {
+                if i == reference {
+                    continue;
+                }
+                let pair = local.and_then(|l| l.pairs.get(&i));
+                let (mut n, mut share, mut overlap, mut imbalance) = (json!(0), 0.0, 0.0, 0.0);
+                let mut transfer = json!(0);
+                let mut analogs = vec![];
+                let mut d: Option<f64> = None;
+                let mut v: Option<f64> = None;
+                if let Some(f) = fit {
+                    let si = f.support.get(i).ok_or_else(index_error)?;
+                    let sr = f.support.get(reference).ok_or_else(index_error)?;
+                    let m = if sr.as_f64() < si.as_f64() { sr } else { si };
+                    let vi = *var.get(i).ok_or_else(|| invalid("IndexError"))?;
+                    if vi > 0.0 && m.as_f64().unwrap() > 0.0 {
+                        transfer = Value::Number(m.clone());
+                        if pair.is_none() && m.as_f64().unwrap() < 40.0 {
+                            continue;
+                        }
+                        d = Some(expit(raw[i]) - 0.5);
+                        v = Some((vi + 2.0 * f.tau) / 16.0);
+                    }
+                }
+                let transfer_value = py::num(&transfer)?;
+                if let Some((direct, matchups)) = pair {
+                    let matched = matchups.get(&opponent_key);
+                    sensitive |= matched.is_some() || matchups.contains_key("None");
+                    let fields = matched.unwrap_or(direct);
+                    let (effect, variance) = match (matched, d, v) {
+                        (None, Some(prior), Some(prior_v)) if transfer_value != 0.0 => {
+                            shrink(fields.0, fields.1, prior, prior_v)
+                        }
+                        _ => (fields.0, fields.1),
+                    };
+                    d = Some(effect);
+                    v = Some(variance);
+                    n = Value::Number(fields.2.clone());
+                    share = fields.3;
+                    overlap = fields.4;
+                    imbalance = fields.5;
+                }
+                let Some(variance) = v else { continue };
+                if pair.is_none() && transfer_value == 0.0 {
+                    continue;
+                }
+                let d = d.unwrap_or(0.0);
+                let se = variance.sqrt();
+                let mut confidence = tier(
+                    d,
+                    se,
+                    py::num(&n)?,
+                    share,
+                    overlap,
+                    imbalance,
+                    transfer_value,
+                );
+                if confidence == "Transferred"
+                    && let Some(align) = align
+                    && !kit_class.is_empty()
+                {
+                    // Never transfer an off-kit item onto a pure marksman or mage.
+                    let inverted = match kit_class.as_str() {
+                        "marksman" => "ap",
+                        "mage" => "ad",
+                        other => return Err(invalid(format!("KeyError: {other}"))),
+                    };
+                    if align.get(i).ok_or_else(index_error)? == inverted
+                        && align.get(reference).ok_or_else(index_error)? != inverted
+                    {
+                        confidence = "Descriptive";
+                    }
+                }
+                if matches!(confidence, "Strong" | "Lean" | "Transferred") {
+                    if baseline {
+                        if d * 100.0 > best_pp.unwrap_or(0.0) {
+                            result.insert("modelBest".into(), action.clone());
+                            best_pp = Some(100.0 * d);
+                        }
+                        continue;
+                    }
+                    if transfer_value != 0.0 {
+                        let donors = group.donors.get(i).ok_or_else(index_error)?;
+                        let mut distances = Vec::new();
+                        for k in donors.keys() {
+                            let id = py::to_int(&json!(k))?;
+                            if id.rem_euclid(5) == champion.rem_euclid(5) {
+                                continue;
+                            }
+                            let other = &info_of(k)?.0;
+                            if other.len() != champion_vector.len() {
+                                return Err(invalid("ValueError: could not broadcast"));
+                            }
+                            let norm = champion_vector
+                                .iter()
+                                .zip(other)
+                                .map(|(a, b)| (a - b) * (a - b))
+                                .sum::<f64>()
+                                .sqrt();
+                            distances.push((norm, id));
+                        }
+                        distances
+                            .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                        analogs = distances.into_iter().take(3).map(|(_, k)| k).collect();
+                    }
+                    if d * 100.0 > best_pp.unwrap_or(0.0) {
+                        result = summary(r, action, d, Some(se), n, transfer, analogs, confidence);
+                        best_pp = Some(100.0 * d);
+                    }
+                } else if !baseline && confidence == "Toss-up" {
+                    let n_val = py::num(&n)?;
+                    if best_toss_up
+                        .as_ref()
+                        .is_none_or(|(prev_n, _)| n_val > *prev_n)
+                    {
+                        best_toss_up = Some((
+                            n_val,
+                            summary(r, r, d, Some(se), n, transfer, vec![], "Toss-up"),
+                        ));
+                    }
+                }
+            }
+            if best_pp.is_none()
+                && let Some((_, toss_up)) = best_toss_up
+            {
+                result = toss_up;
+            }
+            Ok((result, sensitive))
+        };
+        let (mut result, sensitive) = evaluate(context, false)?;
+        if sensitive && !changes.is_empty() {
             let none: [(&str, Option<Value>); 4] = [
                 ("enemy", None),
                 ("ally", None),
                 ("ahead", None),
                 ("opponent", None),
             ];
-            let original = self
-                .recommend(patch, champion, role, kind, slot, &none)?
-                .ok_or_else(|| invalid("TypeError"))?;
+            let (original, _) = evaluate(&none, true)?;
             if !list_eq(&original["modelBest"], &result["modelBest"]) {
                 let context_map: Map<String, Value> = context
                     .iter()

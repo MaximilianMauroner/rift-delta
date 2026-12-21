@@ -1,0 +1,94 @@
+{
+  "solverAudits": [
+    {
+      "arrays": 10,
+      "attempts": 4546,
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "effectsSha256": "c550cff719f425056263ce6bb3b10d291fbc1d2df10e5bee129b4eea5693cb78",
+      "embeddingsSha256": "aca196b2314bdc75788decb6d59d8707ebc59f3ec322da76209fd17ed48b41e4",
+      "estimatorSha256": "1f1e9b8600145c0977cb1cd7dfe6dd1448a8c270aae5a603cf2e81f28842757e",
+      "fitsSha256": "633645d4654a1929580782662dbd336f7a2f08e9700e45de069d21d463881faf",
+      "groups": 10,
+      "logisticFits": 24465,
+      "manifestSha256": "3bf3e4aa2bdb3bc0d50048c185c484dfa225d694619cb9f1576db9e0e9398598",
+      "purchases": 152473,
+      "supported": 1631
+    },
+    {
+      "arrays": 10,
+      "attempts": 4546,
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "effectsSha256": "c550cff719f425056263ce6bb3b10d291fbc1d2df10e5bee129b4eea5693cb78",
+      "embeddingsSha256": "aca196b2314bdc75788decb6d59d8707ebc59f3ec322da76209fd17ed48b41e4",
+      "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+      "fitsSha256": "633645d4654a1929580782662dbd336f7a2f08e9700e45de069d21d463881faf",
+      "groups": 10,
+      "logisticFits": 24465,
+      "manifestSha256": "3bf3e4aa2bdb3bc0d50048c185c484dfa225d694619cb9f1576db9e0e9398598",
+      "purchases": 152473,
+      "supported": 1631
+    }
+  ],
+  "solverTimings": [
+    {
+      "arrays": 10,
+      "attempts": 4546,
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "directSec": 85.20763790501769,
+      "effectsSha256": "c550cff719f425056263ce6bb3b10d291fbc1d2df10e5bee129b4eea5693cb78",
+      "embeddingsSha256": "aca196b2314bdc75788decb6d59d8707ebc59f3ec322da76209fd17ed48b41e4",
+      "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+      "groupSec": 148.31048025000018,
+      "groups": 10,
+      "logisticFits": 24465,
+      "manifestSha256": "3bf3e4aa2bdb3bc0d50048c185c484dfa225d694619cb9f1576db9e0e9398598",
+      "purchases": 152473,
+      "supported": 1631
+    },
+    {
+      "arrays": 10,
+      "attempts": 4546,
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "directSec": 91.25937469200835,
+      "effectsSha256": "c550cff719f425056263ce6bb3b10d291fbc1d2df10e5bee129b4eea5693cb78",
+      "embeddingsSha256": "aca196b2314bdc75788decb6d59d8707ebc59f3ec322da76209fd17ed48b41e4",
+      "estimatorSha256": "1f1e9b8600145c0977cb1cd7dfe6dd1448a8c270aae5a603cf2e81f28842757e",
+      "groupSec": 154.53127617000064,
+      "groups": 10,
+      "logisticFits": 24465,
+      "manifestSha256": "3bf3e4aa2bdb3bc0d50048c185c484dfa225d694619cb9f1576db9e0e9398598",
+      "purchases": 152473,
+      "supported": 1631
+    },
+    {
+      "arrays": 10,
+      "attempts": 4546,
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "directSec": 92.13765729689294,
+      "effectsSha256": "c550cff719f425056263ce6bb3b10d291fbc1d2df10e5bee129b4eea5693cb78",
+      "embeddingsSha256": "aca196b2314bdc75788decb6d59d8707ebc59f3ec322da76209fd17ed48b41e4",
+      "estimatorSha256": "1f1e9b8600145c0977cb1cd7dfe6dd1448a8c270aae5a603cf2e81f28842757e",
+      "groupSec": 155.91015936800068,
+      "groups": 10,
+      "logisticFits": 24465,
+      "manifestSha256": "3bf3e4aa2bdb3bc0d50048c185c484dfa225d694619cb9f1576db9e0e9398598",
+      "purchases": 152473,
+      "supported": 1631
+    },
+    {
+      "arrays": 10,
+      "attempts": 4546,
+      "decisionsSha256": "e10b28c3eb06aaee3bb26514c24ae0aa9a8d1308dc39f12e8cbbedc618695582",
+      "directSec": 89.26110120804515,
+      "effectsSha256": "c550cff719f425056263ce6bb3b10d291fbc1d2df10e5bee129b4eea5693cb78",
+      "embeddingsSha256": "aca196b2314bdc75788decb6d59d8707ebc59f3ec322da76209fd17ed48b41e4",
+      "estimatorSha256": "b66673244bf7c303cf48a709d77388c634c6154ebbe4b9b3c2393c562dcd17b1",
+      "groupSec": 155.01181932999862,
+      "groups": 10,
+      "logisticFits": 24465,
+      "manifestSha256": "3bf3e4aa2bdb3bc0d50048c185c484dfa225d694619cb9f1576db9e0e9398598",
+      "purchases": 152473,
+      "supported": 1631
+    }
+  ]
+}

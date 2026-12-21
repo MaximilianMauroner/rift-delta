@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 
@@ -32,9 +32,17 @@ pub struct Kit {
     pub store: HashMap<String, StoreItem>,
 }
 
+struct CachedIndex {
+    stamp: (std::time::SystemTime, u64),
+    patches: Vec<String>,
+    directories: Option<Vec<String>>,
+}
+
 pub struct Catalog {
     dir: PathBuf,
     cache: Mutex<HashMap<String, Arc<Kit>>>,
+    index_cache: Mutex<Option<CachedIndex>>,
+    sealed: OnceLock<(Vec<String>, Option<Vec<String>>)>,
 }
 
 fn patch_key(name: &str) -> Vec<i64> {
@@ -58,6 +66,8 @@ impl Catalog {
         Catalog {
             dir: dir.into(),
             cache: Mutex::new(HashMap::new()),
+            index_cache: Mutex::new(None),
+            sealed: OnceLock::new(),
         }
     }
 
@@ -66,7 +76,19 @@ impl Catalog {
     }
 
     fn index(&self) -> ApiResult<(Vec<String>, Option<Vec<String>>)> {
-        let text = fs::read_to_string(self.dir.join("index.json"))
+        if let Some(index) = self.sealed.get() {
+            return Ok(index.clone());
+        }
+        let index_path = self.dir.join("index.json");
+        let meta = fs::metadata(&index_path)
+            .map_err(|_| unavailable("No Data Dragon patch directories found"))?;
+        let stamp = (meta.modified().unwrap_or(std::time::UNIX_EPOCH), meta.len());
+        if let Some(cached) = self.index_cache.lock().unwrap().as_ref()
+            && cached.stamp == stamp
+        {
+            return Ok((cached.patches.clone(), cached.directories.clone()));
+        }
+        let text = fs::read_to_string(&index_path)
             .map_err(|_| unavailable("No Data Dragon patch directories found"))?;
         let data: Value =
             serde_json::from_str(&text).map_err(|e| internal(format!("index.json: {e}")))?;
@@ -79,7 +101,26 @@ impl Catalog {
         };
         let mut patches = strings("patches").unwrap_or_default();
         patches.sort_by_key(|p| patch_key(p));
-        Ok((patches, strings("directories")))
+        let directories = strings("directories");
+        *self.index_cache.lock().unwrap() = Some(CachedIndex {
+            stamp,
+            patches: patches.clone(),
+            directories: directories.clone(),
+        });
+        Ok((patches, directories))
+    }
+
+    /// An incremental release keeps its validated kits and patch resolution
+    /// together across data switches. A new kit release needs a new worker.
+    pub(crate) fn seal(&self) -> ApiResult<()> {
+        if self.sealed.get().is_none() {
+            let index = self.index()?;
+            for name in &index.0 {
+                self.kit(Some(&Value::String(name.clone())))?;
+            }
+            let _ = self.sealed.set(index);
+        }
+        Ok(())
     }
 
     /// `resolve_ddragon_patch_dir(root, patch).name`.

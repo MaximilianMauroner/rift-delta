@@ -71,6 +71,10 @@ pub fn expit(x: f64) -> f64 {
 impl Runtime {
     pub fn load(root: &Path) -> Result<Self> {
         crate::manifest::verify(root, Some("c2_world"))?;
+        Self::load_verified(root)
+    }
+
+    pub(crate) fn load_verified(root: &Path) -> Result<Self> {
         let neural = Onnx::load(&root.join("c2_world.onnx"))?;
         let trees = Booster::load(&root.join("c2_trees.lgb"))?;
         let calibrator: Calibrator =
@@ -293,8 +297,10 @@ impl Runtime {
             .collect())
     }
 
-    /// `trajectories(paths)`: right-padded batch through the causal graph.
-    pub fn trajectories(&self, paths: &[(Vec<f32>, usize)]) -> ApiResult<Vec<Vec<f64>>> {
+    /// Full right-padded sequences through the causal graph. When only the final
+    /// scores are consumed, keep the same neural inputs and gather just those
+    /// rows (both side views) for the independent LightGBM and calibration pass.
+    fn path_scores(&self, paths: &[(Vec<f32>, usize)], terminal: bool) -> ApiResult<Vec<Vec<f64>>> {
         let stride = 10 * F;
         let p = paths.len();
         let t = paths
@@ -307,21 +313,43 @@ impl Runtime {
             x[k * t * stride..k * t * stride + len * stride].copy_from_slice(&path[..len * stride]);
         }
         derive(&mut x);
-        let mut pair = x.clone();
-        pair.extend(swap_rows(&x));
-        let heads = self.outputs(pair.clone(), 2 * p, t)?;
+        let swapped = swap_rows(&x);
+        x.extend(swapped);
+        let (pair, heads, steps) = if terminal {
+            let mut last = Vec::with_capacity(2 * p * stride);
+            let mut offsets = Vec::with_capacity(2 * p);
+            for side in [0, p] {
+                for (k, (_, len)) in paths.iter().enumerate() {
+                    if *len == 0 {
+                        return Err(internal("empty trajectory"));
+                    }
+                    let r = (side + k) * t + len - 1;
+                    last.extend_from_slice(&x[r * stride..(r + 1) * stride]);
+                    offsets.push(r);
+                }
+            }
+            let heads = self.outputs(x, 2 * p, t)?;
+            let mut selected = Vec::with_capacity(2 * p * HEADS);
+            for r in offsets {
+                selected.extend_from_slice(&heads[r * HEADS..(r + 1) * HEADS]);
+            }
+            (last, selected, 1)
+        } else {
+            let heads = self.outputs(x.clone(), 2 * p, t)?;
+            (x, heads, t)
+        };
         let z = self.residual(&pair, &heads);
-        let half = p * t;
+        let half = p * steps;
         Ok(paths
             .iter()
             .enumerate()
             .map(|(k, (_, len))| {
-                (0..*len)
+                (0..(*len).min(steps))
                     .map(|i| {
-                        let r = k * t + i;
+                        let r = k * steps + i;
                         self.calibrate(
-                            x[r * stride],
-                            x[r * stride + 1],
+                            pair[r * stride],
+                            pair[r * stride + 1],
                             (z[r] - z[half + r]) / 2.0,
                             true,
                         )
@@ -329,6 +357,14 @@ impl Runtime {
                     .collect()
             })
             .collect())
+    }
+
+    pub fn trajectories(&self, paths: &[(Vec<f32>, usize)]) -> ApiResult<Vec<Vec<f64>>> {
+        self.path_scores(paths, false)
+    }
+
+    pub(crate) fn terminal_scores(&self, paths: &[(Vec<f32>, usize)]) -> ApiResult<Vec<Vec<f64>>> {
+        self.path_scores(paths, true)
     }
 }
 

@@ -6,11 +6,17 @@
 //! streamed as contiguous match groups; chunks of matches are extracted in parallel
 //! and written in `matches.parquet` order.
 
+mod c3_fit;
 mod catalog;
 mod cols;
 mod lake;
 mod output;
+mod partition;
+mod paths;
+mod pcg;
+mod ratings;
 mod replay;
+mod solve;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -31,19 +37,21 @@ struct Args {
     lake: PathBuf,
     catalog: PathBuf,
     out: PathBuf,
+    shards_dir: Option<PathBuf>,
     oof: Option<PathBuf>,
     threads: usize,
     chunk: usize,
 }
 
 fn usage() -> String {
-    "usage: rift-ml-choices --lake DIR --catalog DIR --out FILE [--oof FILE] [--threads N] [--chunk N]".to_string()
+    "usage: rift-ml-choices --lake DIR --catalog DIR --out FILE [--shards-dir DIR] [--oof FILE] [--threads N] [--chunk N]".to_string()
 }
 
 fn parse_args() -> Result<Args> {
     let mut lake = None;
     let mut catalog = None;
     let mut out = None;
+    let mut shards_dir = None;
     let mut oof = None;
     let mut threads = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -62,6 +70,7 @@ fn parse_args() -> Result<Args> {
             "--lake" => lake = Some(PathBuf::from(value)),
             "--catalog" => catalog = Some(PathBuf::from(value)),
             "--out" => out = Some(PathBuf::from(value)),
+            "--shards-dir" => shards_dir = Some(PathBuf::from(value)),
             "--oof" => oof = Some(PathBuf::from(value)),
             "--threads" => threads = value.parse().context("--threads")?,
             "--chunk" => chunk = value.parse().context("--chunk")?,
@@ -72,6 +81,7 @@ fn parse_args() -> Result<Args> {
         lake: lake.ok_or_else(|| anyhow!("--lake is required\n{}", usage()))?,
         catalog: catalog.ok_or_else(|| anyhow!("--catalog is required\n{}", usage()))?,
         out: out.ok_or_else(|| anyhow!("--out is required\n{}", usage()))?,
+        shards_dir,
         oof,
         threads: threads.max(1),
         chunk: chunk.max(1),
@@ -100,6 +110,180 @@ fn split(out: Vec<Vec<Decision>>, parts: usize) -> Vec<Vec<Decision>> {
 }
 
 fn main() -> Result<()> {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    match raw_args.first().map(String::as_str) {
+        Some("--solve-direct") => {
+            let mut threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1);
+            let mut it = raw_args.into_iter().skip(1);
+            while let Some(flag) = it.next() {
+                match flag.as_str() {
+                    "--threads" => {
+                        let v = it
+                            .next()
+                            .ok_or_else(|| anyhow!("--threads needs a value"))?;
+                        threads = v.parse().context("--threads")?;
+                    }
+                    other => bail!("unknown flag {other} for --solve-direct"),
+                }
+            }
+            return solve::run_solve_direct(threads);
+        }
+        Some("--solve-placebo") => {
+            let mut threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1);
+            let mut it = raw_args.into_iter().skip(1);
+            while let Some(flag) = it.next() {
+                match flag.as_str() {
+                    "--threads" => {
+                        let v = it
+                            .next()
+                            .ok_or_else(|| anyhow!("--threads needs a value"))?;
+                        threads = v.parse().context("--threads")?;
+                    }
+                    other => bail!("unknown flag {other} for --solve-placebo"),
+                }
+            }
+            return solve::run_solve_placebo(threads);
+        }
+        Some("--rank-paths") => {
+            let mut out = None;
+            let mut threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1);
+            let mut files = Vec::new();
+            let mut it = raw_args.into_iter().skip(1);
+            while let Some(arg) = it.next() {
+                match arg.as_str() {
+                    "--out" => {
+                        out = Some(PathBuf::from(
+                            it.next().ok_or_else(|| anyhow!("--out needs a value"))?,
+                        ));
+                    }
+                    "--threads" => {
+                        let v = it
+                            .next()
+                            .ok_or_else(|| anyhow!("--threads needs a value"))?;
+                        threads = v.parse().context("--threads")?;
+                    }
+                    other if other.starts_with("--") => {
+                        bail!("unknown flag {other} for --rank-paths");
+                    }
+                    file => files.push(PathBuf::from(file)),
+                }
+            }
+            let out = out.ok_or_else(|| anyhow!("--out is required for --rank-paths"))?;
+            return paths::run_rank_paths(&files, &out, threads);
+        }
+        Some("--partition") => {
+            let mut input = None;
+            let mut out_dir = None;
+            let mut threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1);
+            let mut it = raw_args.into_iter().skip(1);
+            while let Some(flag) = it.next() {
+                let v = it
+                    .next()
+                    .ok_or_else(|| anyhow!("{flag} needs a value for --partition"))?;
+                match flag.as_str() {
+                    "--in" => input = Some(PathBuf::from(v)),
+                    "--out-dir" => out_dir = Some(PathBuf::from(v)),
+                    "--threads" => threads = v.parse().context("--threads")?,
+                    other => bail!("unknown flag {other} for --partition"),
+                }
+            }
+            return partition::run_partition(
+                &input.ok_or_else(|| anyhow!("--in required for --partition"))?,
+                &out_dir.ok_or_else(|| anyhow!("--out-dir required for --partition"))?,
+                threads,
+            );
+        }
+        Some("--rating-stats") => {
+            let mut events = None;
+            let mut ids = None;
+            let mut replay = None;
+            let mut out_bin = None;
+            let mut out_rgs = None;
+            let mut threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1);
+            let mut it = raw_args.into_iter().skip(1);
+            while let Some(flag) = it.next() {
+                let v = it
+                    .next()
+                    .ok_or_else(|| anyhow!("{flag} needs a value for --rating-stats"))?;
+                match flag.as_str() {
+                    "--events" => events = Some(PathBuf::from(v)),
+                    "--ids" => ids = Some(PathBuf::from(v)),
+                    "--replay" => replay = Some(PathBuf::from(v)),
+                    "--out-bin" => out_bin = Some(PathBuf::from(v)),
+                    "--out-rgs" => out_rgs = Some(PathBuf::from(v)),
+                    "--threads" => threads = v.parse().context("--threads")?,
+                    other => bail!("unknown flag {other} for --rating-stats"),
+                }
+            }
+            return ratings::run_rating_stats(
+                &events.ok_or_else(|| anyhow!("--events required"))?,
+                &ids.ok_or_else(|| anyhow!("--ids required"))?,
+                replay.as_deref(),
+                &out_bin.ok_or_else(|| anyhow!("--out-bin required"))?,
+                out_rgs.as_deref(),
+                threads,
+            );
+        }
+        Some("--fit-shard") => {
+            let mut parquet = None;
+            let mut meta = None;
+            let mut role = None;
+            let mut kind = None;
+            let mut slot = None;
+            let mut out_json = None;
+            let mut out_bin = None;
+            let mut probs_bin = None;
+            let mut gpu_min_n = 256usize;
+            let mut threads = std::thread::available_parallelism()
+                .map(|n| n.get())
+                .unwrap_or(1);
+            let mut gates = true;
+            let mut it = raw_args.into_iter().skip(1);
+            while let Some(flag) = it.next() {
+                let v = it
+                    .next()
+                    .ok_or_else(|| anyhow!("{flag} needs a value for --fit-shard"))?;
+                match flag.as_str() {
+                    "--parquet" => parquet = Some(PathBuf::from(v)),
+                    "--meta" => meta = Some(PathBuf::from(v)),
+                    "--role" => role = Some(v),
+                    "--kind" => kind = Some(v),
+                    "--slot" => slot = Some(v.parse::<i64>().context("--slot")?),
+                    "--out-json" => out_json = Some(PathBuf::from(v)),
+                    "--out-bin" => out_bin = Some(PathBuf::from(v)),
+                    "--probs-bin" => probs_bin = Some(PathBuf::from(v)),
+                    "--gpu-min-n" => gpu_min_n = v.parse::<usize>().context("--gpu-min-n")?,
+                    "--threads" => threads = v.parse().context("--threads")?,
+                    "--gates" => gates = v != "0" && v != "false",
+                    other => bail!("unknown flag {other} for --fit-shard"),
+                }
+            }
+            return c3_fit::run_fit_shard(
+                &parquet.ok_or_else(|| anyhow!("--parquet required"))?,
+                &meta.ok_or_else(|| anyhow!("--meta required"))?,
+                &role.ok_or_else(|| anyhow!("--role required"))?,
+                &kind.ok_or_else(|| anyhow!("--kind required"))?,
+                slot.ok_or_else(|| anyhow!("--slot required"))?,
+                &out_json.ok_or_else(|| anyhow!("--out-json required"))?,
+                &out_bin.ok_or_else(|| anyhow!("--out-bin required"))?,
+                probs_bin.as_deref(),
+                gpu_min_n,
+                threads,
+                gates,
+            );
+        }
+        _ => {}
+    }
     let args = parse_args()?;
     let started = Instant::now();
     let pool = Arc::new(
@@ -193,6 +377,22 @@ fn main() -> Result<()> {
         Ok(n)
     });
 
+    struct DirectShard {
+        file_name: String,
+        writer: output::Writer,
+        buf: Vec<Decision>,
+    }
+    let shards_dir = args.shards_dir.clone();
+    if let Some(ref sd) = shards_dir {
+        if sd.exists() {
+            std::fs::remove_dir_all(sd)?;
+        }
+        std::fs::create_dir_all(sd)?;
+    }
+    let mut direct_shards: HashMap<(String, &'static str, i64), std::sync::Mutex<DirectShard>> =
+        HashMap::new();
+    let mut next_shard_id = 0usize;
+
     let mut chunk: Vec<MatchInput> = Vec::with_capacity(args.chunk);
     let mut done = 0usize;
     let mut process = |chunk: Vec<MatchInput>| -> Result<()> {
@@ -224,6 +424,47 @@ fn main() -> Result<()> {
                 })
                 .collect::<Result<_>>()
         })?;
+        tx.send(batches).map_err(|_| anyhow!("writer stopped"))?;
+        if let Some(ref sd) = shards_dir {
+            let mut to_flush: Vec<(String, &'static str, i64)> = Vec::new();
+            for rows in pieces {
+                for d in rows {
+                    let key = (d.role.to_string(), d.kind, d.slot);
+                    if !direct_shards.contains_key(&key) {
+                        let fname = format!("part-{next_shard_id}.parquet");
+                        next_shard_id += 1;
+                        let w = output::Writer::create(&sd.join(&fname))?;
+                        direct_shards.insert(
+                            key.clone(),
+                            std::sync::Mutex::new(DirectShard {
+                                file_name: fname,
+                                writer: w,
+                                buf: Vec::new(),
+                            }),
+                        );
+                    }
+                    let mut st = direct_shards[&key].lock().unwrap();
+                    st.buf.push(d);
+                    if st.buf.len() == 16384 {
+                        to_flush.push(key);
+                    }
+                }
+            }
+            if !to_flush.is_empty() {
+                pool.install(|| -> Result<()> {
+                    to_flush.par_iter().try_for_each(|key| -> Result<()> {
+                        let mut st = direct_shards[key].lock().unwrap();
+                        if st.buf.is_empty() {
+                            return Ok(());
+                        }
+                        let batch = output::batch(&st.buf)?;
+                        st.buf.clear();
+                        st.writer.write(&batch)?;
+                        Ok(())
+                    })
+                })?;
+            }
+        }
         done += n;
         if done % (args.chunk * 40) < n {
             eprintln!(
@@ -231,7 +472,7 @@ fn main() -> Result<()> {
                 started.elapsed().as_secs_f64()
             );
         }
-        tx.send(batches).map_err(|_| anyhow!("writer stopped"))
+        Ok(())
     };
     let result = (|| -> Result<()> {
         for (k, m) in wanted_matches.iter().enumerate() {
@@ -263,6 +504,46 @@ fn main() -> Result<()> {
     let written = writer.join().map_err(|_| anyhow!("writer panicked"))?;
     let written = written?;
     result?;
+    if let Some(ref sd) = shards_dir {
+        let all_shards: Vec<((String, &'static str, i64), DirectShard)> = direct_shards
+            .into_iter()
+            .map(|(k, m)| (k, m.into_inner().unwrap()))
+            .collect();
+        type ShardClosed = ((String, &'static str, i64), String, usize);
+        let closed: Result<Vec<ShardClosed>> = pool.install(|| {
+            all_shards
+                .into_par_iter()
+                .map(|(k, mut st)| {
+                    if !st.buf.is_empty() {
+                        let batch = output::batch(&st.buf)?;
+                        st.buf.clear();
+                        st.writer.write(&batch)?;
+                    }
+                    let rows = st.writer.rows;
+                    st.writer.close()?;
+                    Ok((k, st.file_name, rows))
+                })
+                .collect()
+        });
+        let mut manifest_entries = Vec::new();
+        for ((role, kind, slot), file_name, rows) in closed? {
+            manifest_entries.push(serde_json::json!({
+                "role": role,
+                "kind": kind,
+                "slot": slot,
+                "file": file_name,
+                "rows": rows,
+            }));
+        }
+        std::fs::write(
+            sd.join("manifest.json"),
+            serde_json::to_vec(&manifest_entries)?,
+        )?;
+        std::fs::write(
+            sd.join("meta.json"),
+            serde_json::to_vec(&serde_json::json!({"sourceRows": written}))?,
+        )?;
+    }
     let secs: Vec<String> = lake::TIMING
         .iter()
         .map(|t| format!("{:.1}", t.load(Relaxed) as f64 / 1e9))

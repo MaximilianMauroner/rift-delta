@@ -1,0 +1,517 @@
+{
+  "control": {
+    "folds": [
+      {
+        "frames": 3157,
+        "heldOut": 107,
+        "matchesSmallPolicy": true,
+        "sha256": "4d11eba6f6aafb1d8e84925d9a814e744f7c94ab295b00f205b1d9e2dc7cb91a"
+      },
+      {
+        "frames": 3052,
+        "heldOut": 107,
+        "matchesSmallPolicy": true,
+        "sha256": "f581e3fd163cbdb3b15ef507a4bf7405e1f253005b387b61c770360d5a3fe2c4"
+      },
+      {
+        "frames": 3213,
+        "heldOut": 107,
+        "matchesSmallPolicy": true,
+        "sha256": "d0cfa3c4b82ae93244ec7d374ee8332613ac5d6b1dcb2f95100758cc906e3bdf"
+      },
+      {
+        "frames": 3027,
+        "heldOut": 106,
+        "matchesSmallPolicy": true,
+        "sha256": "660380ed87841bcaa47a95fb9236a686be3a20e7bbb438e77d1cfbed3d52c458"
+      },
+      {
+        "frames": 3108,
+        "heldOut": 106,
+        "matchesSmallPolicy": true,
+        "sha256": "3505fa88ffeedc438c79294480818862586653482f4ab72df766d67cba39f7f2"
+      }
+    ],
+    "heldOut": 64,
+    "manifestSha256": "7da5c41af4d1667e61852e8604ed116f590d92ad962c746439b8dd48d32d2df2",
+    "matches": 640,
+    "roleIndicatorsChangedByFolds": 46,
+    "train": 566,
+    "treeMatrixPairs": 6
+  },
+  "lobbies": {
+    "eligible": 630,
+    "framesIncludingLobbies": 18987,
+    "heldOut": 64,
+    "manifestSha256": "7da5c41af4d1667e61852e8604ed116f590d92ad962c746439b8dd48d32d2df2",
+    "matches": 640,
+    "rolesSha256": "cfb70441f92f778beb7a11b7cc7ab04df7b3e2df2658b5c5f5a94ec4585cbc5a"
+  },
+  "reference": {
+    "browser": {
+      "curve": "52aa8e4cdc89cd4ba8d770698498af58dbdcb5fc1383976e55ceab454cef5579",
+      "deadlineMisses": 0,
+      "fetchMs": 6833.296027999999,
+      "generation": null,
+      "render": "95be171812e54311f310db376a525438b7efadf7e93e3bd337091323cb6a277b",
+      "renderMs": 666.361151000001,
+      "typed": "010434c286074f9df5d21613ea06b4b7906b714a99d8bbc8055c30e913e26f39",
+      "wire": "90f58c8ea3d74e84cb4c541d9ae240af169ec08db1720b00aaaddd8ad7523d1a"
+    },
+    "config": {
+      "d": 32,
+      "epochs": 1,
+      "layers": 4,
+      "trees": 60
+    },
+    "coverage": {
+      "patches": [
+        "16.23",
+        "16.24"
+      ],
+      "regions": 1
+    },
+    "decisions": 91075,
+    "details": [
+      {
+        "name": "C1 pretraining",
+        "wallSec": 10.93763292299991
+      },
+      {
+        "name": "C2 neural fit",
+        "wallSec": 2.82559401600156
+      },
+      {
+        "name": "C2 tree fit",
+        "wallSec": 14.959659844003909
+      },
+      {
+        "name": "C1 pretraining",
+        "wallSec": 0.07664375400054269
+      },
+      {
+        "name": "C2 neural fit",
+        "wallSec": 0.7705089330047485
+      },
+      {
+        "name": "C2 tree fit",
+        "wallSec": 3.061194077003165
+      },
+      {
+        "name": "C1 pretraining",
+        "wallSec": 0.22304964099748759
+      },
+      {
+        "name": "C2 neural fit",
+        "wallSec": 1.8998872130032396
+      },
+      {
+        "name": "C2 tree fit",
+        "wallSec": 5.082550783001352
+      },
+      {
+        "name": "C1 pretraining",
+        "wallSec": 0.15674064400081988
+      },
+      {
+        "name": "C2 neural fit",
+        "wallSec": 1.2734460400024545
+      },
+      {
+        "name": "C2 tree fit",
+        "wallSec": 6.4849396110003
+      },
+      {
+        "name": "C1 pretraining",
+        "wallSec": 0.19484680499590468
+      },
+      {
+        "name": "C2 neural fit",
+        "wallSec": 1.5597777699949802
+      },
+      {
+        "name": "C2 tree fit",
+        "wallSec": 15.730918348999694
+      },
+      {
+        "name": "C1 pretraining",
+        "wallSec": 0.3197205329997814
+      },
+      {
+        "name": "C2 neural fit",
+        "wallSec": 12.379109592999157
+      },
+      {
+        "name": "C2 tree fit",
+        "wallSec": 61.53228318299807
+      },
+      {
+        "name": "C1 pretraining",
+        "wallSec": 1.209242800003267
+      },
+      {
+        "name": "C1 pretraining",
+        "wallSec": 1.2487516750043142
+      },
+      {
+        "name": "C1 pretraining",
+        "wallSec": 2.018779904996336
+      },
+      {
+        "name": "C1 pretraining",
+        "wallSec": 2.5408243340061745
+      },
+      {
+        "name": "C1 pretraining",
+        "wallSec": 3.194280315998185
+      }
+    ],
+    "encodedRows": 19302,
+    "examples": 6400,
+    "folds": [
+      {
+        "frames": 3157,
+        "heldOut": 107,
+        "sha256": "4d11eba6f6aafb1d8e84925d9a814e744f7c94ab295b00f205b1d9e2dc7cb91a",
+        "train": 100
+      },
+      {
+        "frames": 3052,
+        "heldOut": 107,
+        "sha256": "f581e3fd163cbdb3b15ef507a4bf7405e1f253005b387b61c770360d5a3fe2c4",
+        "train": 209
+      },
+      {
+        "frames": 3213,
+        "heldOut": 107,
+        "sha256": "d0cfa3c4b82ae93244ec7d374ee8332613ac5d6b1dcb2f95100758cc906e3bdf",
+        "train": 310
+      },
+      {
+        "frames": 3027,
+        "heldOut": 106,
+        "sha256": "660380ed87841bcaa47a95fb9236a686be3a20e7bbb438e77d1cfbed3d52c458",
+        "train": 410
+      },
+      {
+        "frames": 3108,
+        "heldOut": 106,
+        "sha256": "3505fa88ffeedc438c79294480818862586653482f4ab72df766d67cba39f7f2",
+        "train": 520
+      }
+    ],
+    "hardware": {
+      "cpu": "Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz",
+      "cpus": [
+        3
+      ],
+      "logicalCpus": 6,
+      "machine": "x86_64",
+      "python": "3.12.3",
+      "ramBytes": 20966776832,
+      "system": "Linux",
+      "threads": 1,
+      "workers": 1
+    },
+    "index": {
+      "bytes": 65338,
+      "matches": 640,
+      "oof": 533,
+      "receipt": "7801262a809b990a1300bb8a203cc7b7414cebcfc31a614eb5b8edca77b00263"
+    },
+    "inputs": {
+      "events": 712722,
+      "frames": 19297,
+      "history": 6400,
+      "matches": 640
+    },
+    "inputsSha256": {
+      "events": "f49675cb31ca67005e38c8b3eacda26c7c8485481c921f4c9b32169e49a03721",
+      "frames": "9778c063b3c346837471ea81d2e48b0a542c837041583e78f55f7ecc071725a2",
+      "history": "3c76a5362b417904dc9d628e579c6c6416dfedd37aadae21cba539527e60e6fc",
+      "matches": "b002a007fd7a392a5e703ea3348141a1e76659bd9cea20345a0874a1bbeb3e47"
+    },
+    "native": {
+      "ml-choices": "1f2bc61ed1c187a568e5fe4c79646cba239ca8b93a631eb80361f63d00ffbdb9",
+      "ml-encode": "8bd0f16f0675d404e5f72bfe78dd785c4af90ad1ec0d1b7120d55bc72b5363d9"
+    },
+    "package": {
+      "bytes": 9872507,
+      "freshManifests": {
+        "c1_entities": "9144400ce0a6a97cf08e5b24093815a48774922ca7b770935ca029605f9221a5",
+        "c2_world": "7da5c41af4d1667e61852e8604ed116f590d92ad962c746439b8dd48d32d2df2",
+        "c3_choices": "df2e98627ae2ccbb83a2f71f8b9b8fab150c2cb83598b1f1b80686654a9013c2",
+        "c4_draft": "1c09287c7f03de20d95d09a6c1c5966d94b742c1d89b53cc19ca99d5c5d4b1cd",
+        "c5_ratings": "ced67b5c679a2d8fa029ed427216dcea92ce303aeabb7c0b245b5a4c24b07bde"
+      },
+      "slots": 9
+    },
+    "peakRssKiB": 1200184,
+    "product": "coach",
+    "scores": {
+      "c1": {
+        "items": 5.1998366355896,
+        "runes": 14.783515357971192,
+        "shards": 5.198940372467041,
+        "spells": 6.167086029052735
+      },
+      "c2": {
+        "champion_only": {
+          "ece": 0.046547691378921535,
+          "logLoss": 0.693740386498789,
+          "n": 64
+        },
+        "p95Ms": 29.340510752808765,
+        "rolePriorChampions": 149,
+        "timeline": {
+          "ece": 0.07089358070382357,
+          "logLoss": 0.4956186397614022,
+          "n": 1885
+        },
+        "with_history": {
+          "ece": 0.1007605672301071,
+          "logLoss": 0.6888680344643677,
+          "n": 64
+        }
+      },
+      "c3": {
+        "coverage": {
+          "Descriptive": 638,
+          "Lean": 0,
+          "Strong": 0,
+          "Toss-up": 0,
+          "Transferred": 0
+        },
+        "decisions": 91075,
+        "directPairs": {
+          "1": 42,
+          "2": 19,
+          "3": 6
+        },
+        "hidden": {
+          "baselineLogLoss": 0.6933008506133593,
+          "champions": 173,
+          "folds": 5,
+          "hiddenLogLoss": 0.6933008506133593
+        },
+        "itemPair": [
+          [
+            2503
+          ],
+          [
+            3078
+          ]
+        ],
+        "leadGold": {
+          "adjusted": -97.91665200961954,
+          "raw": 147.68552749041643
+        },
+        "placeboMean": -0.0054959868996114925
+      },
+      "c4": {
+        "diagnostics": {
+          "calibration": {
+            "draft": 0.6618283871399224,
+            "noInteractions": 0.6910418976847097
+          },
+          "ece": {
+            "draft": 0.09569743881002069,
+            "noInteractions": 0.0512294196523726
+          },
+          "games": {
+            "calibration": 99,
+            "test": 128,
+            "train": 383
+          },
+          "interactionPenalty": 0.1,
+          "mainC": 1.0,
+          "mainScale": -0.08920405858172623,
+          "mix": 1.1961251497268677,
+          "scale": 0.0
+        },
+        "draft": 0.7200262233466542,
+        "mainEffects": 0.6893737769722232,
+        "noInteractions": 0.6893542527848455
+      },
+      "c5": {
+        "conservationGames": 12,
+        "conservationMaxError": 0.0,
+        "durationMaxDifference": 0.0,
+        "fallbackRate": 0.0,
+        "players": 320,
+        "predictors": [
+          "champion",
+          "role",
+          "patch",
+          "rank",
+          "matchup",
+          "pregame_prob"
+        ],
+        "winFlips": 0
+      },
+      "oof": {
+        "champion_only": {
+          "ece": 0.07358960847185954,
+          "logLoss": 0.7366689939502895,
+          "n": 533
+        },
+        "folds": 5,
+        "probability": {
+          "ece": 0.05596784141004298,
+          "logLoss": 0.6556378607438518,
+          "n": 15557
+        },
+        "sha256": "f2886758811c94f2348998be7085001f1b5b0774248b1d30e4b5c9ea79bf957d",
+        "with_history": {
+          "ece": 0.08433465905023618,
+          "logLoss": 0.7404019302344613,
+          "n": 533
+        }
+      }
+    },
+    "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+    "stages": [
+      {
+        "cpuSec": 4.3,
+        "elapsedSec": 10.790076823002892,
+        "load1": 26.15283203125,
+        "name": "imports",
+        "wallSec": 10.790076823002892
+      },
+      {
+        "cpuSec": 0.3099999999999996,
+        "elapsedSec": 11.963916454005812,
+        "load1": 26.15283203125,
+        "name": "readAndStageTables",
+        "wallSec": 1.1738396310029202
+      },
+      {
+        "cpuSec": 0.5800000000000001,
+        "elapsedSec": 12.725413605003268,
+        "load1": 26.15283203125,
+        "name": "examples",
+        "wallSec": 0.7614971509974566
+      },
+      {
+        "cpuSec": 3.450000000000002,
+        "elapsedSec": 20.336037390006823,
+        "load1": 24.59765625,
+        "name": "encode",
+        "wallSec": 7.610623785003554
+      },
+      {
+        "cpuSec": 3.9499999999999993,
+        "elapsedSec": 32.19073583900172,
+        "load1": 25.2900390625,
+        "name": "entities",
+        "wallSec": 11.854698448994895
+      },
+      {
+        "cpuSec": 19.189999999999998,
+        "elapsedSec": 55.28140363400598,
+        "load1": 20.158203125,
+        "name": "world",
+        "wallSec": 23.090667795004265
+      },
+      {
+        "cpuSec": 4.510000000000002,
+        "elapsedSec": 60.96344354300527,
+        "load1": 19.2646484375,
+        "name": "fold1",
+        "wallSec": 5.682039908999286
+      },
+      {
+        "cpuSec": 7.170000000000002,
+        "elapsedSec": 69.56441664200247,
+        "load1": 17.5673828125,
+        "name": "fold2",
+        "wallSec": 8.600973098997201
+      },
+      {
+        "cpuSec": 8.929999999999993,
+        "elapsedSec": 78.62988130300073,
+        "load1": 16.3203125,
+        "name": "fold3",
+        "wallSec": 9.06546466099826
+      },
+      {
+        "cpuSec": 11.759999999999998,
+        "elapsedSec": 97.93029730200215,
+        "load1": 14.98388671875,
+        "name": "fold4",
+        "wallSec": 19.300415999001416
+      },
+      {
+        "cpuSec": 17.870000000000005,
+        "elapsedSec": 175.78035221800383,
+        "load1": 20.75048828125,
+        "name": "fold5",
+        "wallSec": 77.85005491600168
+      },
+      {
+        "cpuSec": 2.8799999999999955,
+        "elapsedSec": 186.849824955003,
+        "load1": 21.1640625,
+        "name": "coldStartEvaluation",
+        "wallSec": 11.06947273699916
+      },
+      {
+        "cpuSec": 0.03999999999999204,
+        "elapsedSec": 186.92549022800085,
+        "load1": 21.1640625,
+        "name": "evaluateOOF",
+        "wallSec": 0.07566527299786685
+      },
+      {
+        "cpuSec": 4.460000000000022,
+        "elapsedSec": 204.17478489600035,
+        "load1": 21.80517578125,
+        "name": "decisions",
+        "wallSec": 17.249294667999493
+      },
+      {
+        "cpuSec": 80.31000000000002,
+        "elapsedSec": 401.1838133180063,
+        "load1": 22.1259765625,
+        "name": "choices",
+        "wallSec": 197.00902842200594
+      },
+      {
+        "cpuSec": 14.339999999999975,
+        "elapsedSec": 423.2266022870026,
+        "load1": 20.77587890625,
+        "name": "draft",
+        "wallSec": 22.04278896899632
+      },
+      {
+        "cpuSec": 10.31000000000003,
+        "elapsedSec": 441.4882981890041,
+        "load1": 19.7490234375,
+        "name": "ratings",
+        "wallSec": 18.26169590200152
+      },
+      {
+        "cpuSec": 1.6599999999999966,
+        "elapsedSec": 447.9417687650057,
+        "load1": 19.52880859375,
+        "name": "verifyAndPackage",
+        "wallSec": 6.453470576001564
+      },
+      {
+        "cpuSec": 1.0399999999999636,
+        "elapsedSec": 451.1903575960023,
+        "load1": 19.64697265625,
+        "name": "prepareIndex",
+        "wallSec": 3.248588830996596
+      },
+      {
+        "elapsedSec": 469.65159039500577,
+        "load1": 20.54736328125,
+        "name": "authenticatedChromium",
+        "wallSec": 18.461232799003483
+      }
+    ],
+    "totalSec": 469.65159039500577,
+    "trainingExamples": 3690
+  }
+}

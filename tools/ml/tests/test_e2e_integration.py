@@ -93,11 +93,17 @@ def test_all_45_pairs(client):
 
 
 def test_draft_and_builds(client):
+    # C3 trains only on the held-out folds. Some patches in the input lake
+    # can be entirely inside the initial training window.
+    cells = json.loads((client[1] / "c3_choices/cells.json").read_bytes())
+    old_patch = "16.22"
+    patch = old_patch if old_patch in cells else "16.24"
+    assert f"{patch}/TOP/runes/0" in cells and f"{patch}/TOP/spells/0" in cells
     board = dict(
         userSide="blue",
         userPickSlot=1,
         userRole="TOP",
-        patch="16.22",
+        patch=patch,
         blue=[{} for _ in range(5)],
         red=[{} for _ in range(5)],
         pool=[dict(championId=98, games=10, wins=6)],
@@ -110,25 +116,43 @@ def test_draft_and_builds(client):
         assert sum(slot["probabilities"].values()) == pytest.approx(1)
     assert draft["bestLaneBan"] and draft["bestOverallBan"] and draft["swap"]["deltaPp"]
     board["blue"][0] = dict(championId=98)
+    if old_patch not in cells:
+        missing = post(client, "coach/draft/recommend", **dict(board, patch=old_patch))
+        assert missing["ranking"] == [] and missing["bestOverallPick"] is None
+        assert len(missing["roleInference"]) == 10 and missing["postLock"] is None
+        response = client[0].post(
+            "/api/coach/builds/evaluate", json=dict(champion=98, role="TOP", patch=old_patch)
+        )
+        assert response.status_code == 422 and response.json()["code"] == "invalid_request"
     plan = post(client, "coach/draft/recommend", **board)["postLock"]
-    assert len(plan["spells"]) == 2 and plan["build"]
+    assert plan and plan["championId"] == 98 and len(plan["spells"]) == 2 and plan["build"]
     assert validate_rune_page(
         list(map(int, plan["primary"] + plan["secondary"])),
         list(map(int, plan["shards"])),
         patch=board["patch"],
         ddragon_root=DDRAGON,
     )
-    body = dict(champion=98, role="TOP", patch="16.22")
+    body = dict(champion=98, role="TOP", patch=patch)
     result = post(client, "coach/builds/evaluate", **body)
     assert result["analogs"] and result["mostPlayed"] and result["modelBest"]
     assert any(r.get("includesUnfinished") for r in result["recommendations"])
-    body["champion"] = 5
+    # Retain the old release's starter example. The fresh release has a
+    # contextual spell change in mid and no supported starter change here.
+    role, slot = ("TOP", "starters") if patch == old_patch else ("MIDDLE", "spells")
+    body.update(champion=5, role=role)
     base = post(client, "coach/builds/evaluate", **body)
+    enemy = [103, 99, 1, 45, 34]
     changed = post(
-        client, "coach/builds/evaluate", **body, enemyTeam=[103, 99, 1, 45, 34], aheadEnemy=99
+        client, "coach/builds/evaluate", **body, enemyTeam=enemy, aheadEnemy=99
     )
-    assert base["modelBest"] != changed["modelBest"]
-    assert changed["decisions"]["starters"]["changedChoices"]
+    assert base["modelBest"][slot] != changed["modelBest"][slot]
+    change, = changed["decisions"][slot]["changedChoices"]
+    assert change["previous"] == base["modelBest"][slot]
+    assert change["current"] == changed["modelBest"][slot]
+    assert change["context"]["enemy"] == enemy and change["context"]["ahead"] == 99
+    if patch != old_patch:
+        assert base["modelBest"]["starters"] == changed["modelBest"]["starters"]
+        assert not changed["decisions"]["starters"]["changedChoices"]
 
 
 def test_review_and_profile(client):

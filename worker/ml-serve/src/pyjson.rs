@@ -196,8 +196,12 @@ impl Scanner<'_> {
     }
 }
 
-/// Validate with Python's grammar, then parse. Errors are `(char position, message)`.
+/// Fast-path `serde_json::from_str` on valid JSON (which is also valid Python JSON); fall back
+/// to the CPython-compatible grammar scanner only on errors to reproduce `(char position, message)`.
 pub fn loads(text: &str) -> Result<Value, (usize, String)> {
+    if let Ok(value) = serde_json::from_str::<Value>(text) {
+        return Ok(value);
+    }
     let scanner = Scanner {
         s: text.chars().collect(),
         _text: text,
@@ -213,8 +217,7 @@ pub fn loads(text: &str) -> Result<Value, (usize, String)> {
         return Err((end, "Extra data".into()));
     }
     // NaN/Infinity are valid Python JSON but have no serde_json representation.
-    serde_json::from_str(text)
-        .map_err(|_| (0, "Out of range float values are not JSON compliant".into()))
+    Err((0, "Out of range float values are not JSON compliant".into()))
 }
 
 #[cfg(test)]

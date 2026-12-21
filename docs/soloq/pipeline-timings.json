@@ -1,0 +1,1291 @@
+{
+  "baseCommit": "843fd4362184dd5a3a77da7c21c360f721f8855b",
+  "baseline": "Working tree after prior performance changes, before these isolated prototypes",
+  "provenance": {
+    "toolVersions": {
+      "node": "v24.21.0",
+      "python": "3.12.3",
+      "rust": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
+      "pyarrow": "26.0.1",
+      "orjson": "3.13.0"
+    },
+    "sourceListSHA256": "08e28b6aa6e08e88a8b01f6fd49560d2e085e388a2b123f77834ad8f016bc897",
+    "modelAndCatalogListSHA256": "e081713bd0713e49c822f6411e2dd2c29b6902a32ef8f604b7f2f6cf6b42b630",
+    "binarySHA256": {
+      "rift-ml-lake": "04cb1a63910b18c40dbd2170c4224d95806ad636fa2ccdc20e0118f705778498",
+      "rift-ml-serve": "125c049afe228010b454f40ee0cf779830b514da51e1b40a965959225d9afb55"
+    },
+    "prototypeSHA256": {
+      "stream": "4bbbc9c7d25f8b67292fd88c01e5f818f3fdc598393ad69154c11c9ecc768807",
+      "serve-shards": "49660cd5418365a6db9850077f8ae939df7dd13988b8309d47d00287963eb626",
+      "serve-index": "f8861c58c9e327d56e1b5b54c494faacae37ed1342c4fad76b6c0354af1cdb58",
+      "late2w": "073f8672e73718490bf262ae5f3ed4de0bded0c7692231d8aa2cf1b8ad705f25",
+      "shards2": "94897f811edb8c56d58824eaebaa6dfd3c9c45e323493831b68ac53b0c32a5be"
+    }
+  },
+  "scenarios": {
+    "regional": "Archived inputs through the typed client. Both workers already running.",
+    "replay": "Local collector replay through React static rendering. Sequential. Virtual pace.",
+    "streamrun": "Collector replay through React. Candidate streams changes. Virtual pace.",
+    "startup": "Same streaming comparison. Fresh worker, gateway and client launched at batch admission.",
+    "fallback": "Same streaming comparison. Standard library collector JSON in both arms. Virtual pace.",
+    "paced": "Active service and local responses with real elapsed quota waits. One pair."
+  },
+  "fields": {
+    "full": "Current release builder on all inputs",
+    "parts": "Refresh from the previous verified data and 100 additions",
+    "collector_s": "Includes time overlapping stream parsing, when enabled.",
+    "compute_s": "Residual wait for data processing after caller finishes input checks.",
+    "workerWall_s": "Background activity. Only residualStart_s adds to the critical path.",
+    "cpu_s": "CPU time of harness, collector, child jobs, worker, gateway and client.",
+    "newBytes": "Newly published files, excluding the release descriptor.",
+    "commonDelayBudgetFor20x_s": "Extra equal, serial time allowed per arm. Negative means below target already."
+  },
+  "freshScratchConfirmation": {
+    "inputAndModelDigestsMatch": true,
+    "verifiedParentRebuilt": true,
+    "renderParity": 124,
+    "full_s": 64.939331,
+    "parts_s": 2.446982,
+    "ratio": 26.538544
+  },
+  "forwardReplication": {
+    "order": [
+      "parts,full",
+      "full,parts"
+    ],
+    "affinity": [
+      1,
+      2
+    ],
+    "cohort": {
+      "eligible": 6373,
+      "earlier": 6273,
+      "added": 100,
+      "late": 99,
+      "parentAtOrAfter": 3742,
+      "previousToLast_s": 394.29,
+      "firstArchivedToLast_s": 392.694,
+      "earliestDiscoveryToLast_s": 12794.784,
+      "lastDiscoveryToLast_s": 12731.533,
+      "inputSHA256": "aed1df846ccc8a740e4705cd88b7b5f9bdb5825f7c6d982e95e6b58c8ea7567a",
+      "rawBytes": 479891489,
+      "localFixtureSetup_s": 4.921784
+    },
+    "streamSHA256": "086fbb6c2de65e264d3d5193e49ebec72211bdebd5c7573af374499274623646",
+    "exposure": "Paired offline intake to React with virtual quota waits. Same loaded v0.3 release.",
+    "inputReplaySHA256": "952e4f22c1b2174fa765acc1f5737a7544e30926db8f9e627a83d59397bfb9a7",
+    "stockDigest": "100cd2b3cfed1de601dbac22e3f3e25e685988e8256421d2336d87735462a350",
+    "reactDigest": "68f5f0999a76d765793cd81612a0209123b0daace5a85b9b98112184b108cc9c",
+    "olderChanged": 24,
+    "matchedReviews": 124,
+    "tables": {
+      "matchesAndHistoryByteIdentical": true,
+      "tables": {
+        "frames": {
+          "all": 195006,
+          "earlier": 192080,
+          "added": 2926,
+          "sameRows": true
+        },
+        "events": {
+          "all": 7222534,
+          "earlier": 7111139,
+          "added": 111395,
+          "sameRows": true
+        }
+      },
+      "retroactiveChanges": {
+        "byField": {
+          "games": 817,
+          "wins": 449,
+          "champ_games": 304,
+          "champ_wins": 160,
+          "role_counts": 817,
+          "recent_games": 799,
+          "recent_wins": 445,
+          "session_games": 545,
+          "skill": 10183,
+          "skill_var": 7751,
+          "gold_residual": 14259,
+          "xp_residual": 14259,
+          "dmg_residual": 14247,
+          "vision_residual": 14252,
+          "death_residual": 14257,
+          "last_end_ms": 358
+        },
+        "rows": 14260,
+        "games": 3346,
+        "testSubset": 24
+      }
+    },
+    "variants": {
+      "full": {
+        "wall_s": [
+          71.664464,
+          65.955452
+        ],
+        "median_s": 68.809958,
+        "cpu_s": [
+          124.148211,
+          114.186056
+        ],
+        "publicationBytes": 348127395
+      },
+      "parts": {
+        "wall_s": [
+          3.396983,
+          2.603706
+        ],
+        "median_s": 3.000344,
+        "cpu_s": [
+          5.259235,
+          4.097003
+        ],
+        "publicationBytes": 15870405
+      }
+    },
+    "pairRatios": [
+      21.096506,
+      25.331376
+    ],
+    "ratioOfMedians": 22.934021
+  },
+  "perGame": {
+    "archiveSchedule": {
+      "combined": {
+        "n": 7500,
+        "intake_s": {
+          "p50": 172.5445,
+          "p95": 16491.8673
+        },
+        "waitToGroup_s": {
+          "p50": 288.243,
+          "p95": 1617.6036
+        },
+        "groupFromDiscovery_s": {
+          "p50": 951.625,
+          "p95": 16878.853
+        }
+      },
+      "last100": {
+        "n": 100,
+        "intake_s": {
+          "p50": 11.4815,
+          "p95": 6233.3722
+        },
+        "waitToGroup_s": {
+          "p50": 288.3105,
+          "p95": 745.24095
+        },
+        "groupFromDiscovery_s": {
+          "p50": 689.82,
+          "p95": 6345.201
+        }
+      },
+      "last100Forward": {
+        "n": 100,
+        "intake_s": {
+          "p50": 12503.617,
+          "p95": 12723.87605
+        },
+        "waitToGroup_s": {
+          "p50": 199.7405,
+          "p95": 381.00345
+        },
+        "groupFromDiscovery_s": {
+          "p50": 12749.574,
+          "p95": 12786.15465
+        }
+      },
+      "forward": {
+        "n": 4215,
+        "intake_s": {
+          "p50": 1573.827,
+          "p95": 17048.8182
+        },
+        "waitToGroup_s": {
+          "p50": 221.593,
+          "p95": 1783.7349
+        },
+        "groupFromDiscovery_s": {
+          "p50": 2224.922,
+          "p95": 17541.815
+        }
+      },
+      "retrospective": {
+        "n": 3285,
+        "intake_s": {
+          "p50": 6.447,
+          "p95": 1320.8904
+        },
+        "waitToGroup_s": {
+          "p50": 459.28,
+          "p95": 1366.1086
+        },
+        "groupFromDiscovery_s": {
+          "p50": 621.382,
+          "p95": 2843.783
+        }
+      },
+      "constantPostGroupTimeNeededFor20x_s": 2499.265,
+      "scheduleSHA256": "f2253554e55eef317b73706a1cd72a482169fd7aac6add1e18b0b96ec070b157",
+      "sampleLabelsSHA256": "d992dc151bcddec7cb163699c5ec7c1a6340bc2b2633c9171235d15d10fec79e"
+    },
+    "readerSHA256": "14b86534424d65ae598baa3d9d9e0a1965e081439894a838d87bc8b594e9e0a9",
+    "rawTimings": "Historical idle gaps plus measured local work. No live network. One replay per policy and run order.",
+    "order": [
+      "parts",
+      "10",
+      "full",
+      "0"
+    ],
+    "affinity": [
+      3,
+      4
+    ],
+    "policies": {
+      "full": {
+        "timer_s": null,
+        "releases": 1,
+        "changedOnFinalRead": 0,
+        "fromArchiveToFirst_s": {
+          "p50": 377.646471,
+          "p95": 820.230596
+        },
+        "fromDiscoveryToFirst_s": {
+          "p50": 766.161825,
+          "p95": 6438.426699
+        },
+        "fromDiscoveryToMatching_s": {
+          "p50": 766.161825,
+          "p95": 6438.426699
+        },
+        "first": {
+          "ratioOfMedians": 1.0,
+          "medianPerGameRatio": 1.0,
+          "atLeast20x": 0
+        },
+        "matching": {
+          "ratioOfMedians": 1.0,
+          "medianPerGameRatio": 1.0,
+          "atLeast20x": 0
+        },
+        "instantAtNextCommit": {
+          "p50_s": 766.161825,
+          "withinMedianTarget": 0,
+          "threshold_s": 38.308091,
+          "speedupCeiling": 1.0
+        },
+        "cpuThroughFirstReads_s": 160.985977,
+        "cpuRecheck_s": 34.537157,
+        "workThroughFirstReads_s": 103.136851,
+        "recheckWork_s": 31.990861,
+        "publicationBytes": 415296639,
+        "whenAllFirst_s": 958.400685,
+        "whenAllMatching_s": 958.400685,
+        "whenAllRechecked_s": 990.391624,
+        "matchedFinalResponses": 124,
+        "finalGeneration": "3e84411c65146a312baac9b909de15789c24d8e7ae3394b52499d1b946d6f536"
+      },
+      "parts": {
+        "timer_s": null,
+        "releases": 1,
+        "changedOnFinalRead": 0,
+        "fromArchiveToFirst_s": {
+          "p50": 303.593878,
+          "p95": 748.744362
+        },
+        "fromDiscoveryToFirst_s": {
+          "p50": 694.453379,
+          "p95": 6363.760162
+        },
+        "fromDiscoveryToMatching_s": {
+          "p50": 694.453379,
+          "p95": 6363.760162
+        },
+        "first": {
+          "ratioOfMedians": 1.103259,
+          "medianPerGameRatio": 1.103259,
+          "atLeast20x": 0
+        },
+        "matching": {
+          "ratioOfMedians": 1.103259,
+          "medianPerGameRatio": 1.103259,
+          "atLeast20x": 0
+        },
+        "instantAtNextCommit": {
+          "p50_s": 694.453379,
+          "withinMedianTarget": 0,
+          "threshold_s": 38.308091,
+          "speedupCeiling": 1.103259
+        },
+        "cpuThroughFirstReads_s": 30.152671,
+        "cpuRecheck_s": 28.903814,
+        "workThroughFirstReads_s": 26.362028,
+        "recheckWork_s": 26.109869,
+        "publicationBytes": 49581208,
+        "whenAllFirst_s": 881.626177,
+        "whenAllMatching_s": 881.626177,
+        "whenAllRechecked_s": 907.735809,
+        "matchedFinalResponses": 124,
+        "finalGeneration": "0446cf5ab91e746a5521796cf4a2454888a5340eee070c255cbcd17931c45978"
+      },
+      "10": {
+        "timer_s": 10,
+        "releases": 42,
+        "changedOnFinalRead": 73,
+        "fromArchiveToFirst_s": {
+          "p50": 10.197418,
+          "p95": 11.720575
+        },
+        "fromDiscoveryToFirst_s": {
+          "p50": 21.238454,
+          "p95": 6242.547665
+        },
+        "fromDiscoveryToMatching_s": {
+          "p50": 626.035136,
+          "p95": 6373.659118
+        },
+        "first": {
+          "ratioOfMedians": 36.074275,
+          "medianPerGameRatio": 21.645247,
+          "atLeast20x": 51
+        },
+        "matching": {
+          "ratioOfMedians": 1.223832,
+          "medianPerGameRatio": 1.10049,
+          "atLeast20x": 13
+        },
+        "instantAtNextCommit": {
+          "p50_s": 60.968804,
+          "withinMedianTarget": 36,
+          "threshold_s": 38.308091,
+          "speedupCeiling": 12.566457
+        },
+        "cpuThroughFirstReads_s": 81.782198,
+        "cpuRecheck_s": 27.203518,
+        "workThroughFirstReads_s": 77.796944,
+        "recheckWork_s": 24.246784,
+        "publicationBytes": 1855098583,
+        "whenAllFirst_s": 867.092012,
+        "whenAllMatching_s": 889.665942,
+        "whenAllRechecked_s": 891.338768,
+        "matchedFinalResponses": 124,
+        "finalGeneration": "403dee7655b3f268207bf18512ac4f38c548a8f21beca79206550006f68583ea",
+        "instantOnAnyCommit": {
+          "target_s": 38.308091,
+          "firstEligible": 16,
+          "additionalReviews": 22,
+          "generationsRebuilt": 42,
+          "additionalMatches": 0,
+          "matchByDeadline": 16,
+          "replaySHA256": "26d188c38850a357981ccbfc6f1f126a602c51057692dfcc304d1880fe60fa94"
+        }
+      },
+      "0": {
+        "timer_s": 0,
+        "releases": 94,
+        "changedOnFinalRead": 80,
+        "fromArchiveToFirst_s": {
+          "p50": 2.051234,
+          "p95": 3.485645
+        },
+        "fromDiscoveryToFirst_s": {
+          "p50": 13.498565,
+          "p95": 6236.199274
+        },
+        "fromDiscoveryToMatching_s": {
+          "p50": 616.487439,
+          "p95": 6368.241211
+        },
+        "first": {
+          "ratioOfMedians": 56.758762,
+          "medianPerGameRatio": 28.76929,
+          "atLeast20x": 55
+        },
+        "matching": {
+          "ratioOfMedians": 1.242786,
+          "medianPerGameRatio": 1.117368,
+          "atLeast20x": 12
+        },
+        "instantAtNextCommit": {
+          "p50_s": 30.002685,
+          "withinMedianTarget": 55,
+          "threshold_s": 38.308091,
+          "speedupCeiling": 25.536442
+        },
+        "cpuThroughFirstReads_s": 184.187092,
+        "cpuRecheck_s": 33.524799,
+        "workThroughFirstReads_s": 181.915536,
+        "recheckWork_s": 32.541946,
+        "publicationBytes": 4148019276,
+        "whenAllFirst_s": 857.448349,
+        "whenAllMatching_s": 888.829119,
+        "whenAllRechecked_s": 889.990369,
+        "matchedFinalResponses": 124,
+        "finalGeneration": "58aec755215bb513c4b9ab8b7b60bac53744671a78efea6009253a6336b9bf6e",
+        "instantOnAnyCommit": {
+          "target_s": 38.308091,
+          "firstEligible": 15,
+          "additionalReviews": 103,
+          "generationsRebuilt": 94,
+          "additionalMatches": 2,
+          "matchByDeadline": 17,
+          "replaySHA256": "4c1f18fe0ff1a2aade2b89d3f1bb966d808954649be3458bcae062e65cd94b02"
+        }
+      }
+    },
+    "originalWrapper": "The Python replay wrote and checked all four result sets. The in-flight shell wrapper changed and returned 2 after that. A clean reverse-order run confirmed the result. The deadline study retained the complete 10-second check and repeated the interrupted immediate check in a fresh directory.",
+    "reverseRun": {
+      "order": [
+        "0",
+        "full",
+        "10",
+        "parts"
+      ],
+      "affinity": [
+        0,
+        5
+      ],
+      "policies": {
+        "full": {
+          "timer_s": null,
+          "releases": 1,
+          "changedOnFinalRead": 0,
+          "fromArchiveToFirst_s": {
+            "p50": 385.868486,
+            "p95": 825.073472
+          },
+          "fromDiscoveryToFirst_s": {
+            "p50": 772.22553,
+            "p95": 6447.499415
+          },
+          "fromDiscoveryToMatching_s": {
+            "p50": 772.22553,
+            "p95": 6447.499415
+          },
+          "first": {
+            "ratioOfMedians": 1.0,
+            "medianPerGameRatio": 1.0,
+            "atLeast20x": 0
+          },
+          "matching": {
+            "ratioOfMedians": 1.0,
+            "medianPerGameRatio": 1.0,
+            "atLeast20x": 0
+          },
+          "instantAtNextCommit": {
+            "p50_s": 772.22553,
+            "withinMedianTarget": 0,
+            "threshold_s": 38.611277,
+            "speedupCeiling": 1.0
+          },
+          "cpuThroughFirstReads_s": 173.487716,
+          "cpuRecheck_s": 34.385107,
+          "workThroughFirstReads_s": 113.970047,
+          "recheckWork_s": 31.664478,
+          "publicationBytes": 415296639,
+          "whenAllFirst_s": 969.23378,
+          "whenAllMatching_s": 969.23378,
+          "whenAllRechecked_s": 1000.898459,
+          "matchedFinalResponses": 124,
+          "finalGeneration": "3e84411c65146a312baac9b909de15789c24d8e7ae3394b52499d1b946d6f536"
+        },
+        "parts": {
+          "timer_s": null,
+          "releases": 1,
+          "changedOnFinalRead": 0,
+          "fromArchiveToFirst_s": {
+            "p50": 305.273012,
+            "p95": 748.918753
+          },
+          "fromDiscoveryToFirst_s": {
+            "p50": 694.639989,
+            "p95": 6365.592588
+          },
+          "fromDiscoveryToMatching_s": {
+            "p50": 694.639989,
+            "p95": 6365.592588
+          },
+          "first": {
+            "ratioOfMedians": 1.111692,
+            "medianPerGameRatio": 1.111692,
+            "atLeast20x": 0
+          },
+          "matching": {
+            "ratioOfMedians": 1.111692,
+            "medianPerGameRatio": 1.111692,
+            "atLeast20x": 0
+          },
+          "instantAtNextCommit": {
+            "p50_s": 694.639989,
+            "withinMedianTarget": 0,
+            "threshold_s": 38.611277,
+            "speedupCeiling": 1.111692
+          },
+          "cpuThroughFirstReads_s": 33.335567,
+          "cpuRecheck_s": 30.533684,
+          "workThroughFirstReads_s": 29.646852,
+          "recheckWork_s": 27.543384,
+          "publicationBytes": 49581208,
+          "whenAllFirst_s": 884.91109,
+          "whenAllMatching_s": 884.91109,
+          "whenAllRechecked_s": 912.454226,
+          "matchedFinalResponses": 124,
+          "finalGeneration": "0446cf5ab91e746a5521796cf4a2454888a5340eee070c255cbcd17931c45978"
+        },
+        "10": {
+          "timer_s": 10,
+          "releases": 42,
+          "changedOnFinalRead": 73,
+          "fromArchiveToFirst_s": {
+            "p50": 10.17679,
+            "p95": 11.969422
+          },
+          "fromDiscoveryToFirst_s": {
+            "p50": 21.585101,
+            "p95": 6242.784141
+          },
+          "fromDiscoveryToMatching_s": {
+            "p50": 625.397242,
+            "p95": 6373.948688
+          },
+          "first": {
+            "ratioOfMedians": 35.77586,
+            "medianPerGameRatio": 21.997584,
+            "atLeast20x": 51
+          },
+          "matching": {
+            "ratioOfMedians": 1.234776,
+            "medianPerGameRatio": 1.112266,
+            "atLeast20x": 13
+          },
+          "instantAtNextCommit": {
+            "p50_s": 61.106511,
+            "withinMedianTarget": 36,
+            "threshold_s": 38.611277,
+            "speedupCeiling": 12.637369
+          },
+          "cpuThroughFirstReads_s": 90.959629,
+          "cpuRecheck_s": 27.964282,
+          "workThroughFirstReads_s": 86.934484,
+          "recheckWork_s": 25.104398,
+          "publicationBytes": 1855098583,
+          "whenAllFirst_s": 866.771695,
+          "whenAllMatching_s": 890.188363,
+          "whenAllRechecked_s": 891.875704,
+          "matchedFinalResponses": 124,
+          "finalGeneration": "403dee7655b3f268207bf18512ac4f38c548a8f21beca79206550006f68583ea"
+        },
+        "0": {
+          "timer_s": 0,
+          "releases": 94,
+          "changedOnFinalRead": 80,
+          "fromArchiveToFirst_s": {
+            "p50": 2.1255,
+            "p95": 3.275052
+          },
+          "fromDiscoveryToFirst_s": {
+            "p50": 14.523685,
+            "p95": 6235.826137
+          },
+          "fromDiscoveryToMatching_s": {
+            "p50": 615.790612,
+            "p95": 6366.630728
+          },
+          "first": {
+            "ratioOfMedians": 53.170081,
+            "medianPerGameRatio": 29.340891,
+            "atLeast20x": 56
+          },
+          "matching": {
+            "ratioOfMedians": 1.254039,
+            "medianPerGameRatio": 1.129241,
+            "atLeast20x": 13
+          },
+          "instantAtNextCommit": {
+            "p50_s": 30.448966,
+            "withinMedianTarget": 55,
+            "threshold_s": 38.611277,
+            "speedupCeiling": 25.361306
+          },
+          "cpuThroughFirstReads_s": 184.345531,
+          "cpuRecheck_s": 29.983914,
+          "workThroughFirstReads_s": 183.151712,
+          "recheckWork_s": 27.703044,
+          "publicationBytes": 4147861653,
+          "whenAllFirst_s": 856.90594,
+          "whenAllMatching_s": 883.931524,
+          "whenAllRechecked_s": 884.608764,
+          "matchedFinalResponses": 124,
+          "finalGeneration": "e715d7d08e6c8e689d09abfc85bf4280c27a61cf606f066c68acee7a63fa9663"
+        }
+      }
+    }
+  },
+  "cohort": {
+    "eligible": 7573,
+    "earlier": 7473,
+    "added": 100,
+    "late": 98,
+    "parentAtOrAfter": 4083,
+    "previousToLast_s": 855.265,
+    "firstArchivedToLast_s": 853.5,
+    "earliestDiscoveryToLast_s": 7044.319,
+    "lastDiscoveryToLast_s": 620.718,
+    "inputSHA256": "abe0abe7decb1ff35eb9774e08fc9b945d2a3d2ef950b7c9aad36a0124736604",
+    "rawBytes": 572817343,
+    "localFixtureSetup_s": 3.988699
+  },
+  "mirrorMembership": {
+    "rawMatches": 7725,
+    "inFrozenLakeWithTimeline": 7573,
+    "withoutTimeline": 0,
+    "missingFromFrozenLake": 152,
+    "eligibleNotUsed": 0,
+    "outsideSelection": 0
+  },
+  "initialWorkOutsideRefreshTimers": {
+    "localParentBuild_s": 64.07227,
+    "localParentVerify_s": 0.886982,
+    "sealAndVerify_s": 3.416776,
+    "serviceBootAndChecks_s": 3.878093,
+    "modelCatalogStaging_s": 1.970338,
+    "modelCatalogBytes": 283378683
+  },
+  "timings": {
+    "regional": {
+      "full": {
+        "wall_s": [
+          67.630302,
+          79.463398,
+          106.631813,
+          91.525394
+        ],
+        "cpu_s": [
+          119.352071,
+          139.610983,
+          174.252625,
+          143.74562
+        ],
+        "median": {
+          "total_s": 85.494396,
+          "cpu_s": 141.678301,
+          "newBytes": 415296639.0,
+          "preflight_s": 0.036798,
+          "compute_s": 82.44668,
+          "publish_s": 2.152088,
+          "validateAndSwap_s": 0.333922,
+          "client_s": 0.480787
+        }
+      },
+      "parts": {
+        "wall_s": [
+          2.947303,
+          2.833954,
+          2.724892,
+          2.594032
+        ],
+        "cpu_s": [
+          3.653953,
+          3.517733,
+          3.343536,
+          3.247347
+        ],
+        "median": {
+          "total_s": 2.779423,
+          "cpu_s": 3.430635,
+          "newBytes": 49581208.0,
+          "preflight_s": 0.041735,
+          "compute_s": 1.89696,
+          "publish_s": 0.258241,
+          "validateAndSwap_s": 0.122799,
+          "client_s": 0.438883
+        }
+      },
+      "affinity": [
+        3,
+        4
+      ],
+      "orders": [
+        "parts,full",
+        "full,parts",
+        "parts,full",
+        "full,parts"
+      ],
+      "ratioOfMedians": 30.759764,
+      "pairRatios": [
+        22.946506,
+        28.039766,
+        39.132486,
+        35.283059
+      ],
+      "commonDelayBudgetFor20x_s": 1.573997
+    },
+    "replay": {
+      "full": {
+        "wall_s": [
+          66.569152,
+          68.960701,
+          67.432784
+        ],
+        "cpu_s": [
+          115.964279,
+          120.301187,
+          117.87427
+        ],
+        "median": {
+          "total_s": 67.432784,
+          "cpu_s": 117.87427,
+          "newBytes": 415296639,
+          "collector_s": 1.829592,
+          "preflight_s": 0.036132,
+          "compute_s": 63.142457,
+          "publish_s": 1.960925,
+          "validateAndSwap_s": 0.289564,
+          "client_s": 0.408109
+        }
+      },
+      "parts": {
+        "wall_s": [
+          5.115447,
+          3.789811,
+          4.394482
+        ],
+        "cpu_s": [
+          5.874488,
+          4.373644,
+          4.965229
+        ],
+        "median": {
+          "total_s": 4.394482,
+          "cpu_s": 4.965229,
+          "newBytes": 49581208,
+          "collector_s": 1.775328,
+          "preflight_s": 0.04915,
+          "compute_s": 1.868968,
+          "publish_s": 0.224816,
+          "validateAndSwap_s": 0.1332,
+          "client_s": 0.391579
+        }
+      },
+      "affinity": [
+        3,
+        4
+      ],
+      "orders": [
+        "parts,full",
+        "full,parts",
+        "parts,full"
+      ],
+      "ratioOfMedians": 15.344878,
+      "pairRatios": [
+        13.013361,
+        18.196343,
+        15.344878
+      ],
+      "commonDelayBudgetFor20x_s": -1.076676,
+      "reactMedian_ms": {
+        "full": 2.601531,
+        "parts": 1.363028
+      }
+    },
+    "streamrun": {
+      "full": {
+        "wall_s": [
+          65.833643,
+          66.438638,
+          71.496351,
+          66.957592
+        ],
+        "cpu_s": [
+          114.530773,
+          116.001263,
+          124.374691,
+          117.310686
+        ],
+        "median": {
+          "total_s": 66.698115,
+          "cpu_s": 116.655975,
+          "newBytes": 415296639.0,
+          "collector_s": 1.52365,
+          "preflight_s": 0.039133,
+          "compute_s": 62.6223,
+          "publish_s": 1.848499,
+          "validateAndSwap_s": 0.224201,
+          "client_s": 0.374849
+        }
+      },
+      "parts": {
+        "wall_s": [
+          2.434314,
+          2.55544,
+          2.560102,
+          2.523069
+        ],
+        "cpu_s": [
+          3.823589,
+          3.926599,
+          3.910011,
+          3.934561
+        ],
+        "median": {
+          "total_s": 2.539255,
+          "cpu_s": 3.918305,
+          "newBytes": 17832337.0,
+          "collector_s": 1.317867,
+          "preflight_s": 0.038316,
+          "compute_s": 0.615598,
+          "publish_s": 0.081793,
+          "validateAndSwap_s": 0.105698,
+          "client_s": 0.366748
+        }
+      },
+      "matchingCollectorStateAndSamples": true,
+      "affinity": [
+        3,
+        4
+      ],
+      "orders": [
+        "parts,full",
+        "full,parts",
+        "parts,full",
+        "full,parts"
+      ],
+      "ratioOfMedians": 26.266808,
+      "pairRatios": [
+        27.044028,
+        25.998899,
+        27.927152,
+        26.538154
+      ],
+      "commonDelayBudgetFor20x_s": 0.837527,
+      "reactMedian_ms": {
+        "full": 1.899889,
+        "parts": 1.231586
+      }
+    },
+    "startup": {
+      "full": {
+        "wall_s": [
+          70.162195,
+          69.286567,
+          68.786983
+        ],
+        "cpu_s": [
+          124.519507,
+          122.092552,
+          121.788598
+        ],
+        "median": {
+          "total_s": 69.286567,
+          "cpu_s": 122.092552,
+          "newBytes": 415296639,
+          "collector_s": 1.536325,
+          "preflight_s": 0.040026,
+          "compute_s": 64.645443,
+          "publish_s": 1.858833,
+          "residualStart_s": 1.6e-05,
+          "validateAndSwap_s": 0.255836,
+          "client_s": 0.495945,
+          "workerWall_s": 4.441928
+        }
+      },
+      "parts": {
+        "wall_s": [
+          4.516584,
+          4.416488,
+          4.402412
+        ],
+        "cpu_s": [
+          7.918168,
+          7.792502,
+          7.877642
+        ],
+        "median": {
+          "total_s": 4.416488,
+          "cpu_s": 7.877642,
+          "newBytes": 17832337,
+          "collector_s": 2.100011,
+          "preflight_s": 0.069386,
+          "compute_s": 0.771748,
+          "publish_s": 0.11646,
+          "residualStart_s": 0.765059,
+          "validateAndSwap_s": 0.126572,
+          "client_s": 0.4841,
+          "workerWall_s": 3.805191
+        }
+      },
+      "matchingCollectorStateAndSamples": true,
+      "affinity": [
+        3,
+        4
+      ],
+      "orders": [
+        "parts,full",
+        "full,parts",
+        "parts,full"
+      ],
+      "ratioOfMedians": 15.68816,
+      "pairRatios": [
+        15.534351,
+        15.68816,
+        15.624839
+      ],
+      "commonDelayBudgetFor20x_s": -1.002273,
+      "reactMedian_ms": {
+        "full": 19.349794,
+        "parts": 18.8586
+      }
+    },
+    "fallback": {
+      "full": {
+        "wall_s": [
+          72.256973,
+          73.392638,
+          71.121742
+        ],
+        "cpu_s": [
+          125.218049,
+          126.826125,
+          123.800901
+        ],
+        "median": {
+          "total_s": 72.256973,
+          "cpu_s": 125.218049,
+          "newBytes": 415296639,
+          "collector_s": 2.307273,
+          "preflight_s": 0.044514,
+          "compute_s": 66.985333,
+          "publish_s": 2.151851,
+          "validateAndSwap_s": 0.298331,
+          "client_s": 0.469672
+        }
+      },
+      "parts": {
+        "wall_s": [
+          5.450828,
+          3.731757,
+          3.787813
+        ],
+        "cpu_s": [
+          7.126659,
+          5.233422,
+          5.251042
+        ],
+        "median": {
+          "total_s": 3.787813,
+          "cpu_s": 5.251042,
+          "newBytes": 17832337,
+          "collector_s": 2.424379,
+          "preflight_s": 0.058839,
+          "compute_s": 0.718456,
+          "publish_s": 0.084401,
+          "validateAndSwap_s": 0.138449,
+          "client_s": 0.47252
+        }
+      },
+      "matchingCollectorStateAndSamples": true,
+      "affinity": [
+        1,
+        2
+      ],
+      "orders": [
+        "parts,full",
+        "full,parts",
+        "parts,full"
+      ],
+      "ratioOfMedians": 19.07617,
+      "pairRatios": [
+        13.256147,
+        19.667046,
+        18.776464
+      ],
+      "commonDelayBudgetFor20x_s": -0.184173,
+      "reactMedian_ms": {
+        "full": 1.841763,
+        "parts": 1.273811
+      }
+    },
+    "paced": {
+      "full": {
+        "wall_s": [
+          313.778641
+        ],
+        "cpu_s": [
+          117.998752
+        ],
+        "median": {
+          "total_s": 313.778641,
+          "cpu_s": 117.998752,
+          "newBytes": 415296639,
+          "collector_s": 248.168482,
+          "preflight_s": 0.039298,
+          "compute_s": 63.095509,
+          "publish_s": 1.834538,
+          "validateAndSwap_s": 0.235742,
+          "client_s": 0.405073
+        },
+        "pacing": {
+          "archived": 100,
+          "responses": 200,
+          "actualWait_s": 246.287045,
+          "waitCount": 281,
+          "firstToLastResponse_s": 248.151342,
+          "min18CallDistance_s": 1.000004,
+          "min92CallDistance_s": 124.000074
+        },
+        "afterCollection_s": 65.610159
+      },
+      "parts": {
+        "wall_s": [
+          249.684667
+        ],
+        "cpu_s": [
+          5.098517
+        ],
+        "median": {
+          "total_s": 249.684667,
+          "cpu_s": 5.098517,
+          "newBytes": 17832337,
+          "collector_s": 248.169963,
+          "preflight_s": 0.060103,
+          "compute_s": 0.719311,
+          "publish_s": 0.128591,
+          "validateAndSwap_s": 0.117954,
+          "client_s": 0.488745
+        },
+        "pacing": {
+          "archived": 100,
+          "responses": 200,
+          "actualWait_s": 246.474242,
+          "waitCount": 296,
+          "firstToLastResponse_s": 248.152849,
+          "min18CallDistance_s": 1.000022,
+          "min92CallDistance_s": 124.000039
+        },
+        "afterCollection_s": 1.514704
+      },
+      "separateWarmHarnesses": true,
+      "matchingCollectorStateAndSamples": true,
+      "affinity": [
+        3,
+        4
+      ],
+      "orders": [
+        "parts,full"
+      ],
+      "ratioOfMedians": 1.2567,
+      "pairRatios": [
+        1.2567
+      ],
+      "commonDelayBudgetFor20x_s": -246.3113,
+      "reactMedian_ms": {
+        "full": 3.151871,
+        "parts": 4.289931
+      }
+    }
+  },
+  "parity": {
+    "tables": {
+      "matchesAndHistoryByteIdentical": true,
+      "tables": {
+        "frames": {
+          "all": 233037,
+          "earlier": 230044,
+          "added": 2993,
+          "sameRows": true
+        },
+        "events": {
+          "all": 8593191,
+          "earlier": 8484158,
+          "added": 109033,
+          "sameRows": true
+        }
+      },
+      "retroactiveChanges": {
+        "byField": {
+          "games": 81,
+          "wins": 44,
+          "champ_games": 35,
+          "champ_wins": 23,
+          "role_counts": 81,
+          "recent_games": 76,
+          "recent_wins": 44,
+          "session_games": 65,
+          "skill": 941,
+          "skill_var": 253,
+          "gold_residual": 12936,
+          "xp_residual": 12937,
+          "dmg_residual": 12918,
+          "vision_residual": 12926,
+          "death_residual": 12934,
+          "last_end_ms": 75
+        },
+        "rows": 12938,
+        "games": 3446,
+        "testSubset": 24
+      }
+    },
+    "stock": {
+      "all": 124,
+      "additions": 100,
+      "older": 24,
+      "fullWireAndParsedMatch": true,
+      "distinctWire": 124,
+      "olderChangedWire": 24,
+      "olderChangedParsed": 24,
+      "sha": "2d8e3219736bef3b1129b7a5093838407f3abca0403c3727932c2b95e8bb4ef3",
+      "stockWorkerBaseline": true,
+      "defaultTimeoutMs": 6000,
+      "overlapRejected": true,
+      "badPatchRefused": {
+        "ok": false,
+        "checks": [
+          {
+            "route": "/api/models/ready",
+            "status": 200,
+            "ok": true
+          },
+          {
+            "route": "/api/coach/draft/recommend",
+            "status": 422,
+            "ok": false
+          }
+        ]
+      }
+    },
+    "react": {
+      "reviewCount": 124,
+      "distinct": 124,
+      "identicalRendering": true,
+      "renderDigest": "f7d80bcee2d962410867eb89c8b955f8a9246d8043f09ab036a43e489c9b91d1",
+      "olderChanged": 24,
+      "queryDigest": "2d8e3219736bef3b1129b7a5093838407f3abca0403c3727932c2b95e8bb4ef3",
+      "matchesStockWireAndParsed": true,
+      "components": [
+        "Timeline",
+        "Moments",
+        "Ratings"
+      ]
+    }
+  },
+  "collection": {
+    "retainedState": {
+      "archives": 7737,
+      "routingRequests": 47633,
+      "matchAndTimelineRequests": 15474,
+      "requestCountRatio": 3.07826
+    },
+    "virtualWait_s": 248,
+    "nonOverlappingBatches": 74,
+    "strictlyChronological": 0,
+    "medianInterval_s": 626.617,
+    "serialEstimate_s": {
+      "full": 940.759396,
+      "parts": 858.044423,
+      "ratio": 1.096399
+    }
+  },
+  "fullSizeFirstRequest": {
+    "regular": {
+      "first_ms": [
+        12365.367335,
+        12309.260221,
+        13984.094078
+      ],
+      "median_ms": 12365.367335,
+      "within6000ms": 0
+    },
+    "indexed": {
+      "first_ms": [
+        3885.451405,
+        4638.159365,
+        4827.445755
+      ],
+      "median_ms": 4638.159365,
+      "within6000ms": 3
+    },
+    "prep": {
+      "games": 214247,
+      "players": 2142470,
+      "oof": 178540,
+      "bytes": 221763416,
+      "sourceHash_s": 209.91234,
+      "index_s": 25.644945,
+      "oof_s": 0.650188,
+      "form_s": 4.821083,
+      "writeAndDigest_s": 1.654878,
+      "allRowsChecked_s": 2.024441,
+      "total_s": 244.707875,
+      "identical": true,
+      "sha": "740fc7c7449f97a53d4dd25cff1ccfcf4fb80f58a85be366f87f8f0910449844"
+    },
+    "negativeTests": [
+      "changed source",
+      "index digest mismatch",
+      "truncated index"
+    ],
+    "defaultRequestAborted": true,
+    "exactWireAndParsed": 21,
+    "uniqueWarmStock": {
+      "n": 20,
+      "median_ms": 460.713864,
+      "p95_ms": 770.71165
+    }
+  },
+  "freshCoachControl": {
+    "total_s": 242.765404,
+    "trainProcess_s": 234.765142,
+    "publicationProcess_s": 4.579515,
+    "clientProcess_s": 3.420747,
+    "games": 640,
+    "folds": 5,
+    "manifests": 9,
+    "files": 43,
+    "bytes": 264703676,
+    "localStages_s": {
+      "imports": 14.510425,
+      "rift_ml.lake.soloq.build": 9.57472,
+      "rift_ml.coach_train.train_world": 86.240713,
+      "rift_ml.specialists.choices": 82.259833,
+      "rift_ml.specialists.draft_model": 32.239137,
+      "rift_ml.specialists.ratings": 7.920395
+    },
+    "c1c2IncludesOOF_s": 43.308606,
+    "c3IncludesFit_s": 69.41946,
+    "withinChoiceFit": {
+      "rift_ml.choices.serve.transfer_gates": {
+        "calls": 246,
+        "wall_s": 23.193948
+      },
+      "rift_ml.choices.serve.direct": {
+        "calls": 30060,
+        "wall_s": 37.52711
+      }
+    },
+    "fullSizeFoldChange": {
+      "added": 100,
+      "changedFits": 5,
+      "changedScoringSets": 5
+    }
+  },
+  "rotation": {
+    "before": {
+      "existingClient": "A",
+      "newClient": "A",
+      "servingChild": "A"
+    },
+    "afterPointer": {
+      "existingClient": "A",
+      "newClient": "B",
+      "servingChild": "A"
+    },
+    "afterRestart": {
+      "existingClient": "A",
+      "newClient": "B",
+      "servingChild": "B"
+    }
+  }
+}

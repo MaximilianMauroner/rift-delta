@@ -1,0 +1,2607 @@
+{
+  "arrays": 248,
+  "canonicalManifest": "105c55fd80eb5f5cba257335fb907ffd91d4d417152c3ffacd1eb72574cc19ae",
+  "cells": 260,
+  "controls": [
+    {
+      "browser": {
+        "curve": "c57db38cd0926b8ed3ea374da20b8a020187a5dd5ce95ebeb8fc4275cedec036",
+        "deadlineMisses": 0,
+        "fetchMs": 1276.878364,
+        "generation": null,
+        "render": "4fcbc1758636737ed9d73d96445f5f5862b2c076f85a939152f3560808413b32",
+        "renderMs": 77.24462499999981,
+        "typed": "250daa609681523669c96616416ffb4902aef5d33d3d7ff7e51bc0f7214c3a04",
+        "wire": "101f4fd81cf66e922c994ce1674e2d0c5ffc5c5e9281720418d87300c36c8eba"
+      },
+      "compute": {
+        "batchSize": 32,
+        "compile": false,
+        "cuda": "13.2",
+        "device": "cuda",
+        "gpu": "NVIDIA L4",
+        "neuralPrecision": "bfloat16",
+        "torch": "2.15.0+cu132",
+        "vramBytes": 23659151360
+      },
+      "config": {
+        "d": 32,
+        "epochs": 1,
+        "layers": 4,
+        "trees": 60
+      },
+      "coverage": {
+        "patches": [
+          "16.23",
+          "16.24"
+        ],
+        "regions": 1
+      },
+      "decisions": 91075,
+      "details": [
+        {
+          "name": "C1 pretraining",
+          "startSec": 8.422798801999988,
+          "wallSec": 9.18839423199995
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 18.299412212999982,
+          "wallSec": 0.8216364959999964
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 19.281311535999976,
+          "wallSec": 3.868008797000016
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 25.13611149899998,
+          "wallSec": 0.026399815999980092
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 25.19353536099993,
+          "wallSec": 0.2578915050000887
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 25.607169015999943,
+          "wallSec": 0.7023661289999836
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 26.670466215000033,
+          "wallSec": 0.03544742099995801
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 26.75545828199995,
+          "wallSec": 0.33932067600005666
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 27.256756526000004,
+          "wallSec": 1.5287014499999714
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 29.17893771799993,
+          "wallSec": 0.05010097100000621
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 29.297173275999967,
+          "wallSec": 0.39226692600004753
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 29.843089411999927,
+          "wallSec": 1.975464774000102
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 32.227274088999934,
+          "wallSec": 0.06040110200001436
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 32.384401768999965,
+          "wallSec": 0.46692465399996763
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 33.00308212300001,
+          "wallSec": 2.649272878999909
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 36.05997679999996,
+          "wallSec": 0.07316998900000726
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 36.253114978999974,
+          "wallSec": 0.5064759839999624
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 36.905691811999986,
+          "wallSec": 2.8787467270000207
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 40.37275578100002,
+          "wallSec": 0.05813061999992897
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 40.44151425999996,
+          "wallSec": 0.05488450000007106
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 40.50577877499995,
+          "wallSec": 0.0537282679999862
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 40.570436804999986,
+          "wallSec": 0.054144093999980214
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 40.635976564999964,
+          "wallSec": 0.05677138700002615
+        }
+      ],
+      "encodedRows": 19302,
+      "examples": 6400,
+      "folds": [
+        {
+          "frames": 3157,
+          "heldOut": 107,
+          "sha256": "44a3796b20844ae6709649598402a80fc0a4c900b1fbe2a40c1cbd2e1ac7d4b0",
+          "train": 100
+        },
+        {
+          "frames": 3052,
+          "heldOut": 107,
+          "sha256": "fa222531decd335fd19e571737d0c837ecb7065f5176c95bd18b940fed8ea1fc",
+          "train": 209
+        },
+        {
+          "frames": 3213,
+          "heldOut": 107,
+          "sha256": "8738cac5ce6ca555f701414e6b5960c413eceeffec4d26de5ad7c0df875bdb9b",
+          "train": 310
+        },
+        {
+          "frames": 3027,
+          "heldOut": 106,
+          "sha256": "deb009588c1bda2d2ab61574ca76e933d118213518e040cbf242287339c4ab22",
+          "train": 410
+        },
+        {
+          "frames": 3108,
+          "heldOut": 106,
+          "sha256": "dbf456fdd0e51789848a814e73f625636aa7fdbf2634fcf18b537ad4b77b5895",
+          "train": 520
+        }
+      ],
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
+        "logicalCpus": 12,
+        "machine": "x86_64",
+        "python": "3.12.3",
+        "ramBytes": 56863301632,
+        "runtime": "Google Colab",
+        "system": "Linux",
+        "threads": 6,
+        "workers": 4
+      },
+      "index": {
+        "attempt": 0,
+        "bytes": 65445,
+        "matches": 640,
+        "oof": 533,
+        "receipt": "e59882aa176a0cdaef049769d95200e7f2b522e4f7b3ec35433e22711652b8b7"
+      },
+      "inputs": {
+        "events": 712722,
+        "frames": 19297,
+        "history": 6400,
+        "matches": 640
+      },
+      "inputsSha256": {
+        "events": "f49675cb31ca67005e38c8b3eacda26c7c8485481c921f4c9b32169e49a03721",
+        "frames": "9778c063b3c346837471ea81d2e48b0a542c837041583e78f55f7ecc071725a2",
+        "history": "3c76a5362b417904dc9d628e579c6c6416dfedd37aadae21cba539527e60e6fc",
+        "matches": "b002a007fd7a392a5e703ea3348141a1e76659bd9cea20345a0874a1bbeb3e47"
+      },
+      "native": {
+        "ml-choices": "1f2bc61ed1c187a568e5fe4c79646cba239ca8b93a631eb80361f63d00ffbdb9",
+        "ml-encode": "2cc447bf46771e096f2330fd56a0d88ae9436c0527caaccc0da131f361572b66"
+      },
+      "package": {
+        "bytes": 9874072,
+        "freshManifests": {
+          "c1_entities": "f297e0941e2245f208f0f69d19e2dd7a7ae72674814b09cae56c97463acbeb5f",
+          "c2_world": "fa5dc884539ba8afc2cb03b1b6ade20e938adebcb4713b2cc39edff565ca1abd",
+          "c3_choices": "2398284ac9bfc01654e1bb69455d0ec66725c705c695322da94807e506ad179a",
+          "c4_draft": "4f734f4c073cdb6fb8b52f2e1d0407797978dd736c772184f2c5852c65cd97d5",
+          "c5_ratings": "6a4f5a827039bf241ea4686c6f9e089d0172296a32289ae6ed53f541c4bd9c56"
+        },
+        "slots": 9
+      },
+      "peakRssKiB": 3040140,
+      "product": "coach",
+      "roleStorage": "materialized",
+      "scores": {
+        "c1": {
+          "items": 5.200041007995606,
+          "runes": 14.78819637298584,
+          "shards": 5.202623653411865,
+          "spells": 6.167569255828857
+        },
+        "c2": {
+          "champion_only": {
+            "ece": 0.0467786627591206,
+            "logLoss": 0.6933476033214402,
+            "n": 64
+          },
+          "p95Ms": 8.873661500041406,
+          "rolePriorChampions": 149,
+          "timeline": {
+            "ece": 0.06964103680922634,
+            "logLoss": 0.49324283991244544,
+            "n": 1885
+          },
+          "with_history": {
+            "ece": 0.10084149513690899,
+            "logLoss": 0.6885576304564056,
+            "n": 64
+          }
+        },
+        "c3": {
+          "coverage": {
+            "Descriptive": 638,
+            "Lean": 0,
+            "Strong": 0,
+            "Toss-up": 0,
+            "Transferred": 0
+          },
+          "decisions": 91075,
+          "directPairs": {
+            "1": 42,
+            "2": 19,
+            "3": 6
+          },
+          "hidden": {
+            "baselineLogLoss": 0.6933008506133593,
+            "champions": 173,
+            "folds": 5,
+            "hiddenLogLoss": 0.6933008506133593
+          },
+          "itemPair": [
+            [
+              2503
+            ],
+            [
+              3078
+            ]
+          ],
+          "leadGold": {
+            "adjusted": -97.6706376406559,
+            "raw": 147.68552749041643
+          },
+          "placeboMean": -0.005492810909203863
+        },
+        "c4": {
+          "diagnostics": {
+            "calibration": {
+              "draft": 0.6618514273979665,
+              "noInteractions": 0.6910418976804029
+            },
+            "ece": {
+              "draft": 0.10295388754457235,
+              "noInteractions": 0.05122941825538874
+            },
+            "games": {
+              "calibration": 99,
+              "test": 128,
+              "train": 383
+            },
+            "interactionPenalty": 0.1,
+            "mainC": 1.0,
+            "mainScale": -0.08920406789234596,
+            "mix": 1.1962025165557861,
+            "scale": 0.0
+          },
+          "draft": 0.7199678003022978,
+          "mainEffects": 0.6893737769722232,
+          "noInteractions": 0.689354253087701
+        },
+        "c5": {
+          "conservationGames": 12,
+          "conservationMaxError": 5.551115123125783e-17,
+          "durationMaxDifference": 0.0,
+          "fallbackRate": 0.0,
+          "players": 320,
+          "predictors": [
+            "champion",
+            "role",
+            "patch",
+            "rank",
+            "matchup",
+            "pregame_prob"
+          ],
+          "winFlips": 0
+        },
+        "oof": {
+          "champion_only": {
+            "ece": 0.0732066135499655,
+            "logLoss": 0.736065251079499,
+            "n": 533
+          },
+          "folds": 5,
+          "probability": {
+            "ece": 0.0563539667214058,
+            "logLoss": 0.6550593653004855,
+            "n": 15557
+          },
+          "sha256": "0de8b35931d1d325463dd0eb146fe2ed32daeceae117b06c344e222f971bce69",
+          "with_history": {
+            "ece": 0.09003787140747686,
+            "logLoss": 0.7397046012625543,
+            "n": 533
+          }
+        }
+      },
+      "servingAttempt": 0,
+      "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+      "shards": {
+        "count": 135,
+        "sha256": "33e455c8d8499669ccb38c63e7cdb66ecb64eabd79be1a7ab85ebe75ab453d1c"
+      },
+      "stages": [
+        {
+          "cpuSec": 5.05,
+          "elapsedSec": 5.080141056999992,
+          "load1": 0.3173828125,
+          "name": "imports",
+          "wallSec": 5.080141056999992
+        },
+        {
+          "cpuSec": 0.20999999999999996,
+          "elapsedSec": 5.292111077999948,
+          "load1": 0.3173828125,
+          "name": "readAndStageTables",
+          "wallSec": 0.21197002099995643
+        },
+        {
+          "cpuSec": 0.5,
+          "elapsedSec": 5.754907877999926,
+          "load1": 0.3173828125,
+          "name": "examples",
+          "wallSec": 0.46279679999997825
+        },
+        {
+          "cpuSec": 2.6899999999999995,
+          "elapsedSec": 8.404296216000034,
+          "load1": 0.4521484375,
+          "name": "encode",
+          "wallSec": 2.649388338000108
+        },
+        {
+          "cpuSec": 9.360000000000001,
+          "elapsedSec": 18.10202764600001,
+          "load1": 0.6904296875,
+          "name": "entities",
+          "wallSec": 9.697731429999976
+        },
+        {
+          "cpuSec": 20.489999999999995,
+          "elapsedSec": 25.130402542999946,
+          "load1": 1.27587890625,
+          "name": "world",
+          "wallSec": 7.028374896999935
+        },
+        {
+          "cpuSec": 4.520000000000003,
+          "elapsedSec": 26.66471679999995,
+          "load1": 1.27587890625,
+          "name": "fold1",
+          "wallSec": 1.5343142570000055
+        },
+        {
+          "cpuSec": 8.170000000000002,
+          "elapsedSec": 29.172599718000015,
+          "load1": 1.25341796875,
+          "name": "fold2",
+          "wallSec": 2.507882918000064
+        },
+        {
+          "cpuSec": 10.200000000000003,
+          "elapsedSec": 32.22116519399992,
+          "load1": 1.25341796875,
+          "name": "fold3",
+          "wallSec": 3.048565475999908
+        },
+        {
+          "cpuSec": 13.08999999999999,
+          "elapsedSec": 36.053329649000034,
+          "load1": 1.3134765625,
+          "name": "fold4",
+          "wallSec": 3.832164455000111
+        },
+        {
+          "cpuSec": 14.110000000000014,
+          "elapsedSec": 40.218570416000034,
+          "load1": 1.2880859375,
+          "name": "fold5",
+          "wallSec": 4.165240767
+        },
+        {
+          "cpuSec": 0.8499999999999801,
+          "elapsedSec": 40.70147904600003,
+          "load1": 1.2880859375,
+          "name": "coldStartEvaluation",
+          "wallSec": 0.4829086299999972
+        },
+        {
+          "cpuSec": 0.05000000000001137,
+          "elapsedSec": 40.72894514199993,
+          "load1": 1.2880859375,
+          "name": "evaluateOOF",
+          "wallSec": 0.027466095999898243
+        },
+        {
+          "cpuSec": 3.530000000000001,
+          "elapsedSec": 43.31249969299995,
+          "load1": 1.2646484375,
+          "name": "decisions",
+          "wallSec": 2.58355455100002
+        },
+        {
+          "cpuSec": 55.06,
+          "elapsedSec": 67.21751456300001,
+          "load1": 1.76806640625,
+          "name": "choices",
+          "wallSec": 23.90501487000006
+        },
+        {
+          "cpuSec": 48.52000000000001,
+          "elapsedSec": 76.256648186,
+          "load1": 2.05078125,
+          "name": "draft",
+          "wallSec": 9.039133622999998
+        },
+        {
+          "cpuSec": 8.439999999999998,
+          "elapsedSec": 83.99922186100002,
+          "load1": 1.96923828125,
+          "name": "ratings",
+          "wallSec": 7.742573675000017
+        },
+        {
+          "cpuSec": 0.3499999999999943,
+          "elapsedSec": 84.34952560399995,
+          "load1": 1.96923828125,
+          "name": "verifyAndPackage",
+          "wallSec": 0.3503037429999267
+        },
+        {
+          "cpuSec": 0.7399999999999807,
+          "elapsedSec": 85.08366172299998,
+          "load1": 1.96923828125,
+          "name": "prepareIndex",
+          "wallSec": 0.7341361190000271
+        },
+        {
+          "elapsedSec": 88.41047296199997,
+          "load1": 1.8916015625,
+          "name": "authenticatedChromium",
+          "wallSec": 3.326811238999994
+        }
+      ],
+      "tableStorage": "linked",
+      "totalSec": 88.41047296199997,
+      "trainingExamples": 3690
+    },
+    {
+      "browser": {
+        "curve": "c57db38cd0926b8ed3ea374da20b8a020187a5dd5ce95ebeb8fc4275cedec036",
+        "deadlineMisses": 0,
+        "fetchMs": 1258.3226860000002,
+        "generation": null,
+        "render": "4fcbc1758636737ed9d73d96445f5f5862b2c076f85a939152f3560808413b32",
+        "renderMs": 86.60650099999975,
+        "typed": "250daa609681523669c96616416ffb4902aef5d33d3d7ff7e51bc0f7214c3a04",
+        "wire": "101f4fd81cf66e922c994ce1674e2d0c5ffc5c5e9281720418d87300c36c8eba"
+      },
+      "compute": {
+        "batchSize": 32,
+        "compile": false,
+        "cuda": "13.2",
+        "device": "cuda",
+        "gpu": "NVIDIA L4",
+        "neuralPrecision": "bfloat16",
+        "torch": "2.15.0+cu132",
+        "vramBytes": 23659151360
+      },
+      "config": {
+        "d": 32,
+        "epochs": 1,
+        "layers": 4,
+        "trees": 60
+      },
+      "coverage": {
+        "patches": [
+          "16.23",
+          "16.24"
+        ],
+        "regions": 1
+      },
+      "decisions": 91075,
+      "details": [
+        {
+          "name": "C1 pretraining",
+          "startSec": 8.277403168000092,
+          "wallSec": 7.5759505420001005
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 16.541778349000197,
+          "wallSec": 0.8065370719996281
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 17.498403285000222,
+          "wallSec": 3.261361850999947
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 22.65650875900019,
+          "wallSec": 0.03163422799980253
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 22.71253095300017,
+          "wallSec": 0.2561524399998234
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 23.127095453000038,
+          "wallSec": 0.6779480770001101
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 24.16542319500013,
+          "wallSec": 0.03356033899990507
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 24.247514369999863,
+          "wallSec": 0.3347390860003543
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 24.731768941000155,
+          "wallSec": 1.3557025780000913
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 26.472457450000093,
+          "wallSec": 0.04842524100013179
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 26.591904699000224,
+          "wallSec": 0.39001073199960956
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 27.136782028000198,
+          "wallSec": 1.8716367079996417
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 29.39750048299993,
+          "wallSec": 0.06085356399989905
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 29.55401136499995,
+          "wallSec": 0.45947049500000503
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 30.15913469599991,
+          "wallSec": 2.3570803010002237
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 32.93700070800014,
+          "wallSec": 0.07054821099973196
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 33.13402281700019,
+          "wallSec": 0.5087077660000432
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 33.79445425899985,
+          "wallSec": 3.2260839519999536
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 37.62873220500023,
+          "wallSec": 0.05656421200001205
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 37.70168566199982,
+          "wallSec": 0.05532779900022433
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 37.77154327800008,
+          "wallSec": 0.054054075999829365
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 37.84346553400019,
+          "wallSec": 0.0555153639998025
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 37.91946251199988,
+          "wallSec": 0.05680387600023096
+        }
+      ],
+      "encodedRows": 19302,
+      "examples": 6400,
+      "folds": [
+        {
+          "frames": 3157,
+          "heldOut": 107,
+          "sha256": "44a3796b20844ae6709649598402a80fc0a4c900b1fbe2a40c1cbd2e1ac7d4b0",
+          "train": 100
+        },
+        {
+          "frames": 3052,
+          "heldOut": 107,
+          "sha256": "fa222531decd335fd19e571737d0c837ecb7065f5176c95bd18b940fed8ea1fc",
+          "train": 209
+        },
+        {
+          "frames": 3213,
+          "heldOut": 107,
+          "sha256": "8738cac5ce6ca555f701414e6b5960c413eceeffec4d26de5ad7c0df875bdb9b",
+          "train": 310
+        },
+        {
+          "frames": 3027,
+          "heldOut": 106,
+          "sha256": "deb009588c1bda2d2ab61574ca76e933d118213518e040cbf242287339c4ab22",
+          "train": 410
+        },
+        {
+          "frames": 3108,
+          "heldOut": 106,
+          "sha256": "dbf456fdd0e51789848a814e73f625636aa7fdbf2634fcf18b537ad4b77b5895",
+          "train": 520
+        }
+      ],
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
+        "logicalCpus": 12,
+        "machine": "x86_64",
+        "python": "3.12.3",
+        "ramBytes": 56863301632,
+        "runtime": "Google Colab",
+        "system": "Linux",
+        "threads": 6,
+        "workers": 4
+      },
+      "index": {
+        "attempt": 0,
+        "bytes": 65445,
+        "matches": 640,
+        "oof": 533,
+        "receipt": "4fcc144de5c4ee15b7af79e4153ebec780cc3808f4a8fe2bc9d979a7e829eb07"
+      },
+      "inputs": {
+        "events": 712722,
+        "frames": 19297,
+        "history": 6400,
+        "matches": 640
+      },
+      "inputsSha256": {
+        "events": "f49675cb31ca67005e38c8b3eacda26c7c8485481c921f4c9b32169e49a03721",
+        "frames": "9778c063b3c346837471ea81d2e48b0a542c837041583e78f55f7ecc071725a2",
+        "history": "3c76a5362b417904dc9d628e579c6c6416dfedd37aadae21cba539527e60e6fc",
+        "matches": "b002a007fd7a392a5e703ea3348141a1e76659bd9cea20345a0874a1bbeb3e47"
+      },
+      "native": {
+        "ml-choices": "1f2bc61ed1c187a568e5fe4c79646cba239ca8b93a631eb80361f63d00ffbdb9",
+        "ml-encode": "2cc447bf46771e096f2330fd56a0d88ae9436c0527caaccc0da131f361572b66"
+      },
+      "package": {
+        "bytes": 9874072,
+        "freshManifests": {
+          "c1_entities": "f297e0941e2245f208f0f69d19e2dd7a7ae72674814b09cae56c97463acbeb5f",
+          "c2_world": "fa5dc884539ba8afc2cb03b1b6ade20e938adebcb4713b2cc39edff565ca1abd",
+          "c3_choices": "f74c76b45409236c38430e306830eb775d0dd5e03eca92ec9ef351af4cfcca28",
+          "c4_draft": "4f734f4c073cdb6fb8b52f2e1d0407797978dd736c772184f2c5852c65cd97d5",
+          "c5_ratings": "6a4f5a827039bf241ea4686c6f9e089d0172296a32289ae6ed53f541c4bd9c56"
+        },
+        "slots": 9
+      },
+      "peakRssKiB": 2954952,
+      "product": "coach",
+      "roleStorage": "materialized",
+      "scores": {
+        "c1": {
+          "items": 5.200041007995606,
+          "runes": 14.78819637298584,
+          "shards": 5.202623653411865,
+          "spells": 6.167569255828857
+        },
+        "c2": {
+          "champion_only": {
+            "ece": 0.0467786627591206,
+            "logLoss": 0.6933476033214402,
+            "n": 64
+          },
+          "p95Ms": 9.07079259986858,
+          "rolePriorChampions": 149,
+          "timeline": {
+            "ece": 0.06964103680922634,
+            "logLoss": 0.49324283991244544,
+            "n": 1885
+          },
+          "with_history": {
+            "ece": 0.10084149513690899,
+            "logLoss": 0.6885576304564056,
+            "n": 64
+          }
+        },
+        "c3": {
+          "coverage": {
+            "Descriptive": 638,
+            "Lean": 0,
+            "Strong": 0,
+            "Toss-up": 0,
+            "Transferred": 0
+          },
+          "decisions": 91075,
+          "directPairs": {
+            "1": 42,
+            "2": 19,
+            "3": 6
+          },
+          "hidden": {
+            "baselineLogLoss": 0.6933008506133593,
+            "champions": 173,
+            "folds": 5,
+            "hiddenLogLoss": 0.6933008506133593
+          },
+          "itemPair": [
+            [
+              2503
+            ],
+            [
+              3078
+            ]
+          ],
+          "leadGold": {
+            "adjusted": -97.6706376406559,
+            "raw": 147.68552749041643
+          },
+          "placeboMean": -0.005492810909203863
+        },
+        "c4": {
+          "diagnostics": {
+            "calibration": {
+              "draft": 0.6618514273979665,
+              "noInteractions": 0.6910418976804029
+            },
+            "ece": {
+              "draft": 0.10295388754457235,
+              "noInteractions": 0.05122941825538874
+            },
+            "games": {
+              "calibration": 99,
+              "test": 128,
+              "train": 383
+            },
+            "interactionPenalty": 0.1,
+            "mainC": 1.0,
+            "mainScale": -0.08920406789234596,
+            "mix": 1.1962025165557861,
+            "scale": 0.0
+          },
+          "draft": 0.7199678003022978,
+          "mainEffects": 0.6893737769722232,
+          "noInteractions": 0.689354253087701
+        },
+        "c5": {
+          "conservationGames": 12,
+          "conservationMaxError": 5.551115123125783e-17,
+          "durationMaxDifference": 0.0,
+          "fallbackRate": 0.0,
+          "players": 320,
+          "predictors": [
+            "champion",
+            "role",
+            "patch",
+            "rank",
+            "matchup",
+            "pregame_prob"
+          ],
+          "winFlips": 0
+        },
+        "oof": {
+          "champion_only": {
+            "ece": 0.0732066135499655,
+            "logLoss": 0.736065251079499,
+            "n": 533
+          },
+          "folds": 5,
+          "probability": {
+            "ece": 0.0563539667214058,
+            "logLoss": 0.6550593653004855,
+            "n": 15557
+          },
+          "sha256": "0de8b35931d1d325463dd0eb146fe2ed32daeceae117b06c344e222f971bce69",
+          "with_history": {
+            "ece": 0.09003787140747686,
+            "logLoss": 0.7397046012625543,
+            "n": 533
+          }
+        }
+      },
+      "servingAttempt": 0,
+      "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+      "shards": {
+        "count": 135,
+        "sha256": "33e455c8d8499669ccb38c63e7cdb66ecb64eabd79be1a7ab85ebe75ab453d1c"
+      },
+      "stages": [
+        {
+          "cpuSec": 5.02,
+          "elapsedSec": 5.026541771000211,
+          "load1": 0.84228515625,
+          "name": "imports",
+          "wallSec": 5.026541771000211
+        },
+        {
+          "cpuSec": 0.21000000000000085,
+          "elapsedSec": 5.236035401000208,
+          "load1": 0.84228515625,
+          "name": "readAndStageTables",
+          "wallSec": 0.2094936299999972
+        },
+        {
+          "cpuSec": 0.18999999999999861,
+          "elapsedSec": 5.385922045999905,
+          "load1": 0.84228515625,
+          "name": "examples",
+          "wallSec": 0.14988664499969673
+        },
+        {
+          "cpuSec": 2.6599999999999993,
+          "elapsedSec": 8.257732744999885,
+          "load1": 0.85498046875,
+          "name": "encode",
+          "wallSec": 2.8718106989999796
+        },
+        {
+          "cpuSec": 8.210000000000003,
+          "elapsedSec": 16.344554833000075,
+          "load1": 0.951171875,
+          "name": "entities",
+          "wallSec": 8.08682208800019
+        },
+        {
+          "cpuSec": 17.05,
+          "elapsedSec": 22.649771670000064,
+          "load1": 0.95556640625,
+          "name": "world",
+          "wallSec": 6.305216836999989
+        },
+        {
+          "cpuSec": 4.359999999999999,
+          "elapsedSec": 24.16016245899982,
+          "load1": 0.95556640625,
+          "name": "fold1",
+          "wallSec": 1.5103907889997572
+        },
+        {
+          "cpuSec": 7.350000000000001,
+          "elapsedSec": 26.466580866000186,
+          "load1": 1.35986328125,
+          "name": "fold2",
+          "wallSec": 2.306418407000365
+        },
+        {
+          "cpuSec": 9.479999999999997,
+          "elapsedSec": 29.391044457000135,
+          "load1": 1.35986328125,
+          "name": "fold3",
+          "wallSec": 2.924463590999949
+        },
+        {
+          "cpuSec": 11.610000000000007,
+          "elapsedSec": 32.93029915399984,
+          "load1": 1.33056640625,
+          "name": "fold4",
+          "wallSec": 3.5392546969997056
+        },
+        {
+          "cpuSec": 15.569999999999993,
+          "elapsedSec": 37.469805738000105,
+          "load1": 1.86474609375,
+          "name": "fold5",
+          "wallSec": 4.539506584000264
+        },
+        {
+          "cpuSec": 1.0400000000000063,
+          "elapsedSec": 37.98993900200003,
+          "load1": 1.86474609375,
+          "name": "coldStartEvaluation",
+          "wallSec": 0.5201332639999237
+        },
+        {
+          "cpuSec": 0.06999999999999318,
+          "elapsedSec": 38.02394814899981,
+          "load1": 1.86474609375,
+          "name": "evaluateOOF",
+          "wallSec": 0.03400914699977875
+        },
+        {
+          "cpuSec": 3.5799999999999983,
+          "elapsedSec": 40.60949784600007,
+          "load1": 1.86474609375,
+          "name": "decisions",
+          "wallSec": 2.5855496970002605
+        },
+        {
+          "cpuSec": 54.489999999999995,
+          "elapsedSec": 64.40673718500011,
+          "load1": 2.056640625,
+          "name": "choices",
+          "wallSec": 23.797239339000043
+        },
+        {
+          "cpuSec": 48.19,
+          "elapsedSec": 73.39514204099987,
+          "load1": 2.7431640625,
+          "name": "draft",
+          "wallSec": 8.988404855999761
+        },
+        {
+          "cpuSec": 8.51000000000002,
+          "elapsedSec": 81.19469610599981,
+          "load1": 2.47509765625,
+          "name": "ratings",
+          "wallSec": 7.799554064999938
+        },
+        {
+          "cpuSec": 0.3499999999999943,
+          "elapsedSec": 81.54820290599991,
+          "load1": 2.47509765625,
+          "name": "verifyAndPackage",
+          "wallSec": 0.3535068000001047
+        },
+        {
+          "cpuSec": 0.7599999999999909,
+          "elapsedSec": 82.29998026000021,
+          "load1": 2.47509765625,
+          "name": "prepareIndex",
+          "wallSec": 0.7517773540002963
+        },
+        {
+          "elapsedSec": 85.36904539299985,
+          "load1": 2.47509765625,
+          "name": "authenticatedChromium",
+          "wallSec": 3.06906513299964
+        }
+      ],
+      "tableStorage": "linked",
+      "totalSec": 85.36904539299985,
+      "trainingExamples": 3690
+    },
+    {
+      "browser": {
+        "curve": "c57db38cd0926b8ed3ea374da20b8a020187a5dd5ce95ebeb8fc4275cedec036",
+        "deadlineMisses": 0,
+        "fetchMs": 1248.360156,
+        "generation": null,
+        "render": "4fcbc1758636737ed9d73d96445f5f5862b2c076f85a939152f3560808413b32",
+        "renderMs": 118.79536400000006,
+        "typed": "250daa609681523669c96616416ffb4902aef5d33d3d7ff7e51bc0f7214c3a04",
+        "wire": "101f4fd81cf66e922c994ce1674e2d0c5ffc5c5e9281720418d87300c36c8eba"
+      },
+      "compute": {
+        "batchSize": 32,
+        "compile": false,
+        "cuda": "13.2",
+        "device": "cuda",
+        "gpu": "NVIDIA L4",
+        "neuralPrecision": "bfloat16",
+        "torch": "2.15.0+cu132",
+        "vramBytes": 23659151360
+      },
+      "config": {
+        "d": 32,
+        "epochs": 1,
+        "layers": 4,
+        "trees": 60
+      },
+      "coverage": {
+        "patches": [
+          "16.23",
+          "16.24"
+        ],
+        "regions": 1
+      },
+      "decisions": 91075,
+      "details": [
+        {
+          "name": "C1 pretraining",
+          "startSec": 8.36365607100015,
+          "wallSec": 7.669053812000129
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 16.735018096000204,
+          "wallSec": 0.8150503749998279
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 17.700979368999924,
+          "wallSec": 3.6835867730001155
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 23.30517258000009,
+          "wallSec": 0.02637247299981027
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 23.35930369300013,
+          "wallSec": 0.3302667879997898
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 23.85785105800005,
+          "wallSec": 0.6578768240001409
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 24.88604202200031,
+          "wallSec": 0.03725406099965767
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 24.980532480999955,
+          "wallSec": 0.349892672000351
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 25.493428963000042,
+          "wallSec": 1.405518332000156
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 27.285320355000295,
+          "wallSec": 0.04838666599971475
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 27.40620325100008,
+          "wallSec": 0.38804241300022113
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 27.948964610000075,
+          "wallSec": 1.8810322590002215
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 30.237479857999915,
+          "wallSec": 0.06004674400037402
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 30.40436137300003,
+          "wallSec": 0.4643011100001786
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 31.025431358000333,
+          "wallSec": 2.460181781999836
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 33.978892073000225,
+          "wallSec": 0.07641610199971183
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 34.22808266600032,
+          "wallSec": 0.5327052689999618
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 34.924905007000234,
+          "wallSec": 2.91330994000009
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 38.423189441999966,
+          "wallSec": 0.06064461599999049
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 38.49540091500012,
+          "wallSec": 0.057543429999896034
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 38.563202633999936,
+          "wallSec": 0.05552576800027964
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 38.630186658000184,
+          "wallSec": 0.055122449999998935
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 38.695845613000074,
+          "wallSec": 0.05447680899987972
+        }
+      ],
+      "encodedRows": 19302,
+      "examples": 6400,
+      "folds": [
+        {
+          "frames": 3157,
+          "heldOut": 107,
+          "sha256": "44a3796b20844ae6709649598402a80fc0a4c900b1fbe2a40c1cbd2e1ac7d4b0",
+          "train": 100
+        },
+        {
+          "frames": 3052,
+          "heldOut": 107,
+          "sha256": "fa222531decd335fd19e571737d0c837ecb7065f5176c95bd18b940fed8ea1fc",
+          "train": 209
+        },
+        {
+          "frames": 3213,
+          "heldOut": 107,
+          "sha256": "8738cac5ce6ca555f701414e6b5960c413eceeffec4d26de5ad7c0df875bdb9b",
+          "train": 310
+        },
+        {
+          "frames": 3027,
+          "heldOut": 106,
+          "sha256": "deb009588c1bda2d2ab61574ca76e933d118213518e040cbf242287339c4ab22",
+          "train": 410
+        },
+        {
+          "frames": 3108,
+          "heldOut": 106,
+          "sha256": "dbf456fdd0e51789848a814e73f625636aa7fdbf2634fcf18b537ad4b77b5895",
+          "train": 520
+        }
+      ],
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
+        "logicalCpus": 12,
+        "machine": "x86_64",
+        "python": "3.12.3",
+        "ramBytes": 56863301632,
+        "runtime": "Google Colab",
+        "system": "Linux",
+        "threads": 6,
+        "workers": 4
+      },
+      "index": {
+        "attempt": 0,
+        "bytes": 65445,
+        "matches": 640,
+        "oof": 533,
+        "receipt": "91ee42979441edc30e1438910a6629c77521dffb6f573208eb35d74f9fb81a99"
+      },
+      "inputs": {
+        "events": 712722,
+        "frames": 19297,
+        "history": 6400,
+        "matches": 640
+      },
+      "inputsSha256": {
+        "events": "f49675cb31ca67005e38c8b3eacda26c7c8485481c921f4c9b32169e49a03721",
+        "frames": "9778c063b3c346837471ea81d2e48b0a542c837041583e78f55f7ecc071725a2",
+        "history": "3c76a5362b417904dc9d628e579c6c6416dfedd37aadae21cba539527e60e6fc",
+        "matches": "b002a007fd7a392a5e703ea3348141a1e76659bd9cea20345a0874a1bbeb3e47"
+      },
+      "native": {
+        "ml-choices": "1f2bc61ed1c187a568e5fe4c79646cba239ca8b93a631eb80361f63d00ffbdb9",
+        "ml-encode": "2cc447bf46771e096f2330fd56a0d88ae9436c0527caaccc0da131f361572b66"
+      },
+      "package": {
+        "bytes": 9874072,
+        "freshManifests": {
+          "c1_entities": "f297e0941e2245f208f0f69d19e2dd7a7ae72674814b09cae56c97463acbeb5f",
+          "c2_world": "fa5dc884539ba8afc2cb03b1b6ade20e938adebcb4713b2cc39edff565ca1abd",
+          "c3_choices": "105c55fd80eb5f5cba257335fb907ffd91d4d417152c3ffacd1eb72574cc19ae",
+          "c4_draft": "4f734f4c073cdb6fb8b52f2e1d0407797978dd736c772184f2c5852c65cd97d5",
+          "c5_ratings": "6a4f5a827039bf241ea4686c6f9e089d0172296a32289ae6ed53f541c4bd9c56"
+        },
+        "slots": 9
+      },
+      "peakRssKiB": 3018828,
+      "product": "coach",
+      "roleStorage": "materialized",
+      "scores": {
+        "c1": {
+          "items": 5.200041007995606,
+          "runes": 14.78819637298584,
+          "shards": 5.202623653411865,
+          "spells": 6.167569255828857
+        },
+        "c2": {
+          "champion_only": {
+            "ece": 0.0467786627591206,
+            "logLoss": 0.6933476033214402,
+            "n": 64
+          },
+          "p95Ms": 8.987828549902588,
+          "rolePriorChampions": 149,
+          "timeline": {
+            "ece": 0.06964103680922634,
+            "logLoss": 0.49324283991244544,
+            "n": 1885
+          },
+          "with_history": {
+            "ece": 0.10084149513690899,
+            "logLoss": 0.6885576304564056,
+            "n": 64
+          }
+        },
+        "c3": {
+          "coverage": {
+            "Descriptive": 638,
+            "Lean": 0,
+            "Strong": 0,
+            "Toss-up": 0,
+            "Transferred": 0
+          },
+          "decisions": 91075,
+          "directPairs": {
+            "1": 42,
+            "2": 19,
+            "3": 6
+          },
+          "hidden": {
+            "baselineLogLoss": 0.6933008506133593,
+            "champions": 173,
+            "folds": 5,
+            "hiddenLogLoss": 0.6933008506133593
+          },
+          "itemPair": [
+            [
+              2503
+            ],
+            [
+              3078
+            ]
+          ],
+          "leadGold": {
+            "adjusted": -97.6706376406559,
+            "raw": 147.68552749041643
+          },
+          "placeboMean": -0.005492810909203863
+        },
+        "c4": {
+          "diagnostics": {
+            "calibration": {
+              "draft": 0.6618514273979665,
+              "noInteractions": 0.6910418976804029
+            },
+            "ece": {
+              "draft": 0.10295388754457235,
+              "noInteractions": 0.05122941825538874
+            },
+            "games": {
+              "calibration": 99,
+              "test": 128,
+              "train": 383
+            },
+            "interactionPenalty": 0.1,
+            "mainC": 1.0,
+            "mainScale": -0.08920406789234596,
+            "mix": 1.1962025165557861,
+            "scale": 0.0
+          },
+          "draft": 0.7199678003022978,
+          "mainEffects": 0.6893737769722232,
+          "noInteractions": 0.689354253087701
+        },
+        "c5": {
+          "conservationGames": 12,
+          "conservationMaxError": 5.551115123125783e-17,
+          "durationMaxDifference": 0.0,
+          "fallbackRate": 0.0,
+          "players": 320,
+          "predictors": [
+            "champion",
+            "role",
+            "patch",
+            "rank",
+            "matchup",
+            "pregame_prob"
+          ],
+          "winFlips": 0
+        },
+        "oof": {
+          "champion_only": {
+            "ece": 0.0732066135499655,
+            "logLoss": 0.736065251079499,
+            "n": 533
+          },
+          "folds": 5,
+          "probability": {
+            "ece": 0.0563539667214058,
+            "logLoss": 0.6550593653004855,
+            "n": 15557
+          },
+          "sha256": "0de8b35931d1d325463dd0eb146fe2ed32daeceae117b06c344e222f971bce69",
+          "with_history": {
+            "ece": 0.09003787140747686,
+            "logLoss": 0.7397046012625543,
+            "n": 533
+          }
+        }
+      },
+      "servingAttempt": 0,
+      "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+      "shards": {
+        "count": 135,
+        "sha256": "6b9b64e0ebca69a956019833023d96b7ddae7f98d48e8fb572de629fa12a73a9"
+      },
+      "stages": [
+        {
+          "cpuSec": 5.05,
+          "elapsedSec": 5.063058698000077,
+          "load1": 0.61328125,
+          "name": "imports",
+          "wallSec": 5.063058698000077
+        },
+        {
+          "cpuSec": 0.21999999999999975,
+          "elapsedSec": 5.275153192000289,
+          "load1": 0.61328125,
+          "name": "readAndStageTables",
+          "wallSec": 0.21209449400021185
+        },
+        {
+          "cpuSec": 0.1900000000000004,
+          "elapsedSec": 5.425883863000308,
+          "load1": 0.61328125,
+          "name": "examples",
+          "wallSec": 0.15073067100001936
+        },
+        {
+          "cpuSec": 2.740000000000001,
+          "elapsedSec": 8.343204783000147,
+          "load1": 0.61328125,
+          "name": "encode",
+          "wallSec": 2.9173209199998382
+        },
+        {
+          "cpuSec": 8.309999999999999,
+          "elapsedSec": 16.536302184000306,
+          "load1": 0.67333984375,
+          "name": "entities",
+          "wallSec": 8.19309740100016
+        },
+        {
+          "cpuSec": 18.099999999999998,
+          "elapsedSec": 23.29831759100034,
+          "load1": 1.18017578125,
+          "name": "world",
+          "wallSec": 6.762015407000035
+        },
+        {
+          "cpuSec": 4.390000000000001,
+          "elapsedSec": 24.880245472000297,
+          "load1": 1.16552734375,
+          "name": "fold1",
+          "wallSec": 1.581927880999956
+        },
+        {
+          "cpuSec": 7.649999999999999,
+          "elapsedSec": 27.27940847300033,
+          "load1": 1.16552734375,
+          "name": "fold2",
+          "wallSec": 2.3991630010000335
+        },
+        {
+          "cpuSec": 9.57,
+          "elapsedSec": 30.231325971999922,
+          "load1": 1.552734375,
+          "name": "fold3",
+          "wallSec": 2.9519174989995918
+        },
+        {
+          "cpuSec": 12.170000000000009,
+          "elapsedSec": 33.971937316000094,
+          "load1": 1.6689453125,
+          "name": "fold4",
+          "wallSec": 3.740611344000172
+        },
+        {
+          "cpuSec": 14.280000000000001,
+          "elapsedSec": 38.26178681100009,
+          "load1": 1.6689453125,
+          "name": "fold5",
+          "wallSec": 4.289849494999999
+        },
+        {
+          "cpuSec": 0.8599999999999994,
+          "elapsedSec": 38.7585743970003,
+          "load1": 1.6689453125,
+          "name": "coldStartEvaluation",
+          "wallSec": 0.49678758600020956
+        },
+        {
+          "cpuSec": 0.060000000000002274,
+          "elapsedSec": 38.786377554999945,
+          "load1": 1.6689453125,
+          "name": "evaluateOOF",
+          "wallSec": 0.02780315799964228
+        },
+        {
+          "cpuSec": 3.6400000000000006,
+          "elapsedSec": 41.394457610000245,
+          "load1": 1.615234375,
+          "name": "decisions",
+          "wallSec": 2.6080800550003005
+        },
+        {
+          "cpuSec": 55.519999999999996,
+          "elapsedSec": 65.65504570300027,
+          "load1": 2.2255859375,
+          "name": "choices",
+          "wallSec": 24.260588093000024
+        },
+        {
+          "cpuSec": 49.70999999999998,
+          "elapsedSec": 74.90427560700027,
+          "load1": 2.88037109375,
+          "name": "draft",
+          "wallSec": 9.249229904000003
+        },
+        {
+          "cpuSec": 8.570000000000022,
+          "elapsedSec": 82.74571011300031,
+          "load1": 2.8095703125,
+          "name": "ratings",
+          "wallSec": 7.841434506000041
+        },
+        {
+          "cpuSec": 0.3599999999999852,
+          "elapsedSec": 83.10466271900032,
+          "load1": 2.8095703125,
+          "name": "verifyAndPackage",
+          "wallSec": 0.35895260600000256
+        },
+        {
+          "cpuSec": 0.7600000000000193,
+          "elapsedSec": 83.85796440600006,
+          "load1": 2.66455078125,
+          "name": "prepareIndex",
+          "wallSec": 0.7533016869997482
+        },
+        {
+          "elapsedSec": 86.96089479300008,
+          "load1": 2.66455078125,
+          "name": "authenticatedChromium",
+          "wallSec": 3.102930387000015
+        }
+      ],
+      "tableStorage": "linked",
+      "totalSec": 86.96089479300008,
+      "trainingExamples": 3690
+    },
+    {
+      "browser": {
+        "curve": "c57db38cd0926b8ed3ea374da20b8a020187a5dd5ce95ebeb8fc4275cedec036",
+        "deadlineMisses": 0,
+        "fetchMs": 1274.11889,
+        "generation": null,
+        "render": "4fcbc1758636737ed9d73d96445f5f5862b2c076f85a939152f3560808413b32",
+        "renderMs": 87.95059100000026,
+        "typed": "250daa609681523669c96616416ffb4902aef5d33d3d7ff7e51bc0f7214c3a04",
+        "wire": "101f4fd81cf66e922c994ce1674e2d0c5ffc5c5e9281720418d87300c36c8eba"
+      },
+      "compute": {
+        "batchSize": 32,
+        "compile": false,
+        "cuda": "13.2",
+        "device": "cuda",
+        "gpu": "NVIDIA L4",
+        "neuralPrecision": "bfloat16",
+        "torch": "2.15.0+cu132",
+        "vramBytes": 23659151360
+      },
+      "config": {
+        "d": 32,
+        "epochs": 1,
+        "layers": 4,
+        "trees": 60
+      },
+      "coverage": {
+        "patches": [
+          "16.23",
+          "16.24"
+        ],
+        "regions": 1
+      },
+      "decisions": 91075,
+      "details": [
+        {
+          "name": "C1 pretraining",
+          "startSec": 8.146207884999967,
+          "wallSec": 7.786861779999981
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 16.627332268999908,
+          "wallSec": 0.8148325639999712
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 17.59215898100001,
+          "wallSec": 3.344019428000138
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 22.84873025700017,
+          "wallSec": 0.025970019999931537
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 22.901454715,
+          "wallSec": 0.2598670580000544
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 23.315250214000116,
+          "wallSec": 0.6299486210000396
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 24.30697957800021,
+          "wallSec": 0.03543640799989589
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 24.392950802000087,
+          "wallSec": 0.4176224349998847
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 24.96144858200023,
+          "wallSec": 1.7189792839999427
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 27.090700369999922,
+          "wallSec": 0.05212138200022309
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 27.234737060000043,
+          "wallSec": 0.4029530060001889
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 27.787298568000097,
+          "wallSec": 1.916718347999904
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 30.10175046800032,
+          "wallSec": 0.06204143999957523
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 30.264385826000307,
+          "wallSec": 0.46352849799995965
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 30.880453437000142,
+          "wallSec": 2.3294905100001415
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 33.618819107000036,
+          "wallSec": 0.07173580300013782
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 33.82316877700032,
+          "wallSec": 0.5054951029997028
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 34.48820569600002,
+          "wallSec": 2.961480043999927
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 38.063538552999944,
+          "wallSec": 0.060209774000213656
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 38.13726172099996,
+          "wallSec": 0.058603675000085786
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 38.20723885799998,
+          "wallSec": 0.055982264000249415
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 38.27651520800009,
+          "wallSec": 0.0545131379999475
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 38.343816909,
+          "wallSec": 0.05549025700020138
+        }
+      ],
+      "encodedRows": 19302,
+      "examples": 6400,
+      "folds": [
+        {
+          "frames": 3157,
+          "heldOut": 107,
+          "sha256": "44a3796b20844ae6709649598402a80fc0a4c900b1fbe2a40c1cbd2e1ac7d4b0",
+          "train": 100
+        },
+        {
+          "frames": 3052,
+          "heldOut": 107,
+          "sha256": "fa222531decd335fd19e571737d0c837ecb7065f5176c95bd18b940fed8ea1fc",
+          "train": 209
+        },
+        {
+          "frames": 3213,
+          "heldOut": 107,
+          "sha256": "8738cac5ce6ca555f701414e6b5960c413eceeffec4d26de5ad7c0df875bdb9b",
+          "train": 310
+        },
+        {
+          "frames": 3027,
+          "heldOut": 106,
+          "sha256": "deb009588c1bda2d2ab61574ca76e933d118213518e040cbf242287339c4ab22",
+          "train": 410
+        },
+        {
+          "frames": 3108,
+          "heldOut": 106,
+          "sha256": "dbf456fdd0e51789848a814e73f625636aa7fdbf2634fcf18b537ad4b77b5895",
+          "train": 520
+        }
+      ],
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
+        "logicalCpus": 12,
+        "machine": "x86_64",
+        "python": "3.12.3",
+        "ramBytes": 56863301632,
+        "runtime": "Google Colab",
+        "system": "Linux",
+        "threads": 6,
+        "workers": 4
+      },
+      "index": {
+        "attempt": 0,
+        "bytes": 65445,
+        "matches": 640,
+        "oof": 533,
+        "receipt": "91ee42979441edc30e1438910a6629c77521dffb6f573208eb35d74f9fb81a99"
+      },
+      "inputs": {
+        "events": 712722,
+        "frames": 19297,
+        "history": 6400,
+        "matches": 640
+      },
+      "inputsSha256": {
+        "events": "f49675cb31ca67005e38c8b3eacda26c7c8485481c921f4c9b32169e49a03721",
+        "frames": "9778c063b3c346837471ea81d2e48b0a542c837041583e78f55f7ecc071725a2",
+        "history": "3c76a5362b417904dc9d628e579c6c6416dfedd37aadae21cba539527e60e6fc",
+        "matches": "b002a007fd7a392a5e703ea3348141a1e76659bd9cea20345a0874a1bbeb3e47"
+      },
+      "native": {
+        "ml-choices": "1f2bc61ed1c187a568e5fe4c79646cba239ca8b93a631eb80361f63d00ffbdb9",
+        "ml-encode": "2cc447bf46771e096f2330fd56a0d88ae9436c0527caaccc0da131f361572b66"
+      },
+      "package": {
+        "bytes": 9874072,
+        "freshManifests": {
+          "c1_entities": "f297e0941e2245f208f0f69d19e2dd7a7ae72674814b09cae56c97463acbeb5f",
+          "c2_world": "fa5dc884539ba8afc2cb03b1b6ade20e938adebcb4713b2cc39edff565ca1abd",
+          "c3_choices": "105c55fd80eb5f5cba257335fb907ffd91d4d417152c3ffacd1eb72574cc19ae",
+          "c4_draft": "4f734f4c073cdb6fb8b52f2e1d0407797978dd736c772184f2c5852c65cd97d5",
+          "c5_ratings": "6a4f5a827039bf241ea4686c6f9e089d0172296a32289ae6ed53f541c4bd9c56"
+        },
+        "slots": 9
+      },
+      "peakRssKiB": 3015064,
+      "product": "coach",
+      "roleStorage": "materialized",
+      "scores": {
+        "c1": {
+          "items": 5.200041007995606,
+          "runes": 14.78819637298584,
+          "shards": 5.202623653411865,
+          "spells": 6.167569255828857
+        },
+        "c2": {
+          "champion_only": {
+            "ece": 0.0467786627591206,
+            "logLoss": 0.6933476033214402,
+            "n": 64
+          },
+          "p95Ms": 8.977108649924046,
+          "rolePriorChampions": 149,
+          "timeline": {
+            "ece": 0.06964103680922634,
+            "logLoss": 0.49324283991244544,
+            "n": 1885
+          },
+          "with_history": {
+            "ece": 0.10084149513690899,
+            "logLoss": 0.6885576304564056,
+            "n": 64
+          }
+        },
+        "c3": {
+          "coverage": {
+            "Descriptive": 638,
+            "Lean": 0,
+            "Strong": 0,
+            "Toss-up": 0,
+            "Transferred": 0
+          },
+          "decisions": 91075,
+          "directPairs": {
+            "1": 42,
+            "2": 19,
+            "3": 6
+          },
+          "hidden": {
+            "baselineLogLoss": 0.6933008506133593,
+            "champions": 173,
+            "folds": 5,
+            "hiddenLogLoss": 0.6933008506133593
+          },
+          "itemPair": [
+            [
+              2503
+            ],
+            [
+              3078
+            ]
+          ],
+          "leadGold": {
+            "adjusted": -97.6706376406559,
+            "raw": 147.68552749041643
+          },
+          "placeboMean": -0.005492810909203863
+        },
+        "c4": {
+          "diagnostics": {
+            "calibration": {
+              "draft": 0.6618514273979665,
+              "noInteractions": 0.6910418976804029
+            },
+            "ece": {
+              "draft": 0.10295388754457235,
+              "noInteractions": 0.05122941825538874
+            },
+            "games": {
+              "calibration": 99,
+              "test": 128,
+              "train": 383
+            },
+            "interactionPenalty": 0.1,
+            "mainC": 1.0,
+            "mainScale": -0.08920406789234596,
+            "mix": 1.1962025165557861,
+            "scale": 0.0
+          },
+          "draft": 0.7199678003022978,
+          "mainEffects": 0.6893737769722232,
+          "noInteractions": 0.689354253087701
+        },
+        "c5": {
+          "conservationGames": 12,
+          "conservationMaxError": 5.551115123125783e-17,
+          "durationMaxDifference": 0.0,
+          "fallbackRate": 0.0,
+          "players": 320,
+          "predictors": [
+            "champion",
+            "role",
+            "patch",
+            "rank",
+            "matchup",
+            "pregame_prob"
+          ],
+          "winFlips": 0
+        },
+        "oof": {
+          "champion_only": {
+            "ece": 0.0732066135499655,
+            "logLoss": 0.736065251079499,
+            "n": 533
+          },
+          "folds": 5,
+          "probability": {
+            "ece": 0.0563539667214058,
+            "logLoss": 0.6550593653004855,
+            "n": 15557
+          },
+          "sha256": "0de8b35931d1d325463dd0eb146fe2ed32daeceae117b06c344e222f971bce69",
+          "with_history": {
+            "ece": 0.09003787140747686,
+            "logLoss": 0.7397046012625543,
+            "n": 533
+          }
+        }
+      },
+      "servingAttempt": 0,
+      "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+      "shards": {
+        "count": 135,
+        "sha256": "6b9b64e0ebca69a956019833023d96b7ddae7f98d48e8fb572de629fa12a73a9"
+      },
+      "stages": [
+        {
+          "cpuSec": 5.12,
+          "elapsedSec": 5.128977420999945,
+          "load1": 2.408203125,
+          "name": "imports",
+          "wallSec": 5.128977420999945
+        },
+        {
+          "cpuSec": 0.20999999999999908,
+          "elapsedSec": 5.3400315720000435,
+          "load1": 2.408203125,
+          "name": "readAndStageTables",
+          "wallSec": 0.2110541510000985
+        },
+        {
+          "cpuSec": 0.1800000000000006,
+          "elapsedSec": 5.485229937999975,
+          "load1": 2.408203125,
+          "name": "examples",
+          "wallSec": 0.1451983659999314
+        },
+        {
+          "cpuSec": 2.6900000000000013,
+          "elapsedSec": 8.125321842000176,
+          "load1": 2.408203125,
+          "name": "encode",
+          "wallSec": 2.640091904000201
+        },
+        {
+          "cpuSec": 8.419999999999998,
+          "elapsedSec": 16.425865396000063,
+          "load1": 2.271484375,
+          "name": "entities",
+          "wallSec": 8.300543553999887
+        },
+        {
+          "cpuSec": 17.439999999999994,
+          "elapsedSec": 22.842575803000273,
+          "load1": 2.5703125,
+          "name": "world",
+          "wallSec": 6.41671040700021
+        },
+        {
+          "cpuSec": 4.180000000000007,
+          "elapsedSec": 24.301702906000173,
+          "load1": 2.5703125,
+          "name": "fold1",
+          "wallSec": 1.4591271029999007
+        },
+        {
+          "cpuSec": 9.399999999999999,
+          "elapsedSec": 27.084645462000026,
+          "load1": 2.4443359375,
+          "name": "fold2",
+          "wallSec": 2.7829425559998526
+        },
+        {
+          "cpuSec": 9.749999999999993,
+          "elapsedSec": 30.094018538,
+          "load1": 2.32861328125,
+          "name": "fold3",
+          "wallSec": 3.0093730759999744
+        },
+        {
+          "cpuSec": 11.620000000000019,
+          "elapsedSec": 33.612022054000136,
+          "load1": 2.32861328125,
+          "name": "fold4",
+          "wallSec": 3.5180035160001353
+        },
+        {
+          "cpuSec": 14.47999999999999,
+          "elapsedSec": 37.9025418199999,
+          "load1": 2.30224609375,
+          "name": "fold5",
+          "wallSec": 4.290519765999761
+        },
+        {
+          "cpuSec": 0.9200000000000017,
+          "elapsedSec": 38.409265589999904,
+          "load1": 2.30224609375,
+          "name": "coldStartEvaluation",
+          "wallSec": 0.5067237700000078
+        },
+        {
+          "cpuSec": 0.07000000000000739,
+          "elapsedSec": 38.43881798400025,
+          "load1": 2.30224609375,
+          "name": "evaluateOOF",
+          "wallSec": 0.029552394000347704
+        },
+        {
+          "cpuSec": 3.6399999999999864,
+          "elapsedSec": 41.08289796400004,
+          "load1": 2.19775390625,
+          "name": "decisions",
+          "wallSec": 2.6440799799997876
+        },
+        {
+          "cpuSec": 55.08000000000003,
+          "elapsedSec": 65.12178695500006,
+          "load1": 2.24169921875,
+          "name": "choices",
+          "wallSec": 24.03888899100002
+        },
+        {
+          "cpuSec": 47.71999999999997,
+          "elapsedSec": 74.03183738799999,
+          "load1": 2.54296875,
+          "name": "draft",
+          "wallSec": 8.910050432999924
+        },
+        {
+          "cpuSec": 8.420000000000016,
+          "elapsedSec": 81.74307744899988,
+          "load1": 2.37890625,
+          "name": "ratings",
+          "wallSec": 7.711240060999899
+        },
+        {
+          "cpuSec": 0.339999999999975,
+          "elapsedSec": 82.09169978199998,
+          "load1": 2.37890625,
+          "name": "verifyAndPackage",
+          "wallSec": 0.34862233300009393
+        },
+        {
+          "cpuSec": 0.7400000000000091,
+          "elapsedSec": 82.83494196399988,
+          "load1": 2.37890625,
+          "name": "prepareIndex",
+          "wallSec": 0.7432421819999036
+        },
+        {
+          "elapsedSec": 85.90963893100025,
+          "load1": 2.5087890625,
+          "name": "authenticatedChromium",
+          "wallSec": 3.0746969670003637
+        }
+      ],
+      "tableStorage": "linked",
+      "totalSec": 85.90963893100025,
+      "trainingExamples": 3690
+    },
+    {
+      "browser": {
+        "curve": "c57db38cd0926b8ed3ea374da20b8a020187a5dd5ce95ebeb8fc4275cedec036",
+        "deadlineMisses": 0,
+        "fetchMs": 1382.766363,
+        "generation": null,
+        "render": "4fcbc1758636737ed9d73d96445f5f5862b2c076f85a939152f3560808413b32",
+        "renderMs": 90.64397199999985,
+        "typed": "250daa609681523669c96616416ffb4902aef5d33d3d7ff7e51bc0f7214c3a04",
+        "wire": "101f4fd81cf66e922c994ce1674e2d0c5ffc5c5e9281720418d87300c36c8eba"
+      },
+      "compute": {
+        "batchSize": 32,
+        "compile": false,
+        "cuda": "13.2",
+        "device": "cuda",
+        "gpu": "NVIDIA L4",
+        "neuralPrecision": "bfloat16",
+        "torch": "2.15.0+cu132",
+        "vramBytes": 23659151360
+      },
+      "config": {
+        "d": 32,
+        "epochs": 1,
+        "layers": 4,
+        "trees": 60
+      },
+      "coverage": {
+        "patches": [
+          "16.23",
+          "16.24"
+        ],
+        "regions": 1
+      },
+      "decisions": 91075,
+      "details": [
+        {
+          "name": "C1 pretraining",
+          "startSec": 8.247387513998547,
+          "wallSec": 8.962195741998585
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 17.966049199996633,
+          "wallSec": 1.050494533003075
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 19.204031588997168,
+          "wallSec": 4.250502783001139
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 25.50255748499694,
+          "wallSec": 0.029718322002736386
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 25.557828672997857,
+          "wallSec": 0.31091085099978955
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 26.06249122999725,
+          "wallSec": 0.874134084002435
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 27.329707805998623,
+          "wallSec": 0.03642119800133514
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 27.415375985998253,
+          "wallSec": 0.3695355749987357
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 27.965289354997367,
+          "wallSec": 1.4399437630017928
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 29.827403257997503,
+          "wallSec": 0.05444898299901979
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 29.95506633399782,
+          "wallSec": 0.4519040570012294
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 30.596097461999307,
+          "wallSec": 1.9351946690003388
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 32.93269547699674,
+          "wallSec": 0.05923170200185268
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 33.088964752998436,
+          "wallSec": 0.5006686130000162
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 33.774310485998285,
+          "wallSec": 2.562003579001612
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 36.76629429999957,
+          "wallSec": 0.0742415249987971
+        },
+        {
+          "name": "C2 neural fit",
+          "startSec": 36.98035837499992,
+          "wallSec": 0.5770582649965945
+        },
+        {
+          "name": "C2 tree fit",
+          "startSec": 37.740642013999604,
+          "wallSec": 3.114195636997465
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 41.460310563998064,
+          "wallSec": 0.06270720899919979
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 41.534009274997516,
+          "wallSec": 0.06175647900090553
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 41.606922724997276,
+          "wallSec": 0.05899205400055507
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 41.67896587899668,
+          "wallSec": 0.06339767500321614
+        },
+        {
+          "name": "C1 pretraining",
+          "startSec": 41.75638001799962,
+          "wallSec": 0.060594847996981116
+        }
+      ],
+      "encodedRows": 19302,
+      "examples": 6400,
+      "folds": [
+        {
+          "frames": 3157,
+          "heldOut": 107,
+          "sha256": "44a3796b20844ae6709649598402a80fc0a4c900b1fbe2a40c1cbd2e1ac7d4b0",
+          "train": 100
+        },
+        {
+          "frames": 3052,
+          "heldOut": 107,
+          "sha256": "fa222531decd335fd19e571737d0c837ecb7065f5176c95bd18b940fed8ea1fc",
+          "train": 209
+        },
+        {
+          "frames": 3213,
+          "heldOut": 107,
+          "sha256": "8738cac5ce6ca555f701414e6b5960c413eceeffec4d26de5ad7c0df875bdb9b",
+          "train": 310
+        },
+        {
+          "frames": 3027,
+          "heldOut": 106,
+          "sha256": "deb009588c1bda2d2ab61574ca76e933d118213518e040cbf242287339c4ab22",
+          "train": 410
+        },
+        {
+          "frames": 3108,
+          "heldOut": 106,
+          "sha256": "dbf456fdd0e51789848a814e73f625636aa7fdbf2634fcf18b537ad4b77b5895",
+          "train": 520
+        }
+      ],
+      "hardware": {
+        "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+        "cpus": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
+        "logicalCpus": 12,
+        "machine": "x86_64",
+        "python": "3.12.3",
+        "ramBytes": 56863301632,
+        "runtime": "Google Colab",
+        "system": "Linux",
+        "threads": 6,
+        "workers": 4
+      },
+      "index": {
+        "attempt": 0,
+        "bytes": 65445,
+        "matches": 640,
+        "oof": 533,
+        "receipt": "91ee42979441edc30e1438910a6629c77521dffb6f573208eb35d74f9fb81a99"
+      },
+      "inputs": {
+        "events": 712722,
+        "frames": 19297,
+        "history": 6400,
+        "matches": 640
+      },
+      "inputsSha256": {
+        "events": "f49675cb31ca67005e38c8b3eacda26c7c8485481c921f4c9b32169e49a03721",
+        "frames": "9778c063b3c346837471ea81d2e48b0a542c837041583e78f55f7ecc071725a2",
+        "history": "3c76a5362b417904dc9d628e579c6c6416dfedd37aadae21cba539527e60e6fc",
+        "matches": "b002a007fd7a392a5e703ea3348141a1e76659bd9cea20345a0874a1bbeb3e47"
+      },
+      "native": {
+        "ml-choices": "1f2bc61ed1c187a568e5fe4c79646cba239ca8b93a631eb80361f63d00ffbdb9",
+        "ml-encode": "2cc447bf46771e096f2330fd56a0d88ae9436c0527caaccc0da131f361572b66"
+      },
+      "package": {
+        "bytes": 9874072,
+        "freshManifests": {
+          "c1_entities": "f297e0941e2245f208f0f69d19e2dd7a7ae72674814b09cae56c97463acbeb5f",
+          "c2_world": "fa5dc884539ba8afc2cb03b1b6ade20e938adebcb4713b2cc39edff565ca1abd",
+          "c3_choices": "105c55fd80eb5f5cba257335fb907ffd91d4d417152c3ffacd1eb72574cc19ae",
+          "c4_draft": "4f734f4c073cdb6fb8b52f2e1d0407797978dd736c772184f2c5852c65cd97d5",
+          "c5_ratings": "6a4f5a827039bf241ea4686c6f9e089d0172296a32289ae6ed53f541c4bd9c56"
+        },
+        "slots": 9
+      },
+      "peakRssKiB": 2995324,
+      "product": "coach",
+      "roleStorage": "materialized",
+      "scores": {
+        "c1": {
+          "items": 5.200041007995606,
+          "runes": 14.78819637298584,
+          "shards": 5.202623653411865,
+          "spells": 6.167569255828857
+        },
+        "c2": {
+          "champion_only": {
+            "ece": 0.0467786627591206,
+            "logLoss": 0.6933476033214402,
+            "n": 64
+          },
+          "p95Ms": 9.522478650615083,
+          "rolePriorChampions": 149,
+          "timeline": {
+            "ece": 0.06964103680922634,
+            "logLoss": 0.49324283991244544,
+            "n": 1885
+          },
+          "with_history": {
+            "ece": 0.10084149513690899,
+            "logLoss": 0.6885576304564056,
+            "n": 64
+          }
+        },
+        "c3": {
+          "coverage": {
+            "Descriptive": 638,
+            "Lean": 0,
+            "Strong": 0,
+            "Toss-up": 0,
+            "Transferred": 0
+          },
+          "decisions": 91075,
+          "directPairs": {
+            "1": 42,
+            "2": 19,
+            "3": 6
+          },
+          "hidden": {
+            "baselineLogLoss": 0.6933008506133593,
+            "champions": 173,
+            "folds": 5,
+            "hiddenLogLoss": 0.6933008506133593
+          },
+          "itemPair": [
+            [
+              2503
+            ],
+            [
+              3078
+            ]
+          ],
+          "leadGold": {
+            "adjusted": -97.6706376406559,
+            "raw": 147.68552749041643
+          },
+          "placeboMean": -0.005492810909203863
+        },
+        "c4": {
+          "diagnostics": {
+            "calibration": {
+              "draft": 0.6618514273979665,
+              "noInteractions": 0.6910418976804029
+            },
+            "ece": {
+              "draft": 0.10295388754457235,
+              "noInteractions": 0.05122941825538874
+            },
+            "games": {
+              "calibration": 99,
+              "test": 128,
+              "train": 383
+            },
+            "interactionPenalty": 0.1,
+            "mainC": 1.0,
+            "mainScale": -0.08920406789234596,
+            "mix": 1.1962025165557861,
+            "scale": 0.0
+          },
+          "draft": 0.7199678003022978,
+          "mainEffects": 0.6893737769722232,
+          "noInteractions": 0.689354253087701
+        },
+        "c5": {
+          "conservationGames": 12,
+          "conservationMaxError": 5.551115123125783e-17,
+          "durationMaxDifference": 0.0,
+          "fallbackRate": 0.0,
+          "players": 320,
+          "predictors": [
+            "champion",
+            "role",
+            "patch",
+            "rank",
+            "matchup",
+            "pregame_prob"
+          ],
+          "winFlips": 0
+        },
+        "oof": {
+          "champion_only": {
+            "ece": 0.0732066135499655,
+            "logLoss": 0.736065251079499,
+            "n": 533
+          },
+          "folds": 5,
+          "probability": {
+            "ece": 0.0563539667214058,
+            "logLoss": 0.6550593653004855,
+            "n": 15557
+          },
+          "sha256": "0de8b35931d1d325463dd0eb146fe2ed32daeceae117b06c344e222f971bce69",
+          "with_history": {
+            "ece": 0.09003787140747686,
+            "logLoss": 0.7397046012625543,
+            "n": 533
+          }
+        }
+      },
+      "servingAttempt": 0,
+      "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+      "shards": {
+        "count": 135,
+        "sha256": "6b9b64e0ebca69a956019833023d96b7ddae7f98d48e8fb572de629fa12a73a9"
+      },
+      "stages": [
+        {
+          "cpuSec": 5.19,
+          "elapsedSec": 5.204745808998268,
+          "load1": 1.998046875,
+          "name": "imports",
+          "wallSec": 5.204745808998268
+        },
+        {
+          "cpuSec": 0.21999999999999886,
+          "elapsedSec": 5.420686696998018,
+          "load1": 1.998046875,
+          "name": "readAndStageTables",
+          "wallSec": 0.21594088799974998
+        },
+        {
+          "cpuSec": 0.21000000000000085,
+          "elapsedSec": 5.580675117998908,
+          "load1": 1.998046875,
+          "name": "examples",
+          "wallSec": 0.1599884210008895
+        },
+        {
+          "cpuSec": 2.6900000000000004,
+          "elapsedSec": 8.226167171997076,
+          "load1": 1.998046875,
+          "name": "encode",
+          "wallSec": 2.6454920539981686
+        },
+        {
+          "cpuSec": 8.679999999999998,
+          "elapsedSec": 17.756784440000047,
+          "load1": 1.9990234375,
+          "name": "entities",
+          "wallSec": 9.53061726800297
+        },
+        {
+          "cpuSec": 21.580000000000005,
+          "elapsedSec": 25.49581748699711,
+          "load1": 2.400390625,
+          "name": "world",
+          "wallSec": 7.739033046997065
+        },
+        {
+          "cpuSec": 5.509999999999998,
+          "elapsedSec": 27.324231692997273,
+          "load1": 2.400390625,
+          "name": "fold1",
+          "wallSec": 1.8284142060001614
+        },
+        {
+          "cpuSec": 7.869999999999997,
+          "elapsedSec": 29.82071575199734,
+          "load1": 2.68896484375,
+          "name": "fold2",
+          "wallSec": 2.4964840590000676
+        },
+        {
+          "cpuSec": 9.910000000000004,
+          "elapsedSec": 32.926446039997245,
+          "load1": 2.68896484375,
+          "name": "fold3",
+          "wallSec": 3.1057302879999042
+        },
+        {
+          "cpuSec": 12.669999999999995,
+          "elapsedSec": 36.759420548998605,
+          "load1": 2.5537109375,
+          "name": "fold4",
+          "wallSec": 3.8329745090013603
+        },
+        {
+          "cpuSec": 15.050000000000011,
+          "elapsedSec": 41.2931783119966,
+          "load1": 2.42919921875,
+          "name": "fold5",
+          "wallSec": 4.533757762997993
+        },
+        {
+          "cpuSec": 0.9200000000000017,
+          "elapsedSec": 41.82630180199703,
+          "load1": 2.42919921875,
+          "name": "coldStartEvaluation",
+          "wallSec": 0.5331234900004347
+        },
+        {
+          "cpuSec": 0.060000000000002274,
+          "elapsedSec": 41.85667228799866,
+          "load1": 2.42919921875,
+          "name": "evaluateOOF",
+          "wallSec": 0.030370486001629615
+        },
+        {
+          "cpuSec": 3.6799999999999784,
+          "elapsedSec": 44.512950198997714,
+          "load1": 2.314453125,
+          "name": "decisions",
+          "wallSec": 2.6562779109990515
+        },
+        {
+          "cpuSec": 45.209999999999994,
+          "elapsedSec": 66.89451562999966,
+          "load1": 2.57080078125,
+          "name": "choices",
+          "wallSec": 22.381565431001945
+        },
+        {
+          "cpuSec": 51.18000000000001,
+          "elapsedSec": 76.4381463849968,
+          "load1": 3.1787109375,
+          "name": "draft",
+          "wallSec": 9.543630754997139
+        },
+        {
+          "cpuSec": 8.939999999999998,
+          "elapsedSec": 84.5752805489974,
+          "load1": 2.84326171875,
+          "name": "ratings",
+          "wallSec": 8.1371341640006
+        },
+        {
+          "cpuSec": 0.3800000000000239,
+          "elapsedSec": 84.9598621389996,
+          "load1": 2.84326171875,
+          "name": "verifyAndPackage",
+          "wallSec": 0.38458159000219894
+        },
+        {
+          "cpuSec": 0.799999999999983,
+          "elapsedSec": 85.7506312009973,
+          "load1": 2.84326171875,
+          "name": "prepareIndex",
+          "wallSec": 0.7907690619977075
+        },
+        {
+          "elapsedSec": 89.05516543199701,
+          "load1": 2.6953125,
+          "name": "authenticatedChromium",
+          "wallSec": 3.304534230999707
+        }
+      ],
+      "tableStorage": "linked",
+      "totalSec": 89.05516543199701,
+      "trainingExamples": 3690
+    }
+  ]
+}

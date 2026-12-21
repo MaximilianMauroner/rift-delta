@@ -161,16 +161,31 @@ export async function hydrateArchive(content, load, { years, records, onReferenc
     }
     let totalCount = 0
     const result = tree.kind === 'list' ? [] : Object.create(null)
+    const selected = []
     for (const reference of tree.parts) {
       if (years && reference.year && !inYears(reference, years)) { totalCount += reference.count; continue }
       const keys = records?.[reference.path]
       if (keys && reference.keyStart && !keys.some((key) => key >= reference.keyStart && key <= reference.keyEnd)) { totalCount += reference.count; continue }
       if (ancestors.has(reference.sha256)) throw new Error('Public archive reference cycle')
-      onReference?.(reference)
-      const child = await load(reference)
-      assertArchive(child)
-      if (child.artifactKind !== 'public-archive-node') throw new Error('Public archive child kind mismatch')
-      const { value, count } = await visit(child.tree, new Set([...ancestors, reference.sha256]), depth + 1)
+      selected.push(reference)
+    }
+    const loaded = new Array(selected.length)
+    let cursor = 0
+    const concurrency = Math.min(6, selected.length)
+    await Promise.all(Array.from({ length: concurrency }, async () => {
+      while (cursor < selected.length) {
+        const index = cursor++
+        const reference = selected[index]
+        onReference?.(reference)
+        const child = await load(reference)
+        assertArchive(child)
+        if (child.artifactKind !== 'public-archive-node') throw new Error('Public archive child kind mismatch')
+        loaded[index] = await visit(child.tree, new Set([...ancestors, reference.sha256]), depth + 1)
+      }
+    }))
+    for (let i = 0; i < selected.length; i++) {
+      const reference = selected[i]
+      const { value, count } = loaded[i]
       totalCount += count
       if (count !== reference.count) throw new Error('Public archive child count mismatch')
       if (tree.kind === 'list') {

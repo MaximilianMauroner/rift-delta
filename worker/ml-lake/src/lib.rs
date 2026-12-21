@@ -1,9 +1,11 @@
 //! Native drop-in for `rift_ml.lake.soloq.build`: writes the SoloQ Parquet lake
 //! (`matches`, `history`, `frames`, `events`) with schema and value parity.
 
+pub mod checksum;
 pub mod history;
 pub mod out;
 pub mod py;
+pub mod review;
 pub mod soloq;
 pub mod timeline;
 
@@ -21,7 +23,7 @@ use soloq::{Catalogs, Parsed, index, load_ranks, parse_one};
 pub const BATCH: usize = 128;
 
 /// Row counts in `SCHEMAS` order: matches, frames, events, history.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Counts {
     pub matches: usize,
     pub frames: usize,

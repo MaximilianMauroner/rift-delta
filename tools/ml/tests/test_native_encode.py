@@ -22,6 +22,7 @@ ROOT = (
 ARTIFACTS = ROOT / ".agents/artifacts"
 SMOKE = Path(os.getenv("RIFT_SMOKE_DIR", ARTIFACTS / "ml-lake-smoke"))
 V2 = ARTIFACTS / "models-v2/work/soloq"
+V2_CATALOG = ARTIFACTS / "models-v2/c1_entities/embeddings.npz"
 CATALOG = ARTIFACTS / "models-full/c1_entities/embeddings.npz"
 LEGACY_PRIOR = ARTIFACTS / "models-v2/c2_world/metadata.json"
 BINARY = native.binary("ml-encode")
@@ -83,8 +84,15 @@ def v2_slice(tmp_path_factory):
 
 
 @pytest.mark.parametrize("lake", ["smoke", "v2"])
-def test_backends_match_legacy(lake, data, v2_slice, tmp_path):
-    lake = SMOKE if lake == "smoke" else v2_slice
+def test_backends_match_legacy(lake, data, request, tmp_path):
+    # A missing optional v2 corpus must not skip the independent smoke control.
+    # The smoke catalog can cover only recent patches. The retained v2 slice
+    # starts on earlier patches and must use its own embeddings when present.
+    if lake == "v2" and V2_CATALOG.is_file():
+        with np.load(V2_CATALOG) as archive:
+            data = dict(archive)
+    lake = SMOKE if lake == "smoke" else request.getfixturevalue("v2_slice")
+    assert not F.unknown_patches(lake, data)
     legacy = F._read_games_legacy(lake, data)
     assert legacy and len({g.match["match_id"] for g in legacy}) == len(legacy)
     assert_same(legacy, games_io.read_games_columnar(lake, data), f"columnar {lake.name}")
@@ -98,6 +106,15 @@ def test_backends_match_legacy(lake, data, v2_slice, tmp_path):
     for mmap in (True, False):
         loaded = F.load_games(out, mmap=mmap)
         assert_same(legacy, loaded, f"load_games mmap={mmap}")
+    readonly = games_io.load_games(out, read_only=True)
+    assert_same(legacy, readonly, "read-only encoded input")
+    assert readonly[0].x.mode == "r" and not readonly[0].x.flags.writeable
+    with pytest.raises(ValueError):
+        readonly[0].x[:] = 7
+    with pytest.raises(ValueError, match="read_only"):
+        games_io.load_games(out, writable=True, read_only=True)
+    with pytest.raises(ValueError, match="read_only"):
+        games_io.load_games(out, mmap=False, read_only=True)
     # Copy-on-write: in-place edits (assign_roles) never reach the file.
     loaded = F.load_games(out)
     before = np.fromfile(out / "games_x.f32", np.float32)[: loaded[0].x.size].copy()
@@ -106,6 +123,9 @@ def test_backends_match_legacy(lake, data, v2_slice, tmp_path):
 
 
 def test_read_games_dispatch(data, monkeypatch):
+    # This exercises automatic selection even when the calling benchmark
+    # forces its native backend for the timed run.
+    monkeypatch.delenv("RIFT_ML_READ_GAMES", raising=False)
     calls = []
     real = games_io.read_games_native
     monkeypatch.setattr(games_io, "read_games_native", lambda *a, **k: calls.append(1) or real(*a, **k))
@@ -114,6 +134,9 @@ def test_read_games_dispatch(data, monkeypatch):
     monkeypatch.setenv("RIFT_ML_NATIVE", "0")
     assert_same(native_games, F.read_games(SMOKE, data), "dispatch without native")
     assert calls == [1]
+    monkeypatch.setenv("RIFT_ML_READ_GAMES", "native")
+    with pytest.raises(FileNotFoundError, match="rift-ml-encode"):
+        F.read_games(SMOKE, data)
 
 
 @pytest.mark.parametrize("kind", ["legacy", "daily"])

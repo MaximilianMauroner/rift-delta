@@ -10,10 +10,12 @@
 pub mod app;
 pub mod catalog;
 pub mod choices;
+pub mod control;
 pub mod draft;
 pub mod encode;
 pub mod entities;
 pub mod error;
+pub mod generation;
 pub mod http;
 pub mod lake;
 pub mod lgb;

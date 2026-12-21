@@ -570,10 +570,10 @@ pub fn tree_features(x: &[f32], heads: Option<&[f32]>) -> Vec<f32> {
         TREE_WIDTH_BASE
     };
     let mut out = Vec::with_capacity(n * row_width);
-    let width = F - TOTAL_GOLD;
+    const DIFF_WIDTH: usize = F - TOTAL_GOLD;
     for (idx, row) in x.chunks_exact(stride).enumerate() {
         out.extend_from_slice(row);
-        let mut teams = [vec![0f32; width], vec![0f32; width]];
+        let mut teams = [[0f32; DIFF_WIDTH]; 2];
         for (side, team) in teams.iter_mut().enumerate() {
             for p in 0..5 {
                 let base = (5 * side + p) * F + TOTAL_GOLD;

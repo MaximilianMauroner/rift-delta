@@ -11,7 +11,7 @@ pub const DAY_MS: i64 = 86_400_000;
 pub const SESSION_MS: i64 = 7_200_000;
 
 /// One `form_*` row (the `FORM` columns) for one player of one lobby.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FormRow {
     pub games_30d: i64,
     pub wins_30d: i64,
@@ -41,6 +41,8 @@ pub struct FormMatch {
 #[derive(Default)]
 struct Form {
     window: VecDeque<(i64, Option<i64>, i64)>,
+    wins_30d: i64,
+    champ_30d: HashMap<Option<i64>, (i64, i64)>,
     champion_end: HashMap<Option<i64>, i64>,
     streak: i64,
     session_losses: i64,
@@ -50,14 +52,15 @@ struct Form {
     rated: i64,
 }
 
-type Results = Vec<(Option<String>, Option<i64>, i64, f64)>;
+type Results = Vec<(u32, Option<i64>, i64, f64)>;
 
 #[derive(Default)]
 pub struct FormStream {
     /// Min-heap on `(end, match_id, start, seq)`; `seq` stands in for comparing result lists.
     pending: BinaryHeap<Reverse<(i64, String, i64, usize)>>,
     results: HashMap<usize, Results>,
-    players: HashMap<Option<String>, Form>,
+    intern: HashMap<Option<String>, u32>,
+    players: Vec<Form>,
     start: i64,
     seq: usize,
 }
@@ -68,6 +71,17 @@ impl FormStream {
             start: -1,
             ..Self::default()
         }
+    }
+
+    #[inline]
+    fn intern_player(&mut self, pid: &Option<String>) -> u32 {
+        if let Some(&id) = self.intern.get(pid) {
+            return id;
+        }
+        let id = self.players.len() as u32;
+        self.intern.insert(pid.clone(), id);
+        self.players.push(Form::default());
+        id
     }
 
     pub fn observe(&mut self, m: &FormMatch) -> Result<Vec<FormRow>> {
@@ -95,26 +109,28 @@ impl FormStream {
                 }
             )));
         }
+        let mut pids = Vec::with_capacity(m.puuids.len());
         let mut rows = Vec::with_capacity(m.puuids.len());
         for (pid, c) in m.puuids.iter().zip(&m.champions) {
-            let a = self.players.entry(pid.clone()).or_default();
+            let id = self.intern_player(pid);
+            pids.push(id);
+            let a = &mut self.players[id as usize];
             while a.window.front().is_some_and(|w| w.0 < start - 30 * DAY_MS) {
-                a.window.pop_front();
-            }
-            let mut champ_games = 0i64;
-            let mut champ_wins = 0i64;
-            let mut wins = 0i64;
-            for &(_, k, won) in &a.window {
-                wins += won;
-                if k == *c {
-                    champ_games += 1;
-                    champ_wins += won;
+                let (_, k, won) = a.window.pop_front().expect("front");
+                a.wins_30d -= won;
+                if let Some(entry) = a.champ_30d.get_mut(&k) {
+                    entry.0 -= 1;
+                    entry.1 -= won;
+                    if entry.0 <= 0 {
+                        a.champ_30d.remove(&k);
+                    }
                 }
             }
+            let (champ_games, champ_wins) = a.champ_30d.get(c).copied().unwrap_or((0, 0));
             let in_session = a.end.is_some_and(|e| start - e < SESSION_MS);
             rows.push(FormRow {
                 games_30d: a.window.len() as i64,
-                wins_30d: wins,
+                wins_30d: a.wins_30d,
                 champ_games_30d: champ_games,
                 champ_wins_30d: champ_wins,
                 days_since_champ: a
@@ -130,25 +146,23 @@ impl FormStream {
                 last_end_ms: a.end,
             });
         }
-        let rating = |pid: &Option<String>| self.players.get(pid).map_or(0.0, |a| a.rating);
         let mut red = 0.0f64;
-        for pid in m.puuids.iter().skip(5) {
-            red += rating(pid);
+        for &id in pids.iter().skip(5) {
+            red += self.players[id as usize].rating;
         }
         let mut blue = 0.0f64;
-        for pid in m.puuids.iter().take(5) {
-            blue += rating(pid);
+        for &id in pids.iter().take(5) {
+            blue += self.players[id as usize].rating;
         }
         let expected = 1.0 / (1.0 + (red - blue).exp());
         let blue_win = m.blue_win.unwrap_or(false);
-        let results: Results = m
-            .puuids
-            .iter()
+        let results: Results = pids
+            .into_iter()
             .zip(&m.champions)
             .enumerate()
-            .map(|(i, (pid, c))| {
+            .map(|(i, (id, c))| {
                 (
-                    pid.clone(),
+                    id,
                     *c,
                     i64::from(blue_win == (i < 5)),
                     if i < 5 { expected } else { 1.0 - expected },
@@ -167,13 +181,17 @@ impl FormStream {
     }
 
     fn finish(&mut self, end: i64, start: i64, results: Results) {
-        for (pid, c, won, expected) in results {
-            let a = self.players.entry(pid).or_default();
+        for (id, c, won, expected) in results {
+            let a = &mut self.players[id as usize];
             let surprise = won as f64 - expected;
             a.residual = 0.85 * a.residual + 0.15 * surprise;
             a.rating += 0.1 * surprise;
             a.rated += 1;
             a.window.push_back((end, c, won));
+            a.wins_30d += won;
+            let entry = a.champ_30d.entry(c).or_insert((0, 0));
+            entry.0 += 1;
+            entry.1 += won;
             a.champion_end.insert(c, end);
             a.streak = if won != 0 {
                 a.streak.max(0) + 1

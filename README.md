@@ -23,13 +23,14 @@ pnpm dev
 pnpm verify
 pnpm test
 pnpm build
-pnpm test:worker
 pnpm ranking:baseline
 ```
 
 `pnpm verify`, `pnpm test`, `pnpm build` and `pnpm test:worker` first run `tools/dev/prerequisites.mjs`. If a prerequisite is missing, it stops in seconds and prints one line for each missing prerequisite with the command that fixes it. `pnpm test:worker` checks formatting, lints and tests the Rust workspace. It needs the toolchain in `worker/rust-toolchain.toml`.
 
 Use `pnpm verify --fresh` to bypass the verification cache. Run heavy checks one at a time on a shared coding VM.
+
+**Use private Google Colab for all model training and heavy ML work.** This includes smoke fits, resumes, training input preparation, ML builds, benchmarks and parity replays. The full `pnpm test:worker` includes the ML crates, so run it there too. If Colab is unavailable, stop and report the blocker. See the [Colab setup and verification guide](docs/soloq/pipeline-fit.md) for retained inputs and offline checks.
 
 After approval for provider collection, use:
 
@@ -49,6 +50,8 @@ Open a team or player for style comparisons. Player profiles also contain scouti
 Set fresh local `PROTOTYPE_ACCESS_PASSWORD` and `PROTOTYPE_SESSION_SECRET` values in the server environment. Start the app with `pnpm dev` and open `/champions`. Choose Scaling for game-state estimates or `/methodology` for model evaluation. After login, the app returns to the requested page.
 
 See the [setup guide](scripts/dps/README.md) for private archives and reverse proxy settings. Run `pnpm test:dps` to check the ranked analytics and access controls.
+
+For retained match reviews, the [Coach refresh guide](docs/soloq/pipeline-refresh.md) covers the optional local collector, incremental updates, rollback and a startup index for fixed releases. It includes offline timings through the displayed review. The [training guide](docs/soloq/pipeline-fit.md) measures fresh Pro and Coach fits separately, from retained inputs to an authenticated result in Chromium.
 
 ## Look up a champion pool (local only)
 

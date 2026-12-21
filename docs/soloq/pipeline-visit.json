@@ -1,0 +1,420 @@
+{
+  "clientSha256": "e5bab618f0edda39c9f1b68646644bc5925f7e1469b6a9339c384e2e8275ae70",
+  "cpus": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11
+  ],
+  "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+  "index": {
+    "bytes": 91975465,
+    "matches": 214247,
+    "oof": 178540,
+    "oofSha256": "258fbd804c6621be0ae985fcf9db3daeea156b5d3f6c80b79534d94f6b5b52c7",
+    "prepareSec": 95.795928,
+    "receipt": "560a37a35f6470a9fceaaa151298dd154d3a2f312f97535f5bbf7dfa982484da"
+  },
+  "manifests": {
+    "c1_entities": "a6572054b3463313a65727f60892d965734a74bc973e28e5f6bec411fd547f7f",
+    "c2_world": "2df19b3527e623e777424ebee58a77be5e9dba26085c52c207856b0a1b3857c8",
+    "c3_choices": "91b218fe005938b0908614d18967694285e981a85107b1604533263f9ab84b6c",
+    "c4_draft": "9d2370df85e5bddcd2dfd88f3574df789742d5cdf42ec897bb54706c4092e881",
+    "c5_ratings": "13c65a894c30ce3e9e310d2c0473fb98ab73b0ccb6f1babd27fd14859d092fc1",
+    "p1_state_space": "c0cdd9a9ea5ddeb22829bf79beb4942be1a7a43bd6fe057d729a7ce94d4c56cf",
+    "p2_rapm": "ba704e191936fd89a8f285cf219abb8df3cc3a62616de976e7c4ff3f46375290",
+    "p3_pro_draft": "9ab41f6bb6b644e9217c1d6cb850b216a655d3858c81c1f37624e4df4f5c80e7",
+    "p4_style": "aa11f81077695721d2b4ee85cf04c7519406038172b5717e626495f55e2b4803"
+  },
+  "p1ModelSha256": "fad755ebb76a81b236b1fa6893b98fd45bd23c31760dde6001fd9ce9cd9e4474",
+  "publicGames": 5387,
+  "rankingSummarySha256": "2254334b3726493f2ff327e28ce63e80cb509a942d390072b3dfb785de5c59ff",
+  "runs": [
+    {
+      "mode": "flat",
+      "stages": [
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 6881.723044,
+          "retryMs": 0,
+          "throughRequestMs": 815.1758739999998,
+          "turns": 10,
+          "verifyAndRenderMs": 86.69145000000026,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        },
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 0,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 5084.624167,
+          "retryMs": 0,
+          "throughRequestMs": 517.0202540000009,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 64.7397089999995,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        }
+      ],
+      "totalMs": 13449.974498,
+      "workers": 1
+    },
+    {
+      "mode": "indexed",
+      "stages": [
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 1873.67045,
+          "retryMs": 0,
+          "throughRequestMs": 814.1388199999999,
+          "turns": 10,
+          "verifyAndRenderMs": 81.3092200000001,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        },
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 0,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 422.9137819999996,
+          "retryMs": 0,
+          "throughRequestMs": 526.6420600000001,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 66.87369000000035,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        }
+      ],
+      "totalMs": 3785.548022,
+      "workers": 1
+    },
+    {
+      "mode": "indexed",
+      "stages": [
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 0,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 2274.417886,
+          "retryMs": 0,
+          "throughRequestMs": 583.7104509999999,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 75.12422900000001,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        },
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 12.65675999999985,
+          "retryMs": 0,
+          "throughRequestMs": 747.3977009999999,
+          "turns": 10,
+          "verifyAndRenderMs": 73.13684300000023,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        }
+      ],
+      "totalMs": 3766.44387,
+      "workers": 1
+    },
+    {
+      "mode": "flat",
+      "stages": [
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 1,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 5259.8011320000005,
+          "retryMs": 6603.550797,
+          "throughRequestMs": 499.206596,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 86.94446599999901,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        },
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 11.409662000000026,
+          "retryMs": 0,
+          "throughRequestMs": 812.8578479999996,
+          "turns": 10,
+          "verifyAndRenderMs": 75.20984300000055,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        }
+      ],
+      "totalMs": 13348.980344,
+      "workers": 1
+    },
+    {
+      "mode": "flat",
+      "stages": [
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 1,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 5143.922753000001,
+          "retryMs": 6595.543734,
+          "throughRequestMs": 493.1478819999993,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 97.82305400000041,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        },
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 11.114572000000408,
+          "retryMs": 0,
+          "throughRequestMs": 780.2887759999994,
+          "turns": 10,
+          "verifyAndRenderMs": 74.62190199999895,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        }
+      ],
+      "totalMs": 13196.462672999998,
+      "workers": 1
+    },
+    {
+      "mode": "indexed",
+      "stages": [
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 0,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 2284.3520049999997,
+          "retryMs": 0,
+          "throughRequestMs": 593.622944,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 67.52005300000019,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        },
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 12.957623999999669,
+          "retryMs": 0,
+          "throughRequestMs": 794.6491120000001,
+          "turns": 10,
+          "verifyAndRenderMs": 75.53124800000023,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        }
+      ],
+      "totalMs": 3828.6329859999996,
+      "workers": 1
+    },
+    {
+      "mode": "indexed",
+      "stages": [
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 1866.7050100000001,
+          "retryMs": 0,
+          "throughRequestMs": 797.1617100000001,
+          "turns": 10,
+          "verifyAndRenderMs": 88.02271199999996,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        },
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 0,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 427.3501809999998,
+          "retryMs": 0,
+          "throughRequestMs": 532.0816299999997,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 57.76009500000055,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        }
+      ],
+      "totalMs": 3769.081338,
+      "workers": 1
+    },
+    {
+      "mode": "flat",
+      "stages": [
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 6910.33879,
+          "retryMs": 0,
+          "throughRequestMs": 821.1695670000001,
+          "turns": 10,
+          "verifyAndRenderMs": 76.99098199999935,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        },
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 0,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 5140.140286,
+          "retryMs": 0,
+          "throughRequestMs": 516.5734140000004,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 59.73188400000072,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        }
+      ],
+      "totalMs": 13524.944923000001,
+      "workers": 1
+    },
+    {
+      "mode": "flat",
+      "stages": [
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 6875.672119999999,
+          "retryMs": 0,
+          "throughRequestMs": 799.051764,
+          "turns": 10,
+          "verifyAndRenderMs": 78.44927100000132,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        },
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 0,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 5156.876074,
+          "retryMs": 0,
+          "throughRequestMs": 514.9804169999989,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 60.94011800000044,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        }
+      ],
+      "totalMs": 13485.969764,
+      "workers": 1
+    },
+    {
+      "mode": "indexed",
+      "stages": [
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 1879.2140160000004,
+          "retryMs": 0,
+          "throughRequestMs": 819.3378449999998,
+          "turns": 10,
+          "verifyAndRenderMs": 90.74598700000024,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        },
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 0,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 441.7181760000003,
+          "retryMs": 0,
+          "throughRequestMs": 545.9412429999993,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 62.10931999999957,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        }
+      ],
+      "totalMs": 3839.0665869999993,
+      "workers": 1
+    },
+    {
+      "mode": "indexed",
+      "stages": [
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 0,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 2320.0880779999998,
+          "retryMs": 0,
+          "throughRequestMs": 577.023003,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 91.80254200000036,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        },
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 12.016865000000507,
+          "retryMs": 0,
+          "throughRequestMs": 777.9027529999994,
+          "turns": 10,
+          "verifyAndRenderMs": 76.2906640000001,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        }
+      ],
+      "totalMs": 3855.1239050000004,
+      "workers": 1
+    },
+    {
+      "mode": "flat",
+      "stages": [
+        {
+          "curve": "ba9c2e2ce4ff5387385e871204b90483a2d08c1f7cc21f6e2fc73b0342dc5902",
+          "deadlineMisses": 1,
+          "points": 31,
+          "product": "coach",
+          "responseMs": 5594.01484,
+          "retryMs": 6585.573832,
+          "throughRequestMs": 490.5402889999996,
+          "typed": "d40fefaf15af98015b77858768561800567546d3136bc4fc19eb255e1286a807",
+          "verifyAndRenderMs": 107.53954599999997,
+          "wire": "fab9d9c56567370ca062f5d5c1594994d2fd6e704b3b31f2cb823f2daf3bacf2"
+        },
+        {
+          "deadlineMisses": 0,
+          "draftSha256": "645564b4dea237b646fbf476a5beec63df0a19400e2254279640d4c4bbfcb9e1",
+          "product": "pro",
+          "render": "d12fb428b9b797400ad7a7aa45a18fe2fe8c9ad370b35ef35708cc86eca1a353",
+          "responseMs": 11.801045999998678,
+          "retryMs": 0,
+          "throughRequestMs": 793.8820850000011,
+          "turns": 10,
+          "verifyAndRenderMs": 76.33952400000089,
+          "wire": "5e734fa9c59bcdd51317be3bd2e6e4a4636cb21c324a5c1eac04a9656f83be3d"
+        }
+      ],
+      "totalMs": 13659.691162,
+      "workers": 1
+    }
+  ],
+  "servingSha256": "5b8cd444cba8223560a65e70bdf07ec777ae546efbea2d356ba658938305aca8",
+  "snapshot": {
+    "displayedScopeGames": 3039,
+    "files": 10,
+    "sha256": "7988c4c07e28612c15be2395123bd199b551fdc2b2f200be223995750c9c0a9f"
+  }
+}

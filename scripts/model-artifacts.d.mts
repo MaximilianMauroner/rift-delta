@@ -54,6 +54,8 @@ export interface ModelGeneration {
   modelsDir: string | null
   kitCatalogDir: string | null
   lakeDir: string | null
+  reviewRoot?: string
+  reviewIndex?: string
   defaultPatch: string
   supportedPatches: string[]
   reviewEnabled: boolean

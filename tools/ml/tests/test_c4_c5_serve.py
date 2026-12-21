@@ -366,6 +366,18 @@ def test_performance(ratings, tmp_path):
     )
 
 
+def test_rating_replay_sample_matches_individual_lookups():
+    from rift_ml.ratings.review import load_match
+    from rift_ml.specialists import _load_replay_sample
+
+    matches = pq.read_table(LAKE / "matches.parquet", columns=["match_id", "has_timeline"])
+    ids = matches.filter(matches["has_timeline"])["match_id"].to_pylist()
+    wanted = [ids[-1], ids[0]]
+    sample = _load_replay_sample(LAKE, [*wanted, ids[0], "absent"])
+    assert sample == {mid: load_match(LAKE, mid) for mid in wanted}
+    assert _load_replay_sample(LAKE, []) == {}
+
+
 def test_impact():
     events = [
         {

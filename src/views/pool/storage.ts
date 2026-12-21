@@ -31,6 +31,19 @@ const draftSchema = z.object({
 })
 export type PoolDraft = z.infer<typeof draftSchema>
 
+let cachedDraftRaw: string | null | undefined
+let cachedDraftValue: PoolDraft | undefined
+let cachedHistoryRaw: string | null | undefined
+let cachedHistoryValue: PersonalHistory | undefined
+
+function readRaw(key: string) {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
 function read(key: string) {
   try {
     return JSON.parse(localStorage.getItem(key) ?? 'null') as unknown
@@ -40,11 +53,27 @@ function read(key: string) {
 }
 
 export function readDraft() {
-  return draftSchema.safeParse(read('pool.draft')).data
+  const raw = readRaw('pool.draft')
+  if (raw === cachedDraftRaw) return cachedDraftValue
+  cachedDraftRaw = raw
+  try {
+    cachedDraftValue = draftSchema.safeParse(JSON.parse(raw ?? 'null') as unknown).data
+  } catch {
+    cachedDraftValue = undefined
+  }
+  return cachedDraftValue
 }
 
 export function readHistory(): PersonalHistory | undefined {
-  return historySchema.safeParse(read('pool.history')).data
+  const raw = readRaw('pool.history')
+  if (raw === cachedHistoryRaw) return cachedHistoryValue
+  cachedHistoryRaw = raw
+  try {
+    cachedHistoryValue = historySchema.safeParse(JSON.parse(raw ?? 'null') as unknown).data
+  } catch {
+    cachedHistoryValue = undefined
+  }
+  return cachedHistoryValue
 }
 
 export function remember(key: 'pool.draft' | 'pool.history', data: PoolDraft | PersonalHistory | null) {
