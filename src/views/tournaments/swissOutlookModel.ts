@@ -1,6 +1,6 @@
 import { forecastTournamentSeries, type WorldsForecastInput } from '../../domains/tournaments/forecast'
 import { resolveScenario, runSwissStats, type SwissBaseline, type SwissStatsInput, type Worlds2026SwissInput } from '../../domains/tournaments/simulation'
-import type { ConditionalFixture } from './competitionEvidence'
+import type { ConditionalFixture } from './competitionEvidenceModel'
 
 export type OutlookRequest = { swiss: Worlds2026SwissInput; forecast: WorldsForecastInput }
 export const CONDITIONAL_TRIALS = 1500

@@ -5,7 +5,7 @@ import { Select } from '../../components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { ForecastArtifacts } from '../../browser/tournaments/resources'
 import type { TournamentEvent, TournamentFeed } from '../../domains/tournaments/read'
-import { forecastAccuracy, matchImportance, scheduleDifficulty, type ConditionalFixture } from './competitionEvidence'
+import { forecastAccuracy, matchImportance, scheduleDifficulty, type ConditionalFixture } from './competitionEvidenceModel'
 
 function percent(value: number | null) { return value === null ? '—' : (100 * value).toFixed(1) + '%' }
 
