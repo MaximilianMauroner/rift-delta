@@ -2,7 +2,7 @@
 
 An independent League of Legends app with team and league rankings, match history, observed player statistics, tournament forecasts, and ranked champion and game-state analysis. See the [product purpose](docs/product.md) and [product specification](docs/product-specification.md) for plans beyond the features available today.
 
-[Live site](https://lol.lab4code.com/) · [Source](https://github.com/MaximilianMauroner/rift-delta)
+[Live site](https://rift-delta.lab4code.com/) · [Source](https://github.com/MaximilianMauroner/rift-delta)
 
 Rankings are independent of Riot. Tie each ranking claim to the source manifest, model config hash, schema version and coverage window. A fixed reference snapshot is historical evidence. Fixtures and no-data responses contain no current official results.
 

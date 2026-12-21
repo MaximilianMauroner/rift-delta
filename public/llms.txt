@@ -6,9 +6,9 @@ The ranking data is generated from public artifacts that identify the model vers
 
 The public score is a power index for context-neutral team strength, not an official Riot ranking. Seeded sample data, when present, must not be treated as official LoL Esports data.
 
-Canonical site: [https://lol.lab4code.com/](https://lol.lab4code.com/)
+Canonical site: [https://rift-delta.lab4code.com/](https://rift-delta.lab4code.com/)
 
 Primary crawl targets:
-- [Homepage](https://lol.lab4code.com/)
-- [Robots policy](https://lol.lab4code.com/robots.txt)
-- [Sitemap](https://lol.lab4code.com/sitemap.xml)
+- [Homepage](https://rift-delta.lab4code.com/)
+- [Robots policy](https://rift-delta.lab4code.com/robots.txt)
+- [Sitemap](https://rift-delta.lab4code.com/sitemap.xml)

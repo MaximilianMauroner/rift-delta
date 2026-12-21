@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { preferredPublicSnapshotKey } from '../src/domains/rankings/read.ts'
 import { RIOT_PROJECT_NOTICE } from '../src/data/legal.ts'
 
-export const PUBLIC_SITE_ORIGIN = 'https://lol.lab4code.com'
+export const PUBLIC_SITE_ORIGIN = 'https://rift-delta.lab4code.com'
 export const HOMEPAGE_PRERENDER_MARKER = '<!--homepage-prerender-->'
 export const HOMEPAGE_PRERENDER_START_MARKER = '<!--homepage-prerender:start-->'
 export const HOMEPAGE_PRERENDER_END_MARKER = '<!--homepage-prerender:end-->'

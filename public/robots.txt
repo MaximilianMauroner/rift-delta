@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://lol.lab4code.com/sitemap.xml
+Sitemap: https://rift-delta.lab4code.com/sitemap.xml

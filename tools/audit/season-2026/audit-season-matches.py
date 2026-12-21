@@ -244,7 +244,7 @@ def collect_oracle_excerpts(evidence, matches, paths):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", default=".agents/artifacts/season-2026-audit")
-    parser.add_argument("--base-url", default="https://lol.lab4code.com")
+    parser.add_argument("--base-url", default="https://rift-delta.lab4code.com")
     parser.add_argument("--season", default="2026")
     parser.add_argument("--end", default="2026-10-17")
     parser.add_argument("--public-only", action="store_true")

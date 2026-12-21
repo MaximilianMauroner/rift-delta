@@ -11,7 +11,7 @@ import { fetchWithRetry } from './provider-fetch-retry.mjs'
 
 /** Leaguepedia content is CC BY-SA 3.0; the hub links the source page and licence. */
 export const LEAGUEPEDIA_CARGO_EXPORT_URL = 'https://lol.fandom.com/wiki/Special:CargoExport'
-const USER_AGENT = 'lol-esports-power-index-tournaments/1.0 (https://lol.lab4code.com)'
+const USER_AGENT = 'lol-esports-power-index-tournaments/1.0 (https://rift-delta.lab4code.com)'
 const PAGE_SIZE = 500
 const MAX_PAGES = 4
 const DAYS_BACK = 14
