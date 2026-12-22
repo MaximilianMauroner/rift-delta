@@ -1,5 +1,7 @@
-import { useState } from 'react'
-import { Check, Plus } from 'lucide-react'
+import { useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { Ban, Check, GripVertical, Plus } from 'lucide-react'
+import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { Select } from '../../components/ui/select'
@@ -7,12 +9,15 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '../../components/u
 import { parseRiotId } from '../../domains/champions/personal'
 import { ROLES, type Role } from '../../domains/champions/types'
 import { championName, champions, flexFor, roleNames } from '../../domains/coach/catalog'
+import { chooseRole, findChampion, swapChampions, swapRoles, swapTurns, switchSide, teamRoles, type Spot } from '../../domains/coach/draftMoves'
 import { pickTurn } from '../../domains/coach/draftPreview'
 import { sides, type DraftBoardState, type DraftPick, type Side } from '../../domains/coach/types'
+import type { Role as Lane } from '../../domains/rankings/types'
+import { RoleIcon } from '../rankings/RoleLeaders'
 import { ChampionIcon } from './DraftIcons'
-import { percent } from './useCoach'
+import { accepts, spotKey, useBoardDrag, type DragItem } from './useBoardDrag'
 
-type Edit = { kind: 'pool' } | { kind: 'ban', index: number } | { kind: 'pick', side: Side, index: number }
+type Edit = { kind: 'pool' } | Spot
 type Props = {
   board: DraftBoardState
   update: (patch: Partial<DraftBoardState>) => void
@@ -25,101 +30,172 @@ const slots = [1, 2, 3, 4, 5]
 function roles() {
   return ROLES.map(role => <option key={role} value={role}>{roleNames[role]}</option>)
 }
+const RoleGlyph = ({ role }: { role: Role }) => <RoleIcon role={roleNames[role] as Lane} />
 
 export function DraftBoard(props: Props) {
   const { board, update } = props
   const [edit, setEdit] = useState<Edit>()
+  const [moved, setMoved] = useState('')
+  const root = useRef<HTMLDivElement>(null)
   const { side, pickSlot, pickOrder } = board
-  function move(order: number) {
-    const next = pickOrder.slice()
-    next[next.indexOf(pickSlot)] = next[order]
-    next[order] = pickSlot
-    update({ pickOrder: next })
+  const lineup = { Blue: teamRoles(board, 'Blue'), Red: teamRoles(board, 'Red') }
+  const turnOf = (team: Side, index: number) => pickTurn(team, team === side ? pickOrder : slots, index + 1)
+  const spotName = (spot: Spot) => spot.kind === 'ban'
+    ? `${spot.index < 5 ? 'Blue' : 'Red'} ban ${spot.index % 5 + 1}` : `${spot.side} turn ${turnOf(spot.side, spot.index)}`
+  const championAt = (spot: Spot) => spot.kind === 'ban' ? board.bans[spot.index] : board[spot.side][spot.index].championId
+
+  function move(item: DragItem, to: Spot) {
+    if (item.kind === 'champion') {
+      const id = championAt(item.from), other = championAt(to)
+      update(swapChampions(board, item.from, to))
+      setMoved(`${id ? championName(id) : 'Empty slot'} moved to ${spotName(to)}${other ? `, ${championName(other)} to ${spotName(item.from)}` : ''}.`)
+    } else if (to.kind === 'pick') {
+      const { side: team, index } = item.from
+      const role = roleNames[lineup[team][index].role]
+      update((item.kind === 'role' ? swapRoles : swapTurns)(board, team, index, to.index))
+      setMoved(`${role} moved to ${spotName(to)}.`)
+    }
   }
+  const { drag, start, ghostRef, onClickCapture } = useBoardDrag(move)
+
+  /** Up and down do what a drag to the next slot does, and focus follows the item. */
+  function nudge(event: KeyboardEvent, item: Exclude<DragItem, { kind: 'champion' }>) {
+    const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+    if (!step) return
+    event.preventDefault()
+    const to = { ...item.from, index: item.from.index + step }
+    if (to.index < 0 || to.index > 4) return
+    move(item, to)
+    root.current?.querySelector<HTMLElement>(`[data-spot="${spotKey(to)}"] [data-handle="${item.kind}"]`)?.focus()
+  }
+  const dropState = (spot: Spot) => !drag ? undefined
+    : spotKey(drag.item.from) === spotKey(spot) ? 'source' : drag.over === spotKey(spot) ? 'over' : accepts(drag.item, spot) ? 'open' : 'closed'
+
   return <Sheet open={!!edit} onOpenChange={open => { if (!open) setEdit(undefined) }}>
-    <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-      <label>Your role<Select value={board.role} onChange={e => update({ role: e.target.value as Role })}>{roles()}</Select></label>
-      <label>Side<Select value={side} onChange={e => update({ side: e.target.value as Side })}>
-        {sides.map(team => <option key={team}>{team}</option>)}
-      </Select></label>
-      <label>Pick slot<Select value={pickSlot} onChange={e => update({ pickSlot: +e.target.value })}>
-        {slots.map(slot => <option key={slot}>{slot}</option>)}
-      </Select></label>
-      <label>Pick order<Select value={pickOrder.indexOf(pickSlot)} onChange={e => move(+e.target.value)}>
-        {pickOrder.map((slot, i) => <option key={slot} value={i}>Turn {pickTurn(side, pickOrder, slot)}</option>)}
-      </Select></label>
+    <div className="draft-board" ref={root} onClickCapture={onClickCapture} onDragStart={event => event.preventDefault()}>
+      <div className="draft-setup">
+        <label>Your role<Select value={board.role} onChange={e => update(chooseRole(board, side, pickSlot - 1, e.target.value as Role))}>{roles()}</Select></label>
+        <label>Your side<Select value={side} onChange={e => update(switchSide(board, e.target.value as Side))}>
+          {sides.map(team => <option key={team}>{team}</option>)}
+        </Select></label>
+        <label>Your pick<Select value={pickSlot} onChange={e => update(swapTurns(board, side, pickSlot - 1, +e.target.value - 1))}>
+          {slots.map(slot => <option key={slot} value={slot}>Turn {turnOf(side, slot - 1)}</option>)}
+        </Select></label>
+      </div>
+      <div className="draft-teams">
+        {sides.map(team => <section key={team} className="draft-team" data-own={side === team} aria-label={team + ' team'}>
+          <header className="draft-team-head">
+            <h2 className="group-title">{team}</h2>
+            {side === team && <Badge>Your team</Badge>}
+          </header>
+          <div className="draft-bans" role="group" aria-label={`${team} bans`}>
+            {slots.map(slot => {
+              const spot: Spot = { kind: 'ban', index: slot - 1 + (team === 'Blue' ? 0 : 5) }
+              const id = championAt(spot)
+              return <button type="button" className="draft-ban" key={slot} data-spot={spotKey(spot)} data-drop={dropState(spot)} data-filled={!!id}
+                title={id ? championName(id) : undefined} aria-label={`${team} ban ${slot}${id ? ' ' + championName(id) : ''}`}
+                onPointerDown={id ? event => start(event, { kind: 'champion', from: spot }) : undefined} onClick={() => setEdit(spot)}>
+                {id ? <ChampionIcon championId={id} patch={props.patch} size="lg" muted /> : <Ban aria-hidden="true" />}
+              </button>
+            })}
+          </div>
+          <ol className="draft-slots">
+            {board[team].map((row, index) => {
+              const spot = { kind: 'pick', side: team, index } as const
+              const mine = side === team && pickSlot === index + 1
+              const { role, set } = lineup[team][index]
+              const turn = turnOf(team, index)
+              const turnItem = { kind: 'turn', from: spot } as const
+              const roleItem = { kind: 'role', from: spot } as const
+              return <li className="draft-slot" key={index} data-own={mine} data-filled={!!row.championId} data-spot={spotKey(spot)} data-drop={dropState(spot)}>
+                <button type="button" className="draft-turn" data-handle="turn" onPointerDown={event => start(event, turnItem)} onKeyDown={event => nudge(event, turnItem)}
+                  title="Drag to trade pick turns" aria-label={`${team} turn ${turn}, ${roleNames[role]}. Arrow up or down trades pick turns.`}>
+                  <GripVertical aria-hidden="true" /><span>{turn}</span>
+                </button>
+                <button type="button" className="draft-role" data-handle="role" data-set={set} onPointerDown={event => start(event, roleItem)}
+                  onKeyDown={event => nudge(event, roleItem)} onClick={() => setEdit(spot)} title={`${roleNames[role]}${set ? '' : ' (likely)'}. Drag to trade roles`}
+                  aria-label={`${team} turn ${turn} role: ${roleNames[role]}${set ? '' : ', likely'}. Arrow up or down trades roles.`}>
+                  <RoleGlyph role={role} /><span className="draft-role-name">{roleNames[role]}</span>
+                </button>
+                <button type="button" className="draft-pick" onPointerDown={event => start(event, row.championId ? { kind: 'champion', from: spot } : turnItem)}
+                  onClick={() => setEdit(spot)}>
+                  <span className="sr-only">{team} turn {turn} </span>
+                  <ChampionIcon championId={row.championId} patch={props.patch} size="lg" />
+                  <span className="draft-pick-text">
+                    <strong>{row.championId ? championName(row.championId) : <>Choose<span className="draft-pick-long"> pick</span></>}</strong>
+                    <small>{mine && <span className="text-focus">You</span>}<span className="draft-pick-role">{roleNames[role]}</span>
+                      {row.championId && <span className="draft-pick-state">{row.hover ? 'Hover' : 'Locked'}</span>}</small>
+                    {team === side && row.riotId && <small>{row.riotId}</small>}
+                  </span>
+                </button>
+              </li>
+            })}
+          </ol>
+        </section>)}
+      </div>
+      <div className="draft-board-foot">
+        <p>Drag champions, roles or turn numbers to swap them. On touch, hold first. A dashed role is a guess that the model does not rely on until you set it.</p>
+        <Button variant="outline" onClick={() => setEdit({ kind: 'pool' })}><Plus />Edit pool ({board.pool.length})</Button>
+      </div>
+      <p className="sr-only" role="status">{moved}</p>
     </div>
-    <div className="grid grid-cols-2 gap-3">
-      {sides.map(team => <section key={team} aria-label={team + ' team'}>
-        <h2 className="group-title mb-2">{team} {side === team && <span className="text-sm text-focus">· Your side</span>}</h2>
-        <p className="draft-bans-caption sm:hidden" aria-hidden="true">Bans</p>
-        <div className="draft-bans">
-          {slots.map(slot => {
-            const index = slot - 1 + (team === 'Blue' ? 0 : 5)
-            const id = board.bans[index]
-            return <Button key={index} size="xs" variant="outline" onClick={() => setEdit({ kind: 'ban', index })}
-              aria-label={`${team} ban ${slot}${id ? ' ' + championName(id) : ''}`}>
-              {id ? <span className="draft-ban-pill"><ChampionIcon championId={id} patch={props.patch} size="xs" muted /><s>{championName(id)}</s></span> : <><span className="max-sm:hidden">Ban </span>{slot}</>}
-            </Button>
-          })}
-        </div>
-        {board[team].map((row, index) => {
-          const mine = side === team && pickSlot === index + 1
-          const role = mine ? board.role : row.roleOverride
-          const order = team === side ? pickOrder : slots
-          return <button className="draft-slot" key={index} data-own={mine} onClick={() => setEdit({ kind: 'pick', side: team, index })}>
-            <span className="text-muted"><span className="sr-only">{team} slot {index + 1}, turn </span>{pickTurn(team, order, index + 1)}</span>
-            <ChampionIcon championId={row.championId} patch={props.patch} size="md" />
-            <span className="min-w-0">
-              <strong>{row.championId ? championName(row.championId) : 'Choose pick'}</strong>
-              {/* "You" goes on the role line, so the name line stays one line in a narrow column. */}
-              <small>{mine && <span className="text-focus">You · </span>}{row.championId && (row.hover ? 'Hover · ' : 'Locked · ')}
-                {role ? roleNames[role] : row.flex.map(f => roleNames[f.role] + ' ' + percent(f.probability)).join(' / ') || 'Auto role'}
-              </small>
-              {team === side && row.riotId && <small className="truncate">{row.riotId}</small>}
-            </span>
-          </button>
-        })}
-      </section>)}
-    </div>
-    <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-      <Button variant="outline" onClick={() => setEdit({ kind: 'pool' })}><Plus />Edit pool ({board.pool.length})</Button>
-      <span className="text-xs text-muted">Numbers show pick turns</span>
-    </div>
-    {edit && <BoardEditor {...props} edit={edit} close={() => setEdit(undefined)} />}
+    {drag && createPortal(<div className="draft-ghost" ref={ghostRef} aria-hidden="true">
+      <Ghost item={drag.item} championId={championAt(drag.item.from)} role={drag.item.kind === 'champion' ? undefined : lineup[drag.item.from.side][drag.item.from.index].role}
+        turn={drag.item.kind === 'turn' ? turnOf(drag.item.from.side, drag.item.from.index) : undefined} patch={props.patch} />
+    </div>, document.body)}
+    {edit && <BoardEditor {...props} edit={edit} spotName={spotName} close={() => setEdit(undefined)} />}
   </Sheet>
 }
 
-function BoardEditor({ edit, board, update, close, togglePool, account, patch }: Props & { edit: Edit, close: () => void }) {
+function Ghost({ item, championId, role, turn, patch }: { item: DragItem, championId: number | null, role?: Role, turn?: number, patch?: string }) {
+  if (item.kind === 'champion' || !role) return <><ChampionIcon championId={championId} patch={patch} size="lg" />{championId && championName(championId)}</>
+  return <><RoleGlyph role={role} />{turn ? `Turn ${turn} · ` : ''}{roleNames[role]}{turn && championId ? ` · ${championName(championId)}` : ''}</>
+}
+
+function BoardEditor({ edit, board, update, close, togglePool, account, patch, spotName }: Props & { edit: Edit, close: () => void, spotName: (spot: Spot) => string }) {
   const [search, setSearch] = useState('')
   const pick = edit.kind === 'pick' ? board[edit.side][edit.index] : undefined
   const [hover, setHover] = useState(pick?.hover ?? false)
-  const [role, setRole] = useState(pick?.roleOverride)
+  const mine = edit.kind === 'pick' && edit.side === board.side && edit.index + 1 === board.pickSlot
+  const shownRole = mine ? board.role : pick?.roleOverride
+  const [role, setRole] = useState(shownRole)
   const [riotId, setRiotId] = useState(pick?.riotId ?? '')
-  const teammate = edit.kind === 'pick' && edit.side === board.side && edit.index + 1 !== board.pickSlot
+  const teammate = edit.kind === 'pick' && edit.side === board.side && !mine
   const parsed = teammate && riotId.trim() ? parseRiotId(riotId) : null
   const invalid = parsed && !parsed.ok ? parsed.error : null
   const current = edit.kind === 'ban' ? board.bans[edit.index] : pick?.championId
-  const taken = new Set([...board.bans, ...board.Blue.concat(board.Red).map(p => p.championId)])
+  /** Applies the form and the champion. A champion already on the board trades places with this slot. */
   function apply(id: number | null) {
-    if (edit.kind === 'ban') {
-      update({ bans: board.bans.with(edit.index, id) })
-    } else if (edit.kind === 'pick') {
-      const champ = champions.find(c => c.id === id)
-      const row: DraftPick = { championId: id, hover: !!id && hover, flex: champ ? flexFor(champ) : [],
-        roleOverride: role, riotId: teammate ? riotId.trim() || undefined : undefined }
-      update({ [edit.side]: board[edit.side].with(edit.index, row) })
+    if (edit.kind === 'pool') return
+    let next = board
+    const patches: Partial<DraftBoardState> = {}
+    const add = (part: Partial<DraftBoardState>) => { Object.assign(patches, part); next = { ...next, ...part } }
+    const setRow = (part: Partial<DraftPick>) => {
+      if (edit.kind === 'pick') add({ [edit.side]: next[edit.side].with(edit.index, { ...next[edit.side][edit.index], ...part }) })
     }
+    const from = id && id !== current ? findChampion(board, id) : undefined
+    if (from) add(swapChampions(next, from, edit))
+    else if (edit.kind === 'ban') add({ bans: board.bans.with(edit.index, id) })
+    else {
+      const champ = champions.find(c => c.id === id)
+      setRow({ championId: id, flex: champ ? flexFor(champ) : [] })
+    }
+    setRow({ hover: !!id && hover, riotId: teammate ? riotId.trim() || undefined : undefined })
+    if (edit.kind === 'pick' && role !== shownRole) add(chooseRole(next, edit.side, edit.index, role))
+    update(patches)
     close()
   }
   const inPool = (id: number) => board.pool.some(p => p.championId === id)
-  const options = champions.filter(c => c.name.toLowerCase().includes(search.trim().toLowerCase())
-    && (edit.kind === 'pool' || c.id === current || !taken.has(c.id)))
+  const options = champions.filter(c => c.name.toLowerCase().includes(search.trim().toLowerCase()))
+  const likely = edit.kind === 'pick' ? teamRoles(board, edit.side)[edit.index].role : undefined
+  const placeOf = (id: number) => {
+    const spot = edit.kind === 'pool' || id === current ? undefined : findChampion(board, id)
+    return spot && spotName(spot)
+  }
   if (edit.kind === 'pool') options.sort((a, b) => +inPool(b.id) - +inPool(a.id))
   return <SheetContent className="gap-3 px-4 pb-4 data-[side=right]:w-full">
     <SheetHeader className="px-0 pb-0">
-      <SheetTitle>{edit.kind === 'pool' ? 'Personal pool' : edit.kind === 'ban'
-        ? `${edit.index < 5 ? 'Blue' : 'Red'} ban ${edit.index % 5 + 1}` : `${edit.side} slot ${edit.index + 1}`}</SheetTitle>
+      <SheetTitle>{edit.kind === 'pool' ? 'Personal pool' : spotName(edit)}</SheetTitle>
     </SheetHeader>
     {edit.kind === 'pool' && <p className="text-muted">{account ?? 'This browser'} · {board.pool.length} selected. Changes save locally.</p>}
     {edit.kind === 'pick' && <>
@@ -127,11 +203,11 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch }:
         <Input placeholder="Name#tag" value={riotId} onChange={e => setRiotId(e.target.value)} />
         {invalid && <span role="alert">{invalid}</span>}
       </label>}
-      {(edit.side !== board.side || edit.index + 1 !== board.pickSlot) && <label className="coach-label">Role override
+      <label className="coach-label">{mine ? 'Your role' : 'Role'}
         <Select value={role ?? ''} onChange={e => setRole(e.target.value as Role || undefined)}>
-          <option value="">Auto role</option>{roles()}
+          {!mine && <option value="">{shownRole || !likely ? 'Likely role' : `Likely: ${roleNames[likely]}`}</option>}{roles()}
         </Select>
-      </label>}
+      </label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={hover} onChange={e => setHover(e.target.checked)} />
         Hover instead of lock</label>
       <Button disabled={!!invalid} onClick={() => apply(current ?? null)}>Save slot</Button>
@@ -148,7 +224,7 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch }:
           <span>{c.name}</span>
           {edit.kind === 'pool' && inPool(c.id) && <Check />}
         </span>
-        <span className="ml-auto text-xs">{c.roles.map(r => roleNames[r]).join(' / ')}</span>
+        <span className="ml-auto text-xs">{placeOf(c.id) ? `Swap with ${placeOf(c.id)}` : c.roles.map(r => roleNames[r]).join(' / ')}</span>
       </Button>)}
     </div>
   </SheetContent>
