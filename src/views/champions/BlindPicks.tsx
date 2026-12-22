@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react'
 import { Segmented } from '../../components/ui/segmented'
 import { queryParam, useQuerySync } from '../../browser/navigation'
 import { useResource } from '../../browser/useResource'
-import { loadChampionDetail } from '../../browser/champions/championData'
+import { blindPickKey, loadBlindPicks, loadChampionDetail } from '../../browser/champions/championData'
 import { Button } from '../../components/ui/button'
 import { blindPickEstimate, replyEstimate, championCatalogEntry, ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
@@ -14,8 +14,13 @@ import './blindPicks.css'
 
 type BlindPick = ReturnType<typeof blindOutlook> & { id: number; games: number }
 
+// Only used when the summary is missing. HTTP/2 carries these on one connection.
+const DETAIL_REQUESTS = 16
+
 async function loadBoard(index: PublishedChampionsIndex, role: Role, includeCross: boolean, signal: AbortSignal) {
   const candidates = index.tierRows.filter(row => row.role === role && row.supported && row.blindPick.status === 'estimated')
+  const incomplete = (row: typeof candidates[number]) => !row.blindPick.matchups || (includeCross && !row.blindPick.crossRole)
+  const summary = candidates.some(incomplete) ? await loadBlindPicks(index) : undefined
   const board: BlindPick[] = []
   let next = 0
   const load = async () => {
@@ -24,19 +29,22 @@ async function loadBoard(index: PublishedChampionsIndex, role: Role, includeCros
       const row = candidates[next++]
       let estimate = row.blindPick.matchups
       let cross = row.blindPick.crossRole
-      if (!estimate || (includeCross && !cross)) {
+      const published = incomplete(row) ? summary?.get(blindPickKey(role, row.championId)) : undefined
+      if (published && published.includedGames === row.blindPick.includedGames && published.opponents === row.blindPick.opponents) {
+        estimate ??= published.matchups
+        cross ??= published.crossRole
+      } else if (incomplete(row)) {
         const detail = await loadChampionDetail(index, row.championId, signal)
         const lane = detail.roles.find(entry => entry.role === role)
         estimate ??= lane && blindPickEstimate(row, lane.enemySupported)
         cross ??= lane && replyEstimate(lane.enemySupported.filter(cell => cell.otherRole !== role))
-        if (!estimate || detail.scope.patch !== index.meta.scope.patch || detail.scope.platform !== index.meta.scope.platform) {
-          throw new Error('Matchup data changed. Reload the page for a consistent ranking.')
-        }
+        if (detail.scope.patch !== index.meta.scope.patch || detail.scope.platform !== index.meta.scope.platform) estimate = undefined
       }
+      if (!estimate) throw new Error('Matchup data changed. Reload the page for a consistent ranking.')
       board.push({ id: row.championId, games: row.blindPick.includedGames, ...blindOutlook(estimate, cross) })
     }
   }
-  await Promise.all(Array.from({ length: Math.min(6, candidates.length) }, load))
+  await Promise.all(Array.from({ length: Math.min(DETAIL_REQUESTS, candidates.length) }, load))
   return board.sort((a, b) => b.tough - a.tough || b.games - a.games || a.id - b.id)
 }
 
@@ -44,15 +52,20 @@ type Props = { query: string; index: PublishedChampionsIndex; role: Role; onSele
 
 export function BlindPicks({ query, index, role, onSelectChampion }: Props) {
   const [includeCross, setIncludeCross] = useState(false)
-  const load = useCallback((signal: AbortSignal) => loadBoard(index, role, includeCross, signal), [index, role, includeCross])
-  const { state, retry } = useResource(load, 'Could not load matchup estimates.')
+  const { state, retry } = useResource(
+    useCallback((signal: AbortSignal) => loadBoard(index, role, false, signal), [index, role]), 'Could not load matchup estimates.')
+  const loadCross = useCallback((signal: AbortSignal) => loadBoard(index, role, true, signal), [index, role])
+  const { state: crossState, retry: retryCross } = useResource(includeCross ? loadCross : undefined, 'Could not load cross-role matchups.')
   const [reverse, setReverse] = useState(() => queryParam('order') === 'worst')
   useQuerySync('champions', { order: reverse ? 'worst' : '' })
   const champ = (id: number) => championCatalogEntry(index.champions, id)
   const patch = index.meta.scope.patch
   if (state.status === 'loading') return <p className="ch-body" role="status">Comparing {ROLE_LABELS[role]} matchups…</p>
-  if (state.status !== 'ready') return <div className="ch-body" role="alert">Could not load the full ranking. <Button variant="outline" onClick={retry}>Try again</Button>{includeCross && <Button variant="outline" onClick={() => setIncludeCross(false)}>Use published rows</Button>}</div>
-  const board = state.data
+  if (state.status !== 'ready') return <div className="ch-body" role="alert">Could not load the full ranking. <Button variant="outline" onClick={retry}>Try again</Button></div>
+  // The lane ranking stays on screen until the cross-role one replaces it.
+  const board = crossState.status === 'ready' ? crossState.data : state.data
+  const crossLoading = includeCross && crossState.status === 'loading'
+  const crossFailed = includeCross && !crossLoading && crossState.status !== 'ready'
   if (board.length < 2) return <p className="ch-body">Too few champions have enough matchup data to compare in this role.</p>
   const tiers = scoreTiers(board.map(row => ({ id: row.id, score: row.tough })))
   const expected = board.reduce((best, row) => row.typical > best.typical ? row : best)
@@ -77,7 +90,9 @@ export function BlindPicks({ query, index, role, onSelectChampion }: Props) {
       Expected results average both groups when available. Ask to pick later if your drop is large and the hardest opponent can still counter you.</p>
     <div className="blind-tools">
       <h2>{ROLE_LABELS[role]} blind picks <small>{board.length}</small></h2>
-      {!includeCross && board.some(row => !row.cross) && <Button variant="outline" onClick={() => setIncludeCross(true)}>Compare cross-role counters</Button>}
+      {crossFailed ? <span role="alert">Could not load cross-role matchups. <Button variant="outline" onClick={retryCross}>Try again</Button></span>
+        : (crossLoading || !includeCross && board.some(row => !row.cross)) && <Button variant="outline" disabled={crossLoading} onClick={() => setIncludeCross(true)}>
+          {crossLoading ? 'Comparing cross-role counters…' : 'Compare cross-role counters'}</Button>}
       <Segmented ariaLabel="Blind pick order" value={reverse ? 'worst' : 'best'} onChange={value => setReverse(value === 'worst')}
         options={[{ value: 'best', label: 'Best first' }, { value: 'worst', label: 'Worst first' }]} />
     </div>

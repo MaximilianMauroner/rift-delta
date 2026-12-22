@@ -1,6 +1,8 @@
 import {
+  parsePublishedBlindPicks,
   parsePublishedChampionDetail,
   parsePublishedChampionsIndex,
+  type PublishedBlindPickRow,
   type PublishedChampionDetail,
   type PublishedChampionsIndex,
 } from '../../domains/champions/published'
@@ -17,6 +19,30 @@ async function fetchJson(url: string, signal: AbortSignal) {
     throw Object.assign(new Error(`Request for ${url} failed with HTTP ${response.status}`), { status: response.status })
   }
   return response.json() as Promise<unknown>
+}
+
+const blindPicks = new Map<string, Promise<Map<string, PublishedBlindPickRow> | undefined>>()
+
+export const blindPickKey = (role: Role, championId: number) => role + championId
+
+/**
+ * Every role's blind-pick rates in one request. Role changes share it, so leaving a role does not cancel it.
+ * Resolves to undefined when the summary is unavailable; the caller then reads champion details.
+ */
+export function loadBlindPicks(index: PublishedChampionsIndex) {
+  const base = index.detailBaseUrl.replace(/\/$/, '')
+  const key = base + ' ' + index.meta.generatedAt
+  let loading = blindPicks.get(key)
+  if (!loading) {
+    loading = fetchJson(base + '/blind-picks.json', AbortSignal.timeout(10_000))
+      .then(raw => new Map(parsePublishedBlindPicks(raw, index).rows.map(row => [blindPickKey(row.role, row.championId), row])))
+      .catch(() => {
+        blindPicks.delete(key)
+        return undefined
+      })
+    blindPicks.set(key, loading)
+  }
+  return loading
 }
 
 export async function loadChampionsIndex(signal: AbortSignal, url = '/data/champions/index.json') {

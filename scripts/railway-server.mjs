@@ -1,4 +1,5 @@
 import { modeForPath } from '../src/shared/routes.ts'
+import { createBlindPicksService, isBlindPicksPath } from './champion-blind-picks.ts'
 import { handleDpsRequest, isPrivateDataPath, PRIVATE_DATA_CACHE_CONTROL } from './dps/http.ts'
 import { SESSION_COOKIE, verifySessionToken } from './dps/auth/session.ts'
 import { createReadStream } from 'node:fs'
@@ -84,6 +85,7 @@ const handlePoolLookup = createPoolLookupHandler({
   apiKey: process.env.RIOT_API_KEY || undefined,
   cacheDir: process.env.POOL_CACHE_DIR ? resolve(process.env.POOL_CACHE_DIR) : resolve(tmpdir(), 'rift-delta-pool-cache'),
 })
+const readBlindPicks = createBlindPicksService(readChampionData)
 let crawlerSnapshotCache
 let localCrawlerSnapshotCache
 let indexHtmlCache
@@ -147,6 +149,10 @@ const server = createServer(async (request, response) => {
       })) return
       if (setup) {
         sendJson(response, 404, { ok: false, error: 'Not found' })
+        return
+      }
+      if (isBlindPicksPath(url.pathname)) {
+        await serveBlindPicks(response, url.pathname, { cacheControl, headOnly: request.method === 'HEAD', requestHeaders: request.headers })
         return
       }
     }
@@ -581,6 +587,43 @@ async function serveLiveTournamentFeed(response, relativePath, options) {
     return
   }
   await sendText(response, JSON.stringify(body), { ...options, contentType: 'application/json; charset=utf-8' })
+}
+
+async function serveBlindPicks(response, pathname, options) {
+  let summary
+  try {
+    summary = await readBlindPicks(pathname)
+  } catch (error) {
+    console.warn(`Blind-pick summary failed for ${pathname}: ${error instanceof Error ? error.message : String(error)}`)
+    sendJson(response, 503, { ok: false, error: 'Blind-pick summary unavailable' })
+    return
+  }
+  if (!summary) {
+    sendJson(response, 404, { ok: false, error: 'Not found' })
+    return
+  }
+  const contentType = 'application/json; charset=utf-8'
+  if (isFreshRequest(options.requestHeaders, summary.etag)) {
+    sendNotModified(response, { cacheControl: options.cacheControl, contentType, etag: summary.etag, varyAcceptEncoding: true })
+    return
+  }
+  response.setHeader('ETag', summary.etag)
+  await sendText(response, summary.body, { ...options, contentType })
+}
+
+/** Reads champion data from where /data/ requests get it: the artifacts directory, then the native data service. */
+async function readChampionData(path) {
+  const local = resolveSafePath(artifactsDir, path)
+  if (local && await fileExists(local)) return readFile(local, 'utf8')
+  if (process.env.RANKING_NATIVE_DATA_PORT) {
+    const result = await fetch(`http://127.0.0.1:${process.env.RANKING_NATIVE_DATA_PORT}/data/${path}`, { signal: AbortSignal.timeout(10_000) })
+    if (result.ok) return result.text()
+    await result.body?.cancel()
+    if (result.status === 404) return undefined
+    throw new Error(`Champion data request failed with HTTP ${result.status}`)
+  }
+  const bundled = resolveSafePath(publicDataDir, path)
+  return bundled && await fileExists(bundled) ? readFile(bundled, 'utf8') : undefined
 }
 
 async function fileExists(path) {

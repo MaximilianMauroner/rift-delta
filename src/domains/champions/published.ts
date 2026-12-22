@@ -551,6 +551,54 @@ export function replyEstimate(cells: readonly Matchup[]) {
   return { typical, tough, hardestId: matchups[0].id, hardestRole: matchups[0].role }
 }
 
+/** Blind-pick rates of one champion-role, with the lane totals that tie them to their index row. */
+export interface PublishedBlindPickRow {
+  championId: number
+  role: Role
+  includedGames: number
+  opponents: number
+  matchups: PublishedBlindPickMatchups
+  crossRole?: PublishedBlindPickSummary['crossRole']
+}
+
+/** Every role's blind-pick rates in one file, so the ranking needs no champion detail files. */
+export interface PublishedBlindPicks {
+  version: typeof PUBLISHED_CHAMPIONS_VERSION
+  scope: Pick<Scope, 'platform' | 'patch'>
+  rows: PublishedBlindPickRow[]
+}
+
+type BlindPickSource = Pick<PublishedChampionDetailRaw, 'championId' | 'scope'> & {
+  roles: Pick<PublishedChampionRoleDetailRaw, 'role' | 'enemySupported'>[]
+}
+
+/** Leaves out details of another region or patch, and roles whose lane totals differ from the index. */
+export function buildBlindPicks(index: PublishedChampionsIndex, details: Iterable<BlindPickSource>): PublishedBlindPicks {
+  const { platform, patch } = index.meta.scope
+  const byChampion = new Map<number, BlindPickSource>()
+  for (const detail of details) {
+    if (detail.scope.platform === platform && detail.scope.patch === patch) byChampion.set(detail.championId, detail)
+  }
+  const rows = index.tierRows.flatMap((row): PublishedBlindPickRow[] => {
+    const lane = byChampion.get(row.championId)?.roles.find(entry => entry.role === row.role)
+    const matchups = lane && blindPickEstimate(row, lane.enemySupported)
+    if (!matchups) return []
+    const { championId, role, blindPick: { includedGames, opponents } } = row
+    return [{ championId, role, includedGames, opponents, matchups,
+      crossRole: replyEstimate(lane.enemySupported.filter(cell => cell.otherRole !== role)) }]
+  })
+  return { version: PUBLISHED_CHAMPIONS_VERSION, scope: { platform, patch }, rows }
+}
+
+export function parsePublishedBlindPicks(value: unknown, index: PublishedChampionsIndex): PublishedBlindPicks {
+  const { platform, patch } = index.meta.scope
+  if (!isObject(value) || value.version !== PUBLISHED_CHAMPIONS_VERSION || !Array.isArray(value.rows)
+    || !isObject(value.scope) || value.scope.platform !== platform || value.scope.patch !== patch) {
+    throw new Error('Published blind picks do not match the champions index')
+  }
+  return value as unknown as PublishedBlindPicks
+}
+
 export function isRole(value: unknown): value is Role {
   return (ROLES as readonly unknown[]).includes(value)
 }
