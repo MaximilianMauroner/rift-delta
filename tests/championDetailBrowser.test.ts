@@ -218,12 +218,22 @@ test('champion detail caches only valid shards and blind picks render from the i
     assert.equal(await page.getByLabel('Load up to').inputValue(), '20')
     const pro = page.getByRole('link', { name: 'Pro', exact: true })
     const poolUrl = page.url()
-    const [newTab] = await Promise.all([
-      page.context().waitForEvent('page'),
-      pro.click({ modifiers: ['ControlOrMeta'] }),
-    ])
-    await newTab.waitForURL(/\/pro\/rankings/)
-    await newTab.close()
+    // Ask Chromium for its tabs. On a slow machine it can omit the frameNavigated event of a
+    // new tab, and Playwright then never emits 'page' for a tab that opened and loaded.
+    const tabs = await browser.newBrowserCDPSession()
+    const openTabs = async () => (await tabs.send('Target.getTargets')).targetInfos.filter(target => target.type === 'page')
+    const before = new Set((await openTabs()).map(target => target.targetId))
+    await pro.click({ modifiers: ['ControlOrMeta'] })
+    const findNewTab = async () => (await openTabs()).find(target => !before.has(target.targetId)
+      && new URL(target.url || 'about:blank').pathname === '/pro/rankings' && target.title.startsWith('Team rankings'))
+    const deadline = Date.now() + 10_000
+    let newTab = await findNewTab()
+    while (!newTab && Date.now() < deadline) {
+      await page.waitForTimeout(50)
+      newTab = await findNewTab()
+    }
+    assert.ok(newTab, `Pro did not open in a new tab: ${JSON.stringify(await openTabs())}`)
+    await tabs.send('Target.closeTarget', { targetId: newTab.targetId })
     assert.equal(page.url(), poolUrl)
     const playersUrl = new URL(url).origin + '/pro/players?scope=all&role=Mid'
     await page.goto(playersUrl)
