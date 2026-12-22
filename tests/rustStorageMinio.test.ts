@@ -695,7 +695,7 @@ test('native public archive reader matches Node content and fresh transport proo
   const putContent = (content: unknown) => putBytes(Buffer.from(canonicalJsonFor({ artifactKind: 'public-semantic-artifact', schemaVersion: 1, content })))
   const readRust = (identity: Identity) => invokeStorage(root, config, { action: 'verify-public-artifact', ...identity })
   const compare = async (identity: Identity) => {
-    const references: Identity[] = [identity]
+    const references: Identity[] = []
     const content = await readVerifiedPublicArtifact(client, config, identity, 'isolated public archive', {
       onReference: (reference) => { references.push(reference) },
     })
@@ -705,7 +705,7 @@ test('native public archive reader matches Node content and fresh transport proo
       const compressed = Buffer.from(await object.Body!.transformToByteArray())
       verifiedObjects.push({ key: keyFor(reference), digest: reference.sha256, compressedBytes: compressed.length, compressedSha256: hash(compressed) })
     }
-    assert.deepEqual(await readRust(identity), JSON.parse(canonicalJsonFor({ content, verifiedObjects })))
+    assertSameVerification(await readRust(identity), { content, verifiedObjects })
   }
   const reject = async (identity: Identity) => {
     await assert.rejects(readVerifiedPublicArtifact(client, config, identity, 'isolated rejected archive'))
@@ -918,7 +918,7 @@ test('native supplied public directory expansion matches Node without publicatio
       const compressed = Buffer.from(await object.Body!.transformToByteArray())
       verifiedObjects.push({ key: keyFor(reference), digest: reference.sha256, compressedBytes: compressed.length, compressedSha256: hash(compressed) })
     }
-    assert.deepEqual(await readRust(manifestJson), JSON.parse(canonicalJsonFor({ manifest, verifiedObjects })))
+    assertSameVerification(await readRust(manifestJson), { manifest, verifiedObjects })
     return { manifest, verifiedObjects }
   }
   const inventory = async () => (await client.send(new ListObjectsV2Command({ Bucket: config.bucket }))).Contents
@@ -1140,8 +1140,8 @@ test('native supplied public generation structure preserves Node contracts with 
       verifiedObjects.push({ key, digest: reference.sha256, compressedBytes: compressed.length, compressedSha256: hash(compressed) })
     }
     const native = await readRust(authority, supplied)
-    assert.deepEqual(native, JSON.parse(canonicalJsonFor({ ...authority, manifest: node.manifest, verifiedObjects,
-      needsNodeDateValidation: true, schemaConverted: node.cutover === 'schema-v1-active-manifest-to-v2' })))
+    assertSameVerification(native, { ...authority, manifest: node.manifest, verifiedObjects,
+      needsNodeDateValidation: true, schemaConverted: node.cutover === 'schema-v1-active-manifest-to-v2' })
     assert.deepEqual(await inventory(), before, 'Success cannot write or repair objects')
     return native
   }
@@ -1350,8 +1350,9 @@ test('native supplied public generation structure preserves Node contracts with 
         const key = `${config.prefix}/objects/sha256/${rootMapping.sha256}`
         const prepared = prepareSemanticArtifact(rootValue)
         const body = gzipSync(prepared.canonicalBytes, { level: 1 })
-        await client.send(new PutObjectCommand({ Bucket: config.bucket, Key: key, Body: body,
+        const putRoot = (Body: Buffer) => client.send(new PutObjectCommand({ Bucket: config.bucket, Key: key, Body,
           ContentEncoding: 'gzip', Metadata: { sha256: prepared.digest, 'semantic-bytes': String(prepared.bytes), encoding: 'gzip' } }))
+        await putRoot(body)
         const result = await compareArtifacts(await putManifest({ ...small, generatedAt: 'October 11, 2026' }))
         assert.equal(result.verifiedObjects[0].compressedSha256, hash(body))
         const invalidDate = await putManifest({ ...small, generatedAt: 'not a date' })
@@ -1359,6 +1360,8 @@ test('native supplied public generation structure preserves Node contracts with 
         const structural = await readRust(invalidDate, context, true)
         assert.equal(structural.needsNodeDateValidation, true)
         assert.deepEqual(structural.rootArtifact, result.rootArtifact)
+        // Later subtests read this root through a receipt that records its original compressed size.
+        await putRoot(prepared.compressed)
       })
       await t.test('hydrated root truthiness and undefined non-root content match Node', async () => {
         const mappingFor = async (value: unknown) => {
@@ -1541,6 +1544,18 @@ test('native supplied public generation structure preserves Node contracts with 
     await rm(root, { recursive: true, force: true })
   }
 })
+
+type ObjectProof = { key: string; digest: string; compressedBytes: number; compressedSha256: string }
+type Verification = { verifiedObjects: ObjectProof[]; [field: string]: unknown }
+
+/** Both readers must return the same result and prove the same objects, root first. Node loads
+ *  archive children in parallel and reports each as it finishes, so their order can differ. */
+function assertSameVerification(native: Verification, node: Verification) {
+  const sorted = (proofs: ObjectProof[]) => proofs.map((proof) => canonicalJsonFor(proof)).sort()
+  assert.deepEqual({ ...native, verifiedObjects: [] }, JSON.parse(canonicalJsonFor({ ...node, verifiedObjects: [] })))
+  assert.deepEqual(native.verifiedObjects[0], node.verifiedObjects[0], 'Both readers prove the root object first')
+  assert.deepEqual(sorted(native.verifiedObjects), sorted(node.verifiedObjects))
+}
 
 async function invokeStorage(root: string, config: {
   endpoint: string; bucket: string; region: string; prefix: string; accessKeyId: string; secretAccessKey: string
