@@ -413,7 +413,8 @@ test('UTC windows pool distinct eligible matches across patches and publish scop
   }
   const games = await scanGames(input, end)
   const sets = scopes(games, end)
-  assert.deepEqual(sets.map(s => s.games.length), [3, 5, 4, 4])
+  assert.deepEqual(sets.map(s => [s.patch ?? s.kind, s.games.length]),
+    [['7d', 3], ['14d', 4], ['30d', 5], ['16.23', 4], ['16.24', 4]])
   const week = await buildSet(options, input, sets[0]!)
   assert.equal(week.heldOutReasons.december12, 1)
   assert.equal(week.eligibleGames, 2)
@@ -431,7 +432,7 @@ test('UTC windows pool distinct eligible matches across patches and publish scop
   assert.equal(index.detailBaseUrl, '/data/champions/NA1/7d/champions')
   const detail = parsePublishedChampionDetail(JSON.parse(await readFile(join(root, 'champions/266.json'), 'utf8')), 266)
   assert.deepEqual(detail.scope, index.meta.scope)
-  const thin = await buildSet(options, input, sets[3]!)
+  const thin = await buildSet(options, input, sets[4]!)
   assert.equal(thin.heldOutReasons.afterCutoff, 1)
   assert.equal(thin.heldOutGames, 3)
   assert.equal(thin.available, false)

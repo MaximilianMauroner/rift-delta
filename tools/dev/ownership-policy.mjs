@@ -49,6 +49,7 @@ const domainDefinitions = {
       'draftMoves.ts': { browserRuntime: true },
       'draftPreview.ts': { browserRuntime: true },
       'reviewPreview.ts': { browserRuntime: true },
+      'skillOrders.ts': { browserRuntime: true },
       'types.ts': { browserRuntime: true },
     },
   },

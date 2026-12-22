@@ -4,7 +4,7 @@ import test from 'node:test'
 import { bands, inBand } from '../src/browser/game-state/strata'
 import { loadStrength } from '../src/browser/game-state/strength'
 import type { PublishedTierRow } from '../src/domains/champions/published'
-import { buildRequest, emptyContext, evidenceLabel, localAlternative, readRecommendations, slots } from '../src/views/champions/builds'
+import { buildRequest, emptyContext, evidenceLabel, gameSlots, helpsAgainst, localAlternative, planBuild, pregameOnly, pregameSlots, readRecommendations, slots } from '../src/views/champions/builds'
 import { blindOutlook, gameTiers, researchRanking, sortTierRows, tierLists } from '../src/views/champions/ranking'
 
 test('Champion setup and Strength are available in production without preview switches', () => {
@@ -13,6 +13,30 @@ test('Champion setup and Strength are available in production without preview sw
     assert.doesNotMatch(source, /import\.meta\.env\.(DEV|VITE_\w+_PREVIEW)/)
     assert.ok(source.includes('<' + component + ' '))
   }
+})
+
+test('in-game changes never reach the choices that lock at the start', () => {
+  assert.deepEqual([...pregameSlots, ...gameSlots], slots)
+  const context = { laneOpponent: 54, enemyTeam: [103], allyTeam: [64], fedThreat: 'Fed AP mage' as const, aheadEnemy: 103 }
+  const draft = pregameOnly(context, { runes: 'Conqueror', boots: 'Plated Steelcaps', core1: 'Trinity Force' })
+  assert.deepEqual(draft, { context: { laneOpponent: 54, enemyTeam: [103], allyTeam: [64], fedThreat: '' }, pins: { runes: 'Conqueror' } })
+  assert.deepEqual(pregameOnly(emptyContext, {}), { context: emptyContext, pins: {} })
+})
+
+test('a build never holds one core item twice and marks what an alternative helps against', () => {
+  const rows = (...names: string[]) => names.map((name, i) => ({ name, games: 90 - i * 10, wins: 40 }))
+  const options = { runes: [], shards: [], spells: [], starters: [], builds: [],
+    boots: rows('Plated Steelcaps', 'Mercury\'s Treads'), core1: rows('Trinity Force', 'Black Cleaver'),
+    core2: rows('Trinity Force', 'Sterak\'s Gage', 'Black Cleaver'), core3: rows('Black Cleaver', 'Sterak\'s Gage', 'Death\'s Dance') }
+  const plan = (threat: string, pins = {}) => {
+    const build = planBuild({ published: { options, picks: [] } as never, remote: () => [], fallback: [], threat: () => threat, pins })
+    return ['boots', 'core1', 'core2', 'core3'].map(slot => build.find(row => row.slot === slot)?.chosen)
+  }
+  assert.deepEqual(plan(''), ['Plated Steelcaps', 'Trinity Force', 'Sterak\'s Gage', 'Black Cleaver'])
+  assert.deepEqual(plan('Fed tank'), ['Plated Steelcaps', 'Black Cleaver', 'Trinity Force', 'Sterak\'s Gage'])
+  assert.deepEqual(plan('', { core3: 'Trinity Force' }), ['Plated Steelcaps', 'Black Cleaver', 'Sterak\'s Gage', 'Trinity Force'])
+  const catalog = { items: { 1: { name: 'A', stats: '45 Magic Resist' }, 2: { name: 'B', stats: '50 Armor' }, 3: { name: 'C', stats: '18 Armor Penetration' } } } as never
+  assert.deepEqual(['A', 'B', 'C', 'Black Cleaver'].map(name => helpsAgainst(name, catalog)), ['vs magic', 'vs physical', undefined, 'vs tanks'])
 })
 
 test('setup covers all slots and preserves the estimate, analogs and confidence of each decision', () => {

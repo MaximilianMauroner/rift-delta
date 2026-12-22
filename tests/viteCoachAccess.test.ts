@@ -19,7 +19,7 @@ for (const mode of ['development', 'production']) {
       await writeFile(file, '{"fixture":true}')
     }
     const windows = join(root, '.agents/artifacts/models/champion-windows')
-    const windowFiles = ['inventory.json', 'EUW1/7d/index.json', 'EUW1/7d/champions/799.json', 'NA1/16.24/index.json']
+    const windowFiles = ['inventory.json', 'EUW1/7d/index.json', 'EUW1/7d/champions/799.json', 'EUW1/14d/index.json', 'NA1/16.24/index.json']
     for (const path of windowFiles) {
       await mkdir(dirname(join(windows, path)), { recursive: true })
       await writeFile(join(windows, path), JSON.stringify({ path }))
