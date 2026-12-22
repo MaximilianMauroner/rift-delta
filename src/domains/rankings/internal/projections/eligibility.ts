@@ -11,8 +11,11 @@ import {
 export const defaultEligibilityConfig = {
   // Eligibility consumes match-level history; 20 matches is roughly the old 30-game gate for Bo3-heavy leagues.
   minTotalGames: 20,
-  currentWindowDays: 90,
+  // A year always spans the off-season, so a league break cannot empty the window.
+  currentWindowDays: 365,
   minCurrentWindowGames: 6,
+  // Longest a team may sit out while its own league keeps playing.
+  maxLeagueAbsenceDays: 90,
   maxUncertainty: 105,
   minInternationalMatchesForUnanchoredLeague: 2,
 } as const
@@ -20,6 +23,8 @@ export const defaultEligibilityConfig = {
 export type EligibilityInput = {
   history: TeamHistoryPoint[]
   lastDate: string
+  /** Last day two teams of this league met, from leagueLastPlayedDates. Defaults to lastDate. */
+  leagueLastPlayed?: string
   uncertainty: number
   league?: string
   leagueTier: LeagueTierName
@@ -35,17 +40,23 @@ export function evaluateTeamEligibility(
   const totalGames = input.history.length
   const daysSinceLastMatch = lastPlayed ? daysBetween(lastPlayed, input.lastDate) : undefined
   const currentWindowGames = input.history.filter((point) => daysBetween(point.date, input.lastDate) <= config.currentWindowDays).length
+  // Activity is judged against the league's own schedule, not the calendar: nobody can play during its break.
+  const leagueLastPlayed = input.leagueLastPlayed ?? input.lastDate
+  // Both windows are closed, so a league that rarely plays rated matches cannot stretch its team's recent form.
+  const gamesInWindowEnding = (end: string) => input.history.filter((point) =>
+    point.date <= end && daysBetween(point.date, end) <= config.maxLeagueAbsenceDays).length
+  const leaguePaceGames = Math.max(gamesInWindowEnding(leagueLastPlayed), gamesInWindowEnding(input.lastDate))
   const reasons: EligibilityReason[] = []
   const hasCurrentRatedLeagueSignal = Boolean(
     input.league
     && isRatedTeamLeague(input.league)
-    && currentWindowGames >= config.minCurrentWindowGames
+    && leaguePaceGames >= config.minCurrentWindowGames
     && input.leagueInternationalMatches >= config.minInternationalMatchesForUnanchoredLeague,
   )
 
   if (totalGames < config.minTotalGames && !hasCurrentRatedLeagueSignal) reasons.push('low-total-volume')
   if (currentWindowGames < config.minCurrentWindowGames) reasons.push('low-current-volume')
-  if (daysSinceLastMatch === undefined || daysSinceLastMatch > config.currentWindowDays) reasons.push('stale')
+  if (!lastPlayed || daysBetween(lastPlayed, leagueLastPlayed) > config.maxLeagueAbsenceDays) reasons.push('stale')
   if (input.uncertainty > config.maxUncertainty) reasons.push('high-uncertainty')
   if (input.isDevelopmentalTeam) {
     reasons.push('unanchored-league')
@@ -66,6 +77,22 @@ export function evaluateTeamEligibility(
     daysSinceLastMatch,
     lastPlayed,
   }
+}
+
+/** The last day on which two teams of the same league met, by league. */
+export function leagueLastPlayedDates(
+  histories: Iterable<readonly [team: string, points: readonly Pick<TeamHistoryPoint, 'date' | 'opponent'>[]]>,
+  leagueFor: (team: string) => string | undefined,
+): Map<string, string> {
+  const dates = new Map<string, string>()
+  for (const [team, points] of histories) {
+    const league = leagueFor(team)
+    if (!league) continue
+    for (const { date, opponent } of points) {
+      if (date > (dates.get(league) ?? '') && opponent && leagueFor(opponent) === league) dates.set(league, date)
+    }
+  }
+  return dates
 }
 
 export function matchLevelEligibilityHistory(history: TeamHistoryPoint[]): TeamHistoryPoint[] {

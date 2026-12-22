@@ -22,6 +22,7 @@ pub(super) struct Transport {
     pub redirect_threshold: u64,
 }
 
+#[derive(Clone)]
 pub(super) struct Object {
     pub headers: BTreeMap<String, String>,
     pub body: Vec<u8>,

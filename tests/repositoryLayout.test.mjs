@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { checkDependencies } from '../tools/dev/check-dependencies.mjs'
-import { checkLayout } from '../tools/dev/check-layout.mjs'
+import { checkLayout, moduleCaseErrors } from '../tools/dev/check-layout.mjs'
 import { createOwnershipPolicy } from '../tools/dev/ownership-policy.mjs'
 
 function fixture(t, files) {
@@ -19,6 +19,12 @@ function fixture(t, files) {
   for (const [path, contents] of Object.entries(files)) write(path, contents)
   return { root, write }
 }
+
+test('modules whose names differ only by case are rejected', () => {
+  assert.deepEqual(moduleCaseErrors(['src/Swiss.tsx', 'src/swiss.ts', 'src/other.ts', 'src/Swiss.css']),
+    ['src/swiss.ts: Module name differs from src/Swiss only by case'])
+  assert.deepEqual(moduleCaseErrors(['src/panel.mjs', 'src/panel.d.mts']), [])
+})
 
 test('resolved aliases and parent escapes cannot cross source ownership', (t) => {
   const { root } = fixture(t, {

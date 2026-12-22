@@ -127,6 +127,8 @@ impl Fixture {
                 transport: Arc::new(Transport::fixture(&endpoint, threshold)),
                 admission: Arc::new(Semaphore::new(2)),
                 root_cache: Mutex::new(None),
+                head_cache: Mutex::new(BTreeMap::new()),
+                body_cache: Mutex::new(BodyCache::default()),
             },
         }
     }
@@ -255,6 +257,58 @@ async fn immutable_head_and_presigning_do_not_download_object_bodies() {
             .iter()
             .all(|(method, _)| method == "HEAD")
     );
+}
+
+#[tokio::test]
+async fn repeated_immutable_reads_reuse_verified_metadata_and_bodies() {
+    let fixture = Fixture::new("65536").await;
+    let semantic = b"warm body";
+    let path = format!("objects/sha256/{}", sha256(semantic));
+    fixture.put(&path, Response::immutable(semantic));
+    for _ in 0..3 {
+        let served = fixture
+            .origin
+            .read(&path, None, false, true)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(served.semantic_body.unwrap().as_ref(), semantic);
+    }
+    assert_eq!(
+        fixture
+            .requests()
+            .iter()
+            .map(|(method, _)| method.as_str())
+            .collect::<Vec<_>>(),
+        ["HEAD", "GET"]
+    );
+    assert_eq!(fixture.origin.admission.available_permits(), 2);
+}
+
+#[test]
+fn body_cache_evicts_the_least_recently_used_body_within_its_byte_limit() {
+    let object = |size: usize| ServedObject {
+        body: vec![0; size].into(),
+        semantic_body: Some(vec![0; size].into()),
+        status: 200,
+        redirect: None,
+        content_type: JSON_TYPE.into(),
+        content_encoding: None,
+        content_length: size as u64,
+        semantic_length: None,
+        etag: None,
+        last_modified: None,
+    };
+    let mut cache = BodyCache::default();
+    cache.insert("a", &object(10), 40);
+    cache.insert("b", &object(10), 40);
+    assert!(cache.get("a").is_some());
+    cache.insert("c", &object(10), 40);
+    assert!(cache.get("b").is_none());
+    assert!(cache.get("a").is_some());
+    cache.insert("too-large", &object(21), 40);
+    assert!(cache.get("too-large").is_none());
+    assert_eq!((cache.bytes, cache.entries.len()), (40, 2));
 }
 
 #[tokio::test]

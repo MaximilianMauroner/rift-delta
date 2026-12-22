@@ -278,8 +278,9 @@
   },
   "eligibility": {
     "minTotalGames": 20,
-    "currentWindowDays": 90,
+    "currentWindowDays": 365,
     "minCurrentWindowGames": 6,
+    "maxLeagueAbsenceDays": 90,
     "maxUncertainty": 105,
     "minInternationalMatchesForUnanchoredLeague": 2
   },

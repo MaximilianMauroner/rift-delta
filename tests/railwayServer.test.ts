@@ -449,6 +449,8 @@ test('Railway server reuses its verified root cache and invalidates it when the 
     RANKING_BUCKET_FORCE_PATH_STYLE: 'true',
   })
   try {
+    // The native server reads the receipt and manifest at the same time, so either may arrive first.
+    const inExpectedOrder = (reads: string[]) => [...reads.slice(0, 1), ...reads.slice(1, 3).sort().reverse(), ...reads.slice(3)]
     const expectedInitialReads = [
       '/test-bucket/rankings/active-generation.json',
       `/test-bucket/rankings/generations/${generationId}/publish.json`,
@@ -457,7 +459,7 @@ test('Railway server reuses its verified root cache and invalidates it when the 
     ]
     const first = await httpRequest(server.port, '/data/ranking-summary.json')
     assert.equal(first.statusCode, 200)
-    assert.deepEqual(bucketReads, expectedInitialReads)
+    assert.deepEqual(inExpectedOrder(bucketReads), expectedInitialReads)
 
     const second = await httpRequest(server.port, '/data/ranking-summary.json')
     assert.equal(second.statusCode, 200)
@@ -466,7 +468,7 @@ test('Railway server reuses its verified root cache and invalidates it when the 
     activeEtag = '"active-etag-2"'
     const third = await httpRequest(server.port, '/data/ranking-summary.json')
     assert.equal(third.statusCode, 200)
-    assert.deepEqual(bucketReads.slice(5), expectedInitialReads)
+    assert.deepEqual(inExpectedOrder(bucketReads.slice(5)), expectedInitialReads)
   } finally {
     await server.close()
     await new Promise<void>((resolve, reject) => bucket.close((error) => error ? reject(error) : resolve()))

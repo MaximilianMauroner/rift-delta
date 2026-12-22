@@ -35,7 +35,8 @@ import {
   regionKey,
 } from './compareAnalysisData'
 import { CompareDock, type CompareDockEntity } from './CompareDock'
-import { ComparePage, MatchesView, PlayersView, preloadComparison, preloadView, RegionCompareAnalysis, RegionCompareDrawer, RegionsView } from './routeLoading'
+import { ComparePage } from './ComparePage'
+import { MatchesView, PlayersView, preloadComparison, preloadView, RegionCompareAnalysis, RegionCompareDrawer, RegionsView } from './routeLoading'
 import { MatchTabs } from '../matches/MatchTabs'
 import { playerLeague } from './playerData'
 import { Freshness, ScopeBar } from './ScopeBar'
