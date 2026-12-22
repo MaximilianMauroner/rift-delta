@@ -11,7 +11,7 @@ use ranking_contracts::{
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     ops::Deref,
     sync::{Arc, Mutex},
 };
@@ -26,6 +26,9 @@ const ROOT_INPUT_LIMIT: u64 = 128 * 1024 * 1024;
 const ROOT_SEMANTIC_LIMIT: u64 = 64 * 1024 * 1024;
 const ROOT_REFERENCE_LIMIT: usize = 4096;
 const ROOT_FETCH_CONCURRENCY: usize = 8;
+const HEAD_CACHE_ENTRIES: usize = 2048;
+const BODY_CACHE_ENTRIES: usize = 512;
+const BODY_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
 /// Bytes retain read admission until the HTTP body releases its last owner.
 #[derive(Clone)]
@@ -67,11 +70,54 @@ pub struct ServedObject {
     pub last_modified: Option<String>,
 }
 
+/// Verified immutable bodies, least recently used first. Compressed and decoded bytes both count.
+#[derive(Default)]
+struct BodyCache {
+    entries: VecDeque<(String, ServedObject)>,
+    bytes: usize,
+}
+impl BodyCache {
+    fn size(object: &ServedObject) -> usize {
+        object.body.len() + object.semantic_body.as_ref().map_or(0, |body| body.len())
+    }
+
+    fn get(&mut self, path: &str) -> Option<ServedObject> {
+        let index = self.entries.iter().position(|(key, _)| key == path)?;
+        let entry = self.entries.remove(index)?;
+        let object = entry.1.clone();
+        self.entries.push_back(entry);
+        Some(object)
+    }
+
+    fn insert(&mut self, path: &str, object: &ServedObject, limit: usize) {
+        let size = Self::size(object);
+        if size > limit {
+            return;
+        }
+        if let Some(index) = self.entries.iter().position(|(key, _)| key == path)
+            && let Some((_, old)) = self.entries.remove(index)
+        {
+            self.bytes -= Self::size(&old);
+        }
+        while self.bytes + size > limit || self.entries.len() >= BODY_CACHE_ENTRIES {
+            let Some((_, old)) = self.entries.pop_front() else {
+                break;
+            };
+            self.bytes -= Self::size(&old);
+        }
+        self.bytes += size;
+        self.entries.push_back((path.to_owned(), object.clone()));
+    }
+}
+
 /// Read-only published data. Mutable publication and lease storage stay private.
 pub struct PublishedOrigin {
     transport: Arc<Transport>,
     admission: Arc<Semaphore>,
     root_cache: Mutex<Option<(String, ServedObject)>>,
+    /// Verified metadata of content-addressed objects, which never change under one digest.
+    head_cache: Mutex<BTreeMap<String, Object>>,
+    body_cache: Mutex<BodyCache>,
 }
 
 impl PublishedOrigin {
@@ -80,6 +126,8 @@ impl PublishedOrigin {
             transport: Arc::new(transport),
             admission: Arc::new(Semaphore::new(2)),
             root_cache: Mutex::new(None),
+            head_cache: Mutex::new(BTreeMap::new()),
+            body_cache: Mutex::new(BodyCache::default()),
         }))
     }
 
@@ -245,7 +293,7 @@ impl PublishedOrigin {
     ) -> Result<Option<ServedObject>> {
         let mut metadata = None;
         if head || allow_redirect {
-            match self.transport.read(path, ReadMethod::Head, 0).await {
+            match self.immutable_head(path, hash).await {
                 Ok(Some(object)) => {
                     if allow_redirect
                         && redirect_metadata(&object, hash, self.transport.redirect_threshold)
@@ -276,6 +324,14 @@ impl PublishedOrigin {
             immutable_identity(&object, hash)?;
             return Ok(Some(served(object, path)?));
         }
+        let cached = self
+            .body_cache
+            .lock()
+            .map_err(|_| "Published body cache failed")?
+            .get(path);
+        if cached.is_some() {
+            return Ok(cached);
+        }
         let Some(object) = self
             .transport
             .read(path, ReadMethod::Get, STORED_LIMIT)
@@ -290,7 +346,38 @@ impl PublishedOrigin {
         let semantic = decode(&object.body, Some(&identity), SEMANTIC_LIMIT).await?;
         let mut result = served(object, path)?;
         result.semantic_body = Some(semantic.into());
+        // Cached copies hold no read admission; read() attaches it to each returned clone.
+        self.body_cache
+            .lock()
+            .map_err(|_| "Published body cache failed")?
+            .insert(path, &result, BODY_CACHE_BYTES);
         Ok(Some(result))
+    }
+
+    async fn immutable_head(&self, path: &str, hash: &str) -> Result<Option<Object>> {
+        let cached = self
+            .head_cache
+            .lock()
+            .map_err(|_| "Published metadata cache failed")?
+            .get(path)
+            .cloned();
+        if cached.is_some() {
+            return Ok(cached);
+        }
+        let object = self.transport.read(path, ReadMethod::Head, 0).await?;
+        if let Some(object) = &object
+            && immutable_identity(object, hash).is_ok()
+        {
+            let mut cache = self
+                .head_cache
+                .lock()
+                .map_err(|_| "Published metadata cache failed")?;
+            if cache.len() >= HEAD_CACHE_ENTRIES {
+                cache.pop_first();
+            }
+            cache.insert(path.to_owned(), object.clone());
+        }
+        Ok(object)
     }
 
     async fn active_root(

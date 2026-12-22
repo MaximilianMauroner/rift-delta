@@ -543,7 +543,7 @@ export function TeamsView({
                   </span>
                 ) : null}
                 {hiddenFromRankedCount > 0 && !exactTournamentId ? (
-                  <label className="inline-flex h-control cursor-pointer items-center gap-2 text-sm text-muted" title="Unranked teams miss an eligibility check, such as too few recent matches or an incomplete roster.">
+                  <label className="inline-flex h-control cursor-pointer items-center gap-2 text-sm text-muted" title="Unranked teams miss an eligibility check, such as too few matches overall or a rating that is still too uncertain.">
                     <input
                       type="checkbox"
                       className="size-4 accent-[var(--focus)]"

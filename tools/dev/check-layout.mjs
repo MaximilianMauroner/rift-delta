@@ -22,6 +22,17 @@ export function trackedPathError(path) {
   ) return 'Narrative output must stay in ignored agent artifacts'
 }
 
+/** macOS resolves './foo' and './Foo' to the same file, so such module pairs only type-check on Linux. */
+export function moduleCaseErrors(paths) {
+  const seen = new Map()
+  return paths.filter(path => /\.[cm]?[jt]sx?$/.test(path)).sort().flatMap(path => {
+    const stem = path.replace(/(?:\.d)?\.[cm]?[jt]sx?$/, '')
+    const other = seen.get(stem.toLowerCase())
+    if (other === undefined) seen.set(stem.toLowerCase(), stem)
+    return other !== undefined && other !== stem ? [`${path}: Module name differs from ${other} only by case`] : []
+  })
+}
+
 export function checkLayout(root = process.cwd()) {
   let files
   let ignoredFiles
@@ -33,10 +44,10 @@ export function checkLayout(root = process.cwd()) {
   } catch {
     return { blocked: true, errors: ['BLOCKED: tracked-file hygiene requires Git metadata'] }
   }
-  return { blocked: false, errors: files.flatMap(path => {
+  return { blocked: false, errors: [...moduleCaseErrors(files), ...files.flatMap(path => {
     const error = trackedPathError(path) ?? (ignoredFiles.has(path) ? 'Tracked file matches .gitignore' : undefined)
     return error ? [`${path}: ${error}`] : []
-  }) }
+  })] }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

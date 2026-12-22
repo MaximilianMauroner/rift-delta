@@ -93,12 +93,12 @@ function eligibilityReasonLabel(reason: string, team: RankingSummaryStanding) {
         : 'too few scored matches'
     case 'low-current-volume':
       return typeof eligibility?.currentWindowGames === 'number' && typeof eligibility.minCurrentWindowGames === 'number'
-        ? `too few recent matches (${formatNumber(eligibility.currentWindowGames)}/${formatNumber(eligibility.minCurrentWindowGames)})`
-        : 'too few recent matches'
+        ? `too few matches in the past year (${formatNumber(eligibility.currentWindowGames)}/${formatNumber(eligibility.minCurrentWindowGames)})`
+        : 'too few matches in the past year'
     case 'stale':
       return typeof eligibility?.daysSinceLastMatch === 'number'
-        ? `stale schedule: last match ${formatNumber(eligibility.daysSinceLastMatch)}d ago`
-        : 'stale schedule'
+        ? `inactive while its league played: last match ${formatNumber(eligibility.daysSinceLastMatch)}d ago`
+        : 'inactive while its league played'
     case 'high-uncertainty':
       return 'rating uncertainty above the ranked-board cutoff'
     case 'unanchored-league':

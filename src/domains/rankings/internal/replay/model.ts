@@ -14,7 +14,7 @@ import type {
   TeamProfile,
   TeamStanding,
 } from '../../types.ts'
-import { evaluateTeamEligibility, matchLevelEligibilityHistory } from '../projections/eligibility.ts'
+import { evaluateTeamEligibility, leagueLastPlayedDates, matchLevelEligibilityHistory } from '../projections/eligibility.ts'
 import { eventWeightContextForMatches } from './eventWeighting.ts'
 import { ensureLeague } from './leagueRatings.ts'
 import { homeLeagueForMatch, matchesByDate } from '../evidence/matchContext.ts'
@@ -504,6 +504,7 @@ export function materializeRankingModel({
     { initialLeagueRating, leagueEloWeight },
   )
 
+  const leagueLastPlayed = leagueLastPlayedDates(histories, (team) => teams[team]?.league)
   const draftStandings = Array.from(ratings.entries())
     .map(([team]) => {
       const profile = teams[team] ?? { name: team, code: team.slice(0, 3).toUpperCase(), region: 'International' as Region, league: 'Unknown' }
@@ -524,6 +525,7 @@ export function materializeRankingModel({
       const eligibility = evaluateTeamEligibility({
         history: eligibilityHistory,
         lastDate,
+        leagueLastPlayed: leagueLastPlayed.get(profile.league),
         uncertainty,
         league: profile.league,
         leagueTier: leagueTier.tier,

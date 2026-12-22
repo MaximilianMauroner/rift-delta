@@ -28,8 +28,6 @@ const loadTournamentRoute = () => import('../tournaments/TournamentRoute').then(
 
 const loadCompareAnalysis = () => import('./CompareAnalysis')
 
-const loadComparePage = () => import('./ComparePage').then((module) => ({ default: module.ComparePage }))
-
 const loadRegionCompareDrawer = () => import('./CompareDrawer').then((module) => ({ default: module.RegionCompareDrawer }))
 
 export const RegionsView = lazy(loadRegionsView)
@@ -50,8 +48,6 @@ export const ReviewRoute = lazy(loadReviewView)
 export const PoolRoute = lazy(loadPoolView)
 
 export const TournamentRoute = lazy(loadTournamentRoute)
-
-export const ComparePage = lazy(loadComparePage)
 
 export const RegionCompareDrawer = lazy(loadRegionCompareDrawer)
 
@@ -82,6 +78,5 @@ export function preloadView(mode: Mode) {
 
 export function preloadComparison() {
   void loadCompareAnalysis().catch(() => { /* Opening the drawer retries. */ })
-  void loadComparePage().catch(() => { /* Opening the comparison page retries. */ })
   void loadRegionCompareDrawer().catch(() => { /* Opening the drawer retries. */ })
 }

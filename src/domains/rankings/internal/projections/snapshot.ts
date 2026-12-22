@@ -57,7 +57,7 @@ import {
   withDeservedStandingRegionComparison,
   type ComputedTeamStanding,
 } from './deservedStandingPublicComparison.ts'
-import { evaluateTeamEligibility, matchLevelEligibilityHistory } from './eligibility.ts'
+import { evaluateTeamEligibility, leagueLastPlayedDates, matchLevelEligibilityHistory } from './eligibility.ts'
 import { summarizePredictions } from './predictionModel.ts'
 import {
   publishedRating,
@@ -2906,13 +2906,18 @@ function filteredStandings(
   const scopedProfiles = scopedTeamProfilesForMatches(matches, teams)
   const lastDate = dateBounds(matches).coverageEnd ?? new Date().toISOString().slice(0, 10)
   const leagueInternationalMatches = leagueInternationalMatchesFor(matches, teams)
+  const scopedHistories = new Map(standings
+    .filter((standing) => teamNames.has(standing.team))
+    .map((standing) => [standing.team, standing.history.filter((point) =>
+      historyKeys.has(historyKey(standing.team, point.date, point.event, point.opponent))
+      || seriesSiblingKeys.has(seriesSiblingKey(standing.team, point.date, point.opponent)),
+    )]))
+  const leagueByTeam = new Map(standings.map((standing) => [standing.team, scopedProfiles.get(standing.team)?.league ?? standing.league]))
+  const leagueLastPlayed = leagueLastPlayedDates(scopedHistories, (team) => leagueByTeam.get(team))
   const scopedStandings = standings
     .filter((standing) => teamNames.has(standing.team))
     .map((standing) => {
-      const history = standing.history.filter((point) =>
-        historyKeys.has(historyKey(standing.team, point.date, point.event, point.opponent))
-        || seriesSiblingKeys.has(seriesSiblingKey(standing.team, point.date, point.opponent)),
-      )
+      const history = scopedHistories.get(standing.team)!
       const scopedWins = history.filter((point) => point.result === 'W').length
       const scopedLosses = history.filter((point) => point.result === 'L').length
       const eligibilityHistory = matchLevelEligibilityHistory(history)
@@ -2922,6 +2927,7 @@ function filteredStandings(
       const scopedEligibility = evaluateTeamEligibility({
         history: eligibilityHistory,
         lastDate,
+        leagueLastPlayed: leagueLastPlayed.get(league),
         uncertainty: standing.uncertainty,
         league,
         leagueTier: leagueTierFor(league).tier,
