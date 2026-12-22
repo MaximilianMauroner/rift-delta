@@ -11,6 +11,9 @@ export const slotLabels = {
 }
 export type Slot = keyof typeof slotLabels
 export const slots = Object.keys(slotLabels) as Slot[]
+/** Runes, shards and spells lock when the game starts. Everything bought in the shop stays open. */
+export const pregameSlots = ['runes', 'shards', 'spells'] as const satisfies readonly Slot[]
+export const gameSlots = slots.filter(slot => !(pregameSlots as readonly Slot[]).includes(slot))
 export const threats = ['Fed AP mage', 'Fed AD assassin', 'Fed tank'] as const
 export type Context = {
   laneOpponent: number | null
@@ -20,6 +23,12 @@ export type Context = {
   aheadEnemy?: number
 }
 export const emptyContext: Context = { laneOpponent: null, enemyTeam: [], allyTeam: [], fedThreat: '' }
+
+/** What is known in champion select. A fed enemy and item swaps come later, so they cannot change a locked choice. */
+export function pregameOnly({ laneOpponent, enemyTeam, allyTeam }: Context, pins: Partial<Record<Slot, string>>) {
+  const context: Context = { ...emptyContext, laneOpponent, enemyTeam, allyTeam }
+  return { context, pins: Object.fromEntries(pregameSlots.flatMap(slot => pins[slot] ? [[slot, pins[slot]]] : [])) as typeof pins }
+}
 
 const recommendation = z.object({
   slot: z.enum(slots), option: z.string().min(1), mostPlayed: z.string().optional(),
@@ -108,7 +117,53 @@ export function localAlternative(slot: Slot, choices: string[], threat: string):
   const option = choices.find(name => pattern.test(name))
   if (!option) return
   const aim = tank ? 'damage against durable targets' : magic ? 'magic resistance' : 'physical damage protection'
-  return { slot, option, confidence: 'Descriptive', reason: threat + ' · local option for ' + aim }
+  return { slot, option, confidence: 'Descriptive', reason: threat + ': ' + aim }
+}
+
+const CORE: readonly Slot[] = ['core1', 'core2', 'core3']
+type PlanInput = {
+  published?: ReturnType<typeof setupChoices>
+  /** Model picks for this game, by phase. */
+  remote: (slot: Slot) => Recommendation[]
+  fallback: Recommendation[]
+  threat: (slot: Slot) => string
+  pins: Partial<Record<Slot, string>>
+}
+
+/**
+ * One choice per slot: the pin, else the model's or published pick, else a
+ * local answer to the threat, else the most played. Core slots never repeat an
+ * item, because nobody buys the same one twice.
+ */
+export function planBuild({ published, remote, fallback, threat, pins }: PlanInput) {
+  const found = slots.map(slot => {
+    const options = published?.options[slot] ?? []
+    const model = remote(slot).find(row => row.slot === slot)
+    const base = published?.picks.find(row => row.slot === slot) ?? fallback.find(row => row.slot === slot)
+    return { slot, options, model, base, popular: options[0]?.name ?? model?.mostPlayed ?? base?.mostPlayed }
+  })
+  const taken = new Map<Slot, string>()
+  for (const { slot, model, base } of found) {
+    const fixed = pins[slot] ?? model?.option ?? base?.option
+    if (fixed && CORE.includes(slot)) taken.set(slot, fixed)
+  }
+  return found.map(({ slot, options, model, base, popular }) => {
+    const elsewhere = [...taken].filter(([other]) => CORE.includes(slot) && other !== slot).map(([, name]) => name)
+    const open = options.filter(option => !elsewhere.includes(option.name))
+    const pick = model ?? base ?? localAlternative(slot, open.map(option => option.name), threat(slot))
+    const auto = pick?.option ?? open[0]?.name ?? popular
+    const chosen = pins[slot] ?? auto
+    if (chosen && CORE.includes(slot)) taken.set(slot, chosen)
+    return { slot, options, open, popular, pick, auto, chosen }
+  })
+}
+
+/** What a defensive or tank-killing item helps against, read from its own stats. */
+export function helpsAgainst(name: string, catalog?: Catalog) {
+  const stats = Object.values(catalog?.items ?? {}).find(item => item.name === name)?.stats ?? ''
+  const magic = /Magic Resist/i.test(stats), armor = /\bArmor\b(?! Pen)/i.test(stats)
+  return magic && armor ? 'vs all damage' : magic ? 'vs magic' : armor ? 'vs physical'
+    : /Liandry|Lord Dominik|Black Cleaver|Void Staff/i.test(name) ? 'vs tanks' : undefined
 }
 
 const ids = z.array(z.union([z.number(), z.string()]))

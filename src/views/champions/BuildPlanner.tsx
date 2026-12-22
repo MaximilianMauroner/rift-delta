@@ -1,25 +1,24 @@
 import { activeHistory, coachMatches } from '../pool/storage'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useResource } from '../../browser/useResource'
+import { SectionHead } from '../../components/matchday'
 import { Select } from '../../components/ui/select'
-import { TextButton } from '../../components/ui/text-toggle'
+import { TextButton, TextSummary, TextSwitch } from '../../components/ui/text-toggle'
 import { championCatalogEntry, type PublishedChampionsIndex } from '../../domains/champions/published'
 import { formatInt, formatPct } from './format'
 import type { Selection, useSetup } from './setup'
 import { resolveSetupAsset, type SetupAssetKind } from '../../browser/branding/coachIcons'
 import {
-  buildRequest, readRecommendations, emptyContext, evaluateBuilds, evidenceLabel, localAlternative, localThreat, setupChoices, slotLabels, slots, threats,
+  buildRequest, readRecommendations, emptyContext, evaluateBuilds, evidenceLabel, gameSlots, helpsAgainst, localThreat, planBuild, pregameOnly, pregameSlots, setupChoices, slotLabels, threats,
   type Context, type Recommendation, type Slot,
 } from './builds'
 
-function ContextBar({ context, change, index, championId }: {
-  context: Context; change: (next: Context) => void; index: PublishedChampionsIndex; championId: number
-}) {
+type ContextProps = { context: Context; change: (next: Context) => void; index: PublishedChampionsIndex }
+const enemiesOf = ({ laneOpponent, enemyTeam }: Context) => laneOpponent ? [laneOpponent, ...enemyTeam] : enemyTeam
+
+function DraftContext({ context, change, index, championId }: ContextProps & { championId: number }) {
   const name = useCallback((id: number) => championCatalogEntry(index.champions, id).name, [index.champions])
-  const enemies = useMemo(
-    () => context.laneOpponent ? [context.laneOpponent, ...context.enemyTeam] : context.enemyTeam,
-    [context.laneOpponent, context.enemyTeam],
-  )
+  const enemies = useMemo(() => enemiesOf(context), [context])
   const used = useMemo(() => new Set([championId, ...enemies, ...context.allyTeam]), [championId, enemies, context.allyTeam])
   const ids = useMemo(
     () => [...new Set([...Object.values(index.champions).map(row => row.id), ...index.tierRows.map(row => row.championId)])]
@@ -40,7 +39,7 @@ function ContextBar({ context, change, index, championId }: {
         onClick={() => change({ ...context, [key]: group.filter(other => other !== id), aheadEnemy: context.aheadEnemy === id ? undefined : context.aheadEnemy })}>{name(id)} ×</button>)}
     </div>
   }
-  return <div className="build-context" role="group" aria-label="Matchup and game state">
+  return <div className="build-context" role="group" aria-label="Draft">
     <label>Lane opponent
       <Select aria-label="Lane opponent" value={context.laneOpponent ?? ''} onChange={event => change({ ...context, laneOpponent: Number(event.target.value) || null, aheadEnemy: context.aheadEnemy === context.laneOpponent ? undefined : context.aheadEnemy })}>
         <option value="">Any opponent</option>{options(context.laneOpponent)}
@@ -48,17 +47,22 @@ function ContextBar({ context, change, index, championId }: {
     </label>
     {team('enemyTeam', 'Enemy team')}
     {team('allyTeam', 'Ally team')}
-    <label>Fed enemy threat
-      <Select aria-label="Fed enemy threat" value={context.aheadEnemy ?? context.fedThreat} onChange={event => {
-        const aheadEnemy = Number(event.target.value) || undefined
-        change({ ...context, aheadEnemy, fedThreat: aheadEnemy ? '' : event.target.value as Context['fedThreat'] })
-      }}>
-        <option value="">None</option>
-        {enemies.map(id => <option key={id} value={id}>{name(id)}</option>)}
-        {threats.map(threat => <option key={threat}>{threat}</option>)}
-      </Select>
-    </label>
-    <TextButton onClick={() => change(emptyContext)}>Reset context</TextButton>
+  </div>
+}
+
+/** Who got ahead: an even game, a kind of threat, or a champion already on the enemy team. */
+function GameContext({ context, change, index }: ContextProps) {
+  const state = (fedThreat: Context['fedThreat'], aheadEnemy?: number) => ({
+    on: context.fedThreat === fedThreat && context.aheadEnemy === aheadEnemy,
+    set: () => change({ ...context, fedThreat, aheadEnemy }),
+  })
+  const choices = [
+    { key: 'even', name: 'Even game', ...state('') },
+    ...threats.map(threat => ({ key: threat, name: threat, ...state(threat) })),
+    ...enemiesOf(context).map(id => ({ key: String(id), name: 'Fed ' + championCatalogEntry(index.champions, id).name, ...state('', id) })),
+  ]
+  return <div className="build-states" role="group" aria-label="Game state">
+    {choices.map(({ key, name, on, set }) => <button key={key} type="button" className="build-chip" aria-pressed={on} onClick={set}>{name}</button>)}
   </div>
 }
 
@@ -89,11 +93,11 @@ const KIND: Record<Slot, SetupAssetKind> = {
  * full name stays for screen readers and on hover, and it replaces the icons
  * when any image is missing.
  */
-function ChoiceName({ slot, name, patch }: { slot: Slot; name: string; patch: string }) {
+function ChoiceName({ slot, name, patch, iconsOnly = false }: { slot: Slot; name: string; patch: string; iconsOnly?: boolean }) {
   const [failed, setFailed] = useState(false)
   const assets = name.split(slot === 'builds' ? ' → ' : ' + ').map(part => resolveSetupAsset(KIND[slot], part, patch))
   if (failed || !assets.every(asset => asset.iconUrl)) return <span className="build-choice-name">{name}</span>
-  const label = slot === 'runes' ? assets[0].name : slot === 'shards' ? null : name
+  const label = slot === 'runes' ? name.split(' + ')[0] : iconsOnly || slot === 'shards' ? null : name
   return <span className="build-choice" title={name}>
     <span className="build-choice-icons" data-kind={KIND[slot]} aria-hidden="true">
       {assets.map((asset, i) => <img key={i} src={asset.iconUrl} alt="" title={asset.name} loading="lazy" decoding="async" onError={() => setFailed(true)} />)}
@@ -102,7 +106,19 @@ function ChoiceName({ slot, name, patch }: { slot: Slot; name: string; patch: st
   </span>
 }
 
-export function BuildPlanner({ selection, result, index }: {
+const MAX_SWAPS = 3
+/** Below this a share says little, so the count stands beside it. */
+const FEW_GAMES = 20
+const STEPS: Partial<Record<Slot, string>> = { starters: '0:00', boots: 'Boots', core1: 'Item 1', core2: 'Item 2', core3: 'Item 3' }
+const isPregame = (slot: Slot) => (pregameSlots as readonly Slot[]).includes(slot)
+
+export function BuildPlanner({ selection, result, index, scope, alternatives, setAlternatives, onAvailable }: {
+  /** Shared with the skill order beside the planner. */
+  alternatives: boolean; setAlternatives: (shown: boolean) => void
+  /** Tells the page whether there is a build, and with it the switch for alternatives. */
+  onAvailable: (available: boolean) => void
+  /** The region switch for the build sample, shown beside the title. */
+  scope?: ReactNode
   selection: Selection; result: ReturnType<typeof useSetup>; index: PublishedChampionsIndex
 }) {
   const [context, setContext] = useState(emptyContext)
@@ -114,69 +130,110 @@ export function BuildPlanner({ selection, result, index }: {
     () => JSON.stringify({ ...buildRequest(selection, emptyContext, {}), personalMatches }),
     [selection, personalMatches],
   )
-  const body = useMemo(
+  const pregame = useMemo(() => pregameOnly(context, pins), [context, pins])
+  const draftBody = useMemo(
+    () => JSON.stringify({ ...buildRequest(selection, pregame.context, pregame.pins, result?.catalog), personalMatches }),
+    [selection, pregame, result?.catalog, personalMatches],
+  )
+  const gameBody = useMemo(
     () => JSON.stringify({ ...buildRequest(selection, context, pins, result?.catalog), personalMatches }),
     [selection, context, pins, result?.catalog, personalMatches],
   )
   const baseline = useResource(useCallback((signal: AbortSignal) => evaluateBuilds(neutral, signal), [neutral]), 'No baseline')
-  const load = useCallback((signal: AbortSignal) => evaluateBuilds(body, signal), [body])
-  const contextual = useResource(body === neutral ? undefined : load, 'No model estimates')
-  const state = body === neutral ? baseline.state : contextual.state
-  const remote = useMemo(() => state.status === 'ready' ? readRecommendations(state.data, result?.catalog) : [], [state, result?.catalog])
+  const loadDraft = useCallback((signal: AbortSignal) => evaluateBuilds(draftBody, signal), [draftBody])
+  const loadGame = useCallback((signal: AbortSignal) => evaluateBuilds(gameBody, signal), [gameBody])
+  const draft = useResource(draftBody === neutral ? undefined : loadDraft, 'No model estimates')
+  const game = useResource(gameBody === draftBody ? undefined : loadGame, 'No model estimates')
+  const draftState = draftBody === neutral ? baseline.state : draft.state
+  const gameState = gameBody === draftBody ? draftState : game.state
+  const draftPicks = useMemo(() => draftState.status === 'ready' ? readRecommendations(draftState.data, result?.catalog) : [], [draftState, result?.catalog])
+  const gamePicks = useMemo(() => gameState.status === 'ready' ? readRecommendations(gameState.data, result?.catalog) : [], [gameState, result?.catalog])
   const retained = useMemo(() => readRecommendations(result?.compact, result?.catalog), [result?.compact, result?.catalog])
   const defaults = useMemo(() => baseline.state.status === 'ready' ? readRecommendations(baseline.state.data, result?.catalog) : [], [baseline.state, result?.catalog])
   const published = useMemo(() => setup && setupChoices(setup), [setup])
-  const threat = localThreat(context, index, selection.role)
-  const loading = state.status === 'loading' || result === undefined
-  const available = !!setup || remote.length > 0 || retained.length > 0 || defaults.length > 0
-  const rows = available ? slots.map(slot => {
-    const options = published?.options[slot] ?? []
-    const common = options[0]
-    const model = remote.find(row => row.slot === slot)
-    const publishedPick = published?.picks.find(row => row.slot === slot)
-    const base = publishedPick ?? defaults.find(row => row.slot === slot) ?? retained.find(row => row.slot === slot)
-    const names = options.map(option => option.name)
-    const popular = common?.name ?? model?.mostPlayed ?? base?.mostPlayed
-    const local = !model && !base && localAlternative(slot, names, threat)
-    const pick = model ?? base ?? (local || undefined)
-    const chosen = pins[slot] ?? pick?.option ?? popular
-    const changed = !pins[slot] && chosen && chosen !== (base?.option ?? popular) && body !== neutral
-    const choices = [...new Set([chosen, popular, pick?.option, ...names].filter((value): value is string => !!value))]
-    const evidence = pick && chosen === pick.option
-    // The note under the table explains untagged (descriptive) picks once.
-    const descriptive = evidence ? evidenceLabel(pick) === 'Descriptive' : !!pins[slot] || !!common
-    const share = common && setup && <>{formatInt(common.games)} games · {formatPct(common.games / setup.data.eligibleGames)}</>
-    return { descriptive, node: <div key={slot} data-changed={Boolean(changed)}>
-      <div><b>{slotLabels[slot]}</b>
-        {choices.length > 0 && <Select aria-label={'Pin ' + slotLabels[slot]} value={pins[slot] ?? ''}
-          onChange={event => setPins({ ...pins, [slot]: event.target.value || undefined })}>
-          <option value="">Auto</option>
-          {choices.map(name => <option key={name}>{name}</option>)}
-        </Select>}
-      </div>
-      <div aria-live="polite">
-        {changed && <strong>Changed · {pick?.reason ? '' : 'Updated for this draft'}</strong>}
-        {pins[slot] && <strong>Pinned · </strong>}
-        {chosen ? <ChoiceName key={chosen} slot={slot} name={chosen} patch={selection.patch} /> : '—'}
-        {evidence && <Evidence pick={pick} />}
-        {/* One column: the most played choice is named again only where the pick differs from it. */}
-        {chosen === popular ? share && <small>Most played · {share}</small>
-          : popular && <small>Most played: {popular}{share && <> · {share}</>}</small>}
-      </div>
-    </div> }
-  }) : []
-  const descriptive = rows.some(row => row.descriptive)
+  const draftThreat = localThreat(pregame.context, index, selection.role)
+  const gameThreat = localThreat(context, index, selection.role)
+  const loading = draftState.status === 'loading' || gameState.status === 'loading' || result === undefined
+  const estimated = draftPicks.length > 0 || gamePicks.length > 0
+  const available = !!setup || estimated || retained.length > 0 || defaults.length > 0
+  useEffect(() => onAvailable(available), [available, onAvailable])
+  const pin = (slot: Slot, name?: string) => setPins(current => ({ ...current, [slot]: name }))
+  const fallback = [...defaults, ...retained]
+  const rows = available ? planBuild({ published, fallback, pins,
+    remote: slot => isPregame(slot) ? draftPicks : gamePicks, threat: slot => isPregame(slot) ? draftThreat : gameThreat }) : []
+  const plain = available ? planBuild({ published, fallback, pins: {}, remote: () => defaults, threat: () => '' }) : []
+  const shareOf = (option?: { games: number }) => option && setup && formatPct(option.games / setup.data.eligibleGames)
+
+  function choice({ slot, options, popular, pick, chosen }: typeof rows[number]) {
+    const played = options.find(option => option.name === chosen)
+    const changed = !pins[slot] && chosen && chosen !== plain.find(row => row.slot === slot)?.chosen
+    return <div className="build-pick" data-changed={Boolean(changed)} aria-live="polite">
+      {chosen ? <ChoiceName key={chosen} slot={slot} name={chosen} patch={selection.patch} /> : '—'}
+      {played && <small title={formatInt(played.games) + ' games'}>{shareOf(played)}{played.games < FEW_GAMES && ` · ${played.games} ${played.games === 1 ? 'game' : 'games'}`}</small>}
+      {changed && <strong>Changed</strong>}
+      {pins[slot] && <strong>Your pick</strong>}
+      {pick && chosen === pick.option && <Evidence pick={pick} />}
+      {chosen !== popular && popular && <small>Usually {popular}</small>}
+    </div>
+  }
+  function others({ slot, open, popular, pick, auto, chosen, options }: typeof rows[number]) {
+    const names = [...new Set([chosen, popular, pick?.option, ...options.map(option => option.name)].filter((value): value is string => !!value))]
+    const swaps = open.filter(option => option.name !== chosen).slice(0, isPregame(slot) ? MAX_SWAPS - 1 : MAX_SWAPS)
+    return alternatives && names.length > 0 && <div className="build-swaps" role="group" aria-label={'Alternatives for ' + slotLabels[slot]}>
+      {/* Keyed by place, so focus stays on the button when a swap trades places with the pick. */}
+      {swaps.map((option, i) => {
+        const help = helpsAgainst(option.name, result?.catalog)
+        return <button key={i} type="button" className="build-chip" onClick={() => pin(slot, option.name === auto ? undefined : option.name)}>
+          <span className="sr-only">Swap to </span>
+          <ChoiceName key={option.name} slot={slot} name={option.name} patch={selection.patch} iconsOnly />
+          <span>{shareOf(option)}{help && <small>{help}</small>}</span>
+        </button>
+      })}
+      <Select aria-label={'Pin ' + slotLabels[slot]} value={pins[slot] ?? ''} onChange={event => pin(slot, event.target.value || undefined)}>
+        <option value="">{pins[slot] ? 'Back to auto' : 'All options'}</option>
+        {names.map(name => <option key={name}>{name}</option>)}
+      </Select>
+    </div>
+  }
+  const path = rows.find(row => row.slot === 'builds' && row.chosen)
+  const swapped = gameSlots.some(slot => pins[slot])
   return <>
-    <h2>Builds and runes</h2>
-    <ContextBar context={context} change={setContext} index={index} championId={selection.championId} />
-    {!available ? <p role="status" className="setup-context">{loading ? 'Loading setup…' : 'No setup or model estimates for this selection.'}</p> : <>
-      <p className="setup-context" role="status">{remote.length ? 'Estimates and descriptive choices for this selection.' : loading ? 'Checking for model estimates…' :
-        'Using published choices. Local suggestions use enemy damage and the selected threat.'} Pin a choice to keep it when the draft changes.</p>
-      <div className="build-comparison">
-        <div><b>Choice</b><b>Pick</b></div>
-        {rows.map(row => row.node)}
-      </div>
-      <p className="setup-context">{descriptive && 'A pick without a tag has no adjusted estimate. It is the most played choice unless it is pinned or a note under it gives the local reason. '}Tagged picks show the adjusted difference from the most played choice. A dash means no estimate.</p>
+    <SectionHead level={2} title="Builds and runes" action={<>
+      {available && <TextSwitch pressed={alternatives} onClick={() => setAlternatives(!alternatives)}>Alternatives</TextSwitch>}
+      {context !== emptyContext && <TextButton onClick={() => setContext(emptyContext)}>Reset context</TextButton>}
+      {scope}
+    </>} />
+    {!available ? <>
+      <DraftContext context={context} change={setContext} index={index} championId={selection.championId} />
+      <p role="status" className="setup-context">{loading ? 'Loading setup…' : 'No setup or model estimates for this selection.'}</p>
+    </> : <>
+      <section className="build-phase" aria-label="Before the game">
+        <SectionHead level={3} title="Before the game" note="Locked once the game starts" />
+        <div className="build-loadout">
+          {rows.filter(row => isPregame(row.slot)).map(row => <div key={row.slot} data-slot-kind={row.slot}>
+            <span className="sr-only">{slotLabels[row.slot]}</span>
+            {choice(row)}{others(row)}
+          </div>)}
+        </div>
+        <details className="build-draft">
+          <TextSummary>Lane opponent and teams</TextSummary>
+          <DraftContext context={context} change={setContext} index={index} championId={selection.championId} />
+        </details>
+      </section>
+      <section className="build-phase" aria-label="In game">
+        <SectionHead level={3} title="In game" action={swapped && <TextButton onClick={() => setPins(pregame.pins)}>Reset swaps</TextButton>} />
+        <GameContext context={context} change={setContext} index={index} />
+        <ol className="build-timeline">
+          {rows.filter(row => STEPS[row.slot]).map(row => <li key={row.slot} data-slot-kind={row.slot}>
+            <span className="build-step">{STEPS[row.slot]}</span>
+            {choice(row)}{others(row)}
+          </li>)}
+        </ol>
+        {path && <div className="build-path" data-slot-kind="builds"><span className="build-step">{slotLabels.builds}</span>{choice(path)}{others(path)}</div>}
+      </section>
+      <p className="setup-context" role="status">{loading ? 'Checking for model estimates…' : estimated
+        ? 'Tagged picks show the adjusted difference from the most played choice. Other picks are the most played.'
+        : 'Picks are the most played, not proven best. A fed enemy brings in popular items that counter it.'} Percentages are shares of games.</p>
     </>}
   </>
 }

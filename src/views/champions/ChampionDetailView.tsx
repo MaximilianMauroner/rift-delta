@@ -1,4 +1,5 @@
-import { regionName } from '../../domains/champions/personal'
+import { addressWithParam, writeAddress } from '../../browser/navigation'
+import { SkillOrder } from './SkillOrder'
 import { Segmented } from '../../components/ui/segmented'
 import { SetupView } from './SetupView'
 import { MatchupSpread } from './MatchupSpread'
@@ -6,7 +7,7 @@ import { GameLengthChart } from './GameLengthChart'
 import { ChampionAvatar } from './ChampionAvatar'
 import { ArrowLeft, Search } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
-import { HazeBar, MatchdayHeader, RailStat, SectionHead, StatePlate, TagPlate } from '../../components/matchday'
+import { HazeBar, MatchdayHeader, RailStat, SectionHead, StatePlate } from '../../components/matchday'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { TextToggle } from '../../components/ui/text-toggle'
@@ -391,116 +392,124 @@ export function ChampionDetailView({
   const positive = lane.filter(c => c.shrunkAssociation > 0).sort((a, b) => b.shrunkAssociation - a.shrunkAssociation)
   const negative = lane.filter(c => c.shrunkAssociation < 0).sort((a, b) => a.shrunkAssociation - b.shrunkAssociation)
   const thin = roleDetail.enemyInsufficient.filter(c => c.otherRole === role).sort((a, b) => b.distinctGames - a.distinctGames)
-  const matchups = <div className="setup-matchups">
-    <p>{regionName(index.meta.scope.platform)} · {patch} · {ROLE_LABELS[role]} · {champ.name} win chance vs expected · 95% range</p>
-    {[positive, negative].map((rows, i) => <section key={i} id={i ? 'countered-by' : 'counters'}>
-      <h2>{i ? 'Countered by' : 'Counters'}</h2>
-      {rows.slice(0, 3).map(cell => {
-        const opponent = championCatalogEntry(index.champions, cell.otherChampionId)
-        return <button type="button" className="setup-opponent" key={opponent.id}
-          data-verdict={pairVerdict(cell)} onClick={() => onSelectChampion(role, opponent.id)}>
-          <ChampionAvatar champion={opponent} patch={patch} />
-          <span>{opponent.name}<small>{formatInt(cell.distinctGames)} games</small></span>
-          <span>{formatSignedPp(cell.shrunkAssociation)}<small>{formatSignedPpInterval(cell.shrunk95)}</small></span>
-        </button>
-      })}
-      {!rows.length && <p>{lane.length ? 'No estimates in this direction.' : 'Too few games for an estimate.'}</p>}
-    </section>)}
-    {lane.length > 0 && lane.every(cell => cell.evidence === 'unclear') && <p>No matchup shows a clear advantage.</p>}
-    {lane.length < 3 && thin.length > 0 && <section className="setup-thin">
-      <h3>Other opponents · low sample</h3>
-      {thin.slice(0, 4).map(cell => {
-        const opponent = championCatalogEntry(index.champions, cell.otherChampionId)
-        return <button type="button" key={opponent.id} onClick={() => onSelectChampion(role, opponent.id)}>
-          <ChampionAvatar champion={opponent} patch={patch} />{opponent.name} · {cell.distinctGames} {cell.distinctGames === 1 ? 'game' : 'games'}
-        </button>
-      })}
+  const opponentRow = (cell: PublishedSupportedCell) => {
+    const opponent = championCatalogEntry(index.champions, cell.otherChampionId)
+    return <button type="button" className="setup-opponent" key={opponent.id}
+      data-verdict={pairVerdict(cell)} onClick={() => onSelectChampion(role, opponent.id)}>
+      <ChampionAvatar champion={opponent} patch={patch} />
+      <span>{opponent.name}<small>{formatInt(cell.distinctGames)} games</small></span>
+      <span>{formatSignedPp(cell.shrunkAssociation)}<small>{formatSignedPpInterval(cell.shrunk95)}</small></span>
+    </button>
+  }
+  const side = <div className="ch-side">
+    {/* Without builds the full matchup list leads the page, so this summary would repeat it. */}
+    {!rolling && <section className="ch-panel setup-matchups" aria-label="Lane matchups">
+      <SectionHead level={2} title="Lane matchups" />
+      {lane.length > 0 ? <>
+        <p>Win chance vs expected · 95% range{lane.every(cell => cell.evidence === 'unclear') && ' · No matchup shows a clear advantage'}</p>
+        {[positive, negative].map((rows, i) => <div key={i}>
+          <h3>{i ? 'Countered by' : 'Counters'}</h3>
+          {rows.slice(0, 3).map(opponentRow)}
+          {!rows.length && <p>No estimates in this direction.</p>}
+        </div>)}
+      </> : <p>No {ROLE_LABELS[role]} opponent has {minCellGames} games yet, so there is no estimate.</p>}
+      {lane.length < 3 && thin.length > 0 && <div className="setup-thin">
+        <h3>Most faced · low sample</h3>
+        {thin.slice(0, 4).map(cell => {
+          const opponent = championCatalogEntry(index.champions, cell.otherChampionId)
+          return <button type="button" className="setup-opponent" key={opponent.id} onClick={() => onSelectChampion(role, opponent.id)}>
+            <ChampionAvatar champion={opponent} patch={patch} />
+            <span>{opponent.name}</span>
+            <span>{cell.distinctGames} {cell.distinctGames === 1 ? 'game' : 'games'}</span>
+          </button>
+        })}
+      </div>}
     </section>}
+    <div className="ch-panel">
+      <GameLengthChart key={detail.championId + activeRole} buckets={roleDetail.durationResults} minimum={minCellGames} />
+    </div>
+    <section className="ch-panel" aria-label="Observed final damage mix">
+      <SectionHead level={2} title="Damage mix" />
+      <DamageSplitBar
+        physicalShare={roleDetail.damage?.physicalShare ?? null}
+        magicShare={roleDetail.damage?.magicShare ?? null}
+        trueShare={roleDetail.damage?.trueShare ?? null}
+        large
+        showLegend
+      />
+    </section>
   </div>
+  const pairings = <div className="ch-panel" id="matchups">
+    <Segmented ariaLabel="Champion pairings" fill="phone" className="ch-relations" value={relation} onChange={value => setRelation(value)} options={[
+      { value: 'enemy', label: 'Matchups' },
+      { value: 'ally', label: 'Synergies' },
+      { value: 'blind', label: 'Blind pick' },
+    ]} />
+    {relation === 'blind' ? <MatchupSpread detail={roleDetail} index={index} /> : <PairTableSection
+      key={`${relation}:${activeRole}:${detail.championId}`}
+      title={relation === 'enemy' ? 'Enemy matchups' : 'Ally synergies'}
+      signalNote={relation === 'enemy' ? noSignalNote(validation?.timeSplit.slopes.crossRole, 'Cross-role') : noSignalNote(validation?.timeSplit.slopes.ally, 'Ally')}
+      relation={relation}
+      focalRole={activeRole}
+      focalChampionId={detail.championId}
+      focalName={champ.name}
+      supported={relation === 'enemy' ? roleDetail.enemySupported : roleDetail.allySupported}
+      insufficient={relation === 'enemy' ? roleDetail.enemyInsufficient : roleDetail.allyInsufficient}
+      index={index}
+      patch={patch}
+      onNavigate={onSelectChampion}
+    />}
+  </div>
+  const latestPatch = patch.split(', ').at(-1)!
+
   return (
     <div className="ch-detail">
-      <div className="setup-top">
+      <div className="ch-detail-bar">
         <button type="button" className="ch-back-link" onClick={onBack}>
           <ArrowLeft size={16} aria-hidden="true" /><span>Back</span>
         </button>
-        <ChampionAvatar champion={champ} patch={patch} eager />
-        <h1 className="page-title">{champ.name}</h1>
-        {tier ? <TierMark tier={tier} /> : <span className="text-sm text-muted">Unrated</span>}
         {controls}
-        {roleTabs}
-        <nav className="setup-jumps" aria-label="Champion sections">
-          {!rolling && <><a href="#items">Items</a><a href="#runes">Runes</a></>}
-          <a href="#counters">Counters</a>
-          <a href="#countered-by">Countered by</a>
-        </nav>
       </div>
-      {!rolling ? (
-        <SetupView index={index} platform={index.meta.scope.platform} patch={patch} role={role} championId={detail.championId} matchups={matchups} />
-      ) : (
-        <>
-          <p className="setup-unavailable">Select a patch to see builds and runes.</p>
-          {matchups}
-        </>
-      )}
       <MatchdayHeader
-        headingLevel={2}
+        className="ch-hero"
+        headingLevel={1}
         media={<ChampionAvatar champion={champ} patch={patch} size="lg" eager />}
         title={champ.name}
-        tags={
-          <>
-            <TagPlate>{ROLE_LABELS[activeRole]}</TagPlate>
-            {!summary.supported ? <span className="md-verdict" data-verdict="thin">Low sample (&lt;{minRoleGames} games)</span> : null}
-          </>
-        }
+        tags={<>
+          {tier ? <TierMark tier={tier} /> : <span className="text-sm text-muted">Unrated</span>}
+          {!summary.supported ? <span className="md-verdict" data-verdict="thin">Low sample (&lt;{minRoleGames} games)</span> : null}
+        </>}
         rail={
           <>
-            <RailStat lead value={formatPct(summary.winRate)} label={<span title={`95% CI ${formatInterval(summary.wilson95)}`}>Win rate</span>} />
-            <RailStat value={formatInt(summary.distinctGames)} label="Games" />
+            <RailStat lead value={formatPct(summary.winRate)} label={<>Win rate{summary.wilson95 && <small>95% range {formatInterval(summary.wilson95)}</small>}</>} />
+            <RailStat value={formatInt(summary.distinctGames)} label={<>Games<small>{formatInt(summary.wins)}W · {formatInt(summary.distinctGames - summary.wins)}L</small></>} />
             <RailStat value={formatPct(summary.pickShare)} label="Pick share" />
             {summary.banRate !== null && <RailStat value={formatPct(summary.banRate)} label="Ban rate" />}
           </>
         }
       >
-        <p className="md-head-meta ch-num">{formatInt(summary.wins)}W · {formatInt(summary.distinctGames - summary.wins)}L</p>
+        {roleTabs}
       </MatchdayHeader>
-
-      <div className="ch-body">
-        <Segmented ariaLabel="Champion pairings" fill="phone" className="ch-relations" value={relation} onChange={value => setRelation(value)} options={[
-          { value: 'enemy', label: 'Matchups' },
-          { value: 'ally', label: 'Synergies' },
-          { value: 'blind', label: 'Blind pick' },
-        ]} />
-        {relation === 'blind' ? <MatchupSpread detail={roleDetail} index={index} /> : <PairTableSection
-          key={`${relation}:${activeRole}:${detail.championId}`}
-          title={relation === 'enemy' ? 'Enemy matchups' : 'Ally synergies'}
-          signalNote={relation === 'enemy' ? noSignalNote(validation?.timeSplit.slopes.crossRole, 'Cross-role') : noSignalNote(validation?.timeSplit.slopes.ally, 'Ally')}
-          relation={relation}
-          focalRole={activeRole}
-          focalChampionId={detail.championId}
-          focalName={champ.name}
-          supported={relation === 'enemy' ? roleDetail.enemySupported : roleDetail.allySupported}
-          insufficient={relation === 'enemy' ? roleDetail.enemyInsufficient : roleDetail.allyInsufficient}
-          index={index}
-          patch={patch}
-          onNavigate={onSelectChampion}
-        />}
-
-        <div className="ch-detail-grid">
-          <GameLengthChart key={detail.championId + activeRole} buckets={roleDetail.durationResults} minimum={minCellGames} />
-          <section aria-label="Observed final damage mix">
-            <SectionHead level={2} title="Damage mix" />
-            <div className="ch-slab">
-              <DamageSplitBar
-                physicalShare={roleDetail.damage?.physicalShare ?? null}
-                magicShare={roleDetail.damage?.magicShare ?? null}
-                trueShare={roleDetail.damage?.trueShare ?? null}
-                large
-                showLegend
-              />
+      <nav className="ch-jumps" aria-label="Champion sections">
+        <a href="#build">Build</a><a href="#skills">Skills</a><a href="#popular">Items and runes</a><a href="#matchups">Matchups</a>
+      </nav>
+      <div className="ch-stack">
+        {!rolling ? <>
+          <SetupView index={index} platform={index.meta.scope.platform} patch={patch} role={role} championId={detail.championId} side={side} />
+          {pairings}
+        </> : <>
+          <div className="ch-columns">
+            <div className="ch-stack">
+              {pairings}
+              <div className="ch-panel ch-patch-note">
+                <p>Items and runes are counted per patch.</p>
+                <Button type="button" variant="outline" onClick={() => writeAddress(addressWithParam('period', latestPatch), 'replace')}>View patch {latestPatch}</Button>
+              </div>
+              <SkillOrder className="ch-panel" level={2} championId={detail.championId} role={role} />
             </div>
-          </section>
-
-        </div>
+            {side}
+          </div>
+        </>}
       </div>
     </div>
   )

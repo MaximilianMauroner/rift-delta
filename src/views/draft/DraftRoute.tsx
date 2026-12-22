@@ -29,6 +29,7 @@ import { CoachPage } from './CoachPage'
 import { DraftBoard } from './DraftBoard'
 import { ChampionIcon, RunePageTree, SetupChoiceStrip } from './DraftIcons'
 import { profilePool } from './pool'
+import { SkillOrder } from '../champions/SkillOrder'
 import { client, percent, signed, useCoach } from './useCoach'
 
 export function DraftRoute() {
@@ -107,6 +108,7 @@ export function DraftRoute() {
       personalMatches: undefined,
     }))
   }
+  const own = board[board.side][board.pickSlot - 1]
   return <CoachPage title="Draft adviser">
     <AccountBar
       state={lookupState}
@@ -126,6 +128,8 @@ export function DraftRoute() {
       </Panel>
       <Panel className="coach-block" id="draft-recommendations">
         <PanelHeader title="Recommendations" actions={result && <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>} />
+        {/* It needs the locked champion only, so it stays while the advice below updates. */}
+        {own.championId && !own.hover ? <SkillOrder className="draft-skills" championId={own.championId} role={board.role} /> : null}
         {!response && <p role="status">Updating advice…</p>}
         {response?.error && <p role="alert">{response.error} <Button variant="outline" onClick={() => update({})}>Retry</Button></p>}
         {result?.source === 'Local preview' && <Alert variant="warning" className="mb-4" role="status">

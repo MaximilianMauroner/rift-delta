@@ -52,6 +52,12 @@ test('champion detail caches only valid shards and blind picks render from the i
     await page.route('**/data/champions/setup/*/setup.json', route => route.fulfill({ json: {
       items: { 3111: { name: 'Mercury’s Treads' } },
     } }))
+    const skills = [[1, 60], [3, 40]].map(([second, games]) => ({ order: [second === 1 ? 2 : 1, second], games, wins: 0 }))
+    await page.route('**/data/champions/setup/skills.json', route => route.fulfill({ json: {
+      version: 1, platform: 'EUW1', patch: '16.23', queueId: 420, matches: 100, minGames: 20, window: { start: '', end: '' },
+      champions: { 1: { TOP: { games: 100, startGames: 100, maxedGames: 100, starts: [{ order: [1, 2, 3], games: 100, wins: 0 }], maxed: skills,
+        path: [1, 2, 3, 2, 2, 4, 2, 1, 2, 1, 4, 1, 1, 3, 3, 4, 3, 3] } } },
+    } }))
     await page.route('**/api/coach/builds/evaluate', route => {
       const { fedThreat } = route.request().postDataJSON()
       return route.fulfill({ json: { modelBest: { items: [3111] }, decisions: [{
@@ -68,15 +74,31 @@ test('champion detail caches only valid shards and blind picks render from the i
     const detail = page.getByRole('group', { name: 'Observed roles for champion' })
     await detail.waitFor()
     await page.getByText('Estimated from similar champions · Poppy, Ornn').waitFor()
-    const planner = page.locator('.build-comparison')
+    const planner = page.locator('#build')
     await planner.getByLabel('Pin Boots').locator('option', { hasText: 'Mercury’s Treads' }).waitFor({ state: 'attached' })
-    await page.getByLabel('Fed enemy threat', { exact: true }).selectOption('Fed AP mage')
+    const state = page.getByRole('group', { name: 'Game state' })
+    await state.getByRole('button', { name: 'Fed AP mage' }).click()
     await planner.locator('[data-changed=true]').filter({ hasText: 'Spirit Visage' }).waitFor()
+    // A fed enemy is an in-game change: the locked choices keep their pick.
+    const pregame = page.getByRole('region', { name: 'Before the game' })
+    assert.equal(await pregame.locator('[data-slot-kind]').count(), 3)
+    assert.equal(await pregame.locator('[data-changed=true]').count(), 0)
+    assert.equal(await page.getByRole('region', { name: 'In game' }).locator('[data-slot-kind]').count(), 5)
     await page.getByLabel('Pin Core slot 1').selectOption('Spirit Visage')
-    await page.getByLabel('Fed enemy threat', { exact: true }).selectOption('')
-    await planner.getByText('Pinned ·', { exact: false }).first().waitFor()
+    await state.getByRole('button', { name: 'Even game' }).click()
+    await planner.getByText('Your pick').first().waitFor()
     assert.equal(await page.getByLabel('Pin Core slot 1').inputValue(), 'Spirit Visage')
-    const tier = await page.locator('.setup-top [data-tier]').innerText()
+    // One switch covers the build and the skill order beside it.
+    const order = page.getByRole('region', { name: 'Skill order' })
+    const steps = order.getByRole('group', { name: 'Max order' }).getByRole('listitem')
+    const switches = page.getByRole('button', { name: 'Alternatives', exact: true })
+    assert.deepEqual(await steps.allInnerTexts().then(texts => texts.map(text => text.replace(/\s+/g, ' ').trim())), ['W by 9 · 60%', 'Q by 13', 'E by 18', 'or Q 40%', 'E', 'W last'])
+    assert.equal(await switches.count(), 1)
+    await switches.click()
+    assert.equal(await steps.count(), 3)
+    assert.equal(await planner.locator('.build-swaps').count(), 0)
+    await switches.click()
+    const tier = await page.locator('.ch-hero [data-tier]').innerText()
     assert.match(tier, /^(S\+|S|A|B|C|D)$/)
     const role = details.get(1)!.roles.find(row => row.role === 'TOP')!
     const chart = page.getByRole('region', { name: 'Results by completed game length' })

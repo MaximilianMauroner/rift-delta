@@ -78,6 +78,9 @@
 .draft-card [data-slot="badge"] { background: var(--sunk); }
 .draft-card[data-lead="true"] { box-shadow: var(--focus-box); }
 .draft-card-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+/* The skill order stands on its own above the advice, which clears while the model answers. */
+.draft-skills h3 { font-size: var(--type-base); }
+.draft-skills { margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 
 /* The board sizes itself on its own column, not on the window. */
 .draft-board { container-type: inline-size; display: grid; gap: 20px; }

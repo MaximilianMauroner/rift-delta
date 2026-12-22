@@ -1,0 +1,99 @@
+/* Skill order, on the champion page and in Draft: the usual path with its alternatives, and a closed level-by-level chart. */
+.skill-order { display: grid; gap: 12px; align-content: start; min-width: 0; container: skills / inline-size; }
+.skill-order > .md-section-head { margin: 0; }
+/* The plan: a narrow label column, then three steps. Each step's line runs to the next one, and a branch drops from it. */
+.skill-plan { --row: 2rem; --gap: 6px; --icon: 2rem; display: grid; grid-template-columns: 4rem minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--gap) 0; align-items: center; font-variant-numeric: tabular-nums; }
+.skill-plan small { color: var(--muted); font-size: var(--type-caption); font-weight: 400; }
+.skill-plan img { display: block; width: var(--icon); height: var(--icon); border-radius: var(--r-sm); }
+.skill-first { display: contents; }
+.skill-plan hr { grid-column: 1 / -1; width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--line); }
+.skill-label { grid-column: 1; font-size: var(--type-sm); }
+.skill-label[data-evolve] { color: var(--second); }
+.skill-unit { display: none; }
+.skill-starts { --icon: 1.375rem; grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px 20px; min-height: var(--row); align-items: center; }
+.skill-start, .skill-start > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.skill-start { font-size: var(--type-sm); }
+.skill-start[data-alternative] { --icon: 1.25rem; color: var(--muted); }
+.skill-tree { --wire: var(--focus); display: contents; }
+.skill-tree[data-evolve] { --wire: var(--second); }
+.skill-tree ol { display: contents; }
+.skill-step { position: relative; display: flex; align-items: center; gap: 8px; height: var(--row); min-width: 0; white-space: nowrap; transition: opacity .15s; }
+.skill-step[data-column="1"] { grid-column: 2; }
+.skill-step[data-column="2"] { grid-column: 3; }
+.skill-step[data-column="3"] { grid-column: 4; }
+.skill-step[data-wide] { grid-column: 3 / -1; }
+.skill-icons { display: flex; flex: none; gap: 2px; justify-content: center; min-width: var(--icon); }
+.skill-icons img:not(:only-child) { width: calc(var(--icon) * .875); height: calc(var(--icon) * .875); }
+.skill-text { display: flex; align-items: baseline; gap: 6px; font-size: var(--type-sm); }
+.skill-step:not(:last-child)::after { content: ''; flex: 1; min-width: 4px; height: 2px; margin-right: 6px; background: var(--wire); }
+.skill-tree:not([data-evolve]) [data-path="other"] { --wire: color-mix(in srgb, var(--focus) 42%, transparent); }
+.skill-tree:not([data-evolve]) [data-path="other"] .skill-text { color: var(--muted); }
+.skill-tree:not([data-evolve]) [data-path="other"] img { width: calc(var(--icon) * .8125); height: calc(var(--icon) * .8125); }
+/* From the middle of the row above to the middle of this one. */
+[data-from="1"] > .skill-step:first-child::before { content: ''; position: absolute; right: calc(100% + 4px); bottom: 50%; width: 16px; height: calc(var(--row) + var(--gap)); border: solid var(--wire); border-width: 0 0 2px 2px; border-bottom-left-radius: var(--r-sm); }
+/* Pointing at a step fades the other branch. */
+.skill-tree:has([data-path="other"] :hover) [data-path="usual"] .skill-step:not([data-column="1"]),
+.skill-tree:has([data-path="usual"] .skill-step:not([data-column="1"]):hover) [data-path="other"] .skill-step { opacity: .35; }
+.skill-levels { margin-block: -8px -12px; }
+.skill-levels[open] { margin-bottom: 0; }
+.skill-levels > summary { width: fit-content; }
+.skill-detail { display: grid; gap: 12px; padding-top: 12px; }
+@container skills (max-width: 36rem) {
+  .skill-plan { --icon: 1.875rem; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .skill-first { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 8px; }
+  .skill-label { grid-column: 1 / -1; }
+  .skill-first > .skill-label { margin: 0; line-height: 1.375rem; }
+  .skill-label { margin-bottom: -4px; }
+  .skill-unit { display: inline; }
+  .skill-word { display: none; }
+  .skill-starts { min-height: 0; gap: 6px 16px; }
+  .skill-step { gap: 6px; }
+  .skill-step[data-column="1"] { grid-column: 1; }
+  .skill-step[data-column="2"] { grid-column: 2; }
+  .skill-step[data-column="3"] { grid-column: 3; }
+  .skill-step[data-wide] { grid-column: 2 / -1; }
+  .skill-text { display: grid; gap: 0; line-height: 1.15; }
+  .skill-step:not(:last-child)::after { margin-right: 4px; }
+  [data-from="1"] > .skill-step:first-child::before { right: calc(100% + 2px); width: 8px; }
+}
+.skill-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.skill-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px 16px; border-radius: var(--r-md); background: var(--raised); }
+.skill-choices { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+.skill-choices li { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: baseline; font-size: var(--type-sm); }
+.skill-choices small { grid-column: 1 / -1; color: var(--muted); font-size: var(--type-caption); }
+.skill-choices li > span { color: var(--muted); font-size: var(--type-caption); }
+.skill-choices li:first-child strong { font-size: var(--type-base); }
+/* Levels run left to right, one lane per skill, with a line from each point to the next. */
+.skill-lanes { --key: 9rem; --lane: 2.5rem; position: relative; }
+.skill-lanes table { position: relative; z-index: 1; width: 100%; table-layout: fixed; border-collapse: collapse; }
+.skill-lanes caption { padding-bottom: 6px; text-align: left; font-size: var(--type-sm); font-weight: 600; }
+.skill-lanes :is(th, td) { padding: 0; border: 0; text-align: center; }
+.skill-lanes thead th { height: 1.25rem; color: var(--muted); font-size: var(--type-2xs); font-weight: 600; }
+.skill-lanes tr > :first-child { width: var(--key); }
+.skill-lanes tbody :is(th, td) { height: var(--lane); background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat; }
+.skill-lanes tbody th { background: none; }
+.skill-lanes td > span { display: grid; place-items: center; width: min(1.5rem, 100%); aspect-ratio: 1; margin: auto; border-radius: 50%; background: var(--focus); color: var(--ground); font-size: var(--type-2xs); font-weight: 700; }
+.skill-lanes [data-ultimate] td > span { background: var(--second); }
+.skill-lanes svg { position: absolute; right: 0; bottom: 0; width: calc(100% - var(--key)); height: calc(var(--lanes) * var(--lane)); }
+.skill-lanes polyline { fill: none; stroke: var(--curve); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; opacity: .55; }
+.skill-key { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 6px; padding-right: 8px; text-align: left; font-size: var(--type-xs); }
+.skill-key img { width: 1.75rem; height: 1.75rem; border-radius: var(--r-sm); }
+.skill-key small { overflow: hidden; color: var(--muted); font-size: var(--type-2xs); font-weight: 400; line-height: 1.15; }
+@container skills (max-width: 34rem) {
+  .skill-lanes { --key: 2.75rem; }
+  .skill-key small { display: none; }
+  .skill-key { gap: 4px; padding-right: 4px; }
+  .skill-key img { width: 1.5rem; height: 1.5rem; }
+}
+@container skills (max-width: 30rem) {
+  /* The switch stays beside the title and the sample moves below both. */
+  .skill-order > .md-section-head:has(.md-section-action) .md-section-note { order: 1; flex-basis: 100%; }
+  .skill-pair { grid-template-columns: minmax(0, 1fr); }
+}
+/* The narrowest phones: two tied icons overlap to keep room for their shares. */
+@container skills (max-width: 20rem) {
+  .skill-plan { --icon: 1.625rem; }
+  .skill-step { gap: 4px; }
+  .skill-icons img + img { margin-left: -12px; }
+  .skill-text small { font-size: var(--type-2xs); }
+}

@@ -78,10 +78,10 @@ export async function scanGames({ platform, archives }: Input, asOf: number) {
 export function scopes(games: Game[], asOf: number) {
   const patches = [...new Set(games.map(game => game.patch))].sort()
   return [
-    ...([7, 30] as const).map(days => {
+    ...([7, 14, 30] as const).map(days => {
       const start = asOf - days * day
       return {
-        kind: days === 7 ? '7d' : '30d', patch: null,
+        kind: `${days}d` as const, patch: null,
         window: { start: iso(start), end: iso(asOf) },
         games: games.filter(game => game.start >= start && game.start < asOf),
       }

@@ -37,6 +37,19 @@ The converter groups repeated players with an opaque key: an HMAC-SHA256 of the 
 
 Each build also runs the validation in `src/domains/champions/validation.ts` and writes the result to `meta.validation` in `index.json`. The page shows it under **Method check**. `--permutations` sets the number of permuted-outcome runs (default 99). A lane or cross-role spread pair at p ≤ 0.05 after those runs gets more runs, up to 399 in total, before the spread-signal rule decides it. `--rank-label` adds a rank label to the scope. Set it only when the collector recorded the rank at game time. The headline comes from the sampling frame in the archive metadata, not from the platform.
 
+## Count skill orders
+
+`tools/champions/skill-orders.ts` counts how players leveled their skills and writes the one file that the draft adviser reads. It uses the same match exclusions as the converter.
+
+```sh
+pnpm exec tsx tools/champions/skill-orders.ts --archive /path/to/archive --platform EUW1 --patch 16.23 \
+  --champion-data data/raw/ddragon/16.23.1/championFull.json --output public/data/champions/setup/skills.json
+```
+
+`--champion-data` adds ability names and icons. Without `--archive` it adds them to an existing output and keeps its counts.
+
+The output holds shares and raw wins per champion and role, and no player identifiers. It is **Descriptive**. A max order needs two skills at rank five, so it leaves out short games. The level-by-level order also leaves out games where a point came before its level, mostly the Triple Tonic rune's extra point at level 9, because later points no longer line up with levels. Aphelios's R ranks up by itself and is not counted. Kha'Zix's evolutions are counted apart from skill points, each among games that made the same evolutions before it. Kai'Sa and Viktor evolve too, but not by level, so theirs are left out. Zeri's first Q is automatic and missing from the timeline, so the counter adds it. Roles below `--min-games` (default 20) are dropped. The command refuses EUW1 16.24, which the hold-out rules below reserve.
+
 ## Build the December 12 Coach snapshot
 
 Run `pnpm exec tsx tools/champions/windows.ts config.json` with a fresh output directory and offline archive copies. Each archive needs a `matches/` directory. Group all copies for one platform in one input so the tool counts each match ID once. Add inputs for EUW1, KR, and SG2 as needed.
@@ -55,7 +68,7 @@ Each detail directory also holds `blind-picks.json`, with every role's blind-pic
 
 The tool writes `inventory.json`, one version 6 index and detail directory per available set, and `SHA256SUMS`. Mount the output at `/data/champions`. The 1,000-game threshold is provisional.
 
-Rolling windows include starts from seven or thirty days before `asOf` up to but excluding `asOf`. The inventory reports the first and last eligible starts. A patch row counts all held games on that patch. A rolling row counts only held games whose starts fall inside the window.
+Rolling windows include starts from 7, 14 or 30 days before `asOf` up to but excluding `asOf`. The inventory reports the first and last eligible starts. A patch row counts all held games on that patch. A rolling row counts only held games whose starts fall inside the window.
 
 The December 12 hold-out rules stay fixed if you change `asOf`. Each otherwise eligible game gets the first applicable reason in this order.
 

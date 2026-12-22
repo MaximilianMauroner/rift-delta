@@ -309,3 +309,5 @@ export function resolveSetupAsset(kind: SetupAssetKind, value: string, patch?: s
       return itemAsset(value, patch)
   }
 }
+
+export const abilityIconUrl = (file: string, patch: string) => `${DDRAGON_CDN}/${dataDragonVersion(patch)}/img/spell/${file}`
