@@ -51,6 +51,8 @@ Run `pnpm exec tsx tools/champions/windows.ts config.json` with a fresh output d
 }
 ```
 
+Each detail directory also holds `blind-picks.json`, with every role's blind-pick rates in one file. For sets published without it, the production server builds the same summary from the detail files, keeps it in memory and rebuilds it when `index.json` changes. If the page cannot get the summary, it reads the detail files itself.
+
 The tool writes `inventory.json`, one version 6 index and detail directory per available set, and `SHA256SUMS`. Mount the output at `/data/champions`. The 1,000-game threshold is provisional.
 
 Rolling windows include starts from seven or thirty days before `asOf` up to but excluding `asOf`. The inventory reports the first and last eligible starts. A patch row counts all held games on that patch. A rolling row counts only held games whose starts fall inside the window.

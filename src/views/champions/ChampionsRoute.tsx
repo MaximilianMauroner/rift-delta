@@ -19,7 +19,8 @@ import { formatInt } from './format'
 import { BlindPicks } from './BlindPicks'
 import { RoleTierTable } from './RoleTierTable'
 import { ResearchTiers } from './ResearchTiers'
-import type { WindowIndex } from '../../browser/champions/championData'
+import { loadBlindPicks, type WindowIndex } from '../../browser/champions/championData'
+import { scheduleIdleWork } from '../../browser/rankings/prefetch'
 import { ChampionFilterSearch, RankFilter, RoleFilter } from './ChampionFilters'
 import { gameTiers, tierLists, type TierList } from './ranking'
 import './champions.css'
@@ -48,6 +49,10 @@ function ChampionsContent({
   const detailIndex = source ?? index
   const view = currentList(routeState)
   const search = routeState.find ?? ''
+  // Older indexes leave out blind-pick rates. Fetch them while the page is idle, before the list is opened.
+  const warmBlindPicks = championId === null && !index.regionalIndexes
+    && index.tierRows.some(row => row.supported && row.blindPick.status === 'estimated' && !row.blindPick.matchups)
+  useEffect(() => warmBlindPicks ? scheduleIdleWork(() => { void loadBlindPicks(index) }) : undefined, [index, warmBlindPicks])
   const roleTabs = detail && championId !== null ? (
     <Segmented ariaLabel="Observed roles for champion" className="setup-roles" fill="phone" value={activeDetailRole}
       onChange={role => onSelectChampion(role, championId)}

@@ -8,6 +8,7 @@ import {
   PUBLISHED_CHAMPIONS_VERSION,
   ROLE_LABELS,
   blindPickEstimate,
+  buildBlindPicks,
   roleIndex,
   type PublishedBlindPickSummary,
   type PublishedChampionCatalogEntry,
@@ -597,6 +598,11 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
       if (bytes > maxDetailBytes) maxDetailBytes = bytes
       fileCount++
     }
+
+    const blindPicksJson = `${JSON.stringify(buildBlindPicks(index, details.values()))}\n`
+    await writeFile(join(stageChampsDir, 'blind-picks.json'), blindPicksJson, 'utf8')
+    totalBytes += Buffer.byteLength(blindPicksJson, 'utf8')
+    fileCount++
 
     await mkdir(resolve(outputDir, '..'), { recursive: true })
     await rm(outputDir, { recursive: true, force: true })
