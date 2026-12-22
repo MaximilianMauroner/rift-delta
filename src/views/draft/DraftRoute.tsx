@@ -19,6 +19,7 @@ import {
   type Platform,
 } from '../../domains/champions/personal'
 import { championById, championName, flexFor, roleNames } from '../../domains/coach/catalog'
+import { chooseRole } from '../../domains/coach/draftMoves'
 import { emptyBoard, pickTurn } from '../../domains/coach/draftPreview'
 import type { DraftBoardState, DraftRecommendationResponse } from '../../domains/coach/types'
 import { plainError } from '../../shared/errors'
@@ -91,7 +92,7 @@ export function DraftRoute() {
     setUndo(undefined)
     setBoard(current => ({
       ...current,
-      role: nextRole,
+      ...chooseRole(current, current.side, current.pickSlot - 1, nextRole),
       pool: nextPool,
       personalMatches: nextProfile.personalMatches,
     }))
@@ -118,8 +119,8 @@ export function DraftRoute() {
     <div className="draft-layout">
       <Panel className="coach-block">
         <PanelHeader title="Draft board" actions={undo
-          ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button variant="outline" onClick={() => { setBoard(undo); setUndo(undefined) }}>Undo</Button></span>
-          : <Button variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { setUndo(board); setBoard(freshBoard(board.pool, board.role)) }}>Reset board</Button>} />
+          ? <span className="flex items-center gap-2 text-xs text-muted" role="status">Board reset<Button size="sm" variant="outline" onClick={() => { setBoard(undo); setUndo(undefined) }}>Undo</Button></span>
+          : <Button size="sm" variant="ghost" disabled={isEmptyBoard(board)} onClick={() => { setUndo(board); setBoard(freshBoard(board.pool, board.role)) }}>Reset board</Button>} />
         <DraftBoard board={board} update={update} account={profile.account} togglePool={togglePool} patch={iconPatch} />
         {!saved && <p role="alert">Storage unavailable. Edits last until you leave this page.</p>}
       </Panel>
@@ -127,7 +128,7 @@ export function DraftRoute() {
         <PanelHeader title="Recommendations" actions={result && <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>} />
         {!response && <p role="status">Updating advice…</p>}
         {response?.error && <p role="alert">{response.error} <Button variant="outline" onClick={() => update({})}>Retry</Button></p>}
-        {result?.source === 'Local preview' && <Alert variant="warning" className="mb-3" role="status">
+        {result?.source === 'Local preview' && <Alert variant="warning" className="mb-4" role="status">
           <TriangleAlert aria-hidden="true" />
           <AlertTitle>The live model is not reachable</AlertTitle>
           <AlertDescription>These picks come from a built-in preview with illustrative matchups, not from the model. Reload the page to try the model again.</AlertDescription>
@@ -141,7 +142,7 @@ export function DraftRoute() {
 }
 
 function isEmptyBoard(board: DraftBoardState) {
-  return board.bans.every(id => !id) && [...board.Blue, ...board.Red].every(row => !row.championId)
+  return board.bans.every(id => !id) && [...board.Blue, ...board.Red].every(row => !row.championId && !row.roleOverride && !row.riotId)
 }
 
 /**
@@ -319,8 +320,8 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
   const sharedConfidence = shown.length > 1 && shown.every(level => level === shown[0]) ? shown[0] : undefined
   const confidence = (level: string, games: number) => sharedConfidence ? `${games.toLocaleString('en')} games` : `${level} confidence · ${games.toLocaleString('en')} games`
   const poolStats = pool ? board.pool.find(p => p.championId === pool.championId) : undefined
-  return <>
-    <p className="mb-3 text-xs text-muted">{data.scope}{sharedConfidence && ` · Every pick and ban below is marked ${sharedConfidence.toLowerCase()} confidence`}</p>
+  return <div className="draft-advice">
+    <p className="text-xs text-muted">{data.scope}{sharedConfidence && ` · Every pick and ban below is marked ${sharedConfidence.toLowerCase()} confidence`}</p>
     {postLock ? <section className="grid gap-3">
       <div className="draft-entity-row">
         <ChampionIcon championId={postLock.championId} patch={patch} size="lg" />
@@ -340,19 +341,19 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
       </div>
       <p className="text-xs text-muted">{postLock.reason}</p>
     </section> : <>
-      {([['Best pool pick', pool], ['Best overall pick', best]] as const).map(([label, row]) => <section key={label} className="mb-2 rounded-lg bg-raised p-3">
-          <h3 className="text-sm text-muted">{label}</h3>
+      {([['Best pool pick', pool], ['Best overall pick', best]] as const).map(([label, row]) => <section key={label} className="draft-card" data-lead={!!row && row === (pool ?? best)}>
+          <h3 className="text-xs text-muted">{label}</h3>
           {row ? <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="draft-entity-row">
-                <ChampionIcon championId={row.championId} patch={patch} size="md" />
+                <ChampionIcon championId={row.championId} patch={patch} size="lg" />
                 <strong className="coach-value">{championName(row.championId)}</strong>
               </span>
               {/* One primary: the first recommendation shown (the pool pick when there is one). */}
               <Button size="sm" variant={row === (pool ?? best) ? 'default' : 'outline'} onClick={() => lock(row.championId)}>Lock {championName(row.championId)}</Button>
             </div>
             <p>{row.reason}</p>
-            <div className="mt-1 flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2">
               <Badge>{confidence(row.confidence, row.games)}</Badge>
               {label === 'Best pool pick' && poolStats && poolStats.games > 0 && (
                 <Badge>
@@ -361,22 +362,22 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
               )}
               {row === best && pool !== best && <Badge>Outside pool</Badge>}
             </div>
-          </> : <p>{best ? 'Link your Riot account above or add champions for this role to your pool.' : 'No eligible pick remains.'}</p>}
+          </> : <p className="text-muted">{best ? 'Link your Riot account above or add champions for this role to your pool.' : 'No eligible pick remains.'}</p>}
         </section>)}
       {data.sparseHistory && <p className="text-xs text-muted">Sparse history. Pool experience has limited weight.</p>}
-      <div className="my-3 grid grid-cols-2 gap-3">
-        <p>Pick-order swap value<strong className="block text-base">{swap
+      <div className="draft-card-pair">
+        <p className="draft-card"><span className="text-xs text-muted">Pick-order swap value</span><strong className="text-base">{swap
           ? `${signed(swap.deltaPp)} pp · Turn ${pickTurn(board.side, board.pickOrder, swap.slot)}` : 'No later swap'}</strong>
           {swap?.isSimulatedOrder && <span className="text-xs text-muted">Simulated order</span>}</p>
-        <p>Blind-pick risk<strong className="block text-base">{best ? signed(best.blindCvarPp) + ' pp' : 'Unavailable'}</strong></p>
+        <p className="draft-card"><span className="text-xs text-muted">Blind-pick risk</span><strong className="text-base">{best ? signed(best.blindCvarPp) + ' pp' : 'Unavailable'}</strong></p>
       </div>
     </>}
-    <div className="mt-4 grid grid-cols-2 gap-3 border-t pt-3">
-      {[data.bestOverallBan, data.bestLaneBan].map((ban, index) => <section key={index}>
-        <h3 className="text-muted">{index ? 'Best lane ban' : 'Best overall ban'}</h3>
+    <div className="draft-card-pair">
+      {[data.bestOverallBan, data.bestLaneBan].map((ban, index) => <section key={index} className="draft-card">
+        <h3 className="text-xs text-muted">{index ? 'Best lane ban' : 'Best overall ban'}</h3>
         {ban ? <>
-          <span className="draft-entity-row mt-1">
-            <ChampionIcon championId={ban.championId} patch={patch} size="sm" />
+          <span className="draft-entity-row">
+            <ChampionIcon championId={ban.championId} patch={patch} size="md" />
             <strong className="text-lg">{championName(ban.championId)}</strong>
           </span>
           <p>{percent(ban.pickRate)} {local ? 'even pick odds' : 'simulated pick rate'}</p>
@@ -385,7 +386,7 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
         </> : 'Unavailable'}
       </section>)}
     </div>
-    <Explain className="mt-4" summary="What these numbers mean">
+    <Explain summary="What these numbers mean">
       <ExplainTerms>
         {local
           ? <ExplainTerm term="pp">In this preview, rule-of-thumb points from class matchups. They are not an estimated change in win chance.</ExplainTerm>
@@ -405,7 +406,7 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
           : <ExplainTerm term="Bans">Simulated pick rate is how often the enemy picks the champion in the adviser's simulated drafts, not a published pick rate. Replacement gain is the win chance the ban adds, weighted by those pick chances: when the enemy would have picked it, they pick something else instead.</ExplainTerm>}
       </ExplainTerms>
     </Explain>
-  </>
+  </div>
 }
 
 // Driver columns that are zero for every champion say nothing yet (an empty

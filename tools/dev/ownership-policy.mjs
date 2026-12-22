@@ -46,6 +46,7 @@ const domainDefinitions = {
     entries: {
       'catalog.ts': { browserRuntime: true },
       'client.ts': { browserRuntime: true },
+      'draftMoves.ts': { browserRuntime: true },
       'draftPreview.ts': { browserRuntime: true },
       'reviewPreview.ts': { browserRuntime: true },
       'types.ts': { browserRuntime: true },

@@ -72,37 +72,139 @@
 }
 .coach-pair, .draft-layout, .coach-triple { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(0, 1fr); }
 .coach .coach-value { font-size: var(--type-xl); font-weight: 700; letter-spacing: var(--tracking-tight); }
-.draft-slot {
+/* The recommendation column: one gap, one card look. */
+.draft-advice { display: grid; gap: 12px; }
+.draft-card { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px 16px; border-radius: var(--r-md); background: var(--raised); }
+.draft-card [data-slot="badge"] { background: var(--sunk); }
+.draft-card[data-lead="true"] { box-shadow: var(--focus-box); }
+.draft-card-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+
+/* The board sizes itself on its own column, not on the window. */
+.draft-board { container-type: inline-size; display: grid; gap: 20px; }
+.draft-setup { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.draft-teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.draft-team { display: grid; align-content: start; gap: 12px; min-width: 0; }
+.draft-team-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 1.75rem; }
+.draft-board-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.draft-board-foot p { max-width: 58ch; color: var(--muted); font-size: var(--type-xs); }
+
+.draft-bans { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.draft-ban {
+  position: relative;
   display: grid;
-  grid-template-columns: 1.5rem 2rem minmax(0, 1fr);
-  gap: 8px;
-  align-items: center;
-  text-align: left;
-  border-bottom: 1px solid var(--line);
-  padding: 8px 6px;
-  min-height: 4rem;
+  place-items: center;
+  aspect-ratio: 1;
+  max-height: 3rem;
   width: 100%;
+  overflow: hidden;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: var(--type-xs);
   cursor: pointer;
 }
-.draft-slot:hover { background: var(--raised); }
-.draft-slot[data-own="true"] { background: var(--focus-wash); box-shadow: var(--focus-box); border-radius: var(--r-md); }
-.draft-slot small { font-size: var(--type-xs); line-height: 1.3; color: var(--muted); display: block; }
-.draft-bans-caption { margin-bottom: 4px; color: var(--muted); font-size: var(--type-caption); font-weight: 600; }
-.draft-bans { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
-.draft-bans button { min-width: 0; padding: 4px; white-space: normal; overflow-wrap: anywhere; height: auto; min-height: var(--control-h); }
-.draft-ban-pill {
+.draft-ban svg { width: 1rem; height: 1rem; opacity: 0.6; }
+.draft-ban[data-filled="true"] { border-style: solid; background: var(--raised); }
+.draft-ban .draft-champ-icon { width: 100%; height: 100%; border: 0; border-radius: 0; }
+/* The strike says "banned" without relying on the grey. */
+.draft-ban[data-filled="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top right, transparent calc(50% - 1px), var(--text) calc(50% - 1px), var(--text) calc(50% + 1px), transparent calc(50% + 1px));
+}
+
+.draft-slots { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.draft-slot {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 4rem;
+  padding: 6px 8px 6px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.draft-slot[data-filled="true"] { background: var(--raised); }
+.draft-slot[data-own="true"] { background: var(--focus-wash); border-color: var(--focus); }
+.draft-turn, .draft-role, .draft-pick { cursor: grab; }
+.draft-turn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  max-width: 100%;
-  min-width: 0;
+  align-self: stretch;
+  min-width: 2.25rem;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+  font-size: var(--type-xs);
+  font-weight: 600;
 }
-.draft-ban-pill s {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.draft-turn svg { width: 0.875rem; height: 0.875rem; opacity: 0.6; }
+.draft-turn span { min-width: 1.25em; text-align: center; }
+.draft-role {
+  display: inline-grid;
+  place-items: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--active);
+  color: var(--text);
 }
+/* Dashed is the product's mark for provisional: a likely role, not a set one. */
+.draft-role[data-set="false"] { border-style: dashed; border-color: var(--muted); background: transparent; color: var(--muted); }
+.draft-role svg { width: 1.125rem; height: 1.125rem; }
+.draft-role-name { display: none; }
+.draft-pick { display: flex; align-items: center; gap: 12px; min-width: 0; align-self: stretch; text-align: left; border-radius: var(--r-sm); }
+.draft-pick .draft-champ-icon-empty { border-color: var(--muted); }
+.draft-pick-text { display: grid; gap: 2px; min-width: 0; }
+.draft-pick strong, .draft-pick small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }
+.draft-pick small { color: var(--muted); font-size: var(--type-xs); }
+.draft-pick small span + span::before { content: " · "; color: var(--muted); }
+.draft-slot[data-filled="false"] strong { color: var(--muted); font-weight: 600; }
+@media (hover: hover) {
+  .draft-ban:hover, .draft-slot:not([data-own="true"]):hover { border-color: var(--muted); }
+  .draft-turn:hover, .draft-role:hover { background: var(--active); color: var(--text); }
+}
+
+/* Dragging: targets that accept the item stay lit, the rest step back. */
+.draft-board :is(.draft-turn, .draft-role, .draft-pick, .draft-ban) { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.draft-board [data-drop="source"] { opacity: 0.45; }
+.draft-board [data-drop="closed"] { opacity: 0.35; }
+.draft-board [data-drop="over"] { border-style: solid; border-color: var(--focus); background: var(--active); box-shadow: var(--focus-box); }
+:root[data-draft-dragging], :root[data-draft-dragging] * { cursor: grabbing; }
+.draft-ghost {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 6px;
+  border: 1px solid var(--focus);
+  border-radius: var(--r-md);
+  background: var(--raised);
+  box-shadow: var(--lift-shadow);
+  font-size: var(--type-sm);
+  font-weight: 600;
+  pointer-events: none;
+}
+@container (max-width: 30rem) {
+  /* Too narrow for one line: the champion sits above, its role below. */
+  .draft-teams { gap: 12px; }
+  .draft-slot { grid-template-columns: auto minmax(0, 1fr); gap: 6px; padding: 6px; }
+  .draft-turn { grid-row: 1 / span 2; min-width: 1.25rem; flex-direction: column; gap: 4px; }
+  .draft-pick { grid-column: 2; grid-row: 1; gap: 8px; }
+  .draft-role { grid-column: 2; grid-row: 2; display: inline-flex; justify-content: flex-start; gap: 6px; width: 100%; padding-inline: 8px; font-size: var(--type-xs); font-weight: 600; }
+  .draft-role-name { display: inline; }
+  .draft-pick-role, .draft-pick-long { display: none; }
+  .draft-pick small .draft-pick-role:first-child + span::before { content: ""; }
+  /* Five bans share half a phone, so they grow tall instead of wide. */
+  .draft-bans { gap: 4px; }
+  .draft-bans .draft-ban { min-width: 0; aspect-ratio: auto; height: var(--touch-target); }
+  .draft-board-foot { flex-direction: column; align-items: flex-start; gap: 12px; }
+}
+
 .draft-entity-row {
   display: inline-flex;
   align-items: center;
@@ -337,11 +439,7 @@
 }
 @container (max-width: 30.625rem) {
   .coach .coach-block { padding: 12px; }
-  .draft-slot { grid-template-columns: 1.25rem 1.75rem minmax(0, 1fr); min-height: 4.5rem; }
-  /* Five bans stay on one line: a number until filled, an icon after. */
-  .draft-bans button { min-height: var(--touch-target); padding: 2px; font-size: var(--type-caption); }
-  .draft-bans .draft-ban-pill s { display: none; }
-  .draft-slot { min-height: 3.5rem; }
+  .draft-card { padding: 12px; }
 }
 
 .draft-next { display: none; }
