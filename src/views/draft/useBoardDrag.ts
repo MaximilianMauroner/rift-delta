@@ -33,7 +33,17 @@ export function useBoardDrag(onDrop: (item: DragItem, to: Spot) => void) {
   const suppressClick = useRef(false)
   const drop = useRef(onDrop)
   useEffect(() => { drop.current = onDrop })
-  useEffect(() => () => stop.current?.(), [])
+  const dragging = useRef(false)
+  useEffect(() => {
+    const listeners = new AbortController()
+    const { signal } = listeners
+    // Not every drag ends in a click, so the next press always starts clean.
+    window.addEventListener('pointerdown', () => { suppressClick.current = false }, { capture: true, signal })
+    // Once a finger holds an item, its moves must not scroll the page. Safari
+    // ignores a blocker added after the touch started, so it stays registered.
+    window.addEventListener('touchmove', move => { if (dragging.current) move.preventDefault() }, { signal, passive: false })
+    return () => { listeners.abort(); stop.current?.() }
+  }, [])
 
   const place = useCallback(() => {
     if (ghost.current) ghost.current.style.transform = `translate(${point.current.x + 12}px, ${point.current.y + 12}px)`
@@ -43,7 +53,6 @@ export function useBoardDrag(onDrop: (item: DragItem, to: Spot) => void) {
   const ghostRef = useCallback((node: HTMLElement | null) => { ghost.current = node; place() }, [place])
 
   function start(event: PointerEvent, item: DragItem) {
-    suppressClick.current = false
     if (event.button !== 0 || !event.isPrimary) return
     // The innermost handle wins: a role chip sits inside a draggable row.
     event.stopPropagation()
@@ -60,32 +69,42 @@ export function useBoardDrag(onDrop: (item: DragItem, to: Spot) => void) {
       clearTimeout(hold)
       listeners.abort()
       stop.current = undefined
+      dragging.current = false
       document.documentElement.removeAttribute('data-draft-dragging')
       setDrag(undefined)
     }
     function begin() {
       active = true
-      suppressClick.current = true
+      dragging.current = true
       document.documentElement.setAttribute('data-draft-dragging', '')
       setDrag({ item })
+    }
+    /** Finds the slot under the pointer. It also moves when the page scrolls under a still pointer. */
+    function aim() {
+      const key = document.elementFromPoint(point.current.x, point.current.y)?.closest<HTMLElement>('[data-spot]')?.dataset.spot
+      const next = key && accepts(item, readSpot(key)) ? key : undefined
+      if (next !== over) { over = next; setDrag({ item, over }) }
     }
     const hold = touch ? setTimeout(begin, TOUCH_HOLD_MS) : undefined
     stop.current = end
 
     window.addEventListener('pointermove', move => {
       if (move.pointerId !== pointerId) return
+      // The release was lost, for example to a native menu.
+      if (!touch && move.buttons === 0) { end(); return }
       point.current = { x: move.clientX, y: move.clientY }
+      const distance = Math.hypot(move.clientX - clientX, move.clientY - clientY)
       if (!active) {
-        const distance = Math.hypot(move.clientX - clientX, move.clientY - clientY)
         if (touch) { if (distance > TOUCH_SLOP) end(); return }
         if (distance < MOUSE_SLOP) return
         begin()
       }
+      // A long press without a drag still counts as a tap.
+      if (!touch || distance > TOUCH_SLOP) suppressClick.current = true
       place()
-      const key = document.elementFromPoint(move.clientX, move.clientY)?.closest<HTMLElement>('[data-spot]')?.dataset.spot
-      const next = key && accepts(item, readSpot(key)) ? key : undefined
-      if (next !== over) { over = next; setDrag({ item, over }) }
+      aim()
     }, { signal })
+    window.addEventListener('scroll', () => { if (active) aim() }, { signal, capture: true })
     window.addEventListener('pointerup', up => {
       if (up.pointerId !== pointerId) return
       const target = active ? over : undefined
@@ -95,8 +114,6 @@ export function useBoardDrag(onDrop: (item: DragItem, to: Spot) => void) {
     window.addEventListener('pointercancel', cancel => { if (cancel.pointerId === pointerId) end() }, { signal })
     window.addEventListener('blur', end, { signal })
     window.addEventListener('keydown', key => { if (active && key.key === 'Escape') { key.preventDefault(); end() } }, { signal })
-    // Once a finger holds an item, its moves must not scroll the page or open a menu.
-    window.addEventListener('touchmove', move => { if (active) move.preventDefault() }, { signal, passive: false })
     window.addEventListener('contextmenu', menu => { if (touch) menu.preventDefault() }, { signal })
   }
 

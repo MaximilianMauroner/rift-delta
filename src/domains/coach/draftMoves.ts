@@ -1,5 +1,6 @@
 import { ROLES, type Role } from '../champions/types.ts'
 import { championById, flexFor } from './catalog.ts'
+import { laneShare } from './laneShares.ts'
 import type { DraftBoardState, DraftPick, Side } from './types.ts'
 
 /** A place on the board that holds a champion. */
@@ -26,8 +27,8 @@ export function teamRoles(board: DraftBoardState, side: Side): { role: Role, set
   let best = lineups[0], bestScore = -Infinity
   for (const lineup of lineups) {
     if (pins.some((pin, i) => pin && pin !== lineup[i])) continue
-    const score = board[side].reduce((sum, row, i) => row.flex.length
-      ? sum + Math.log((row.flex.find(entry => entry.role === lineup[i])?.probability ?? 0) + 0.02) : sum, 0)
+    const score = board[side].reduce((sum, { championId }, i) => championId
+      ? sum + Math.log((laneShare(championId, lineup[i]) ?? 0) + 0.01) : sum, 0)
     if (score > bestScore + 1e-9) { best = lineup; bestScore = score }
   }
   return best.map((role, i) => ({ role, set: !!pins[i] }))
@@ -58,11 +59,17 @@ export function chooseRole(board: DraftBoardState, side: Side, index: number, ro
     ? [[index, role], [holder, roles[index].role]] : [[index, role]])
 }
 
-/** Two players trade pick turns and take their champion, role and Riot ID along. */
+/**
+ * Two players trade pick turns and take their champion, set role and Riot ID
+ * along. A guessed role is not carried as set, because it follows the champion.
+ * Two empty teammates have nothing but their roles to trade, so that sets them.
+ */
 export function swapTurns(board: DraftBoardState, side: Side, a: number, b: number): Patch {
   const roles = teamRoles(board, side)
+  const rolesOnly = [a, b].every(index => !isOwn(board, side, index) && !board[side][index].championId)
   const moved = (index: number): DraftPick => ({
-    ...board[side][index], roleOverride: isOwn(board, side, index) ? undefined : roles[index].role,
+    ...board[side][index],
+    roleOverride: isOwn(board, side, index) ? undefined : rolesOnly ? roles[index].role : board[side][index].roleOverride,
   })
   return {
     [side]: board[side].with(a, moved(b)).with(b, moved(a)),
@@ -80,13 +87,9 @@ function held(board: DraftBoardState, spot: Spot): Held {
   return { championId: champion?.id ?? null, hover: false, flex: champion ? flexFor(champion) : [] }
 }
 
-/** Two spots trade champions. Inside one team both slots keep the role they show, so the champion takes it. */
+/** Two spots trade champions. A set role stays with its slot, and a guessed role follows the champion. */
 export function swapChampions(board: DraftBoardState, from: Spot, to: Spot): Patch {
   const next = { ...board }
-  if (from.kind === 'pick' && to.kind === 'pick' && from.side === to.side) {
-    const roles = teamRoles(board, from.side)
-    Object.assign(next, pinRoles(board, from.side, [from.index, to.index].map(i => [i, roles[i].role])))
-  }
   for (const [spot, content] of [[from, held(board, to)], [to, held(board, from)]] as const) {
     if (spot.kind === 'ban') next.bans = next.bans.with(spot.index, content.championId)
     else next[spot.side] = next[spot.side].with(spot.index, { ...next[spot.side][spot.index], ...content })
@@ -94,13 +97,13 @@ export function swapChampions(board: DraftBoardState, from: Spot, to: Spot): Pat
   return { bans: next.bans, Blue: next.Blue, Red: next.Red }
 }
 
-/** Moves the user to the other team. The slot they leave keeps their role, and nobody they join is set to it. */
+/** Moves the user to the other team. The slot they leave goes back to a guessed role, and nobody they join is set to theirs. */
 export function switchSide(board: DraftBoardState, side: Side): Patch {
   if (side === board.side) return {}
   const own = board.pickSlot - 1
   return {
     side,
-    [board.side]: board[board.side].with(own, { ...board[board.side][own], roleOverride: board.role }),
+    [board.side]: board[board.side].with(own, { ...board[board.side][own], roleOverride: undefined }),
     [side]: board[side].map((row, i) => i === own || row.roleOverride === board.role ? { ...row, roleOverride: undefined } : row),
   }
 }

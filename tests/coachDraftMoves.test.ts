@@ -7,7 +7,7 @@ import { chooseRole, findChampion, swapChampions, swapRoles, swapTurns, switchSi
 import { emptyBoard } from '../src/domains/coach/draftPreview'
 import { draftBoardSchema, sides, type DraftBoardState, type DraftPick, type Side } from '../src/domains/coach/types'
 
-const AHRI = 103, VAYNE = 67, VI = 254, DARIUS = 122
+const AHRI = 103, VAYNE = 67, VI = 254, DARIUS = 122, THRESH = 412, JINX = 222, SMOLDER = 901, SENNA = 235, YASUO = 157
 const pick = (championId: number, hover = false): DraftPick => ({ championId, hover, flex: flexFor(championById.get(championId)!) })
 const shown = (board: DraftBoardState, side: Side) => teamRoles(board, side).map(entry => entry.role)
 
@@ -42,6 +42,31 @@ test('likely roles follow the champions and never override a set role', () => {
   assert.deepEqual(shown(after(set, chooseRole(set, 'Red', 0, undefined)), 'Red'), shown(board, 'Red'))
 })
 
+test('a champion with several roles is guessed in the one it is played most', () => {
+  const alone = (id: number) => { const board = emptyBoard(); board.Red[0] = pick(id); return shown(board, 'Red')[0] }
+  assert.deepEqual([SMOLDER, SENNA, YASUO].map(alone), ['BOTTOM', 'UTILITY', 'MIDDLE'])
+})
+
+test('no move turns a guessed role into a set one while a champion can still tell', () => {
+  const next = (board: DraftBoardState, side: Side, index: number, id: number) => after(board, { [side]: board[side].with(index, pick(id)) })
+  const empty = emptyBoard()
+  // The user moves to the third pick, then a support is picked where they were.
+  const turn = next(after(empty, swapTurns(empty, 'Blue', 0, 2)), 'Blue', 0, THRESH)
+  assert.deepEqual(teamRoles(turn, 'Blue')[0], { role: 'UTILITY', set: false })
+  // A champion moves within the team, then a jungler is picked in the slot it left.
+  const ahri = next(empty, 'Red', 0, AHRI)
+  const champion = next(after(ahri, swapChampions(ahri, { kind: 'pick', side: 'Red', index: 0 }, { kind: 'pick', side: 'Red', index: 1 })), 'Red', 0, VI)
+  assert.deepEqual(shown(champion, 'Red').slice(0, 2), ['JUNGLE', 'MIDDLE'])
+  // The user looks at the other side and comes back.
+  const red = after(empty, switchSide(empty, 'Red'))
+  const side = next(after(red, switchSide(red, 'Blue')), 'Red', 0, JINX)
+  assert.deepEqual(teamRoles(side, 'Red')[0], { role: 'BOTTOM', set: false })
+  for (const board of [turn, champion, side]) {
+    const request = toServerDraftRequest(board)
+    assert.ok([...request.blue, ...request.red].every(row => row.roleOverride === null))
+  }
+})
+
 test('a role swap trades exactly two roles, including the user role', () => {
   const board = emptyBoard()
   const red = after(board, swapRoles(board, 'Red', 0, 4))
@@ -72,11 +97,11 @@ test('champions trade places between slots, teams and bans', () => {
   board.Red[0] = { ...pick(VAYNE), roleOverride: 'TOP' }
   board.Blue[1] = { ...pick(DARIUS, true), riotId: 'Player#EUW' }
   board.bans[7] = AHRI
-  // Inside a team the champion takes the role of the slot it lands on.
+  // Inside a team a set role stays with its slot.
   const inside = after(board, swapChampions(board, { kind: 'pick', side: 'Red', index: 0 }, { kind: 'pick', side: 'Red', index: 3 }))
   assert.equal(inside.Red[0].championId, null)
-  assert.deepEqual([inside.Red[3].championId, inside.Red[3].roleOverride], [VAYNE, 'BOTTOM'])
-  assert.deepEqual(shown(inside, 'Red'), shown(board, 'Red'))
+  assert.deepEqual([inside.Red[3].championId, inside.Red[0].roleOverride, inside.Red[3].roleOverride], [VAYNE, 'TOP', undefined])
+  assert.deepEqual(teamRoles(inside, 'Red')[3], { role: 'BOTTOM', set: false })
   // The Riot ID belongs to the player, so it stays.
   const across = after(board, swapChampions(board, { kind: 'pick', side: 'Blue', index: 1 }, { kind: 'pick', side: 'Red', index: 0 }))
   assert.deepEqual([across.Red[0].championId, across.Red[0].hover, across.Blue[1].championId, across.Blue[1].riotId], [DARIUS, true, VAYNE, 'Player#EUW'])
@@ -89,12 +114,12 @@ test('champions trade places between slots, teams and bans', () => {
   ])
 })
 
-test('switching sides leaves the old role behind and clears a clash on the new team', () => {
+test('switching sides frees the old slot and clears a clash on the new team', () => {
   const board = emptyBoard()
   board.Red[3] = { ...pick(AHRI), roleOverride: 'MIDDLE' }
   const next = after(board, switchSide(board, 'Red'))
   assert.equal(next.side, 'Red')
-  assert.equal(next.Blue[0].roleOverride, 'MIDDLE')
+  assert.equal(next.Blue[0].roleOverride, undefined)
   assert.equal(next.Red[3].roleOverride, undefined)
   assert.deepEqual(switchSide(board, 'Blue'), {})
 })

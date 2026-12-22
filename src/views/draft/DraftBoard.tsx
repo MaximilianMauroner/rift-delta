@@ -51,9 +51,11 @@ export function DraftBoard(props: Props) {
       setMoved(`${id ? championName(id) : 'Empty slot'} moved to ${spotName(to)}${other ? `, ${championName(other)} to ${spotName(item.from)}` : ''}.`)
     } else if (to.kind === 'pick') {
       const { side: team, index } = item.from
-      const role = roleNames[lineup[team][index].role]
-      update((item.kind === 'role' ? swapRoles : swapTurns)(board, team, index, to.index))
-      setMoved(`${role} moved to ${spotName(to)}.`)
+      const patch = (item.kind === 'role' ? swapRoles : swapTurns)(board, team, index, to.index)
+      update(patch)
+      const next = { ...board, ...patch }
+      const id = next[team][to.index].championId
+      setMoved(`${spotName(to)} is now ${id ? championName(id) + ', ' : ''}${roleNames[teamRoles(next, team)[to.index].role]}.`)
     }
   }
   const { drag, start, ghostRef, onClickCapture } = useBoardDrag(move)
@@ -61,7 +63,7 @@ export function DraftBoard(props: Props) {
   /** Up and down do what a drag to the next slot does, and focus follows the item. */
   function nudge(event: KeyboardEvent, item: Exclude<DragItem, { kind: 'champion' }>) {
     const step = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
-    if (!step) return
+    if (!step || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
     event.preventDefault()
     const to = { ...item.from, index: item.from.index + step }
     if (to.index < 0 || to.index > 4) return
@@ -158,7 +160,9 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch, s
   const [hover, setHover] = useState(pick?.hover ?? false)
   const mine = edit.kind === 'pick' && edit.side === board.side && edit.index + 1 === board.pickSlot
   const shownRole = mine ? board.role : pick?.roleOverride
-  const [role, setRole] = useState(shownRole)
+  // Set only once the field is edited, so a pick never writes back a role that changed meanwhile.
+  const [roleEdit, setRoleEdit] = useState<{ role?: Role }>()
+  const role = roleEdit ? roleEdit.role : shownRole
   const [riotId, setRiotId] = useState(pick?.riotId ?? '')
   const teammate = edit.kind === 'pick' && edit.side === board.side && !mine
   const parsed = teammate && riotId.trim() ? parseRiotId(riotId) : null
@@ -181,7 +185,7 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch, s
       setRow({ championId: id, flex: champ ? flexFor(champ) : [] })
     }
     setRow({ hover: !!id && hover, riotId: teammate ? riotId.trim() || undefined : undefined })
-    if (edit.kind === 'pick' && role !== shownRole) add(chooseRole(next, edit.side, edit.index, role))
+    if (edit.kind === 'pick' && roleEdit && role !== shownRole) add(chooseRole(next, edit.side, edit.index, role))
     update(patches)
     close()
   }
@@ -204,7 +208,7 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch, s
         {invalid && <span role="alert">{invalid}</span>}
       </label>}
       <label className="coach-label">{mine ? 'Your role' : 'Role'}
-        <Select value={role ?? ''} onChange={e => setRole(e.target.value as Role || undefined)}>
+        <Select value={role ?? ''} onChange={e => setRoleEdit({ role: e.target.value as Role || undefined })}>
           {!mine && <option value="">{shownRole || !likely ? 'Likely role' : `Likely: ${roleNames[likely]}`}</option>}{roles()}
         </Select>
       </label>
