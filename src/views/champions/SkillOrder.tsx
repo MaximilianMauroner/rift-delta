@@ -143,9 +143,9 @@ function Plan({ plan, abilities, patch, open }: { plan: SkillPlan; abilities?: A
 function Verdicts({ rows, values }: { rows: SkillVerdict[]; values: SkillValues }) {
   const patches = values.patches.length > 1 ? `patches ${values.patches[0]}–${values.patches.at(-1)}` : `patch ${values.patches[0]}`
   // Most champions have too few games for an answer. That takes one line, not a list.
-  if (rows.every(row => row.verdict === 'unclear')) return <p className="skill-verdicts"><small>{rows.length > 1 ? 'None of these alternatives' : 'Neither order'} clearly wins more in similar games, {patches}.</small></p>
+  if (rows.every(row => row.verdict === 'unclear')) return <p className="skill-verdicts"><small>{rows.length > 1 ? 'None of these alternatives' : 'Neither order'} clearly wins more in similar games, <span>{patches}.</span></small></p>
   return <div className="skill-verdicts" role="group" aria-label="Which order wins more">
-    <b className="skill-label">Which wins more <small>in similar games, {patches}</small></b>
+    <b className="skill-label">Which wins more <small>in similar games, <span>{patches}</span></small></b>
     <dl>{rows.map(row => <div key={row.label}>
       <dt>{row.label}</dt>
       <dd>{row.verdict === 'clear'

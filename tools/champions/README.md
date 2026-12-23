@@ -54,7 +54,7 @@ The output holds shares and raw wins per champion and role, and no player identi
 
 `tools/ml/rift_ml/choices/skills.py` estimates how much one skill order wins over another among similar games. It compares orders from the moment they split and keeps games that end later:
 
-- **First three levels.** Adjusts for what was known before the game: rank, champion experience, recent results, keystone, lane opponent, both teams, region and patch.
+- **First three levels.** Adjusts for what was known before the game: champion experience, past and recent results, rank where known, keystone, lane opponent, both teams, region and patch.
 - **First skill to max.** The skill that reaches rank 3 first. Also adjusts for the game just before the fourth point: gold, experience, kills, stats and time.
 - **Second skill to max.** The next skill that reaches rank 3, measured from the first point that raises it or its rival again, usually level 8.
 - **Kha'Zix's evolutions.** Each one given the evolutions before it.
@@ -76,6 +76,14 @@ The model uses games created up to the December 12 cutoff only, under the hold-o
 ```sh
 python -m rift_ml.choices.skills --lake lake --ddragon ddragon/16.23.1 --output out
 ```
+
+**First result, December 23, 2026.** 108,381 games gave 467 comparisons. None met the rules for a clear difference, 23 were about even, and 444 stayed open. The data is too thin, and the checks agree:
+
+- Ten runs with shuffled orders gave no false finds.
+- In simulated results with a 3-point gap everywhere, estimates were right on average, but only 27 of 467 were found.
+- True gaps look like 1 to 2 points, while a typical comparison is uncertain by about 5.6 points either way. Finding a 2-point gap in one would take roughly 28 times as many games.
+- Rank was known for 1.5% of players, so past results stand in for skill.
+- 141 comparisons met rules 1 and 2. The rest had too few effective players, too little overlap or an order that rank 3 does not predict well.
 
 `report.json` holds every comparison and check. `skill-values.json` is the file the page reads, without players or diagnostics.
 

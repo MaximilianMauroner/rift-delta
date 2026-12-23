@@ -37,6 +37,7 @@
 /* One line per alternative: the decision, the orders, and what the evidence says. */
 .skill-verdicts { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); font-size: var(--type-sm); font-variant-numeric: tabular-nums; }
 .skill-verdicts small { color: var(--muted); font-size: var(--type-caption); font-weight: 400; }
+.skill-verdicts small > span { white-space: nowrap; }
 .skill-verdicts dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
 .skill-verdicts dl > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; }
 .skill-verdicts dt { color: var(--muted); }
