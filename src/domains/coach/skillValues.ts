@@ -15,7 +15,7 @@ const shared = {
 const comparison = z.discriminatedUnion('verdict', [
   z.strictObject({ ...shared, verdict: z.literal('clear'), points: z.number(), low: z.number(), high: z.number() })
     .refine(row => row.low * row.high > 0 && row.low <= row.points && row.points <= row.high, 'A clear range leaves out zero'),
-  z.strictObject({ ...shared, verdict: z.enum(['even', 'unclear']) }),
+  z.strictObject({ ...shared, verdict: z.enum(['even', 'unclear', 'unsupported']) }),
 ])
 
 /** Written by tools/ml/rift_ml/choices/skills.py. The rules for a clear difference are in tools/champions/README.md. */
@@ -26,27 +26,29 @@ export const skillValuesSchema = z.strictObject({
 export type SkillValues = z.infer<typeof skillValuesSchema>
 type Comparison = z.infer<typeof comparison>
 
-export type SkillVerdict = { label: string; order: string; than: string } & (
-  { verdict: 'clear'; points: number; low: number; high: number } | { verdict: 'even' | 'unclear' })
+/** `games` counts both orders, and is 0 when they were never compared. */
+export type SkillVerdict = { label: string; order: string; than: string; games: number } & (
+  { verdict: 'clear'; points: number; low: number; high: number } | { verdict: 'even' | 'unclear' | 'unsupported' })
 
 const text = (order: readonly number[]) => order.map(slot => SKILLS[slot - 1]).join(' ')
 
 /** The same comparison with the better order first, or with the usual order first when neither is better. */
 function oriented(row: Comparison, usual: readonly number[], other: readonly number[]) {
-  if (row.verdict !== 'clear') return { order: text(usual), than: text(other), verdict: row.verdict }
+  const games = row.games + row.thanGames
+  if (row.verdict !== 'clear') return { order: text(usual), than: text(other), games, verdict: row.verdict }
   const { points, low, high } = row
-  return points > 0 ? { order: text(row.order), than: text(row.than), verdict: row.verdict, points, low, high }
-    : { order: text(row.than), than: text(row.order), verdict: row.verdict, points: -points, low: -high, high: -low }
+  return points > 0 ? { order: text(row.order), than: text(row.than), games, verdict: row.verdict, points, low, high }
+    : { order: text(row.than), than: text(row.order), games, verdict: row.verdict, points: -points, low: -high, high: -low }
 }
 
-/** One verdict for each alternative the plan shows. An alternative without a comparison counts as unclear. */
+/** One verdict for each alternative the plan shows. One the model never compared is unsupported, which is not a finding. */
 export function skillVerdicts(values: SkillValues, championId: number, role: Role, plan: SkillPlan): SkillVerdict[] {
   const rows = values.champions[championId]?.[role] ?? []
   const compare = (label: string, kind: Comparison['kind'], given: number[], usual: number[], other: number[]): SkillVerdict => {
     const [a, b] = [usual.join(), other.join()]
     const row = rows.find(row => row.kind === kind && row.given.join() === given.join()
       && ((row.order.join() === a && row.than.join() === b) || (row.order.join() === b && row.than.join() === a)))
-    return { label, ...(row ? oriented(row, usual, other) : { order: text(usual), than: text(other), verdict: 'unclear' as const }) }
+    return { label, ...(row ? oriented(row, usual, other) : { order: text(usual), than: text(other), games: 0, verdict: 'unsupported' as const }) }
   }
   const { start, otherStart, max, otherMax, evolve } = plan
   const first = evolve?.first.slots ?? []

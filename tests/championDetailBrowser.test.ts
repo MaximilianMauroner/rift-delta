@@ -58,8 +58,9 @@ test('champion detail caches only valid shards and blind picks render from the i
       champions: { 1: { TOP: { games: 100, startGames: 100, maxedGames: 100, starts: [{ order: [1, 2, 3], games: 100, wins: 0 }], maxed: skills,
         path: [1, 2, 3, 2, 2, 4, 2, 1, 2, 1, 4, 1, 1, 3, 3, 4, 3, 3] } } },
     } }))
+    let compared = true
     await page.route('**/data/champions/setup/skill-values.json', route => route.fulfill({ json: {
-      version: 1, queueId: 420, games: 100, patches: ['16.22', '16.23'], champions: { 1: { TOP: [
+      version: 1, queueId: 420, games: 100, patches: ['16.22', '16.23'], champions: !compared ? {} : { 1: { TOP: [
         { kind: 'first', given: [], order: [2], than: [1], games: 60, thanGames: 40, verdict: 'clear', points: -1.8, low: -3.2, high: -.4 }] } },
     } }))
     await page.route('**/api/coach/builds/evaluate', route => {
@@ -99,7 +100,7 @@ test('champion detail caches only valid shards and blind picks render from the i
     assert.deepEqual(await steps.allInnerTexts().then(texts => texts.map(text => text.replace(/\s+/g, ' ').trim())), ['W by 9 · 60%', 'Q by 13', 'E by 18', 'or Q 40%', 'E', 'W last'])
     assert.equal(await switches.count(), 1)
     const wins = order.getByRole('group', { name: 'Which order wins more' })
-    assert.equal((await wins.locator('dl').innerText()).replace(/\s+/g, ' ').trim(), 'Max first Q over W +1.8 pp likely 0.4 to 3.2')
+    assert.equal((await wins.locator('dl').innerText()).replace(/\s+/g, ' ').trim(), 'Max first Q over W +1.8 pp likely 0.4 to 3.2 · 100 games')
     await switches.click()
     assert.equal(await steps.count(), 3)
     assert.equal(await wins.count(), 0)
@@ -276,6 +277,10 @@ test('champion detail caches only valid shards and blind picks render from the i
     await page.waitForURL(playersUrl)
     await page.goForward()
     await page.getByRole('group', { name: 'Role filter' }).waitFor()
+    // An order the model never compared is not reported as a tie.
+    compared = false
+    await page.goto(url)
+    await order.getByText('No fair comparison between these orders yet, patches 16.22–16.23.').waitFor()
     assert.equal(lookups, 1)
     assert.deepEqual(errors, [])
   } finally {

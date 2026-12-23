@@ -64,12 +64,12 @@ Rank 3 stands in for the finished order because finished orders exist only in lo
 These rules were set before any result was computed. A difference gets a number only if all of them hold:
 
 1. Both orders have at least 200 games and 5% of games, 150 effective players, overlap of at least 0.35 and covariate gaps of at most 0.10 SD.
-2. At least 80% of games long enough to finish an order finish the one that rank 3 pointed to, and early endings differ by at most 3 points between the two.
+2. At least 80% of games long enough to finish an order finish the one that rank 3 pointed to. A game that finishes a different skill first counts against it. Early endings differ by at most 3 points between the two.
 3. It survives a 5% false discovery limit over every comparison tried, in all champions, roles and decisions.
 4. Its range, widened for that selection, excludes zero.
 5. Two halves of the players, estimated apart, point the same way.
 
-"About even" needs a 90% interval within 3 points of zero before pooling. Everything else is "no clear difference". The estimate cannot see why a player chose an order, so some bias may remain.
+"About even" needs a 90% interval within 3 points of zero before pooling. A comparison that misses rule 1 or 2, or was never made, is "no fair comparison yet". Everything else is "no clear difference". The estimate cannot see why a player chose an order, so some bias may remain.
 
 The model uses games created up to the December 12 cutoff only, under the hold-out rules below, even when the lake holds later ones. Run it on Colab from the lake tables:
 
@@ -77,13 +77,12 @@ The model uses games created up to the December 12 cutoff only, under the hold-o
 python -m rift_ml.choices.skills --lake lake --ddragon ddragon/16.23.1 --output out
 ```
 
-**First result, December 23, 2026.** 108,381 games gave 467 comparisons. None met the rules for a clear difference, 23 were about even, and 444 stayed open. The data is too thin, and the checks agree:
+**First result, December 23, 2026.** 108,381 games gave 467 comparisons, of which 137 met rules 1 and 2. None of those was a clear difference: 22 were about even and 115 stayed open. The other 330 had no fair comparison: 303 had too few effective players, often because a few regulars play much of the total, and the rest had too little overlap, uneven groups or an order that rank 3 does not predict well. The checks point to thin data:
 
 - Ten runs with shuffled orders gave no false finds.
 - In simulated results with a 3-point gap everywhere, estimates were right on average, but only 27 of 467 were found.
-- True gaps look like 1 to 2 points, while a typical comparison is uncertain by about 5.6 points either way. Finding a 2-point gap in one would take roughly 28 times as many games.
+- A typical comparison is uncertain by about 5.6 points either way. An even chance of finding a 2-point gap in one would take roughly 30 times as many games (`times_the_games_for_2_points` in the report).
 - Rank was known for 1.5% of players, so past results stand in for skill.
-- 141 comparisons met rules 1 and 2. The rest had too few effective players, too little overlap or an order that rank 3 does not predict well.
 
 `report.json` holds every comparison and check. `skill-values.json` is the file the page reads, without players or diagnostics.
 

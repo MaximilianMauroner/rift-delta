@@ -17,19 +17,19 @@ test('each alternative shown gets one verdict, with the better order first', () 
   const rows = [{ ...row, kind: 'start', given: [], order: [Q, W, E], than: [W, Q, E], verdict: 'even' },
     { ...row, kind: 'second', given: [Q], order: [W], than: [E], ...clear, points: -1.8, low: -3.2, high: -.4 }]
   assert.deepEqual(skillVerdicts(values(rows), 121, 'JUNGLE', planOf()), [
-    { label: 'Start', order: 'Q W E', than: 'W Q E', verdict: 'even' },
-    { label: 'Max second', order: 'E', than: 'W', verdict: 'clear', points: 1.8, low: .4, high: 3.2 },
+    { label: 'Start', order: 'Q W E', than: 'W Q E', games: 1200, verdict: 'even' },
+    { label: 'Max second', order: 'E', than: 'W', games: 1200, verdict: 'clear', points: 1.8, low: .4, high: 3.2 },
   ])
 })
 
 test('a comparison written the other way round reads the same', () => {
   const [, second] = skillVerdicts(values([{ ...row, kind: 'second', given: [Q], order: [E], than: [W], ...clear }]), 121, 'JUNGLE', planOf())
-  assert.deepEqual(second, { label: 'Max second', order: 'E', than: 'W', verdict: 'clear', points: 1.8, low: .4, high: 3.2 })
+  assert.deepEqual(second, { label: 'Max second', order: 'E', than: 'W', games: 1200, verdict: 'clear', points: 1.8, low: .4, high: 3.2 })
 })
 
-test('a comparison after another first skill, or none at all, is not a difference', () => {
+test('a comparison after another first skill, or none at all, is not a finding', () => {
   const verdicts = skillVerdicts(values([{ ...row, kind: 'second', given: [W], order: [W], than: [E], ...clear }]), 121, 'JUNGLE', planOf())
-  assert.deepEqual(verdicts.map(({ verdict }) => verdict), ['unclear', 'unclear'])
+  assert.deepEqual(verdicts.map(({ verdict }) => verdict), ['unsupported', 'unsupported'])
   assert.deepEqual(skillVerdicts(values([]), 121, 'JUNGLE', planOf({ starts: [{ order: [Q, W, E], games: 99, wins: 0 }], maxed: [{ order: [Q, W], games: 99, wins: 0 }] })), [])
 })
 
@@ -38,11 +38,12 @@ test('Kha\'Zix\'s evolutions are compared after the ones before them', () => {
   const plan = planOf({ evolutions: [at([], 6, [Q, 100]), at([Q], 11, [W, 50], [R, 45]), at([Q, W], 16, [R, 52], [E, 48]), at([Q, R], 16, [W, 80])] })
   const verdicts = skillVerdicts(values([{ ...row, kind: 'evolve', given: [Q], order: [W], than: [R], ...clear }]), 121, 'JUNGLE', plan).slice(2)
   assert.deepEqual(verdicts.map(({ label, order, than, verdict }) => [label, order, than, verdict]), [
-    ['Evolve at 11', 'W', 'R', 'clear'], ['Evolve at 16, after W', 'R', 'E', 'unclear']])
+    ['Evolve at 11', 'W', 'R', 'clear'], ['Evolve at 16, after W', 'R', 'E', 'unsupported']])
 })
 
 test('a clear verdict needs a range that leaves out zero, and an unclear one may not carry a number', () => {
   const base = { ...row, kind: 'first', given: [], order: [Q], than: [E] }
   assert.throws(() => values([{ ...base, ...clear, low: -.2 }]))
+  assert.doesNotThrow(() => values([{ ...base, ...clear, low: .04 }]))
   assert.throws(() => values([{ ...base, verdict: 'unclear', points: 1.8 }]))
 })

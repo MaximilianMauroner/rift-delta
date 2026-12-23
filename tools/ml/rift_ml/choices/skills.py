@@ -40,6 +40,7 @@ START_MARGIN_MS = 30 * 60_000
 
 APHELIOS, ZERI, UDYR, KHAZIX = 523, 221, 77, 121
 ULTIMATE = 4
+OTHER_ORDER = 9
 KINDS = ("start", "first", "second", "evolve")
 ROLES = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
 
@@ -78,6 +79,16 @@ def max_order(slots):
         if ranks[slot] == 5:
             order.append(slot)
     return order
+
+
+def finished_choice(kind, given, order):
+    """The skill a finished max order shows for this decision, 0 when the game was too short to tell,
+    or OTHER_ORDER when it started with a different skill than `given`."""
+    if kind == "first":
+        return order[0] if order else 0
+    if kind != "second" or len(order) < 2:
+        return 0
+    return order[1] if order[0] == given[0] else OTHER_ORDER
 
 
 def decisions(champion, points, evolutions=()):
@@ -269,10 +280,7 @@ def extract(group):
                 out["given"].append(_pack(given))
                 out["choice"].append(_pack(choice if isinstance(choice, tuple) else (choice,) if choice else ()))
                 out["leaning"].append(leaning or 0)
-                # Whether the finished order agrees, for games long enough to have one.
-                step = 0 if kind == "first" else 1
-                out["finished"].append(final[step] if kind in ("first", "second") and len(final) > step
-                                       and (kind == "first" or final[0] == given[0]) else 0)
+                out["finished"].append(finished_choice(kind, given, final))
                 out["win"].append(m["blue_win"] == (i < 5))
                 out["match"].append(_digest(mid))
                 out["player"].append(_digest(m["puuids"][i]))
@@ -518,7 +526,7 @@ def judge(rows):
         clear = passed and repeats and r["low"] * r["high"] > 0 and np.sign(r["mean"]) == np.sign(r["delta"])
         even = abs(r["delta"]) + norm.ppf(0.95) * r["se"] <= EVEN
         r["discovered"], r["repeats"] = bool(passed), bool(repeats)
-        r["verdict"] = ("clear" if clear else "even" if even else "unclear") if supported(r) else "unclear"
+        r["verdict"] = "unsupported" if not supported(r) else "clear" if clear else "even" if even else "unclear"
     return rows
 
 
@@ -573,6 +581,7 @@ def run(lake, ddragon, output, workers, permutations, groups, reuse):
         d = save_rows(lake, ddragon, output, workers, groups)
     first = d["kind"] == 0
     report = {"games": len(np.unique(d["match"][first])), "player_games": int(first.sum()),
+              "rank_known": float(d["x"][first][:, NUMERIC_PRE.index("rank_known")].mean()),
               "regions": {str(k): int(v) for k, v in Counter(d["cat"][first, 3].tolist()).items()},
               "patches": {f"16.{k}": int(v) for k, v in Counter(d["cat"][first, 4].tolist()).items()}, "stages": {}}
     print(json.dumps(report), flush=True)
@@ -617,6 +626,10 @@ def run(lake, ddragon, output, workers, permutations, groups, reuse):
 
 def checks(rows):
     out = {"comparisons": len(rows), "supported": sum(map(supported, rows)), "verdicts": Counter(r["verdict"] for r in rows)}
+    # An even chance of finding a 2-point gap in the typical comparison if it were the only find.
+    strictest = norm.isf(FDR / len(rows) / 2)
+    out["typical_range"] = float(1.96 * np.median([r["se"] for r in rows]))
+    out["times_the_games_for_2_points"] = float((np.median([r["se"] for r in rows]) * strictest / 0.02) ** 2)
     draws = len(rows[0]["shuffled"])
     if draws:
         z = np.array([r["shuffled"] for r in rows])
@@ -642,13 +655,14 @@ def checks(rows):
 
 
 def export(report):
-    """What the page reads: no players, no diagnostics, numbers only where the rules allow one."""
+    """What the page reads: no players, no diagnostics, numbers only where the rules allow one.
+    The page rounds for display, so a range that barely leaves out zero stays valid here."""
     champions = {}
     for r in sorted(report["comparisons"], key=lambda r: (r["champion"], ROLES.index(r["role"]), KINDS.index(r["kind"]), r["given"], r["b"])):
         row = {"kind": r["kind"], "given": r["given"], "order": r["a"], "than": r["b"], "games": r["games"],
                "thanGames": r["than_games"], "verdict": r["verdict"]}
         if r["verdict"] == "clear":
-            row |= {"points": round(100 * r["mean"], 1), "low": round(100 * r["low"], 1), "high": round(100 * r["high"], 1)}
+            row |= {"points": round(100 * r["mean"], 4), "low": round(100 * r["low"], 4), "high": round(100 * r["high"], 4)}
         champions.setdefault(str(r["champion"]), {}).setdefault(r["role"], []).append(row)
     return {"version": 1, "queueId": 420, "games": report["games"], "patches": sorted(report["patches"]), "champions": champions}
 

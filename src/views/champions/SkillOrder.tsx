@@ -139,18 +139,21 @@ function Plan({ plan, abilities, patch, open }: { plan: SkillPlan; abilities?: A
   </div>
 }
 
+const NO_WINNER = { even: 'about even, within 3 pp', unclear: 'no clear difference', unsupported: 'no fair comparison yet' }
+
 /** Which order wins more in similar games, one line per alternative above. */
 function Verdicts({ rows, values }: { rows: SkillVerdict[]; values: SkillValues }) {
   const patches = values.patches.length > 1 ? `patches ${values.patches[0]}–${values.patches.at(-1)}` : `patch ${values.patches[0]}`
   // Most champions have too few games for an answer. That takes one line, not a list.
+  if (rows.every(row => row.verdict === 'unsupported')) return <p className="skill-verdicts"><small>No fair comparison between these orders yet, <span>{patches}.</span></small></p>
   if (rows.every(row => row.verdict === 'unclear')) return <p className="skill-verdicts"><small>{rows.length > 1 ? 'None of these alternatives' : 'Neither order'} clearly wins more in similar games, <span>{patches}.</span></small></p>
   return <div className="skill-verdicts" role="group" aria-label="Which order wins more">
     <b className="skill-label">Which wins more <small>in similar games, <span>{patches}</span></small></b>
     <dl>{rows.map(row => <div key={row.label}>
       <dt>{row.label}</dt>
       <dd>{row.verdict === 'clear'
-        ? <><b>{row.order} over {row.than}</b> <strong>+{row.points.toFixed(1)} pp</strong> <small>likely {row.low.toFixed(1)} to {row.high.toFixed(1)}</small></>
-        : <><b>{row.order} or {row.than}</b> <small>{row.verdict === 'even' ? 'about even, within 3 pp' : 'no clear difference'}</small></>}</dd>
+        ? <><b>{row.order} over {row.than}</b> <strong>+{row.points.toFixed(1)} pp</strong> <small>likely {row.low < .05 ? 'just above 0' : row.low.toFixed(1)} to {row.high.toFixed(1)} · {games(row.games)}</small></>
+        : <><b>{row.order} or {row.than}</b> <small>{NO_WINNER[row.verdict]}{row.verdict !== 'unsupported' && ` · ${games(row.games)}`}</small></>}</dd>
     </div>)}</dl>
   </div>
 }
@@ -188,7 +191,7 @@ function Orders({ cell, abilities, patch }: { cell: SkillCell; abilities?: Abili
       <Choices title="Max order" rows={maxed.map(row => ({ ...row, text: letters(fullOrder(row.order)).join(' > ') }))} total={cell.maxedGames}
         empty="No game here lasted long enough to max two skills." />
     </div>
-    <p className="text-xs text-muted">Follow the line from level 1 to {path.length || 18}; numbers are skill ranks. Win rates here are raw and do not show that an order wins more. “Which wins more” compares games that were alike when the orders split; it cannot see why a player chose one. Max orders only count games long enough to max two skills. The chart leaves out games with an extra skill point, such as from Triple Tonic.{cell.evolutions && ' Each evolution’s share is out of the games that made the same evolutions before it.'}</p>
+    <p className="text-xs text-muted">Follow the line from level 1 to {path.length || 18}; numbers are skill ranks. Win rates here are raw and do not show that an order wins more. “Which wins more” compares games that were alike when the orders split; it cannot see why a player chose one. A fair comparison needs enough different players on both orders, in games that were alike. Max orders only count games long enough to max two skills. The chart leaves out games with an extra skill point, such as from Triple Tonic.{cell.evolutions && ' Each evolution’s share is out of the games that made the same evolutions before it.'}</p>
   </div>
 }
 
