@@ -5,22 +5,26 @@ import { regionName } from '../../domains/champions/personal'
 import type { Role } from '../../domains/champions/types'
 import { championName, roleNames } from '../../domains/coach/catalog'
 import { fullOrder, skillCell, skillPlan, SKILLS, skillOrdersSchema, type EvolveStep, type SkillCell, type SkillOrders, type SkillPlan } from '../../domains/coach/skillOrders'
+import { skillValuesSchema, skillVerdicts, type SkillValues, type SkillVerdict } from '../../domains/coach/skillValues'
 import { SectionHead } from '../../components/matchday'
 import { TextSummary, TextSwitch } from '../../components/ui/text-toggle'
 import { formatInt, formatPct } from './format'
 import './skillOrder.css'
 
-/** The build writes one file for the current patch. See tools/champions/skill-orders.ts. */
-async function loadSkillOrders(signal: AbortSignal): Promise<SkillOrders | undefined> {
+async function loadSetup<T>(file: string, schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false } }, signal: AbortSignal): Promise<T | undefined> {
   for (const base of ['/api/champion-setup/', '/data/champions/setup/']) {
-    const response = await fetch(base + 'skills.json', { signal })
+    const response = await fetch(base + file, { signal })
     // The dev server answers a missing file with the app's HTML.
     if (!response.ok || !response.headers.get('content-type')?.includes('json')) continue
-    const parsed = skillOrdersSchema.safeParse(await response.json())
+    const parsed = schema.safeParse(await response.json())
     if (parsed.success) return parsed.data
   }
   return undefined
 }
+/** The build writes one file for the current patch. See tools/champions/skill-orders.ts. */
+const loadSkillOrders = (signal: AbortSignal) => loadSetup<SkillOrders>('skills.json', skillOrdersSchema, signal)
+/** Modelled differences between orders. The panel works without them. */
+const loadSkillValues = (signal: AbortSignal) => loadSetup<SkillValues>('skill-values.json', skillValuesSchema, signal)
 
 /** Below this, a raw win rate is noise. The champion pages use the same floor. */
 const MIN_WIN_GAMES = 20
@@ -34,11 +38,13 @@ export function SkillOrder({ championId, role, className = '', level = 3, shared
   shared?: { shown: boolean, set?: (shown: boolean) => void }
 }) {
   const { state } = useResource(loadSkillOrders, 'Skill orders unavailable')
+  const values = useResource(loadSkillValues, 'Skill order differences unavailable').state
   const [own, setOwn] = useState(true)
   const { shown, set } = shared ?? { shown: own, set: setOwn }
   const data = state.status === 'ready' ? state.data : undefined
   const cell = skillCell(data, championId, role)
   const plan = useMemo(() => cell && skillPlan(cell), [cell])
+  const verdicts = plan && values.status === 'ready' ? skillVerdicts(values.data, championId, role, plan) : []
   const optional = plan && (plan.otherStart || plan.otherMax || plan.evolve)
   return <section id="skills" className={'skill-order ' + className} aria-label="Skill order">
     <SectionHead level={level} title="Skill order" note={cell && data && `${games(cell.games)} · ${regionName(data.platform)} · patch ${data.patch}`}
@@ -48,6 +54,7 @@ export function SkillOrder({ championId, role, className = '', level = 3, shared
       : !cell || !plan ? <p className="text-xs text-muted">Fewer than {data.minGames} {roleNames[role].toLowerCase()} games for {championName(championId)} on patch {data.patch}, so no order is shown.</p>
       : <>
         <Plan plan={plan} abilities={data.abilities?.[championId]} patch={data.patch} open={shown} />
+        {shown && values.status === 'ready' && verdicts.length > 0 && <Verdicts rows={verdicts} values={values.data} />}
         <details className="skill-levels">
           <TextSummary>Level by level</TextSummary>
           <Orders cell={cell} abilities={data.abilities?.[championId]} patch={data.patch} />
@@ -132,6 +139,25 @@ function Plan({ plan, abilities, patch, open }: { plan: SkillPlan; abilities?: A
   </div>
 }
 
+const NO_WINNER = { even: 'about even, within 3 pp', unclear: 'no clear difference', unsupported: 'no fair comparison yet' }
+
+/** Which order wins more in similar games, one line per alternative above. */
+function Verdicts({ rows, values }: { rows: SkillVerdict[]; values: SkillValues }) {
+  const patches = values.patches.length > 1 ? `patches ${values.patches[0]}–${values.patches.at(-1)}` : `patch ${values.patches[0]}`
+  // Most champions have too few games for an answer. That takes one line, not a list.
+  if (rows.every(row => row.verdict === 'unsupported')) return <p className="skill-verdicts"><small>No fair comparison between these orders yet, <span>{patches}.</span></small></p>
+  if (rows.every(row => row.verdict === 'unclear')) return <p className="skill-verdicts"><small>{rows.length > 1 ? 'None of these alternatives' : 'Neither order'} clearly wins more in similar games, <span>{patches}.</span></small></p>
+  return <div className="skill-verdicts" role="group" aria-label="Which order wins more">
+    <b className="skill-label">Which wins more <small>in similar games, <span>{patches}</span></small></b>
+    <dl>{rows.map(row => <div key={row.label}>
+      <dt>{row.label}</dt>
+      <dd>{row.verdict === 'clear'
+        ? <><b>{row.order} over {row.than}</b> <strong>+{row.points.toFixed(1)} pp</strong> <small>likely {row.low < .05 ? 'just above 0' : row.low.toFixed(1)} to {row.high.toFixed(1)} · {games(row.games)}</small></>
+        : <><b>{row.order} or {row.than}</b> <small>{NO_WINNER[row.verdict]}{row.verdict !== 'unsupported' && ` · ${games(row.games)}`}</small></>}</dd>
+    </div>)}</dl>
+  </div>
+}
+
 const column = (index: number) => Math.min(index + 1, 3) as 1 | 2 | 3
 const percent = (part: number) => Math.round(100 * part) + '%'
 
@@ -165,7 +191,7 @@ function Orders({ cell, abilities, patch }: { cell: SkillCell; abilities?: Abili
       <Choices title="Max order" rows={maxed.map(row => ({ ...row, text: letters(fullOrder(row.order)).join(' > ') }))} total={cell.maxedGames}
         empty="No game here lasted long enough to max two skills." />
     </div>
-    <p className="text-xs text-muted">Follow the line from level 1 to {path.length || 18}; numbers are skill ranks. Win rates are raw and do not show that an order wins more. Max orders only count games long enough to max two skills. The chart leaves out games with an extra skill point, such as from Triple Tonic.{cell.evolutions && ' Each evolution’s share is out of the games that made the same evolutions before it.'}</p>
+    <p className="text-xs text-muted">Follow the line from level 1 to {path.length || 18}; numbers are skill ranks. Win rates here are raw and do not show that an order wins more. “Which wins more” compares games that were alike when the orders split; it cannot see why a player chose one. A fair comparison needs enough different players on both orders, in games that were alike. Max orders only count games long enough to max two skills. The chart leaves out games with an extra skill point, such as from Triple Tonic.{cell.evolutions && ' Each evolution’s share is out of the games that made the same evolutions before it.'}</p>
   </div>
 }
 

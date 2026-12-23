@@ -34,6 +34,15 @@
 /* Pointing at a step fades the other branch. */
 .skill-tree:has([data-path="other"] :hover) [data-path="usual"] .skill-step:not([data-column="1"]),
 .skill-tree:has([data-path="usual"] .skill-step:not([data-column="1"]):hover) [data-path="other"] .skill-step { opacity: .35; }
+/* One line per alternative: the decision, the orders, and what the evidence says. */
+.skill-verdicts { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--line); font-size: var(--type-sm); font-variant-numeric: tabular-nums; }
+.skill-verdicts small { color: var(--muted); font-size: var(--type-caption); font-weight: 400; }
+.skill-verdicts small > span { white-space: nowrap; }
+.skill-verdicts dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 0; }
+.skill-verdicts dl > div { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: baseline; }
+.skill-verdicts dt { color: var(--muted); }
+.skill-verdicts dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; margin: 0; }
+.skill-verdicts dd b { font-weight: 600; }
 .skill-levels { margin-block: -8px -12px; }
 .skill-levels[open] { margin-bottom: 0; }
 .skill-levels > summary { width: fit-content; }

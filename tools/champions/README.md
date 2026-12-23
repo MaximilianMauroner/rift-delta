@@ -50,6 +50,42 @@ pnpm exec tsx tools/champions/skill-orders.ts --archive /path/to/archive --platf
 
 The output holds shares and raw wins per champion and role, and no player identifiers. It is **Descriptive**. A max order needs two skills at rank five, so it leaves out short games. The level-by-level order also leaves out games where a point came before its level, mostly the Triple Tonic rune's extra point at level 9, because later points no longer line up with levels. Aphelios's R ranks up by itself and is not counted. Kha'Zix's evolutions are counted apart from skill points, each among games that made the same evolutions before it. Kai'Sa and Viktor evolve too, but not by level, so theirs are left out. Zeri's first Q is automatic and missing from the timeline, so the counter adds it. Roles below `--min-games` (default 20) are dropped. The command refuses EUW1 16.24, which the hold-out rules below reserve.
 
+## Estimate skill order differences
+
+`tools/ml/rift_ml/choices/skills.py` estimates how much one skill order wins over another among similar games. It compares orders from the moment they split and keeps games that end later:
+
+- **First three levels.** Adjusts for what was known before the game: champion experience, past and recent results, rank where known, keystone, lane opponent, both teams, region and patch.
+- **First skill to max.** The skill that reaches rank 3 first. Also adjusts for the game just before the fourth point: gold, experience, kills, stats and time.
+- **Second skill to max.** The next skill that reaches rank 3, measured from the first point that raises it or its rival again, usually level 8.
+- **Kha'Zix's evolutions.** Each one given the evolutions before it.
+
+Rank 3 stands in for the finished order because finished orders exist only in long games. Differences are pooled across roles and across skills that gain similar things from a rank. Pooling with similar skills is used only if it predicts hidden champions better.
+
+These rules were set before any result was computed. A difference gets a number only if all of them hold:
+
+1. Both orders have at least 200 games and 5% of games, 150 effective players, overlap of at least 0.35 and covariate gaps of at most 0.10 SD.
+2. At least 80% of games long enough to finish an order finish the one that rank 3 pointed to. A game that finishes a different skill first counts against it. Early endings differ by at most 3 points between the two.
+3. It survives a 5% false discovery limit over every comparison tried, in all champions, roles and decisions.
+4. Its range, widened for that selection, excludes zero.
+5. Two halves of the players, estimated apart, point the same way.
+
+"About even" needs a 90% interval within 3 points of zero before pooling. A comparison that misses rule 1 or 2, or was never made, is "no fair comparison yet". Everything else is "no clear difference". The estimate cannot see why a player chose an order, so some bias may remain.
+
+The model uses games created up to the December 12 cutoff only, under the hold-out rules below, even when the lake holds later ones. Run it on Colab from the lake tables:
+
+```sh
+python -m rift_ml.choices.skills --lake lake --ddragon ddragon/16.23.1 --output out
+```
+
+**First result, December 23, 2026.** 108,381 games gave 467 comparisons, of which 137 met rules 1 and 2. None of those was a clear difference: 22 were about even and 115 stayed open. The other 330 had no fair comparison: 303 had too few effective players, often because a few regulars play much of the total, and the rest had too little overlap, uneven groups or an order that rank 3 does not predict well. The checks point to thin data:
+
+- Ten runs with shuffled orders gave no false finds.
+- In simulated results with a 3-point gap everywhere, estimates were right on average, but only 27 of 467 were found.
+- A typical comparison is uncertain by about 5.6 points either way. An even chance of finding a 2-point gap in one would take roughly 30 times as many games (`times_the_games_for_2_points` in the report).
+- Rank was known for 1.5% of players, so past results stand in for skill.
+
+`report.json` holds every comparison and check. `skill-values.json` is the file the page reads, without players or diagnostics.
+
 ## Build the December 12 Coach snapshot
 
 Run `pnpm exec tsx tools/champions/windows.ts config.json` with a fresh output directory and offline archive copies. Each archive needs a `matches/` directory. Group all copies for one platform in one input so the tool counts each match ID once. Add inputs for EUW1, KR, and SG2 as needed.
