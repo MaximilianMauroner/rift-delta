@@ -16,22 +16,21 @@ The rules for showing a difference are fixed in tools/champions/README.md. Train
 """
 
 import argparse
+import json
+import os
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from hashlib import blake2b, file_digest
-import json
 from itertools import product
 from math import log
-import os
 from pathlib import Path
 
 import numpy as np
 import orjson
+from rift_ml.choices.estimator import estimate
 from scipy.linalg import cho_factor, cho_solve
 from scipy.special import expit
 from scipy.stats import norm
-
-from rift_ml.choices.estimator import estimate
 
 # The same boundary as rift_ml.lake.soloq.eligible. The lake may hold later games, so it is applied again.
 MAX_CREATION_MS = 1797070329045
@@ -176,8 +175,8 @@ def _skill_events(group):
 
 def _pregame(match, history, i, profiles):
     """One row of NUMERIC_PRE for participant index i (0-4 blue, 5-9 red)."""
-    team = range(0, 5) if i < 5 else range(5, 10)
-    enemy = range(5, 10) if i < 5 else range(0, 5)
+    team = range(5) if i < 5 else range(5, 10)
+    enemy = range(5, 10) if i < 5 else range(5)
     role = match["roles"][i]
     o = next((j for j in enemy if match["roles"][j] == role), None)
     h, champions = history[i], match["champions"]
@@ -251,7 +250,7 @@ def extract(group):
                         continue
                     r = rows[k]
 
-                    def gap(name, r=r):
+                    def gap(name, r=r, sign=sign):
                         return sign * (f[name][r, :5].sum() - f[name][r, 5:].sum())
 
                     state = [
@@ -336,8 +335,8 @@ def prognosis(x, cat, win, match, *, folds=5, seed=0):
     z = np.empty(len(win))
     data = np.column_stack([x, cat])
     names = [*NUMERIC_PRE, *NUMERIC_STATE][: x.shape[1]] + list(CATEGORIES)
-    params = dict(objective="binary", learning_rate=0.05, num_leaves=63, min_data_in_leaf=400, feature_fraction=0.7,
-                  bagging_fraction=0.8, bagging_freq=1, lambda_l2=20, cat_smooth=200, cat_l2=50, verbose=-1, seed=seed)
+    params = {"objective": "binary", "learning_rate": 0.05, "num_leaves": 63, "min_data_in_leaf": 400, "feature_fraction": 0.7,
+                  "bagging_fraction": 0.8, "bagging_freq": 1, "lambda_l2": 20, "cat_smooth": 200, "cat_l2": 50, "verbose": -1, "seed": seed}
     for f in range(folds):
         train = lgb.Dataset(data[fold != f], win[fold != f], feature_name=names, categorical_feature=list(CATEGORIES))
         z[fold == f] = lgb.train(params, train, 250).predict(data[fold == f], raw_score=True)
@@ -382,7 +381,7 @@ def _contrast(task):
     rows["design"] = covariates(d["x"][index][:, : d["width"]], d["cat"][index])
     t = rows["choice"] == a
     out["games"], out["than_games"] = int(t.sum()), int((~t).sum())
-    out["players"] = [int(len(np.unique(rows["player"][t]))), int(len(np.unique(rows["player"][~t])))]
+    out["players"] = [len(np.unique(rows["player"][t])), len(np.unique(rows["player"][~t]))]
     out["raw"] = float(rows["win"][t].mean() - rows["win"][~t].mean())
     try:
         e = compare(rows, a)
@@ -540,7 +539,7 @@ def _tasks(d, permutations):
     order = np.argsort(inverse.ravel(), kind="stable")
     for cell, rows in zip(cells, np.split(known[order], np.cumsum(np.bincount(inverse.ravel()))[:-1])):
         counts = Counter(d["choice"][rows].tolist()).most_common(4)
-        usual, most = counts[0]
+        usual = counts[0][0]
         for other, games in counts[1:]:
             if games < MIN_ARM or games < MIN_SHARE * len(rows):
                 continue
@@ -553,11 +552,11 @@ def _tasks(d, permutations):
     return tasks, meta
 
 
-def save_rows(lake, ddragon, output, workers):
+def save_rows(lake, ddragon, output, workers, groups):
     import pyarrow.parquet as pq
 
     raw = json.loads((ddragon / "championFull.json").read_text())
-    groups = range(pq.ParquetFile(lake / "matches.parquet").num_row_groups)
+    groups = range(groups or pq.ParquetFile(lake / "matches.parquet").metadata.num_row_groups)
     with ProcessPoolExecutor(workers, initializer=_start_worker, initargs=(str(lake), champion_profiles(raw))) as workers_:
         parts = [p for p in workers_.map(extract, groups, chunksize=4) if p is not None]
     d = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
@@ -565,15 +564,15 @@ def save_rows(lake, ddragon, output, workers):
     return d
 
 
-def run(lake, ddragon, output, workers, permutations, reuse):
+def run(lake, ddragon, output, workers, permutations, groups, reuse):
     output.mkdir(parents=True, exist_ok=True)
     kits = spell_features(json.loads((ddragon / "championFull.json").read_text()))
     if reuse and (output / "rows.npz").exists():
         d = dict(np.load(output / "rows.npz"))
     else:
-        d = save_rows(lake, ddragon, output, workers)
+        d = save_rows(lake, ddragon, output, workers, groups)
     first = d["kind"] == 0
-    report = {"games": int(len(np.unique(d["match"][first]))), "player_games": int(first.sum()),
+    report = {"games": len(np.unique(d["match"][first])), "player_games": int(first.sum()),
               "regions": {str(k): int(v) for k, v in Counter(d["cat"][first, 3].tolist()).items()},
               "patches": {f"16.{k}": int(v) for k, v in Counter(d["cat"][first, 4].tolist()).items()}, "stages": {}}
     print(json.dumps(report), flush=True)
@@ -591,13 +590,14 @@ def run(lake, ddragon, output, workers, permutations, reuse):
         good = [r for r in rows if "error" not in r and np.isfinite(r["se"]) and r["se"] > 0]
         y, p = part["win"], expit(part["z"])
         stage = {
-            "rows": int(len(y)), "log_loss": float(-np.mean(np.log(np.where(y == 1, p, 1 - p)))),
+            "rows": len(y), "log_loss": float(-np.mean(np.log(np.where(y == 1, p, 1 - p)))),
             "calibration": [[float(p[b].mean()), float(y[b].mean())] for b in np.array_split(np.argsort(p), 10)],
             "unresolved": float((part["choice"] == 0).mean()), "comparisons": len(rows), "failed": len(rows) - len(good),
         }
         if len(good) >= 10:
             gain, gain_se = similarity_gain(good, kits)
-            similar = gain > gain_se
+            # Start orders have no skill features, so there is nothing similar to borrow from.
+            similar = gain > gain_se and _similarity(good, kits)[1].any()
             mean, sd, spread = pool(good, kits, similar)
             stage |= {"similar_gain": [gain, gain_se], "uses_similar": bool(similar), "spread": spread}
         else:
@@ -662,10 +662,11 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=os.cpu_count())
     parser.add_argument("--permutations", type=int, default=10)
+    parser.add_argument("--groups", type=int, help="read only the first row groups, when later games were not copied")
     parser.add_argument("--reuse", action="store_true", help="reuse rows.npz from an earlier run")
     args = parser.parse_args()
     require_colab()
-    run(args.lake, args.ddragon, args.output, args.workers, args.permutations, args.reuse)
+    run(args.lake, args.ddragon, args.output, args.workers, args.permutations, args.groups, args.reuse)
     for name in ("report.json", "skill-values.json"):
         with open(args.output / name, "rb") as stream:
             print(name, file_digest(stream, "sha256").hexdigest())

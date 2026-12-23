@@ -4,7 +4,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-
 from rift_ml.choices import skills
 
 on_colab = pytest.mark.skipif(not Path("/var/colab/hostname").is_file(), reason="fits run on Colab only")
@@ -78,7 +77,7 @@ def row(delta, se, mean=None, **changes):
 
 def test_only_a_supported_repeated_difference_is_clear():
     noise = [row(0.001 * (-1) ** i, 0.02) for i in range(40)]
-    strong = dict(delta=0.05, se=0.008)
+    strong = {"delta": 0.05, "se": 0.008}
     cases = [
         ("clear", row(**strong)),
         ("unclear", row(**strong, n=100)),
