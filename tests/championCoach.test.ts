@@ -69,17 +69,18 @@ test('five patch questions rank distinct populations and exclude unsupported pra
   assert.deepEqual(Object.keys(tierLists), ['games', 'lane', 'blind', 'experience', 'practice'])
   const rows = [1, 2, 3].map(id => ({
     championId: id, role: 'TOP', supported: true, wilson95: [.5 - id * .01, .6], adjustedWinRate: .4 + id * .05,
-    lane14: { gold: 100 * id, xp: id === 1 ? 300 : 0 }, mains: { winRate: .5 + id * .01, games: 30 },
-    firstObserved: { winRate: .6 - .01 * id, games: 10 },
-    firstAttempt: id === 2 ? { winRate: .45, games: 2 } : undefined,
+    lane14: { gold: 100 * id, xp: id === 1 ? 300 : 0, games: 60 }, mains: { winRate: .5 + id * .01, games: 60, players: 12 },
+    newcomers: { winRate: .6 - .01 * id, games: 60, players: 60 },
     practice: { players: 12, withinPlayerPp: id, dropoutAdjusted: id !== 3 },
   })) as PublishedTierRow[]
   assert.equal(sortTierRows(rows, 'adjusted', 'desc', String, true)[0].championId, 3)
   assert.equal(gameTiers(rows, 'TOP').get(3), 'A')
   assert.equal(researchRanking(rows, 'lane')[0].id, 1)
   assert.equal(researchRanking(rows, 'mains')[0].id, 3)
-  assert.equal(researchRanking(rows, 'firstObserved')[0].id, 1)
-  assert.deepEqual(researchRanking(rows, 'firstAttempt').map(row => row.id), [2])
+  assert.equal(researchRanking(rows, 'newcomers')[0].id, 1)
+  const thin = rows.map(row => ({ ...row, supported: false }))
+  assert.equal(researchRanking(thin, 'mains').length, 3, 'pooled results do not need games in the selected period')
+  assert.equal(researchRanking(thin, 'lane').length, 0)
   assert.deepEqual(researchRanking(rows, 'practice').map(row => row.id), [2, 1])
   const blind = blindOutlook({ typical: .52, tough: .48, hardestId: 1 }, { typical: .5, tough: .41, hardestId: 2, hardestRole: 'JUNGLE' })
   assert.equal(blind.tough, .41)

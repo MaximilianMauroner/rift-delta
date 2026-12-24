@@ -168,7 +168,7 @@ test('champion detail caches only valid shards and blind picks render from the i
     for (const label of ['Lane bullies', 'First-time or main?', 'Worth the grind']) {
       await questions.getByRole('button', { name: label }).click()
       await page.getByRole('heading', { name: label, exact: true }).waitFor()
-      await page.getByRole('status').filter({ hasText: 'worked out these numbers' }).waitFor()
+      await page.getByRole('status').filter({ hasText: /enough games in this selection|rank this fairly/ }).waitFor()
     }
     const opener = new URL(url).origin + '/coach/scaling?role=JUNGLE'
     const entry = { championId: 1, championName: 'Annie', role: 'JUNGLE', matches: 50, win: [] }
