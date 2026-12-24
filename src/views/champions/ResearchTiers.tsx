@@ -38,6 +38,11 @@ export function ResearchTiers({ search, index, role, view, onSelectChampion }: {
       })}
     </section>
   }
+  const boards: ResearchKey[] = view === 'experience' ? ['firstAttempt', 'mains', 'firstObserved'] : [view]
+  if (!boards.some(key => researchRanking(index.tierRows, key).length)) return <div className="ch-body ch-research">
+    <h2>{tierLists[view]}</h2>
+    <p role="status">We haven't worked out these numbers for this selection yet.</p>
+  </div>
   return <div className="ch-body ch-research">
     <h2>{tierLists[view]}</h2>
     <p>{method[view]} Tiers follow the score percentile within {ROLE_LABELS[role]}. Ties share a tier.</p>
