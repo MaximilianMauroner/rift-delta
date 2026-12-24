@@ -165,7 +165,7 @@ test('champion detail caches only valid shards and blind picks render from the i
     assert.equal(detailRequests, beforeBlind)
     const questions = page.getByRole('group', { name: 'Patch tier lists' })
     assert.equal(await questions.getByRole('button').count(), 5)
-    for (const label of ['Who wins lane?', 'First-timers vs. mains', 'Who rewards practice most?']) {
+    for (const label of ['Lane bullies', 'First-time or main?', 'Worth the grind']) {
       await questions.getByRole('button', { name: label }).click()
       await page.getByRole('heading', { name: label, exact: true }).waitFor()
     }

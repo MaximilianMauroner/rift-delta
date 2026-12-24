@@ -97,11 +97,11 @@ export function clearExtremes(supported: readonly PublishedSupportedCell[], limi
 }
 
 export const tierLists = {
-  games: 'Who wins games?',
-  lane: 'Who wins lane?',
-  blind: 'Who is best to pick blind?',
-  experience: 'First-timers vs. mains',
-  practice: 'Who rewards practice most?',
+  games: 'Tier list',
+  lane: 'Lane bullies',
+  blind: 'Safe blinds',
+  experience: 'First-time or main?',
+  practice: 'Worth the grind',
 }
 export type TierList = keyof typeof tierLists
 export type ResearchKey = 'lane' | 'practice' | 'firstAttempt' | 'firstObserved' | 'mains'

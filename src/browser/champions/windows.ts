@@ -66,18 +66,3 @@ async function loadRegion(set: RegionalSet, signal: AbortSignal) {
 export function periodName(value: string) {
   return /^\d+d$/.test(value) ? value.slice(0, -1) + ' days' : value
 }
-
-const DAY_MS = 86_400_000
-
-/** Returns the all-ranks start timestamp when a period starts more than 24h before active all-ranks coverage, else null. */
-export function allRanksGapStart(meta: PublishedChampionsIndex['meta'], selected?: ChampionSet): string | null {
-  const since = meta.weighting?.weighted ? meta.weighting.allRanksSince : undefined
-  if (!since) return null
-  const sinceMs = Date.parse(since)
-  if (!Number.isFinite(sinceMs)) return null
-  const requestedStartMs = selected && selected.kind !== 'patch'
-    ? Date.parse(selected.asOf) - Number.parseInt(selected.kind, 10) * DAY_MS
-    : Date.parse(selected?.firstStart ?? meta.window.start)
-  if (!Number.isFinite(requestedStartMs)) return null
-  return sinceMs - requestedStartMs >= DAY_MS ? since : null
-}
