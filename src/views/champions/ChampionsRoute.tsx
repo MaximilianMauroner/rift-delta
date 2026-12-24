@@ -22,12 +22,11 @@ import { ResearchTiers } from './ResearchTiers'
 import { loadBlindPicks, type WindowIndex } from '../../browser/champions/championData'
 import { scheduleIdleWork } from '../../browser/rankings/prefetch'
 import { ChampionFilterSearch, RankFilter, RoleFilter } from './ChampionFilters'
-import { availableTierLists, gameTiers, tierLists, type TierList } from './ranking'
+import { gameTiers, tierLists, type TierList } from './ranking'
 import './champions.css'
 
 function ChampionsContent({
   index,
-  lists,
   rolling,
   controls,
   routeState,
@@ -35,7 +34,6 @@ function ChampionsContent({
   onBack,
 }: {
   index: WindowIndex
-  lists: TierList[]
   rolling?: boolean
   controls: ReactNode
   routeState: ChampionsRouteState
@@ -49,7 +47,7 @@ function ChampionsContent({
 
   const source = index.regionalIndexes?.find(entry => entry.meta.scope.platform === detail?.scope.platform)
   const detailIndex = source ?? index
-  const view = currentList(routeState, lists)
+  const view = currentList(routeState)
   const search = routeState.find ?? ''
   // Older indexes leave out blind-pick rates. Fetch them while the page is idle, before the list is opened.
   const warmBlindPicks = championId === null && !index.regionalIndexes
@@ -152,8 +150,8 @@ function ChampionsSkeleton({ filters }: { filters: boolean }) {
   )
 }
 
-function currentList({ view }: ChampionsRouteState, lists: TierList[]): TierList {
-  return lists.find(list => list === view) ?? 'games'
+function currentList({ view }: ChampionsRouteState): TierList {
+  return view && Object.hasOwn(tierLists, view) ? view as TierList : 'games'
 }
 
 export function ChampionsRoute() {
@@ -177,7 +175,6 @@ export function ChampionsRoute() {
   }, [])
 
   const index = indexState.status === 'ready' ? indexState.data : undefined
-  const lists = useMemo(() => availableTierLists(index?.tierRows), [index])
   const available = Object.keys(index?.rankTiers ?? {})
   const rank = routeState.rank && available.includes(routeState.rank) ? routeState.rank : ''
   const scoped = useMemo(() => {
@@ -213,8 +210,8 @@ export function ChampionsRoute() {
               {controls}
               <ChampionFilterSearch value={routeState.find ?? ''} />
             </div>
-            <Segmented kind="view" ariaLabel="Patch tier lists" className="ch-questions" value={currentList(routeState, lists)}
-              options={lists.map(value => ({ value, label: tierLists[value] }))}
+            <Segmented kind="view" ariaLabel="Patch tier lists" className="ch-questions" value={currentList(routeState)}
+              options={(Object.entries(tierLists) as [TierList, string][]).map(([value, label]) => ({ value, label }))}
               onChange={view => navigateChampions({
                 role: routeState.role, allRoles: view === 'games' && routeState.allRoles, view, rank, find: routeState.find,
               })} />
@@ -258,7 +255,6 @@ export function ChampionsRoute() {
               rolling={rolling}
               controls={<div className="champion-period"><div className="period-controls">{controls}</div>{coverage}</div>}
               index={scoped!}
-              lists={lists}
               routeState={routeState}
               onSelectChampion={selectChampion}
               onBack={goBack}
