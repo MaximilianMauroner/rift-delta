@@ -121,6 +121,15 @@ export function researchRanking(rows: PublishedTierRow[], key: ResearchKey) {
   return ranked.map(entry => ({ ...entry, tier: tiers.get(entry.id) }))
 }
 
+/** The lists the published rows can fill. The nightly build does not measure every question yet. */
+export function availableTierLists(rows: PublishedTierRow[] = []) {
+  const needs: Partial<Record<TierList, ResearchKey[]>> = {
+    lane: ['lane'], experience: ['firstAttempt', 'firstObserved', 'mains'], practice: ['practice'],
+  }
+  return (Object.keys(tierLists) as TierList[])
+    .filter(list => needs[list]?.some(key => researchRanking(rows, key).length > 0) ?? true)
+}
+
 export function gameTiers(rows: PublishedTierRow[], role: PublishedTierRow['role']) {
   const adjusted = rows.filter(row => row.role === role && row.supported && Number.isFinite(row.adjustedWinRate))
   return adjusted.length

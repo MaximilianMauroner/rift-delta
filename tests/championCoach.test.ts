@@ -5,7 +5,7 @@ import { bands, inBand } from '../src/browser/game-state/strata'
 import { loadStrength } from '../src/browser/game-state/strength'
 import type { PublishedTierRow } from '../src/domains/champions/published'
 import { buildRequest, emptyContext, evidenceLabel, gameSlots, helpsAgainst, localAlternative, planBuild, pregameOnly, pregameSlots, readRecommendations, slots } from '../src/views/champions/builds'
-import { blindOutlook, gameTiers, researchRanking, sortTierRows, tierLists } from '../src/views/champions/ranking'
+import { availableTierLists, blindOutlook, gameTiers, researchRanking, sortTierRows, tierLists } from '../src/views/champions/ranking'
 
 test('Champion setup and Strength are available in production without preview switches', () => {
   for (const [file, component] of [['champions/ChampionDetailView', 'SetupView'], ['scaling/ScalingRoute', 'StrengthPreview']]) {
@@ -81,6 +81,10 @@ test('five patch questions rank distinct populations and exclude unsupported pra
   assert.equal(researchRanking(rows, 'firstObserved')[0].id, 1)
   assert.deepEqual(researchRanking(rows, 'firstAttempt').map(row => row.id), [2])
   assert.deepEqual(researchRanking(rows, 'practice').map(row => row.id), [2, 1])
+  assert.deepEqual(availableTierLists(rows), Object.keys(tierLists))
+  assert.deepEqual(availableTierLists([rows[0]]), ['games', 'lane', 'blind', 'experience', 'practice'])
+  assert.deepEqual(availableTierLists([{ ...rows[2], lane14: undefined }]), ['games', 'blind', 'experience'])
+  assert.deepEqual(availableTierLists(), ['games', 'blind'])
   const blind = blindOutlook({ typical: .52, tough: .48, hardestId: 1 }, { typical: .5, tough: .41, hardestId: 2, hardestRole: 'JUNGLE' })
   assert.equal(blind.tough, .41)
   assert.equal(blind.typical, .51)

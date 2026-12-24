@@ -164,11 +164,10 @@ test('champion detail caches only valid shards and blind picks render from the i
     assert.equal(await page.locator('button.blind-line').count(), top.length)
     assert.equal(detailRequests, beforeBlind)
     const questions = page.getByRole('group', { name: 'Patch tier lists' })
-    assert.equal(await questions.getByRole('button').count(), 5)
-    for (const label of ['Lane bullies', 'First-time or main?', 'Worth the grind']) {
-      await questions.getByRole('button', { name: label }).click()
-      await page.getByRole('heading', { name: label, exact: true }).waitFor()
-    }
+    // The fixture measures no lane or experience results, so those lists stay hidden and old links to them open the tier list.
+    assert.deepEqual(await questions.getByRole('button').allInnerTexts(), ['Tier list', 'Safe blinds'])
+    await visit(url.split('&')[0] + '&view=lane')
+    await list.waitFor()
     const opener = new URL(url).origin + '/coach/scaling?role=JUNGLE'
     const entry = { championId: 1, championName: 'Annie', role: 'JUNGLE', matches: 50, win: [] }
     const curve = (value: number) => [{ ...entry, strength: [{ minute: 1, value, low: -1, high: 1, games: 50 }] }]
