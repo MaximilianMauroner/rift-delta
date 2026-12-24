@@ -9,9 +9,7 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=/home/codex/worktrees/rift-delta-champion-stats
 Environment=PATH=/home/codex/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStartPre=/usr/bin/git fetch --quiet origin main
-ExecStartPre=/usr/bin/git checkout --quiet --detach origin/main
-ExecStartPre=/usr/bin/env pnpm install --frozen-lockfile --prefer-offline --silent
+ExecStartPre=/home/codex/worktrees/rift-delta-champion-stats/ops/champions/checkout-deployed.sh
 ExecStart=/home/codex/worktrees/rift-delta-champion-stats/ops/champions/nightly.sh
 TimeoutStartSec=4h
 Nice=10

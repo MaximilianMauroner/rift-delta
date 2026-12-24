@@ -72,6 +72,8 @@ const MAX_UNLABELLED_SHARE = 0.05
 const DAY_MS = 86_400_000
 /** Raise when the target or the strata change, so finished patches take a new target too. */
 const WEIGHTING_METHOD = 'ladder-game-poststrat-v2'
+/** Older saved estimates are not used in place of a missing current one. */
+const MAX_POPULATION_AGE_DAYS = 7
 
 const run = promisify(execFile)
 const ssh = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10']
@@ -606,6 +608,41 @@ export async function loadLadderPopulation(options: {
   }
 }
 
+interface SavedPopulation { method: string; savedAt: string; population: LadderPopulation }
+
+async function readPopulation(path: string): Promise<SavedPopulation | null> {
+  if (!existsSync(path)) return null
+  const saved = JSON.parse(await readFile(path, 'utf8')) as SavedPopulation
+  return saved.method === WEIGHTING_METHOD ? saved : null
+}
+
+async function savePopulation(path: string, population: LadderPopulation, now: number) {
+  const temporary = `${path}.tmp-${process.pid}`
+  const saved: SavedPopulation = { method: WEIGHTING_METHOD, savedAt: new Date(now).toISOString(), population }
+  await writeFile(temporary, JSON.stringify(saved, null, 2) + '\n', 'utf8')
+  await rename(temporary, path)
+}
+
+/**
+ * Returns the current ladder estimate, or the last one when the collectors cannot give one right now.
+ * They lose a division's size for some minutes whenever it grows past its last known page, and a
+ * build in those minutes would otherwise publish the whole region without weights.
+ */
+export async function latestLadderPopulation(
+  cacheDir: string,
+  platform: string,
+  population: LadderPopulation | null,
+  now = Date.now(),
+): Promise<LadderPopulation | null> {
+  const path = join(cacheDir, `ladder-latest-${platform}.json`)
+  if (population) {
+    await savePopulation(path, population, now)
+    return population
+  }
+  const saved = await readPopulation(path)
+  return saved && now - Date.parse(saved.savedAt) <= MAX_POPULATION_AGE_DAYS * DAY_MS ? saved.population : null
+}
+
 /**
  * Keeps the ladder target of a finished patch as it was when the patch first counted as finished.
  * The ladder estimate moves whenever the collectors run, so without this an unchanged patch would
@@ -613,18 +650,14 @@ export async function loadLadderPopulation(options: {
  */
 export async function freezeLadderPopulation(
   cacheDir: string,
+  platform: string,
   patch: string,
-  population: LadderPopulation,
-): Promise<LadderPopulation> {
-  const path = join(cacheDir, `ladder-final-${population.platform}-${patch}.json`)
-  if (existsSync(path)) {
-    const frozen = JSON.parse(await readFile(path, 'utf8')) as { method: string; population: LadderPopulation }
-    if (frozen.method === WEIGHTING_METHOD) return frozen.population
-  }
-  await mkdir(cacheDir, { recursive: true })
-  const temporary = `${path}.tmp-${process.pid}`
-  await writeFile(temporary, JSON.stringify({ method: WEIGHTING_METHOD, population }, null, 2) + '\n', 'utf8')
-  await rename(temporary, path)
+  population: LadderPopulation | null,
+): Promise<LadderPopulation | null> {
+  const path = join(cacheDir, `ladder-final-${platform}-${patch}.json`)
+  const frozen = await readPopulation(path)
+  if (frozen) return frozen.population
+  if (population) await savePopulation(path, population, Date.now())
   return population
 }
 

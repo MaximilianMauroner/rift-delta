@@ -34,6 +34,7 @@ const domainDefinitions = {
     entries: {
       'analyze.ts': { browserRuntime: true },
       'coverage.ts': {},
+      'inventory.ts': { browserRuntime: true },
       'personal.ts': { browserRuntime: true },
       'pool.ts': { browserRuntime: true },
       'published.ts': { browserRuntime: true },

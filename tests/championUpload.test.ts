@@ -20,7 +20,7 @@ const etag = (body: Buffer) => `"${createHash('md5').update(body).digest('hex')}
 function fakeBucket() {
   const objects = new Map<string, Buffer>()
   const writes: string[] = []
-  const state = { damage: '' }
+  const state = { damage: '', loseResponse: false }
   const send = async (command: { constructor: { name: string }; input: unknown }) => {
     if (command.constructor.name === 'ListObjectsV2Command') {
       const { Prefix } = command.input as ListObjectsV2CommandInput
@@ -36,6 +36,10 @@ function fakeBucket() {
     if ((IfNoneMatch && existing) || (IfMatch && (!existing || etag(existing) !== IfMatch))) throw new Error('PreconditionFailed')
     writes.push(Key!)
     objects.set(Key!, state.damage && Key!.endsWith(state.damage) ? Buffer.from('damaged') : Body as Buffer)
+    if (state.loseResponse && Key!.endsWith('inventory.json')) {
+      state.loseResponse = false
+      throw Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' })
+    }
     return {}
   }
   return { objects, writes, state, bucket: { client: { send } as never, name: 'test', prefix: PREFIX } }
@@ -95,6 +99,7 @@ test('each upload fills the copy that is not live and the page reads it through 
   assert.equal(objects.get(PREFIX + 'inventory.json'), inventory, 'a damaged upload never goes live')
 
   state.damage = ''
+  state.loseResponse = true
   const copyA = [...objects].filter(([key]) => key.startsWith(PREFIX + 'a/'))
   const second = await upload(bucket, build)
   assert.deepEqual([second.slot, second.sent], ['b', 1], 'files that already match are not sent again')
@@ -102,7 +107,7 @@ test('each upload fills the copy that is not live and the page reads it through 
   assert.equal(await readFile(join(work, 'previous-inventory.json'), 'utf8'), inventory.toString())
 })
 
-test('an upload stops when a region loses many games or disappears', () => {
+test('an upload stops when a region loses many games, its weights or disappears', () => {
   const set = (platform: string, eligibleGames: number) => ({ platform, kind: '30d' as const, available: true, eligibleGames })
   const make = (asOf: string, ...sets: object[]) => ({ asOf, minGames: 1000, sets }) as never
   const live = make('2026-12-24T02:00:00Z', set('EUW1', 100_000), set('KR', 80_000))
@@ -110,4 +115,8 @@ test('an upload stops when a region loses many games or disappears', () => {
   assert.match(uploadProblems(make('2026-12-25T02:00:00Z', set('EUW1', 60_000), set('KR', 80_000)), live).join(), /EUW1 would drop/)
   assert.match(uploadProblems(make('2026-12-25T02:00:00Z', set('EUW1', 100_000)), live).join(), /KR would drop from 80000 to 0/)
   assert.match(uploadProblems(make('2026-12-25T02:00:00Z'), null).join(), /no period/)
+  const weighted = (value: boolean) => ({ ...set('EUW1', 100_000), patch: null, weighted: value })
+  const weightedLive = make('2026-12-24T02:00:00Z', weighted(true))
+  assert.deepEqual(uploadProblems(make('2026-12-25T02:00:00Z', weighted(true)), weightedLive), [])
+  assert.match(uploadProblems(make('2026-12-25T02:00:00Z', weighted(false)), weightedLive).join(), /EUW1 30d would lose its rank weights/)
 })

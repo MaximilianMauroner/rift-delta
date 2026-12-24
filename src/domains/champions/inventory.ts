@@ -15,6 +15,8 @@ const windowSet = z.object({
   available: z.boolean(),
   reason: z.string().nullable(),
   indexUrl: z.string().nullable(),
+  /** Rates follow the ranked ladder. Missing in inventories from before the weighting. */
+  weighted: z.boolean().optional(),
 })
 export type InventorySet = z.infer<typeof windowSet>
 

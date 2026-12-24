@@ -239,7 +239,7 @@ export function mergeIndexes(indexes: PublishedChampionsIndex[], set: ChampionSe
   } else if (someWeighted) {
     weighting = {
       weighted: false,
-      method: 'Unweighted: not all regions in this period carry ranked-ladder weights, so raw counts were summed across regions.',
+      method: 'Unweighted: not all regions in this period carry ranked-ladder weights, so wins were summed across regions, and pick and ban rates average each region’s own rates by its games.',
       estimand: 'Unweighted regional sum over distinct sampled games.',
       designEffect: 1,
       effectiveGames: coverage.distinctGames,

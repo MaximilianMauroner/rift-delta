@@ -18,6 +18,7 @@ import {
   computeAllRanksSince,
   computePeriodWeights,
   freezeLadderPopulation,
+  latestLadderPopulation,
   loadMatchRankSources,
   toPoststratStratum,
   type LadderPopulation,
@@ -843,9 +844,18 @@ test('a finished patch keeps its ladder target while the ladder moves on', async
   const cacheDir = await mkdtemp(join(tmpdir(), 'champ-freeze-'))
   t.after(() => rm(cacheDir, { recursive: true, force: true }))
   const ladder = (totalPlayers: number) => ({ platform: 'NA1', totalPlayers, seedTarget26: { IRON: 1 / 3 } }) as unknown as LadderPopulation
-  await freezeLadderPopulation(cacheDir, '16.9', ladder(1000))
-  assert.deepEqual(await freezeLadderPopulation(cacheDir, '16.9', ladder(2000)), ladder(1000))
-  assert.equal((await freezeLadderPopulation(cacheDir, '16.10', ladder(2000))).totalPlayers, 2000)
+  assert.equal(await freezeLadderPopulation(cacheDir, 'NA1', '16.9', null), null)
+  await freezeLadderPopulation(cacheDir, 'NA1', '16.9', ladder(1000))
+  assert.deepEqual(await freezeLadderPopulation(cacheDir, 'NA1', '16.9', ladder(2000)), ladder(1000))
+  assert.deepEqual(await freezeLadderPopulation(cacheDir, 'NA1', '16.9', null), ladder(1000))
+  assert.equal((await freezeLadderPopulation(cacheDir, 'NA1', '16.10', ladder(2000)))?.totalPlayers, 2000)
+
+  // A missing estimate uses the last one for a week, and only for its own region.
+  const now = Date.parse('2026-12-24T00:00:00Z')
+  await latestLadderPopulation(cacheDir, 'NA1', ladder(3000), now)
+  assert.deepEqual(await latestLadderPopulation(cacheDir, 'NA1', null, now + 6 * 86_400_000), ladder(3000))
+  assert.equal(await latestLadderPopulation(cacheDir, 'NA1', null, now + 8 * 86_400_000), null)
+  assert.equal(await latestLadderPopulation(cacheDir, 'KR', null, now), null)
 
   const start = Date.parse('2026-12-20T00:00:00Z')
   const games = (patch: string, count: number): Game[] => Array.from({ length: count }, (_, i) => ({ id: `${patch}_${i}`, design: 'rank-stratified', patch, start }))

@@ -45,6 +45,10 @@ export function uploadProblems(next: Inventory, live: Inventory | null): string[
   if (!next.sets.some(set => set.available)) problems.push('The build has no period with enough games.')
   if (!live) return problems
   if (Date.parse(next.asOf) <= Date.parse(live.asOf)) problems.push(`The build (${next.asOf}) is not newer than the live one (${live.asOf}).`)
+  for (const old of live.sets.filter(set => set.weighted)) {
+    const set = next.sets.find(set => set.platform === old.platform && set.kind === old.kind && set.patch === old.patch)
+    if (set?.available && !set.weighted) problems.push(`${old.platform} ${old.patch ?? old.kind} would lose its rank weights.`)
+  }
   for (const old of live.sets.filter(set => set.kind === '30d' && set.available)) {
     const games = next.sets.find(set => set.platform === old.platform && set.kind === '30d' && set.available)?.eligibleGames ?? 0
     if (games < old.eligibleGames * (1 - MAX_SHRINK)) {
@@ -145,8 +149,12 @@ export async function upload(bucket: Bucket, buildDir: string, { dryRun = false,
   if (live) await writeFile(join(buildDir, '..', 'previous-inventory.json'), live.text)
   const body = Buffer.from(JSON.stringify(inventory))
   // Fails instead of overwriting when another run published in the meantime.
-  await put(bucket, 'inventory.json', body, live ? { IfMatch: live.etag } : { IfNoneMatch: '*' })
-  if ((await readLive(bucket))?.text !== body.toString()) throw new Error('inventory.json does not match after the upload.')
+  const failure = await put(bucket, 'inventory.json', body, live ? { IfMatch: live.etag } : { IfNoneMatch: '*' })
+    .then(() => null, (error: unknown) => error)
+  // A lost response makes the retry fail although the first write went through, so the stored file decides.
+  if ((await readLive(bucket))?.text !== body.toString()) {
+    throw new Error('Not published. inventory.json could not be replaced.', { cause: failure })
+  }
   return result
 }
 

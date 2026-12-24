@@ -24,6 +24,7 @@ import { defaultCaveat, loadOrCreatePlayerKeySecret, loadSamplingFrame } from '.
 import {
   computePeriodWeights,
   freezeLadderPopulation,
+  latestLadderPopulation,
   loadLadderPopulation,
   loadMatchRankSources,
   type LadderPopulation,
@@ -424,7 +425,9 @@ async function loadPlatformRankContext(input: Input, cacheDir: string): Promise<
     rankSources,
     cacheDir,
   })
-  return { population, populationReason: reason, rankSources }
+  const usable = await latestLadderPopulation(cacheDir, input.platform, population)
+  if (usable && !population) console.log(`${input.platform}: using the last ladder estimate (${reason})`)
+  return { population: usable, populationReason: usable ? null : reason, rankSources }
 }
 
 export async function buildSet(
@@ -456,7 +459,7 @@ export async function buildSet(
     available, reason: available ? null : `Fewer than ${minGames} eligible games.`,
     indexUrl: available ? `${url}/index.json` : null,
   }
-  if (!available) return { ...row, reused: false as boolean }
+  if (!available) return { ...row, weighted: false, reused: false as boolean }
 
   const targetDir = join(outputDir, name)
   const weightingEnabled = options.rankWeighting ?? true
@@ -494,6 +497,7 @@ export async function buildSet(
     available: activeAvailable,
     reason: activeAvailable ? null : `Fewer than ${minGames} eligible games.`,
     indexUrl: activeAvailable ? `${url}/index.json` : null,
+    weighted: weighting?.weighted ?? false,
   }
   if (!activeAvailable) return { ...finalRow, reused: false as boolean }
 
@@ -566,6 +570,7 @@ export async function writeInventory(options: BuildOptions, sets: Awaited<Return
     available: set.available,
     reason: set.reason,
     indexUrl: set.indexUrl,
+    weighted: set.weighted,
   }))
   const inventory = { asOf, minGames, sets: cleanSets }
   const invPath = join(outputDir, 'inventory.json')
@@ -700,9 +705,10 @@ async function runCli() {
     const periods = scopes(scanned, asOf)
     for (const scope of periods) {
       const enough = scope.games.length >= config.minGames
-      const population = enough && rankCtx?.population && scope.patch && isFinishedPatch(scope.patch, periods, config.minGames)
-        ? await freezeLadderPopulation(config.cacheDir, scope.patch, rankCtx.population)
-        : rankCtx?.population ?? null
+      const current = rankCtx?.population ?? null
+      const population = rankCtx && enough && scope.patch && isFinishedPatch(scope.patch, periods, config.minGames)
+        ? await freezeLadderPopulation(config.cacheDir, input.platform, scope.patch, current)
+        : current
       const weightingResult = weightingEnabled && enough && rankCtx
         ? computePeriodWeights({
             games: scope.games,
