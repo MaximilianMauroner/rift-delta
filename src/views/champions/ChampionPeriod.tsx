@@ -7,7 +7,6 @@ import { useResource } from '../../browser/useResource'
 import { PeriodFilter, RegionFilter } from './ChampionFilters'
 import { Button } from '../../components/ui/button'
 import { regionName } from '../../domains/champions/personal'
-import { CohortScope } from './CohortScope'
 import { formatInt } from './format'
 
 function useWindowIndex(selected: ChampionSet | undefined, enabled: boolean) {
@@ -42,8 +41,7 @@ export function useChampionPeriod() {
     <PeriodFilter patches={patches} reasons={reasons} value={active} onChange={next => setPeriod(next, region)} />
   </>
   const coverage = !unavailable && meta && <div className="period-coverage">
-    <CohortScope meta={meta} selected={selected} />
-    {selected?.sources && <span>{selected.sources.map(set => regionName(set.platform)).join(' · ')}</span>}
+    <span>{formatInt(meta.weighting?.rawPeriodGames ?? meta.coverage.distinctGames)} games</span>
   </div>
   return { state, retry, controls, coverage, hasInventory: !singleIndex, rolling: selected && selected.kind !== 'patch', unavailable: unavailable &&
     <div className="ch-body period-unavailable" role="status">

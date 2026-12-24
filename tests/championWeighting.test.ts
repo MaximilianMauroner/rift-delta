@@ -8,7 +8,7 @@ import { ROLES, type ChampionDataset, type ChampionMatch, type Role } from '../s
 import { buildBlindPicks, type PublishedChampionsIndex } from '../src/domains/champions/published.ts'
 import { validateInference } from '../src/domains/champions/validation.ts'
 import { mergeIndexes } from '../src/browser/champions/mergeIndexes.ts'
-import { allRanksGapStart, type ChampionSet } from '../src/browser/champions/windows.ts'
+import type { ChampionSet } from '../src/browser/champions/windows.ts'
 import { buildPublishedArtifacts } from '../tools/champions/publish.ts'
 import { demoDataset } from '../tools/champions/demo.ts'
 import {
@@ -419,7 +419,7 @@ test('mergeIndexes weights ALL-regions by ladderGameVolume and propagates effect
   assert.equal(merged.meta.weighting?.ladderGameVolume, 4_400_000)
   assert.equal(merged.meta.weighting?.ladderPlayers, 4_400_000)
 
-  // Verify allRanksSince propagation and automatic disappearance when a rolling window is covered
+  // The latest all-ranks start and the raw, used and excluded counts carry over to All regions
   const bigWithGap = { ...big, meta: { ...big.meta, weighting: { ...big.meta.weighting!, allRanksSince: '2026-12-10T00:00:00.000Z', rawPeriodGames: 55_000, gamesUsed: 50_000, excludedGames: 5_000 } } }
   const smallWithGap = { ...small, meta: { ...small.meta, weighting: { ...small.meta.weighting!, allRanksSince: '2026-12-11T00:00:00.000Z', rawPeriodGames: 50_000, gamesUsed: 50_000, excludedGames: 0 } } }
   const mergedGap = mergeIndexes([bigWithGap, smallWithGap], set)
@@ -427,10 +427,6 @@ test('mergeIndexes weights ALL-regions by ladderGameVolume and propagates effect
   assert.equal(mergedGap.meta.weighting?.rawPeriodGames, 105_000)
   assert.equal(mergedGap.meta.weighting?.gamesUsed, 100_000)
   assert.equal(mergedGap.meta.weighting?.excludedGames, 5_000)
-  // 30d window ending Dec 23 starts Nov 23 -> gap > 24h -> shows Dec 11
-  assert.equal(allRanksGapStart(mergedGap.meta, set), '2026-12-11T00:00:00.000Z')
-  // 7d window ending Dec 23 starts Dec 16 -> fully covered (Dec 11 < Dec 16) -> disappears!
-  assert.equal(allRanksGapStart(mergedGap.meta, { ...set, kind: '7d' }), null)
 
   const row = merged.tierRows[0]!
   // Raw distinctGames and wins are summed without modification
