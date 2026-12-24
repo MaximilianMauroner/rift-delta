@@ -88,7 +88,7 @@ test('blind picks load from one summary, keep the lane list during cross-role lo
     summaryStatus = 200
     const warm = await open(url)
     await warm.waitForResponse(response => response.url().endsWith(summaryUrl))
-    await warm.getByRole('button', { name: 'Who is best to pick blind?' }).click()
+    await warm.getByRole('button', { name: 'Safe blinds' }).click()
     await warm.locator(rows).first().waitFor()
     assert.deepEqual(requests, [summaryUrl], 'the tier list fetches the summary before the ranking is opened')
     await warm.close()
