@@ -11,7 +11,7 @@ export function ResearchTiers({ search, index, role, view, onSelectChampion }: {
   search: string
   index: PublishedChampionsIndex
   role: Role
-  view: Exclude<TierList, 'games' | 'blind'>
+  view: Exclude<TierList, 'games' | 'blind' | 'timing'>
   onSelectChampion: (role: Role, id: number) => void
 }) {
   const rows = index.tierRows.filter(row => row.role === role)
