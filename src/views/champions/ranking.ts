@@ -102,6 +102,7 @@ export const tierLists = {
   blind: 'Safe blinds',
   experience: 'First-time or main?',
   practice: 'Worth the grind',
+  timing: 'Early or late?',
 }
 export type TierList = keyof typeof tierLists
 export type ResearchKey = 'lane' | 'practice' | 'newcomers' | 'mains'

@@ -11,6 +11,7 @@ import { loadWindow } from '../src/browser/champions/windows.ts'
 import { parseInventory } from '../src/domains/champions/inventory.ts'
 import { demoDataset } from '../tools/champions/demo.ts'
 import { buildPublishedArtifacts } from '../tools/champions/publish.ts'
+import { uploadEarlyOrLate } from '../tools/champions/upload-early-or-late.ts'
 import { upload, uploadProblems } from '../tools/champions/upload.ts'
 
 const PREFIX = 'rankings/data/champions/'
@@ -119,4 +120,37 @@ test('an upload stops when a region loses many games, its weights or disappears'
   const weightedLive = make('2026-12-24T02:00:00Z', weighted(true))
   assert.deepEqual(uploadProblems(make('2026-12-25T02:00:00Z', weighted(true)), weightedLive), [])
   assert.match(uploadProblems(make('2026-12-25T02:00:00Z', weighted(false)), weightedLive).join(), /EUW1 30d would lose its rank weights/)
+})
+
+test('early-or-late curves replace only older ones and reject a malformed file', async t => {
+  const { objects, bucket, state } = fakeBucket()
+  const work = await mkdtemp(join(tmpdir(), 'early-or-late-'))
+  t.after(() => rm(work, { recursive: true, force: true }))
+  const file = join(work, 'early-or-late.json')
+  const entry = { id: 1, group: 'Early bully', games: 500, points: Array(34).fill(1), margin: Array(34).fill(.5) }
+  const write = (createdAt: string, top: object) => {
+    const none = { champions: [], unclear: [] }
+    return writeFile(file, JSON.stringify({ version: 1, createdAt, games: 1000, patches: ['16.24'],
+      roles: { TOP: top, JUNGLE: none, MIDDLE: none, BOTTOM: none, UTILITY: none } }))
+  }
+  const key = PREFIX + 'early-or-late.json'
+  await write('2026-12-24T18:00:00Z', { champions: [entry], unclear: [2] })
+  assert.equal((await uploadEarlyOrLate(bucket, file, { dryRun: true })).published, false)
+  assert.equal(objects.size, 0)
+  await uploadEarlyOrLate(bucket, file)
+  const first = objects.get(key)!.toString()
+  await assert.rejects(uploadEarlyOrLate(bucket, file), /not newer/)
+
+  await write('2027-01-10T18:00:00Z', { champions: [entry], unclear: [1] })
+  await assert.rejects(uploadEarlyOrLate(bucket, file), /listed twice/)
+  await write('2027-01-10T18:00:00Z', { champions: [{ ...entry, points: [1] }], unclear: [] })
+  await assert.rejects(uploadEarlyOrLate(bucket, file))
+  assert.equal(objects.get(key)!.toString(), first)
+
+  await write('2027-01-10T18:00:00Z', { champions: [entry], unclear: [] })
+  assert.equal((await uploadEarlyOrLate(bucket, file)).replaces, '2026-12-24T18:00:00Z')
+  assert.equal(await readFile(file + '.previous', 'utf8'), first)
+  await write('2027-01-24T18:00:00Z', { champions: [entry], unclear: [] })
+  state.damage = 'early-or-late.json'
+  await assert.rejects(uploadEarlyOrLate(bucket, file), /could not be written/)
 })

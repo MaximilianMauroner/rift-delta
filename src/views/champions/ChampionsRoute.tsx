@@ -19,6 +19,7 @@ import { formatInt } from './format'
 import { BlindPicks } from './BlindPicks'
 import { RoleTierTable } from './RoleTierTable'
 import { ResearchTiers } from './ResearchTiers'
+import { EarlyOrLate } from './EarlyOrLate'
 import { loadBlindPicks, type WindowIndex } from '../../browser/champions/championData'
 import { scheduleIdleWork } from '../../browser/rankings/prefetch'
 import { ChampionFilterSearch, RankFilter, RoleFilter } from './ChampionFilters'
@@ -65,9 +66,11 @@ function ChampionsContent({
 
   return (
     <>
-      {championId === null && view === 'blind' && index.regionalIndexes ? (
+      {championId === null && view === 'timing' ? (
+        <EarlyOrLate key={routeState.role} search={search} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+      ) : championId === null && view === 'blind' && index.regionalIndexes ? (
         <p className="ch-body" role="status">Choose one region to see these estimates. Regional models are fitted separately.</p>
-      ) : championId === null && view !== 'games' && view !== 'blind' ? (
+      ) : championId === null && view !== 'games' && view !== 'blind' && view !== 'timing' ? (
         <ResearchTiers search={search} view={view} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
       ) : championId === null && view === 'blind' ? (
         <BlindPicks query={search} key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />

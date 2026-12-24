@@ -1,0 +1,40 @@
+.ch-body.ch-timing { gap: 12px; }
+.ch-timing h2 { font-size: var(--type-lg); font-stretch: var(--title-stretch); font-weight: 700; letter-spacing: var(--tracking-tight); }
+.ch-timing p { color: var(--muted); font-size: var(--type-xs); max-width: 75ch; }
+.ch-timing details > p { margin-top: 8px; }
+.ch-timing section { background: var(--raised); padding: 16px; border-radius: var(--r-lg); min-width: 0; }
+.ch-timing h3 { font-weight: 600; }
+
+.ch-timing-current { scroll-margin-block: 5rem; }
+.ch-timing-card header { display: flex; align-items: center; gap: 12px; }
+.ch-timing-card :is(header span, output) { color: var(--muted); font-size: var(--type-xs); }
+.ch-timing-card output { margin-left: auto; text-align: right; font-variant-numeric: tabular-nums; }
+.ch-timing-plot { position: relative; height: 13.125rem; margin: 20px 8px 28px 36px; }
+.ch-timing-plot:has(input:focus-visible) { outline: var(--focus-outline); outline-offset: 4px; border-radius: var(--r-md); }
+.ch-timing-plot svg { position: absolute; width: 100%; height: 100%; overflow: visible; }
+.ch-timing-plot :is(polyline, line) { fill: none; stroke: var(--text); stroke-width: 2.5; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.ch-timing-plot line { stroke: var(--focus); stroke-width: 1; }
+.ch-timing-plot input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: crosshair; touch-action: pan-y; }
+.ch-timing-tick { position: absolute; left: -36px; right: 0; display: flex; align-items: center; gap: 6px; transform: translateY(-50%); color: var(--muted); font-size: var(--type-2xs); font-variant-numeric: tabular-nums; }
+.ch-timing-tick::before { content: ''; order: 1; flex: 1; height: 1px; background: var(--line); }
+.ch-timing-tick[data-average]::before { background: var(--muted); }
+.ch-timing-minute { position: absolute; top: calc(100% + 8px); transform: translateX(-50%); color: var(--muted); font-size: var(--type-2xs); }
+.ch-timing-card footer { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.ch-timing-numbers { max-height: 16rem; overflow: auto; }
+.ch-timing-numbers table { font-size: var(--type-xs); font-variant-numeric: tabular-nums; }
+.ch-timing-numbers :is(th, td) { padding: 4px 16px 4px 0; text-align: left; font-weight: 400; }
+
+.ch-timing-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.ch-timing-groups h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.ch-timing-groups h3 svg { width: 20px; overflow: visible; }
+.ch-timing-groups path { fill: none; stroke: var(--focus); stroke-width: 2.5; stroke-linecap: round; }
+.ch-timing-groups h3 span { margin-left: auto; color: var(--muted); font-size: var(--type-xs); font-weight: 400; }
+.ch-timing-groups ul { display: flex; flex-wrap: wrap; gap: 8px; }
+.ch-timing-groups button { display: block; border-radius: var(--r-md); cursor: pointer; }
+.ch-timing-groups button[aria-pressed=true] { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+@media (max-width: 39.9375em) {
+  .ch-timing-groups { grid-template-columns: minmax(0, 1fr); }
+  .ch-timing section { padding: 12px; }
+  .ch-timing-plot { height: 11rem; }
+}

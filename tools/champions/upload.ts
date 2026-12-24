@@ -22,7 +22,7 @@ import { parsePublishedChampionsIndex } from '../../src/domains/champions/publis
 
 type Inventory = { asOf: string; minGames: number; sets: ReturnType<typeof parseInventory> }
 type Slot = 'a' | 'b'
-interface Bucket { client: S3Client; name: string; prefix: string }
+export interface Bucket { client: S3Client; name: string; prefix: string }
 
 /** A region may lose this share of its 30-day games between runs before the upload stops for a look. */
 const MAX_SHRINK = 0.25
@@ -96,9 +96,9 @@ async function listEtags({ client, name, prefix }: Bucket, directory: string) {
   return etags
 }
 
-async function readLive({ client, name, prefix }: Bucket) {
+export async function readLive({ client, name, prefix }: Bucket, key = 'inventory.json') {
   try {
-    const object = await client.send(new GetObjectCommand({ Bucket: name, Key: `${prefix}inventory.json` }))
+    const object = await client.send(new GetObjectCommand({ Bucket: name, Key: prefix + key }))
     return { text: await object.Body!.transformToString(), etag: object.ETag }
   } catch (error) {
     if ((error as Error).name === 'NoSuchKey') return null
@@ -106,7 +106,7 @@ async function readLive({ client, name, prefix }: Bucket) {
   }
 }
 
-const put = ({ client, name, prefix }: Bucket, key: string, body: Buffer, options: object) => sendPutWithRetry({
+export const put = ({ client, name, prefix }: Bucket, key: string, body: Buffer, options: object) => sendPutWithRetry({
   client,
   body: () => body,
   command: (content: Buffer) => new PutObjectCommand({

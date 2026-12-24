@@ -38,6 +38,15 @@ test('champion detail caches only valid shards and blind picks render from the i
       })
     },
   })
+  const pick = (id: number, group: string, value: number) => ({
+    id, group, games: 4000, points: Array.from({ length: 34 }, (_, i) => (i < 17 ? -value : value)), margin: Array(34).fill(.2),
+  })
+  const other = { champions: [], unclear: [] }
+  const curves = {
+    version: 1, createdAt: '2026-12-24T18:00:00Z', games: 12345, patches: ['16.23', '16.24'],
+    roles: { TOP: { champions: [pick(1, 'Late-game monster', 1.5), pick(2, 'Early bully', -1)], unclear: [3, 4] },
+      JUNGLE: other, MIDDLE: other, BOTTOM: other, UTILITY: other },
+  }
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
   try {
     const address = server.httpServer?.address()
@@ -164,12 +173,31 @@ test('champion detail caches only valid shards and blind picks render from the i
     assert.equal(await page.locator('button.blind-line').count(), top.length)
     assert.equal(detailRequests, beforeBlind)
     const questions = page.getByRole('group', { name: 'Patch tier lists' })
-    assert.equal(await questions.getByRole('button').count(), 5)
+    assert.equal(await questions.getByRole('button').count(), 6)
     for (const label of ['Lane bullies', 'First-time or main?', 'Worth the grind']) {
       await questions.getByRole('button', { name: label }).click()
       await page.getByRole('heading', { name: label, exact: true }).waitFor()
       await page.getByRole('status').filter({ hasText: /enough games in this selection|rank this fairly/ }).waitFor()
     }
+    // No file yet: the tab says so instead of failing.
+    await questions.getByRole('button', { name: 'Early or late?' }).click()
+    await page.getByRole('status').filter({ hasText: 'not published yet' }).waitFor()
+    await page.route('**/data/champions/early-or-late.json', route => route.fulfill({ json: curves }))
+    await questions.getByRole('button', { name: 'Lane bullies' }).click()
+    await questions.getByRole('button', { name: 'Early or late?' }).click()
+    const card = page.getByRole('region', { name: /strength by minute/ })
+    assert.match(await card.innerText(), /Champion #1\s+Late-game monster\s+4,000 games/)
+    await page.getByRole('status').filter({ hasText: '2 more top picks have no clear pattern yet' }).waitFor()
+    const slider = card.getByRole('slider')
+    await slider.focus()
+    await slider.press('End')
+    assert.equal(await slider.getAttribute('aria-valuetext'), 'Minute 34: +1.50 points')
+    await card.getByText('Minute 34: +1.50 points').waitFor()
+    const early = page.getByRole('region', { name: 'Early bully' })
+    await early.getByRole('button', { name: 'Champion #2' }).click()
+    assert.match(await card.innerText(), /Champion #2\s+Early bully/)
+    assert.ok(await card.evaluate(node => node.getBoundingClientRect().top >= 0), 'picking a champion brings its chart into view')
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the curves fit a phone')
     const opener = new URL(url).origin + '/coach/scaling?role=JUNGLE'
     const entry = { championId: 1, championName: 'Annie', role: 'JUNGLE', matches: 50, win: [] }
     const curve = (value: number) => [{ ...entry, strength: [{ minute: 1, value, low: -1, high: 1, games: 50 }] }]

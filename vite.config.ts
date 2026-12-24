@@ -112,7 +112,7 @@ function championWindowsPlugin(): Plugin {
       server.middlewares.use('/data/champions', async (request, response, next) => {
         const path = request.url?.slice(1) ?? ''
         if (existsSync(join(server.config.publicDir, 'data/champions', path)) && !existsSync(join(root, path))) return next()
-        if (path !== 'inventory.json' && !/^[A-Z0-9]+\/(?:7d|14d|30d|\d+\.\d+)\/(?:index|champions\/(?:\d+|blind-picks))\.json$/.test(path)) return next()
+        if (path !== 'inventory.json' && path !== 'early-or-late.json' && !/^[A-Z0-9]+\/(?:7d|14d|30d|\d+\.\d+)\/(?:index|champions\/(?:\d+|blind-picks))\.json$/.test(path)) return next()
         response.setHeader('cache-control', 'private, no-store')
         try {
           const content = await readFile(join(root, path), 'utf8')

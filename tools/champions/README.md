@@ -139,6 +139,15 @@ The stratified collectors sample every rank stratum roughly equally, so small hi
 - **What gets listed:** at least 50 games, and at least 15 players after discounting uneven weights and repeats. Averages are shrunk toward the role's center by their player-clustered uncertainty. A role stays empty when its champions differ no more than chance would make them (1% heterogeneity test).
 - **Worth the grind stays empty.** Comparing players with their own earlier games gave the same negative "practice effect", and the same false differences between champions, on simulated players who never improve. Players drop a champion after losses, and weighting for that did not remove the bias.
 
+### Early or late?
+
+This tab reads one file, `/data/champions/early-or-late.json`, behind the same sign-in as the other champion data. It is not part of the nightly job.
+
+- **What a curve is:** a win-chance model that never sees the champions gives each minute an expected change. The rest is fitted to all ten champions of a game together, by role and minute, then compared with the role average.
+- **Which champions get a group:** players are split into two halves 24 times. The shape must agree between halves (fifth percentile of the full-sample reliability at least 0.70), the difference between early (1–10), mid (11–22) and late (23–34) must be at least 0.25 points a minute, and at least 80% of the half fits must give the same group. All others are listed as having no clear pattern.
+- **Limits:** every region and rank is pooled, several patches count together, and EUW1 16.24 games are left out because they are reserved for model tests. The size of a pattern is less certain than its shape, and the curves do not separate a champion from its mains.
+- **Refresh once per patch:** fit on Colab, never locally. Then export the file and publish it with `railway run -s web -- tsx tools/champions/upload-early-or-late.ts <file>`. `--dry-run` only checks. The replaced file is saved next to the new one as `<file>.previous`.
+
 ### Fast rebuilds and reuse cache
 
 `windows.ts` caches every completed period under `<cacheDir>/sets/<reuseKey>` alongside a SHA-256 manifest (`<reuseKey>.manifest.json`). The reuse key covers the hashed build-pipeline source files, method/published versions, sorted game IDs/designs/patches/starts, weighting fingerprint, settings, champion catalog, and player-key fingerprint. Finished patch periods use their latest game timestamp rather than `asOf` so subsequent daily rebuilds skip unchanged patches automatically. Cached files are verified byte-for-byte against their SHA-256 manifest before reuse; partial or corrupted cache entries are never reused. Outputs (`inventory.json`, `SHA256SUMS`, and period directories) are written atomically via temporary staging paths.

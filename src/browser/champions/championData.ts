@@ -6,6 +6,7 @@ import {
   type PublishedChampionDetail,
   type PublishedChampionsIndex,
 } from '../../domains/champions/published'
+import { parseEarlyOrLate, type EarlyOrLateData } from '../../domains/champions/earlyOrLate'
 import type { Role } from '../../domains/champions/types'
 
 export type WindowIndex = PublishedChampionsIndex & { regionalIndexes?: PublishedChampionsIndex[] }
@@ -43,6 +44,13 @@ export function loadBlindPicks(index: PublishedChampionsIndex) {
     blindPicks.set(key, loading)
   }
   return loading
+}
+
+let earlyOrLate: EarlyOrLateData | undefined
+
+/** One small file for every role, published once per patch and independent of the chosen period, region and rank. */
+export async function loadEarlyOrLate(signal: AbortSignal) {
+  return earlyOrLate ??= parseEarlyOrLate(await fetchJson('/data/champions/early-or-late.json', signal))
 }
 
 export async function loadChampionsIndex(signal: AbortSignal, url = '/data/champions/index.json') {

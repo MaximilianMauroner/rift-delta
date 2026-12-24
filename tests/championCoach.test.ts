@@ -65,8 +65,8 @@ test('setup covers all slots and preserves the estimate, analogs and confidence 
   assert.equal(local?.confidence, 'Descriptive')
 })
 
-test('five patch questions rank distinct populations and exclude unsupported practice claims', () => {
-  assert.deepEqual(Object.keys(tierLists), ['games', 'lane', 'blind', 'experience', 'practice'])
+test('six patch questions rank distinct populations and exclude unsupported practice claims', () => {
+  assert.deepEqual(Object.keys(tierLists), ['games', 'lane', 'blind', 'experience', 'practice', 'timing'])
   const rows = [1, 2, 3].map(id => ({
     championId: id, role: 'TOP', supported: true, wilson95: [.5 - id * .01, .6], adjustedWinRate: .4 + id * .05,
     lane14: { gold: 100 * id, xp: id === 1 ? 300 : 0, games: 60 }, mains: { winRate: .5 + id * .01, games: 60, players: 12 },
