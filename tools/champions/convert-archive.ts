@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { createGunzip } from 'node:zlib'
 import { compareCodeUnits } from '../../src/shared/codeUnitOrder.mjs'
 import type { ChampionMatch, DurationWindow, Participant, Role, Scope } from '../../src/domains/champions/types.ts'
+import type { PublishedWeighting } from '../../src/domains/champions/published.ts'
 import {
   entryFromRawMatchName,
   loadStaticChampionCatalog,
@@ -76,6 +77,7 @@ export interface NormalizedStreamMeta {
   }
   caveat: string
   samplingFrame: SamplingFrame
+  weighting?: PublishedWeighting
   champions: Record<string, ChampionCatalogEntry>
   archiveStats: ArchiveConversionStats
 }
@@ -111,8 +113,19 @@ export const DEFAULT_PLAYER_KEY_SECRET = 'data/secrets/champions-player-key'
 
 export interface ConvertArchiveOptions {
   archiveDir: string
-  selection?: { files: string[]; patches: string[]; window?: NormalizedStreamMeta['window'] }
+  /** Games already read by games.ts, whose account IDs are player keys. Replaces the scan of `archiveDir`. */
+  selection?: {
+    games: number
+    matches: AsyncIterable<unknown>
+    patches: string[]
+    window?: NormalizedStreamMeta['window']
+    samplingFrame: Omit<SamplingFrame, 'rankCheck'>
+  }
   outputPath: string
+  /** When false, skips writing the normalized file (use with `onMatch` for in-memory publishing). */
+  writeOutput?: boolean
+  /** Called for each kept match during conversion. */
+  onMatch?: (match: ChampionMatch) => void
   platform: string
   patch: string
   queueId?: number
@@ -126,6 +139,10 @@ export interface ConvertArchiveOptions {
   format?: 'ndjson' | 'json'
   concurrency?: number
   durationWindows?: DurationWindow[]
+  /** Optional per-match positive weights (e.g. ladder-population post-stratification). */
+  weightsByMatchId?: ReadonlyMap<string, number>
+  /** Metadata describing the weighting applied to matches (or explicit unweighted status). */
+  weighting?: PublishedWeighting
   /** Collector `samples/` directory; defaults to one beside or inside the archive. */
   samplesDir?: string
   /** Drop matches in these sampling regimes, e.g. retrospective_stratified. */
@@ -639,6 +656,13 @@ async function readArchiveCollectedAt(archiveDir: string): Promise<string | unde
   return undefined
 }
 
+/** Yields each file's match, or null when it cannot be read. */
+async function* readMatches(files: string[], concurrency: number): AsyncGenerator<unknown> {
+  for (let offset = 0; offset < files.length; offset += concurrency) {
+    yield* await Promise.all(files.slice(offset, offset + concurrency).map(file => extractMatchFromArchiveFile(file).catch(() => null)))
+  }
+}
+
 function writeLine(stream: ReturnType<typeof createWriteStream>, line: string): Promise<void> {
   if (stream.write(line)) return Promise.resolve()
   return new Promise((resolvePromise, rejectPromise) => {
@@ -700,11 +724,12 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
   const concurrency = Math.max(1, Math.min(16, options.concurrency ?? 4))
   const durationWindows = options.durationWindows ?? DEFAULT_DURATION_WINDOWS
   const rankSnapshotLabel = options.rankSnapshotLabel?.trim() || undefined
-  const { frame, ladder } = await loadSamplingFrame(archiveDir, platform)
+  const { selection } = options
+  const { frame, ladder } = selection ? { frame: selection.samplingFrame, ladder: null } : await loadSamplingFrame(archiveDir, platform)
   const caveat = options.caveat?.trim() || defaultCaveat(frame)
   const playerKey = options.playerKeySecretPath === null
     ? undefined
-    : playerKeyHasher(await loadOrCreatePlayerKeySecret(options.playerKeySecretPath))
+    : selection ? (key: string) => key : playerKeyHasher(await loadOrCreatePlayerKeySecret(options.playerKeySecretPath))
   const rankCheck = { gamesChecked: 0, participantsChecked: 0, participantsOnApexLadder: 0 }
 
   const scope: Scope = {
@@ -724,9 +749,10 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
     sourceDir = archiveDir
   }
 
-  const files = options.selection?.files ?? (await readdir(sourceDir))
+  const files = selection ? [] : (await readdir(sourceDir))
     .filter(name => name.endsWith('.json.gz') || name.endsWith('.json'))
     .sort(compareCodeUnits)
+    .map(name => resolve(sourceDir, name))
 
   const catalog = await loadStaticChampionCatalog(archiveDir, patch)
   const sampleLabels = (await readSampleLabels(options.samplesDir ? resolve(options.samplesDir) : findSamplesDir(archiveDir))).labels
@@ -734,7 +760,7 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
   const keptMix = emptySamplingMix()
   const seenMatchIds = new Set<string>()
   const stats: ArchiveConversionStats = {
-    filesScanned: files.length,
+    filesScanned: selection?.games ?? files.length,
     matchesKept: 0,
     roleConflictsCleared: 0,
     excluded: {
@@ -752,17 +778,21 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
     shortGames: { under15Minutes: 0, surrendered: 0, surrenderedUnder15Minutes: 0 },
   }
 
-  await mkdir(dirname(outputPath), { recursive: true })
+  const writeOutput = options.writeOutput ?? true
   const tempPath = `${outputPath}.tmp-${process.pid}`
   const matchOutputPath = format === 'ndjson' ? tempPath : `${outputPath}.matches.tmp-${process.pid}`
-  const writer = createWriteStream(matchOutputPath, { encoding: 'utf8', highWaterMark: 64 * 1024 })
+  let writer: ReturnType<typeof createWriteStream> | null = null
+  if (writeOutput) {
+    await mkdir(dirname(outputPath), { recursive: true })
+    writer = createWriteStream(matchOutputPath, { encoding: 'utf8', highWaterMark: 64 * 1024 })
+  }
 
   let minStartMs = Number.POSITIVE_INFINITY
   let maxStartMs = Number.NEGATIVE_INFINITY
   let maxEndMs = Number.NEGATIVE_INFINITY
 
   try {
-    if (format === 'ndjson') {
+    if (writer && format === 'ndjson') {
       const headerLine: NormalizedStreamHeaderLine = {
         kind: 'header',
         version: 1,
@@ -771,63 +801,53 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
       }
       await writeLine(writer, `${JSON.stringify(headerLine)}\n`)
     }
-    for (let offset = 0; offset < files.length; offset += concurrency) {
-      const batch = files.slice(offset, offset + concurrency)
-      const parsedBatch = await Promise.all(
-        batch.map(async filename => {
-          try {
-            return { ok: true as const, raw: await extractMatchFromArchiveFile(resolve(sourceDir, filename)) }
-          } catch {
-            return { ok: false as const, raw: null }
-          }
-        }),
-      )
+    for await (const raw of selection?.matches ?? readMatches(files, concurrency)) {
+      const normalized = normalizeArchiveMatch(raw, { scope, patches: selection?.patches, minDurationSeconds, seenMatchIds, playerKey })
+      if (normalized.status === 'excluded') {
+        stats.excluded[normalized.reason]++
+        continue
+      }
+      const label = sampleLabels.get(normalized.match.matchId)
+      if (excludeRegimes.has(label?.regime ?? 'unknown')) {
+        stats.excluded.excludedRegime++
+        continue
+      }
+      countSample(keptMix, label)
+      stats.matchesKept++
+      stats.roleConflictsCleared += normalized.roleConflictsCleared
+      const short = normalized.match.durationSeconds < SHORT_GAME_SECONDS
+      if (short) stats.shortGames.under15Minutes++
+      if (normalized.endedInSurrender) {
+        stats.shortGames.surrendered++
+        if (short) stats.shortGames.surrenderedUnder15Minutes++
+      }
 
-      for (const entry of parsedBatch) {
-        if (!entry.ok) {
-          stats.excluded.malformed++
-          continue
+      const startMs = Date.parse(normalized.match.startedAt)
+      if (ladder) {
+        const checks = normalized.providerAccountIds.map(id => ladder.onLadderAt(id, startMs))
+        if (checks.length > 0 && checks.every(c => c !== null)) {
+          rankCheck.gamesChecked++
+          rankCheck.participantsChecked += checks.length
+          rankCheck.participantsOnApexLadder += checks.filter(Boolean).length
         }
-        const normalized = normalizeArchiveMatch(entry.raw, { scope, patches: options.selection?.patches, minDurationSeconds, seenMatchIds, playerKey })
-        if (normalized.status === 'excluded') {
-          stats.excluded[normalized.reason]++
-          continue
-        }
-        const label = sampleLabels.get(normalized.match.matchId)
-        if (excludeRegimes.has(label?.regime ?? 'unknown')) {
-          stats.excluded.excludedRegime++
-          continue
-        }
-        countSample(keptMix, label)
-        stats.matchesKept++
-        stats.roleConflictsCleared += normalized.roleConflictsCleared
-        const short = normalized.match.durationSeconds < SHORT_GAME_SECONDS
-        if (short) stats.shortGames.under15Minutes++
-        if (normalized.endedInSurrender) {
-          stats.shortGames.surrendered++
-          if (short) stats.shortGames.surrenderedUnder15Minutes++
-        }
+      }
+      const endMs = startMs + Math.ceil(normalized.match.durationSeconds * 1000)
+      if (startMs < minStartMs) minStartMs = startMs
+      if (startMs > maxStartMs) maxStartMs = startMs
+      if (endMs > maxEndMs) maxEndMs = endMs
 
-        const startMs = Date.parse(normalized.match.startedAt)
-        if (ladder) {
-          const checks = normalized.providerAccountIds.map(id => ladder.onLadderAt(id, startMs))
-          if (checks.length > 0 && checks.every(c => c !== null)) {
-            rankCheck.gamesChecked++
-            rankCheck.participantsChecked += checks.length
-            rankCheck.participantsOnApexLadder += checks.filter(Boolean).length
-          }
+      for (const champ of normalized.champions) {
+        if (!catalog.has(champ.id)) {
+          catalog.set(champ.id, entryFromRawMatchName(champ.id, champ.rawName))
         }
-        const endMs = startMs + Math.ceil(normalized.match.durationSeconds * 1000)
-        if (startMs < minStartMs) minStartMs = startMs
-        if (startMs > maxStartMs) maxStartMs = startMs
-        if (endMs > maxEndMs) maxEndMs = endMs
+      }
 
-        for (const champ of normalized.champions) {
-          if (!catalog.has(champ.id)) {
-            catalog.set(champ.id, entryFromRawMatchName(champ.id, champ.rawName))
-          }
-        }
-
+      const matchWeight = options.weightsByMatchId?.get(normalized.match.matchId)
+      if (matchWeight !== undefined && Number.isFinite(matchWeight) && matchWeight > 0) {
+        normalized.match.weight = matchWeight
+      }
+      options.onMatch?.(normalized.match)
+      if (writer) {
         const line = format === 'ndjson'
           ? `${JSON.stringify({ kind: 'match', match: normalized.match })}\n`
           : `${JSON.stringify(normalized.match)}\n`
@@ -878,7 +898,7 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
         selectionDescription,
       },
       scope,
-      window: options.selection?.window ?? {
+      window: selection?.window ?? {
         start: new Date(windowStartMs).toISOString(),
         end: new Date(windowEndMs).toISOString(),
       },
@@ -889,60 +909,63 @@ export async function convertArchiveToChampions(options: ConvertArchiveOptions):
       },
       caveat,
       samplingFrame,
+      ...(options.weighting ? { weighting: options.weighting } : {}),
       champions: serializeCatalog(catalog),
       archiveStats: stats,
     }
 
-    if (format === 'ndjson') {
-      await writeLine(writer, `${JSON.stringify(meta)}\n`)
-      await closeStream(writer)
-      await rename(tempPath, outputPath)
-    } else {
-      await closeStream(writer)
-      const jsonTempPath = `${outputPath}.json.tmp-${process.pid}`
-      const jsonWriter = createWriteStream(jsonTempPath, { encoding: 'utf8', highWaterMark: 64 * 1024 })
-      try {
-        const header = {
-          version: meta.version,
-          source: meta.source,
-          scope: meta.scope,
-          window: meta.window,
-          analysis: meta.analysis,
-        }
-        const headerText = JSON.stringify(header)
-        await writeLine(jsonWriter, `${headerText.slice(0, -1)},"matches":[`)
-        let first = true
-        const reader = createReadStream(matchOutputPath, { encoding: 'utf8', highWaterMark: 64 * 1024 })
-        let leftover = ''
-        for await (const chunk of reader) {
-          const text = leftover + (chunk as string)
-          const lines = text.split('\n')
-          leftover = lines.pop() ?? ''
-          for (const line of lines) {
-            if (!line) continue
-            await writeLine(jsonWriter, `${first ? '' : ','}${line}`)
-            first = false
+    if (writer) {
+      if (format === 'ndjson') {
+        await writeLine(writer, `${JSON.stringify(meta)}\n`)
+        await closeStream(writer)
+        await rename(tempPath, outputPath)
+      } else {
+        await closeStream(writer)
+        const jsonTempPath = `${outputPath}.json.tmp-${process.pid}`
+        const jsonWriter = createWriteStream(jsonTempPath, { encoding: 'utf8', highWaterMark: 64 * 1024 })
+        try {
+          const header = {
+            version: meta.version,
+            source: meta.source,
+            scope: meta.scope,
+            window: meta.window,
+            analysis: meta.analysis,
           }
+          const headerText = JSON.stringify(header)
+          await writeLine(jsonWriter, `${headerText.slice(0, -1)},"matches":[`)
+          let first = true
+          const reader = createReadStream(matchOutputPath, { encoding: 'utf8', highWaterMark: 64 * 1024 })
+          let leftover = ''
+          for await (const chunk of reader) {
+            const text = leftover + (chunk as string)
+            const lines = text.split('\n')
+            leftover = lines.pop() ?? ''
+            for (const line of lines) {
+              if (!line) continue
+              await writeLine(jsonWriter, `${first ? '' : ','}${line}`)
+              first = false
+            }
+          }
+          if (leftover) {
+            await writeLine(jsonWriter, `${first ? '' : ','}${leftover}`)
+          }
+          await writeLine(jsonWriter, ']}\n')
+          await closeStream(jsonWriter)
+          await rename(jsonTempPath, outputPath)
+        } catch (err) {
+          jsonWriter.destroy()
+          await rm(jsonTempPath, { force: true })
+          throw err
+        } finally {
+          await rm(matchOutputPath, { force: true })
         }
-        if (leftover) {
-          await writeLine(jsonWriter, `${first ? '' : ','}${leftover}`)
-        }
-        await writeLine(jsonWriter, ']}\n')
-        await closeStream(jsonWriter)
-        await rename(jsonTempPath, outputPath)
-      } catch (err) {
-        jsonWriter.destroy()
-        await rm(jsonTempPath, { force: true })
-        throw err
-      } finally {
-        await rm(matchOutputPath, { force: true })
       }
     }
 
     return meta
   } catch (err) {
-    writer.destroy()
-    await rm(matchOutputPath, { force: true })
+    writer?.destroy()
+    if (writeOutput) await rm(matchOutputPath, { force: true })
     throw err
   }
 }

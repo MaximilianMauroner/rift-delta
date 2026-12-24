@@ -1,0 +1,17 @@
+# Nightly build and publication of the champion statistics. See tools/champions/README.md.
+# Install: see "Publish every night" in that README.
+[Unit]
+Description=Rift Delta champion statistics (build and publish)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/codex/worktrees/rift-delta-champion-stats
+Environment=PATH=/home/codex/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/home/codex/worktrees/rift-delta-champion-stats/ops/champions/checkout-deployed.sh
+ExecStart=/home/codex/worktrees/rift-delta-champion-stats/ops/champions/nightly.sh
+TimeoutStartSec=4h
+Nice=10
+IOSchedulingClass=idle
+UMask=0077

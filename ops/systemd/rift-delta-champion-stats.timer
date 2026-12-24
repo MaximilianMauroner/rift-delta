@@ -1,0 +1,10 @@
+[Unit]
+Description=Build and publish the Rift Delta champion statistics every night
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Europe/Vienna
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

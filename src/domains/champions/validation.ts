@@ -2,17 +2,21 @@ import { sortedQuantile } from '../../shared/statistics.ts'
 import {
   countLayout,
   countTable,
+  createRecountScratch,
+  createSubsetCellLayout,
   hashSeed,
+  inferSpreadCellsInto,
   inferTable,
   isCanonical,
-  recount,
+  recountInto,
+  recountSubsetInto,
   seededRandom,
   type CountedTable,
   type MatchTable,
   type TableInference,
 } from './internal/inference.ts'
-import { durationContrasts, durationVerdicts } from './internal/duration.ts'
-import { matchupSpreads, spreadPairKey, SPREAD_MIN_CELLS, SPREAD_MIN_COVERAGE } from './internal/spread.ts'
+import { createDurationLayout, durationContrastsWithLayout, durationVerdicts, type DurationLayout } from './internal/duration.ts'
+import { createSpreadLayout, facedSpreadsWithLayout, spreadPairKey, SPREAD_MIN_CELLS, SPREAD_MIN_COVERAGE, type SpreadLayout } from './internal/spread.ts'
 import {
   PUBLISHED_CHAMPIONS_VERSION,
   ROLE_LABELS,
@@ -69,12 +73,19 @@ interface Fitted {
 type Direction = 1 | -1
 interface Listed { cell: number; direction: Direction }
 
-function fit(table: MatchTable, options: ValidationOptions, count: Parameters<typeof countTable>[1] = {}): Fitted {
-  return fitCounted(countTable(table, count), options)
+function fit(table: MatchTable, options: ValidationOptions, count: Parameters<typeof countTable>[1] = {}, shrinkMinGames = options.minCellGames): Fitted {
+  return fitCounted(countTable(table, count), options, shrinkMinGames)
 }
 
-function fitCounted(counted: CountedTable, options: ValidationOptions): Fitted {
-  return { counted, inference: inferTable(counted, { priorMinGames: options.priorMinGames, intervalMinGames: Number.POSITIVE_INFINITY }) }
+function fitCounted(counted: CountedTable, options: ValidationOptions, shrinkMinGames = options.minCellGames): Fitted {
+  return {
+    counted,
+    inference: inferTable(counted, {
+      priorMinGames: options.priorMinGames,
+      intervalMinGames: Number.POSITIVE_INFINITY,
+      shrinkMinGames,
+    }),
+  }
 }
 
 const canonicalIndex = (counted: CountedTable, index: number) => (isCanonical(counted, counted.cells[index]!) ? index : counted.cells[index]!.reverse)
@@ -232,7 +243,7 @@ function stability(early: Fitted, late: Fitted, lists: Listed[][], method: 'raw'
     if (cell.games < minCellGames || !isCanonical(early.counted, cell)) return
     const lateCell = lateIndex.get(cellKey(early.counted, index))
     if (lateCell === undefined) return
-    const w = late.counted.cells[lateCell]!.games
+    const w = late.counted.cells[lateCell]!.weight ?? late.counted.cells[lateCell]!.games
     const x = estimate(index)
     sxy += w * x * late.inference.cells[lateCell]!.association
     sxx += w * x * x
@@ -260,7 +271,7 @@ function slopes(early: Fitted, late: Fitted, minCellGames: number): PublishedVal
     const lateCell = lateIndex.get(cellKey(early.counted, index))
     if (lateCell === undefined) return
     const kind = cell.relation === 'ally' ? 'ally' : early.counted.rows[cell.focal]!.role === early.counted.rows[cell.other]!.role ? 'lane' : 'crossRole'
-    sums[kind].push([late.counted.cells[lateCell]!.games, early.inference.cells[index]!.posterior.mean, late.inference.cells[lateCell]!.association])
+    sums[kind].push([late.counted.cells[lateCell]!.weight ?? late.counted.cells[lateCell]!.games, early.inference.cells[index]!.posterior.mean, late.inference.cells[lateCell]!.association])
   })
   const slope = (points: Array<[number, number, number]>): PublishedSlope => {
     let sxx = 0
@@ -287,19 +298,22 @@ interface SpreadRun {
   typical: TypicalSpreads
 }
 
-function spreadRun(fitted: Fitted, minCellGames: number): SpreadRun {
-  const fitResult = matchupSpreads(fitted.counted, fitted.inference, { minCellGames, minCells: SPREAD_MIN_CELLS, minCoverage: SPREAD_MIN_COVERAGE, weightings: ['faced'] })
-  const lane = fitResult.spreads.flatMap(s => (s.faced && s.otherRole === fitted.counted.rows[s.focal]!.role ? [s.faced.posterior] : []))
-  const faced = fitResult.groups.filter(g => g.weighting === 'faced')
-  const laneFaced = faced.filter(g => g.role === g.otherRole)
+function spreadRun(fitted: Fitted, spreadLayout: SpreadLayout): SpreadRun {
+  const cells = fitted.inference.cells
+  const { lanePosteriors, typical, laneTypicals } = facedSpreadsWithLayout(
+    spreadLayout,
+    idx => cells[idx]!.association,
+    idx => cells[idx]!.rateVariance,
+    { needPosteriors: true },
+  )
   return {
     check: {
-      champions: lane.length,
-      meanSpread: mean(lane.map(p => p.mean)),
-      meanTypical: mean(laneFaced.map(g => g.typical)),
-      meanDataWeight: mean(lane.map(p => p.dataWeight)),
+      champions: lanePosteriors.length,
+      meanSpread: mean(lanePosteriors.map(p => p.mean)),
+      meanTypical: mean(laneTypicals),
+      meanDataWeight: mean(lanePosteriors.map(p => p.dataWeight)),
     },
-    typical: new Map(faced.map(g => [spreadPairKey(g.role, g.otherRole), g.typical])),
+    typical,
   }
 }
 
@@ -357,15 +371,15 @@ function averageSpreadChecks(checks: PublishedSpreadCheck[]): PublishedSpreadChe
 }
 
 /** Game-length verdicts against the champion's own rate and against 50%. */
-function durationVerdictCount(table: MatchTable, options: ValidationOptions, rho: number, winner?: Uint8Array): { own: number; half: number } {
-  const { verdicts, half } = durationVerdicts(durationContrasts(table, options.durationWindows, rho, winner), options.minCellGames)
+function durationVerdictCount(durationLayout: DurationLayout, options: ValidationOptions, rho: number, winner: Uint8Array): { own: number; half: number } {
+  const { verdicts, half } = durationVerdicts(durationContrastsWithLayout(durationLayout, rho, winner), options.minCellGames)
   return { own: verdicts.filter(v => v !== null).length, half: half.filter(h => h.verdict !== null).length }
 }
 
 /** The map-side term: how far it moves the expected rate of supported cells and which verdicts it changes. */
 function sideCheck(fitted: Fitted, options: ValidationOptions): PublishedValidation['side'] {
   const { counted, inference } = fitted
-  const without = inferTable(counted, { priorMinGames: options.priorMinGames, intervalMinGames: Number.POSITIVE_INFINITY, sideAdjust: false })
+  const without = inferTable(counted, { priorMinGames: options.priorMinGames, intervalMinGames: Number.POSITIVE_INFINITY, shrinkMinGames: options.minCellGames, sideAdjust: false })
   const shifts: number[] = []
   let verdictChanges = 0
   counted.cells.forEach((cell, index) => {
@@ -373,11 +387,12 @@ function sideCheck(fitted: Fitted, options: ValidationOptions): PublishedValidat
     shifts.push(Math.abs(inference.cells[index]!.expectedProbability - without.cells[index]!.expectedProbability))
     if (isCanonical(counted, cell) && inference.cells[index]!.posterior.evidence !== without.cells[index]!.posterior.evidence) verdictChanges++
   })
-  const share = counted.redWins / counted.games
+  const share = counted.totalWeight > 0 ? counted.redWeight / counted.totalWeight : counted.redWins / counted.games
+  const effGames = counted.sumWeight2 > 0 ? (counted.totalWeight * counted.totalWeight) / counted.sumWeight2 : counted.games
   return {
     redWinShare: share,
     games: counted.games,
-    z: (share - 0.5) / Math.sqrt(0.25 / counted.games),
+    z: (share - 0.5) / Math.sqrt(0.25 / effGames),
     supportedCells: shifts.length,
     meanExpectedShift: mean(shifts) ?? 0,
     maxExpectedShift: Math.max(0, ...shifts),
@@ -415,10 +430,11 @@ function repeatPlayers(table: MatchTable, fitted: Fitted, options: ValidationOpt
     return (r.wilson95![1] - r.wilson95![0]) / (r.naiveWilson95![1] - r.naiveWilson95![0])
   })
 
-  // Player-clustered bootstrap SE of each supported row's win rate, against the model SE.
+  // Player-clustered bootstrap SE of each supported row's (weighted) win rate, against the model SE.
   const supportedIndex = new Map(supported.map(({ row, index }) => [rowKey(row), index]))
   const clusters = new Map<number, Map<number, [number, number]>>()
   for (let g = 0; g < table.games; g++) {
+    const wg = table.weighted ? table.weight[g]! : 1
     for (let i = 0; i < 10; i++) {
       const s = g * 10 + i
       const r = table.role[s]!
@@ -432,8 +448,8 @@ function repeatPlayers(table: MatchTable, fitted: Fitted, options: ValidationOpt
       }
       const p = table.player[s]! >= 0 ? table.player[s]! : table.players + s
       const entry = byPlayer.get(p) ?? [0, 0]
-      entry[0]++
-      if (table.team[s] === table.winner[g]) entry[1]++
+      entry[0] += wg
+      if (table.team[s] === table.winner[g]) entry[1] += wg
       byPlayer.set(p, entry)
     }
   }
@@ -459,7 +475,7 @@ function repeatPlayers(table: MatchTable, fitted: Fitted, options: ValidationOpt
     if (modelSe > 0) seRatios.push(bootSe / modelSe)
   }
 
-  const unclustered = { counted, inference: inferTable(counted, { priorMinGames: options.priorMinGames, intervalMinGames: Number.POSITIVE_INFINITY, clusterAdjust: false }) }
+  const unclustered = { counted, inference: inferTable(counted, { priorMinGames: options.priorMinGames, intervalMinGames: Number.POSITIVE_INFINITY, shrinkMinGames: options.minCellGames, clusterAdjust: false }) }
   const totalGames = supported.reduce((sum, { row }) => sum + row.games, 0)
   return {
     available: table.players > 0,
@@ -507,11 +523,12 @@ function shortGames(table: MatchTable, fitted: Fitted, options: ValidationOption
   const window = [...options.durationWindows].sort((a, b) => a.minSeconds - b.minSeconds)[0]
   const bucketShifts: number[] = []
   if (window) {
-    const all = new Map<string, [number, number]>()
-    const cut = new Map<string, [number, number]>()
+    const all = new Map<string, [number, number, number]>()
+    const cut = new Map<string, [number, number, number]>()
     for (let g = 0; g < table.games; g++) {
       const d = table.durationSeconds[g]!
       if (d < window.minSeconds || (window.maxSeconds !== null && d >= window.maxSeconds)) continue
+      const wg = table.weighted ? table.weight[g]! : 1
       for (let i = 0; i < 10; i++) {
         const s = g * 10 + i
         const r = table.role[s]!
@@ -520,18 +537,19 @@ function shortGames(table: MatchTable, fitted: Fitted, options: ValidationOption
         const won = table.team[s] === table.winner[g] ? 1 : 0
         for (const [map, use] of [[all, true], [cut, include[g] === 1]] as const) {
           if (!use) continue
-          const entry = map.get(key) ?? [0, 0]
+          const entry = map.get(key) ?? [0, 0, 0]
           entry[0]++
-          entry[1] += won
+          entry[1] += wg
+          if (won) entry[2] += wg
           map.set(key, entry)
         }
       }
     }
-    for (const [key, [n, w]] of all) {
-      if (n < options.minCellGames) continue
-      const [cn, cw] = cut.get(key) ?? [0, 0]
-      if (cn === 0) continue
-      bucketShifts.push(Math.abs(cw / cn - w / n))
+    for (const [key, [n, wTot, wWin]] of all) {
+      if (n < options.minCellGames || !(wTot > 0)) continue
+      const [cn, cwTot, cwWin] = cut.get(key) ?? [0, 0, 0]
+      if (cn === 0 || !(cwTot > 0)) continue
+      bucketShifts.push(Math.abs(cwWin / cwTot - wWin / wTot))
     }
   }
 
@@ -597,13 +615,19 @@ export function forecastCheck(slopes: PublishedValidation['timeSplit']['slopes']
 
 export function validateInference(table: MatchTable, options: ValidationOptions): PublishedValidation {
   const layout = countLayout(table)
+  const durationLayout = createDurationLayout(table, options.durationWindows)
+  const spreadLayout = createSpreadLayout(layout.counted, {
+    minCellGames: options.minCellGames,
+    minCells: SPREAD_MIN_CELLS,
+    minCoverage: SPREAD_MIN_COVERAGE,
+  })
   const observed = fitCounted(layout.counted, options)
   const observedScopes = scopes(observed, options.minCellGames)
   const observedBefore = listCheck(observed, buildLists(observed, observedScopes, 'raw', options.listSize), 'raw')
   const observedAfter = listCheck(observed, buildLists(observed, observedScopes, 'shrunk', options.listSize), 'shrunk')
   const observedClear = clearCanonicalCells(observed, options.minCellGames)
-  const observedSpread = spreadRun(observed, options.minCellGames)
-  const observedDurations = durationVerdictCount(table, options, observed.inference.playerCorrelation)
+  const observedSpread = spreadRun(observed, spreadLayout)
+  const observedDurations = durationVerdictCount(durationLayout, options, observed.inference.playerCorrelation, table.winner)
 
   const permutedBefore: PublishedListCheck[] = []
   const permutedAfter: PublishedListCheck[] = []
@@ -612,16 +636,16 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
   const permutedSpreads: SpreadRun[] = []
   const permutedDurations: Array<{ own: number; half: number }> = []
   const shuffledWinner = (run: number) => shuffled(table.winner, seededRandom(hashSeed(options.seed, 1, run)))
+  const scratch = createRecountScratch(layout)
   for (let i = 0; i < options.permutations; i++) {
     const winner = shuffledWinner(i)
-    const permuted = fitCounted(recount(table, layout, winner), options)
-    const permutedScopes = scopes(permuted, options.minCellGames)
-    permutedBefore.push(listCheck(permuted, buildLists(permuted, permutedScopes, 'raw', options.listSize), 'raw'))
-    permutedAfter.push(listCheck(permuted, buildLists(permuted, permutedScopes, 'shrunk', options.listSize), 'shrunk'))
+    const permuted = fitCounted(recountInto(layout, winner, scratch), options)
+    permutedBefore.push(listCheck(permuted, buildLists(permuted, observedScopes, 'raw', options.listSize), 'raw'))
+    permutedAfter.push(listCheck(permuted, buildLists(permuted, observedScopes, 'shrunk', options.listSize), 'shrunk'))
     permutedClear.push(clearCanonicalCells(permuted, options.minCellGames))
     permutedPriors.push(...permuted.inference.groups)
-    permutedSpreads.push(spreadRun(permuted, options.minCellGames))
-    permutedDurations.push(durationVerdictCount(table, options, permuted.inference.playerCorrelation, winner))
+    permutedSpreads.push(spreadRun(permuted, spreadLayout))
+    permutedDurations.push(durationVerdictCount(durationLayout, options, permuted.inference.playerCorrelation, winner))
   }
   const clearCellsMean = mean(permutedClear) ?? 0
   const clearCellsSe = permutedClear.length > 1
@@ -631,12 +655,26 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
   // Both families continue near the threshold on the same seed sequence, fitting only those pairs.
   const nullTypicals: TypicalSpreads[] = permutedSpreads.map(run => run.typical)
   const extended = spreadSignalExtensions(spreadSignal(observedSpread.typical, nullTypicals))
-  for (let i = options.permutations; extended.size > 0 && i < SPREAD_SIGNAL_EXTENDED_RUNS; i++) {
-    const permuted = fitCounted(recount(table, layout, shuffledWinner(i)), options)
-    const groups = matchupSpreads(permuted.counted, permuted.inference, {
-      minCellGames: options.minCellGames, minCells: SPREAD_MIN_CELLS, minCoverage: SPREAD_MIN_COVERAGE, pairs: extended, weightings: ['faced'],
-    }).groups
-    nullTypicals.push(new Map(groups.map(g => [spreadPairKey(g.role, g.otherRole), g.typical])))
+  if (extended.size > 0 && options.permutations < SPREAD_SIGNAL_EXTENDED_RUNS) {
+    const neededCells = new Set<number>()
+    for (const group of spreadLayout.groups) {
+      if (!extended.has(group.key)) continue
+      for (const ch of group.champions) {
+        for (let k = 0; k < ch.cells.length; k++) neededCells.add(ch.cells[k]!)
+      }
+    }
+    const subsetLayout = createSubsetCellLayout(layout, neededCells)
+    const assocBuf = new Float64Array(layout.counted.cells.length)
+    const rateVarBuf = new Float64Array(layout.counted.cells.length)
+    for (let i = options.permutations; i < SPREAD_SIGNAL_EXTENDED_RUNS; i++) {
+      const recounted = recountSubsetInto(layout, subsetLayout, shuffledWinner(i), scratch)
+      inferSpreadCellsInto(recounted, subsetLayout.allCells, assocBuf, rateVarBuf)
+      const { typical } = facedSpreadsWithLayout(spreadLayout, idx => assocBuf[idx]!, idx => rateVarBuf[idx]!, {
+        pairs: extended,
+        needPosteriors: false,
+      })
+      nullTypicals.push(typical)
+    }
   }
   const signal = spreadSignal(observedSpread.typical, nullTypicals)
   const laneSignal = signal.filter(s => s.family === 'lane')
@@ -654,7 +692,7 @@ export function validateInference(table: MatchTable, options: ValidationOptions)
     else lateMask[g] = 1
   })
   const early = fit(table, options, { include: earlyMask })
-  const late = fit(table, options, { include: lateMask })
+  const late = fit(table, options, { include: lateMask }, 0)
   const earlyScopes = scopes(early, options.minCellGames)
   const timeBefore = stability(early, late, buildLists(early, earlyScopes, 'raw', options.listSize), 'raw', options.minCellGames)
   const timeRanked = stability(early, late, buildLists(early, earlyScopes, 'ranked', options.listSize), 'ranked', options.minCellGames)
