@@ -69,27 +69,40 @@ test('experience counts only earlier games and pools platforms', () => {
   for (const platform of ['EUW1', 'KR']) {
     const history = new PlayerHistory()
     let i = 0
-    // Every player plays 25 games on champion 10 of their role, then one first game on a new champion.
-    for (let group = 0; group < 80; group++) {
+    // Every player plays 25 games on champion 10 of their role, then one first game on another champion.
+    for (let group = 0; group < 480; group++) {
       const players = Array.from({ length: 10 }, (_, p) => `${platform}-${group}-${p}`)
       const pick = 1 + group % 8
       for (let g = 0; g < 26; g++) {
-        const picks = players.map((_, p) => g < 25 ? 10 : p < 5 ? pick : 9)
-        // The left team's new champion wins more the higher its number.
-        const won = next() < (g < 25 ? .5 : pick / 9) ? 100 : 200
-        history.add(`${platform}_${i}`, i, game(i, picks, won, players), undefined)
+        const picks = players.map((_, p) => g < 25 ? 10 + Number(p > 4) : p < 5 ? pick : 9)
+        // The left team wins more often the higher its new champion's number.
+        history.add(`${platform}_${i}`, i, game(i, picks, next() < (g < 25 ? .5 : pick / 9) ? 100 : 200, players), undefined)
         i++
       }
     }
     // Stored out of order: the counts must follow time.
     history.games.reverse()
     history.finish()
-    const last = history.games.find(g => g.slots[0]!.champion !== 10)!
+    const last = history.games.find(g => g.slots[0]!.champion < 9)!
     assert.deepEqual([last.slots[0]!.prior, last.slots[0]!.seen], [0, 25])
     experience.add(history, 0)
   }
-  // Twenty first games per champion are too few to list, and one champion cannot be ranked among mains.
-  assert.deepEqual(experience.results(), {})
+  const results = experience.results()
+  assert.equal(results['TOP:8']!.newcomers!.games, 120, 'both platforms count')
+  assert.ok(results['TOP:8']!.newcomers!.winRate > results['TOP:1']!.newcomers!.winRate + .5)
+  assert.equal(results['TOP:10']?.newcomers, undefined, 'a first known game without earlier history is not a first-timer')
+  assert.equal(results['TOP:10']?.mains, undefined, 'two champions are too few to rank')
+})
+
+test('a champion carried by a few people is not listed', () => {
+  const history = laneHistory((role, pick) => role === 0 ? (pick - 5.5) * 80 : 0)
+  const ids = [...everything(history)]
+  assert.ok(measureLane(history, new Set(ids))['TOP:10'])
+  // One of the champion's games outweighs its hundreds of others, as heavy ladder weights did to rare long histories.
+  const heavy = history.games.find(g => g.slots.some(s => s.role === 0 && s.champion === 10))!.id
+  const lanes = measureLane(history, new Set(ids), new Map(ids.map(id => [id, id === heavy ? 1e6 : 1])))
+  assert.equal(lanes['TOP:10'], undefined)
+  assert.ok(Object.keys(lanes).length > 5, 'the other champions stay')
 })
 
 test('results join the index without touching the cached copy, and regions merge', async t => {

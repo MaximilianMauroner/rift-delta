@@ -710,11 +710,7 @@ async function runCli() {
     const scanned = await scanGames(input.platform, path, asOf, history)
     history.finish()
     const periods = scopes(scanned, asOf)
-    const experienceFrom = asOf - EXPERIENCE_DAYS * day
-    experience.add(history, experienceFrom, rankCtx && computePeriodWeights({
-      games: scanned.filter(game => game.start >= experienceFrom),
-      population: rankCtx.population, populationReason: rankCtx.populationReason, rankSources: rankCtx.rankSources,
-    }).weightsByMatchId)
+    experience.add(history, asOf - EXPERIENCE_DAYS * day)
     for (const scope of periods) {
       const enough = scope.games.length >= config.minGames
       const current = rankCtx?.population ?? null

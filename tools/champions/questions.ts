@@ -17,7 +17,8 @@ export const MAIN_GAMES = 20
 export const NEWCOMER_HISTORY = 20
 export const EXPERIENCE_DAYS = 60
 const MIN_GAMES = 50
-const MIN_PLAYERS = 10
+/** Players after discounting uneven weights and repeats (Kish). Below this a few people decide the average and its variance is unreliable. */
+const MIN_EFFECTIVE_PLAYERS = 15
 
 interface Slot { player: number; champion: number; role: number; team: number; won: number; gold: number; xp: number; prior: number; seen: number }
 interface PlayedGame { id: string; start: number; slots: Slot[] }
@@ -77,10 +78,11 @@ class Cells {
   /** Means with the player-clustered variance of the sum of `values`. */
   *means(role: Role) {
     for (const [key, { games, players }] of this.cells) {
-      if (!key.startsWith(role) || games < MIN_GAMES || players.size < MIN_PLAYERS) continue
+      if (!key.startsWith(role) || games < MIN_GAMES) continue
       const totals: number[] = []
       for (const sums of players.values()) sums.forEach((v, i) => { totals[i] = (totals[i] ?? 0) + v })
       const [weight, ...sums] = totals as [number, ...number[]]
+      if (weight ** 2 / [...players.values()].reduce((total, [w]) => total + w! ** 2, 0) < MIN_EFFECTIVE_PLAYERS) continue
       const means = sums.map(sum => sum / weight)
       const mean = means.reduce((a, b) => a + b, 0)
       let squares = 0
@@ -145,22 +147,25 @@ export function measureLane(history: PlayerHistory, selected: ReadonlySet<string
   return results
 }
 
-/** Win rates of players new to a champion and of its mains. Add every platform, then call `results`. */
+/**
+ * Win rates of players new to a champion and of its mains. Add every platform, then call `results`.
+ * Games count equally. Ladder weights would shrink the Master+ histories that hold most of these
+ * players until a few people decided each champion's rate.
+ */
 export class Experience {
   private readonly mains = new Cells()
   private readonly newcomers = new Cells()
   private platforms = 0
 
-  add(history: PlayerHistory, from: number, weights?: ReadonlyMap<string, number> | null) {
+  add(history: PlayerHistory, from: number) {
     const offset = this.platforms++ * 1e8
-    for (const { id, start, slots } of history.games) {
-      const weight = weights ? weights.get(id) : 1
-      if (start < from || weight === undefined) continue
+    for (const { start, slots } of history.games) {
+      if (start < from) continue
       for (const slot of slots) {
         if (slot.role < 0 || slot.player < 0) continue
         const cells = slot.prior >= MAIN_GAMES ? this.mains
           : slot.prior === 0 && slot.seen >= NEWCOMER_HISTORY ? this.newcomers : null
-        cells?.add(`${ROLES[slot.role]!}:${slot.champion}`, offset + slot.player, weight, [slot.won])
+        cells?.add(`${ROLES[slot.role]!}:${slot.champion}`, offset + slot.player, 1, [slot.won])
       }
     }
   }

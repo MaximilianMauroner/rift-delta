@@ -20,14 +20,14 @@ export function ResearchTiers({ search, index, role, view, onSelectChampion }: {
     : role === 'UTILITY' ? 'each bot and support pair against the opposing pair' : 'each champion against their lane opponent'
   const method = {
     lane: `Average gold and XP lead at 14 minutes, comparing ${opponent}. The score adds one point per gold and XP ahead. Champions with fewer games are pulled toward zero.`,
-    experience: 'First-timers have no game on the champion in at least 20 earlier games we have seen from them. Mains have at least 20 games on it. Both lists use the last 60 days from every region, whatever you select above. Win rates from fewer games are pulled toward the average.',
+    experience: 'First-timers have no game on the champion in at least 20 earlier games we have seen from them. Mains have at least 20 games on it. Both lists use the last 60 days from every region, whatever you select above, and lean toward high-ranked players because we know more of their games. Win rates from fewer games are pulled toward the average.',
     practice: 'Change in win rate per 10 games for the same players.',
   }
   function board(key: ResearchKey, label: string) {
     const ranked = researchRanking(rows, key)
     return <section>
       <h3>{label}</h3>
-      {!ranked.length && <p>No supported estimates for this group in the selected sample.</p>}
+      {!ranked.length && <p>These champions are too close to rank with the games we have.</p>}
       {ranked.filter(row => matches(row.id)).map(({ id, row, score, tier }) => {
         const champ = championCatalogEntry(index.champions, id)
         return <button key={id} type="button" onClick={() => onSelectChampion(role, id)}>
