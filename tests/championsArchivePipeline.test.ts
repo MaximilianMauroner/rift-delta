@@ -469,12 +469,18 @@ test('stored games match the archive, hide account IDs and survive an interrupte
   }
 
   await appendFile(path, '{"id":"EUW1_3","design":"unspec')
-  await add(3)
+  const frame = (timestamp: number, gold: number) => ({ timestamp, participantFrames: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i + 1, { totalGold: gold + i, xp: gold * 2 }])) })
+  await writeFile(join(dir, 'matches', 'EUW1_3.json'), JSON.stringify({
+    schemaVersion: 'v1', match: makeRawMatch({ matchId: 'EUW1_3', patch: '16.24' }), timeline: { info: { frames: [frame(780_020, 4000), frame(840_031, 5000), frame(900_040, 6000)] } },
+  }))
   await writeFile(join(dir, 'matches', 'EUW1_4.json.gz'), 'not gzip')
   const next = await updateGames(options)
   assert.deepEqual([next.added, next.unreadable, next.total], [1, 1, 3])
   assert.deepEqual(await scan(path), ['EUW1_1', 'EUW1_2', 'EUW1_3'])
   assert.equal((await updateGames(options)).added, 0)
+  const at14 = new Map<string, unknown>()
+  for await (const game of readGames(path)) at14.set(game.id, game.at14?.['10'])
+  assert.deepEqual([at14.get('EUW1_1'), at14.get('EUW1_3')], [undefined, [5009, 10000]], 'gold and XP come from the 14-minute frame')
 
   await rm(options.playerKeySecretPath)
   await assert.rejects(updateGames(options), /another version or player key secret/)

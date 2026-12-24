@@ -65,7 +65,7 @@ function ChampionsContent({
 
   return (
     <>
-      {championId === null && view !== 'games' && index.regionalIndexes ? (
+      {championId === null && view === 'blind' && index.regionalIndexes ? (
         <p className="ch-body" role="status">Choose one region to see these estimates. Regional models are fitted separately.</p>
       ) : championId === null && view !== 'games' && view !== 'blind' ? (
         <ResearchTiers search={search} view={view} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />

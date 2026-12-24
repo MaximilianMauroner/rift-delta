@@ -20,6 +20,7 @@ import {
 } from './convert-archive.ts'
 import { readGames, updateGames, type StoredGame } from './games.ts'
 import { DEFAULT_VALIDATION_PERMUTATIONS, publishChampions } from './publish.ts'
+import { addQuestions, Experience, EXPERIENCE_DAYS, measureLane, PlayerHistory, type Questions } from './questions.ts'
 import { defaultCaveat, loadOrCreatePlayerKeySecret, loadSamplingFrame } from './sampling-frame.ts'
 import {
   computePeriodWeights,
@@ -114,22 +115,24 @@ export function defaultWorkers(requested?: number): number {
   return Math.max(1, Math.min(4, byCpu, byMem))
 }
 
-/** Every distinct ranked game that started before `asOf`. */
-export async function scanGames(platform: Input['platform'], path: string, asOf: number) {
+/** Every distinct ranked game that started before `asOf`. Adds each one to `history` when given. */
+export async function scanGames(platform: Input['platform'], path: string, asOf: number, history?: PlayerHistory) {
   const seenMatchIds = new Set<string>()
   const games: Game[] = []
-  for await (const { id, design, match } of readGames(path)) {
+  for await (const { id, design, match, at14 } of readGames(path)) {
     const info = match?.info
     if (info?.mapId !== 11 || typeof info.gameVersion !== 'string') continue
     const patch = parsePatchMajorMinor(info.gameVersion)
     if (!patch) continue
     const normalized = normalizeArchiveMatch(match, {
       scope: { platform, patch, queueId: 420, population: 'solo-queue' },
-      seenMatchIds, minDurationSeconds: 300,
+      seenMatchIds, minDurationSeconds: 300, playerKey: key => key,
     })
     if (normalized.status !== 'kept') continue
     const start = Date.parse(normalized.match.startedAt)
-    if (start < asOf) games.push({ id, design, start, patch })
+    if (start >= asOf) continue
+    games.push({ id, design, start, patch })
+    history?.add(id, start, normalized.match, at14)
   }
   return games
 }
@@ -687,6 +690,8 @@ async function runCli() {
 
   type ScheduledJob = { order: number; job: WorkerJob; weightingResult?: PeriodWeightingResult }
   const scheduled: ScheduledJob[] = []
+  const lanes: Questions[] = []
+  const experience = new Experience()
   let order = 0
   for (const input of config.inputs) {
     const path = config.skipUpdate
@@ -701,8 +706,15 @@ async function runCli() {
     } else if (rankCtx?.populationReason) {
       console.log(`${input.platform}: unweighted (${rankCtx.populationReason})`)
     }
-    const scanned = await scanGames(input.platform, path, asOf)
+    const history = new PlayerHistory()
+    const scanned = await scanGames(input.platform, path, asOf, history)
+    history.finish()
     const periods = scopes(scanned, asOf)
+    const experienceFrom = asOf - EXPERIENCE_DAYS * day
+    experience.add(history, experienceFrom, rankCtx && computePeriodWeights({
+      games: scanned.filter(game => game.start >= experienceFrom),
+      population: rankCtx.population, populationReason: rankCtx.populationReason, rankSources: rankCtx.rankSources,
+    }).weightsByMatchId)
     for (const scope of periods) {
       const enough = scope.games.length >= config.minGames
       const current = rankCtx?.population ?? null
@@ -717,6 +729,7 @@ async function runCli() {
             rankSources: rankCtx.rankSources,
           })
         : undefined
+      lanes[order] = enough ? measureLane(history, new Set(scope.games.map(game => game.id)), weightingResult?.weightsByMatchId) : {}
       scheduled.push({
         order: order++,
         job: {
@@ -757,6 +770,11 @@ async function runCli() {
   }
 
   await Promise.all(Array.from({ length: useWorkers ? Math.min(workers, queue.length) : 1 }, runNext))
+  // Added after the build so that finished patches stay reusable while these results change every night.
+  const experienced = experience.results()
+  for (const [i, set] of results.entries()) {
+    if (set.available) await addQuestions(join(config.outputDir, set.platform, set.patch ?? set.kind, 'index.json'), lanes[i]!, experienced)
+  }
   await writeInventory(config, results)
   const removed = await pruneCachedSets(config.cacheDir)
   if (removed) console.log(`Removed ${removed} cached periods unused for ${CACHE_DAYS} days`)

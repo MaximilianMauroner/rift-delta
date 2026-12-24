@@ -104,11 +104,12 @@ export const tierLists = {
   practice: 'Worth the grind',
 }
 export type TierList = keyof typeof tierLists
-export type ResearchKey = 'lane' | 'practice' | 'firstAttempt' | 'firstObserved' | 'mains'
+export type ResearchKey = 'lane' | 'practice' | 'newcomers' | 'mains'
 
 export function researchRanking(rows: PublishedTierRow[], key: ResearchKey) {
   const ranked = rows.flatMap(row => {
-    if (!row.supported) return []
+    // Newcomer and main results pool every region, so they do not depend on this selection's games.
+    if (!row.supported && key !== 'newcomers' && key !== 'mains') return []
     let score: number | undefined
     if (key === 'lane') {
       if (row.lane14) score = row.lane14.gold + row.lane14.xp

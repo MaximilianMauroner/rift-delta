@@ -1,7 +1,7 @@
 {
   "minGames": 1000,
   "playerKeySecretPath": "/home/codex/work/rift-delta/data/secrets/champions-player-key",
-  "cacheDir": "/home/codex/work/rift-delta/data/derived/champions/games",
+  "cacheDir": "/home/codex/work/rift-delta/data/derived/champions/games-v2",
   "outputDir": "/home/codex/work/rift-delta/data/derived/champions/live/build",
   "inputs": [
     {

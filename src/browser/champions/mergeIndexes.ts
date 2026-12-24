@@ -180,6 +180,20 @@ function mergeRowsWeighted(indexes: PublishedChampionsIndex[], minGames: number)
   return { rows: tierRows, roles, totalVolume }
 }
 
+/** Lane leads average over the regions by games. Experience results already pool every region, so any copy will do. */
+function mergeQuestions(rows: MergedTierRow[], indexes: PublishedChampionsIndex[]) {
+  const sources = groupBy(indexes.flatMap(index => index.tierRows), row => row.role + row.championId)
+  return rows.map(row => {
+    const same = sources.get(row.role + row.championId) ?? []
+    const lanes = same.flatMap(({ lane14 }) => lane14 ?? [])
+    const games = lanes.reduce((sum, lane) => sum + lane.games, 0)
+    const mean = (field: 'gold' | 'xp') => Math.round(lanes.reduce((sum, lane) => sum + lane[field] * lane.games, 0) / games)
+    const mains = same.find(source => source.mains)?.mains
+    const newcomers = same.find(source => source.newcomers)?.newcomers
+    return { ...row, ...(games && { lane14: { gold: mean('gold'), xp: mean('xp'), games } }), ...(mains && { mains }), ...(newcomers && { newcomers }) }
+  })
+}
+
 export function mergeIndexes(indexes: PublishedChampionsIndex[], set: ChampionSet) {
   const first = indexes[0]
   const { meta } = first
@@ -276,7 +290,7 @@ export function mergeIndexes(indexes: PublishedChampionsIndex[], set: ChampionSe
     version: first.version, regionalIndexes: indexes, detailBaseUrl: first.detailBaseUrl,
     champions: Object.fromEntries(indexes.flatMap(index => Object.entries(index.champions))),
     meta: mergedMeta,
-    tierRows: rows,
+    tierRows: mergeQuestions(rows, indexes),
     rankTiers: Object.fromEntries([...ranks].map(rank => [rank, mergeRowsUnweighted(indexes, minGames, rank).rows])),
     roles: ROLES.map(role => {
       const observed = rows.filter(row => row.role === role)

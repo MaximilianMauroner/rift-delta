@@ -1,30 +1,35 @@
 /**
  * Compact local copy of archived games, one NDJSON file per platform. Archives are immutable, so
  * each game is read once and later builds only read new files. The copy keeps the fields that
- * normalizeArchiveMatch reads, with every account ID replaced by its opaque player key.
+ * normalizeArchiveMatch reads, with every account ID replaced by its opaque player key, and adds each
+ * player's gold and XP at 14 minutes from the timeline.
  */
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { appendFile, mkdir, mkdtemp, open, readdir, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, open, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
+import { gunzip } from 'node:zlib'
 import { compareCodeUnits } from '../../src/shared/codeUnitOrder.mjs'
-import { extractMatchFromArchiveFile, type RawMatch } from './convert-archive.ts'
+import type { RawMatch } from './convert-archive.ts'
 import { loadOrCreatePlayerKeySecret, loadSamplingFrame, playerKeyHasher, type SamplingFrame } from './sampling-frame.ts'
 
 /** `dir` holds the collector's state, samples and staged matches. `remote` is where it offloads them, as host:/path. */
 export interface Archive { dir: string; remote?: string }
-export interface StoredGame { id: string; design: SamplingFrame['design']; match: RawMatch | null }
+/** `at14` holds each participant's total gold and XP at 14 minutes. Games that ended earlier leave it out. */
+export interface StoredGame { id: string; design: SamplingFrame['design']; match: RawMatch | null; at14?: Record<string, [gold: number, xp: number]> }
 
-const VERSION = 1
+const VERSION = 2
 const BATCH = 2000
 const READERS = 4
 const isMatchFile = (name: string) => /^[^.].*\.json(\.gz)?$/.test(name)
 const idOf = (name: string) => basename(name).replace(/\.json(\.gz)?$/, '')
+const LANE_MS = 14 * 60_000
 const run = promisify(execFile)
+const unzip = promisify(gunzip)
 const ssh = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10']
 
 function compact(raw: unknown, playerKey: (id: string) => string): RawMatch | null {
@@ -52,6 +57,23 @@ function compact(raw: unknown, playerKey: (id: string) => string): RawMatch | nu
       })) }),
     },
   }
+}
+
+interface Timeline { info?: { frames?: Array<{ timestamp?: unknown; participantFrames?: Record<string, { totalGold?: unknown; xp?: unknown }> }> } }
+
+/** Every player's gold and XP in the minute frame at 14:00, or undefined unless all ten are there. */
+export function goldAndXpAt14(timeline: unknown): StoredGame['at14'] {
+  const frame = (timeline as Timeline | null)?.info?.frames?.find(({ timestamp }) => typeof timestamp === 'number' && Math.abs(timestamp - LANE_MS) < 30_000)
+  const players = Object.entries(frame?.participantFrames ?? {})
+  if (players.length !== 10 || !players.every(([, p]) => Number.isFinite(p.totalGold) && Number.isFinite(p.xp))) return undefined
+  return Object.fromEntries(players.map(([id, p]) => [id, [p.totalGold as number, p.xp as number]]))
+}
+
+/** Archived files hold `{ match, timeline }`, or the bare match in older ones. */
+async function readArchiveFile(file: string): Promise<{ match: unknown; timeline?: unknown }> {
+  const bytes = await readFile(file)
+  const parsed = JSON.parse((file.endsWith('.gz') ? await unzip(bytes) : bytes).toString('utf8'))
+  return parsed && typeof parsed === 'object' && ('match' in parsed || 'schemaVersion' in parsed) ? parsed : { match: parsed }
 }
 
 /** Drops a last line that an interrupted run left incomplete. */
@@ -111,7 +133,9 @@ async function readBatch(files: string[], design: StoredGame['design'], playerKe
   for (let i = 0; i < files.length; i += READERS) {
     await Promise.all(files.slice(i, i + READERS).map(async file => {
       try {
-        const game: StoredGame = { id: idOf(file), design, match: compact(await extractMatchFromArchiveFile(file), playerKey) }
+        const { match, timeline } = await readArchiveFile(file)
+        const at14 = goldAndXpAt14(timeline)
+        const game: StoredGame = { id: idOf(file), design, match: compact(match, playerKey), ...(at14 && { at14 }) }
         rows.push(JSON.stringify(game) + '\n')
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable++

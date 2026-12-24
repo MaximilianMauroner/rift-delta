@@ -410,14 +410,16 @@ export interface PublishedDamageSummary {
   perGameMean: { physical: number; magic: number; true: number } | null
 }
 
-type ExperienceResult = { winRate: number; games: number }
+/** `winRate` is pulled toward the role average by its uncertainty. */
+type ExperienceResult = { winRate: number; games: number; players: number }
 
 export interface PublishedTierRow {
   /** Standardized over a common opponent and pregame experience distribution. */
   adjustedWinRate?: number
-  lane14?: { gold: number; xp: number }
-  firstAttempt?: ExperienceResult
-  firstObserved?: ExperienceResult
+  /** Average lead over the lane opponent at 14 minutes, pulled toward zero by its uncertainty. */
+  lane14?: { gold: number; xp: number; games: number }
+  /** Players with no earlier game on the champion among their last known games. */
+  newcomers?: ExperienceResult
   mains?: ExperienceResult
   practice?: { withinPlayerPp: number; dropoutAdjusted: boolean; players: number }
   role: Role

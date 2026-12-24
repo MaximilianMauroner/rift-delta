@@ -94,7 +94,7 @@ Run `pnpm exec tsx tools/champions/windows.ts config.json` with a fresh output d
 {
   "minGames": 1000,
   "playerKeySecretPath": "data/secrets/champions-player-key",
-  "cacheDir": "data/derived/champions/games",
+  "cacheDir": "data/derived/champions/games-v2",
   "outputDir": ".agents/artifacts/champion-windows",
   "inputs": [{
     "platform": "NA1",
@@ -105,7 +105,7 @@ Run `pnpm exec tsx tools/champions/windows.ts config.json` with a fresh output d
 
 `dir` is a collector's output directory, with its `state.json`, `samples/`, `static/` and any matches still staged there. `remote` is where that collector offloads finished matches. The tool needs `ssh` and `rsync` access to it, and copies only files it has not read, in batches that it deletes afterwards. Group all archives for one platform in one input so the tool counts each match once, with the collector that is still running first.
 
-**Each game is read once.** `cacheDir` keeps one compact file per platform, with opaque player keys instead of account IDs. Later runs add only new games, including older ones that were collected late. An interrupted run continues where it stopped. Files that cannot be read are counted and tried again next time. A different player key secret needs a new `cacheDir`.
+**Each game is read once.** `cacheDir` keeps one compact file per platform, with opaque player keys instead of account IDs and each player's gold and XP at 14 minutes. Later runs add only new games, including older ones that were collected late. An interrupted run continues where it stopped. Files that cannot be read are counted and tried again next time. A different player key secret needs a new `cacheDir`.
 
 The tool writes `inventory.json`, one version 6 index and detail directory per available set, and `SHA256SUMS`. Mount the output at `/data/champions`. The 1,000-game threshold is provisional.
 
@@ -129,6 +129,15 @@ The stratified collectors sample every rank stratum roughly equally, so small hi
 
 - **Finished patches keep their target:** the ladder estimate moves whenever the collectors run. Once a later patch has `minGames` games, the build saves the finished patch's target in `<cacheDir>/ladder-final-<platform>-<patch>.json` and reuses it, so its rates change only when games are added. Delete the file to take a new target.
 - **Missing estimates:** the collectors lose a division's size for some minutes whenever it grows past its last known page. A build in those minutes uses the last estimate (`ladder-latest-<platform>.json`) for up to seven days instead of dropping the region's weights.
+
+### Lane and experience lists
+
+`questions.ts` measures two ranking tabs from the same games and adds the results to each index after the build, so finished patches stay reusable.
+
+- **Lane bullies:** the weighted average gold and XP lead over the lane opponent in the timeline's 14-minute frame, per region and period. Supports are measured by the bot pair's lead. Games that ended earlier do not count.
+- **First-time or main?:** win rates of players with no game on the champion in at least 20 earlier games we hold, and of players with at least 20 earlier games on it. Both pool every region over the last 60 days, because one region or a short period rarely has enough of these players. They show the same numbers for every selection.
+- **What gets listed:** at least 50 games and 10 players. Averages are shrunk toward the role's center by their player-clustered uncertainty. A role stays empty when its champions differ no more than chance would make them (1% heterogeneity test).
+- **Worth the grind stays empty.** Comparing players with their own earlier games gave the same negative "practice effect", and the same false differences between champions, on simulated players who never improve. Players drop a champion after losses, and weighting for that did not remove the bias.
 
 ### Fast rebuilds and reuse cache
 
