@@ -22,6 +22,7 @@ import {
   type PublishedSupportedCell,
   type PublishedTierRow,
   type PublishedValidation,
+  type PublishedWeighting,
 } from '../../src/domains/champions/published.ts'
 import {
   ROLES,
@@ -75,6 +76,8 @@ export interface PublishChampionsOptions {
   excludeRegimes?: readonly string[]
   /** See ConvertArchiveOptions.playerKeySecretPath. Required with archiveDir. */
   playerKeySecretPath?: string | null
+  /** Precomputed analysis, metadata and table (skips reading/writing a normalized NDJSON file). */
+  precomputed?: { analysis: ChampionAnalysis; meta: NormalizedStreamMeta; table: MatchTable }
   /** Permuted-outcome runs in the validation report; 0 skips validation. */
   validationPermutations?: number
 }
@@ -164,6 +167,7 @@ function toSupportedCell(c: PairCell): PublishedSupportedCell {
     otherChampionId: c.otherChampionId,
     distinctGames: c.distinctGames,
     wins: c.wins,
+    ...(c.weightedGames !== undefined ? { weightedGames: r5(c.weightedGames) } : {}),
     winRate: r5(c.winRate!),
     wilson95: [r5(c.wilson95![0]), r5(c.wilson95![1])],
     expectedProbability: r5(c.expectedProbability),
@@ -266,6 +270,7 @@ export function buildPublishedArtifacts(params: {
   champions: Record<string, PublishedChampionCatalogEntry>
   caveat: string
   samplingFrame: PublishedSamplingFrame | null
+  weighting?: PublishedWeighting
   archiveStats?: NormalizedStreamMeta['archiveStats']
   minRoleGames: number
   validation: PublishedValidation | null
@@ -275,6 +280,18 @@ export function buildPublishedArtifacts(params: {
   details: Map<number, PublishedChampionDetailRaw>
 } {
   const { analysis, champions, caveat, samplingFrame, archiveStats, minRoleGames, validation } = params
+  const effectiveWeighting: PublishedWeighting | undefined = params.weighting ?? (
+    analysis.weighting?.weighted
+      ? {
+          weighted: true,
+          method: 'Post-stratified match weighting.',
+          estimand: 'Weighted average across distinct matches.',
+          designEffect: r5(analysis.weighting.designEffect),
+          effectiveGames: r5(analysis.weighting.effectiveGames),
+        }
+      : undefined
+  )
+  const isWeighted = effectiveWeighting?.weighted === true
   const generatedAt = params.generatedAt ?? new Date().toISOString()
   const minCellGames = analysis.methods.minCellGames
   const keyOf = (role: Role, championId: number) => `${role}:${championId}`
@@ -287,11 +304,16 @@ export function buildPublishedArtifacts(params: {
     list.push(value)
   }
 
-  // Total appearances per role
+  // Total appearances (raw and weighted) per role
   const roleAppearances = new Map<Role, number>()
-  for (const role of ROLES) roleAppearances.set(role, 0)
+  const roleWeightedAppearances = new Map<Role, number>()
+  for (const role of ROLES) {
+    roleAppearances.set(role, 0)
+    roleWeightedAppearances.set(role, 0)
+  }
   for (const row of analysis.championRoles) {
     roleAppearances.set(row.role, (roleAppearances.get(row.role) ?? 0) + row.appearances)
+    roleWeightedAppearances.set(row.role, (roleWeightedAppearances.get(row.role) ?? 0) + (row.weightedGames ?? row.appearances))
   }
 
   const separates = new Set((validation?.spreadSignal ?? []).filter(s => s.separates).map(s => spreadPairKey(s.role, s.otherRole)))
@@ -344,11 +366,14 @@ export function buildPublishedArtifacts(params: {
 
   for (const cr of analysis.championRoles) {
     const k = keyOf(cr.role, cr.championId)
-    const totalRoleApp = roleAppearances.get(cr.role) ?? 0
+    const totalRoleWeight = roleWeightedAppearances.get(cr.role) ?? 0
     const spreads = spreadByKey.get(k) ?? []
     const dmg = damageByKey.get(k) ?? null
     const presence = presenceById.get(cr.championId)
-    const pickRate = totalGames > 0 && presence ? presence.pickedGames / totalGames : 0
+    const pickRate = presence?.pickRate ?? (totalGames > 0 && presence ? presence.pickedGames / totalGames : 0)
+    const banRate = presence?.banRate !== undefined
+      ? r5Nullable(presence.banRate)
+      : (presence?.bannedGames != null && analysis.coverage.gamesWithBans > 0 ? r5(presence.bannedGames / analysis.coverage.gamesWithBans) : null)
 
     const tierRow: PublishedTierRow = {
       role: cr.role,
@@ -360,9 +385,9 @@ export function buildPublishedArtifacts(params: {
       naiveWilson95: r5Interval(cr.naiveWilson95),
       designEffect: r5(cr.designEffect),
       effectiveGames: r5(cr.effectiveGames),
-      pickShare: totalRoleApp > 0 ? r5(cr.appearances / totalRoleApp) : 0,
+      pickShare: totalRoleWeight > 0 ? r5((cr.weightedGames ?? cr.appearances) / totalRoleWeight) : 0,
       pickRate: r5(pickRate),
-      banRate: presence?.bannedGames != null && analysis.coverage.gamesWithBans > 0 ? r5(presence.bannedGames / analysis.coverage.gamesWithBans) : null,
+      banRate,
       presence: r5(presence?.presence ?? pickRate),
       supported: cr.distinctGames >= minRoleGames,
       versusHalf: halfByKey.get(k) ?? null,
@@ -462,10 +487,12 @@ export function buildPublishedArtifacts(params: {
       },
       methods: {
         version: analysis.methods.version,
-        winRate: `Observed win rate across distinct matches. ${analysis.methods.intervals} Each champion with at least ${minRoleGames} games in a role is tested against 50% at its effective games. A "wins more than half" or "wins less than half" verdict needs to pass Benjamini-Hochberg control over all ${supportedRoles.length.toLocaleString('en-US')} such rows on the site, which holds the expected share of wrong verdicts at ${Math.round(TIER_VERDICT_FDR * 100)}%. A row whose interval clears 50% but fails that control gets no verdict.`,
-        pickShare: 'Share of all known-role picks in the selected role (sums to 100% over the role).',
+        winRate: `${isWeighted ? 'Ladder-weighted win rate across distinct matches (game and win counts remain raw counts).' : 'Observed win rate across distinct matches.'} ${analysis.methods.intervals} Each champion with at least ${minRoleGames} games in a role is tested against 50% at its effective games. A "wins more than half" or "wins less than half" verdict needs to pass Benjamini-Hochberg control over all ${supportedRoles.length.toLocaleString('en-US')} such rows on the site, which holds the expected share of wrong verdicts at ${Math.round(TIER_VERDICT_FDR * 100)}%. A row whose interval clears 50% but fails that control gets no verdict.`,
+        pickShare: isWeighted
+          ? 'Ladder-weighted share of all known-role picks in the selected role (sums to 100% over the role).'
+          : 'Share of all known-role picks in the selected role (sums to 100% over the role).',
         presence: analysis.methods.presence,
-        association: `Observed win rate minus the expected rate (${analysis.methods.baseline}) The raw value includes sampling noise. Lists and sorting use the shrunken value. Pairs below ${minCellGames} games show as "Not enough data".`,
+        association: `${isWeighted ? 'Ladder-weighted win rate' : 'Observed win rate'} minus the expected rate (${analysis.methods.baseline}) The raw value includes sampling noise. Lists and sorting use the shrunken value. Pairs below ${minCellGames} games show as "Not enough data".`,
         shrinkage: analysis.methods.shrinkage,
         clustering: analysis.methods.clustering,
         blindPick: `${analysis.methods.matchupSpread} ${shuffleRule} The test compares typical spread with shuffled winners using p = (k + 1)/(runs + 1), where k counts shuffles at or above the observed spread. Lanes and cross-role pairs each have a ${Math.round(SPREAD_SIGNAL_FWER * 100)}% familywise error limit divided among the tested pairs in that family. The table shows each champion's value and interval, but sorts and colours by them only when the lane passes. A champion page shows spread against another enemy role only when that pair passes.`,
@@ -477,6 +504,7 @@ export function buildPublishedArtifacts(params: {
       coverage: analysis.coverage,
       playerCorrelation: r5(analysis.playerCorrelation),
       side: { redWinShare: r5(analysis.side.redWinShare), logOdds: r5(analysis.side.logOdds) },
+      ...(effectiveWeighting ? { weighting: effectiveWeighting } : {}),
       poolCoverage,
       validation,
     },
@@ -511,42 +539,50 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
   const outputDir = resolve(options.outputDir)
 
   let normalizedPath: string
-  if (options.normalizedInput) {
-    if (options.minCellGames !== undefined || options.concentrationThreshold !== undefined) {
-      throw new Error('--normalized-input reads minCellGames and concentrationThreshold from the stream header. Omit --min-cell-games and any concentration override.')
-    }
-    normalizedPath = resolve(options.normalizedInput)
+  let analysis: ChampionAnalysis
+  let meta: NormalizedStreamMeta
+  let table: MatchTable
+  if (options.precomputed) {
+    normalizedPath = ''
+    ;({ analysis, meta, table } = options.precomputed)
   } else {
-    if (!options.archiveDir) {
-      throw new Error('Either --archive or --normalized-input is required')
+    if (options.normalizedInput) {
+      if (options.minCellGames !== undefined || options.concentrationThreshold !== undefined) {
+        throw new Error('--normalized-input reads minCellGames and concentrationThreshold from the stream header. Omit --min-cell-games and any concentration override.')
+      }
+      normalizedPath = resolve(options.normalizedInput)
+    } else {
+      if (!options.archiveDir) {
+        throw new Error('Either --archive or --normalized-input is required')
+      }
+      if (options.playerKeySecretPath === undefined) {
+        throw new Error('Archive conversion needs playerKeySecretPath (a gitignored secret file) or null to drop player identity')
+      }
+      normalizedPath = resolve(
+        options.normalizedOutput ?? join('data', 'derived', 'champions', `${platform.toLowerCase()}-${patch}.ndjson`),
+      )
+      await convertArchiveToChampions({
+        archiveDir: options.archiveDir,
+        outputPath: normalizedPath,
+        platform,
+        patch,
+        queueId: options.queueId,
+        minDurationSeconds: options.minDurationSeconds,
+        minCellGames: options.minCellGames,
+        concentrationThreshold: options.concentrationThreshold,
+        rankSnapshotLabel: options.rankSnapshotLabel,
+        caveat: options.caveat,
+        sourceId: options.sourceId,
+        format: 'ndjson',
+        concurrency: options.concurrency,
+        samplesDir: options.samplesDir,
+        excludeRegimes: options.excludeRegimes,
+        playerKeySecretPath: options.playerKeySecretPath,
+      })
     }
-    if (options.playerKeySecretPath === undefined) {
-      throw new Error('Archive conversion needs playerKeySecretPath (a gitignored secret file) or null to drop player identity')
-    }
-    normalizedPath = resolve(
-      options.normalizedOutput ?? join('data', 'derived', 'champions', `${platform.toLowerCase()}-${patch}.ndjson`),
-    )
-    await convertArchiveToChampions({
-      archiveDir: options.archiveDir,
-      outputPath: normalizedPath,
-      platform,
-      patch,
-      queueId: options.queueId,
-      minDurationSeconds: options.minDurationSeconds,
-      minCellGames: options.minCellGames,
-      concentrationThreshold: options.concentrationThreshold,
-      rankSnapshotLabel: options.rankSnapshotLabel,
-      caveat: options.caveat,
-      sourceId: options.sourceId,
-      format: 'ndjson',
-      concurrency: options.concurrency,
-      samplesDir: options.samplesDir,
-      excludeRegimes: options.excludeRegimes,
-      playerKeySecretPath: options.playerKeySecretPath,
-    })
-  }
 
-  const { analysis, meta, table } = await analyzeNormalizedStream(normalizedPath)
+    ;({ analysis, meta, table } = await analyzeNormalizedStream(normalizedPath))
+  }
   const validation = permutations > 0
     ? validateInference(table, {
         minCellGames: analysis.methods.minCellGames,
@@ -566,6 +602,7 @@ export async function publishChampions(options: PublishChampionsOptions): Promis
     champions: meta.champions,
     caveat: meta.caveat,
     samplingFrame: meta.samplingFrame ?? null,
+    weighting: meta.weighting,
     archiveStats: meta.archiveStats,
     minRoleGames,
     validation,

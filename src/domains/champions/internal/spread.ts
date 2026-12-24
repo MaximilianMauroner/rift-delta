@@ -101,39 +101,84 @@ const GRID_STEP = 0.001
 const GRID_SIZE = 150
 /** Bin midpoints 0.05 pp to 14.95 pp. */
 const GRID = Float64Array.from({ length: GRID_SIZE }, (_, j) => (j + 0.5) * GRID_STEP)
+const GRID_SQ = Float64Array.from({ length: GRID_SIZE }, (_, j) => GRID[j]! * GRID[j]!)
 const MEANS = Float64Array.from({ length: 80 }, (_, k) => (k + 1) * 0.001)
 const SHAPES = [0.5, 1, 2, 4, 8, 16, 64]
 const NEGLIGIBLE = 1e-12
+/** Flush values below 1e-150 to 0 so products never underflow into x86 subnormal traps (still 1e-300+ exact). */
+const SUBNORMAL_FLOOR = 1e-150
 /** Cells with more than this share of the opponent's games are left out: that opponent's baseline absorbs most of their association. */
 const MAX_OPPONENT_SHARE = 0.5
 
-/** One gamma prior per (mean, shape) grid point, as normalized log masses on GRID. */
-const PRIORS = (() => {
-  const out: Array<{ mean: number; logMass: Float64Array }> = []
+/** One gamma prior per (mean, shape) grid point, pre-exponentiated into a flat table with nonzero bounds. */
+const PRIOR_COUNT = SHAPES.length * MEANS.length
+const PRIOR_MEANS = new Float64Array(PRIOR_COUNT)
+const PRIOR_MASS = new Float64Array(PRIOR_COUNT * GRID_SIZE)
+const PRIOR_START = new Int32Array(PRIOR_COUNT)
+const PRIOR_END = new Int32Array(PRIOR_COUNT)
+
+;(() => {
+  let h = 0
+  const logMass = new Float64Array(GRID_SIZE)
   for (const shape of SHAPES) {
     for (const mean of MEANS) {
-      const logMass = GRID.map(s => (shape - 1) * Math.log(s) - shape * s / mean)
       let max = -Infinity
-      for (const value of logMass) if (value > max) max = value
+      for (let j = 0; j < GRID_SIZE; j++) {
+        const v = (shape - 1) * Math.log(GRID[j]!) - shape * GRID[j]! / mean
+        logMass[j] = v
+        if (v > max) max = v
+      }
       let total = 0
-      for (const value of logMass) total += Math.exp(value - max)
+      for (let j = 0; j < GRID_SIZE; j++) total += Math.exp(logMass[j]! - max)
       const norm = max + Math.log(total)
-      for (let j = 0; j < GRID_SIZE; j++) logMass[j]! -= norm
-      out.push({ mean, logMass })
+      const off = h * GRID_SIZE
+      let start = GRID_SIZE
+      let end = 0
+      for (let j = 0; j < GRID_SIZE; j++) {
+        const raw = Math.exp(logMass[j]! - norm)
+        const m = raw < SUBNORMAL_FLOOR ? 0 : raw
+        PRIOR_MASS[off + j] = m
+        if (m > 0) {
+          if (j < start) start = j
+          end = j + 1
+        }
+      }
+      PRIOR_MEANS[h] = mean
+      PRIOR_START[h] = start
+      PRIOR_END[h] = end
+      h++
     }
   }
-  return out
 })()
+
+const LANCZOS_C = Float64Array.from([
+  0.99999999999980993,
+  676.5203681218851,
+  -1259.1392167224028,
+  771.32342877765313,
+  -176.61502916214059,
+  12.507343278686905,
+  -0.13857109526572012,
+  9.9843695780195716e-6,
+  1.5056327351493116e-7,
+])
+const HALF_LOG_2PI = 0.5 * Math.log(2 * Math.PI)
 
 /** Lanczos log-gamma (g = 7), relative error below 1e-13 for x > 0. */
 function logGamma(x: number): number {
-  const c = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7]
   if (x < 0.5) return Math.log(Math.PI / Math.abs(Math.sin(Math.PI * x))) - logGamma(1 - x)
   const z = x - 1
-  let a = c[0]!
   const t = z + 7.5
-  for (let i = 1; i < 9; i++) a += c[i]! / (z + i)
-  return 0.5 * Math.log(2 * Math.PI) + (z + 0.5) * Math.log(t) - t + Math.log(a)
+  const a = LANCZOS_C[0]!
+    + LANCZOS_C[1]! / (z + 1)
+    + LANCZOS_C[2]! / (z + 2)
+    + LANCZOS_C[3]! / (z + 3)
+    + LANCZOS_C[4]! / (z + 4)
+    + LANCZOS_C[5]! / (z + 5)
+    + LANCZOS_C[6]! / (z + 6)
+    + LANCZOS_C[7]! / (z + 7)
+    + LANCZOS_C[8]! / (z + 8)
+  return HALF_LOG_2PI + (z + 0.5) * Math.log(t) - t + Math.log(a)
 }
 
 /** Weighted spread moments. Weights must sum to 1. */
@@ -158,20 +203,33 @@ export function spreadMoments(association: ArrayLike<number>, variance: ArrayLik
 }
 
 /**
- * Log likelihood of Q on GRID: a scaled chi-square with the mean and variance of Q given S. Without
- * any sampling variance the likelihood carries no information and is flat.
+ * Writes normalized likelihood of Q on GRID into `out[offset .. offset + GRID_SIZE - 1]`.
+ * Without any sampling variance the likelihood carries no information and is flat.
  */
-function logLikelihood(moments: SpreadMoments): Float64Array {
+function likelihoodInto(moments: SpreadMoments, out: Float64Array, offset: number): void {
   const q = Math.max(moments.observed, 1e-14)
-  return GRID.map(s => {
-    const mean = s * s + moments.noise
-    const variance = 2 * moments.quadratic + 4 * s * s * moments.linear
-    if (!(variance > 0) || !(mean > 0)) return 0
-    const scale = variance / (2 * mean)
-    const half = mean * mean / variance
-    const x = q / scale
-    return (half - 1) * Math.log(x) - x / 2 - half * Math.LN2 - logGamma(half) - Math.log(scale)
-  })
+  const noise = moments.noise
+  const twoQuad = 2 * moments.quadratic
+  const fourLin = 4 * moments.linear
+  let max = -Infinity
+  for (let j = 0; j < GRID_SIZE; j++) {
+    const s2 = GRID_SQ[j]!
+    const mean = s2 + noise
+    const variance = twoQuad + fourLin * s2
+    let ll = 0
+    if (variance > 0 && mean > 0) {
+      const scale = variance / (2 * mean)
+      const half = mean * mean / variance
+      const x = q / scale
+      ll = (half - 1) * Math.log(x) - x / 2 - half * Math.LN2 - logGamma(half) - Math.log(scale)
+    }
+    out[offset + j] = ll
+    if (ll > max) max = ll
+  }
+  for (let j = 0; j < GRID_SIZE; j++) {
+    const v = Math.exp(out[offset + j]! - max)
+    out[offset + j] = v < SUBNORMAL_FLOOR ? 0 : v
+  }
 }
 
 function quantile(mass: Float64Array, q: number): number {
@@ -188,8 +246,10 @@ function meanAndVariance(mass: ArrayLike<number>): [number, number] {
   let mean = 0
   let second = 0
   for (let j = 0; j < GRID_SIZE; j++) {
-    mean += mass[j]! * GRID[j]!
-    second += mass[j]! * GRID[j]! * GRID[j]!
+    const m = mass[j]!
+    const g = GRID[j]!
+    mean += m * g
+    second += m * g * g
   }
   return [mean, Math.max(0, second - mean * mean)]
 }
@@ -198,64 +258,261 @@ function meanAndVariance(mass: ArrayLike<number>): [number, number] {
  * Fits the role-pair distribution of true spreads and returns each champion's posterior, in input
  * order, plus the posterior of the mean spread m.
  */
-export function fitSpreadPopulation(observations: readonly SpreadMoments[]): { posteriors: SpreadPosterior[]; typical: number; typical95: [number, number] } {
+export function fitSpreadPopulation(
+  observations: readonly SpreadMoments[],
+  options: { needPosteriors?: boolean } = {},
+): { posteriors: SpreadPosterior[]; typical: number; typical95: [number, number] } {
+  const needPosteriors = options.needPosteriors ?? true
   const count = observations.length
-  const likelihood = observations.map(moments => {
-    const log = logLikelihood(moments)
-    let max = -Infinity
-    for (const value of log) if (value > max) max = value
-    return log.map(value => Math.exp(value - max))
-  })
-  const priorMass = PRIORS.map(prior => prior.logMass.map(Math.exp))
+  const likelihood = new Float64Array(count * GRID_SIZE)
+  const lStart = new Int32Array(count)
+  const lEnd = new Int32Array(count)
+  for (let i = 0; i < count; i++) {
+    const off = i * GRID_SIZE
+    likelihoodInto(observations[i]!, likelihood, off)
+    let s = GRID_SIZE
+    let e = 0
+    for (let j = 0; j < GRID_SIZE; j++) {
+      if (likelihood[off + j]! > 0) {
+        if (j < s) s = j
+        e = j + 1
+      }
+    }
+    lStart[i] = s
+    lEnd[i] = e
+  }
+
   // Marginal likelihood of every champion under every prior, and the prior's posterior weight.
-  const marginal = priorMass.map(mass => likelihood.map(l => {
-    let sum = 0
-    for (let j = 0; j < GRID_SIZE; j++) sum += mass[j]! * l[j]!
-    return Math.max(sum, 1e-300)
-  }))
-  const logWeight = marginal.map(row => row.reduce((sum, m) => sum + Math.log(m), 0))
+  const marginal = needPosteriors ? new Float64Array(PRIOR_COUNT * count) : null
+  const logWeight = new Float64Array(PRIOR_COUNT)
   let best = -Infinity
-  for (const value of logWeight) if (value > best) best = value
-  const raw = logWeight.map(value => Math.exp(value - best))
-  const total = raw.reduce((sum, w) => sum + w, 0)
-  const weight = raw.map(w => w / total)
-  const kept = weight.flatMap((w, h) => (w > NEGLIGIBLE ? [h] : []))
+  for (let h = 0; h < PRIOR_COUNT; h++) {
+    const pOff = h * GRID_SIZE
+    const pStart = PRIOR_START[h]!
+    const pEnd = PRIOR_END[h]!
+    const mOff = h * count
+    let lw = 0
+    for (let i = 0; i < count; i++) {
+      const lOff = i * GRID_SIZE
+      const jStart = pStart > lStart[i]! ? pStart : lStart[i]!
+      const jEnd = pEnd < lEnd[i]! ? pEnd : lEnd[i]!
+      let sum = 0
+      for (let j = jStart; j < jEnd; j++) sum += PRIOR_MASS[pOff + j]! * likelihood[lOff + j]!
+      const m = sum > 1e-300 ? sum : 1e-300
+      if (marginal) marginal[mOff + i] = m
+      lw += Math.log(m)
+    }
+    logWeight[h] = lw
+    if (lw > best) best = lw
+  }
 
-  const predictive = new Float64Array(GRID_SIZE)
-  for (const h of kept) for (let j = 0; j < GRID_SIZE; j++) predictive[j]! += weight[h]! * priorMass[h]![j]!
-  const priorVariance = meanAndVariance(predictive)[1]
+  const raw = new Float64Array(PRIOR_COUNT)
+  let total = 0
+  for (let h = 0; h < PRIOR_COUNT; h++) {
+    const w = Math.exp(logWeight[h]! - best)
+    raw[h] = w
+    total += w
+  }
+  const weight = new Float64Array(PRIOR_COUNT)
+  const kept: number[] = []
+  for (let h = 0; h < PRIOR_COUNT; h++) {
+    const w = raw[h]! / total
+    weight[h] = w
+    if (w > NEGLIGIBLE) kept.push(h)
+  }
 
-  const posteriors = Array.from({ length: count }, (_, i): SpreadPosterior => {
+  let posteriors: SpreadPosterior[] = []
+  if (needPosteriors) {
+    const predictive = new Float64Array(GRID_SIZE)
+    for (let k = 0; k < kept.length; k++) {
+      const h = kept[k]!
+      const wh = weight[h]!
+      const pOff = h * GRID_SIZE
+      const jEnd = PRIOR_END[h]!
+      for (let j = PRIOR_START[h]!; j < jEnd; j++) predictive[j]! += wh * PRIOR_MASS[pOff + j]!
+    }
+    const priorVariance = meanAndVariance(predictive)[1]
+
     const mass = new Float64Array(GRID_SIZE)
-    for (const h of kept) {
-      const factor = weight[h]! / marginal[h]![i]!
-      const prior = priorMass[h]!
-      for (let j = 0; j < GRID_SIZE; j++) mass[j]! += factor * prior[j]! * likelihood[i]![j]!
+    posteriors = new Array<SpreadPosterior>(count)
+    for (let i = 0; i < count; i++) {
+      mass.fill(0)
+      const lOff = i * GRID_SIZE
+      for (let k = 0; k < kept.length; k++) {
+        const h = kept[k]!
+        const factor = weight[h]! / marginal![h * count + i]!
+        const pOff = h * GRID_SIZE
+        const jEnd = PRIOR_END[h]!
+        for (let j = PRIOR_START[h]!; j < jEnd; j++) mass[j]! += factor * PRIOR_MASS[pOff + j]! * likelihood[lOff + j]!
+      }
+      let sum = 0
+      for (let j = 0; j < GRID_SIZE; j++) sum += mass[j]!
+      for (let j = 0; j < GRID_SIZE; j++) mass[j]! /= sum
+      const [mean, variance] = meanAndVariance(mass)
+      posteriors[i] = {
+        mean,
+        interval: [quantile(mass, 0.025), quantile(mass, 0.975)],
+        dataWeight: priorVariance > 0 ? Math.max(0, 1 - variance / priorVariance) : 0,
+      }
     }
-    const sum = mass.reduce((a, b) => a + b, 0)
-    for (let j = 0; j < GRID_SIZE; j++) mass[j]! /= sum
-    const [mean, variance] = meanAndVariance(mass)
-    return {
-      mean,
-      interval: [quantile(mass, 0.025), quantile(mass, 0.975)],
-      dataWeight: priorVariance > 0 ? Math.max(0, 1 - variance / priorVariance) : 0,
-    }
-  })
+  }
 
   // Posterior of the mean spread m, marginal over the shape.
-  const byMean = new Map<number, number>()
-  for (const h of kept) byMean.set(PRIORS[h]!.mean, (byMean.get(PRIORS[h]!.mean) ?? 0) + weight[h]!)
-  const means = [...byMean].sort(([a], [b]) => a - b)
-  const typical = means.reduce((sum, [m, w]) => sum + m * w, 0)
+  const meanWeights = new Float64Array(MEANS.length)
+  for (let k = 0; k < kept.length; k++) {
+    const h = kept[k]!
+    meanWeights[h % MEANS.length]! += weight[h]!
+  }
+  let typical = 0
+  for (let m = 0; m < MEANS.length; m++) typical += MEANS[m]! * meanWeights[m]!
   const point = (q: number) => {
     let cumulative = 0
-    for (const [m, w] of means) {
+    let last = MEANS[0]!
+    for (let m = 0; m < MEANS.length; m++) {
+      const w = meanWeights[m]!
+      if (w === 0) continue
+      last = MEANS[m]!
       cumulative += w
-      if (cumulative >= q) return m
+      if (cumulative >= q) return last
     }
-    return means.at(-1)![0]
+    return last
   }
   return { posteriors, typical, typical95: [point(0.025), point(0.975)] }
+}
+
+/** Precomputed geometry of estimated champions per (role, otherRole) pair for fast repeated shuffles. */
+export interface SpreadChampionLayout {
+  focal: number
+  /** Position in focal-sorted lane order (-1 for cross-role groups), matching matchupSpreads(). */
+  laneOrder: number
+  cells: Int32Array
+  facedWeights: Float64Array
+  opponentLeverage: Float64Array
+}
+
+export interface SpreadGroupLayout {
+  role: Role
+  otherRole: Role
+  key: string
+  champions: SpreadChampionLayout[]
+}
+
+export interface SpreadLayout {
+  groups: SpreadGroupLayout[]
+  laneChampionCount: number
+}
+
+export function createSpreadLayout(counted: CountedTable, options: Pick<SpreadOptions, 'minCellGames' | 'minCells' | 'minCoverage'>): SpreadLayout {
+  const { cells, rows } = counted
+  const candidate = new Map<string, number>()
+  const included = new Map<string, number[]>()
+  for (let index = 0; index < cells.length; index++) {
+    const cell = cells[index]!
+    if (cell.relation !== 'enemy') continue
+    const otherRole = rows[cell.other]!.role
+    const key = `${cell.focal}|${otherRole}`
+    const cellW = cell.weight ?? cell.games
+    const otherW = rows[cell.other]!.weight ?? rows[cell.other]!.games
+    candidate.set(key, (candidate.get(key) ?? 0) + cellW)
+    if (cell.games >= options.minCellGames && cellW / otherW <= MAX_OPPONENT_SHARE) {
+      let list = included.get(key)
+      if (!list) {
+        list = []
+        included.set(key, list)
+      }
+      list.push(index)
+    }
+  }
+  const byGroup = new Map<string, SpreadChampionLayout[]>()
+  let laneChampionCount = 0
+  for (let focal = 0; focal < rows.length; focal++) {
+    const role = rows[focal]!.role
+    for (const otherRole of ROLES) {
+      const key = `${focal}|${otherRole}`
+      const candidateWeight = candidate.get(key) ?? 0
+      if (candidateWeight === 0) continue
+      const members = included.get(key) ?? []
+      if (members.length < options.minCells) continue
+      let includedWeight = 0
+      for (let i = 0; i < members.length; i++) {
+        const c = cells[members[i]!]!
+        includedWeight += c.weight ?? c.games
+      }
+      if (includedWeight / candidateWeight < options.minCoverage) continue
+      const gKey = spreadPairKey(role, otherRole)
+      let list = byGroup.get(gKey)
+      if (!list) {
+        list = []
+        byGroup.set(gKey, list)
+      }
+      const cellArr = Int32Array.from(members)
+      const facedWeights = new Float64Array(members.length)
+      const opponentLeverage = new Float64Array(members.length)
+      for (let i = 0; i < members.length; i++) {
+        const c = cells[members[i]!]!
+        const cW = c.weight ?? c.games
+        const oW = rows[c.other]!.weight ?? rows[c.other]!.games
+        facedWeights[i] = cW / includedWeight
+        opponentLeverage[i] = 1 - cW / oW
+      }
+      const laneOrder = role === otherRole ? laneChampionCount++ : -1
+      list.push({ focal, laneOrder, cells: cellArr, facedWeights, opponentLeverage })
+    }
+  }
+  const groups: SpreadGroupLayout[] = []
+  for (const role of ROLES) {
+    for (const otherRole of ROLES) {
+      const key = spreadPairKey(role, otherRole)
+      const champions = byGroup.get(key)
+      if (champions?.length) groups.push({ role, otherRole, key, champions })
+    }
+  }
+  return { groups, laneChampionCount }
+}
+
+/** Fast faced-only spread evaluation over a precomputed layout (for permuted-outcome validation runs). */
+export function facedSpreadsWithLayout(
+  layout: SpreadLayout,
+  getAssoc: (cellIndex: number) => number,
+  getRateVar: (cellIndex: number) => number,
+  options: { pairs?: ReadonlySet<string>; needPosteriors?: boolean } = {},
+): { lanePosteriors: SpreadPosterior[]; typical: Map<string, number>; laneTypicals: number[] } {
+  const needPosteriors = options.needPosteriors ?? true
+  const lanePosteriors: SpreadPosterior[] = needPosteriors && !options.pairs ? new Array<SpreadPosterior>(layout.laneChampionCount) : []
+  const typical = new Map<string, number>()
+  const laneTypicals: number[] = []
+  for (let g = 0; g < layout.groups.length; g++) {
+    const group = layout.groups[g]!
+    if (options.pairs && !options.pairs.has(group.key)) continue
+    const isLane = group.role === group.otherRole
+    const champs = group.champions
+    const observations = new Array<SpreadMoments>(champs.length)
+    for (let c = 0; c < champs.length; c++) {
+      const ch = champs[c]!
+      const n = ch.cells.length
+      const assoc = new Float64Array(n)
+      const variance = new Float64Array(n)
+      for (let i = 0; i < n; i++) {
+        const idx = ch.cells[i]!
+        assoc[i] = getAssoc(idx)
+        variance[i] = getRateVar(idx) * ch.opponentLeverage[i]!
+      }
+      observations[c] = spreadMoments(assoc, variance, ch.facedWeights)
+    }
+    const fit = fitSpreadPopulation(observations, { needPosteriors: needPosteriors && isLane })
+    typical.set(group.key, fit.typical)
+    if (isLane) {
+      laneTypicals.push(fit.typical)
+      if (needPosteriors) {
+        if (!options.pairs) {
+          for (let i = 0; i < fit.posteriors.length; i++) lanePosteriors[champs[i]!.laneOrder] = fit.posteriors[i]!
+        } else {
+          for (let i = 0; i < fit.posteriors.length; i++) lanePosteriors.push(fit.posteriors[i]!)
+        }
+      }
+    }
+  }
+  return { lanePosteriors, typical, laneTypicals }
 }
 
 /**
@@ -268,13 +525,17 @@ export function fitSpreadPopulation(observations: readonly SpreadMoments[]): { p
 export function matchupSpreads(counted: CountedTable, inference: TableInference, options: SpreadOptions): SpreadFit {
   const { cells, rows } = counted
   const candidate = new Map<string, number>()
+  const candidateWeight = new Map<string, number>()
   const included = new Map<string, number[]>()
   cells.forEach((cell, index) => {
     if (cell.relation !== 'enemy') return
     const otherRole = rows[cell.other]!.role
     const key = `${cell.focal}|${otherRole}`
+    const cellW = cell.weight ?? cell.games
+    const otherW = rows[cell.other]!.weight ?? rows[cell.other]!.games
     candidate.set(key, (candidate.get(key) ?? 0) + cell.games)
-    if (cell.games >= options.minCellGames && cell.games / rows[cell.other]!.games <= MAX_OPPONENT_SHARE) {
+    candidateWeight.set(key, (candidateWeight.get(key) ?? 0) + cellW)
+    if (cell.games >= options.minCellGames && cellW / otherW <= MAX_OPPONENT_SHARE) {
       let list = included.get(key)
       if (!list) {
         list = []
@@ -291,9 +552,11 @@ export function matchupSpreads(counted: CountedTable, inference: TableInference,
       const key = `${focal}|${otherRole}`
       const candidateGames = candidate.get(key) ?? 0
       if (candidateGames === 0) continue
+      const candW = candidateWeight.get(key) ?? candidateGames
       const members = included.get(key) ?? []
       const includedGames = members.reduce((sum, i) => sum + cells[i]!.games, 0)
-      const coverage = includedGames / candidateGames
+      const includedW = members.reduce((sum, i) => sum + (cells[i]!.weight ?? cells[i]!.games), 0)
+      const coverage = candW > 0 ? includedW / candW : 0
       let reason: string | null = null
       if (members.length < options.minCells) reason = `${members.length} of ${options.minCells} required opponents usable (≥${options.minCellGames} games, at most half of that opponent's games)`
       else if (coverage < options.minCoverage) reason = `included opponents cover ${Math.round(coverage * 100)}% of games, below ${Math.round(options.minCoverage * 100)}%`
@@ -303,11 +566,16 @@ export function matchupSpreads(counted: CountedTable, inference: TableInference,
       })
       if (reason !== null) continue
       const association = members.map(i => inference.cells[i]!.association)
-      const variance = members.map(i => inference.cells[i]!.rateVariance * (1 - cells[i]!.games / rows[cells[i]!.other]!.games))
-      const opponentGames = members.reduce((sum, i) => sum + rows[cells[i]!.other]!.games, 0)
+      const variance = members.map(i => {
+        const c = cells[i]!
+        const cW = c.weight ?? c.games
+        const oW = rows[c.other]!.weight ?? rows[c.other]!.games
+        return inference.cells[i]!.rateVariance * (1 - cW / oW)
+      })
+      const opponentWeight = members.reduce((sum, i) => sum + (rows[cells[i]!.other]!.weight ?? rows[cells[i]!.other]!.games), 0)
       moments.set(key, {
-        faced: spreadMoments(association, variance, members.map(i => cells[i]!.games / includedGames)),
-        meta: spreadMoments(association, variance, members.map(i => rows[cells[i]!.other]!.games / opponentGames)),
+        faced: spreadMoments(association, variance, members.map(i => (cells[i]!.weight ?? cells[i]!.games) / includedW)),
+        meta: spreadMoments(association, variance, members.map(i => (rows[cells[i]!.other]!.weight ?? rows[cells[i]!.other]!.games) / opponentWeight)),
       })
     }
   })

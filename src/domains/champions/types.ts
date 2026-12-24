@@ -27,6 +27,8 @@ export interface ChampionMatch {
   participants: Participant[]
   /** Distinct champion IDs banned by either team. Absent when the record carries no ban list. */
   bans?: number[]
+  /** Optional positive match weight (e.g. ladder-population post-stratification weight; defaults to 1). */
+  weight?: number
 }
 export interface DurationWindow {
   label: string
@@ -72,12 +74,17 @@ export interface ChampionExposure extends Rate {
   championId: number
   appearances: number
 }
-export interface ChampionRole extends ChampionExposure, ClusteredRateFields {}
+export interface ChampionRole extends ChampionExposure, ClusteredRateFields {
+  /** Sum of match weights for this champion-role (equals appearances when unweighted). */
+  weightedGames?: number
+}
 export interface PairCell extends Rate {
   focalRole: Role
   focalChampionId: number
   otherRole: Role
   otherChampionId: number
+  /** Sum of match weights for this cell (equals distinctGames when unweighted). */
+  weightedGames?: number
   expectedProbability: number
   /** Raw observed rate minus the odds baseline. Includes sampling noise. */
   association: number
@@ -225,9 +232,13 @@ export interface MatchupSpreadGroup {
 export interface ChampionPresence {
   championId: number
   pickedGames: number
+  /** Weighted pick rate over all matches (equals pickedGames / distinctGames when unweighted). */
+  pickRate?: number
   /** Null when no game carries a ban list. */
   bannedGames: number | null
-  /** Share of games with a ban list where the champion was picked or banned. */
+  /** Weighted ban rate over games with a ban list (null when no game carries a ban list). */
+  banRate?: number | null
+  /** Weighted share of games with a ban list where the champion was picked or banned. */
   presence: number | null
 }
 export interface PlayerHistory extends Rate {
@@ -279,6 +290,8 @@ export interface ChampionAnalysis {
   playerCorrelation: number
   /** Map side in the pair baseline: the share of games the red side won and its log-odds (0 when off). */
   side: { redWinShare: number; logOdds: number }
+  /** Match-level weighting summary when unequal weights are present. */
+  weighting?: { weighted: boolean; designEffect: number; effectiveGames: number }
   /**
    * Grid posterior of the prior SD τ of lane-matchup associations, per role: the prior that shrinks
    * every lane cell. Publishing derives the pool coverage floor from it.

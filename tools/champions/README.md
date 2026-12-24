@@ -48,7 +48,7 @@ pnpm exec tsx tools/champions/skill-orders.ts --archive /path/to/archive --platf
 
 `--champion-data` adds ability names and icons. Without `--archive` it adds them to an existing output and keeps its counts.
 
-The output holds shares and raw wins per champion and role, and no player identifiers. It is **Descriptive**. A max order needs two skills at rank five, so it leaves out short games. The level-by-level order also leaves out games where a point came before its level, mostly the Triple Tonic rune's extra point at level 9, because later points no longer line up with levels. Aphelios's R ranks up by itself and is not counted. Kha'Zix's evolutions are counted apart from skill points, each among games that made the same evolutions before it. Kai'Sa and Viktor evolve too, but not by level, so theirs are left out. Zeri's first Q is automatic and missing from the timeline, so the counter adds it. Roles below `--min-games` (default 20) are dropped. The command refuses EUW1 16.24, which the hold-out rules below reserve.
+The output holds shares and raw wins per champion and role, and no player identifiers. It is **Descriptive**. A max order needs two skills at rank five, so it leaves out short games. The level-by-level order also leaves out games where a point came before its level, mostly the Triple Tonic rune's extra point at level 9, because later points no longer line up with levels. Aphelios's R ranks up by itself and is not counted. Kha'Zix's evolutions are counted apart from skill points, each among games that made the same evolutions before it. Kai'Sa and Viktor evolve too, but not by level, so theirs are left out. Zeri's first Q is automatic and missing from the timeline, so the counter adds it. Roles below `--min-games` (default 20) are dropped. The command refuses EUW1 16.24, which the [registry](../../docs/soloq/evaluation/registry.md) reserves for a model check.
 
 ## Estimate skill order differences
 
@@ -71,7 +71,7 @@ These rules were set before any result was computed. A difference gets a number 
 
 "About even" needs a 90% interval within 3 points of zero before pooling. A comparison that misses rule 1 or 2, or was never made, is "no fair comparison yet". Everything else is "no clear difference". The estimate cannot see why a player chose an order, so some bias may remain.
 
-The model uses games created up to the December 12 cutoff only, under the hold-out rules below, even when the lake holds later ones. Run it on Colab from the lake tables:
+The model uses only games created up to 1797070329045 (December 12, 2026, 10:12:09 UTC), even when the lake holds later ones. It also leaves out EUW1 16.24, and games from other regions created or started on December 12 UTC. Run it on Colab from the lake tables:
 
 ```sh
 python -m rift_ml.choices.skills --lake lake --ddragon ddragon/16.23.1 --output out
@@ -86,39 +86,75 @@ python -m rift_ml.choices.skills --lake lake --ddragon ddragon/16.23.1 --output 
 
 `report.json` holds every comparison and check. `skill-values.json` is the file the page reads, without players or diagnostics.
 
-## Build the December 12 Coach snapshot
+## Build the rolling statistics
 
-Run `pnpm exec tsx tools/champions/windows.ts config.json` with a fresh output directory and offline archive copies. Each archive needs a `matches/` directory. Group all copies for one platform in one input so the tool counts each match ID once. Add inputs for EUW1, KR, and SG2 as needed.
+Run `pnpm exec tsx tools/champions/windows.ts config.json` with a fresh output directory.
 
 ```json
 {
-  "asOf": "2026-12-12T10:12:09Z",
   "minGames": 1000,
   "playerKeySecretPath": "data/secrets/champions-player-key",
+  "cacheDir": "data/derived/champions/games",
   "outputDir": ".agents/artifacts/champion-windows",
-  "inputs": [{ "platform": "NA1", "archives": ["/path/to/na1"] }]
+  "inputs": [{
+    "platform": "NA1",
+    "archives": [{ "dir": "data/raw/riot-archive-na1", "remote": "tower:/mnt/disk3/rift-delta/riot-archive-na1" }]
+  }]
 }
 ```
 
-Each detail directory also holds `blind-picks.json`, with every role's blind-pick rates in one file. For sets published without it, the production server builds the same summary from the detail files, keeps it in memory and rebuilds it when `index.json` changes. If the page cannot get the summary, it reads the detail files itself.
+`dir` is a collector's output directory, with its `state.json`, `samples/`, `static/` and any matches still staged there. `remote` is where that collector offloads finished matches. The tool needs `ssh` and `rsync` access to it, and copies only files it has not read, in batches that it deletes afterwards. Group all archives for one platform in one input so the tool counts each match once, with the collector that is still running first.
+
+**Each game is read once.** `cacheDir` keeps one compact file per platform, with opaque player keys instead of account IDs. Later runs add only new games, including older ones that were collected late. An interrupted run continues where it stopped. Files that cannot be read are counted and tried again next time. A different player key secret needs a new `cacheDir`.
 
 The tool writes `inventory.json`, one version 6 index and detail directory per available set, and `SHA256SUMS`. Mount the output at `/data/champions`. The 1,000-game threshold is provisional.
 
-Rolling windows include starts from 7, 14 or 30 days before `asOf` up to but excluding `asOf`. The inventory reports the first and last eligible starts. A patch row counts all held games on that patch. A rolling row counts only held games whose starts fall inside the window.
+Each detail directory also holds `blind-picks.json`, with every role's blind-pick rates in one file. For sets published without it, the production server builds the same summary from the detail files, keeps it in memory and rebuilds it when `index.json` changes. If the page cannot get the summary, it reads the detail files itself.
 
-The December 12 hold-out rules stay fixed if you change `asOf`. Each otherwise eligible game gets the first applicable reason in this order.
+`asOf` defaults to the time of the run. Rolling windows include starts from 7, 14 or 30 days before `asOf` up to but excluding `asOf`. A patch row counts every eligible game on that patch before `asOf`. The inventory reports the first and last starts.
 
-1. EUW1 patch 16.24.
-2. Missing or invalid creation time.
-3. Creation after 1797070329045 milliseconds since the Unix epoch.
-4. Creation or start on December 12, 2026 UTC for NA1, KR, or SG2.
-5. Start at or after `asOf`.
+**These statistics hold nothing out.** Model tests stay fair because models and model decisions must not read them. Keep them out of training inputs. The model tools apply their own cutoffs.
+
+When a period combines archives that chose games differently, such as the older Master+ EUW archive and the all-ranks collector, its label says "Mixed sample" and its description gives the count for each.
+
+### Rank weighting
+
+The stratified collectors sample every rank stratum roughly equally, so small high-rank tiers are heavily oversampled relative to the real ranked ladder (and EUW1 30-day windows also include the older Master+-seeded archive). By default (`"rankWeighting": true`), `windows.ts` post-stratifies every period to each region's estimated ranked solo-queue **game volume** across **26 unified strata** (`IRON` pooling Iron IV–I, 24 divisions Bronze IV through Diamond I, and `APEX` pooling Master, Grandmaster, Challenger, plus unlabelled Master+ archive games), using only retained archive data:
+
+- **Finished-seed play rates (players vs. games):** Active account counts $N_s$ come from the collector's converged `pageBound` in `state.json` ($\text{pageLo} \times 205$ entries per division, where archived pages hold 205 entries and 0% inactivity) and the latest archived `rank-polls/` snapshots (local or on `remote`) for Master, Grandmaster, and Challenger. Because higher-rank players play far more games per window than lower-rank players, each stratum's play rate $\hat{r}_s$ is estimated strictly over **finished seeds**: forward-window appearances (`archive + alsoDiscoveredBy + rediscovery`) exclude seeds still active in `state.json` (`seeds`), so numerator and denominator (`seedsPolled`) match over the exact same finished seeds. Seed-stratum target shares are $T_{\text{seed}}(s) = (N_s \cdot \hat{r}_s) / \sum_k (N_k \cdot \hat{r}_k)$.
+- **Consistent L / S split (`T_median` vs. `T_seed`):** Each period's games are partitioned into **L** (games with ≥ 6 ranked players in `lobby-ranks/*.jsonl`, classified by lobby median mapped to the 26 strata) and **S** (games with only a seed stratum in `samples/*.jsonl`, plus unlabelled `apex-ladder-seeded` games as `APEX`). L is post-stratified to the consistent lobby-median target $T_{\text{median}}(m) = \sum_s T_{\text{seed}}(s) \cdot P(\text{median}=m \mid \text{forward seed in } s)$ estimated strictly from finished-seed `forward_stratified` appearances that have both labels (refusing L if any seed stratum has fewer than 50 transition observations). S is post-stratified to $T_{\text{seed}}$. Pooling Iron IV–I into `IRON` and Master/GM/Challenger into `APEX` eliminates empty boundary lobby-median cells across all regions and periods.
+- **Outcome-independent Kish combination and subset disclosure:** When both L and S have ≥ 10 games in all 26 strata, they are combined with fixed shares proportional to their Kish effective sample sizes ($n_{\text{eff},L}, n_{\text{eff},S}$), never using outcomes, then normalized to mean weight 1. When only L or only S has full support (for example, `SG2/7d` where S is thin in one division), only the supported subset enters the weighted rates and `meta.weighting` discloses `rawPeriodGames`, `gamesUsed`, and `excludedGames` (also shown on the page). When neither subset covers all 26 strata (such as EUW1 `16.22` and `16.23`), weighting is refused and the period is published explicitly as **Unweighted**. Both `retrospective_stratified` and `history_backfill` games are retained and post-stratified by stratum; repeated players from backfills are accounted for by player-clustered variance.
+- **Time-coverage gap and API limits:** `meta.weighting.allRanksSince` records the earliest UTC timestamp from which non-apex ranks reach active daily volume (≥ 5% of typical daily non-apex games, floor 10). Whenever a window starts more than 24 hours earlier than `allRanksSince`, the page displays `"All ranks since …"` next to the raw and effective game counts (for both single regions and All regions) and hides it automatically once the window is fully covered. Riot's `masterleagues` endpoint caps at 10,000 entries (top LP); SG2 is complete (`minLP = 0`), while EUW1, NA1, and KR omit lower-LP Master accounts from the poll; this limit is disclosed in `meta.weighting.limits`.
+- **Published figures, uncertainty, and ALL-regions merge:** Raw distinct game counts (`distinctGames`, `wins`) are preserved unchanged. Win rates, pick shares, pick/ban/presence rates, matchup baselines and shrunken associations, blind-pick spreads and reply estimates, duration contrasts, damage shares, and validation checks all use the post-stratification weights. Effective sample size combines unequal match weights (Kish design effect) and repeated-player clustering (weighted CR1 cluster variance). In the browser (`src/browser/champions/mergeIndexes.ts`), `ALL` regions combines weighted regional indexes by `ladderGameVolume` and propagates combined effective sample sizes, raw/used counts, and `allRanksSince`. Deploy the page before you publish weighted data: older pages read these files but combine regions without the weights.
+
+- **Finished patches keep their target:** the ladder estimate moves whenever the collectors run. Once a later patch has `minGames` games, the build saves the finished patch's target in `<cacheDir>/ladder-final-<platform>-<patch>.json` and reuses it, so its rates change only when games are added. Delete the file to take a new target.
+
+### Fast rebuilds and reuse cache
+
+`windows.ts` caches every completed period under `<cacheDir>/sets/<reuseKey>` alongside a SHA-256 manifest (`<reuseKey>.manifest.json`). The reuse key covers the hashed build-pipeline source files, method/published versions, sorted game IDs/designs/patches/starts, weighting fingerprint, settings, champion catalog, and player-key fingerprint. Finished patch periods use their latest game timestamp rather than `asOf` so subsequent daily rebuilds skip unchanged patches automatically. Cached files are verified byte-for-byte against their SHA-256 manifest before reuse; partial or corrupted cache entries are never reused. Outputs (`inventory.json`, `SHA256SUMS`, and period directories) are written atomically via temporary staging paths.
+
+Run periods in parallel with `--workers N` (or `"workers": N` in the config); when omitted, `windows.ts` chooses a safe default from free cores and available RAM (~1.5 GiB per worker) and schedules the largest periods first. Cached periods that no run used for three days are deleted. Set `"reuseCache": false` or `"rankWeighting": false` in the config to disable caching or weighting.
+
+## Publish every night
+
+`ops/champions/nightly.sh` runs `windows.ts` with `ops/champions/nightly.json`, then `upload.ts`. `rift-delta-champion-stats.timer` starts it at 03:30 Vienna time from its own checkout, which first moves to `origin/main` so that the data matches the deployed page.
+
+The bucket holds two copies of the statistics, `a/` and `b/`. `upload.ts` fills the copy that is not live, compares every stored file with the build and points `inventory.json` at that copy last, so readers never see a half-updated set. It publishes nothing if a file differs, the build is not newer, or a region's 30-day games fell by more than a quarter. `--force` skips the last two checks and `--dry-run` only reports. It deletes nothing and leaves `setup/` and the older `index.json` alone.
+
+To go back to the night before, upload `data/derived/champions/live/previous-inventory.json` as `inventory.json`. That works until the next run.
+
+```sh
+git worktree add --detach /home/codex/worktrees/rift-delta-champion-stats origin/main
+cp ops/systemd/rift-delta-champion-stats.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now rift-delta-champion-stats.timer
+journalctl --user -u rift-delta-champion-stats   # what the last run did
+```
 
 ## Interpret results
 
 Use one exact cohort scope per invocation. The source declaration and historical rank snapshot label are caller claims. The tool cannot detect false provenance, identity mappings, role misassignment or incomplete collection. For records extracted from authorized DPS archives, disclose Yunara enrichment and ladder-seed selection. A valid import does not establish representativeness.
 
-- Rates count distinct games. Wilson intervals use the effective sample size: games divided by a design effect for repeated players. Intervals do not cover selection effects.
+- Game counts (`distinctGames`, `wins`) always show raw distinct games. When `meta.weighting.weighted` is true, win, pick, ban, presence, matchup, blind-pick, duration, and damage rates are weighted to the region's estimated ranked ladder game mix; otherwise rates are unweighted. Wilson intervals use the effective sample size accounting for both unequal match weights and repeated players. Intervals do not cover unmeasured selection effects.
 - An ally or enemy association is the observed rate minus an odds baseline from the same sample's Jeffreys-smoothed marginal rates. The baseline is not a calibrated prediction, and the association is not a causal effect. Each unordered champion pair counts once.
 - Rank and list pairs by the shrunken association, not the raw one. A hierarchical normal model per relation and role pair shrinks each cell toward the baseline. A pair is "clear" only when its 95% posterior interval excludes zero. Cells that share games are still treated as independent.
 - Blind-pick risk is the spread of true lane-matchup associations over the opponents that the champion faced. Sort by its 95% upper bound. A row is unresolved when fewer than 3 opponents have enough games or when they cover less than 50% of lane games.

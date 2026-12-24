@@ -43,12 +43,13 @@ interface DamageCount {
   magic: number
   true: number
   shareGames: number
+  shareWeight: number
   physicalShareSum: number
   magicShareSum: number
   trueShareSum: number
 }
 
-function buildPairCells(counted: CountedTable, inference: TableInference, relation: 'enemy' | 'ally'): PairCell[] {
+function buildPairCells(counted: CountedTable, inference: TableInference, relation: 'enemy' | 'ally', isWeighted: boolean): PairCell[] {
   const rows = counted.rows
   const keyed: Array<[string, PairCell]> = []
   counted.cells.forEach((cell, index) => {
@@ -57,10 +58,13 @@ function buildPairCells(counted: CountedTable, inference: TableInference, relati
     const other = rows[cell.other]!
     const inferred = inference.cells[index]!
     const effectiveGames = cell.games / inferred.designEffect
+    const cellW = cell.weight ?? cell.games
+    const winRate = cellW > 0 ? (cell.weightedWins ?? cell.wins) / cellW : cell.wins / cell.games
     keyed.push([`${championRoleKey(focal.role, focal.championId)}|${championRoleKey(other.role, other.championId)}`, {
       focalRole: focal.role, focalChampionId: focal.championId,
       otherRole: other.role, otherChampionId: other.championId,
-      ...rate(cell.wins, cell.games, effectiveGames),
+      ...(isWeighted ? { weightedGames: cellW } : {}),
+      ...rate(cell.wins, cell.games, effectiveGames, winRate),
       expectedProbability: inferred.expectedProbability,
       association: inferred.association,
       designEffect: inferred.designEffect,
@@ -93,8 +97,9 @@ function summarizeInteractions(
     total.cells++
     if (cell.distinctGames < minCellGames) continue
     total.supportedCells++
-    total.weight += cell.distinctGames
-    total.weightedSum += Math.abs(cell.association) * cell.distinctGames
+    const w = cell.weightedGames ?? cell.distinctGames
+    total.weight += w
+    total.weightedSum += Math.abs(cell.association) * w
   }
 
   const interactions: RoleInteraction[] = []
@@ -189,7 +194,13 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
   const pickedGames = new Map<number, number>()
   const bannedGames = new Map<number, number>()
   const presentGames = new Map<number, number>()
-  const bump = (map: Map<number, number>, id: number) => map.set(id, (map.get(id) ?? 0) + 1)
+  const weightedPicked = new Map<number, number>()
+  const weightedBanned = new Map<number, number>()
+  const weightedPresent = new Map<number, number>()
+  let totalWeight = 0
+  let totalWeightWithBans = 0
+  let totalWeightSq = 0
+  const bump = (map: Map<number, number>, id: number, amount = 1) => map.set(id, (map.get(id) ?? 0) + amount)
 
   const poolSet = analysis.pool ? new Set(analysis.pool.championIds) : null
   let distinctGamesWithPool = 0
@@ -228,19 +239,32 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
     if (startMs > maxStartMs) maxStartMs = startMs
     if (endMs > maxEndMs) maxEndMs = endMs
 
+    const w = match.weight ?? 1
     coverage.distinctGames++
     coverage.participants += match.participants.length
+    totalWeight += w
+    totalWeightSq += w * w
 
     let allRolesKnown = true
     let hasPoolChampion = false
     let blueMask = 0
     let redMask = 0
 
-    for (const p of match.participants) bump(pickedGames, p.championId)
+    for (const p of match.participants) {
+      bump(pickedGames, p.championId)
+      bump(weightedPicked, p.championId, w)
+    }
     if (match.bans) {
       coverage.gamesWithBans++
-      for (const id of match.bans) bump(bannedGames, id)
-      for (const id of new Set([...match.bans, ...match.participants.map(p => p.championId)])) bump(presentGames, id)
+      totalWeightWithBans += w
+      for (const id of match.bans) {
+        bump(bannedGames, id)
+        bump(weightedBanned, id, w)
+      }
+      for (const id of new Set([...match.bans, ...match.participants.map(p => p.championId)])) {
+        bump(presentGames, id)
+        bump(weightedPresent, id, w)
+      }
     }
 
     for (const p of match.participants) {
@@ -273,22 +297,23 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
       if (!dmg) {
         dmg = {
           role: p.role, championId: p.championId, games: 0, observed: 0, physical: 0, magic: 0, true: 0,
-          shareGames: 0, physicalShareSum: 0, magicShareSum: 0, trueShareSum: 0,
+          shareGames: 0, shareWeight: 0, physicalShareSum: 0, magicShareSum: 0, trueShareSum: 0,
         }
         damageCounts.set(dmgKey, dmg)
       }
       dmg.games++
       if (p.finalDamage) {
         dmg.observed++
-        dmg.physical += p.finalDamage.physical
-        dmg.magic += p.finalDamage.magic
-        dmg.true += p.finalDamage.true
+        dmg.physical += w * p.finalDamage.physical
+        dmg.magic += w * p.finalDamage.magic
+        dmg.true += w * p.finalDamage.true
         const total = p.finalDamage.physical + p.finalDamage.magic + p.finalDamage.true
         if (total > 0) {
           dmg.shareGames++
-          dmg.physicalShareSum += p.finalDamage.physical / total
-          dmg.magicShareSum += p.finalDamage.magic / total
-          dmg.trueShareSum += p.finalDamage.true / total
+          dmg.shareWeight += w
+          dmg.physicalShareSum += w * (p.finalDamage.physical / total)
+          dmg.magicShareSum += w * (p.finalDamage.magic / total)
+          dmg.trueShareSum += w * (p.finalDamage.true / total)
         }
       }
     }
@@ -335,6 +360,8 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
 
     const priorMinGames = options?.priorMinGames ?? DEFAULT_PRIOR_MIN_GAMES
     const table = tableBuilder.finish()
+    const isWeighted = table.weighted
+    const weightDesignEffect = totalWeight > 0 && totalWeightSq > 0 ? coverage.distinctGames * totalWeightSq / (totalWeight * totalWeight) : 1
     const counted = countTable(table)
     const inference = inferTable(counted, { priorMinGames, intervalMinGames: analysis.minCellGames })
 
@@ -344,7 +371,8 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
         role: row.role,
         championId: row.championId,
         appearances: row.games,
-        ...rate(row.wins, row.games, clustered.effectiveGames),
+        ...(isWeighted ? { weightedGames: row.weight ?? row.games } : {}),
+        ...rate(row.wins, row.games, clustered.effectiveGames, clustered.winRate),
         naiveWilson95: clustered.naiveWilson95,
         designEffect: clustered.designEffect,
         effectiveGames: clustered.effectiveGames,
@@ -352,8 +380,8 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
     }).sort(([a], [b]) => compareCodeUnits(a, b))
     const champions = new Map(keyedRoles)
     const championRoles = [...champions.values()]
-    const enemyMatchups = buildPairCells(counted, inference, 'enemy')
-    const allySynergies = buildPairCells(counted, inference, 'ally')
+    const enemyMatchups = buildPairCells(counted, inference, 'enemy', isWeighted)
+    const allySynergies = buildPairCells(counted, inference, 'ally', isWeighted)
     const roleInteractions = [
       ...summarizeInteractions('enemy', enemyMatchups, enemyRoleGames, inference.groups, analysis.minCellGames),
       ...summarizeInteractions('ally', allySynergies, allyRoleGames, inference.groups, analysis.minCellGames),
@@ -402,9 +430,9 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
         window: window.label,
         minSeconds: window.minSeconds,
         maxSeconds: window.maxSeconds,
-        ...rate(c.bucket.wins, c.bucket.games, c.bucket.effectiveGames),
+        ...rate(c.bucket.wins, c.bucket.games, c.bucket.effectiveGames, c.bucket.winRate),
         designEffect: c.bucket.designEffect,
-        overallWinRate: c.overallWins / c.overallGames,
+        overallWinRate: c.overallWinRate,
         difference: c.difference,
         difference95: differenceInterval(c),
         pValue: c.pValue,
@@ -419,8 +447,12 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
     const championPresence: ChampionPresence[] = [...new Set([...pickedGames.keys(), ...bannedGames.keys()])].sort((a, b) => a - b).map(championId => ({
       championId,
       pickedGames: pickedGames.get(championId) ?? 0,
+      ...(isWeighted ? { pickRate: totalWeight > 0 ? (weightedPicked.get(championId) ?? 0) / totalWeight : 0 } : {}),
       bannedGames: coverage.gamesWithBans ? bannedGames.get(championId) ?? 0 : null,
-      presence: coverage.gamesWithBans ? (presentGames.get(championId) ?? 0) / coverage.gamesWithBans : null,
+      ...(isWeighted ? { banRate: totalWeightWithBans > 0 ? (weightedBanned.get(championId) ?? 0) / totalWeightWithBans : null } : {}),
+      presence: coverage.gamesWithBans
+        ? (isWeighted ? (weightedPresent.get(championId) ?? 0) / totalWeightWithBans : (presentGames.get(championId) ?? 0) / coverage.gamesWithBans)
+        : null,
     }))
 
     const damageComposition: DamageComposition[] = [...damageCounts]
@@ -436,8 +468,8 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
           physicalShare: total > 0 ? c.physical / total : null,
           magicShare: total > 0 ? c.magic / total : null,
           trueShare: total > 0 ? c.true / total : null,
-          meanGameShares: c.shareGames > 0
-            ? { physical: c.physicalShareSum / c.shareGames, magic: c.magicShareSum / c.shareGames, true: c.trueShareSum / c.shareGames }
+          meanGameShares: c.shareGames > 0 && c.shareWeight > 0
+            ? { physical: c.physicalShareSum / c.shareWeight, magic: c.magicShareSum / c.shareWeight, true: c.trueShareSum / c.shareWeight }
             : null,
           shareGames: c.shareGames,
         }
@@ -455,7 +487,9 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
         version: CHAMPION_METHODS_VERSION,
         eligibility: 'Normalized records include every supplied match. Document remake and early-ending selection in source.selectionDescription. The local Riot adapter requires modern timestamps and explicit early-surrender flags, and refuses flagged matches.',
         unit: 'Each champion-role and directional pair cell counts distinct games. Cells and participants share games and are not independent replicates. A reverse cell is the same evidence: enemy rates complement, ally rates repeat.',
-        intervals: 'Wilson 95% intervals at the effective sample size n / design effect. The champion-role design effect is the larger of the cluster-robust (CR1, by opaque player key) and the pooled intra-player-correlation (Kish) values, and at least 1. Cells use the Kish value for both players. Records without player keys count as single-game players.',
+        intervals: isWeighted
+          ? 'Wilson 95% intervals at the effective sample size n / design effect. The champion-role design effect accounts for both unequal match weights and repeated players (larger of weighted CR1 cluster-robust and weighted Kish values, at least 1). Cells use the two-way weighted Kish value for both players. Records without player keys count as single-game players.'
+          : 'Wilson 95% intervals at the effective sample size n / design effect. The champion-role design effect is the larger of the cluster-robust (CR1, by opaque player key) and the pooled intra-player-correlation (Kish) values, and at least 1. Cells use the Kish value for both players. Records without player keys count as single-game players.',
         baseline: `Odds combination of Jeffreys-smoothed marginal rates p=(wins+0.5)/(games+1), with a map-side term. The red side won ${redShare} of games. Each champion gets a side-neutral log-odds strength from its own record and red-side share. A pair's expected rate mixes its red-side and blue-side games at the pair's own split, with the red-side log-odds added or subtracted. Enemy strengths subtract, ally strengths add. Fitted on this same sample.`,
         association: 'Observed win rate minus odds baseline. Empirical baseline-adjusted association, NOT calibrated or causal prediction. The raw value includes sampling noise; rank by the shrunken value.',
         shrinkage: `Hierarchical normal model, one per relation and unordered role pair; each unordered champion pair counts once. The association d has sampling variance v = e(1-e)/n × design effect. The baseline is fitted on the same games, and the cell's games make up the share h = n/n_focal + n/n_other of its two marginal rows, so the residual variance is (1-h)·v. True associations are N(0, τ²). τ has a uniform prior on 0-${Math.round(PRIOR_SD_MAX * 100)} pp, and its grid posterior comes from pairs with ≥${priorMinGames} games. Each cell's posterior averages N(B·d, B·V), with V = (1-h)·v and B = τ²/(τ²+V), over that τ posterior, so uncertainty about τ widens the intervals. "Clear" means the central 95% posterior interval excludes zero.`,
@@ -473,6 +507,7 @@ export function createChampionAccumulator(analysisInput: ChampionDataset['analys
       coverage: { ...coverage, distinctPlayerKeys: table.players },
       playerCorrelation: inference.playerCorrelation,
       side: inference.side,
+      ...(isWeighted ? { weighting: { weighted: true, designEffect: weightDesignEffect, effectiveGames: coverage.distinctGames / weightDesignEffect } } : {}),
       lanePriorSd: inference.groups
         .filter(group => group.relation === 'enemy' && group.roleA === group.roleB)
         .map(group => ({ role: group.roleA, tau: Array.from(group.posterior.tau), weight: Array.from(group.posterior.weight) })),

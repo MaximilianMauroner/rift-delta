@@ -241,13 +241,14 @@ export function RoleTierTable({
   ]
   const sorting = { sortKey, descending: sortDir === 'desc', onSort: toggleSort }
 
+  const isWeighted = index.meta.weighting?.weighted === true
   const sortLabel = sortKey === 'games'
     ? 'Sorted by games played'
     : sortKey === tierSort
       ? adjusted ? 'Ranked by win chance against the same opponents and experience mix' : 'Ranked by the low end of each likely win rate (95% range)'
         : sortKey === 'banRate' ? 'Sorted by ban rate'
       : sortKey === 'winRate'
-        ? 'Sorted by observed win rate'
+        ? isWeighted ? 'Sorted by ladder-weighted win rate' : 'Sorted by observed win rate'
         : sortKey === 'pickShare'
           ? 'Sorted by role pick share'
           : sortKey === 'blindRisk'
@@ -289,11 +290,12 @@ export function RoleTierTable({
               {adjusted
                 ? <ExplainTerm term="Adj. win">Win chance against the same opponents at the same experience levels, so a champion played mostly into easy matchups is not flattered.</ExplainTerm>
                 : <ExplainTerm term="Low end">The bottom of the 95% range below. Order and tiers use it, so a champion needs both a high win rate and enough games to rank high.</ExplainTerm>}
-              <ExplainTerm term="Win rate">Share of games won in this role.</ExplainTerm>
-              <ExplainTerm term="95% range">The dot is the win rate; the bar is where the true win rate most likely sits. A wide bar means few games, so less certainty. The thin line marks 50%. The scale is zoomed to {Math.round(RATE_AXIS.min * 100)}–{Math.round(RATE_AXIS.max * 100)}%, so an arrow at a bar's end means its range runs past the edge.</ExplainTerm>
-              <ExplainTerm term="Pick, Ban">How often it was picked in this role, and how often it was banned.</ExplainTerm>
+              <ExplainTerm term="Win rate">{isWeighted ? 'Share of games won in this role, weighted to match the ranked ladder game mix.' : 'Share of games won in this role.'}</ExplainTerm>
+              <ExplainTerm term="95% range">The dot is the win rate; the bar is where the true win rate most likely sits. A wide bar means few effective games{isWeighted ? ' (after rank weighting and repeated players)' : ''}, so less certainty. The thin line marks 50%. The scale is zoomed to {Math.round(RATE_AXIS.min * 100)}–{Math.round(RATE_AXIS.max * 100)}%, so an arrow at a bar's end means its range runs past the edge.</ExplainTerm>
+              <ExplainTerm term="Pick, Ban">{isWeighted ? 'Ladder-weighted role pick share and ban rate. Games stays the raw count of distinct sampled games.' : 'How often it was picked in this role, and how often it was banned.'}</ExplainTerm>
             </ExplainTerms>
-            <p className="mt-3">We assign tiers within {all ? 'each role' : roleLabel} for the selected region and period by {adjusted ? 'win chance against the same opponents at the same experience levels.' : 'the low end of their observed 95% win-rate range.'} Fewer than {minRoleGames} games means no tier.</p>
+            <p className="mt-3">We assign tiers within {all ? 'each role' : roleLabel} for the selected region and period by {adjusted ? 'win chance against the same opponents at the same experience levels.' : `the low end of their ${isWeighted ? 'ladder-weighted' : 'observed'} 95% win-rate range.`} Fewer than {minRoleGames} raw games means no tier.</p>
+            {index.meta.weighting && <p>{index.meta.weighting.method}{index.meta.weighting.limits ? ` ${index.meta.weighting.limits}` : ''}</p>}
             {index.meta.scope.platform === 'ALL' && <p>{index.meta.methods.winRate} Choose a region for matchup and damage data.</p>}
             <div>
               {TIER_BANDS.map(({ tier, through }, i) => (

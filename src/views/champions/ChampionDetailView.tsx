@@ -481,8 +481,8 @@ export function ChampionDetailView({
         </>}
         rail={
           <>
-            <RailStat lead value={formatPct(summary.winRate)} label={<>Win rate{summary.wilson95 && <small>95% range {formatInterval(summary.wilson95)}</small>}</>} />
-            <RailStat value={formatInt(summary.distinctGames)} label={<>Games<small>{formatInt(summary.wins)}W · {formatInt(summary.distinctGames - summary.wins)}L</small></>} />
+            <RailStat lead value={formatPct(summary.winRate)} label={<>{index.meta.weighting?.weighted ? 'Weighted win rate' : 'Win rate'}{summary.wilson95 && <small>95% range {formatInterval(summary.wilson95)}</small>}</>} />
+            <RailStat value={formatInt(summary.distinctGames)} label={<>Games<small>{formatInt(summary.wins)}W · {formatInt(summary.distinctGames - summary.wins)}L{index.meta.weighting?.weighted ? ' raw' : ''}</small></>} />
             <RailStat value={formatPct(summary.pickShare)} label="Pick share" />
             {summary.banRate !== null && <RailStat value={formatPct(summary.banRate)} label="Ban rate" />}
           </>

@@ -1,57 +1,14 @@
 import { groupBy } from '../../shared/groupBy'
-import { z } from 'zod'
+import { parseInventory, type InventorySet as RegionalSet } from '../../domains/champions/inventory'
 import { regionName } from '../../domains/champions/personal'
+import type { PublishedChampionsIndex } from '../../domains/champions/published'
 import { mergeIndexes } from './mergeIndexes'
 import { loadChampionsIndex } from './championData'
 
-const patch = z.string().regex(/^\d+\.\d+$/)
-const date = z.iso.datetime()
-const windowSet = z.object({
-  platform: z.string().regex(/^[A-Z0-9]+$/),
-  kind: z.enum(['7d', '14d', '30d', 'patch']),
-  patch: patch.nullable(),
-  asOf: date,
-  patches: z.array(patch),
-  firstStart: date.nullable(),
-  lastStart: date.nullable(),
-  eligibleGames: z.int().nonnegative(),
-  heldOutGames: z.int().nonnegative(),
-  available: z.boolean(),
-  reason: z.string().nullable(),
-  indexUrl: z.string().nullable(),
-})
-type RegionalSet = z.infer<typeof windowSet>
 export type ChampionSet = RegionalSet & { sources?: RegionalSet[] }
 
 export const windowKey = (set: ChampionSet) => set.patch ?? set.kind
 const byPatch = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true })
-
-function validCoverage(set: ChampionSet, minGames: number) {
-  if (!set.firstStart || !set.lastStart || set.eligibleGames < minGames || !set.patches.length) return false
-  const first = Date.parse(set.firstStart)
-  const last = Date.parse(set.lastStart)
-  const cutoff = Date.parse(set.asOf)
-  if (first > last || last >= cutoff) return false
-  if (set.kind === 'patch') return set.patches.length === 1 && set.patches[0] === set.patch
-  const days = parseInt(set.kind)
-  return first >= cutoff - days * 86_400_000
-}
-
-export function parseInventory(input: unknown) {
-  const { sets, asOf, minGames } = z.object({
-    asOf: date, minGames: z.int().positive(), sets: z.array(windowSet).min(1),
-  }).parse(input)
-  const seen = new Set<string>()
-  for (const set of sets) {
-    const url = '/data/champions/' + set.platform + '/' + (set.patch ?? set.kind) + '/index.json'
-    if (seen.has(url) || set.platform === 'ALL' || set.asOf !== asOf || (set.kind === 'patch') !== Boolean(set.patch)
-      || (set.available && (set.indexUrl !== url || !validCoverage(set, minGames)))) {
-      throw new Error('Champion statistics and coverage do not agree.')
-    }
-    seen.add(url)
-  }
-  return sets
-}
 
 export async function loadInventory(signal: AbortSignal) {
   const response = await fetch('/data/champions/inventory.json', { signal })
@@ -88,7 +45,7 @@ export function selectWindow(sets: ChampionSet[], region: string | null, period:
   return { choices, regions: ['ALL', ...regions], selectedRegion, selected, preferred, value }
 }
 
-export async function loadWindow(set: ChampionSet, signal: AbortSignal) {
+export async function loadWindow(set: ChampionSet, signal: AbortSignal): Promise<PublishedChampionsIndex | ReturnType<typeof mergeIndexes> | undefined> {
   if (!set.available) return
   if (!set.sources) return loadRegion(set, signal)
   const indexes = await Promise.all(set.sources.map(source => loadRegion(source, signal)))
@@ -108,4 +65,19 @@ async function loadRegion(set: RegionalSet, signal: AbortSignal) {
 
 export function periodName(value: string) {
   return /^\d+d$/.test(value) ? value.slice(0, -1) + ' days' : value
+}
+
+const DAY_MS = 86_400_000
+
+/** Returns the all-ranks start timestamp when a period starts more than 24h before active all-ranks coverage, else null. */
+export function allRanksGapStart(meta: PublishedChampionsIndex['meta'], selected?: ChampionSet): string | null {
+  const since = meta.weighting?.weighted ? meta.weighting.allRanksSince : undefined
+  if (!since) return null
+  const sinceMs = Date.parse(since)
+  if (!Number.isFinite(sinceMs)) return null
+  const requestedStartMs = selected && selected.kind !== 'patch'
+    ? Date.parse(selected.asOf) - Number.parseInt(selected.kind, 10) * DAY_MS
+    : Date.parse(selected?.firstStart ?? meta.window.start)
+  if (!Number.isFinite(requestedStartMs)) return null
+  return sinceMs - requestedStartMs >= DAY_MS ? since : null
 }

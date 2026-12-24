@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { loadChampionDetail } from '../src/browser/champions/championData.ts'
-import { loadWindow, parseInventory, selectWindow } from '../src/browser/champions/windows.ts'
+import { loadWindow, selectWindow } from '../src/browser/champions/windows.ts'
+import { parseInventory } from '../src/domains/champions/inventory.ts'
 import { championTiers, sortTierRows } from '../src/views/champions/ranking.ts'
 import type { PublishedTierRow } from '../src/domains/champions/published.ts'
 
@@ -38,6 +39,16 @@ test('regions need a published window before they contribute to All regions', ()
 test('inventory rejects an unrelated URL, a future game and insufficient coverage', () => {
   for (const patch of [{ indexUrl: '/other.json' }, { lastStart: '2026-12-15T12:00:00Z' }, { eligibleGames: 1 }]) {
     assert.throws(() => parseInventory({ ...inventory, sets: [{ ...base, ...patch }] }))
+  }
+})
+
+test('inventory accepts either nightly copy but not another region or folder in it', () => {
+  for (const root of ['a/', 'b/']) {
+    const indexUrl = `/data/champions/${root}EUW1/7d/index.json`
+    assert.equal(parseInventory({ ...inventory, sets: [{ ...base, indexUrl }] })[0].indexUrl, indexUrl)
+  }
+  for (const indexUrl of ['/data/champions/c/EUW1/7d/index.json', '/data/champions/a/KR/7d/index.json', '/data/champions/a/../EUW1/7d/index.json']) {
+    assert.throws(() => parseInventory({ ...inventory, sets: [{ ...base, indexUrl }] }))
   }
 })
 

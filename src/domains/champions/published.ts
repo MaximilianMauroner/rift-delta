@@ -281,6 +281,38 @@ export interface PublishedStabilityCheck {
   calibrationSlope: number | null
 }
 
+/** Ladder-population weighting applied to published rates, or explicit unweighted disclosure. */
+export interface PublishedWeighting {
+  weighted: boolean
+  method: string
+  estimand: string
+  /** Kish design effect of the match weights alone (1 when unweighted). */
+  designEffect: number
+  /** Effective distinct games after unequal match weights (before repeated-player clustering). */
+  effectiveGames: number
+  /** Total eligible games in the period before excluding any unsupported label subset. */
+  rawPeriodGames?: number
+  /** Games included in the weighted rates. */
+  gamesUsed?: number
+  /** Games left out of weighted rates because their label subset lacked stratum support. */
+  excludedGames?: number
+  /** Earliest ISO timestamp in this period from which all non-apex ranks are covered. */
+  allRanksSince?: string
+  /** Estimated ranked player-games per forward window in this region (used to weight ALL-regions). */
+  ladderGameVolume?: number
+  /** Observed ranked ladder accounts across strata from archived league polls. */
+  ladderPlayers?: number
+  /** Known limits of the weighting target (e.g. Riot's 10,000-entry masterleagues cap). */
+  limits?: string
+  strata?: Array<{
+    stratum: string
+    sampleGames: number
+    targetShare: number
+    sampleShare: number
+    weightPerGame: number
+  }>
+}
+
 export interface PublishedCohortMeta {
   version: typeof PUBLISHED_CHAMPIONS_VERSION
   generatedAt: string
@@ -307,6 +339,8 @@ export interface PublishedCohortMeta {
   playerCorrelation: number
   /** Map side in the pair baseline. */
   side: ChampionAnalysis['side']
+  /** Whether published rates are weighted to the ranked ladder, and how. */
+  weighting?: PublishedWeighting
   poolCoverage: PublishedPoolCoverage
   validation: PublishedValidation | null
 }
@@ -447,6 +481,8 @@ export interface PublishedSupportedCell {
   otherChampionId: number
   distinctGames: number
   wins: number
+  /** Weighted game total for this cell when rates are ladder-weighted (absent when unweighted). */
+  weightedGames?: number
   winRate: number
   /** Wilson 95% interval at the effective sample size (repeated players on both sides). */
   wilson95: [number, number]
@@ -519,7 +555,7 @@ export interface PublishedChampionDetail {
   roles: PublishedChampionRoleDetail[]
 }
 
-type Matchup = Pick<PublishedSupportedCell, 'otherRole' | 'otherChampionId' | 'distinctGames' | 'expectedProbability' | 'shrunkAssociation'>
+type Matchup = Pick<PublishedSupportedCell, 'otherRole' | 'otherChampionId' | 'distinctGames' | 'weightedGames' | 'expectedProbability' | 'shrunkAssociation'>
 
 export function blindPickEstimate(row: PublishedTierRow, enemies: readonly Matchup[]): PublishedBlindPickMatchups | undefined {
   if (!row.supported || row.blindPick.status !== 'estimated') return
@@ -532,7 +568,7 @@ export function blindPickEstimate(row: PublishedTierRow, enemies: readonly Match
 
 export function replyEstimate(cells: readonly Matchup[]) {
   const matchups = cells.map(cell => ({
-    id: cell.otherChampionId, role: cell.otherRole, games: cell.distinctGames,
+    id: cell.otherChampionId, role: cell.otherRole, games: cell.weightedGames ?? cell.distinctGames,
     rate: cell.expectedProbability + cell.shrunkAssociation,
   })).sort((a, b) => a.rate - b.rate || b.games - a.games)
   const games = matchups.reduce((sum, cell) => sum + cell.games, 0)

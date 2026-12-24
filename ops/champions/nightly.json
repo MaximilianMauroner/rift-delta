@@ -1,0 +1,48 @@
+{
+  "minGames": 1000,
+  "playerKeySecretPath": "/home/codex/work/rift-delta/data/secrets/champions-player-key",
+  "cacheDir": "/home/codex/work/rift-delta/data/derived/champions/games",
+  "outputDir": "/home/codex/work/rift-delta/data/derived/champions/live/build",
+  "inputs": [
+    {
+      "platform": "EUW1",
+      "archives": [
+        {
+          "dir": "/home/codex/work/rift-delta/data/raw/riot-archive-euw1",
+          "remote": "tower:/mnt/disk3/rift-delta/riot-archive-euw1"
+        },
+        {
+          "dir": "/home/codex/work/rift-delta/data/raw/riot-archive",
+          "remote": "tower:/mnt/disk3/rift-delta/riot-archive"
+        }
+      ]
+    },
+    {
+      "platform": "NA1",
+      "archives": [
+        {
+          "dir": "/home/codex/work/rift-delta/data/raw/riot-archive-na1",
+          "remote": "tower:/mnt/disk3/rift-delta/riot-archive-na1"
+        }
+      ]
+    },
+    {
+      "platform": "KR",
+      "archives": [
+        {
+          "dir": "/home/codex/work/rift-delta/data/raw/riot-archive-kr",
+          "remote": "tower:/mnt/disk3/rift-delta/riot-archive-kr"
+        }
+      ]
+    },
+    {
+      "platform": "SG2",
+      "archives": [
+        {
+          "dir": "/home/codex/work/rift-delta/data/raw/riot-archive-sg2",
+          "remote": "tower:/mnt/disk3/rift-delta/riot-archive-sg2"
+        }
+      ]
+    }
+  ]
+}

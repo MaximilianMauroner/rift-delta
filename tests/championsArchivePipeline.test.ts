@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -13,14 +13,17 @@ import { demoDataset } from '../tools/champions/demo.ts'
 import {
   convertArchiveToChampions,
   extractMatchFromArchiveFile,
+  normalizeArchiveMatch,
 } from '../tools/champions/convert-archive.ts'
 import {
   analyzeNormalizedStream,
   publishChampions,
 } from '../tools/champions/publish.ts'
 import { loadStaticChampionCatalog } from '../tools/champions/catalog.ts'
-import { loadSamplingFrame } from '../tools/champions/sampling-frame.ts'
+import { loadOrCreatePlayerKeySecret, loadSamplingFrame, playerKeyHasher } from '../tools/champions/sampling-frame.ts'
+import { readGames, updateGames } from '../tools/champions/games.ts'
 import { buildSet, scanGames, scopes, writeInventory } from '../tools/champions/windows.ts'
+import { parseInventory } from '../src/domains/champions/inventory.ts'
 
 const ROLES = ['TOP', 'JUNGLE', 'MIDDLE', 'BOTTOM', 'UTILITY'] as const
 const CHAMP_NAMES: Record<number, string> = {
@@ -395,62 +398,113 @@ test('corrupt archive metadata and header-less streams fail instead of falling b
   await assert.rejects(analyzeNormalizedStream(headerless), /has a match record before its header/)
 })
 
-test('UTC windows pool distinct eligible matches across patches and publish scoped v6 details', async t => {
+test('UTC windows count every distinct game before asOf and publish scoped v6 details', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'champions-windows-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  const asOf = '2026-12-12T10:12:09Z'
+  const asOf = '2026-12-20T10:12:09Z'
   const end = Date.parse(asOf)
   const day = 86_400_000
-  const input = { platform: 'NA1' as const, archives: [dir, dir] }
-  const options = { asOf, outputDir: join(dir, 'output'), minGames: 2, playerKeySecretPath: join(dir, 'key') }
+  const input = { platform: 'NA1' as const, archives: [{ dir }, { dir }] }
+  const options = { asOf, outputDir: join(dir, 'output'), cacheDir: join(dir, 'cache'), minGames: 3, playerKeySecretPath: join(dir, 'key') }
   await mkdir(join(dir, 'matches'))
-  const starts = [end - 30 * day - 1, end - 30 * day, end - 7 * day - 1, end - 7 * day,
-    end - day, Date.UTC(2026, 11, 12), end, end + 46]
+  const starts = [end - 30 * day - 1, end - 30 * day, end - 7 * day - 1, end - 7 * day, end - 2 * day, end - day, end, end + 46]
   for (const [i, startMs] of starts.entries()) {
     const raw = makeRawMatch({ matchId: `NA1_${i}`, startMs, patch: i < 4 ? '16.23' : '16.24', winnerTeamId: i === 4 ? 200 : 100 })
     Object.assign(raw.info, { gameCreation: startMs })
     await writeFile(join(dir, 'matches', `${i}.json`), JSON.stringify(raw))
   }
-  const games = await scanGames(input, end)
-  const sets = scopes(games, end)
+  const { path, added } = await updateGames({ ...options, ...input })
+  assert.equal(added, starts.length)
+  const sets = scopes(await scanGames('NA1', path, end), end)
   assert.deepEqual(sets.map(s => [s.patch ?? s.kind, s.games.length]),
-    [['7d', 3], ['14d', 4], ['30d', 5], ['16.23', 4], ['16.24', 4]])
-  const week = await buildSet(options, input, sets[0]!)
-  assert.equal(week.heldOutReasons.december12, 1)
-  assert.equal(week.eligibleGames, 2)
+    [['7d', 3], ['14d', 4], ['30d', 5], ['16.23', 4], ['16.24', 2]])
+  const week = await buildSet(options, input, path, sets[0]!)
+  assert.equal(week.eligibleGames, 3)
+  assert.equal(week.heldOutGames, 0)
   assert.deepEqual(week.patches, ['16.23', '16.24'])
   assert.equal(week.firstStart, new Date(end - 7 * day).toISOString())
   assert.equal(week.indexUrl, '/data/champions/NA1/7d/index.json')
   const root = join(options.outputDir, 'NA1/7d')
   const index = parsePublishedChampionsIndex(JSON.parse(await readFile(join(root, 'index.json'), 'utf8')))
-  assert.equal(index.meta.coverage.distinctGames, 2)
-  const top = index.tierRows.find(row => row.championId === 266)
-  assert.equal(top?.wins, 1)
-  assert.equal(top?.winRate, 0.5)
+  assert.equal(index.meta.coverage.distinctGames, 3)
+  assert.equal(index.tierRows.find(row => row.championId === 266)?.wins, 2)
   assert.equal(index.meta.window.end, new Date(end).toISOString())
   assert.ok(index.meta.validation)
   assert.equal(index.detailBaseUrl, '/data/champions/NA1/7d/champions')
   const detail = parsePublishedChampionDetail(JSON.parse(await readFile(join(root, 'champions/266.json'), 'utf8')), 266)
   assert.deepEqual(detail.scope, index.meta.scope)
-  const thin = await buildSet(options, input, sets[4]!)
-  assert.equal(thin.heldOutReasons.afterCutoff, 1)
-  assert.equal(thin.heldOutGames, 3)
+  const thin = await buildSet(options, input, path, sets[4]!)
   assert.equal(thin.available, false)
   assert.ok(thin.reason)
   assert.equal(thin.indexUrl, null)
   await writeInventory(options, [week, thin])
+  assert.equal(parseInventory(JSON.parse(await readFile(join(options.outputDir, 'inventory.json'), 'utf8'))).length, 2)
   assert.match(await readFile(join(options.outputDir, 'SHA256SUMS'), 'utf8'), /[a-f0-9]{64} {2}NA1\/7d\/index.json/)
 })
 
-test('EUW 16.24 stays held even before the cutoff and a missing creation time fails closed', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'champions-holdout-'))
+test('stored games match the archive, hide account IDs and survive an interrupted run', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'champions-stored-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, 'matches'))
-  for (const patch of ['16.23', '16.24']) {
-    const raw = makeRawMatch({ matchId: `EUW1_${patch}`, patch })
-    if (patch === '16.24') Object.assign(raw.info, { gameCreation: raw.info.gameStartTimestamp })
-    await writeFile(join(dir, 'matches', `${patch}.json`), JSON.stringify(raw))
+  const options = { platform: 'EUW1' as const, archives: [{ dir }], cacheDir: join(dir, 'cache'), playerKeySecretPath: join(dir, 'key') }
+  const add = (n: number) => writeFile(join(dir, 'matches', `EUW1_${n}.json`),
+    JSON.stringify(makeRawMatch({ matchId: `EUW1_${n}`, patch: '16.24', bans: [[1, -1], [2]] })))
+  const scan = async (path: string) => (await scanGames('EUW1', path, Date.parse('2026-12-20T00:00:00Z'))).map(game => game.id).sort()
+  await add(1)
+  await add(2)
+  const { path } = await updateGames(options)
+  assert.deepEqual(await scan(path), ['EUW1_1', 'EUW1_2'], 'EUW 16.24 counts')
+  assert.doesNotMatch(await readFile(path, 'utf8'), /secret-puuid|Private/)
+
+  const playerKey = playerKeyHasher(await loadOrCreatePlayerKeySecret(options.playerKeySecretPath))
+  const normalize = (raw: unknown, key: (id: string) => string) => {
+    const result = normalizeArchiveMatch(raw, {
+      scope: { platform: 'EUW1', patch: '16.24', queueId: 420, population: 'solo-queue' }, minDurationSeconds: 300, seenMatchIds: new Set(), playerKey: key,
+    })
+    return result.status === 'kept' ? [result.match, result.champions, result.endedInSurrender] : result
   }
-  const games = await scanGames({ platform: 'EUW1', archives: [dir] }, Date.parse('2026-12-12T10:12:09Z'))
-  assert.deepEqual(games.map(game => game.held), ['invalidCreation', 'euw1624'])
+  for await (const { id, match } of readGames(path)) {
+    const raw = JSON.parse(await readFile(join(dir, 'matches', `${id}.json`), 'utf8'))
+    assert.deepEqual(normalize(match, key => key), normalize(raw, playerKey))
+  }
+
+  await appendFile(path, '{"id":"EUW1_3","design":"unspec')
+  await add(3)
+  await writeFile(join(dir, 'matches', 'EUW1_4.json.gz'), 'not gzip')
+  const next = await updateGames(options)
+  assert.deepEqual([next.added, next.unreadable, next.total], [1, 1, 3])
+  assert.deepEqual(await scan(path), ['EUW1_1', 'EUW1_2', 'EUW1_3'])
+  assert.equal((await updateGames(options)).added, 0)
+
+  await rm(options.playerKeySecretPath)
+  await assert.rejects(updateGames(options), /another version or player key secret/)
+})
+
+test('a period that mixes archives says so instead of claiming one sampling design', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'champions-mixed-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const archives = [{ dir: join(root, 'all-ranks') }, { dir: join(root, 'apex') }]
+  const states = [{ schemaVersion: 'riot-stratified-collector-v1', allocation: 'equal_tier_v1' }, { seedPuuids: [] }]
+  const asOf = '2026-12-20T00:00:00Z'
+  for (const [i, { dir }] of archives.entries()) {
+    await mkdir(join(dir, 'matches'), { recursive: true })
+    await writeFile(join(dir, 'state.json'), JSON.stringify(states[i]))
+    const patch = ['16.24', '16.23'][i]!
+    await writeFile(join(dir, 'matches', `EUW1_${i}.json`), JSON.stringify(makeRawMatch({ matchId: `EUW1_${i}`, patch, startMs: Date.parse('2026-12-15T00:00:00Z') + i })))
+  }
+  const input = { platform: 'EUW1' as const, archives }
+  const options = { asOf, outputDir: join(root, 'output'), cacheDir: join(root, 'cache'), minGames: 1, playerKeySecretPath: join(root, 'key') }
+  const { path } = await updateGames({ ...options, ...input })
+  const sets = scopes(await scanGames('EUW1', path, Date.parse(asOf)), Date.parse(asOf))
+  const labels: Record<string, string | undefined> = {}
+  for (const set of [sets[2]!, ...sets.slice(3)]) {
+    const row = await buildSet(options, input, path, set)
+    const name = row.patch ?? row.kind
+    labels[name] = parsePublishedChampionsIndex(JSON.parse(await readFile(join(options.outputDir, 'EUW1', name, 'index.json'), 'utf8'))).meta.source.samplingFrame?.label
+  }
+  assert.deepEqual(labels, {
+    '30d': 'Mixed sample of EUW1 ranked players',
+    '16.23': 'Ladder-seeded from EUW1 Master+ players',
+    '16.24': 'Rank-stratified sample of EUW1 ranked players (equal_tier_v1)',
+  })
 })
