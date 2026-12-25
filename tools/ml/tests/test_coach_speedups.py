@@ -719,7 +719,7 @@ def test_row_warmer_reads_only_mapped_rows_and_stops_cleanly(tmp_path, monkeypat
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
 def test_scoring_from_gpu_rows_is_bit_identical():
-    """The half-precision GPU rows must give the logits of the float32 rows, roles included."""
+    """Scoring from the shared GPU rows must give the logits of the float32 store, roles included."""
     from rift_ml.world_model.model import World
 
     games, data = _world_corpus(300)

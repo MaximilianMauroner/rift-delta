@@ -823,28 +823,28 @@ class _PackedGames:
         return [order[k : k + batch] for k in range(0, len(order), batch)]
 
     def _gather_scoring(self, gids, target, pad_multiple, max_t):
-        """Model inputs for scoring, plus float32 time columns when the rest is half precision.
+        """Model inputs for scoring, from GPU rows when the store has them there.
 
-        Rows already on the GPU are the same float32 values rounded by the same cast autocast applies
-        before each projection. Only the time encoding reads its columns in full precision. Roles
-        belong to the current fit, so they always come from this store and never from the mirror.
+        Those rows went through the cast autocast applies before each projection, so widening them
+        again loses nothing. Handing them over in half precision would: the projections then skip
+        that cast and its copy, and round differently. The time encoding reads its two columns in
+        full precision, so they are kept apart. Roles belong to the current fit and always come from
+        this store, never from the shared rows.
         """
         mirror = self._gpu_mirror if target.type == "cuda" else None
         if mirror is None or self.cont_dtype != torch.float32:
-            inputs, _, _, _, _ = self.gather_packed(
-                gids, str(target), pad_multiple=pad_multiple, max_t=max_t
-            )
-            return inputs, None
+            return self.gather_packed(gids, str(target), pad_multiple=pad_multiple, max_t=max_t)[0]
         pad_t = (max_t + pad_multiple - 1) // pad_multiple * pad_multiple
         lens, offs = self.lengths_np[gids], self.offsets_np[gids]
         rows = np.minimum(offs[:, None] + np.arange(pad_t), (offs + lens - 1)[:, None])
         row_t = torch.from_numpy(rows).to(target)
-        inputs = (
+        player = mirror["player_dyn"][row_t].float()
+        player[..., :2] = mirror["times"][row_t].unsqueeze(2)
+        return (
             torch.from_numpy(self.champ_np[gids]).to(target),
-            torch.from_numpy(self.static_cont_np[gids]).to(target).to(mirror["cont_dtype"]),
-            mirror["items"][row_t], mirror["player_dyn"][row_t], mirror["side_dyn"][row_t],
+            torch.from_numpy(self.static_cont_np[gids]).to(target),
+            mirror["items"][row_t], player, mirror["side_dyn"][row_t].float(),
         )
-        return inputs, mirror["times"][row_t]
 
     @torch.no_grad()
     def neural_neutral_packed(self, indices, model, *, device=None, batch=None):
@@ -864,7 +864,7 @@ class _PackedGames:
         try:
             for chunk in self._score_batches(idx, batch):
                 n = len(chunk)
-                (c, sc, it, pd, sd), times = self._gather_scoring(
+                c, sc, it, pd, sd = self._gather_scoring(
                     idx[chunk], target, 8 if use_cuda else 1, int(lens[chunk[-1]])
                 )
                 # Blue and side-flipped views share one forward pass.
@@ -875,9 +875,8 @@ class _PackedGames:
                     torch.cat((pd, torch.roll(pd, 5, dims=-2)), dim=0),
                     torch.cat((sd, torch.flip(sd, dims=(-2,))), dim=0),
                 )
-                kw = {} if times is None else {"times": torch.cat((times, times), dim=0)}
                 with torch.autocast("cuda", dtype=amp_dtype, enabled=use_cuda):
-                    z = model.forward_packed(*both, **kw).float()[..., 0].cpu().numpy()
+                    z = model.forward_packed(*both).float()[..., 0].cpu().numpy()
                 z = (z[:n] - z[n:]) * 0.5
                 valid = np.arange(z.shape[1]) < lens[chunk][:, None]
                 rows = (ends[chunk] - lens[chunk])[:, None] + np.arange(z.shape[1])
