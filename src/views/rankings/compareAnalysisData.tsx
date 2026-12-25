@@ -18,7 +18,8 @@ import { LeagueDot } from '../../components/ui/league'
 import { MovementChip } from './WhatChanged'
 import { leagueColor } from '../../shared/teamColor'
 
-export const REPEAT_COLORS = ['var(--text)', 'var(--muted)', 'var(--forecast)']
+/** Four, so five teams from one league each get a colour of their own. */
+export const REPEAT_COLORS = ['var(--text)', 'var(--muted)', 'var(--second)', 'var(--series-2)']
 
 /**
  * Each compared entity takes its league colour. A second pick from a league

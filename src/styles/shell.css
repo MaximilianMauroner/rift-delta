@@ -464,7 +464,8 @@ div:has(> .site-rail) {
   padding: 12px;
   color: var(--muted);
   gap: 16px;
-  z-index: 51;
+  /* Above the compare tray (40), below sheets and their scrim (50). */
+  z-index: 45;
 }
 .rail-profiles, .rail-profiles a, .rail-pages a, .rail-toggle {
   display: flex;

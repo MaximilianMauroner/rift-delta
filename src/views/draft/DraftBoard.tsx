@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Ban, Check, GripVertical, Plus } from 'lucide-react'
 import { Badge } from '../../components/ui/badge'
@@ -164,6 +164,7 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch, s
   const [roleEdit, setRoleEdit] = useState<{ role?: Role }>()
   const role = roleEdit ? roleEdit.role : shownRole
   const [riotId, setRiotId] = useState(pick?.riotId ?? '')
+  const riotIdError = useId()
   const teammate = edit.kind === 'pick' && edit.side === board.side && !mine
   const parsed = teammate && riotId.trim() ? parseRiotId(riotId) : null
   const invalid = parsed && !parsed.ok ? parsed.error : null
@@ -184,7 +185,8 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch, s
       const champ = champions.find(c => c.id === id)
       setRow({ championId: id, flex: champ ? flexFor(champ) : [] })
     }
-    setRow({ hover: !!id && hover, riotId: teammate ? riotId.trim() || undefined : undefined })
+    // An unfinished Riot ID never blocks a pick: the slot keeps the last valid one.
+    setRow({ hover: !!id && hover, riotId: !teammate ? undefined : invalid ? pick?.riotId : riotId.trim() || undefined })
     if (edit.kind === 'pick' && roleEdit && role !== shownRole) add(chooseRole(next, edit.side, edit.index, role))
     update(patches)
     close()
@@ -203,10 +205,13 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch, s
     </SheetHeader>
     {edit.kind === 'pool' && <p className="text-muted">{account ?? 'This browser'} · {board.pool.length} selected. Changes save locally.</p>}
     {edit.kind === 'pick' && <>
-      {teammate && <label className="coach-label">Teammate Riot ID (optional)
-        <Input placeholder="Name#tag" value={riotId} onChange={e => setRiotId(e.target.value)} />
-        {invalid && <span role="alert">{invalid}</span>}
-      </label>}
+      {teammate && <div className="grid gap-1">
+        <label className="coach-label">Teammate Riot ID (optional)
+          <Input placeholder="Name#tag" value={riotId} onChange={e => setRiotId(e.target.value)}
+            aria-invalid={invalid ? true : undefined} aria-describedby={invalid ? riotIdError : undefined} />
+        </label>
+        {invalid && <p id={riotIdError} role="alert" className="text-xs text-down">{invalid} You can still pick a champion; this ID is not saved until it is complete.</p>}
+      </div>}
       <label className="coach-label">{mine ? 'Your role' : 'Role'}
         <Select value={role ?? ''} onChange={e => setRoleEdit({ role: e.target.value as Role || undefined })}>
           {!mine && <option value="">{shownRole || !likely ? 'Likely role' : `Likely: ${roleNames[likely]}`}</option>}{roles()}
@@ -216,12 +221,12 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch, s
         Hover instead of lock</label>
       <Button disabled={!!invalid} onClick={() => apply(current ?? null)}>Save slot</Button>
     </>}
-    {current && <Button variant="outline" disabled={!!invalid} onClick={() => apply(null)}>Clear {championName(current)}</Button>}
+    {current && <Button variant="outline" onClick={() => apply(null)}>Clear {championName(current)}</Button>}
     <Input aria-label="Search champions" placeholder="Search champions" value={search} onChange={e => setSearch(e.target.value)} />
     <div className="min-h-0 overflow-auto p-1">
       {!options.length && <p>No available champions match.</p>}
       {options.map(c => <Button key={c.id} variant="tab" className="w-full justify-between" size="tab"
-        aria-pressed={edit.kind === 'pool' ? inPool(c.id) : current === c.id} disabled={!!invalid}
+        aria-pressed={edit.kind === 'pool' ? inPool(c.id) : current === c.id}
         onClick={() => edit.kind === 'pool' ? togglePool(c.id) : apply(c.id)}>
         <span className="draft-entity-row">
           <ChampionIcon championId={c.id} patch={patch} size="sm" />
