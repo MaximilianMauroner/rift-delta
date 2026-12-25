@@ -153,6 +153,11 @@ def run_plan(args):
             (root / "lake" / path.name).symlink_to(path.resolve())
         if args.native:
             shutil.copytree(args.native, root / "bin")
+        # Show the training code's own epoch and tree timings. Changes nothing but the log.
+        (root / "sitecustomize.py").write_text(
+            "import logging\nlogging.basicConfig(level=logging.INFO, "
+            "format='%(asctime)s %(name)s %(message)s')\n"
+        )
     env = {k: v for k, v in os.environ.items() if not k.startswith(AMBIENT)}
     env.update(kv.split("=", 1) for kv in args.env)
     env["PYTHONPATH"] = str(root)
