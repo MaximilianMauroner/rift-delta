@@ -5,6 +5,7 @@ import { Select } from '../../components/ui/select'
 import { isRegionPowerTeam, type RegionStrength } from '../../domains/rankings/read'
 import type { PublicMatchHistoryEntry, PublicTeamStanding } from '../../domains/rankings/types'
 import { formatDate } from '../../shared/display'
+import { plainError } from '../../shared/errors'
 import { isUnresolvedSeries } from '../matches/seriesOutcome'
 
 type Props = {
@@ -28,7 +29,7 @@ export function International({ regions, standings, state, request }: Props) {
   }, [catalog, regions, standings])
   const pages = useMemo(() => [...new Set(refs.map(ref => ref.series.page))], [refs])
   useEffect(() => { if (pages.length) request(pages) }, [pages, request])
-  if (state.status === 'missing' || state.status === 'error') return <p role="status">{state.message}</p>
+  if (state.status === 'missing' || state.status === 'error') return <p role="status">{plainError(state.message)}</p>
   const loaded = state.status === 'ready' ? pages.map(page => state.data.pages[page]) : []
   const failure = loaded.find(page => page?.status === 'error' || page?.status === 'missing')
   if (failure) return <p role="alert">International results unavailable.</p>

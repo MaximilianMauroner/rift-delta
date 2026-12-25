@@ -262,7 +262,7 @@ test(
       await page.keyboard.press('Enter')
       assert.ok(await highlights.locator('li:visible').count() > 0)
       await page.setViewportSize({ width: 390, height: 844 })
-      assert.equal(await overview.locator('time').first().innerText(), '2025-10-15')
+      assert.equal(await overview.locator('time').first().innerText(), 'Oct 15, 2025')
       await highlights.locator('time').first().waitFor()
       assert.ok(await overview.locator('time:visible').evaluateAll((dates) => dates.every((date) => {
         const range = document.createRange()
@@ -318,14 +318,12 @@ test(
       await teamPicker(page).selectOption(team(report, 'Alpha').id)
       await page.getByText('Best kill participation', { exact: false }).waitFor()
       await page.getByRole('button', {
-        name: 'View a-0, Top, Best kill participation',
-        exact: true,
+        name: /^View a-0, Top, Best kill participation \d+\.\d%$/,
       }).click()
       await page.getByRole('region', { name: 'Evidence for a-0, Top' }).waitFor()
       await page
         .getByRole('button', {
-          name: 'View Focal, Mid, Best gold lead at 15',
-          exact: true,
+          name: /^View Focal, Mid, Best gold lead at 15 \+[\d,]+$/,
         })
         .click()
       await evidence(page).waitFor()
@@ -340,8 +338,7 @@ test(
       )
       await teamPicker(page).selectOption(beta.id)
       const row = page.getByRole('button', {
-        name: 'View b-2, Mid',
-        exact: true,
+        name: /^View b-2, Mid\. Average gold lead at 15 /,
       })
       await row.focus()
       await page.keyboard.press('Enter')
@@ -378,7 +375,7 @@ test(
       await evidence(page, 'b-2').waitFor()
       await teamPicker(page).selectOption(team(report, 'Alpha').id)
       await page
-        .getByRole('button', { name: 'View Focal, Mid', exact: true })
+        .getByRole('button', { name: /^View Focal, Mid\. Average gold lead at 15 .+ over \d+ games?$/ })
         .click()
       await evidence(page).waitFor()
       const goldAverage = evidence(page)
@@ -406,7 +403,7 @@ test(
       const lineupRange = `${formatGold(Math.min(...goldValues))} to ${formatGold(Math.max(...goldValues))} · ${goldValues.length} ${goldValues.length === 1 ? 'game' : 'games'}`
       for (const width of [320, 360, 390, 1280]) {
         await page.setViewportSize({ width, height: 844 })
-        assert.ok(await page.getByRole('button', { name: 'View Focal, Mid', exact: true }).getByText(lineupRange, { exact: true }).isVisible(), `Lineup range and game count are visible at ${width}px`)
+        assert.ok(await page.getByRole('button', { name: /^View Focal, Mid\. Average gold lead at 15 .+ over \d+ games?$/ }).getByText(lineupRange, { exact: true }).isVisible(), `Lineup range and game count are visible at ${width}px`)
         await page
           .getByText('Method and source provenance', { exact: true })
           .click()
@@ -526,7 +523,7 @@ test(
       }
       await teamPicker(page).selectOption(beta.id)
       await page
-        .getByRole('button', { name: 'View b-2, Mid', exact: true })
+        .getByRole('button', { name: /^View b-2, Mid\. / })
         .click()
       await evidence(page, 'b-2').waitFor()
       await page.goto(
@@ -608,7 +605,7 @@ test(
           .getByRole('button', { name: 'Refresh reports', exact: true })
           .click()
         await page
-          .getByRole('button', { name: 'View Updated Focal, Mid', exact: true })
+          .getByRole('button', { name: /^View Updated Focal, Mid\. / })
           .waitFor()
         assert.equal(
           await page

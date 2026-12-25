@@ -9,6 +9,10 @@
 
 .sc-crumb { display: flex; align-items: center; gap: 8px; padding: var(--page-top) var(--page-x) 12px; color: var(--muted); font-size: var(--type-xs); font-weight: 600; }
 .sc-crumb a { display: inline-flex; align-items: center; gap: 6px; min-height: 1.5rem; color: var(--muted); text-decoration: none; }
+@media (max-width: 39.9375em), (pointer: coarse) {
+  .sc-crumb { padding-bottom: 2px; }
+  .sc-crumb a { min-height: var(--touch-target); padding-right: 8px; }
+}
 .sc-crumb a:hover { color: var(--text); }
 .sc-crumb [aria-current] { color: var(--text); }
 
@@ -94,7 +98,7 @@
 .sc-stack i { display: flex; align-items: center; justify-content: center; min-width: 0; overflow: hidden; color: var(--ground); font-style: normal; font-size: var(--type-xs); }
 .sc-stack i:first-child { }
 .sc-stack i:last-child { }
-.sc-lrow[data-base] .sc-stack { height: 1.25rem; opacity: 0.65; }
+.sc-lrow[data-base] .sc-stack { height: 1.25rem; }
 .sc-lrow[data-base] .sc-stack b { font-weight: 600; }
 i[data-part="behind"] { background: var(--down); }
 i[data-part="even"] { background: var(--line); }
@@ -118,7 +122,7 @@ i[data-part="ahead"] { background: var(--up); }
 .sc-rl { color: var(--text); font-weight: 600; line-height: 1.25; }
 .sc-rv { text-align: right; color: var(--text); font-family: var(--sans); font-weight: 700; }
 .sc-track { position: relative; height: 1.375rem; }
-.sc-band { position: absolute; bottom: 1px; height: 3px; background: var(--line); }
+.sc-band { position: absolute; bottom: 1px; height: 3px; background: var(--field-line); }
 .sc-rr { text-align: right; white-space: nowrap; }
 .sc-of { color: var(--muted); font-size: var(--type-xs); }
 .sc-rk { color: var(--muted); font: 700 var(--type-sm) var(--sans); }
@@ -126,7 +130,7 @@ i[data-part="ahead"] { background: var(--up); }
 .sc-pfoot span { display: inline-flex; align-items: center; gap: 6px; }
 .sc-pfoot span:nth-of-type(3) { margin-left: auto; }
 .sc-pfoot p { flex-basis: 100%; }
-.sc-key-band { width: 1rem; height: 8px; background: var(--line); }
+.sc-key-band { width: 1rem; height: 8px; background: var(--field-line); }
 .sc-key-med { width: 2px; height: 0.75rem; background: var(--muted); }
 
 /* last games */

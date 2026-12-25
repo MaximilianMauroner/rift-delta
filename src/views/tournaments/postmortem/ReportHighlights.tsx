@@ -5,6 +5,7 @@ import {
   type HighlightSubject,
   type HighlightUnit,
 } from '../../../domains/rankings/report-highlights'
+import { formatDate } from '../../../shared/display'
 import type { TournamentReport } from '../../../domains/rankings/tournament-reports'
 
 const FORMATS: Record<HighlightUnit, (value: number) => string> = {
@@ -68,7 +69,7 @@ export function ReportHighlights({ report }: { report: TournamentReport }) {
               </span>
               <span className="text-sm break-words">{label}</span>
               {date || phase ? <span className="flex flex-wrap gap-x-2 text-xs text-muted">
-                {date ? <time className="whitespace-nowrap">{date}</time> : null}
+                {date ? <time dateTime={date} className="whitespace-nowrap">{formatDate(date)}</time> : null}
                 {phase ? <span>{phase}</span> : null}
               </span> : null}
             </li>

@@ -1,6 +1,7 @@
 import { SectionSummary, TextSummary, TextToggle } from '../../components/ui/text-toggle'
 import { shortDate } from '../../components/periodFormat'
 import { regionLabel } from '../../domains/champions/personal'
+import { formatDate } from '../../shared/display'
 import { ChampionAvatar } from '../champions/ChampionAvatar'
 import { AlertTriangle, Info } from 'lucide-react'
 import { useState } from 'react'
@@ -447,12 +448,7 @@ function exclusionText(excluded: PersonalHistory['excluded']): string {
   return parts.filter(([n]) => n > 0).map(([n, text]) => `${n} ${text}`).join(', ')
 }
 
-const DATE = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-const DATE_TIME = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-
-function formatDate(iso: string): string {
-  return DATE.format(Date.parse(iso))
-}
+const DATE_TIME = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 function formatDateTime(iso: string): string {
   return DATE_TIME.format(Date.parse(iso))

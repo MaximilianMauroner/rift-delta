@@ -6,7 +6,8 @@ import { Badge } from '../../components/ui/badge'
 import { Panel } from '../../components/ui/panel'
 import { SCOUTING_RULES, STALE_DAYS, staleDays, type Measure, type PlayerReport, type RoleBaseline } from '../../domains/scouting/report'
 import type { Role } from '../../domains/rankings/types'
-import { fullDate, gameCount, percent, poolSegments, readingSentence, signed, winLoss } from './presentation'
+import { gameCount, percent, poolSegments, readingSentence, signed, winLoss } from './presentation'
+import { formatDate } from '../../shared/display'
 
 export function PoolStrip({ player }: { player: PlayerReport }) {
   const segments = poolSegments(player)
@@ -44,7 +45,7 @@ export function ScoutingHero({ player, roles, through, since, measures }: { play
       </div>
       <details className="sc-reading"><TextSummary>Recent form</TextSummary>{readingSentence(player, roles)}</details>
     </div>
-    {stale > STALE_DAYS ? <p className="sc-alert" role="status"><b>Last game {fullDate(player.last)}.</b> {stale} days before the newest record, so recent numbers may be old.</p> : null}
+    {stale > STALE_DAYS ? <p className="sc-alert" role="status"><b>Last game {formatDate(player.last)}.</b> {stale} days before the newest record, so recent numbers may be old.</p> : null}
     <dl className="sc-ribbon">
       {/* The report counts every season in the scouting data, so its game count can exceed the one-season count on the list. */}
       <div><dt>Win rate</dt><dd className="sc-fig">{percent(player.wins / player.games)}</dd><small>{gameCount(player.games)}{since ? ` since ${since.slice(0, 4)}` : ''}</small></div>

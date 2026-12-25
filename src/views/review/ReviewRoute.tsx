@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Info } from 'lucide-react'
 import { Alert, AlertDescription } from '../../components/ui/alert'
 import { currentPath } from '../../browser/navigation'
@@ -82,15 +82,28 @@ export function ReviewRoute() {
   // The last answer stays up only while the same match updates.
   const response = latest?.stale && latest.result?.data.matchId !== query.lookup ? undefined : latest
   const result = response?.result
+  const form = useRef<HTMLFormElement>(null)
+  const errorId = useId()
+  // A failed simulation is not a problem with the ID, so only a failed lookup marks the field.
+  const lookupFailed = !!response?.error && !query.change && lookup.trim() === query.lookup
+  /** The error leaves with its buttons, so focus moves to the form that stays. */
+  const again = (next: MatchReviewRequest) => { form.current?.focus({ preventScroll: true }); setQuery(next) }
   return <CoachPage title="Match review">
-    <form className="flex flex-wrap items-end gap-3" onSubmit={event => {
+    <form ref={form} tabIndex={-1} aria-label="Choose a match" className="flex flex-wrap items-end gap-3" onSubmit={event => {
       event.preventDefault()
       if (lookup.trim()) setQuery({ lookup: lookup.trim() })
     }}>
       <label className="grow">Match ID
-        <Input value={lookup} maxLength={120} placeholder="EUW1_…" onChange={e => setLookup(e.target.value)} />
+        <Input value={lookup} maxLength={120} placeholder="EUW1_…" autoComplete="off" spellCheck={false}
+          aria-invalid={lookupFailed && response?.missingAt ? true : undefined} aria-describedby={lookupFailed ? errorId : undefined} onChange={e => setLookup(e.target.value)} />
       </label>
       <Button type="submit" size="tab" disabled={!lookup.trim()}>Review match</Button>
+      {/* Under the ID field: before the sample menu where the form wraps, below the row where it does not. */}
+      {response?.error && <div className="-mt-2 flex basis-full flex-wrap items-center gap-2 sm:order-last">
+        <p id={errorId} role="alert" className="field-error basis-full">{response.error}</p>
+        <Button type="button" variant="outline" onClick={() => again({ ...query })}>Retry</Button>
+        {query.change && <Button type="button" variant="outline" onClick={() => again({ lookup: query.lookup })}>Return to match</Button>}
+      </div>}
       <label>Sample match
         <Select value={samples.find(s => s.id === query.lookup)?.id ?? ''} onChange={e => {
           setLookup('')
@@ -101,11 +114,7 @@ export function ReviewRoute() {
         </Select>
       </label>
     </form>
-    {!response && <p role="status">{query.change ? 'Running simulation…' : 'Loading match…'}</p>}
-    {response?.error && <div role="alert" className="flex flex-wrap items-center gap-2">
-      {response.error}<Button variant="outline" onClick={() => setQuery({ ...query })}>Retry</Button>
-      {query.change && <Button variant="outline" onClick={() => setQuery({ lookup: query.lookup })}>Return to match</Button>}
-    </div>}
+    {!response && <p role="status" aria-busy="true">{query.change ? 'Running simulation…' : 'Loading match…'}</p>}
     {result && <>
       <div className="flex flex-wrap items-center gap-2">
         <Badge variant={result.source === 'Local preview' ? 'preview' : 'neutral'}>{result.source}</Badge>

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Plus, X } from 'lucide-react'
 import { DataState } from '../../components/ui/data-state'
 import { Button } from '../../components/ui/button'
@@ -84,10 +84,16 @@ export function CompareDrawer<E>({
   )
 }
 
-export function RegionCompareDrawer({ regions, onChange, ...props }: CompareDrawerProps<RegionStrength> & {
+type RegionCompareDrawerProps = CompareDrawerProps<RegionStrength> & {
   regions: RegionStrength[]
   onChange: (selection: RegionStrength[]) => void
-}) {
+}
+
+export function RegionCompareDrawer(latest: RegionCompareDrawerProps) {
+  // Closing clears the comparison at once, so the sheet slides out with what it last showed.
+  const [shown, setShown] = useState(latest)
+  if (latest.open && shown !== latest) setShown(latest)
+  const { regions, onChange, ...props } = latest.open ? latest : { ...shown, open: false }
   const { entities } = props
   function choose(index: number, name: string) {
     const region = regions.find((entry) => entry.region === name)

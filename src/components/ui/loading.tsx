@@ -153,7 +153,7 @@ export function ScalingContentSkeleton() {
 function ScopeSummary() {
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <Skeleton className="h-9 w-[min(17rem,80%)] rounded-full" />
+      <Skeleton className="h-control w-[min(17rem,80%)] rounded-full" />
       <Line size="xs" className="w-52" />
     </div>
   )
@@ -170,11 +170,11 @@ export function TierListSkeleton({ filters = true }: { filters?: boolean }) {
     <div className="grid min-w-0 gap-3 px-[var(--page-x)] pt-1" aria-hidden="true">
       {filters && <>
         <div className="grid grid-cols-3 gap-1 rounded-lg bg-surface p-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
-          <div className="col-span-3 grid grid-cols-6 gap-1 sm:flex">{Array.from({ length: 6 }, (_, index) => <Skeleton className="h-11 sm:h-9 sm:w-16" key={index} />)}</div>
-          {[0, 1, 2].map(index => <Skeleton className="h-11 sm:h-9 sm:w-24" key={index} />)}
-          <Skeleton className="col-span-3 h-11 sm:h-9 sm:min-w-40 sm:flex-1" />
+          <div className="col-span-3 grid grid-cols-6 gap-1 sm:flex">{Array.from({ length: 6 }, (_, index) => <Skeleton className="h-control sm:w-16" key={index} />)}</div>
+          {[0, 1, 2].map(index => <Skeleton className="h-control sm:w-24" key={index} />)}
+          <Skeleton className="col-span-3 h-control sm:min-w-40 sm:flex-1" />
         </div>
-        <Skeleton className="h-11 w-full sm:h-9 sm:w-[min(52rem,100%)]" />
+        <Skeleton className="h-control w-full sm:w-[min(52rem,100%)]" />
       </>}
       <div className="flex items-center justify-between gap-4"><Line size="sm" className="w-40" /><span className="max-sm:hidden"><Line size="xs" className="w-72" /></span></div>
       <Skeleton className="h-9 w-full" />
@@ -299,16 +299,16 @@ function PageSkeleton({ layout }: { layout: PageLayout }) {
     // region (rank, name and top teams, Power, team spread) and a chart.
     return (
       <div className="flex min-w-0 flex-col gap-4 px-[var(--page-x)] pt-2" aria-hidden="true">
-        <Skeleton className="h-9 w-full sm:w-80" />
-        <div className="grid gap-2"><Line size="lg" className="w-72 max-w-full" /><Line size="xs" className="w-96 max-w-full" /></div>
+        <Control className="w-full sm:w-80" />
+        <div className="grid grid-cols-1 gap-2"><Line size="lg" className="w-72 max-w-full" /><Line size="xs" className="w-96 max-w-full" /></div>
         <PanelSkeleton titleWidth="w-48">
           <div className="grid">
             {Array.from({ length: 6 }, (_, index) => (
               <div className="flex h-14 items-center gap-3 border-b border-line px-2" key={index}>
                 <Skeleton className="h-3 w-4 shrink-0" />
-                <div className="grid w-40 shrink-0 gap-1.5"><Skeleton className="h-3.5 w-14" /><Skeleton className="h-2.5 w-full" /></div>
+                <div className="grid w-40 min-w-0 gap-1.5"><Skeleton className="h-3.5 w-14" /><Skeleton className="h-2.5 w-full" /></div>
                 <Skeleton className="ml-auto h-4 w-12 shrink-0" />
-                <Skeleton className="h-2 w-[36%] shrink-0" />
+                <Skeleton className="h-2 w-[36%] min-w-0" />
                 <Skeleton className="h-3 w-16 shrink-0 max-md:hidden" />
               </div>
             ))}

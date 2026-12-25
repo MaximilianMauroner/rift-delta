@@ -388,7 +388,8 @@
   }
   .app-tabbar .app-view-link {
     display: flex;
-    flex: 1 1 0;
+    /* Sized by its label: five equal tabs are too narrow for "Champion stats". */
+    flex: 1 1 auto;
     flex-direction: column;
     align-items: center;
     justify-content: center;
@@ -502,7 +503,7 @@ div:has(> .site-rail) {
 .site-rail :is(.bug-find-wide,.app-search,.app-search input) { min-width: 0; width: 100%; }
 .site-rail .app-search input, .site-rail .app-search-button {
   background: var(--surface);
-  border: 1px solid var(--line);
+  border: 1px solid var(--field-line);
   border-radius: var(--r-lg);
   min-height: var(--control-h);
   width: 100%;
@@ -516,7 +517,7 @@ div:has(> .site-rail) {
 }
 .site-rail .champion-search-results { left: 0; right: auto; border-radius: var(--r-lg); }
 /* The startup shell's stand-in for the search field (StartupShell.tsx). */
-.site-rail .startup-find { display: block; width: 100%; min-height: var(--control-h); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface); }
+.site-rail .startup-find { display: block; width: 100%; min-height: var(--control-h); border: 1px solid var(--field-line); border-radius: var(--r-lg); background: var(--surface); }
 /* Phones put search in the app bar. Tablets keep a search row as tall as the
    rail's narrow search button, so the links below do not move on mount. */
 @media (max-width: 63.9375em) {
@@ -610,6 +611,10 @@ div:has(> .site-rail) {
   font-size: var(--type-xs);
   line-height: 1.55;
 }
+/* While a placeholder is on screen the footer waits just below the window.
+   Beside a short placeholder it showed first and then jumped away. */
+.app-main:has([aria-busy="true"]) { min-height: calc(100dvh + 12rem); }
+.app-main:has([aria-busy="true"]) > .app-footer { position: sticky; top: 100%; }
 .app-footer a {
   display: inline-flex;
   min-width: 1.5rem;

@@ -18,7 +18,7 @@ import { TierListSkeleton } from '../../components/ui/loading'
 import { ChampionDetailView } from './ChampionDetailView'
 import { formatInt } from './format'
 import { BlindPicks } from './BlindPicks'
-import { RoleTierTable } from './RoleTierTable'
+import { RoleTierTable, type TierBatch } from './RoleTierTable'
 import { ResearchTiers } from './ResearchTiers'
 import { EarlyOrLate } from './EarlyOrLate'
 import { loadBlindPicks, type WindowIndex } from '../../browser/champions/championData'
@@ -34,12 +34,16 @@ function ChampionsContent({
   routeState,
   listHeading,
   focusedState,
+  batch,
+  setBatch,
   onSelectChampion,
   onBack,
 }: {
   index: WindowIndex
   listHeading: RefObject<HTMLHeadingElement | null>
   focusedState: RefObject<ChampionsRouteState>
+  batch: TierBatch
+  setBatch: (batch: TierBatch) => void
   rolling?: boolean
   controls: ReactNode
   routeState: ChampionsRouteState
@@ -77,13 +81,13 @@ function ChampionsContent({
       ) : championId === null && view === 'blind' && index.regionalIndexes ? (
         <p className="ch-body" role="status">Choose one region to see these estimates. Regional models are fitted separately.</p>
       ) : championId === null && view !== 'games' && view !== 'blind' && view !== 'timing' ? (
-        <ResearchTiers search={search} view={view} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
+        <ResearchTiers byRank={Boolean(routeState.rank && index.rankTiers?.[routeState.rank])} search={search} view={view} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
       ) : championId === null && view === 'blind' ? (
         <BlindPicks query={search} key={routeState.role} index={index} role={routeState.role} onSelectChampion={onSelectChampion} />
       ) : championId === null ? (
         <TooltipProvider>
           <RoleTierTable key={(routeState.allRoles ? '*' : routeState.role) + routeState.rank} index={index}
-            role={routeState.allRoles ? '*' : routeState.role} search={search}
+            role={routeState.allRoles ? '*' : routeState.role} search={search} batch={batch} setBatch={setBatch}
             clearSearch={() => writeAddress(addressWithParam('find', null), 'replace')} onSelectChampion={onSelectChampion} />
         </TooltipProvider>
       ) : detailState.status === 'loading' ? (
@@ -170,6 +174,7 @@ export function ChampionsRoute() {
   const listHeading = useRef<HTMLHeadingElement>(null)
   const [routeState, setRouteState] = useState<ChampionsRouteState>(readChampionsRouteState)
   const focusedState = useRef(routeState)
+  const [batch, setBatch] = useState<TierBatch>({ key: '', count: 0 })
 
   useEffect(() => {
     const sync = () => {
@@ -187,7 +192,8 @@ export function ChampionsRoute() {
 
   const index = indexState.status === 'ready' ? indexState.data : undefined
   const available = Object.keys(index?.rankTiers ?? {})
-  const rank = routeState.rank && available.includes(routeState.rank) ? routeState.rank : ''
+  // Until the index says which ranks it has, the chosen one stands.
+  const rank = routeState.rank && (!index || available.includes(routeState.rank)) ? routeState.rank : ''
   const scoped = useMemo(() => {
     const tierRows = rank && index?.rankTiers?.[rank]
     return index && Array.isArray(tierRows) ? { ...index, tierRows } : index
@@ -221,7 +227,7 @@ export function ChampionsRoute() {
             {coverage}
             <div className="ch-filters">
               <RoleFilter value={routeState.allRoles ? '*' : routeState.role} onChange={selectRole} />
-              <RankFilter value={rank} available={available} onChange={next => navigateChampions({ ...routeState, rank: next })} />
+              <RankFilter loading={loading} value={rank} available={available} onChange={next => navigateChampions({ ...routeState, rank: next })} />
               {controls}
               <ChampionFilterSearch value={routeState.find ?? ''} />
             </div>
@@ -269,6 +275,8 @@ export function ChampionsRoute() {
               key={visit}
               listHeading={listHeading}
               focusedState={focusedState}
+              batch={batch}
+              setBatch={setBatch}
               rolling={rolling}
               controls={<div className="champion-period"><div className="period-controls">{controls}</div>{coverage}</div>}
               index={scoped!}

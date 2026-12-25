@@ -17,7 +17,7 @@ function Player({ player }: { player: ReviewPlayer }) {
           <span className="text-xs">{championName(championId)} · {roleNames[role]}</span>
         </Button>
       </TableRowHead>
-      <TableCell className="text-base font-semibold">{performance.score}</TableCell><TableCell className="text-base font-semibold">{impact.score}</TableCell>
+      <TableCell className="coach-num text-base font-semibold">{performance.score}</TableCell><TableCell className="coach-num text-base font-semibold">{impact.score}</TableCell>
     </TableRow>
     {open && <TableRow><TableCell colSpan={3} className="bg-raised whitespace-normal">
       <p className="font-semibold">Performance · {performance.peerGames} peer games · {percent(performance.fallbackRate)} fallback</p>
@@ -40,7 +40,7 @@ export function Ratings({ review }: { review: MatchReviewResponse }) {
       <div className="coach-pair">{sides.map(side => <Panel key={side} className="coach-block">
         <PanelHeader title={side + ' team'} />
         <div className="overflow-auto"><Table aria-label={side + ' player ratings'}>
-          <TableHeader><TableRow><TableHead>Player</TableHead><TableHead>Performance</TableHead><TableHead>Impact</TableHead></TableRow></TableHeader>
+          <TableHeader><TableRow><TableHead>Player</TableHead><TableHead className="coach-num">Performance</TableHead><TableHead className="coach-num">Impact</TableHead></TableRow></TableHeader>
           <TableBody>{review.players.filter(p => p.side === side).map(p => <Player key={p.playerId} player={p} />)}</TableBody>
         </Table></div>
       </Panel>)}</div>

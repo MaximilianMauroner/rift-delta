@@ -22,6 +22,7 @@ import type { RankingTierLabel } from '../../domains/rankings/read'
 import { estimatePublicMatchup, NEAR_TIE_WIN_PROBABILITY, nearTieGroups, type PublicMatchupModel } from '../../domains/rankings/read'
 import type { CompactPlayer, EventTier, PublicCurrentLineup, PublicTournamentMovementShard, PublicTournamentMovementTeam, RankingSummaryStanding, TeamHistorySeries } from '../../domains/rankings/types'
 import { formatDate, formatModelVersion, formatNumber, formatRating, formatRatio, formatRecord, teamKey } from '../../shared/display'
+import { plainError } from '../../shared/errors'
 import { leagueColor } from '../../shared/teamColor'
 import { cn } from '../../shared/utils'
 import { activeMovement, formatEventWeight, formatRankMovementLabel, formatRankValue, formatRatingMovement, formatUncertaintyBand, isEventTier, rankMovementTone, recordBasisLabel, scoreFamilyLabel, teamRankFor, teamScoreFor } from './boardFormat'
@@ -59,7 +60,7 @@ function summarizeRankEvidence(team: RankingSummaryStanding, standings: readonly
   const worstRank = Math.max(bestRank, 1 + rankedRows.filter((standing) => teamKey(standing) !== teamKeyValue && (teamScoreFor(standing) ?? -Infinity) > low).length)
   const label = bestRank === worstRank
     ? formatRankValue(bestRank)
-    : `${formatRankValue(bestRank)}-${formatRankValue(worstRank)}`
+    : `${formatRankValue(bestRank)}–${formatRankValue(worstRank)}`
   return {
     label,
     detail: `from the ${formatUncertaintyBand(uncertainty)} model evidence band`,
@@ -281,7 +282,7 @@ export function TeamDossier({
           ) : historyState.status === 'loading' ? (
             <TrendChartSkeleton />
           ) : historyState.status === 'missing' || historyState.status === 'error' ? (
-            <p className="text-sm text-muted">{historyState.message}</p>
+            <p className="text-sm text-muted">{plainError(historyState.message)}</p>
           ) : (
             <p className="text-sm text-muted">{historyState.status === 'idle' ? 'Rating history loads when this panel opens.' : 'Not enough history to chart this team yet.'}</p>
           )}
@@ -487,7 +488,7 @@ function probability(value: number) {
 }
 
 function points(value: number) {
-  return (value > 0 ? '+' : '') + (value * 100).toFixed(1) + ' pp'
+  return (value > 0 ? '+' : value < 0 ? '−' : '') + Math.abs(value * 100).toFixed(1) + ' pp'
 }
 
 function sideDependency(games: readonly SideGame[]) {

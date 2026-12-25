@@ -15,13 +15,17 @@ import {
   championCatalogEntry,
   type PublishedChampionsIndex,
 } from '../../domains/champions/published'
+import { PHONE_QUERY } from '../../shared/breakpoints'
 import { ROLES, type Role } from '../../domains/champions/types'
 import { BlindPickCell, DamageSplitBar, TierMark, WhiskerTrack } from './ChampionVisuals'
 import { RATE_AXIS, formatInt, formatInterval, formatPct } from './format'
 import { gameTiers, sortTierRows, TIER_BANDS, type TierSortKey } from './ranking'
 import { RATE_WORDS, tierVerdict } from './verdict'
 
-const ALL_ROLES_BATCH_SIZE = 120
+const BATCH_SIZE = 120
+/** More stats turns each row into a tall card on phones. */
+const PHONE_CARD_BATCH_SIZE = 40
+export type TierBatch = { key: string; count: number }
 
 type RoleEntry = PublishedChampionsIndex['roles'][number]
 type TierRow = PublishedChampionsIndex['tierRows'][number]
@@ -159,12 +163,17 @@ export function RoleTierTable({
   clearSearch,
   index,
   role,
+  batch,
+  setBatch,
   onSelectChampion,
 }: {
   search: string
   clearSearch: () => void
   index: PublishedChampionsIndex
   role: Role | '*'
+  /** Lives in the route, so going back shows the opened row again. */
+  batch: TierBatch
+  setBatch: (batch: TierBatch) => void
   onSelectChampion: (role: Role, championId: number) => void
 }) {
   const all = role === '*'
@@ -203,13 +212,12 @@ export function RoleTierTable({
     return sortTierRows(list, sortKey, sortDir, id => championCatalogEntry(index.champions, id).name, !q)
   }, [roleRows, index.champions, search, showLowSample, sortKey, sortDir])
 
+  const batchSize = expanded && window.matchMedia(PHONE_QUERY).matches ? PHONE_CARD_BATCH_SIZE : BATCH_SIZE
   const batchKey = `${role}:${search}:${showLowSample}:${sortKey}:${sortDir}`
-  const [batch, setBatch] = useState({ key: '', count: ALL_ROLES_BATCH_SIZE })
-  const visibleLimit = all ? (batch.key === batchKey ? batch.count : ALL_ROLES_BATCH_SIZE) : filteredRows.length
-  const visibleRows = useMemo(
-    () => (all && filteredRows.length > visibleLimit ? filteredRows.slice(0, visibleLimit) : filteredRows),
-    [all, filteredRows, visibleLimit],
-  )
+  const count = batch.key === batchKey ? Math.max(batch.count, batchSize) : batchSize
+  // A short tail comes along, so the list never ends in a button for a few rows.
+  const visibleLimit = filteredRows.length - count <= batchSize / 2 ? filteredRows.length : count
+  const visibleRows = useMemo(() => filteredRows.slice(0, visibleLimit), [filteredRows, visibleLimit])
   const handleShowLowSample = useCallback(() => setShowLowSample(true), [])
 
   function toggleSort(key: TierSortKey) {
@@ -368,10 +376,10 @@ export function RoleTierTable({
             onSelectChampion={onSelectChampion}
           />
         </Table>
-        {all && visibleLimit < filteredRows.length ? (
+        {visibleLimit < filteredRows.length ? (
           <div className="p-3">
-            <TextToggle onClick={() => setBatch({ key: batchKey, count: visibleLimit + ALL_ROLES_BATCH_SIZE })}>
-              Show more champions ({formatInt(Math.min(visibleLimit, filteredRows.length))} of {formatInt(filteredRows.length)} shown)
+            <TextToggle onClick={() => setBatch({ key: batchKey, count: visibleLimit + batchSize })}>
+              Show more champions ({formatInt(visibleLimit)} of {formatInt(filteredRows.length)} shown)
             </TextToggle>
           </div>
         ) : null}

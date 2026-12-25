@@ -1,6 +1,6 @@
 import { AlertTriangle, Info, RefreshCw, Search, Swords, UserPlus, X } from 'lucide-react'
 import { Segmented } from '../../components/ui/segmented'
-import { type FormEvent, useState } from 'react'
+import { type FormEvent, useLayoutEffect, useRef, useState } from 'react'
 import { focusAfterRemoval } from '../../browser/focus'
 import { currentQuery, readScope, routes, writeAddress } from '../../browser/navigation'
 import { useChampionsIndex } from '../../browser/champions/useChampionsData'
@@ -38,11 +38,22 @@ export function PoolRoute() {
   const key = poolKey(history, account)
   const [edited, setEdited] = useState<{ key: string; pool: ReturnType<typeof readChampionPool> }>()
   const pool = edited?.key === key ? edited.pool : readChampionPool(key)
+  const loaded = state.status === 'ready'
+  const lookupBox = useRef<HTMLDetailsElement>(null)
+  const wasLoaded = useRef(loaded)
+  // Loading folds the form away and clearing opens it again, so focus moves to what replaces the pressed button.
+  useLayoutEffect(() => {
+    if (wasLoaded.current === loaded) return
+    wasLoaded.current = loaded
+    const active = document.activeElement
+    if (active !== document.body && !lookupBox.current?.contains(active)) return
+    lookupBox.current?.querySelector<HTMLElement>(loaded ? 'summary' : 'input')?.focus({ preventScroll: true })
+  }, [loaded])
 
   return (
     <RouteFrame mode="profile" scope={scope} header={<ModeHeader mode="profile" />}>
           <div className="pool-page" data-loaded={state.status === 'ready'}>
-            <details className="pool-switch" open={state.status !== 'ready'}>
+            <details ref={lookupBox} className="pool-switch" open={state.status !== 'ready'}>
               <summary hidden={state.status !== 'ready'}>
                 {state.status === 'ready' && <div>
                   <strong>{formatRiotId(state.history.account)}</strong>
@@ -76,7 +87,7 @@ export function PoolRoute() {
                   >
                     {indexState.status === 'missing'
                       ? 'Your games loaded. Comparison data is unavailable.'
-                      : indexState.message}
+                      : plainError(indexState.message)}
                   </DataState>
                 </Panel>
                 </>
@@ -125,13 +136,13 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
     riotId: summoners[0]?.riotId ?? '', platform: summoners[0]?.platform, games: 100, queue: 'Solo',
   })
   const { riotId, platform, games, queue } = draft
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{ text: string; field?: boolean } | null>(null)
 
   function update(patch: Partial<PoolDraft>) {
     const next = { ...draft, ...patch }
     setDraft(next)
     onAccount(next)
-    setError(remember('pool.draft', next) ? null : 'Could not save this entry on this browser.')
+    setError(remember('pool.draft', next) ? null : { text: 'Could not save this entry on this browser.' })
   }
 
   function save(next: Summoner[]) {
@@ -141,21 +152,23 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
       setError(null)
       return true
     } catch {
-      setError('Could not update your pool. Allow site storage and try again.')
+      setError({ text: 'Could not update your pool. Allow site storage and try again.' })
       return false
     }
   }
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    const load = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'lookup'
+    if (load && running) return
     const parsed = parseRiotId(riotId)
     if (!parsed.ok) {
-      setError(parsed.error)
+      setError({ text: parsed.error, field: true })
       return
     }
     setError(null)
     const name = formatRiotId(parsed.riotId)
-    if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'lookup') {
+    if (load) {
       const input = { riotId: name, queue, platform: needsRegion ? platform ?? 'EUW1' : undefined, games }
       update({ riotId: name, platform: input.platform ?? platform })
       onSubmit(input)
@@ -181,10 +194,11 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
               placeholder="gameName#tagLine"
               autoComplete="off"
               spellCheck={false}
-              aria-invalid={error ? true : undefined}
+              aria-invalid={error?.field ? true : undefined}
               aria-describedby={error ? 'pool-riot-id-error' : undefined}
             />
           </label>
+          {error ? <p id="pool-riot-id-error" className="field-error" role="alert">{error.text}</p> : null}
           {needsRegion && <label className="pool-field">
             <span>Region</span>
             <Select value={platform ?? 'EUW1'} onChange={(event) => update({ platform: event.target.value as Platform })}>
@@ -203,10 +217,10 @@ function LookupForm({ state, onSubmit, onAccount }: { onAccount: (input: PoolDra
             </Select>
           </label>
           {/* One primary action. Saving an ID without loading is the quiet alternative. */}
-          <Button type="submit" value="lookup" disabled={running}><Search aria-hidden="true" />{running ? 'Loading…' : 'Load games'}</Button>
+          {/* Not `disabled` while it runs: that would drop focus from the button just pressed. */}
+          <Button type="submit" value="lookup" aria-disabled={running || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"><Search aria-hidden="true" />{running ? 'Loading…' : 'Load games'}</Button>
           <Button type="submit" variant="ghost"><UserPlus aria-hidden="true" />Save for later</Button>
         </form>
-        {error ? <p id="pool-riot-id-error" className="pool-form-error" role="alert">{error}</p> : null}
         {additions.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
             <span>{additions.map(row => row.riotId + (row.platform ? ' · ' + regionName(row.platform) : '')).join('  /  ')}</span>

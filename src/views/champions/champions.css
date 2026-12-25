@@ -61,6 +61,7 @@
 .ch-role-tabs button:hover, .ch-filter-popup button:enabled:hover { background: var(--raised); color: var(--text); }
 .ch-role-tabs button[aria-pressed=true], .ch-filter-popup button:enabled[aria-pressed=true] {
   background: var(--active);
+  box-shadow: inset 0 0 0 1px var(--muted);
   color: var(--text);
 }
 .ch-filter-trigger { background: var(--raised); color: var(--text); }
@@ -78,6 +79,7 @@
   border: 1px solid var(--line);
   background: var(--rail);
   border-radius: var(--r-lg);
+  box-shadow: var(--overlay-shadow);
   font-variant-numeric: tabular-nums;
 }
 .ch-filter-popup :is(h3, p) { color: var(--muted); font-size: var(--type-caption); padding: 4px 6px; }
@@ -312,7 +314,9 @@
 .ch-tier-table {
   font-size: var(--type-sm);
 }
-.ch-tier-table .ch-col-champ { min-width: 10rem; }
+/* Fits the longest name, Nunu & Willump; the range column takes what is left. */
+.ch-tier-table .ch-col-champ { min-width: 12rem; }
+.ch-tier[data-expanded=true] .ch-col-champ { min-width: 10rem; }
 /* Sort heads line their labels up with the cells below. */
 .ch-tier-table th[data-slot=sort-header] > button { padding-inline: 12px; }
 .ch-tier[data-expanded=true] .ch-tier-table th[data-slot=sort-header] > button { padding-inline: 6px; }
@@ -467,7 +471,7 @@
 .ch-detail .ch-pair { display: grid; grid-template-columns: minmax(9.375rem, 1fr) minmax(6.25rem, 1.6fr) 6.25rem; gap: 16px; padding: 8px 16px; }
 .ch-detail .ch-pair[data-thin] { display: flex; justify-content: space-between; }
 .ch-pair .md-haze { background: linear-gradient(var(--muted),var(--muted)) center/1px 100% no-repeat, linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat; }
-.ch-pair .md-haze .md-haze-open { border-radius: var(--r-pill); top: 4px; bottom: 4px; background: color-mix(in srgb,var(--curve) 50%,transparent); }
+.ch-pair .md-haze .md-haze-open { border-radius: var(--r-pill); top: 4px; bottom: 4px; background: color-mix(in srgb,var(--curve) 55%,transparent); }
 .ch-pair .md-haze .md-haze-point { top: 2px; bottom: 2px; width: 0.75rem; margin-left: -6px; border-radius: 50%; background: var(--curve); }
 .ch-pair-stats { text-align: right; color: var(--curve); font-size: var(--type-sm); }
 .ch-pair-stats summary { cursor: pointer; padding-block: 8px; }
@@ -556,9 +560,6 @@
   }
   .ch-sort-note {
     margin-left: 0;
-  }
-  .ch-check {
-    min-height: var(--touch-target);
   }
   /* The champion stays in view while the numbers scroll sideways. */
   .ch-tier-table .ch-col-champ {
@@ -692,9 +693,13 @@
   .ch-pairs > .md-section-head:first-child { margin: 0; min-height: 0; }
   .ch-pairs > .md-section-head:first-child :is(h2,.md-section-note) { position: absolute; clip-path: inset(50%); }
   .ch-pairs .ch-panel-controls { gap: 6px 8px; }
-  .ch-pairs .ch-check { min-height: var(--control-h-sm); }
   .ch-pairs .ch-scale-note { margin: 4px 0; }
   .ch-pairs .md-section-head { margin: 8px 0; }
+}
+
+@media (max-width: 63.9375em), (pointer: coarse) {
+  .ch-champ-btn, .ch-check { min-height: var(--touch-target); }
+  .ch-pair-stats summary, .ch-pair-stats[open] summary { padding-block: calc((var(--touch-target) - 1lh) / 2); }
 }
 
 .app-mode-header > .ch-questions { margin: 6px 0 0; }
@@ -703,6 +708,7 @@
 .ch-research :is(small, p) { display: block; color: var(--muted); font-size: var(--type-xs); }
 .ch-research > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18.75rem), 1fr)); gap: 20px; }
 .ch-research section { background: var(--raised); padding: 16px; border-radius: var(--r-lg); }
+.ch-research > p { max-width: 75ch; }
 .ch-research h3 { margin-bottom: 12px; font-weight: 600; }
 .ch-research button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 12px 0; border-top: 1px solid var(--line); font-size: var(--type-sm); }
 .ch-research button:hover { color: var(--curve); }

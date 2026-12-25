@@ -18,11 +18,10 @@ export function signed(value: number) {
 /** Colour role of a lane lead. A level lane and a missing lead stay neutral. */
 export const leadTone = (value: number | null) => value === null || Math.round(value) === 0 ? 'none' : value < 0 ? 'down' : 'up'
 
-/** `2026-06-12` as `12 Jun`. The date string is read as text so no time zone can move it. */
+/** `2026-06-12` as `Jun 12`. The date string is read as text so no time zone can move it. */
 export function shortDate(date: string) {
-  return `${Number(date.slice(8, 10))} ${MONTHS[Number(date.slice(5, 7)) - 1]}`
+  return `${MONTHS[Number(date.slice(5, 7)) - 1]} ${Number(date.slice(8, 10))}`
 }
-export const fullDate = (date: string) => `${shortDate(date)} ${date.slice(0, 4)}`
 
 export function joinNames(names: readonly string[]) {
   return names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`

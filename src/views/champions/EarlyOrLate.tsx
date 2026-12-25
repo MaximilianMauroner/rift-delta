@@ -6,6 +6,7 @@ import { TextSummary } from '../../components/ui/text-toggle'
 import { CURVE_MINUTES, TIMING_GROUPS, type EarlyOrLateData, type TimedChampion } from '../../domains/champions/earlyOrLate'
 import { championCatalogEntry, ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
 import type { Role } from '../../domains/champions/types'
+import { championFocusKey } from './useChampionFocus'
 import { ChampionAvatar } from './ChampionAvatar'
 import { formatInt } from './format'
 import { tierLists } from './ranking'
@@ -66,7 +67,7 @@ function Board({ search, index, role, onSelectChampion, data }: Props & { data: 
         return <section key={group} aria-label={group}>
           <h3><svg viewBox="0 0 20 14" aria-hidden="true"><path d={SHAPES[group]} /></svg>{group}<span>{rows.length}</span></h3>
           {rows.length ? <ul>{rows.map(({ id }) => <li key={id}>
-            <button type="button" aria-label={name(id)} title={name(id)} aria-pressed={id === current?.id} onClick={() => {
+            <button type="button" data-champion={championFocusKey(role, id)} aria-label={name(id)} title={name(id)} aria-pressed={id === current?.id} onClick={() => {
               setPicked(id)
               // On a phone the chart is above the groups, so bring it back into view.
               card.current?.scrollIntoView({ block: 'nearest' })

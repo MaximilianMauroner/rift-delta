@@ -119,14 +119,14 @@ function tournamentBoundaryKindLabel(kind: NonNullable<ChartPointDetail['kind']>
 export function formatSignedDelta(value: number) {
   const rounded = Math.round(value)
   if (rounded === 0) return '0'
-  return rounded > 0 ? `+${rounded}` : String(rounded)
+  return rounded > 0 ? `+${rounded}` : `−${-rounded}`
 }
 
 export function formatPreciseSignedDelta(value: number, decimals = 1) {
   const factor = 10 ** decimals
   const rounded = Math.round(value * factor) / factor
   if (Object.is(rounded, -0) || rounded === 0) return '0'
-  return rounded > 0 ? `+${rounded}` : String(rounded)
+  return rounded > 0 ? `+${rounded}` : `−${-rounded}`
 }
 
 export function formatProbability(value: number) {

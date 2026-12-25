@@ -121,7 +121,8 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
   .setup-recipe, .setup-inspect { overflow-wrap: anywhere; }
 }
 
-.setup-choices .setup-choice[data-empty] { opacity: .4; align-content: start; }
+.setup-choices .setup-choice[data-empty] { align-content: start; color: var(--muted); }
+.setup-choice[data-empty] .setup-icon { opacity: .4; }
 .setup-choices .setup-choice[data-empty]:hover { background: transparent; }
 .setup-builds[data-expanded=false] button:nth-child(n+5):not([aria-pressed=true]) { display: none; }
 .setup-builds[data-expanded=false]:has(button:nth-child(n+5)[aria-pressed=true]) button:nth-child(4) { display: none; }
@@ -162,9 +163,9 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
 }
 .setup-keystones li > span:nth-child(2) { color: var(--text); font-weight: 600; }
 .setup-keystones .setup-icon { border-radius: 50%; }
-.setup-keystones small { display: block; font-size: var(--type-2xs); }
+.setup-keystones small { display: block; font-size: var(--type-2xs); font-weight: 400; }
 .setup-keystones li > span:nth-child(3) { font-size: var(--type-caption); }
-.setup-keystones li > span:last-child { text-align: right; min-width: 6.25rem; }
+.setup-keystones li > span:last-child { text-align: right; min-width: 6.25rem; font-size: var(--type-sm); font-weight: 600; }
 .setup-keystones li:not([data-tone=uncertain]) > span:last-child { font-weight: 700; }
 @container setup (max-width: 43.75rem) {
   .setup-keystones h3, .setup-keystones p { display: block; margin: 0 4px; }
@@ -249,6 +250,9 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
 .build-choice-icons:is([data-kind=rune], [data-kind=shard]) img { border-radius: 50%; }
 .build-choice-icons[data-kind=shard] img { width: 1.375rem; height: 1.375rem; padding: 2px; }
 .build-choice-name { font-weight: 600; }
+@media (max-width: 63.9375em), (pointer: coarse) {
+  .build-chip { min-height: var(--touch-target); }
+}
 @container setup (max-width: 38rem) {
   .build-loadout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .build-loadout > [data-slot-kind=runes] { grid-column: 1 / -1; }

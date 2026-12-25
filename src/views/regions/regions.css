@@ -30,11 +30,7 @@
   font-size: var(--type-sm);
 }
 
-.regions-ladder thead th {
-  height: 2rem;
-  color: var(--muted);
-  font-size: var(--type-xs);
-}
+.regions-ladder thead th { padding-block: 0; }
 
 .regions-ladder :is(td, th) {
   padding: 12px 8px;
@@ -93,6 +89,8 @@ td.regions-col-expected { font-weight: 600; }
   background: var(--active);
   box-shadow: inset 2px 0 0 var(--curve);
 }
+/* The fill is too light for the loss ink; the sign carries the direction. */
+.regions-row[data-picked] td.regions-col-expected { color: var(--text); }
 
 /* Team spread: every ranked team on one Power axis shared by all rows. */
 .depth-axis {
@@ -253,6 +251,10 @@ td.regions-col-expected { font-weight: 600; }
     padding: 12px;
   }
 }
+
+/* The team name links to its page; the whole row is the target. */
+.region-dossier-team { position: relative; }
+.region-dossier-team .team-link::after { content: ''; position: absolute; inset: 0; }
 
 /* ---- Head to head ---------------------------------------------------- */
 

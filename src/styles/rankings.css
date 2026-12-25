@@ -22,7 +22,7 @@
 .board-heading p { margin-top: 4px; font-size: var(--type-xs); font-weight: 600; }
 .board-tools, .board-tools button { display: flex; align-items: center; gap: 6px; }
 /* Ghost buttons: the same look as Button variant ghost. */
-.board-tools button { justify-content: center; color: var(--muted); cursor: pointer; min-width: var(--control-h); height: var(--control-h); padding: 0 12px; border-radius: var(--r-md); font-size: var(--type-sm); font-weight: 600; }
+.board-tools button { justify-content: center; color: var(--muted); cursor: pointer; min-width: var(--control-h); height: var(--control-h); padding: 0 12px; border-radius: var(--r-md); font-size: var(--type-sm); }
 .board-tools button:hover { background: var(--raised); }
 .board-tools button:is([aria-pressed=true],[aria-expanded=true]) { color: var(--text); background: var(--active); }
 /* One line: the period control keeps its line, and the publish date shows
@@ -63,7 +63,7 @@
   min-height: var(--control-h-sm);
   padding: 0;
   color: var(--muted);
-  font-size: var(--type-caption);
+  font-size: var(--type-xs);
   font-weight: 600;
   text-align: center;
 }
@@ -226,6 +226,11 @@
   .board-row .team-cell { min-height: 2.125rem; }
   .board-row .team-mark { width: 1.5625rem; height: 1.5625rem; }
   .power-wave { width: 90%; opacity: .58; }
+}
+/* Touch layouts: the team button reaches the touch target, and the negative
+   margin keeps the row dense. */
+@media (max-width: 63.9375em), (pointer: coarse) {
+  .board-row .team-cell { min-height: var(--touch-target); margin-block: -4px; }
 }
 
 /* One frame for every region. Size, radius and code size are driven by four
@@ -483,8 +488,24 @@
 }
 
 @media (max-width: 39.9375em) {
+  /* Three or four columns scroll sideways. The widths leave part of the next
+     column in view, and the edge fades while there is more. */
   .compare-table {
-    min-width: 32.5rem;
+    min-width: 26rem;
+    table-layout: fixed;
+  }
+  .compare-table[data-compare-count="4"] { min-width: 32.5rem; }
+  .compare-table thead th:first-child { width: 6.5rem; }
+  .compare-table :is(th[scope="row"], td) { white-space: normal; }
+  /* The five form marks wrap inside their column. */
+  .compare-table td [aria-label^="Recent form"] { flex-wrap: wrap; }
+  @supports (animation-timeline: scroll()) {
+    [data-slot="table-container"]:has(> .compare-table) {
+      mask-image: linear-gradient(to right, black calc(100% - var(--edge-end)), transparent);
+      /* edge-scroll is in shell.css. Scrolling drives it, not time, so it stays on under reduced motion. */
+      animation: edge-scroll linear both !important;
+      animation-timeline: scroll(self inline) !important;
+    }
   }
 
   .compare-table th,
@@ -644,7 +665,15 @@
   .team-dossier__back { display: none; }
 }
 @media (max-width: 79.9375em) {
-  main:has(.team-dossier) .board-chrome,
+  /* The page title stays for screen readers, so the team's h2 has its h1. */
+  main:has(.team-dossier) .board-chrome {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  main:has(.team-dossier) .board-chrome :is(.app-mode-title > p, .board-tools, #board-period, .board-intro),
   main:has(.team-dossier) .compare-tray,
   .board-layout:has(> .team-dossier) > .board-main {
     display: none;

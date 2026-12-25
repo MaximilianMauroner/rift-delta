@@ -2,18 +2,15 @@
   gap: 12px;
 }
 
-.matches-heading {
-  scroll-margin-top: 12px;
-  font-size: var(--type-lg);
-  font-weight: 700;
-  line-height: 1.2;
-}
+.matches-heading { scroll-margin-top: 12px; }
 
 .matches-ledger-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 12px;
+  /* The count opens the list, so it sits no closer to the scope chip above than to the filter below. */
+  padding-top: 8px;
 }
 
 /* One compact row: the event (the only in-page filter), a calendar-year chip
@@ -33,10 +30,7 @@
 }
 
 @media (max-width: 63.9375em) {
-  .matches-ledger-heading { padding-inline: 4px; }
-  .matches-ledger-heading .matches-heading { font-size: var(--type-xs); }
   .matches-ledger-heading p { font-size: var(--type-caption); }
-  .matches-filters select { font-size: var(--type-caption); }
   .matches-view { gap: 6px; padding-top: 0; }
 }
 @media (max-width: 39.9375em) {
@@ -98,7 +92,10 @@
 .sl-flags:empty { display: none; }
 .sl-flags > * { box-shadow: inset 0 0 0 1px var(--line); }
 .sl-meta { display: none; }
-.sl-team-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sl-team-name { justify-self: start; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The name clips its overflow, link outline included, so the ring goes on the name. */
+.sl-team-name:has(a:focus-visible) { outline: var(--focus-outline); outline-offset: 2px; }
+.sl-team-name a:focus-visible { outline: none; }
 .sl-team-chance { color: var(--muted); font-size: var(--type-caption); text-align: right; font-variant-numeric: tabular-nums; }
 /* An upset lights the winner's chance: the number they beat. */
 .sl-team-chance[data-upset] {

@@ -71,7 +71,7 @@ function TableRow({ className, league, style, ...props }: React.ComponentProps<"
 }
 
 const tableHeadClassName =
-  "h-9 px-2 text-left align-middle text-xs font-normal whitespace-nowrap text-muted [&:has([role=checkbox])]:pr-0 [thead_&_button]:[font:inherit] [thead_&_button]:[letter-spacing:inherit] [thead_&_button]:[text-transform:inherit]"
+  "h-9 px-2 text-left align-middle text-xs font-semibold whitespace-nowrap text-muted [&:has([role=checkbox])]:pr-0 [thead_&_button]:[font:inherit] [thead_&_button]:[letter-spacing:inherit] [thead_&_button]:[text-transform:inherit]"
 
 function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   return (
@@ -155,7 +155,7 @@ function SortHeader<K extends string>({
       variant="ghost"
       size="sm"
       className={cn(
-        "min-h-control w-full cursor-pointer justify-start gap-1 border-0 bg-transparent px-4 py-3 text-xs font-[number:600] text-[inherit] hover:bg-transparent hover:text-text focus-visible:rounded-none focus-visible:text-text focus-visible:outline-1 focus-visible:-outline-offset-3 focus-visible:outline-focus max-sm:px-1 max-sm:leading-[1.15] max-sm:whitespace-normal",
+        "min-h-control w-full cursor-pointer justify-start gap-1 border-0 bg-transparent px-4 py-3 text-xs text-[inherit] hover:bg-transparent hover:text-text focus-visible:rounded-none focus-visible:text-text focus-visible:outline-1 focus-visible:-outline-offset-3 focus-visible:outline-focus max-sm:px-1 max-sm:leading-[1.15] max-sm:whitespace-normal",
         align === "right" && "justify-end",
         align === "center" && "justify-center",
       )}

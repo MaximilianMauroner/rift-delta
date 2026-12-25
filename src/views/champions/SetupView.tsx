@@ -15,7 +15,8 @@ import './setup.css'
 type Option = { assets: Asset[]; row: Entry; item?: number }
 const shareText = (games: number, total: number) => games > 0 && games / total < .001 ? '<0.1%' : formatPct(games / total)
 const points = (v: number) => (v > 0 ? '+' : '') + v.toFixed(Math.abs(v) < .1 && v !== 0 ? 2 : 1).replace('-', '−')
-const interval = (range: [number, number]) => range.map(points).join(' to ') + ' pp'
+/** Breaks only before “to”, so a narrow column never leaves “pp” alone on a line. */
+const interval = (range: [number, number]) => `${points(range[0])} to\u00a0${points(range[1])}\u00a0pp`
 const name = (option: Option) => option.assets.map(a => a.name).join(' + ')
 
 function Icon({ asset, patch }: { asset: Asset; patch: string }) {

@@ -38,7 +38,7 @@ export function formatRatingMovement(value?: number) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'Unknown'
   const rounded = Math.round(value)
   if (rounded === 0) return '0'
-  return rounded > 0 ? `+${formatNumber(Math.abs(rounded))}` : `-${formatNumber(Math.abs(rounded))}`
+  return rounded > 0 ? `+${formatNumber(Math.abs(rounded))}` : `−${formatNumber(Math.abs(rounded))}`
 }
 
 export function movementTone(value?: number) {

@@ -35,7 +35,7 @@ function fmtDate(value: string) {
 
 function signed(value: number) {
   const rounded = Math.round(value)
-  return rounded > 0 ? `+${rounded}` : String(rounded)
+  return `${rounded > 0 ? '+' : rounded < 0 ? '−' : ''}${Math.abs(rounded)}`
 }
 
 function pickDriver(standing: RankingSummaryStanding): TrajectoryInsight['driver'] {
@@ -115,7 +115,7 @@ export function deriveTrajectoryInsight(
   if (typeof rankChange === 'number' && Math.abs(rankChange) >= 2) {
     parts.push(rankChange > 0 ? `Up ${rankChange} places.` : `Down ${Math.abs(rankChange)} places.`)
   }
-  if (form.length > 0) parts.push(`${wins}-${form.length - wins} last ${form.length}.`)
+  if (form.length > 0) parts.push(`${wins}–${form.length - wins} last ${form.length}.`)
 
   return {
     start,

@@ -1,6 +1,7 @@
 import { useMemo, type CSSProperties } from 'react'
 import type { PublicRegionHistoryPoint, PublicRegionHistoryScope, PublicTeamHistoryDirectory as TeamHistoryDirectory, PublicTeamHistoryPoint, PublicTeamHistoryShard, PublicTeamStanding as RankingSummaryStanding } from '../../domains/rankings/types'
-import { formatDate, formatModelVersion, formatRating, teamKey } from '../../shared/display'
+import { formatDate, formatModelVersion, formatRating, formatRecord, teamKey } from '../../shared/display'
+import { plainError } from '../../shared/errors'
 import { isRegionPowerTeam, type RegionStrength } from '../../domains/rankings/read'
 import type { CompareColumn } from './CompareDrawer'
 import {
@@ -227,7 +228,7 @@ function RegionTrendChart({
       ) : !regionHistory && historyState.status === 'loading' ? (
         <LoadingState presentation="chart" className="m-4" label="Loading team history" />
       ) : !regionHistory && (historyState.status === 'missing' || historyState.status === 'error') ? (
-        <p className={compareChartEmptyClassName}>{historyState.message}</p>
+        <p className={compareChartEmptyClassName}>{plainError(historyState.message)}</p>
       ) : series.length > 0 ? (
         <>
           <LineChart series={series} height={300} yLabel={regionHistory ? 'Region power score' : 'Avg team power score'} yFormat={formatRating} />
@@ -242,7 +243,7 @@ function RegionTrendChart({
 
 function regionHistoryFallbackNote(state: RegionHistoryScopeState) {
   if (state.status === 'idle' || state.status === 'loading') return 'Showing the derived top-team average.'
-  if (state.status === 'missing' || state.status === 'error') return `${state.message} Showing the derived top-team average.`
+  if (state.status === 'missing' || state.status === 'error') return `${plainError(state.message)} Showing the derived top-team average.`
   return undefined
 }
 
@@ -468,7 +469,7 @@ export function TeamCompareAnalysis({
       ) : historyState.status === 'loading' ? (
         <LoadingState presentation="chart" className="m-4" label="Loading team history" />
       ) : historyState.status === 'missing' || historyState.status === 'error' ? (
-        <p className={compareChartEmptyClassName}>{historyState.message}</p>
+        <p className={compareChartEmptyClassName}>{plainError(historyState.message)}</p>
       ) : series.length > 0 ? (
         <TeamHistoryLineChart series={series} height={300} yLabel="Power score" yFormat={formatRating} />
       ) : (
@@ -481,7 +482,7 @@ export function TeamCompareAnalysis({
 function formatSignedRating(value?: number) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
   const formatted = formatRating(Math.abs(value))
-  return value > 0 ? `+${formatted}` : value < 0 ? `-${formatted}` : '0'
+  return value > 0 ? `+${formatted}` : value < 0 ? `−${formatted}` : '0'
 }
 
 function deltaClass(value?: number) {
@@ -507,7 +508,7 @@ function formatSource(context?: PublicTeamHistoryPoint[3]) {
 
 function formatRegionTrendMatchScore(event: RegionTrendEvent) {
   if (typeof event.wins !== 'number' || typeof event.losses !== 'number') return event.result
-  const score = `${event.wins}-${event.losses}`
+  const score = formatRecord(event.wins, event.losses)
   const bestOf = typeof event.bestOf === 'number' && event.bestOf > 1 ? `Bo${event.bestOf}` : undefined
   return [event.result, score, bestOf].filter(Boolean).join(' · ')
 }

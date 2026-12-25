@@ -60,6 +60,7 @@ export function ManifestRouteShell({
         <section className="px-[var(--page-x)] pt-[var(--page-top)]">
           <Card role="alert">
             <DataState
+              titleAs="h2"
               icon={<AlertTriangle size={26} aria-hidden="true" />}
               title={`${MODE_TITLES[mode].title} could not be loaded`}
               action={
@@ -438,7 +439,7 @@ export function LeagueFilter({
           const count = counts.get(league) ?? 0
           return (
             <a key={league} href={leagueHref(league)} aria-current={activeLeague === league ? 'true' : undefined}
-              aria-label={league === 'All' ? 'All leagues' : league} title={pending ? label : `${label} · ${count} teams`}>
+              aria-label={league === 'All' ? 'World, all leagues' : league} title={pending ? label : `${label} · ${count} teams`}>
               {LEAGUES.includes(league)
                 ? <img src={`/league-icons/${league.toLowerCase()}.png`} width="19" height="19" alt="" />
                 : <Globe size={19} aria-hidden="true" />}
@@ -477,7 +478,7 @@ export function ScopedSnapshotState({ state, scope, layout }: { state: Exclude<P
   return (
     <section className="flex min-w-0 flex-col px-[var(--page-x)] pt-[var(--page-top)]">
       <Card>
-        <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title={`Snapshot unavailable for ${scope}`}>
+        <DataState role="alert" titleAs="h2" icon={<AlertTriangle size={26} aria-hidden="true" />} title={`Snapshot unavailable for ${scope}`}>
           {plainError(state.message)}
         </DataState>
       </Card>

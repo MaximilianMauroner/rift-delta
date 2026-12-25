@@ -73,9 +73,9 @@ export function TeamReportCard({
           <span className="grid gap-1">
             <span>Gold lead at 15, every game</span>
             <span className="flex justify-between">
-              <span>−{extent}</span>
+              <span>{signedGold(-extent)}</span>
               <span>0</span>
-              <span>+{extent}</span>
+              <span>{signedGold(extent)}</span>
             </span>
           </span>
           <span className="text-right">Average</span>
@@ -101,7 +101,7 @@ export function TeamReportCard({
                 key={player.key}
                 variant="ghost"
                 aria-pressed={player.key === selected}
-                aria-label={`View ${player.name}, ${player.role}`}
+                aria-label={`View ${player.name}, ${player.role}. ${mean === null ? 'No gold lead data' : `Average gold lead at 15 ${signedGold(mean)}, from ${signedGold(minimum)} to ${signedGold(maximum)} over ${gold.length} ${gold.length === 1 ? 'game' : 'games'}`}`}
                 onClick={() => onSelect(player)}
                 className="grid h-auto min-h-14 w-full min-w-0 grid-cols-[3.5rem_minmax(0,1fr)_minmax(0,1.2fr)] items-center gap-2 rounded-none border-l-2 border-transparent px-4 py-2 text-left whitespace-normal text-text hover:bg-raised aria-pressed:border-l-[var(--focus)] aria-pressed:bg-[var(--focus-wash)] sm:grid-cols-[3.5rem_minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.2fr)]"
               >
@@ -116,8 +116,7 @@ export function TeamReportCard({
                 <span className="hidden min-w-0 sm:block">
                   {gold.length ? (
                     <span
-                      role="img"
-                      aria-label={`Gold lead at 15 ranged from ${minimum} to ${maximum} gold in ${gold.length} games`}
+                      aria-hidden="true"
                       className="relative block h-5"
                     >
                       <span className="absolute inset-x-0 top-1/2 border-t border-line" />
@@ -191,7 +190,7 @@ function StatHighlight({
           <Button
             key={player.key}
             variant="ghost"
-            aria-label={`View ${player.name}, ${player.role}, ${label}`}
+            aria-label={`View ${player.name}, ${player.role}, ${label} ${format(value)}`}
             className="grid h-auto w-full min-w-0 justify-start justify-items-start gap-0 px-0 py-1 whitespace-normal text-text hover:underline sm:flex sm:justify-between sm:gap-2"
             onClick={() => onSelect(player)}
           >

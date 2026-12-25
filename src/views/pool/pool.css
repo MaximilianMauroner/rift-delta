@@ -42,10 +42,11 @@
 
 .pool-field select { width: 100%; max-width: none; }
 
-.pool-form-error {
-  margin: 8px 0 0;
-  color: var(--down);
-  font-size: var(--type-sm);
+/* Directly under the Riot ID: on a line of its own where the form wraps, below
+   the row where every control fits on one line. */
+.pool-form .field-error { flex: 0 0 100%; margin-top: -8px; }
+@media (min-width: 80em) {
+  .pool-form .field-error { order: 1; }
 }
 
 .pool-progress {
@@ -84,6 +85,7 @@
   font-size: var(--type-sm);
   line-height: 1.45;
 }
+.pool-footnote svg { display: inline; vertical-align: text-bottom; }
 
 .pool-callout {
   margin: 0;
@@ -544,7 +546,7 @@
 }
 
 .pool-editor, .pool-insights section { display: grid; align-content: start; gap: 12px; background: var(--raised); padding: 16px; border-radius: var(--r-lg); }
-.pool-editor h2, .pool-insights h2 { font-size: var(--type-xl); font-stretch: var(--title-stretch); font-weight: 700; letter-spacing: var(--tracking-title); }
+.pool-editor h2, .pool-insights h2 { font-size: var(--type-xl); font-stretch: var(--title-stretch); font-weight: 700; letter-spacing: var(--tracking-title); line-height: 1.1; }
 .pool-insights h3 { font-weight: 600; }
 .pool-editor :is(p, small), .pool-insights :is(p, small) { display: block; color: var(--muted); font-size: var(--type-xs); }
 .pool-editor :is(div, ul, li) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -556,5 +558,6 @@
 .pool-insights li span { text-align: right; }
 .pool-session { background: var(--sunk); flex: 1; }
 .pool-session i { background: var(--curve); display: block; height: 6px; }
-
-/* First visit: what the pool does and what loading games adds. */
+@media (max-width: 39.9375em) {
+  .pool-editor h2, .pool-insights h2 { font-size: var(--type-lg); }
+}

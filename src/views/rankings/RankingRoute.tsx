@@ -468,10 +468,11 @@ export function RankingRoute() {
         hasCompareTray && 'pb-[calc(var(--tray-h)+24px)]',
         hasCompareTray && compareEntities.length > 0 && 'max-sm:pb-[calc(var(--tabbar-h)+var(--tray-h)+24px+env(safe-area-inset-bottom))]',
       )}
-      after={regionDrawerOpen && snapshotReady ? (
+      // Mounted while closed, so the sheet can slide in and out.
+      after={mode === 'regions' && snapshotReady ? (
         <Suspense fallback={null}>
           <RegionCompareDrawer
-            open
+            open={regionDrawerOpen}
             title="Region comparison"
             regions={regions}
             onChange={compareRegions}

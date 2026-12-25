@@ -33,6 +33,7 @@ export function usePoolLookup() {
     controller.current = current
     setState({ status: 'running', progress: null })
     let loaded: PersonalHistory | undefined
+    let finished = false
     try {
       const response = await fetch(LOOKUP_URL, {
         method: 'POST',
@@ -61,6 +62,7 @@ export function usePoolLookup() {
           if (!line.trim()) continue
           const event = JSON.parse(line) as PoolLookupEvent
           if (current.signal.aborted) return undefined
+          finished ||= event.type !== 'progress'
           if (event.type === 'progress') setState({ status: 'running', progress: event })
           else if (event.type === 'result') {
             const { account } = event.history
@@ -77,6 +79,8 @@ export function usePoolLookup() {
           } else setState({ status: 'error', message: event.message, needsRegion: event.status === 422 })
         }
       }
+      // A dropped connection can end the stream cleanly before its last line.
+      if (!finished && !current.signal.aborted) throw new Error('The lookup stopped before it finished. Try again.')
     } catch (error) {
       if (current.signal.aborted) return undefined
       setState({ status: 'error', message: error instanceof Error ? error.message : 'Lookup failed.' })
@@ -84,12 +88,18 @@ export function usePoolLookup() {
     return loaded
   }, [])
 
+  /** Drops a failed lookup and returns to the saved games. */
+  function cancel() {
+    const history = readHistory()
+    setState(history ? { status: 'ready', history, saved: true } : { status: 'idle' })
+  }
+
   function forget() {
     remember('pool.history', null)
     setState({ status: 'idle' })
   }
 
-  return { state, lookup, forget }
+  return { state, lookup, cancel, forget }
 }
 
 /**

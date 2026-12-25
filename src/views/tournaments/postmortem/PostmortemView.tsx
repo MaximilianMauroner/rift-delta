@@ -11,6 +11,7 @@ import {
 } from '../../../browser/tournament-reports/navigation'
 import { Alert } from '../../../components/ui/alert'
 import { Button } from '../../../components/ui/button'
+import { LoadingState } from '../../../components/ui/loading'
 import { Select } from '../../../components/ui/select'
 import {
   resolveReportSelection,
@@ -22,6 +23,7 @@ import { TeamReportCard } from './TeamReportCard'
 import { PlayerEvidence } from './PlayerEvidence'
 import { EventOverview } from './EventOverview'
 import { TeamFieldPosition, TeamGameSwings } from './TeamFieldPosition'
+import { formatDate } from '../../../shared/display'
 import { plainError } from '../../../shared/errors'
 
 export function PostmortemView({ onEditionChange }: { onEditionChange: (edition: string | undefined) => void }) {
@@ -40,7 +42,7 @@ export function PostmortemView({ onEditionChange }: { onEditionChange: (edition:
         </div>
       ) : null}
       {state.status === 'loading' ? (
-        <p role="status">Loading report catalog…</p>
+        <LoadingState presentation="inline" label="Loading report catalog…" />
       ) : state.status === 'unavailable' ? (
         <Alert data-first-answer="tournament-reports" role="status">
           Tournament reports are unavailable in this published generation.{' '}
@@ -119,7 +121,7 @@ function ReportCatalog({
             : 'No report is available for this competition. Choose another competition above.'}
         </Alert>
       ) : state.status === 'loading' ? (
-        <p role="status">Loading {entry.label} report…</p>
+        <LoadingState presentation="inline" label={`Loading ${entry.label} report…`} />
       ) : state.status === 'unavailable' ? (
         <Alert data-first-answer="tournament-reports" role="status">
           This report artifact is unavailable.{' '}
@@ -160,7 +162,7 @@ function ReportBody({ report }: { report: TournamentReport }) {
   const players = new Set(report.teams.flatMap((team) => team.participants.map((player) => player.playerId))).size
   const coverageCaption = <>
     {coverage.observedGames} games · {coverage.observedTeams} teams · {players} players ·{' '}
-    <time className="whitespace-nowrap">{coverage.since}</time> to <time className="whitespace-nowrap">{coverage.through}</time>
+    <time dateTime={coverage.since} className="whitespace-nowrap">{formatDate(coverage.since)}</time> to <time dateTime={coverage.through} className="whitespace-nowrap">{formatDate(coverage.through)}</time>
   </>
   return (
     <>

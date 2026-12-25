@@ -13,13 +13,13 @@ import type { MatchHistoryState, RegionHistoryScopeState } from '../../browser/r
 import { useHistoryDetail } from '../../hooks/useHistoryDetail'
 import {
   formatDate,
-  formatDecimal,
   formatNumber,
   formatRating,
   formatRatio,
   formatRecord,
   formatSigned,
 } from '../../shared/display'
+import { plainError } from '../../shared/errors'
 import { DataState } from '../../components/ui/data-state'
 import { LeagueDot } from '../../components/ui/league'
 import { FieldStrip, FieldStripKey } from '../../components/FieldStrip'
@@ -40,6 +40,7 @@ import { RegionMovement } from './RegionMovement'
 import { International } from './International'
 import { RegionPowerHistory } from './RegionPowerHistory'
 import { CompareToggle } from '../rankings/CompareToggle'
+import { formatSignedDecimal } from '../rankings/compareAnalysisData'
 import { seriesWinner } from '../matches/seriesOutcome'
 import './regions.css'
 import { BELOW_XL_QUERY } from '../../shared/breakpoints'
@@ -118,7 +119,7 @@ export function RegionsView({
     return (
       <PageShell>
         <Card>
-          <DataState icon={<Globe2 size={26} aria-hidden="true" />} title="No regional data in this scope">
+          <DataState icon={<Globe2 size={26} aria-hidden="true" />} titleAs="h2" title="No regional data in this scope">
             Try a broader scope.
           </DataState>
         </Card>
@@ -239,6 +240,7 @@ export function RegionsView({
         region={selectedRegion}
         regions={regions}
         teams={selectedRegionTeams}
+        historyState={regionHistoryState}
         series={selectedRegion ? regionHistory?.regionPowerSeries[selectedRegion.region] : undefined}
         matchHistoryState={matchHistoryState}
         onRequestMatchHistoryPages={onRequestMatchHistoryPages}
@@ -413,7 +415,7 @@ function RegionHeadToHead({ regions, standings, movement, onCompare }: {
   </section>
 }
 
-function RegionPowerTrend({ series, region, league }: { series?: PublicRegionHistorySeries; region: string; league: string }) {
+function RegionPowerTrend({ state, series, region, league }: { state: RegionHistoryScopeState; series?: PublicRegionHistorySeries; region: string; league: string }) {
   const chartSeries = useMemo<ChartSeries[]>(() => series && series.points.length >= 2 ? [{
     id: region,
     label: region,
@@ -443,7 +445,10 @@ function RegionPowerTrend({ series, region, league }: { series?: PublicRegionHis
       {chartSeries.length > 0 ? (
         <LineChart series={chartSeries} height={240} yLabel="Region power" yFormat={formatRating} />
       ) : (
-        <p className="px-4 pt-2 pb-4 text-sm text-muted max-sm:px-3">History pending</p>
+        <p className="px-4 pt-2 pb-4 text-sm text-muted max-sm:px-3">
+          {state.status === 'missing' || state.status === 'error' ? plainError(state.message)
+            : state.status === 'ready' ? 'Not enough history in this scope.' : 'Loading history'}
+        </p>
       )}
     </section>
   )
@@ -473,6 +478,7 @@ function RegionDossier({
   region,
   regions,
   teams,
+  historyState,
   series,
   matchHistoryState,
   onRequestMatchHistoryPages,
@@ -482,6 +488,7 @@ function RegionDossier({
   region: RegionStrength | null
   regions: RegionStrength[]
   teams: RegionTeam[]
+  historyState: RegionHistoryScopeState
   series?: PublicRegionHistorySeries
   matchHistoryState: MatchHistoryState
   onRequestMatchHistoryPages: (pages: number[]) => void
@@ -547,7 +554,7 @@ function RegionDossier({
             </Select>
           </label>
         ) : null}
-        <RegionPowerTrend series={series} region={region.region} league={region.flagshipLeague ?? region.region} />
+        <RegionPowerTrend state={historyState} series={series} region={region.region} league={region.flagshipLeague ?? region.region} />
 
         <dl className="region-dossier-stats">
           <DetailStat label="International" value={formatRecord(region.internationalWins, region.internationalLosses)} description={`${formatRatio(region.internationalWinRate)} won · Bo2 ties count half`} />
@@ -594,7 +601,7 @@ function RegionDossier({
           <div className="grid max-h-[min(420px,42vh)] overflow-y-auto pr-1.5 [scrollbar-gutter:stable]">
             {displayedTeams.length > 0 ? (
               displayedTeams.map((team, index) => (
-                <div className="grid grid-cols-[2.5rem_1.75rem_minmax(0,1fr)_auto] items-center gap-3 border-t border-line py-2 first:border-t-0 max-sm:gap-2" key={team.team}>
+                <div className="region-dossier-team grid grid-cols-[2.5rem_1.75rem_minmax(0,1fr)_auto] items-center gap-3 border-t border-line py-2 first:border-t-0 max-sm:gap-2" key={team.team}>
                   <span className="text-sm text-muted">{team.rank ? `#${team.rank}` : `#${index + 1}`}</span>
                   <TeamMark team={team.team} code={team.code} className="size-7" />
                   <div>
@@ -676,7 +683,7 @@ function RegionMatchHistory({
       ) : state.status === 'loading' ? (
         <LoadingState presentation="rows" className="m-3" label={`Loading ${region.region} match history`} />
       ) : state.status === 'missing' || state.status === 'error' ? (
-        <p className="px-4 py-5 text-sm text-muted">{state.message}</p>
+        <p className="px-4 py-5 text-sm text-muted">{plainError(state.message)}</p>
       ) : refs.length === 0 ? (
         <p className="px-4 py-5 text-sm text-muted">No matches in this scope.</p>
       ) : (
@@ -695,7 +702,7 @@ function RegionMatchHistory({
           ) : null}
           {pageLoading ? <LoadingState presentation="rows" className="m-3" rowCount={6} label={`Loading ${region.region} matches`} /> : null}
           {pageFailure?.status === 'error' || pageFailure?.status === 'missing' ? (
-            <p className="px-4 py-5 text-sm text-text" role="alert">{pageFailure.message}</p>
+            <p className="px-4 py-5 text-sm text-text" role="alert">{plainError(pageFailure.message)}</p>
           ) : null}
           {pageCount > 1 ? (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-sm text-muted max-sm:px-3" aria-label={`${region.region} match history pagination`}>
@@ -865,10 +872,4 @@ function formatTier(value?: string) {
 function formatCountWithUnit(value: number | undefined, singular: string) {
   const unit = value === 1 ? singular : `${singular}s`
   return `${formatNumber(value)} ${unit}`
-}
-
-function formatSignedDecimal(value?: number) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
-  if (Math.abs(value) < 0.05) return '0'
-  return value > 0 ? `+${formatDecimal(value)}` : formatDecimal(value)
 }

@@ -155,10 +155,10 @@ function teamScore(team: RankingSummaryStanding) {
   return team.rating
 }
 
-function formatSignedDecimal(value?: number) {
+export function formatSignedDecimal(value?: number) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
   if (Math.abs(value) < 0.05) return '0'
-  return value > 0 ? `+${formatDecimal(value)}` : formatDecimal(value)
+  return value > 0 ? `+${formatDecimal(value)}` : `−${formatDecimal(-value)}`
 }
 
 function formatTier(value?: string) {

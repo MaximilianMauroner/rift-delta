@@ -6,7 +6,8 @@ import { LoadingState } from '../../components/ui/loading'
 import { Pager } from '../../components/ui/pager'
 import { eventTierConfig } from '../../domains/rankings/policy'
 import type { EventTier, PublicRecentMatch, RankingSummaryStanding, TeamHistorySeries } from '../../domains/rankings/types'
-import { formatDate, formatNumber, formatRating, formatRatio } from '../../shared/display'
+import { formatDate, formatNumber, formatRating, formatRatio, formatRecord } from '../../shared/display'
+import { plainError } from '../../shared/errors'
 import { cn } from '../../shared/utils'
 import { formatEventWeight, formatRankValue, formatRatingMovement, isEventTier, movementTone, teamRankFor, teamScoreFor } from './boardFormat'
 import { UPSET_CHANCE } from './upset'
@@ -78,7 +79,7 @@ export function RecentMatches({
   const pageStart = (currentPage - 1) * RECENT_MATCH_PAGE_SIZE
   const recentMatches = orderedMatches.slice(pageStart, pageStart + RECENT_MATCH_PAGE_SIZE)
   const pageEnd = totalMatches === 0 ? 0 : pageStart + recentMatches.length
-  const resultSummary = `${formatNumber(totalMatches === 0 ? 0 : pageStart + 1)}-${formatNumber(pageEnd)} of ${formatNumber(totalMatches)}`
+  const resultSummary = `${formatNumber(totalMatches === 0 ? 0 : pageStart + 1)}–${formatNumber(pageEnd)} of ${formatNumber(totalMatches)}`
   const sinceNewest = currentPage === 1 && !historyPending && typeof currentRating === 'number' && Number.isFinite(currentRating) && newestMatch && Number.isFinite(newestMatch.rating)
     ? currentRating - newestMatch.rating
     : undefined
@@ -162,12 +163,12 @@ export function RecentMatches({
       ) : recentMatches.length === 0 ? (
         <p className="px-4 py-4 text-xs text-muted">
           {historyState.status === 'missing' || historyState.status === 'error'
-            ? historyState.message
+            ? plainError(historyState.message)
             : 'No matches in this scope.'}
         </p>
       ) : null}
       {(historyState.status === 'missing' || historyState.status === 'error') && recentMatches.length > 0 ? (
-        <p className="border-t border-line px-4 py-3 text-xs leading-[1.4] text-muted">{historyState.message}</p>
+        <p className="border-t border-line px-4 py-3 text-xs leading-[1.4] text-muted">{plainError(historyState.message)}</p>
       ) : null}
       {totalMatches > RECENT_MATCH_PAGE_SIZE ? (
         <Pager
@@ -256,7 +257,7 @@ function recentMatchesFromHistorySeries(series?: TeamHistorySeries): RecentMatch
 
 /** Series score first, so the sign of the match impact can be checked against the result. */
 function formatTeamMatchMeta(match: RecentMatchSource) {
-  const score = typeof match.wins === 'number' && typeof match.losses === 'number' ? `${match.wins}-${match.losses}` : undefined
+  const score = typeof match.wins === 'number' && typeof match.losses === 'number' ? formatRecord(match.wins, match.losses) : undefined
   const bestOf = typeof match.bestOf === 'number' && match.bestOf > 1 ? `Bo${match.bestOf}` : undefined
   return [score, bestOf, formatDate(match.date), match.event].filter(Boolean).join(' · ')
 }

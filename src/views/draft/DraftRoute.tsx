@@ -1,5 +1,5 @@
 import { SectionSummary } from '../../components/ui/text-toggle'
-import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type FormEvent, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { RefreshCw, Search, TriangleAlert, UserCheck, X } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '../../components/ui/alert'
 import { DEFAULT_ICON_PATCH } from '../../browser/branding/coachIcons'
@@ -33,7 +33,7 @@ import { SkillOrder } from '../champions/SkillOrder'
 import { client, percent, signed, useCoach } from './useCoach'
 
 export function DraftRoute() {
-  const { state: lookupState, lookup, forget } = usePoolLookup()
+  const { state: lookupState, lookup, cancel, forget } = usePoolLookup()
   const linkedHistory = lookupState.status === 'ready' ? lookupState.history : activeHistory()
   const profile = useMemo(() => profilePool(linkedHistory), [linkedHistory])
   const [saved, setSaved] = useState(true)
@@ -73,6 +73,10 @@ export function DraftRoute() {
     }).catch(() => {})
     return () => { active = false }
   }, [])
+  // Old advice turns inert while it updates, which would drop focus from inside it.
+  useLayoutEffect(() => {
+    if (stale && document.activeElement?.closest('[inert]')) focusAdvice()
+  }, [stale])
   function update(patch: Partial<DraftBoardState>) {
     setUndo(undefined)
     if (patch.role && patch.role !== board.role && !patch.pool && linkedHistory) {
@@ -94,7 +98,7 @@ export function DraftRoute() {
     if (!champ) return
     update({ [board.side]: board[board.side].with(board.pickSlot - 1, { championId, hover: false, flex: flexFor(champ) }) })
     // The Lock button leaves with the advice it belonged to.
-    document.getElementById('draft-recommendations')?.focus({ preventScroll: true })
+    focusAdvice()
   }
   async function handleLookup(input: PoolDraft) {
     const loaded = await lookup(input)
@@ -128,6 +132,7 @@ export function DraftRoute() {
       profile={profile}
       board={board}
       onLookup={handleLookup}
+      onCancel={cancel}
       onForget={handleForget}
     />
     <div className="draft-layout">
@@ -146,7 +151,7 @@ export function DraftRoute() {
         {/* It needs the locked champion only, so it stays while the advice below updates. */}
         {own.championId && !own.hover ? <SkillOrder className="draft-skills" championId={own.championId} role={board.role} /> : null}
         {!response && <p role="status">Updating advice…</p>}
-        {response?.error && <p role="alert">{response.error} <Button variant="outline" onClick={() => update({})}>Retry</Button></p>}
+        {response?.error && <p role="alert">{response.error} <Button variant="outline" onClick={() => { focusAdvice(); setBoard({ ...board }) }}>Retry</Button></p>}
         {result?.source === 'Local preview' && <Alert variant="warning" className="mb-4" role="status">
           <TriangleAlert aria-hidden="true" />
           <AlertTitle>The live model is not reachable</AlertTitle>
@@ -160,6 +165,10 @@ export function DraftRoute() {
     {result && <Ranking data={result.data} board={advised} patch={iconPatch} local={result.source === 'Local preview'} />}
     {result && <div className="contents" inert={stale}><NextPick data={result.data} lock={lock} patch={iconPatch} local={result.source === 'Local preview'} /></div>}
   </CoachPage>
+}
+
+function focusAdvice() {
+  document.getElementById('draft-recommendations')?.focus({ preventScroll: true })
 }
 
 function isEmptyBoard(board: DraftBoardState) {
@@ -192,6 +201,7 @@ function AccountBar({
   profile,
   board,
   onLookup,
+  onCancel,
   onForget,
 }: {
   state: LookupState
@@ -199,6 +209,7 @@ function AccountBar({
   profile: ReturnType<typeof profilePool>
   board: DraftBoardState
   onLookup: (input: PoolDraft) => Promise<PersonalHistory | undefined>
+  onCancel: () => void
   onForget: () => void
 }) {
   const [editing, setEditing] = useState(false)
@@ -209,6 +220,16 @@ function AccountBar({
   const running = state.status === 'running'
   const needsRegion = state.status === 'error' && state.needsRegion
   const showForm = !history || editing || state.status === 'error'
+  const message = error ?? (state.status === 'error' ? plainError(state.message) : null)
+  const errorId = useId()
+  const panel = useRef<HTMLDivElement>(null)
+  const formShown = useRef(showForm)
+  // The form and the summary replace each other. Focus that left with one lands on the panel.
+  useLayoutEffect(() => {
+    if (formShown.current === showForm) return
+    formShown.current = showForm
+    if (document.activeElement === document.body) panel.current?.focus({ preventScroll: true })
+  }, [showForm])
 
   async function runLookup(input: PoolDraft) {
     remember('pool.draft', input)
@@ -223,6 +244,7 @@ function AccountBar({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (running) return
     const parsed = parseRiotId(riotId)
     if (!parsed.ok) {
       setError(parsed.error)
@@ -256,7 +278,7 @@ function AccountBar({
     ? ` · waiting ${Math.ceil(progress.waitingMs / 1000)} s for Riot rate limit`
     : ''
 
-  return <Panel className="coach-block draft-account">
+  return <Panel ref={panel} role="region" tabIndex={-1} aria-label="Riot account" className="coach-block draft-account">
     {history && !showForm ? (
       <div className="draft-account-summary">
         <div className="draft-account-identity">
@@ -290,8 +312,10 @@ function AccountBar({
             autoComplete="off"
             spellCheck={false}
             aria-invalid={error ? true : undefined}
+            aria-describedby={message ? errorId : undefined}
           />
         </label>
+        {message && <p id={errorId} className="field-error" role="alert">{message}</p>}
         <label className="draft-account-region">
           <span>Region</span>
           <Select value={platform || (needsRegion ? 'EUW1' : '')} onChange={(event) => setPlatform(event.target.value as Platform | '')}>
@@ -300,10 +324,11 @@ function AccountBar({
           </Select>
         </label>
         <div className="draft-account-actions">
-          <Button type="submit" disabled={running}>
+          {/* Not `disabled` while it runs: that would drop focus from the button just pressed. */}
+          <Button type="submit" aria-disabled={running || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
             <Search size={14} aria-hidden="true" />{running ? 'Loading…' : 'Link account'}
           </Button>
-          {history && <Button type="button" variant="ghost" disabled={running} onClick={() => setEditing(false)}>Cancel</Button>}
+          {history && <Button type="button" variant="ghost" disabled={running} onClick={() => { setEditing(false); setError(null); if (state.status === 'error') onCancel() }}>Cancel</Button>}
         </div>
       </form>
     )}
@@ -314,12 +339,6 @@ function AccountBar({
           <progress max={progress.total} value={progress.done} aria-label="Ranked games loaded" />
         )}
       </div>
-    )}
-    {(error || state.status === 'error') && (
-      <p className="draft-account-error text-xs" role="alert">
-        <TriangleAlert size={14} aria-hidden="true" />
-        <span>{error ?? (state.status === 'error' ? plainError(state.message) : '')}</span>
-      </p>
     )}
   </Panel>
 }

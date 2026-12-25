@@ -64,8 +64,8 @@ export function RoleFilter({ value, onChange }: { value: Role | '*'; onChange: (
   </div>
 }
 
-export function RankFilter({ value, available, onChange }: {
-  value: string; available: string[]; onChange: (rank: string) => void
+export function RankFilter({ value, available, loading, onChange }: {
+  value: string; loading: boolean; available: string[]; onChange: (rank: string) => void
 }) {
   const tiers = [...new Set([...ranks, ...available])]
   return <Filter label="Rank tier" value={value || 'All ranks'} icon={<Medal size={16} aria-hidden />}>
@@ -73,11 +73,11 @@ export function RankFilter({ value, available, onChange }: {
       {tiers.map(tier => {
         const disabled = !available.includes(tier)
         return <Popover.Close key={tier} disabled={disabled} aria-pressed={tier === value}
-          title={disabled ? 'Not stratified in this sample' : undefined} onClick={() => onChange(tier)}>{tier}</Popover.Close>
+          title={disabled && !loading ? 'Not stratified in this sample' : undefined} onClick={() => onChange(tier)}>{tier}</Popover.Close>
       })}
       <Popover.Close className="ch-all-ranks" aria-pressed={!value} onClick={() => onChange('')}>ALL</Popover.Close>
     </div>
-    {tiers.length > available.length && <p>Dimmed ranks are not stratified in this sample.</p>}
+    {tiers.length > available.length && <p>{loading ? 'Loading the available ranks…' : 'Dimmed ranks are not stratified in this sample.'}</p>}
   </Filter>
 }
 

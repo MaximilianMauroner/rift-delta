@@ -1,4 +1,5 @@
 import { losingStandout, playerPerformanceMetrics, type PlayerSignal } from '../../domains/rankings/read'
+import { formatSigned } from '../../shared/display'
 import { formatMetric } from './playerMetricFormat'
 
 export function PlayerMetric({ signal }: { signal: PlayerSignal }) {
@@ -17,7 +18,7 @@ export function PlayerContext({ signal, emphasizeGap }: { signal: PlayerSignal; 
   </span>
   return <span className="r8-player-context" data-standout={losingStandout(signal)}>
     {signal.team.wins}–{signal.team.losses}
-    {difference !== undefined && <span>{difference > 0 ? '+' : ''}{difference} vs expected</span>}
+    {difference !== undefined && <span>{formatSigned(difference)} vs expected</span>}
   </span>
 }
 

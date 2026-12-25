@@ -4,12 +4,15 @@ import {
   usePlayerDirectory, useRankingSnapshot, type PublicSnapshotState,
 } from '../../browser/rankings/usePublicArtifacts'
 import { TeamMark } from '../../components/TeamMark'
+import { Alert } from '../../components/ui/alert'
+import { LoadingState } from '../../components/ui/loading'
 import { Select } from '../../components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TableRowHead } from '../../components/ui/table'
 import { ROLES } from '../../domains/rankings/observed-rosters'
 import { playerDiscovery, playersForScope } from '../../domains/rankings/read'
 import type { CompactPlayer, PublicRankingManifest, PublicTeamStanding, Role } from '../../domains/rankings/types'
 import { formatDate, formatRating, teamKey } from '../../shared/display'
+import { plainError } from '../../shared/errors'
 import { formatRatingMovement } from '../rankings/boardFormat'
 import { checkpointName } from '../../browser/rankings/checkpointLabels'
 
@@ -34,8 +37,8 @@ function periodsFor(data: PublicRankingManifest): Period[] {
 
 export default function TournamentCheckpoints({ scope, compareScope }: { scope: string; compareScope: string | null }) {
   const manifest = useRankingManifest()
-  if (manifest.status === 'error' || manifest.status === 'missing') return <p role="alert">{manifest.message}</p>
-  if (manifest.status !== 'ready') return <p role="status">Loading checkpoints…</p>
+  if (manifest.status === 'error' || manifest.status === 'missing') return <Alert variant="warning" role="alert" className="mx-[var(--page-x)] mt-3 w-auto">{plainError(manifest.message)}</Alert>
+  if (manifest.status !== 'ready') return <LoadingState presentation="inline" className="px-[var(--page-x)] py-5" label="Loading checkpoints…" />
   const periods = periodsFor(manifest.data)
   const to = periods.find(period => period.scope === scope) ?? periods[0]
   if (!to) return <p className="p-4">No published rankings yet.</p>
@@ -72,7 +75,7 @@ function PeriodPicker({ label, periods, value, onChange }: {
 }) {
   return <label className="grid min-w-0 gap-1 text-sm font-semibold text-muted">
     {label}
-    <Select className="w-full min-w-0 max-w-none border-line font-semibold"
+    <Select className="w-full min-w-0 max-w-none font-normal"
       value={value.scope} onChange={event => onChange(periods[event.target.selectedIndex])}>
       {periods.map(period => <option value={period.scope} key={period.scope}>{period.label}</option>)}
     </Select>
@@ -85,9 +88,9 @@ function CheckpointChanges({ data, from, to }: { data: PublicRankingManifest; fr
   const before = useRankingSnapshot(data, first)
   const after = useRankingSnapshot(data, last)
   const directory = usePlayerDirectory(data, !first.checkpoint || !last.checkpoint)
-  if (after.status === 'error' || after.status === 'missing') return <p role="alert">{after.message}</p>
-  if (before.status === 'error' || before.status === 'missing') return <p role="alert">{before.message}</p>
-  if (after.status !== 'ready' || before.status !== 'ready') return <p role="status">Loading rankings…</p>
+  if (after.status === 'error' || after.status === 'missing') return <Alert variant="warning" role="alert">{plainError(after.message)}</Alert>
+  if (before.status === 'error' || before.status === 'missing') return <Alert variant="warning" role="alert">{plainError(before.message)}</Alert>
+  if (after.status !== 'ready' || before.status !== 'ready') return <LoadingState presentation="inline" label="Loading rankings…" />
   const previous = eligibleTeams(before)
   const current = eligibleTeams(after)
   const byTeam = new Map(previous.map(team => [teamKey(team), team]))
@@ -164,7 +167,7 @@ function ChangeRow({ team, previousRank, change, maxChange }: {
   team: PublicTeamStanding; previousRank?: number; change?: number; maxChange: number
 }) {
   return <TableRow>
-    <TableRowHead className="py-2">
+    <TableRowHead className="py-2 whitespace-normal">
       <span className="flex items-center gap-2">
         <TeamMark team={team.team} code={team.code} className="size-8 max-sm:hidden" />
         <span className="wrap-anywhere">{team.team}</span>

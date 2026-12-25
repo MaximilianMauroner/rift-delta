@@ -104,10 +104,12 @@ test('Scouting report loads its index and one player file from the published gen
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'The report fits the mobile viewport')
 
     await page.goto(`http://127.0.0.1:${address.port}/pro/scouting?player=${encodeURIComponent('e-2|Mid')}`)
-    await page.getByText(/Too few games for a report on e-2/).waitFor()
+    await heading('e-2')
+    await page.getByRole('heading', { level: 2, name: /Too few games for a report on e-2/ }).waitFor()
     await page.getByText(/A report needs 20/).waitFor()
 
     await page.goto(`http://127.0.0.1:${address.port}/pro/scouting?player=nobody%7CMid`)
+    await heading('Scouting report')
     await page.getByText('No report matches this link.').waitFor()
     assert.equal(await addressText(), '/pro/scouting?player=nobody|Mid')
     await page.reload()
@@ -116,7 +118,7 @@ test('Scouting report loads its index and one player file from the published gen
     await page.getByRole('combobox', { name: 'Player', exact: true }).selectOption(`${FOCAL}|Mid`)
     await heading('Focal')
     // The scope line names both ends of the counted data, so a lost start date fails here.
-    await page.getByText("Reports use games with complete rosters from 1 Jan 2026 through 10 Jun 2026; a player's sample starts at their own first game. Recent stats cover the 90 days ending then.").waitFor()
+    await page.getByText("Reports use games with complete rosters from Jan 1, 2026 through Jun 10, 2026; a player's sample starts at their own first game. Recent stats cover the 90 days ending then.").waitFor()
     await page.goto(`http://127.0.0.1:${address.port}/pro/scouting?scope=all`)
     await heading('Scouting')
     const directory = page.getByRole('table', { name: 'Player statistics' })

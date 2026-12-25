@@ -32,6 +32,7 @@
     --color-surface: var(--surface);
     --color-raised: var(--raised);
     --color-line: var(--line);
+    --color-field-line: var(--field-line);
     --color-text: var(--text);
     --color-muted: var(--muted);
     --color-focus: var(--focus);

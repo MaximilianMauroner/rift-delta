@@ -23,6 +23,8 @@ const ROW_GAP = 0.75
 const HEADER_H = 2
 const LANE_LABEL_H = 1.875
 const FADE_W = 2.5
+/** Cards off the traced path. Any fainter and their muted text drops under 4.5:1. */
+const DIMMED = 'opacity-70'
 /** Frame padding and the border the cards sit inside. */
 const FRAME_INSET = 0.75
 type Geometry = { cardW: number; cardH: number; columnW: number; roomy: boolean }
@@ -76,6 +78,7 @@ export function TournamentBracket({ series, timezone }: { series: TournamentSeri
     hover: setHovered,
     toggle: (team) => setPinned((current) => current === team ? null : team),
   }
+  const status = useRef<HTMLDivElement>(null)
   const names = useMemo(() => new Map(series.flatMap((entry) => entry.teams.map((team) => [teamKey(team), team.name] as const))), [series])
 
   return <div className="grid min-w-0 gap-4">
@@ -85,10 +88,14 @@ export function TournamentBracket({ series, timezone }: { series: TournamentSeri
         : section.kind === 'swiss' ? <SwissView section={section} trace={trace} timezone={timezone} />
           : <GroupsView section={section} trace={trace} names={names} />}
     </section>)}
-    <div className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted" aria-live="polite">
+    <div ref={status} tabIndex={-1} className="flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted" aria-live="polite">
       {pinned
         ? <><span>Tracing <strong className="text-text">{displayName(names.get(pinned) ?? pinned)}</strong></span>
-          <Button variant="outline" size="xs" onClick={() => setPinned(null)}>Clear</Button></>
+          <Button variant="outline" size="xs" onClick={() => {
+            // Clear goes away with the trace. Focusing the team instead would start tracing it again.
+            status.current?.focus()
+            setPinned(null)
+          }}>Clear</Button></>
         : <span>Bracket inferred from schedule results. Select a team to trace its path.</span>}
     </div>
   </div>
@@ -215,13 +222,13 @@ function Connector({ from, toX, toY, lit, geometry }: { from: Placed; toX: numbe
   const y1 = from.y + geometry.cardH / 2
   const xm = toX - COL_GAP / 2
   return <path d={`M ${x1} ${y1} H ${xm} V ${toY} H ${toX}`} fill="none" strokeWidth={lit ? 2 : 1} vectorEffect="non-scaling-stroke"
-    className={cn('motion-safe:transition-[stroke]', lit ? 'stroke-focus' : 'stroke-line')} />
+    className={cn('motion-safe:transition-[stroke]', lit ? 'stroke-focus' : 'stroke-field-line')} />
 }
 
 function ChampionCard({ team, trace, x, y, width = CARD_W }: { team: TournamentSeries['teams'][number]; trace: Trace; x?: number; y?: number; width?: number }) {
   const key = teamKey(team)
   const dimmed = trace.active !== null && key !== trace.active
-  return <div className={cn('flex items-center gap-3 rounded-lg border border-[var(--lit-edge)] bg-[var(--lit-plate)] px-3 py-3 motion-safe:transition-opacity', dimmed && 'opacity-40')}
+  return <div className={cn('flex items-center gap-3 rounded-lg border border-[var(--lit-edge)] bg-[var(--lit-plate)] px-3 py-3 motion-safe:transition-opacity', dimmed && DIMMED)}
     style={x === undefined || y === undefined ? undefined : { position: 'absolute', left: rem(x), top: rem(y - 1.5), width: rem(width) }}>
     {team.name ? <TeamMark team={team.name} className="size-7" /> : null}
     <div className="grid min-w-0">
@@ -288,13 +295,13 @@ function SeriesCard({ series, trace, timezone, compact = false, height = CARD_H,
   const dimmed = trace.active !== null && !traced
   const teams = series.teams.length ? series.teams : [undefined, undefined]
   const unresolved = hasUnresolvedResult(series)
-  const status = <span className={cn('flex min-w-0 items-center gap-1.5 truncate', unresolved && 'text-text')}>{live ? <Badge variant="emphasis" className="px-1.5 py-0">Live</Badge> : null}{statusText(series, timezone)}</span>
+  const status = <span className={cn('flex min-w-0 items-center gap-1.5 truncate', unresolved && 'text-text')}>{live ? <Badge variant="emphasis" className="h-4 px-1.5 py-0 leading-none">Live</Badge> : null}{statusText(series, timezone)}</span>
   // Compact Swiss cards skip dates to stay dense, but still say when a series is live, postponed, cancelled or missing its result.
   const flagged = live || unresolved || series.status === 'postponed' || series.status === 'cancelled'
   return <article aria-label={seriesLabel(series)} data-first-answer="tournaments"
     className={cn('grid overflow-hidden rounded-lg border bg-surface motion-safe:transition-[opacity,border-color]',
       live ? 'border-[var(--live)]' : 'border-line',
-      traced && 'border-focus', dimmed && 'opacity-40', compact ? 'py-1' : 'pb-1')}
+      traced && 'border-focus', dimmed && DIMMED, compact ? 'py-1' : 'pb-1')}
     style={compact ? undefined : { height: rem(height) }}>
     {!compact ? <div className="flex h-5 items-center justify-between gap-2 px-3 pt-0.5 text-xs text-muted tabular-nums">
       {status}
@@ -384,7 +391,7 @@ function StandingRow({ standing, trace, name }: { standing: Standing; trace: Tra
   const dimmed = trace.active !== null && trace.active !== standing.team
   return <button type="button" data-slot="bracket-team" aria-pressed={trace.pinned === standing.team}
     className={cn('flex h-9 w-full min-w-0 items-center gap-2 px-3 text-sm outline-none hover:bg-raised focus-visible:bg-raised focus-visible:ring-1 focus-visible:ring-focus motion-safe:transition-opacity',
-      trace.pinned === standing.team && 'bg-[var(--focus-wash)]', dimmed && 'opacity-40')}
+      trace.pinned === standing.team && 'bg-[var(--focus-wash)]', dimmed && DIMMED)}
     onMouseEnter={() => trace.hover(standing.team)} onMouseLeave={() => trace.hover(null)}
     onFocus={() => trace.hover(standing.team)} onBlur={() => trace.hover(null)}
     onClick={() => trace.toggle(standing.team)}>

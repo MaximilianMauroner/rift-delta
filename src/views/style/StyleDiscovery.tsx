@@ -5,6 +5,7 @@ import { profileScope, routeHref, writeAddress } from '../../browser/navigation'
 import { Segmented } from '../../components/ui/segmented'
 import { Input } from '../../components/ui/input'
 import { Select } from '../../components/ui/select'
+import { formatDate } from '../../shared/display'
 import { ROLES, STYLE_SCOPES, similarStyles, playerKey, type StyleEntity, type StyleProfileArtifact } from '../../domains/style/profile'
 
 function identity(row: StyleEntity) {
@@ -66,6 +67,6 @@ export function StyleDiscovery({ artifact, query, searchRef }: { searchRef: RefO
       {!matches.length && <p>No comparable pairs. Try a different season or clear the filters.</p>}
     </div>
     {matches.length > limit && <TextToggle onClick={() => setLimit(limit + 20)}>Show more pairs</TextToggle>}
-    {table.through && <p className="style-scope">Through {table.through}</p>}
+    {table.through && <p className="style-scope">Through {formatDate(table.through)}</p>}
   </section>
 }

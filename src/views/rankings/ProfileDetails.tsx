@@ -18,7 +18,7 @@ export function ProfileDetails({ id, role }: { id: string; role?: Role }) {
         <SheetHeader><SheetTitle>{detail}</SheetTitle></SheetHeader>
         <div className="min-w-0 overflow-auto pb-5">
           <RouteErrorBoundary>
-            <Suspense fallback={<p role="status">Loading report…</p>}>
+            <Suspense fallback={<p role="status" className="p-4 text-sm text-muted">Loading report…</p>}>
               {detail === 'Scouting report' && role ? <Scouting id={id} role={role} />
                 : detail === 'Style comparison' ? <Style id={id} role={role} scope={profileScope(currentQuery().get('scope'))} /> : null}
             </Suspense>

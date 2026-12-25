@@ -199,7 +199,7 @@ export function MatchesView({ addressQuery, state, onRequestPages, search, onSea
   return (
     <PageShell aria-label="Match history results" className="matches-view">
       <div className="matches-ledger-heading">
-        <h2 id={headingId} className="matches-heading">{formatNumber(filtered.length)} series</h2>
+        <h2 id={headingId} className="section-title matches-heading">{formatNumber(filtered.length)} series</h2>
         <p className="text-xs text-muted">
           {formatNumber(filteredGameCount)} games · {formatNumber(filteredLeagueCount)} {filteredLeagueCount === 1 ? 'league' : 'leagues'} · {formatNumber(filteredEventCount)} {filteredEventCount === 1 ? 'event' : 'events'}
         </p>

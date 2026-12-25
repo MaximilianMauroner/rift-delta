@@ -1,4 +1,4 @@
-import { Globe2 } from 'lucide-react'
+import { CalendarDays, Globe2 } from 'lucide-react'
 import { useCallback, useMemo } from 'react'
 import { loadInventory, loadWindow, selectWindow, windowKey, periodName, type ChampionSet } from '../../browser/champions/windows'
 import { loadChampionsIndex } from '../../browser/champions/championData'
@@ -35,10 +35,12 @@ export function useChampionPeriod() {
   if (singleIndex && meta) reasons.set(meta.scope.patch, undefined)
   const state = inventory.state.status === 'ready' ? index.state : inventory.state
   const retry = inventory.state.status === 'ready' ? index.retry : inventory.retry
+  const pending = state.status === 'loading' ? 'Loading…' : 'Unavailable'
   const controls = <>
-    {singleIndex ? <span className="ch-filter-trigger" data-static title="Only this region is published"><Globe2 size={16} aria-hidden /><span>{region}</span></span> :
+    {singleIndex ? <span className="ch-filter-trigger" data-static title={meta && 'Only this region is published'}><Globe2 size={16} aria-hidden /><span>{region ?? pending}</span></span> :
       <RegionFilter regions={regions} value={region ?? ''} onChange={next => setPeriod(active, next)} />}
-    <PeriodFilter patches={patches} reasons={reasons} value={active} onChange={next => setPeriod(next, region)} />
+    {singleIndex && !meta ? <span className="ch-filter-trigger" data-static><CalendarDays size={16} aria-hidden /><span>{active ? periodName(active) : pending}</span></span> :
+      <PeriodFilter patches={patches} reasons={reasons} value={active} onChange={next => setPeriod(next, region)} />}
   </>
   const coverage = !unavailable && meta && <div className="period-coverage">
     <span>{formatInt(meta.weighting?.rawPeriodGames ?? meta.coverage.distinctGames)} games</span>

@@ -22,6 +22,8 @@ import { StyleTeamPhases } from './StyleTeamPhases'
 import { StyleThreats } from './StyleThreats'
 import { formatStyleValue, profileReading } from './presentation'
 import './style-profiles.css'
+import { formatDate } from '../../shared/display'
+import { plainError } from '../../shared/errors'
 
 const VIEW_OPTIONS: SegmentedOption<'player' | 'team'>[] = [{ value: 'player', label: 'Players' }, { value: 'team', label: 'Teams' }]
 
@@ -37,8 +39,8 @@ export function EntityStyle({ id, role, scope }: { id: string; role?: string; sc
   const [query, setQuery] = useState(() => new URLSearchParams(role
     ? { scope, view: 'player', role, pa: `${id}|${role}` }
     : { scope, view: 'team', ta: id }))
-  if (state.status === 'loading') return <p role="status">Loading style…</p>
-  if (state.status !== 'ready') return <p>Style data unavailable. <Button variant="outline" onClick={retry}>Retry</Button></p>
+  if (state.status === 'loading') return <LoadingState presentation="inline" className="px-5" label="Loading style…" />
+  if (state.status !== 'ready') return <DataState className="mx-4" title="Style data unavailable" action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.status === 'error' ? plainError(state.message) : 'Style profiles are not published yet.'}</DataState>
   return <Profiles artifact={state.data} query={query} onChange={params => {
     const next = new URLSearchParams(query)
     for (const [key, value] of Object.entries(params)) next.set(key, value)
@@ -75,7 +77,7 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
     return <p className="px-5">No style data for this profile in the selected period.</p>
   }
   return <div className="style-profiles">
-    {!onChange && <a className="justify-self-start" href={routeHref('profiles', { scope, view })} onClick={event => {
+    {!onChange && <a className="style-back" href={routeHref('profiles', { scope, view })} onClick={event => {
       if (!event.metaKey && !event.ctrlKey && !event.shiftKey && backToOpener()) event.preventDefault()
     }}>← Back</a>}
     <div className="style-controls" data-scope={scope}>
@@ -101,11 +103,12 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
           {options.filter(row => entity && entityKey(row) !== entityKey(entity)).map(row => <option value={entityKey(row)} key={entityKey(row)}>{optionLabel(row)}</option>)}
         </Select></label>
       <div className="style-scope-summary">
-        <p className="style-scope">{table.through ? `Historical ${hasRadarPercentiles ? 'percentiles' : 'records'} through ${table.through}.` : 'Historical records. No counted games.'}</p>
+        <p className="style-scope">{table.through ? `Historical ${hasRadarPercentiles ? 'percentiles' : 'records'} through ${formatDate(table.through)}.` : 'Historical records. No counted games.'}</p>
       </div>
     </div>
     {entity && selected ? <>
-      {compare && comparison && hasRadarPercentiles && <section className="style-lines" aria-label="Style percentiles">
+      {compare && comparison && hasRadarPercentiles && <section className="style-lines" aria-labelledby="style-lines-title">
+        <h2 id="style-lines-title" className="sr-only">Style percentiles</h2>
         {measures.map((measure, index) => {
           const other = compare[index]
           if (!measure.metric.axis || !other || (measure.percentile === null && other.percentile === null)) return null
@@ -146,7 +149,7 @@ function Profiles({ artifact, query, onChange }: { artifact: StyleProfileArtifac
       {view === 'team' && state.ta ? <StyleTeamPhases teams={[state.ta, ...(state.tb ? [state.tb] : [])]} measures={[measures, ...(compare ? [compare] : [])]} /> : null}
       {view === 'team' && state.ta ? <StyleThreats team={state.ta} scope={scope} source={artifact.sourceSha256} /> : null}
       <StyleMeasuresTable measures={measures} compare={compare} name={entity.name} compareName={comparison?.name} selected={selected.metric.key} onSelect={onSelect} peerLabel={peerLabel} />
-    </> : <Panel><DataState icon={null} title="No profiles in this scope">Choose another scope.</DataState></Panel>}
+    </> : <Panel><DataState icon={null} titleAs="h2" title="No profiles in this scope">Choose another scope.</DataState></Panel>}
   </div>
 }
 
@@ -165,9 +168,9 @@ export function StyleProfileRoute() {
   return <RouteFrame mode="profiles" scope={scope} nav={{ searchRef: comparing ? undefined : searchRef }}
     header={<ModeHeader mode="profiles"><PlayerViews mode="profiles" scope={scope} /></ModeHeader>}>
         {state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading style profiles" />
-          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<Radar size={26} aria-hidden="true" />} title="Style profiles are not published" action={<a className={buttonVariants({ variant: 'outline' })} href={scopedHref('players', scope)}>Open Players</a>}>Style profiles compare how each player and team plays: lane leads, farm, damage for gold, kill participation, survival and vision. None are published yet. Players and Scouting have the published player stats.</DataState></Panel></section>
-          : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} title="Style profiles could not be loaded"
-            action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.message}</DataState></Panel></section>
+          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<Radar size={26} aria-hidden="true" />} titleAs="h2" title="Style profiles are not published" action={<a className={buttonVariants({ variant: 'outline' })} href={scopedHref('players', scope)}>Open Players</a>}>Style profiles compare how each player and team plays: lane leads, farm, damage for gold, kill participation, survival and vision. None are published yet. Players and Scouting have the published player stats.</DataState></Panel></section>
+          : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={null} titleAs="h2" title="Style profiles could not be loaded"
+            action={<Button variant="outline" onClick={retry}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
             : comparing
               ? <Profiles artifact={state.data} query={query} />
               : <StyleDiscovery searchRef={searchRef} artifact={state.data} query={query} />}

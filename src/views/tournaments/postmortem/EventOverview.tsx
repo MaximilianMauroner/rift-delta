@@ -23,6 +23,7 @@ import {
 import type { Rate } from '../../../domains/rankings/field-statistics'
 import { percent, signedGold } from '../../../components/fieldFormat'
 import { ReportHighlights } from './ReportHighlights'
+import { formatDate } from '../../../shared/display'
 import { leagueColor } from '../../../shared/teamColor'
 
 const LIST_LENGTH = 5
@@ -182,23 +183,23 @@ export function EventOverview({
           <Table className="w-full table-fixed text-xs" aria-label="Most picked champions">
             <TableHeader className="text-left text-muted">
               <TableRow>
-                <TableHead className="w-[34%] py-1 font-normal">Champion</TableHead>
-                <TableHead className="py-1 text-right font-normal">Picks</TableHead>
+                <TableHead className="w-[28%] py-1 font-normal sm:w-[34%]">Champion</TableHead>
+                <TableHead className="px-1 py-1 text-right font-normal sm:px-2">Picks</TableHead>
                 <TableHead className="hidden py-1 text-right font-normal sm:table-cell">Teams</TableHead>
-                <TableHead className="py-1 text-right font-normal">W–L</TableHead>
-                <TableHead className="w-[38%] py-1 pl-3 font-normal">Win rate and likely range</TableHead>
+                <TableHead className="px-1 py-1 text-right font-normal sm:px-2">W–L</TableHead>
+                <TableHead className="w-[42%] py-1 font-normal whitespace-normal sm:w-[38%] sm:pl-3">Win rate and likely range</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody className="divide-y divide-line">
               {summary.champions.slice(0, CHAMPION_ROWS).map((champion) => (
                 <TableRow key={champion.champion}>
                   <TableCell className="truncate py-1.5 font-semibold">{champion.champion}</TableCell>
-                  <TableCell className="py-1.5 text-right tabular-nums">{champion.picks}</TableCell>
+                  <TableCell className="px-1 py-1.5 text-right tabular-nums sm:px-2">{champion.picks}</TableCell>
                   <TableCell className="hidden py-1.5 text-right tabular-nums sm:table-cell">{champion.teams}</TableCell>
-                  <TableCell className="py-1.5 text-right tabular-nums">
+                  <TableCell className="px-1 py-1.5 text-right tabular-nums sm:px-2">
                     {champion.rate.successes}–{champion.rate.trials - champion.rate.successes}
                   </TableCell>
-                  <TableCell className="py-1.5 pl-3">
+                  <TableCell className="py-1.5 sm:pl-3">
                     <IntervalBar rate={champion.rate} />
                   </TableCell>
                 </TableRow>
@@ -236,7 +237,7 @@ function IntervalBar({ rate }: { rate: Rate }) {
   if (!rate.interval || rate.value === null) return null
   return (
     <span className="flex items-center gap-2">
-      <span className="relative block h-3 min-w-8 flex-1" aria-hidden="true">
+      <span className="relative block h-3 min-w-5 flex-1 sm:min-w-8" aria-hidden="true">
         <span className="absolute inset-x-0 top-1/2 border-t border-line" />
         <span className="absolute inset-y-0 left-1/2 border-l border-dashed border-line" />
         <span
@@ -295,7 +296,7 @@ function GameList({
                       {code(row.teamId)} {row.result === 'W' ? 'beat' : 'lost to'} {code(row.opponentId)}
                     </span>
                     <span className="block text-xs font-normal text-muted">
-                      <time className="whitespace-nowrap">{row.date}</time>
+                      <time dateTime={row.date} className="whitespace-nowrap">{formatDate(row.date)}</time>
                       {row.gameNumber ? ` · Game ${row.gameNumber}` : ''}
                       {row.phase ? ` · ${row.phase}` : ''}
                     </span>

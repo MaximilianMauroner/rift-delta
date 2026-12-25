@@ -6,14 +6,15 @@ import { Panel, PanelBody, PanelHeader } from '../../components/ui/panel'
 import { Select } from '../../components/ui/select'
 import { SCOUTING_RULES, type GameRow, type ScoutingIndex, type ScoutingPlayer } from '../../domains/scouting/report'
 import { laneVariation, targetedBanDepletion } from './performance'
-import { fullDate, percent, signed, winLoss } from './presentation'
+import { percent, signed, winLoss } from './presentation'
+import { formatDate } from '../../shared/display'
 
 export function TargetedBans({ games, through }: { games: GameRow[]; through: string }) {
   const steps = targetedBanDepletion(games, through)
   return <Panel aria-label="Targeted ban depletion">
     <PanelHeader title="Targeted ban depletion" />
     <PanelBody className="grid gap-2 sc-num">
-      <p className="sc-source">At least two games in {SCOUTING_RULES.windowDays} days through {fullDate(through)}. Bans remove the most games first, then the most wins. Records show wins and losses.</p>
+      <p className="sc-source">At least two games in {SCOUTING_RULES.windowDays} days through {formatDate(through)}. Bans remove the most games first, then the most wins. Records show wins and losses.</p>
       {steps.length ? <ol className="divide-y divide-line">{steps.map(({ banned, remaining }) =>
         <li key={banned.length} className="grid gap-1 py-2">
           <div className="flex flex-wrap justify-between gap-1"><b>{banned.length}. {banned.map(row => row.champion).join(' + ')}</b><span>{remaining.length} left</span></div>
@@ -62,7 +63,7 @@ export function Consistency({ games, index, player }: { games: GameRow[]; index:
       {wins * 2 < games.length && brightSpots.length > 0 && <details>
         <SectionSummary>Lane leads in losses · {brightSpots.length} games</SectionSummary>
         <p className="sc-source">Teams won {percent(wins / games.length)} with {player.name}. These leads of at least {SCOUTING_RULES.laneBin} gold are observed across rosters, without teammate or opponent adjustments.</p>
-        <ul>{brightSpots.toReversed().map((game, i) => <li key={i}>{fullDate(game.date)} · {game.champion} vs {game.opponent} · {signed(game.values.gd15!)}</li>)}</ul>
+        <ul>{brightSpots.toReversed().map((game, i) => <li key={i}>{formatDate(game.date)} · {game.champion} vs {game.opponent} · {signed(game.values.gd15!)}</li>)}</ul>
       </details>}
     </PanelBody>
   </Panel>

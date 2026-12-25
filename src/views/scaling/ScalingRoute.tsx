@@ -99,6 +99,7 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
             ) : state.status === 'missing' ? (
               <section className="scaling-page"><Panel>
                 <DataState
+                  titleAs="h2"
                   icon={<Database size={26} aria-hidden="true" />}
                   title={methodology ? 'No model accuracy report yet' : 'No scaling data yet'}
                   action={<a className={buttonVariants({ variant: 'outline' })} href={routeHref('champions')}>Open Champion stats</a>}
@@ -110,7 +111,7 @@ export function ScalingRoute({ methodology = false }: { methodology?: boolean })
               </Panel></section>
             ) : state.status === 'error' ? (
               <section className="scaling-page"><Panel>
-                <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Game-state data could not be loaded" action={<Button variant="outline" onClick={retry}><RefreshCw aria-hidden="true" />Try again</Button>}>
+                <DataState titleAs="h2" icon={<AlertTriangle size={26} aria-hidden="true" />} title="Game-state data could not be loaded" action={<Button variant="outline" onClick={retry}><RefreshCw aria-hidden="true" />Try again</Button>}>
                   {plainError(state.message)}
                 </DataState>
               </Panel></section>

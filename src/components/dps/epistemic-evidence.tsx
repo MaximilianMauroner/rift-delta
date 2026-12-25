@@ -274,7 +274,7 @@ function formatSignedPercent(value: number | null): string {
   const percent = value * 100;
   const body = `${Math.abs(percent).toFixed(1)}%`;
   if (percent > 0) return `+${body}`;
-  if (percent < 0) return `-${body}`;
+  if (percent < 0) return `−${body}`;
   return `0.0%`;
 }
 

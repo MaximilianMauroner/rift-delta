@@ -3,7 +3,9 @@ import { z } from 'zod'
 import { useResource } from '../../browser/useResource'
 import type { PersonalHistory } from '../../domains/champions/personal'
 import { analyzeProfile } from '../../domains/champions/pool'
-import { championCatalogEntry, type PublishedChampionsIndex } from '../../domains/champions/published'
+import { ROLE_LABELS, type PublishedChampionsIndex } from '../../domains/champions/published'
+import type { Role } from '../../domains/champions/types'
+import { championName } from '../../domains/coach/catalog'
 import { formatPct, formatSignedPp } from '../champions/format'
 import type { ChampionPool } from './storage'
 
@@ -45,7 +47,7 @@ export function ProfileInsights({ history, index, pool }: {
   const remote = state.status === 'ready' ? state.data : {}
   const allInPool = report.observations.every(row => championIds.includes(row.champion))
   const remoteBans = allInPool ? remote.recommendedPoolBans?.map(Number).filter(id => id > 0 && !championIds.includes(id)) : undefined
-  const name = (id: number) => championCatalogEntry(index?.champions ?? {}, id).name
+  const name = (id: number) => index?.champions[id]?.name ?? championName(id)
   const result = (row: z.infer<typeof record>) => formatPct(row.wins / row.games) + ' · ' + row.games + ' games'
   const poolHint = pool.length ? 'Too few comparable games.' : 'Add champions to your pool to compare results.'
   function results(rows: typeof report.strength, opponent = false) {
@@ -78,7 +80,7 @@ export function ProfileInsights({ history, index, pool }: {
     <section>
       <h2>Recurring mistakes and follow-up</h2>
       <p>Review games with at least three deaths per ten minutes twice in a row on the same pick and role. Check how often you stayed below that rate afterward.</p>
-      <ul>{report.mistakes.map(row => <li key={row.championId + row.role}><b>{name(row.championId)} · {row.role}</b>
+      <ul>{report.mistakes.map(row => <li key={row.championId + row.role}><b>{name(row.championId)} · {ROLE_LABELS[row.role as Role] ?? row.role}</b>
         {row.opportunities ? row.improved + ' of ' + row.opportunities + ' below' : 'Awaiting follow-up'}</li>)}</ul>
       {remote.recurringMistakes?.map(row => <p key={row.pattern}>{row.pattern} · {row.games} games</p>)}
       {!report.mistakes.length && !remote.recurringMistakes?.length && <p>{matches.some(m => m.participants[m.selfIndex].deaths != null) ? 'No repeated death pattern.' : 'Death counts unavailable in this history.'}</p>}

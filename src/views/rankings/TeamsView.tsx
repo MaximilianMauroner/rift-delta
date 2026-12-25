@@ -34,6 +34,7 @@ import type { CompactPlayer, PublicCurrentLineup, RankingSummaryStanding, TeamHi
 import { useTeamDetailAddress } from '../../hooks/useTeamDetailAddress'
 import type { ChartPoint } from '../../shared/chartPoints'
 import { formatDate, formatNumber, formatRating, formatSigned, teamKey } from '../../shared/display'
+import { plainError } from '../../shared/errors'
 import { cn } from '../../shared/utils'
 import { RegionalStrengthTeaser } from './BoardCells'
 import { ModeHeader } from '../AppShell'
@@ -62,7 +63,6 @@ const LEGACY_PAGE_SIZES = [14, 15, 80]
 const DEFAULT_TEAM_PAGE_SIZE = 25
 
 const DEFAULT_FOCUS_TEAMS = 5
-const boardDate = new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeZone: 'UTC' })
 
 /** Below this width the dossier is its own screen rather than a column beside the board. */
 const isTeamPageWidth = () => window.matchMedia(BELOW_XL_QUERY).matches
@@ -232,11 +232,11 @@ export function TeamsView({
   )
   const { rows, visibleRows, page, tierCounts, unrankedOnTournamentBoard, activeFilterCount } = board
   const { hiddenFromRankedCount } = board.disclosure
-  const resultSummary = rows.length === 0 ? '0 teams' : `${formatNumber(page.start + 1)}-${formatNumber(page.end)} of ${formatNumber(rows.length)}`
+  const resultSummary = rows.length === 0 ? '0 teams' : `${formatNumber(page.start + 1)}–${formatNumber(page.end)} of ${formatNumber(rows.length)}`
   const hasActiveFilters = activeFilterCount > 0
 
   const throughDate = activeTournament?.boundaryDate ?? dataSummary?.rollingWindow?.endDate
-  const dateLabel = throughDate ? boardDate.format(new Date(throughDate)) : dataSummary?.scopeLabel
+  const dateLabel = throughDate ? formatDate(throughDate) : dataSummary?.scopeLabel
   const panelData = useMemo<TeamDataSummary | undefined>(
     () => dataSummary ? { ...dataSummary, ...board.disclosure } : undefined,
     [board.disclosure, dataSummary],
@@ -456,9 +456,9 @@ export function TeamsView({
     <PageShell className="rankings-view">
       <div className="board-chrome">
         <ModeHeader mode="rankings" className="board-heading" description={<span className="board-period-line">
-          <TextToggle title="Season and checkpoints" aria-label="Season and checkpoints" aria-describedby="board-period-label"
+          <TextToggle title="Season and checkpoints"
             expanded={periodOpen} aria-controls="board-period" onClick={() => setPeriodOpen(!periodOpen)}>
-            <span id="board-period-label">{[region === 'All' ? 'World' : region, periodLabel, dateLabel].filter(Boolean).join(' · ')}</span>
+            <span><span className="sr-only">Season and checkpoints: </span><span id="board-period-label">{[region === 'All' ? 'World' : region, periodLabel, dateLabel].filter(Boolean).join(' · ')}</span></span>
           </TextToggle>
           {publishedAt && <span className="board-updated"><span>Updated {formatDate(publishedAt)}</span></span>}
         </span>}>
@@ -586,30 +586,33 @@ export function TeamsView({
             {tournamentMovementIndexState.status === 'missing' || tournamentMovementIndexState.status === 'error' ? (
               <DataState
                 icon={<Users size={26} aria-hidden="true" />}
+                titleAs="h2"
                 title="Exact tournament history unavailable"
                 action={<Button type="button" variant="outline" onClick={onRetryTournamentMovements}>Retry tournament history</Button>}
               >
-                {tournamentMovementIndexState.message}
+                {plainError(tournamentMovementIndexState.message)}
               </DataState>
             ) : null}
 
             {exactTournamentId && tournamentMovementState.status === 'loading' ? (
               <LoadingState className="m-4" label="Loading tournament movement" />
             ) : exactTournamentId && tournamentMovementState.status === 'idle' ? (
-              <DataState icon={<Users size={26} aria-hidden="true" />} title="Tournament movement not requested">
+              <DataState icon={<Users size={26} aria-hidden="true" />} titleAs="h2" title="Tournament movement not requested">
                 Choose an exact tournament to load its shared start and endpoint ranks.
               </DataState>
             ) : exactTournamentId && (tournamentMovementState.status === 'missing' || tournamentMovementState.status === 'error') ? (
               <DataState
                 icon={<Users size={26} aria-hidden="true" />}
+                titleAs="h2"
                 title="Tournament movement unavailable"
                 action={<Button type="button" variant="outline" onClick={onRetryTournamentMovements}>Retry tournament movement</Button>}
               >
-                {tournamentMovementState.message}
+                {plainError(tournamentMovementState.message)}
               </DataState>
             ) : visibleRows.length === 0 ? (
               <DataState
                 icon={<Users size={26} aria-hidden="true" />}
+                titleAs="h2"
                 title="No teams match these filters"
                 action={hasActiveFilters ? <Button type="button" variant="outline" onClick={resetFilters}>Clear filters</Button> : undefined}
               >
@@ -695,13 +698,13 @@ export function TeamsView({
               ) : exactTournamentId && tournamentMovementState.status === 'idle' ? (
                 <p className="text-muted p-5">Tournament movement has not been requested.</p>
               ) : exactTournamentId && (tournamentMovementState.status === 'missing' || tournamentMovementState.status === 'error') ? (
-                <p className="text-muted p-5">{tournamentMovementState.message}</p>
+                <p className="text-muted p-5">{plainError(tournamentMovementState.message)}</p>
               ) : !exactTournamentId && historyState.status === 'idle' ? (
                 <p className="text-muted p-5">Rating history loads when this panel is viewed.</p>
               ) : !exactTournamentId && historyState.status === 'loading' ? (
                 <LoadingState presentation="chart" className="m-5" label="Loading rating history" />
               ) : !exactTournamentId && (historyState.status === 'missing' || historyState.status === 'error') ? (
-                <p className="text-muted p-5">{historyState.message}</p>
+                <p className="text-muted p-5">{plainError(historyState.message)}</p>
               ) : (
                 <Suspense fallback={<LoadingState presentation="chart" className="m-5" label="Loading trajectory chart" />}>
                   <LazyTeamHistoryLineChart

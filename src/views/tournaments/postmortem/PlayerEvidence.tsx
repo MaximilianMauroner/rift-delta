@@ -18,6 +18,7 @@ import {
   type TournamentReportPlayer,
   type TournamentReportTeam,
 } from '../../../domains/rankings/tournament-reports'
+import { formatDate } from '../../../shared/display'
 import { formatMetric } from '../../rankings/playerMetricFormat'
 
 export function PlayerEvidence({
@@ -48,7 +49,7 @@ export function PlayerEvidence({
       data-first-answer="tournament-reports"
       aria-label={`Evidence for ${player.name}, ${player.role}`}
     >
-      <CardHeader className="gap-3 border-b border-line bg-raised py-4">
+      <CardHeader className="gap-3 rounded-t-lg border-b border-line bg-raised py-4">
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <h4 className="subsection-title break-words">{player.name}</h4>
@@ -117,7 +118,7 @@ export function PlayerEvidence({
                     fill: 'var(--muted)',
                   }}
                 />
-                <YAxis width={48} fontSize="0.75rem" tickLine={false} tick={{ fill: 'var(--muted)' }} />
+                <YAxis width={48} tickFormatter={signedGold} fontSize="0.75rem" tickLine={false} tick={{ fill: 'var(--muted)' }} />
                 <ReferenceLine y={0} stroke="var(--line)" />
                 <Tooltip
                   labelFormatter={(value) => `Game ${value}`}
@@ -157,7 +158,7 @@ export function PlayerEvidence({
               >
                 <details className="min-w-0 break-words">
                   <summary className="cursor-pointer leading-6">
-                    {index + 1}. <time className="whitespace-nowrap">{game.date}</time> · <strong>{game.result}</strong> vs {game.opponent}{' '}
+                    {index + 1}. <time dateTime={game.date} className="whitespace-nowrap">{formatDate(game.date)}</time> · <strong>{game.result}</strong> vs {game.opponent}{' '}
                     · {game.champion ?? 'Champion unavailable'}
                     <span className="block text-muted tabular-nums">
                       Gold lead at 15:{' '}

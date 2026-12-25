@@ -1,8 +1,9 @@
 .style-profiles {
   --style-a: var(--own);
   --style-b: var(--other);
-  --style-text-a: var(--up);
-  --style-text-b: var(--down);
+  /* The series colours, lifted so small text keeps 4.5:1 on the selected fill. */
+  --style-text-a: color-mix(in srgb, var(--style-a) 65%, var(--text));
+  --style-text-b: color-mix(in srgb, var(--style-b) 65%, var(--text));
   --style-fill-a: color-mix(in srgb, var(--style-a) 22%, transparent);
   --style-fill-b: color-mix(in srgb, var(--style-b) 14%, transparent);
   display: grid;
@@ -14,6 +15,8 @@
 }
 .style-profiles :is(p, h2, h3, h4, figure, ul) { margin: 0; }
 .style-profiles :focus-visible { outline: var(--focus-outline); outline-offset: 3px; }
+.style-back { display: inline-flex; justify-self: start; align-items: center; min-height: 1.5rem; }
+@media (max-width: 39.9375em), (pointer: coarse) { .style-back { min-height: var(--touch-target); } }
 .style-muted, .style-scope { color: var(--muted); }
 .style-controls {
   display: grid;
@@ -67,10 +70,12 @@
   top: var(--style-axis-y);
   transform: var(--style-axis-transform);
   display: grid;
+  /* A label wraps inside its button, and the button stops short of the panel edge: the ray ends at 17% and the panel adds 48px. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 1px;
   height: auto;
-  width: 25%;
-  max-width: 25%;
+  width: calc(17% + 40px);
+  max-width: calc(17% + 40px);
   padding: 4px 6px;
   white-space: normal;
   text-align: center;

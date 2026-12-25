@@ -94,7 +94,7 @@ details[open] > .text-toggle {
 }
 
 .text-chevron {
-  transition: transform 150ms;
+  transition: transform var(--motion-fast);
 }
 [aria-expanded="true"] > .text-chevron,
 details[open] > summary > .text-chevron {

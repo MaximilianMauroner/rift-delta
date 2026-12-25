@@ -46,7 +46,8 @@ export function RoleLeaders({ groups, active, onChange, onSelect }: {
           </button>
         })}</div>
         {current && <div className="leader-ranking">
-          <div className="leader-columns">
+          {/* Each row names its own values for screen readers, so the headings are for the eye. */}
+          <div className="leader-columns" aria-hidden="true">
             <span>#</span><span>Player</span>
             <span>{labels[current.stat]}</span>
             {priorities[role].filter(key => key !== current.stat).map(key => <span key={key}>{labels[key]}</span>)}
@@ -56,10 +57,10 @@ export function RoleLeaders({ groups, active, onChange, onSelect }: {
               <li key={player.id}><button type="button" onClick={event => onSelect(player.id, event.currentTarget)}>
                 <span>#{rows.findIndex(row => row.value === value) + 1}</span>
                 <b>{player.name}</b>
-                <span><strong>{formatMetric(current.stat, value)}</strong><small>{games} games</small></span>
+                <span><span className="sr-only">, {labels[current.stat]} </span><strong>{formatMetric(current.stat, value)}</strong> <small>{games} games</small></span>
                 {priorities[role].filter(key => key !== current.stat).map(key => {
                   const metric = player.diagnostics?.performance?.metrics[key]
-                  return <span key={key}>{metric?.value != null ? formatMetric(key, metric.value) : '—'}
+                  return <span key={key}><span className="sr-only">, {labels[key]} </span>{metric?.value != null ? formatMetric(key, metric.value) : '—'}{' '}
                     <small>{metric?.games ?? 0} games</small>
                   </span>
                 })}

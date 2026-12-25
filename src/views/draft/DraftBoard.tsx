@@ -34,7 +34,10 @@ const RoleGlyph = ({ role }: { role: Role }) => <RoleIcon role={roleNames[role] 
 
 export function DraftBoard(props: Props) {
   const { board, update } = props
-  const [edit, setEdit] = useState<Edit>()
+  // The closing sheet keeps the board it closed on, so its content holds still while it slides out.
+  const [sheet, setSheet] = useState<{ edit: Edit, key: number, closedOn?: DraftBoardState }>()
+  const open = (edit: Edit) => setSheet(last => ({ edit, key: (last?.key ?? 0) + 1 }))
+  const close = () => setSheet(last => last && !last.closedOn ? { ...last, closedOn: board } : last)
   const [moved, setMoved] = useState('')
   const root = useRef<HTMLDivElement>(null)
   const { side, pickSlot, pickOrder } = board
@@ -73,7 +76,8 @@ export function DraftBoard(props: Props) {
   const dropState = (spot: Spot) => !drag ? undefined
     : spotKey(drag.item.from) === spotKey(spot) ? 'source' : drag.over === spotKey(spot) ? 'over' : accepts(drag.item, spot) ? 'open' : 'closed'
 
-  return <Sheet open={!!edit} onOpenChange={open => { if (!open) setEdit(undefined) }}>
+  return <Sheet open={!!sheet && !sheet.closedOn} onOpenChange={open => { if (!open) close() }}
+    onOpenChangeComplete={() => setSheet(last => last?.closedOn ? undefined : last)}>
     <div className="draft-board" ref={root} onClickCapture={onClickCapture} onDragStart={event => event.preventDefault()}>
       <div className="draft-setup">
         <label>Your role<Select value={board.role} onChange={e => update(chooseRole(board, side, pickSlot - 1, e.target.value as Role))}>{roles()}</Select></label>
@@ -96,7 +100,7 @@ export function DraftBoard(props: Props) {
               const id = championAt(spot)
               return <button type="button" className="draft-ban" key={slot} data-spot={spotKey(spot)} data-drop={dropState(spot)} data-filled={!!id}
                 title={id ? championName(id) : undefined} aria-label={`${team} ban ${slot}${id ? ' ' + championName(id) : ''}`}
-                onPointerDown={id ? event => start(event, { kind: 'champion', from: spot }) : undefined} onClick={() => setEdit(spot)}>
+                onPointerDown={id ? event => start(event, { kind: 'champion', from: spot }) : undefined} onClick={() => open(spot)}>
                 {id ? <ChampionIcon championId={id} patch={props.patch} size="lg" muted /> : <Ban aria-hidden="true" />}
               </button>
             })}
@@ -115,12 +119,12 @@ export function DraftBoard(props: Props) {
                   <GripVertical aria-hidden="true" /><span>{turn}</span>
                 </button>
                 <button type="button" className="draft-role" data-handle="role" data-set={set} onPointerDown={event => start(event, roleItem)}
-                  onKeyDown={event => nudge(event, roleItem)} onClick={() => setEdit(spot)} title={`${roleNames[role]}${set ? '' : ' (likely)'}. Drag to trade roles`}
+                  onKeyDown={event => nudge(event, roleItem)} onClick={() => open(spot)} title={`${roleNames[role]}${set ? '' : ' (likely)'}. Drag to trade roles`}
                   aria-label={`${team} turn ${turn} role: ${roleNames[role]}${set ? '' : ', likely'}. Arrow up or down trades roles.`}>
                   <RoleGlyph role={role} /><span className="draft-role-name">{roleNames[role]}</span>
                 </button>
                 <button type="button" className="draft-pick" onPointerDown={event => start(event, row.championId ? { kind: 'champion', from: spot } : turnItem)}
-                  onClick={() => setEdit(spot)}>
+                  onClick={() => open(spot)}>
                   <span className="sr-only">{team} turn {turn} </span>
                   <ChampionIcon championId={row.championId} patch={props.patch} size="lg" />
                   <span className="draft-pick-text">
@@ -137,7 +141,7 @@ export function DraftBoard(props: Props) {
       </div>
       <div className="draft-board-foot">
         <p>Drag champions, roles or turn numbers to swap them. On touch, hold first. A dashed role is a guess that the model does not rely on until you set it.</p>
-        <Button variant="outline" onClick={() => setEdit({ kind: 'pool' })}><Plus />Edit pool ({board.pool.length})</Button>
+        <Button variant="outline" onClick={() => open({ kind: 'pool' })}><Plus />Edit pool ({board.pool.length})</Button>
       </div>
       <p className="sr-only" role="status">{moved}</p>
     </div>
@@ -145,7 +149,8 @@ export function DraftBoard(props: Props) {
       <Ghost item={drag.item} championId={championAt(drag.item.from)} role={drag.item.kind === 'champion' ? undefined : lineup[drag.item.from.side][drag.item.from.index].role}
         turn={drag.item.kind === 'turn' ? turnOf(drag.item.from.side, drag.item.from.index) : undefined} patch={props.patch} />
     </div>, document.body)}
-    {edit && <BoardEditor {...props} edit={edit} spotName={spotName} close={() => setEdit(undefined)} />}
+    {/* A new key per opening, so no form state carries over. */}
+    {sheet && <BoardEditor {...props} key={sheet.key} edit={sheet.edit} board={sheet.closedOn ?? board} closing={!!sheet.closedOn} spotName={spotName} close={close} />}
   </Sheet>
 }
 
@@ -154,7 +159,7 @@ function Ghost({ item, championId, role, turn, patch }: { item: DragItem, champi
   return <><RoleGlyph role={role} />{turn ? `Turn ${turn} · ` : ''}{roleNames[role]}{turn && championId ? ` · ${championName(championId)}` : ''}</>
 }
 
-function BoardEditor({ edit, board, update, close, togglePool, account, patch, spotName }: Props & { edit: Edit, close: () => void, spotName: (spot: Spot) => string }) {
+function BoardEditor({ edit, board, closing, update, close, togglePool, account, patch, spotName }: Props & { edit: Edit, closing: boolean, close: () => void, spotName: (spot: Spot) => string }) {
   const [search, setSearch] = useState('')
   const pick = edit.kind === 'pick' ? board[edit.side][edit.index] : undefined
   const [hover, setHover] = useState(pick?.hover ?? false)
@@ -171,7 +176,7 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch, s
   const current = edit.kind === 'ban' ? board.bans[edit.index] : pick?.championId
   /** Applies the form and the champion. A champion already on the board trades places with this slot. */
   function apply(id: number | null) {
-    if (edit.kind === 'pool') return
+    if (edit.kind === 'pool' || closing) return
     let next = board
     const patches: Partial<DraftBoardState> = {}
     const add = (part: Partial<DraftBoardState>) => { Object.assign(patches, part); next = { ...next, ...part } }
@@ -210,7 +215,7 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch, s
           <Input placeholder="Name#tag" value={riotId} onChange={e => setRiotId(e.target.value)}
             aria-invalid={invalid ? true : undefined} aria-describedby={invalid ? riotIdError : undefined} />
         </label>
-        {invalid && <p id={riotIdError} role="alert" className="text-xs text-down">{invalid} You can still pick a champion; this ID is not saved until it is complete.</p>}
+        {invalid && <p id={riotIdError} role="alert" className="field-error">{invalid} You can still pick a champion; this ID is not saved until it is complete.</p>}
       </div>}
       <label className="coach-label">{mine ? 'Your role' : 'Role'}
         <Select value={role ?? ''} onChange={e => setRoleEdit({ role: e.target.value as Role || undefined })}>
@@ -227,7 +232,7 @@ function BoardEditor({ edit, board, update, close, togglePool, account, patch, s
       {!options.length && <p>No available champions match.</p>}
       {options.map(c => <Button key={c.id} variant="tab" className="w-full justify-between" size="tab"
         aria-pressed={edit.kind === 'pool' ? inPool(c.id) : current === c.id}
-        onClick={() => edit.kind === 'pool' ? togglePool(c.id) : apply(c.id)}>
+        onClick={() => edit.kind !== 'pool' ? apply(c.id) : closing ? undefined : togglePool(c.id)}>
         <span className="draft-entity-row">
           <ChampionIcon championId={c.id} patch={patch} size="sm" />
           <span>{c.name}</span>

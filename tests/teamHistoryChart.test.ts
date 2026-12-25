@@ -149,7 +149,7 @@ test('rank chart keeps Power match annotations separate from unchanged rank', ()
   assert.equal(detail?.visibleDeltaUnit, 'rank')
   assert.equal(detail?.delta, -26)
   assert.equal(powerChangeFor(detail), undefined)
-  assert.match(formatChartInfluence(detail)!, /match impact -26 Power/)
+  assert.match(formatChartInfluence(detail)!, /match impact −26 Power/)
 })
 
 test('tournament rank movement never reconciles Power attribution as rank positions', () => {

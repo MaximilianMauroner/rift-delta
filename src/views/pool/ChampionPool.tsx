@@ -4,7 +4,8 @@ import { Select } from '../../components/ui/select'
 import { Button } from '../../components/ui/button'
 import type { PersonalHistory } from '../../domains/champions/personal'
 import { suggestPool } from '../../domains/champions/pool'
-import { championCatalogEntry, type PublishedChampionsIndex } from '../../domains/champions/published'
+import type { PublishedChampionsIndex } from '../../domains/champions/published'
+import { championName, champions } from '../../domains/coach/catalog'
 import { ChampionAvatar } from '../champions/ChampionAvatar'
 import { saveChampionPool, type ChampionPool } from './storage'
 
@@ -12,9 +13,10 @@ export function PoolEditor({ storageKey, index, history, pool, onChange }: {
   storageKey: string; index?: PublishedChampionsIndex; history?: PersonalHistory; pool: ChampionPool; onChange: (pool: ChampionPool) => void
 }) {
   const [failed, setFailed] = useState(false)
-  const champ = (id: number) => championCatalogEntry(index?.champions ?? {}, id)
+  // The coach catalog names every champion, so the pool works without published evidence.
+  const champ = (id: number) => index?.champions[id] ?? { id, name: championName(id), ddragonId: '' }
   const suggestions = suggestPool(history?.matches ?? [])
-  const available = [...new Set([...(index?.tierRows.map(row => row.championId) ?? []),
+  const available = [...new Set([...champions.map(row => row.id),
     ...Object.values(index?.champions ?? {}).map(row => row.id), ...suggestions])]
     .filter(id => !pool.some(entry => entry.championId === id))
     .sort((a, b) => champ(a).name.localeCompare(champ(b).name))
@@ -29,7 +31,7 @@ export function PoolEditor({ storageKey, index, history, pool, onChange }: {
   return <section className="pool-editor">
     <div>
       <h2>Champion pool</h2>
-      <Select aria-label="Add champion" value="" disabled={!available.length} onChange={event => add(Number(event.target.value))}>
+      <Select aria-label="Add champion" value="" onChange={event => add(Number(event.target.value))}>
         <option value="">Add champion</option>
         {available.map(id => <option key={id} value={id}>{champ(id).name}</option>)}
       </Select>

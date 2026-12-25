@@ -23,30 +23,32 @@ import { LanePanel } from './LanePanel'
 import { PoolTable } from './PoolTable'
 import { RankStrips } from './RankStrips'
 import { PoolStrip, ScoutingHero } from './ScoutingHero'
-import { fullDate, gameCount, roleWord } from './presentation'
+import { gameCount, roleWord } from './presentation'
+import { formatDate } from '../../shared/display'
 import './scouting.css'
 import { plainError } from '../../shared/errors'
 
 export function PlayerScouting({ id, role }: { id: string; role: Role }) {
   const { state, retry } = useScoutingIndex()
-  if (state.status === 'loading') return <p role="status">Loading scouting report…</p>
-  if (state.status !== 'ready') return <p>Scouting data unavailable. <Button variant="outline" onClick={retry}>Retry</Button></p>
+  if (state.status === 'loading') return <LoadingState presentation="inline" className="px-5" label="Loading scouting report…" />
+  if (state.status !== 'ready') return <DataState className="mx-4" title="Scouting data unavailable" action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.status === 'error' ? plainError(state.message) : 'Scouting reports are not published yet.'}</DataState>
   const player = state.data.players.find(row => row.id === id && row.role === role)
-  if (!player || player.games < SCOUTING_RULES.minGames) return <p>A report needs {SCOUTING_RULES.minGames} recorded games in this role.</p>
+  if (!player || player.games < SCOUTING_RULES.minGames) return <DataState className="mx-4" title="Too few games for a report">A report needs {SCOUTING_RULES.minGames} recorded games in this role.</DataState>
   return <div className="sc-page"><div className="sc-body">
     <PlayerReportView index={state.data} player={player} role={role} />
   </div></div>
 }
 
-function PlayerReportView({ index, player, role }: { index: ScoutingIndex; player: ScoutingPlayer; role: Role }) {
+/** `page` gives a failed report the page title its hero would have. */
+function PlayerReportView({ index, player, role, page = false }: { index: ScoutingIndex; player: ScoutingPlayer; role: Role; page?: boolean }) {
   const { state, retry } = usePlayerGames(index, player)
   const report = useMemo(() => state.status === 'ready' && index.through ? scoutingReport(player, state.data, index.through) : undefined, [state, player, index])
   const field = useMemo(() => scoutingField(index.players, role), [index, role])
   const measures = useMemo(() => scoutingMeasures(player, field), [player, field])
   const baseline = index.roles[role]
   if (state.status === 'loading') return <LoadingState presentation="page" layout="board" label={`Loading the report for ${player.name}`} />
-  if (state.status !== 'ready' || !report || !index.through) return <Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title={`The report for ${player.name} could not be loaded`}
-    action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.status === 'error' ? state.message : 'The published data has no games for this player.'}</DataState></Panel>
+  if (state.status !== 'ready' || !report || !index.through) return <>{page ? <h1 className="page-title">{player.name}</h1> : null}<Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} titleAs={page ? 'h2' : 'h3'} title={`The report for ${player.name} could not be loaded`}
+    action={<Button variant="outline" onClick={retry}>Retry</Button>}>{state.status === 'error' ? plainError(state.message) : 'The published data has no games for this player.'}</DataState></Panel></>
   return <>
     <ScoutingHero player={report} roles={index.roles} through={index.through} since={index.since} measures={measures} />
     <RankStrips role={role} measures={measures} />
@@ -78,6 +80,7 @@ function Report({ index, query }: { index: ScoutingIndex; query: URLSearchParams
     writeAddress(canonical, 'replace')
   }, [selection])
 
+  const reported = found && player && role && player.games >= SCOUTING_RULES.minGames
   return <div className="sc-page">
     <div className="sc-controls">
       <label className="sc-field"><span>Role</span>
@@ -89,15 +92,17 @@ function Report({ index, query }: { index: ScoutingIndex; query: URLSearchParams
           {!player ? <option value="" disabled>Choose a player</option> : null}
           {players.map(option => <option key={reportKey(option)} value={reportKey(option)}>{option.name} ({option.team}, {gameCount(option.games)})</option>)}
         </Select></label>
-      <p className="sc-through">{index.through ? <>Reports use games with complete rosters {index.since ? <>from <b>{fullDate(index.since)}</b> </> : null}through <b>{fullDate(index.through)}</b>{index.since && index.since.slice(0, 4) !== index.through.slice(0, 4) ? ', across seasons' : ''}; a player's sample starts at their own first game. Recent stats cover the {SCOUTING_RULES.windowDays} days ending then.</> : 'No counted games'}</p>
+      <p className="sc-through">{index.through ? <>Reports use games with complete rosters {index.since ? <>from <b>{formatDate(index.since)}</b> </> : null}through <b>{formatDate(index.through)}</b>{index.since && index.since.slice(0, 4) !== index.through.slice(0, 4) ? ', across seasons' : ''}; a player's sample starts at their own first game. Recent stats cover the {SCOUTING_RULES.windowDays} days ending then.</> : 'No counted games'}</p>
     </div>
     <div className="sc-body">
-      {!found ? <Panel><DataState icon={<Users size={26} aria-hidden="true" />} title="No report matches this link.">Choose another player or role.</DataState></Panel>
-        : player && role && player.games < SCOUTING_RULES.minGames ? <Panel><DataState icon={<Users size={26} aria-hidden="true" />} title={`Too few games for a report on ${player.name}`}>
+      {/* The report's hero is the page title; without a report the page still needs one. */}
+      {reported ? null : <h1 className="page-title">{found && player ? player.name : 'Scouting report'}</h1>}
+      {!found ? <Panel><DataState icon={<Users size={26} aria-hidden="true" />} titleAs="h2" title="No report matches this link.">Choose another player or role.</DataState></Panel>
+        : player && role && player.games < SCOUTING_RULES.minGames ? <Panel><DataState icon={<Users size={26} aria-hidden="true" />} titleAs="h2" title={`Too few games for a report on ${player.name}`}>
         {player.name} has {gameCount(player.games)} in the counted data. A report needs {SCOUTING_RULES.minGames}, because fewer games mostly show chance. Choose another player.
       </DataState></Panel>
-        : player && role ? <PlayerReportView index={index} player={player} role={role} />
-          : <Panel><DataState icon={<Users size={26} aria-hidden="true" />} title={role ? `No ${roleWord(role)} reports` : 'No scouting reports'}>
+        : player && role ? <PlayerReportView page index={index} player={player} role={role} />
+          : <Panel><DataState icon={<Users size={26} aria-hidden="true" />} titleAs="h2" title={role ? `No ${roleWord(role)} reports` : 'No scouting reports'}>
             {role ? `No ${roleWord(role)} player has enough games for a report. Choose another role.` : 'No player has enough games for a report.'}
           </DataState></Panel>}
     </div>
@@ -160,8 +165,8 @@ export function ScoutingRoute() {
     </nav>}>
         {directory ? <ScoutingDirectory searchRef={searchRef} search={search} onSearchChange={setSearch} scope={scope} query={query} index={state.status === 'ready' ? state.data : undefined} />
           : state.status === 'loading' ? <LoadingState presentation="page" layout="board" label="Loading scouting reports" />
-          : state.status === 'missing' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<Users size={26} aria-hidden="true" />} title="Scouting reports are not published">Scouting reports are not available yet. Use Players to see the available data.</DataState></Panel></section>
-          : state.status === 'error' ? <section className="px-[var(--page-x)] pt-[var(--page-top)]"><Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Scouting reports could not be loaded"
+          : state.status === 'missing' ? <section className="grid gap-4 px-[var(--page-x)] pt-[var(--page-top)]"><h1 className="page-title">Scouting report</h1><Panel><DataState icon={<Users size={26} aria-hidden="true" />} titleAs="h2" title="Scouting reports are not published">Scouting reports are not available yet. Use Players to see the available data.</DataState></Panel></section>
+          : state.status === 'error' ? <section className="grid gap-4 px-[var(--page-x)] pt-[var(--page-top)]"><h1 className="page-title">Scouting report</h1><Panel><DataState icon={<AlertTriangle size={26} aria-hidden="true" />} titleAs="h2" title="Scouting reports could not be loaded"
             action={<Button variant="outline" onClick={retry}>Retry</Button>}>{plainError(state.message)}</DataState></Panel></section>
             : <Report index={state.data} query={query} />}
   </RouteFrame>

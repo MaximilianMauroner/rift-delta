@@ -15,6 +15,7 @@ import { providerFreshness } from '../../domains/rankings/evidence'
 import { losingStandout, playerDiscovery, playersForScope } from '../../domains/rankings/read'
 import type { CompactPlayer, PublicRankingManifest, PublicTeamStanding, SnapshotFilter } from '../../domains/rankings/types'
 import { formatDate, formatNumber } from '../../shared/display'
+import { plainError } from '../../shared/errors'
 import { PlayerContext, PlayerMetric } from './PlayerSignal'
 import { PlayerRoleProfile } from './PlayerRoleProfile'
 import { RoleIcon, RoleLeaders } from './RoleLeaders'
@@ -218,13 +219,13 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
         <LoadingState label="Loading player statistics" presentation="rows" rowCount={6} />
       ) : !checkpointPlayers && (state.status === 'error' || state.status === 'missing') ? (
         <Card role="alert">
-          <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} title="Player statistics unavailable" action={<Button variant="outline" onClick={() => window.location.reload()}>Retry</Button>}>
-            {state.message}
+          <DataState icon={<AlertTriangle size={26} aria-hidden="true" />} titleAs="h2" title="Player statistics unavailable" action={<Button variant="outline" onClick={() => window.location.reload()}>Retry</Button>}>
+            {plainError(state.message)}
           </DataState>
         </Card>
       ) : players.length === 0 ? (
         <Card role="status">
-          <DataState icon={<Users size={26} aria-hidden="true" />} title="No players in this scope">
+          <DataState icon={<Users size={26} aria-hidden="true" />} titleAs="h2" title="No players in this scope">
             No player statistics are published for {scopeLabel}. Select another season or period.
           </DataState>
         </Card>
@@ -242,7 +243,7 @@ export function PlayersView({ state, checkpointPlayers, manifest, filter, scopeL
             {!byMeasure && <div ref={node => { list.current = node; setListNode(node) }} tabIndex={-1} className="r8-player-list">
               {visible.length === 0 ? (
                 <Card role="status" className="players-empty-result">
-                  <DataState icon={<Search size={26} aria-hidden="true" />} title="No players match these filters" action={<Button variant="outline" onClick={clearFilters}>Clear filters</Button>}>
+                  <DataState icon={<Search size={26} aria-hidden="true" />} titleAs="h2" title="No players match these filters" action={<Button variant="outline" onClick={clearFilters}>Clear filters</Button>}>
                     Try another player or team name, or select all roles and leagues.
                   </DataState>
                 </Card>

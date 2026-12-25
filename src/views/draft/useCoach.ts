@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { coachClient, ReviewNotFound, type CoachResult } from '../../domains/coach/client'
+import { plainError } from '../../shared/errors'
 
 export const client = coachClient(fetch)
 
@@ -14,7 +15,7 @@ export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) =
     }).catch(error => {
       if (!signal.aborted) setResponse({
         query,
-        error: error instanceof Error ? error.message : 'Coach unavailable.',
+        error: error instanceof Error ? plainError(error.message) : 'Coach unavailable.',
         missingAt: error instanceof ReviewNotFound ? error.reviewGeneration : undefined,
       })
     })
@@ -74,4 +75,7 @@ export function useCoach<Q, T>(query: Q, load: (query: Q, signal: AbortSignal) =
 }
 
 export const percent = (value: number) => +(value * 100).toFixed(1) + '%'
-export const signed = (value: number) => (value > 0 ? '+' : '') + +value.toFixed(1)
+export function signed(value: number) {
+  const rounded = +value.toFixed(1)
+  return (rounded > 0 ? '+' : rounded < 0 ? '−' : '') + Math.abs(rounded)
+}
