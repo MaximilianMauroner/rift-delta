@@ -62,6 +62,8 @@ DEV_KEY_LIMITS = ((18, 1.0), (92, 124.0))
 LOBBY_RANK_LIMITS = ((12, 1.0), (80, 124.0))
 MAX_RETRIES = 6
 FORBIDDEN_STREAK_LIMIT = 3
+# Riot's regional hosts can take minutes to accept a newly issued key. Retry HTTP 401 for this long after startup.
+KEY_ROLLOUT_GRACE_SEC = 300.0
 STATE_SAVE_INTERVAL_SEC = 15.0
 
 STOP_REQUESTED = False
@@ -348,6 +350,7 @@ class RiotClient:
         sleep: Callable[[float], None] = time.sleep,
         limits: tuple[tuple[int, float], ...] | None = None,
         shared: dict[str, pathlib.Path] | None = None,
+        key_grace: float = 0.0,
     ) -> None:
         """`shared` maps a host to the pace file that every collector process calling that host uses."""
         self.api_key = api_key
@@ -355,6 +358,7 @@ class RiotClient:
         self.transport = transport
         self.clock = clock
         self.sleep = sleep
+        self.key_grace_until = clock() + key_grace
         self.limits = limits or DEV_KEY_LIMITS
         self.cap = limits or ()
         self.host_limits: dict[str, tuple[tuple[int, float], ...]] = {}
@@ -400,6 +404,13 @@ class RiotClient:
         # then recheck the host budget before reserving another request.
         if self.on_quota_wait and not STOP_REQUESTED:
             self.on_quota_wait()
+
+    def _wait_for_key(self, delay: float) -> None:
+        until = self.clock() + delay
+        while (left := until - self.clock()) > 0:
+            if STOP_REQUESTED:
+                raise KeyboardInterrupt()
+            self._wait_for_quota(left)
 
     def _acquire(self, host: str) -> None:
         if host in self.shared:
@@ -481,6 +492,12 @@ class RiotClient:
                         return orjson.loads(body), received_at
                     return json.loads(body.decode("utf-8")), received_at
             if status == 401:
+                if attempt < MAX_RETRIES - 1 and self.clock() < self.key_grace_until:
+                    delay = min(15.0 * 2 ** attempt, 120.0)
+                    print(f"[WARN] {host} returned HTTP 401 soon after startup. A new key may still be rolling out; "
+                          f"retrying in {delay:.0f} s.", flush=True)
+                    self._wait_for_key(delay)
+                    continue
                 raise KeyExpiredError(f"Riot API returned HTTP 401 (API key expired or invalid) for {redact_url(url)}")
             if status == 403:
                 # A revoked key fails every resource; repeated 403s on one resource are that resource's problem.
@@ -965,8 +982,8 @@ class Collector:
         self.forward_turn = False
         self.archived_this_run = 0
         self.since_offload = 0
-        self.last_save = 0.0
-        self.last_snapshot = 0.0
+        # The monotonic clock starts at boot, so 0.0 would skip the startup snapshot on a freshly booted host.
+        self.last_save = self.last_snapshot = float("-inf")
         self.worker: threading.Thread | None = None
         self.offload_result: dict[str, Any] = {}
         self.offload_count = 0
@@ -1077,7 +1094,7 @@ class Collector:
         """Look up lobby ranks on a thread with its own pacer, below the platform-host limit."""
         if self.lobby is None:
             return
-        self.rank_client = RiotClient(api_key, limits=LOBBY_RANK_LIMITS)
+        self.rank_client = RiotClient(api_key, limits=LOBBY_RANK_LIMITS, key_grace=KEY_ROLLOUT_GRACE_SEC)
         self.rank_client.metrics = self.client.metrics
         self.lobby.start_worker(self.rank_client.get, self.config.platform_host, lambda: STOP_REQUESTED)
 
@@ -1866,7 +1883,7 @@ def main(argv: list[str] | None = None) -> int:
 
     api_key = load_api_key(config)
     fingerprint = key_fingerprint(api_key)
-    client = RiotClient(api_key, shared=shared_pace_files(config))
+    client = RiotClient(api_key, shared=shared_pace_files(config), key_grace=KEY_ROLLOUT_GRACE_SEC)
     collector = Collector(config, client, archive, state, random.Random())
     collector.start_lobby_ranks(api_key)
     state["status"] = "running"

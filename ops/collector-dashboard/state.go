@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 )
 
 // collectorState is the part of a collector's state.json the hub reads. Seeds,
@@ -17,6 +18,7 @@ type collectorState struct {
 	Status            string
 	LastStopReason    *string
 	KeyFingerprint    string
+	UpdatedAt         time.Time
 	MatchesArchived   int64
 	RequestsByHost    map[string]int64
 	RateLimitedByHost map[string]int64
@@ -61,6 +63,8 @@ func decodeState(reader io.Reader) (collectorState, error) {
 			err = decoder.Decode(&state.LastStopReason)
 		case "keyFingerprint":
 			err = decoder.Decode(&state.KeyFingerprint)
+		case "updatedAt":
+			err = decoder.Decode(&state.UpdatedAt)
 		case "matchesArchived":
 			err = decoder.Decode(&state.MatchesArchived)
 		case "requestsByHost":

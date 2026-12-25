@@ -149,11 +149,13 @@ function Details({ p, at, peak, index }: { p: Collector; at: string; peak: numbe
         <h3>{p.platform}</h3>
         <Health level={p.level} />
       </div>
-      {p.reasons.map((reason) => (
-        <p key={reason} className={p.level}>
-          {reason}
-        </p>
-      ))}
+      <div className="reasons" title={p.stopReason}>
+        {p.reasons.map((reason) => (
+          <p key={reason} className={p.level}>
+            {reason}
+          </p>
+        ))}
+      </div>
       <div style={{ color: regionColors[index % 4] }}>
         <Bars values={p.hourly} peak={peak} />
       </div>
@@ -216,8 +218,8 @@ export function RiftDelta() {
                   </div>
                   <p className="caption">
                     Hourly bars share a scale. Each routing host has a budget of{' '}
-                    {num(data.budgetPerMinute, 1)} requests per minute. Rates appear once a baseline is
-                    available.
+                    {num(data.budgetPerMinute, 1)} requests per minute. Rates cover the last two
+                    collector snapshots and appear about 15 minutes after a restart.
                   </p>
                 </section>
               </>
