@@ -135,3 +135,29 @@ def test_cell_sums_do_not_depend_on_row_order():
     assert np.isnan(
         transfer._cell_sums(torch.full((2, 1), torch.nan), torch.ones(2), torch.zeros(2, dtype=torch.long), 1).numpy()
     ).all()
+
+
+def test_finished_fits_leave_the_batch_without_changing_any_answer():
+    rng = np.random.default_rng(5)
+    batch, n, q = 9, 400, 6
+    z = rng.normal(size=(batch, n, q)).astype(np.float32)
+    z[:, :, 0] = 1.0
+    size = np.r_[np.full(6, 0.3), 2.0, 5.0, 0.3]  # two slow fits, so the batch shrinks
+    chance = 1 / (1 + np.exp(-(z * size[:, None, None]).sum(2)))
+    y = (rng.random((batch, n)) < chance).astype(np.float32)
+    weight = np.ones((batch, n), np.float32)
+    weight[8] = 0.0  # no training rows: reported as failed
+    reg = np.r_[0.0, np.ones(q - 1)].astype(np.float32)
+    beta, factor, residual, ok = g._logistic_batch_cuda(
+        *(torch.from_numpy(a) for a in (z, y, np.zeros_like(y), weight, reg)), torch.arange(q), n_iters=12
+    )
+    assert ok.tolist() == [True] * 8 + [False]
+    for b in range(8):
+        x, want = z[b].astype(float), np.zeros(q)
+        for _ in range(50):
+            p = 1 / (1 + np.exp(-x @ want))
+            hessian = (x * (p * (1 - p))[:, None]).T @ x + np.diag(reg)
+            want += np.linalg.solve(hessian, x.T @ (y[b] - p) - reg * want)
+        np.testing.assert_allclose(beta[b], want, atol=2e-4)
+        np.testing.assert_allclose(factor[b] @ factor[b].T, hessian, rtol=2e-3, atol=2e-2)
+        np.testing.assert_allclose(residual[b], y[b] - p, atol=2e-4)

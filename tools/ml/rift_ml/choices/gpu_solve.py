@@ -1,6 +1,6 @@
 """Batched CUDA GPU solver for C3 direct overlap-AIPW problems (`probs.bin`).
 
-Matches `worker/ml-choices/src/solve.rs` (`solve_one`) using zero-sync batched FP32 damped
+Matches `worker/ml-choices/src/solve.rs` (`solve_one`) using batched FP32 damped
 Newton (`torch.bmm` + `torch.linalg.cholesky_ex`) with FP64 AIPW/influence/variance aggregation,
 falling back seamlessly to the native Rust FP64 solver for any ill-conditioned problem.
 """
@@ -23,6 +23,8 @@ _VERSION = 2
 # may use it at once. Every result depends only on its own tensors.
 _GPU_LOCK = threading.BoundedSemaphore(max(1, int(os.getenv("RIFT_ML_C3_GPU_JOBS", "").strip() or 2)))
 _N_BUCKETS = (256, 512, 1024, 2048, 4096, 8192, 16384, 32768)
+_N_STEP = 64  # rows are padded to a multiple of this
+_STEP_TOL = 1e-3  # largest Newton step of a converged fit
 _Q_BUCKETS = (20, 24, 32, 48, 64, 80, 96, 128)
 
 
@@ -156,28 +158,36 @@ def _gather_x(states: DirectStates, batch, idx, p_pad: int):
 
 
 @torch.no_grad()
-def _logistic_batch_cuda(Z, zt, y, base, w_tr, reg_vec, diag_idx, *, init_beta=None, n_iters=7):
-    """Zero-sync batched L2-penalized damped Newton logistic regression on CUDA (`(B, N, Q)` fp32)."""
+def _logistic_batch_cuda(Z, y, base, w_tr, reg_vec, diag_idx, *, n_iters):
+    """Batched L2-penalized damped Newton logistic regression on CUDA (`(B, N, Q)` fp32).
+
+    `n_iters` is a limit. A fit whose last two steps were both under the convergence bound is
+    finished, as is one that failed, and finished fits stop taking part in the batch.
+    """
     B, _, Q = Z.shape
     dev = Z.device
-    if init_beta is not None:
-        beta = init_beta.clone()
-        logits = base + torch.bmm(Z, beta.unsqueeze(-1)).squeeze(-1)
-    else:
-        beta = torch.zeros((B, Q), dtype=torch.float32, device=dev)
-        logits = base.clone()
-
+    beta = torch.zeros((B, Q), dtype=torch.float32, device=dev)
+    logits = base.clone()
     ok = w_tr.sum(dim=1) > 0
-    cur_loss = (w_tr * (F.softplus(logits) - y * logits)).sum(dim=1) + 0.5 * (
-        reg_vec * beta * beta
-    ).sum(dim=1)
+    cur_loss = (w_tr * (F.softplus(logits) - y * logits)).sum(dim=1)
     L = torch.eye(Q, dtype=torch.float32, device=dev).unsqueeze(0).expand(B, Q, Q).clone()
     step_max = torch.full((B,), float("inf"), dtype=torch.float32, device=dev)
+
+    everyone = y, beta, L, logits, ok, step_max
+    rows = None  # positions of the fits still in the batch; None while all are
+
+    def store():
+        if rows is None:
+            return beta, L, logits, ok, step_max
+        for full, part in zip(everyone[1:], (beta, L, logits, ok, step_max), strict=True):
+            full[rows] = part
+        return everyone[1:]
 
     for it in range(n_iters):
         p = torch.sigmoid(logits)
         v = (w_tr * p * (1.0 - p)).clamp_min_(0.0)
         rw = w_tr * (y - p)
+        zt = Z.transpose(1, 2)
         grad = torch.bmm(zt, rw.unsqueeze(-1)).squeeze(-1) - reg_vec * beta
         zw = Z * v.sqrt().unsqueeze(-1)
         H = torch.bmm(zw.transpose(1, 2), zw)
@@ -190,10 +200,11 @@ def _logistic_batch_cuda(Z, zt, y, base, w_tr, reg_vec, diag_idx, *, init_beta=N
         finite = torch.isfinite(step).all(dim=1) & ok
         ok = finite
         step = torch.where(ok[:, None], step, torch.zeros_like(step))
+        was_small = step_max < _STEP_TOL
         step_max = step.abs().amax(dim=1)
 
-        # Zero-sync damped step from beta=0: full step (1.0) works ~99.9% of the time;
-        # keep a single 0.5/0.25 fallback for rare extreme steps.
+        # Damped step from beta=0: full step (1.0) works ~99.9% of the time;
+        # keep a single 0.5 fallback for rare extreme steps.
         step_logits = torch.bmm(Z, step.unsqueeze(-1)).squeeze(-1)
         t_logits = logits + step_logits
         t_beta = beta + step
@@ -217,9 +228,20 @@ def _logistic_batch_cuda(Z, zt, y, base, w_tr, reg_vec, diag_idx, *, init_beta=N
             beta = torch.where(acc[:, None], t_beta, beta)
             cur_loss = torch.where(acc, t_loss, cur_loss)
 
-    converged = ok & (step_max < 1e-3)
-    res = y - torch.sigmoid(logits)
-    return beta, L, res, converged
+        if it < 2 or it + 1 == n_iters:
+            continue
+        left = torch.nonzero(ok & ~(was_small & (step_max < _STEP_TOL))).squeeze(1)
+        if not len(left):
+            break
+        if 2 * len(left) <= len(ok):
+            everyone = (everyone[0], *store())
+            rows = left if rows is None else rows[left]
+            Z, y, w_tr = Z[left], y[left], w_tr[left]
+            beta, L, logits, ok = beta[left], L[left], logits[left], ok[left]
+            step_max, cur_loss = step_max[left], cur_loss[left]
+
+    beta, L, logits, ok, step_max = store()
+    return beta, L, everyone[0] - torch.sigmoid(logits), ok & (step_max < _STEP_TOL)
 
 
 def _variance_by_code_batch(phi_list, code_list, n_groups_list):
@@ -333,13 +355,13 @@ def _solve_batch_cuda(batch, n_pad: int, q_pad: int, device: torch.device, state
         e_iters = 10 if q_pad <= 24 else 13
         m_iters = 8 if q_pad <= 24 else 10
         beta_e, L_e, res_e, ok_e = _logistic_batch_cuda(
-            Z_bf, zt_bf, T_bf, zeros_bf, W_tr_bf, reg_vec, diag_idx, n_iters=e_iters
+            Z_bf, T_bf, zeros_bf, W_tr_bf, reg_vec, diag_idx, n_iters=e_iters
         )
         beta_0, L_0, res_0, ok_0 = _logistic_batch_cuda(
-            Z_bf, zt_bf, Y_bf, Z0_bf, W_tr_bf * (1.0 - T_bf), reg_vec, diag_idx, n_iters=m_iters
+            Z_bf, Y_bf, Z0_bf, W_tr_bf * (1.0 - T_bf), reg_vec, diag_idx, n_iters=m_iters
         )
         beta_1, L_1, res_1, ok_1 = _logistic_batch_cuda(
-            Z_bf, zt_bf, Y_bf, Z0_bf, W_tr_bf * T_bf, reg_vec, diag_idx, n_iters=m_iters
+            Z_bf, Y_bf, Z0_bf, W_tr_bf * T_bf, reg_vec, diag_idx, n_iters=m_iters
         )
 
         all_ok_bf = (ok_e & ok_0 & ok_1) | (~has_test_bf)
@@ -543,14 +565,25 @@ def solve_probs_file_cuda(probs_path: str, native_bin: str | None = None):
     t1 = time.monotonic()
     with _GPU_LOCK:
         on_device = _to_device(states, device)
-    for (n_pad, q_pad), group in buckets.items():
+    for (_, q_pad), group in buckets.items():
         # 5 folds are stacked into (5 * B, n_pad, q_pad); bound 5*B*N*Q <= 40M (~160 MB).
-        max_b = max(1, min(128, 8_000_000 // max(1, n_pad * q_pad)))
-        for lo in range(0, len(group), max_b):
+        # Similar sizes share a batch, so few of its rows are padding.
+        order = sorted(range(len(group)), key=lambda i: -group[i].n)
+        solved, failed = [], []
+        lo = 0
+        while lo < len(order):
+            n_pad = -(-max(group[order[lo]].n, 1) // _N_STEP) * _N_STEP
+            max_b = max(1, min(128, 8_000_000 // (n_pad * q_pad)))
+            batch = [group[i] for i in order[lo : lo + max_b]]
+            lo += max_b
             n_batches += 1
-            res, fb = _solve_batch_cuda(group[lo : lo + max_b], n_pad, q_pad, device, on_device)
-            results.extend(res)
-            fallbacks.extend(fb)
+            res, fb = _solve_batch_cuda(batch, n_pad, q_pad, device, on_device)
+            solved.extend(res)
+            failed.extend(fb)
+        # Hand results on in the order the comparisons came in.
+        place = {(q.patch_idx, q.champion, q.option): i for i, q in enumerate(group)}
+        results.extend(sorted(solved, key=lambda r: place[r[:3]]))
+        fallbacks.extend(sorted(failed, key=lambda q: place[q[:3]]))
     del on_device
     t_gpu = time.monotonic() - t1
     t2 = time.monotonic()
