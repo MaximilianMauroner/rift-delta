@@ -7,13 +7,26 @@ import shutil
 from hashlib import file_digest
 from pathlib import Path
 
+from . import native
 from .contracts.manifest import MODEL_SLOTS, verify_manifest
 from .compute import require_colab
 
+# The binaries the runner's stages call. rift-ml-lake and rift-ml-serve are not used there.
+BUNDLE_BINARIES = ("ml-encode", "ml-choices")
 
-def bundle(lake, root, target):
+
+def bundle(lake, root, target, ddragon):
+    """Collect every input of the runner's default plan. Fail before copying if one is missing."""
     package = Path(__file__).parent
     verify_manifest(root / "c1_entities", "c1_entities")
+    tables = [lake / f"{t}.parquet" for t in ("matches", "history", "frames", "events")]
+    missing = [str(p) for p in tables if not p.is_file()]
+    if not (ddragon.is_dir() and any(ddragon.iterdir())):
+        missing.append(str(ddragon))
+    binaries = {name: native.binary(name) for name in BUNDLE_BINARIES}
+    missing += [f"rift-{name} (build worker/ first)" for name, path in binaries.items() if not path]
+    if missing:
+        raise FileNotFoundError("Bundle inputs missing: " + ", ".join(missing))
     target.mkdir(parents=True, exist_ok=True)
     shutil.copytree(
         package,
@@ -22,24 +35,26 @@ def bundle(lake, root, target):
         ignore=shutil.ignore_patterns("__pycache__"),
     )
     shutil.copytree(root / "c1_entities", target / "c1_entities", dirs_exist_ok=True)
+    shutil.copytree(ddragon, target / "ddragon", dirs_exist_ok=True)
+    (target / "bin").mkdir(exist_ok=True)
+    for path in binaries.values():
+        shutil.copy(path, target / "bin")
     shutil.copy(package.parent / "colab/train_c2_world.ipynb", target)
     (target / "lake").mkdir(exist_ok=True)
     hashes = {}
-    for table in ("matches", "history", "frames"):
-        path = lake / f"{table}.parquet"
+    for path in tables:
         shutil.copy(path, target / "lake")
         with path.open("rb") as stream:
             hashes[path.name] = file_digest(stream, "sha256").hexdigest()
     structure_path = target / "lake/structure.parquet"
     if (lake / "structure.parquet").exists():
         shutil.copy(lake / "structure.parquet", structure_path)
-    elif (lake / "events.parquet").exists():
+    else:
         from .world_model.features import write_structure
 
         write_structure(lake, structure_path)
-    if structure_path.exists():
-        with structure_path.open("rb") as stream:
-            hashes[structure_path.name] = file_digest(stream, "sha256").hexdigest()
+    with structure_path.open("rb") as stream:
+        hashes[structure_path.name] = file_digest(stream, "sha256").hexdigest()
     (target / "lake/bundle.json").write_text(
         json.dumps(
             dict(lake=hashes, entities=verify_manifest(target / "c1_entities", "c1_entities")),
@@ -122,7 +137,7 @@ def main():
         report["coach"] = counts | train_world(lake, ddragon, root, work, device=args.device)
         report["coach"].update(train(lake, ddragon, root, work))
     if args.colab_bundle:
-        bundle(lake, root, args.colab_bundle)
+        bundle(lake, root, args.colab_bundle, args.data_dir / "raw/ddragon")
     if "coach" in report and (work / "oof_c2.parquet").exists():
         report["coach"]["oof"] = evaluate_oof(lake, work / "oof_c2.parquet")
     report["sha256"] = {
