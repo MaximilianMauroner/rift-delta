@@ -560,6 +560,19 @@ class FakeRiot:
 
 
 class CollectorFlow(unittest.TestCase):
+    def test_startup_replaces_the_old_snapshot_soon_after_boot(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", {"COLLECT_OUT_ROOT": tmp}):
+            config = collector.load_config(collector.parse_args(["--platform", "NA1"]))
+            archive = collector.Archive(config)
+            self.addCleanup(archive.store.close)
+            archive.state_path.write_text('{"status": "stopped_signal"}')
+            state = collector.new_state(config)
+            state["status"] = "running"
+            run = collector.Collector(config, collector.RiotClient("k"), archive, state, random.Random(0))
+            with patch.object(collector.time, "monotonic", return_value=13.0):
+                run.save(force=True)
+            self.assertEqual(json.loads(archive.state_path.read_text())["status"], "running")
+
     def test_initial_retro_forbidden_still_schedules_forward_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = make_config(pathlib.Path(tmp))

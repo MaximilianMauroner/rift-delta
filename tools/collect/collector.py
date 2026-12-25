@@ -982,8 +982,8 @@ class Collector:
         self.forward_turn = False
         self.archived_this_run = 0
         self.since_offload = 0
-        self.last_save = 0.0
-        self.last_snapshot = 0.0
+        # The monotonic clock starts at boot, so 0.0 would skip the startup snapshot on a freshly booted host.
+        self.last_save = self.last_snapshot = float("-inf")
         self.worker: threading.Thread | None = None
         self.offload_result: dict[str, Any] = {}
         self.offload_count = 0
