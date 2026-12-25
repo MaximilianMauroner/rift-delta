@@ -1,6 +1,6 @@
 import type { PublishedRoleSummary, PublishedTierRow } from '../../domains/champions/published'
 import { HazeBar } from '../../components/matchday'
-import { RATE_AXIS, formatInterval, formatPct, formatShare, formatPp, formatPpRange } from './format'
+import { RATE_AXIS, formatCount, formatInterval, formatPct, formatShare, formatPp, formatPpRange } from './format'
 import type { ChampionTier } from './ranking'
 
 export function TierMark({ tier }: { tier: ChampionTier | undefined }) {
@@ -131,7 +131,7 @@ export function BlindPickCell({ row, laneSpread }: { row: PublishedTierRow; lane
     )
   }
   const separable = laneSpread?.separatesChampions ?? false
-  const detail = `${bp.opponents} opponents · ${formatShare(bp.coverage, 0)} coverage`
+  const detail = `${formatCount(bp.opponents, 'opponent')} · ${formatShare(bp.coverage, 0)} coverage`
   return (
     <div className="ch-bp" data-separable={separable} title={detail}>
       <span className="ch-bp-value">{formatPp(bp.spread, 2)}</span>

@@ -31,7 +31,7 @@ import { CoachPage } from './CoachPage'
 import { DraftBoard } from './DraftBoard'
 import { ChampionIcon, RunePageTree, SetupChoiceStrip } from './DraftIcons'
 import { profilePool } from './pool'
-import { readBoard, saveBoard } from './savedBoard'
+import { accountMark, isEmptyBoard, openBoard, saveBoard } from './savedBoard'
 import { SkillOrder } from '../champions/SkillOrder'
 import { client, share, signed, useCoach } from './useCoach'
 
@@ -42,14 +42,19 @@ export function DraftRoute() {
   const profile = useMemo(() => profilePool(linkedHistory, savedDraft), [linkedHistory, savedDraft])
   const { pool: champions, edit, saved, chosen } = usePoolEdits(profile)
   const [defaultPatch, setDefaultPatch] = useState(DEFAULT_ICON_PATCH)
-  const [opened] = useState<DraftBoardState>(() => readBoard() ?? { ...emptyBoard(), role: profile.primaryRole ?? 'MIDDLE' })
-  const [placed, setPlaced] = useState(opened)
-  // Saved once it changes, so a page that was only opened still follows the account's main role next time.
-  useEffect(() => { if (placed !== opened) saveBoard(placed) }, [placed, opened])
+  /** The account the role was chosen for. */
+  const [owner, setOwner] = useState(() => accountMark(linkedHistory && formatRiotId(linkedHistory.account)))
+  const [placed, setPlaced] = useState(() => openBoard(profile.primaryRole, owner))
+  useEffect(() => saveBoard(placed, owner), [placed, owner])
   // The pool belongs to the account, not to the board, so it is added here and no board change can bring back an old one.
+  // As text in a fixed order, so a pin or a refresh without new games does not ask for the same advice again.
+  const personal = useMemo(() => {
+    const { pool, personalMatches } = profile.forRole(placed.role, chosen ? champions : undefined)
+    return JSON.stringify({ pool: pool.toSorted((a, b) => a.championId - b.championId), personalMatches })
+  }, [placed.role, profile, chosen, champions])
   const board = useMemo<DraftBoardState>(
-    () => ({ ...placed, ...profile.forRole(placed.role, chosen ? champions : undefined) }),
-    [placed, profile, chosen, champions],
+    () => ({ ...placed, ...JSON.parse(personal) as Pick<DraftBoardState, 'pool' | 'personalMatches'> }),
+    [placed, personal],
   )
   // A reset can be undone until the board changes again.
   const [undo, setUndo] = useState<DraftBoardState>()
@@ -97,16 +102,18 @@ export function DraftRoute() {
     if (document.activeElement === event.currentTarget) focusAdvice()
     setPlaced({ ...placed })
   }
-  async function handleLookup(input: PoolDraft) {
+  function handleLookup(input: PoolDraft) {
     // Flex games say nothing here, so an account known by them loads both queues.
     const flex = input.queue === 'Flex'
-    const loaded = await lookup(flex ? { ...input, queue: 'Both' } : input)
-    if (!loaded) return undefined
-    if (flex) carryFlexPool(loaded)
-    const main = profilePool(loaded).primaryRole
-    setUndo(undefined)
-    setPlaced(current => ({ ...current, ...chooseRole(current, current.side, current.pickSlot - 1, main ?? current.role) }))
-    return loaded
+    // The role changes together with the games, so both ask for advice once.
+    return lookup(flex ? { ...input, queue: 'Both' } : input, loaded => {
+      if (flex) carryFlexPool(loaded)
+      const main = profilePool(loaded).primaryRole
+      setUndo(undefined)
+      setOwner(accountMark(formatRiotId(loaded.account)))
+      setPlaced(current => main && main !== current.role
+        ? { ...current, ...chooseRole(current, current.side, current.pickSlot - 1, main) } : current)
+    })
   }
   const own = board[board.side][board.pickSlot - 1]
   return <CoachPage title="Draft adviser">
@@ -144,7 +151,7 @@ export function DraftRoute() {
             <Button size="sm" variant="outline" className="mt-2 flex" onClick={retry}>Retry</Button></AlertDescription>
         </Alert>}
         {result && <div className="contents" inert={stale}>
-          <Advice data={result.data} board={advised} lock={lock} patch={iconPatch} live={result.source === 'Live model'} local={result.source === 'Local preview'} />
+          <Advice data={result.data} board={advised} linked={!!linkedHistory} lock={lock} patch={iconPatch} live={result.source === 'Live model'} local={result.source === 'Local preview'} />
         </div>}
       </Panel>
     </div>
@@ -155,10 +162,6 @@ export function DraftRoute() {
 
 function focusAdvice() {
   document.getElementById('draft-recommendations')?.focus({ preventScroll: true })
-}
-
-function isEmptyBoard(board: DraftBoardState) {
-  return board.bans.every(id => !id) && [...board.Blue, ...board.Red].every(row => !row.championId && !row.roleOverride && !row.riotId)
 }
 
 /**
@@ -348,6 +351,18 @@ function AccountBar({
   </Panel>
 }
 
+/** Why no pool champion is advised. */
+function noPoolPick(board: DraftBoardState, linked: boolean) {
+  const role = roleNames[board.role]
+  if (!board.pool.length && !linked) return 'Link your Riot account above or add champions for this role to your pool.'
+  const others = [...board.Blue, ...board.Red].filter(row => row !== board[board.side][board.pickSlot - 1])
+  const taken = new Set([...board.bans, ...others.map(row => row.championId)])
+  const gone = board.pool.filter(row => taken.has(row.championId))
+  return gone.length && (gone.length === board.pool.length || gone.some(row => championById.get(row.championId)?.roles.includes(board.role)))
+    ? `Your pool champions for ${role} are banned or already picked.`
+    : `Your pool has no champion for ${role} yet. Add one with Edit pool.`
+}
+
 type AdviceProps = { data: DraftRecommendationResponse, board: DraftBoardState, patch: string }
 
 /**
@@ -355,7 +370,7 @@ type AdviceProps = { data: DraftRecommendationResponse, board: DraftBoardState, 
  * rules rather than the server's simulated drafts (worker/ml-serve draft.rs),
  * so the explainer describes whichever produced them.
  */
-function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock: (id: number) => void, live: boolean, local: boolean }) {
+function Advice({ data, board, linked, lock, patch, live, local }: AdviceProps & { linked: boolean, lock: (id: number) => void, live: boolean, local: boolean }) {
   const { postLock, swap, ranking } = data
   const best = ranking[0]
   const pool = ranking.find(row => row.championId === data.bestPoolPick)
@@ -388,7 +403,9 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
       </div>
       <p className="text-xs text-muted">{postLock.reason}</p>
     </section> : <>
-      {([['Best pool pick', pool], ['Best overall pick', best]] as const).map(([label, row]) => <section key={label} className="draft-card" data-lead={!!row && row === (pool ?? best)}>
+      {/* One champion that is both gets one card. */}
+      {(pool && pool === best ? [['Best pool pick, also best overall', pool]] as const
+        : [['Best pool pick', pool], ['Best overall pick', best]] as const).map(([label, row]) => <section key={label} className="draft-card" data-lead={!!row && row === (pool ?? best)}>
           <h3 className="text-xs text-muted">{label}</h3>
           {row ? <>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -402,14 +419,14 @@ function Advice({ data, board, lock, patch, live, local }: AdviceProps & { lock:
             <p>{row.reason}</p>
             <div className="flex flex-wrap gap-2">
               <Badge>{confidence(row.confidence, row.games)}</Badge>
-              {label === 'Best pool pick' && poolStats && poolStats.games > 0 && (
+              {row === pool && poolStats && poolStats.games > 0 && (
                 <Badge>
                   Your record · {poolStats.wins}W–{poolStats.games - poolStats.wins}L ({Math.round(100 * poolStats.wins / poolStats.games)}%)
                 </Badge>
               )}
               {row === best && pool !== best && <Badge>Outside pool</Badge>}
             </div>
-          </> : <p className="text-muted">{best ? 'Link your Riot account above or add champions for this role to your pool.' : 'No eligible pick remains.'}</p>}
+          </> : <p className="text-muted">{best ? noPoolPick(board, linked) : 'No eligible pick remains.'}</p>}
         </section>)}
       {data.sparseHistory && <p className="text-xs text-muted">Sparse history. Pool experience has limited weight.</p>}
       <div className="draft-card-pair">

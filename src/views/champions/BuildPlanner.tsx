@@ -183,19 +183,19 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
   const plain = available ? planBuild({ published, fallback, pins: {}, remote: () => defaults, threat: () => '' }) : []
   const shareOf = (option?: { games: number }) => option && setup && formatShare(option.games / setup.data.eligibleGames)
 
-  function choice({ slot, options, popular, pick, chosen }: typeof rows[number]) {
+  function choice({ slot, options, popular, pick, pin: pinned, chosen }: typeof rows[number]) {
     const played = options.find(option => option.name === chosen)
-    const changed = !pins[slot] && chosen && chosen !== plain.find(row => row.slot === slot)?.chosen
+    const changed = !pinned && chosen && chosen !== plain.find(row => row.slot === slot)?.chosen
     return <div className="build-pick" data-changed={Boolean(changed)} aria-live="polite">
       {chosen ? <ChoiceName key={chosen} slot={slot} name={chosen} patch={selection.patch} /> : '—'}
       {played && <small title={formatCount(played.games, 'game')}>{shareOf(played)}{played.games < FEW_GAMES && ` · ${formatCount(played.games, 'game')}`}</small>}
       {changed && <strong>Changed</strong>}
-      {pins[slot] && <strong>Your pick</strong>}
+      {pinned && <strong>Your pick</strong>}
       {pick && chosen === pick.option && <Evidence pick={pick} />}
       {chosen !== popular && popular && <small>Usually {popular}</small>}
     </div>
   }
-  function others({ slot, open, popular, pick, auto, chosen, options }: typeof rows[number]) {
+  function others({ slot, open, popular, pick, auto, pin: pinned, chosen, options }: typeof rows[number]) {
     const names = [...new Set([chosen, popular, pick?.option, ...options.map(option => option.name)].filter((value): value is string => !!value))]
     const swaps = open.filter(option => option.name !== chosen).slice(0, isPregame(slot) ? MAX_SWAPS - 1 : MAX_SWAPS)
     return alternatives && names.length > 0 && <div className="build-swaps" role="group" aria-label={'Alternatives for ' + slotLabels[slot]}>
@@ -208,8 +208,8 @@ export function BuildPlanner({ selection, result, index, scope, alternatives, se
           <span>{shareOf(option)}{help && <small>{help}</small>}</span>
         </button>
       })}
-      <Select aria-label={'Pin ' + slotLabels[slot]} value={pins[slot] ?? ''} onChange={event => pin(slot, event.target.value || undefined)}>
-        <option value="">{pins[slot] ? 'Back to auto' : 'All options'}</option>
+      <Select aria-label={'Pin ' + slotLabels[slot]} value={pinned ?? ''} onChange={event => pin(slot, event.target.value || undefined)}>
+        <option value="">{pinned ? 'Back to auto' : 'All options'}</option>
         {names.map(name => <option key={name}>{name}</option>)}
       </Select>
     </div>

@@ -290,7 +290,7 @@ function SeriesRow({ series, saved, toggleSaved, timezone, now, seriesSource, fo
       </p>
     </div>
     <p className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted sm:col-start-2 xl:col-start-auto xl:justify-end">
-      {live ? <Badge variant="emphasis">Live</Badge> : <span>{series.status === 'unknown' ? `Source state: ${series.sourceState || 'unknown'}` : STATUS_LABELS[series.status]}</span>}
+      {live ? <Badge variant="emphasis">Live</Badge> : <span>{series.status === 'unknown' ? unknownStateLabel(series.sourceState) : STATUS_LABELS[series.status]}</span>}
       {winningTeam?.name ? <span className="min-w-0 font-semibold text-text">Winner: {winningTeam.name}</span> : null}
       {series.vodUrls.map((url) => <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="text-link">Watch VOD</a>)}
       <Button variant="tab" size="icon" className="ml-auto" data-save-series={series.id} aria-pressed={saved.includes(series.id)} aria-label={`Save ${first?.name ?? 'TBD'} vs ${second?.name ?? 'TBD'} · ${series.stage ?? series.startTime ?? series.id}`} onClick={() => toggleSaved(series.id)}>
@@ -315,15 +315,24 @@ function SeriesForecast({ series, forecast, timezone, seriesSource }: { series: 
   const conditional = receipt && (series.status === 'live' || series.status === 'completed') ? scoreConditionedSeriesOdds(receipt, series, seriesSource) : null
   return <div className="grid min-w-0 gap-1.5 border-l-2 border-dashed border-[var(--forecast)] py-2 pr-2 pl-3 text-sm wrap-anywhere text-muted">
     <strong className="text-xs font-semibold text-[var(--forecast)]">{receipt ? 'Published pre-match forecast' : 'Forecast · Current model estimate · not archived'}</strong>
-    <span className="text-text">Series win (Bo{forecast.bestOf}): {first?.name ?? 'Home'} {percent(forecast.homeSeriesWinProbability)} · {second?.name ?? 'Away'} {percent(forecast.awaySeriesWinProbability)}</span>
-    <span>Game win: {first?.name ?? 'Home'} {percent(forecast.homeGameWinProbability)} · {second?.name ?? 'Away'} {percent(forecast.awayGameWinProbability)}</span>
-    {conditional?.status === 'ready' ? <span>Score-conditioned series odds: {percent(conditional.homeSeriesWinProbability)} · {percent(conditional.awaySeriesWinProbability)}. Uses the frozen pre-series model, not in-game telemetry.</span> : null}
+    <span className="text-text">Series win (Bo{forecast.bestOf}): {first?.name ?? 'Home'} {percent(forecast.homeSeriesWinProbability)} · {second?.name ?? 'Away'} {restPercent(forecast.homeSeriesWinProbability)}</span>
+    <span>Game win: {first?.name ?? 'Home'} {percent(forecast.homeGameWinProbability)} · {second?.name ?? 'Away'} {restPercent(forecast.homeGameWinProbability)}</span>
+    {conditional?.status === 'ready' ? <span>Score-conditioned series odds: {percent(conditional.homeSeriesWinProbability)} · {restPercent(conditional.homeSeriesWinProbability)}. Uses the frozen pre-series model, not in-game telemetry.</span> : null}
     {conditional?.status === 'unavailable' ? <span>Score-conditioned odds unavailable: {conditional.detail}</span> : null}
     <span className="text-xs">Power data through {forecast.ratingDataAsOf.slice(0, 10)} · Published {formatTournamentTime(forecast.ratingPublishedAt, timezone)} · Model {forecast.modelVersion} / {forecast.modelConfigHash} · Snapshot {forecast.snapshotId}</span>
     <span className="text-xs">{forecast.sideBasis} {receipt ? `Receipt published ${formatTournamentTime(receipt.publishedAt, timezone)} before the scheduled start, while source state was upcoming. Not certified for out-of-sample evaluation.` : ''}</span>
     {forecast.warnings.map((warning) => <span key={warning} className="text-xs">{warning}</span>)}
     <a href={routes.matches} className="text-link">Rating evidence ledger</a>
   </div>
+}
+/** Words for a source state that gives no status, or an end without a confirmed winner. */
+function unknownStateLabel(state: string) {
+  switch (state.toLowerCase()) {
+    case '': case 'unknown': return 'Status not supplied'
+    case 'result-missing': return 'Result not supplied'
+    case 'complete': case 'completed': return 'Ended, result not confirmed'
+    default: return `Status unclear: ${state.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ').toLowerCase()}`
+  }
 }
 const STATUS_LABELS = { upcoming: 'Upcoming', live: 'Live', completed: 'Completed', postponed: 'Postponed', cancelled: 'Cancelled', unknown: 'Unknown' } as const
 /**
@@ -383,6 +392,8 @@ function leaguepediaPageUrl(page: string) {
 }
 function score(value: number | null | undefined) { return value ?? '–' }
 function percent(value: number) { return `${(value * 100).toFixed(1)}%` }
+/** The other side of `percent`, so the two printed chances add up to 100. */
+function restPercent(value: number) { return `${(100 - parseFloat(percent(value))).toFixed(1)}%` }
 /** An event that starts further out than this is not "next" yet: the latest results lead instead. */
 const NEXT_EVENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 

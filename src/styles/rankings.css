@@ -733,6 +733,11 @@
   white-space: nowrap;
   overflow: hidden;
   pointer-events: none;
+  container-type: inline-size;
+}
+/* A zone too narrow for "S tier" keeps the letter. */
+@container (max-width: 3.25em) {
+  .power-field__zone-word { display: none; }
 }
 .power-field__tick {
   position: absolute;

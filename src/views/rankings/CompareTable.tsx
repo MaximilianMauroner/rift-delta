@@ -17,6 +17,8 @@ export type CompareRow<E> = {
   key: string
   label: string
   cell: (entity: E) => ReactNode
+  /** What the value rests on, such as "13 teams". It stands beside the value and does not decide the best. */
+  sample?: (entity: E) => string | undefined
   score?: (entity: E) => number
   better?: 'high' | 'low'
 }
@@ -81,6 +83,7 @@ export function CompareTable<E>({
               {entities.map((entity, index) => (
                 <TableCell key={columns[index].id} className={best.has(columns[index].id) ? 'best' : ''}>
                   {row.cell(entity)}
+                  {row.sample?.(entity) ? <small className="ml-2 text-xs font-normal whitespace-nowrap text-muted">{row.sample(entity)}</small> : null}
                   {best.has(columns[index].id) ? (
                     <span className="ml-2 text-xs font-semibold text-up">
                       Best<span className="sr-only"> {row.label.toLowerCase()} value</span>

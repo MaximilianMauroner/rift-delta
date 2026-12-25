@@ -6,6 +6,8 @@ import { Select } from '../../components/ui/select'
 import { draftRequest, previewDraft, readDraftGrade, recordedDraft, type DraftGame } from './draft'
 
 function probability(value: number) { return (100 * value).toFixed(1) + '%' }
+/** Both sides from blue's printed chance, so the two add up to 100. */
+function sideProbability(blue: number, red: number) { return red ? (100 - parseFloat(probability(blue))).toFixed(1) + '%' : probability(blue) }
 function shift(pp: number) { return (pp > 0 ? '+' : '') + pp.toFixed(1) + ' pp' }
 
 export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: DraftGame[] }) {
@@ -54,7 +56,7 @@ export function ProDraftGradePanel({ game, series }: { game: DraftGame; series: 
         {[first, second].map((team, i) => {
           const before = i ? 1 - grade.preDraftWinProbability : grade.preDraftWinProbability
           const after = i ? 1 - grade.postDraftWinProbability : grade.postDraftWinProbability
-          return <p key={team.id}>{team.name} · {probability(before)} → {probability(after)} ({shift(100 * (after - before))})</p>
+          return <p key={team.id}>{team.name} · {sideProbability(grade.preDraftWinProbability, i)} → {sideProbability(grade.postDraftWinProbability, i)} ({shift(100 * (after - before))})</p>
         })}
         <p className="text-muted">The forecast shift cannot prove a draft decision caused the outcome.</p>
         <h4 className="font-semibold">Turn-by-turn draft grades</h4>

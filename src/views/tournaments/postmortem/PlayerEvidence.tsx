@@ -92,7 +92,7 @@ export function PlayerEvidence({
               )
             })}
           </ol>
-          <FieldStripKey subject={player.name} others={`Other ${peers}`} />
+          <FieldStripKey subject={player.name} others={`Other ${peers}`} ticks={positions.every((position) => position.field.length < 10)} />
         </section>
         <section className="min-w-0" aria-label="Gold lead at 15, game by game">
           <h5 className="text-sm font-bold">Gold lead at 15, game by game</h5>

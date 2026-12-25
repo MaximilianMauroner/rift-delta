@@ -8,7 +8,7 @@ import { Alert } from '../../components/ui/alert'
 import { Badge } from '../../components/ui/badge'
 import { Button } from '../../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card'
-import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
 import type { WorldsForecastInput } from '../../domains/tournaments/forecast'
 import type { TournamentEvent } from '../../domains/tournaments/read'
 import { loadWorldsArtifact, type WorldsArtifact } from '../../browser/tournaments/worldsArtifacts'
@@ -125,8 +125,7 @@ const WorldsReportView = memo(function WorldsReportView({ report, name, forecast
     <details className="min-w-0 text-sm">
       <SectionSummary>All stage probabilities</SectionSummary>
     <div role="region" aria-label="Worlds cumulative probabilities" tabIndex={0} className="min-w-0">
-      <Table>
-        <TableCaption>Chance to reach each stage · 95% sampling intervals</TableCaption>
+      <Table aria-describedby="worlds-stage-note">
         <TableHeader><TableRow><TableHead scope="col">Team / seed</TableHead><TableHead scope="col">Observed state</TableHead>{WORLD_STAGES.map((stage) => <TableHead scope="col" key={stage}>{STAGE_LABELS[stage]}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{report.teams.map((team) => <TableRow key={team.id}>
           <TableHead scope="row">{name(team.id)} · {team.seed}</TableHead><TableCell>{team.state}</TableCell>
@@ -142,12 +141,15 @@ const WorldsReportView = memo(function WorldsReportView({ report, name, forecast
         </TableRow>)}</TableBody>
       </Table>
     </div>
+    {/* Outside the table, which scrolls sideways and would cut the note off. */}
+    <p id="worlds-stage-note" className="mt-2 text-xs text-muted">Chance to reach each stage · 95% sampling intervals</p>
     </details>
     <details className="min-w-0 text-sm"><SectionSummary>Exclusive finish probabilities</SectionSummary>
-      <Table><TableCaption>Finish buckets are mutually exclusive. A complete supported row sums to 100%.</TableCaption>
+      <Table aria-label="Exclusive finish probabilities" aria-describedby="worlds-finish-note">
         <TableHeader><TableRow><TableHead scope="col">Team</TableHead>{WORLD_FINISHES.map((finish) => <TableHead scope="col" key={finish}>{finish === '1' ? 'Champion' : finish === '2' ? 'Runner-up' : finish}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{report.teams.map((team) => <TableRow key={team.id}><TableHead scope="row">{name(team.id)}</TableHead>{WORLD_FINISHES.map((finish) => <TableCell key={finish}>{percent(team.finishes[finish])}</TableCell>)}</TableRow>)}</TableBody>
       </Table>
+      <p id="worlds-finish-note" className="mt-2 text-xs text-muted">Finish buckets are mutually exclusive. A complete supported row sums to 100%.</p>
     </details>
     <details className="text-sm"><SectionSummary>Current draw and bracket</SectionSummary>
       <div className="mt-2 grid gap-2">{currentMatches.map((match, index) => <p className="break-words rounded-md border border-line p-2" key={index}>{match.label}: {name(match.teamIds[0])} vs {name(match.teamIds[1])}{match.winnerId ? ` · Winner: ${name(match.winnerId)}` : ' · Unresolved'}</p>)}</div>

@@ -377,7 +377,7 @@ export function TeamDossier({
         }}>
           <SectionSummary>Players</SectionSummary>
           <Suspense fallback={<LoadingState presentation="inline" label="Loading players" announce={false} />}>
-            {team.teamId ? <ProfileDetails key={team.teamId} id={team.teamId} /> : null}
+            {team.teamId ? <ProfileDetails key={team.teamId} id={team.teamId} className="mb-3" /> : null}
             <PlayerRankingCard team={team} players={players} currentLineup={currentLineup} loadState={playerLoadState} playerScopeLabel={playerScopeLabel} />
           </Suspense>
         </details>

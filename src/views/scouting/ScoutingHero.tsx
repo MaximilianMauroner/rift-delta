@@ -55,7 +55,8 @@ export function ScoutingHero({ player, roles, through, first, measures, listed }
       <div><dt>Win rate</dt><dd className="sc-fig">{percent(player.wins / player.games)}</dd><small>{gameCount(player.games)}</small></div>
       <div><dt>Gold lead at 15</dt>
         <dd className="sc-fig">{lead?.value == null ? '–' : signed(lead.value)}</dd>
-        <small>{lead?.rank ? `${ordinal(lead.rank)} of ${lead.of}` : lead?.value == null ? 'No lane data' : 'Not ranked'}</small></div>
+        <small>{lead?.rank ? `${ordinal(lead.rank)} of ${lead.of}` : lead?.value == null ? 'No lane data' : 'Not ranked'}</small>
+        {lead?.value != null && lead.games < player.games ? <small>From {lead.games} of {gameCount(player.games)}</small> : null}</div>
       <div><dt>{form.length === 1 ? 'Last game' : `Last ${form.length} games`}</dt><dd className="sc-fig">{winLoss(formWins, form.length)}</dd>
         <small>{player.before.games ? `${winLoss(player.before.wins, player.before.games)} the ${player.before.games} before` : 'No earlier games'}</small></div>
     </dl>

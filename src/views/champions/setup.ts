@@ -14,6 +14,7 @@ export type Entry = {
   adjustedPp: number | null
   interval95Pp: [number, number] | null
 }
+type RunePage = Entry & { primary: number; secondary: number; perks: number[] }
 type Rune = Entry & { id: number }
 type Item = Entry & { itemId: number; slot: number | null }
 type Group = Entry & { ids: number[] }
@@ -46,7 +47,7 @@ export type Setup = {
     keystones: Rune[]
     primaryTrees: Rune[]
     secondaryTrees: Rune[]
-    pages: (Entry & { primary: number; secondary: number; perks: number[] })[]
+    pages: RunePage[]
     perks: (Rune & { position: 'primary' | 'secondary'; tree: number; slot: number | null })[]
     shards: (Entry & { offense: number; flex: number; defense: number })[]
     shardRows: (Rune & { row: 'offense' | 'flex' | 'defense' })[]
@@ -77,6 +78,32 @@ export function adjustment(row: Entry) {
 
 export function popular<T extends Entry>(rows: T[]) {
   return rows.toSorted((a, b) => b.games - a.games)
+}
+
+/** The game does not order the two secondary runes, so a page is its first four runes and the last two in any order. */
+export function runePageKey(runes: readonly (string | number)[]) {
+  return [...runes.slice(0, 4), ...runes.slice(4).map(String).sort()].join(' + ')
+}
+
+/**
+ * Joins the pages the source counts once per order of the secondary runes, under the order played most.
+ * Each order was adjusted alone and the players of both overlap, so a joined page has no adjusted estimate.
+ */
+export function mergeRunePages(pages: RunePage[]): RunePage[] {
+  const groups = new Map<string, RunePage[]>()
+  for (const page of popular(pages)) {
+    const key = runePageKey(page.perks)
+    groups.set(key, [...groups.get(key) ?? [], page])
+  }
+  return [...groups.values()].map(orders => {
+    const [{ primary, secondary, perks, confidence }] = orders
+    if (orders.length === 1) return orders[0]
+    const sum = (key: 'games' | 'wins') => orders.reduce((total, page) => total + page[key], 0)
+    return {
+      primary, secondary, perks, games: sum('games'), wins: sum('wins'), display: false, adjustedPp: null, interval95Pp: null,
+      confidence: orders.every(page => page.confidence === confidence) && confidence === 'reference-failed' ? confidence : 'descriptive',
+    }
+  })
 }
 
 const setupApi = '/api/champion-setup/'
@@ -134,10 +161,11 @@ export function useSetup({ platform, patch, championId, role }: Selection) {
       failure = error instanceof Error ? error.message : 'Setup unavailable'
       return undefined
     }
-    const [data, catalog] = await Promise.all([
+    const [file, catalog] = await Promise.all([
       loadSetupFile<Setup>(path, signal).catch(failed),
       catalogFor(patch).catch(failed),
     ])
+    const data = file?.runes?.pages ? { ...file, runes: { ...file.runes, pages: mergeRunePages(file.runes.pages) } } : file
     const matches = data?.version === 1 && data.platform === platform && data.patch === patch
       && data.championId === championId && data.role === role && data.queueId === 420 && !data.synthetic
     const setup = matches && data.eligibleGames > 0 && data.items && data.runes && catalog ? { data, catalog } : undefined

@@ -61,20 +61,25 @@ export function regionRankLabel(region: Pick<RegionStrength, 'rank' | 'topTeams'
 const topTeamPower = (region: RegionStrength) => region.topTeams.length ? region.topTeamRating : undefined
 const flagshipAverage = (region: RegionStrength) => region.topTeams.length ? displayRegionTotalTeamRating(region) : undefined
 
+const countOf = (count: number, unit: string) => `${formatNumber(count)} ${unit}${count === 1 ? '' : 's'}`
+const rankedTeams = (region: RegionStrength) => region.topTeams.length ? countOf(region.topTeams.length, 'team') : undefined
+const internationalSeries = (region: RegionStrength) => `${formatNumber(region.internationalWins + region.internationalLosses)} series`
+
 /** Rows without a score are context: more is neither better nor worse, so none is best. */
 export const REGION_COMPARE_ROWS: CompareRow<RegionStrength>[] = [
-  { key: 'score', label: 'Region power', cell: (r) => formatRating(regionPower(r)), score: (r) => regionPower(r) ?? NaN, better: 'high' },
+  { key: 'score', label: 'Region power', cell: (r) => formatRating(regionPower(r)), sample: (r) => r.topTeams.length > 1 ? `top ${Math.min(3, r.topTeams.length)} teams` : rankedTeams(r), score: (r) => regionPower(r) ?? NaN, better: 'high' },
   { key: 'rank', label: 'Global rank', cell: (r) => regionRankLabel(r, '—'), score: (r) => r.topTeams.length ? r.rank : NaN, better: 'low' },
   { key: 'flagship', label: 'Flagship league', cell: (r) => r.flagshipLeague ?? 'Multiple leagues' },
   { key: 'tier', label: 'League tier', cell: (r) => formatTier(r.tier) },
   { key: 'teams', label: 'Flagship teams', cell: (r) => formatNumber(r.teamCount) },
   { key: 'topteam', label: 'Top team power', cell: (r) => formatRating(topTeamPower(r)), score: (r) => topTeamPower(r) ?? NaN, better: 'high' },
-  { key: 'totalregion', label: 'Flagship-team average', cell: (r) => formatRating(flagshipAverage(r)), score: (r) => flagshipAverage(r) ?? NaN, better: 'high' },
+  { key: 'totalregion', label: 'Average of ranked teams', cell: (r) => formatRating(flagshipAverage(r)), sample: rankedTeams },
   { key: 'record', label: 'International record', cell: (r) => formatRecord(r.internationalWins, r.internationalLosses) },
   {
     key: 'winrate',
     label: 'International win rate',
     cell: (r) => formatRatio(r.internationalWinRate),
+    sample: internationalSeries,
     score: (r) => r.internationalWinRate ?? Number.NEGATIVE_INFINITY,
     better: 'high',
   },
@@ -82,6 +87,7 @@ export const REGION_COMPARE_ROWS: CompareRow<RegionStrength>[] = [
     key: 'adjusted',
     label: 'Win rate vs opponent strength',
     cell: (r) => formatRatio(r.opponentAdjustedWinRate),
+    sample: internationalSeries,
     score: (r) => r.opponentAdjustedWinRate ?? Number.NEGATIVE_INFINITY,
     better: 'high',
   },
@@ -89,6 +95,7 @@ export const REGION_COMPARE_ROWS: CompareRow<RegionStrength>[] = [
     key: 'expected',
     label: 'Wins vs expected',
     cell: (r) => formatSignedDecimal(r.winsOverExpected),
+    sample: internationalSeries,
     score: (r) => r.winsOverExpected ?? Number.NEGATIVE_INFINITY,
     better: 'high',
   },
@@ -109,6 +116,7 @@ export const TEAM_COMPARE_ROWS: CompareRow<RankingSummaryStanding>[] = [
     key: 'winrate',
     label: 'Win rate',
     cell: (t) => formatRatio(winRate(t.wins, t.losses)),
+    sample: (t) => typeof t.wins === 'number' && typeof t.losses === 'number' ? `${formatNumber(t.wins + t.losses)} series` : undefined,
     score: (t) => winRate(t.wins, t.losses),
     better: 'high',
   },
@@ -128,6 +136,8 @@ export type CompareProfileMetric<E> = {
   label: string
   value: (entity: E) => number | undefined
   format: (value?: number) => string
+  /** What the value rests on, such as "13 teams". */
+  sample?: (entity: E) => string | undefined
   /** `null` marks context, where more is neither better nor worse. */
   better?: 'high' | 'low' | null
 }
@@ -135,7 +145,7 @@ export type CompareProfileMetric<E> = {
 export const REGION_PROFILE_METRICS: CompareProfileMetric<RegionStrength>[] = [
   { key: 'score', label: 'Region power', value: regionPower, format: formatRating },
   { key: 'topteam', label: 'Top team power', value: topTeamPower, format: formatRating },
-  { key: 'totalregion', label: 'Flagship avg', value: flagshipAverage, format: formatRating },
+  { key: 'totalregion', label: 'Average of ranked teams', value: flagshipAverage, format: formatRating, better: null, sample: rankedTeams },
   { key: 'adjusted', label: 'Vs opponent strength', value: (r) => r.opponentAdjustedWinRate, format: formatRatio },
   { key: 'expected', label: 'Vs expected', value: (r) => r.winsOverExpected, format: formatSignedDecimal },
   { key: 'opponent', label: 'Opponent power', value: (r) => r.averageOpponentRating, format: formatRating, better: null },

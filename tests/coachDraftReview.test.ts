@@ -56,6 +56,13 @@ test('all roles rank only eligible, available picks and use the best available p
   }
 })
 
+test('a record of one game reads in the singular', () => {
+  const [{ id }] = champions.filter(c => c.roles.includes('MIDDLE'))
+  const reason = (games: number, wins: number) => previewDraft(emptyBoard([{ championId: id, games, wins }])).ranking.find(row => row.championId === id)?.reason
+  assert.equal(reason(1, 1), '1 win in 1 profile game')
+  assert.equal(reason(3, 0), '0 wins in 3 profile games')
+})
+
 test('hovers, lane overrides, trading pick order and locking change advice', () => {
   const board = emptyBoard()
   board.Red[2] = pick(84, true)

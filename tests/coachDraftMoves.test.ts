@@ -6,7 +6,7 @@ import { toServerDraftRequest } from '../src/domains/coach/client'
 import { chooseRole, findChampion, swapChampions, swapRoles, swapTurns, switchSide, teamRoles } from '../src/domains/coach/draftMoves'
 import { emptyBoard } from '../src/domains/coach/draftPreview'
 import { draftBoardSchema, sides, type DraftBoardState, type DraftPick, type Side } from '../src/domains/coach/types'
-import { readBoard, saveBoard } from '../src/views/draft/savedBoard'
+import { accountMark, openBoard, readBoard, saveBoard } from '../src/views/draft/savedBoard'
 
 const AHRI = 103, VAYNE = 67, VI = 254, DARIUS = 122, THRESH = 412, JINX = 222, SMOLDER = 901, SENNA = 235, YASUO = 157
 const pick = (championId: number, hover = false): DraftPick => ({ championId, hover, flex: flexFor(championById.get(championId)!) })
@@ -142,9 +142,23 @@ test('the saved board comes back without Riot IDs or pool, and an unusable one i
   saveBoard({ ...board, pool: [{ championId: JINX, games: 3, wins: 1 }] })
   const [[key, text]] = storage
   assert.doesNotMatch(text, /Mate|pool|personalMatches/)
-  assert.deepEqual(readBoard(), { ...board, Red: board.Red.with(0, pick(AHRI, true)) })
+  assert.deepEqual(readBoard()?.board, { ...board, Red: board.Red.with(0, pick(AHRI, true)) })
   for (const bad of ['{', 'null', '[]', text.replace('"version":1', '"version":0'), text.replace(`[${VI},`, `[${AHRI},`), text.replace(`[${VI},`, '[999999,')]) {
     storage.set(key, bad)
     assert.equal(readBoard(), undefined, bad)
   }
+  // The role chosen on a board in use stays for its account, and follows the main role of another.
+  const mark = accountMark('Sample#TAG')
+  assert.equal(mark, accountMark('sample#tag'))
+  assert.notEqual(mark, accountMark('Other#TAG'))
+  saveBoard(board, mark)
+  assert.doesNotMatch(storage.get(key)!, /sample|#TAG/i)
+  assert.equal(openBoard('UTILITY', mark).role, 'TOP')
+  assert.equal(openBoard(undefined, undefined).role, 'TOP')
+  const other = openBoard('UTILITY', accountMark('Other#TAG'))
+  assert.deepEqual([other.role, other.bans[0], other.Red[1].championId], ['UTILITY', VI, DARIUS])
+  // An empty board keeps the side but no role once an account has a main one.
+  saveBoard({ ...empty, side: 'Red', role: 'TOP' }, mark)
+  assert.deepEqual([openBoard('UTILITY', mark).role, openBoard('UTILITY', mark).side], ['UTILITY', 'Red'])
+  assert.equal(openBoard(undefined, undefined).role, 'TOP')
 })

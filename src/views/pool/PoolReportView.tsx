@@ -418,6 +418,7 @@ const STATUS_LABEL = { covered: 'Covered', unclear: 'Unclear', behind: 'Pool beh
 
 /** The empty gap list, worded from the opponent statuses so it never claims more than they show. */
 function noGapText(role: RolePoolReport, label: string): string {
+  if (!role.commonOpponents.length) return `No ${label} opponent outside your pool has enough games to compare.`
   const covered = role.commonOpponents.filter((opponent) => opponent.status === 'covered').length
   const unclear = role.commonOpponents.length - covered
   if (unclear === 0) return `All common ${label} opponents covered.`

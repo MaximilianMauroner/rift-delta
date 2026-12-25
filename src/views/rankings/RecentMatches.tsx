@@ -12,6 +12,7 @@ import { cn } from '../../shared/utils'
 import { eventTierText } from './eventTierText'
 import { formatEventWeight, formatRankValue, formatRatingMovement, isEventTier, movementTone, teamRankFor, teamScoreFor } from './boardFormat'
 import { UPSET_CHANCE } from './upset'
+import { seriesFormat } from '../matches/seriesOutcome'
 
 const RECENT_MATCH_PAGE_SIZE = 10
 /** Smaller gaps between matches are mostly rounding of the published ratings. */
@@ -257,7 +258,8 @@ function recentMatchesFromHistorySeries(series?: TeamHistorySeries): RecentMatch
 /** Series score first, so the sign of the match impact can be checked against the result. */
 function formatTeamMatchMeta(match: RecentMatchSource) {
   const score = typeof match.wins === 'number' && typeof match.losses === 'number' ? formatRecord(match.wins, match.losses) : undefined
-  const bestOf = typeof match.bestOf === 'number' && match.bestOf > 1 ? `Bo${match.bestOf}` : undefined
+  const bestOf = typeof match.bestOf === 'number' && match.bestOf > 1 && typeof match.wins === 'number' && typeof match.losses === 'number'
+    ? seriesFormat(match.bestOf, match.wins, match.losses) : undefined
   return [score, bestOf, formatDate(match.date), formatEventName(match.event)].filter(Boolean).join(' · ')
 }
 

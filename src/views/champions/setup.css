@@ -255,7 +255,9 @@ select.setup-scope { min-width: 0; height: var(--control-h-sm); font-size: var(-
 .build-chip :is(.build-choice, .build-choice-icons) { flex-wrap: nowrap; min-width: 0; }
 .build-chip .build-choice-icons img { width: 1.5rem; height: 1.5rem; min-width: 0; flex-shrink: 1; object-fit: cover; }
 .build-chip .build-choice-icons[data-kind=rune] img + img, .build-chip .build-choice-icons[data-kind=item]:has(img:nth-child(3)) img + img { margin-left: -12px; }
-.build-swaps select { min-width: 0; width: 100%; max-width: 9rem; height: var(--control-h-sm); padding-block: 0; background: transparent; color: var(--muted); font-size: var(--type-xs); }
+/* The width belongs to the box around the select, which also places its arrow. */
+.build-swaps > span:has(select) { max-width: 9rem; }
+.build-swaps select { min-width: 0; width: 100%; max-width: none; height: var(--control-h-sm); padding-block: 0; background: transparent; color: var(--muted); font-size: var(--type-xs); }
 .build-context { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); align-items: start; gap: 8px 12px; }
 .build-context label { display: grid; gap: 4px; color: var(--muted); font-size: var(--type-xs); }
 .build-context select { min-width: 0; width: 100%; max-width: none; }

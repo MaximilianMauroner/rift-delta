@@ -3,7 +3,7 @@ import { runeAsset, runeIdFromValue, shardAsset, shardIdFromValue, spellAsset } 
 import { analogsSchema, personalizationSchema } from '../../domains/coach/types.ts'
 import { z } from 'zod'
 import type { PublishedChampionsIndex } from '../../domains/champions/published'
-import { popular, type Asset, type Catalog, type Selection, type Setup } from './setup'
+import { popular, runePageKey, type Asset, type Catalog, type Selection, type Setup } from './setup'
 
 export const slotLabels = {
   runes: 'Runes', shards: 'Stat shards', spells: 'Summoner spells', starters: 'Starting items',
@@ -85,6 +85,13 @@ export function setupChoices({ data, catalog }: PublishedSetup) {
       : decision.table === 'pages' ? 'runes' : decision.table === 'starterSets' ? 'starters' : decision.table
     if (!slots.includes(slot as Slot) || slot === 'builds') continue
     const ids = pick.option.split('-').map(Number)
+    if (slot === 'runes') {
+      // The estimate compares two pages in one order each. It says nothing once either is joined with its other order.
+      const page = (option: string) => data.runes.pages.find(row =>
+        runePageKey(row.perks) === runePageKey(option.split('-').map(Number).filter(id => catalog.perks[id])))
+      const reference = page(pick.referenceOption)
+      if (!reference || reference !== popular(data.runes.pages)[0] || [reference, page(pick.option)].some(row => row?.adjustedPp == null)) continue
+    }
     const option = slot === 'runes' ? names(ids.filter(id => catalog.perks[id]), catalog.perks)
       : slot === 'shards' ? names(ids, catalog.statShards)
       : slot === 'spells' ? names(ids, catalog.summonerSpells) : items(ids)
@@ -139,23 +146,31 @@ type PlanInput = {
 export function planBuild({ published, remote, fallback, threat, pins }: PlanInput) {
   const found = slots.map(slot => {
     const options = published?.options[slot] ?? []
-    const model = remote(slot).find(row => row.slot === slot)
-    const base = published?.picks.find(row => row.slot === slot) ?? fallback.find(row => row.slot === slot)
-    return { slot, options, model, base, popular: options[0]?.name ?? model?.mostPlayed ?? base?.mostPlayed }
+    // The model and an older pin can name a rune page with its secondary runes the other way round.
+    const listed = (name: string) => {
+      if (slot !== 'runes') return name
+      const key = runePageKey(name.split(' + '))
+      return options.find(option => runePageKey(option.name.split(' + ')) === key)?.name ?? key
+    }
+    const same = (row?: Recommendation) => row && { ...row, option: listed(row.option), mostPlayed: row.mostPlayed && listed(row.mostPlayed) }
+    const model = same(remote(slot).find(row => row.slot === slot))
+    const base = same(published?.picks.find(row => row.slot === slot) ?? fallback.find(row => row.slot === slot))
+    const pin = pins[slot] && listed(pins[slot])
+    return { slot, options, model, base, pin, popular: options[0]?.name ?? model?.mostPlayed ?? base?.mostPlayed }
   })
   const taken = new Map<Slot, string>()
-  for (const { slot, model, base } of found) {
-    const fixed = pins[slot] ?? model?.option ?? base?.option
+  for (const { slot, model, base, pin } of found) {
+    const fixed = pin ?? model?.option ?? base?.option
     if (fixed && CORE.includes(slot)) taken.set(slot, fixed)
   }
-  return found.map(({ slot, options, model, base, popular }) => {
+  return found.map(({ slot, options, model, base, pin, popular }) => {
     const elsewhere = [...taken].filter(([other]) => CORE.includes(slot) && other !== slot).map(([, name]) => name)
     const open = options.filter(option => !elsewhere.includes(option.name))
     const pick = model ?? base ?? localAlternative(slot, open.map(option => option.name), threat(slot))
     const auto = pick?.option ?? open[0]?.name ?? popular
-    const chosen = pins[slot] ?? auto
+    const chosen = pin ?? auto
     if (chosen && CORE.includes(slot)) taken.set(slot, chosen)
-    return { slot, options, open, popular, pick, auto, chosen }
+    return { slot, options, open, popular, pick, auto, pin, chosen }
   })
 }
 

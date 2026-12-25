@@ -43,7 +43,7 @@ import { International } from './International'
 import { RegionPowerHistory } from './RegionPowerHistory'
 import { CompareToggle } from '../rankings/CompareToggle'
 import { formatSignedDecimal, regionPower, regionRankLabel } from '../rankings/compareAnalysisData'
-import { isUnresolvedSeries, seriesWinner } from '../matches/seriesOutcome'
+import { isUnresolvedSeries, seriesFormat, seriesWinner } from '../matches/seriesOutcome'
 import './regions.css'
 import { BELOW_XL_QUERY } from '../../shared/breakpoints'
 
@@ -424,8 +424,11 @@ function RegionHeadToHead({ regions, standings, movement, onCompare, pair, depth
     </div>
 
     <header className="regions-answer" data-first-answer="regions">
-      <h2 className="section-title">{unranked.length ? `${unranked.join(' and ')} ${unranked.length === 1 ? 'has' : 'have'} no ranked team to compare` : gap ? `${(gap > 0 ? left : right).name} leads ${(gap > 0 ? right : left).name} by ${formatRating(Math.abs(gap))} Power` : 'Equal Power'}</h2>
-      <p>Average Power of each region’s {counted}. {unranked.length ? '' : 'Each bar is one seed’s lead and points to the stronger team.'}</p>
+      <h2 className="section-title">{unranked.length ? `${unranked.join(' and ')} ${unranked.length === 1 ? 'has' : 'have'} no ranked team to compare` : gap ? depth === 0 && left.field.length !== right.field.length
+        // Averages over different numbers of teams do not rank the regions.
+        ? `${(gap > 0 ? left : right).name} teams average ${formatRating(Math.abs(gap))} Power more than ${(gap > 0 ? right : left).name} teams`
+        : `${(gap > 0 ? left : right).name} leads ${(gap > 0 ? right : left).name} by ${formatRating(Math.abs(gap))} Power` : 'Equal Power'}</h2>
+      <p>Average Power of each region’s {counted}. {!unranked.length && left.field.length !== right.field.length ? `${left.name} counts ${formatCountWithUnit(left.field.length, 'team')}, ${right.name} ${formatNumber(right.field.length)}. ` : ''}{unranked.length ? '' : 'Each bar is one seed’s lead and points to the stronger team.'}</p>
     </header>
 
     <div className="region-pair">
@@ -504,7 +507,7 @@ const REGION_STATS: Array<{
   { label: 'Adjusted win rate', hint: 'International win rate after opponent strength. 50% means as expected.', better: 'higher', value: (region) => region.opponentAdjustedWinRate, sample: internationalSeries, unit: 'international series', format: formatRatio },
   { label: 'Wins vs expected', hint: 'International wins minus the wins the ratings expected.', better: 'higher', value: (region) => region.winsOverExpected, sample: internationalSeries, unit: 'international series', format: formatSignedDecimal },
   { label: 'Best team', hint: 'Power of its strongest ranked team.', better: 'higher', value: (region) => region.topTeams.length ? region.topTeamRating : undefined, sample: (region) => region.topTeams.length, unit: 'teams', format: formatRating },
-  { label: 'Average team', hint: 'Average Power of all its ranked flagship teams.', better: 'higher', value: (region) => region.topTeams.length ? displayRegionTotalTeamRating(region) : undefined, sample: (region) => region.topTeams.length, unit: 'teams', format: formatRating },
+  { label: 'Average team', hint: 'Average Power of all its ranked flagship teams. Context, because regions have different numbers of them.', better: null, value: (region) => region.topTeams.length ? displayRegionTotalTeamRating(region) : undefined, sample: (region) => region.topTeams.length, unit: 'teams', format: formatRating },
   { label: 'Opponent strength', hint: 'Average Power of its international opponents. Context, not better or worse.', better: null, value: (region) => region.averageOpponentRating, sample: internationalSeries, unit: 'international series', format: formatRating },
   { label: 'International sample', hint: 'How much the region score rests on its own international games. More games give a higher share.', better: null, value: (region) => region.connectivity, sample: internationalSeries, unit: 'international series', format: formatRatio },
 ]
@@ -619,6 +622,7 @@ function RegionDossier({
                   within="of all regions"
                   minSamples={1}
                   sampleUnit={stat.unit}
+                  note={stat.unit === 'teams' ? formatCountWithUnit(stat.sample(region), 'ranked team') : `${formatNumber(stat.sample(region))} ${stat.unit}`}
                 />
               ))}
             </ol>
@@ -633,7 +637,7 @@ function RegionDossier({
 
         <section className="grid gap-3 border-t border-line px-4 py-4 max-sm:px-3" aria-label={`${region.region} teams`}>
           <h3 className="group-title">Teams</h3>
-          <div className="grid max-h-[min(26.25rem,42vh)] overflow-y-auto pr-1.5 [scrollbar-gutter:stable]">
+          <div className="grid">
             {displayedTeams.length > 0 ? (
               displayedTeams.map((team) => (
                 <div className="region-dossier-team grid grid-cols-[2.5rem_1.75rem_minmax(0,1fr)_auto] items-center gap-3 border-t border-line py-2 first:border-t-0 max-sm:gap-2" key={team.team}>
@@ -803,7 +807,7 @@ function RegionMatchRow({
     <article className="grid gap-3 border-t border-line px-4 py-4 first:border-t-0 max-sm:px-3">
       <div className="text-sm text-muted">
         <span className="block">{formatDate(summary.datetimeUtc ?? summary.date)}</span>
-        <span className="mt-1 block">Bo{summary.bestOf} · {match.games.length} {match.games.length === 1 ? 'game' : 'games'}</span>
+        <span className="mt-1 block">{[seriesFormat(summary.bestOf, summary.seriesWinsA, summary.seriesWinsB), formatCountWithUnit(match.games.length, 'game')].filter(Boolean).join(' · ')}</span>
       </div>
       <div className="min-w-0">
         <p className="text-sm text-muted [overflow-wrap:anywhere]">{formatEventName(summary.event)}</p>

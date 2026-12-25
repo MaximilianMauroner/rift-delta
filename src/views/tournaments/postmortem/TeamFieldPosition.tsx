@@ -50,7 +50,7 @@ export function TeamFieldPosition({
             )
           })}
         </ol>
-        <FieldStripKey subject={team.code} others="Other teams">
+        <FieldStripKey subject={team.code} others="Other teams" ticks={positions.every((position) => position.field.length < 10)}>
           <span>Teams need {REPORT_FIELD_MIN_GAMES} games to count.</span>
         </FieldStripKey>
       </CardContent>

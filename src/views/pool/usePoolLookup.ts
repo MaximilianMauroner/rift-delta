@@ -27,7 +27,7 @@ export function usePoolLookup() {
   const controller = useRef<AbortController | null>(null)
   useEffect(() => () => controller.current?.abort(), [])
 
-  const lookup = useCallback(async (input: PoolDraft): Promise<PersonalHistory | undefined> => {
+  const lookup = useCallback(async (input: PoolDraft, onLoaded?: (history: PersonalHistory) => void): Promise<PersonalHistory | undefined> => {
     controller.current?.abort()
     const current = new AbortController()
     controller.current = current
@@ -76,6 +76,7 @@ export function usePoolLookup() {
             const saved = remember('pool.history', event.history)
             loaded = event.history
             setState({ status: 'ready', history: event.history, saved })
+            onLoaded?.(event.history)
           } else setState({ status: 'error', message: event.message, needsRegion: event.status === 422 })
         }
       }

@@ -17,6 +17,9 @@ export function RoleIcon({ role }: { role: Role }) {
   return <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true"><path d={icons[role]} /></svg>
 }
 
+/** Lets the narrow column heads break the one long word at a syllable. */
+const hyphenated = (label: string) => label.replace('participation', 'partici\u00ADpation')
+
 export function RoleLeaders({ groups, active, onChange, onSelect }: {
   groups: ReturnType<typeof roleGroups>
   active: string
@@ -50,8 +53,8 @@ export function RoleLeaders({ groups, active, onChange, onSelect }: {
           {/* Each row names its own values for screen readers, so the headings are for the eye. */}
           <div className="leader-columns" aria-hidden="true">
             <span>#</span><span>Player</span>
-            <span>{labels[current.stat]}</span>
-            {priorities[role].filter(key => key !== current.stat).map(key => <span key={key}>{labels[key]}</span>)}
+            <span>{hyphenated(labels[current.stat])}</span>
+            {priorities[role].filter(key => key !== current.stat).map(key => <span key={key}>{hyphenated(labels[key])}</span>)}
           </div>
           <ol aria-label={role + ' ' + labels[current.stat]}>
             {current.field.map(({ player, games, value }, _, rows) =>

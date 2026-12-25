@@ -74,7 +74,7 @@ const PowerFieldPlot = memo(function PowerFieldPlot({
           style={{ left: xFor(zone.from), width: xFor(zone.to) - xFor(zone.from), '--tier-color': `var(--tier-${zone.tier.toLowerCase()})` } as CSSProperties}
           aria-hidden="true"
         >
-          {zone.tier} tier
+          <span>{zone.tier}<span className="power-field__zone-word"> tier</span></span>
         </span>
       ))}
       {compact ? null : ticks.map((tick) => (

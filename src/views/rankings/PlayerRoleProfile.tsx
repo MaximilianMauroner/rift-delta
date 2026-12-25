@@ -133,7 +133,7 @@ export function PlayerRoleProfile({
             ))}
           </ol>
         ) : <p className="text-sm text-muted">No stat games for {player.name} in this scope.</p>}
-        <FieldStripKey midpoint="Median" subject={player.name} others={peers}>
+        <FieldStripKey midpoint="Median" subject={player.name} others={peers} ticks={profile.positions.every((position) => position.field.length < 10)}>
           <span>Raw stats</span>
         </FieldStripKey>
         {signal && <PlayerSignalDetails signal={signal} />}
